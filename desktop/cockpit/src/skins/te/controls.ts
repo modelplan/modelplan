@@ -197,7 +197,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
   c.buttons('te-range-key').forEach((button, index) => {
     const value = COCKPIT_RANGES[index];
     const label = teRangeNames[c.appearance.locale][value];
-    writeKey(button, print(c, button, { text: c.appearance.locale === 'en' && value !== 'today' ? value : label }).text, true);
+    writeKey(button, print(c, button, teFixedKeys[c.appearance.locale][`key-range-${value}`]).text, true);
     button.setAttribute('aria-label', label);
     button.setAttribute('aria-pressed', String(value === c.range));
     for (const ink of c.root.querySelectorAll('.te-range-ink')) ink.children[index].textContent = button.textContent;

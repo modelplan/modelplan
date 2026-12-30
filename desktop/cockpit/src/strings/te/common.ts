@@ -119,8 +119,13 @@ export const teShellKeyWords = {
   'zh-CN': { next: '翻页', where: '去向' },
 } as const;
 
+export const teRangeNames = {
+  en: { today: 'Today', '7d': '7 days', '30d': '30 days' },
+  'zh-CN': { today: '今天', '7d': '7天', '30d': '30天' },
+} as const;
+
 const fixedKeys = (locale: keyof typeof teCopy) => {
-  const page = tePageNames[locale];
+  const page = tePageNames[locale], range = teRangeNames[locale], short = locale === 'en';
   return {
     'key-close': { text: teCopy[locale].close, icon: 'close' },
     'key-all': { text: teCopy[locale].all },
@@ -130,6 +135,9 @@ const fixedKeys = (locale: keyof typeof teCopy) => {
     'key-page-usage': { text: page[1], icon: 'usage' },
     'key-page-where': { text: teShellKeyWords[locale].where, icon: 'where' },
     'key-page-models': { text: page[3], icon: 'models' },
+    'key-range-today': { text: range.today },
+    'key-range-7d': { text: short ? '7d' : range['7d'] },
+    'key-range-30d': { text: short ? '30d' : range['30d'] },
   } as const;
 };
 /**
@@ -137,11 +145,6 @@ const fixedKeys = (locale: keyof typeof teCopy) => {
  * generate-fixed-keys.mjs writes it for the native Deck, which shows it until the page's first frame.
  */
 export const teFixedKeys = { en: fixedKeys('en'), 'zh-CN': fixedKeys('zh-CN') };
-
-export const teRangeNames = {
-  en: { today: 'Today', '7d': '7 days', '30d': '30 days' },
-  'zh-CN': { today: '今天', '7d': '7天', '30d': '30天' },
-} as const;
 
 export function teDuration(locale: keyof typeof teCopy, minutes: number): string {
   const days = Math.floor(minutes / 1440), hours = Math.floor(minutes / 60) % 24, rest = minutes % 60;

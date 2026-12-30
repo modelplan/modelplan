@@ -3,7 +3,7 @@ import AppKit
 import WebKit
 import ModelPlanCockpitWeb
 import ModelPlanShellInterface
-import ModelPlanTEShell
+@testable import ModelPlanTEShell
 import XCTest
 @testable import ModelPlanAppIntegration
 
@@ -1080,7 +1080,8 @@ extension NativeDeckInputTests {
 /// #4268: the keys whose word depends on no account and no reading carry it without a frame of the page.
 extension NativeDeckInputTests {
     private static let fixedKeys: Set<String> = ["key-close", "key-all", "key-next", "key-alert",
-                                                 "key-page-quota", "key-page-usage", "key-page-where", "key-page-models"]
+                                                 "key-page-quota", "key-page-usage", "key-page-where", "key-page-models",
+                                                 "key-range-today", "key-range-7d", "key-range-30d"]
 
     /// The legends of the page's own first frame. te-fixed-keys.spec.mjs holds this file to the page.
     private func firstPageLegends(_ locale: CockpitAppearance.Locale) throws -> [HardwareLegend] {
@@ -1102,7 +1103,7 @@ extension NativeDeckInputTests {
         names(try firstPageLegends(locale).filter { Self.fixedKeys.contains($0.partId) })
     }
 
-    /// The pixels the control layer draws inside each fixed key.
+    /// The pixels the control layer draws inside each fixed key and each place of the range switch.
     private func fixedKeyPixels(_ deck: NativeDeckMount) throws -> [String: [UInt8]] {
         let scale = 2
         let width = Int(deck.surfaceBounds.width) * scale, height = Int(deck.surfaceBounds.height) * scale
@@ -1117,15 +1118,42 @@ extension NativeDeckInputTests {
         NSGraphicsContext.restoreGraphicsState()
         let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
         var keys = [String: [UInt8]]()
-        for part in deck.surface.parts where Self.fixedKeys.contains(part.id) {
-            let left = Int(part.rect.x) * scale, right = Int(part.rect.x + part.rect.w) * scale
+        func read(_ id: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) {
+            let left = Int(x) * scale, right = Int(x + w) * scale
             var bytes = [UInt8]()
-            for y in Int(part.rect.y) * scale..<Int(part.rect.y + part.rect.h) * scale {
-                for index in (y * width + left) * 4..<(y * width + right) * 4 { bytes.append(pixels[index]) }
+            for row in Int(y) * scale..<Int(y + h) * scale {
+                for index in (row * width + left) * 4..<(row * width + right) * 4 { bytes.append(pixels[index]) }
             }
-            keys[part.id] = bytes
+            keys[id] = bytes
+        }
+        for part in deck.surface.parts where Self.fixedKeys.contains(part.id) {
+            read(part.id, part.rect.x, part.rect.y, part.rect.w, part.rect.h)
+        }
+        typealias Print = TEDesignParams.DeckPrint
+        let slider = try XCTUnwrap(deck.surface.parts.first { $0.kind == .slider }).rect
+        for (stop, id) in Self.rangeKeys.enumerated() {
+            read(id, Print.rangeFirst + (Double(stop) - 0.5) * Print.rangePitch, slider.y, Print.rangePitch, slider.h)
         }
         return keys
+    }
+
+    private static let rangeKeys = ["key-range-today", "key-range-7d", "key-range-30d"]
+
+    /// The key Next as the Metal plate under the print draws it: cap and lamp lens.
+    private func nextPlate(_ deck: NativeDeckMount, _ renderer: TEShellRenderer) throws -> [UInt8] {
+        let scene = deck.metal.scene
+        let image = try renderer.render(scene, dpr: 2, frame: deck.metal.frameState, layout: deck.surface)
+        let origin = try XCTUnwrap(scene.uniforms["uOrigin"])
+        let rect = try XCTUnwrap(deck.surface.parts.first { $0.id == "key-next" }).rect
+        let left = Int((origin[0] + rect.x) * 2), top = Int((origin[1] + rect.y) * 2)
+        var bytes = [UInt8]()
+        for y in top..<top + Int(rect.h * 2) {
+            for x in left..<left + Int(rect.w * 2) {
+                let pixel = image.pixel(x, y)
+                bytes += [pixel.r, pixel.g, pixel.b, pixel.a]
+            }
+        }
+        return bytes
     }
 
     func testFixedNamesStandBeforeTheFirstFrameAndMatchThePage() throws {
@@ -1136,7 +1164,7 @@ extension NativeDeckInputTests {
             for dark in [false, true] {
                 let deck = try NativeDeckMount(appearance: appearance(locale, dark: dark))
                 XCTAssertNil(deck.lastFrame)
-                // Equal as a whole: no subscription, model or range word stands beside the fixed names.
+                // Equal as a whole: no subscription or model word stands beside the fixed names.
                 XCTAssertEqual(names(deck.controls.legends), expected)
             }
         }
@@ -1187,7 +1215,8 @@ extension NativeDeckInputTests {
         let black = try fixedKeyPixels(deck)
         let opened = try NativeDeckMount(appearance: appearance(.en, dark: true))
         XCTAssertTrue(try fixedKeyPixels(opened) == black)
-        for id in Self.fixedKeys { XCTAssertTrue(silver[id] != black[id], id) }
+        // The word on the thumb may have one ink for both finishes.
+        for id in Self.fixedKeys where id != "key-range-7d" { XCTAssertTrue(silver[id] != black[id], id) }
         // The same after a clear, when the language changes while the page is away.
         deck.apply(.init(context: "first", viewRevision: 1, lamps: [], disabled: [],
                          legends: try firstPageLegends(.en), a11ySummary: ""))
@@ -1208,16 +1237,70 @@ extension NativeDeckInputTests {
                 // With one page of subscriptions the page's first frame has Next disabled: neither place nor ink changes.
                 let legends = try firstPageLegends(locale)
                 deck.apply(.init(context: "first", viewRevision: 1, lamps: [],
-                                 disabled: [.init(partId: "key-next", reason: "One page")], legends: legends, a11ySummary: ""))
+                                 disabled: [.init(partId: "key-next", reason: "One page")], legends: legends,
+                                 sliderPosition: 1, a11ySummary: ""))
                 let after = try fixedKeyPixels(deck)
                 for id in Self.fixedKeys { XCTAssertTrue(before[id] == after[id], "\(id) \(locale) dark=\(dark)") }
                 // A second page turns on Next alone, and a clear turns it off again.
-                deck.apply(.init(context: "first", viewRevision: 1, lamps: [], disabled: [], legends: legends, a11ySummary: ""))
+                deck.apply(.init(context: "first", viewRevision: 1, lamps: [], disabled: [], legends: legends,
+                                 sliderPosition: 1, a11ySummary: ""))
                 let ready = try fixedKeyPixels(deck)
                 for id in Self.fixedKeys { XCTAssertEqual(before[id] == ready[id], id != "key-next", "\(id) \(locale) dark=\(dark)") }
                 deck.clear()
                 XCTAssertTrue(try fixedKeyPixels(deck) == before)
             }
+        }
+    }
+
+    func testTheRangeWordsStandWithoutASelectionBeforeTheFirstFrame() throws {
+        _ = NSApplication.shared
+        typealias Print = TEDesignParams.DeckPrint
+        for locale in [CockpitAppearance.Locale.en, .zhCN] {
+            for dark in [false, true] {
+                let deck = try NativeDeckMount(appearance: appearance(locale, dark: dark))
+                XCTAssertNil(deck.controls.range)
+                // The drawn plate has its thumb under the word that gets the ink for it.
+                let thumb = try XCTUnwrap(deck.metal.scene.uniforms["uThumb"])
+                XCTAssertEqual(thumb[0] + thumb[2] / 2,
+                               Print.rangeFirst + Double(TEControlLayer.restingRange) * Print.rangePitch)
+                let before = try fixedKeyPixels(deck)
+                for (stop, chosen) in Self.rangeKeys.enumerated() {
+                    deck.apply(.init(context: "first", viewRevision: 1, lamps: [],
+                                     disabled: [.init(partId: "key-next", reason: "One page")],
+                                     legends: try firstPageLegends(locale), sliderPosition: stop, a11ySummary: ""))
+                    XCTAssertEqual(deck.controls.range, stop)
+                    let after = try fixedKeyPixels(deck)
+                    // Only the word the thumb leaves and the word it reaches change their ink.
+                    let changed: Set<String> = stop == TEControlLayer.restingRange ? []
+                        : [chosen, Self.rangeKeys[TEControlLayer.restingRange]]
+                    for id in Self.rangeKeys {
+                        XCTAssertEqual(before[id] != after[id], changed.contains(id), "\(id) at \(stop) \(locale) dark=\(dark)")
+                    }
+                    deck.clear()
+                    XCTAssertNil(deck.controls.range)
+                    XCTAssertTrue(try fixedKeyPixels(deck) == before)
+                }
+            }
+        }
+    }
+
+    func testThePlateOfNextIsTheSameBeforeAndAfterTheFirstFrame() throws {
+        _ = NSApplication.shared
+        let renderer = try TEShellRenderer()
+        for dark in [false, true] {
+            let deck = try NativeDeckMount(appearance: appearance(.en, dark: dark))
+            let before = try nextPlate(deck, renderer)
+            func apply(disabled: [HardwareDisabledPart]) throws {
+                deck.apply(.init(context: "first", viewRevision: 1, lamps: [.init(partId: "key-next-lamp", state: .off)],
+                                 disabled: disabled, legends: try firstPageLegends(.en), sliderPosition: 1, a11ySummary: ""))
+            }
+            try apply(disabled: [.init(partId: "key-next", reason: "One page")])
+            XCTAssertTrue(try nextPlate(deck, renderer) == before, "dark=\(dark)")
+            // A second page lights the lens up to its full strength, and a clear dims it again.
+            try apply(disabled: [])
+            XCTAssertFalse(try nextPlate(deck, renderer) == before, "dark=\(dark)")
+            deck.clear()
+            XCTAssertTrue(try nextPlate(deck, renderer) == before, "dark=\(dark)")
         }
     }
 }

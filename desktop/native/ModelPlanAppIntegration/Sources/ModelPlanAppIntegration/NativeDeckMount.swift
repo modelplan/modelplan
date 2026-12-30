@@ -209,6 +209,7 @@ import WebKit
             guard let self, self.input.parts["knob"]?.enabled == true else { return nil }
             return self.input.missingTier(at: point)
         }
+        paintWithoutFrame()
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
@@ -260,7 +261,15 @@ import WebKit
         controls.currentTier = nil
         controls.recommendedTier = nil
         controls.disabled = TEControlLayer.disabledWithoutFrame
-        metal.apply(pressed: [:], lamps: [:], knobAngle: nil, leverPosition: nil, focus: nil, reduceMotion: true)
+        paintWithoutFrame()
+    }
+
+    /// The plate without a frame: every lamp is off, and the lens of Next is dimmed as in the page's own frame.
+    private func paintWithoutFrame() {
+        let lamps = surface.parts.filter { $0.kind == .lamp }.map { HardwareLamp(partId: $0.id, state: .off) }
+        let hardware = HardwareFrame(context: "", viewRevision: 0, lamps: lamps,
+                                     disabled: controls.disabled.map { .init(partId: $0, reason: "") }, a11ySummary: "")
+        metal.apply(hardware: hardware, pressed: [:], knobAngle: nil, leverPosition: nil, focus: nil, reduceMotion: true)
     }
 
     func apply(_ frame: HardwareFrame) {
@@ -343,6 +352,8 @@ private final class RangePreviewMark: NSView {
     /// Until a frame reports a second page of subscriptions, the word of Next stands in the ink of an unavailable key.
     static let disabledWithoutFrame: Set<String> = ["key-next"]
     var disabled = TEControlLayer.disabledWithoutFrame { didSet { if disabled != oldValue { needsDisplay = true } } }
+    /// The stop where the thumb of the drawn plate rests until a frame moves it.
+    static let restingRange = 1
     var range: Int? { didSet { if range != oldValue { needsDisplay = true } } }
     var presentation: CockpitAppearance? { didSet { if presentation != oldValue { needsDisplay = true } } }
     private lazy var rangePreview: NSView = {
@@ -494,6 +505,8 @@ private final class RangePreviewMark: NSView {
                 DeckLine("ModelPlan", P.brandSize, P.medium, dark ? B.brand : S.brand, P.brandTracking)
                     .draw(ctx, box.minX, P.brandBaseline)
             } else if part.kind == .slider {
+                // Without a frame no range is selected, but the word on the thumb still needs the ink made for it.
+                let range = self.range ?? (printed == nil ? Self.restingRange : nil)
                 for (i, id) in ["key-range-today", "key-range-7d", "key-range-30d"].enumerated() {
                     guard let word = legends.first(where: { $0.partId == id })?.text else { continue }
                     let color = i == range ? P.white : (dark ? B.range : S.range)

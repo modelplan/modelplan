@@ -159,10 +159,10 @@ test('#4268 the native Deck holds the fixed key names of the page’s first fram
       const [, partId, text, icon] = line.match(/^    \.init\(partId: "([^"]*)", text: "([^"]*)"(?:, icon: "([^"]*)")?\),$/);
       return { partId, text, ...(icon ? { icon } : {}) };
     });
-    // Every other print comes from an account, a reading or its order, or belongs to the range the user chose.
-    const fixed = recorded[locale].filter(({ partId }) => !/^key-(sub|model|range)-/.test(partId));
+    // Every other print comes from an account, a reading or its order.
+    const fixed = recorded[locale].filter(({ partId }) => !/^key-(sub|model)-/.test(partId));
     const byPart = (a, b) => a.partId.localeCompare(b.partId);
-    assert.equal(fixed.length, 8);
+    assert.equal(fixed.length, 11);
     assert.deepEqual(rows.sort(byPart), fixed.sort(byPart), locale);
   }
 });

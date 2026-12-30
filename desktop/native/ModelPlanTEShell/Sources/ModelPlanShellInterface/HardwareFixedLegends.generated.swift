@@ -12,6 +12,9 @@ public enum HardwareFixedLegends {
     .init(partId: "key-page-usage", text: "Usage", icon: "usage"),
     .init(partId: "key-page-where", text: "Where", icon: "where"),
     .init(partId: "key-page-models", text: "Models", icon: "models"),
+    .init(partId: "key-range-today", text: "Today"),
+    .init(partId: "key-range-7d", text: "7d"),
+    .init(partId: "key-range-30d", text: "30d"),
   ]
   public static let zhCN: [HardwareLegend] = [
     .init(partId: "key-close", text: "收起", icon: "close"),
@@ -22,5 +25,8 @@ public enum HardwareFixedLegends {
     .init(partId: "key-page-usage", text: "用量", icon: "usage"),
     .init(partId: "key-page-where", text: "去向", icon: "where"),
     .init(partId: "key-page-models", text: "模型", icon: "models"),
+    .init(partId: "key-range-today", text: "今天"),
+    .init(partId: "key-range-7d", text: "7天"),
+    .init(partId: "key-range-30d", text: "30天"),
   ]
 }
