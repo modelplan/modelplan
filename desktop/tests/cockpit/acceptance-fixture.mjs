@@ -117,7 +117,7 @@ export function acceptanceFixture(id = 'normal') {
     const overageAllowed = payAsYouGo || (index === 0 && scenario.overageAllowed);
     if (overageAllowed) windows[0].full = five.remaining === 0;
     if (!payAsYouGo) windows.push(window('week', 'weekly', names('Week', '周'), week));
-    if (index === 0) windows.push(window('extra', 'other', names('Extra model', '专项型号'), seed.windows.extra, 'models'));
+    if (index === 0) windows.push(window('extra', 'other', names('Extra model', '专项模型'), seed.windows.extra, 'models'));
     const failure = index === 1 ? scenario.failure : undefined;
     const row = { ...template, id: source, vendorKey: source, name: names(name), order: index + 1, expiresAt: null,
       refreshNotBefore: undefined, state: scenario.pending ? 'needs_consent' : failure ? 'failed' : 'fresh',

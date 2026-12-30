@@ -801,6 +801,7 @@ test("the Settings window scenario runs the pull request's capture from its harn
   assert.deepEqual(scenario.harnessFiles, [file, drawing, "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"]);
   const source = fs.readFileSync(new URL("../../" + drawing, import.meta.url), "utf8");
   assert.ok(source.includes("settings-subs-wallet-"));
+  assert.ok(source.includes("settings-subs-wallet-kept-"));
   assert.ok(source.includes("settings-subs-deepseek-removed-"));
   assert.ok(source.includes("settings-subs-zai-removed-"));
   const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
@@ -810,7 +811,7 @@ test("the Settings window scenario runs the pull request's capture from its harn
   // Compare the notice states to the published scenes when present.
   const scenes = JSON.parse(fs.readFileSync(new URL("../../schema/app-cli/surfaces/scenes.json", import.meta.url), "utf8"));
   if (scenes.noticeScenes) assert.deepEqual(scenes.noticeScenes.map((s) => s.name), notices);
-  const names = ["general", "appearance", "widget", "subs", "subs-wallet", "subs-causes", "models", "privacy", "diag", "diag-unconfirmed", "about",
+  const names = ["general", "appearance", "widget", "subs", "subs-wallet", "subs-wallet-kept", "subs-causes", "models", "privacy", "diag", "diag-unconfirmed", "about",
     "subs-deepseek-key", "subs-deepseek-paths", "subs-deepseek-removed", "subs-zai-removed",
     ...notices.map((name) => `notify-${name}`)];
   const pictures = names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
@@ -1119,6 +1120,23 @@ test("the three later scenarios are offered for the registered directories they 
   assert.deepEqual(offered("3515-te-reset-arrival-card"), ["ModelPlanTEShell"]);
   assert.deepEqual(offered("3515-te-reset-arrival-card-states"), ["ModelPlanTEShell"]);
   assert.deepEqual(offered("3515-te-reset-arrival-deck"), ["ModelPlanTEShell", "ModelPlanCockpitShell", "ModelPlanCockpitWeb"]);
+});
+
+test("#3720 captures Usage All without a total in three ranges, both finishes and both languages", () => {
+  const id = "3720-usage-all-no-total";
+  const p = plan("Design-captures: " + id, registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, true);
+  const [scenario] = p.scenarios;
+  const harness = scenario.harnessFiles.map(file => fs.readFileSync(new URL("../../" + file, import.meta.url), "utf8")).join("\n");
+  assert.ok(harness.includes(`func ${scenario.filter.split("/")[1]}()`));
+  const states = ["usage-all-today", "usage-all-7d-record-inside-range", "usage-all-30d-record-before-range"];
+  for (const state of states) assert.ok(harness.includes(`"${state}"`));
+  const pictures = states.flatMap(state => ["silver", "black"].flatMap(finish =>
+    ["en-US", "zh-CN"].map(locale => `deck-${state}-${finish}-${locale}.png`)));
+  assert.deepEqual(scenario.outputs, ["manifest.json", ...pictures]);
+  assert.deepEqual(registry.surfaces.filter(s => s.scenarios.includes(id)).map(s => s.path.split("/")[2]),
+    ["ModelPlanTEShell", "ModelPlanCockpitShell", "ModelPlanCockpitWeb"]);
 });
 
 test("the edge-case verifier takes the records-without-an-account pictures at 2x and every other at 1x (#3293)", (t) => {

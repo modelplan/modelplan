@@ -150,10 +150,18 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
         // A range the tape widened for its preview is not the host's: only a new choice there replaces it (D875).
         // Nor is the 30 days a page of monthly quotas stands on (#2607).
         const chosen = nextRange !== (c.monthRange?.home ?? c.tapeHome ?? c.range);
-        if (nextScope !== c.scope || chosen) {
+        // #4225: a press on a quota opens Quota, whatever page was open last. The press is a new selection that names a
+        // subscription, or Glance's "+N" with the first one it left out; the other opens keep the page.
+        const toQuota = revision !== c.hostScopeRevision && (value.scope !== 'all' || value.glanceOffset !== undefined) &&
+          (c.screenPage !== 0 || c.alerts);
+        if (nextScope !== c.scope || chosen || toQuota) {
           c.navigation = undefined;
           resetDial();
           c.preview = null;
+        }
+        if (toQuota) {
+          c.pages.models.onLeave(); c.screenPage = 0; c.alerts = false; c.more = false;
+          resetTape(c); c.clearModelComparison?.();
         }
         if (chosen) pickRange(c, nextRange);
         c.scope = nextScope;
