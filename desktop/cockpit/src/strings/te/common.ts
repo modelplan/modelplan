@@ -89,7 +89,7 @@ export const teCopy = {
     next: "翻页",
     alerts: "提醒",
     more: "更多",
-    moreModels: "更多型号",
+    moreModels: "更多模型",
     quotaPrefix: "额度 · ",
     quotaAll: "额度 · 全部",
     quotaAllCount: "额度 · 全部 {n} 个订阅",

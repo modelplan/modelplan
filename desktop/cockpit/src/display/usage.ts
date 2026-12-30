@@ -348,7 +348,9 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
   const recordedSince = start && selected ? words.recordedSince.replace('{date}', start.toLocaleDateString(locale, {
     month: 'short', day: 'numeric',
   })) : '';
-  const nothing = !selected && historyUnread(data, rows) ? words.noFigures : undefined;
+  const recorded = !selected && !hasTotals && bindingRows?.some(binding =>
+    binding.subscriptionRef && (binding.tokens.total || binding.tokens.output || binding.sessions));
+  const nothing = !selected && (recorded || historyUnread(data, rows)) ? words.noFigures : undefined;
   // Time buckets describe whole sources. Require the chart to cover the displayed
   // bindings in the same unit, and require exclusive attribution for an account.
   const chartBindings = usage?.bindings;

@@ -858,7 +858,7 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       const name = page.locator('.te-where-model .te-name').filter({ hasText: longName });
       const row = name.locator('..');
       await expect(row).toContainText(marker);
-      await expect(page.locator('[data-role=te-where-sessions]')).toContainText(locale === 'en' ? 'Unknown model' : '未知型号');
+      await expect(page.locator('[data-role=te-where-sessions]')).toContainText(locale === 'en' ? 'Unknown model' : '未知模型');
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
       expect(await name.evaluate(node => {
         const marker = node.nextElementSibling;
@@ -1493,7 +1493,7 @@ test('te-native-review-obs: the chart has a name, the comparison drops "vs —" 
   await expect(chartGroup).toBeVisible();
   await expect(chartGroup.getByRole('button', { name: / · Used · / }).first()).toBeVisible();
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN', reduceMotion: true })).toBe(true);
-  await expect(chart.and(page.getByRole('group', { name: /型号比较 · .+ · 推荐 .+/ }))).toBeVisible();
+  await expect(chart.and(page.getByRole('group', { name: /模型比较 · .+ · 推荐 .+/ }))).toBeVisible();
   expect(await receive('appearance', { ...appearance, locale: 'en', reduceMotion: true })).toBe(true);
   await page.getByRole('button', { name: 'Models', exact: true }).click();
   const solid = chart.and(page.getByRole('group', { name: /^3D effort ladder/ }));
@@ -3667,9 +3667,9 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await expect(page.locator('[data-role=comparison-value]').first()).toHaveText('±0%');
       await release();
       expect(await receive('display', { data: teEdgeFixture('models-empty-range') })).toBe(true);
-      await expect(chart).toHaveText(locale === 'en' ? 'No models used in this range' : '这段时间没有型号记录');
+      await expect(chart).toHaveText(locale === 'en' ? 'No models used in this range' : '这段时间没有模型记录');
       expect(await receive('display', { data: teEdgeFixture('models-unscored-range') })).toBe(true);
-      await expect(chart).toHaveText(locale === 'en' ? 'No published tiers for models used in this range' : '这段时间用过的型号没有公开的档位数据');
+      await expect(chart).toHaveText(locale === 'en' ? 'No published tiers for models used in this range' : '这段时间用过的模型没有公开的档位数据');
       expect(await receive('display', { data: teEdgeFixture('models-no-chart') })).toBe(true);
       await expect(chart).toHaveText(locale === 'en' ? 'No chart data for these tiers' : '这些档位没有图表数据');
       expect(await receive('display', { data: teEdgeFixture('models-current-high') })).toBe(true);
@@ -3831,7 +3831,7 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
           const named = await chart.locator('g.answer circle, g.lit circle').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).color));
           expect(named.length, entry.name).toBeGreaterThan(1);
           if (entry.count) {
-            await expect(page.locator('[data-role=te-model-count]')).toHaveText(locale === 'en' ? '9 models' : '9 个型号');
+            await expect(page.locator('[data-role=te-model-count]')).toHaveText(locale === 'en' ? '9 models' : '9 个模型');
           }
           await expectEntryLabelsClear(chart);
           // Nothing of the block is cut off or runs into the next column.
@@ -4937,7 +4937,7 @@ test('#2855 third review R3 and #3998: the cheapest stronger label uses the firs
 test('#2855 third review R4: with a ring drawn the count over the chart says that it counts the used', async ({ page }) => {
   const count = page.locator('[data-role=te-model-count]'), chart = page.locator('[data-role=te-effort-map]');
   const used = chart.locator('.used-model, [data-role=te-selected-used-point]'), rings = chart.locator('.unused-model');
-  for (const [locale, models, counted] of [['en', '9 models', '9 used'], ['zh-CN', '9 个型号', '用过 9 个']]) {
+  for (const [locale, models, counted] of [['en', '9 models', '9 used'], ['zh-CN', '9 个模型', '用过 9 个']]) {
     const receive = await openEntry(page, entryNamed('nine-used'), locale);
     await expect(rings).toHaveCount(0);
     await expect(count).toHaveText(models);

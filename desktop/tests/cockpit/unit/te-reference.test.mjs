@@ -141,16 +141,21 @@ test('#2640: a part outside the viewport fails the comparison instead of passing
   assert.equal((await locate(side({ x: 900, y: 100, w: 76, h: 40 }), 'key-sub-2')).found, true);
 });
 
-test('#2640, #2981: the range switch is recorded as it is printed; the native Deck prints darker names on silver', () => {
+test('#2640, #4207: the prototype retains its measured range labels and the Deck uses the approved inks', () => {
   const t = table(), print = t.deckPrint;
   for (const theme of ['silver', 'black']) for (const [index, range] of ['today', '7d', '30d'].entries()) {
     const { box, style, pressed } = t.themes[theme]['key-range-' + range], on = range === '7d', name = theme + ' ' + range;
     assert.deepEqual(box, { x: print.rangeFirst + index * print.rangePitch - 40, y: 20, w: print.rangePitch, h: 24 }, name);
-    assert.deepEqual([style.color, style.fontSize, style.fontWeight], ['rgb(' + (on ? print.white : theme === 'silver' ? [74, 75, 77] : print[theme].range).join(', ') + ')', print.rangeSize + 'px', on ? '600' : '500'], name);
+    const prototypeInk = on ? print.white : theme === 'silver' ? [74, 75, 77] : [193, 195, 198];
+    assert.deepEqual([style.color, style.fontSize, style.fontWeight], ['rgb(' + prototypeInk.join(', ') + ')', print.rangeSize + 'px', on ? '600' : '500'], name);
     assert.ok(!pressed && !('transitionMs' in style), name + ': the switch slides, it is not pressed like a key');
   }
-  // The metal is darker than that page at the lower right, so range and tier names take one darker ink (4.5:1 on the drawn plate).
   assert.deepEqual([print.silver.range, print.silver.tier], [[54, 55, 58], [54, 55, 58]]);
+  assert.deepEqual(print.black.range, [160, 162, 166]);
+  assert.deepEqual(print.silver.rangeSelected, [26, 26, 26]);
+  assert.deepEqual(print.black.rangeSelected, [255, 255, 255]);
+  assert.deepEqual(print.silver.rangeContrast, print.silver.rangeSelected);
+  assert.deepEqual(print.black.rangeContrast, [201, 203, 206]);
 });
 
 test('#2640: a part mapped to an element the page does not show fails the measuring step', () => {
