@@ -247,6 +247,104 @@ test("point 7: one head, one Mac job, whichever of its two events came first", a
   assert.ok(workflow.includes(`- name: ${CAPTURES_TRIED_STEP}\n`), "the planner knows the step by this name");
 });
 
+const dispatch = "workflow_dispatch";
+const time = second => `2026-12-30T02:19:${second}Z`;
+const declaration = "Design-captures: a, b";
+const tried = { name: CAPTURES_TRIED_STEP, conclusion: "success" };
+const unchanged = { headRefOid: H, lastEditedAt: null };
+const bodyHistory = pullRequest => async () => ({ repository: { pullRequest } });
+
+test("#4220: ready_for_review retains the exact build for PR and merge group admission", async () => {
+  const queueRuns = R.QUEUE_WORKFLOWS.map(path => ({ ...ci, path, workflow_id: path, event: "merge_group",
+    head_branch: `gh-readonly-queue/main/pr-7-${OLD}`, pull_requests: [] }));
+  for (const captures of [false, true]) {
+    const job = build("success", { steps: captures ? [tried] : [] });
+    const runs = [macRun(99), macRun(10)];
+    const gh = {
+      get: async () => ({ workflow_runs: runs }),
+      all: async path => path.includes("/99/") ? [{ name: "mac / build", conclusion: "skipped" }] : [job],
+    };
+    const reusedBuild = await reused(gh, REPO, 7, H, "99", captures, "pull_request", "1", mainBase);
+    assert.equal(reusedBuild, 10);
+    const macBuild = await R.newestMacBuild(runs, run => gh.all(`/runs/${run.id}/jobs`));
+    assert.equal(macBuild.run.id, 10);
+    const result = evaluate({ runs: [ci, ...runs], macBuild, body: captures ? declaration : "" });
+    assert.equal(result.state, R.SUCCESS, result.why);
+    const group = R.evaluateGroup({ steps: [{ pr: 7, sha: H, prResult: result, mergeProof: { ok: true } }], queueRuns });
+    assert.equal(group.state, R.SUCCESS, group.why);
+  }
+});
+
+function overlap({ first = "pull_request", second = dispatch, asked = time("10"), attempt = "1",
+  prior = {}, job = build(), captures = false, base = mainBase, extra = [], jobs = [], live = unchanged } = {}) {
+  const previous = macRun(10, { event: first, created_at: time("05"), updated_at: time("50"), ...prior });
+  const current = macRun(99, { event: second, created_at: asked, run_started_at: time("45"), status: "in_progress", conclusion: null });
+  const gh = {
+    graphql: bodyHistory(live),
+    get: async () => ({ workflow_runs: [current, previous, ...extra] }),
+    all: async path => path.includes("/10/") ? [{ completed_at: time("30"), ...job }, ...jobs] : [build()],
+  };
+  return reused(gh, REPO, 7, H, "99", captures, second, attempt, base);
+}
+
+test("#4220: a body edit after creation, even before the Mac reads it, requires a new dispatch", async () => {
+  const request = { captures: true, job: build("success", { steps: [tried] }) };
+  assert.equal(await overlap({ ...request, live: { ...unchanged, lastEditedAt: time("04") } }), 10);
+  for (const lastEditedAt of [time("05"), time("07"), time("12"), undefined, "unknown"]) {
+    assert.equal(await overlap({ ...request, live: { ...unchanged, lastEditedAt } }), null);
+  }
+  assert.equal(await overlap({ ...request, live: null }), null);
+  assert.equal(await overlap({ ...request, live: { ...unchanged, headRefOid: OLD } }), null);
+  assert.equal(await overlap({ ...request, second: "pull_request", live: null }), 10);
+});
+
+test("#4215: submission during the first run counts even when the plan starts much later", async () => {
+  for (const [first, second] of [["pull_request", dispatch], [dispatch, "pull_request"], [dispatch, dispatch]]) {
+    assert.equal(await overlap({ first, second }), 10);
+    assert.equal(await overlap({ first, second, asked: time("05") }), second === dispatch ? null : 10, "simultaneous requests");
+  }
+  for (const asked of [time("04"), time("30"), time("31"), undefined, "unknown"]) {
+    assert.equal(await overlap({ asked: asked ?? null }), null, "completion tie, retry or unknown timing");
+  }
+  assert.equal(await overlap({ asked: time("31"), jobs: [{ name: "mac pr result", status: "completed", run_attempt: 1, completed_at: time("40") }] }), 10);
+  assert.equal(await overlap({ attempt: "2" }), null, "explicit dispatch rerun");
+  assert.equal(await overlap({ job: build("success", { completed_at: null }) }), null);
+  assert.equal(await overlap({ prior: { run_attempt: 2 } }), null);
+});
+
+test("#4215: a failed or cancelled duplicate stays red, a later dispatch recovers", async () => {
+  for (const conclusion of ["failure", "cancelled"]) {
+    const failed = { prior: { conclusion }, job: build(conclusion), extra: [macRun(5)] };
+    await assert.rejects(overlap(failed), /run 10 .*has not succeeded/);
+    assert.equal(await overlap({ ...failed, asked: time("40") }), null);
+    assert.equal(await overlap({ ...failed, base: `parent:${OLD}` }), null);
+  }
+  assert.equal(await overlap({ job: { ...build("cancelled"), steps: [] }, extra: [macRun(5)] }), null);
+  assert.equal(await overlap({ prior: { conclusion: "failure" } }), null, "a green build does not cover a failed workflow");
+  for (const unavailable of ["get", "all", "graphql"]) {
+    const gh = {
+      get: async () => ({ workflow_runs: [macRun(10, { created_at: time("05") }), macRun(99, { event: dispatch, created_at: time("10") })] }),
+      all: async () => [build("success", { completed_at: time("30") })],
+      graphql: bodyHistory(unchanged),
+      [unavailable]: async () => { throw new Error("unavailable"); },
+    };
+    assert.equal(await reused(gh, REPO, 7, H, "99", false, dispatch, "1", mainBase), null);
+  }
+});
+
+test("#4215: dispatch follows doneBy for captures and requires the same PR, head and comparison", async () => {
+  for (const name of [CAPTURES_DONE_STEP, CAPTURES_TRIED_STEP]) {
+    const job = build("success", { steps: [{ name, conclusion: "success" }] });
+    assert.equal(await overlap({ job, captures: true }), 10);
+    assert.equal(await overlap({ job, captures: true, asked: time("40") }), null, "retry captures");
+  }
+  assert.equal(await overlap({ captures: true }), null, "new capture");
+  for (const base of [`parent:${OLD}`, `main:${H}`]) assert.equal(await overlap({ base }), null);
+  for (const prior of [{ display_title: `mac pr #8 @ ${H}` }, { head_sha: OLD }]) {
+    assert.equal(await overlap({ prior }), null);
+  }
+});
+
 test("#3393: the gate requires proof of the current comparison even if the status is green", () => {
   const unbound = { ...build(), steps: [verdictStep] };
   const failedRecord = build();

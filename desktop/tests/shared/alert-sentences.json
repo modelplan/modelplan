@@ -510,8 +510,8 @@
    "zh": "缺少密钥"
   },
   "saved_key_refused": {
-   "en": "the saved key no longer works",
-   "zh": "保存的密钥已失效"
+   "en": "Key no longer works",
+   "zh": "密钥已失效"
   },
   "keychain_unset": {
    "en": "Keychain access needed",

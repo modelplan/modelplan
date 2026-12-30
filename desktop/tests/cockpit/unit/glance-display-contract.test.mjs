@@ -8,8 +8,8 @@ import { edgeClock, teEdgeFixture } from '../te-edge-fixture.mjs';
 
 linkCompiledStudy();
 const src = '../../../cockpit/.tmp/compiled/src/';
-const { effectiveReset, noticesFor, quotaEvents, tapeConclusion, tapeInputs } = await import(src + 'display/events.js');
-const { quotaRows } = await import(src + 'skins/te/quota.js');
+const { effectiveReset, isTapeEstimate, noticesFor, quotaEvents, tapeConclusion, tapeInputs, tapeNeighbours } = await import(src + 'display/events.js');
+const { quotaDeadline, quotaRows } = await import(src + 'skins/te/quota.js');
 const { tapeHTML } = await import(src + 'skins/te/tape.js');
 const table = JSON.parse(readFileSync(new URL('../../../../cli/internal/rows/testdata/quota-display.json', import.meta.url)));
 const now = Date.parse(table.now);
@@ -20,6 +20,70 @@ function member(state, instant = now) {
   const tool = { ...row, name: { en: state, zh: state }, surfaces: ['dock'], accounts: [{ ...account, quotaDisplay: display }] };
   return quotaRows({ projection: { rows: [tool] }, subscriptions: [] }, instant)[0];
 }
+
+test('#4142 a day at the left edge stays on the strip while later quota changes lead the conclusion', () => {
+  const row = member('runs_out');
+  const today = { row, kind: 'announced', dateOnly: true, at: now };
+  const later = now + 6 * 3_600_000;
+  const conclusion = events => tapeConclusion(events, [row], undefined, now, 0);
+  assert.equal(conclusion([today]).event, today);
+  assert.equal(conclusion([today]).next, undefined);
+  for (const kind of ['forecast', 'restore', 'overage']) {
+    const change = { row, kind, at: later };
+    const events = [today, change];
+    assert.equal(conclusion(events).event, change);
+    assert.equal(conclusion(events).next, change);
+    assert.equal(tapeNeighbours(events, now, later - now).previous, today);
+  }
+  const routine = { row, kind: 'reset', at: now + 3_600_000 };
+  const forecast = { row, kind: 'forecast', at: later };
+  assert.equal(conclusion([today, routine]).event, today);
+  assert.equal(conclusion([today, routine, forecast]).event, forecast);
+  assert.equal(conclusion([today, routine, forecast]).next, routine);
+  row.display = { ...row.display, headline: undefined, available: false, availabilityNotice: { priority: 1 } };
+  assert.equal(conclusion([today, forecast]).event, forecast);
+  assert.equal(conclusion([today]).event, undefined);
+});
+
+test('#4142 the capture fixtures keep both lanes and the exact day marker on the seven-day strip', () => {
+  const clock = new Date(2026, 11, 30, 10);
+  for (const day of ['today', 'tomorrow']) {
+    const data = teEdgeFixture('date-reset-' + day, clock.toISOString());
+    const rows = quotaRows(data, +clock);
+    const { ordered } = quotaEvents({ model: { data } }, rows, +clock);
+    const result = tapeConclusion(ordered, rows, undefined, +clock, 0);
+    assert.equal(result.event.kind, 'forecast');
+    assert.equal(result.next.at, +clock + 6 * 3_600_000);
+    const html = tapeHTML(data, rows, undefined, +clock, '7d', 'en', label => label.en);
+    assert.match(html, /te-tape-empty-rail/);
+    assert.match(html, /te-tape-forecast/);
+    const mark = ordered.find(event => event.kind === 'announced');
+    assert.equal(mark.at, day === 'today' ? +clock : +new Date(2026, 11, 31));
+    assert.ok(html.includes(`data-tape-event="${mark.at}"`));
+    if (day === 'today') assert.match(html, /data-tape-left="8px" data-tape-event=/);
+  }
+});
+
+test('#4142 quiet today leads before an ordinary reset, and the month strip uses the same open window', () => {
+  const clock = new Date(2026, 11, 30, 10);
+  const fixture = variant => teEdgeFixture('date-reset-' + variant, clock.toISOString());
+  const quiet = fixture('today-quiet');
+  const rows = quotaRows(quiet, +clock);
+  const { ordered } = quotaEvents({ model: { data: quiet } }, rows, +clock);
+  assert.deepEqual(ordered.map(event => event.kind), ['announced', 'reset']);
+  assert.equal(ordered[0].at, +clock);
+  assert.equal(ordered[0].dateOnly, true);
+  assert.ok(ordered[1].at > +clock);
+  const result = tapeConclusion(ordered, rows, undefined, +clock, 0);
+  assert.equal(result.event, ordered[0]);
+  assert.equal(result.next, ordered[1]);
+  const month = fixture('today-30d');
+  assert.deepEqual(month, fixture('today'));
+  const html = tapeHTML(month, quotaRows(month, +clock), undefined, +clock, '30d', 'en', label => label.en);
+  assert.match(html, /class="te-tape-announced"[^>]*data-tape-left="8px"[^>]*data-tape-event="\d+"><svg width="12" height="12"/);
+  assert.match(html, /class="te-tape-unavailable"/);
+  assert.match(html, /class="te-tape-reset"/);
+});
 
 test('the monthly strip projects the announced deadline over both windows and retains their readings', () => {
   const clock = Date.parse(edgeClock);
@@ -69,4 +133,49 @@ test('the strip and navigation agree on scope, expiry and confirmations while th
   const html = tapeHTML(tape, [row], row, now, '7d', 'en', label => label.en);
   const marks = [...html.matchAll(/class="te-tape-announced"[^>]*data-tape-event="(\d+)"/g)];
   assert.deepEqual(marks.map(match => Number(match[1])).sort(), [45, 80].map(m => Date.parse(minute(m))));
+});
+
+test('negotiated events keep the main tape time, window and estimate marker for each quota fixture', () => {
+  for (const state of ['normal', 'used_up', 'runs_out']) {
+    const { row, account, display } = table.cases.find(entry => entry.name === state + ' over ' + state);
+    const project = events => {
+      const tool = { ...row, surfaces: ['dock'], accounts: [{ ...account, quotaDisplay: [{ ...display[0], events }] }] };
+      const rows = quotaRows({ projection: { rows: [tool] }, subscriptions: [] }, now);
+      return quotaEvents({ model: { tape: tapeInputs({}) } }, rows, now).ordered;
+    };
+    const legacy = project(undefined);
+    const candidates = legacy.map(event => ({
+      kind: event.kind, windowId: event.window?.wire.id, at: new Date(event.at).toISOString(),
+      expiresAt: new Date(event.at).toISOString(), priority: event.kind === 'forecast' ? 1 : 0,
+      status: event.kind === 'forecast' ? 'estimated' : 'confirmed',
+    }));
+    const facts = event => [event.kind, event.at, event.window?.wire.id, isTapeEstimate(event)];
+    assert.deepEqual(project(candidates).map(facts), legacy.map(facts), state);
+  }
+});
+
+test('displayEventsV1 takes only live Go candidates from the selected account and preserves a negotiated empty list', () => {
+  const candidate = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/RowsDisplayEventCandidate.json', import.meta.url)));
+  const { row, account, display } = table.cases.find(entry => entry.name === 'runs_out over runs_out');
+  const project = (events, at = now) => {
+    const quotaDisplay = [{ ...display[0], events }, ...display.slice(1)];
+    const tool = { ...row, surfaces: ['dock'], accounts: [{ ...account, quotaDisplay }] };
+    const rows = quotaRows({ projection: { rows: [tool] }, subscriptions: [] }, at);
+    const { ordered } = quotaEvents({ model: { tape: tapeInputs({}) } }, rows, at);
+    return { rows, ordered, event: tapeConclusion(ordered, rows, undefined, at, 0).event };
+  };
+  const notice = { kind: 'announced', status: 'announced', priority: 2, at: minute(45), expiresAt: minute(2) };
+  const { rows, event, ordered } = project([candidate, notice]);
+  assert.equal('events' in rows[0].display, false);
+  assert.equal(ordered.length, 2);
+  assert.equal(event.window.wire.id, candidate.windowId);
+  assert.equal(event.at, Date.parse(candidate.at));
+  assert.equal(event.row, rows[0]);
+  assert.equal(event.priority, candidate.priority);
+  assert.equal(isTapeEstimate(event), true);
+  assert.equal(quotaDeadline(rows, now), Date.parse(notice.expiresAt));
+  assert.equal(project([candidate, notice], Date.parse(notice.expiresAt)).ordered.length, 1);
+  assert.equal(project([candidate], Date.parse(candidate.expiresAt)).ordered.length, 0);
+  assert.equal(project([]).ordered.length, 0);
+  assert.equal(project(undefined).ordered.length, 2);
 });

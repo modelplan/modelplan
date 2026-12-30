@@ -69,24 +69,42 @@ private actor CountingEngine: EngineClient {
 /// disabled Settings while the OS gate was open).
 @MainActor final class Review1124LaunchGateTests: XCTestCase {
     private var engine: CountingEngine?
-    private func makeEntry(_ name: String, fails: Bool = false, settingsSurface: SettingsWindowSurface? = nil, hidden: Set<String> = []) async throws -> EngineDockMenuApplication {
+    private func makeEntry(_ name: String, fails: Bool = false, settingsSurface: SettingsWindowSurface? = nil, hidden: Set<String> = [], readerFailed: Bool = false, needsKeychain: Bool = false, edition: ProductionEdition = .current) async throws -> EngineDockMenuApplication {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(name + "-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let settings = try await completedOnboarding(expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"]))
         if !hidden.isEmpty { try await settings.update { $0.subscriptions.hiddenIDs = hidden } }
-        let rows = try HostPairedProjectionTests.rows(weekly: 75)
+        var rows = try HostPairedProjectionTests.rows(weekly: 75, readerFailed: readerFailed)
+        if needsKeychain { rows = try Self.waitingForTheKeychain(rows) }
         let wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
         let surface = settingsSurface ?? ReviewNoWindowSurface()
         var made: CountingEngine?
         let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
-            cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
-            makeClient: { _, store in let engine = CountingEngine(store: store, rows: rows, fails: fails); made = engine; return engine },
+            cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment, edition: edition, deadlineNow: { wall },
+            makeClient: { [rows] _, store in let engine = CountingEngine(store: store, rows: rows, fails: fails); made = engine; return engine },
             makeSettingsSurface: { _ in surface }, activateSettings: {})
         engine = try XCTUnwrap(made)
         app.makeFirstRunSurface = { _ in ReviewNoWindowSurface() }
         addTeardownBlock { @MainActor in await app.stopLifecycle(); await app.composition.stop() }
         return app
+    }
+    /// The same subscription, read before, now without a reading until the user allows the Keychain.
+    static func waitingForTheKeychain(_ rows: WireRowsSnapshot) throws -> WireRowsSnapshot {
+        var root = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(rows)) as? [String: Any])
+        var projection = try XCTUnwrap(root["projection"] as? [String: Any])
+        var row = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
+        var account = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
+        let text = ["en": "Keychain access needed", "zh": "需要钥匙串访问权限"]
+        row["state"] = "needs_keychain"; row["reason"] = ["code": "keychain_denied", "class": "user_must_act", "text": text]
+        row["expiresAt"] = NSNull(); row["stateAfterExpiry"] = NSNull()
+        // The engine's place for it (rows `placeholder`): no route, no reading and no earlier verdict. The app keeps the
+        // place of a subscription it never saw a reading of only in this shape.
+        account["route"] = "unknown"; account.removeValue(forKey: "quotaDisplay")
+        account["valueState"] = "none"; account["windows"] = [[String: Any]](); account["freshUntil"] = NSNull()
+        account["lastFailure"] = ["code": "keychain_denied", "at": "2026-12-01T01:00:00Z", "class": "user_must_act", "text": text]
+        row["accounts"] = [account]; projection["rows"] = [row]; root["projection"] = projection
+        return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
     }
     /// Workspace edge names used by the app's OS observer.
     private func edge(_ reason: LifecycleCoordinator.PauseReason, resume: Bool = false) throws -> Notification.Name {
@@ -152,6 +170,97 @@ private actor CountingEngine: EngineClient {
             press()
             for _ in 0..<300 where controller.retryNotice(tool: "kiro") != .unanswered { try await Task.sleep(for: .milliseconds(10)) }
             XCTAssertEqual(controller.retryNotice(tool: "kiro"), RetryNotice.unanswered, name)
+        }
+    }
+
+    /// #3496: the Dock card's button answers for its own subscription, not for another tool whose read started.
+    func testReadAgainShowsTheCardsOwnRetryTime() async throws {
+        let app = try await makeEntry("card-retry", readerFailed: true)
+        await app.prepare(); app.allowDockPresentation(); await app.composition.start()
+        app.scopeConsentEntry.controller.clock = { ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z")! }
+        app.renderMenu()
+        let dock = app.composition.dock, engine = try XCTUnwrap(engine)
+        let id = try XCTUnwrap(app.composition.accountMembers.members.first?.id)
+        let waiting = try WireRefreshScheduled(scope: "codex.runtime_usage", at: .init("2026-12-02T00:04:01Z"), disabledReason: .cooldown)
+        let started = try WireRefreshScheduled(scope: "kiro.runtime_usage", at: .init("2026-12-02T00:00:00Z"))
+        let expected = try XCTUnwrap(RetryNotice.reply([waiting], tool: "codex")).text.english
+        func words(_ view: NSView) -> [String] {
+            (view as? NSTextField).map { [$0.stringValue] } ?? view.subviews.flatMap(words)
+        }
+        await engine.answer([started, waiting])
+        dock.showCard(id)
+        XCTAssertEqual(try dock.cardContent(for: id)?.actionLabel, "Read again")
+        XCTAssertFalse(words(dock.card).contains(expected))
+        try XCTUnwrap(dock.card.onAction)(id)
+        for _ in 0..<300 where !words(dock.card).contains(expected) { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(words(dock.card).contains(expected), "\(words(dock.card))")
+        let reply = try XCTUnwrap(dock.card.subviews.compactMap { $0 as? NSTextField }.first {
+            $0.accessibilityIdentifier() == "dock.card.text.te.retryAnswer"
+        })
+        XCTAssertEqual(reply.stringValue, expected)
+        XCTAssertTrue(reply.cell?.wraps == true)
+        XCTAssertTrue(dock.card.bounds.contains(reply.frame))
+
+        // A read that starts takes the answer off the open card.
+        await engine.answer([try .init(scope: "codex.runtime_usage", at: .init("2026-12-02T00:00:00Z"))])
+        try XCTUnwrap(dock.card.onAction)(id)
+        for _ in 0..<300 where words(dock.card).contains(expected) { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(words(dock.card).contains(expected))
+    }
+
+    /// #3496: no quota read starts and no tool failed, so the menu's one line names the earliest of the next reads.
+    func testMenuRefreshShowsTheNextReadAndClearsItOnStart() async throws {
+        let app = try await makeEntry("menu-retry")
+        await app.prepare(); await app.composition.start()
+        app.scopeConsentEntry.controller.clock = { ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z")! }
+        app.renderMenu()
+        let engine = try XCTUnwrap(engine)
+        let waiting = try WireRefreshScheduled(scope: "kiro.runtime_usage", at: .init("2026-12-02T00:04:01Z"), disabledReason: .cooldown)
+        let later = try WireRefreshScheduled(scope: "codex.runtime_usage", at: .init("2026-12-02T00:09:00Z"), disabledReason: .cooldown)
+        let expected = try XCTUnwrap(RetryNotice.reply([waiting], tool: "kiro")).text.english
+        func shows(_ text: String) -> Bool { app.liveStatusMenu?.items.contains { $0.title == text } == true }
+        await engine.answer([later, waiting])
+        app.refreshRows()
+        for _ in 0..<300 where !shows(expected) { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(shows(expected), "\(app.liveStatusMenu?.items.map(\.title) ?? [])")
+
+        let started = try WireRefreshScheduled(scope: "codex.runtime_usage", at: .init("2026-12-02T00:00:00Z"))
+        await engine.answer([started, waiting])
+        app.refreshRows()
+        for _ in 0..<300 where shows(expected) { try await Task.sleep(for: .milliseconds(10)) }
+        try await settle()
+        XCTAssertFalse(shows(expected), "a read started, so nothing is left to say")
+
+        await engine.answer(nil)
+        app.refreshRows()
+        let unanswered = RetryNotice.unanswered.text.english
+        for _ in 0..<300 where !shows(unanswered) { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(shows(unanswered))
+    }
+
+    /// #3496: one subscription waits for the user and every other one for its next read. The problem line says whose time it
+    /// names, in the full menu and as the first line of the TE menu, and never gives the problem a time of its own.
+    func testAProblemThatWaitsForTheUserIsNotGivenTheTimeOfTheOthers() async throws {
+        for te in [false, true] {
+            let app = try await makeEntry("menu-permission", needsKeychain: true, edition: te ? .official : .current)
+            await app.prepare(); await app.composition.start()
+            app.scopeConsentEntry.controller.clock = { ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z")! }
+            app.usesPackagedTEDeck = te
+            app.renderMenu()
+            func problem() -> String? { app.liveStatusMenu?.items.map(\.title).first { $0.contains("Permission needed") } }
+            for _ in 0..<300 where !te && problem() == nil { try await Task.sleep(for: .milliseconds(10)); app.renderMenu() }
+            let engine = try XCTUnwrap(engine)
+            let waiting = try WireRefreshScheduled(scope: "kiro.runtime_usage", at: .init("2026-12-02T00:04:01Z"), disabledReason: .cooldown)
+            let later = try WireRefreshScheduled(scope: "cursor.account_usage", at: .init("2026-12-02T00:09:00Z"), disabledReason: .cooldown)
+            let every = try XCTUnwrap(RetryNotice.reply([later, waiting], tool: nil))
+            let others = try XCTUnwrap(every.besideProblem(of: ["codex"])).english
+            await engine.answer([later, waiting])
+            app.refreshRows()
+            for _ in 0..<300 where problem()?.contains(others) != true { try await Task.sleep(for: .milliseconds(10)) }
+            let titles = app.liveStatusMenu?.items.map(\.title) ?? []
+            XCTAssertEqual(problem(), "Synthetic account: Permission needed · Details… · " + others, "\(titles)")
+            XCTAssertFalse(titles.contains { $0.contains(every.short.english) }, "\(titles)")
+            if te { XCTAssertEqual(titles.first, problem(), "\(titles)") }
         }
     }
 

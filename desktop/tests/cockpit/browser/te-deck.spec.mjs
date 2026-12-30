@@ -59,6 +59,17 @@ async function open(page, theme = 'day', load = {}) {
   return { receive, send };
 }
 
+async function settleDeck(page) {
+  await page.locator('[data-role=te-deck]').evaluate(deck => {
+    // The opening scale runs on the root. Skip looping lamps and timers with no keyframes.
+    // Do not filter by playState: WebKit reads 'finished' from the clock while the last frame's scale is still applied (#4246).
+    // Only the finished promise tells that the frame without it has come.
+    const ending = deck.getAnimations({ subtree: true }).filter(animation =>
+      animation.effect.getTiming().iterations !== Infinity && animation.effect.getKeyframes().length > 0);
+    return Promise.all(ending.map(animation => animation.finished.catch(() => {})));
+  });
+}
+
 const quotaHomeDesignFixture = () => {
   const data = readings();
   data.projection.rows[0].accounts[0].windows[2].remainingPercent = 100;
@@ -328,9 +339,7 @@ test('AUD-08 macrevb-1872-3: with the host subscription list, a drag in All goes
   await expect(page.getByRole('table')).toHaveAccessibleName('Quota · All');
   const dial = page.locator('[data-role=te-dial]');
   await expect(dial).toBeEnabled();
-  // Keep the pointer coordinates from the settled deck, after the opening scale animation.
-  await page.locator('[data-role=te-deck]').evaluate(deck =>
-    Promise.all(deck.getAnimations().map(animation => animation.finished)));
+  await settleDeck(page);
   const box = await dial.boundingBox();
   const x = box.x + box.width / 2, y = box.y + box.height / 2;
   const heading = page.getByRole('heading', { name: /^Preview / });
@@ -340,11 +349,14 @@ test('AUD-08 macrevb-1872-3: with the host subscription list, a drag in All goes
   await page.mouse.move(x, y + 30, { steps: 3 });
   await expect(heading).toBeVisible();
   await page.mouse.move(x, y, { steps: 3 });
-  await expect(heading).toHaveCount(0);
+  await expect(heading).toHaveAccessibleName('Preview M Alpha compare only, nothing changes');
+  await expect(page.locator('[data-role=comparison-value]')).toHaveText(['±0%', '×1.0', '—']);
+  await expect(page.locator('[data-role=quota-tape]')).toHaveCount(0);
   await page.mouse.move(x, y + 30, { steps: 3 });
   await expect(heading).toBeVisible();
+  await page.mouse.move(x, y, { steps: 3 });
+  await expect(heading).toBeVisible();
   await page.mouse.up();
-  await page.keyboard.press('Escape');
   await expect(heading).toHaveCount(0);
 
   // a compare hold survives the refreshes that follow it
@@ -385,6 +397,7 @@ test('AUD-08: a number key switching subscriptions with the same model ends a he
   await expect(page.getByRole('table')).toHaveAccessibleName('Quota · Codex');
   const dial = page.locator('[data-role=te-dial]');
   await expect(dial).toBeEnabled();
+  await settleDeck(page);
   const box = await dial.boundingBox();
   const x = box.x + box.width / 2, y = box.y + box.height / 2;
   await page.mouse.move(x, y);
@@ -402,6 +415,7 @@ test('AUD-08: a knob drag ends when the range changes by keyboard, and one witho
   expect(await receive('display', { data: withEffortComparisons(readings()) })).toBe(true);
   const dial = page.locator('[data-role=te-dial]');
   await expect(dial).toBeEnabled();
+  await settleDeck(page);
   const box = await dial.boundingBox();
   const x = box.x + box.width / 2, y = box.y + box.height / 2;
   const preview = page.getByRole('heading', { name: /^Preview / });
@@ -1081,6 +1095,7 @@ for (const form of ['deck']) {
     const title = instrument.locator('.te-screen-title');
     const key = instrument.locator('[data-role=te-subscription]').first();
     await expect(title).toHaveCSS('-webkit-user-select', 'none');
+    await settleDeck(page);
     const caption = await title.locator('b').boundingBox();
     await page.mouse.move(caption.x + 4, caption.y + 4);
     await page.mouse.down();
@@ -1634,11 +1649,9 @@ for (const [theme, locale, finish] of [['day', 'en', 'silver'], ['night', 'zh-CN
       const position = top.locator('.te-screen-title [data-role=te-subscription-position]');
       const rail = top.locator('[data-role=te-subscription-rail]');
       const next = page.locator('[data-role=te-next]');
-      const settle = () => page.locator('.te-screen').evaluate(screen =>
-        Promise.all(screen.getAnimations({ subtree: true }).map(animation => animation.finished.catch(() => {}))));
       for (const [index, view] of ['quota', 'usage', 'where'].entries()) {
         await page.keyboard.press('Meta+' + (index + 1));
-        await settle();
+        await settleDeck(page);
         if (count === 4) {
           await expect(position).toHaveCount(0);
           await expect(rail).toHaveCount(0);
@@ -1665,7 +1678,7 @@ for (const [theme, locale, finish] of [['day', 'en', 'silver'], ['night', 'zh-CN
         expect(turns.some(([name]) => name.includes('title') || name.includes('rail'))).toBe(false);
         await expect(position).toHaveText(`5–${count} / ${count}`);
         await expect(rail.locator('i[data-visible]')).toHaveCount(count - 4);
-        await settle();
+        await settleDeck(page);
         const firstColumn = top.locator('.te-column-labels, .te-usage-labels, .te-where-labels').locator('small').first();
         const rangeBox = await position.boundingBox();
         expect(rangeBox.x + rangeBox.width).toBeLessThan((await firstColumn.boundingBox()).x);
@@ -1680,13 +1693,13 @@ for (const [theme, locale, finish] of [['day', 'en', 'silver'], ['night', 'zh-CN
         }
         await next.click();
         await expect(position).toHaveText(`1–4 / ${count}`);
-        await settle();
+        await settleDeck(page);
         await top.hover();
         await page.mouse.wheel(0, 2000);
         await expect(position).toHaveText(`5–${count} / ${count}`);
         await page.mouse.wheel(0, -2000);
         await expect(position).toHaveText(`1–4 / ${count}`);
-        await settle();
+        await settleDeck(page);
       }
     });
   }
@@ -2356,7 +2369,7 @@ test('D712: the plan is ellipsized with its full text available beside a reading
     return [node.clientWidth, node.scrollWidth];
   });
   expect(width).toBeLessThan(scroll);
-  await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(animation => animation.finished)));
+  await settleDeck(page);
   const gap = await row.evaluate(node => {
     const summary = node.querySelector('strong small').getBoundingClientRect();
     const reading = node.querySelector('.te-value').getBoundingClientRect();

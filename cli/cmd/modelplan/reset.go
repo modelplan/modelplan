@@ -107,6 +107,7 @@ func appResetFiles(args []string, stdout, stderr io.Writer) int {
 		for _, item := range plan.Items {
 			fmt.Fprintln(stdout, item.Path)
 		}
+		printAppRetainedCache(stdout, plan)
 		return 0
 	}
 	if running, err := resetAppRunning(); running || err != nil {
@@ -115,6 +116,7 @@ func appResetFiles(args []string, stdout, stderr io.Writer) int {
 	}
 	if len(plan.Items) == 0 {
 		fmt.Fprintln(stdout, "No ModelPlan files to remove. / 没有可删除的 ModelPlan 文件。")
+		printAppRetainedCache(stdout, plan)
 		return 0
 	}
 	if _, err := plan.Apply(resetClearDefaults); err != nil {
@@ -122,7 +124,14 @@ func appResetFiles(args []string, stdout, stderr io.Writer) int {
 		return exitErr
 	}
 	fmt.Fprintln(stdout, "ModelPlan files removed. / 已删除 ModelPlan 文件。")
+	printAppRetainedCache(stdout, plan)
 	return 0
+}
+
+func printAppRetainedCache(w io.Writer, plan cleanreset.Plan) {
+	if plan.OtherCache != "" {
+		fmt.Fprintln(w, "Default cache stays here / 默认缓存保留在这里："+plan.OtherCache)
+	}
 }
 
 // resetCmd names everything a reset removes, and removes it only after --confirm or the typed word.

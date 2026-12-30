@@ -82,7 +82,9 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       // An empty place (no subscription, no model, no further models) has no lamp at all.
       if (button.disabled && (id.startsWith('key-sub-') || id.startsWith('key-model-'))) continue;
       const partId = id + '-lamp';
-      if (button.getAttribute('aria-pressed') === 'true') list.push({ partId, state: 'orange' });
+      if (id === 'key-page-models' && c.screenPage === 3 && c.pages.models.wireframe) {
+        list.push({ partId, state: 'orange', breathing: false });
+      } else if (button.getAttribute('aria-pressed') === 'true') list.push({ partId, state: 'orange' });
       else if (button.dataset.running === 'true') list.push({ partId, state: 'white', breathing: c.root.dataset.reduceMotion !== 'true' && c.root.dataset.steadyLamp !== 'true' });
       else list.push({ partId, state: Number(button.dataset.unread) > 0 ? 'white' : 'off' });
     }
@@ -268,7 +270,9 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
         if (event.phase === 'committed' && range && (range !== c.range || c.tapeHome !== null) && available(c.buttons('te-range-key')[event.position])) c.act(range);
         return true;
       }
-      case 'key': if (c.active) press(event); return true;
+      case 'key':
+        if (c.active || event.key === 'w' && event.modifiers.includes('meta')) press(event);
+        return true;
       case 'lockedKeyHint': {
         // A printed tier is no part of its own: its line comes from the web dial's detent key.
         const button = parts.get(event.partId) ?? tierKeys.find((_, index) => tierPartId(index) === event.partId);

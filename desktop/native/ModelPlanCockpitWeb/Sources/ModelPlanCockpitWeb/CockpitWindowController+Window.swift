@@ -53,8 +53,11 @@ extension CockpitWindowController {
   }
   var usesTE: Bool { bundle.edition == "official" && appearance.skin.usesTE }
   func displayTheme(_ value: CockpitAppearance) -> CockpitAppearance.Theme {
+    Self.displayTheme(value, bundle: bundle)
+  }
+  static func displayTheme(_ value: CockpitAppearance, bundle: VerifiedCockpitBundle) -> CockpitAppearance.Theme {
     guard bundle.edition == "official", value.skin.usesTE else { return CockpitDayPolicy.resolve(value.theme) }
-    return value.skin.teTheme(systemIsDark: NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+    return value.skin.teTheme(systemIsDark: NSApplication.shared.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
   }
   private static func animateOpacity(of window: NSWindow, to alpha: CGFloat) {
     window.animator().alphaValue = alpha
@@ -91,7 +94,6 @@ extension CockpitWindowController {
       #endif
     }, done: { [weak self] in
       self?.activeArrival = nil
-      arrival.finished?()
       done()
     })
   }
@@ -247,7 +249,6 @@ extension CockpitWindowController {
       let destination: CGRect
       let duration: TimeInterval
       if let motion = activeArrival {
-        if arrival != nil { motion.plan.finished?() }
         destination = motion.destination
         duration = plan.duration * max(0.4, Double(1 - panel.alphaValue))
       } else {
@@ -262,8 +263,7 @@ extension CockpitWindowController {
         self.timing(self.transitionTiming.openStage("animation-complete"))
       }
     } else {
-      if let arrival { arrival.finished?() }
-      else if !arriving { panel.alphaValue = 1 }
+      if arrival == nil && !arriving { panel.alphaValue = 1 }
       bringToFront(panel)
     }
     timing(transitionTiming.openStage("window-visible"))

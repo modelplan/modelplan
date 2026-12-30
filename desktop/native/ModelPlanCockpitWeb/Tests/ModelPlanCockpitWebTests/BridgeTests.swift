@@ -586,6 +586,25 @@ final class BridgeTests: XCTestCase {
     XCTAssertThrowsError(try state.accept(action("all",6),source:source))
   }
 
+  func testOnlyVisibleNativeDeckCanDismissWithoutKeyFocus() throws {
+    let state = CockpitBridgeState(context: try context()), load = try ready(state)
+    func action(_ name: String) throws -> String {
+      var message = try object(reply(load, "action", 2, extra: ["action": name]))
+      message["requestId"] = UUID().uuidString
+      return try encode(message)
+    }
+    let close = try action("close")
+    _ = try state.setVisibility(.init(visible: false, occluded: false, key: false))
+    XCTAssertThrowsError(try state.accept(close, source: source, nativeDeck: true))
+    _ = try state.setVisibility(.init(visible: true, occluded: true, key: false))
+    XCTAssertThrowsError(try state.accept(close, source: source, nativeDeck: true))
+    _ = try state.setVisibility(.init(visible: true, occluded: false, key: false))
+    XCTAssertThrowsError(try state.accept(close, source: source))
+    XCTAssertThrowsError(try state.accept(action("openSettings"), source: source, nativeDeck: true))
+    XCTAssertEqual(try state.accept(close, source: source, nativeDeck: true), .action(.close))
+    XCTAssertThrowsError(try state.accept(close, source: source, nativeDeck: true))
+  }
+
   /// F05: while a clear blocks the page only a dismissal crosses the barrier (it carries no data), also from the view
   /// revision before the clear; a revision the host never sent, another page, any other action and a replay stay
   /// refused.

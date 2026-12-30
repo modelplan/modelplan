@@ -2,26 +2,24 @@
 import XCTest
 @testable import ModelPlanSettings
 
-/// D380 and owner 11-22: ZCode's own causes in the shared table (Dock card cause line, Settings row, first run).
+/// D380 and owner 11-22: ZCode's own causes (Dock card, Settings row, first run).
 @MainActor final class D380ZCodeCauseTests: XCTestCase {
     private let ownerLine = "无法自动读取 ZCode 登录 · 可粘贴智谱 / Z.ai 的 API key 读取额度"
 
     func testUnreadableZCodeStoreOffersThePastedKeyNeverABareNotSupported() throws {
+        let cause = ReaderCause.words("unsupported_login", tool: "zai")
+        XCTAssertEqual(cause.settingsLine(tool: "zai").chinese, ownerLine)
+        XCTAssertEqual(cause.reason.chinese + " · " + (cause.stepBesideReason?.chinese ?? ""), ownerLine, "the card has the same words on two lines")
+        XCTAssertFalse(ownerLine.contains("不支持"))
         for code in ["unsupported_login", "unknown_store_format"] {
-            let card = try XCTUnwrap(ReaderCauseTable.entry(code: code, tool: "zai", toolName: "GLM"))
-            XCTAssertEqual(card.reason.chinese, ownerLine)
-            XCTAssertEqual(card.action.chinese, "粘贴密钥…")
-            XCTAssertEqual(card.target, .openSettings)
-            let row = try XCTUnwrap(ReaderCauseTable.rowEntry(code: code, tool: "zai", toolName: "GLM", keyEntryAvailable: true))
-            XCTAssertEqual(row.reason.chinese, ownerLine)
+            let row = try XCTUnwrap(ReaderRowFix.entry(code: code, tool: "zai", toolName: "GLM", keyEntryAvailable: true))
             XCTAssertEqual(row.action.chinese, "粘贴密钥…")
             XCTAssertEqual(row.target, .addKey, "the action opens the D90 key field on the row")
-            XCTAssertEqual(ReaderCauseTable.rowEntry(code: code, tool: "zai", toolName: "GLM", keyEntryAvailable: false)?.target, .openSettings)
-            XCTAssertFalse(row.reason.chinese.contains("不支持"))
+            XCTAssertEqual(ReaderRowFix.entry(code: code, tool: "zai", toolName: "GLM", keyEntryAvailable: false)?.target, .openSettings)
         }
         XCTAssertEqual(SettingsScopeConsentView.blockLine(.unsupportedLogin, tool: "zai").chinese, ownerLine)
         // Other tools keep their own wording.
-        XCTAssertNotEqual(ReaderCauseTable.entry(code: "unsupported_login", tool: "claude")?.reason.chinese, ownerLine)
+        XCTAssertNotEqual(ReaderCause.words("unsupported_login", tool: "claude").settingsLine(tool: "claude").chinese, ownerLine)
     }
     func testKeyConsoleLinksByRegion() {
         XCTAssertEqual(ReaderKeyRegion.global.keyConsoleURL.host, "z.ai")
@@ -29,10 +27,10 @@ import XCTest
     }
     func testKeychainCausesSayAlwaysAllowAndAllowReading() throws {
         for code in ["keychain_unset", "keychain_denied", "keychain_canceled", "keychain_confirmation_needed", "keychain_unavailable"] {
-            let card = try XCTUnwrap(ReaderCauseTable.entry(code: code, tool: "zai"), code)
-            XCTAssertTrue(card.action.english.contains("Always Allow"), code)
-            XCTAssertTrue(card.action.chinese.contains("始终允许"), code)
-            XCTAssertEqual(ReaderCauseTable.rowEntry(code: code, tool: "zai", keyEntryAvailable: true)?.target, .allowKeychain, code)
+            let step = try XCTUnwrap(ReaderCause.words(code, tool: "zai").nextStep, code)
+            XCTAssertTrue(step.english.contains("Always Allow"), code)
+            XCTAssertTrue(step.chinese.contains("始终允许"), code)
+            XCTAssertEqual(ReaderRowFix.entry(code: code, tool: "zai", keyEntryAvailable: true)?.target, .allowKeychain, code)
         }
         XCTAssertTrue(SettingsScopeConsentView.zcodeKeychainLine.english.contains("Always Allow"))
     }

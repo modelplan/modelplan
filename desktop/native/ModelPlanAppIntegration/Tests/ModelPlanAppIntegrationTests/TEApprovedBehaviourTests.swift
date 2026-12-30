@@ -33,6 +33,30 @@ import XCTest
         XCTAssertTrue(deck.input.knob.reduceMotion)
     }
 
+    func testDeckContrastFollowsEitherSettingAndClearsWhenBothAreOff() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("deck-contrast-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: root)
+        let owner = CockpitConsoleOwner(bundle: root, settingsStore: store)
+        let settings = SettingsApplicationCoordinator(store: store) { owner.applySettingsAppearance($0) }
+        await settings.reload()
+        XCTAssertFalse(owner.appearance.teContrast)
+        var system = SettingsEnvironment()
+        system.increaseContrast = true
+        settings.update(environment: system)
+        XCTAssertTrue(owner.appearance.teContrast)
+        _ = try await store.update { $0.te.contrast = true }
+        await settings.reload()
+        XCTAssertTrue(owner.appearance.teContrast)
+        system.increaseContrast = false
+        settings.update(environment: system)
+        XCTAssertTrue(owner.appearance.teContrast)
+        _ = try await store.update { $0.te.contrast = false }
+        await settings.reload()
+        XCTAssertFalse(owner.appearance.teContrast)
+    }
+
     func testSteadyLampChoiceReachesTheCockpitAppearance() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("steady-lamp-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

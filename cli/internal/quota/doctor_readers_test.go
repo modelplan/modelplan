@@ -568,12 +568,23 @@ func TestDoctorReadersOpenCodeStoreCacheOnly(t *testing.T) {
 			if reads != 0 || copies != 0 || probes != 0 {
 				t.Errorf("cache-only doctor: %d key reads, %d database copies, %d store probes", reads, copies, probes)
 			}
-			if row.State != "ok" || row.Windows == 0 {
-				t.Fatalf("cached reading: %+v", row)
+			if row.Routes[1].Presence != "unknown" || row.State == "ok" || row.Windows == 0 {
+				t.Fatalf("unverified store reading: %+v", row)
 			}
 			reads, copies, probes = 0, 0, 0
 			if !hasOpenCodeGoAccount(Read(p, now)) || reads == 0 || copies == 0 || probes == 0 {
 				t.Fatal("quota report must verify the cached reading against the OpenCode store")
+			}
+			// The store survives sign-out. Doctor cannot distinguish the two
+			// states without opening the database.
+			removeOpenCodeGoEntry(t)
+			reads, copies, probes = 0, 0, 0
+			row = diagnosticRow(t, ReaderDiagnostics(p, now), "opencodego")
+			if reads != 0 || copies != 0 || probes != 0 || row.Routes[1].Presence != "unknown" || row.State == "ok" {
+				t.Fatalf("removed key: %+v, reads=%d copies=%d probes=%d", row, reads, copies, probes)
+			}
+			if hasOpenCodeGoAccount(Read(p, now)) {
+				t.Fatal("quota report retained a removed key's reading")
 			}
 		})
 	}

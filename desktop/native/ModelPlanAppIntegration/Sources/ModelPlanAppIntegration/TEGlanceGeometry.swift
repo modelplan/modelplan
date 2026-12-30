@@ -125,15 +125,3 @@ enum TEGlancePlate {
         context.restoreGState()
     }
 }
-
-@MainActor func applyCardMetal(to style: inout DockCardStyle, dark: Bool, radius: CGFloat) {
-    let metal = TEAluminium.finish(dark: dark)
-    style.aluminiumDark = dark
-    style.plateRadius = radius
-    style.background = metal.middle
-    style.seam = metal.rim
-    style.window = metal.glass
-    style.windowSeam = nil
-    // The glass sits 1.5 inside the plate, so the metal rim stays unbroken round each corner.
-    style.windowRadius = max(0, radius - 1.5)
-}
