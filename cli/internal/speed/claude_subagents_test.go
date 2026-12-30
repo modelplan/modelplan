@@ -328,6 +328,38 @@ func TestSubagentLogGrowsWithoutItsTranscript(t *testing.T) {
 	})
 }
 
+// Only the main session's transcript is left. A progress record marked as a side record is a subagent's too;
+// any other side record there is not.
+func TestSideRecordsOfTheTranscriptAlone(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		progress bool
+	}{{"progress record", true}, {"no progress record", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := newSubagentLogs(t)
+			seedPerf(t, l.cache, copiesNow.Add(-2*time.Hour))
+			l.write(l.main, copiesNow, agentRow{id: "msg_1", request: "r1", input: 100, output: 50},
+				agentRow{side: true, id: "msg_2", request: "r2", input: 100, output: 7, progress: tc.progress})
+			l.observe(copiesNow)
+			_, _, sessions := accountingRowsBySession(l.cache)
+			found := 0
+			for _, responses := range sessions {
+				for _, r := range responses {
+					if r.Buckets.Output != 7 {
+						continue
+					}
+					if found++; r.agent != tc.progress {
+						t.Errorf("agent %t, want %t", r.agent, tc.progress)
+					}
+				}
+			}
+			if found != 1 {
+				t.Errorf("counted %d times: %+v", found, sessions)
+			}
+		})
+	}
+}
+
 // Imported subagents' usage grows with the imported range, never by importing again, and goes with
 // "Remove imported history".
 func TestImportOfSubagentsIsRepeatable(t *testing.T) {

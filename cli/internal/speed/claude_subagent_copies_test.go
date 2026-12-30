@@ -24,7 +24,7 @@ type agentRow struct {
 	at          int // seconds after 11:00
 	input       int
 	output      int
-	progress    bool // the main session's progress record of a subagent's response
+	progress    bool // the main session's progress record of a subagent's response; side marks the message in it
 }
 
 func (r agentRow) line() string {
@@ -35,6 +35,9 @@ func (r agentRow) line() string {
 	}
 	message := fmt.Sprintf(`"timestamp":%q,%s"message":{"id":%q,"model":"claude-fixture","usage":{"input_tokens":%d,"output_tokens":%d}}`, at, request, r.id, r.input, r.output)
 	if r.progress {
+		if r.side {
+			message = `"isSidechain":true,` + message
+		}
 		return fmt.Sprintf(`{"type":"progress","timestamp":%q,"sessionId":%q,"data":{"type":"agent_progress","message":{"type":"assistant",%s}}}`, at, r.session, message)
 	}
 	return fmt.Sprintf(`{"type":"assistant","isSidechain":%t,"sessionId":%q,%s}`, r.side, r.session, message)

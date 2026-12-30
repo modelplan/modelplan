@@ -203,9 +203,6 @@ func messageResponses(records []*countedRecord) []countedRecord {
 					index = newSideIndex(sides)
 				}
 				r.startedBy(index.copies(s.records))
-				if r.transcript == "" {
-					r.transcript = r.file // a progress record stands in its session's own transcript
-				}
 			}
 			out = append(out, r)
 		}
@@ -270,6 +267,9 @@ func (r *countedRecord) startedBy(copies []*countedRecord) {
 	}
 	if r.Account == "" && seen != nil {
 		r.Account = seen.Account
+	}
+	if r.transcript == "" && r.Progress {
+		r.transcript = r.file // a progress record stands in its session's own transcript
 	}
 }
 
