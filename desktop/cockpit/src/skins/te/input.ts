@@ -32,16 +32,21 @@ function crossesKnobCentre(from: KnobPoint, to: KnobPoint) {
 
 const navigationKeys = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', ' ', 'Enter']);
 
-// Only a user action consumes the opening batch. Host clears and privacy changes bypass this path.
-export function closeAlerts(c: TE) {
+// Keep an empty batch while the Deck closes so repaints cannot capture later arrivals.
+function acknowledgeAlerts(c: TE) {
   if (!c.alerts) return;
   const ids = c.openedAlertIDs ?? [];
-  c.alerts = false;
-  c.openedAlertIDs = null;
+  c.openedAlertIDs = [];
   const records = ids.filter(id => id.length === 32);
   if (records.length) c.actions.acknowledgeUnread(records);
   const offer = c.appearance.teUpdateReminder;
   if (offer && !c.appearance.teUpdateRead && ids.includes(offer)) c.actions.action('teAcknowledgeUpdate', offer);
+}
+
+export function closeAlerts(c: TE) {
+  acknowledgeAlerts(c);
+  c.alerts = false;
+  c.openedAlertIDs = null;
 }
 
 export function select(c: TE, index: number) {
@@ -141,10 +146,7 @@ export function act(c: TE, action: string, button?: HTMLElement) {
   const previousPage = c.screenPage, previousScope = c.scope, previousRange = c.range, previousWireframe = c.pages.models.wireframe;
   if (action === 'close') {
     if (c.root.dataset.tourStep === undefined) {
-      if (c.alerts) {
-        closeAlerts(c);
-        c.refresh();
-      }
+      acknowledgeAlerts(c);
       moveForm(c, false);
     }
     return;

@@ -76,6 +76,7 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture2487Usage() async throws { try await edgeCaptures("usage") }
     func testHostedDesignCapture2487Settings() async throws { try await edgeCaptures("settings") }
     func testHostedDesignCapture2487Alerts() async throws { try await edgeCaptures("alerts") }
+    func testHostedDesignCapture4210Alerts() async throws { try await edgeCaptures("half-read") }
     func testHostedDesignCapture2487Deck() async throws { try await edgeCaptures("deck") }
     func testHostedDesignCapture3857MonthStrip() async throws { try await edgeCaptures("month-strip") }
     func testHostedDesignCapture4142DateReset() async throws { try await edgeCaptures("date-reset") }
@@ -111,7 +112,18 @@ extension G1SettingsJourneys {
             let locales = area == "no-usage-source" ? ["zh-CN"] : area == "deck-light" ? ["en-US"] : ["en-US", "zh-CN"]
             for locale in locales {
                 let suffix = "\(finish)-\(locale)"
-                if area == "date-reset" {
+                if area == "half-read" {
+                    // Give each picture its own Deck. A missing detail in one must not
+                    // prevent the other finishes, languages or the closed list from being saved.
+                    let pictures = locale == "en-US" ? ["alerts-half-read", "deck-half-read"] : ["alerts-half-read"]
+                    for name in pictures {
+                        do {
+                            images += try await edgeDeck(capture, area: name, suffix: suffix, locale: locale, dark: dark)
+                        } catch {
+                            XCTFail("\(name)-\(suffix).png: \(error)")
+                        }
+                    }
+                } else if area == "date-reset" {
                     for variant in ["date-reset-today", "date-reset-tomorrow", "date-reset-today-quiet", "date-reset-today-30d"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
@@ -613,7 +625,7 @@ extension G1SettingsJourneys {
         let dateReset = area.hasPrefix("date-reset-")
         let now = dateReset ? try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 10))) : Date()
         let clock = ISO8601DateFormatter().string(from: now)
-        let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread",
+        let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread", "deck-half-read": "alerts-half-read",
                      "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed", "deck-light": "deck"][area] ?? area
         let quota = area.hasPrefix("kiro-") || area.hasPrefix("mcp-") || area.hasPrefix("unread-")
         let review = area.hasPrefix("quota-all-") || area.hasPrefix("quota-payg-") || area.hasPrefix("rows-")
@@ -721,6 +733,21 @@ extension G1SettingsJourneys {
         func waitCounts(_ state: String) async throws { try await edgeWaitCounts(state, in: web) }
         var images: [[String: Any]] = []
         switch area {
+        case "alerts-half-read", "deck-half-read":
+            let key = "document.querySelector('[data-role=te-alert]')"
+            let list = "document.querySelector('[data-role=te-reminder-list]')"
+            try await waitDOM("\(key)?.dataset.unread === '0' && \(key)?.getAttribute('aria-pressed') === 'false'")
+            try await waitDOM("!!document.querySelector('[data-role=quota-value][data-remaining=\"50\"]')")
+            if area == "alerts-half-read" {
+                try await press("key-alert")
+                let count = locale == "en-US" ? "All read" : "全部已读"
+                try await waitDOM("\(list)?.querySelector('.te-unread-count')?.textContent === '\(count)'")
+                try await waitDOM("\(list)?.querySelectorAll('li').length === 1 && " +
+                    "\(list)?.querySelector('li[data-unread=false][data-forecast=false]')?.textContent.includes('50%')")
+            } else {
+                try await waitDOM("!\(list)")
+            }
+            images.append(try await image(area))
         case "date-reset-today", "date-reset-tomorrow", "date-reset-today-quiet", "date-reset-today-30d":
             let quiet = area == "date-reset-today-quiet"
             let monthly = area == "date-reset-today-30d"

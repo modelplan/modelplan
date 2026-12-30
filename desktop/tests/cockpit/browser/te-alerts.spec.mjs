@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
+import { teEdgeFixture } from '../te-edge-fixture.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 
 const now = new Date('2026-11-04T12:30:00Z');
@@ -560,7 +561,7 @@ test('#4206 following a later arrival reads only the opening batch', async ({ pa
   await expect(key).toHaveAttribute('data-unread', '1');
 });
 
-for (const route of ['key', 'page', 'tool', 'Esc', 'Back', 'Close', 'All', 'Retry', 'Settings']) {
+for (const route of ['key', 'page', 'tool', 'Esc', 'Back', 'All', 'Retry', 'Settings']) {
   test('#4206 deliberate close by ' + route, async ({ page }) => {
     const data = reminderFixture();
     if (route === 'Retry' || route === 'Settings') {
@@ -580,7 +581,6 @@ for (const route of ['key', 'page', 'tool', 'Esc', 'Back', 'Close', 'All', 'Retr
     if (route === 'page') await page.locator('[data-role=te-page-key]').nth(1).press('Enter');
     if (route === 'tool') await page.locator('[data-role=te-subscription]').first().press('Enter');
     if (route === 'Esc') await page.keyboard.press('Escape');
-    if (route === 'Close') await page.locator('[data-role=te-close]').press('Enter');
     if (route === 'Back') {
       await page.locator('[data-unread-id="' + weeklyID + '"]').click();
       await page.locator('[data-back]').click();
@@ -594,19 +594,56 @@ for (const route of ['key', 'page', 'tool', 'Esc', 'Back', 'Close', 'All', 'Retr
   });
 }
 
-test('#4206 a 50 percent quota stays listed and read', async ({ page }) => {
-  const data = reminderFixture();
-  data.projection.rows[0].accounts[0].windows[0].remainingPercent = 50;
-  data.projection.unread.records = [];
-  await openReminders(page, data);
-  const key = reminderKey(page);
-  await expect(key).toHaveAttribute('data-unread', '0');
-  await expect(key.locator('.te-reminder-lamp')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0.1)');
-  await key.press('Enter');
-  const list = page.locator('[data-role=te-reminder-list]');
-  await expect(list).toContainText('Codex');
-  await expect(list.locator('[data-unread=true]')).toHaveCount(0);
-});
+for (const route of ['Close', 'Cmd-W', 'Esc', 'collapse']) {
+  test('#4210 Reminders during ' + route, async ({ page }) => {
+    const data = reminderFixture();
+    const receive = await openReminders(page, data);
+    const key = reminderKey(page);
+    const list = page.locator('[data-role=te-reminder-list]');
+    await key.press('Enter');
+    await expect(list).toBeVisible();
+    if (route === 'Close') await page.locator('[data-role=te-close]').press('Enter');
+    if (route === 'Cmd-W') await page.keyboard.press('Meta+w');
+    if (route === 'Esc') await page.keyboard.press('Escape');
+    if (route === 'collapse') await key.press('Enter');
+    const closing = route === 'Close' || route === 'Cmd-W';
+    const batch = [[weeklyID]];
+    expect((await acks(page)).map(message => message.ids)).toEqual(batch);
+    await expect(key).toHaveAttribute('aria-pressed', String(closing));
+    // Simulate a repaint during the fade, with a new reminder replacing the old one.
+    data.projection.unread.records[0].id = dailyID;
+    expect(await receive('display', { data })).toBe(true);
+    if (closing) {
+      await expect(list).toBeVisible();
+      await expect(list.locator('[data-unread-id="' + dailyID + '"]')).toBeVisible();
+    } else {
+      await expect(list).toHaveCount(0);
+    }
+    expect(await receive('clear', { viewRevision: '4', dismissed: true })).toBe(true);
+    await expect(list).toHaveCount(0);
+    expect((await acks(page)).map(message => message.ids)).toEqual(batch);
+  });
+}
+
+for (const locale of ['en', 'zh-CN']) {
+  test('#4210 the half quota is listed as read in ' + locale, async ({ page }) => {
+    const data = teEdgeFixture('alerts-half-read', now.toISOString());
+    const receive = await openReminders(page, data);
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    const key = reminderKey(page);
+    await expect(key).toHaveAttribute('data-unread', '0');
+    await expect(key.locator('.te-reminder-lamp')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0.1)');
+    await expect(page.locator('[data-role=quota-value][data-remaining="50"]')).toBeVisible();
+    await key.press('Enter');
+    const list = page.locator('[data-role=te-reminder-list]');
+    await expect(list.locator('.te-unread-count')).toHaveText(locale === 'en' ? 'All read' : '全部已读');
+    await expect(list.locator('li')).toHaveCount(1);
+    await expect(list.locator('li[data-unread=false][data-forecast=false]')).toContainText(/Codex.*50%/);
+    await key.press('Enter');
+    await expect(key).toHaveAttribute('data-unread', '0');
+    expect(await acks(page)).toEqual([]);
+  });
+}
 
 test('#4206 a user dismissal reads the opening batch before the host clears the Deck', async ({ page }) => {
   const data = reminderFixture();
