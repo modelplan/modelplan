@@ -184,7 +184,7 @@ test("#3163: a read that does not answer is given up after 5 s", async () => {
 });
 
 // The plan itself, run as the workflow runs it, against an invented GitHub and a temporary repository.
-async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSettings/Sources/A.swift", stack, duplicate }) {
+async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSettings/Sources/A.swift", stack, duplicate, ready, legacy }) {
   const dir = mkdtempSync(path.join(tmpdir(), "mac-lane-"));
   const asked = [];
   let upper, parent, membership, previous;
@@ -196,18 +196,25 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
     if (req.url === "/repos/o/r/stacks?pull_request=3037&per_page=100")
       return stack.unreadable ? send(403, {}) : send(200, stack.undeclared ? [] : [membership]);
     if (req.url === "/repos/o/r/pulls?state=open&per_page=100") return send(200, membership?.pull_requests ?? [parent, upper]);
+    if (req.url === "/graphql") return send(200, { data: { repository: { pullRequest: {
+      headRefOid: upper.head.sha, body: upper.body, lastEditedAt: null,
+    } } } });
     if (req.url.startsWith("/repos/o/r/actions/workflows/")) {
       const runs = previous ? [previous] : [];
-      if (duplicate && previous) runs.push({ ...previous, id: 91, event: "workflow_dispatch",
+      if ((duplicate || ready) && previous) runs.push({ ...previous, id: 91, event: duplicate ? "workflow_dispatch" : "pull_request",
         status: "in_progress", conclusion: null, created_at: "2026-12-30T01:01:00Z" });
       return send(200, { workflow_runs: runs });
     }
     if (req.url === "/repos/o/r/actions/runs/10/jobs?filter=all&per_page=100") return send(200, { jobs: [{
       name: "mac / build", status: "completed", conclusion: "success", run_attempt: 1,
       completed_at: "2026-12-30T01:20:00Z",
-      steps: [`Mac comparison base ${previous.base}`, `Mac request ${previous.request}`, "Build",
-        ...(duplicate ? [`Mac capture request ${previous.request.split("-")[1]}`, "Say what the captures gave"] : [])
-      ].map(name => ({ name, conclusion: "success" })),
+      steps: ["Check that this is still the pull request's head", `Mac comparison base ${previous.base}`,
+        ...(!legacy ? [`Mac request ${previous.request}`] : []),
+        ...(previous.captures ? ["Read the Design-captures declaration"] : []),
+        ...(previous.captures && !legacy ? [`Mac capture request ${previous.request.split("-")[1]}`] : []),
+        "Build", ...(previous.captures ? ["Capture the declared scenarios",
+          ...(!duplicate ? ["The captures are made and kept"] : []), "Say what the captures gave"] : [])
+      ].map(name => ({ name, conclusion: "success", started_at: "2026-12-30T01:02:00Z" })),
     }, ...(duplicate ? [{ name: "design captures (report only)", id: 101, status: "completed",
       conclusion: "failure", run_attempt: 1, completed_at: "2026-12-30T01:21:00Z" }] : [])] });
     send(404, {});
@@ -245,6 +252,10 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
     git("commit", "-qm", "head");
     upper = pull(3037, "upper", parent?.head ?? main);
     upper.labels = labels.map((name) => ({ name }));
+    if (ready) {
+      upper.draft = true;
+      upper.body = labels.includes("pictures") ? "Design-captures: settings-general" : "Visual-change: none";
+    }
     const sha = upper.head.sha;
     if (stack && !stack.undeclared) {
       parent.stack = upper.stack = { number: 1 };
@@ -269,14 +280,17 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
       await promisify(execFile)(process.execPath, [fileURLToPath(new URL("../mac-compile/pr.mjs", import.meta.url))], { cwd: dir, env, timeout: 30_000 });
       return readFileSync(output, "utf8");
     };
+    if (ready && !labels.includes("pictures")) env.EVENT = "workflow_dispatch";
     const initial = await plan();
-    if (stack?.retarget || stack?.rewind || duplicate) {
+    if (stack?.retarget || stack?.rewind || duplicate || ready) {
       previous = { id: 10, path: ".github/workflows/mac-compile-pr.yml", head_sha: sha,
         head_repository: repo, display_title: `mac pr #3037 @ ${sha}`, base: /^base=(.*)$/m.exec(initial)[1],
-        request: /^request=(.*)$/m.exec(initial)[1], status: "completed", conclusion: "success",
-        event: "pull_request", run_attempt: 1, created_at: "2026-12-30T01:00:00Z" };
-      if (duplicate) {
-        env.EVENT = "workflow_dispatch";
+        request: legacy ? undefined : /^request=(.*)$/m.exec(initial)[1], captures: /^captures=true$/m.test(initial),
+        status: "completed", conclusion: "success",
+        event: env.EVENT, run_attempt: 1, created_at: "2026-12-30T01:00:00Z" };
+      if (duplicate || ready) {
+        env.EVENT = duplicate ? "workflow_dispatch" : "pull_request";
+        upper.draft = false;
         asked.length = 0;
       } else if (stack.retarget) {
         parent.state = "closed";
@@ -302,6 +316,22 @@ test("#3393: only the upper layer's changes decide whether the plan asks for a M
   assert.deepEqual(docs.asked, []);
   const native = await runPlan(options);
   assert.match(native.output, /^mac=true$/m);
+});
+
+test("#4220: ready_for_review keeps the green build and takes no lane across rollout", async () => {
+  for (const legacy of [true, false]) {
+    for (const captures of [false, true]) {
+      const labels = captures ? ["pictures"] : [];
+      const { initial, output, summary, asked } = await runPlan({ ready: true, legacy, labels, lanes: [0, 0, 0, 0] });
+      assert.match(initial, /^mac=true$/m);
+      assert.ok(initial.includes(`captures=${captures}\n`));
+      assert.match(output, /^mac=false$/m);
+      assert.match(output, /^lane=$/m);
+      assert.deepEqual(asked, []);
+      assert.match(summary, /run 10 already did this job/);
+      if (captures) assert.match(summary, /Design captures: made and kept/);
+    }
+  }
 });
 
 test("#4215: a duplicate dispatch links the partial report and takes no Mac lane", async () => {

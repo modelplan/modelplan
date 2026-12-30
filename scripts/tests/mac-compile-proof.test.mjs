@@ -28,7 +28,7 @@ const verdictStep = { name: "Publish the compile verdict", conclusion: "success"
 const build = (conclusion = "success", { base = mainBase, steps = [], proof = request, ...over } = {}) => ({
   name: "mac / build", status: "completed", conclusion, run_attempt: 1,
   steps: [{ name: R.MAC_HEAD_CHECK_STEP, conclusion: "success" }, { name: `Mac comparison base ${base}`, conclusion: "success" },
-    recorded(`Mac request ${proof}`), { name: "Build", conclusion: "success" }, verdictStep, ...steps], ...over,
+    ...(proof ? [recorded(`Mac request ${proof}`)] : []), { name: "Build", conclusion: "success" }, verdictStep, ...steps], ...over,
 });
 const evaluate = ({ files = ["desktop/native/Package.swift"], runs = [ci, macRun(10)], statuses = [status(10)], reviews = [], macBuild = { job: build() }, body = "", listed, macBase = OLD, base = pr().base } = {}) =>
   R.evaluatePr({ pr: pr({ body, base }), conf, runs, statuses, reviews, macBuild, macBase, verifiedEdge: () => false,
@@ -81,7 +81,7 @@ test("#4129: reuse and admission require the hosted Deck light v1 result on the 
   // A green owner status alone supplies no hosted job for this head and comparison.
   const ownerOnly = { get: async () => ({ workflow_runs: [] }), all: async () => [] };
   for (const path of [source, tests]) {
-    assert.equal(await reused(ownerOnly, REPO, 7, H, "99", false, "pull_request", "1", mainBase, [path]), null);
+    assert.equal(await reused(ownerOnly, REPO, 7, H, "99", false, "pull_request", "1", mainBase, [path], request), null);
     const prResult = evaluate({ files: [path], runs: [ci], statuses: [status(99)], macBuild: null });
     assert.equal(prResult.state, R.PENDING);
     assert.equal(R.evaluateGroup({ steps: [{ pr: 7, sha: H, prResult, mergeProof: { ok: true } }], queueRuns }).state, R.FAILURE);
@@ -116,9 +116,10 @@ test("#4129: reuse and admission require the hosted Deck light v1 result on the 
     const macBuild = await R.newestMacBuild([next], gh.all);
     assert.equal(evaluate({ files: [source], macBuild }).state, newer.status === "completed" ? R.FAILURE : R.PENDING);
   }
-  const legacy = hosted({ steps: [{ name: "Tests of the touched packages, the test-only-SPI ones included", conclusion: "success" }] });
+  const legacy = hosted({ proof: null, steps: [{ name: "Tests of the touched packages, the test-only-SPI ones included", conclusion: "success" }] });
   const oldRun = { get: async () => ({ workflow_runs: [macRun(10)] }), all: async () => [legacy] };
   assert.equal((await reused(oldRun, REPO, 7, H, "99", false, "pull_request", "1", mainBase, ["desktop/native/Package.swift"], request)).id, 10);
+  await check(macRun(10), hosted({ proof: null }), true);
   await check(macRun(10), legacy, false);
   await check(macRun(10, { event: "workflow_dispatch" }), legacy, false);
   await check(macRun(10, { event: "workflow_dispatch" }), good, true);
@@ -130,7 +131,7 @@ test("#4129: reuse and admission require the hosted Deck light v1 result on the 
       ? { ...s, conclusion: "failure" } : s) };
     const run = macRun(10, { conclusion: "failure" });
     const gh = { get: async () => ({ workflow_runs: [run] }), all: async () => [failed] };
-    await assert.rejects(doneBy(gh, REPO, 7, H, "99", false, mainBase, false, [source], request), /has not succeeded/);
+    await assert.rejects(doneBy(gh, REPO, 7, H, "99", false, mainBase, false, [source], request, "pull_request"), /has not succeeded/);
     const prResult = evaluate({ files: [source], macBuild: { run, job: failed } });
     assert.equal(prResult.state, R.FAILURE);
     assert.equal(R.evaluateGroup({ steps: [{ pr: 7, sha: H, prResult, mergeProof: { ok: true } }], queueRuns }).state, R.FAILURE);
@@ -255,16 +256,80 @@ test("point 7: one head, one Mac job, whichever of its two events came first", a
 
 const dispatch = "workflow_dispatch";
 const time = second => `2026-12-30T02:19:${second}Z`;
+const declaration = "Design-captures: a, b";
+const readDeclaration = { ...recorded("Read the Design-captures declaration"), started_at: time("08") };
+const unchanged = { headRefOid: H, body: declaration, lastEditedAt: null };
+const bodyHistory = pullRequest => async () => ({ repository: { pullRequest } });
+
+test("#4220: ready_for_review retains the exact build for PR and merge group admission", async () => {
+  const queueRuns = R.QUEUE_WORKFLOWS.map(path => ({ ...ci, path, workflow_id: path, event: "merge_group",
+    head_branch: `gh-readonly-queue/main/pr-7-${OLD}`, pull_requests: [] }));
+  for (const legacy of [true, false]) {
+    for (const captures of [false, true]) {
+      const proof = captures ? pictures : request;
+      const steps = captures ? [readDeclaration, ...(legacy ? [recorded(CAPTURES_TRIED_STEP)] : captureSteps),
+        recorded(CAPTURES_DONE_STEP)] : [];
+      const job = build("success", { proof: legacy ? null : proof, steps });
+      const runs = [macRun(99), macRun(10)];
+      const gh = {
+        get: async () => ({ workflow_runs: runs }),
+        all: async path => path.includes("/99/") ? [{ name: "mac / build", conclusion: "skipped" }] : [job],
+        graphql: bodyHistory(unchanged),
+      };
+      const reusedBuild = await reused(gh, REPO, 7, H, "99", captures, "pull_request", "1", mainBase, [], proof);
+      assert.equal(reusedBuild?.id, 10);
+      if (captures) assert.equal(reusedBuild.made, true);
+      const macBuild = await R.newestMacBuild(runs, run => gh.all(`/runs/${run.id}/jobs`));
+      assert.equal(macBuild.run.id, 10);
+      const result = evaluate({ runs: [ci, ...runs], macBuild, body: captures ? declaration : "" });
+      assert.equal(result.state, R.SUCCESS, result.why);
+      const group = R.evaluateGroup({ steps: [{ pr: 7, sha: H, prResult: result, mergeProof: { ok: true } }], queueRuns });
+      assert.equal(group.state, R.SUCCESS, group.why);
+    }
+  }
+});
+
 function overlap({ first = "pull_request", second = dispatch, asked = time("10"), attempt = "1",
-  prior = {}, job = build(), proof = request, base = mainBase, extra = [], jobs = [] } = {}) {
+  prior = {}, job = build(), proof = request, base = mainBase, extra = [], jobs = [], live = unchanged } = {}) {
   const previous = macRun(10, { event: first, created_at: time("05"), updated_at: time("50"), ...prior });
   const current = macRun(99, { event: second, created_at: asked, run_started_at: time("45"), status: "in_progress", conclusion: null });
   const gh = {
+    graphql: bodyHistory(live),
     get: async () => ({ workflow_runs: [current, previous, ...extra] }),
     all: async path => path.includes("/10/") ? [{ completed_at: time("30"), ...job }, ...jobs] : [build()],
   };
   return reused(gh, REPO, 7, H, "99", proof !== request, second, attempt, base, [], proof);
 }
+
+test("#4220: legacy proof is for PR events only, with no reuse past a failure or a corrected declaration", async () => {
+  const old = build("success", { proof: null });
+  const partial = build("success", { proof: null, steps: [readDeclaration, recorded(CAPTURES_TRIED_STEP)] });
+  for (const job of [old, partial]) {
+    const proof = job === old ? request : pictures;
+    assert.equal(await overlap({ first: dispatch, job, proof }), null, "two manual requests");
+    assert.equal(await overlap({ job, proof }), null, "a manual request after a PR event");
+    for (const conclusion of ["failure", "cancelled"]) {
+      await assert.rejects(overlap({ second: "pull_request", proof, job: { ...job, conclusion },
+        prior: { conclusion }, extra: [macRun(5)] }), /run 10 .*has not succeeded/);
+    }
+  }
+  const ready = { second: "pull_request", job: partial, proof: pictures };
+  assert.deepEqual(await overlap(ready), { id: 10, made: false });
+  const report = { id: 101, name: "design captures (report only)", run_attempt: 1, conclusion: "failure" };
+  assert.deepEqual(await overlap({ ...ready, jobs: [report] }), { id: 10, made: false, reportId: 101 });
+  assert.equal(await overlap({ ...ready, jobs: [{ ...report, conclusion: "success" }] }), null);
+  assert.deepEqual(await overlap({ ...ready, live: { ...unchanged, lastEditedAt: time("07") } }), { id: 10, made: false });
+  assert.equal(await overlap({ ...ready, live: { ...unchanged, lastEditedAt: time("12") } }), null);
+  assert.equal(await overlap({ ...ready, live: { ...unchanged, lastEditedAt: time("08") } }), null);
+  assert.equal(await overlap({ ...ready, live: null }), null);
+  assert.equal(await overlap({ ...ready, live: { ...unchanged, headRefOid: OLD } }), null);
+  assert.equal(await overlap({ ...ready, job: build("success", { proof: null, steps: [recorded(CAPTURES_TRIED_STEP)] }) }), null);
+  assert.equal(await overlap({ ...ready, live: { ...unchanged, body: "Design-captures: c" } }), null);
+  assert.equal(await overlap({ ...ready, job: old }), null, "new captures");
+  assert.equal(await overlap({ ...ready, base: `parent:${OLD}` }), null);
+  assert.equal(await overlap({ ...ready, job: build("success", { proof: null, steps: [recorded("Mac request ")] }) }), null);
+  assert.equal(await overlap({ ...ready, job: build("success", { proof: null, steps: captureSteps }) }), null);
+});
 
 test("#4215: submission during the first run counts even when the plan starts much later", async () => {
   for (const [first, second] of [["pull_request", dispatch], [dispatch, "pull_request"], [dispatch, dispatch]]) {

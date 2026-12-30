@@ -921,8 +921,11 @@ runs the pull request's own definition, with no secret and no self-hosted runner
    configurations, and always `desktop/native` and `ModelPlanAppIntegration`, which share one scratch. A run that did
    nothing is passed over, and nothing older than a build that did not succeed is reused. When the newest build of the
    head failed, was stopped or still runs, such a later event builds nothing and its run is red.
-   Reuse requires the same pull request, head, comparison kind and SHA, package plan and capture request. The Mac job
-   records the declaration it reads, since the body can change while it waits. For a hand start, Actions must show that
+   Reuse requires the same pull request, head and comparison kind and SHA. New jobs record the package plan and
+   capture request, including the declaration the Mac reads after waiting. Pull request events such as
+   `ready_for_review` can still use an eligible build from before those records existed. For old captures the planner
+   checks that the declaration was read and the body has had no edits since then. A hand start requires the new records
+   and Actions must show that
    the request was created before the previous run's last job finished. A tie, missing evidence or a later hand start
    builds again. A duplicate links the original capture report and any partial pictures in the plan summary.
    To turn such a red run green, re-run that run once the run

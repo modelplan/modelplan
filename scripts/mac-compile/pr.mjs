@@ -153,6 +153,26 @@ function recorded(job, prefix, value) {
   return steps.length === 1 && steps[0].name === prefix + value && steps[0].conclusion === "success";
 }
 
+// Old jobs read the body but did not record a digest. A ready transition
+// changes updated_at, so check the last content edit against the actual read.
+async function unchangedDeclaration(gh, repo, number, sha, job, digest) {
+  const read = job.steps.find(s => s.name === "Read the Design-captures declaration");
+  if (read?.conclusion !== "success" || !Number.isFinite(Date.parse(read.started_at))) return false;
+  const [owner, name] = repo.split("/");
+  try {
+    const { repository } = await gh.graphql(`query ($owner: String!, $name: String!, $number: Int!) {
+      repository(owner: $owner, name: $name) {
+        pullRequest(number: $number) { headRefOid body lastEditedAt }
+      }
+    }`, { owner, name, number });
+    const pr = repository?.pullRequest;
+    return pr?.headRefOid === sha && typeof pr.body === "string" && captureRequest(pr.body) === digest &&
+      (pr.lastEditedAt === null || Date.parse(pr.lastEditedAt) < Date.parse(read.started_at));
+  } catch {
+    return false;
+  }
+}
+
 // The first build decides. Even a different request or an unproven comparison
 // ends the search, so an older green build cannot hide a newer failure.
 export async function doneBy(gh, repo, number, sha, runId, captures, base, rerun = false, paths = [], request, event) {
@@ -176,8 +196,14 @@ export async function doneBy(gh, repo, number, sha, runId, captures, base, rerun
   } catch {
     return null;
   }
-  if (!job || !macBuildMatchesBase(job, base) || !recorded(job, "Mac request ", request)) return null;
-  const liveCapture = captures && recorded(job, "Mac capture request ", request.split("-")[1]);
+  if (!job || !macBuildMatchesBase(job, base)) return null;
+  // Only PR events inherit the pre-rollout proof. A skipped, malformed or
+  // mismatched record is still a record and must never trigger this fallback.
+  const legacy = event === "pull_request" && !job.steps.some(s => s.name?.startsWith("Mac request") ||
+    s.name?.startsWith("Mac capture request"));
+  if (!legacy && !recorded(job, "Mac request ", request)) return null;
+  const digest = request.split("-")[1];
+  const liveCapture = captures && recorded(job, "Mac capture request ", digest);
   if (captures && !liveCapture && job.steps.some(s => s.name?.startsWith("Mac capture request "))) return null;
   if (event === "workflow_dispatch" && (current?.event !== event || !overlaps(current, run, job, jobs))) return null;
   if (job.conclusion !== "success" || run.conclusion === "failure" || run.conclusion === "cancelled") {
@@ -188,7 +214,10 @@ export async function doneBy(gh, repo, number, sha, runId, captures, base, rerun
       !recorded(job, "Build", "")) return null;
   if (deckLightChanged(paths) && !deckLightProof({ run, job }, { number, head: sha, repo }, base)) return null;
   if (!captures) return { id: run.id };
-  if (!liveCapture || !recorded(job, CAPTURES_TRIED_STEP, "")) return null;
+  if (!recorded(job, CAPTURES_TRIED_STEP, "")) return null;
+  if (legacy) {
+    if (!await unchangedDeclaration(gh, repo, number, sha, job, digest)) return null;
+  } else if (!liveCapture) return null;
   const report = jobs.find(j => j.name === "design captures (report only)" && j.run_attempt === job.run_attempt);
   const made = recorded(job, CAPTURES_DONE_STEP, "");
   if (report && report.conclusion !== (made ? "success" : "failure")) return null;
