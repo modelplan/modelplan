@@ -3922,3 +3922,50 @@ for (const [locale, title, both, prefix] of [['en', 'Month', 'Week / Month', /mo
     await expect(page.locator('.te-quota-home-row').nth(1).locator('.te-home-quota-cell').nth(1).locator('small')).toContainText(prefix);
   });
 }
+
+// #4225: every press on a quota reaches the page as the app's selection, a new scopeRevision: a Quota Bar cell, its hover
+// card and a Glance row name the subscription; Glance's "+N" row gives the first subscription it left out. Which entry
+// selects what is TEEntryRouterTests'. The page that was open last stays for every other open.
+const quotaPresses = [
+  ['a subscription (cell, hover card, Glance row)', ref => ({ scope: ref })],
+  ['Glance "+N"', () => ({ scope: 'all', glanceOffset: 0 })],
+];
+for (const [from, key] of [['Usage', 'page1'], ['Where', 'page2'], ['Models', 'page3'], ['Alerts', 'alerts']]) {
+  for (const [press, selection] of quotaPresses) {
+    test(`#4225: ${press} pressed while ${from} is open opens Quota`, async ({ page }) => {
+      const { receive } = await open(page);
+      const data = readings();
+      const ref = data.subscriptions[0].subscriptionRef;
+      expect(await receive('display', { data })).toBe(true);
+      const quota = page.locator('[data-role=te-page-key][data-act=page0]');
+      const left = page.locator(`[data-grid][data-act=${key}]`);
+      const today = page.locator('[data-role=te-range-key][data-act=today]');
+      // The range is the one chosen before the press, as the app sends it back.
+      await today.click();
+      for (const scopeRevision of [1, 2]) {
+        await left.click();
+        if (key !== 'alerts') await expect(quota).toHaveAttribute('aria-pressed', 'false');
+        expect(await receive('shell', { ...shell, range: 'today', ...selection(ref), scopeRevision })).toBe(true);
+        await expect(quota).toHaveAttribute('aria-pressed', 'true');
+        await expect(page.locator('[data-role=te-deck]')).not.toHaveAttribute('data-alerts-open', /.*/);
+        await expect(page.getByRole('table')).toHaveAccessibleName(selection(ref).scope === ref ? /Quota.*Codex/ : /Quota/);
+        await expect(today).toHaveAttribute('aria-pressed', 'true');
+      }
+    });
+  }
+}
+
+test('#4225: an open that names no quota keeps the page that was open', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const ref = data.subscriptions[0].subscriptionRef;
+  expect(await receive('display', { data })).toBe(true);
+  expect(await receive('shell', { ...shell, range: '7d', scope: ref, scopeRevision: 1 })).toBe(true);
+  const usage = page.locator('[data-role=te-page-key][data-act=page1]');
+  await usage.click();
+  // The Deck's own command, key or menu selects nothing; the Quota Bar's top key and Glance's full panel key select All.
+  for (const selection of [{ scope: ref, scopeRevision: 1 }, { scope: 'all', scopeRevision: 2 }, { scope: 'all', scopeRevision: 2, busy: true }]) {
+    expect(await receive('shell', { ...shell, range: '7d', ...selection })).toBe(true);
+    await expect(usage).toHaveAttribute('aria-pressed', 'true');
+  }
+});
