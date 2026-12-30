@@ -8,7 +8,7 @@ import path, { posix } from "node:path";
 import { test } from "node:test";
 import { distributionTest } from "../ci-ok/mac-inputs.mjs";
 import { touchesSmokeScope } from "../merge-gates/queue-mac.mjs";
-import { buildPlan, CAPTURE_STEP, CAPTURES_DONE_STEP, decide, doneBy, jobRows, SHARED_SCRATCH, takesNoLane } from "../mac-compile/pr.mjs";
+import { buildPlan, CAPTURE_STEP, CAPTURES_DONE_STEP, decide, doneBy, jobRows, SHARED_SCRATCH } from "../mac-compile/pr.mjs";
 import { FILE_LIST_LIMIT, MAC_BUILD_JOB, MAC_HEAD_CHECK_STEP, MAC_READS, evaluatePr, feed, macAffected, needsCompile, needsMac, parseDesignConf, prPaths } from "../merge-gates/rules.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 import { readCaptures } from "../design-captures-plan.mjs";
@@ -311,12 +311,6 @@ test("#3032: captures run when the pull request declares them, changes what it s
   assert.equal(captures(["desktop/cockpit/src/cockpit.css"], "Design-captures: settings-general"), true);
 });
 
-test("#3032: only the label priority:P0 leaves the lanes", () => {
-  assert.equal(takesNoLane(pull({ labels: [{ name: "priority:P0" }] })), true);
-  assert.equal(takesNoLane(pull({ labels: [{ name: "priority:P1" }, { name: "pictures" }] })), false);
-  assert.equal(takesNoLane(pull()), false);
-});
-
 test("#3032: one build: desktop/native and the app share a scratch, the app last, both always present", () => {
   const rows = jobRows([
     { dir: "clients/swift/X", scratch: "x", mode: "filter", filter: "A", skip: "s" },
@@ -405,7 +399,7 @@ test("#3032 review 3: captures are a report with their own result and time; comp
   assert.deepEqual([red("made"), red("not-made"), red("")], [0, 1, 1]);
 });
 
-test("#3032 review 4: a job that waited for its lane builds only an open head that still asks for it", { skip: !HAVE_YAML }, () => {
+test("#3032 review 4: a job that waited for a Mac builds only an open head that still asks for it", { skip: !HAVE_YAML }, () => {
   const [check] = parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc.jobs.build.steps;
   assert.equal(check.name, MAC_HEAD_CHECK_STEP, "the gate and doneBy know a refusal by this name");
   const dir = mkdtempSync(path.join(tmpdir(), "head-check-"));
@@ -565,7 +559,7 @@ if [ "$f" = pull ] && [ -f "${dir}/then.json" ]; then mv "${dir}/then.json" "${d
     else assert.equal(r.status, 0, r.stdout + r.stderr);
     return existsSync(path.join(dir, "posts")) ? readFileSync(path.join(dir, "posts"), "utf8").trim().split("\n").map((p) => Number(p.split("/").at(-2))) : [];
   };
-  assert.deepEqual(cancelled({ state: "open", draft: true, labels: [] }), [1, 2], "not started: in the lane, or waiting for a runner");
+  assert.deepEqual(cancelled({ state: "open", draft: true, labels: [] }), [1, 2], "not started: waiting for a runner");
   assert.deepEqual(cancelled({ state: "closed", draft: false, labels: [{ name: "pictures" }] }), [1, 2]);
   assert.deepEqual(cancelled({ state: "open", draft: false, labels: [] }), [], "ready again keeps its runs");
   assert.deepEqual(cancelled({ state: "open", draft: true, labels: [{ name: "pictures" }] }), [], "pictures asked for on purpose stay");
