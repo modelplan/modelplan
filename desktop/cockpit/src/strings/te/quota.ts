@@ -176,6 +176,27 @@ export const teGlanceConclusion = {
   },
 } as const;
 
+/** #4237: what holds at a chosen moment. An overflowing line leaves out `window` first, then `reset`. English writes "resets"
+ *  for every return of quota, so the events of the chosen moment that otherwise say "back" have their words here too. */
+export const teMomentWords = {
+  en: {
+    used: (window: string, reset: string) => [[window, 'used up'].filter(Boolean).join(' '), reset && 'resets ' + reset].filter(Boolean).join(', '),
+    expected: (window: string, reset: string) => [window, 'likely used up', reset && 'until ' + reset].filter(Boolean).join(' '),
+    peak: (hours: string) => 'Peak hours ' + hours,
+    restore: 'resets',
+    overage: 'resets within quota (pay-as-you-go now)',
+    overageShort: 'resets within quota (PAYG now)',
+  },
+  'zh-CN': {
+    used: (window: string, reset: string) => [window + '已用完', reset && reset + ' 恢复'].filter(Boolean).join('，'),
+    expected: (window: string, _reset: string) => `预计${/^\d/.test(window) ? ' ' : ''}${window}已用完`,
+    peak: (hours: string) => '高峰时段 ' + hours,
+    restore: '',
+    overage: '',
+    overageShort: '',
+  },
+} as const;
+
 /** How a forecast line opens: what it assumes comes first (#3192). */
 export const teForecastLead = { en: 'At this pace, ', 'zh-CN': '按当前速度，' } as const;
 
@@ -184,8 +205,9 @@ export const teForecastWindow = (locale: 'en' | 'zh-CN', window: Parameters<type
   locale !== 'zh-CN' ? teWindowWord(locale, window) : window.role === 'weekly' && window.label.zh === '周' ? '每周' : window.label.zh;
 
 /** What a screen reader hears when the previewed moment or the range changes (D875). */
-export const teTapeSpoken = (locale: 'en' | 'zh-CN', range: string, time: string) =>
-  locale === 'en' ? `Range ${range}, preview ${time}` : `范围 ${range}，预演 ${time}`;
+export const teTapeSpoken = (locale: 'en' | 'zh-CN', range: string, time: string, fact = '') =>
+  (locale === 'en' ? [`Range ${range}`, `preview ${time}`, fact] : [`范围 ${range}`, `预演 ${time}`, fact])
+    .filter(Boolean).join(locale === 'en' ? ', ' : '，');
 
 export const teTapeWords = {
   en: {
@@ -224,9 +246,10 @@ export const teTapeWords = {
   },
 } as const;
 
-export function teResetText(locale: keyof typeof teCopy, duration: string, depleted: boolean) {
-  return locale === 'zh-CN' ? duration + (depleted ? '后恢复' : '后') :
-    (depleted ? 'Resets in ' : 'In ') + duration;
+/** `verb`: at a chosen moment every remaining time says what happens then (#4237). */
+export function teResetText(locale: keyof typeof teCopy, duration: string, depleted: boolean, verb = false) {
+  return locale === 'zh-CN' ? duration + (depleted ? '后恢复' : verb ? '后重置' : '后') :
+    (depleted || verb ? 'Resets in ' : 'In ') + duration;
 }
 
 /** A one-time grant's end. It lapses then; nothing resets or comes back. */
@@ -244,8 +267,8 @@ export function teShortWindow(locale: keyof typeof teCopy, seconds: number | nul
 
 /** Design review #1716 r3 (AUD-07): a window at its limit that may run over is still usable, billed separately. */
 /** `narrow`: a reading sits in the next column, so the line may not use two cells; the time is kept whole, the verb goes. */
-export function teOverageReset(locale: keyof typeof teCopy, duration: string, narrow = false): string {
-  if (narrow) return locale === 'zh-CN' ? `按量 · ${duration}后` : `PAYG · in ${duration}`;
+export function teOverageReset(locale: keyof typeof teCopy, duration: string, narrow = false, verb = false): string {
+  if (narrow) return locale === 'zh-CN' ? `按量 · ${duration}后${verb ? '恢复' : ''}` : `PAYG · ${verb ? 'resets ' : ''}in ${duration}`;
   const note = locale === 'zh-CN' ? '超额按量' : 'Overage';
   if (!duration) return note;
   return note + (locale === 'zh-CN' ? ` · ${duration}后恢复` : ` · resets in ${duration}`);

@@ -21,7 +21,7 @@ import { PAGE_SIZE, quotaPage } from '../../display/quota.js';
 import { after } from './state.js';
 import type { TE } from './state.js';
 import { fitHistoryNotices } from './usage-data.js';
-import { followMonth, paintTapeCursor, resetTape } from './tape-input.js';
+import { followMonth, followVoice, paintTapeCursor, previewStamp, resetTape } from './tape-input.js';
 import { teHardwareWords } from '../../strings/te/hardware.js';
 import { follow } from './tape-push.js';
 import { escapeHTML as html, tapeHTML } from './tape.js';
@@ -159,9 +159,12 @@ export function refresh(c: TE, deliveredAt: number) {
   const waitingHeading = c.screenPage !== 0 && (firstRun || focusedTool) ?
     pageName + ' · ' + (focusedTool ? teConsentWords[c.appearance.locale].waitingTitle(focusedTool.name) : c.text('all')) : '';
   // Usage and Where keep their own title over an alert, a busy reader or readers off, as over the empty state.
-  const heading = emptyQuota || bare && open ? pageName : waitingHeading || (firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun :
+  const title = emptyQuota || bare && open ? pageName : waitingHeading || (firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun :
     pageView ? pageView.heading! : focusedTool ? pageName + ' · ' + focusedTool.name :
     selected ? c.text('quotaPrefix') + c.local(selected.row.name) : allQuotaTitle);
+  // #4237: the rows above belong to the chosen moment, and their title says which one.
+  const stamp = c.screenPage === 0 && open && !emptyQuota && c.rows.length ? previewStamp(c, now) : '';
+  const heading = stamp ? title + ' · ' + stamp : title;
   const rowsHTML = focusedTool ? focusedConsentHTML(c) : pageView?.top ?? quotaView.top;
   const detectedHTML = firstRunHTML(c, firstRun, visiblePending);
   const showingEffortPreview = c.preview && key && !c.holdingDial;
@@ -297,6 +300,7 @@ export function refresh(c: TE, deliveredAt: number) {
   fitHistoryNotices(c.screen);
   synchronizeActivityLamps(c);
   paintTapeCursor(c);
+  followVoice(c);
   c.tour.show(c.active && !!c.model && !c.alerts && !c.root.hasAttribute('data-keyboard-help-open'), c.appearance.teTour === true, c.appearance.locale);
   c.syncKnobHint?.();
   if (repaintTop) c.modelChartRepainted?.(focusedChartModel);
