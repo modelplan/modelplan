@@ -56,6 +56,7 @@ private final class MemoryItems: ReaderKeyItems, @unchecked Sendable {
     private var accounts: [String] = []
     /// Every item name that was read, in order.
     var readAccounts: [String] { lock.withLock { accounts } }
+    func takeReadAccounts() -> [String] { lock.withLock { defer { accounts = [] }; return accounts } }
     func duringRead(_ work: @escaping @Sendable () -> Void) { lock.withLock { onRead = work } }
     private var onWrite: (@Sendable () -> Void)?
     func duringWrite(_ work: @escaping @Sendable () -> Void) { lock.withLock { onWrite = work } }
@@ -582,7 +583,8 @@ private actor VaultEngine: EngineClient {
             await engine.setConsent(.denied)
         }
         let vault = ReaderKeyVault(items: s.items, keepsKeys: true)
-        let backend = AppServerReaderKeyBackend(client: engine, store: store, vault: vault, allow: { _ in true })
+        let backend = AppServerReaderKeyBackend(client: engine, store: store, vault: vault,
+                                                allow: { [journal = s.journal] _ in journal.add("allow"); return true })
         let next = Setup(backend: backend, engine: engine, items: s.items, vault: vault, journal: s.journal)
         await next.backend.settleAtLaunch()
         _ = next.journal.take()
@@ -1093,10 +1095,12 @@ private actor VaultEngine: EngineClient {
         XCTAssertEqual(reply.status.region, .china)
         XCTAssertEqual(s.items.key("zai"), keyB)
         XCTAssertEqual(s.items.key(spare), keyA)
+        XCTAssertEqual(s.items.readAccounts, [spare], "the save reads back only the replacement")
         let next = await relaunch(s, region: .china)
         let status = await next.backend.status(.zai)
         XCTAssertEqual(status.region, .china)
         await next.engine.setConsent(.allowed)
+        XCTAssertEqual(next.items.takeReadAccounts(), [spare], "relaunch and status read no key")
         let read = await agent(next).handle(try operation())
         await next.engine.setConsent(.denied)
         XCTAssertEqual(read.accessToken, keyA)
