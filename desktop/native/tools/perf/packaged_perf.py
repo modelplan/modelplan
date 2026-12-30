@@ -44,8 +44,8 @@ FAILURES_BEFORE_REFRESH = 4
 MANUAL_SPACING_SECONDS = 31  # The engine answers a manual refresh at most every 30 seconds.
 STAGE = re.compile(r"timing launch stage=(\S+) uptimeMs=(\d+)")
 FRESH = re.compile(r"^(\S+) .*\breader tool=codex state=fresh\b")
-RETRY = re.compile(r"\[retry\] ((?:pressed|held) reason=[a-z-]+|queued|task|dropped (?:gate|stopped)|"
-                   r"deferred delivery|request|reply(?: runtime=[a-z_]+)?|failed)$")
+RETRY = re.compile(r"\[retry\] ((?:pressed|held) reason=[a-z-]+|queued|task|dropped stopped|"
+                   r"deferred (?:delivery|gate)|request|reply(?: runtime=[a-z_]+)?|failed)$")
 READER = re.compile(r"\breader tool=codex (state=.*)$")
 
 

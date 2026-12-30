@@ -272,6 +272,23 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertEqual(controller.retryNotice(tool: "codex")?.text, .init("Reading…", "正在读取…"))
     }
 
+    /// #4053: after a gate closure the press waits, says so on its row, and is sent exactly once, `total` requests in all.
+    private func assertHeldPressGoesOutOnce(_ app: EngineDockMenuApplication, _ engine: LifecycleEngine, total: Int = 1,
+                                            file: StaticString = #filePath, line: UInt = #line) async throws {
+        let controller = app.scopeConsentEntry.controller
+        // The old reader also counts as "awaiting rows" until the app has stopped it.
+        await until({ self.isWaitingForRows(app, session: "synthetic-2") }, "the reader is back without readings")
+        for _ in 0..<300 where controller.retryNotice(tool: "codex") != .waiting(.readings) { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(controller.retryNotice(tool: "codex"), .waiting(.readings), "the row says what the press waits for", file: file, line: line)
+        let before = await engine.refreshRequests()
+        XCTAssertEqual(before, total - 1, "nothing is sent before the readings are back", file: file, line: line)
+        try await engine.publishFresh()
+        await until({ !app.lifecyclePaused }, "the readings arrive")
+        let sent = try await refreshRequests(engine, reach: total)
+        XCTAssertEqual(sent, total, file: file, line: line)
+        try await untilReading(app)
+    }
+
     func testFirstRunRetryAcrossRestartBeforeFirstReadingDoesNotReplayConsent() async throws {
         let (app, engine) = try await retryApp(rows: false)
         let delivery = try XCTUnwrap(app.lifecycleState?.delivery)
@@ -313,19 +330,24 @@ private actor LifecycleEngine: EngineClient {
         try await untilReading(app)
     }
 
-    func testAClosedGateDropsAHeldRetryAndItsNote() async throws {
+    func testAHeldRetryGoesOutOnceAfterAClosedGateOpens() async throws {
         let (app, engine) = try await retryApp(rows: false)
         app.retryReading("codex")
         app.setActivityPaused(true)
-        XCTAssertNil(app.scopeConsentEntry.controller.retryNotice(tool: "codex"), "nothing is sent later, so no row says so")
+        XCTAssertEqual(app.scopeConsentEntry.controller.retryNotice(tool: "codex"), .waiting(.reader))
         app.setActivityPaused(false)
-        // The old reader also counts as "awaiting rows" until the app has stopped it.
-        await until({ self.isWaitingForRows(app, session: "synthetic-2") }, "the reader is back without readings")
-        try await engine.publishFresh()
-        await until({ !app.lifecyclePaused }, "the readings arrive")
-        let sent = try await refreshRequests(engine, reach: 1)
-        XCTAssertEqual(sent, 0)
-        XCTAssertNil(app.scopeConsentEntry.controller.retryNotice(tool: "codex"))
+        try await assertHeldPressGoesOutOnce(app, engine)
+    }
+
+    func testAPressWithTheGateClosedSaysSoAndGoesOutOnceWhenItOpens() async throws {
+        let (app, engine) = try await retryApp(rows: true)
+        app.setActivityPaused(true)
+        app.retryReading("codex")
+        XCTAssertEqual(app.scopeConsentEntry.controller.retryNotice(tool: "codex"), .waiting(.reader))
+        let closed = try await refreshRequests(engine, reach: 1)
+        XCTAssertEqual(closed, 0, "nothing is asked behind a closed gate")
+        app.setActivityPaused(false)
+        try await assertHeldPressGoesOutOnce(app, engine)
     }
 
     func testARetryInFlightWhenTheReaderIsReplacedGoesToTheNewOne() async throws {
@@ -342,20 +364,15 @@ private actor LifecycleEngine: EngineClient {
         try await untilReading(app)
     }
 
-    func testAClosedGateDropsAPressThatWasNotSentYet() async throws {
+    func testAPressNotSentWhenTheGateClosesGoesOutOnceWhenItOpens() async throws {
         let (app, engine) = try await retryApp(rows: true)
         app.retryReading("codex")
         // Closed and open again before the request leaves the app.
         app.setActivityPaused(true); app.setActivityPaused(false)
-        await until({ self.isWaitingForRows(app, session: "synthetic-2") }, "the reader is back without readings")
-        try await engine.publishFresh()
-        await until({ !app.lifecyclePaused }, "the readings arrive")
-        let sent = try await refreshRequests(engine, reach: 1)
-        XCTAssertEqual(sent, 0)
-        XCTAssertNil(app.scopeConsentEntry.controller.retryNotice(tool: "codex"))
+        try await assertHeldPressGoesOutOnce(app, engine)
     }
 
-    func testAClosedGateDropsAPressThatWasNotAnsweredYet() async throws {
+    func testAPressNotAnsweredWhenTheGateClosesGoesToTheNextReaderOnce() async throws {
         let (app, engine) = try await retryApp(rows: true)
         await engine.holdNextRefresh()
         app.retryReading("codex")
@@ -363,16 +380,12 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertEqual(first, 1)
         app.setActivityPaused(true); app.setActivityPaused(false)
         await until({ self.isWaitingForRows(app, session: "synthetic-2") }, "the reader is back without readings")
-        try await engine.publishFresh()
-        await until({ !app.lifecyclePaused }, "the readings arrive")
         await engine.releaseRefresh()
-        let sent = try await refreshRequests(engine, reach: 2)
-        XCTAssertEqual(sent, 1, "the new reader is not asked for a press from before the closure")
-        XCTAssertNil(app.scopeConsentEntry.controller.retryNotice(tool: "codex"))
+        try await assertHeldPressGoesOutOnce(app, engine, total: 2)
     }
 
-    func testAClosedGateDropsAPressHeldBehindTheHiddenList() async throws {
-        let (app, engine) = try await retryApp(rows: true)
+    /// A press that waits in the app for the hidden list to go out ahead of it.
+    private func pressBehindTheHiddenList(_ app: EngineDockMenuApplication, _ engine: LifecycleEngine) async throws {
         app.composition.updateReadExclusions(["synthetic-hidden"])
         // The list's own send is through before the next one, the press's, is held.
         for _ in 0..<300 { if await engine.hasExcluded(["synthetic-hidden"]) { break }; try await Task.sleep(for: .milliseconds(10)) }
@@ -381,14 +394,28 @@ private actor LifecycleEngine: EngineClient {
         for _ in 0..<300 { if await engine.isExcludeHeld() { break }; try await Task.sleep(for: .milliseconds(10)) }
         let held = await engine.isExcludeHeld()
         XCTAssertTrue(held, "the press waits for the hidden list to go out")
+    }
+
+    func testAPressBehindTheHiddenListOutlivesAClosedGate() async throws {
+        let (app, engine) = try await retryApp(rows: true)
+        try await pressBehindTheHiddenList(app, engine)
         app.setActivityPaused(true); app.setActivityPaused(false)
         await until({ self.isWaitingForRows(app, session: "synthetic-2") }, "the reader is back without readings")
-        try await engine.publishFresh()
-        await until({ !app.lifecyclePaused }, "the readings arrive")
+        await engine.releaseExclude()
+        try await assertHeldPressGoesOutOnce(app, engine)
+    }
+
+    func testAPressNotSentWhenTheReaderIsReplacedGoesToTheNewOneOnce() async throws {
+        let (app, engine) = try await retryApp(rows: true)
+        try await pressBehindTheHiddenList(app, engine)
+        try await engine.supervisorRestart()
+        await until({ !app.lifecyclePaused }, "the replacement is ready")
+        let before = await engine.refreshRequests()
+        XCTAssertEqual(before, 0)
         await engine.releaseExclude()
         let sent = try await refreshRequests(engine, reach: 1)
-        XCTAssertEqual(sent, 0)
-        XCTAssertNil(app.scopeConsentEntry.controller.retryNotice(tool: "codex"))
+        XCTAssertEqual(sent, 1)
+        try await untilReading(app)
     }
 
     /// What Settings draws for Codex: its row, and the words under it.

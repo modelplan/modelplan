@@ -36,7 +36,8 @@ class SamplingTests(unittest.TestCase):
         for stages in (
             ["queued"],
             ["queued", "task"],
-            ["queued", "task", "dropped gate"],
+            ["queued", "task", "deferred gate", "held reason=paused"],
+            ["queued", "task", "dropped stopped"],
             ["queued", "task", "deferred delivery", "held reason=awaiting-rows"],
             ["queued", "task", "request", "reply runtime=cooldown"],
             ["queued", "task", "request", "reply runtime=scheduled"],
