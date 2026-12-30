@@ -382,7 +382,8 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   private(set) var prewarmTask: Task<Void, Never>?
   /// The wait the pending rebuild was scheduled with.
   private(set) var prewarmWait: Duration?
-  /// #4131: the app closed the Deck for a lock, sleep or a missing display. Nothing is built before it recovers or opens.
+  /// #4131: the app closed the Deck or stopped the engine (a lock, sleep, no display). Nothing is built before it
+  /// recovers or opens.
   private var awaitsRecovery = false
   /// Why no hidden page was there, for the timing line of a cold open. Fixed words only.
   private var prewarmRefusal: String?
@@ -1041,6 +1042,9 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     switch event {
     case .clearPrivateViews(let invalidation):
       cancelPrewarm(by: "clear")
+      // Only the app stops its engine: a lock or sleep (also before the Deck was ever opened, when close() is not called)
+      // or a restart. Each ends with recover().
+      if invalidation.reason == .stopped { awaitsRecovery = true; if page == nil { replacingReleasedPage = true } }
       // b15: set before cancelQuery, whose endBusy shows it on the page that is being cleared.
       // macrevb-1785-2: the replacement child's own first floor arrives with no previous session (its launch closed the
       // delivery gate, so even an unchanged floor is a generationAdvanced clear): that leaves the restart state as it is.
