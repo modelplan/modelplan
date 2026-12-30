@@ -45,7 +45,6 @@ jobs:
       mac: ${{ steps.plan.outputs.mac }}
       captures: ${{ steps.plan.outputs.captures }}
       p0: ${{ steps.plan.outputs.p0 }}
-      lane: ${{ steps.plan.outputs.lane }}
       plan: ${{ steps.plan.outputs.plan }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -79,7 +78,7 @@ jobs:
     needs: plan
     if: ${{ needs.plan.outputs.mac == 'true' && needs.plan.outputs.p0 == 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 78
     continue-on-error: true
     concurrency:
       group: mac-pr-admission
@@ -90,8 +89,8 @@ jobs:
       pull-requests: read
       actions: read
     outputs:
-      lane: ${{ steps.choose.outputs.lane }}
-      stale: ${{ steps.choose.outputs.stale }}
+      lane: ${{ steps.choose.outputs.lane || steps.fallback.outputs.lane }}
+      stale: ${{ steps.choose.outputs.stale || steps.fallback.outputs.stale }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -99,25 +98,32 @@ jobs:
           sparse-checkout: scripts/mac-compile
           persist-credentials: false
       - id: choose
+        continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PR: ${{ needs.plan.outputs.pr }}
           SHA: ${{ needs.plan.outputs.sha }}
-          FALLBACK: ${{ needs.plan.outputs.lane }}
         run: |
           if [ -f scripts/mac-compile/admit.mjs ]; then
-            node scripts/mac-compile/admit.mjs
+            timeout -k 5s 76m node scripts/mac-compile/admit.mjs
           else
-            echo "Admission not yet on main. Using plan fallback $FALLBACK."
+            echo "Admission not yet on main. Using the digit fallback."
           fi
+      - id: fallback
+        if: ${{ !cancelled() && steps.choose.outcome == 'failure' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR: ${{ needs.plan.outputs.pr }}
+          SHA: ${{ needs.plan.outputs.sha }}
+        run: timeout -k 5s 30s node scripts/mac-compile/admit.mjs --fallback
 
   mac:
     needs: [plan, admit]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.mac == 'true' && needs.admit.outputs.stale != 'true' }}
-    # #3032, #4227: prefer admission, then the plan fallback. A priority:P0 pull request takes
-    # no lane. Anything but the four names takes the last lane (docs/mac-ci.md).
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.mac == 'true' && needs.admit.result != 'cancelled' && needs.admit.outputs.stale != 'true' }}
+    # #3032, #4227: Prefer admission, then the digit fallback. A priority:P0 pull request takes
+    # no lane. Only the four named groups can be used (docs/mac-ci.md).
     concurrency:
-      group: ${{ needs.plan.outputs.p0 == 'true' && format('mac-outside-lanes-pr-{0}', github.run_id) || contains(fromJSON('["mac-pr-lane-0-3","mac-pr-lane-2-3","mac-pr-lane-4-6","mac-pr-lane-7-9"]'), (needs.admit.outputs.lane || needs.plan.outputs.lane)) && (needs.admit.outputs.lane || needs.plan.outputs.lane) || 'mac-pr-lane-7-9' }}
+      group: ${{ needs.plan.outputs.p0 == 'true' && format('mac-outside-lanes-pr-{0}', github.run_id) || contains(fromJSON('["mac-pr-lane-0-3","mac-pr-lane-2-3","mac-pr-lane-4-6","mac-pr-lane-7-9"]'), needs.admit.outputs.lane) && needs.admit.outputs.lane || (endsWith(needs.plan.outputs.pr, '0') || endsWith(needs.plan.outputs.pr, '1')) && 'mac-pr-lane-0-3' || (endsWith(needs.plan.outputs.pr, '2') || endsWith(needs.plan.outputs.pr, '3')) && 'mac-pr-lane-2-3' || (endsWith(needs.plan.outputs.pr, '4') || endsWith(needs.plan.outputs.pr, '5') || endsWith(needs.plan.outputs.pr, '6')) && 'mac-pr-lane-4-6' || 'mac-pr-lane-7-9' }}
       queue: max
       cancel-in-progress: false
     permissions:

@@ -723,7 +723,7 @@ export const MAC_PR_PATH = ".github/workflows/mac-compile-pr.yml";
 export const MAC_PR_JOB_PATH = ".github/workflows/mac-compile-pr-job.yml";
 export const MAC_PR_PLAN_IF = "if: ${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && ((!github.event.pull_request.draft && github.event.action != 'labeled') || (contains(github.event.pull_request.labels.*.name, 'pictures') && (github.event.action != 'labeled' || github.event.label.name == 'pictures'))))) }}";
 const MAC_PR_ADMIT_IF = "if: ${{ needs.plan.outputs.mac == 'true' && needs.plan.outputs.p0 == 'false' }}";
-export const MAC_PR_MAC_IF = "if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.mac == 'true' && needs.admit.outputs.stale != 'true' }}";
+export const MAC_PR_MAC_IF = "if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.mac == 'true' && needs.admit.result != 'cancelled' && needs.admit.outputs.stale != 'true' }}";
 const MAC_PR_CALL = "uses: ./.github/workflows/mac-compile-pr-job.yml";
 
 // Runner acceptance smoke (owner D353, 2026-11-20). Only runner-smoke.yml may take a runner by its temporary smoke
@@ -906,7 +906,7 @@ export function macPrProblems(text, path) {
     if (jobLine(job("plan"), /^    if:/) !== MAC_PR_PLAN_IF) problems.push("the plan job's condition must be exactly MAC_PR_PLAN_IF: this repository's branches only, a draft only with the label pictures");
     const admit = job("admit");
     if (jobLine(admit, /^    if:/) !== MAC_PR_ADMIT_IF || jobLine(admit, /^    needs:/) !== "needs: plan"
-      || jobLine(admit, /^    timeout-minutes:/) !== "timeout-minutes: 2"
+      || jobLine(admit, /^    timeout-minutes:/) !== "timeout-minutes: 78"
       || jobLine(admit, /^    continue-on-error:/) !== "continue-on-error: true")
       problems.push("admit is a bounded, optional step after plan for non-P0 Mac jobs");
     if (jobLine(job("mac"), /^    if:/) !== MAC_PR_MAC_IF || jobLine(job("mac"), /^    needs:/) !== "needs: [plan, admit]" || jobLine(job("mac"), /^    uses:/) !== MAC_PR_CALL) problems.push("the mac job calls mac-compile-pr-job.yml only when the plan asks for it");

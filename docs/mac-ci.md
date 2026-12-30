@@ -1046,23 +1046,32 @@ Three hosted Mac jobs of pull requests share four lanes, so at most four of thos
 the train and `main` runs never wait for a lane. Other Mac jobs of pull requests are not in the lanes. The lanes are
 the concurrency groups `mac-pr-lane-0-3`, `mac-pr-lane-2-3`, `mac-pr-lane-4-6` and `mac-pr-lane-7-9`.
 
-**Late choice (#4227).** For a non-P0 Mac build, `Wait for a free Mac lane (Linux)` queues in
-`mac-pr-admission` after `plan`. Only the front job polls. It checks the open pull request's exact head before each
-read of the four lanes, chooses an empty one by run number and reports the choice. A closed or superseded head stops
-admission. The Mac build checks the live head again after any wait. A free lane can fill before GitHub registers the
-Mac job. The lane still serializes builds, and a job already waiting there stays there.
+**Late choice (#4227).** After a successful plan, Actions shows `Wait for a free Mac lane (Linux)` pending in
+`mac-pr-admission`. A run can first wait behind an older run of the same PR. Only the front admission uses a Linux
+runner. It checks the live PR before each lane snapshot, including at fallback. A closed or replaced head stops at
+the next check. The Mac job checks again after waiting. A P0 or a plan without a build skips admission.
 
-The front job checks again every 10 seconds after a busy read, for up to 60 seconds. Its two-minute job timeout
-includes checkout. These limits start on the runner. GitHub can also queue the job before it starts and the Mac job
-after admission. The log shows busy polls and the summary shows the selected lane or fallback.
+The log shows busy polls every 30 seconds, up to 75 minutes. Each poll checks the head, then reads the four
+concurrency groups in parallel, with a 5-second limit per request. A 404 for a group means empty. The run number
+breaks ties among empty lanes. The summary reports the lane and reason. A full wait costs one hosted Linux runner
+for 75 minutes and about 750 API reads, plus checkout, handoff and fallback. Pending followers use no runner minutes.
 
-**Fallback (#3163).** If admission runs out of time, fails or gives no lane, the Mac job uses the choice recorded
-by `plan`. It reads `GET /repos/{owner}/{repo}/actions/concurrency_groups/{name}` in parallel (5 s each, 404 means
-empty). Of the lanes with the fewest running or waiting entries, the run number picks one modulo the number tied.
-A failed read uses the last digit below. An empty or unknown final name takes `mac-pr-lane-7-9`.
+**Handoff.** Before choosing, the next admission checks active runs for a recent successful admission whose run ID
+is missing from all four groups. It rechecks every three seconds until the entry appears or 15 seconds have elapsed
+since polling started. An unreadable handoff inventory gets the same grace period. Two Actions jobs cannot transfer
+a lock atomically. If registration is late or another job takes the vacancy, a collision costs a wait behind that
+lane's work even while another lane is free. The lane lock still limits concurrency.
 
-A hand-started `native-headless` and the updater compile keep the lane of the last digit, and so does `plan` when it
-cannot read the lanes:
+**Fallback (#3163).** On timeout or an unreadable poll, admission rechecks the head and reads all four counts
+afresh. It takes a least-loaded lane, breaking ties by run number. A failed count read or missing decision uses the
+last digit below. The planner makes no lane choice. The updater compile and hand-started `native-headless` retain
+their digit routing during the trial.
+
+**Worst case.** A 76-minute process watchdog allows a final fallback read. The whole Linux job, including checkout,
+times out after 78 minutes. A hung front can hold followers that long. Cancellation releases the group without a
+separate reservation. A new waiter can have the running job and 99 pending jobs ahead of it.
+Each can use its own timeout. GitHub runner queues, a wait inside the chosen lane and the Mac runner queue add time
+outside the admission budget.
 
 | Last digit | Concurrency group |
 |---|---|
@@ -1080,11 +1089,11 @@ For the #3032 withdrawal rule, count only the parts of merge-group and main-trai
 pull request jobs run together. Return to three lanes with the updater inside if that counted wait exceeds
 10 minutes at the merge-group median, 30 minutes for one merge-group job or 30 minutes for one train job.
 To do so, remove `mac-pr-lane-2-3` from the Mac allowlist and `scripts/mac-compile/lanes.mjs` and restore the
-0 to 3 digit mapping in both auxiliary workflows.
+0 to 3 digit mapping in all three workflows.
 
 At 2027-01-07 12:00Z check #4227. Keep late choice if time waiting beside a free hosted Mac is below 12.5%,
 PR wait p90 including admission is below 38 minutes, and merge-group median and maximum waits are at most
-1 and 30 minutes respectively. Otherwise restore #3163. Only after acceptance remove the early assignment and
+1 and 30 minutes respectively. Otherwise restore #3163. Only after acceptance remove
 the separate digit routing in the auxiliary workflows.
 
 The jobs are `mac` (`mac-compile-pr.yml`, the job above), `compile` (`macos-updater-compile.yml`, only for pull requests

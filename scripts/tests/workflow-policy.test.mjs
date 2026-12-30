@@ -383,7 +383,7 @@ test("#3044: the policy accepts the pull request Mac job's conditions only as re
     ["a fork's head", MAC_PR_PLAN_IF, MAC_PR_PLAN_IF.replace("github.event.pull_request.head.repo.full_name == github.repository && ", "")],
     ["any label starts it", MAC_PR_PLAN_IF, MAC_PR_PLAN_IF.replace(" && (github.event.action != 'labeled' || github.event.label.name == 'pictures')", "")],
     ["the Mac job without the plan", MAC_PR_MAC_IF, "if: ${{ always() }}"],
-    ["unbounded admission", "    timeout-minutes: 2\n", ""],
+    ["unbounded admission", "    timeout-minutes: 78\n", ""],
     ["P0 waits", " && needs.plan.outputs.p0 == 'false'", ""],
     ["another trigger", "on:\n  pull_request:\n", "on:\n  push:\n  pull_request:\n"],
     ["a secret", "          PR: ${{ github.event.pull_request.number || inputs.pr }}\n", "          PR: ${{ github.event.pull_request.number || inputs.pr }}\n          T: ${{ secrets.X }}\n"],

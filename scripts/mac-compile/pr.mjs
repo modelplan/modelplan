@@ -6,8 +6,7 @@
 //
 //   env GITHUB_TOKEN, GITHUB_REPOSITORY, PR, SHA, EVENT (pull_request | workflow_dispatch), RUN_ID, RUN_ATTEMPT,
 //       RUN_SHA (the dispatched ref's commit), GITHUB_RUN_NUMBER, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY
-//   outputs: pr, sha, base, mac (true|false), captures (true|false), p0 (true|false), plan (run.sh's TSV),
-//       lane (the fallback Mac lane, #3163; empty without a Mac job and for priority:P0)
+//   outputs: pr, sha, base, mac (true|false), captures (true|false), p0 (true|false), plan (run.sh's TSV)
 //
 // Whether a head needs the Mac is needsMac (merge-gates/rules.mjs), the merge gate's own answer. A draft gets the job by itself
 // only with the label "pictures" and a native change or a declared capture; a dispatch on the branch gets it for any such head.
@@ -18,7 +17,6 @@ import { git as runGit, isAncestor, parents } from "../merge-gates/git.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { readStackMembership } from "../merge-gates/native-stacks.mjs";
 import { DECK_LIGHT_TESTS, MAC_PR_WORKFLOW, deckLightChanged, deckLightProof, macAffected, macBuildJob, macBuildMatchesBase, macComparison, macPrRunsOf, needsMac } from "../merge-gates/rules.mjs";
-import { pickLane } from "./lanes.mjs";
 import { forHosted, HOSTED_NEVER_RUN, LIMITED_PACKAGE, NEVER_RUN, plan, ROOT, testCases, toTsv, withTestTargets } from "./plan.mjs";
 
 // desktop/native and ModelPlanAppIntegration build into one scratch (the app depends on the root package), so the root
@@ -59,8 +57,6 @@ export function decide({ pr, paths, registry, event }) {
 
 // A pull request labelled priority:P0 takes a free Mac directly instead of waiting in its lane.
 export const takesNoLane = (pr) => (pr.labels ?? []).some((l) => l.name === "priority:P0");
-
-export { LANE_READ_MS, MAC_PR_LANES, pickLane } from "./lanes.mjs";
 
 // The earlier build this start takes over, or null to build. A re-run of a run that built builds again.
 // A re-run of a run that never built (refused, or before its Mac job) takes over a green build like a first start.
@@ -263,12 +259,8 @@ async function main() {
     tsv = buildPlan({ changed: paths, files, read: (f) => git("show", `${SHA}:${f}`), rocket });
   }
   const p0 = takesNoLane(pr);
-  // Keep #3163 as the fallback if admission cannot give the Mac job a free lane.
-  const { lane = "", why: laneWhy } = mac && !p0
-    ? await pickLane({ number: PR, runNumber: process.env.GITHUB_RUN_NUMBER, api, repo, token }) : {};
-  appendFileSync(GITHUB_OUTPUT, `pr=${PR}\nsha=${SHA}\nbase=${comparison}\nmac=${mac}\ncaptures=${captures}\np0=${p0}\nlane=${lane}\nplan<<MAC_PR_PLAN_EOF\n${tsv}\nMAC_PR_PLAN_EOF\n`);
+  appendFileSync(GITHUB_OUTPUT, `pr=${PR}\nsha=${SHA}\nbase=${comparison}\nmac=${mac}\ncaptures=${captures}\np0=${p0}\nplan<<MAC_PR_PLAN_EOF\n${tsv}\nMAC_PR_PLAN_EOF\n`);
   const lines = [`Mac job for ${SHA.slice(0, 8)} against ${base.slice(0, 8)}: ${mac ? "yes" : "no"} (${why}); captures: ${captures ? "yes" : "no"}.`];
-  if (lane) lines.push(`Fallback lane: ${lane} (${laneWhy}).`);
   if (tsv) lines.push("```", ...tsv.split("\n").map((row) => row.split("\t").filter((_, i) => i !== 1 && i < 3).join("  ")), "```");
   console.log(lines.join("\n"));
   if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");

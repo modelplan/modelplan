@@ -11,7 +11,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { jobLines, read } from "../mac-ci-routing.mjs";
-import { LANE_READ_MS, MAC_PR_LANES, pickLane } from "../mac-compile/pr.mjs";
+import { LANE_READ_MS, MAC_PR_LANES, pickLane } from "../mac-compile/lanes.mjs";
 import { SCENE_DIR } from "../design-captures-plan.mjs";
 
 // Lane 0-1 keeps the key of the former lane 0-3, so old and new workflow files share that place (docs/mac-ci.md).
@@ -47,7 +47,10 @@ const pr = (number, more = {}) => ({ github: { event_name: "pull_request", run_i
 const dispatch = (inputs, more = {}) => ({ github: { event_name: "workflow_dispatch", run_id: 90, run_attempt: "1", event: {} }, inputs, ...more });
 const event = (event_name, run_id = 90) => ({ github: { event_name, run_id, run_attempt: "1", event: {} }, inputs: {} });
 // The mac job's group when the plan gave these outputs.
-const planned = (outputs, run_id = 90) => ({ github: { event_name: "pull_request", run_id, event: {} }, needs: { plan: { outputs }, admit: { outputs: {} } } });
+const planned = ({ lane, ...outputs }, run_id = 90) => ({
+  github: { event_name: "pull_request", run_id, event: {} },
+  needs: { plan: { outputs, result: "success" }, admit: { outputs: { lane } } },
+});
 
 test("#3032: each last digit of a pull request number has its lane in native-headless", () => {
   const headless = laneBlock("desktop.yml", "native-headless");
@@ -97,19 +100,20 @@ test("#3032, #3163: a priority:P0 pull request takes a free Mac and waits in no 
   const mac = laneBlock("mac-compile-pr.yml", "mac");
   for (const lane of ["", ...MAC_PR_LANES]) {
     assert.equal(evaluate(mac, planned({ pr: "3030", p0: "true", lane })), "mac-outside-lanes-pr-90", lane);
-    assert.equal(evaluate(mac, planned({ pr: "3030", p0: "false", lane })), lane || "mac-pr-lane-7-9", lane);
+    assert.equal(evaluate(mac, planned({ pr: "3030", p0: "false", lane })), lane || LANES[0], lane);
   }
 });
 
-test("#4227: one bounded Linux waiter, with plan fallback even on a hard timeout", () => {
+test("#4227: one bounded Linux waiter, with digit fallback even on a hard timeout", () => {
   const file = "mac-compile-pr.yml";
   const admission = jobLines(file, "admit").join("\n");
-  assert.match(admission, /runs-on: ubuntu-latest\n    timeout-minutes: 2\n    continue-on-error: true/);
+  assert.match(admission, /runs-on: ubuntu-latest\n    timeout-minutes: 78\n    continue-on-error: true/);
   assert.match(admission, /group: mac-pr-admission\n      queue: max\n      cancel-in-progress: false/);
+  assert.match(admission, /timeout -k 5s 76m node scripts\/mac-compile\/admit.mjs/);
+  assert.match(admission, /timeout -k 5s 30s node scripts\/mac-compile\/admit.mjs --fallback/);
   const condition = job => jobLines(file, job).find(line => line.startsWith("    if:")).slice(8)
     .replace("cancelled()", "github.cancelled");
-  const context = planned({ mac: "true", p0: "false", lane: MAC_PR_LANES[1] });
-  context.needs.plan.result = "success";
+  const context = planned({ pr: "3032", mac: "true", p0: "false" });
   const mac = laneBlock(file, "mac");
   assert.ok(evaluate(condition("admit"), context));
   context.needs.admit = { result: "success", outputs: { lane: MAC_PR_LANES[0] } };
@@ -121,6 +125,12 @@ test("#4227: one bounded Linux waiter, with plan fallback even on a hard timeout
     assert.ok(evaluate(condition("mac"), context), "timeout or no decision");
     assert.equal(evaluate(mac, context), MAC_PR_LANES[1]);
   }
+  context.needs.admit.result = "cancelled";
+  assert.equal(evaluate(condition("mac"), context), false);
+  context.needs.admit.result = "success";
+  context.needs.plan.result = "failure";
+  assert.equal(evaluate(condition("mac"), context), false);
+  context.needs.plan.result = "success";
   context.needs.plan.outputs.p0 = "true";
   assert.equal(evaluate(condition("admit"), context), false);
   assert.ok(evaluate(condition("mac"), context));
@@ -132,18 +142,18 @@ test("#4227: one bounded Linux waiter, with plan fallback even on a hard timeout
   assert.equal(evaluate(condition("mac"), context), false);
 });
 
-test("#3163: without a late choice the mac job uses the plan lane, whatever the last digit is", () => {
+test("#3163: the mac job uses the admitted lane, whatever the last digit is", () => {
   const mac = laneBlock("mac-compile-pr.yml", "mac");
-  assert.match(jobLines("mac-compile-pr.yml", "plan").join("\n"), /^      lane: \$\{\{ steps\.plan\.outputs\.lane \}\}$/m);
+  assert.doesNotMatch(jobLines("mac-compile-pr.yml", "plan").join("\n"), /^      lane: \$\{\{ steps\.plan\.outputs\.lane \}\}$/m);
   for (let digit = 0; digit <= 9; digit++)
     for (const lane of MAC_PR_LANES) assert.equal(evaluate(mac, planned({ pr: String(3030 + digit), p0: "false", lane })), lane, `#${3030 + digit} ${lane}`);
 });
 
-test("#3163: an empty or unknown lane takes the last lane, never a group of its own making", () => {
+test("#4227: missing or invalid admission uses the digit, never a new group", () => {
   const mac = laneBlock("mac-compile-pr.yml", "mac");
-  // Empty is what a plan from main's scripts gives before this change is there.
   for (const lane of [undefined, "", "mac-pr-lane-9-9", "mac-pr-lane", "mac-outside-lanes-pr-1", "[]"])
-    assert.equal(evaluate(mac, planned({ pr: "3030", p0: "false", lane })), "mac-pr-lane-7-9", String(lane));
+    for (let digit = 0; digit <= 9; digit++)
+      assert.equal(evaluate(mac, planned({ pr: String(3030 + digit), p0: "false", lane })), LANES[digit]);
 });
 
 // One answer of GitHub per lane, in the order of MAC_PR_LANES: a count, or an HTTP status that is not 200.
@@ -352,7 +362,7 @@ test("#4220: ready_for_review keeps the green build and takes no lane", async ()
     assert.match(initial, /^mac=true$/m);
     assert.ok(initial.includes(`captures=${captures}\n`));
     assert.match(output, /^mac=false$/m);
-    assert.match(output, /^lane=$/m);
+    assert.doesNotMatch(output, /^lane=/m);
     assert.deepEqual(asked, []);
     assert.match(summary, /run 10 already did this job/);
   }
@@ -408,21 +418,11 @@ test("#3393: an unproven base stops the plan even for documentation", async () =
   }
 });
 
-test("#3163: the plan gives out the lane it read, and does not fail when it cannot read one", async () => {
-  const free = await runPlan({ lanes: [1, 1, 0, 2] });
-  assert.match(free.output, /^mac=true$/m);
-  assert.match(free.output, /^lane=mac-pr-lane-4-6$/m);
-  assert.deepEqual([...free.asked].sort(), [...MAC_PR_LANES], "each lane once");
-  assert.match(free.summary, /^Fallback lane: mac-pr-lane-4-6 \(entries: .*mac-pr-lane-7-9 2\)\.$/m);
-  const failed = await runPlan({ lanes: [0, 0, null, 0] });
-  assert.match(failed.output, /^lane=mac-pr-lane-7-9$/m);
-  assert.match(failed.summary, /by the last digit, a lane could not be read: mac-pr-lane-4-6: HTTP 500/);
-});
-
-test("#3163: the plan reads no lane for a priority:P0 pull request or without a Mac job", async () => {
-  for (const more of [{ labels: ["priority:P0"] }, { file: "docs/a.md" }]) {
-    const { output, asked } = await runPlan({ lanes: [0, 0, 0, 0], ...more });
-    assert.match(output, /^lane=$/m, JSON.stringify(more));
+test("#4227: the planner never reads the lanes or chooses one", async () => {
+  for (const more of [{}, { labels: ["priority:P0"] }, { file: "docs/a.md" }]) {
+    const { output, asked, summary } = await runPlan({ lanes: [0, 0, 0, 0], ...more });
+    assert.doesNotMatch(output, /^lane=/m);
+    assert.doesNotMatch(summary, /lane:/i);
     assert.deepEqual(asked, [], JSON.stringify(more));
   }
 });

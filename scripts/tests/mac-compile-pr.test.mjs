@@ -374,6 +374,15 @@ test("#3393: the caller carries the planner's base to the build attempt's succes
   assert.equal(validate(`parent:${"a".repeat(8)}`), 1);
 });
 
+test("#4227: admission follows a successful plan and cannot replace its decision", { skip: !HAVE_YAML }, () => {
+  const { plan, admit, mac, result } = parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc.jobs;
+  assert.equal(plan.outputs.lane, undefined);
+  assert.equal(admit.needs, "plan");
+  assert.deepEqual(mac.needs, ["plan", "admit"]);
+  assert.equal(mac.if, "${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.mac == 'true' && needs.admit.result != 'cancelled' && needs.admit.outputs.stale != 'true' }}");
+  assert.match(result.steps[1].env.EXPECT, /"plan": "success"/);
+});
+
 test("#3032 review 3: captures are a report with their own result and time; compile and tests keep their 90 minutes", { skip: !HAVE_YAML }, () => {
   const { jobs } = parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc;
   const steps = jobs.build.steps;
