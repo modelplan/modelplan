@@ -128,6 +128,10 @@ extension G1SettingsJourneys {
                     for variant in ["quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
+                } else if area == "deck" {
+                    for variant in ["deck", "deck-quota-twin-plans-short-provider", "deck-quota-twin-plans-long-provider"] {
+                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                    }
                 } else if area == "quota-payg" {
                     for variant in ["quota-payg-alone", "quota-payg-shared"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
@@ -932,6 +936,24 @@ extension G1SettingsJourneys {
             try await press("key-page-usage")
             try await waitDOM("document.querySelector('[data-role=te-usage-rows]')?.textContent.includes('Aurora Frontier Research Preview Extended 2026')")
             images.append(try await image(first))
+        case "deck-quota-twin-plans-short-provider", "deck-quota-twin-plans-long-provider":
+            try await press("key-range-7d")
+            try await waitDOM("document.querySelectorAll('[data-role=quota-tape][data-range=\"7d\"] [data-tape-plan]').length === 4")
+            let labelsFit = try await web.callAsyncJavaScript("""
+                await document.fonts.ready;
+                const tape = document.querySelector('[data-role=quota-tape][data-range="7d"]');
+                const now = tape.querySelector('.te-tape-now').getBoundingClientRect().left;
+                const labels = [...tape.querySelectorAll('[data-tape-plan]')];
+                const tags = labels.map(label => label.lastElementChild.textContent.trim()).sort();
+                return tags.join('|') === 'A B Pro|A Pro|B Pro|Max' && labels.every(label => {
+                    const tag = label.lastElementChild;
+                    return tag.scrollWidth <= tag.clientWidth &&
+                        tag.getBoundingClientRect().right <= label.getBoundingClientRect().right &&
+                        label.getBoundingClientRect().right < now;
+                });
+                """, arguments: [:], in: nil, contentWorld: .page) as? Bool
+            XCTAssertEqual(labelsFit, true, "\(area): every plan tag fits before the now line")
+            images.append(try await image(area))
         case let name where name.contains("-unconfirmed-"):
             let scenes = try JSONDecoder().decode([String: EdgeUnconfirmedScene].self, from: edgeOutput(["unconfirmed-scenes"]))
             let scene = try XCTUnwrap(scenes[name], name)

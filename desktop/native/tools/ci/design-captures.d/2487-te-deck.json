@@ -41,7 +41,15 @@
     "deck-keyboard-help-silver-en-US.png",
     "deck-keyboard-help-silver-zh-CN.png",
     "deck-keyboard-help-black-en-US.png",
-    "deck-keyboard-help-black-zh-CN.png"
+    "deck-keyboard-help-black-zh-CN.png",
+    "deck-quota-twin-plans-short-provider-silver-en-US.png",
+    "deck-quota-twin-plans-short-provider-silver-zh-CN.png",
+    "deck-quota-twin-plans-short-provider-black-en-US.png",
+    "deck-quota-twin-plans-short-provider-black-zh-CN.png",
+    "deck-quota-twin-plans-long-provider-silver-en-US.png",
+    "deck-quota-twin-plans-long-provider-silver-zh-CN.png",
+    "deck-quota-twin-plans-long-provider-black-en-US.png",
+    "deck-quota-twin-plans-long-provider-black-zh-CN.png"
   ],
   "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
 }

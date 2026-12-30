@@ -374,6 +374,17 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     data.subscriptions[0].accounts[0].account = structuredClone(account);
     if (scenario === 'alerts-unread') data.projection.unread.records.push({ id: 'a'.repeat(32), source: row.id,
       subscriptionRef: ref, windowId: weekly.id, severity: 'critical', expiresAt: weekly.validUntil });
+  } else if (['deck-quota-twin-plans-short-provider', 'deck-quota-twin-plans-long-provider'].includes(scenario)) {
+    const provider = data.projection.rows[scenario.endsWith('-short-provider') ? 0 : 1];
+    const [account] = provider.accounts;
+    provider.accounts = ['A Pro', 'B Pro', 'B Max', 'A B Pro'].map((name, index) => ({
+      ...structuredClone(account), subscriptionRef: 'c' + String(index).padStart(15, '0'), accountLocator: null,
+      plan: { id: 'plan-' + index, name: { en: name, zh: name } },
+    }));
+    data.projection.rows = [provider];
+    data.subscriptions = provider.accounts.map(account => ({
+      subscriptionRef: account.subscriptionRef, accounts: [{ tool: provider.id, account }],
+    }));
   } else if (scenario === 'deck') {
     // Every Deck page has data: four subscriptions, one session each, and two published models in use.
     const tools = data.projection.rows.map(tool => ({ source: tool.id, subscriptionRef: tool.accounts[0].subscriptionRef }));
