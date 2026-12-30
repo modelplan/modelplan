@@ -17,8 +17,9 @@ const usagePrice = (value: UsageCount) => value.priced > 0 ? estCostText(value.u
 type RowLabel = (row: QuotaRow) => string;
 export const usageHTML = standaloneUsage(renderUsage);
 
-export function renderUsage(view: UsagePageModel, brand: RowLabel, observe: RowLabel, shareBar: (value: number) => string) {
-  const { range, locale, visible, selected, delivery, scopeLabel, retained, currentDay, measuredRange, hasTotals, total, totals,
+export function renderUsage(view: UsagePageModel, brand: RowLabel, observe: RowLabel, shareBar: (value: number) => string,
+    lowerCovered = false) {
+  const { range, locale, visible, selected, unsubscribed, delivery, scopeLabel, retained, currentDay, measuredRange, hasTotals, total, totals,
     usageUnit, unit, greyUnit, cost, publicationStale, bindingRows, bindingOutput, unboundBySource, reason, unbound,
     slots, bars, grey, split, maximum, greyBars, greyDrawn, scoped, trends, trendSize, current, hasPeak, overlapsPeak,
     single, names, modelNames, unlisted, efforts, someModelsMissing, localEntries, listsLocal, countRefs, sourceNames,
@@ -108,6 +109,12 @@ export function renderUsage(view: UsagePageModel, brand: RowLabel, observe: RowL
     }
   }
 
+  // A history binding can explain attribution without supplying a figure for this page.
+  if (unsubscribed && !entries.length && !unboundBySource.size) {
+    const message = range === 'today' ? words.noToday : words.noFigures;
+    return { scopeLabel, labels: '', top: `<p class="te-muted te-usage-empty">${waiting.markup || html(message)}</p>`, lower: '' };
+  }
+
   const price = usagePrice(total);
   // The engine decides whether the publication behind these prices is stale (cost.publicationStale).
   const staleLabel = price && publicationStale ? `<span data-role="te-usage-price-stale">${html(words.priceStale)}</span>` : '';
@@ -119,7 +126,8 @@ export function renderUsage(view: UsagePageModel, brand: RowLabel, observe: RowL
     const heading = selected ? `<b${greyBars ? ' class="te-usage-grey-key"' : ''}>${copy.unboundHistory} · ${amount(unbound)} ${greyUnit}</b><br>${html(reason)}` : html(notice);
     entries.push(`<p class="te-muted" data-role="te-usage-unbound">${heading}</p>`);
     if (!selected) for (const [source, value] of unboundBySource) {
-      entries.push(`<div role="row" class="te-usage-row"><div class="te-usage-name" role="rowheader">${nameHTML(source, 'b')}</div><div></div>
+      const name = unsubscribed ? sourceNames.get(source) ?? source : source;
+      entries.push(`<div role="row" class="te-usage-row"><div class="te-usage-name" role="rowheader">${nameHTML(name, 'b')}</div><div></div>
         <div role="cell"><span class="te-value" data-reading="usage:${range}:unbound:${html(source)}"
           ${retained ? '' : `data-reading-value="${value.tokens}" data-reading-unit="${usageUnit}"`}>
           <span class="te-reading-clip"><b><span data-role="reading-number">${usageNumber(value.tokens)[0]}<sup>${usageNumber(value.tokens)[1]}</sup></span></b></span>
@@ -161,12 +169,16 @@ export function renderUsage(view: UsagePageModel, brand: RowLabel, observe: RowL
   const asOf = (options: Intl.DateTimeFormatOptions) => html(words.asOf.replace('{date}', delivery.toLocaleDateString(locale, options)));
   const retainedLabel = retained && (totals.size || hasTotals || split || single.length || localEntries.length) ? `<span data-role="te-usage-retained" title="${
     asOf({ year: 'numeric', month: 'short', day: 'numeric' })}">${asOf({ month: 'short', day: 'numeric' })}</span>` : '';
-  const qualifiers = [retainedLabel, notesBelow ? '' : uncountedLocal, uncountedLocal ? '' : allTotal,
+  // Keep the date with the figures when the lower heading can disappear. A local-only
+  // reading has no subscription or estimate to label in the last column.
+  const dateAbove = retainedLabel && (unsubscribed || lowerCovered);
+  const qualifiers = [dateAbove ? '' : retainedLabel, notesBelow ? '' : uncountedLocal, uncountedLocal ? '' : allTotal,
     estimate, notesBelow ? '' : staleLabel, peakBelow ? '' : peakLabel];
   return {
     scopeLabel,
     labels: `<div class="te-usage-labels"><span></span><small>${range === 'today' ? words.hourly : words.daily}</small>
-      <small>${hasTotals && !(bindingRows && selected) ? unit : words.tokens}</small>${lastColumnHTML(cost ? words.estimateLabel : '', selected, locale)}</div>`,
+      <small>${hasTotals && !(bindingRows && selected) ? unit : words.tokens}</small>${dateAbove ?
+        `<small class="te-usage-date">${retainedLabel}</small>` : lastColumnHTML(cost && (!unsubscribed || price) ? words.estimateLabel : '', selected, locale)}</div>`,
     top: `<div role="rowgroup" data-role="te-usage-rows" class="te-usage-rows">${entries.join('') ||
       (totals.size && selected ? `<p>${words.noModels}</p>` : '')}</div>`,
     lower: `<section class="te-usage-chart" data-role="te-usage-chart" data-range="${range}"${foot ? footLines.length > 1 ? ' data-foot="2"' : ' data-foot' : ''}>

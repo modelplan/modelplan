@@ -4,13 +4,14 @@
 // from that tier. Without the engine's ladder for an unused model the knob had no baseline and nothing to turn.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fallbackLadder } from '../te-comparison-fixture.mjs';
+import { fallbackLadder, withEffortComparisons } from '../te-comparison-fixture.mjs';
 
 globalThis.document = { createElement: () => ({ getContext: () => null }) };
 const { modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
 const { compare } = await import('../../../cockpit/.tmp/compiled/src/skins/te/overlays/comparison.js');
 const { dialAngle, paintDial, paintDot } = await import('../../../cockpit/.tmp/compiled/src/skins/te/controls.js');
 const { stepDial } = await import('../../../cockpit/.tmp/compiled/src/skins/te/input.js');
+const { conclusions } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
 
 const now = Date.parse('2026-12-13T12:00:00Z');
 const level = (effort, ability, cost, time, star = false) => ({ effort, label: effort, ability, cost, time, star });
@@ -59,6 +60,31 @@ test('previewing a higher tier shows the engine step, not a client computation',
   const html = compare({ ...screen, preview: 'high' }, key);
   const target = key.ladder.targets.find(entry => entry.effort === 'high');
   assert.deepEqual(cells(html), [`+${target.abilityPercent}%`, `×${target.costRatio.toFixed(1)}`, `×${target.speedRatio.toFixed(1)}`]);
+});
+
+test('#4136: the Quota knob compares the recorded tier with itself and preserves missing measures', () => {
+  const feed = withEffortComparisons(data(published), [{
+    subscriptionRef: 'sub1', model: used.id, effort: 'high', source: 'codex',
+    lastObservedAt: '2026-12-13T11:55:00Z', totalTokens: 10,
+  }]);
+  const key = keyOf(feed, used.id);
+  const deck = { ...screen, screenPage: 0, modelID: used.id, models: [key], hardware: true,
+    root: { dataset: {} }, refresh() {} };
+  const lower = () => conclusions(deck, undefined, [], now, false);
+  stepDial(deck, -1);
+  assert.equal(deck.preview, 'medium');
+  stepDial(deck, 1);
+  assert.equal(deck.preview, 'high');
+  assert.deepEqual(cells(lower()), ['±0%', '×1.0', '×1.0']);
+  assert.match(lower(), /now H/);
+  key.ladder.targets.find(target => target.effort === 'high').speedRatio = null;
+  assert.deepEqual(cells(lower()), ['±0%', '×1.0', '—']);
+  assert.equal(key.current, 'high');
+  assert.equal(key.model.recommended, 'medium');
+  deck.screenPage = 3;
+  stepDial(deck, -1);
+  stepDial(deck, 1);
+  assert.equal(deck.preview, null);
 });
 
 test('an unused model with no ★ rests at XH, previews MAX and returns without claiming a current effort', () => {

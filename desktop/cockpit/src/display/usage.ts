@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { observedModelName } from '../../shared/runtime/model-display.js';
 import type { WireCockpitData } from '../../generated/wire.js';
-import { providerCatalogue } from '../../generated/providers.js';
 import type { CockpitRange } from '../range.js';
 import { sessionTool } from '../session-binding.js';
 import { teCopy, teRangeNames } from '../strings/te/common.js';
@@ -10,7 +9,8 @@ import { teUsageWords } from '../strings/te/usage.js';
 import { PAGE_SIZE, type QuotaRow } from './quota.js';
 import { publishedModelLookup, type ModelKey } from './models.js';
 import { historyNotCounted, historyUnread, historyWaiting, localCountWindows, missingUsageWords, noUsageSource,
-  providerHistoryNotice, quotaUsageView, type QuotaUsage, subscriptionUsageModelRows, type UsageMember, usageNumber, usageSourceBindings } from './usage-data.js';
+  providerHistoryNotice, quotaUsageView, type QuotaUsage, subscriptionUsageModelRows, type UsageMember, usageNumber, usageSourceBindings,
+  usageSourceName } from './usage-data.js';
 
 type Locale = keyof typeof teUsageWords;
 export type UsageCount = { tokens: number; priced: number; usd: number };
@@ -331,12 +331,9 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
   const incompleteTotal = missingReadings.some(row => waiting.tools.has(row.row.id) ||
     readings.get(row.id)?.tokens !== 0 || !unknownShare(row.id));
   const sourceNames = new Map<string, string>();
-  for (const { source } of localEntries) {
-    if (source.subscriptionRef) continue;
-    const tool = data?.projection?.rows.find(row => row.id === source.source)?.name ??
-      providerCatalogue.providers.find(provider => provider.id === source.source || (provider.countSources as readonly string[]).includes(source.source));
-    sourceNames.set(source.source, tool ? locale === 'en' ? tool.en : tool.zh : source.source);
-  }
+  // A count without a subscription names its tool. So do unassigned records when there is no subscription row.
+  for (const id of [...localEntries.filter(entry => !entry.source.subscriptionRef).map(entry => entry.source.source),
+      ...rows.length ? [] : unboundBySource.keys()]) sourceNames.set(id, usageSourceName(data, id, locale));
 
   const hasTotals = (totals.size > 0 || (!selected && unboundBySource.size > 0)) && !(waiting.notice && !total.tokens);
   // A waiting tool on another page has no row here to say so. The line under the chart names it, where it is in view without scrolling.
@@ -348,7 +345,9 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
   const recordedSince = start && selected ? words.recordedSince.replace('{date}', start.toLocaleDateString(locale, {
     month: 'short', day: 'numeric',
   })) : '';
-  const nothing = !selected && historyUnread(data, rows) ? words.noFigures : undefined;
+  const recorded = !selected && !hasTotals && bindingRows?.some(binding =>
+    binding.subscriptionRef && (binding.tokens.total || binding.tokens.output || binding.sessions));
+  const nothing = !selected && (recorded || historyUnread(data, rows)) ? words.noFigures : undefined;
   // Time buckets describe whole sources. Require the chart to cover the displayed
   // bindings in the same unit, and require exclusive attribution for an account.
   const chartBindings = usage?.bindings;
@@ -430,7 +429,7 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
     partial: incompleteTotal || !!localEntries.length || !!omittedModels || !!usage?.otherSubscriptionProjects || !!usage?.otherUnboundModels,
   } as const;
   return {
-    range, locale, visible, selected, delivery, scopeLabel, retained, currentDay, measuredRange, hasTotals, total, totals,
+    range, locale, visible, selected, unsubscribed: !rows.length, delivery, scopeLabel, retained, currentDay, measuredRange, hasTotals, total, totals,
     usageUnit, unit, greyUnit, incompleteTotal, cost: !!cost, publicationStale: cost?.publicationStale,
     bindingRows: !!bindingRows, bindingOutput, unboundBySource, reason, unbound, slots, bars, grey, split,
     maximum, greyBars, greyDrawn, scoped, trends, trendSize, current, hasPeak, overlapsPeak,

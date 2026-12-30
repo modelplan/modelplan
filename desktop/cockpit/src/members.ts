@@ -86,8 +86,9 @@ export function hiddenState(data:WireCockpitData,detected:readonly {id:string;de
   if(!hidden.includes(true))return undefined;
   return hidden.includes(false)?'some':'all';
 }
-/** Whether a subscription is connected: an account is known, or the user allowed a tool to be read. A tool that is only found is not. */
-export const hasConnected=(data:WireCockpitData):boolean=>data.projection.rows.some(row=>row.accounts.length>0||row.consent==='allowed');
+/** An account or consent connects a tool. For quota, consent alone requires a quota reader. */
+export const hasConnected=(data:WireCockpitData,scope:'all'|'quota'='all'):boolean=>data.projection.rows.some(row=>
+  row.accounts.length>0||row.consent==='allowed'&&(scope==='all'||row.reason.code!=='no_reader'));
 /** Whether these are exactly the members hidden here: what Go's "all" scope left out is what this page leaves out (AUD-05). */
 export function hidesExactly(data:WireCockpitData,refs:readonly string[]):boolean {
  return refs.every(ref=>hiddenMembers.has(ref))&&emittedMembers(data).every(member=>!isHiddenMember(member)||refs.includes(member.key));

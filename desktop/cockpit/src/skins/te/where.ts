@@ -51,7 +51,7 @@ export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) =
   const { range, deliveredAt, selected, modelNames, listedRows, sessionNotice, listClause, permission,
     projectReadings, otherProjects, partial, unlistedProjects, projectTotal, accountNotice, legacyCapped,
     localCounts, noRecords, historyNotice, activity, showsDate, conclusion, listedSubtotal, currentDay, scrollScope,
-    scopeLabel } = appearance;
+    scopeLabel, noticeOnly } = appearance;
   const waiting = permission.notice, waitingHTML = historyNoticeHTML(permission);
   const words = teWhereWords[appearance.locale];
   const count = (n: number) => (n === 1 ? words.oneSession : words.count).replace('{n}', String(n));
@@ -138,6 +138,6 @@ export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) =
           // Beside unconfirmed records, projects may well be recorded; none is confirmed for this account.
           (waiting ? waitingHTML : group ? words.noConfirmedProjects : currentDay ? words.noProjects : words.noToday)}</p>`}
       ${notes ? `<div class="te-where-notes">${notes}</div>` : ''}</section>`,
-    labels: `<div class="te-where-labels" aria-hidden="true"><span></span><small>${words.status}</small><small>${words.model}</small>${lastColumnHTML(words.tokens, overflow ? undefined : selected, appearance.locale)}</div>`,
+    labels: noticeOnly ? '' : `<div class="te-where-labels" aria-hidden="true"><span></span><small>${words.status}</small><small>${words.model}</small>${lastColumnHTML(words.tokens, overflow ? undefined : selected, appearance.locale)}</div>`,
   };
 }

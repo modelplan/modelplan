@@ -16,6 +16,7 @@ import { moreModelsHTML } from './overlays/comparison.js';
 import { firstRunHTML, focusedConsentHTML, historyConsentOffer, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
 import type { PageContext } from './page.js';
+import type { ModelKey } from '../../display/models.js';
 import { PAGE_SIZE, quotaPage } from '../../display/quota.js';
 import { after } from './state.js';
 import type { TE } from './state.js';
@@ -27,6 +28,13 @@ import { escapeHTML as html, tapeHTML } from './tape.js';
 import { sameLocalDay } from './usage.js';
 
 const rowTurn = 120;
+
+// The native knob ends a return to the real tier with knobPreviewExit. The web body
+// keeps the comparison through the drag and folds it on release.
+export function keepsCurrentPreview(c: TE, key: ModelKey) {
+  return c.screenPage === 0 && (c.hardware || c.draggingDial) &&
+    !!key.current && key.current === key.base && key.ladder?.current === key.current;
+}
 
 function rail(role: string, total: number, start = 0, end = 0) {
   const segments = Array.from({ length: total }, (_, index) =>
@@ -121,7 +129,11 @@ export function refresh(c: TE, deliveredAt: number) {
   if (c.modelID !== lit) c.preview = null;
   const key = c.models.find(entry => entry.model.id === c.modelID);
   if (c.holdingDial && previousKey?.current !== key?.current) c.preview = null;
-  if (c.preview && (c.preview === key?.base || !key?.ladder?.efforts.includes(c.preview))) c.preview = null;
+  // A change of real tier invalidates a self-comparison on either side of the refresh.
+  if (c.preview && previousKey?.current !== key?.current &&
+      (c.preview === previousKey?.current || c.preview === key?.current)) c.preview = null;
+  if (c.preview && (!key?.ladder?.efforts.includes(c.preview) ||
+      (c.preview === key.base && !keepsCurrentPreview(c, key)))) c.preview = null;
   const displayedEffort = paintDial(c, key);
   paintFinish(c);
   paintNav(c, selected, maxPage);
@@ -135,14 +147,18 @@ export function refresh(c: TE, deliveredAt: number) {
   };
   const open = !firstRun && !focusedTool;
   const openPage = c.pages.list[c.screenPage];
-  // P2-44: without subscriptions Usage and Where have no columns to name, so they draw the Quota page's empty state.
-  const bare = !c.rows.length && (openPage.id === 'usage' || openPage.id === 'where');
+  // Hidden and connected subscriptions have their own lines below ("all hidden", "no quota to show", ADR 0002).
+  const hidden = !!pages.hidden(c.detected);
+  const ownLine = hidden || pages.connected();
+  const readersOff = readersOffMessage(c);
+  // P2-44: without subscriptions or local history Usage and Where have no columns to name, so they draw the Quota
+  // page's empty state.
+  const bare = !c.rows.length && (openPage.id === 'usage' || openPage.id === 'where') &&
+    (hidden || !!readersOff || !pages.historyOnly(c.rows));
   const pageView = c.screenPage !== 0 && open && !bare ? openPage.render(c, pageContext) : undefined;
   const pageId = pageView ? openPage.id : undefined;
   const quotaView = c.pages.list[0].render(c, pageContext)!;
-  // Hidden and connected subscriptions have their own lines below ("all hidden", "no quota to show"), not this state (ADR 0002).
-  const ownLine = !!pages.hidden(c.detected) || pages.connected();
-  const emptyQuota = !c.rows.length && !ownLine && !readersOffMessage(c) && !c.engineBusy && !c.alerts && !pageView && !firstRun && !focusedTool && !c.scope.startsWith('consent:');
+  const emptyQuota = !c.rows.length && !ownLine && !readersOff && !c.engineBusy && !c.alerts && !pageView && !firstRun && !focusedTool && !c.scope.startsWith('consent:');
   const pageName = tePageNames[c.appearance.locale][c.screenPage];
   const waitingHeading = c.screenPage !== 0 && (firstRun || focusedTool) ?
     pageName + ' · ' + (focusedTool ? teConsentWords[c.appearance.locale].waitingTitle(focusedTool.name) : c.text('all')) : '';

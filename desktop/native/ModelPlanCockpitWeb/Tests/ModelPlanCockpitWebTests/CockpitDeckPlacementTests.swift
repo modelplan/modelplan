@@ -46,7 +46,7 @@ final class CockpitDeckPlacementTests: XCTestCase {
     XCTAssertEqual(try XCTUnwrap(resolve(on: nil, displays: [b, a])).display, b.frame)
   }
 
-  /// #2636: the widget's cue and the attached open use the same display even when AppKit reports the mark on A.
+  /// #2636: the widget's arrival and the attached open use the same display even when AppKit reports the mark on A.
   @MainActor func testWidgetPreviewUsesThePressedDisplayWithTheMarkElsewhere() throws {
     let session = CockpitShellSession()
     let point = CGPoint(x: b.frame.midX, y: b.frame.midY)
