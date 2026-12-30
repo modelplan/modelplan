@@ -2,10 +2,14 @@
 package speed
 
 import (
+	"bytes"
+	"compress/gzip"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
@@ -203,4 +207,81 @@ func TestOpenRecordsGoWithTheHistory(t *testing.T) {
 			}
 		})
 	}
+}
+
+// openText is the stored form of the kept records.
+func (o *openImport) openText() string {
+	o.t.Helper()
+	b, err := os.ReadFile(openSubagentsPath(o.cache))
+	if err != nil {
+		o.t.Fatal(err)
+	}
+	z, err := gzip.NewReader(bytes.NewReader(b))
+	if err != nil {
+		o.t.Fatal(err)
+	}
+	if b, err = io.ReadAll(z); err != nil {
+		o.t.Fatal(err)
+	}
+	return string(b)
+}
+
+// The kept records name a log by its key only: no home folder, project folder or session.
+func TestOpenRecordsHoldNoPath(t *testing.T) {
+	o := newOpenImport(t)
+	const session = "canary-session-name"
+	main := o.log(session+".jsonl", agentRow{session: session, id: "msg_0", request: "r0", at: -41, input: 100, output: 1})
+	a, b := side("msg_a", "ra", -40, 7), side("msg_b", "rb", -40, 300)
+	a.session, b.session = session, session
+	agent := o.log(session+"/subagents/agent-a.jsonl", a)
+	blocked := o.log(session+"/subagents/agent-b.jsonl", b)
+	o.read(60, blocked)
+	text := o.openText()
+	for _, raw := range []string{o.claude, filepath.Dir(o.claude), canaryPath, session, "agent-a", ".jsonl", "msg_a"} {
+		if strings.Contains(text, raw) {
+			t.Errorf("the kept records hold %q", raw)
+		}
+	}
+	for _, path := range []string{main, agent} {
+		if !strings.Contains(text, fileKey(path)) {
+			t.Errorf("the kept records lack the key of %s", filepath.Base(path))
+		}
+	}
+}
+
+// A build of this change before its release stored paths. The live reader removes that file, and an
+// import does not use it.
+func TestOpenRecordsWithPathsAreRemoved(t *testing.T) {
+	o := newOpenImport(t)
+	o.log("s/subagents/agent-a.jsonl", side("msg_a", "ra", -40, 7))
+	b := o.log("s/subagents/agent-b.jsonl", side("msg_b", "rb", -40, 300))
+	o.read(60, b)
+	observe := func() {
+		t.Helper()
+		if err := observeAccounting(o.cache, toolid.ClaudeCodeSource, "", nil, o.now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	observe()
+	text := o.openText() // the present form stays
+	var old bytes.Buffer
+	z := gzip.NewWriter(&old)
+	fmt.Fprint(z, strings.Replace(text, `{"version":2,`, `{"version":1,`, 1))
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(openSubagentsPath(o.cache), old.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, _ := LoadImported(o.cache)
+	if loadOpenSubagents(o.cache, l.Coverage[toolid.ClaudeCodeSource]) != nil {
+		t.Error("the old form is still used")
+	}
+	observe()
+	if _, err := os.Stat(openSubagentsPath(o.cache)); !os.IsNotExist(err) {
+		t.Fatalf("the old form is still there: %v", err)
+	}
+	o.read(60)
+	o.want("both logs readable", 2, 307)
+	o.settled("both logs readable", true)
 }

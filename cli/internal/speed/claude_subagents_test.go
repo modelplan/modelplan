@@ -198,6 +198,74 @@ func TestSideQuestionDoesNotOutliveItsOriginal(t *testing.T) {
 	})
 }
 
+// The main log grows as its original leaves the accounting, while the log with the copy is unchanged or
+// gone. Reading the main log again must not lose sight of the original before the copy went with it.
+func TestReplayGoesWhenItsTranscriptIsReadAgain(t *testing.T) {
+	for _, mainFirst := range []bool{true, false} {
+		t.Run(fmt.Sprintf("live, main log first %t", mainFirst), func(t *testing.T) {
+			l := newSubagentLogs(t)
+			seedPerf(t, l.cache, copiesNow.Add(-24*time.Hour))
+			original := agentRow{id: "msg_1", request: "r1", input: 100, output: 50}
+			l.write(l.main, copiesNow, original)
+			l.write(l.agent, copiesNow.AddDate(0, 0, 3), agentRow{side: true, id: "msg_1", request: "r2", at: 3 * daySeconds, input: 100, output: 50},
+				agentRow{side: true, id: "msg_2", request: "r3", at: 3*daySeconds + 1, input: 100, output: 7})
+			paths := []string{l.main, l.agent}
+			if !mainFirst {
+				paths = []string{l.agent, l.main}
+			}
+			read := func(days, requests int, output int64) {
+				t.Helper()
+				if err := observeAccounting(l.cache, toolid.ClaudeCodeSource, "", paths, copiesNow.AddDate(0, 0, days)); err != nil {
+					t.Fatal(err)
+				}
+				if n, out := l.accounted(); n != requests || out != output {
+					t.Fatalf("day %d: %d requests, %d output; want %d, %d", days, n, out, requests, output)
+				}
+			}
+			read(3, 2, 57)
+			l.write(l.main, copiesNow.AddDate(0, 0, 36), original, agentRow{id: "msg_3", request: "r4", at: 36 * daySeconds, input: 1, output: 1})
+			read(36, 2, 8)
+			read(36, 2, 8)
+		})
+	}
+	// Both records come from an import; then the live reader or a second import reads the main log again.
+	for _, live := range []bool{true, false} {
+		t.Run(fmt.Sprintf("imported, read again live %t", live), func(t *testing.T) {
+			o := newOpenImport(t)
+			original := agentRow{id: "msg_1", request: "r1", at: -3, input: 100, output: 50}
+			o.log("s.jsonl", original)
+			agent := o.log("s/subagents/agent-a.jsonl", side("msg_1", "r2", -1, 50), side("msg_2", "r3", -1, 7))
+			o.read(60)
+			l := subagentLogs{t: t, cache: o.cache}
+			if n, out := l.accounted(); n != 2 || out != 57 {
+				t.Fatalf("imported: %d requests, %d output; want 2, 57", n, out)
+			}
+			o.now = t0.AddDate(0, 0, 32)
+			main := o.log("s.jsonl", original, agentRow{id: "msg_3", request: "r4", at: 31, input: 1, output: 1})
+			o.gone(agent)
+			want := int64(8)
+			if live {
+				if err := observeAccounting(o.cache, toolid.ClaudeCodeSource, "", []string{main}, o.now); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				led, _ := LoadImported(o.cache)
+				c := led.Coverage[toolid.ClaudeCodeSource]
+				c.AccountingVersion = responseAccounting
+				led.Coverage[toolid.ClaudeCodeSource] = c
+				if err := writeImported(o.cache, led); err != nil {
+					t.Fatal(err)
+				}
+				o.read(60)
+				want = 7 // the new response is the live reader's
+			}
+			if _, out := l.accounted(); out != want {
+				t.Fatalf("%d output, want %d", out, want)
+			}
+		})
+	}
+}
+
 // Imported subagents' usage grows with the imported range, never by importing again, and goes with
 // "Remove imported history".
 func TestImportOfSubagentsIsRepeatable(t *testing.T) {

@@ -144,14 +144,27 @@ func pointers(records []countedRecord) []*countedRecord {
 	return out
 }
 
+// leavingOriginals adds a log's main records that leave the accounting to gone. A caller that replaces the
+// log's entry keeps them this way until dropRepeats has run.
+func (f usageFile) leavingOriginals(gone []countedRecord, source string, epoch *GrantEpoch, leaving func(usageRecord) bool) []countedRecord {
+	if source != toolid.ClaudeCodeSource || f.Source != source || !sameEpoch(f.Epoch, epoch) {
+		return gone
+	}
+	for _, r := range f.Records {
+		if !r.Sidechain && leaving(r) {
+			gone = append(gone, countedRecord{usageRecord: r, epoch: f.Epoch})
+		}
+	}
+	return gone
+}
+
 // dropRepeats takes the side records that repeat a leaving main record out of a source's logs, and
-// reports whether there were any.
-func (l accountingLedger) dropRepeats(source string, epoch *GrantEpoch, leaving func(usageRecord) bool) bool {
+// reports whether there were any. replaced: the leavingOriginals of entries replaced before this call.
+func (l accountingLedger) dropRepeats(source string, epoch *GrantEpoch, leaving func(usageRecord) bool, replaced []countedRecord) bool {
 	if source != toolid.ClaudeCodeSource {
 		return false
 	}
-	var all []countedRecord
-	any := false
+	all, any := slices.Clone(replaced), len(replaced) > 0
 	for key, f := range l.Files {
 		if f.Source != source || !sameEpoch(f.Epoch, epoch) {
 			continue
@@ -530,6 +543,9 @@ func (j *importJob) collectCopies(path string, usage *accountingParser) {
 	}
 	j.copiesOf[fileKey(path)] = true
 	transcript := claudeSubagentOf(j.source, path)
+	if transcript != "" {
+		transcript = fileKey(transcript) // the copies can be stored (saveOpenSubagents)
+	}
 	records := withoutRepeats(usage.records)
 	side := func(r *usageRecord) bool { return transcript != "" || r.Sidechain || r.Progress }
 	for i := range records {

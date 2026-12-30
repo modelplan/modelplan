@@ -270,6 +270,11 @@ func observeAccounting(cache, source, account string, paths []string, now time.T
 		return errors.New("accounting busy; retry observation")
 	}
 	defer unlock()
+	if source == toolid.ClaudeCodeSource {
+		if err := removeOpenSubagentsWithPaths(cache); err != nil {
+			return err
+		}
+	}
 	l, ok := loadAccounting(cache)
 	if !ok {
 		return errors.New("accounting history unreadable; retry observation")
@@ -298,6 +303,8 @@ func observeAccounting(cache, source, account string, paths []string, now time.T
 	}
 	retention := windowFrom(now, 35)
 	leaving := leavingSubagentDays(l, source, epoch, perf.Since, floor, retention)
+	expired := func(r usageRecord) bool { return day(r.At) < retention || r.At.Before(floor) }
+	var originals []countedRecord // those that leave with an entry replaced below
 	changed := false
 	var failed error
 	admitted := func() error {
@@ -429,6 +436,7 @@ func observeAccounting(cache, source, account string, paths []string, now time.T
 		if !exists || !sameUsageFile(old, next) {
 			changed = true
 		}
+		originals = old.leavingOriginals(originals, source, epoch, expired)
 		l.Files[key] = next
 		// The retention below keeps no entry for a file this old, so an all-archived scan is
 		// remembered outside the ledger instead (1146 A3): the next observation skips the parse
@@ -443,7 +451,7 @@ func observeAccounting(cache, source, account string, paths []string, now time.T
 	if !sameEpoch(epoch, currentEpoch(a, source)) {
 		return errGrantWithdrawn
 	}
-	if l.dropRepeats(source, epoch, func(r usageRecord) bool { return day(r.At) < retention || r.At.Before(floor) }) {
+	if l.dropRepeats(source, epoch, expired, originals) {
 		changed = true
 	}
 	for key, f := range l.Files {

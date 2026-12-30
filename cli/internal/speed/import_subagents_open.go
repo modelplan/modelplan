@@ -18,6 +18,9 @@ import (
 // sum. So the records read so far are kept beside the ledger until the count is settled, and with them
 // the sums they gave: the next import takes out exactly those and counts all records again, once each.
 
+// openSubagentsVersion: 1 stored the paths of transcripts instead of their keys.
+const openSubagentsVersion = 2
+
 // openSubagents is import-subagents.json.gz: hashes, times, models and token counts, as the accounting.
 type openSubagents struct {
 	Version int         `json:"version"`
@@ -37,7 +40,7 @@ type openRange struct {
 }
 
 type openRecords struct {
-	Transcript string        `json:"transcript,omitempty"`
+	Transcript string        `json:"transcript,omitempty"` // a subagent's log: the file key of its session's transcript
 	Records    []usageRecord `json:"records"`
 }
 
@@ -62,7 +65,7 @@ func loadOpenSubagents(cache string, c Span) *openSubagents {
 	defer z.Close()
 	var o openSubagents
 	b, err := io.ReadAll(io.LimitReader(z, accountingMax+1))
-	if err != nil || len(b) > accountingMax || json.Unmarshal(b, &o) != nil || o.Version != 1 || o.ID != c.SubagentsOpen || !sameEpoch(o.Epoch, c.Epoch) {
+	if err != nil || len(b) > accountingMax || json.Unmarshal(b, &o) != nil || o.Version != openSubagentsVersion || o.ID != c.SubagentsOpen || !sameEpoch(o.Epoch, c.Epoch) {
 		return nil
 	}
 	return &o
@@ -75,9 +78,27 @@ func removeOpenSubagents(cache string) error {
 	return nil
 }
 
+// removeOpenSubagentsWithPaths removes a file of version 1, which its first bytes tell. The caller holds
+// perf.lock.
+func removeOpenSubagentsWithPaths(cache string) error {
+	f, err := os.Open(openSubagentsPath(cache))
+	if err != nil {
+		return nil // no such file; removal and clearing report one that cannot be removed
+	}
+	defer f.Close()
+	const old = `{"version":1,`
+	head := make([]byte, len(old))
+	if z, err := gzip.NewReader(f); err != nil {
+		return nil
+	} else if _, err := io.ReadFull(z, head); err != nil || string(head) != old {
+		return nil
+	}
+	return removeOpenSubagents(cache)
+}
+
 // saveOpenSubagents stores the open count and returns its ID, "" when it is too large to keep.
 func (j *importJob) saveOpenSubagents(epoch *GrantEpoch, kept map[string]bool) (string, error) {
-	o := openSubagents{Version: 1, Epoch: epoch, Files: map[string]openRecords{}}
+	o := openSubagents{Version: openSubagentsVersion, Epoch: epoch, Files: map[string]openRecords{}}
 	for _, r := range j.subagentRanges() {
 		o.Ranges = append(o.Ranges, openRange{r.lo, r.hi})
 	}

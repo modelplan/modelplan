@@ -1556,9 +1556,14 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 		if !ok {
 			return errors.New("accounting history unreadable; left as it is")
 		}
+		window := windowFrom(j.now, 35)
+		expired := func(r usageRecord) bool { return day(r.At) < window || r.At.Before(j.cleared) }
+		var originals []countedRecord // those that leave with an entry replaced here
 		for key, f := range j.usage {
+			originals = usage.Files[key].leavingOriginals(originals, j.source, epoch, expired)
 			usage.Files[key] = mergeImportedUsage(usage.Files[key], f, j.usageRanges[key])
 		}
+		usage.dropRepeats(j.source, epoch, expired, originals)
 		if err := saveAccounting(cache, usage); err != nil {
 			return err
 		}
