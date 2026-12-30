@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ScreenCaptureKit
 import XCTest
 @testable import ModelPlanCockpitWeb
 import ModelPlanSettings
@@ -33,24 +34,32 @@ extension CommunityCockpitEntryTests {
         let path = try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_OUT"])
         let output = URL(fileURLWithPath: path, isDirectory: true)
         let displays = NSScreen.screens.map { "frame=\($0.frame) visible=\($0.visibleFrame)" }
-        do {
-            try await StatusHelpMenuTests.checkMenuBarCaptions(output: output)
-            let placement = "The scene sets the status item position for Help and Glance, 200 points from the right edge of the screen and flush with the top. The frame is 22 × 24 points."
-            try placement.write(to: output.appendingPathComponent("status-item-placement.txt"), atomically: true, encoding: .utf8)
-            let variants = [("en", "en", SettingsLanguage.english), ("zh-CN", "zh", .chinese)]
-            for (locale, suffix, language) in variants {
+        let placement = "The scene sets the status item position for Help and Glance, 200 points from the right edge of the screen and flush with the top. The frame is 22 × 24 points."
+        try placement.write(to: output.appendingPathComponent("status-item-placement.txt"), atomically: true, encoding: .utf8)
+        let variants = [("en", "en", SettingsLanguage.english), ("zh-CN", "zh", .chinese)]
+        for (locale, suffix, language) in variants {
+            do {
                 try await withMenuCapture(locale: locale, language: language) { app, owner, page, _ in
                     try await recordMenus(app, owner: owner, page: page, language: language, suffix: suffix, output: output)
                 }
+            } catch {
+                XCTFail("Menus \(locale) on \(displays): \(error)")
             }
-            for (locale, suffix, language) in variants {
+        }
+        for (locale, suffix, language) in variants {
+            do {
                 try await withMenuCapture(locale: locale, language: language) { app, owner, page, deck in
                     deck.page = page
                     try await captureGlance(app, owner: owner, page: page, suffix: suffix, output: output)
                 }
+            } catch {
+                XCTFail("Glance \(locale) on \(displays): \(error)")
             }
+        }
+        do {
+            try await StatusHelpMenuTests.checkMenuBarCaptions(output: output)
         } catch {
-            XCTFail("3891-surface-menus failed on displays \(displays): \(error)")
+            XCTFail("Help map on displays \(displays): \(error)")
         }
     }
 
@@ -102,28 +111,34 @@ extension CommunityCockpitEntryTests {
     @MainActor private func recordMenus(_ app: EngineDockMenuApplication, owner: CockpitConsoleOwner,
                                         page: CockpitWindowController, language: SettingsLanguage,
                                         suffix: String, output: URL) async throws {
-        func record(_ name: String, _ menu: NSMenu, _ surface: SurfaceMenu,
-                    disabled: Set<SurfaceMenu.Key> = [], tick: SurfaceMenu.Key? = nil) throws {
+        @MainActor func record(_ name: String, _ menu: NSMenu, _ surface: SurfaceMenu,
+                    disabled: Set<SurfaceMenu.Key> = [], tick: SurfaceMenu.Key? = nil) async throws {
             let rows = try CockpitContextMenusTests.checkedRows(menu, surface: surface, language: language,
                                                                 disabled: disabled, tick: tick)
-            try rows.write(to: output.appendingPathComponent("menu-\(name)-\(suffix).txt"),
-                           atomically: true, encoding: .utf8)
+            let stem = "menu-\(name)-\(suffix)"
+            try rows.write(to: output.appendingPathComponent(stem + ".txt"), atomically: true, encoding: .utf8)
+            do {
+                let image = try await captureMenu(menu, openSize: name == "widget-docked-size-open")
+                try DesignCapture3051.writePNG(image, to: output.appendingPathComponent(stem + ".png"))
+            } catch {
+                XCTFail("\(stem) on \(String(describing: NSScreen.main?.visibleFrame)): \(error)")
+            }
         }
         let dock = app.composition.dock
         try await g1Wait("the docked Quota Bar") {
             dock.edgePresentation?.state == .expanded
         }
-        try record("widget-docked-size-open", dock.menu(), .widget)
-        try record("status-normal", XCTUnwrap(app.liveStatusMenu), .status(hasUpdate: false), tick: .showQuotaBar)
-        try record("app", XCTUnwrap(app.applicationMenu.items.first?.submenu), .application)
+        try await record("widget-docked-size-open", dock.menu(), .widget)
+        try await record("status-normal", XCTUnwrap(app.liveStatusMenu), .status(hasUpdate: false), tick: .showQuotaBar)
+        try await record("app", XCTUnwrap(app.applicationMenu.items.first?.submenu), .application)
 
         app.showConsole()
         XCTAssertNil(page.window)
-        try record("deck-docked", XCTUnwrap(page.contextMenuProvider?()), .deck(moved: false))
+        try await record("deck-docked", XCTUnwrap(page.contextMenuProvider?()), .deck(moved: false))
         owner.shell.detached = true
         XCTAssertTrue(page.isAwayFromMark)
-        try record("deck-moved", XCTUnwrap(page.contextMenuProvider?()), .deck(moved: true))
-        try record("dock", XCTUnwrap(app.applicationDockMenu(NSApp)), .dockIcon(deckOpen: true))
+        try await record("deck-moved", XCTUnwrap(page.contextMenuProvider?()), .deck(moved: true))
+        try await record("dock", XCTUnwrap(app.applicationDockMenu(NSApp)), .dockIcon(deckOpen: true))
 
         _ = try await app.foundationStore.update {
             $0.dockFloating = true
@@ -131,14 +146,69 @@ extension CommunityCockpitEntryTests {
         }
         await app.settingsCoordinatorForChecks.reload()
         try await g1Wait("the floating Quota Bar") { dock.edgePresentation?.placement?.floating != nil }
-        try record("widget-floating", dock.menu(), .widget, disabled: [.autoCollapse])
+        try await record("widget-floating", dock.menu(), .widget, disabled: [.autoCollapse])
         app.setActivityPaused(true)
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(),
                            displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false }, screenLocked: { true })
         try await g1Wait("the paused menus") { app.lifecyclePaused && !dock.presentationPermittedForChecks }
-        try record("widget-paused", dock.menu(), .widget, disabled: [.size, .autoCollapse, .hideQuotaBar, .settings, .help])
-        try record("status-paused", XCTUnwrap(app.liveStatusMenu), .status(hasUpdate: false, recovery: EngineRowsText.paused),
+        try await record("widget-paused", dock.menu(), .widget, disabled: [.size, .autoCollapse, .hideQuotaBar, .settings, .help])
+        try await record("status-paused", XCTUnwrap(app.liveStatusMenu), .status(hasUpdate: false, recovery: EngineRowsText.paused),
                    disabled: [.recovery, .refresh, .openDeck, .openGlance, .settings, .help], tick: .showQuotaBar)
+    }
+
+    // AppKit draws NSMenu in its own tracking window. Keep the run loop free for
+    // tracking, as in TERetryAnswerNativePictures, and close it even on failure.
+    @MainActor private func captureMenu(_ menu: NSMenu, openSize: Bool) async throws -> CGImage {
+        let screen = try XCTUnwrap(NSScreen.main)
+        let visible = screen.visibleFrame
+        let point = NSPoint(x: visible.minX + 80, y: visible.maxY - 40)
+        let number = try XCTUnwrap(screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)
+        let before = try await SCShareableContent.current
+        let display = try XCTUnwrap(before.displays.first { $0.displayID == number.uint32Value })
+        let previous = Set(before.windows.filter(\.isOnScreen).map(\.windowID))
+        let process = ProcessInfo.processInfo.processIdentifier
+        let level = Int(CGWindowLevelForKey(.popUpMenuWindow))
+        let limit = Timer(timeInterval: 20, repeats: false) { _ in
+            MainActor.assumeIsolated { menu.cancelTrackingWithoutAnimation() }
+        }
+        RunLoop.main.add(limit, forMode: .common)
+        defer {
+            limit.invalidate()
+            menu.cancelTrackingWithoutAnimation()
+        }
+        RunLoop.main.perform {
+            MainActor.assumeIsolated { _ = menu.popUp(positioning: nil, at: point, in: nil) }
+        }
+        var hovered = false
+        for _ in 0..<40 {
+            try await Task.sleep(for: .milliseconds(250))
+            let content = try await SCShareableContent.current
+            let windows = content.windows.filter {
+                $0.owningApplication?.processID == process && $0.windowLayer == level &&
+                $0.isOnScreen && !previous.contains($0.windowID) && display.frame.contains($0.frame)
+            }
+            guard let parent = windows.first else { continue }
+            if openSize && !hovered {
+                // Size is the first row. ScreenCaptureKit and CGEvent both use a top-left origin.
+                let row = CGPoint(x: parent.frame.midX, y: parent.frame.minY + 16)
+                let move = try XCTUnwrap(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
+                                                 mouseCursorPosition: row, mouseButton: .left))
+                move.post(tap: .cgSessionEventTap)
+                hovered = true
+                continue
+            }
+            guard windows.count == (openSize ? 2 : 1) else { continue }
+            let region = windows.reduce(parent.frame) { $0.union($1.frame) }
+            let filter = SCContentFilter(display: display, including: windows)
+            let config = SCStreamConfiguration()
+            config.sourceRect = region.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
+            config.width = Int(region.width)
+            config.height = Int(region.height)
+            config.showsCursor = false
+            return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        }
+        XCTFail("Missing native menu windows for \(menu.items.map(\.title)) on \(visible)")
+        throw CocoaError(.fileReadUnknown)
     }
 
     @MainActor private func captureGlance(_ app: EngineDockMenuApplication, owner: CockpitConsoleOwner,

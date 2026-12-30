@@ -198,8 +198,13 @@ import ModelPlanInstruments
                     XCTAssertNil(label, diagnostic)
                 }
                 if let output {
-                    try await g1Wait("the Help overlay to be visible") { panel.occlusionState.contains(.visible) }
-                    let image = try await captureSingleWindow(panel, scale: 1)
+                    // The transparent panel can lack a WindowServer visibility flag. Capture its
+                    // live view while the verified presentation is still installed.
+                    layer.layoutSubtreeIfNeeded()
+                    layer.displayIfNeeded()
+                    let bitmap = try XCTUnwrap(layer.bitmapImageRepForCachingDisplay(in: layer.bounds))
+                    layer.cacheDisplay(in: layer.bounds, to: bitmap)
+                    let image = try XCTUnwrap(bitmap.cgImage)
                     try DesignCapture3051.writePNG(image, to: output.appendingPathComponent("help-map-menu-bar-\(suffix).png"))
                 }
             } catch {
