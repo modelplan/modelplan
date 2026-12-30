@@ -12,6 +12,7 @@
 //   list). Missing, failed, malformed or over 90 s old: the pool is unavailable and work goes hosted (#2430).
 //   PREVIEW=true prints what every pool's selector would pick and writes no output.
 import { appendFileSync, readFileSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 const COMPILE_LABEL = "modelplan-compile";
@@ -115,8 +116,8 @@ export function ownerDeferral({ label, deferMinutes = 30, now = Date.now(), jobs
 
 // Main's gate must be able to verify a deferral before any run defers (the D488 rollout rule).
 export const OWNER_DEFER_MARKER = 'export const GUI_OWNER_DEFER_MARKER = "D530-v1";';
-export async function mainSupportsDeferral(repo, token) {
-  const blob = await api(`https://api.github.com/repos/${repo}/contents/scripts/merge-gates/rules.mjs?ref=main`, token);
+export async function mainSupportsDeferral(repo, token, signal) {
+  const blob = await api(`https://api.github.com/repos/${repo}/contents/scripts/merge-gates/rules.mjs?ref=main`, token, signal);
   return Buffer.from(String(blob?.content ?? ""), "base64").toString("utf8").split("\n").includes(OWNER_DEFER_MARKER);
 }
 
@@ -136,43 +137,51 @@ export function ownerGuiNeeded(classes, manifest) {
   return sel.split(",").some((c) => owner.includes(c));
 }
 
-async function api(path, token) {
-  const r = await fetch(path, { headers: { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "modelplan-pool-select", authorization: `Bearer ${token}` } });
+async function api(path, token, signal) {
+  signal?.throwIfAborted();
+  const r = await fetch(path, { signal, headers: { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "modelplan-pool-select", authorization: `Bearer ${token}` } });
   if (!r.ok) throw new Error(`GET ${path}: HTTP ${r.status}`);
   return r.json();
 }
 
 class SearchLimit extends Error {}
 
-async function readAll(url, key, token) {
-  const records = [];
-  for (let page = 1; page <= 10; page++) {
-    const data = await api(`${url}&per_page=100&page=${page}`, token);
-    if (!Array.isArray(data[key])) throw new Error(`invalid ${key} response`);
-    records.push(...data[key]);
-    // Filtered Actions searches cap results at 1,000 even when total_count is greater.
-    if (data.total_count >= 1000 || records.length >= 1000) throw new SearchLimit(`incomplete ${key} evidence (search limit)`);
-    if (records.length >= data.total_count || (data.total_count == null && data[key].length < 100)) return records;
+async function readAll(url, key, get, pause) {
+  // GitHub can still count a run or job that has just disappeared. Only live lists may be reread.
+  const attempts = pause ? 4 : 1;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const records = [];
+    for (let page = 1; page <= 10; page++) {
+      const data = await get(`${url}&per_page=100&page=${page}`);
+      if (!Array.isArray(data[key])) throw new Error(`invalid ${key} response`);
+      records.push(...data[key]);
+      // Filtered Actions searches cap results at 1,000 even when total_count is greater.
+      if (data.total_count >= 1000 || records.length >= 1000) throw new SearchLimit(`incomplete ${key} evidence (search limit)`);
+      if (records.length >= data.total_count || (data.total_count == null && data[key].length < 100)) return records;
+      if (pause && data[key].length < 100 && records.length < data.total_count) break;
+    }
+    if (attempt < attempts) await pause(1000);
   }
   throw new Error(`incomplete ${key} evidence`);
 }
 
-async function completedRuns(list, event, fromSecond, toSecond, token) {
+async function completedRuns(list, event, fromSecond, toSecond, get) {
   const from = new Date(fromSecond * 1000).toISOString();
   const to = new Date(toSecond * 1000).toISOString();
   try {
-    return await readAll(`${list}?status=completed&event=${event}&created=${encodeURIComponent(from + ".." + to)}`, "workflow_runs", token);
+    return await readAll(`${list}?status=completed&event=${event}&created=${encodeURIComponent(from + ".." + to)}`, "workflow_runs", get);
   } catch (error) {
     if (!(error instanceof SearchLimit) || fromSecond >= toSecond) throw error;
     const middle = Math.floor((fromSecond + toSecond) / 2);
-    const newer = await completedRuns(list, event, middle + 1, toSecond, token);
-    const older = await completedRuns(list, event, fromSecond, middle, token);
+    const newer = await completedRuns(list, event, middle + 1, toSecond, get);
+    const older = await completedRuns(list, event, fromSecond, middle, get);
     return [...newer, ...older];
   }
 }
 
 // queueWorkflow: a workflow whose merge_group runs also hold these jobs (ci.yml calls desktop.yml there, #2312).
-export async function readJobs(repo, token, { workflow, queueWorkflow, completedSince = null } = {}) {
+export async function readJobs(repo, token, { workflow, queueWorkflow, completedSince = null, signal, pause = sleep } = {}) {
+  const get = (path) => api(path, token, signal);
   const base = `https://api.github.com/repos/${repo}/actions`;
   const runs = new Map();
   const list = workflow ? `${base}/workflows/${workflow}/runs` : `${base}/runs`;
@@ -180,9 +189,9 @@ export async function readJobs(repo, token, { workflow, queueWorkflow, completed
   // One read per status is not a snapshot (#2264). in_progress is read on both sides of the waiting states, so a run that
   // starts, or goes back to waiting, between two reads is still listed. The map keeps one entry per run.
   for (const status of ["in_progress", ...QUEUE_STATUSES, "in_progress"]) {
-    const active = await readAll(`${list}?status=${status}`, "workflow_runs", token);
+    const active = await readAll(`${list}?status=${status}`, "workflow_runs", get, pause);
     for (const run of active) runs.set(run.id, run);
-    if (queueList) for (const run of await readAll(`${queueList}?status=${status}&event=merge_group`, "workflow_runs", token)) runs.set(run.id, run);
+    if (queueList) for (const run of await readAll(`${queueList}?status=${status}&event=merge_group`, "workflow_runs", get, pause)) runs.set(run.id, run);
   }
   if (completedSince !== null) {
     // Runs may have queued before the outage window. Bound creation by the
@@ -192,7 +201,7 @@ export async function readJobs(repo, token, { workflow, queueWorkflow, completed
     const sources = ["merge_group", "workflow_dispatch", "schedule", "push"].map((event) => [list, event]);
     if (queueList) sources.push([queueList, "merge_group"]);
     for (const [source, event] of sources) {
-      const completed = await completedRuns(source, event, earliest, latest, token);
+      const completed = await completedRuns(source, event, earliest, latest, get);
       for (const run of completed) {
         const updated = Date.parse(run.updated_at);
         if (!Number.isFinite(updated)) throw new Error("completed run has no update timestamp");
@@ -202,7 +211,7 @@ export async function readJobs(repo, token, { workflow, queueWorkflow, completed
   }
   const jobs = [];
   for (const run of runs.values()) {
-    const records = await readAll(`${base}/runs/${run.id}/jobs?filter=latest`, "jobs", token);
+    const records = await readAll(`${base}/runs/${run.id}/jobs?filter=latest`, "jobs", get, pause);
     jobs.push(...records);
   }
   return jobs;
@@ -214,7 +223,10 @@ export function hostedSlot(runId, forced, cap = 2) {
   return String(BigInt(/^\d+$/.test(runId) ? runId : "0") % slots);
 }
 
-export async function main(env) {
+export async function main(env, pause = sleep) {
+  // One deadline across all lists, pauses and follow-up reads, including a second scan for GUI deferral.
+  const signal = AbortSignal.timeout(60_000);
+  const retry = { signal, pause: (ms) => pause(ms, undefined, { signal }) };
   const label = env.LABEL, ownerValue = env.OWNER_VALUE || "owner";
   const opts = { label, ownerValue, capacity: Number(env.CAPACITY || (label === "modelplan-mac-gui" || label === NONGUI_LABEL ? 1 : 2)), force: env.FORCE || "", fallbackMinutes: Number(env.FALLBACK_MINUTES || 15), ownRunId: env.OWN_RUN_ID || "", inventory: parseInventory(env.RUNNER_INVENTORY), now: Date.now() };
   const nightly = label === GUI_LABEL && env.EVENT_NAME === "schedule";
@@ -234,9 +246,10 @@ export async function main(env) {
     } else if (poolUnavailable(opts)) {
       result = decide(opts); // hosted whatever the occupancy: no Actions read
     } else {
-      const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, label === NONGUI_LABEL ? {} : label === COMPILE_LABEL ? { workflow: "mac-compile.yml" } : { workflow: "desktop.yml", queueWorkflow: "ci.yml" });
+      const workflows = label === NONGUI_LABEL ? {} : label === COMPILE_LABEL ? { workflow: "mac-compile.yml" } : { workflow: "desktop.yml", queueWorkflow: "ci.yml" };
+      const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, { ...workflows, ...retry });
       const shortage = label !== NONGUI_LABEL ? null : await hostedShortage({ jobs, annotated: async (id) =>
-        (await api(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/check-runs/${id}/annotations`, env.GITHUB_TOKEN)).map((a) => a?.message ?? "") });
+        (await api(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/check-runs/${id}/annotations`, env.GITHUB_TOKEN, signal)).map((a) => a?.message ?? "") });
       result = decide({ ...opts, jobs, shortage, now: Date.now() }); // the inventory can expire during the reads
     }
   } catch (e) {
@@ -247,7 +260,7 @@ export async function main(env) {
     try { manifest = JSON.parse(readFileSync(env.PARTITION_MANIFEST || "desktop/native/tools/ci/native-test-partition.json", "utf8")); } catch { /* unreadable: owner leg needed */ }
     if (result.pool === "hosted" && env.EVENT_NAME === "workflow_dispatch" && /^[A-Za-z_][A-Za-z0-9_]*(,[A-Za-z_][A-Za-z0-9_]*)*$/.test(env.GUI_CLASSES) && !["full", "none"].includes(env.GUI_CLASSES)) {
       try {
-        const blob = await api(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/contents/desktop/native/tools/ci/native-test-partition.json?ref=main`, env.GITHUB_TOKEN);
+        const blob = await api(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/contents/desktop/native/tools/ci/native-test-partition.json?ref=main`, env.GITHUB_TOKEN, signal);
         const baseline = JSON.parse(Buffer.from(blob.content, "base64").toString("utf8"));
         partitionAligned = !!manifest?.packages && !!baseline?.packages &&
           env.GUI_CLASSES.split(",").every((name) => ownerGuiNeeded(name, manifest) === ownerGuiNeeded(name, baseline));
@@ -273,9 +286,9 @@ export async function main(env) {
     if (needed && result.pool === "hosted" && env.EVENT_NAME === "merge_group" && opts.force !== ownerValue && !hostedGuiDisabled(manifest)) {
       try {
         const deferMinutes = Number(env.DEFER_MINUTES || 30);
-        const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, { workflow: "desktop.yml", queueWorkflow: "ci.yml", completedSince: opts.now - deferMinutes * 60000 });
+        const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, { ...retry, workflow: "desktop.yml", queueWorkflow: "ci.yml", completedSince: opts.now - deferMinutes * 60000 });
         const d = ownerDeferral({ label, deferMinutes, jobs, inventory: opts.inventory, ownRunId: opts.ownRunId, now: Date.now() });
-        if (d.defer && await mainSupportsDeferral(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN)) { deferred = true; summary.push("**DEFERRED** native-owner-gui: " + d.reason + ". Owner GUI evidence is owed before a public release."); }
+        if (d.defer && await mainSupportsDeferral(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, signal)) { deferred = true; summary.push("**DEFERRED** native-owner-gui: " + d.reason + ". Owner GUI evidence is owed before a public release."); }
         else summary.push("owner leg not deferred: " + (d.defer ? "main's gate cannot verify a deferral yet" : d.reason));
       } catch (e) { summary.push("owner leg not deferred (" + String(e.message).slice(0, 100) + ")"); }
     }

@@ -348,11 +348,14 @@ test('AUD-08 macrevb-1872-3: with the host subscription list, a drag in All goes
   await page.mouse.move(x, y + 30, { steps: 3 });
   await expect(heading).toBeVisible();
   await page.mouse.move(x, y, { steps: 3 });
-  await expect(heading).toHaveCount(0);
+  await expect(heading).toHaveAccessibleName('Preview M Alpha compare only, nothing changes');
+  await expect(page.locator('[data-role=comparison-value]')).toHaveText(['±0%', '×1.0', '—']);
+  await expect(page.locator('[data-role=quota-tape]')).toHaveCount(0);
   await page.mouse.move(x, y + 30, { steps: 3 });
   await expect(heading).toBeVisible();
+  await page.mouse.move(x, y, { steps: 3 });
+  await expect(heading).toBeVisible();
   await page.mouse.up();
-  await page.keyboard.press('Escape');
   await expect(heading).toHaveCount(0);
 
   // a compare hold survives the refreshes that follow it

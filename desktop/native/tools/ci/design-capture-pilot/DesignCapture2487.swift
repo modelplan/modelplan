@@ -1427,7 +1427,12 @@ extension G1SettingsJourneys {
         XCTAssertEqual(state["subscriptionFocus"] as? String, member)
         XCTAssertEqual(row["status"] as? String, "failed")
         XCTAssertEqual(row["reason"] as? String, "schema_changed")
+        XCTAssertEqual(row["attached"] as? Bool, true)
         XCTAssertTrue((row["actions"] as? [String])?.contains("update") == true)
+        let reason = try XCTUnwrap(row["reasonLabel"] as? String)
+        let step = try XCTUnwrap(row["reasonStep"] as? String)
+        XCTAssertFalse(reason.isEmpty)
+        XCTAssertFalse(step.isEmpty)
         // The picture uses en-US, but the panel takes the same language code as SettingsWindowHost.
         state.merge(["version": 1, "locale": SettingsLanguage.resolve(preferredLanguages: [locale]).rawValue,
                      "theme": dark ? "night" : "day", "appearance": dark ? "night" : "day",
@@ -1436,8 +1441,34 @@ extension G1SettingsJourneys {
         XCTAssertTrue(panel.show(state: state))
         let window = try XCTUnwrap(panel.window)
         let browser = try XCTUnwrap(flatten(try XCTUnwrap(window.contentView)).compactMap { $0 as? WKWebView }.first)
-        try await g1Wait("the subscription manager's failed reading") {
-            (try? await browser.evaluateJavaScript("!!document.querySelector('[data-role=te-sub-manager] [data-sub-action=update]') && !!document.querySelector('.te-sub-cause')")) as? Bool == true
+        // The panel draws an empty list before the ready message. Check this member, not just a button
+        // elsewhere in the list, and wait for the web view to paint the populated page before WindowServer.
+        let drawn = """
+        const manager = document.querySelector('[data-role=te-sub-manager]');
+        const row = [...(manager?.querySelectorAll('[data-sub-row]') ?? [])].find(node => node.dataset.subRow === member);
+        if (!row || row.dataset.expanded !== 'true' || !row.querySelector('[data-sub-action=update]')) return false;
+        const status = row.querySelector('.te-sub-status[data-state=failed] > span');
+        const details = row.nextElementSibling;
+        const instruction = details?.querySelector('.te-sub-step');
+        if (!status || !details?.matches('.te-sub-disclosure') || !instruction || document.fonts.status !== 'loaded') return false;
+        const reads = details.querySelector('dl > div');
+        if (!reads || status.textContent.trim() !== reason || instruction.textContent.trim() !== step ||
+            details.textContent.includes(reason)) return false;
+        const gap = reads.getBoundingClientRect().top - instruction.getBoundingClientRect().bottom;
+        return Math.abs(gap - 6) <= 1 && [row, instruction, reads].every(node => {
+          const box = node.getBoundingClientRect();
+          return box.width > 0 && box.height > 0 && box.top >= 0 && box.bottom <= innerHeight;
+        });
+        """
+        let arguments: [String: Any] = ["member": member, "reason": reason, "step": step]
+        try await g1Wait("the opened Kiro row, recovery step and Reads field") {
+            (try? await browser.callAsyncJavaScript(drawn, arguments: arguments, in: nil, contentWorld: .page)) as? Bool == true
+        }
+        _ = try await browser.takeSnapshot(configuration: WKSnapshotConfiguration())
+        let ready = try await browser.callAsyncJavaScript(drawn, arguments: arguments, in: nil, contentWorld: .page)
+        guard ready as? Bool == true else {
+            XCTFail("The Kiro row disappeared before its capture")
+            throw CocoaError(.fileReadUnknown)
         }
         _ = try await capture.capture(window, scenario: "subscriptions-manager-kiro-format-" + suffix, locale: locale, scale: 1)
     }

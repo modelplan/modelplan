@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The official Usage page inside the native Deck. Each input path starts with a fresh window.
+// The official Usage and Quota pages inside the native Deck. Each input path starts with a fresh window.
 // Staged by the Design-captures registry into the integration target.
 import AppKit
 import WebKit
@@ -9,7 +9,21 @@ import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
 extension G1SettingsJourneys {
+    private enum KnobScene {
+        case usageKeyboard, usagePointer, quotaReturn
+    }
+
     func testHostedDesignCapture3561KnobFocus() async throws {
+        try await captureKnobScenes(area: "3561-te-knob-focus", fixture: "models-nine",
+                                    scenes: [.usageKeyboard, .usagePointer])
+    }
+
+    func testHostedDesignCaptureQuotaReturnToCurrent() async throws {
+        try await captureKnobScenes(area: "te-quota-return-to-current", fixture: "models-current-high",
+                                    scenes: [.quotaReturn])
+    }
+
+    private func captureKnobScenes(area: String, fixture name: String, scenes: [KnobScene]) async throws {
         let capture = try XCTUnwrap(try HostedDesignCapture())
         let application = NSApplication.shared
         application.setActivationPolicy(.regular)
@@ -20,14 +34,14 @@ extension G1SettingsJourneys {
         let manifest = try Data(contentsOf: official.appendingPathComponent("bundle-manifest.json"))
         let bundle = try VerifiedCockpitBundle(root: official, manifestSHA256: VerifiedCockpitBundle.digest(manifest),
                                                allowOfficial: true)
-        let fixture = try knobFixture(root)
+        let fixture = try WireDecoder.decode(WireCockpitData.self, from: knobAsset(root, name: name))
         var images: [[String: Any]] = []
         for (finish, dark) in [("silver", false), ("black", true)] {
             application.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             for locale in ["en-US", "zh-CN"] {
-                for keyboard in [true, false] {
+                for scene in scenes {
                     images += try await knobPictures(capture, bundle: bundle, fixture: fixture,
-                                                     finish: finish, locale: locale, keyboard: keyboard)
+                                                     finish: finish, locale: locale, scene: scene)
                 }
             }
         }
@@ -36,28 +50,28 @@ extension G1SettingsJourneys {
             "subjectPR": try XCTUnwrap(environment["MODELPLAN_DESIGN_CAPTURE_PR"].flatMap(Int.init)),
             "headSHA": capture.headSHA,
             "harnessSHA": try XCTUnwrap(environment["MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA"]),
-            "runAttempt": capture.attempt, "area": "3561-te-knob-focus", "captures": images
+            "runAttempt": capture.attempt, "area": area, "captures": images
         ])
     }
 
-    // The first model has five available tiers and a current reading at Medium.
-    private func knobFixture(_ root: URL) throws -> WireCockpitData {
+    // Both fixtures have five tiers. Usage starts at M and Quota at H with M recommended.
+    private func knobAsset(_ root: URL, name: String) throws -> Data {
         let process = Process()
         let pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["node", root.appendingPathComponent("desktop/tests/cockpit/te-edge-fixture.mjs").path,
-                             "models-nine", ISO8601DateFormatter().string(from: Date())]
+                             name, ISO8601DateFormatter().string(from: Date())]
         process.standardOutput = pipe
         try process.run()
         let bytes = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         XCTAssertEqual(process.terminationStatus, 0)
-        return try WireDecoder.decode(WireCockpitData.self, from: bytes)
+        return bytes
     }
 
     private func knobPictures(_ capture: HostedDesignCapture, bundle: VerifiedCockpitBundle,
                               fixture: WireCockpitData, finish: String, locale: String,
-                              keyboard: Bool) async throws -> [[String: Any]] {
+                              scene: KnobScene) async throws -> [[String: Any]] {
         let dark = finish == "black"
         let rows = try WireRowsSnapshot(sequence: 1, projection: fixture.projection)
         let app = try await entry(locale: locale, captureSkin: dark ? .teBlack : .teSilver, captureRows: rows)
@@ -82,8 +96,13 @@ extension G1SettingsJourneys {
         NSApplication.shared.activate(ignoringOtherApps: true)
         let web = try XCTUnwrap(page.verificationWebView)
         let mount = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first)
-        let usage = try XCTUnwrap(mount.input.parts["key-page-usage"])
         let knob = try XCTUnwrap(mount.input.parts["knob"])
+        let suffix = "\(finish)-\(locale)"
+        if scene == .quotaReturn {
+            return [try await captureQuotaReturn(capture, mount: mount, window: window, web: web,
+                                                 knob: knob, suffix: suffix, locale: locale)]
+        }
+        let usage = try XCTUnwrap(mount.input.parts["key-page-usage"])
         try await g1Wait("the official Deck and its effort ladder", seconds: 30) {
             mount.input.canUse(usage) && mount.input.canUse(knob) && !page.engineBusy
         }
@@ -95,7 +114,44 @@ extension G1SettingsJourneys {
             return (try? await web.evaluateJavaScript(state)) as? Bool == true
         }
         return try await captureKnob(capture, mount: mount, window: window, knob: knob,
-                                     suffix: "\(finish)-\(locale)", locale: locale, keyboard: keyboard)
+                                     suffix: suffix, locale: locale, keyboard: scene == .usageKeyboard)
+    }
+
+    private func captureQuotaReturn(_ capture: HostedDesignCapture, mount: NativeDeckMount, window: NSWindow,
+                                    web: WKWebView, knob: DeckPartView, suffix: String,
+                                    locale: String) async throws -> [String: Any] {
+        let root = CommunityCockpitEntryTests.repoRoot()
+        let script = String(decoding: try knobAsset(root, name: "quota-comparison-verifier"), as: UTF8.self)
+        let input = mount.input
+        try await g1Wait("Quota with a recorded H and recommended M in \(suffix)", seconds: 30) {
+            guard let frame = mount.lastFrame, input.canUse(knob), frame.currentTier == .h,
+                  frame.recommendedTier == .m, frame.previewTier == nil,
+                  frame.lamps.contains(where: { $0.partId == "key-page-quota-lamp" && $0.state == .orange }) else {
+                return false
+            }
+            let finish = suffix.hasPrefix("black") ? "black" : "silver"
+            let state = "document.querySelector('[data-role=te-deck]')?.dataset.finish === '\(finish)'"
+            return (try? await web.evaluateJavaScript(state)) as? Bool == true
+        }
+        let center = CGPoint(x: knob.bounds.midX, y: knob.bounds.midY)
+        input.begin(knob, at: center)
+        input.move(knob, to: CGPoint(x: center.x, y: center.y - 26))
+        try await g1Wait("the XH detent") { mount.lastFrame?.previewTier == .xh }
+        input.move(knob, to: center)
+        input.end(knob, at: center)
+        try await g1Wait("the released H comparison") {
+            mount.lastFrame?.currentTier == .h && mount.lastFrame?.previewTier == .h &&
+                input.knob.previewActive && !input.knob.dragging
+        }
+        let result = try await web.evaluateJavaScript(script)
+        let errors = try XCTUnwrap(result as? [String])
+        XCTAssertTrue(errors.isEmpty, "\(suffix): \(errors)")
+        let image = try await capture.capture(window, scenario: "deck-quota-return-\(suffix)",
+                                              locale: locale, scale: 1)
+        XCTAssertEqual(mount.lastFrame?.currentTier, .h)
+        XCTAssertEqual(mount.lastFrame?.previewTier, .h)
+        XCTAssertTrue(input.knob.previewActive, "The capture must finish inside the release window")
+        return image
     }
 
     private func captureKnob(_ capture: HostedDesignCapture, mount: NativeDeckMount, window: NSWindow,
