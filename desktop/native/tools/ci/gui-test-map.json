@@ -88,19 +88,22 @@
           "D535BoundaryDotTests",
           "D544APIAccountTests",
           "D65ZeroQuotaTests",
+          "DesignCapture3048",
           "DockBehaviourTests",
           "DockCardCockpitEntryTests",
           "DockContentProviderTests",
           "DockExtraWindowLabelTests",
           "DockWidgetStripJourneyTests",
           "HostVerifiedWindowAdapterTests",
+          "ProviderMarkSurfacesTests",
           "QuotaWidgetCardPrototypeTests",
           "ResourceDockBridgeTests",
           "RingCardHostTimingTests",
           "RingCardTimingTests",
           "SurfaceRecoveryTests",
           "TEWidgetCardWordsTests",
-          "WP15WidgetRingCardGUITests"
+          "WP15WidgetRingCardGUITests",
+          "ZaiMarkSwitchTests"
         ]
       }
     },
@@ -129,7 +132,6 @@
           "DockWidgetStripJourneyTests",
           "EngineLifecycleNormalEntryTests",
           "G1CardThemeAndGlowTests",
-          "G3161ResourceRingRefreshTests",
           "HostCardPlacementTests",
           "HostDeadlineDriverTests",
           "P1ExactPlacementTests",
@@ -192,7 +194,7 @@
     {
       "area": "entry-engine-dock-menu-application",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{EngineDockMenuApplication,TEGlanceMount}.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{EngineDockMenuApplication,EngineDockMenuApplication+Place,TEGlanceMount}.swift"
       ],
       "classes": {
         "app-integration": [
@@ -205,6 +207,7 @@
           "D377StatusAutoDisplayTests",
           "D41KeychainJourneyTests",
           "D65ZeroQuotaTests",
+          "DesignCapture3344",
           "DialogSheetTests",
           "DockCardDismissalJourneyTests",
           "DockCarryKeepsWidgetTests",
@@ -218,15 +221,13 @@
           "FirstRunLaunchJourneyTests",
           "G1CardThemeAndGlowTests",
           "G1SettingsJourneys",
-          "G3161ResourceRingRefreshTests",
-          "G345FirstRunChooserJourneyTests",
+          "G345SettingsToolRowsJourneyTests",
           "G369LoginNotInApplicationsJourneyTests",
-          "G3FirstRunSubscriptionsLayoutTests",
+          "G3SubscriptionsLayoutTests",
           "IgnitionEntryTests",
           "MenuBarRangeSelectorTests",
           "NativeShellBatchTests",
           "NormalEntryActivityTests",
-          "NormalEntryFirstRunWindowJourneyTests",
           "NotchStatusItemPlacementTests",
           "P1ExactPlacementTests",
           "ResourcePluginInstallTests",
@@ -286,6 +287,7 @@
           "D41KeychainJourneyTests",
           "D65ZeroQuotaTests",
           "DesignCapture3048",
+          "DesignCapture3344",
           "DialogSheetTests",
           "DockCardDismissalJourneyTests",
           "DockCarryKeepsWidgetTests",
@@ -299,13 +301,13 @@
           "EngineLifecycleNormalEntryTests",
           "EngineRowsEntryTests",
           "FirstRunLaunchJourneyTests",
+          "FirstRunWindowTests",
           "G1CardThemeAndGlowTests",
           "G1SettingsJourneys",
-          "G3161ResourceRingRefreshTests",
-          "G345FirstRunChooserJourneyTests",
+          "G345SettingsToolRowsJourneyTests",
           "G369LoginNotInApplicationsJourneyTests",
-          "G3FirstRunSubscriptionsLayoutTests",
           "G3SettingsRowMeasurementTests",
+          "G3SubscriptionsLayoutTests",
           "G3_126StatusStabilityTests",
           "IgnitionEntryTests",
           "IgnitionHoldEntryTests",
@@ -315,7 +317,6 @@
           "MenuBarRangeSelectorTests",
           "NightOnlyCockpitTests",
           "NormalEntryActivityTests",
-          "NormalEntryFirstRunWindowJourneyTests",
           "P1ExactPlacementTests",
           "ReaderKeyNormalEntryTests",
           "ResourcePluginInstallTests",
@@ -379,6 +380,7 @@
           "CardMovementStateTableTests",
           "CardPointerEvidenceTests",
           "CommunityDockSnapshotTests",
+          "D3494ResetArrivalTests",
           "D65ZeroQuotaTests",
           "DesignCapture3048",
           "DockBehaviourTests",
@@ -389,6 +391,7 @@
           "G1CardThemeAndGlowTests",
           "H33DockPresenterTests",
           "IgnitionEntryTests",
+          "NativeDeckMountTests",
           "NormalEntryActivityTests",
           "PluginRingCloseMenuTests",
           "ProductionDockFactoryTests",
@@ -446,6 +449,7 @@
           "SettingsEntryJourneyTests",
           "SettingsPluginsRefreshTests",
           "TEApprovedBehaviourTests",
+          "TEGeneralSectionTests",
           "TEGlanceFinishTests",
           "TEGlanceMountTests"
         ]
@@ -454,13 +458,14 @@
     {
       "area": "entry-static-dock-preview-host",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/StaticDockPreviewHost.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{StaticDockPreviewHost,DockPlaceButton}.swift"
       ],
       "classes": {
         "app-integration": [
           "CardMovementStateTableTests",
           "CardPointerEvidenceTests",
           "CommunityDockSnapshotTests",
+          "D3494ResetArrivalTests",
           "D65ZeroQuotaTests",
           "DesignCapture3048",
           "DockBehaviourTests",
@@ -471,6 +476,8 @@
           "H33DockPresenterTests",
           "HeldDockDropTests",
           "IgnitionEntryTests",
+          "IgnitionHoldEntryTests",
+          "NativeDeckMountTests",
           "NormalEntryActivityTests",
           "PluginRingCloseMenuTests",
           "ProductionDockFactoryTests",
@@ -502,12 +509,14 @@
           "DockBehaviourTests",
           "DockContentProviderTests",
           "DockWidgetStripJourneyTests",
+          "FirstRunWindowTests",
           "H33DockPresenterTests",
           "NormalEntryActivityTests",
           "ProductionApplicationFactoryTests",
           "ProductionDockFactoryTests",
           "ReaderKeyNormalEntryTests",
           "SettingsFrameWindowServerTests",
+          "TEApprovedBehaviourTests",
           "TEGlanceMountTests",
           "ZaiMarkSwitchTests"
         ]
@@ -529,6 +538,8 @@
           "DockPulsePlacementNormalEntryTests",
           "EngineLifecycleNormalEntryTests",
           "EngineRowsEntryTests",
+          "FirstRunLaunchJourneyTests",
+          "FirstRunWindowTests",
           "P1ExactPlacementTests",
           "SettingsFrameWindowServerTests",
           "TEGlanceCloseFocusTests",
@@ -541,13 +552,14 @@
       "area": "settings",
       "paths": [
         "desktop/native/ModelPlanSettings/Sources/**",
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEManagedSubscriptions.swift",
         "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{SettingsApplication,SettingsWindowHost,SettingsNotificationAuthorization,TENotificationsSection,SettingsFramePreview,TEGeneralSection,TEAboutSection,TESubscriptionsSection,TEPrivacySection}.swift"
       ],
       "classes": {
         "app-integration": [
           "G1SettingsJourneys",
-          "G3FirstRunSubscriptionsLayoutTests",
           "G3SettingsRowMeasurementTests",
+          "G3SubscriptionsLayoutTests",
           "SET905ShortcutRegistrationJourneyTests",
           "SET906ShortcutDefaultsJourneyTests",
           "SET909DockDefaultsJourneyTests",
@@ -556,8 +568,10 @@
           "SET926CacheHintsJourneyTests",
           "SET926SystemFallbackJourneyTests",
           "SettingsEntryJourneyTests",
+          "SettingsFrameWindowServerTests",
           "StatusHelpMenuTests",
           "TEGeneralSectionTests",
+          "TEManagedSubscriptionsTests",
           "TENotificationsSectionTests",
           "WidgetControlsSettingsJourneyTests"
         ],
@@ -587,10 +601,12 @@
           "DiagnosticsBundleTests",
           "DialogSheetTests",
           "FirstRunLaunchJourneyTests",
+          "FirstRunWindowTests",
           "SET926CacheHintsJourneyTests",
           "SettingsFrameWindowServerTests",
           "SettingsRecoveryNoticeTests",
-          "TEGeneralSectionTests"
+          "TEGeneralSectionTests",
+          "TEManagedSubscriptionsTests"
         ],
         "settings": [
           "AppDialogTests",
@@ -621,6 +637,7 @@
       ],
       "classes": {
         "app-integration": [
+          "SettingsEntryJourneyTests",
           "TEGlanceCloseFocusTests",
           "TEGlanceFaceTests",
           "TEGlanceFinishTests",
@@ -639,6 +656,7 @@
         "app-integration": [
           "SurfaceRecoveryTests",
           "TEGlanceFaceTests",
+          "TEGlanceFinishTests",
           "TEGlanceNativeContentTests",
           "TEWidgetSurfaceRuleTests",
           "TEWidgetTileFaceTests",

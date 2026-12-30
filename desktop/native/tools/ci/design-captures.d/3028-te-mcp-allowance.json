@@ -1,0 +1,58 @@
+{
+  "id": "3028-te-mcp-allowance",
+  "surfaces": [
+    "desktop/native/ModelPlanTEShell/Sources/",
+    "desktop/native/ModelPlanCockpitShell/Sources/",
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture3028",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "deck-mcp-all-fresh-3-silver-en-US.png",
+    "deck-mcp-all-fresh-3-silver-zh-CN.png",
+    "deck-mcp-all-fresh-3-black-en-US.png",
+    "deck-mcp-all-fresh-3-black-zh-CN.png",
+    "deck-mcp-all-fresh-1000-silver-en-US.png",
+    "deck-mcp-all-fresh-1000-silver-zh-CN.png",
+    "deck-mcp-all-fresh-1000-black-en-US.png",
+    "deck-mcp-all-fresh-1000-black-zh-CN.png",
+    "deck-mcp-all-kept-3-silver-en-US.png",
+    "deck-mcp-all-kept-3-silver-zh-CN.png",
+    "deck-mcp-all-kept-3-black-en-US.png",
+    "deck-mcp-all-kept-3-black-zh-CN.png",
+    "deck-mcp-all-kept-1000-silver-en-US.png",
+    "deck-mcp-all-kept-1000-silver-zh-CN.png",
+    "deck-mcp-all-kept-1000-black-en-US.png",
+    "deck-mcp-all-kept-1000-black-zh-CN.png",
+    "deck-mcp-single-3-silver-en-US.png",
+    "deck-mcp-single-3-silver-zh-CN.png",
+    "deck-mcp-single-3-black-en-US.png",
+    "deck-mcp-single-3-black-zh-CN.png",
+    "deck-mcp-single-0-silver-en-US.png",
+    "deck-mcp-single-0-silver-zh-CN.png",
+    "deck-mcp-single-0-black-en-US.png",
+    "deck-mcp-single-0-black-zh-CN.png",
+    "deck-mcp-single-1000-silver-en-US.png",
+    "deck-mcp-single-1000-silver-zh-CN.png",
+    "deck-mcp-single-1000-black-en-US.png",
+    "deck-mcp-single-1000-black-zh-CN.png",
+    "deck-mcp-single-percentage-silver-en-US.png",
+    "deck-mcp-single-percentage-silver-zh-CN.png",
+    "deck-mcp-single-percentage-black-en-US.png",
+    "deck-mcp-single-percentage-black-zh-CN.png",
+    "deck-mcp-single-window-kept-silver-en-US.png",
+    "deck-mcp-single-window-kept-silver-zh-CN.png",
+    "deck-mcp-single-window-kept-black-en-US.png",
+    "deck-mcp-single-window-kept-black-zh-CN.png"
+  ],
+  "verifier": null
+}

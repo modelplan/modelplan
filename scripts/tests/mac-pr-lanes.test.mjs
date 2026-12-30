@@ -3,7 +3,7 @@
 // here as GitHub evaluates them.
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { jobLines, read } from "../mac-ci-routing.mjs";
 import { LANE_READ_MS, MAC_PR_LANES, pickLane } from "../mac-compile/pr.mjs";
+import { SCENE_DIR } from "../design-captures-plan.mjs";
 
 // Lane 0-1 keeps the key of the former lane 0-3, so old and new workflow files share that place (docs/mac-ci.md).
 const LANES = ["0-3", "0-3", "2-3", "2-3", "4-6", "4-6", "4-6", "7-9", "7-9", "7-9"].map((r) => "mac-pr-lane-" + r);
@@ -183,10 +184,13 @@ test("#3163: a read that does not answer is given up after 5 s", async () => {
 });
 
 // The plan itself, run as the workflow runs it, against an invented GitHub and a temporary repository.
-async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSettings/Sources/A.swift", stack }) {
+async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSettings/Sources/A.swift", stack, duplicate, ready,
+  linux = "success", dispatch, diagnostic, compile }) {
   const dir = mkdtempSync(path.join(tmpdir(), "mac-lane-"));
   const asked = [];
   let upper, parent, membership, previous;
+  const statuses = compile ? [{ context: "mac-compile", state: compile }] : [];
+  let ciReads = 0;
   const server = createServer((req, res) => {
     const send = (status, body) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     const lane = /^\/repos\/o\/r\/actions\/concurrency_groups\/(.+)$/.exec(req.url)?.[1];
@@ -195,18 +199,57 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
     if (req.url === "/repos/o/r/stacks?pull_request=3037&per_page=100")
       return stack.unreadable ? send(403, {}) : send(200, stack.undeclared ? [] : [membership]);
     if (req.url === "/repos/o/r/pulls?state=open&per_page=100") return send(200, membership?.pull_requests ?? [parent, upper]);
-    if (req.url.startsWith("/repos/o/r/actions/workflows/")) return send(200, { workflow_runs: previous ? [previous] : [] });
+    if (req.url === "/graphql") return send(200, { data: { repository: { pullRequest: {
+      headRefOid: upper.head.sha, body: upper.body, lastEditedAt: null,
+    } } } });
+    if (req.url.includes("/statuses/")) {
+      statuses.push({ method: req.method });
+      return send(200, statuses);
+    }
+    const sha = upper.head.sha;
+    if (req.url === `/repos/o/r/actions/workflows/ci.yml/runs?event=pull_request&head_sha=${sha}&per_page=100`) {
+      ciReads++;
+      if (linux === "unreadable") return send(403, {});
+      const run = { id: 20, path: ".github/workflows/ci.yml", event: "pull_request", head_sha: sha,
+        head_repository: upper.head.repo, pull_requests: [{ number: upper.number }], status: "in_progress",
+        run_attempt: linux.startsWith("retry") || (linux === "racing" && ciReads > 1) ? 2 : 1 };
+      const older = { ...run, id: 19, run_attempt: 1 };
+      const other = { ...run, id: 21, head_sha: parent?.head.sha ?? "f".repeat(40) };
+      return send(200, { workflow_runs: linux === "missing" ? [other] : [older, other, run] });
+    }
+    const attempt = /^\/repos\/o\/r\/actions\/runs\/(19|20)\/attempts\/(\d+)\/jobs\?per_page=100$/.exec(req.url);
+    if (attempt) {
+      if (linux === "jobs unreadable") return send(403, {});
+      const current = attempt[1] === "20" && (!linux.startsWith("retry") || attempt[2] === "2");
+      const job = { name: "cli", id: 30, run_id: Number(attempt[1]), run_attempt: Number(attempt[2]), head_sha: sha,
+        status: "completed", conclusion: current && linux === "failure" ? "failure" : "success" };
+      if (current && linux === "running") Object.assign(job, { status: "in_progress", conclusion: null });
+      if (current && linux === "retry") job.conclusion = "failure";
+      if (current && linux === "wrong attempt") job.run_attempt++;
+      return send(200, { jobs: linux === "no cli" ? [] : [job] });
+    }
+    if (req.url.startsWith("/repos/o/r/actions/workflows/")) {
+      const runs = previous ? [previous] : [];
+      if ((duplicate || ready) && previous) runs.push({ ...previous, id: 91, event: duplicate ? "workflow_dispatch" : "pull_request",
+        status: "in_progress", conclusion: null, created_at: "2026-12-30T01:01:00Z" });
+      return send(200, { workflow_runs: runs });
+    }
     if (req.url === "/repos/o/r/actions/runs/10/jobs?filter=all&per_page=100") return send(200, { jobs: [{
-      name: "mac / build", status: "completed", conclusion: "success",
-      steps: [{ name: `Mac comparison base ${previous.base}`, conclusion: "success" }],
-    }] });
+      name: "mac / build", status: "completed", conclusion: "success", run_attempt: 1,
+      completed_at: "2026-12-30T01:20:00Z",
+      steps: [`Mac comparison base ${previous.base}`, "Build",
+        ...(previous.captures ? ["Say what the captures gave"] : [])
+      ].map(name => ({ name, conclusion: "success" })),
+    }, ...(duplicate ? [{ name: "design captures (report only)", id: 101, status: "completed",
+      conclusion: "failure", run_attempt: 1, completed_at: "2026-12-30T01:21:00Z" }] : [])] });
     send(404, {});
   });
   const git = (...args) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
   const put = (name, text) => { mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); writeFileSync(path.join(dir, name), text); git("add", name); };
   try {
     git("init", "-q");
-    put("desktop/native/tools/ci/design-capture-registry.json", readFileSync(new URL("../../desktop/native/tools/ci/design-capture-registry.json", import.meta.url), "utf8"));
+    cpSync(new URL("../../" + SCENE_DIR, import.meta.url), path.join(dir, SCENE_DIR), { recursive: true });
+    git("add", SCENE_DIR);
     git("commit", "-qm", "base");
     git("update-ref", "refs/remotes/origin/main", "HEAD");
     const repo = { full_name: "o/r" };
@@ -234,6 +277,10 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
     git("commit", "-qm", "head");
     upper = pull(3037, "upper", parent?.head ?? main);
     upper.labels = labels.map((name) => ({ name }));
+    if (ready || duplicate || dispatch === "draft") {
+      upper.draft = true;
+      upper.body = labels.includes("pictures") ? "Design-captures: settings-general" : "Visual-change: none";
+    }
     const sha = upper.head.sha;
     if (stack && !stack.undeclared) {
       parent.stack = upper.stack = { number: 1 };
@@ -258,11 +305,26 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
       await promisify(execFile)(process.execPath, [fileURLToPath(new URL("../mac-compile/pr.mjs", import.meta.url))], { cwd: dir, env, timeout: 30_000 });
       return readFileSync(output, "utf8");
     };
+    if ((dispatch && dispatch !== "automatic") || (ready && !labels.includes("pictures"))) env.EVENT = "workflow_dispatch";
+    if (diagnostic) env.DIAGNOSTIC_REASON = diagnostic;
+    if (dispatch) {
+      let error;
+      try { await plan(); } catch (e) { error = e.stdout || e.message; }
+      return { error, output: readFileSync(output, "utf8"), asked, statuses, ciReads,
+        summary: error ? "" : readFileSync(summary, "utf8") };
+    }
     const initial = await plan();
-    if (stack?.retarget || stack?.rewind) {
+    if (stack?.retarget || stack?.rewind || duplicate || ready) {
       previous = { id: 10, path: ".github/workflows/mac-compile-pr.yml", head_sha: sha,
-        head_repository: repo, display_title: `mac pr #3037 @ ${sha}`, base: `parent:${parent.head.sha}` };
-      if (stack.retarget) {
+        head_repository: repo, display_title: `mac pr #3037 @ ${sha}`, base: /^base=(.*)$/m.exec(initial)[1],
+        captures: /^captures=true$/m.test(initial),
+        status: "completed", conclusion: "success",
+        event: env.EVENT, run_attempt: 1, created_at: "2026-12-30T01:00:00Z" };
+      if (duplicate || ready) {
+        env.EVENT = duplicate ? "workflow_dispatch" : "pull_request";
+        upper.draft = Boolean(duplicate);
+        asked.length = 0;
+      } else if (stack.retarget) {
         parent.state = "closed";
         delete upper.stack;
         upper.base = main;
@@ -270,7 +332,7 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
         parent.head.sha = git("rev-parse", "HEAD~2");
       }
       env.RUN_ID = "91";
-      return { initial, output: await plan(), base: upper.base.sha };
+      return { initial, output: await plan(), base: upper.base.sha, summary: readFileSync(summary, "utf8"), asked };
     }
     return { output: initial, summary: readFileSync(summary, "utf8"), asked };
   } finally {
@@ -279,6 +341,46 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
   }
 }
 
+const draftDispatch = { lanes: [0, 0, 0, 0], dispatch: "draft" };
+
+test("#4219: a refusal fails plan before outputs, lanes and compile publication", async () => {
+  for (const [linux, compile] of [
+    ["running", "success"], ["failure", "failure"], ["missing"], ["unreadable"], ["jobs unreadable"],
+    ["no cli"], ["retry"], ["wrong attempt"], ["racing"],
+  ]) {
+    const result = await runPlan({ ...draftDispatch, linux, compile, diagnostic: "  " });
+    assert.match(result.error, /::error title=Mac pull request plan::Linux cli .*https:\/\/github.com\/o\/r\/actions\/.*re-run plan/, linux);
+    if (linux === "running" || linux === "failure") assert.match(result.error, /runs\/20\/job\/30/);
+    assert.equal(result.output, "");
+    assert.deepEqual(result.asked, []);
+    assert.deepEqual(result.statuses, compile ? [{ context: "mac-compile", state: compile }] : []);
+  }
+});
+
+test("#4219: green cli admits a draft while CI runs, including the latest retry and a stack child", async () => {
+  for (const options of [{}, { linux: "retry green" }, { stack: {} }]) {
+    const result = await runPlan({ ...draftDispatch, ...options });
+    assert.match(result.output, /^mac=true$/m);
+    assert.equal(result.ciReads, 2);
+    assert.deepEqual(result.asked.sort(), [...MAC_PR_LANES].sort());
+  }
+  const child = await runPlan({ ...draftDispatch, stack: {}, linux: "missing", labels: ["priority:P0"] });
+  assert.match(child.error, /Linux cli .*missing/);
+  assert.equal(child.output, "");
+});
+
+test("#4219: diagnosis records the reason, ready dispatch and automatic starts need no Linux read", async () => {
+  for (const options of [{ diagnostic: "Check <native> crash" }, { dispatch: "ready" }, { dispatch: "automatic" }]) {
+    const result = await runPlan({ ...draftDispatch, linux: "unreadable", ...options });
+    assert.match(result.output, /^mac=true$/m);
+    assert.equal(result.ciReads, 0);
+    if (options.diagnostic) assert.match(result.summary, /Check &lt;native&gt; crash/);
+  }
+  const docs = await runPlan({ ...draftDispatch, file: "docs/a.md", linux: "unreadable" });
+  assert.match(docs.output, /^mac=false$/m);
+  assert.equal(docs.ciReads, 0);
+});
+
 test("#3393: only the upper layer's changes decide whether the plan asks for a Mac", async () => {
   const options = { stack: {}, lanes: [0, 0, 0, 0] };
   const docs = await runPlan({ ...options, file: "docs/a.md" });
@@ -286,6 +388,28 @@ test("#3393: only the upper layer's changes decide whether the plan asks for a M
   assert.deepEqual(docs.asked, []);
   const native = await runPlan(options);
   assert.match(native.output, /^mac=true$/m);
+});
+
+test("#4220: ready_for_review keeps the green build and takes no lane", async () => {
+  for (const captures of [false, true]) {
+    const labels = captures ? ["pictures"] : [];
+    const { initial, output, summary, asked } = await runPlan({ ready: true, labels, lanes: [0, 0, 0, 0] });
+    assert.match(initial, /^mac=true$/m);
+    assert.ok(initial.includes(`captures=${captures}\n`));
+    assert.match(output, /^mac=false$/m);
+    assert.match(output, /^lane=$/m);
+    assert.deepEqual(asked, []);
+    assert.match(summary, /run 10 already did this job/);
+  }
+});
+
+test("#4215: a duplicate draft dispatch takes no Mac lane after a capture attempt, even with unreadable Linux evidence", async () => {
+  const { initial, output, summary, asked } = await runPlan({ duplicate: true, linux: "unreadable", labels: ["pictures"], lanes: [0, 0, 0, 0] });
+  assert.match(initial, /^captures=true$/m);
+  assert.match(output, /^mac=false$/m);
+  assert.deepEqual(asked, []);
+  assert.match(summary, /run 10 already did this job/);
+  assert.doesNotMatch(summary, /made and kept/);
 });
 
 for (const change of ["retarget", "rewind"]) {
@@ -307,13 +431,18 @@ test("#3393: a parent cannot exclude a changed test before its exclusion lands o
   assert.doesNotMatch(output, /testHitTestAtAPaintedRowAnswersThatRow/);
 });
 
+test("#3949: a third layer compares against its direct parent", async () => {
+  const { output } = await runPlan({ file: "docs/a.md", stack: { deep: true } });
+  assert.match(output, /^base=parent:[a-f0-9]{40}$/m);
+  assert.match(output, /^mac=false$/m);
+});
+
 test("#3393: an unproven base stops the plan even for documentation", async () => {
   for (const [reason, expected] of [
     ["undeclared", /base is open PR #3036/],
     ["unreadable", /stack membership could not be established/],
     ["stale", /immediate base disagrees/],
     ["outside", /native stack must target main/],
-    ["deep", /native stack exceeds 2 open layers/],
     ["missing", /cannot prove this head contains current parent #3036/],
     ["diverged", /cannot prove this head contains current parent #3036/],
   ]) {
@@ -368,6 +497,8 @@ test("#3032: a lane cancels nothing; the workflow groups decide which waiting ru
   assert.deepEqual(mac(dispatch({ pr: "3032" })), own, "a hand start joins the pull request's group");
   assert.deepEqual(mac(at("synchronize", pictures)), own, "a draft with pictures");
   assert.deepEqual(mac(at("labeled", pictures, "pictures")), own);
+  assert.deepEqual(mac(at("labeled", { ...pictures, draft: false }, "pictures")), own);
+  assert.deepEqual(mac(at("labeled", { ...pictures, draft: false }, "hold")), none);
   // A run that will start no job must not replace the waiting real one.
   assert.deepEqual(mac(at("labeled", {}, "hold")), none);
   assert.deepEqual(mac(at("synchronize", { draft: true })), none);

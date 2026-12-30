@@ -87,6 +87,7 @@ export function teRunsOutAt(locale: keyof typeof teCopy, { text: time, dated }: 
 
 export const teQuotaWords = {
   en: {
+    usedPercent: 'used',
     unknownReset: 'Time unknown', unknownBesideLabel: 'Time unknown', unknownAfterLabel: 'unknown', noNewReading: 'No current reading',
     slowerPace: 'Below even pace',
     fasterPace: 'Above even pace',
@@ -96,16 +97,7 @@ export const teQuotaWords = {
     dragHelp: 'Drag or press ▶ to look ahead',
     previousEvent: 'Previous change',
     nextEvent: 'Next change',
-    savedKeyRefused: 'The saved key no longer works',
-    savedKeyHint: 'Replace or remove it in Subscriptions.',
-    providerDenied: 'The provider denied the request', linkedFile: 'The sign-in file is behind a link; not read, for safety',
-    keychainAccess: 'Keychain access needed',
     keychainBusy: 'The Keychain is temporarily unavailable; it will retry on its own',
-    keychainHint: 'Review this tool’s Keychain access in Subscriptions.',
-    subscriptionPermissionsHint: 'Review this tool’s reading permissions in Subscriptions.',
-    permissionHint: 'System Settings › Privacy & Security › Full Disk Access › Enable ModelPlan',
-    updateHint: 'Check for a newer ModelPlan version, then read again.',
-    networkHint: 'Check the connection and retry now.',
     lastSuccessful: 'Last successful read ',
     lastOk: 'last ok ',
     greyedUntilRead: 'Greyed numbers are from then; a new read replaces them',
@@ -114,6 +106,7 @@ export const teQuotaWords = {
     openSystemSettings: 'Open System Settings',
   },
   'zh-CN': {
+    usedPercent: '已用',
     unknownReset: '恢复时间未知', unknownBesideLabel: '时间未知', unknownAfterLabel: '时间未知', noNewReading: '没有当前读数',
     slowerPace: '比匀速用得慢',
     fasterPace: '比匀速用得快',
@@ -123,16 +116,7 @@ export const teQuotaWords = {
     dragHelp: '拖动或按 ▶ 看以后',
     previousEvent: '上一个变化',
     nextEvent: '下一个变化',
-    savedKeyRefused: '保存的密钥已失效',
-    savedKeyHint: '在订阅管理中更换或移除它',
-    providerDenied: '服务商拒绝了请求', linkedFile: '登录文件的位置是链接，出于安全没有读取',
-    keychainAccess: '需要钥匙串访问权限',
     keychainBusy: '钥匙串暂时不可用，稍后自动重试',
-    keychainHint: '在订阅管理中查看该工具的钥匙串访问权限',
-    subscriptionPermissionsHint: '在订阅管理中查看该工具的读取权限',
-    permissionHint: '系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan',
-    updateHint: '检查 ModelPlan 更新后再读一次',
-    networkHint: '检查网络连接后重试',
     lastSuccessful: '上次成功 ',
     lastOk: '上次成功 ',
     greyedUntilRead: '灰色数字是上次读到的，读到新数会自动更新',
@@ -280,6 +264,11 @@ export function teAvailableSome(locale: keyof typeof teCopy, names: readonly str
 
 export function teReserveText(locale: keyof typeof teCopy, count: number) {
   return locale === 'zh-CN' ? `可重置 ${count} 次` : `${count} spare ${count === 1 ? 'reset' : 'resets'}`;
+}
+
+/** #3543: the spare count beside a plan name, where the whole words would cut the plan. */
+export function teShortReserveText(locale: keyof typeof teCopy, count: number) {
+  return locale === 'zh-CN' ? `可重置 ${count}` : `res. ${count}`;
 }
 
 /** D759: the estimate and its smaller pace qualifier share one conclusion line. */

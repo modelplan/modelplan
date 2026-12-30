@@ -18,7 +18,7 @@ import XCTest
     }
     func testCompleteCatalogFixturesAndManualGatesValidate()throws{
         let catalog=try catalog()
-        XCTAssertEqual(catalog.scenarios.count,10);XCTAssertEqual(catalog.scenarios.filter{$0.evidence == .offscreen}.count,5)
+        XCTAssertEqual(catalog.scenarios.count,8);XCTAssertEqual(catalog.scenarios.filter{$0.evidence == .offscreen}.count,4)
         for fixture in catalog.fixtures{try catalog.validateFixture(Data(contentsOf:root.appendingPathComponent(fixture.path)),reference:fixture)}
         for scene in catalog.scenarios{
             let identity=try catalog.inputIdentity(bindings(scene,catalog),for:scene.id)
@@ -35,7 +35,6 @@ import XCTest
         XCTAssertThrowsError(try edited{value in var fixtures=value["fixtures"] as! [[String:Any]];fixtures[0]["path"]="Fixtures/../settings.json";value["fixtures"]=fixtures})
         XCTAssertThrowsError(try edited{value in var profiles=value["profiles"] as! [[String:Any]];profiles[0]["physicalTopologyEstablished"]=true;value["profiles"]=profiles})
         XCTAssertThrowsError(try edited{value in var scenes=value["scenarios"] as! [[String:Any]];scenes[1]["id"]=scenes[0]["id"];value["scenarios"]=scenes})
-        XCTAssertThrowsError(try edited{value in var scenes=value["scenarios"] as! [[String:Any]];scenes[1]["steps"]=[["action":"prepareFirstRun"],["action":"checkpoint","checkpoint":"wrong-surface"]];value["scenarios"]=scenes})
         XCTAssertThrowsError(try edited{value in var scenes=value["scenarios"] as! [[String:Any]];var steps=scenes[2]["steps"] as! [[String:Any]];steps[0]=["action":"visitPane","pane":"dock"];scenes[2]["steps"]=steps;value["scenarios"]=scenes})
         XCTAssertThrowsError(try edited{value in var scenes=value["scenarios"] as! [[String:Any]];var steps=scenes[3]["steps"] as! [[String:Any]];steps.removeAll{$0["action"] as? String=="cancelAliasDraft"};scenes[3]["steps"]=steps;value["scenarios"]=scenes})
     }
@@ -66,11 +65,8 @@ import XCTest
                     let key=try XCTUnwrap(SettingKey(rawValue:step.key!));try await fixture.choose(key,step.value!);popup=(key,step.value!)
                 case .beginAliasDraft:try fixture.beginAlias(step.value!)
                 case .cancelAliasDraft:try fixture.cancelAlias()
-                case .prepareFirstRun:try await fixture.prepareFirstRun()
                 case .checkpoint:
-                    let observation:SettingsAcceptanceCheckpoint
-                    if let firstRun=fixture.firstRun{observation=await firstRun.acceptanceCheckpoint()}
-                    else{observation=await fixture.controller.acceptanceCheckpoint()}
+                    let observation=await fixture.controller.acceptanceCheckpoint()
                     XCTAssertTrue(observation.consistentRevision,scene.id.rawValue);XCTAssertFalse(observation.isSaving)
                     XCTAssertFalse(observation.physicalInputEstablished);XCTAssertFalse(observation.windowVisible)
                     XCTAssertEqual(observation.evidenceClass,"observation-only")
@@ -92,12 +88,6 @@ import XCTest
                         XCTAssertEqual(saved.preferences.subscriptionSettings["fixture.0"]?.alias,fixture.input.savedAlias)
                         if step.checkpoint=="alias.draft"{XCTAssertEqual(observation.settings?.editingAliases,1)}
                         if step.checkpoint=="alias.cancelled"{XCTAssertEqual(observation.settings?.editingAliases,0);XCTAssertEqual(observation.settings?.unsavedAliases,0)}
-                    case .firstRunReady:
-                        let state=try XCTUnwrap(observation.firstRun)
-                        XCTAssertTrue(state.active && state.pageValid && state.keyChainMatches && state.doneEnabled)
-                        XCTAssertEqual(state.subscriptionCount,fixture.input.subscriptionCount);XCTAssertEqual(state.checkedReaders,0)
-                        XCTAssertTrue(state.loginChecked);XCTAssertFalse(state.helpEnabled)
-                        XCTAssertEqual(observation.focus.initialRole,"firstRun.reader.0")
                     default:XCTFail("A human gate entered the offscreen driver")
                     }
                 case .awaitHuman:XCTFail("Human input must not be synthesized by this adapter")
@@ -138,7 +128,7 @@ import XCTest
 @MainActor private final class Fixture {
     final class Clipboard:SettingsDiagnosticClipboard{var writes=[String]();func writeDiagnostics(_ text:String)->Bool{writes.append(text);return true}}
     let directory:URL,store:SettingsStore,editor:SettingsEditor,controller:SettingsWindowController,clipboard:Clipboard,input:SettingsScenarioFixtureInput
-    var firstRun:SettingsFirstRunController?,requests=[SettingsHostRequest]()
+    var requests=[SettingsHostRequest]()
     init(root:URL,catalog:SettingsAcceptanceScenarios,scene:SettingsShortScenario,fixtureID:String?=nil) async throws{
         let selected=fixtureID ?? scene.fixture
         guard scene.allowedFixtures.contains(selected) else{throw SettingsScenarioInputError.invalidFixture}
@@ -172,6 +162,5 @@ import XCTest
         let field=try XCTUnwrap(controller.aliasControl(subscriptionID:"fixture.0")),editor=try XCTUnwrap(field.currentEditor() as? NSTextView)
         XCTAssertTrue(field.control(field,textView:editor,doCommandBy:#selector(NSResponder.cancelOperation(_:))))
     }
-    func prepareFirstRun() async throws{let value=SettingsFirstRunController(editor:editor);firstRun=value;await value.prepare()}
-    func close(){firstRun?.suspend();firstRun?.close();controller.close();try? FileManager.default.removeItem(at:directory)}
+    func close(){controller.close();try? FileManager.default.removeItem(at:directory)}
 }

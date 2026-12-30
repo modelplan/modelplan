@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: MIT
 import type { CockpitRange } from '../../range.js';
 import { shortModelName } from '../../../shared/runtime/model-display.js';
-import { sessionTool } from '../../session-binding.js';
-import { unlistedHTML } from './label.js';
+import { pagesFor } from '../../display/pages.js';
+import { leadName, unlistedHTML } from './label.js';
 import { estCostText } from '../../prototype-cost.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
 import { teHomeQuotaWords } from '../../strings/te/quota.js';
 import { teWhereWords } from '../../strings/te/where.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import { effortMark } from './dot.js';
-import { modelKeys, publishedModelLookup, type QuotaRow } from './quota.js';
+import type { QuotaRow } from './quota.js';
 import type { TE } from './state.js';
 import { escapeHTML as html } from './tape.js';
-import { subscriptionUsageTotals } from './usage.js';
-import { addLocalCounts, localCountUnit, localCountWindows, missingUsageWords, quotaUsageView, usageNumber, vendorDoesNotReportUsage } from './usage-data.js';
+import { localCountUnit, usageNumber, vendorDoesNotReportUsage } from './usage-data.js';
 
 export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number, now = countedAt) {
   const all = homeUsage(c, currentDay, countedAt, c.tapeHome ?? c.range, now);
@@ -31,18 +30,14 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
   const newDay = !currentDay && committedRange === 'today';
   // D895 B2: this narrow column leaves out the year ("As of Nov 4"); the hover text keeps it.
   const stamped = !currentDay && committedRange !== 'today' && Number.isFinite(countedAt);
-  const { todaySpend } = quotaUsageView(c.model?.data, c.rows, currentDay, committedRange, stamped);
-  const values = new Map(subscriptionUsageTotals(c.model?.data, c.rows, committedRange, now, locale, currentDay, countedAt));
-  if (currentDay || stamped) addLocalCounts(values, c.model?.data, c.rows, committedRange);
+  const { todaySpend, values, unassignedTools, detail: usageDetail, missingFor } =
+    pagesFor(c.model).homeUsage(c.rows, committedRange, now, locale, currentDay, countedAt);
   const asOf = stamped ? usageWords.asOf.replace('{date}', new Date(countedAt).toLocaleDateString(locale, { month: 'short', day: 'numeric' })) : '';
   const asOfTitle = stamped ? usageWords.asOf.replace('{date}', new Date(countedAt).toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' })) : '';
 
-  const history = c.model?.data.history?.coverage === 'local-history' ? c.model.data.history : null;
-  const bindings = history?.usage?.[committedRange === 'today' ? 'today' : committedRange === '7d' ? 'recent7d' : 'recent30d']?.bindings;
   // #2609: a zero counts only what the account can claim, so it is no proof of no use beside unassigned history.
   function emptyLine(row: QuotaRow, used?: boolean) {
-    const unassigned = bindings?.some(binding => binding.subscriptionRef === null && sessionTool(binding.source) === row.row.id &&
-      (binding.sessions || binding.tokens.total || binding.tokens.output));
+    const unassigned = unassignedTools.has(row.row.id);
     if (used && !unassigned) return '';
     const [title, text] = unassigned ? [teWhereWords[locale].quotaUnboundHistory, words.unassignedHistory] : [words.unusedRangeTitle, words.unusedRange];
     return '<small class="te-home-line-two" title="' + html(title) + '">' + html(text) + '</small>';
@@ -54,12 +49,13 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
       const usd = single ? usage?.usd : todaySpend.get(row.id);
       if (usd != null) {
         const money = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(usd);
+        const note = c.text('payAsYouGo') + ' · ' + c.text('noReset');
         return '<b class="te-home-line-one">$' + html(money) + ' <sup>' + (single ? range : c.text('today')) +
-          '</sup></b><small class="te-home-line-two" title="' + html(c.text('payAsYouGo') + ' · ' + c.text('noReset')) + '">' + c.text('payAsYouGo') + ' · ' + c.text('noReset') + '</small>';
+          '</sup></b><small class="te-home-line-two" title="' + html(note) + '">' + html(single ? c.text('noReset') : note) + '</small>';
       }
     }
     // #2991: midnight changes nothing for a tool that the totals do not count, so its state comes first.
-    const missing = usage ? undefined : missingUsageWords(c.model?.data, row, locale);
+    const missing = usage ? undefined : missingFor(row);
     if (missing) return '<small class="te-home-line-one" title="' + html(missing.title) + '">' + html(missing.short) + '</small>' +
       (missing.detail ? '<small class="te-home-line-two" title="' + html(missing.title) + '">' + html(missing.detail) + '</small>' : '');
     // D895 B1: English breaks the sentence over two lines ("Nothing recorded" / "today yet"); Chinese is one line.
@@ -88,29 +84,12 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
   }
 
   function detail(row: QuotaRow) {
-    const usage = values.get(row.id);
-    if (!usage || usage.tokens === 0) return '';
-    // Rank by the row's range. Only Today shows the latest effort.
-    const keys = c.model ? modelKeys(c.model.data, [row], committedRange, now, false, currentDay) : [];
-    let model = keys[0] as typeof keys[number] | undefined;
-    if (usage.localObserved) {
-      // A local count names a top model only when what it cannot name (unknown, unpublished, past the wire's bound) is smaller.
-      const window = localCountWindows(c.model?.data, [row], row, committedRange)[0]?.window;
-      const published = publishedModelLookup(c.model?.data.details);
-      const named = window?.models.filter(entry => published.has(entry.model)) ?? [];
-      const top = named.reduce((best, entry) => entry.tokens > (best?.tokens ?? 0) ? entry : best, named[0]);
-      const unnamed = (window?.tokens ?? 0) - named.reduce((sum, entry) => sum + entry.tokens, 0);
-      model = top && unnamed < top.tokens ? keys.find(key => key.model.id === top.model) : undefined;
-    }
+    const facts = usageDetail(row);
+    if (!facts) return '';
+    const { keys, model } = facts;
     const effort = committedRange === 'today' && model?.current ? effortMark(model.current) : '';
     const star = effort && model?.current === model?.model.recommended ? '<i>★</i>' : '';
-    // A local count is a narrower observation than the ledger's figures, so it takes no part in shares.
-    const measured = [...values.values()].filter(value => !value.localObserved);
-    const compatible = measured.filter(value => value.unit === usage.unit);
-    const total = compatible.reduce((sum, value) => sum + value.tokens, 0);
-    // #3192: the share of a single subscription is 100% and says nothing, so it is not drawn.
-    const share = !usage.localObserved && compatible.length > 1 && compatible.length === measured.length ?
-      words.shareOf(Math.round(100 * usage.tokens / total)) : '';
+    const share = facts.share === null ? '' : words.shareOf(facts.share);
     // #2118: the marker sits beside the name, which alone truncates. The second line has no room for it beside the share and link.
     const marker = model?.unlisted ? teWhereWords[c.appearance.locale].unlistedModel : '';
     const full = model ? model.model.name + marker : '';
@@ -125,8 +104,12 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
 
   return {
     column: (row: QuotaRow) => '<div class="te-home-usage-value" data-role="quota-home-usage" role="cell">' + reading(row, false) + '</div>',
-    detailRow: (row: QuotaRow) => '<div class="te-home-window-row te-home-single-usage" data-role="quota-home-single-usage" data-range="' + committedRange + '" role="row">' +
-      '<span class="te-home-window-label" role="rowheader"><b class="te-home-line-one">' + html(range) + '</b><small class="te-home-line-two">' + html(page) + '</small></span>' +
-      '<span class="te-home-usage-value" role="cell">' + reading(row, true) + '</span>' + detail(row) + '</div>',
+    detailRow: (row: QuotaRow) => {
+      const info = detail(row);
+      return '<div class="te-home-window-row te-home-single-usage" data-role="quota-home-single-usage" data-range="' + committedRange +
+        '" data-lead="usage:' + committedRange + '"' + (info ? '' : ' data-act="page1"') + ' tabindex="-1" role="row">' +
+        '<span class="te-home-window-label" role="rowheader"><b class="te-home-line-one">' + leadName(html(range), true) + '</b><small class="te-home-line-two">' + html(page) + '</small></span>' +
+        '<span class="te-home-usage-value" role="cell">' + reading(row, true) + '</span>' + info + '</div>';
+    },
   };
 }

@@ -697,7 +697,7 @@ func TestLifecycleCoverageTable(t *testing.T) {
 		covered[g.tool] = true
 	}
 	var readers []string
-	for id := range nativeReaders {
+	for id := range sharedReaders {
 		readers = append(readers, id)
 	}
 	readers = append(readers, "codex", "codexbar")

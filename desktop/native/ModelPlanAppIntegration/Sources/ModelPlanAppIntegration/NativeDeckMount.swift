@@ -109,7 +109,7 @@ import WebKit
     private func knobHintText(_ target: KnobHintTarget, english: Bool) -> String {
         switch target {
         case .cap:
-            if lastFrame?.previewTier != nil {
+            if lastFrame?.previewLevel != nil {
                 return english ? "Hold to see current, release to compare · Click to return" : "按住看当前，松开继续比较 · 点一下回当前"
             }
             if knobLearned { return english ? "Turn the edge or scroll to try a tier" : "沿边转或滚动试档" }
@@ -201,6 +201,7 @@ import WebKit
         controls.bundle = bundle
         controls.surface = deck
         controls.presentation = appearance
+        metal.increaseContrast = appearance.teContrast
         controls.tierAtPoint = { [weak self] point in
             guard let self, self.input.parts["knob"]?.enabled == true else { return nil }
             return self.input.tier(at: point)
@@ -241,6 +242,7 @@ import WebKit
         if appearance.theme != presentation.theme { metal.show(resources.scene(appearance.theme)) }
         presentation = appearance
         controls.presentation = appearance
+        metal.increaseContrast = appearance.teContrast
         input.setKeySounds(appearance.teKeySounds)
         input.knob.reduceMotion = appearance.reduceMotion
         input.lever.reduceMotion = input.knob.reduceMotion
@@ -269,10 +271,10 @@ import WebKit
             input.clear()
             controls.legends = []
         }
-        if frame.tour != previous?.tour || frame.currentTier != previous?.currentTier || frame.previewTier != previous?.previewTier ||
+        if frame.tour != previous?.tour || frame.currentLevel != previous?.currentLevel || frame.previewLevel != previous?.previewLevel ||
             frame.recommendedTier != previous?.recommendedTier || frame.fallbackTier != previous?.fallbackTier ||
             frame.disabled != previous?.disabled { dismissKnobHint() }
-        knobLearned = knobLearned || frame.previewTier != nil
+        knobLearned = knobLearned || frame.previewLevel != nil
         lastFrame = frame
         tourOverlay.tour = frame.tour
         if let legends = frame.legends { controls.legends = legends }
@@ -300,12 +302,14 @@ import WebKit
         }
         // Main tracks the presented knob angle. With no known current effort the needle follows the preview
         // or the published resting detent.
-        let known = frame.currentTier != nil
+        let known = frame.currentLevel != nil
         let fallback = input.knob.enabled && frame.fallbackTier?.rawValue == input.knob.real.code ? input.knob.real : nil
-        let displayed = (frame.previewTier ?? frame.recommendedTier).flatMap { TEEffortLevel(code: $0.rawValue) } ?? fallback
+        let displayed = frame.previewLevel ?? frame.recommendedTier.flatMap { TEEffortLevel(code: $0.rawValue) } ?? fallback
         let level = known ? input.knob.shown : displayed
         let local = input.knob.enabled && (input.knob.dragMode != nil || input.knob.nextDeadlineMs != nil)
-        let angle = local ? input.knob.needleAngle : level.map { TEControlParameters.d26.knob.angle(of: $0) }
+        let scale = TEControlParameters.d26.knob
+        let angle = local || (input.knob.enabled && level == input.knob.shown)
+            ? input.knob.needleAngle : level.map { min(scale.maxAngle, max(scale.minAngle, scale.angle(of: $0))) }
         let hardware = HardwareFrame(context: frame.context, viewRevision: frame.viewRevision, lamps: lamps,
                                      disabled: frame.disabled, a11ySummary: frame.a11ySummary)
         controls.range = frame.sliderPosition
@@ -344,6 +348,13 @@ private final class RangePreviewMark: NSView {
     }()
     private var previewVisible = false
 
+    private func rangeInk(selected: Bool) -> [Double] {
+        let dark = presentation?.theme == .night
+        if selected { return dark ? B.rangeSelected : S.rangeSelected }
+        if presentation?.teContrast == true { return dark ? B.rangeContrast : S.rangeContrast }
+        return dark ? B.range : S.range
+    }
+
     func paintRangePreview(_ preview: Int?, lever: Double, reduceMotion: Bool) {
         let visible = preview != nil
         guard visible || previewVisible || reduceMotion else { return }
@@ -355,7 +366,7 @@ private final class RangePreviewMark: NSView {
             let x = min(end - 1, max(start + 1, start + position * P.rangePitch - 0.5))
             mark.frame = CGRect(x: x, y: slider.rect.y + slider.rect.h - 6, width: 1, height: 4)
             let onThumb = position >= lever && position <= lever + 1
-            mark.layer?.backgroundColor = deckColor(onThumb ? P.white : (presentation?.theme == .night ? B.range : S.range))
+            mark.layer?.backgroundColor = deckColor(rangeInk(selected: onThumb))
         }
         if reduceMotion {
             mark.layer?.removeAllAnimations()
@@ -486,7 +497,7 @@ private final class RangePreviewMark: NSView {
             } else if part.kind == .slider {
                 for (i, id) in ["key-range-today", "key-range-7d", "key-range-30d"].enumerated() {
                     guard let word = legends.first(where: { $0.partId == id })?.text else { continue }
-                    let color = i == range ? P.white : (dark ? B.range : S.range)
+                    let color = rangeInk(selected: i == range)
                     DeckLine(word, P.rangeSize, i == range ? P.semibold : P.medium, color)
                         .draw(ctx, P.rangeFirst + Double(i) * P.rangePitch, P.rangeBaseline, align: 0.5)
                 }
@@ -576,6 +587,8 @@ private final class RangePreviewMark: NSView {
         if legend.icon == "next", disabled.contains(legend.partId) { ink = dark ? B.nextDisabled : S.nextDisabled }
         let line = DeckLine(legend.text ?? "", P.keySize, P.medium, ink, page && english ? P.pageTrackingEN : P.keyTracking)
         var x = box.midX - line.width / 2
+        // Keep all four English groups on the same centre, clear of the wider black lens.
+        if page && english { x -= 5 }
         if let icon = legend.icon {
             let gap = page ? (english ? I.pageGapEN : I.pageGap) : (icon == "close" ? I.closeGap : I.smallGap)
             let size = icon == "next" ? I.nextSize : (icon == "alert" ? I.alertSize : I.pageSize)

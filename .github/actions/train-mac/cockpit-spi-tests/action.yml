@@ -44,12 +44,16 @@ runs:
         # A missing resource bundle must be a fallback, not a crash; no other job tests this package.
         swift test --package-path desktop/shared/swift-resources --scratch-path "$RUNNER_TEMP/cockpit-spi-tests/resource-lookup-build" --jobs 2
         swift test --package-path desktop/native/ModelPlanAppIntegration --scratch-path "$RUNNER_TEMP/cockpit-spi-tests/cockpit-spi-build" --jobs 2 \
-          -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter "(NativeDeckMountTests|D726ReaderRouteJourneys)" 2>&1 | tee "$log"
+          -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter "(NativeDeckMountTests|D726ReaderRouteJourneys|FirstRunWindowTests)" 2>&1 | tee "$log"
         grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.NativeDeckMountTests testLCDEnvelopeExcludesKeysAndSeams]' passed" "$log" \
           || { echo "::error::NativeDeckMountTests did not run and pass"; exit 1; }
         # The brand-edge check skips without the official bundle (the native partition allows that skip on the GUI leg), so it must run and pass here.
         grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.NativeDeckMountTests testBrandEdgesHavePartialCoverageAtBothBackingScales]' passed" "$log" \
           || { echo "::error::NativeDeckMountTests/testBrandEdgesHavePartialCoverageAtBothBackingScales did not run and pass"; exit 1; }
+        grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.NativeDeckMountTests testColdOpenDrawsSavedDeckFinishOnFirstFrame]' passed" "$log" \
+          || { echo "::error::NativeDeckMountTests/testColdOpenDrawsSavedDeckFinishOnFirstFrame did not run and pass"; exit 1; }
+        grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.FirstRunWindowTests testTheWindowShowsTheListOneConsentNoToolAndAFailedEngine]' passed" "$log" \
+          || { echo "::error::FirstRunWindowTests did not run and pass"; exit 1; }
         grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.D726ReaderRouteJourneys testD726_ConsentToRealReaderCardByRoute]' passed" "$log" \
           || { echo "::error::D726ReaderRouteJourneys did not run and pass"; exit 1; }
         # Which surfaces each journey proved its figure on; the candidate check requires this command.

@@ -10,6 +10,29 @@ import ModelPlanWire
 /// F01 (daily audit 2026-12-12, P0): the native Glance opened from the menu-bar mark shows content in its content host,
 /// with its controls live. GUI leg (status bar, panels, WebKit).
 @MainActor final class TEGlanceMountTests: XCTestCase {
+    func testWidgetAndGlanceArrivals() {
+        let target = CGRect(x: 200, y: 100, width: 400, height: 500)
+        let landing = CockpitDeckPlacement.Result(frame: target, source: .record, display: nil)
+        let near = TEDeckArrival(landing: landing, point: CGPoint(x: 400, y: 510), glance: nil, reduced: false)
+        XCTAssertFalse(near.far)
+        XCTAssertEqual(near.duration, 0.20)
+        XCTAssertEqual(near.offset, CGPoint(x: 0, y: 10))
+        let far = TEDeckArrival(landing: landing, point: CGPoint(x: 400, y: 511), glance: nil, reduced: false)
+        XCTAssertTrue(far.far)
+        XCTAssertEqual(far.duration, 0.24)
+        XCTAssertEqual(far.offset, CGPoint(x: 0, y: 24))
+        let glance = CGRect(x: 216, y: 176, width: 368, height: 424)
+        let grown = TEDeckArrival(landing: .init(frame: target, source: .glance, display: nil),
+                                  point: .zero, glance: glance, reduced: false)
+        XCTAssertEqual(grown.duration, 0.24)
+        XCTAssertEqual(grown.offset, .zero)
+        for point in [CGPoint(x: 400, y: 510), CGPoint.zero] {
+            let reduced = TEDeckArrival(landing: landing, point: point, glance: nil, reduced: true)
+            XCTAssertEqual(reduced.duration, 0.15)
+            XCTAssertEqual(reduced.offset, .zero)
+        }
+    }
+
     /// The Deck as the entry sees it.
     @MainActor private final class DeckConsole: EngineRowsConsoleSurface {
         var shows = 0
@@ -290,6 +313,7 @@ import ModelPlanWire
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-other-display-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let store = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        _ = try await store.update { $0.motion = .off }
         let helper = root.appendingPathComponent("test-helper")
         try Data("synthetic helper".utf8).write(to: helper)
         let bundle = try CommunityCockpitEntryTests.betaReleaseShapedApp(at: root.appendingPathComponent("package"),
@@ -318,6 +342,49 @@ import ModelPlanWire
             return app.teWidgetEntry(subscriptionID: nil, at: CGPoint(x: widget.midX, y: widget.midY))
         }
         let deckOnA = CGRect(x: left + 600, y: 400, width: 580, height: 528)
+        // The widget keeps the plan during the hold. Release starts the arrival in this turn.
+        var selections: [TEDeckScope] = []
+        app.selectTEDeckScope = { selections.append($0) }
+        let landing = CockpitDeckPlacement.Result(frame: deckOnA, source: .record, display: a.frame)
+        app.deckLanding = { _, _ in landing }
+        var arrivals: [TEDeckArrival] = []
+        app.setDeckArrival = { if let arrival = $0 { arrivals.append(arrival) } }
+        let point = CGPoint(x: left + 260, y: 360)
+        let hold = try XCTUnwrap(app.composition.dock.teWidgetPlacePress)
+        hold(CGPoint(x: deckOnA.midX + 100, y: deckOnA.midY))
+        XCTAssertEqual(app.heldDeckArrival?.duration, 0.20)
+        XCTAssertEqual(console.shows, 0)
+        hold(nil)
+        hold(point)
+        let held = try XCTUnwrap(app.heldDeckArrival)
+        XCTAssertEqual(hypot(held.offset.x, held.offset.y), 24, accuracy: 0.001)
+        XCTAssertEqual(console.shows, 0)
+        hold(nil)
+        XCTAssertNil(app.heldDeckArrival)
+        XCTAssertEqual(console.shows, 0)
+
+        hold(point)
+        XCTAssertTrue(press(on: a))
+        XCTAssertEqual(console.shows, 1)
+        XCTAssertEqual(openedOn, [a.frame])
+        XCTAssertNil(app.heldDeckArrival)
+        XCTAssertEqual(arrivals.first?.duration, 0.24)
+        console.deckFrame = deckOnA
+        XCTAssertTrue(app.teWidgetEntry(subscriptionID: "first", at: point))
+        XCTAssertTrue(app.teWidgetEntry(subscriptionID: "second", at: point))
+        XCTAssertEqual(selections, [.all, .subscription("first"), .subscription("second")])
+        XCTAssertEqual(console.shows, 1)
+        XCTAssertEqual(arrivals.count, 1)
+        hold(point)
+        XCTAssertTrue(press(on: a))
+        XCTAssertFalse(console.isShowing)
+        XCTAssertEqual(console.shows, 1)
+        app.selectTEDeckScope = nil
+        app.setDeckArrival = nil
+        app.deckLanding = nil
+        console.deckFrame = nil
+        openedOn.removeAll()
+
         for detached in [false, true] {
             for closing in [false, true] {
                 let state = "\(closing ? "closing" : "closed") on A, detached \(detached)"

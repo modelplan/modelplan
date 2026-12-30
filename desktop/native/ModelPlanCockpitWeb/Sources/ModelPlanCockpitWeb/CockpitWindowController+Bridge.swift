@@ -64,18 +64,14 @@ extension CockpitWindowController {
         }
         waiter?.resume()
       case .action(let intent):
-        // D644 / design 3.7: the porthole pauses while the Model Map is open; fieldClosed() resumes it.
-        if case .openField = intent { porthole?.setFieldOpen(true) } else if case .openFieldAt = intent { porthole?.setFieldOpen(true) }
         switch intent {
         case .detach: setAttached(false)
         case .putBack: setAttached(true)
-        // F05: a dismissal from the blocked page can close a shown window or cancel its queued reopen.
-        case .close: if shown || reopenAfterFreeze || !bridge.blocked, !closedThroughEntry() { closeAnimated() }
+        case .close:
+          if shown || reopenAfterFreeze || !bridge.blocked, !closedThroughEntry() { closeAnimated() }
+          if !isClosing && !ending { CockpitFailureLog.record("close refused reason=no-transition") }
         case .pluginsEdit(let state):
-          // The page already shows this state; the host's echo of it is not sent back. A save that fails sends the
-          // committed state again (CockpitPluginBridge), which differs from this one and so reaches the page.
-          // macrevb-1104-6: while the save runs, the edit is the state the page should keep, so a delivery that
-          // completes meanwhile (or a show) does not send the older committed state back over it.
+          // macrevb-1104-6: keep the edit during save. Only a different committed state needs an echo.
           pluginsAccepted = state; pluginsWanted = state; pluginsConfirmedOnPage = true
           onIntent?(intent); publishPluginScreen()
         case .pluginsRunning(let ids):
@@ -131,9 +127,12 @@ extension CockpitWindowController {
     onBridgeDiagnostic?(.rejectedMessage)
   }
   func acceptBridgeReply(_ raw: String, source: CockpitMessageSource) -> CockpitReceipt? {
-    do { return try bridge.accept(raw, source: source, admitsDeckConsent: usesTE) }
+    do { return try bridge.accept(raw, source: source, admitsDeckConsent: usesTE, nativeDeck: deck != nil) }
     catch CockpitBridgeError.unsupportedPageContract { recordRejectedBridgeMessage(); fail(.unsupportedPageContract); return nil }
-    catch { recordRejectedBridgeMessage(); return nil }
+    catch {
+      if raw.contains(#""action":"close""#) { CockpitFailureLog.record("close refused reason=bridge") }
+      recordRejectedBridgeMessage(); return nil
+    }
   }
   public func setAckedCautions(_ ids:[String]) { bridge.ackedCautions = ids }
   public func setPinnedModels(_ ids:[String]) { bridge.pinnedModels = ids }
@@ -248,26 +247,16 @@ extension CockpitWindowController {
     guard bridge.ready, !bridge.blocked, !ending, let raw = try? bridge.pluginData(id: id, data: data) else { return }
     delivery.send(raw, onRejected: { true })
   }
-  /// WP-22 (macrevb-1062-3): the enlarged field's selection (a public model id, nil for a clear) selects the same model on
-  /// the page's HUD, faders and porthole. Presentation only: a page that cannot show it keeps working.
-  /// Owner 11-19 (#1062): tells the page the enlarged field closed, so a click bouncing off the close does not reopen it.
-  public func fieldClosed() {
-    porthole?.setFieldOpen(false)
-    guard bridge.ready, !bridge.blocked, !ending, let raw = try? bridge.fieldClosed() else { return }
-    delivery.send(raw, onRejected: { true })
-  }
-  public func selectModel(_ id: String?) {
-    guard bridge.ready, !bridge.blocked, !ending, let raw = try? bridge.setSelection(id) else { return }
-    delivery.send(raw, onRejected: { true })
-  }
   public func updateScope(_ key:String) {
     guard key != scope, CockpitMemberScopes.isValidKey(key) else { return }
+    glanceOffset = nil
     scope=key; publishAppearance()
   }
-  public func selectScopeFromApp(_ key: String) {
+  public func selectScopeFromApp(_ key: String, glanceOffset: Int? = nil) {
     guard usesTE else { updateScope(key); return }
     guard CockpitMemberScopes.isValidKey(key) else { return }
     scope = key
+    self.glanceOffset = key == "all" ? glanceOffset : nil
     scopeRevision = (scopeRevision ?? 0) + 1
     publishAppearance()
   }
@@ -288,7 +277,7 @@ extension CockpitWindowController {
     if value.reduceMotion {
       if closeTask != nil { discard(); return }
       // Audit A-6: only a shown cockpit goes to full opacity; a prewarmed page (warm-painting at alpha 0) stays hidden.
-      if shown { window?.alphaValue = 1 }
+      if shown && !arriving { window?.alphaValue = 1 }
     }
     // Settings "Cockpit size" applies live to an open cockpit; the relayout publishes the appearance.
     if resized, window != nil { applyLayout() } else { publishAppearance() }
@@ -348,7 +337,8 @@ extension CockpitWindowController {
     }
     #endif
     return layout?.shellState(attached: !shellSession.detached, scope: scope, range: range, refreshing: memberRefreshActive,
-                              busy: engineBusy || awaitingFirstReading, updateAvailable: updateAvailable, scopeRevision: scopeRevision, readersOffText: readersOffText)
+                              busy: engineBusy || awaitingFirstReading, updateAvailable: updateAvailable,
+                              scopeRevision: scopeRevision, glanceOffset: glanceOffset, readersOffText: readersOffText)
   }
   /// `behindPendingDisplay` (glm-959-1): send while a display receipt is still pending, as an uncorrelated change
   /// that derives no deadline, so the pending display's own deadline correlation is untouched.
@@ -403,7 +393,6 @@ extension CockpitWindowController {
     delivery.send(raw)
     return true
   }
-  /// #2624: the page or its window asks to close (the collapse key, ⌘W, ⌘M, the last Esc). The app's one entry decision
-  /// closes the TE Deck; with none, or when it closes nothing (a queued reopen), the window closes itself.
+  /// #2624: the window closes itself when the app's entry decision closes nothing.
   func closedThroughEntry() -> Bool { usesTE && closesThroughEntry?() == true }
 }

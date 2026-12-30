@@ -236,6 +236,16 @@ for (const [locale, hidden, connected, action, today, empty, unassigned] of [
     await expect(page.locator('.te-top').getByText(date, { exact: true })).toBeVisible();
   });
 
+  test(`#3635 Alerts keep the retained Usage date visible beside subscription rows (${locale})`, async ({ page }) => {
+    await openDeck(page, teEdgeFixture('local-counts', '2026-11-01T12:00:00Z'), locale, true, '7d');
+    await page.keyboard.press('Meta+2');
+    const date = locale === 'en' ? 'As of Nov 1' : '截至 11月1日';
+    await expect(page.locator('.te-lower').getByText(date, { exact: true })).toBeVisible();
+    await page.keyboard.press('l');
+    await expect(page.locator('[data-role=te-reminder-list]')).toBeVisible();
+    await expect(page.locator('.te-top').getByText(date, { exact: true })).toBeVisible();
+  });
+
   test(`#3635 empty Usage messages start as far below the rule as Where (${locale})`, async ({ page }) => {
     const receive = await openDeck(page, teEdgeFixture('unsubscribed-nothing-today'), locale, true, 'today');
     const top = page.locator('.te-top');

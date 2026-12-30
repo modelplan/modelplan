@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanCockpitWeb
 import ModelPlanEngineClient
 import ModelPlanWire
 
 extension EngineDockMenuApplication {
+    /// Management links go straight to Settings even when another tool awaits consent.
+    func openGlanceSubscriptions() {
+        Task { await settingsHost.present(paneID: "subscriptions", origin: .userInitiated) }
+    }
+
     /// The native face in the Glance panel, fed by the engine's rows (`TEEngineSurfaces`) and the store's unread alerts.
     func mountNativeGlance(reviewConsent: @escaping @MainActor (String) -> Void, addSubscription: @escaping @MainActor () -> Void,
                            deckPlace: @escaping @MainActor (CGRect) -> CGPoint? = { _ in nil }) {
@@ -24,6 +30,10 @@ extension EngineDockMenuApplication {
             now: { [weak self] in self?.composition.currentDate() ?? Date() },
             // #3188: Settings follows the Glance this press closes.
             addSubscription: { [weak self] in self?.teGlance?.surfaceFollows(); addSubscription() },
+            manageSubscriptions: { [weak self] in
+                self?.teGlance?.surfaceFollows()
+                self?.openGlanceSubscriptions()
+            },
             reviewConsent: reviewConsent,
             deckPlace: { [weak self] in
                 guard let frame = (self?.teGlance as? TEGlanceWindow)?.placement?.frame else { return nil }

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/idlework"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 )
@@ -75,10 +76,31 @@ func forgetCacheMemo() {
 }
 
 type codexBinding struct {
-	status   string
-	observed time.Time
-	ref      string
-	since    time.Time
+	evidence                        codexSessionEvidence
+	status, code, generation, route string
+	ref                             string
+	admission                       *consent.CaptureStamp
+	withheld                        bool
+}
+
+func (s *accountSnap) binding() codexBinding {
+	if s == nil {
+		return codexBinding{}
+	}
+	b := codexBinding{
+		status: s.Status, code: s.ErrorCode, generation: s.LoginGeneration, route: s.Route,
+		ref: s.SubscriptionRef, admission: s.Admission, withheld: s.Withheld,
+	}
+	if s.Status == "ok" {
+		b.evidence = codexSessionEvidence{
+			Ref: s.SubscriptionRef, Generation: s.LoginGeneration,
+			Observed: s.ObservedAt, Since: s.sessionBindingStart(),
+			Admission: s.Admission,
+		}
+	} else if s.FailedReadBinding != nil {
+		b.evidence = *s.FailedReadBinding
+	}
+	return b
 }
 
 func codexAccountBinding(cache string) (codexBinding, bool) {
@@ -90,7 +112,7 @@ func codexAccountBinding(cache string) (codexBinding, bool) {
 		if json.Unmarshal(b, &s) != nil || s.SchemaVersion != 1 {
 			return nil, false
 		}
-		return codexBinding{status: s.Status, observed: s.ObservedAt, ref: s.SubscriptionRef, since: s.sessionBindingStart()}, true
+		return s.binding(), true
 	})
 	if !ok {
 		return codexBinding{}, false

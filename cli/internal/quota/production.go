@@ -50,8 +50,18 @@ func ProductionWatchPaths(cache string) Paths {
 }
 
 func ProductionPathsWithAdmission(cache, version string, admission consent.Admission) Paths {
+	return productionPaths(cache, version, admission, false)
+}
+
+// DiagnosticPaths applies the metadata-only policy before route discovery.
+func DiagnosticPaths(cache, version string) Paths {
+	return productionPaths(cache, version, consent.Capture(), true)
+}
+
+func productionPaths(cache, version string, admission consent.Admission, diagnosticsOnly bool) Paths {
 	home, _ := os.UserHomeDir()
 	p := ProductionWatchPaths(cache)
+	p.diagnosticsOnly = diagnosticsOnly
 	p.Admission, p.CLIVersion = &admission, version
 	p.CodexBarFile = profile.ConfigFile(home, "codexbar.json")
 	p.ConnectionsFile = profile.ConfigFile(home, "connections.json")
@@ -92,7 +102,7 @@ func ProductionPathsWithAdmission(cache, version string, admission consent.Admis
 	}
 	p.ClaudeKeychainPending = claudeKeychainPending(state, mode, version, routes)
 	for id, record := range state.Tools {
-		n := nativeReaders[id]
+		n := nativeFor(id)
 		if n == nil || !record.Allowed || record.ConsentTextVersion != consent.TextVersion || record.Backend != BackendNative || record.BrowserSession ||
 			(record.ReaderID != "native:"+id && !(id == "claude" && record.ReaderID == "native:claude-code")) || !state.Allows(id, consent.Credential, mode) {
 			continue
@@ -116,7 +126,7 @@ func ProductionPathsWithAdmission(cache, version string, admission consent.Admis
 		if n.Managed != nil {
 			// An explicitly selected environment-key route must remain an environment-
 			// key route. Otherwise a present supported login is admitted locally.
-			if record.KeyEnv != "" {
+			if record.KeyEnv != "" || id == toolid.Kimi && state.AllowsScope(consent.ScopeKimiAccountUsageAPIKey, mode) && KimiKeyEnv() != "" {
 				continue
 			}
 			for _, profile := range n.Profiles() {
@@ -168,7 +178,7 @@ func ProductionPathsWithAdmission(cache, version string, admission consent.Admis
 	} else if g, granted := p.ReaderAccess.Grants["zai"]; zcodeDefaultApplies(home, state, mode, configured) {
 		// A bare legacy GLM allow (no key, profile or source, and no key in the environment) is
 		// no route any reader can use; it must not hide the cause below (post-merge #711 (2)).
-		bare := granted && g.ConfigSource == nil && state.Tools["zai"].KeyEnv == "" && os.Getenv(nativeReaders["zai"].KeyEnv) == ""
+		bare := granted && g.ConfigSource == nil && state.Tools["zai"].KeyEnv == "" && os.Getenv(nativeFor("zai").KeyEnv) == ""
 		// ZCode is there but keeps no provider file (a Desktop layout, the CLI community
 		// package, or a sign-in that stores no plaintext key). No reader can run, so say so
 		// instead of "not read yet" forever (G3-21, #711 (1)). Presence metadata only; nothing
@@ -266,7 +276,7 @@ func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, co
 	// earlier ZCode must not hide the sign-in (G3-158).
 	keyAllowed := state.AllowsScope(consent.ScopeZaiAccountUsageAPIKey, mode)
 	staleProviderFile := false
-	pasted := func() bool { return projectZaiManualKeyPresent(p.Cache) && !refused.pasted() }
+	pasted := func() bool { return p.projectZaiManualKeyPresent() && !refused.pasted() }
 	if _, err := os.Lstat(ZCodeProviderConfig(home)); keyAllowed && !os.IsNotExist(err) {
 		g, granted := p.ReaderAccess.Grants["zai"]
 		if granted && g.ConfigSource != nil {
@@ -286,7 +296,7 @@ func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, co
 		return
 	}
 	// Beside a Claude Code choice the environment key is no route of its own.
-	if env := os.Getenv(nativeReaders["zai"].KeyEnv); keyAllowed && (env != "" && !refused.environment(env) && !claudeGivesWay || pasted()) {
+	if env := os.Getenv(nativeFor("zai").KeyEnv); keyAllowed && (env != "" && !refused.environment(env) && !claudeGivesWay || pasted()) {
 		p.ZCodeLoginRoute = "env_or_pasted_key"
 		return
 	}
@@ -420,7 +430,10 @@ func ZCodePresent(home string) bool { return zcodePresent(home) }
 
 // zcodePresent: one of ZCode's own data folders exists. Presence metadata only.
 func zcodePresent(home string) bool {
-	for _, rel := range zcodeRoots {
+	if detect.LocalRoot(filepath.Join(detect.ZCodeDataBaseDir(home), ".zcode")) {
+		return true
+	}
+	for _, rel := range zcodeRoots[1:] {
 		if detect.LocalRoot(filepath.Join(home, filepath.FromSlash(rel))) {
 			return true
 		}
@@ -487,7 +500,7 @@ func zaiRecordChoseSource(r consent.Record) bool {
 // not take the route from ZCode's QR-code sign-in unless a pasted key is also present.
 // Another variable name, a profile or another backend stays a chosen source.
 func zaiStaleDefaultKeyEnv(r consent.Record) bool {
-	name := nativeReaders["zai"].KeyEnv
+	name := nativeFor("zai").KeyEnv
 	return r.KeyEnv == name && len(r.Profiles) == 0 && (r.Backend == "" || r.Backend == BackendNative) &&
 		os.Getenv(name) == ""
 }

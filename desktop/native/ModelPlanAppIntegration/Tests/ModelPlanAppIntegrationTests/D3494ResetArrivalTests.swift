@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import AppKit
 import Foundation
 import XCTest
 import ModelPlanDock
@@ -31,8 +32,10 @@ import ModelPlanEngineStore
     }
 
     func rows(_ events: [[String: Any]], week: (reset: TimeInterval, observed: TimeInterval) = (3 * 86_400, -60),
-              fiveHour: Bool = false, without forgotten: String? = nil, outOfDate: Bool = false) throws -> WireRowsSnapshot {
-        let data = try reply(events, week: week, fiveHour: fiveHour, without: forgotten, outOfDate: outOfDate)
+              fiveHour: Bool = false, without forgotten: String? = nil, outOfDate: Bool = false,
+              weekLimitKey: String = "weekly") throws -> WireRowsSnapshot {
+        let data = try reply(events, week: week, fiveHour: fiveHour, without: forgotten, outOfDate: outOfDate,
+                             weekLimitKey: weekLimitKey)
         return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: data))
     }
 
@@ -40,7 +43,8 @@ import ModelPlanEngineStore
     /// when it was read; `fiveHour` adds a five-hour window whose period just began; `outOfDate` lets both readings,
     /// taken two hours ago, run past their freshness.
     func reply(_ events: [[String: Any]], week: (reset: TimeInterval, observed: TimeInterval) = (3 * 86_400, -60),
-               fiveHour: Bool = false, without forgotten: String? = nil, outOfDate: Bool = false) throws -> [String: Any] {
+               fiveHour: Bool = false, without forgotten: String? = nil, outOfDate: Bool = false,
+               weekLimitKey: String = "weekly") throws -> [String: Any] {
         let schema = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli").standardizedFileURL
         func object(_ path: String) throws -> [String: Any] {
@@ -53,8 +57,10 @@ import ModelPlanEngineStore
         func window(_ id: String, _ role: String, duration: Int, reset: TimeInterval, observed: TimeInterval) -> [String: Any] {
             var window = template
             window["id"] = id; window["role"] = role; window["durationSeconds"] = duration; window["current"] = true
-            window["limitKey"] = id; window["poolKey"] = "main"; window["remainingPercent"] = 80
-            window["resetsAt"] = iso(reset); window["observedAt"] = iso(observed); window["validUntil"] = "2099-01-01T00:00:00Z"
+            window["limitKey"] = role == "weekly" ? weekLimitKey : "five_hour"
+            window["label"] = role == "weekly" ? ["en": "Weekly", "zh": "每周"] : ["en": "5 hours", "zh": "5 小时"]
+            window["poolKey"] = "main"; window["remainingPercent"] = 80
+            window["resetsAt"] = iso(reset); window["observedAt"] = iso(observed); window["validUntil"] = iso(reset)
             return window
         }
         var windows = [window("week", "weekly", duration: 604_800, reset: week.reset, observed: week.observed)]
@@ -72,6 +78,8 @@ import ModelPlanEngineStore
         }
         if let forgotten { accounts.removeAll { $0["subscriptionRef"] as? String == forgotten } }
         rows[0]["accounts"] = accounts; rows[0]["state"] = "fresh"; rows[0]["expiresAt"] = "2099-01-01T00:00:00Z"
+        rows[0]["reason"] = ["code": "ok", "text": ["en": "Reading available", "zh": "已读到用量"]]
+        rows[0]["nextStep"] = NSNull()
         if outOfDate {
             for index in accounts.indices {
                 accounts[index]["observedAt"] = iso(-7_200); accounts[index]["freshUntil"] = iso(-3_600)
@@ -172,6 +180,54 @@ import ModelPlanEngineStore
         app.composition.resetSignals.first { $0.id == member }?.reset
     }
 
+    func testCompactAnnouncementKeepsTheDeadlineOrExactTimeInBothLanguages() async throws {
+        let time = scene.iso(5 * 3600)
+        for language in [SettingsLanguage.english, .chinese] {
+            let english = language == .english
+            for precision in ["deadline", "window"] {
+                var announcement = event(first, "announced", published: -60)
+                announcement["schedule"] = ["precision": precision, "from": time, "through": time]
+                let app = try await launch(rows([announcement]), language: language)
+                let notice = try card(app, a, first)
+                let content = try XCTUnwrap(app.composition.dock.cardContent(for: a))
+                let view = DockCardView(frame: .zero)
+                var style = DockCardStyle()
+                style.width = 240
+                style.teFont = StaticDockPreviewHost.teWidgetFont
+                try view.apply(content, style: style)
+                let field = try XCTUnwrap(view.subviews.compactMap { $0 as? NSTextField }.first {
+                    $0.accessibilityIdentifier() == "dock.card.text.row." + notice.id + ".value"
+                })
+                let line = field.stringValue
+                XCTAssertEqual(line, notice.teNotice)
+                if precision == "deadline" {
+                    let deadline = english ? "By Today 17:00" : "今天 17:00 前"
+                    XCTAssertEqual(notice.value, deadline)
+                    XCTAssertTrue(line.contains(deadline), line)
+                } else {
+                    XCTAssertEqual(line, english ? "announced reset 17:00 (unconfirmed)" : "官宣 17:00 重置（待确认）")
+                }
+                XCTAssertEqual(field.bounds.width - 4, 212)
+                XCTAssertLessThanOrEqual(field.attributedStringValue.size().width, 212, line)
+                await app.composition.stop()
+            }
+        }
+    }
+
+    private func checkArrivalOrder(_ app: EngineDockMenuApplication, _ notice: DockCardRow) throws {
+        let host = app.composition.dock
+        let content = try XCTUnwrap(host.cardContent(for: a))
+        let view = DockCardView(frame: .zero)
+        try view.apply(content, style: host.teGlassCardStyle)
+        let prefix = "dock.card.text.row." + notice.id + "."
+        let fields: [NSTextField] = view.subviews.compactMap { $0 as? NSTextField }
+        let lines: [NSTextField] = fields.filter { ($0.accessibilityIdentifier() ?? "").hasPrefix(prefix) }
+        let ordered: [NSTextField] = lines.sorted { $0.frame.minY < $1.frame.minY }
+        let shown: [String] = ordered.map { $0.stringValue }
+        let parts: [String] = [notice.label, notice.pill, notice.value, notice.detail]
+        XCTAssertEqual(shown, parts.filter { !$0.isEmpty })
+    }
+
     func testAnArrivalBeforeTheConfirmationNotifiesThatAccountOnce() async throws {
         let announced = event(first, "announced", published: -3_600, through: 3_600,
                               arrivals: [arrived(a, at: -600), answer(b, "not_arrived")])
@@ -181,6 +237,7 @@ import ModelPlanEngineStore
         let mine = try card(app, a, first)
         XCTAssertEqual(mine.value, "Reset on this account since " + clockText(-600))
         XCTAssertEqual(mine.pill, "Announced")
+        try checkArrivalOrder(app, mine)
         XCTAssertEqual(mine.detail, "This Mac now reads the new weekly period")
         XCTAssertNil(dot(app, a), "an arrived reset leaves no dot")
         let other = try card(app, b, first)
@@ -214,6 +271,48 @@ import ModelPlanEngineStore
         XCTAssertEqual(other.pill, "Pending")
     }
 
+    func testArrivalHeadlineAndDetailUseThePlanWeek() async throws {
+        let reset = event(first, "announced", published: -3_600, through: 3_600, arrivals: [arrived(a, at: -600)])
+        let app = try await launch(rows([reset]))
+        _ = try await notifications(1)
+        let arrival = try card(app, a, first)
+        let known = try XCTUnwrap(app.composition.dock.cardContent(for: a))
+        XCTAssertEqual(known.rows.first { $0.id == "te.conclusion" }?.value, "Quota available")
+        XCTAssertEqual(known.teMainRowID, "quota:week")
+        XCTAssertEqual(known.teLegend?.quota, "quota left 80%")
+        XCTAssertEqual(known.teLegend?.time, "time left 43%")
+        XCTAssertEqual(known.rows.first { $0.id == "te.basis" }?.value,
+                       TEWidgetCardWords.reset(now.addingTimeInterval(3 * 86_400), now: now, chinese: false))
+        XCTAssertEqual(known.rows.first { $0.id == "quota:week" }?.value, "80%")
+        XCTAssertEqual(arrival.value, "Reset on this account since " + clockText(-600))
+        XCTAssertEqual(arrival.detail, "This Mac now reads the new weekly period")
+
+        // A weekly extra pool can have a number while the plan's weekly limit is unknown.
+        try await read(app, scene.rows([reset], weekLimitKey: "week"))
+        let notice = try card(app, a, first)
+        let unknown = try XCTUnwrap(app.composition.dock.cardContent(for: a))
+        XCTAssertEqual(unknown.rows.first { $0.id == "quota:week" }?.kind, .extraQuota)
+        XCTAssertEqual(unknown.rows.first { $0.id == "te.conclusion" }?.value, "No quota reading")
+        XCTAssertEqual(notice.value, "Reset on this account since " + clockText(-600))
+        XCTAssertEqual(notice.detail, "")
+    }
+
+    func testAnArrivedResetNeedsAReadableWeekForTheNewPeriodSentence() async throws {
+        let reset = event(first, "confirmed", published: -30, arrivals: [arrived(a, at: -600)])
+        let app = try await launch(rows([reset], fiveHour: true))
+        _ = try await notifications(1)
+        XCTAssertEqual(try card(app, a, first).detail, "This Mac now reads the new weekly period")
+
+        // The weekly reading expires at its reset. The session still has a number.
+        try await read(app, rows([reset], week: (0, -60), fiveHour: true))
+        let notice = try card(app, a, first)
+        let content = try XCTUnwrap(app.composition.dock.cardContent(for: a))
+        XCTAssertNotNil(content.rows.first { $0.id == "quota:five" }?.remainingFraction)
+        XCTAssertNil(content.rows.first { $0.id == "quota:week" }?.remainingFraction)
+        XCTAssertEqual(notice.value, "Reset on this account since " + clockText(-600))
+        XCTAssertEqual(notice.detail, "")
+    }
+
     func testAConfirmationFirstStaysTheOnlyNotification() async throws {
         let app = try await launch(rows([event(first, "confirmed", published: -900)]))
         var seen = try await notifications(1)
@@ -226,6 +325,7 @@ import ModelPlanEngineStore
         let mine = try card(app, a, first)
         XCTAssertEqual(mine.value, "Reset on this account since " + clockText(-600))
         XCTAssertEqual(mine.pill, "Confirmed")
+        try checkArrivalOrder(app, mine)
         XCTAssertNil(dot(app, a))
     }
 
@@ -274,7 +374,9 @@ import ModelPlanEngineStore
                                               arrivals: [arrived(a, at: -600)])]))
         seen = try await notifications(2)
         XCTAssertEqual(seen, [first + "|Quota reset", second + "|Quota reset"])
-        XCTAssertEqual(try card(app, a, second).value, "Reset on this account since " + clockText(-600))
+        let since = now.addingTimeInterval(-600)
+        let at = EngineResetEventWording(english: true).time(since, now: now).replacingOccurrences(of: " ", with: "\u{00A0}")
+        XCTAssertEqual(try card(app, a, second).value, "Reset on this account since " + at)
     }
 
     func testAnOverdueAnnouncementDoesNotTakeTheCardFromAnArrival() async throws {
@@ -309,6 +411,29 @@ import ModelPlanEngineStore
         XCTAssertEqual(dot(app, a)?.kind, .resetCredit)
     }
 
+    func testANewerAnnouncementGivesTheCardBackAtItsDeadline() async throws {
+        let done = event(first, "announced", published: -7_200, through: -3_600, arrivals: [arrived(a, at: -4_000)])
+        for kind in ["direct_reset", "reset_credit"] {
+            func newer(through: TimeInterval) -> [String: Any] {
+                var next = event(second, "announced", published: -1_800, through: through,
+                                 arrivals: kind == "direct_reset" ? [answer(a, "not_arrived")] : nil)
+                next["kind"] = kind
+                return next
+            }
+            sent = []
+            try? FileManager.default.removeItem(at: directory)
+            let app = try await launch(rows([done, newer(through: 60)]))
+            _ = try await notifications(1)
+            XCTAssertEqual(try card(app, a, second).pill, "○ Announced", kind)
+            XCTAssertEqual(dot(app, a)?.id, second, kind)
+
+            try await read(app, rows([done, newer(through: 0)]))
+            XCTAssertEqual(try card(app, a, first).value, "Reset on this account since " + clockText(-4_000), kind)
+            XCTAssertNil(dot(app, a), kind)
+            await app.composition.stop()
+        }
+    }
+
     func testARestartOfTheAppKeepsOneNotificationPerReset() async throws {
         let before = try await launch(rows([event(first, "announced", published: -3_600, through: 3_600,
                                                   arrivals: [answer(a, "not_arrived")])]))
@@ -341,6 +466,41 @@ import ModelPlanEngineStore
         }
         let seen = try await notifications(1)
         XCTAssertEqual(seen, [first + "|Codex limit reset confirmed"])
+    }
+
+    func testArrivalDuringDeliveryIsRecheckedWithoutAnotherSnapshot() async throws {
+        let app = try await launch(rows([]))
+        let members = app.composition.accountMembers.members
+        let nameA = try XCTUnwrap(members.first { $0.subscriptionRef == a }).name(english: true)
+        let nameB = try XCTUnwrap(members.first { $0.subscriptionRef == b }).name(english: true)
+        var bodies: [String] = []
+        app.composition.resetNotifier?.bodyObserver = { bodies.append($0) }
+        var held: CheckedContinuation<Void, Never>?
+        app.composition.setResetNotificationDelivery { [weak self] episode, title in
+            guard let self else { return }
+            self.sent.append(episode + "|" + title)
+            if self.sent.count == 1 {
+                await withCheckedContinuation { held = $0 }
+            }
+        }
+        let onlyB = event(first, "announced", published: -3_600, through: 3_600,
+                          arrivals: [answer(a, "not_arrived"), arrived(b, at: -600)])
+        let both = event(first, "announced", published: -3_600, through: 3_600,
+                         arrivals: [arrived(a, at: -120), arrived(b, at: -600)])
+        try await read(app, rows([onlyB]))
+        for _ in 0..<200 where held == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let release = try XCTUnwrap(held)
+        defer { held?.resume() }
+        try await read(app, rows([both]))
+        XCTAssertEqual(sent, [first + "|Quota reset"])
+        release.resume()
+        held = nil
+
+        let seen = try await notifications(2)
+        XCTAssertEqual(seen, [first + "|Quota reset", first + "|Quota reset"])
+        XCTAssertEqual(bodies.count, 2)
+        XCTAssertTrue(bodies.first?.hasPrefix(nameB + ": ") == true)
+        XCTAssertTrue(bodies.last?.hasPrefix(nameA + ": ") == true)
     }
 
     /// Two accounts have arrived and the first delivery is awaited. What is withdrawn in the meantime holds for the second.
@@ -411,6 +571,12 @@ import ModelPlanEngineStore
         let zh = EngineResetEventWording(english: false), en = EngineResetEventWording(english: true)
         XCTAssertEqual(zh.title(announced, arrivedAt: since, now: now), "本账号 " + clockText(-600) + " 起已重置")
         XCTAssertEqual(en.title(announced, arrivedAt: since, now: now), "Reset on this account since " + clockText(-600))
+        let december = ISO8601DateFormatter().date(from: "2026-12-25T12:00:00Z")!
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let cardWords = EngineResetEventWording(english: true, calendar: utc)
+        XCTAssertEqual(cardWords.cardTitle(announced, arrivedAt: december, now: december.addingTimeInterval(86_400)),
+                       "Reset on this account since Dec\u{00A0}25\u{00A0}12:00")
         XCTAssertEqual(zh.detail(announced, reading: .observed, now: now), "本机已读到新的每周周期")
         let chinese = EngineResetNotifier.arrivalText(announced, since: since, now: now, name: "Codex", english: false, showNames: true)
         XCTAssertEqual(chinese.0, "额度已重置")

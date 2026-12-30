@@ -1,0 +1,46 @@
+{
+  "id": "3857-te-deck-month-strip",
+  "surfaces": [
+    "desktop/native/ModelPlanTEShell/Sources/",
+    "desktop/native/ModelPlanCockpitShell/Sources/",
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture3857MonthStrip",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "deck-30d-overage-paid-silver-en-US.png",
+    "deck-30d-overage-paid-silver-zh-CN.png",
+    "deck-30d-overage-paid-black-en-US.png",
+    "deck-30d-overage-paid-black-zh-CN.png",
+    "deck-30d-overage-paid-all-silver-en-US.png",
+    "deck-30d-overage-paid-all-silver-zh-CN.png",
+    "deck-30d-overage-paid-all-black-en-US.png",
+    "deck-30d-overage-paid-all-black-zh-CN.png",
+    "deck-30d-overage-off-silver-en-US.png",
+    "deck-30d-overage-off-silver-zh-CN.png",
+    "deck-30d-overage-off-black-en-US.png",
+    "deck-30d-overage-off-black-zh-CN.png",
+    "deck-30d-overage-off-all-silver-en-US.png",
+    "deck-30d-overage-off-all-silver-zh-CN.png",
+    "deck-30d-overage-off-all-black-en-US.png",
+    "deck-30d-overage-off-all-black-zh-CN.png",
+    "deck-30d-hard-stop-then-paid-silver-en-US.png",
+    "deck-30d-hard-stop-then-paid-silver-zh-CN.png",
+    "deck-30d-hard-stop-then-paid-black-en-US.png",
+    "deck-30d-hard-stop-then-paid-black-zh-CN.png",
+    "deck-30d-announced-monthly-silver-en-US.png",
+    "deck-30d-announced-monthly-silver-zh-CN.png",
+    "deck-30d-announced-monthly-black-en-US.png",
+    "deck-30d-announced-monthly-black-zh-CN.png"
+  ],
+  "verifier": null
+}

@@ -117,5 +117,5 @@ export function firstRunHTML(c: TE, firstRun: boolean, visiblePending: ReturnTyp
 export function historyConsentOffer(c: TE, tool: string | undefined): string {
   if (!tool || !c.detected.some(entry => entry.id === tool && entry.historyConsentPending)) return '';
   const words = teConsentWords[c.appearance.locale];
-  return `<div class="te-focused-consent"><p>${words.historyNotAllowed}</p><button type="button" class="te-outline" data-act="history-consent">${words.allowHistory}</button></div>`;
+  return `<div class="te-focused-consent"><p>${words.historyNotAllowed}</p><button type="button" class="te-outline" data-primary data-act="history-consent">${words.allowHistory}</button></div>`;
 }

@@ -310,6 +310,7 @@ export function followupIssue(repo, n, f) {
       "- Thread: https://github.com/" + repo + "/pull/" + n + "#discussion_r" + f.commentId,
       "- Where: \x60" + f.path + (f.line ? ":" + f.line : "") + "\x60", "- Claim: " + f.claim, "",
       f.blocking ? "A P0/P1 finding cut to a follow-up after review slot 2 (D567); the reviewer App resolved its thread." : "P2/P3 findings do not block the PR.", "",
+      "## Done when", "The finding is resolved and the verification is recorded here.", "",
       followupMark(n, f.commentId)].join("\n"),
   };
 }

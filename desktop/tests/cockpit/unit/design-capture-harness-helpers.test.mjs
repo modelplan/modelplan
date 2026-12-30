@@ -7,27 +7,30 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
+import { readCaptures } from '../../../../scripts/design-captures-plan.mjs';
 
 const TESTS = 'desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/';
 const PILOT = 'desktop/native/tools/ci/design-capture-pilot/';
 const root = new URL('../../../../', import.meta.url);
 const read = path => readFileSync(new URL(path, root), 'utf8');
-const registry = JSON.parse(read('desktop/native/tools/ci/design-capture-registry.json'));
+const registry = readCaptures();
 const sources = new Map([TESTS, PILOT].flatMap(dir => readdirSync(new URL(dir, root), { recursive: true })
   .filter(name => name.endsWith('.swift')).map(name => [dir + name, read(dir + name)])));
 
 // Helpers that staged files take from unstaged files in the head's integration test target.
 const onSubjectHeads = `
   CommunityCockpitEntryTests CommunityCockpitEntryTests.repoRoot
-  DesignCapture3051 DesignCapture3051.drawCauseCards DesignCapture3051.failureRows DesignCapture3051.providerID
+  DesignCapture3051 DesignCapture3051.drawCauseCards DesignCapture3051.drawKiroKeptCard DesignCapture3051.failureRows
+  DesignCapture3051.providerID
   SettingsWindowCaptureTests SettingsWindowCaptureTests.drawKiroSettings
   RouteClient RouteClient.cockpit RouteClient.cockpitPending RouteClient.cockpitWaiter RouteClient.refresh RouteClient.stop
   RouteClient.suspendCockpit
   SettingsJourneyClient SettingsJourneyClient.cockpit SettingsJourneyClient.context SettingsJourneyClient.refresh
   SettingsJourneyClient.stop SettingsJourneyClient.store
   TEGlanceFaceTests TEGlanceFaceTests.drawCaptureScenes TEWidgetTileFaceTests TEWidgetTileFaceTests.drawCaptureScenes
+  WidgetTableRow WidgetTableRow.en WidgetTableRow.id WidgetTableRow.live WidgetTableRow.scene WidgetTableRow.zh
   WP15Engine WP15Engine.context WP15Engine.rows WP15Engine.start
-  WP15Engine.stop WP15Rows WP15Rows.Member WP15Rows.snapshot Member.name Member.ref Member.tight
+  WP15Engine.stop
   engineTile engineWidget expandedWidgetSettingsStore normalEntryTestEnvironment presentSyntheticHostCard
   publishLifecycleConsent teWidgetScene
 `.trim().split(/\s+/);
