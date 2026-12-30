@@ -363,10 +363,12 @@ test("#3032: an earlier run at the same head counts only when its build, and the
 test("#4219: only a successful plan can start the Mac and its compile verdict", { skip: !HAVE_YAML }, () => {
   const caller = parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc;
   assert.equal(caller.on.workflow_dispatch.inputs.diagnostic_reason.required, false);
-  const { plan, mac, result } = caller.jobs;
+  const { plan, admit, mac, result } = caller.jobs;
   assert.equal(plan.steps.find(step => step.id === "plan").env.DIAGNOSTIC_REASON, "${{ inputs.diagnostic_reason }}");
-  assert.equal(mac.needs, "plan");
-  assert.equal(mac.if, "${{ needs.plan.outputs.mac == 'true' }}");
+  assert.equal(plan.outputs.lane, undefined);
+  assert.equal(admit.needs, "plan");
+  assert.deepEqual(mac.needs, ["plan", "admit"]);
+  assert.equal(mac.if, "${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.mac == 'true' && needs.admit.result != 'cancelled' && needs.admit.outputs.stale != 'true' }}");
   assert.equal(plan.permissions.statuses, undefined);
   assert.match(result.steps[1].env.EXPECT, /"plan": "success"/);
 });
@@ -383,15 +385,6 @@ test("#3393: the caller carries the planner's base to the build attempt's succes
   assert.equal(validate(`main:${"a".repeat(40)}`), 0);
   assert.equal(validate(`parent:${"a".repeat(40)}`), 0);
   assert.equal(validate(`parent:${"a".repeat(8)}`), 1);
-});
-
-test("#4227: admission follows a successful plan and cannot replace its decision", { skip: !HAVE_YAML }, () => {
-  const { plan, admit, mac, result } = parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc.jobs;
-  assert.equal(plan.outputs.lane, undefined);
-  assert.equal(admit.needs, "plan");
-  assert.deepEqual(mac.needs, ["plan", "admit"]);
-  assert.equal(mac.if, "${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.mac == 'true' && needs.admit.result != 'cancelled' && needs.admit.outputs.stale != 'true' }}");
-  assert.match(result.steps[1].env.EXPECT, /"plan": "success"/);
 });
 
 test("#3032 review 3: captures are a report with their own result and time; compile and tests keep their 90 minutes", { skip: !HAVE_YAML }, () => {

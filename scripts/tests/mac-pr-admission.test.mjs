@@ -81,9 +81,10 @@ test("#4227: the next waiter sees delayed registration, or proceeds at the hando
 });
 
 // Exercise the workflow's actual process watchdog on an unresponsive fetch,
-// with its times scaled down. A follower can enter once the process exits.
+// Deliver the alarm or cancellation only after the fetch starts. A follower
+// can enter once the process exits.
 // Actions itself supplies the group lock and the outer job timeout.
-test("#4227: a hung or cancelled front releases the next job", { timeout: 5000 }, async () => {
+test("#4227: a hung or cancelled front releases the next job", async () => {
   const job = jobLines("mac-compile-pr.yml", "admit").join("\n");
   const minutes = Number(job.match(/timeout-minutes: (\d+)/)[1]);
   const [, grace, budget] = job.match(/timeout -k (\d+)s (\d+)m node scripts\/mac-compile\/admit.mjs/);
@@ -93,10 +94,10 @@ test("#4227: a hung or cancelled front releases the next job", { timeout: 5000 }
       await admit({ number: 7, repo: "o/r", fetch: () => {
         console.log("front"); return new Promise(() => setInterval(() => {}, 1000));
       }});`;
-    const front = spawn("timeout", ["-k", "0.1s", "0.5s", process.execPath, "--input-type=module", "-e", script]);
+    const front = spawn("timeout", ["-k", grace + "s", budget + "m", process.execPath, "--input-type=module", "-e", script]);
     const exited = once(front, "exit");
     await once(front.stdout, "data");
-    if (cancelled) front.kill("SIGTERM");
+    assert.ok(front.kill(cancelled ? "SIGTERM" : "SIGALRM"));
     const [code, signal] = await exited;
     if (cancelled) assert.equal(signal, "SIGTERM");
     else assert.equal(code, 124);

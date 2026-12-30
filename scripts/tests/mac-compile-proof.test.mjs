@@ -346,7 +346,9 @@ test("#4219: a refused draft dispatch retried after ready reuses the build witho
       GITHUB_REPOSITORY: REPO, GITHUB_TOKEN: "test", PR: "7", SHA: sha, RUN_SHA: sha, EVENT: current.event,
       RUN_ID: String(current.id), RUN_ATTEMPT: String(current.run_attempt), GITHUB_OUTPUT: output };
     await promisify(execFile)(process.execPath, [fileURLToPath(new URL("../mac-compile/pr.mjs", import.meta.url))], { cwd, env });
-    return readFileSync(output, "utf8");
+    const result = readFileSync(output, "utf8");
+    assert.doesNotMatch(result, /^lane=/m);
+    return result;
   };
   await assert.rejects(plan(manual), error => error.code === 1 && /Linux cli .*in_progress/.test(error.stdout));
   assert.deepEqual(reads, ["linux"]);
@@ -359,7 +361,6 @@ test("#4219: a refused draft dispatch retried after ready reuses the build witho
   cli = "unreadable";
   const retry = await plan(manual);
   assert.match(retry, /^mac=false$/m);
-  assert.match(retry, /^lane=$/m);
   assert.deepEqual(reads, []);
   manual.status = "completed";
   manual.conclusion = "success";
@@ -369,12 +370,12 @@ test("#4219: a refused draft dispatch retried after ready reuses the build witho
   assert.equal(result.state, R.SUCCESS, result.why);
   jobs[10] = [{ ...jobs[10][0], conclusion: "success" }, build("success", { base, head_sha: sha, run_id: 10 })];
   assert.match(await plan(manual), /^mac=true$/m, "a dispatch that built requests a rebuild");
-  assert.ok(reads.includes("lane"));
+  assert.deepEqual(reads, []);
   jobs[10] = [];
   pull.draft = true;
   cli = "success";
   assert.match(await plan(manual), /^mac=true$/m, "unclear history requests a new build with green cli");
-  assert.ok(reads.includes("linux") && reads.includes("lane"));
+  assert.deepEqual(reads, ["linux", "linux"]);
 });
 
 test("#4219: a refused retry requires a successful automatic proof for the same head and comparison", async () => {

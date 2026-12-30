@@ -403,7 +403,8 @@ test("#4219: green cli admits a draft while CI runs, including the latest retry 
     const result = await runPlan({ ...draftDispatch, ...options });
     assert.match(result.output, /^mac=true$/m);
     assert.equal(result.ciReads, 2);
-    assert.deepEqual(result.asked.sort(), [...MAC_PR_LANES].sort());
+    assert.doesNotMatch(result.output, /^lane=/m);
+    assert.deepEqual(result.asked, []);
   }
   const child = await runPlan({ ...draftDispatch, stack: {}, linux: "missing", labels: ["priority:P0"] });
   assert.match(child.error, /Linux cli .*missing/);
