@@ -26,6 +26,10 @@ const { findRouteContracts, replayPassed, routeContracts } = await import("./mer
 const { portTouch, referenceGroups } = await import("./merge-gates/rules.mjs");
 const { parseVisualChange, visualPathsChanged } = await import("./merge-gates/visual.mjs");
 const { missingDeclaration, parseDeclaration, readCaptures, SCENE_DIR } = await import("./design-captures-plan.mjs");
+const { comparisonBase } = await import("./mac-compile/pr.mjs");
+const { client } = await import("./merge-gates/github.mjs");
+const { completeList } = await import("./merge-gates/native-stacks.mjs");
+const { isAncestor } = await import("./merge-gates/git.mjs");
 const { copyTest, selectsCopyTest } = await import("./desktop-surface-copy.mjs");
 
 export const STAMP_HEADER = "preflight v1";
@@ -529,9 +533,10 @@ async function main() {
     return 2;
   }
   const teProtoDiff = teProtoDiffMode(process.argv, process.env);
+  const branch = git(["branch", "--show-current"], root);
   const base = git(["merge-base", "origin/main", head], root);
   const bodyFile = prBodyFile(root, process.env, existsSync, process.argv, common);
-  const result = await withSnapshotAsync(root, head, (snap) => runChecks({ root, snap, head, base, bodyFile, teProtoDiff, common }));
+  const result = await withSnapshotAsync(root, head, (snap) => runChecks({ root, snap, head, branch, base, bodyFile, teProtoDiff, common }));
   if (!result) return 1;
   mkdirSync(dirname(stamp), { recursive: true });
   writeFileSync(stamp, `${STAMP_HEADER}\n${result.join("\n")}\n`);
@@ -565,16 +570,41 @@ async function runNodeBatch(files, options) {
   return { status: failures.length ? 1 : 0, timedOut, stdout: failures.join("\n"), stderr: "" };
 }
 
+// The live PR may still point to the previous push. Validate its stack with
+// the Mac planner, then require the local head to contain the same comparison.
+async function partitionBase(snap, branch, main, head) {
+  if (!branch) throw new Error("no current branch");
+  const repo = process.env.GITHUB_REPOSITORY || "modelplan/modelplan";
+  const gh = client({ repo, token: process.env.GITHUB_TOKEN || process.env.GH_TOKEN });
+  const pulls = await completeList(gh, `/pulls?state=open&head=${encodeURIComponent(repo.split("/")[0] + ":" + branch)}`);
+  const [pr] = pulls;
+  if (pulls.length > 1 || (pr && pr.head.ref !== branch)) throw new Error("ambiguous pull request");
+  if (!pr) return main;
+  const base = await comparisonBase(pr, { gh, repo, number: pr.number, sha: pr.head.sha });
+  if (!isAncestor(snap, base, head)) throw new Error("the local head does not contain the comparison base");
+  return pr.base.ref === "main" ? main : base;
+}
+
 // Only the partition sees the PR merge. Keep the head and its comparison base for
 // every other check, including a child branch that carries its parent's changes.
 async function runPartition(snap, check, options) {
-  git(["fetch", "--no-tags", "origin", "main:refs/remotes/origin/main"], snap);
+  try {
+    git(["fetch", "--no-tags", "origin", "main:refs/remotes/origin/main"], snap);
+  } catch {
+    return { status: 1, stdout: "", stderr: "Cannot fetch main to check the pull request base and partition policy. Reconnect and rerun preflight." };
+  }
   const main = git(["rev-parse", "refs/remotes/origin/main^{commit}"], snap);
   const head = git(["rev-parse", "HEAD"], snap);
   const args = [...check.args, "--rocket-frozen-ref", main];
   console.log(`native test partition: trusted main ${main}`);
-  if (git(["merge-base", main, head], snap) === main) return runGrouped(check.cmd, args, options);
-  const tree = git(["merge-tree", "--write-tree", main, head], snap);
+  let target;
+  try {
+    target = await partitionBase(snap, check.branch, main, head);
+  } catch (error) {
+    return { status: 1, stdout: "", stderr: `Cannot determine the pull request base or parent from GitHub. Check the connection and stack, then rerun preflight. ${error.message}` };
+  }
+  if (isAncestor(snap, target, head)) return runGrouped(check.cmd, args, options);
+  const tree = git(["merge-tree", "--write-tree", target, head], snap);
   console.log(`native test partition: merged tree ${tree}`);
   git(["read-tree", "-m", "-u", head, tree], snap);
   try {
@@ -601,7 +631,7 @@ export async function runStep(snap, check, inherited = process.env) {
 }
 
 // Historical replays can use the same checks on a detached checkout, without issuing a push stamp.
-export async function runChecks({ root, snap, head, base, bodyFile = null, teProtoDiff = false, common }) {
+export async function runChecks({ root, snap, head, branch, base, bodyFile = null, teProtoDiff = false, common }) {
   const changed = git(["diff", "--name-only", "--no-renames", "-z", `${base}..${head}`], snap).split("\0").filter(Boolean);
   const goAvailable = spawnSync("go", ["version"], { stdio: "ignore" }).status === 0;
   const ran = [];
@@ -666,7 +696,7 @@ export async function runChecks({ root, snap, head, base, bodyFile = null, tePro
     }
     const label = `${c.name}: ${[c.cmd, ...c.args].join(" ")}`;
     const started = Date.now();
-    const r = await runStep(snap, c);
+    const r = await runStep(snap, c.mergedPartition ? { ...c, branch } : c);
     const took = `${Math.round((Date.now() - started) / 1000)}s`;
     if (c.reader && r.status === 0) {
       const sources = {};
