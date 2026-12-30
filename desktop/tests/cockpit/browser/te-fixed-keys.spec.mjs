@@ -26,5 +26,7 @@ for (const locale of ['en', 'zh-CN']) {
         legends.map(legend => '    ' + JSON.stringify(legend)).join(',\n') + '\n  ]').join(',\n') + '\n}\n');
     }
     expect(frame.legends).toEqual(JSON.parse(readFileSync(recorded, 'utf8'))[locale]);
+    // The native Deck prints Next as unavailable until this frame.
+    expect(frame.disabled.map(part => part.partId)).toContain('key-next');
   });
 }

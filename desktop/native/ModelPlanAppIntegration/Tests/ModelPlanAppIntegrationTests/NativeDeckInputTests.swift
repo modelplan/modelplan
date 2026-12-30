@@ -1205,10 +1205,16 @@ extension NativeDeckInputTests {
                 let before = try fixedKeyPixels(deck)
                 XCTAssertEqual(Set(before.keys), Self.fixedKeys)
                 for (id, pixels) in before { XCTAssertTrue(pixels.contains { $0 != 0 }, "\(id) is blank") }
-                deck.apply(.init(context: "first", viewRevision: 1, lamps: [], disabled: [],
-                                 legends: try firstPageLegends(locale), a11ySummary: ""))
+                // With one page of subscriptions the page's first frame has Next disabled: neither place nor ink changes.
+                let legends = try firstPageLegends(locale)
+                deck.apply(.init(context: "first", viewRevision: 1, lamps: [],
+                                 disabled: [.init(partId: "key-next", reason: "One page")], legends: legends, a11ySummary: ""))
                 let after = try fixedKeyPixels(deck)
                 for id in Self.fixedKeys { XCTAssertTrue(before[id] == after[id], "\(id) \(locale) dark=\(dark)") }
+                // A second page turns on Next alone, and a clear turns it off again.
+                deck.apply(.init(context: "first", viewRevision: 1, lamps: [], disabled: [], legends: legends, a11ySummary: ""))
+                let ready = try fixedKeyPixels(deck)
+                for id in Self.fixedKeys { XCTAssertEqual(before[id] == ready[id], id != "key-next", "\(id) \(locale) dark=\(dark)") }
                 deck.clear()
                 XCTAssertTrue(try fixedKeyPixels(deck) == before)
             }

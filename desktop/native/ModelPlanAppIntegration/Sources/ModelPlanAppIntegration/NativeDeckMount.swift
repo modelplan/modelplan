@@ -259,7 +259,7 @@ import WebKit
         controls.clearAlertPulse()
         controls.currentTier = nil
         controls.recommendedTier = nil
-        controls.disabled = []
+        controls.disabled = TEControlLayer.disabledWithoutFrame
         metal.apply(pressed: [:], lamps: [:], knobAngle: nil, leverPosition: nil, focus: nil, reduceMotion: true)
     }
 
@@ -340,7 +340,9 @@ private final class RangePreviewMark: NSView {
         set { printed = newValue }
     }
     var recommendedTier: HardwareTier? { didSet { if recommendedTier != oldValue { needsDisplay = true } } }
-    var disabled = Set<String>() { didSet { if disabled != oldValue { needsDisplay = true } } }
+    /// Until a frame reports a second page of subscriptions, the word of Next stands in the ink of an unavailable key.
+    static let disabledWithoutFrame: Set<String> = ["key-next"]
+    var disabled = TEControlLayer.disabledWithoutFrame { didSet { if disabled != oldValue { needsDisplay = true } } }
     var range: Int? { didSet { if range != oldValue { needsDisplay = true } } }
     var presentation: CockpitAppearance? { didSet { if presentation != oldValue { needsDisplay = true } } }
     private lazy var rangePreview: NSView = {
