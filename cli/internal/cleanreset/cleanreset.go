@@ -117,7 +117,7 @@ var observedFiles = []string{
 	"speed.json", "perf.json", "imported.json", "daily-long.json", "cleared.json", "accounting.json.gz",
 	"project-key", "project-worktrees.json", "project-roots.json", "manual-key-generations.json",
 	"native.json", "codexbar.json", "codex-account.json", "codex-cli.json", "claude-code.json", "subscriptions.json",
-	"manual-key-providers.json",
+	"manual-key-providers.json", "reminder-reads.json",
 	"observe-decisions.json", "zcode-login.json", "zcode-provider-keyless.json", "zai-deferred.json",
 	"zai-refused-keys.json", "x-subscription-attempt.json", "amp-v1.json", "antigravity-v1.json",
 	"copilot-v1.json", "kimi-attempt-v1.json", "zai-config-v1.json", "qwen-usage-gate-v1.json",
