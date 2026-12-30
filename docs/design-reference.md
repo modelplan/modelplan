@@ -43,6 +43,19 @@ issue named here.
 - #2098: the line on the Models page that says what the knob and the Models key do no longer stands once both were used
   (`models.json`, #4222).
 
+**Older rules that a changed row of the Quota, Glance or widget table replaces are void** in the same way.
+
+- #2501: the Quota page of one subscription has a row of tokens for today and for 7 days, each with a link to Usage, and the
+  All view has a column of 7-day usage. The page now says what share of the quota was used, and the column says whether the
+  quota will last (`quota.json`, #4205).
+- #3192: a run-out line opens with "At this pace, " / "按当前速度，" and names 每周额度. On the Quota page the line now opens
+  with the name and closes with the basis, and reads 周额度 (`quota.json`, #4205); the Glance line gives how much earlier
+  (`glance.json`, #4257).
+- The ruling on items 5 and 8 of #2088 (PR #2864): the card headline names the window and says "lasts to its reset",
+  "out early" or "back in". The headlines of `widget.json` count (#4257).
+- "back" for the return of a quota: the changed rows say "resets" (`quota.json`, #4205; `glance.json` and `widget.json`,
+  #4257).
+
 The contradictions that #2630 lists as decided override older rules too. Plate, keys, knob and edge are separate work (#2981, which replaces
 #2597); no page work changes them.
 
