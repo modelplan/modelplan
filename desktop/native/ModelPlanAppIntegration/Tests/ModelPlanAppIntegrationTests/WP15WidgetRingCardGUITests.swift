@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import CoreText
 import ImageIO
 import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock
@@ -118,26 +119,27 @@ import ModelPlanWire
         let fields = host.card.subviews.flatMap { [$0] + $0.subviews }.compactMap { $0 as? NSTextField }
         let title = try XCTUnwrap(fields.first { $0.stringValue == content.name })
         XCTAssertTrue(title.font?.familyName?.hasPrefix("DM Sans") == true)
-        let actualMark = try XCTUnwrap(host.card.subviews.compactMap { ($0 as? NSImageView)?.image }.first)
-        let expectedMark = try XCTUnwrap(StaticDockPreviewHost.teVendorMark("openai", zaiMarkEnabled: false))
-        XCTAssertEqual(try XCTUnwrap(actualMark.tiffRepresentation), try XCTUnwrap(expectedMark.tiffRepresentation))
-        let markFrame = try XCTUnwrap(host.card.brandMarkFrameForChecks)
+        XCTAssertFalse(host.card.subviews.contains { $0 is NSImageView })
+        XCTAssertNil(host.card.brandMarkFrameForChecks)
         let nameFrame = try XCTUnwrap(host.card.nameFrameForChecks)
-        XCTAssertEqual(markFrame.size, CGSize(width: 12, height: 12))
-        XCTAssertEqual(markFrame.minX, 26)
-        XCTAssertEqual(nameFrame.minX - markFrame.minX, 22)
-        XCTAssertEqual(markFrame.minY, 25)
-        XCTAssertEqual(nameFrame.minY, 24)
+        XCTAssertEqual(nameFrame.minX + 2, 14)
+        XCTAssertEqual(nameFrame.minY + title.firstBaselineOffsetFromTop, 25, accuracy: 0.01)
         let quotas = content.rows.filter { $0.kind == .quota || $0.kind == .extraQuota }
         XCTAssertFalse(quotas.isEmpty)
         XCTAssertTrue(quotas.contains { $0.detail.contains("时") })
         XCTAssertFalse(quotas.contains { $0.detail.contains("h00") })
-        let windowViews = host.card.subviews.flatMap(\.subviews)
+        let windowViews = host.card.subviews
         let resetMarker = try XCTUnwrap(windowViews.first {
             $0.accessibilityIdentifier() == "dock.card.reset.quota:" + WP15Rows.session
         })
-        XCTAssertEqual(resetMarker.frame.width, 1.5)
-        XCTAssertEqual(resetMarker.frame.height, 8)
+        XCTAssertEqual(resetMarker.frame.width, 2)
+        XCTAssertEqual(resetMarker.frame.height, 13)
+        XCTAssertEqual(resetMarker.frame.midX, 14 + 212 * 0.4, accuracy: 0.01)
+        XCTAssertNil(dockCardText("row.quota:" + WP15Rows.session + ".value", in: host.card))
+        XCTAssertEqual(dockCardText("legend.quota", in: host.card), "额度剩 9%")
+        XCTAssertEqual(dockCardText("legend.time", in: host.card), "本周期时间剩 40%")
+        XCTAssertTrue(windowViews.contains { $0.frame == CGRect(x: 82, y: 125, width: 62, height: 4) })
+        XCTAssertEqual(host.card.bounds.height, 160)
         XCTAssertFalse(content.rows.contains { $0.value.contains("接下来") || $0.label.contains("接下来") })
     }
 
@@ -147,13 +149,225 @@ import ModelPlanWire
             let host = app.composition.dock
             try presentSyntheticHostCard(host, id: WP15Rows.Member.tight.ref)
             let fields = host.card.subviews.flatMap { [$0] + $0.subviews }.compactMap { $0 as? NSTextField }
-            for id in ["te.conclusion", "te.basis", "row.reserve.value", "row.reserve.detail"] {
+            for id in ["te.conclusion", "te.basis", "legend.quota", "legend.time", "row.reserve.value", "row.reserve.detail"] {
                 let label = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text." + id }, id)
                 let font = try XCTUnwrap(label.font)
                 let textWidth = ceil((label.stringValue as NSString).size(withAttributes: [.font: font]).width)
                 XCTAssertFalse(label.cell?.wraps ?? true, id)
                 XCTAssertGreaterThanOrEqual(label.frame.width, textWidth + 4, id)
             }
+        }
+    }
+
+    func testTECardBaselinesAndFallbackTextAtEverySizeAndFinish() async throws {
+        for language in [SettingsLanguage.chinese, .english] {
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                let baselines: [(SettingsSize, CGFloat, CGFloat)] = [(.small, 22.5, 41), (.medium, 25, 48), (.large, 27.5, 55)]
+                for (size, header, baseline) in baselines {
+                    let (app, _) = try await launch([.tight], language: language, size: size, appearance: NSAppearance(named: appearance))
+                    let host = app.composition.dock
+                    try presentSyntheticHostCard(host, id: WP15Rows.Member.tight.ref)
+                    let card = host.card
+                    let fields = card.subviews.flatMap { [$0] + $0.subviews }.compactMap { $0 as? NSTextField }
+                    let positions = ["name": header, "te.conclusion": baseline, "te.basis": baseline + 18,
+                                     "legend.quota": baseline + 53, "legend.time": baseline + 53]
+                    for (key, expected) in positions {
+                        let label = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text." + key })
+                        XCTAssertEqual(label.frame.minY + label.firstBaselineOffsetFromTop, expected, accuracy: 0.01)
+                    }
+                    XCTAssertTrue(card.subviews.contains { $0.frame == CGRect(x: 14, y: baseline + 31, width: 212, height: 7) })
+                    for field in fields where !field.stringValue.isEmpty {
+                        let needed = field.attributedStringValue.boundingRect(with: CGSize(width: 10000, height: 10000),
+                            options: [.usesLineFragmentOrigin, .usesFontLeading])
+                        let visible = card.convert(field.bounds, from: field).intersection(card.bounds)
+                        for scale: CGFloat in [1, 2] {
+                            XCTAssertGreaterThanOrEqual(floor(visible.height * scale), ceil(needed.height * scale),
+                                                        "\(field.stringValue) at \(scale)x")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// DesignCapture3051 uses cacheDisplay at 2x. Read the resulting CGImage in
+    /// top-to-bottom scanline order, with pixel edges at half-point intervals.
+    private struct CardPixels {
+        let bitmap: NSBitmapImageRep
+        var width: Int { bitmap.pixelsWide }
+        var height: Int { bitmap.pixelsHigh }
+
+        init(_ image: CGImage) {
+            bitmap = NSBitmapImageRep(cgImage: image)
+        }
+
+        func ink(x: Range<Int>, y: Range<Int>, dark: Bool = false) -> [CGPoint] {
+            var points: [CGPoint] = []
+            for row in y {
+                for column in x {
+                    guard let color = bitmap.colorAt(x: column, y: row)?.usingColorSpace(.sRGB) else { continue }
+                    if dark ? color.redComponent < 0.2 : color.redComponent > 0.35 {
+                        points.append(CGPoint(x: column, y: row))
+                    }
+                }
+            }
+            return points
+        }
+
+        /// The lower edge of the lowest bright pixel, in card points. The sample
+        /// excludes descenders, the legend square, the needle and the small bars.
+        func baseline(_ x: Range<Int>, at expected: CGFloat, _ message: String) throws {
+            let bottom = Int(expected * 2)
+            let rows = ink(x: (x.lowerBound * 2)..<(x.upperBound * 2), y: (bottom - 24)..<(bottom + 8))
+            let last = try XCTUnwrap(rows.map(\.y).max(), message)
+            XCTAssertEqual((last + 1) / 2, expected, accuracy: 0.5, message)
+        }
+    }
+
+    private func pixelCard(_ rows: [DockCardRow], headline: CGFloat, chinese: Bool) throws -> DockCardView {
+        var content = DockCardContent(subscriptionID: "synthetic", name: "Codex", rows: rows)
+        content.teMainRowID = "quota:main"
+        if let main = rows.first(where: { $0.id == content.teMainRowID }), let left = main.remainingFraction {
+            content.teLegend = TEWidgetCardWords.legend(remainingPercent: left * 100, timeLeft: main.timeLeftFraction,
+                                                         chinese: chinese)
+        }
+        var style = DockCardStyle()
+        style.width = 240
+        style.teHeadlineBaseline = headline
+        style.teFont = StaticDockPreviewHost.teWidgetFont
+        style.background = TEQuotaInk.glass
+        style.ink = TEQuotaInk.light
+        style.muted = TEQuotaInk.muted
+        style.track = TEQuotaInk.unlit
+        let card = DockCardView(frame: .zero)
+        try card.apply(content, style: style)
+        return card
+    }
+
+    func testTECardPaintsBaselinesAndSeparatesWindowColumnsAt2x() throws {
+        let sizes: [(header: CGFloat, headline: CGFloat)] = [(22.5, 41), (25, 48), (27.5, 55)]
+        for language in [SettingsLanguage.english, .chinese] {
+            let chinese = language == .chinese
+            let labels = chinese ? ["周额", "5时额", "月额"] : ["Week", "5h", "Month"]
+            for (header, headline) in sizes {
+                var rows = [
+                    DockCardRow(id: "te.conclusion", kind: .event, label: "", value: chinese ? "60% 剩余" : "60% left"),
+                    DockCardRow(id: "te.basis", kind: .footnote, label: "", value: chinese ? "2时后恢复" : "Back in 2h"),
+                    DockCardRow(id: "quota:main", kind: .quota, label: "", value: "60%", remainingFraction: 0.6)
+                ]
+                rows[2].timeLeftFraction = 0.4
+                for (index, label) in labels.enumerated() {
+                    rows.append(.init(id: "quota:\(index)", kind: .quota, label: label, value: "60%", remainingFraction: 0.6))
+                }
+                let card = try pixelCard(rows, headline: headline, chinese: chinese)
+                let pixels = try CardPixels(DesignCapture3051.cardImage(card))
+                let message = "\(language.rawValue) at \(headline)\n\(card.paintedLinesForChecks)"
+                XCTAssertEqual(pixels.width, 480, message)
+                XCTAssertEqual(pixels.height, Int(card.bounds.height * 2), message)
+                try pixels.baseline(14..<47, at: header, "name " + message)
+                try pixels.baseline(14..<26, at: headline, "line 2 " + message)
+                try pixels.baseline(chinese ? 14..<20 : 14..<64, at: headline + 18, "line 3 " + message)
+                // Sample the numerals after the three Chinese quota characters, or
+                // the English time legend, which has no descenders.
+                try pixels.baseline(chinese ? 58..<68 : 134..<210, at: headline + 53, "legend " + message)
+                for (index, label) in labels.enumerated() {
+                    let baseline = headline + 83 + CGFloat(index) * 18
+                    let y = Int(baseline * 2)
+                    let band = (y - 22)..<(y + 4)
+                    let left = try XCTUnwrap(pixels.ink(x: 28..<96, y: band).map(\.x).max(), label + message)
+                    let right = try XCTUnwrap(pixels.ink(x: 96..<164, y: band).map(\.x).min(), label + message)
+                    XCTAssertGreaterThanOrEqual((right - left - 1) / 2, 4, label + message)
+                    try pixels.baseline(48..<68, at: baseline, label + " value " + message)
+                    if !chinese || index == 1 {
+                        try pixels.baseline(chinese ? 14..<20 : 14..<47, at: baseline, label + " " + message)
+                    }
+                }
+            }
+        }
+    }
+
+    func testUsedUpBarPaintsTwelveUnlitCellsAndOnlyAKnownReturnMarker() throws {
+        for chinese in [false, true] {
+            for known in [true, false] {
+                let title = DockCardRow(id: "te.conclusion", kind: .event, label: "", value: chinese ? "周额度已用完" : "Weekly used up")
+                var rows = [title]
+                if !known {
+                    rows.append(.init(id: "te.basis", kind: .footnote, label: "", value: chinese ? "恢复时间未知" : "Reset time unknown"))
+                }
+                var main = DockCardRow(id: "quota:main", kind: .quota, label: "", value: "0%", remainingFraction: 0)
+                main.timeLeftFraction = known ? 0.5 : nil
+                rows.append(main)
+                let card = try pixelCard(rows, headline: 48, chinese: chinese)
+                let pixels = try CardPixels(DesignCapture3051.cardImage(card))
+                let y = (known ? 61 : 79) * 2 + 7
+                let message = card.subviews.compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: "\n")
+                let step = (212.0 + 2) / 12
+                for cell in 0..<12 {
+                    let x = Int((14 + (Double(cell) + 0.5) * step - 1) * 2)
+                    let colour = try XCTUnwrap(pixels.bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), message)
+                    XCTAssertEqual(colour.redComponent, 60 / 255, accuracy: 0.02, message)
+                }
+                XCTAssertEqual(!pixels.ink(x: 239..<241, y: y..<(y + 1)).isEmpty, known, message)
+            }
+        }
+    }
+
+    func testTECardPaintsBothSignsInsideTheirBoxesAt2x() throws {
+        for sign in ["!", "?"] {
+            let card = try pixelCard([.init(id: "te.conclusion", kind: .event, label: "", value: sign + " Check")],
+                                     headline: 48, chinese: false)
+            let pixels = try CardPixels(DesignCapture3051.cardImage(card))
+            // The box spans x 14...24 and y 37.5...49.5. Stay a point inside
+            // the white edges so the glass behind the box cannot count as a glyph.
+            let dark = pixels.ink(x: 30..<46, y: 77..<97, dark: true)
+            let light = pixels.ink(x: 30..<46, y: 77..<97)
+            XCTAssertGreaterThan(dark.count, 0, sign)
+            XCTAssertGreaterThan(light.count, dark.count, sign)
+            XCTAssertTrue(dark.contains { $0.y < 90 } && dark.contains { $0.y >= 92 }, sign)
+        }
+    }
+
+    func testTECardPaintsTheWholeReserveDetailOnTwoLinesAt2x() throws {
+        let detail = "Reported subset · Details truncated"
+        let reserve = DockCardRow(id: "reserve", kind: .reserve, label: "Reserve", value: "1", detail: detail)
+        let title = DockCardRow(id: "te.conclusion", kind: .event, label: "", value: "Weekly used up")
+        let short = try pixelCard([title, .init(id: "reserve", kind: .reserve, label: "Reserve",
+                                                value: "1", detail: "Reported subset")], headline: 48, chinese: false)
+        let card = try pixelCard([title, reserve], headline: 48, chinese: false)
+        XCTAssertEqual(card.bounds.height, short.bounds.height + 18)
+        let field = try XCTUnwrap(card.subviews.flatMap(\.subviews).compactMap { $0 as? NSTextField }
+            .first { $0.accessibilityIdentifier() == "dock.card.text.row.reserve.detail" })
+        XCTAssertEqual(field.stringValue, detail)
+        let pixels = try CardPixels(DesignCapture3051.cardImage(card))
+        // Compare the visible run on each line to an uncut, right-aligned reference.
+        // An ellipsis or a missing last word changes the ink even if stringValue is intact.
+        let context = try XCTUnwrap(CGContext(data: nil, width: pixels.width, height: pixels.height,
+            bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(TEQuotaInk.glass.cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: pixels.width, height: pixels.height))
+        let attributes = field.attributedStringValue.attributes(at: 0, effectiveRange: nil)
+        for (index, text) in ["Reported subset", "Details truncated"].enumerated() {
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
+            let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+            let baseline = 78 + index * 18
+            context.saveGState()
+            context.scaleBy(x: 2, y: 2)
+            context.textPosition = CGPoint(x: 226 - width, y: CGFloat(pixels.height) / 2 - CGFloat(baseline))
+            CTLineDraw(line, context)
+            context.restoreGState()
+            let reference = try CardPixels(XCTUnwrap(context.makeImage()))
+            let x = Int(ceil((226 - width) * 2))..<452
+            let y = (baseline * 2 - 21)..<(baseline * 2 + 6)
+            let expected = reference.ink(x: x, y: y)
+            XCTAssertFalse(expected.isEmpty, text)
+            let actual = pixels.ink(x: x, y: y)
+            // A pixel of play: the two contexts may smooth the same outline differently.
+            for (drawn, wanted) in [(actual.map(\.x).min(), expected.map(\.x).min()), (actual.map(\.x).max(), expected.map(\.x).max()),
+                                    (actual.map(\.y).max(), expected.map(\.y).max())] {
+                XCTAssertEqual(try XCTUnwrap(drawn, text), try XCTUnwrap(wanted, text), accuracy: 1, text)
+            }
+            XCTAssertLessThanOrEqual(abs(Set(actual.map(\.x)).count - Set(expected.map(\.x)).count), 6, text)
         }
     }
 
@@ -438,7 +652,6 @@ import ModelPlanWire
                                            size: size, appearance: appearance, overage: overage)
         let host = app.composition.dock
         let id = WP15Rows.Member.tight.ref
-        host.tePrimaryModel = { ref, _ in ref == id ? (value: "GLM-5.4 ★H", partial: false) : nil }
         try host.setWorkingSignals([.init(subscriptionID: id, bindingVerified: true, fresh: true,
                                           observedOutput: true, expiresAt: base.addingTimeInterval(240))])
         XCTAssertEqual(view.presentedReadingsForChecks[id]?.isWorking, true)
@@ -446,11 +659,17 @@ import ModelPlanWire
         let content = try XCTUnwrap(host.cardContent(for: id, at: base))
         let english = language == .english
         let paidCopy = english ? "Overage · resets in 1h" : "超额按量 · 1时后恢复"
+        let sessionID = "quota:" + WP15Rows.session
+        XCTAssertEqual(content.teMainRowID, sessionID)
+        let session = try XCTUnwrap(content.rows.first { $0.id == sessionID })
+        let week = try XCTUnwrap(content.rows.first { $0.id == "quota:" + WP15Rows.weekly })
+        XCTAssertEqual(week.detail, english ? "in 2d 10h" : "2天10时后")
         if overage {
-            XCTAssertTrue(content.rows.first { $0.id == "te.conclusion" }?.value.hasSuffix(english ? "(PAYG)" : "（按量）") == true)
-            XCTAssertEqual(content.rows.first { $0.kind == .quota }?.detail, paidCopy)
+            XCTAssertEqual(content.rows.first { $0.id == "te.conclusion" }?.value, paidCopy)
+            XCTAssertEqual(session.detail, paidCopy)
         } else {
-            XCTAssertEqual(content.rows.first { $0.kind == .quota }?.detail, english ? "in 2h" : "2时后")
+            XCTAssertEqual(session.detail, english ? "in 2h" : "2时后")
+            XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value, english ? "Back in 2h" : "2时后恢复")
         }
         var hovered = false
         var opened = false
@@ -562,11 +781,13 @@ import ModelPlanWire
             let texts = host.card.subviews.flatMap { [$0] + $0.subviews }.compactMap { ($0 as? NSTextField)?.stringValue }
             switch member {
             case .tight:
-                XCTAssertTrue(texts.contains("! 5时额预计早用完约 1 小时"))
-                XCTAssertTrue(texts.contains("5时额剩 9%，本周期时间还剩 40%"))
-                XCTAssertTrue(texts.contains("2时后"))
+                XCTAssertTrue(texts.contains("!"))
+                XCTAssertTrue(texts.contains("5时额预计早用完约 1 小时"))
+                XCTAssertTrue(texts.contains("额度剩 9%"))
+                XCTAssertTrue(texts.contains("本周期时间剩 40%"))
+                XCTAssertTrue(texts.contains("2时后恢复"))
             case .keptOld:
-                XCTAssertTrue(texts.contains { $0.contains("上次 ") }); XCTAssertTrue(texts.contains("63%"))
+                XCTAssertTrue(texts.contains { $0.contains("上次 ") }); XCTAssertTrue(texts.contains("额度剩 63%"))
             default:
                 XCTFail("Unexpected visible subscription: \(member)")
             }
@@ -591,6 +812,13 @@ import ModelPlanWire
         XCTAssertTrue(host.emptyCardShownForChecks, "hovering the empty widget explains why there is no data")
         let shown = host.card.subviews.flatMap { [$0] + $0.subviews }.compactMap { ($0 as? NSTextField)?.stringValue }
         XCTAssertTrue(shown.contains("No subscriptions yet"), "the hovered card shows the cause line: \(shown)")
+        XCTAssertEqual(host.card.bounds.size, CGSize(width: 240, height: 60))
+        let reason = try XCTUnwrap(host.card.subviews.compactMap { $0 as? NSTextField }.first)
+        XCTAssertEqual(reason.frame.minX + 2, 14)
+        XCTAssertEqual(reason.font?.pointSize, 14)
+        XCTAssertNil(host.teGlassCardStyle.aluminiumDark)
+        XCTAssertNil(host.teGlassCardStyle.seam)
+        XCTAssertNil(host.teGlassCardStyle.window)
         XCTAssertFalse(shown.contains { $0.contains("?") })
         try write(card: host.card, "after-card-empty-en.png")
         view.hoverEmptyStationForChecks(atLocal: nil)

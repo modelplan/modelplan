@@ -297,7 +297,7 @@ struct StatusNoticePresentation {
     #endif
     private let makeSettingsSurface: (@MainActor (SettingsEditor) -> any SettingsWindowSurface)?
     private let makeConsole: (@MainActor (EngineDockMenuComposition) -> any EngineRowsConsoleSurface)?
-    private var console: (any EngineRowsConsoleSurface)?
+    private(set) var console: (any EngineRowsConsoleSurface)?
     private var firstRunFlow: CommunityConnectionFlow?
     /// #2976: setup is "active" from launch until the first-run page has been shown once. Normally that is the same moment;
     /// while the consent gate does not pass, no page is shown, the engine does not start, the menu bar icon says "setting
@@ -607,7 +607,7 @@ struct StatusNoticePresentation {
             let point = NSEvent.mouseLocation
             self?.openDeckEntry(display: self?.teDisplay(at: point), point: point)
         }
-        composition.dock.teCardAllowed = { [weak self] id in self?.teEntry.opensCard(id) ?? false }
+        wireTEHoverCard()
         composition.dock.teWidgetPlacePress = { [weak self] point in
             guard let self else { return }
             self.heldDeckArrival = point.flatMap { self.arrival(at: $0) }
