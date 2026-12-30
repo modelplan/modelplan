@@ -266,6 +266,68 @@ func TestReplayGoesWhenItsTranscriptIsReadAgain(t *testing.T) {
 	}
 }
 
+// A subagent's log grows when its session's transcript is no longer there to tell a copy from a request.
+// What an earlier read of the log left out stays out, what it kept stays, and the new response counts.
+func TestSubagentLogGrowsWithoutItsTranscript(t *testing.T) {
+	copied := agentRow{side: true, id: "msg_1", request: "r2", at: 3 * daySeconds, input: 100, output: 50}
+	own := agentRow{side: true, id: "msg_2", request: "r3", at: 3*daySeconds + 1, input: 100, output: 7}
+	grown := agentRow{side: true, id: "msg_3", request: "r4", at: 37 * daySeconds, input: 100, output: 9}
+	start := func(t *testing.T) (subagentLogs, func(days, requests int, output int64, paths ...string)) {
+		l := newSubagentLogs(t)
+		seedPerf(t, l.cache, copiesNow.Add(-24*time.Hour))
+		return l, func(days, requests int, output int64, paths ...string) {
+			t.Helper()
+			if err := observeAccounting(l.cache, toolid.ClaudeCodeSource, "", paths, copiesNow.AddDate(0, 0, days)); err != nil {
+				t.Fatal(err)
+			}
+			if n, out := l.accounted(); n != requests || out != output {
+				t.Fatalf("day %d: %d requests, %d output; want %d, %d", days, n, out, requests, output)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		lose func(t *testing.T, main string)
+	}{
+		{"transcript deleted", func(t *testing.T, main string) {
+			if err := os.Remove(main); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"transcript unreadable", func(t *testing.T, main string) {
+			open := importOpen
+			t.Cleanup(func() { importOpen = open })
+			importOpen = func(path string) (*os.File, error) {
+				if path == main {
+					return nil, os.ErrPermission
+				}
+				return open(path)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l, read := start(t)
+			l.write(l.main, copiesNow, agentRow{id: "msg_1", request: "r1", input: 100, output: 50})
+			l.write(l.agent, copiesNow.AddDate(0, 0, 3), copied, own)
+			read(3, 2, 57, l.main, l.agent)
+			read(36, 1, 7, l.main, l.agent) // the original leaves, and the copy with it
+			tc.lose(t, l.main)
+			l.write(l.agent, copiesNow.AddDate(0, 0, 37), copied, own, grown)
+			read(37, 2, 16, l.agent)
+			l.write(l.agent, copiesNow.AddDate(0, 0, 37).Add(time.Minute), copied, own, grown) // read again
+			read(37, 2, 16, l.agent)
+		})
+	}
+	t.Run("ordinary log", func(t *testing.T) {
+		l, read := start(t)
+		first := agentRow{side: true, id: "msg_1", request: "r2", at: 3*daySeconds - 60, input: 100, output: 50}
+		l.write(l.agent, copiesNow.AddDate(0, 0, 3), first, own)
+		read(3, 2, 57, l.agent)
+		l.write(l.agent, copiesNow.AddDate(0, 0, 37), first, own, grown)
+		read(37, 3, 66, l.agent)
+	})
+}
+
 // Imported subagents' usage grows with the imported range, never by importing again, and goes with
 // "Remove imported history".
 func TestImportOfSubagentsIsRepeatable(t *testing.T) {

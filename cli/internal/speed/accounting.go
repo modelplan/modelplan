@@ -313,7 +313,7 @@ func observeAccounting(cache, source, account string, paths []string, now time.T
 		}
 		return nil
 	}
-	transcripts := map[string][]usageRecord{} // of the subagents' logs read here
+	transcripts := map[string][]usageRecord{} // of the subagents' logs read here, nil when unreadable
 	for _, path := range paths {
 		key := fileKey(path)
 		old, exists := l.Files[key]
@@ -352,7 +352,8 @@ func observeAccounting(cache, source, account string, paths []string, now time.T
 		// too, sampling 11-21 S12): the recomputed recording-day start never drops it. Only live records count: an
 		// imported copy never makes its response live, so "Remove imported history" still removes it (S11).
 		known, accounts := map[string]bool{}, map[string]string{}
-		if exists && old.LiveObserved && old.Source == source && sameEpoch(old.Epoch, epoch) {
+		observed := exists && old.LiveObserved && old.Source == source && sameEpoch(old.Epoch, epoch)
+		if observed {
 			for _, r := range old.Records {
 				if !r.Imported {
 					known[r.Key] = true
@@ -386,6 +387,12 @@ func observeAccounting(cache, source, account string, paths []string, now time.T
 			read = withoutGone(read, session, func(r usageRecord) bool {
 				return day(r.At) >= retention && !r.At.Before(floor) && !r.At.Before(start)
 			})
+			if session == nil && observed {
+				// Nothing shows the copies now: what the earlier read of this log left out stays out.
+				read = slices.DeleteFunc(read, func(r usageRecord) bool {
+					return !known[r.Key] && !r.At.After(time.Unix(0, old.Modified))
+				})
+			}
 		}
 		records := make([]usageRecord, 0, len(read)) // p.records stays with the live cursor
 		for _, r := range read {

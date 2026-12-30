@@ -139,8 +139,10 @@ A message ID stands for one response in all of a session's logs. The copies are 
   own. The full record counts (9ab770a3).
 
 ModelPlan differs in four points. A replay whose original is older than the recording, older than 35 days
-or cleared is dropped with it, because the original is no longer stored to compare with. An empty request ID
-counts as none. Lines of one session that repeat a message without a request ID and with equal counts are one
+or cleared is dropped with it, because the original is no longer stored to compare with. When a
+subagent's log grows and its session's transcript cannot be read, what an earlier read of that log left out
+stays out. Limit: when the whole entry of the log is gone from the accounting too, nothing proves the copy and
+it counts. An empty request ID counts as none. Lines of one session that repeat a message without a request ID and with equal counts are one
 response; ccusage links them by their record chain. ccusage gives a copy with a recorded price precedence; ModelPlan reads no recorded price.
 
 The live observer reads a subagent's log while it or its session is in use. After an update, logs written
