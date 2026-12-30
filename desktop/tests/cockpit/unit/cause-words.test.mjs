@@ -64,7 +64,7 @@ for(const [kind,recovery,mark,action] of [
    const selected={row,account,failed:!kept,stale:kept,observed:NaN,windows:kept?[{remaining:34}]:[],
     display:{state:kept?'stale':'failed'}};
    const html=unread(c,selected,0);
-   assert.equal(html.includes('te-badge'),mark,html);
+   assert.equal(html.includes('te-badge'),mark&&(!kept||kind==='user_must_act'),html);
    assert.equal(html.match(/data-primary data-act="([^"]+)"/)?.[1],action,html);
    assert.ok(html.includes('Next step'),html);
    if(recovery==='update_cli'){

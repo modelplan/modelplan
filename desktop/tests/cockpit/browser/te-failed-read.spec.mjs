@@ -321,9 +321,9 @@ for (const locale of ['en', 'zh-CN']) {
     await expect(lower.locator('h2')).toContainText(reason);
     await expect(lower.locator('h2 small')).toContainText(locale === 'en' ? 'last ok yesterday' : '上次成功 昨天');
     await expect(lower.locator('p').last()).toHaveText(step);
-    await expect(lower.locator('.te-badge')).toHaveText('?');
-    await expect(lower.locator('[data-act=retry]')).toHaveCount(0);
-    await expect(lower.locator('[data-primary]')).toBeVisible();
+    await expect(lower.locator('.te-badge, .te-muted')).toHaveCount(0);
+    await expect(lower.locator('button')).toHaveCount(1);
+    await expect(lower.locator('[data-act=subscriptions]')).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     expect(await lower.evaluate(node => {
       const box = node.getBoundingClientRect();
@@ -384,19 +384,31 @@ for (const locale of ['en', 'zh-CN']) {
   });
 }
 
-for (const [id, failure] of [['kiro', 'schema_changed'], ['codex', 'parse_error']]) {
+for (const [id, failure, action] of [
+  ['kiro', 'schema_changed', 'update_cli'], ['codex', 'parse_error', 'update_cli'],
+  ['gemini', 'unsupported_client', 'none'], ['codex', 'network', 'refresh'],
+]) {
   test('#4196 kept ' + failure + ' uses the account recovery with and without an updater', async ({ page }) => {
-    const kept = sub(id, { name: id === 'kiro' ? 'Kiro' : 'Codex', ref: '0000000000000036', failure, state: 'stale', reason: 'stale_reading' });
+    const kept = sub(id, { name: id, ref: '0000000000000036', failure, state: 'stale', reason: 'stale_reading' });
     const what = scene([kept], { scope: id });
     const row = what.data.projection.rows[0];
     row.nextStep = { action: 'refresh', text: { en: 'Refresh', zh: '刷新' } };
-    row.accounts[0].lastFailure.action = 'update_cli';
+    const cause = causeWords(id, failure);
+    expect(cause.action).toBe(action);
+    Object.assign(row.accounts[0].lastFailure, cause);
     const { receive, settings } = await openDeck(page, what, 'en', { expect });
-    const button = page.locator('.te-lower [data-primary]');
-    await expect(button).toHaveAttribute('data-act', 'subscriptions');
-    await receive('appearance', { ...settings, teCanUpdate: true });
-    await expect(button).toHaveAttribute('data-act', 'update');
-    await button.click();
-    expect(await page.evaluate(() => window.sent.at(-1).action)).toBe('teCheckUpdates');
+    const lower = page.locator('.te-lower');
+    for (const teCanUpdate of [false, true]) {
+      await receive('appearance', { ...settings, teCanUpdate });
+      await expect(lower.locator('h2')).toContainText(cause.text.en);
+      await expect(lower.locator('.te-badge, .te-muted, .te-warning')).toHaveCount(0);
+      await expect(lower.locator('button')).toHaveText(action === 'none' ? [] : [
+        action === 'refresh' ? 'Retry now' : teCanUpdate ? 'Check for updates' : 'Subscriptions',
+      ]);
+    }
+    if (action === 'update_cli') {
+      await lower.locator('[data-act=update]').click();
+      expect(await page.evaluate(() => window.sent.at(-1).action)).toBe('teCheckUpdates');
+    }
   });
 }

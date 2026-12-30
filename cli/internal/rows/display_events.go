@@ -80,7 +80,7 @@ func displayEvents(tool string, account Account, display QuotaDisplay, notices [
 			return
 		}
 		end := *at
-		if dateOnly {
+		if dateOnly && kind == EventAnnounced {
 			end = end.AddDate(0, 0, 1)
 		}
 		for _, limit := range []*time.Time{until, expires} {

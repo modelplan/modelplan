@@ -489,3 +489,18 @@ test('#2068: a list of nothing but old readings is empty', async ({ page }) => {
   await expect(list.getByRole('heading')).toContainText('No reminders');
   await expect(list.locator('li')).toHaveCount(0);
 });
+
+for (const locale of ['en', 'zh-CN']) {
+  test('#4196 negotiated date in the Deck and Alerts ' + locale, async ({ page }) => {
+    const clock = '2026-12-30T10:00:00Z';
+    const data = teEdgeFixture('capture-date-reset-today', clock);
+    await openDeck(page, data, locale, new Date(clock), '7d', 'day');
+    const tape = page.locator('[data-role=quota-tape]');
+    const mark = tape.locator('.te-tape-announced');
+    await expect(mark).toHaveAttribute('data-tape-event', String(Date.parse(clock)));
+    await expect(page.locator('.te-quota-conclusion [data-announced]')).toHaveText(locale === 'en' ?
+      'announced reset Wed (unconfirmed)' : '官方公告 周三 重置（待确认）');
+    await page.locator('[data-role=te-alert]').press('Enter');
+    await expect(page.locator('[data-role=te-reminder-list]')).toContainText(locale === 'en' ? '~Dec 30' : '约 12月30日');
+  });
+}

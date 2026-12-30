@@ -196,6 +196,25 @@ test('#4196 displayEventsV1 keeps a date at the left edge until local midnight',
     assert.deepEqual(events(at), [+at]);
   }
   assert.deepEqual(events(end), []);
+  assert.deepEqual(events(new Date(2026, 2, 8, 12), { ...notice, kind: 'confirmed', status: 'confirmed', priority: 0 }), []);
   assert.deepEqual(events(start, { ...notice, dateOnly: false }), []);
   assert.deepEqual(events(new Date(2026, 2, 8, 12), { ...notice, expiresAt: new Date(2026, 2, 8, 11).toISOString() }), []);
+});
+
+test('#4196 the capture clock uses negotiated candidates for today and omits a confirmation', () => {
+  const clock = new Date(2026, 11, 30, 10);
+  for (const variant of ['today', 'today-30d', 'confirmed-today']) {
+    const data = teEdgeFixture('capture-date-reset-' + variant, clock.toISOString());
+    const rows = quotaRows(data, +clock);
+    assert.ok(rows[0].eventCandidates);
+    assert.equal(rows[0].eventCandidates.some(event => event.dateOnly), variant !== 'confirmed-today');
+    const { ordered } = quotaEvents({ model: { data } }, rows, +clock);
+    const marks = ordered.filter(event => event.dateOnly);
+    if (variant === 'confirmed-today') {
+      assert.deepEqual(marks, []);
+    } else {
+      assert.deepEqual(marks.map(event => event.at), [+clock]);
+      assert.equal(tapeConclusion(ordered, rows, undefined, +clock, 0).event, marks[0]);
+    }
+  }
 });

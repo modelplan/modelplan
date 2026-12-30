@@ -212,7 +212,7 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
   const { events, ...withoutEvents } = verdict;
   const display = planDisplay(events ? withoutEvents : verdict, windows);
   // A date starts at local midnight and remains live until its projected expiry.
-  const eventCandidates = events?.filter(event => time(event.expiresAt) > now && (event.dateOnly || time(event.at) > now))
+  const eventCandidates = events?.filter(event => time(event.expiresAt) > now && (time(event.at) > now || (event.dateOnly && event.kind === 'announced')))
     .map(({ kind, status, priority, dateOnly, windowId, at, expiresAt }) =>
       ({ kind, status, priority, dateOnly, windowId, at: time(at), expiresAt: time(expiresAt) }));
   const workingUntil = !account || consent || stale || display.state === 'none' ? null : accountWorkingUntil({

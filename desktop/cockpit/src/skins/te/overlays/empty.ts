@@ -14,10 +14,10 @@ import { escapeHTML as html } from '../tape.js';
 
 /** Use the account's class and only the recovery that belongs to this cause. Older engines supplied just a code. */
 function failureControls(selected: QuotaRow, code: string, kind: QuotaRow['row']['reason']['class'],
-  recovery: NonNullable<QuotaRow['row']['nextStep']>['action'] | undefined, canUpdate: boolean) {
+  recovery: NonNullable<QuotaRow['row']['nextStep']>['action'] | undefined, canUpdate: boolean, kept: boolean) {
   const update = recovery === 'update_cli' || (!recovery && code === 'update_required');
-  const asks = kind === 'user_must_act' || update ||
-    (kind === 'not_applicable' && (selected.row.state === 'needs_action' || recovery === 'none')) || (!kind && selected.failed);
+  const asks = kind === 'user_must_act' || (!kept && (update ||
+    (kind === 'not_applicable' && (selected.row.state === 'needs_action' || recovery === 'none')) || (!kind && selected.failed)));
   if (update) return { asks, action: canUpdate ? 'update' : 'subscriptions' };
   if (recovery === 'none' || kind === 'reading') return { asks, action: undefined };
   if (code === 'file_unreadable') return { asks, action: 'permission' };
@@ -59,8 +59,10 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
   };
   const label = html(reason ? c.local(reason) : legacyLabel());
   const kind = failure?.class ?? (sameCause ? selected.row.reason.class : undefined);
-  const recovery = failure ? failure.action : selected.row.nextStep?.action;
-  const { asks, action } = failureControls(selected, code, kind, recovery, !!c.appearance.teCanUpdate);
+  const recovery = failure?.action ?? (sameCause ? selected.row.nextStep?.action : undefined);
+  // #2592: only where the page draws kept numbers: a window's, or the wallet balance (#3289).
+  const kept = !!selected.display.balance || selected.windows.some(window => window.remaining !== null);
+  const { asks, action } = failureControls(selected, code, kind, recovery, !!c.appearance.teCanUpdate, kept);
   const heading = format && reason ? '<h2 class="te-update-cause">' : '<h2>';
   const step = failure?.nextStep ?? (sameCause ? selected.row.nextStep?.text : undefined);
   const guidance = step ? html(c.local(step)) : '';
@@ -68,8 +70,6 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
   const stepHint = guidance.startsWith(prefix) ? guidance.slice(prefix.length) : guidance;
   const last = Number.isFinite(selected.observed) ? `<small>${html(words.lastOk + readAt(c, selected.observed, now))}</small>` : '';
   const quiet = keptAfterFailure(selected) && !asks;
-  // #2592: only where the page draws kept numbers: a window's, or the wallet balance (#3289).
-  const kept = !!selected.display.balance || selected.windows.some(window => window.remaining !== null);
   const note = kept && !quiet ? words.greyedUntilRead : '';
   // D943 specifies the explanation for expired numbers even when the engine supplies a provider step.
   const expired = !kept && (code === 'login_expired' || code === 'http_401');

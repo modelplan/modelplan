@@ -78,6 +78,30 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture2487Alerts() async throws { try await edgeCaptures("alerts") }
     func testHostedDesignCapture2487Deck() async throws { try await edgeCaptures("deck") }
     func testHostedDesignCapture3857MonthStrip() async throws { try await edgeCaptures("month-strip") }
+    #if MODELPLAN_DATE_RESET_GLANCE
+    func testHostedDesignCapture4196GlanceDateReset() throws {
+        let capture = try XCTUnwrap(try HostedDesignCapture())
+        var images: [[String: Any]] = []
+        for (finish, dark) in [("silver", false), ("black", true)] {
+            for locale in ["en-US", "zh-CN"] {
+                let name = "glance-date-reset-today-\(finish)-\(locale)"
+                let png = try TEGlanceFaceTests.capturePNG("glance_date_reset_today", chinese: locale == "zh-CN", dark: dark)
+                let file = name + ".png"
+                try png.write(to: capture.output.appendingPathComponent(file), options: .atomic)
+                images.append(["scenarioID": name, "headSHA": capture.headSHA, "locale": locale,
+                    "teFinish": finish, "displayScale": 2, "runAttempt": capture.attempt,
+                    "sha256": [file: SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()]])
+            }
+        }
+        try capture.writeManifest([
+            "subjectPR": try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_PR"].flatMap(Int.init)),
+            "headSHA": capture.headSHA,
+            "harnessSHA": try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA"]),
+            "runAttempt": capture.attempt, "area": "glance-date-reset", "captures": images
+        ])
+    }
+    #endif
+
     func testHostedDesignCapture4142DateReset() async throws { try await edgeCaptures("date-reset") }
     func testHostedDesignCapture2487DeckWaiting() async throws { try await edgeCaptures("deck-waiting") }
     /// #2083: the light of the Deck away from its opening place. English only: the words are not the subject.
@@ -112,7 +136,7 @@ extension G1SettingsJourneys {
             for locale in locales {
                 let suffix = "\(finish)-\(locale)"
                 if area == "date-reset" {
-                    for variant in ["date-reset-today", "date-reset-tomorrow", "date-reset-today-quiet", "date-reset-today-30d"] {
+                    for variant in ["date-reset-today", "date-reset-today-30d", "date-reset-confirmed-today"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
                 } else if area == "month-strip" {
@@ -142,9 +166,9 @@ extension G1SettingsJourneys {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
                 } else if area == "kiro-kept" {
-                    try await DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates"))
-                        .drawKiroKeptCard(into: capture.output, dark: dark, locale: locale)
-                    images += try await edgeDeck(capture, area: area, suffix: suffix, locale: locale, dark: dark)
+                    for variant in ["kiro-kept", "kiro-kept-no-updater", "parse-kept", "parse-kept-no-updater", "retired-kept"] {
+                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                    }
                 } else if area == "cause-words" {
                     try await DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates")).drawCauseCards(into: capture.output, dark: dark, locale: locale)
                     #if MODELPLAN_CAUSE_GLANCE
@@ -477,15 +501,24 @@ extension G1SettingsJourneys {
         var data = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
         var projection = try XCTUnwrap(data["projection"] as? [String: Any])
         let codes = ["kiro-format-update": "schema_changed", "kiro-format-no-updater": "schema_changed",
-                     "kiro-kept": "schema_changed",
+                     "kiro-kept": "schema_changed", "kiro-kept-no-updater": "schema_changed",
+                     "parse-kept": "parse_error", "parse-kept-no-updater": "parse_error",
+                     "retired-kept": "unsupported_client",
                      "unread-retired": "unsupported_client", "unread-retired-kept": "unsupported_client",
                      "unread-keychain": "keychain_denied", "unread-network": "network"]
         var rows: [[String: Any]]
         if let code = codes[area] {
-            let kept = area.hasSuffix("-kept") || code == "network"
+            let kept = area.contains("-kept") || code == "network"
             let snapshot = try causeRows(code, kept: kept)
             let encoded = try JSONEncoder().encode(snapshot.projection.rows)
             rows = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [[String: Any]])
+            if kept && !area.hasPrefix("unread-") {
+                rows[0]["state"] = "stale"
+                rows[0]["reason"] = ["code": "stale_reading", "class": "reading",
+                                     "text": ["en": "Showing the last reading", "zh": "显示的是上次读到的数"]]
+                rows[0]["nextStep"] = ["action": "refresh", "text": ["en": "Refresh", "zh": "刷新"],
+                                       "availableAt": NSNull(), "disabledReason": NSNull()]
+            }
             if !kept {
                 // A previously known subscription with no surviving reading still owns a key on the Deck.
                 let row = try XCTUnwrap(rows.first)
@@ -493,6 +526,7 @@ extension G1SettingsJourneys {
                 let step = try XCTUnwrap(row["nextStep"] as? [String: Any])
                 failure["at"] = clock
                 failure["nextStep"] = try XCTUnwrap(step["text"])
+                failure["action"] = try XCTUnwrap(step["action"])
                 let display: [String: Any] = ["state": "failed", "available": false, "payAsYouGo": false,
                     "readingUsable": false, "order": "110000000000000000.00", "cells": [[String: String](), [:]], "windows": []]
                 let account: [String: Any] = [
@@ -615,15 +649,16 @@ extension G1SettingsJourneys {
         let clock = ISO8601DateFormatter().string(from: now)
         let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread",
                      "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed", "deck-light": "deck"][area] ?? area
-        let quota = area.hasPrefix("kiro-") || area.hasPrefix("mcp-") || area.hasPrefix("unread-")
+        let quota = area.hasPrefix("kiro-") || area.hasPrefix("parse-") || area == "retired-kept"
+            || area.hasPrefix("mcp-") || area.hasPrefix("unread-")
         let review = area.hasPrefix("quota-all-") || area.hasPrefix("quota-payg-") || area.hasPrefix("rows-")
             || area == "no-usage-source" || area == "quota-counted-used"
         var fixture: WireCockpitData
         if review { fixture = try reviewFixture(area, clock: clock) }
         else if quota { fixture = try quotaFixture(area, clock: clock) }
-        else { fixture = try edgeData(first, clock: clock) }
+        else { fixture = try edgeData(dateReset ? "capture-" + first : first, clock: clock) }
         let rows = try WireRowsSnapshot(sequence: 1, projection: fixture.projection)
-        let updater = area == "kiro-format-update" ? EdgeCaptureUpdater() : nil
+        let updater = ["kiro-format-update", "kiro-kept", "parse-kept"].contains(area) ? EdgeCaptureUpdater() : nil
         let app = try await entry(locale: locale, updateService: updater, captureSkin: dark ? .teBlack : .teSilver, captureRows: rows)
         let root = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
         let manifest = try Data(contentsOf: root.appendingPathComponent("bundle-manifest.json"))
@@ -721,8 +756,10 @@ extension G1SettingsJourneys {
         func waitCounts(_ state: String) async throws { try await edgeWaitCounts(state, in: web) }
         var images: [[String: Any]] = []
         switch area {
-        case "date-reset-today", "date-reset-tomorrow", "date-reset-today-quiet", "date-reset-today-30d":
-            let quiet = area == "date-reset-today-quiet"
+        case "date-reset-confirmed-today":
+            try await waitDOM("window.modelPlanCockpit?.state() === 'ready' && !!document.querySelector('[data-role=quota-tape]') && !document.querySelector('.te-tape-announced')")
+            images.append(try await image("deck-date-reset-confirmed-today"))
+        case "date-reset-today", "date-reset-today-30d":
             let monthly = area == "date-reset-today-30d"
             let range = monthly ? "30d" : "7d"
             try await waitDOM("window.modelPlanCockpit?.state() === 'ready' && Date.now() === \(UInt64(now.timeIntervalSince1970 * 1000))")
@@ -735,18 +772,14 @@ extension G1SettingsJourneys {
                   const lane = mark.closest('.te-tape-lane');
                   const label = lane.querySelector('span');
                   const heading = document.querySelector('.te-quota-conclusion');
-                  if (\(quiet)) {
-                    const announced = heading?.querySelector('[data-announced]');
-                    const expected = '\(locale == "en-US" ? "announced reset Wed (unconfirmed)" : "官方公告 周三 重置（待确认）")';
-                    if (announced?.textContent !== expected || !heading.textContent.includes(label.textContent.trim()) ||
-                        heading.scrollWidth > heading.clientWidth || !tape.querySelector('.te-tape-reset')) return false;
-                  } else if (!heading?.querySelector('[data-role=deck-run-out]')?.textContent.includes('16:00')) return false;
-                  if (\(monthly) && !mark.querySelector('svg path')) return false;
-                  if (!\(quiet) && !\(monthly) && !tape.querySelector('.te-tape-empty-rail')) return false;
+                  const announced = heading?.querySelector('[data-announced]');
+                  const expected = '\(locale == "en-US" ? "announced reset Wed (unconfirmed)" : "官方公告 周三 重置（待确认）")';
+                  if (announced?.textContent !== expected || !heading.textContent.includes(label.textContent.trim()) ||
+                      heading.scrollWidth > heading.clientWidth || !tape.querySelector('.te-tape-reset')) return false;
                   const box = mark.getBoundingClientRect(), bounds = lane.getBoundingClientRect();
                   const line = tape.querySelector('.te-tape-now').getBoundingClientRect();
                   const day = new Date(Number(mark.dataset.tapeEvent));
-                  return day.getDate() === \(area == "date-reset-tomorrow" ? 31 : 30) &&
+                  return day.getDate() === 30 &&
                     box.left >= Math.max(line.right, label.getBoundingClientRect().right) && box.right <= bounds.right &&
                     box.top >= bounds.top && box.bottom <= bounds.bottom &&
                     document.querySelector('[data-act=tape-previous]')?.disabled === true &&
@@ -872,7 +905,19 @@ extension G1SettingsJourneys {
                     images.append(try await image("rows-end"))
                 }
             }
-        case "kiro-format-update", "kiro-format-no-updater", "kiro-kept", "unread-retired", "unread-retired-kept",
+        case "kiro-kept", "kiro-kept-no-updater", "parse-kept", "parse-kept-no-updater", "retired-kept":
+            try await press("key-sub-1")
+            let action = area == "retired-kept" ? "" : area.hasSuffix("-no-updater") ? "subscriptions" : "update"
+            try await waitDOM("""
+                (() => {
+                    const panel = document.querySelector('.te-lower');
+                    if (!panel?.querySelector('h2') || !panel.querySelector('p') || panel.querySelector('.te-badge, .te-muted')) return false;
+                    const buttons = panel.querySelectorAll('button');
+                    return '\(action)' ? buttons.length === 1 && buttons[0].dataset.act === '\(action)' : buttons.length === 0;
+                })()
+                """)
+            images.append(try await image("deck-" + area))
+        case "kiro-format-update", "kiro-format-no-updater", "unread-retired", "unread-retired-kept",
              "unread-keychain", "unread-network":
             try await press("key-sub-1")
             // The empty-state page also has a heading and a button, so Kiro waits for its own cause.

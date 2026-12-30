@@ -115,3 +115,13 @@ func TestDisplayEventsLocalDay(t *testing.T) {
 		})
 	}
 }
+
+func TestDisplayEventsConfirmedDateAtNoon(t *testing.T) {
+	start := time.Date(2026, time.December, 30, 0, 0, 0, 0, time.FixedZone("local", 8*3600))
+	notice := ResetEvent{RowID: "codex", Status: "confirmed", ExpiresAt: start.AddDate(0, 0, 2),
+		Schedule: &ResetSchedule{Precision: "date", From: start, Through: start.AddDate(0, 0, 1)}}
+	events := displayEvents("codex", Account{}, QuotaDisplay{}, []ResetEvent{notice}, start.Add(12*time.Hour), nil)
+	if len(events) != 0 {
+		t.Fatalf("confirmed date survives its moment: %+v", events)
+	}
+}
