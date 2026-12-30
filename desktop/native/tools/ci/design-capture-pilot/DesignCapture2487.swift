@@ -1196,6 +1196,17 @@ extension G1SettingsJourneys {
             @MainActor func js(_ script: String) async throws {
                 _ = try await web.callAsyncJavaScript(script + "; return true", arguments: [:], in: nil, contentWorld: .page)
             }
+            // WebKit requires a trusted key event for the controls on the glass.
+            @MainActor func pressOnGlass(_ selector: String) async throws {
+                window.makeFirstResponder(web)
+                try await js("document.querySelector('\(selector)').focus()")
+                for type in [NSEvent.EventType.keyDown, .keyUp] {
+                    let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                        characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+                    if type == .keyDown { web.keyDown(with: event) } else { web.keyUp(with: event) }
+                }
+            }
             // #3008: this scene runs against main's Models page and the entry view of #2855 (#2098). A wait that differs takes
             // the value of the view the page drew; only the entry view has a verdict. Drop the old values once #2855 is on main.
             let entry = "!!document.querySelector('[data-role=te-verdict]')"
@@ -1205,15 +1216,7 @@ extension G1SettingsJourneys {
             try await press("key-model-more")
             try await waitDOM("!!document.querySelector('[data-act=\"extra:5\"]')")
             images.append(try await image("deck-models-overflow"))
-            // The More list lives in WebKit, so send Return to its focused ninth model.
-            window.makeFirstResponder(web)
-            try await js("document.querySelector('[data-act=\"extra:5\"]').focus()")
-            for type in [NSEvent.EventType.keyDown, .keyUp] {
-                let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
-                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                    characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
-                if type == .keyDown { web.keyDown(with: event) } else { web.keyUp(with: event) }
-            }
+            try await pressOnGlass("[data-act=\"extra:5\"]")
             try await waitDOM("\(chart)?.querySelector(\(entry) ? 'g.lit .model-name' : 'g.focus .model-name')?.textContent.includes('Model 9')")
             images.append(try await image("deck-models-ninth-selected"))
             // Supply the display-only appearance flag to the synthetic page, without editing Settings.
@@ -1247,7 +1250,6 @@ extension G1SettingsJourneys {
             images.append(try await image("deck-models-compare-hover-preview"))
             try await js("\(used).dispatchEvent(new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' }))")
             try await waitDOM("!\(compare) && document.querySelector('.te-compare-head .te-badge')?.textContent.includes('MAX')")
-            images.append(try await image("deck-models-preview-restored"))
             try await press("key-model-1")
             try await js("\(used).dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))")
             try await waitDOM("!!\(compare)")
@@ -1275,7 +1277,7 @@ extension G1SettingsJourneys {
             try await js("\(peer).dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))")
             let close = locale == "en-US" ? "Similar" : "接近"
             try await waitDOM("\(compare)?.textContent.includes('Model 2') && document.querySelector('[data-role=comparison-value]')?.textContent === '\(close)'")
-            images.append(try await image("deck-models-compare-close"))
+            if !dark { images.append(try await image("deck-models-compare-close")) }
             fixture = try edgeData("models-unlisted", clock: clock)
             coordinator.refresh()
             try await waitDOM("!!document.querySelector('[data-role=te-model-key][title=Aurora]')")
@@ -1421,6 +1423,118 @@ extension G1SettingsJourneys {
                     column.querySelector('small')?.textContent.startsWith('\(vs)H · '))
                 """)
             images.append(try await image("deck-models-current-h-preview-xh"))
+            let sentence = locale == "en-US" ? "No current score. Its usage still counts." : "暂无当前评分，用量照常统计。"
+            let missingScore = "document.querySelector('[data-role=te-no-score]')?.textContent === '\(sentence)'"
+            fixture = try edgeData("models-unscored-levels", clock: clock)
+            coordinator.refresh()
+            try await waitDOM("document.querySelector('[data-act=model0]')?.title === 'Astra 6.2'")
+            try await press("key-model-1")
+            try await g1Wait("unscored levels ready for preview") {
+                mount.lastFrame?.currentTier?.rawValue == "M" && mount.input.knob.shown == .medium &&
+                mount.input.canUse(knob) && !deck.engineBusy
+            }
+            XCTAssertTrue(knob.accessibilityPerformIncrement())
+            try await waitDOM("document.querySelector('.te-dial-lamp.preview')?.dataset.level === 'H' && \(missingScore)")
+            images.append(try await image("deck-models-unscored-levels-turned"))
+            fixture = try edgeData("models-pending", clock: clock)
+            coordinator.refresh()
+            try await waitDOM("document.querySelector('[data-act=model0]')?.title === 'Astra 6.2'")
+            try await press("key-model-1")
+            try await waitDOM(missingScore)
+            images.append(try await image("deck-models-pending"))
+            if !dark {
+                try await press("key-page-models")
+                try await waitDOM("\(chart)?.dataset.view === 'wireframe' && document.querySelector('[data-role=te-undrawn] button')?.textContent === 'Astra 6.2'")
+                images.append(try await image("deck-models-undrawn-3d"))
+                try await press("key-page-models")
+                try await waitDOM("\(chart)?.dataset.view === 'ladder'")
+            }
+            try await pressOnGlass(".te-map-header [data-act=chart-more]")
+            let modelsTitle = locale == "en-US" ? "Models" : "模型"
+            try await waitDOM("document.querySelector('.te-lower h2')?.textContent === '\(modelsTitle)' && !!document.querySelector('[data-act=\"extra:4\"]')")
+            images.append(try await image("deck-models-undrawn-more"))
+            try await press("key-model-1")
+            try await waitDOM(missingScore)
+            // The cockpit wire omits lineage and former scores. Supply the publication fixtures directly
+            // to the bundled Models page inside the live Deck.
+            let scoreScene = String(decoding: try edgeOutput(["models-score-scene"]), as: UTF8.self)
+            @MainActor func renderScore(_ state: String, fixture: String = "models-pending", threeD: Bool = false) async throws {
+                let data = try JSONSerialization.jsonObject(with: edgeOutput([fixture, clock]))
+                _ = try await web.callAsyncJavaScript(scoreScene, arguments: [
+                    "data": data, "state": state, "locale": locale == "en-US" ? "en" : "zh-CN",
+                    "now": now.timeIntervalSince1970 * 1000, "threeD": threeD
+                ], in: nil, contentWorld: .page)
+            }
+            for state in ["successor", "earlier-score"] {
+                try await renderScore(state)
+                if state == "successor" {
+                    try await waitDOM("document.querySelector('.te-lower button[data-act^=\"chart-model:\"]')?.textContent === 'Astra 6.3'")
+                    images.append(try await image("deck-models-successor"))
+                } else {
+                    try await waitDOM("!!document.querySelector('.te-earlier-scores [stroke-dasharray]') && document.querySelector('.te-lower').textContent.includes('2026-10-01')")
+                    images.append(try await image("deck-models-earlier-score"))
+                }
+            }
+            let overflow = """
+                ((row, total) => {
+                  if (!row) return false;
+                  const visible = row.querySelectorAll('span:not([hidden])').length;
+                  const more = row.querySelector('[data-act=chart-more]');
+                  return visible > 0 && visible < total && !more.hidden &&
+                    more.textContent === '+' + (total - visible) && row.scrollWidth <= row.clientWidth;
+                })
+                """
+            let many = "document.querySelector('.te-earlier-scores')"
+            let undrawn = "document.querySelector('[data-role=te-undrawn]')"
+            fixture = try edgeData("models-earlier-scores-many", clock: clock)
+            coordinator.refresh()
+            try await waitDOM("document.querySelector('[data-act=model1]')?.title === 'Sol 6.1'")
+            try await renderScore("earlier-scores-many", fixture: "models-earlier-scores-many")
+            try await waitDOM("\(chart)?.dataset.view === 'ladder' && \(undrawn)?.textContent.includes('Aurora') && \(overflow)(\(many), 4)")
+            images.append(try await image("deck-models-earlier-scores-many"))
+            try await renderScore("earlier-scores-many", fixture: "models-earlier-scores-many", threeD: true)
+            try await waitDOM("\(chart)?.dataset.view === 'wireframe' && \(undrawn)?.textContent.includes('Aurora') && \(overflow)(\(many), 4)")
+            images.append(try await image("deck-models-earlier-scores-many-3d"))
+            fixture = try edgeData("models-pending", clock: clock)
+            coordinator.refresh()
+            try await waitDOM("document.querySelector('[data-act=model1]')?.title === 'Astra 6.3'")
+            try await press("key-sub-1")
+            try await waitDOM("document.querySelector('[data-role=te-subscription][aria-pressed=true]') !== null")
+            try await renderScore("earlier-score-history-offer")
+            try await waitDOM("""
+                (() => {
+                  const offer = document.querySelector('.te-top .te-focused-consent');
+                  return !!offer?.querySelector('[data-act=subscriptions]') && !!\(many) &&
+                    offer.nextElementSibling === \(many) && offer.parentElement.scrollHeight <= offer.parentElement.clientHeight;
+                })()
+                """)
+            images.append(try await image("deck-models-earlier-score-history-offer"))
+            try await renderScore("undrawn-history-offer", fixture: "models-earlier-scores-many")
+            try await waitDOM("""
+                !!\(undrawn) && !!\(many) && !!document.querySelector('.te-top .te-focused-consent') &&
+                \(chart)?.getBoundingClientRect().height === 116 && \(chart)?.getScreenCTM().a === 1
+                """)
+            images.append(try await image("deck-models-undrawn-history-offer"))
+            // The injected page bypasses the Deck's cached HTML. Invalidate both halves before the next live render.
+            try await js("delete document.querySelector('.te-top').dataset.html; delete document.querySelector('.te-lower').dataset.html")
+            try await press("key-all")
+            fixture = try edgeData("models-undrawn-overflow", clock: clock)
+            coordinator.refresh()
+            try await waitDOM("\(chart)?.dataset.view === 'ladder' && \(overflow)(\(undrawn), 6) && \(missingScore)")
+            images.append(try await image("deck-models-undrawn-overflow"))
+            try await press("key-page-models")
+            try await waitDOM("\(chart)?.dataset.view === 'wireframe' && \(overflow)(\(undrawn), 6) && \(missingScore)")
+            images.append(try await image("deck-models-undrawn-overflow-3d"))
+            fixture = try edgeData("models-no-speed-unscored", clock: clock)
+            coordinator.refresh()
+            let noSpeed = locale == "en-US" ? "○ no speed" : "○ 无速度"
+            try await waitDOM("""
+                \(chart)?.dataset.view === 'wireframe' &&
+                document.querySelector('[data-role=te-entry-note]')?.textContent === '\(noSpeed)' &&
+                !!document.querySelector('.te-screen-title[data-wrap-legend] .te-map-header > small') &&
+                !!document.querySelector('[data-role=te-model-count]') && \(missingScore)
+                """)
+            images.append(try await image("deck-models-no-speed-unscored-3d"))
         case "models-off-dock":
             try await press("key-page-models")
             let knob = try XCTUnwrap(mount.input.parts["knob"])
