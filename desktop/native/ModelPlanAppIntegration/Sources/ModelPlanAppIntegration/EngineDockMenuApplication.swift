@@ -2051,6 +2051,7 @@ struct StatusNoticePresentation {
             guard let self, let window = self.status?.button?.window, self.menuBarDisplay(of: window.frame) == nil else { return nil }
             return window
         }
+        environment.markDisplay = { [weak self] in self?.menuBarDisplay(of: $0)?.frame }
         environment.visibleFrame = { display in
             (NSScreen.screens.first { screen in display.map { screen.frame == $0 } ?? false } ?? NSScreen.main)?.visibleFrame
         }

@@ -81,6 +81,34 @@ import XCTest
         XCTAssertEqual(panel.frame, CGRect(x: 1030, y: 528, width: 368, height: 424))
     }
 
+    /// The entry named no display because the mark had no place yet; the mark then appears on the second one.
+    func testGlanceOpensOnTheDisplayWhereTheMarkAppears() {
+        let glance = glance(), first = visibleArea
+        defer { glance.closeAtOnce() }
+        let left = StatusItemAnchor.Display(frame: CGRect(x: 0, y: 0, width: 1512, height: 982), visibleFrame: first)
+        let right = StatusItemAnchor.Display(frame: CGRect(x: 1512, y: 0, width: 1920, height: 1080),
+                                             visibleFrame: CGRect(x: 1512, y: 0, width: 1920, height: 1050))
+        let mark = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
+        mark.isReleasedWhenClosed = false
+        var place = CGRect.zero
+        glance.environment.unplacedMarkWindow = { place.isEmpty ? mark : nil }
+        glance.environment.anchor = { _, display in
+            EngineDockMenuApplication.glanceMarkAnchor(click: nil, reported: place, display: display,
+                                                       displays: [left, right], menuHeight: 24)
+        }
+        glance.environment.markDisplay = {
+            StatusItemAnchor.menuBarDisplay(of: $0, displays: [left, right], menuHeight: 24)?.frame
+        }
+        glance.environment.visibleFrame = { $0 == right.frame ? right.visibleFrame : first }
+        glance.show(origin: .mark, offersDeck: false, display: nil)
+        place = CGRect(x: 2800, y: 1055, width: 28, height: 24)
+        NotificationCenter.default.post(name: NSWindow.didMoveNotification, object: mark)
+        XCTAssertEqual(glance.placement?.frame, CGRect(x: 2630, y: 620, width: 368, height: 424))
+        glance.closeAtOnce()
+        glance.show(origin: .mark, offersDeck: false, display: nil)
+        XCTAssertEqual(glance.placement?.frame, CGRect(x: 2630, y: 620, width: 368, height: 424), "also when the mark stands there at once")
+    }
+
     func testClosingGlanceStopsWaitingForTheMark() throws {
         let (glance, mark) = parkedGlance()
         let panel = try XCTUnwrap(glance.panel)

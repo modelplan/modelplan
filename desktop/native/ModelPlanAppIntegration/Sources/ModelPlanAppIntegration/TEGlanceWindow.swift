@@ -108,6 +108,8 @@ extension TEGlanceContent {
         var anchor: @MainActor (TEEntryOrigin, CGRect?) -> CGRect? = { _, _ in nil }
         /// The window to watch while the menu bar has yet to place the mark.
         var unplacedMarkWindow: @MainActor () -> NSWindow? = { nil }
+        /// The display whose menu bar holds this rect of the mark (nil: none does).
+        var markDisplay: @MainActor (CGRect) -> CGRect? = { _ in nil }
         /// The usable area of `display` (nil display: the main one).
         var visibleFrame: @MainActor (CGRect?) -> CGRect? = { _ in nil }
         /// A press on the menu-bar mark is the mark's own click (routed as `markClick`), never a click-away.
@@ -185,8 +187,8 @@ extension TEGlanceContent {
     func show(origin: TEEntryOrigin, offersDeck: Bool, display: CGRect?) {
         anchorWatch = nil
         self.offersDeck = offersDeck
-        let visible = environment.visibleFrame(display) ?? .zero
         let anchor = environment.anchor(origin, display)
+        let visible = visibleArea(display, holding: anchor) ?? .zero
         guard let place = TEGlanceGeometry.place(origin: origin, anchor: anchor, visible: visible) else { return }
         let waitingWindow = anchor == nil ? environment.unplacedMarkWindow() : nil
         let panel = self.panel ?? makePanel()
@@ -222,6 +224,10 @@ extension TEGlanceContent {
             MainActor.assumeIsolated { self?.grow(ticket) }
         }
     }
+    /// An entry that could not name its display takes the one the mark stands on.
+    private func visibleArea(_ display: CGRect?, holding anchor: CGRect?) -> CGRect? {
+        environment.visibleFrame(display ?? anchor.flatMap { environment.markDisplay($0) })
+    }
     private func watchAnchor(in window: NSWindow, origin: TEEntryOrigin, display: CGRect?) {
         let watch = AnchorWatch()
         anchorWatch = watch
@@ -246,7 +252,7 @@ extension TEGlanceContent {
         let anchor = environment.anchor(origin, display)
         guard anchor != nil || environment.unplacedMarkWindow() == nil else { return }
         anchorWatch = nil
-        guard let anchor, let visible = environment.visibleFrame(display),
+        guard let anchor, let visible = visibleArea(display, holding: anchor),
               let place = TEGlanceGeometry.place(origin: origin, anchor: anchor, visible: visible),
               place != placement else { return }
         placement = place
