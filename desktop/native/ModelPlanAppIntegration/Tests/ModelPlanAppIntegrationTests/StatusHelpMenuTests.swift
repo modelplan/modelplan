@@ -140,81 +140,92 @@ import ModelPlanInstruments
             ("en", "en", "Right-click the menu bar icon to show or hide the Quota Bar."),
             ("zh-CN", "zh", "右键点菜单栏图标，可显示或隐藏额度条。")
         ] {
-            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            defer { try? FileManager.default.removeItem(at: root) }
-            let store = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: [locale])
-            // The app shows the Quota Bar only after the first run, and the Help map is admitted only then.
-            _ = try await store.update { $0.showDock = true; $0.dockEdge = .left; $0.onboarding.next(in: .task65) }
-            let app = EngineRowsEntry.make(
-                configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
-                    applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
-                settingsStore: store, createsNativePanels: true, cockpitEntryEnabled: false, activateSettings: {})
-            await app.prepare()
-            app.installStatusItem()
-            app.allowDockPresentation()
-            app.renderMenu()
             do {
-                let dock = app.composition.dock
-                try await g1Wait("the expanded Quota Bar") {
-                    dock.currentDockHelpSurface?.visible == true
-                }
-                let target = try XCTUnwrap(dock.currentDockHelpSurface?.mapAnchors.first)
-                let screen = try XCTUnwrap(NSScreen.screens.first { $0.visibleFrame.intersects(target.rect) })
-                let frame = parkedFrame ?? menuBarFrame(on: screen)
-                app.statusButtonFrameForTesting = frame
-                let diagnostic = "locale=\(locale) frame=\(frame) screens=\(NSScreen.screens.map(\.frame))"
-                let status = try XCTUnwrap(app.liveStatusMenu)
-                XCTAssertEqual(status.item(withTitle: locale == "en" ? "Show Quota Bar" : "显示额度条")?.state, .on)
-                let menu = dock.menu()
-                let help = try XCTUnwrap(menu.item(withTitle: locale == "en" ? "Help…" : "帮助…"))
-                XCTAssertTrue(help.isEnabled)
-                menu.performActionForItem(at: menu.index(of: help))
-                try await g1Wait("the requested Help map") { dock.helpMapHold }
-                let panel = try XCTUnwrap(app.helpPanelForChecks, "Missing Help panel for \(locale)")
-                XCTAssertTrue(panel.isVisible)
-                let layer = try XCTUnwrap(panel.contentView as? HelpUILayerView)
-                let input = try XCTUnwrap(layer.input, diagnostic)
-                let presentation = try XCTUnwrap(layer.presentation, diagnostic)
-                let bounds = CGRect(origin: .zero, size: screen.frame.size)
-                XCTAssertEqual(panel.frame, screen.frame, diagnostic)
-                XCTAssertEqual(input.viewport, bounds.size, diagnostic)
-                XCTAssertTrue(bounds.contains(try XCTUnwrap(presentation.mapHeader)), diagnostic)
-                XCTAssertTrue(presentation.unresolvedMapIDs.isEmpty, diagnostic)
-                XCTAssertFalse(presentation.mapLabels.isEmpty, diagnostic)
-                XCTAssertEqual(Set(presentation.mapLabels.map(\.anchorID)), Set(input.anchors.map(\.id)), diagnostic)
-                for label in presentation.mapLabels {
-                    XCTAssertTrue(bounds.contains(label.frame), diagnostic)
-                    XCTAssertTrue(label.leader.allSatisfy { bounds.contains($0) }, diagnostic)
-                }
-                let anchor = input.anchors.first { $0.id == "status.menu" }
-                let label = presentation.mapLabels.first { $0.anchorID == "status.menu" }
-                if parkedFrame == nil {
-                    let local = CGRect(x: frame.minX - screen.frame.minX, y: screen.frame.maxY - frame.maxY,
-                                       width: frame.width, height: frame.height)
-                    XCTAssertEqual(try XCTUnwrap(anchor, diagnostic).rect, local)
-                    XCTAssertEqual(try XCTUnwrap(label, diagnostic).text, caption)
-                } else {
-                    XCTAssertNil(anchor, diagnostic)
-                    XCTAssertNil(label, diagnostic)
-                }
-                if let output {
-                    // The transparent panel can lack a WindowServer visibility flag. Capture its
-                    // live view while the verified presentation is still installed.
-                    layer.layoutSubtreeIfNeeded()
-                    layer.displayIfNeeded()
-                    let bitmap = try XCTUnwrap(layer.bitmapImageRepForCachingDisplay(in: layer.bounds))
-                    layer.cacheDisplay(in: layer.bounds, to: bitmap)
-                    let image = try XCTUnwrap(bitmap.cgImage)
-                    try DesignCapture3051.writePNG(image, to: output.appendingPathComponent("help-map-menu-bar-\(suffix).png"))
-                }
+                try await checkMenuBarCaption(locale: locale, suffix: suffix, caption: caption,
+                                              output: output, parkedFrame: parkedFrame)
             } catch {
-                app.removeStatusItem()
-                await app.prepareForTermination()
-                throw error
+                guard output != nil else { throw error }
+                XCTFail("help-map-menu-bar-\(suffix).png: \(error)")
             }
+        }
+    }
+
+    private static func checkMenuBarCaption(locale: String, suffix: String, caption: String,
+                                            output: URL?, parkedFrame: CGRect?) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: [locale])
+        // The app shows the Quota Bar only after the first run, and the Help map is admitted only then.
+        _ = try await store.update { $0.showDock = true; $0.dockEdge = .left; $0.onboarding.next(in: .task65) }
+        let app = EngineRowsEntry.make(
+            configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
+                applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
+            settingsStore: store, createsNativePanels: true, cockpitEntryEnabled: false, activateSettings: {})
+        await app.prepare()
+        app.installStatusItem()
+        app.allowDockPresentation()
+        app.renderMenu()
+        do {
+            let dock = app.composition.dock
+            try await g1Wait("the expanded Quota Bar") {
+                dock.currentDockHelpSurface?.visible == true
+            }
+            let target = try XCTUnwrap(dock.currentDockHelpSurface?.mapAnchors.first)
+            let screen = try XCTUnwrap(NSScreen.screens.first { $0.visibleFrame.intersects(target.rect) })
+            let frame = parkedFrame ?? menuBarFrame(on: screen)
+            app.statusButtonFrameForTesting = frame
+            let diagnostic = "locale=\(locale) frame=\(frame) screens=\(NSScreen.screens.map(\.frame))"
+            let status = try XCTUnwrap(app.liveStatusMenu)
+            XCTAssertEqual(status.item(withTitle: locale == "en" ? "Show Quota Bar" : "显示额度条")?.state, .on)
+            let menu = dock.menu()
+            let help = try XCTUnwrap(menu.item(withTitle: locale == "en" ? "Help…" : "帮助…"))
+            XCTAssertTrue(help.isEnabled)
+            menu.performActionForItem(at: menu.index(of: help))
+            try await g1Wait("the requested Help map") { dock.helpMapHold }
+            let panel = try XCTUnwrap(app.helpPanelForChecks, "Missing Help panel for \(locale)")
+            XCTAssertTrue(panel.isVisible)
+            let layer = try XCTUnwrap(panel.contentView as? HelpUILayerView)
+            let input = try XCTUnwrap(layer.input, diagnostic)
+            let presentation = try XCTUnwrap(layer.presentation, diagnostic)
+            let bounds = CGRect(origin: .zero, size: screen.frame.size)
+            XCTAssertEqual(panel.frame, screen.frame, diagnostic)
+            XCTAssertEqual(input.viewport, bounds.size, diagnostic)
+            XCTAssertTrue(bounds.contains(try XCTUnwrap(presentation.mapHeader)), diagnostic)
+            XCTAssertTrue(presentation.unresolvedMapIDs.isEmpty, diagnostic)
+            XCTAssertFalse(presentation.mapLabels.isEmpty, diagnostic)
+            XCTAssertEqual(Set(presentation.mapLabels.map(\.anchorID)), Set(input.anchors.map(\.id)), diagnostic)
+            for label in presentation.mapLabels {
+                XCTAssertTrue(bounds.contains(label.frame), diagnostic)
+                XCTAssertTrue(label.leader.allSatisfy { bounds.contains($0) }, diagnostic)
+            }
+            let anchor = input.anchors.first { $0.id == "status.menu" }
+            let label = presentation.mapLabels.first { $0.anchorID == "status.menu" }
+            if parkedFrame == nil {
+                let local = CGRect(x: frame.minX - screen.frame.minX, y: screen.frame.maxY - frame.maxY,
+                                   width: frame.width, height: frame.height)
+                XCTAssertEqual(try XCTUnwrap(anchor, diagnostic).rect, local)
+                XCTAssertEqual(try XCTUnwrap(label, diagnostic).text, caption)
+            } else {
+                XCTAssertNil(anchor, diagnostic)
+                XCTAssertNil(label, diagnostic)
+            }
+            if let output {
+                // The transparent panel can lack a WindowServer visibility flag. Capture its
+                // live view while the verified presentation is still installed.
+                layer.layoutSubtreeIfNeeded()
+                layer.displayIfNeeded()
+                let bitmap = try XCTUnwrap(layer.bitmapImageRepForCachingDisplay(in: layer.bounds))
+                layer.cacheDisplay(in: layer.bounds, to: bitmap)
+                let image = try XCTUnwrap(bitmap.cgImage)
+                try DesignCapture3051.writePNG(image, to: output.appendingPathComponent("help-map-menu-bar-\(suffix).png"))
+            }
+        } catch {
             app.removeStatusItem()
             await app.prepareForTermination()
+            throw error
         }
+        app.removeStatusItem()
+        await app.prepareForTermination()
     }
 
     /// G3-12 (owner: Help missing or inactive). Help is chosen from the menu bar while the

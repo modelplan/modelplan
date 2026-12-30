@@ -54,11 +54,17 @@ import ModelPlanDock
     static func checkedRows(_ menu: NSMenu, surface: SurfaceMenu, language: SettingsLanguage,
                             disabled: Set<SurfaceMenu.Key> = [], tick: SurfaceMenu.Key? = nil) throws -> String {
         let chinese = language == .chinese
-        let ordinary = surface.keys.filter { $0 != .recovery && $0 != .refresh }
-        let table = try XCTUnwrap(rows.first { $0.0.keys == ordinary })
+        // The recovery block owns its trailing separator. The ordinary menu has
+        // two separators of its own, and an update may add another at the top.
+        var ordinary = surface.keys
+        if case .status(let update, let recovery, _) = surface, recovery != nil {
+            ordinary = SurfaceMenu.status(hasUpdate: update).keys
+        }
+        let table = try XCTUnwrap(rows.first { $0.0.keys == ordinary }, "Unlisted menu keys: \(ordinary)")
         var expected = chinese ? table.2 : table.1
-        if case .status(_, let recovery?, _) = surface {
-            expected = [recovery.value(language), chinese ? "刷新" : "Refresh", "—"] + expected
+        if case .status(let update, let recovery?, _) = surface {
+            let prefix = [recovery.value(language), chinese ? "刷新" : "Refresh", "—"]
+            expected.insert(contentsOf: prefix, at: update ? 2 : 0)
         }
         XCTAssertEqual(menu.items.map { $0.isSeparatorItem ? "—" : $0.title }, expected)
         for (key, item) in zip(surface.keys, menu.items) where key != .separator {
@@ -85,6 +91,19 @@ import ModelPlanDock
             let children = item.submenu.map { text($0, indent: indent + "  ") } ?? ""
             return "\(indent)\(tick) [\(state)] \(item.title)\n" + children
         }.joined()
+    }
+
+    func testPausedStatusMatchesTheBilingualMenuTable() throws {
+        let surface = SurfaceMenu.status(hasUpdate: false, recovery: EngineRowsText.paused)
+        let disabled: Set<SurfaceMenu.Key> = [.recovery, .refresh, .openDeck, .openGlance, .settings, .help]
+        for language in [SettingsLanguage.english, .chinese] {
+            let component = DockSliverMenu(labels: [:], handlers: [:])
+            component.replace(with: surface.items(language: language, actions: [
+                .showQuotaBar: {}, .about: {}, .feedback: {}
+            ], checked: [.showQuotaBar: true]))
+            _ = try Self.checkedRows(component.menu, surface: surface, language: language,
+                                     disabled: disabled, tick: .showQuotaBar)
+        }
     }
 
     func testSizeMenuItemsCarryStableAccessibilityIdentifiers() throws {
