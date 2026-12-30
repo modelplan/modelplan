@@ -253,7 +253,7 @@ import WebKit
         input.clear()
         lastFrame = nil
         tourOverlay.tour = nil
-        controls.legends = []
+        controls.printed = nil
         controls.range = nil
         controls.paintRangePreview(nil, lever: 0, reduceMotion: true)
         controls.clearAlertPulse()
@@ -267,7 +267,7 @@ import WebKit
         let previous = lastFrame
         if let previous, previous.context != frame.context || previous.viewRevision != frame.viewRevision {
             input.clear()
-            controls.legends = []
+            controls.printed = nil
         }
         if frame.tour != previous?.tour || frame.currentLevel != previous?.currentLevel || frame.previewLevel != previous?.previewLevel ||
             frame.recommendedTier != previous?.recommendedTier || frame.fallbackTier != previous?.fallbackTier ||
@@ -275,7 +275,7 @@ import WebKit
         knobLearned = knobLearned || frame.previewLevel != nil
         lastFrame = frame
         tourOverlay.tour = frame.tour
-        if let legends = frame.legends { controls.legends = legends }
+        if let legends = frame.legends { controls.printed = legends }
         controls.currentTier = frame.currentTier
         controls.disabled = Set(frame.disabled.map(\.partId))
         controls.recommendedTier = controls.disabled.contains("knob") ? nil : frame.recommendedTier
@@ -332,7 +332,13 @@ private final class RangePreviewMark: NSView {
 @MainActor final class TEControlLayer: NSView {
     var surface: ShellLayout.Surface?
     var bundle: VerifiedCockpitBundle?
-    var legends: [HardwareLegend] = [] { didSet { if legends != oldValue { needsDisplay = true } } }
+    /// The print of the page's frames. Nil before the first one and after a clear.
+    var printed: [HardwareLegend]? { didSet { if printed != oldValue { needsDisplay = true } } }
+    /// Without a print from the page, only the keys whose word depends on no account and no reading carry one.
+    var legends: [HardwareLegend] {
+        get { printed ?? (presentation?.locale == .zhCN ? HardwareFixedLegends.zhCN : HardwareFixedLegends.en) }
+        set { printed = newValue }
+    }
     var recommendedTier: HardwareTier? { didSet { if recommendedTier != oldValue { needsDisplay = true } } }
     var disabled = Set<String>() { didSet { if disabled != oldValue { needsDisplay = true } } }
     var range: Int? { didSet { if range != oldValue { needsDisplay = true } } }

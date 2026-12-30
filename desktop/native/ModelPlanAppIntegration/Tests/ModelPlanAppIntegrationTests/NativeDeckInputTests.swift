@@ -318,7 +318,7 @@ extension NativeDeckInputTests {
             XCTAssertNil(deck.controls.range)
             XCTAssertNil(deck.controls.currentTier)
             XCTAssertNil(deck.controls.recommendedTier)
-            XCTAssertTrue(deck.controls.legends.isEmpty)
+            XCTAssertEqual(Set(deck.controls.legends.map(\.partId)), Self.fixedKeys)
             deck.input.begin(key, at: .zero)
             deck.input.end(key, at: .zero)
             XCTAssertFalse(key.accessibilityPerformPress())
@@ -1073,6 +1073,145 @@ extension NativeDeckInputTests {
         return { x, y in
             let offset = y * rowBytes + x * 4
             return data[offset..<offset + 4].map(Int.init)
+        }
+    }
+}
+
+/// #4268: the keys whose word depends on no account and no reading carry it without a frame of the page.
+extension NativeDeckInputTests {
+    private static let fixedKeys: Set<String> = ["key-close", "key-all", "key-next", "key-alert",
+                                                 "key-page-quota", "key-page-usage", "key-page-where", "key-page-models"]
+
+    /// The legends of the page's own first frame. te-fixed-keys.spec.mjs holds this file to the page.
+    private func firstPageLegends(_ locale: CockpitAppearance.Locale) throws -> [HardwareLegend] {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../tests/cockpit/deck-first-frame-legends.json").standardizedFileURL
+        let recorded = try JSONDecoder().decode([String: [HardwareLegend]].self, from: Data(contentsOf: file))
+        return try XCTUnwrap(recorded[locale.rawValue])
+    }
+
+    private func appearance(_ locale: CockpitAppearance.Locale, dark: Bool = false) -> CockpitAppearance {
+        .init(theme: dark ? .night : .day, locale: locale, profile: .full, skin: dark ? .teBlack : .teSilver)
+    }
+
+    private func names(_ legends: [HardwareLegend]) -> [String: String] {
+        Dictionary(uniqueKeysWithValues: legends.map { ($0.partId, ($0.text ?? "") + "|" + ($0.icon ?? "")) })
+    }
+
+    private func fixedNames(_ locale: CockpitAppearance.Locale) throws -> [String: String] {
+        names(try firstPageLegends(locale).filter { Self.fixedKeys.contains($0.partId) })
+    }
+
+    /// The pixels the control layer draws inside each fixed key.
+    private func fixedKeyPixels(_ deck: NativeDeckMount) throws -> [String: [UInt8]] {
+        let scale = 2
+        let width = Int(deck.surfaceBounds.width) * scale, height = Int(deck.surfaceBounds.height) * scale
+        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: CGFloat(scale), y: -CGFloat(scale))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        deck.controls.draw(deck.surfaceBounds)
+        NSGraphicsContext.restoreGraphicsState()
+        let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        var keys = [String: [UInt8]]()
+        for part in deck.surface.parts where Self.fixedKeys.contains(part.id) {
+            let left = Int(part.rect.x) * scale, right = Int(part.rect.x + part.rect.w) * scale
+            var bytes = [UInt8]()
+            for y in Int(part.rect.y) * scale..<Int(part.rect.y + part.rect.h) * scale {
+                for index in (y * width + left) * 4..<(y * width + right) * 4 { bytes.append(pixels[index]) }
+            }
+            keys[part.id] = bytes
+        }
+        return keys
+    }
+
+    func testFixedNamesStandBeforeTheFirstFrameAndMatchThePage() throws {
+        _ = NSApplication.shared
+        for locale in [CockpitAppearance.Locale.en, .zhCN] {
+            let expected = try fixedNames(locale)
+            XCTAssertEqual(Set(expected.keys), Self.fixedKeys)
+            for dark in [false, true] {
+                let deck = try NativeDeckMount(appearance: appearance(locale, dark: dark))
+                XCTAssertNil(deck.lastFrame)
+                // Equal as a whole: no subscription, model or range word stands beside the fixed names.
+                XCTAssertEqual(names(deck.controls.legends), expected)
+            }
+        }
+    }
+
+    func testClearLeavesOnlyTheFixedNamesInEveryOrder() throws {
+        _ = NSApplication.shared
+        for locale in [CockpitAppearance.Locale.en, .zhCN] {
+            let expected = try fixedNames(locale)
+            let deck = try NativeDeckMount(appearance: appearance(locale))
+            func apply(_ context: String, legends: [HardwareLegend]?) {
+                deck.apply(.init(context: context, viewRevision: 1, lamps: [.init(partId: "key-sub-1-lamp", state: .orange)],
+                                 disabled: [], legends: legends, currentTier: .h, recommendedTier: .m, sliderPosition: 2,
+                                 a11ySummary: "Account"))
+            }
+            var account = try firstPageLegends(locale).filter { !$0.partId.hasPrefix("key-sub-") }
+            account += [
+                .init(partId: "key-sub-1", text: "1", icon: "openai"), .init(partId: "key-sub-2", text: "2", detail: "Ac"),
+                .init(partId: "key-model-1", text: "Synthetic Model", detail: "H", recommended: true),
+                .init(partId: "key-model-more", text: "More", detail: "+2")]
+            // A clear before any frame, after one, and twice.
+            deck.clear()
+            XCTAssertEqual(names(deck.controls.legends), expected)
+            apply("first", legends: account)
+            XCTAssertEqual(deck.controls.legends, account)
+            deck.clear()
+            deck.clear()
+            XCTAssertNil(deck.lastFrame)
+            XCTAssertEqual(names(deck.controls.legends), expected)
+            // A view without a print of its own never shows the print of the view before it.
+            apply("second", legends: account)
+            apply("third", legends: nil)
+            XCTAssertEqual(names(deck.controls.legends), expected)
+            // A page that prints nothing is obeyed.
+            apply("third", legends: [])
+            XCTAssertTrue(deck.controls.legends.isEmpty)
+        }
+    }
+
+    func testLanguageAndFinishFollowThePresentationBeforeTheFirstFrame() throws {
+        _ = NSApplication.shared
+        let deck = try NativeDeckMount(appearance: appearance(.en))
+        let silver = try fixedKeyPixels(deck)
+        deck.update(appearance(.zhCN))
+        XCTAssertEqual(names(deck.controls.legends), try fixedNames(.zhCN))
+        deck.update(appearance(.en, dark: true))
+        XCTAssertEqual(names(deck.controls.legends), try fixedNames(.en))
+        let black = try fixedKeyPixels(deck)
+        let opened = try NativeDeckMount(appearance: appearance(.en, dark: true))
+        XCTAssertTrue(try fixedKeyPixels(opened) == black)
+        for id in Self.fixedKeys { XCTAssertTrue(silver[id] != black[id], id) }
+        // The same after a clear, when the language changes while the page is away.
+        deck.apply(.init(context: "first", viewRevision: 1, lamps: [], disabled: [],
+                         legends: try firstPageLegends(.en), a11ySummary: ""))
+        deck.clear()
+        deck.update(appearance(.zhCN, dark: true))
+        XCTAssertEqual(names(deck.controls.legends), try fixedNames(.zhCN))
+        XCTAssertTrue(deck.input.parts.values.allSatisfy { !$0.enabled && !$0.isAccessibilityEnabled() })
+    }
+
+    func testTheFirstFrameTakesTheFixedKeysOverWithoutMovingThem() throws {
+        _ = NSApplication.shared
+        for locale in [CockpitAppearance.Locale.en, .zhCN] {
+            for dark in [false, true] {
+                let deck = try NativeDeckMount(appearance: appearance(locale, dark: dark))
+                let before = try fixedKeyPixels(deck)
+                XCTAssertEqual(Set(before.keys), Self.fixedKeys)
+                for (id, pixels) in before { XCTAssertTrue(pixels.contains { $0 != 0 }, "\(id) is blank") }
+                deck.apply(.init(context: "first", viewRevision: 1, lamps: [], disabled: [],
+                                 legends: try firstPageLegends(locale), a11ySummary: ""))
+                let after = try fixedKeyPixels(deck)
+                for id in Self.fixedKeys { XCTAssertTrue(before[id] == after[id], "\(id) \(locale) dark=\(dark)") }
+                deck.clear()
+                XCTAssertTrue(try fixedKeyPixels(deck) == before)
+            }
         }
     }
 }

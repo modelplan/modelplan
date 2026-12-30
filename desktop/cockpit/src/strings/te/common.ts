@@ -119,6 +119,25 @@ export const teShellKeyWords = {
   'zh-CN': { next: '翻页', where: '去向' },
 } as const;
 
+const fixedKeys = (locale: keyof typeof teCopy) => {
+  const page = tePageNames[locale];
+  return {
+    'key-close': { text: teCopy[locale].close, icon: 'close' },
+    'key-all': { text: teCopy[locale].all },
+    'key-next': { text: teShellKeyWords[locale].next, icon: 'next' },
+    'key-alert': { text: teCopy[locale].alerts, icon: 'alert' },
+    'key-page-quota': { text: page[0], icon: 'quota' },
+    'key-page-usage': { text: page[1], icon: 'usage' },
+    'key-page-where': { text: teShellKeyWords[locale].where, icon: 'where' },
+    'key-page-models': { text: page[3], icon: 'models' },
+  } as const;
+};
+/**
+ * The print of the Deck keys that say the same for every account and reading. The page prints it from here, and
+ * generate-fixed-keys.mjs writes it for the native Deck, which shows it until the page's first frame.
+ */
+export const teFixedKeys = { en: fixedKeys('en'), 'zh-CN': fixedKeys('zh-CN') };
+
 export const teRangeNames = {
   en: { today: 'Today', '7d': '7 days', '30d': '30 days' },
   'zh-CN': { today: '今天', '7d': '7天', '30d': '30天' },

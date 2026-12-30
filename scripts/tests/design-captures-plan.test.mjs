@@ -90,7 +90,9 @@ test("#4230 captures both Deck windows from release, with a timing record even f
   assert.equal(result.error, undefined);
   const [scene] = result.scenarios;
   assert.equal(scene.npmBuild, true);
-  assert.deepEqual(scene.outputs, ["frames.json"]);
+  // #4268: the Deck before the page's first frame, in both finishes and languages.
+  assert.deepEqual(scene.outputs, ["frames.json", "names-silver-en.png", "names-silver-zh-CN.png",
+    "names-black-en.png", "names-black-zh-CN.png"]);
   const swift = fs.readFileSync(new URL("../../" + scene.harnessFiles[0], import.meta.url), "utf8");
   assert.ok(swift.includes(`func ${scene.filter.split("/")[1]}()`));
   assert.match(swift, /\[0, 16, 33, 66, 100, 200, 400\]/);

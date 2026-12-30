@@ -149,3 +149,20 @@ test('#2014 the slow factor for review recordings is off by default and applied 
   assert.match(geometry[2], /^static func progress\(.*slow: Double = 1\) -> CGFloat \{$/);
   assert.equal(geometry[3], 'let length = duration(opening: opening, from: from, reduceMotion: reduceMotion, slow: slow)');
 });
+
+test('#4268 the native Deck holds the fixed key names of the page’s first frame, and no other word', () => {
+  // browser/te-fixed-keys.spec.mjs holds this record to the page.
+  const recorded = JSON.parse(readFileSync(new URL('../deck-first-frame-legends.json', import.meta.url), 'utf8'));
+  const swift = native('ModelPlanTEShell/Sources/ModelPlanShellInterface/HardwareFixedLegends.generated.swift');
+  for (const [locale, name] of [['en', 'en'], ['zh-CN', 'zhCN']]) {
+    const rows = swift.split(`let ${name}: [HardwareLegend] = [\n`)[1].split('\n  ]')[0].split('\n').map(line => {
+      const [, partId, text, icon] = line.match(/^    \.init\(partId: "([^"]*)", text: "([^"]*)"(?:, icon: "([^"]*)")?\),$/);
+      return { partId, text, ...(icon ? { icon } : {}) };
+    });
+    // Every other print comes from an account, a reading or its order, or belongs to the range the user chose.
+    const fixed = recorded[locale].filter(({ partId }) => !/^key-(sub|model|range)-/.test(partId));
+    const byPart = (a, b) => a.partId.localeCompare(b.partId);
+    assert.equal(fixed.length, 8);
+    assert.deepEqual(rows.sort(byPart), fixed.sort(byPart), locale);
+  }
+});
