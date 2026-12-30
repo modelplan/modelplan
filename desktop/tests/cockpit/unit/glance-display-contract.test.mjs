@@ -8,8 +8,8 @@ import { edgeClock, teEdgeFixture } from '../te-edge-fixture.mjs';
 
 linkCompiledStudy();
 const src = '../../../cockpit/.tmp/compiled/src/';
-const { effectiveReset, noticesFor, quotaEvents, tapeConclusion, tapeInputs, tapeNeighbours } = await import(src + 'display/events.js');
-const { quotaRows } = await import(src + 'skins/te/quota.js');
+const { effectiveReset, isTapeEstimate, noticesFor, quotaEvents, tapeConclusion, tapeInputs, tapeNeighbours } = await import(src + 'display/events.js');
+const { quotaDeadline, quotaRows } = await import(src + 'skins/te/quota.js');
 const { tapeHTML } = await import(src + 'skins/te/tape.js');
 const table = JSON.parse(readFileSync(new URL('../../../../cli/internal/rows/testdata/quota-display.json', import.meta.url)));
 const now = Date.parse(table.now);
@@ -133,4 +133,49 @@ test('the strip and navigation agree on scope, expiry and confirmations while th
   const html = tapeHTML(tape, [row], row, now, '7d', 'en', label => label.en);
   const marks = [...html.matchAll(/class="te-tape-announced"[^>]*data-tape-event="(\d+)"/g)];
   assert.deepEqual(marks.map(match => Number(match[1])).sort(), [45, 80].map(m => Date.parse(minute(m))));
+});
+
+test('negotiated events keep the main tape time, window and estimate marker for each quota fixture', () => {
+  for (const state of ['normal', 'used_up', 'runs_out']) {
+    const { row, account, display } = table.cases.find(entry => entry.name === state + ' over ' + state);
+    const project = events => {
+      const tool = { ...row, surfaces: ['dock'], accounts: [{ ...account, quotaDisplay: [{ ...display[0], events }] }] };
+      const rows = quotaRows({ projection: { rows: [tool] }, subscriptions: [] }, now);
+      return quotaEvents({ model: { tape: tapeInputs({}) } }, rows, now).ordered;
+    };
+    const legacy = project(undefined);
+    const candidates = legacy.map(event => ({
+      kind: event.kind, windowId: event.window?.wire.id, at: new Date(event.at).toISOString(),
+      expiresAt: new Date(event.at).toISOString(), priority: event.kind === 'forecast' ? 1 : 0,
+      status: event.kind === 'forecast' ? 'estimated' : 'confirmed',
+    }));
+    const facts = event => [event.kind, event.at, event.window?.wire.id, isTapeEstimate(event)];
+    assert.deepEqual(project(candidates).map(facts), legacy.map(facts), state);
+  }
+});
+
+test('displayEventsV1 takes only live Go candidates from the selected account and preserves a negotiated empty list', () => {
+  const candidate = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/RowsDisplayEventCandidate.json', import.meta.url)));
+  const { row, account, display } = table.cases.find(entry => entry.name === 'runs_out over runs_out');
+  const project = (events, at = now) => {
+    const quotaDisplay = [{ ...display[0], events }, ...display.slice(1)];
+    const tool = { ...row, surfaces: ['dock'], accounts: [{ ...account, quotaDisplay }] };
+    const rows = quotaRows({ projection: { rows: [tool] }, subscriptions: [] }, at);
+    const { ordered } = quotaEvents({ model: { tape: tapeInputs({}) } }, rows, at);
+    return { rows, ordered, event: tapeConclusion(ordered, rows, undefined, at, 0).event };
+  };
+  const notice = { kind: 'announced', status: 'announced', priority: 2, at: minute(45), expiresAt: minute(2) };
+  const { rows, event, ordered } = project([candidate, notice]);
+  assert.equal('events' in rows[0].display, false);
+  assert.equal(ordered.length, 2);
+  assert.equal(event.window.wire.id, candidate.windowId);
+  assert.equal(event.at, Date.parse(candidate.at));
+  assert.equal(event.row, rows[0]);
+  assert.equal(event.priority, candidate.priority);
+  assert.equal(isTapeEstimate(event), true);
+  assert.equal(quotaDeadline(rows, now), Date.parse(notice.expiresAt));
+  assert.equal(project([candidate, notice], Date.parse(notice.expiresAt)).ordered.length, 1);
+  assert.equal(project([candidate], Date.parse(candidate.expiresAt)).ordered.length, 0);
+  assert.equal(project([]).ordered.length, 0);
+  assert.equal(project(undefined).ordered.length, 2);
 });

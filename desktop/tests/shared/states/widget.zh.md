@@ -344,15 +344,14 @@
 ## 29. card-all-windows
 
 - 中文字样：周额 / 5时额 / 月额；用完；2时后
-- 英文字样：Weekly / 5-hour / Monthly; used; in 2h
+- 英文字样：Week / 5h / Month; used; in 2h
 - 情形：Card of a subscription with several plan windows
 - 要看到：One row per other window, order week, 5h, month; value or 用完; small bar; reset
 - 操作：none
 - 不能出现：The window already in the headline
 - 放不下时：Card window row (212 pt): label 34 pt, value 34 pt, bar 62 pt, reset right-aligned; drawn in that order. Every window is listed; the card grows 18 pt per row.
-- 出处：design v5
+- 出处：design v5; coordinator ruling for #3779 on English window row labels
 - 引擎场景：one
-- 代码与设计不同处：#3779 (#3816): The native card abbreviates the window names. [differs: native]
 
 ## 30. card-reserve
 
@@ -389,7 +388,6 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC); return time ruling in #3779
 - 引擎场景：card_run_out
-- 代码与设计不同处：#3779 (#3816): The early run-out headline and legend lack the approved return and time wording. [differs: native]
 
 ## 33. card-used-up
 
@@ -431,14 +429,13 @@
 
 - 中文字样：周额度上次剩 34%；连不上服务 · 上次成功 09:20
 - 英文字样：Weekly was 34%; Can't reach the service · last ok 09:20
-- 情形：Read before; network or format failure; reading still valid
+- 情形：Last reading still valid after a network failure, a format failure an app update can fix, a service ending, or a tool version that is too old
 - 要看到：Grey bars; last value; cause and last good read; no "?"
-- 操作：none (retry is in the Deck)
+- 操作：none (the Deck offers Retry now for network or a tool that is too old, and Check for updates for a repairable format failure or ended service, or Subscriptions without an updater)
 - 不能出现："?", "!"
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
-- 出处：decision (Quota table, owner 2026-12-24) for line 3; line 2 design v5
+- 出处：Coordinator decision 2026-12-30, #4196; line 2 design v5
 - 引擎场景：network_kept
-- 代码与设计不同处：#3820: last successful date needs an observation on the failed account. [differs: native]
 
 ## 37. card-failed-must-act-kept
 
@@ -451,7 +448,6 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24); second line design v5
 - 引擎场景：login_kept
-- 代码与设计不同处：#3779 (#3816): The retained reading shows the failure time and retry action instead of the approved sign-in wording. [differs: native]
 
 ## 38. card-failed-must-act-no-reading
 
@@ -501,7 +497,6 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24)
 - 引擎场景：overage
-- 代码与设计不同处：#3779 (#3816): The first line gives advice about what is available now. [differs: native]
 
 ## 42. card-prepaid
 

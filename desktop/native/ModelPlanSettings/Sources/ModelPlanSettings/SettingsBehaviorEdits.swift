@@ -101,6 +101,7 @@ public enum SettingsB21Edit: Sendable {
         case .resetHints:
             p.helpHints = .init()
             p.te.tourSeen = false
+            p.te.models3DSeen = false
         }
         try p.validate()
     }

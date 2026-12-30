@@ -72,6 +72,12 @@ createServer((req, res) => {
     for (const [, kind, n] of query.matchAll(/\\b([pi])(\\d+):/g)) {
       const node = (kind === "p" ? world.pulls : world.issues)[n];
       repository[kind + n] = node ?? null;
+      // As GitHub: a reason is given only when asked, and a duplicate reads as not planned unless asked for by name.
+      const asked = /stateReason(\\(enableDuplicate:true\\))?/.exec(query);
+      for (const blocker of node?.blockedBy?.nodes ?? []) {
+        if (!asked) delete blocker.stateReason;
+        else if (!asked[1] && blocker.stateReason === "DUPLICATE") blocker.stateReason = "NOT_PLANNED";
+      }
       if (!node) errors.push({ type: "NOT_FOUND", path: ["repository", kind + n] });
     }
     if (status === "cut") return req.socket.destroy();
@@ -528,6 +534,26 @@ test("#3052: a reopened blocker is red on the unchanged head, a closed one is gr
   assert.doesNotMatch(log, /private/);
 });
 
+const closed = (number, stateReason, more = {}) => ({ number, state: "CLOSED", stateReason, ...more });
+
+test("#4251: a blocker closed as not planned is red and names it", (t) => {
+  const { green, red } = onPull(t);
+  const blocked = (blockers, hidden) => world({ issues: [issue(5, { blockers, hidden })] });
+  red("not planned", blocked([closed(6, "NOT_PLANNED")]),
+    /Pull request #7: Issue #5 has a blocker closed as not planned \(#6\), so that work was not done\. Remove the "blocked by" link if it no longer holds/);
+  for (const [why, blocker] of [["completed", closed(6, "COMPLETED")], ["duplicate", closed(6, "DUPLICATE")], ["closed before reasons", closed(6, null)]]) {
+    green(why, blocked([blocker]));
+  }
+  red("reopened", blocked([{ number: 6, state: "OPEN", stateReason: "REOPENED" }]), /Issue #5 has an open blocker \(#6\)/);
+  const other = red("of another repository", blocked([closed(6, "NOT_PLANNED", { repository: { nameWithOwner: "o/private" } })]),
+    /closed as not planned \(1 that cannot be named here\)/);
+  assert.doesNotMatch(other, /private/);
+  // Each kind is told on its own, and neither hides or counts for the other.
+  const both = red("beside an open one that cannot be shown", blocked([closed(6, "NOT_PLANNED"), closed(8, "COMPLETED")], 1),
+    /Issue #5 has an open blocker \(1 that cannot be named here\)/);
+  assert.match(both, /closed as not planned \(#6\)/);
+});
+
 test("#3052: a GitHub that stays unreadable is red on a pull request and says so", (t) => {
   const { green, red } = onPull(t);
   const WHY = /The issue could not be read from GitHub \(.*\), so nothing shows .* Re-run the failed job/;
@@ -907,6 +933,9 @@ test("#3052: the start of work asks the same questions of an issue", (t) => {
   assert.equal(bad.status, 1);
   assert.equal(bad.log.match(/::error/g).length, 4, bad.log);
   assert.equal(start(world({ status: 500 }), "--issue", "5").status, 1);
+  const dropped = start(world({ issues: [issue(5, { blockers: [closed(6, "NOT_PLANNED")] })] }), "--issue", "5");
+  assert.equal(dropped.status, 1, dropped.log);
+  assert.match(dropped.log, /Issue #5 has a blocker closed as not planned \(#6\)/);
   // An error on the issue is a failed read, also when it takes the whole node: not "is not an issue".
   for (const state of [world({ errors: [refused(5)] }), world({ issues: [], errors: [{ type: "FORBIDDEN", path: ["repository", "i5"] }] })]) {
     const run = start(state, "--issue", "5");

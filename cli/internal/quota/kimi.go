@@ -41,7 +41,7 @@ var kimiReader = &nativeReader{
 }
 
 // KimiKeyEnv returns only the route name, and only for a non-blank key.
-// Used at grant time and to reject a competing login mode during a read.
+// Used at grant time, during route selection and to reject a competing login mode during a read.
 func KimiKeyEnv() string {
 	if strings.TrimSpace(os.Getenv(kimiKeyName)) == "" {
 		return ""

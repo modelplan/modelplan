@@ -31,6 +31,8 @@ const names=[...found].sort();
 let output='// SPDX-License-Identifier: MIT\n// Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.\n';
 output+="import type { Schema } from '../src/schema.js';\n\n";
 output+=names.map(name=>`export type Wire${name} = ${type(schema.$defs[name])};`).join('\n\n');
+const catalog = await readFile(new URL('../../schema/app-cli/display-messages.json', import.meta.url), 'utf8');
+output+='\n\nexport const displayMessages = '+catalog.trim()+' as const satisfies Record<WireDisplayMessage["key"], WireText>;';
 output+='\n\nexport const definitions: Readonly<Record<string, Schema>> = '+JSON.stringify(Object.fromEntries(names.map(name=>[name,schema.$defs[name]])),null,2)+';\n';
 const generatedDir = new URL('./generated/', import.meta.url);
 const checking = process.argv.includes('--check');

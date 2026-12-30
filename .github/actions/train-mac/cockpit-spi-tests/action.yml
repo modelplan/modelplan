@@ -50,6 +50,8 @@ runs:
         # The brand-edge check skips without the official bundle (the native partition allows that skip on the GUI leg), so it must run and pass here.
         grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.NativeDeckMountTests testBrandEdgesHavePartialCoverageAtBothBackingScales]' passed" "$log" \
           || { echo "::error::NativeDeckMountTests/testBrandEdgesHavePartialCoverageAtBothBackingScales did not run and pass"; exit 1; }
+        grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.NativeDeckMountTests testColdOpenDrawsSavedDeckFinishOnFirstFrame]' passed" "$log" \
+          || { echo "::error::NativeDeckMountTests/testColdOpenDrawsSavedDeckFinishOnFirstFrame did not run and pass"; exit 1; }
         grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.FirstRunWindowTests testTheWindowShowsTheListOneConsentNoToolAndAFailedEngine]' passed" "$log" \
           || { echo "::error::FirstRunWindowTests did not run and pass"; exit 1; }
         grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.D726ReaderRouteJourneys testD726_ConsentToRealReaderCardByRoute]' passed" "$log" \

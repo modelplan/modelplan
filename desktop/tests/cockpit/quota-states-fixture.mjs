@@ -3,6 +3,7 @@
 // load, visibility, the seen list, the detected tools, then the display. The words the page is checked for live in
 // tests/shared/states/quota.json, never here.
 import { acceptanceFixture } from './acceptance-fixture.mjs';
+import { causeWords } from './quota-display-fixture.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from './fixture.mjs';
 
 /** A Wednesday, so that "Thu 12:42" and "Fri 15:30" are days ahead. The specs run the page in UTC. */
@@ -24,6 +25,12 @@ const REF = { codex: '0000000000000030', claude: '0000000000000031', cursor: '00
   kimi: '0000000000000034', antigravity: '0000000000000035' };
 const NAMES = { codex: 'Codex', claude: 'Claude Code', cursor: 'Cursor', gemini: 'Gemini CLI', kimi: 'Synthetic Five',
   antigravity: 'Synthetic Six', zai: 'ZCode' };
+
+// The recovery actions for the quota cases (cli/internal/rows/mapping.go).
+const RECOVERY = {
+  login_expired: 'open_tool', http_401: 'open_settings_consent', network: 'refresh',
+  file_unreadable: 'refresh', keychain_denied: 'open_settings_keychain',
+};
 
 const KINDS = {
   five: { role: 'session', seconds: 18_000, label: { en: '5 hours', zh: '5 小时' }, reset: after(120) },
@@ -83,9 +90,13 @@ export function scene(subs, { hidden = [], seen, detected, scope, busy, readersO
         recordAt: after(-0.1, now), expiresAt: after(5, now), phase: 'model' }] : [],
     };
     const code = s.reason ?? s.failure ?? (s.never ? 'not_read_yet' : 'ok');
+    const cause = causeWords(s.id, code);
+    const action = RECOVERY[code];
     return { ...template, id: s.id, vendorKey: s.id, name: { en: s.name, zh: s.name }, order: index + 1, expiresAt: null,
       refreshNotBefore: undefined, state: s.state, consent: s.consent ? 'unset' : 'allowed',
-      reason: { code, text: { en: 'Synthetic reason', zh: '模拟原因' } },
+      // The row says its cause in the engine's words, like its account's failure.
+      reason: { code, text: cause.text ?? { en: 'Synthetic reason', zh: '模拟原因' } },
+      nextStep: action ? { action, text: cause.nextStep } : null,
       // The engine (cli/internal/rows/build.go) keeps a tool with no reading off the Dock surface, which this page lists.
       surfaces: s.never || s.consent ? ['menu', 'settings'] : ['dock', 'menu', 'settings'],
       accounts: account ? [account] : [] };

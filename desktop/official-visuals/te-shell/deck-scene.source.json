@@ -107,10 +107,10 @@
    "well.depth": 1.55,
    "key.pressSeat": 0.16,
    "track.edgeWidth": 0.8,
-   "track.depth": 2,
-   "track.shade": 0.35,
-   "track.lit": 0.6,
-   "track.bounce": 0.28,
+   "track.depth": 2.4,
+   "track.shade": 0.6,
+   "track.lit": 0.35,
+   "track.bounce": 0.12,
    "shadow.key.x": 0.70,
    "shadow.key.y": 1.52,
    "shadow.key.sigma": 1.5,
@@ -145,6 +145,7 @@
   },
   "finishes": {
    "silver": {
+    "widgetGrip": [ 143, 145, 148 ],
     "uniforms": {
      "uNight": [ 0 ],
      "uTop": [ 215, 217, 219 ],
@@ -171,9 +172,9 @@
      "uBlackShade": [ 19, 19, 21 ],
      "uBlankTop": [ 204, 205, 207 ],
      "uBlankBottom": [ 200, 201, 203 ],
-     "uTrackTop": [ 192, 193, 195 ],
-     "uTrackBottom": [ 198, 199, 201 ],
-     "uTrackEdge": [ 143, 145, 148 ],
+     "uTrackTop": [ 162, 163, 166 ],
+     "uTrackBottom": [ 170, 171, 174 ],
+     "uTrackEdge": [ 112, 114, 117 ],
      "uRingTop": [ 218, 220, 221 ],
      "uRingBottom": [ 210, 212, 214 ],
      "uRingSeam": [ 100, 102, 106 ],
@@ -221,6 +222,7 @@
     ]
    },
    "black": {
+    "widgetGrip": [ 12, 12, 13 ],
     "uniforms": {
      "uNight": [ 1 ],
      "uTop": [ 50, 51, 54 ],
@@ -247,9 +249,9 @@
      "uBlackShade": [ 7, 7, 8 ],
      "uBlankTop": [ 42, 43, 46 ],
      "uBlankBottom": [ 38, 39, 42 ],
-     "uTrackTop": [ 28, 29, 31 ],
-     "uTrackBottom": [ 32, 33, 35 ],
-     "uTrackEdge": [ 12, 12, 13 ],
+     "uTrackTop": [ 16, 17, 18 ],
+     "uTrackBottom": [ 21, 22, 24 ],
+     "uTrackEdge": [ 5, 5, 6 ],
      "uRingTop": [ 56, 57, 60 ],
      "uRingBottom": [ 50, 51, 54 ],
      "uRingSeam": [ 9, 9, 10 ],

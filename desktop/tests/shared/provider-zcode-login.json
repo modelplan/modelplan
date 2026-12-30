@@ -22,8 +22,8 @@
           "reason": {
             "code": "login_expired",
             "text": {
-              "en": "The saved sign-in has expired",
-              "zh": "已保存的登录已过期"
+              "en": "Sign-in expired",
+              "zh": "登录过期"
             }
           },
           "nextStep": {
@@ -63,9 +63,10 @@
         "state": "empty",
         "reason": {
           "code": "login_expired",
+          "class": "user_must_act",
           "text": {
-            "en": "The saved sign-in has expired",
-            "zh": "已保存的登录已过期"
+            "en": "Sign-in expired",
+            "zh": "登录过期"
           }
         },
         "text": {

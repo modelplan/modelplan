@@ -85,26 +85,17 @@ test("the checked-in registry is well formed and names the existing harness file
   }
 });
 
-test("#2636 registers the two place cues, their arrivals and the Glance reversal", () => {
-  const result = plan("Visual-change: hull\nDesign-captures: 2636-te-place", registry);
+test("#4230 captures both Deck windows from release, with a timing record even for missed pictures", () => {
+  const result = plan("Visual-change: place cue\nDesign-captures: 4230-deck-first-frame", registry);
   assert.equal(result.error, undefined);
   const [scene] = result.scenarios;
-  const path = scene.harnessFiles.find(file => file.endsWith("/DesignCapture2636.swift"));
-  const swift = fs.readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+  assert.equal(scene.npmBuild, true);
+  assert.deepEqual(scene.outputs, ["frames.json"]);
+  const swift = fs.readFileSync(new URL("../../" + scene.harnessFiles[0], import.meta.url), "utf8");
   assert.ok(swift.includes(`func ${scene.filter.split("/")[1]}()`));
-  assert.ok(scene.npmBuild);
-  assert.deepEqual(scene.swiftFlags, ["-DMODELPLAN_TEST_ONLY_SPI"]);
-  const names = [];
-  for (const key of ["widget", "glance"]) {
-    assert.ok(swift.includes(`picture("${key}-\\(state)-held")`));
-    assert.ok(swift.includes(`arrival("${key}-\\(state)-arrival"`));
-    for (const state of ["edge", "far", "reduced"]) {
-      names.push(`${key}-${state}-held`, `${key}-${state}-arrival`, `${key}-${state}-arrival-settled`);
-    }
-  }
-  assert.ok(swift.includes('picture(name + "-settled", deckVisible: true)'));
-  for (const [, name] of swift.matchAll(/picture\("([a-z-]+)"\)/g)) names.push(name);
-  assert.deepEqual([...scene.outputs].sort(), names.map(name => name + ".png").sort());
+  assert.match(swift, /\[0, 16, 33, 66, 100, 200, 400\]/);
+  assert.match(swift, /including: \[under, body\]/);
+  assert.doesNotMatch(swift, /HostedDesignCapture\(/);
 });
 
 test("registry validation rejects unsafe or malformed entries", () => {
@@ -187,7 +178,12 @@ test("the 2404 Settings pages run from the head's harness and require their pict
   const settings = ["silver", "black"].flatMap((finish) => states.map((state) => `${state}-${finish}.png`));
   const retry = ["subscriptions-retry", "subscriptions-manager-retry", "subscriptions-retry-held", "subscriptions-manager-retry-held"].flatMap((surface) =>
     ["silver", "black"].flatMap((finish) => ["en", "zh"].map((language) => `${surface}-${finish}-${language}.png`)));
-  assert.deepEqual(pages.outputs, [...settings, ...permissionPictures, ...retry]);
+  // #3313, #3496: what a press of Retry, Read again or Refresh that started no read shows, in both languages.
+  const answers = ["card-retry", "status-menu-retry", "status-menu-retry-problem", "status-menu-retry-problem-several",
+    "status-menu-retry-general", "status-menu-retry-general-te"];
+  const nativeAnswers = ["silver", "black"].flatMap((finish) =>
+    ["en", "zh"].flatMap((lang) => answers.map((name) => `${name}-${lang}-${finish}.png`)));
+  assert.deepEqual(pages.outputs, [...settings, ...permissionPictures, ...retry, ...nativeAnswers]);
 });
 
 test("Where captures unassigned rows in both finishes and languages", () => {
@@ -805,6 +801,7 @@ test("the Settings window scenario runs the pull request's capture from its harn
   assert.deepEqual(scenario.harnessFiles, [file, drawing, "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"]);
   const source = fs.readFileSync(new URL("../../" + drawing, import.meta.url), "utf8");
   assert.ok(source.includes("settings-subs-wallet-"));
+  assert.ok(source.includes("settings-subs-wallet-kept-"));
   assert.ok(source.includes("settings-subs-deepseek-removed-"));
   assert.ok(source.includes("settings-subs-zai-removed-"));
   const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
@@ -814,7 +811,7 @@ test("the Settings window scenario runs the pull request's capture from its harn
   // Compare the notice states to the published scenes when present.
   const scenes = JSON.parse(fs.readFileSync(new URL("../../schema/app-cli/surfaces/scenes.json", import.meta.url), "utf8"));
   if (scenes.noticeScenes) assert.deepEqual(scenes.noticeScenes.map((s) => s.name), notices);
-  const names = ["general", "appearance", "widget", "subs", "subs-wallet", "models", "privacy", "diag", "diag-unconfirmed", "about",
+  const names = ["general", "appearance", "widget", "subs", "subs-wallet", "subs-wallet-kept", "subs-causes", "models", "privacy", "diag", "diag-unconfirmed", "about",
     "subs-deepseek-key", "subs-deepseek-paths", "subs-deepseek-removed", "subs-zai-removed",
     ...notices.map((name) => `notify-${name}`)];
   const pictures = names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
@@ -844,11 +841,13 @@ test("the review scenarios require every finish, language and widget size (#3660
   const states = {
     "3593-te-kiro-format": ["deck-kiro-format-update", "deck-kiro-format-no-updater", "subscriptions-manager-kiro-format",
       "settings-subs-kiro-format-none", "settings-subs-kiro-format-old"],
+    "3593-te-kiro-kept": ["deck-kiro-kept", "card-kiro-kept"],
     "3028-te-mcp-allowance": ["all-fresh-3", "all-fresh-1000", "all-kept-3", "all-kept-1000", "single-3", "single-0",
       "single-1000", "single-percentage", "single-window-kept"].map((state) => "deck-mcp-" + state),
     "3313-te-cause-words": ["card-long-kept-retired", "card-long-kept-keychain", "card-long-kept-network",
       "card-long-failed-retired", "card-long-failed-keychain", "empty-long-cause-retired", "empty-long-cause-keychain",
-      "deck-unread-retired", "deck-unread-retired-kept", "deck-unread-keychain", "deck-unread-network"],
+      "deck-unread-retired", "deck-unread-retired-kept", "deck-unread-keychain", "deck-unread-network",
+      "card-permission-system", "card-failed-signed-out", "glance-cause-saved-key-kept", "glance-cause-saved-key-no-reading"],
     "3229-te-deck-counted-used": ["quota-counted-used-all", "quota-counted-used-single",
       "quota-counted-used-glance-four", "quota-counted-used-glance-eight"],
     "3576-te-quota-status": ["quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets"],
@@ -886,9 +885,16 @@ test("the review scenarios require every finish, language and widget size (#3660
     }
     assert.deepEqual(scenario.outputs, expected, id);
     for (const surface of registry.surfaces) {
-      assert.equal(surface.scenarios.includes(id), !widget && (!surface.path.includes("ModelPlanSettings/") || id === "3593-te-kiro-format"));
+      assert.equal(surface.scenarios.includes(id), !widget && (!surface.path.includes("ModelPlanSettings/") || id.startsWith("3593-te-kiro-")));
     }
   }
+});
+
+test("the Kiro manager sends a Settings language and keeps the capture locale for the picture (#3593)", () => {
+  const harness = fs.readFileSync(new URL("../../desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift", import.meta.url), "utf8");
+  const manager = harness.slice(harness.indexOf("private func captureManager("), harness.indexOf("private func edgeLampsSettled("));
+  assert.match(manager, /"locale": SettingsLanguage\.resolve\(preferredLanguages: \[locale\]\)\.rawValue/);
+  assert.match(manager, /scenario: "subscriptions-manager-kiro-format-" \+ suffix, locale: locale/);
 });
 
 test("both counted-used Glance captures use the engine's warning, spent and kept readings (#3229)", () => {
@@ -914,7 +920,8 @@ test("the review fixtures carry the engine readings that the Deck needs (#3660)"
   const script = harness.split('private static let reviewScenes = """')[1].split('"""')[0];
   const reviewScene = Function(script + "\nreturn reviewScene")();
   const noon = "2026-12-24T12:00:00Z";
-  const scene = (name) => reviewScene(teEdgeFixture, name, noon, "zai", { en: "ZCode", zh: "ZCode" });
+  const { causes } = JSON.parse(fs.readFileSync(new URL("../../desktop/tests/shared/cause-words.json", import.meta.url), "utf8"));
+  const scene = (name) => reviewScene(teEdgeFixture, name, noon, "zai", { en: "ZCode", zh: "ZCode" }, causes);
   const accounts = (name) => scene(name).projection.rows.map((row) => row.accounts[0]);
   for (const variant of ["alone", "shared"]) {
     const data = scene("quota-payg-" + variant);

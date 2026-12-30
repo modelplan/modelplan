@@ -46,7 +46,7 @@ struct StatusNoticePresentation {
     /// D695: the one TE entry state machine. The mark's click and menu, the widget's tiles and top key and the Deck and
     /// Glance keys all go through it, so a press made while a surface still animates sees where it is going.
     private(set) lazy var teEntry: TEEntryCoordinator = makeTEEntry()
-    let placeCue = TEPlaceCue()
+    var heldDeckArrival: TEDeckArrival?
     var deckLanding: ((CGPoint, CGRect?) -> CockpitDeckPlacement.Result?)?
     var setDeckArrival: ((TEDeckArrival?) -> Void)?
     /// The Glance surface (TE phase 3, part 2). Until one is attached the mark's left click is consumed and Open Glance
@@ -74,7 +74,7 @@ struct StatusNoticePresentation {
         content.route = { [weak glance] entry in glance?.environment.route(entry) }
         (content as? TEGlanceNativeContent)?.panelPress = { [weak self] down in
             guard let self else { return }
-            self.placeCue.press(down ? self.arrival(at: nil) : nil)
+            self.heldDeckArrival = down ? self.arrival(at: nil) : nil
         }
         content.enabled = true
         glance.content = content
@@ -216,7 +216,7 @@ struct StatusNoticePresentation {
     private var statusMenuComponent: DockStatusMenu?
     let noticeIndicator = DockNoticeIndicatorView(frame: .zero)
     public let cockpitEntryEnabled: Bool
-    private var terminating = false
+    private(set) var terminating = false
     /// D534: set on a real launch; removed on a normal quit so the next launch can tell an unexpected one.
     private var uncleanQuitMarker: UncleanQuitMarker?
     private var lifecycleCoordinator: AppLifecycleCoordinator?
@@ -297,7 +297,7 @@ struct StatusNoticePresentation {
     #endif
     private let makeSettingsSurface: (@MainActor (SettingsEditor) -> any SettingsWindowSurface)?
     private let makeConsole: (@MainActor (EngineDockMenuComposition) -> any EngineRowsConsoleSurface)?
-    private var console: (any EngineRowsConsoleSurface)?
+    private(set) var console: (any EngineRowsConsoleSurface)?
     private var firstRunFlow: CommunityConnectionFlow?
     /// #2976: setup is "active" from launch until the first-run page has been shown once. Normally that is the same moment;
     /// while the consent gate does not pass, no page is shown, the engine does not start, the menu bar icon says "setting
@@ -607,10 +607,10 @@ struct StatusNoticePresentation {
             let point = NSEvent.mouseLocation
             self?.openDeckEntry(display: self?.teDisplay(at: point), point: point)
         }
-        composition.dock.teCardAllowed = { [weak self] id in self?.teEntry.opensCard(id) ?? false }
+        wireTEHoverCard()
         composition.dock.teWidgetPlacePress = { [weak self] point in
             guard let self else { return }
-            self.placeCue.press(point.flatMap { self.arrival(at: $0) })
+            self.heldDeckArrival = point.flatMap { self.arrival(at: $0) }
         }
         composition.dock.teWidgetEntryRequested = { [weak self] id, point in
             self?.teWidgetEntry(subscriptionID: id, at: point) ?? false
@@ -747,7 +747,7 @@ struct StatusNoticePresentation {
             activateMember(member.id, batch: batch)
         }
     }
-    private func isVisibleForRefresh(_ id: String) -> Bool {
+    func isVisibleForRefresh(_ id: String) -> Bool {
         // The admitted engine snapshot retains hidden members. Visibility belongs to Settings.
         let snapshot = composition.presentedContent.snapshot
         guard let preferences = settings.editor.snapshot?.preferences else { return false }
@@ -1243,20 +1243,7 @@ struct StatusNoticePresentation {
         context.capabilities.loginTranslocated = loginServiceAdapter?.observedTranslocated ?? false
         context.notificationAuthorization = observedAuthorization
         context.observeWidgetConsumers(StaticDockPreviewHost.consumedSettingKeys)
-        // D41: the Keychain card still asks for Keychain access. DOCK-3.8-53 (WP-15): any other unreadable card's button is
-        // "重新读取", one foreground refresh, the same request as the menu's Refresh and a Settings row's Retry.
-        composition.dock.cardActionRequested = { [weak self] id in
-            guard let self else { return }
-            let vendor = self.settings.editor.context.subscriptions.first { $0.id == id }?.vendor
-            if self.scopeConsentEntry.controller.needsKeychainAccess, vendor == nil || vendor == "claude" {
-                Task { await self.scopeConsentEntry.controller.allowKeychain() }
-            } else if let vendor, self.scopeConsentEntry.controller.needsKeychainAccess(tool: vendor), vendor != "claude" {
-                // D380: ZCode's Keychain card asks for its own Keychain choice the same way.
-                Task { await self.scopeConsentEntry.controller.allowKeychain(tool: vendor) }
-            } else {
-                Task { await self.composition.refresh() }
-            }
-        }
+        installRetryNotices()
         // D87 slice 6: a row's "Retry" asks the engine for one foreground refresh, the same request as the menu's.
         scopeConsentEntry.view.rowActions.retry = { [weak self] tool in self?.retryReading(tool) }
         context.loginServiceObserved = true
@@ -1506,7 +1493,7 @@ struct StatusNoticePresentation {
         await coordinator.stop()
     }
     private func withdrawForLifecycle() {
-        placeCue.cancel()
+        heldDeckArrival = nil
         setDeckArrival?(nil)
         guard !terminating else { return }
         if !dockPresentationGateOpen { launchOpen = nil }
@@ -2084,7 +2071,7 @@ struct StatusNoticePresentation {
     private func makeTEEntry() -> TEEntryCoordinator {
         var performers = placePerformers()
         performers.closeDeck = { [weak self] in
-            self?.placeCue.cancel()
+            self?.heldDeckArrival = nil
             self?.setDeckArrival?(nil)
             self?.console?.requestClose()
             self?.refreshStatusTooltip()
@@ -2092,9 +2079,6 @@ struct StatusNoticePresentation {
         return TEEntryCoordinator(glanceAvailable: teGlance != nil, performers: performers,
                                   doubleClickMs: { 300 }, deckFacts: { [weak self] in
             guard let self else { return .closed }
-            if self.placeCue.waiting {
-                return .init(showing: true, visibleToUser: false, display: nil, content: self.placeCue.pendingScope ?? .all)
-            }
             guard let console = self.console, console.isShowing else { return .closed }
             // An open asked for while the closed page is still being cleared: the Deck is on its way, not covered.
             let reopening = self.currentCockpitPage?()?.isClearingAfterClose == true && !console.isClosing
@@ -2166,9 +2150,11 @@ struct StatusNoticePresentation {
                              reset: (() -> Void)?, settings: (() -> Void)?, about: @escaping () -> Void,
                              help: (() -> Void)?, feedback: @escaping () -> Void,
                              update: DockMenuPresentationItem? = nil, recovering: Bool = false,
-                             failure: SettingsText? = nil, retry: (() -> Void)? = nil) -> [DockMenuPresentationItem] {
+                             failure: SettingsText? = nil, answer: DockMenuPresentationItem? = nil,
+                             retry: (() -> Void)? = nil) -> [DockMenuPresentationItem] {
         func label(_ en: String, _ zh: String) -> String { SettingsText(en, zh).value(language) }
         var items: [DockMenuPresentationItem] = []
+        if !recovering, let answer { items.append(answer) }
         if let update { items += [update, .init(title: nil)] }
         if recovering {
             let message = failure ?? (retry == nil ? EngineRowsText.paused : EngineRowsText.waitingForFresh)
@@ -2309,6 +2295,12 @@ struct StatusNoticePresentation {
         // shows the stored switch (the same one as Settings); choosing it toggles show/hide.
         // While Settings load or save the item stays put and is only disabled.
         let widgetShown = settings.editor.snapshot?.preferences.showDock ?? false
+        let english = language == .english
+        let content = composition.provider.dockContent
+        let openDiagnostics: (() -> Void)? = available ? { [weak self] in Task { await self?.settingsHost.present(paneID: "subscriptions", origin: .userInitiated) } } : nil
+        let problem = diagnosticMenuItem(language: language, admitted: admitted, history: providerReadHistory,
+                                         onlyWithAnswer: usesTEMenuBar, unavailable: unavailableMemberRefreshes,
+                                         openDiagnostics: openDiagnostics)
         if usesTEMenuBar {
             return Self.teStatusMenu(language: language,
                 deck: available && cockpitEntryEnabled ? { [weak self] in
@@ -2338,14 +2330,13 @@ struct StatusNoticePresentation {
                 update: teUpdateMenuItem(language: language),
                 recovering: lifecyclePaused,
                 failure: menuFailure,
+                answer: problem,
                 retry: canRetry ? { [weak self] in self?.refreshRows() } : nil)
         }
 
-        let english = language == .english
         func label(_ en: String, _ zh: String) -> String { english ? en : zh }
         let showTitle = EngineRowsText.showQuotaWidget.value(language)
         var menuItems: [DockMenuPresentationItem] = []
-        let content = composition.provider.dockContent
         // MENU-50 (WP-09), top to bottom: the range selector; a grey line with the range's total across every
         // subscription; one problem line when there is one; then the fixed items.
         let range = cockpitRange.value
@@ -2364,47 +2355,14 @@ struct StatusNoticePresentation {
                                           now: composition.currentDate(), language: language) {
             menuItems.append(.init(title: alert, accessibilityID: "status.alert"))
         }
-        // Some reader failures publish an admitted provider row without any
-        // account. Such failures still need the same Diagnostics action.
-        var diagnosticFacts = (content.menuRows + content.dockRows).compactMap { row -> ProviderDiagnosticFact? in
-            // D636: never read on this Mac -> Settings only.
-            guard row.state == .failed, row.accounts.isEmpty, providerReadHistory.hasRead(row.id),
-                  !AlertSentence.notOpen(row.reason.code.rawValue, tool: row.id) else { return nil }
-            return .init(providerID: row.id, name: english ? row.name.en : row.name.zh, condition: .failed)
-        }
-        for member in composition.accountMembers.members {
-            guard let row = admitted[member.id] else { continue }
-            let condition: ProviderDiagnosticCondition
-            switch row.cardReadingState {
-            // D943: a tool that is only not open is no problem to report; its old reading says its age itself.
-            case .errorLastGood where AlertSentence.notOpen(member.account.lastFailure?.code.rawValue, tool: member.rowID): condition = .normal
-            case .ok: condition = unavailableMemberRefreshes.contains(member.id) ? .refreshUnavailable : .normal
-            case .loading: condition = .loading
-            case .stale: condition = .stale
-            case .errorLastGood: condition = .failed
-            case .error:
-                if member.row.consent == .denied || member.row.consent == .unset || member.row.state == .needsConsent || member.row.state == .needsKeychain {
-                    condition = .permission
-                } else if member.row.state == .failed {
-                    condition = providerReadHistory.hasRead(member.rowID) ? .failed : .normal
-                } else { condition = .normal }
-            }
-            let provider = english ? member.row.name.en : member.row.name.zh
-            diagnosticFacts.append(.init(providerID: member.rowID, name: provider, condition: condition))
-        }
-        let diagnostics = ProviderDiagnosticSummary.lines(diagnosticFacts, english: english)
-        // Master spec S2 / S17 (D474): the grey health line opens Settings › 订阅, where each subscription shows its fix.
-        let openDiagnostics: (() -> Void)? = available ? { [weak self] in Task { await self?.settingsHost.present(paneID: "subscriptions", origin: .userInitiated) } } : nil
         // MENU-50: one problem line. Feedback and the paused state come first (paused with a retry is the retry); then
         // one subscription's own line, or a count when more than one has a problem; then a newly detected tool (D238).
         if let feedback { menuItems.append(.init(title: feedback)) }
         else if lifecyclePaused {
             menuItems.append(.init(title: recovery.value(language),
                                    target: canRetry ? self : nil, selector: canRetry ? #selector(refreshRows) : nil))
-        } else if diagnostics.count == 1 {
-            menuItems.append(.init(title: diagnostics[0], action: openDiagnostics))
-        } else if diagnostics.count > 1 {
-            menuItems.append(.init(title: EngineRowsText.subscriptionProblems(diagnostics.count).value(language), action: openDiagnostics))
+        } else if let problem {
+            menuItems.append(problem)
         } else if let offer = DetectedToolOffer.offers(content.menuRows, english: english).first {
             menuItems.append(.init(title: offer.title, accessibilityID: "status.detected." + offer.rowID,
                 action: available ? { [weak self] in Task { await self?.settingsHost.present(paneID: "subscriptions", origin: .userInitiated) } } : nil))
@@ -2909,6 +2867,7 @@ struct StatusNoticePresentation {
     }
     @objc func refreshRows() {
         if lifecyclePaused || lifecycleEngineStopped { lifecycleCoordinator?.retryPending(); return }
+        let answer = beginMenuRefreshAnswers()
         Task {
             #if MODELPLAN_U6_DRIVE
             if let driveGuard {
@@ -2919,11 +2878,11 @@ struct StatusNoticePresentation {
                     if observer == nil { try? await Task.sleep(for: .milliseconds(20)) }
                 }
                 guard let observer else { return }
-                await composition.refresh(prepared: observer.prepared, onResult: observer.result)
+                await composition.refresh(prepared: observer.prepared, onResult: { result in observer.result(result); answer(result) })
                 return
             }
             #endif
-            await composition.refresh()
+            await composition.refresh(onResult: answer)
         }
     }
     private func retireApplicationSurfaces() {

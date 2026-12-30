@@ -254,7 +254,7 @@ func openCodeGoSource(p Paths, keyEnv string) string {
 	// Route diagnostics also call this before consent. The refresh checks the
 	// actual file for errors and loads the key at the credential stage.
 	saved := ManualKeyPresence(p.Cache, toolid.OpenCodeGo)
-	if openCodeGoManualPresence(p.Cache, admission, saved) != "" {
+	if p.openCodeGoManualPresence(admission, saved) != "" {
 		if keyAllowed {
 			return openCodeGoFromManual
 		}
@@ -377,7 +377,7 @@ func openCodeGoCacheMatches(p Paths, x Selection, e codexbarEntry, check *native
 		}
 		// A key saved before generation counters has to match the actual
 		// request key. A later save or removal invalidates this reading.
-		if manualKeyGenerations(p.Cache)[x.Provider] != 0 {
+		if p.diagnosticsOnly || manualKeyGenerations(p.Cache)[x.Provider] != 0 {
 			return false
 		}
 		manual, ok, err := p.pastedKey(x.Provider)

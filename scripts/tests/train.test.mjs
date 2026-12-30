@@ -715,7 +715,10 @@ test("policy legs are exactly train.yml's trusted-mac calls, by the job names Gi
   assert.equal(calls.length + hostedCalls.length + 3, (text.match(/\n    uses: /g) || []).length, "one pinned fallback call, one pool selector, and one inventory read");
   for (const w of HOSTED_WORKFLOWS) assert.match(fs.readFileSync(new URL("../../" + w, import.meta.url), "utf8"), /\non:\n(?:  #.*\n)*  workflow_call:\n/, w + " can be called");
   assert.match(text, /\n  plan:\n    if: \$\{\{ github\.repository == 'modelplan\/modelplan' && github\.ref == 'refs\/heads\/main' && github\.ref_protected && vars\.MAIN_TRAIN == 'on' \}\}\n/);
-  assert.doesNotMatch(text.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n"), /pull_request|merge_group|schedule|secrets\./);
+  const live = text.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+  assert.doesNotMatch(live, /pull_request|merge_group|schedule/);
+  assert.deepEqual(plan["nongui-pool"].secrets, { RUNNER_INVENTORY_TOKEN: "${{ secrets.RUNNER_INVENTORY_TOKEN }}" });
+  assert.deepEqual(live.match(/^.*secrets\..*$/gm), ["      RUNNER_INVENTORY_TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN }}"]);
   assert.match(text, /\npermissions:\n  contents: read\n/);
   // GUI share is never narrowed for the train.
   for (const id of ["native", "native-owner"]) assert.equal(plan[id].with.gui_classes, "full");
@@ -928,6 +931,29 @@ const lineGit = (line) => ({
 });
 const pub = (gh, line, extra = {}) => publish({ gh, app: gh.app, git: lineGit(line), ...extra });
 
+test("#4211: train-ok reports the lost owner job and the hosted retry from their own attempts", async () => {
+  const first = run(A, { conclusion: "failure" });
+  const retry = { ...first, run_attempt: 2, conclusion: "success" };
+  const times = { created_at: "2026-01-01T00:00:00Z", started_at: "2026-01-01T00:00:10Z", completed_at: "2026-01-01T00:02:10Z" };
+  const initial = jobs(first, { "native-headless": { ...times, conclusion: "failure", steps: [] } });
+  initial.push({ name: "nongui-pool / pick", id: 88, run_attempt: 1, conclusion: "success" });
+  const current = jobs(retry, { "native-headless": { ...HOSTED, ...times, created_at: null } });
+  const gh = fakeGitHub({ trainRuns: [retry], jobsByRun: { [retry.id]: current }, green: G0 });
+  const { all, get } = gh;
+  gh.all = async (path) => path.endsWith("/attempts/1/jobs") ? initial : all(path);
+  gh.get = async (path) => path === "/check-runs/88/annotations"
+    ? [{ message: "Non-GUI selection: owner idle slot" }] : get(path);
+  let summary;
+  const result = await pub(gh, [A, G0], { summary: (text) => { summary = text; } });
+  assert.equal(result.next, A);
+  assert.ok(summary.includes(`train ${first.id}/1 native-headless pool=owner reason=owner idle slot wait=10s runtime=120s lost=yes`));
+  assert.ok(summary.includes(`train ${first.id}/2 native-headless pool=hosted reason=train retry uses hosted macOS wait=unknown runtime=120s lost=no`));
+  gh.get = get;
+  const again = await pub(gh, [A, G0], { summary: (text) => { summary = text; } });
+  assert.equal(again.records[0].state, "pass");
+  assert.match(summary, /pool=owner reason=selection unavailable wait=10s/);
+});
+
 test("canary: pushes A, B, C during a train: the latest pending (C) runs, B acquires nothing, green moves A -> C (by the gates App)", async () => {
   const ra = run(A), rb = run(B, { conclusion: "cancelled" }), rc = run(C);
   const gh = fakeGitHub({ trainRuns: [rc, rb, ra], jobsByRun: { [ra.id]: jobs(ra), [rc.id]: jobs(rc) }, green: G0 });
@@ -1099,6 +1125,33 @@ test("#2552: a rerun of the failed walkthrough job is judged with the jobs that 
     assert.equal((await check(attempt(1, [rerun], { conclusion: "failure" }), attempt(2, [rerun]))).ok, false, kept + " never ran");
     assert.equal((await check(first, [...attempt(2, [rerun]), ...attempt(2, [rerun])])).ok, false, "two records of the newest attempt");
     assert.equal((await check(first, attempt(undefined, [rerun]))).ok, false, "records that cannot be ordered");
+  }
+});
+
+test("#4229: build-check keeps five walks and geometry across an expired-parts retry and admits old runs", async () => {
+  const ra = run(A);
+  const { walkthrough } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8")).doc.jobs;
+  const legs = walkthrough.strategy.matrix.include.map(m => `walkthrough (${m.leg})`);
+  const check = (walk, records) => buildCheck({
+    gh: fakeGitHub({ trainRuns: [ra], jobsByRun: { [ra.id]: jobs(ra), [walk.id]: records }, green: A, runsById: { [walk.id]: walk } }),
+    git: lineGit([B, A, G0]), sha: A, walkthroughRun: String(walk.id),
+  });
+  for (const event of ["schedule", "workflow_dispatch"]) {
+    const walk = { ...walkOf(A), event, head_sha: event === "schedule" ? A : B, run_attempt: 1 };
+    const record = name => ({ ...walkJobs(walk)[2], name, run_attempt: 1 });
+    const old = [record("resolve"), record("notch-geometry"), ...legs.map(record)];
+    assert.equal((await check(walk, old)).ok, true, "completed pre-change run");
+    const first = [...old, record("package")];
+    const failed = first.find(j => j.name === "walkthrough (synthetic)");
+    failed.conclusion = "failure";
+    const retry = { ...walk, run_attempt: 2 };
+    assert.equal((await check(retry, first)).ok, false);
+    // The expired package is gone. Only the failed leg rebuilds locally on the second attempt.
+    const second = { ...failed, id: nextId++, run_attempt: 2, conclusion: "success" };
+    const accepted = await check(retry, [...first, second]);
+    assert.deepEqual(accepted.problems, []);
+    assert.equal(accepted.walkthrough.attempt, 2);
+    assert.equal((await check({ ...retry, conclusion: "failure" }, [...first, second])).ok, false);
   }
 });
 

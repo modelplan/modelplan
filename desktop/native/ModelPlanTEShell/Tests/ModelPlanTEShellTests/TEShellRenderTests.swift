@@ -68,7 +68,7 @@ final class TEShellRenderTests: XCTestCase {
         ("knob ring below the cap", [1118, 1120, 16, 6], [146.95, 148.48, 149.56]),
         ("plate below a key", [188, 509, 32, 6], [206.11, 208.04, 209.99]),
         ("LCD glass top", [736, 228, 64, 4], [58.8, 59.34, 59.86]),
-        ("slider track top", [572, 164, 64, 4], [173.62, 174.97, 177.34]),
+        ("slider track top", [572, 164, 64, 4], [137.2, 138.7, 141.7]),
       ],
       "black": [
         ("face left", [136, 700, 16, 16], [49.04, 50.04, 53.04]),
@@ -83,7 +83,7 @@ final class TEShellRenderTests: XCTestCase {
         ("knob ring below the cap", [1118, 1120, 16, 6], [20.62, 20.96, 22.25]),
         ("plate below a key", [188, 509, 32, 6], [46.86, 47.76, 50.55]),
         ("LCD glass top", [736, 228, 64, 4], [12.54, 12.8, 13.53]),
-        ("slider track top", [572, 164, 64, 4], [21.98, 22.57, 24.19]),
+        ("slider track top", [572, 164, 64, 4], [10.5, 11.1, 12.1]),
       ],
     ]
     for theme in TEShellScene.themes {

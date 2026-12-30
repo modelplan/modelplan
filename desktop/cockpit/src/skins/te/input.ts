@@ -3,13 +3,13 @@ import { teParams } from '../../../generated/te-params.js';
 import { dialAngle, ladderAngles, scaleAngle } from './controls.js';
 import { COCKPIT_RANGES, nextCockpitRange } from '../../range.js';
 import type { CockpitRange } from '../../range.js';
-import { hiddenState } from '../../members.js';
+import { pagesFor } from '../../display/pages.js';
 import { teHardwareWords } from '../../strings/te/hardware.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { consentSources, consentTool, pendingTools } from './overlays/consent.js';
 import { PAGE_SIZE, type ModelKey } from './quota.js';
 import { gapStart } from './pages/quota.js';
-import { moveForm, snapshotGlass, wipePage } from './screen.js';
+import { keepsCurrentPreview, moveForm, snapshotGlass, wipePage } from './screen.js';
 import { after, focusElement } from './state.js';
 import { scrollWhere } from './where.js';
 import { clearNavigation, followRow, rowKey, wireRows } from './navigation.js';
@@ -60,7 +60,7 @@ function previewEffort(c: TE, key: ModelKey | undefined, effort: string) {
   if (c.tapeOffset) resetTape(c, true);
   // The native knob gives its own haptic.
   if (!c.hardware && !c.appearance.reduceMotion && (c.appearance.teMotionOff || !c.reduced.matches)) c.actions.action('deckDetent');
-  c.preview = effort === key.base ? null : effort;
+  c.preview = effort === key.base && !keepsCurrentPreview(c, key) ? null : effort;
   // A wheel turn does not move browser focus. Keep Enter on the knob or its keyboard detent.
   if (c.preview && !c.hardware && !document.activeElement?.closest('[data-role=te-detent-key]')) {
     focusElement(c, c.get('te-dial'));
@@ -191,7 +191,7 @@ export function act(c: TE, action: string, button?: HTMLElement) {
     const general = button?.dataset.general !== undefined;
     // With something hidden the list is the answer, so no detected tool's own row is opened instead.
     const first = !c.rows.length && c.scope === 'all' &&
-      !(c.model && hiddenState(c.model.data, c.detected)) ? pendingTools(c)[0] : undefined;
+      !pagesFor(c.model).hidden(c.detected) ? pendingTools(c)[0] : undefined;
     const tool = general ? undefined : consentTool(c)?.id ?? selected?.row.id ?? first?.id;
     if (tool && c.detected.some(item => item.id === tool && item.detected)) c.actions.action('openSettingsRow', tool);
     else c.actions.action('openSettingsSubscriptions');
@@ -959,7 +959,7 @@ export function wireInput(c: TE) {
     const d = release()!;
     const held = c.holdingDial;
     c.holdingDial = false;
-    // A drag that ends on the current level leaves nothing to preview: paint the folded view.
+    // Repaint after releasing the web drag so a return to the current level folds now.
     if (held || d.moved) c.refresh();
     if (d.subject !== subject()) return;
     if (!held && !d.moved && radius(position(event, d)) <= knob.grabOuterPt) c.act('dial');

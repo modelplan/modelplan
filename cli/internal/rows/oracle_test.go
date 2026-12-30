@@ -90,7 +90,7 @@ func TestDesignOracle(t *testing.T) {
 
 		{name: "first read failed, no account (grok P1)", in: Input{Catalogue: []CatalogueEntry{oracleTool("grok", true)}, Consents: oracleAllowed("grok"),
 			Profiles: []ProfileState{{ToolID: "grok", ProfileKey: "g1", LatestAttempt: AttemptResultFailed, AttemptedAt: oracleTime(-time.Minute), LastFailure: &FailureInput{Code: "parse_error", At: oracleTime(-time.Minute)}}}},
-			want: []oracleWant{{row: "grok", state: StateFailed, code: CodeParseError, action: ActionRefresh, dock: false}}},
+			want: []oracleWant{{row: "grok", state: StateFailed, code: CodeParseError, action: ActionUpdateCLI, dock: false}}},
 
 		{name: "keychain actually blocks claude read", in: Input{Catalogue: []CatalogueEntry{oracleTool("claude", true)}, Consents: oracleAllowed("claude"),
 			Profiles:       []ProfileState{{ToolID: "claude", ProfileKey: "c1", LatestAttempt: AttemptResultFailed, AttemptedAt: oracleTime(-time.Minute), LastFailure: &FailureInput{Code: "keychain-confirmation-needed", At: oracleTime(-time.Minute)}}},

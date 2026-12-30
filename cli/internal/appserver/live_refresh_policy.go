@@ -17,6 +17,12 @@ import (
 // caller must still recheck the fence, admission and provider-wide budget at
 // execution time.
 func liveRefreshScopes(p quota.Paths, state consent.State, mode string) []string {
+	return refreshScopes(state, mode, func(tool string) string {
+		return quota.SelectedRefreshScope(p, tool)
+	})
+}
+
+func refreshScopes(state consent.State, mode string, choose func(string) string) []string {
 	// Each pair shares one slot. When both grants stand, only the adapter
 	// knows which source the current paths select.
 	selected := func(tool, key, login string) string {
@@ -26,7 +32,7 @@ func liveRefreshScopes(p quota.Paths, state consent.State, mode string) []string
 		if !state.AllowsScope(login, mode) {
 			return key
 		}
-		return quota.SelectedRefreshScope(p, tool)
+		return choose(tool)
 	}
 	candidates := []string{
 		consent.ScopeCodexRuntimeUsage,

@@ -90,7 +90,9 @@ extension SubscriptionRowsView {
         let item = configuration.management[row.id]
         let open = configuration.expandedDetails.contains(row.id)
         let primary = item?.actions.first { ["permissions", "update", "retry", "restore"].contains($0) }
-        let problem = capability?.line ?? (row.needsAttention || row.isNeverRead ? row.status : nil)
+        // An API account awaiting a key has a neutral status, but its Add key button still needs a line.
+        let showsStatus = row.needsAttention || row.isNeverRead || (row.section == .notInstalled && offered != nil)
+        let problem = capability?.line ?? (showsStatus ? row.status : nil)
         let reason = item?.needsInspection == true ? item?.notice.map { SettingsText($0, $0) } : problem
         // A paused row says what stopped its last try, so that step stands first on the closed row, before the retry.
         var causeFix: ConnectionButton?
