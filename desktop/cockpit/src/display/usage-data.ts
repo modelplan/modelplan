@@ -6,7 +6,10 @@ import { teUsageWords } from '../strings/te/usage.js';
 import type { CockpitRange } from '../range.js';
 import type { QuotaRow } from './quota.js';
 
-export function usageSourceBindings(data: WireCockpitData | undefined, rows: readonly QuotaRow[]) {
+/** What a usage total reads of a subscription, so that it can also cover one the page does not list (#3775). */
+export type UsageMember = Pick<QuotaRow, 'id' | 'consent'> & { readonly account?: Pick<NonNullable<QuotaRow['account']>, 'subscriptionRef'> };
+
+export function usageSourceBindings(data: WireCockpitData | undefined, rows: readonly UsageMember[]) {
   const history = data?.history?.coverage === 'local-history' ? data.history : null;
   const cost = history?.cost?.basis === 'api-list-price' && history.cost.currency === 'USD' ? history.cost : null;
   const verified = new Set(data?.subscriptions.map(sub => sub.subscriptionRef));
@@ -83,7 +86,7 @@ export function localCountUnit(measure: string, locale: keyof typeof teUsageWord
 
 // D794: Go sums each subscription's usage per range and says whether it was measured; the page only displays it.
 // (Cell placement and scoped-window replacement stay in the web until the architecture refactor moves them to Go.)
-export function quotaUsageView(data: WireCockpitData | undefined, rows: readonly QuotaRow[], currentDay: boolean, range: CockpitRange, keepOldDays = false) {
+export function quotaUsageView(data: WireCockpitData | undefined, rows: readonly UsageMember[], currentDay: boolean, range: CockpitRange, keepOldDays = false) {
   const values = new Map<string, QuotaUsage>();
   const todaySpend = new Map<string, number>();
   // The engine computes all three ranges against the same local day. After local midnight the day's own figures are gone at once

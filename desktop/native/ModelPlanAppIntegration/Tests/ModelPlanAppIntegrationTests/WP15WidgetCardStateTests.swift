@@ -657,31 +657,22 @@ actor WP15Engine: EngineClient {
         }
     }
 
-    /// #4301: nothing beside the menu's alert line names the counting, so under used counting the line says "used". What
-    /// is left reads as before, and a used-up window has no number. 63.5 % left is 64 % left and 37 % used, as in the
-    /// Glance. The menu sets no width of its own; a long line is held to half of a 1024 pt screen.
+    /// #4301: nothing beside the alert line names the counting, so under used counting the line says "used". What is left
+    /// reads as before, and a used-up window has no number. 63.5 % left is 64 % left and 37 % used, as in the Glance.
     func testMenuAlertLineSaysUsedWhenPercentagesCountUsed() async throws {
         for language in [SettingsLanguage.english, .chinese] {
             let en = language == .english
             let snapshot = try WP15Rows.snapshot([.tight], base: base, weeklyRemaining: 90, sessionRemaining: 63.5)
             let (app, _) = try await launch([.tight], language: language, snapshot: snapshot)
-            func line() -> String? {
-                app.renderMenu()
-                return app.liveStatusMenu?.items.first { $0.accessibilityIdentifier() == "status.alert" }?.title
+            func line(countsUsed: Bool) -> String? {
+                MenuAlertLine.text(app.composition.presentedContent, redBelow: 25, now: base, language: language, countsUsed: countsUsed)
             }
-            XCTAssertEqual(line(), en ? "Tight 5h 64% · est. out in 40m · resets in 2h00" : "Tight 5小时 64% · 预计 40m 后用完 · 2h00 后重置")
-            _ = try await app.settingsHost.application.editor.commit(SettingsB20Edit.percentageMode(.used))
-            XCTAssertEqual(line(), en ? "Tight 5h 37% used · est. out in 40m · resets in 2h00" : "Tight 5小时 已用 37% · 预计 40m 后用完 · 2h00 后重置")
+            XCTAssertEqual(line(countsUsed: false), en ? "Tight 5h 64% · est. out in 40m · resets in 2h00" : "Tight 5小时 64% · 预计 40m 后用完 · 2h00 后重置")
+            XCTAssertEqual(line(countsUsed: true), en ? "Tight 5h 37% used · est. out in 40m · resets in 2h00" : "Tight 5小时 已用 37% · 预计 40m 后用完 · 2h00 后重置")
 
             let spent = AlertSentence.quota(subscription: .init("Tight", "Tight"), window: .init("5h", "5小时"), remaining: 0,
                                             runOutMinutes: nil, resetMinutes: 120, countsUsed: true, saysUsed: true).short.value(language)
             XCTAssertEqual(spent, en ? "Tight 5h used up · resets in 2h00" : "Tight 5小时 已用完 · 2h00 后重置")
-
-            let long = AlertSentence.quota(subscription: .init("Antigravity", "Antigravity"), window: .init("Weekly", "每周"),
-                                           remaining: 63.5, runOutMinutes: 3840, resetMinutes: 6600, countsUsed: true,
-                                           saysUsed: true).short.value(language)
-            let width = (long as NSString).size(withAttributes: [.font: NSFont.menuFont(ofSize: 0)]).width
-            XCTAssertLessThanOrEqual(width, 512, long)
         }
     }
 

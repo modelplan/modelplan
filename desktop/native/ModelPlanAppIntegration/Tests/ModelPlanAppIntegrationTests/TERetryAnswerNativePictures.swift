@@ -3,6 +3,7 @@
 // in the app's own views with the engine's words. The card is drawn off screen at 2x; the menu is opened and taken from
 // the screen, because AppKit draws a menu only there. Silver and black, English and Chinese.
 import AppKit
+import ScreenCaptureKit
 import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock
 import ModelPlanEngineClient
@@ -30,7 +31,7 @@ import ModelPlanWire
                     app.renderMenu()
                     let menu = try XCTUnwrap(app.liveStatusMenu), titles = menu.items.map(\.title)
                     XCTAssertTrue(titles.contains { $0.contains(answer.short.value(language)) }, "the menu shows \(titles)")
-                    try await StatusMenuPicture.png(of: menu).write(to: out.appendingPathComponent("status-menu-retry-\(suffix)-\(finish).png"))
+                    try await open(menu).write(to: out.appendingPathComponent("status-menu-retry-\(suffix)-\(finish).png"))
                 }
                 try await writeMenuLines(theme, language, "\(suffix)-\(finish)", to: out)
             }
@@ -68,7 +69,7 @@ import ModelPlanWire
                 let menu = try XCTUnwrap(app.liveStatusMenu), titles = menu.items.map(\.title)
                 XCTAssertTrue(titles.contains { $0.contains(said) }, "\(item.name): the menu shows \(titles)")
                 if item.te { XCTAssertEqual(titles.first, said, "\(titles)") }
-                try await StatusMenuPicture.png(of: menu).write(to: out.appendingPathComponent("status-menu-retry-\(item.name)-\(suffix).png"))
+                try await open(menu).write(to: out.appendingPathComponent("status-menu-retry-\(item.name)-\(suffix).png"))
             }
         }
     }
@@ -172,4 +173,30 @@ import ModelPlanWire
         return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
     }
 
+    /// The open menu's own window. A menu tracks the mouse until it is closed, so it opens from the run loop, which then
+    /// still serves this test; a timer closes it when no picture was taken.
+    private static func open(_ menu: NSMenu) async throws -> Data {
+        let screen = try XCTUnwrap(NSScreen.main).visibleFrame
+        let point = NSPoint(x: screen.minX + 80, y: screen.maxY - 40)
+        let limit = Timer(timeInterval: 20, repeats: false) { _ in MainActor.assumeIsolated { menu.cancelTrackingWithoutAnimation() } }
+        RunLoop.main.add(limit, forMode: .common)
+        defer { limit.invalidate(); menu.cancelTrackingWithoutAnimation() }
+        RunLoop.main.perform { MainActor.assumeIsolated { _ = menu.popUp(positioning: nil, at: point, in: nil) } }
+        let level = Int(CGWindowLevelForKey(.popUpMenuWindow)), process = ProcessInfo.processInfo.processIdentifier
+        for _ in 0..<40 {
+            try await Task.sleep(for: .milliseconds(250))
+            let content = try await SCShareableContent.current
+            guard let window = content.windows.first(where: {
+                $0.owningApplication?.processID == process && $0.windowLayer == level && $0.isOnScreen && $0.frame.height > 40
+            }) else { continue }
+            let filter = SCContentFilter(desktopIndependentWindow: window), configuration = SCStreamConfiguration()
+            configuration.width = Int(filter.contentRect.width * CGFloat(filter.pointPixelScale))
+            configuration.height = Int(filter.contentRect.height * CGFloat(filter.pointPixelScale))
+            configuration.showsCursor = false
+            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+            return try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+        }
+        XCTFail("the open menu has no window in ScreenCaptureKit's shareable content")
+        throw CocoaError(.fileReadUnknown)
+    }
 }
