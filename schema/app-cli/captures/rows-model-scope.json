@@ -152,7 +152,10 @@
                   "id": "session:18000:main:main:3",
                   "state": "normal"
                 }
-              ]
+              ],
+              "conclusion": {
+                "state": "cannot_tell"
+              }
             },
             {
               "from": "2026-10-29T10:05:00Z",

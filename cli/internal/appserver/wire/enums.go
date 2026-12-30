@@ -459,3 +459,22 @@ const (
 	PublicationCacheRejected PublicationCacheState = "rejected"
 	PublicationCacheCurrent  PublicationCacheState = "current"
 )
+
+// CockpitQuotaKind is the quota a subscription's used figures count on: the weekly one, else the monthly one.
+type CockpitQuotaKind string
+
+const (
+	CockpitQuotaWeekly  CockpitQuotaKind = "weekly"
+	CockpitQuotaMonthly CockpitQuotaKind = "monthly"
+)
+
+// CockpitQuotaDayState says what is known of the quota used on one local date (history.DayState).
+type CockpitQuotaDayState string
+
+const (
+	CockpitQuotaDayComplete    CockpitQuotaDayState = "complete"
+	CockpitQuotaDaySince       CockpitQuotaDayState = "since"
+	CockpitQuotaDayNothingUsed CockpitQuotaDayState = "nothing_used"
+	CockpitQuotaDayNoReading   CockpitQuotaDayState = "no_reading"
+	CockpitQuotaDayNotEnough   CockpitQuotaDayState = "not_enough_readings"
+)

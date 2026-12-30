@@ -37,6 +37,30 @@ type CockpitHistory struct {
 	// LocalCounts contains device-wide observations from count readers. The optional
 	// subscription reference is a current source-wide display binding, never session ownership.
 	LocalCounts []CockpitLocalCountSource `json:"localCounts,omitempty" null:"forbidden" schema:"maxItems=16"`
+	// QuotaDays (cockpitQuotaDaysV1, #4253) holds, per subscription with a weekly or monthly quota, how much of it the
+	// present cycle has used and how much each local date of that cycle.
+	QuotaDays []CockpitQuotaDays `json:"quotaDays,omitempty" null:"forbidden" schema:"maxItems=128"`
+}
+
+// CockpitQuotaDays is one subscription's used quota. UsedPercent is of the present cycle, from the present reading,
+// never a sum of days. Days is empty where no daily value exists: any tool but
+// Codex and Claude Code, no local history scope, recording off or an unknown reset.
+type CockpitQuotaDays struct {
+	SubscriptionRef string            `json:"subscriptionRef" schema:"pattern=^[a-f0-9]{16}$,maxLength=16"`
+	Kind            CockpitQuotaKind  `json:"kind"`
+	WindowID        string            `json:"windowId" schema:"maxLength=160"`
+	UsedPercent     float64           `json:"usedPercent" schema:"minimum=0,maximum=100"`
+	Days            []CockpitQuotaDay `json:"days" schema:"maxItems=32"`
+}
+
+// CockpitQuotaDay is one local date of the present cycle. UsedPercent, the share of the quota used on it, is present
+// for complete, since and nothing_used; Since, the time of the first reading, for since alone.
+type CockpitQuotaDay struct {
+	Day         string               `json:"day" schema:"maxLength=10"`
+	Today       bool                 `json:"today,omitempty" null:"forbidden"`
+	State       CockpitQuotaDayState `json:"state"`
+	UsedPercent *float64             `json:"usedPercent,omitempty" null:"forbidden" schema:"minimum=0,maximum=100"`
+	Since       *time.Time           `json:"since,omitempty" null:"forbidden"`
 }
 
 // CockpitLocalCountSource keeps count-native observations outside the performance ledger.

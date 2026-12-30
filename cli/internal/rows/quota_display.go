@@ -67,6 +67,7 @@ func attachQuotaDisplays(all []Row, now time.Time) {
 		for j := range row.Accounts {
 			a := &row.Accounts[j]
 			a.QuotaDisplay = quotaTimeline(*row, *a, now)
+			a.QuotaConclusionPreview = quotaPreview(*a, a.QuotaDisplay[0], now)
 		}
 	}
 }
@@ -344,6 +345,10 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 		plan > 0 && out.State == QuotaStateStale && !out.ReadingUsable && a.ObservedAt != nil && at.Sub(*a.ObservedAt) > RetainedAvailability
 	out.AvailabilityNotice = quotaAvailabilityNotice(out, expired && !failed)
 	out.Headline = quotaHeadline(windows, a.ValueState == ValueStateCurrent, at)
+	// An unreadable subscription has no conclusion; its reason says why.
+	if !consent && !failed && !api && out.State != QuotaStateNone {
+		out.Conclusion = conclude(claims(a, out.Windows), a.ValueState == ValueStateCurrent, withdrawnEarly(a, at), at)
+	}
 	out.Order = quotaOrder(out.PayAsYouGo, api, horizon, strength)
 	return out
 }

@@ -1238,6 +1238,22 @@
           ]
         }
       }
+    ],
+    "quotaDays": [
+      {
+        "subscriptionRef": "0123456789abcdef",
+        "kind": "weekly",
+        "windowId": "synthetic",
+        "usedPercent": 42.5,
+        "days": [
+          {
+            "day": "synthetic",
+            "state": "complete",
+            "usedPercent": 42.5,
+            "since": "2026-10-29T12:00:00.123456789Z"
+          }
+        ]
+      }
     ]
   },
   "projection": {
@@ -1541,6 +1557,31 @@
                     "en": "last read 12:00",
                     "zh": "上次成功 12:00"
                   }
+                },
+                "conclusion": {
+                  "state": "runs_out",
+                  "windowId": "weekly",
+                  "returnsAt": "2026-10-29T12:00:00Z",
+                  "runsOutAt": "2026-10-29T12:00:00Z",
+                  "span": {
+                    "count": 2,
+                    "unit": "hours"
+                  }
+                }
+              }
+            ],
+            "quotaConclusionPreview": [
+              {
+                "from": "2026-10-29T12:00:00.123456789Z",
+                "conclusion": {
+                  "state": "used_up",
+                  "windowId": "synthetic",
+                  "returnsAt": "2026-10-29T12:00:00.123456789Z",
+                  "runsOutAt": "2026-10-29T12:00:00.123456789Z",
+                  "span": {
+                    "count": 1,
+                    "unit": "hours"
+                  }
                 }
               }
             ],
@@ -1626,6 +1667,16 @@
               "read": {
                 "en": "last read 12:00",
                 "zh": "上次成功 12:00"
+              }
+            },
+            "conclusion": {
+              "state": "runs_out",
+              "windowId": "weekly",
+              "returnsAt": "2026-10-29T12:00:00Z",
+              "runsOutAt": "2026-10-29T12:00:00Z",
+              "span": {
+                "count": 2,
+                "unit": "hours"
               }
             }
           }
@@ -1823,6 +1874,31 @@
                   "read": {
                     "en": "last read 12:00",
                     "zh": "上次成功 12:00"
+                  }
+                },
+                "conclusion": {
+                  "state": "runs_out",
+                  "windowId": "weekly",
+                  "returnsAt": "2026-10-29T12:00:00Z",
+                  "runsOutAt": "2026-10-29T12:00:00Z",
+                  "span": {
+                    "count": 2,
+                    "unit": "hours"
+                  }
+                }
+              }
+            ],
+            "quotaConclusionPreview": [
+              {
+                "from": "2026-10-29T12:00:00.123456789Z",
+                "conclusion": {
+                  "state": "used_up",
+                  "windowId": "synthetic",
+                  "returnsAt": "2026-10-29T12:00:00.123456789Z",
+                  "runsOutAt": "2026-10-29T12:00:00.123456789Z",
+                  "span": {
+                    "count": 1,
+                    "unit": "hours"
                   }
                 }
               }

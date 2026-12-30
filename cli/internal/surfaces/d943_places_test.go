@@ -178,7 +178,7 @@ func TestD943EveryToolFollowsTheClassOfItsCause(t *testing.T) {
 					}
 				}
 			}
-			row := placeProjection(tool, c).Rows[0]
+			row := asSent(placeProjection(tool, c)).Rows[0]
 			for i := range row.Accounts {
 				row.Accounts[i].Plan, row.Accounts[i].Kind = rows.Plan{ID: "unknown"}, ""
 				if last := row.Accounts[i].LastFailure; last != nil {

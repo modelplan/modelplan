@@ -354,10 +354,31 @@ func noticeScenes() []noticeScene {
 	return out
 }
 
+// asSent is a snapshot as a client without quotaConclusionV1 is sent it. The goldens a surface is held to carry that
+// form while no surface draws the conclusion.
+func asSent(p rows.Projection) rows.Projection {
+	p.Rows = slices.Clone(p.Rows)
+	for i := range p.Rows {
+		accounts := slices.Clone(p.Rows[i].Accounts)
+		for j := range accounts {
+			accounts[j].QuotaConclusionPreview, accounts[j].QuotaDisplay = nil, slices.Clone(accounts[j].QuotaDisplay)
+			for k := range accounts[j].QuotaDisplay {
+				accounts[j].QuotaDisplay[k].Conclusion = nil
+			}
+		}
+		p.Rows[i].Accounts = accounts
+	}
+	return p
+}
+
 // The golden file is what the native drawing and the web page are held to, in both languages.
 func TestScenesMatchTheGoldenFile(t *testing.T) {
+	drawn := scenes()
+	for i := range drawn {
+		drawn[i].Projection = asSent(drawn[i].Projection)
+	}
 	got, err := json.MarshalIndent(map[string]any{"version": 1, "now": now, "timeZone": "Asia/Shanghai",
-		"scenes": scenes(), "noticeScenes": noticeScenes(), "glanceExpiry": expiryReply(),
+		"scenes": drawn, "noticeScenes": noticeScenes(), "glanceExpiry": expiryReply(),
 		"walletExpiry":         BuildQuery(walletExpiryInput()),
 		"glanceExpiryPictures": expiryPictures()}, "", "  ")
 	if err != nil {

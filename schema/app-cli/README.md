@@ -415,6 +415,19 @@ available subscriptions. Clients without the capability receive neither field.
 The generator captures the timeline in `rows-quota-display.json` and the
 snapshot rebuilt at its last window's deadline in `rows-quota-display-rebuilt.json`.
 
+`quotaDisplayV1` together with `quotaConclusionV1` adds one statement over all
+windows of a subscription: `conclusion` on each timeline entry. Its `state` is the
+first that applies of `used_up`, `model_used_up` (either with `payAsYouGo` when
+further use is billed per use), `runs_out`, `cannot_tell` and `lasts`. `windowId` names the window
+it speaks of and `returnsAt` that window's reset, absent when unknown. `runs_out`
+also gives `runsOutAt` and `span`, how long before the reset that is, in days from
+36 hours on and in hours below. A subscription that cannot be read, one without a
+quota value and an API account have no conclusion. The account's
+`quotaConclusionPreview` gives the statement at later preview moments, projected
+from the same reading as the window forecasts are: each entry holds from `from` on,
+and before the first one the first timeline entry's conclusion holds. It does not
+age as the timeline does. Without the capability neither is sent.
+
 `widgetRefillV1` (D875) adds optional `widgetRefill` on the account in
 the rows stream. `windowId` matches the displayed window's ID. `at` is the
 observation time of a confirmed fresh increase across that window's reset.
@@ -501,6 +514,19 @@ engine still lacks there, is in `desktop/tests/shared/glance-scenes.json`;
 `go test ./internal/surfaces` holds the two together.
 
 Clients that also declare `cockpitLocalCountsV1` receive optional `history.localCounts` from existing admitted local count caches. Each entry has an exact source identity, reader availability and observed counts for today, seven and thirty local calendar days. Each range specifies its measure (`reader-total`, `input-output`, or `output`) and has nullable tokens. A range without usable observations is unknown. A current verified source-wide display binding may provide a subscription reference, but carries no historical session ownership. These observations do not establish complete range coverage, billed usage, cost, generation speed, or quota. Older clients continue to receive their existing history contract. Antigravity's UTC cache view remains available to existing readers; local-day rows are computed from the admitted deduplicated events during refresh.
+
+Clients declaring both `cockpitHistoryV1` and `cockpitQuotaDaysV1` receive
+`history.quotaDays`, one entry per verified subscription with a weekly quota, else
+a monthly one (`kind`, `windowId`). `usedPercent` is what the present cycle has
+used, from the present reading and never a sum of days. `days` lists the local
+dates of that cycle through today. Each has a `state`: `complete`, `since` (the
+first reading came more than an hour after midnight; `since` gives its time),
+`nothing_used`, `no_reading` or `not_enough_readings` (one reading, a long gap, a
+drop or a reset inside the day); `usedPercent` is present for the first three. A
+rise across midnight belongs to neither date, and nothing is subtracted across a
+cycle or a plan change. Only Codex and Claude Code have daily values, under the
+source's local history scope and with history recording on; elsewhere `days` is
+empty.
 
 Clients declaring both `cockpitHistoryV1` and `cockpitDisplayCoverageV1` receive the ledger `accountingVersion` and, when priced, the verified `pricingPublicationId` in `history.usage`. The windows give the number of omitted subscription scopes (`otherSubscriptionProjects`) and unbound models (`otherUnboundModels`). Each listed scope gives its omitted model count (`otherModels`). A negotiated reply omits zero counts. Earlier replies give no guarantee that a bounded list is complete. The counts describe the ranking after grouping by safe model identity, before clipping it for transport.
 

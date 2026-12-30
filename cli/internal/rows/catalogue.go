@@ -221,6 +221,9 @@ func limitKey(raw string) string {
 	return "other"
 }
 
+// LimitKey is the key a window tells a reader's raw limit name as, for a ledger that kept the raw name.
+func LimitKey(raw string) string { return limitKey(raw) }
+
 // D417: an extra window is named by what it is. These short forms are the labels the widget and the
 // cockpit column show in full (at most 6 characters), so neither surface clips or abbreviates them.
 var scopeLabels = map[string]string{"opus": "Opus", "sonnet": "Sonnet", "fable": "Fable", "gemini-2.5-pro": "Pro", "gemini-2.5-flash": "Flash"}
