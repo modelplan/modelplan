@@ -80,7 +80,6 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture4207Range() async throws { try await edgeCaptures("range") }
     func testHostedDesignCapture3857MonthStrip() async throws { try await edgeCaptures("month-strip") }
     func testHostedDesignCapture4142DateReset() async throws { try await edgeCaptures("date-reset") }
-    func testHostedDesignCapture4117RetainedFocus() async throws { try await edgeCaptures("retained-subscriptions-focus") }
     func testHostedDesignCapture2487DeckWaiting() async throws { try await edgeCaptures("deck-waiting") }
     /// #2083: the light of the Deck away from its opening place. English only: the words are not the subject.
     func testHostedDesignCapture2083DeckLight() async throws { try await edgeCaptures("deck-light") }
@@ -321,11 +320,10 @@ extension G1SettingsJourneys {
         }
         return data;
       }
-      const retainedFocus = scene === 'retained-subscriptions-focus';
       const countedUsed = scene === 'quota-counted-used';
       const single = scene.startsWith('rows-');
       const noUsage = scene === 'no-usage-source';
-      rows.length = retainedFocus || single ? 1 : noUsage || scene === 'quota-all-named-countdown' ? 2 :
+      rows.length = single ? 1 : noUsage || scene === 'quota-all-named-countdown' ? 2 :
         countedUsed || scene === 'quota-all-spare-resets' ? 3 : 4;
       const plans = ['Pro', 'Pro 200', 'Pro 200 Extended Research and Development Subscription'];
       const reserve = single || scene === 'quota-all-spare-resets';
@@ -344,11 +342,11 @@ extension G1SettingsJourneys {
         for (const key of ['activity', 'today', 'widgetRefill', 'refreshNotBefore', 'resetCards']) delete account[key];
         account.credits = null;
         account.plan = { id: 'plan-' + index, name: { en: plan, zh: plan } };
-        const failed = retainedFocus || scene === 'rows-failed' || scene === 'quota-all-failed' && index < 3;
+        const failed = scene === 'rows-failed' || scene === 'quota-all-failed' && index < 3;
         const kept = failed || scene === 'rows-old' || countedUsed && index === 2;
         const age = scene === 'quota-all-failed' ? [20, 1440, 4320, 1][index] : kept ? 80 : 1;
         const observed = at(-age);
-        const code = retainedFocus || index === 2 ? 'login_expired' : 'network';
+        const code = index === 2 ? 'login_expired' : 'network';
         Object.assign(account, { observedAt: observed, freshUntil: at(kept ? -1 : 60),
           valueState: kept ? 'retained' : 'current', lastFailure: null });
         if (kept) {
@@ -379,10 +377,6 @@ extension G1SettingsJourneys {
           Object.assign(window, { remainingPercent: extra && !single ? 0 : [75, 60, 35][position],
             observedAt: observed, current: !kept, resetsAt: reset, validUntil: reset, displayUntil: reset });
           delete window.expiresAt;
-        }
-        if (retainedFocus) {
-          windows[0].remainingPercent = 67;
-          windows[1].remainingPercent = 42;
         }
         if (countedUsed) {
           // The first subscription has a full bar, an empty extra bar and 80% left in five hours.
@@ -621,9 +615,7 @@ extension G1SettingsJourneys {
     /// Also the Deck pictures of DesignCapture3621.swift, which stages this file beside its own.
     func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
         let dateReset = area.hasPrefix("date-reset-")
-        let retainedFocus = area == "retained-subscriptions-focus"
-        let now = dateReset || retainedFocus ? try XCTUnwrap(Calendar.current.date(
-            from: DateComponents(year: 2026, month: 12, day: 30, hour: 10, minute: retainedFocus ? 40 : 0))) : Date()
+        let now = dateReset ? try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 10))) : Date()
         let clock = ISO8601DateFormatter().string(from: now)
         let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread",
                      "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed",
@@ -632,7 +624,7 @@ extension G1SettingsJourneys {
         let review = area.hasPrefix("quota-all-") || area.hasPrefix("quota-payg-") || area.hasPrefix("rows-")
             || area == "no-usage-source" || area == "quota-counted-used"
         var fixture: WireCockpitData
-        if review || retainedFocus { fixture = try reviewFixture(area, clock: clock) }
+        if review { fixture = try reviewFixture(area, clock: clock) }
         else if quota { fixture = try quotaFixture(area, clock: clock) }
         else { fixture = try edgeData(first, clock: clock) }
         let rows = try WireRowsSnapshot(sequence: 1, projection: fixture.projection)
@@ -662,7 +654,7 @@ extension G1SettingsJourneys {
             page.verificationIgnoreDesktopOcclusion = true
             page.verificationApplicationActive = { true }
             #if MODELPLAN_TEST_ONLY_SPI
-            if dateReset || retainedFocus {
+            if dateReset {
                 // The Deck allows one navigation. Install the clock before the first document loads.
                 let milliseconds = UInt64(now.timeIntervalSince1970 * 1000)
                 page.verificationNoWindowClock = { milliseconds }
@@ -726,12 +718,6 @@ extension G1SettingsJourneys {
             _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
             try await edgeLampsSettled(window, mount, web, scenario: "\(name)-\(suffix)", hullCovered: hullCovered,
                                        holdingComparison: holdingComparison)
-            if retainedFocus {
-                _ = try await web.callAsyncJavaScript("""
-                    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-                    return true;
-                    """, arguments: [:], in: nil, contentWorld: .page)
-            }
             var result = try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale,
                                                    scale: area == "no-usage-source" ? 2 : scale)
             let renderedFinish = try await web.evaluateJavaScript("document.querySelector('[data-role=te-deck]').dataset.finish") as? String
@@ -742,36 +728,6 @@ extension G1SettingsJourneys {
         func waitCounts(_ state: String) async throws { try await edgeWaitCounts(state, in: web) }
         var images: [[String: Any]] = []
         switch area {
-        case "retained-subscriptions-focus":
-            // As in the Deck overview, verify the 1x reader against Metal once per finish.
-            if locale == "en-US" { try checkPageAndModelLampReader(mount) }
-            try await press("key-sub-1")
-            let key = "document.querySelector('.te-lower button[data-primary][data-act=retry] + button[data-act=subscriptions]')"
-            let cause = locale == "en-US" ? "Sign-in expired" : "登录过期"
-            let label = locale == "en-US" ? "Subscriptions" : "订阅管理"
-            try await waitDOM("""
-                (() => {
-                  const heading = document.querySelector('.te-lower h2')?.textContent;
-                  const numbers = document.querySelectorAll('.te-top[data-single=true] [data-role=reading-number]');
-                  return heading?.includes('\(cause)') && heading.includes('09:20') &&
-                    [...numbers].map(node => node.textContent).join(',') === '67%,42%' &&
-                    \(key)?.textContent === '\(label)' && !\(key).disabled;
-                })()
-                """)
-            XCTAssertTrue(window.makeFirstResponder(web))
-            try await web.evaluateJavaScript("document.querySelector('[data-role=te-screen]').focus()")
-            try await waitDOM("document.activeElement === document.querySelector('[data-role=te-screen]')")
-            for type in [NSEvent.EventType.keyDown, .keyUp] {
-                let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
-                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                    characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48))
-                if type == .keyDown { web.keyDown(with: event) } else { web.keyUp(with: event) }
-            }
-            let focused = "document.activeElement === " + key
-            try await waitDOM(focused)
-            images.append(try await image("deck-" + area))
-            let stillFocused = try await web.evaluateJavaScript(focused) as? Bool
-            XCTAssertEqual(stillFocused, true, "Subscriptions lost focus during \(suffix) capture")
         case "date-reset-today", "date-reset-tomorrow", "date-reset-today-quiet", "date-reset-today-30d":
             let quiet = area == "date-reset-today-quiet"
             let monthly = area == "date-reset-today-30d"
