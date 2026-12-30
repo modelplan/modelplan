@@ -309,21 +309,44 @@ test('#3775 a hidden subscription stays in the total the share is of', async t =
   shares(listed, [50, false]);
 });
 
-test('#3775 a hidden subscription with incomplete token bindings leaves the listed shares drawn', async t => {
-  const { projectHomeUsage } = await import('../../../cockpit/.tmp/compiled/src/display/home-usage.js');
-  const { data, refs, rows, shares } = await shareScene(t, ['kimi', 'kimi', 'codex']);
-  const bindings = refs.map((subscriptionRef, index) => ({ source: index < 2 ? 'kimi' : 'codex', subscriptionRef,
-    state: 'bound', sessions: 1, pricedTokens: 0, tokens: { total: 500, output: 100, complete: index < 2 } }));
-  data.history.usage = { today: { bindings }, recent7d: { bindings } };
-  shares(rows(), [33, true]);
+test('#3775 a share counted in another unit than the figure written in its row is not drawn', async t => {
+  const { renderHomeUsage } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-home-usage.js');
+  const { data, refs, rows } = await shareScene(t, ['kimi', 'kimi', 'codex']);
   const listed = rows([refs[2]]);
-  shares(listed, [33, true]);
-  // A zero in the unit of the share draws none, listed or not, though the written total is not zero.
-  bindings[0].tokens.output = 0;
-  for (const members of [listed, rows()]) {
-    const usage = projectHomeUsage(data, members, 'today', Date.parse('2026-11-04T12:00:00Z'), 'en', true, NaN);
-    assert.equal(usage.detail(members[0])?.share ?? null, null);
-  }
+  const now = Date.parse('2026-11-04T12:00:00Z');
+  // Three equal totals. The listed two differ in output, so a share of output is not a share of the totals written.
+  const record = (incomplete = []) => ({ bindings: [10, 90, 100].map((output, index) => ({ source: index < 2 ? 'kimi' : 'codex',
+    subscriptionRef: refs[index], state: 'bound', sessions: 1, pricedTokens: 0,
+    tokens: { total: 500, output, complete: !incomplete.includes(index) } })) });
+  // Both listed rows, Today then 7 days, in both languages: the figure written and the share under it.
+  const written = ([today, week]) => {
+    for (const locale of ['en', 'zh-CN']) {
+      const render = renderHomeUsage({ appearance: { locale }, range: 'today', rows: listed, models: [], model: { data },
+        text: key => key }, true, now);
+      listed.forEach((row, at) => render.detailRows(row).forEach((detail, range) => {
+        const { figures, percents } = [today, week][range];
+        const name = `${locale} ${range ? '7d' : 'today'} row ${at}: ${detail}`;
+        assert.equal(detail.match(/<b class="te-home-line-one"[^>]*>(\d+)</)?.[1], String(figures[at]), name);
+        if (!percents) return assert.doesNotMatch(detail, /%/, name);
+        assert.ok(detail.includes(locale === 'en' ? `${percents[at]}% of all subscriptions` : `占全部订阅的 ${percents[at]}%`), name);
+      }));
+    }
+  };
+  const none = { figures: [500, 500] };
+  const ofTotals = { figures: [500, 500], percents: [33, 33] };
+  const ofOutput = { figures: [10, 90], percents: [5, 45] };
+  // Each range on its own: the hidden record is incomplete in one of them only.
+  data.history.usage = { today: record([2]), recent7d: record() };
+  written([none, ofTotals]);
+  data.history.usage = { today: record(), recent7d: record([2]) };
+  written([ofTotals, none]);
+  data.history.usage = { today: record([2]), recent7d: record([2]) };
+  written([none, none]);
+  data.history.usage = { today: record(), recent7d: record() };
+  written([ofTotals, ofTotals]);
+  // An incomplete listed record makes the figures output too, so the shares are of what is written.
+  data.history.usage = { today: record([0, 1, 2]), recent7d: record([0, 1, 2]) };
+  written([ofOutput, ofOutput]);
 });
 
 test('#3775 a listed tool\'s count without a subscription is usage missing from the share', async t => {
