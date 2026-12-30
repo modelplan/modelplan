@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanShellInterface
 
 /// The screen-reader text of the knob and the lever (addendum §2 键盘与读屏): one string table, English and Chinese.
 /// The knob is one adjustable control with five levels; it speaks only when the level changes ("Preview XH, current H"),
@@ -33,6 +34,10 @@ public enum TEControlStrings {
     "lever.1": Entry(en: "7d", zh: "7天"),
     "lever.2": Entry(en: "30d", zh: "30天"),
     "key.moreModels": Entry(en: "More models", zh: "更多型号"),
+    "launch.label": Entry(en: "Launch", zh: "发射"),
+    "launch.preparing": Entry(en: "Preparing", zh: "准备中"),
+    "launch.waiting": Entry(en: "Ready", zh: "可以发射"),
+    "launch.cancel": Entry(en: "Press again to cancel", zh: "再按取消"),
   ]
 
   public static func text(_ key: String, _ lang: Language) -> String {
@@ -65,6 +70,17 @@ public enum TEControlStrings {
   public static func leverLabel(_ lang: Language) -> String { text("lever.label", lang) }
 
   public static func leverValue(_ index: Int, _ lang: Language) -> String { text("lever.\(index)", lang) }
+
+  /// The knob part while it is the launch button (#4273).
+  public static func launchLabel(_ lang: Language) -> String { text("launch.label", lang) }
+
+  public static func launchValue(_ display: HardwareLaunchDisplayState, _ lang: Language) -> String {
+    switch display {
+    case .normal, .preparing: return text("launch.preparing", lang)
+    case .waiting: return text("launch.waiting", lang)
+    case .three, .two, .one: return text("launch.cancel", lang)
+    }
+  }
 
   /// What a knob event announces, if anything: only a level change speaks.
   public static func announcement(for event: TEKnobEvent, knob: TEKnobMachine, _ lang: Language) -> String? {

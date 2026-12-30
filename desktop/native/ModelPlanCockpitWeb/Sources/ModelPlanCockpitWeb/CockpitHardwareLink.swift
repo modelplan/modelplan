@@ -16,8 +16,8 @@ import ModelPlanShellInterface
 /// - a focus directive outlives the frame that carried it and is handed over once, unless the user moved focus since.
 ///   The shell's `focusChanged` for a directive only confirms it, so it never retires a newer one;
 /// - the end of a gesture is never lost: if it cannot be delivered, the page gets a cancel before any later input, as
-///   soon as the queue has room. The tape has no pointer number to cancel, so it gets its end late. The focused part is
-///   state, so its last value is delivered late rather than never.
+///   soon as the queue has room. The tape has no pointer number to cancel, so it gets its end late. The focused part and
+///   the small display of the launch button are state, so their last value is delivered late rather than never.
 @MainActor final class CockpitHardwareLink {
   private let bridge: CockpitBridgeState
   private unowned let delivery: CockpitPageDelivery
@@ -29,7 +29,7 @@ import ModelPlanShellInterface
   private var calling: [UInt64: Input] = [:]
   /// Inputs that no frame has answered and that the page has not refused.
   private var unanswered: Set<UInt64> = []
-  /// What the page must still hear before the next input: cancels, and at most one focus change.
+  /// What the page must still hear before the next input: cancels, and at most one focus change and one display.
   private var owed: [Input] = []
   /// The newest frame, waiting for its turn, and the last one shown. Neither carries its focus.
   private var held: HardwareFrame?, shown: HardwareFrame?
@@ -218,6 +218,11 @@ import ModelPlanShellInterface
       if !input.confirms { focus = nil }
       owed.removeAll { $0.event.isFocusChange }
       owed.append(input)
+    case .launchDisplay:
+      // A newer value on its way to the page wins.
+      guard !calling.values.contains(where: { $0.event.isLaunchDisplay }) else { return }
+      owed.removeAll { $0.event.isLaunchDisplay }
+      owed.append(input)
     case .cancel(let cancel): owe(cancel)
     case .knobDrag(let drag) where drag.phase == .ended || drag.phase == .cancelled:
       owe(.init(partId: drag.partId, pointerGen: drag.pointerGen, reason: .superseded))
@@ -270,6 +275,7 @@ private extension HardwareInputEvent {
   }
   var beginsTape: Bool { if case .tapeScroll(let scroll) = self { return scroll.phase == .began } else { return false } }
   var endsTape: Bool { if case .tapeScroll(let scroll) = self { return scroll.phase == .ended } else { return false } }
+  var isLaunchDisplay: Bool { if case .launchDisplay = self { return true } else { return false } }
   var isFocusChange: Bool { if case .focusChanged = self { return true } else { return false } }
   var pointerGen: Int? {
     switch self {
@@ -284,7 +290,7 @@ private extension HardwareFrame {
   func with(focus: HardwareFocus?) -> HardwareFrame {
     .init(context: context, viewRevision: viewRevision, lamps: lamps, disabled: disabled, legends: legends,
           knobLadder: knobLadder, currentTier: currentTier, previewTier: previewTier, recommendedTier: recommendedTier,
-          fallbackTier: fallbackTier,
+          fallbackTier: fallbackTier, knobFace: knobFace,
           sliderPosition: sliderPosition, sliderPreview: sliderPreview, a11ySummary: a11ySummary, focus: focus, inputLock: inputLock, tour: tour)
   }
 }

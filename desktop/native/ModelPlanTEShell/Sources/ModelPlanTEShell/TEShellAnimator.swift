@@ -28,6 +28,8 @@ public final class TEShellAnimator {
     public var blankKeys: Set<String> = []
     /// Cross-fade level of the lower Models bar, independent of the steady upper bar.
     public var modelsLower: Double = 0
+    /// The knob on its way to the launch button and the button itself; nil is the knob at rest.
+    public var launch: TELaunchMotion.Frame?
 
     public static let rest = Frame(lamps: [:], pressDepth: [:], knobAngle: nil, leverPosition: nil, focus: nil,
                                   visibleLamps: nil, disabledLampParents: [])
@@ -114,6 +116,12 @@ public final class TEShellAnimator {
   private var visibleLamps: Set<String>?
   private var disabledLampParents: Set<String> = []
   private var blankKeys: Set<String> = []
+  private var launch = TELaunchMotion()
+  private var launchReported = false
+  /// The time of the last sampled frame. What still moves is judged from it, so the end of a change is always drawn.
+  private var sampledMs = 0.0
+  /// The arcs breathe between the levels of the finish.
+  public var finish = TELaunchMotion.Finish.silver
 
   public var reduceMotion = false {
     didSet {
@@ -218,6 +226,50 @@ public final class TEShellAnimator {
     self.focus = focus
   }
 
+  // MARK: the launch button (#4273)
+
+  /// The face the knob has or is moving to.
+  public var showsLaunchButton: Bool { launch.towardsButton }
+
+  /// Turns to the button or back to the knob; a change on its way is reversed from its present depth. `animated` false
+  /// puts the face there at once (a new view, a cleared shell).
+  public func setLaunchButton(_ button: Bool, animated: Bool = true) {
+    guard button != launch.towardsButton || (!animated && launch.isMoving(at: clock.nowMs, reduced: reduceMotion)) else { return }
+    let nowMs = clock.nowMs, ready = launch.isReady
+    if animated {
+      launch = launch.reversed(at: nowMs, reduced: reduceMotion)
+    } else {
+      launch = button ? .standing(at: nowMs) : .init()
+      if ready { launch.setReady(since: nowMs - TELaunchMotion.Tune.lampsOn) }
+    }
+    launchReported = false
+  }
+
+  /// The 3D picture can be launched. Until then the button stands dark.
+  public func setLaunchReady(_ ready: Bool) {
+    guard ready != launch.isReady else { return }
+    launch.setReady(since: ready ? clock.nowMs : nil)
+  }
+
+  /// The cap was pressed. A press while it rises, or before the picture is ready, counts later.
+  public func pressLaunch() { launch = launch.capPressed(at: clock.nowMs) }
+
+  /// True once for every press that counted.
+  func takeLaunch() -> Bool {
+    guard launch.launchedAt != nil, !launchReported else { return false }
+    launchReported = true
+    return true
+  }
+
+  private func sampleLaunch(at nowMs: Double) -> TELaunchMotion.Frame? {
+    launch = launch.settled(at: nowMs)
+    sampledMs = nowMs
+    return launch.isResting(at: nowMs, reduced: reduceMotion) ? nil : launch.frame(finish, at: nowMs, reduced: reduceMotion)
+  }
+
+  var isLaunchMoving: Bool { launch.isMoving(at: sampledMs, reduced: reduceMotion) }
+  private var isLaunchBreathing: Bool { launch.isBreathing(at: sampledMs, reduced: reduceMotion) }
+
   private func modelsLevel(at nowMs: Double) -> Double {
     if in3D { return 1 }
     if let exit = modelsExit { return exit.opacity(at: nowMs) }
@@ -235,12 +287,12 @@ public final class TEShellAnimator {
   }
 
   /// A running lamp keeps the shell drawing until it stops running; the host pauses this while unseen.
-  public var isBreathing: Bool { !reduceMotion && (!breathing.isEmpty || isModelsBreathing) }
+  public var isBreathing: Bool { !reduceMotion && (!breathing.isEmpty || isModelsBreathing || isLaunchBreathing) }
 
-  /// A press, seat or glow transition that ends by itself.
+  /// A press, seat, glow or knob face transition that ends by itself.
   public var isAnimating: Bool {
     let nowMs = clock.nowMs
-    return glows.values.contains { !$0.hasEnded(at: nowMs) }
+    return isLaunchMoving || glows.values.contains { !$0.hasEnded(at: nowMs) }
         || modelsExit?.hasEnded(at: nowMs) == false
         || strokes.values.contains { !$0.hasEnded(at: nowMs) }
   }
@@ -256,7 +308,8 @@ public final class TEShellAnimator {
     let frame = Frame(lamps: sampleLamps(at: nowMs), pressDepth: depth,
                       knobAngle: knobAngle, leverPosition: leverPosition, focus: focus,
                       visibleLamps: visibleLamps, disabledLampParents: disabledLampParents,
-                      blankKeys: blankKeys, modelsLower: modelsLevel(at: nowMs))
+                      blankKeys: blankKeys, modelsLower: modelsLevel(at: nowMs),
+                      launch: sampleLaunch(at: nowMs))
     guard frame != lastFrame else { return nil }
     lastFrame = frame
     return frame

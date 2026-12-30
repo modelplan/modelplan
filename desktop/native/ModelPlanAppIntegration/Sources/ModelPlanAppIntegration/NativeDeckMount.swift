@@ -31,6 +31,7 @@ import WebKit
     var onInput: ((HardwareInput) -> Void)?
     var nextPointer: () -> Int = { 0 }
     lazy var input = DeckInput(deck: self)
+    lazy var launch = DeckLaunch(deck: self)
     var ownsDeckInput: Bool { input.ownsDeckInput }
     func routeKey(_ event: NSEvent) -> Bool {
         if event.type == .keyDown { dismissKnobHint() }
@@ -40,6 +41,7 @@ import WebKit
         if suspended { dismissKnobHint() }
         tourOverlay.isHidden = suspended
         input.setSuspended(suspended)
+        launch.setSuspended(suspended)
     }
     func routeScroll(_ event: NSEvent) { input.routeScroll(event) }
     func pointerPressed() { input.pointerPressed() }
@@ -68,7 +70,7 @@ import WebKit
         knobTracking = area
     }
 
-    var allowsKnobHint: Bool { lastFrame?.tour == nil && input.knob.enabled }
+    var allowsKnobHint: Bool { lastFrame?.tour == nil && input.knob.enabled && !launch.showsButton }
 
     override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
     override func mouseExited(with event: NSEvent) {
@@ -263,6 +265,7 @@ import WebKit
         controls.recommendedTier = nil
         controls.disabled = []
         metal.apply(pressed: [:], lamps: [:], knobAngle: nil, leverPosition: nil, focus: nil, reduceMotion: true)
+        launch.clear()
     }
 
     func apply(_ frame: HardwareFrame) {
@@ -281,6 +284,7 @@ import WebKit
         controls.currentTier = frame.currentTier
         controls.disabled = Set(frame.disabled.map(\.partId))
         controls.recommendedTier = controls.disabled.contains("knob") ? nil : frame.recommendedTier
+        launch.frameApplied(previous: previous)
         input.update(frame, previous: previous)
         if let previous, previous.context == frame.context, previous.viewRevision == frame.viewRevision,
            previous.lamps.first(where: { $0.partId == "key-alert-lamp" })?.state == .off,
@@ -293,17 +297,19 @@ import WebKit
 
     func paint(_ frame: HardwareFrame) {
         var lamps = frame.lamps.filter { !$0.partId.hasPrefix("tier-lamp-") }
+        // The scale fades with the knob; its lamps and pointer do not change on the way.
+        let hasScale = input.knob.enabled || launch.showsButton
         for level in TEEffortLevel.allCases {
             let code = level.code
             let current = frame.currentTier?.rawValue == code
-            let preview = input.knob.enabled && frame.previewTier?.rawValue == code && input.knob.offered.contains(level)
+            let preview = hasScale && frame.previewTier?.rawValue == code && input.knob.offered.contains(level)
             lamps.append(.init(partId: "tier-lamp-" + code.lowercased(),
                                state: current ? .orange : (preview ? .white : .off)))
         }
         // Main tracks the presented knob angle. With no known current effort the needle follows the preview
         // or the published resting detent.
         let known = frame.currentLevel != nil
-        let fallback = input.knob.enabled && frame.fallbackTier?.rawValue == input.knob.real.code ? input.knob.real : nil
+        let fallback = hasScale && frame.fallbackTier?.rawValue == input.knob.real.code ? input.knob.real : nil
         let displayed = frame.previewLevel ?? frame.recommendedTier.flatMap { TEEffortLevel(code: $0.rawValue) } ?? fallback
         let level = known ? input.knob.shown : displayed
         let local = input.knob.enabled && (input.knob.dragMode != nil || input.knob.nextDeadlineMs != nil)
@@ -347,6 +353,13 @@ private final class RangePreviewMark: NSView {
         return mark
     }()
     private var previewVisible = false
+    /// Opacity of the printed tiers and their star: they leave with the knob and come back with it.
+    var scalePrint = 1.0 {
+        didSet {
+            guard scalePrint != oldValue, let knob = surface?.parts.first(where: { $0.kind == .knob })?.rect else { return }
+            setNeedsDisplay(CGRect(x: knob.x, y: knob.y, width: knob.w, height: knob.h).insetBy(dx: -48, dy: -28))
+        }
+    }
 
     private func rangeInk(selected: Bool) -> [Double] {
         let dark = presentation?.theme == .night
@@ -502,6 +515,9 @@ private final class RangePreviewMark: NSView {
                         .draw(ctx, P.rangeFirst + Double(i) * P.rangePitch, P.rangeBaseline, align: 0.5)
                 }
             } else if part.lampStyle == .tier {
+                ctx.saveGState()
+                defer { ctx.restoreGState() }
+                ctx.setAlpha(scalePrint)
                 let code = part.id.dropFirst("tier-lamp-".count).uppercased()
                 guard let i = TEEffortLevel(code: code)?.rawValue else { continue }
                 let current = currentTier?.rawValue == code

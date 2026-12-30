@@ -9,6 +9,7 @@ import { teModelWords } from '../../strings/te/models.js';
 import { brand, brandLegend } from './brand.js';
 import { dotMatrix, effortMark } from './dot.js';
 import { fitName } from './label.js';
+import { paintLaunchDisplay } from './launch-display.js';
 import { pendingTools } from './overlays/consent.js';
 import type { TELegend } from './hardware.js';
 import { brandID } from './page.js';
@@ -286,6 +287,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
 export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: string | null) {
   const dot = c.get('te-dot');
   const showingPreview = !!c.preview && !c.holdingDial;
+  if (paintLaunchDisplay(c, dot)) return showingPreview;
   const words = teModelWords[c.appearance.locale];
   const effort = showingPreview ? displayedEffort : key ? keyEffort(key.model, key.current) : null;
   const recommended = !!effort && effort === key?.model.recommended && !key?.current;
