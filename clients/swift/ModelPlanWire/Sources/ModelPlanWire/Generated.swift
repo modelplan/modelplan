@@ -10472,6 +10472,7 @@ public struct WireSurfaceWindow: Codable, Sendable {
     public let `hover`: WireSurfaceHoverLine?
     public let `second`: WireSurfaceSecondLine?
     public let `remainingFraction`: Double?
+    public let `detailOnly`: Bool?
     public let `windowId`: String?
     public let `name`: RowsText
     public let `value`: RowsText
@@ -10488,6 +10489,7 @@ public struct WireSurfaceWindow: Codable, Sendable {
         case `hover`
         case `second`
         case `remainingFraction`
+        case `detailOnly`
         case `windowId`
         case `name`
         case `value`
@@ -10501,10 +10503,11 @@ public struct WireSurfaceWindow: Codable, Sendable {
         case `bar`
         case `tooltip`
     }
-    public init(`hover`: WireSurfaceHoverLine? = nil, `second`: WireSurfaceSecondLine? = nil, `remainingFraction`: Double? = nil, `windowId`: String? = nil, `name`: RowsText, `value`: RowsText, `unit`: RowsText, `detail`: RowsText, `period`: RowsText, `pace`: RowsText, `paceBasis`: RowsText, `mark`: WireSurfaceMark, `emphasis`: WireSurfaceEmphasis, `bar`: WireSurfaceBar? = nil, `tooltip`: RowsText? = nil) throws {
+    public init(`hover`: WireSurfaceHoverLine? = nil, `second`: WireSurfaceSecondLine? = nil, `remainingFraction`: Double? = nil, `detailOnly`: Bool? = nil, `windowId`: String? = nil, `name`: RowsText, `value`: RowsText, `unit`: RowsText, `detail`: RowsText, `period`: RowsText, `pace`: RowsText, `paceBasis`: RowsText, `mark`: WireSurfaceMark, `emphasis`: WireSurfaceEmphasis, `bar`: WireSurfaceBar? = nil, `tooltip`: RowsText? = nil) throws {
         self.`hover` = `hover`
         self.`second` = `second`
         self.`remainingFraction` = `remainingFraction`
+        self.`detailOnly` = `detailOnly`
         self.`windowId` = `windowId`
         self.`name` = `name`
         self.`value` = `value`
@@ -10527,6 +10530,8 @@ public struct WireSurfaceWindow: Codable, Sendable {
         self.`second` = try c.decodeIfPresent(WireSurfaceSecondLine.self, forKey: .`second`)
         if c.contains(.`remainingFraction`), try c.decodeNil(forKey: .`remainingFraction`) { throw WireDecodeError.invalidIdentity }
         self.`remainingFraction` = try c.decodeIfPresent(Double.self, forKey: .`remainingFraction`)
+        if c.contains(.`detailOnly`), try c.decodeNil(forKey: .`detailOnly`) { throw WireDecodeError.invalidIdentity }
+        self.`detailOnly` = try c.decodeIfPresent(Bool.self, forKey: .`detailOnly`)
         if c.contains(.`windowId`), try c.decodeNil(forKey: .`windowId`) { throw WireDecodeError.invalidIdentity }
         self.`windowId` = try c.decodeIfPresent(String.self, forKey: .`windowId`)
         self.`name` = try c.decode(RowsText.self, forKey: .`name`)
@@ -10550,6 +10555,7 @@ public struct WireSurfaceWindow: Codable, Sendable {
         try c.encodeIfPresent(`hover`, forKey: .`hover`)
         try c.encodeIfPresent(`second`, forKey: .`second`)
         try c.encodeIfPresent(`remainingFraction`, forKey: .`remainingFraction`)
+        try c.encodeIfPresent(`detailOnly`, forKey: .`detailOnly`)
         try c.encodeIfPresent(`windowId`, forKey: .`windowId`)
         try c.encode(`name`, forKey: .`name`)
         try c.encode(`value`, forKey: .`value`)

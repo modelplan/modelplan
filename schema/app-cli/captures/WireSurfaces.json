@@ -152,6 +152,7 @@
                 }
               },
               "remainingFraction": 0.5,
+              "detailOnly": true,
               "windowId": "week",
               "name": {
                 "en": "Weekly",
@@ -443,6 +444,7 @@
       },
       "windows": [
         {
+          "detailOnly": true,
           "windowId": "week",
           "name": {
             "en": "Weekly",
@@ -704,6 +706,7 @@
                 }
               },
               "remainingFraction": 0.5,
+              "detailOnly": true,
               "windowId": "week",
               "name": {
                 "en": "Weekly",
@@ -995,6 +998,7 @@
       },
       "windows": [
         {
+          "detailOnly": true,
           "windowId": "week",
           "name": {
             "en": "Weekly",
@@ -1260,6 +1264,7 @@
                     }
                   },
                   "remainingFraction": 0.5,
+                  "detailOnly": true,
                   "windowId": "week",
                   "name": {
                     "en": "Weekly",
@@ -1551,6 +1556,7 @@
           },
           "windows": [
             {
+              "detailOnly": true,
               "windowId": "week",
               "name": {
                 "en": "Weekly",

@@ -34,9 +34,9 @@ function earlyGap(gap){
  return minutes<60?{en:`${minutes} min`,zh:`${minutes} 分钟`}:hours<24?{en:`${hours} h`,zh:`${hours} 小时`}:{en:`${days} day${days===1?'':'s'}`,zh:`${days} 天`};
 }
 function headline(windows,current,at){
- const shown=windows.filter(w=>w.shown);
+ const shown=windows.filter(w=>w.shown&&!(w.wire.role==='monthly'&&w.wire.limitKey==='mcp')); // the MCP count never speaks
  if(!shown.length||shown.some(w=>w.plan&&PLAN_KEYS[w.wire.role]?.includes(w.wire.limitKey)))return;
- const after=w=>Number(w.full||!!w.wire.oneTime||w.wire.role==='monthly'&&w.wire.limitKey==='mcp');
+ const after=w=>Number(w.full||!!w.wire.oneTime);
  const w=[...shown].sort((a,b)=>after(a)-after(b)||a.left-b.left)[0]; // a stable sort: a tie keeps the rows' order
  const en=cutMiddle(w.wire.label?.en??''),zh=cutMiddle(w.wire.label?.zh??''),left=Math.round(w.left),reset=ms(w.wire.resetsAt);
  const safe=w.forecast&&!w.forecast.runsOutAt&&['on_track','surplus','full'].includes(w.forecast.pace)&&reset>at;

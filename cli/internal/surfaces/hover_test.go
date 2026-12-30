@@ -388,9 +388,6 @@ func TestHoverAndMenuUseTheSameSubscriptionAsTheTileGlanceAndDeck(t *testing.T) 
 			if deck.Headline != nil {
 				main = deck.Headline.WindowID
 			}
-			if tc.name == "MCP only" {
-				main = ""
-			}
 			if c.MainWindowID != main || c.Conclusion.EN == "" || c.Conclusion.ZH == "" {
 				t.Fatalf("card %+v, Deck %+v", c, deck)
 			}

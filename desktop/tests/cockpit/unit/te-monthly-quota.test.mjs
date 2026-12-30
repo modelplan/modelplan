@@ -8,6 +8,7 @@ linkCompiledStudy();
 const { displayedWindow, longColumn, monthlyOnly, monthlyQuota, quotaCells, quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
 const { quotaRowsHTML, value, windowRow } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
 const { quotaEvents } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-events.js');
+const { tapeConclusion } = await import('../../../cockpit/.tmp/compiled/src/display/events.js');
 const { teLongColumn } = await import('../../../cockpit/.tmp/compiled/src/strings/te/quota.js');
 
 const now = Date.parse('2026-11-04T12:00:00Z'), HOUR = 3_600_000, DAY = 24 * HOUR;
@@ -72,12 +73,23 @@ test('an exhausted week still stops a subscription whose MCP count is left or us
 
 test('a subscription with only an MCP count has no number of its own', () => {
   for (const left of [40, 0]) {
-    const [row] = rowsOf(member('zai', [win('mcp', left, 9 * DAY)]));
+    const zai = member('zai', [win('mcp', left, 9 * DAY)]);
+    // The notice as Go sends it with this verdict (quota_display.go).
+    const heading = { en: 'Quota availability is unknown', zh: '暂不清楚哪些订阅可用' };
+    for (const verdict of zai.accounts[0].quotaDisplay) verdict.availabilityNotice = { priority: 2, heading };
+    const [row] = rowsOf(zai);
     assert.equal(displayedWindow(row), undefined);
     assert.deepEqual(quotaCells(row).fields, [undefined, undefined]);
     assert.equal(monthlyOnly(row), false);
     // Neither available nor used up: the count says nothing about the plan.
     assert.deepEqual([row.display.available, row.display.readingUsable, row.display.state], [false, false, 'normal']);
+    // #3278: the count gives the tape no headline either, so the ordinary availability notice stands, alone or selected.
+    assert.equal(row.display.headline, undefined);
+    const events = quotaEvents(surface([row]), [row], now).ordered;
+    const said = tapeConclusion(events, [row], undefined, now, 0);
+    assert.equal(said.headline, undefined);
+    assert.deepEqual(said.notice?.heading, heading);
+    assert.equal(tapeConclusion(events, [row], row, now, 0).headline, undefined);
   }
 });
 

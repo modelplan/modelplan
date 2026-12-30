@@ -29856,8 +29856,8 @@
                     "zh": "1 次"
                   },
                   "expiry": {
-                    "en": "",
-                    "zh": ""
+                    "en": "Reported subset · Details truncated",
+                    "zh": "只含已给出的部分 · 明细没有列全"
                   }
                 },
                 "heldNote": {
@@ -33512,8 +33512,8 @@
                     "zh": "1 次"
                   },
                   "expiry": {
-                    "en": "",
-                    "zh": ""
+                    "en": "Reported subset · Details truncated",
+                    "zh": "只含已给出的部分 · 明细没有列全"
                   }
                 },
                 "heldNote": {
@@ -37607,8 +37607,8 @@
                     "zh": "1 次"
                   },
                   "expiry": {
-                    "en": "",
-                    "zh": ""
+                    "en": "Reported subset · Details truncated",
+                    "zh": "只含已给出的部分 · 明细没有列全"
                   }
                 },
                 "heldNote": {
@@ -40954,8 +40954,8 @@
                     "zh": "1 次"
                   },
                   "expiry": {
-                    "en": "",
-                    "zh": ""
+                    "en": "Reported subset · Details truncated",
+                    "zh": "只含已给出的部分 · 明细没有列全"
                   }
                 },
                 "heldNote": {
@@ -45606,8 +45606,8 @@
                     "zh": "1 次"
                   },
                   "expiry": {
-                    "en": "",
-                    "zh": ""
+                    "en": "Reported subset · Details truncated",
+                    "zh": "只含已给出的部分 · 明细没有列全"
                   }
                 },
                 "heldNote": {
@@ -54926,8 +54926,8 @@
                     "zh": "1 次"
                   },
                   "expiry": {
-                    "en": "",
-                    "zh": ""
+                    "en": "Reported subset · Details truncated",
+                    "zh": "只含已给出的部分 · 明细没有列全"
                   }
                 },
                 "heldNote": {
@@ -57695,8 +57695,8 @@
                     "zh": "1 次"
                   },
                   "expiry": {
-                    "en": "",
-                    "zh": ""
+                    "en": "Reported subset · Details truncated",
+                    "zh": "只含已给出的部分 · 明细没有列全"
                   }
                 },
                 "heldNote": {
@@ -61591,8 +61591,8 @@
                     "zh": "1 次"
                   },
                   "expiry": {
-                    "en": "",
-                    "zh": ""
+                    "en": "Reported subset · Details truncated",
+                    "zh": "只含已给出的部分 · 明细没有列全"
                   }
                 },
                 "heldNote": {
@@ -68215,14 +68215,6 @@
                         "en": "Updates after the next successful read.",
                         "zh": "下次成功读取后更新"
                       }
-                    },
-                    "headline": {
-                      "windowId": "monthly:2592000:mcp:main",
-                      "state": "stale",
-                      "text": {
-                        "en": "MCP was 5%",
-                        "zh": "MCP上次剩 5%"
-                      }
                     }
                   },
                   {
@@ -68674,8 +68666,8 @@
                     "zh": "1 次"
                   },
                   "expiry": {
-                    "en": "",
-                    "zh": ""
+                    "en": "Reported subset · Details truncated",
+                    "zh": "只含已给出的部分 · 明细没有列全"
                   }
                 },
                 "heldNote": {
@@ -69163,6 +69155,63 @@
                     "bar": {
                       "lit": 10,
                       "needle": 0.6
+                    },
+                    "tooltip": {
+                      "en": "last ok 10:29",
+                      "zh": "上次成功 10:29"
+                    }
+                  },
+                  {
+                    "hover": {
+                      "name": {
+                        "en": "MCP",
+                        "zh": "MCP"
+                      },
+                      "value": {
+                        "en": "5%",
+                        "zh": "5%"
+                      },
+                      "detail": {
+                        "en": "in 9d",
+                        "zh": "9天后"
+                      }
+                    },
+                    "remainingFraction": 0.05,
+                    "detailOnly": true,
+                    "windowId": "monthly:2592000:mcp:main",
+                    "name": {
+                      "en": "MCP",
+                      "zh": "MCP"
+                    },
+                    "value": {
+                      "en": "5",
+                      "zh": "5"
+                    },
+                    "unit": {
+                      "en": "%",
+                      "zh": "%"
+                    },
+                    "detail": {
+                      "en": "in 9d",
+                      "zh": "9天后"
+                    },
+                    "period": {
+                      "en": "every 30d",
+                      "zh": "每 30 天"
+                    },
+                    "pace": {
+                      "en": "over pace",
+                      "zh": "用得比时间快"
+                    },
+                    "paceBasis": {
+                      "en": "",
+                      "zh": ""
+                    },
+                    "mark": "none",
+                    "emphasis": "value",
+                    "bar": {
+                      "lit": 1,
+                      "needle": 0.3
                     },
                     "tooltip": {
                       "en": "last ok 10:29",
@@ -70047,8 +70096,8 @@
                     "zh": "1 次"
                   },
                   "expiry": {
-                    "en": "",
-                    "zh": ""
+                    "en": "Reported subset · Details truncated",
+                    "zh": "只含已给出的部分 · 明细没有列全"
                   }
                 },
                 "heldNote": {
@@ -75024,8 +75073,8 @@
                     "zh": "1 次"
                   },
                   "expiry": {
-                    "en": "",
-                    "zh": ""
+                    "en": "Reported subset · Details truncated",
+                    "zh": "只含已给出的部分 · 明细没有列全"
                   }
                 },
                 "heldNote": {
@@ -85787,8 +85836,8 @@
                     "zh": "1 次"
                   },
                   "expiry": {
-                    "en": "",
-                    "zh": ""
+                    "en": "Reported subset · Details truncated",
+                    "zh": "只含已给出的部分 · 明细没有列全"
                   }
                 },
                 "heldNote": {

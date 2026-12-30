@@ -222,9 +222,10 @@ containers and failure ID retain their required-key checks.
 | SurfaceRow.SpokenPlain | forbidden | Same producer, `widgetRow`: absent on the Glance and on a tile without a number. |
 | SurfaceRow.RunningUntil | forbidden | Same producer, `running`: present only for verified activity of a fresh account. |
 | SurfaceCard.MainWindowID | forbidden | [hover.go](../surfaces/hover.go), `hover` (#3278) omits the large bar's window when there is no quota to draw. |
-| SurfaceCard.HoverReserve | forbidden | Same producer, `hoverReserve`: absent without an admitted banked reset. |
+| SurfaceCard.HoverReserve | forbidden | Same producer, `hoverReserve`: absent without an admitted banked reset or credit balance. |
 | SurfaceWindow.WindowID | forbidden | [widget.go](../surfaces/widget.go), `card` (#3278) identifies the window in a card. The Glance's single view omits it. |
 | SurfaceWindow.RemainingFraction | forbidden | Same producer, `card` (#3278) sends the continuous fill on the card, absent from the Glance's segmented bars. |
+| SurfaceWindow.DetailOnly | forbidden | Same producer, `card`: true only for the MCP count of a hover card; omission means a quota. |
 | SurfaceWindow.Second | forbidden | [hover.go](../surfaces/hover.go), `secondLine`: absent without a second line and on the Glance. |
 | SurfaceWindow.Hover | forbidden | Same producer, `hoverWindow`: only a hover card uses the narrow headings. |
 | SurfaceRow.Lane | forbidden | [strip.go](../surfaces/strip.go), `lane`: present on every Glance row with a member; absent on the widget, "+N", "add" and a tool without a member. |

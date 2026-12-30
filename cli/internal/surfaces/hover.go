@@ -4,6 +4,8 @@ package surfaces
 import (
 	"fmt"
 	"math"
+	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,7 +18,7 @@ import (
 // The card's large bar always counts what is left, even when the tile counts usage.
 func (b *builder) hover(m member, c *wire.SurfaceCard) {
 	c.KeptReason = c.Reason
-	c.HoverReserve = b.hoverReserve(m, c)
+	c.HoverReserve = b.hoverReserve(m)
 	c.ReadingState = "ok"
 	switch {
 	case c.Cause != (rows.Text{}) && m.account.ValueState == rows.ValueStateRetained && m.account.ObservedAt != nil:
@@ -31,7 +33,7 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 	}
 	c.Dimmed = m.old() || c.ReadingState == "errorLastGood"
 	if c.Dimmed {
-		c.HeldNote = text("上次读数", "Last known reading")
+		c.HeldNote = lastKnownReading
 	}
 	c.DimmedHeadline = c.Dimmed && c.Balance != (rows.Text{})
 	c.HeldMenuLine = joined(" · ", m.name, text("上次读数", "Last reading"))
@@ -214,17 +216,117 @@ func (b *builder) hoverWindow(w *rows.Window, window *wire.SurfaceWindow) {
 	}
 }
 
-func (b *builder) hoverReserve(m member, c *wire.SurfaceCard) *wire.SurfaceReserve {
-	if m.api() || c.Reserve == nil || c.Cause != (rows.Text{}) {
+// hoverReserve is the card's one reserve line: the banked resets and the credits of a plan, whichever were read, then the
+// first expiry and what limits the figures. It counts from now, also on a card that previews a later instant.
+func (b *builder) hoverReserve(m member) *wire.SurfaceReserve {
+	if b.live != nil {
+		b = b.live
+	}
+	a, row := m.account, m.row
+	switch {
+	case m.api(), m.State == rows.QuotaStateFailed, m.keptAfterFailure(),
+		row.Consent != rows.ConsentAllowed && row.Consent != rows.ConsentImplicit && row.Consent != rows.ConsentNotRequired,
+		a.ValueState != rows.ValueStateCurrent && a.ValueState != rows.ValueStateRetained:
 		return nil
 	}
-	count := same(strconv.Itoa(*m.account.ResetCards.Count))
-	out := &wire.SurfaceReserve{Name: text("储备", "Reserve"), Value: wordf("%s 次", "%s", count)}
-	if expires := m.account.ResetCards.EarliestExpiresAt; expires != nil {
-		out.Expiry = text("已到期", "expired")
-		if expires.After(b.in.Now) {
-			out.Expiry = wordf("%s后到期", "expires in %s", b.hoverDuration(expires))
+	resets := a.ResetCards
+	if resets != nil && (resets.State == rows.ResetCardUnknown || resets.Count == nil && resets.EarliestExpiresAt == nil) {
+		resets = nil
+	}
+	credits := a.Credits
+	if credits != nil && (credits.Balance == nil || *credits.Balance < 0 || credits.DisplayUntil != nil && !credits.DisplayUntil.After(b.in.Now)) {
+		credits = nil
+	}
+	if resets == nil && credits == nil {
+		return nil
+	}
+	out := &wire.SurfaceReserve{Name: text("储备", "Reserve")}
+	parts, notes := []rows.Text{}, []rows.Text{}
+	note := func(t rows.Text) {
+		if !slices.Contains(notes, t) {
+			notes = append(notes, t)
 		}
+	}
+	last := a.ValueState == rows.ValueStateRetained || row.State != rows.StateFresh
+	for _, until := range []*time.Time{row.ExpiresAt, a.FreshUntil} {
+		if until != nil {
+			b.wake(*until)
+			last = last || !until.After(b.in.Now)
+		}
+	}
+	if resets != nil {
+		count := same("--")
+		if resets.Count != nil {
+			count = same(strconv.Itoa(*resets.Count))
+		}
+		switch {
+		case credits != nil:
+			parts = append(parts, wordf("额外重置 %s", "Banked resets %s", count))
+		case resets.Count != nil:
+			parts = append(parts, wordf("%s 次", "%s", count))
+		default:
+			parts = append(parts, count)
+		}
+		if expires := resets.EarliestExpiresAt; expires != nil && expires.After(b.in.Now) {
+			note(wordf("%s后到期", "expires in %s", b.hoverDuration(expires)))
+		} else if expires != nil {
+			note(text("已到期", "expired"))
+		}
+		if resets.State == rows.ResetCardPartial {
+			note(text("只含已给出的部分", "Reported subset"))
+		}
+		if resets.Truncated {
+			note(text("明细没有列全", "Details truncated"))
+		}
+		if last {
+			note(lastKnownReading)
+		}
+	}
+	if credits != nil {
+		if credits.DisplayUntil != nil {
+			b.wake(*credits.DisplayUntil)
+		}
+		switch {
+		case credits.Unit == "money" && credits.Currency != "":
+			parts = append(parts, wordf("余额 %s", "Balance %s", same(rows.MoneySign(credits.Currency)+grouped(*credits.Balance, 2))))
+		case credits.Unit == "money":
+			amount := grouped(*credits.Balance, 2)
+			amount = strings.TrimSuffix(strings.TrimRight(amount, "0"), ".")
+			parts = append(parts, wordf("余额 %s", "Balance %s", same(amount)))
+			note(text("未说明币种", "Currency not reported"))
+		case credits.Unit == "credits":
+			parts = append(parts, wordf("点数 %s", "Credits %s", same(wholeCredits(*credits.Balance))))
+		default: // an unknown unit is not called credits
+			parts = append(parts, same(wholeCredits(*credits.Balance)))
+		}
+		if last {
+			note(lastKnownReading)
+		}
+	}
+	out.Value, out.Expiry = joined(" · ", parts...), joined(" · ", notes...)
+	return out
+}
+
+var lastKnownReading = text("上次读数", "Last known reading")
+
+// wholeCredits writes no fraction of a credit, and never calls a rest of one nothing.
+func wholeCredits(v float64) string {
+	if v > 0 && v < 1 {
+		return "<1"
+	}
+	return grouped(v, 0)
+}
+
+// grouped writes an amount with thousands separators, rounded half up as it is read and not as it is stored.
+func grouped(v float64, decimals int) string {
+	exact, _ := new(big.Rat).SetString(strconv.FormatFloat(v, 'f', -1, 64))
+	out := exact.FloatString(decimals)
+	whole := strings.IndexByte(out, '.')
+	if whole < 0 {
+		whole = len(out)
+	}
+	for i := whole - 3; i > 0; i -= 3 {
+		out = out[:i] + "," + out[i:]
 	}
 	return out
 }

@@ -8748,6 +8748,9 @@
         "detail": {
           "$ref": "#/$defs/Text"
         },
+        "detailOnly": {
+          "type": "boolean"
+        },
         "emphasis": {
           "enum": [
             "value",

@@ -304,13 +304,11 @@ func (m member) display(w *rows.Window) *rows.QuotaWindowDisplay {
 }
 
 // headline is the engine's sentence for a subscription these forms have no quota to draw of (#3206): they draw the
-// plan's and a one-time grant, so it stands only without either. The MCP count stays unnamed here (#2967). A failed
+// plan's and a one-time grant, so it stands only without either. A failed
 // subscription (D943: the cause needs the user) says that it can't be read, and why (#2592).
 func (m member) headline() *rows.QuotaHeadline {
 	said := m.Headline
-	if said == nil || m.window != nil || m.State == rows.QuotaStateFailed || slices.ContainsFunc(m.account.Windows, func(w rows.Window) bool {
-		return w.ID == said.WindowID && mcpCount(w)
-	}) {
+	if said == nil || m.window != nil || m.State == rows.QuotaStateFailed {
 		return nil
 	}
 	return said
@@ -346,6 +344,23 @@ func (m member) plan() (out []*rows.Window) {
 		}
 	}
 	return out
+}
+
+// counts lists ZCode's MCP counts that are shown with a value: details of the hover card alone, never a quota. A kept one
+// without a stated reset has no proven end, so it is left out as the card's other kept figures are.
+func (m member) counts() (out []*rows.Window) {
+	for i := range m.account.Windows {
+		w := &m.account.Windows[i]
+		if d := m.display(w); mcpCount(*w) && w.RemainingPercent != nil && d != nil && (!kept(d) || w.ResetsAt != nil) {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// kept: the window's own verdict is a reading from before.
+func kept(d *rows.QuotaWindowDisplay) bool {
+	return d.State == rows.QuotaStateStale || d.State == rows.QuotaStateFailed
 }
 
 // monthlyOnly: the plan has monthly quotas and no other, so seven days would show nothing of it.

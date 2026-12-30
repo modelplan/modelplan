@@ -127,9 +127,11 @@ type SurfaceWindow struct {
 	// The compact card's second line and its typography travel together.
 	Second *SurfaceSecondLine `json:"second,omitempty" null:"forbidden"`
 	// The continuous fill on a card, independent of the percentage basis.
-	RemainingFraction *float64  `json:"remainingFraction,omitempty" null:"forbidden" schema:"minimum=0,maximum=1"`
-	WindowID          string    `json:"windowId,omitempty" null:"forbidden"`
-	Name              rows.Text `json:"name"`
+	RemainingFraction *float64 `json:"remainingFraction,omitempty" null:"forbidden" schema:"minimum=0,maximum=1"`
+	// DetailOnly marks a count that is listed on the hover card and is never the main quota: ZCode's MCP calls.
+	DetailOnly bool      `json:"detailOnly,omitempty" null:"forbidden"`
+	WindowID   string    `json:"windowId,omitempty" null:"forbidden"`
+	Name       rows.Text `json:"name"`
 	// Value with a unit is a number; without one it is "used up". Detail is the time.
 	Value  rows.Text `json:"value"`
 	Unit   rows.Text `json:"unit"`
@@ -147,7 +149,8 @@ type SurfaceWindow struct {
 	Tooltip *rows.Text `json:"tooltip,omitempty" null:"forbidden"`
 }
 
-// SurfaceReserve is the banked resets: "Reserve", how many, and when the first one lapses (empty when unknown).
+// SurfaceReserve is the banked resets: "Reserve", how many, and when the first one lapses (empty when unknown). On a hover
+// card it holds the credits too, and Expiry also says what limits the figures.
 type SurfaceReserve struct {
 	Name   rows.Text `json:"name"`
 	Value  rows.Text `json:"value"`

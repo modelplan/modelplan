@@ -35,6 +35,8 @@ type builder struct {
 	plain bool
 	// Expiry pictures can stay on screen indefinitely, so they use absolute read times.
 	fixedReadTimes bool
+	// live counts from now where this builder writes a later instant; nil on the builder of now.
+	live *builder
 }
 
 // reach is how far ahead the strip and the sentence look.

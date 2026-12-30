@@ -4577,6 +4577,14 @@
           "nullPolicy": "forbidden"
         },
         {
+          "field": "detailOnly",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "windowId",
           "omission": true,
           "null": false,
