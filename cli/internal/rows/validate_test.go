@@ -100,7 +100,7 @@ func TestDeclarationIdentityOffAndCooldown(t *testing.T) {
 func TestSourceOnlyFailureAndCredentialStoreSeparation(t *testing.T) {
 	in := Input{Now: testNow, ConsentGeneration: 1, Catalogue: []CatalogueEntry{{ToolID: "grok", Detected: true, ReaderExists: true}}, Consents: []ConsentRecord{{ToolID: "grok", Generation: 1, State: ConsentAllowed}}, Sources: []SourceState{{ToolID: "grok", Source: "native:grok", Status: "error", ErrorCode: "parse_error"}}}
 	row := rowByID(t, Build(in), "grok")
-	if row.State != StateFailed || row.Reason.Code != CodeParseError || row.NextStep.Action != ActionRefresh || len(row.Accounts) != 0 {
+	if row.State != StateFailed || row.Reason.Code != CodeParseError || row.NextStep.Action != ActionUpdateCLI || len(row.Accounts) != 0 {
 		t.Fatalf("first failure lost its row %+v", row)
 	}
 	if err := Validate(in, Build(in)); err != nil {

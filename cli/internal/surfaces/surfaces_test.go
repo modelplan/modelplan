@@ -39,6 +39,7 @@ type sub struct {
 	age        time.Duration
 	failed     string
 	balance    *float64
+	keepUntil  *time.Time
 	reserve    int
 	lapses     *time.Time // when the first banked reset lapses
 	running    bool
@@ -81,7 +82,11 @@ func runsOut(w rows.WindowInput, after time.Duration) rows.WindowInput {
 }
 
 func project(subs ...sub) rows.Projection {
-	input := rows.Input{Now: now}
+	return projectAt(now, subs...)
+}
+
+func projectAt(clock time.Time, subs ...sub) rows.Projection {
+	input := rows.Input{Now: clock}
 	for i, s := range subs {
 		consent := s.consent
 		if consent == "" {
@@ -99,8 +104,9 @@ func project(subs ...sub) rows.Projection {
 			continue
 		}
 		if s.never {
-			input.Profiles = append(input.Profiles, rows.ProfileState{ToolID: s.tool, LatestAttempt: rows.AttemptResultFailed, AttemptedAt: in(-time.Minute),
-				LastFailure: &rows.FailureInput{Code: s.failed, At: in(-time.Minute)}})
+			attempt := ptr(clock.Add(-time.Minute))
+			input.Profiles = append(input.Profiles, rows.ProfileState{ToolID: s.tool, LatestAttempt: rows.AttemptResultFailed, AttemptedAt: attempt,
+				LastFailure: &rows.FailureInput{Code: s.failed, At: attempt}})
 			continue
 		}
 		if s.age == 0 {
@@ -110,12 +116,12 @@ func project(subs ...sub) rows.Projection {
 		if ref == "" {
 			ref = fmt.Sprintf("%016x", i+1)
 		}
-		observed := in(-s.age)
+		observed := ptr(clock.Add(-s.age))
 		profile := rows.ProfileState{ToolID: s.tool, ProfileKey: ref, LatestAttempt: rows.AttemptResultSucceeded, AttemptedAt: observed, ObservedAt: observed,
 			WithinFreshness: s.age < 30*time.Minute, FreshUntil: ptr(observed.Add(30 * time.Minute))}
 		if s.failed != "" {
 			profile.LatestAttempt, profile.WithinFreshness = rows.AttemptResultFailed, false
-			profile.LastFailure = &rows.FailureInput{Code: s.failed, At: in(-time.Minute)}
+			profile.LastFailure = &rows.FailureInput{Code: s.failed, At: ptr(clock.Add(-time.Minute))}
 		}
 		account := rows.AccountInput{ToolID: s.tool, ProfileKey: ref, Route: rows.RouteSavedLoginAPI, SubscriptionRef: &ref, PlanID: s.plan}
 		for _, w := range s.windows {
@@ -129,7 +135,7 @@ func project(subs ...sub) rows.Projection {
 		}
 		if s.balance != nil {
 			account.Route = rows.RouteAPIKeyAPI
-			account.Credits = &rows.CreditsInput{Balance: s.balance, Unit: "money", Currency: "USD", ObservedAt: observed}
+			account.Credits = &rows.CreditsInput{Balance: s.balance, Unit: "money", Currency: "USD", ObservedAt: observed, KeepUntil: s.keepUntil}
 		}
 		if s.reserve > 0 {
 			account.ResetCards = &rows.ResetCards{State: rows.ResetCardPartial, Count: &s.reserve, Truncated: true,
@@ -143,7 +149,7 @@ func project(subs ...sub) rows.Projection {
 		}
 		if s.running {
 			input.Activities = append(input.Activities, rows.ActivityInput{ToolID: s.tool, SubscriptionRef: ref, SessionRef: "aaaaaaaaaaaaaaaa", BindingVerified: true,
-				Phase: rows.ActivityPhaseTool, RecordAt: now.Add(-30 * time.Second), ExpiresAt: now.Add(270 * time.Second)})
+				Phase: rows.ActivityPhaseTool, RecordAt: clock.Add(-30 * time.Second), ExpiresAt: clock.Add(270 * time.Second)})
 		}
 		input.Profiles = append(input.Profiles, profile)
 		input.Accounts = append(input.Accounts, account)
@@ -352,6 +358,7 @@ func noticeScenes() []noticeScene {
 func TestScenesMatchTheGoldenFile(t *testing.T) {
 	got, err := json.MarshalIndent(map[string]any{"version": 1, "now": now, "timeZone": "Asia/Shanghai",
 		"scenes": scenes(), "noticeScenes": noticeScenes(), "glanceExpiry": expiryReply(),
+		"walletExpiry":         BuildQuery(walletExpiryInput()),
 		"glanceExpiryPictures": expiryPictures()}, "", "  ")
 	if err != nil {
 		t.Fatal(err)
@@ -643,9 +650,14 @@ func TestSpeechNamesTheUsedUpWindowItTimes(t *testing.T) {
 func TestTheCardAsksForNoPermissionForALinkedFile(t *testing.T) {
 	// Every window has reset since the last read; the engine's record keeps the place because the user must act.
 	linked := sub{tool: "codex", windows: []rows.WindowInput{week(71, -hour)}, failed: string(rows.CodeFileLinked), age: 3 * day, before: true}
-	card := at(project(linked), now).Widget.Rows[0].Card
-	if card == nil || card.NextStep != rows.Describe(rows.CodeFileLinked).Text || card.NextStep == (rows.Text{}) {
+	row := at(project(linked), now).Widget.Rows[0]
+	// A link is refused whatever access the app has: the step says that, and does not repeat the cause.
+	want := text("登录文件的位置是链接，出于安全没有读取", "The sign-in file is behind a link; not read, for safety")
+	if card := row.Card; card == nil || card.Cause != rows.Describe(rows.CodeFileLinked).Text || card.NextStep != want {
 		t.Errorf("card = %+v", card)
+	}
+	if row.Speech == nil || row.Speech.NextStep != want {
+		t.Errorf("speech = %+v", row.Speech)
 	}
 }
 
@@ -682,6 +694,71 @@ func TestRetainedWindowAvailabilityFollowsEngine(t *testing.T) {
 func expiryReply() wire.Surfaces {
 	p := project(sub{tool: "codex", windows: []rows.WindowInput{five(42, time.Minute)}}, claudeOK)
 	return BuildQuery(Input{Projection: p, Now: now, Zone: time.UTC, Params: params()})
+}
+
+func TestGlanceFreshWalletExpiresWhileWaitingForAnAnswer(t *testing.T) {
+	deadline := now.Add(time.Minute)
+	p := project(sub{tool: "deepseek", balance: ptr(42.0), keepUntil: &deadline})
+	timeline := p.Rows[0].Accounts[0].QuotaDisplay
+	if len(timeline) < 2 || timeline[0].State != rows.QuotaStateNormal || timeline[1].State != rows.QuotaStateNone {
+		t.Fatalf("expected a fresh wallet to go straight to none: %+v", timeline)
+	}
+
+	reply := BuildQuery(Input{Projection: p, Now: now, Zone: time.UTC, Params: params()})
+	if got := reply.Glance.Rows[0].Value; got != same("$42.00") {
+		t.Fatalf("balance before expiry = %+v, want $42.00", got)
+	}
+	if len(reply.GlanceExpiries) == 0 || !reply.GlanceExpiries[0].At.Equal(deadline) {
+		t.Fatalf("missing Glance expiry at %s: %+v", deadline, reply.GlanceExpiries)
+	}
+	row := reply.GlanceExpiries[0].Glance.Rows[0]
+	if row.Value != same("—") || strings.Contains(fmt.Sprint(row.Spoken, row.SpokenPlain, row.Tooltip), "$42") {
+		t.Errorf("expired balance still present: %+v", row)
+	}
+}
+
+func walletExpiryInput() Input {
+	kept := wallet
+	kept.age = 23 * hour
+	// The production quota adapter supplies the retention ceiling to rows.
+	kept.keepUntil = in(day - kept.age)
+	return Input{Projection: project(kept), Now: now, Zone: time.UTC, Params: params()}
+}
+
+func TestGlanceWalletExpiresWhileWaitingForAnAnswer(t *testing.T) {
+	input := walletExpiryInput()
+	reply := BuildQuery(input)
+	before := reply.Glance.Rows[0]
+	if before.Value.EN != "$18.46" || !strings.Contains(before.Spoken.EN, "$18.46") {
+		t.Fatalf("missing kept wallet: %+v", before)
+	}
+	deadline := now.Add(hour)
+	check := func(row wire.SurfaceRow) {
+		t.Helper()
+		if row.Value != same("—") || strings.Contains(fmt.Sprint(row.Spoken, row.SpokenPlain, row.Tooltip), "18.46") {
+			t.Errorf("expired balance still present: %+v", row)
+		}
+	}
+	input.Now = deadline
+	check(BuildQuery(input).Glance.Rows[0])
+	for _, expiry := range reply.GlanceExpiries {
+		if expiry.At.Equal(deadline) {
+			check(expiry.Glance.Rows[0])
+			return
+		}
+	}
+	t.Errorf("no replacement picture at %s", deadline)
+}
+
+func TestGlanceSubscriptionsHasItsOwnAction(t *testing.T) {
+	p := project(sub{tool: "codex", never: true, failed: string(rows.CodeNetwork)}, sub{tool: "claude", consent: rows.ConsentUnset})
+	row := at(p, now).Glance.Rows[0]
+	if row.Name.EN != "Subscriptions" || row.Kind != wire.SurfaceRowSubscriptions {
+		t.Fatalf("Subscriptions must open management: %+v", row)
+	}
+	if add := at(project(), now).Glance.Rows[0]; add.Kind != wire.SurfaceRowAdd {
+		t.Fatalf("new tool must still offer add: %+v", add)
+	}
 }
 
 func TestGlanceExpiryWhileWaitingForAnAnswer(t *testing.T) {

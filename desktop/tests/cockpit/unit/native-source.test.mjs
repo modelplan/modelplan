@@ -11,6 +11,13 @@ import { acceptanceSeedHash, deckClickFixtureHashes, edgeCountsShown, edgePageLa
 
 const native = path => readFileSync(new URL('../../../native/' + path, import.meta.url), 'utf8');
 
+test('the native USD balance uses the engine dollar sign in both languages (#3271)', () => {
+  const swift = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/M5CreditsDisplayFormat.swift');
+  const currency = swift.slice(swift.indexOf('static func currencyText('), swift.indexOf('static func moneyText('));
+  // Foundation's zh_CN default adds US to the engine's $18.46.
+  assert.match(currency, /formatter\.currencyCode = code\s+if code == "USD" \{ formatter\.currencySymbol = "\$" \}/);
+});
+
 test('the outside-tier capture waits for the lit High point and its equal-cost peer in both languages', async t => {
   linkCompiledStudy();
   const src = '../../../cockpit/.tmp/compiled/src/';
@@ -145,7 +152,7 @@ test('#2014 the slow factor for review recordings is off by default and applied 
   const geometry = using(/\bslow\b/, glance + 'Geometry.swift');
   assert.equal(geometry.length, 4);
   assert.match(geometry[0], /^static func duration\(.*slow: Double = 1\) -> Double \{$/);
-  assert.equal(geometry[1], 'return full * (opening ? 1 - p : p) * slow');
+  assert.equal(geometry[1], 'return remaining == 0 ? 0 : full * max(0.4, remaining) * slow');
   assert.match(geometry[2], /^static func progress\(.*slow: Double = 1\) -> CGFloat \{$/);
   assert.equal(geometry[3], 'let length = duration(opening: opening, from: from, reduceMotion: reduceMotion, slow: slow)');
 });

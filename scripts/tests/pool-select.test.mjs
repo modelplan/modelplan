@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { decide, hostedGuiDisabled, hostedShortage, hostedSlot, HOSTED_MAC_LIMIT, main, ownerDeferral, ownerGuiNeeded, INVENTORY_MAX_AGE_MS, parseInventory, poolState, poolUnavailable } from "../ci-pool/select.mjs";
+import { decide, hostedGuiDisabled, hostedSlot, main, ownerDeferral, ownerGuiNeeded, INVENTORY_MAX_AGE_MS, parseInventory, poolState, poolUnavailable } from "../ci-pool/select.mjs";
 import { compileRunProblem } from "../pr-review/sol.mjs";
 import { POOLS, readInventory } from "../ci-pool/inventory.mjs";
 import { parseWorkflowYaml, runnerInventoryProblems, workflowProblems } from "../workflow-policy.mjs";
@@ -16,9 +16,10 @@ const L = "modelplan-mac-gui", now = Date.parse("2026-12-02T12:00:00Z");
 // A live inventory in which every pool has the given online and idle runners.
 const inventory = (idle = 2, up = 2, at = now) => ({ at, pools: Object.fromEntries(Object.keys(POOLS).map((label) => [label, { online: up, idle }])) });
 const online = inventory(), sent = JSON.stringify(online);
+const mainPush = { GITHUB_REF: "refs/heads/main", GITHUB_EVENT_NAME: "push" };
 const live = (idle, up) => JSON.stringify(inventory(idle, up, Date.now()));
 const job = (status, minutesAgo = 1, extra = {}) => ({ status, labels: ["self-hosted", L], created_at: new Date(now - minutesAgo * 60000).toISOString(), run_id: 1, ...extra });
-const base = { label: L, ownerValue: "owner-mac", capacity: 2, fallbackMinutes: 15, now, inventory: online, shortage: "synthetic shortage", ownRunId: 99 };
+const base = { label: L, ownerValue: "owner-mac", capacity: 2, fallbackMinutes: 15, now, inventory: online, ownRunId: 99 };
 const hostedLoad = (count, over = {}) => Array.from({ length: count }, (_, i) => ({ id: 700 + i, run_id: 1, status: "in_progress", labels: ["macos-15"], runner_name: "GitHub Actions 1", steps: [{}], ...over }));
 
 test("a forced pool wins over any load", () => {
@@ -84,18 +85,21 @@ test("#2430: every selector reads the live inventory, and one that expires durin
   let clock = now;
   t.mock.method(Date, "now", () => clock);
   const fetch = t.mock.method(globalThis, "fetch", async () => ({ ok: true, json: async () => ({ workflow_runs: [] }) }));
-  const env = { OWNER_GUI_ELIGIBLE: "true", OWNER_GUI_RUNNER_MODE: "self-hosted", GITHUB_REPOSITORY: "modelplan/modelplan" };
+  const env = { ...mainPush, OWNER_GUI_ELIGIBLE: "true", OWNER_GUI_RUNNER_MODE: "self-hosted", GITHUB_REPOSITORY: "modelplan/modelplan" };
   for (const LABEL of LABELS) {
     for (const [value, name] of [...unavailable, [undefined, "unset"]]) {
       const text = value === undefined ? undefined : value === null ? "" : JSON.stringify(value);
       assert.equal((await main({ ...env, LABEL, RUNNER_INVENTORY: text })).pool, "hosted", `${LABEL} ${name}`);
     }
     assert.equal(fetch.mock.callCount(), 0, "no occupancy read for an unavailable pool");
-    assert.equal((await main({ ...env, LABEL, RUNNER_INVENTORY: sent })).pool, LABEL === "modelplan-mac-nongui" ? "hosted" : "owner", LABEL);
+    assert.equal((await main({ ...env, LABEL, RUNNER_INVENTORY: sent })).pool, "owner", LABEL);
     fetch.mock.resetCalls();
   }
   fetch.mock.mockImplementation(async () => { clock = now + 91_000; return { ok: true, json: async () => ({ workflow_runs: [] }) }; });
-  assert.equal((await main({ ...env, LABEL: L, RUNNER_INVENTORY: sent })).pool, "hosted");
+  for (const LABEL of LABELS) {
+    clock = now;
+    assert.equal((await main({ ...env, LABEL, RUNNER_INVENTORY: sent })).pool, "hosted", LABEL);
+  }
 });
 
 test("#2430: the inventory counts online runners with every required label, over complete pages, without names", async () => {
@@ -144,6 +148,41 @@ test("#2259: the inventory gives the numeric IDs of the runners that hold each s
   assert.deepEqual(await slots(mac(44, "online", ONE), mac(55, "online", C)), {}, "a runner that cannot take the leg");
 });
 
+test("#4149: every inventory credential declaration and pass is required", () => {
+  const declaration = "    secrets:\n      RUNNER_INVENTORY_TOKEN:\n        required: false\n";
+  const pass = "    secrets:\n      RUNNER_INVENTORY_TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN }}\n";
+  for (const [name, blocks] of [
+    ["runner-inventory", [declaration]],
+    ["nongui-pool", [declaration, pass]],
+    ["train", [pass]],
+    ["runner-inventory-proof", [pass]],
+  ]) {
+    const file = ".github/workflows/" + name + ".yml", text = read(file);
+    assert.deepEqual(workflowProblems(text, file), [], name);
+    for (const block of blocks) {
+      assert.notDeepEqual(runnerInventoryProblems(text.replace(block, ""), file), [], name + " missing " + block);
+      assert.notDeepEqual(workflowProblems(text.replace(block, "    secrets: inherit\n"), file), [], name);
+      assert.notDeepEqual(runnerInventoryProblems(text.replace(block, block.trimEnd() + " # changed\n"), file), [], name);
+    }
+  }
+});
+
+test("#4149: the inventory credential cannot move to a different call or step", () => {
+  const pass = "    secrets:\n      RUNNER_INVENTORY_TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN }}\n";
+  const train = ".github/workflows/train.yml", text = read(train);
+  const fallback = "    uses: ./.github/workflows/runner-inventory.yml\n";
+  const moved = text.replace(pass, "").replace(fallback, fallback + pass);
+  assert.notDeepEqual(workflowProblems(moved, train), []);
+  assert.notDeepEqual(workflowProblems(text, ".github/workflows/other.yml"), []);
+  assert.notDeepEqual(workflowProblems(text.replace(fallback, fallback + pass), train), []);
+  assert.notDeepEqual(workflowProblems(text.replace("secrets.RUNNER_INVENTORY_TOKEN", "secrets.OTHER"), train), []);
+  const file = ".github/workflows/runner-inventory.yml", inventory = read(file);
+  const binding = "          RUNNER_INVENTORY_TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN }}\n";
+  const second = "      - run: true\n        env:\n" + binding;
+  assert.notDeepEqual(workflowProblems(inventory.replace("      - id: read\n", second + "      - id: read\n"), file), []);
+  assert.notDeepEqual(workflowProblems(inventory.replace(binding, "").replace("      - id: read\n", second + "      - id: read\n"), file), []);
+});
+
 test("#2430: the inventory token reaches one step of one main-only job, and callers get counts only", () => {
   const file = ".github/workflows/runner-inventory.yml", text = read(file);
   assert.deepEqual(workflowProblems(text, file), []);
@@ -168,7 +207,8 @@ test("#2430: live selection is off by default, and an untrusted event never read
   for (const [name, source, picker, step] of [["desktop.yml", "gui-inventory", "gui-pool", "pick"], ["nongui-pool.yml", "inventory", "pick", "pick"]]) {
     const { jobs } = doc(name);
     assert.equal(jobs[source].uses, "./.github/workflows/runner-inventory.yml", name);
-    assert.equal(jobs[source].secrets, undefined, name + ": no secret is passed along");
+    const secrets = name === "nongui-pool.yml" ? { RUNNER_INVENTORY_TOKEN: "${{ secrets.RUNNER_INVENTORY_TOKEN }}" } : undefined;
+    assert.deepEqual(jobs[source].secrets, secrets, name);
     assert.ok([jobs[picker].needs].flat().includes(source), name);
     assert.match(jobs[picker].if, /^\$\{\{ !cancelled\(\) && /, name + ": a skipped or failed read still selects, hosted");
     const env = jobs[picker].steps.find((s) => s.id === step).env;
@@ -671,38 +711,27 @@ test("#2430: full hosted GUI capacity never selects a busy owner Mac", () => {
   assert.match(read(".github/workflows/desktop.yml"), /HOSTED_CAP: \$\{\{ vars\.MAC_CI_HOSTED_GUI_CAP \|\| '2' \}\}/, "the concurrency groups keep their limit");
 });
 
-test("#2430: non-GUI work runs hosted first; an idle owner Mac needs a confirmed hosted shortage", async (t) => {
-  const label = "modelplan-mac-nongui", annotated = async (id) => (id === 1 ? [NA] : ["Something else"]);
-  const NA = "The job was not acquired by Runner of type hosted even after multiple attempts";
-  const miss = (over = {}) => ({ id: 1, run_id: 2, status: "completed", conclusion: "cancelled", labels: ["macos-15"], runner_name: "", steps: [], completed_at: new Date(now - 60_000).toISOString(), ...over });
-  const short = (jobs) => hostedShortage({ jobs, now, annotated });
-  assert.equal(await short([]), null);
-  assert.equal(await short(hostedLoad(HOSTED_MAC_LIMIT - 1)), null, "a free hosted slot");
-  assert.match(await short(hostedLoad(HOSTED_MAC_LIMIT)), /all 5 hosted Mac slots/);
-  assert.match(await short([miss()]), /did not assign a hosted Mac/);
-  for (const [name, over] of [["not confirmed by GitHub", { id: 2 }], ["over an hour old", { completed_at: new Date(now - 61 * 60_000).toISOString() }], ["it ran", { runner_name: "GitHub Actions 1", steps: [{}] }],
-    ["Linux", { labels: ["ubuntu-latest"] }], ["an owner Mac", { labels: ["self-hosted", "macOS"] }]]) assert.equal(await short([miss(over)]), null, name);
-  assert.equal(await short(hostedLoad(9, { labels: ["ubuntu-latest"] })), null);
-
-  // Through main(): the same idle inventory, with and without a shortage, and with a busy or offline Mac during one.
+test("#4211: a free non-GUI owner slot needs no hosted queue or acquisition evidence", async (t) => {
+  const label = "modelplan-mac-nongui";
+  const miss = { id: 1, status: "completed", conclusion: "cancelled", labels: ["macos-15"], steps: [], completed_at: new Date(now - 60_000).toISOString() };
   t.mock.method(Date, "now", () => now);
-  let jobs = [], annotation = NA;
-  t.mock.method(globalThis, "fetch", async (url) => {
+  let jobs = [];
+  const fetch = t.mock.method(globalThis, "fetch", async (url) => {
     const u = new URL(url);
-    if (u.pathname.endsWith("/annotations")) return annotation ? { ok: true, json: async () => [{ message: annotation }] } : { ok: false, status: 403 };
     return { ok: true, json: async () => (u.pathname.endsWith("/jobs") ? { jobs } : { workflow_runs: u.searchParams.get("status") === "in_progress" ? [{ id: 1 }] : [] }) };
   });
-  const select = async (value = online) => (await main({ LABEL: label, OWNER_NONGUI_RUNNER_MODE: "self-hosted", RUNNER_INVENTORY: JSON.stringify(value), GITHUB_REPOSITORY: "o/r" }));
-  assert.match((await select()).reason, /GitHub-hosted first/);
-  for (const load of [hostedLoad(5), [miss()]]) {
+  const select = async (value = online) => (await main({ ...mainPush, LABEL: label, OWNER_NONGUI_RUNNER_MODE: "self-hosted", RUNNER_INVENTORY: JSON.stringify(value), GITHUB_REPOSITORY: "o/r" }));
+  for (const load of [[], hostedLoad(4), hostedLoad(5), [miss]]) {
     jobs = load;
-    assert.equal((await select()).pool, "owner", "shortage and idle");
-    assert.equal((await select(inventory(0, 1))).pool, "hosted", "shortage, but the Mac is busy");
-    assert.equal((await select(inventory(0, 0))).pool, "hosted", "shortage, but the Mac is offline");
+    assert.equal((await select()).pool, "owner", "idle");
+    assert.equal((await select(inventory(0, 1))).pool, "hosted", "busy");
+    assert.equal((await select(inventory(0, 0))).pool, "hosted", "offline");
   }
-  annotation = null;
-  assert.equal((await select()).pool, "hosted", "an unreadable annotation confirms nothing");
-  assert.equal(decide({ ...base, label: "modelplan-compile", shortage: null }).pool, "owner-mac", "the compile pool keeps its own rule (D486)");
+  assert.ok(fetch.mock.calls.every(({ arguments: [url] }) => !url.includes("/annotations")));
+  const log = t.mock.method(console, "log", () => {});
+  const picked = await main({ ...mainPush, LABEL: label, GITHUB_ACTIONS: "true", RUNNER_INVENTORY: sent, GITHUB_REPOSITORY: "o/r" });
+  assert.ok(log.mock.calls.some(({ arguments: [line] }) => line === `::notice::Non-GUI selection: owner ${picked.reason}`));
+  assert.equal(decide({ ...base, label: "modelplan-compile" }).pool, "owner-mac", "the compile pool keeps its own rule (D486)");
 });
 
 test("automatic GUI concurrency reserves at most two slots even from the same snapshot", () => {
@@ -749,12 +778,80 @@ for (const [from, to] of [["queued", "in_progress"], ["in_progress", "queued"]])
   });
 }
 
+const compilePick = () => ({ LABEL: "modelplan-compile", CAPACITY: "1", RUNNER_INVENTORY: live(), GITHUB_REPOSITORY: "o/r" });
+const response = (body) => ({ ok: true, json: async () => body });
+
+test("#4149: a stale active count clears on the first reread", async (t) => {
+  const pages = [], pauses = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const query = new URL(url).searchParams;
+    if (query.has("filter")) return response({ jobs: [] });
+    if (query.get("status") !== "queued") return response({ workflow_runs: [] });
+    pages.push(query.get("page"));
+    if (query.get("page") !== "1") return response({ total_count: 2, workflow_runs: [] });
+    return response({ total_count: pages.length === 1 ? 2 : 1, workflow_runs: [{ id: 1 }] });
+  });
+  const result = await main(compilePick(), (ms) => pauses.push(ms));
+  assert.equal(result.pool, "owner", result.reason);
+  assert.deepEqual(pages, ["1", "1"]);
+  assert.deepEqual(pauses, [1000]);
+});
+
+test("#4149: four incomplete job lists select hosted with the original reason", async (t) => {
+  const pages = [], pauses = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const query = new URL(url).searchParams;
+    if (query.has("status")) return response({ workflow_runs: [{ id: 1 }] });
+    pages.push(query.get("page"));
+    return response({ total_count: 1, jobs: [] });
+  });
+  const result = await main(compilePick(), (ms) => pauses.push(ms));
+  assert.deepEqual(result, { pool: "hosted", reason: "pool discovery failed, selecting hosted: incomplete jobs evidence" });
+  assert.deepEqual(pages, ["1", "1", "1", "1"]);
+  assert.deepEqual(pauses, [1000, 1000, 1000]);
+});
+
+test("#4149: a changing count on page two discards both pages before rereading", async (t) => {
+  const pages = [], pauses = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const query = new URL(url).searchParams;
+    if (query.has("status")) return response({ workflow_runs: [{ id: 1 }] });
+    pages.push(query.get("page"));
+    const busy = job("in_progress", 1, { labels: ["modelplan-compile"] });
+    if (pages.length === 1) return response({ total_count: 103, jobs: [busy, ...hostedLoad(99)] });
+    if (pages.length === 2) return response({ total_count: 102, jobs: [busy] });
+    return response({ total_count: 0, jobs: [] });
+  });
+  const result = await main(compilePick(), (ms) => pauses.push(ms));
+  assert.equal(result.pool, "owner", result.reason);
+  assert.deepEqual(pages, ["1", "2", "1"]);
+  assert.deepEqual(pauses, [1000]);
+});
+
+test("#4149: the pick shares a 60-second deadline across reads and pauses", async (t) => {
+  const deadline = new AbortController();
+  const timeout = t.mock.method(AbortSignal, "timeout", () => deadline.signal);
+  const fetch = t.mock.method(globalThis, "fetch", async () => response({ total_count: 1, workflow_runs: [] }));
+  const result = await main(compilePick(), async (ms, value, { signal }) => {
+    assert.equal(signal, deadline.signal);
+    deadline.abort();
+  });
+  assert.equal(timeout.mock.callCount(), 1);
+  assert.equal(timeout.mock.calls[0].arguments[0], 60_000);
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(fetch.mock.calls[0].arguments[1].signal, deadline.signal);
+  assert.equal(result.pool, "hosted");
+  assert.match(result.reason, /aborted/);
+});
+
 test("an Actions rate limit selects hosted and logs the failed read", async (t) => {
+  const pauses = [];
   const fetch = t.mock.method(globalThis, "fetch", async () => ({ ok: false, status: 403 }));
   const log = t.mock.method(console, "log", () => {});
   const result = await main({
     LABEL: "modelplan-compile", RUNNER_INVENTORY: live(), OWN_RUN_ID: "99", GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_TOKEN: "synthetic-token",
-  });
+  }, (ms) => pauses.push(ms));
+  assert.deepEqual(pauses, []);
   assert.equal(result.pool, "hosted");
   assert.match(result.reason, /HTTP 403/);
   assert.match(log.mock.calls[0].arguments[0], /^pool=hosted .*HTTP 403/);
@@ -898,12 +995,48 @@ test("hosted GUI leg disabled in an older manifest: the owner leg is never defer
 
 test("non-GUI pool defaults to one slot and counts waiting work", () => {
   const label = "modelplan-mac-nongui";
-  const options = { label, now, inventory: online, shortage: "synthetic shortage", ownRunId: 99 };
+  const options = { label, now, inventory: online, ownRunId: 99 };
   assert.equal(decide(options).pool, "owner");
   assert.equal(decide({ ...options, jobs: [job("in_progress")] }).pool, "owner", "GUI work is independent");
   for (const status of ["in_progress", "queued", "pending", "waiting", "requested"]) {
     assert.equal(decide({ ...options, jobs: [job(status, 1, { labels: [label] })] }).pool, "hosted", status);
   }
+});
+
+test("#4211: hosted waits do not affect main selection, but sibling owner jobs reserve the slot", async (t) => {
+  t.mock.method(Date, "now", () => now);
+  const queued = (minutes, extra = {}) => job("queued", minutes, { labels: ["macos-15"], ...extra });
+  const running = hostedLoad(4);
+  let jobs = running;
+  t.mock.method(globalThis, "fetch", async (url) => ({
+    ok: true, json: async () => new URL(url).pathname.endsWith("/jobs") ? { jobs } : { workflow_runs: [{ id: 1 }] },
+  }));
+  const select = (over = {}) => main({ ...mainPush, LABEL: macPoolLabel, OWN_RUN_ID: "1", RUNNER_INVENTORY: sent,
+    GITHUB_REPOSITORY: "modelplan/modelplan", OWNER_NONGUI_RUNNER_MODE: "self-hosted", ...over });
+  assert.equal((await select()).pool, "owner");
+  jobs = [...running, queued(1), queued(1), queued(1)];
+  assert.equal((await select()).pool, "owner");
+  jobs = [...running, queued(3, { created_at: null, started_at: new Date(now - 180_000).toISOString() }),
+    queued(4, { labels: ["ubuntu-latest"] }), queued(4, { labels: ["self-hosted", "macos-15"] }),
+    queued(4, { created_at: "invalid" }), queued(4, { status: "waiting" })];
+  assert.equal((await select()).pool, "owner");
+  jobs = [...running, queued(4), queued(4), queued(4)];
+  const result = await select();
+  assert.equal(result.pool, "owner");
+  assert.match(result.reason, /modelplan-mac-nongui slot\(s\) free/);
+  for (const value of [inventory(0, 1), inventory(0, 0), inventory(1, 1, now - 91_000)])
+    assert.equal((await select({ RUNNER_INVENTORY: JSON.stringify(value) })).pool, "hosted");
+  const hosted = jobs;
+  jobs = [...hosted, job("queued", 1, { labels: [macPoolLabel] })];
+  assert.equal((await select()).pool, "hosted", "a sibling already reserved the owner slot");
+  for (const event of ["pull_request", "merge_group", "schedule"]) {
+    for (const load of [[], hosted, hostedLoad(5)]) {
+      jobs = load;
+      assert.equal((await select({ GITHUB_EVENT_NAME: event })).pool, "hosted", event);
+    }
+  }
+  assert.equal((await select({ GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REF: "refs/heads/topic" })).pool, "hosted");
+  assert.equal((await select({ GITHUB_EVENT_NAME: "workflow_dispatch" })).pool, "owner");
 });
 
 test("non-GUI selector counts active jobs across workflows", async (t) => {
@@ -917,7 +1050,7 @@ test("non-GUI selector counts active jobs across workflows", async (t) => {
       : { workflow_runs: u.searchParams.get("status") === "in_progress" ? [{ id: 123 }] : [], total_count: u.searchParams.get("status") === "in_progress" ? 1 : 0 };
     return { ok: true, json: async () => data };
   });
-  const result = await main({ LABEL: label, RUNNER_INVENTORY: sent, OWN_RUN_ID: "99", GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_TOKEN: "synthetic-token" });
+  const result = await main({ ...mainPush, LABEL: label, RUNNER_INVENTORY: sent, OWN_RUN_ID: "99", GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_TOKEN: "synthetic-token" });
   assert.equal(result.pool, "hosted");
   assert.ok(fetch.mock.callCount() > 1);
 });
@@ -929,18 +1062,29 @@ const pooledMacFamilies = [
   ["desktop.yml", "native-headless", "workflow_dispatch"],
 ];
 
+test("#4149: every non-GUI caller uses the protected main selector", () => {
+  const callers = fs.readdirSync(new URL("../../.github/workflows/", import.meta.url))
+    .filter((name) => name.endsWith(".yml") && read(".github/workflows/" + name).includes("uses: ./.github/workflows/nongui-pool.yml"));
+  assert.deepEqual(callers.sort(), [...pooledMacFamilies.map(([name]) => name), "train.yml"].sort());
+  const pick = parseWorkflowYaml(read(".github/workflows/nongui-pool.yml")).doc.jobs.pick;
+  assert.match(pick.if, /github.ref == 'refs\/heads\/main' && github.ref_protected && \(github.event_name == 'push' \|\| github.event_name == 'workflow_dispatch'\)/);
+  assert.doesNotMatch(pick.if, /pull_request|merge_group/);
+  assert.match(pick.if, /github.workflow_ref == 'modelplan\/modelplan\/.github\/workflows\/train.yml@refs\/heads\/main'/);
+  assert.match(pick.if, /github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear'/);
+});
+
 for (const [workflow, key, event] of pooledMacFamilies) {
   test(`#2130: ${workflow} ${key} uses the non-GUI pool on ${event}`, async (t) => {
     t.mock.method(Date, "now", () => now);
     const fetch = t.mock.method(globalThis, "fetch", async (url) => ({
       ok: true, json: async () => (new URL(url).pathname.endsWith("/jobs") ? { jobs: hostedLoad(5) } : { workflow_runs: [{ id: 1 }], total_count: 1 }),
     }));
-    const env = { LABEL: macPoolLabel, OWNER_NONGUI_RUNNER_MODE: "hosted", RUNNER_INVENTORY: sent, EVENT_NAME: event };
+    const env = { ...mainPush, LABEL: macPoolLabel, OWNER_NONGUI_RUNNER_MODE: "hosted", RUNNER_INVENTORY: sent, GITHUB_EVENT_NAME: event };
     assert.equal((await main(env)).pool, "hosted", "a disabled owner pool uses the hosted fallback");
     assert.equal(fetch.mock.callCount(), 0, "no occupancy read when the switch disables the owner route");
     assert.equal((await main({ ...env, OWNER_NONGUI_RUNNER_MODE: "self-hosted" })).pool, "owner");
 
-    assert.equal(decide({ label: macPoolLabel, now, inventory: online, shortage: "synthetic shortage", jobs: [job("queued", 1, { labels: [macPoolLabel] })] }).pool, "hosted");
+    assert.equal(decide({ label: macPoolLabel, now, inventory: online, jobs: [job("queued", 1, { labels: [macPoolLabel] })] }).pool, "hosted");
 
     const text = read(".github/workflows/" + workflow);
     const picker = job_(text, "nongui-pool");
@@ -976,13 +1120,13 @@ test("#2284: with the non-GUI runner offline and nothing queued or running, a di
   const route = async (RUNNER_INVENTORY) => {
     const output = path.join(dir, "output");
     fs.writeFileSync(output, "");
-    await main({ LABEL: macPoolLabel, OWNER_NONGUI_RUNNER_MODE: "self-hosted", RUNNER_INVENTORY, GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_OUTPUT: output });
+    await main({ ...mainPush, GITHUB_EVENT_NAME: "workflow_dispatch", LABEL: macPoolLabel, OWNER_NONGUI_RUNNER_MODE: "self-hosted", RUNNER_INVENTORY, GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_OUTPUT: output });
     const pool = /^pool=(.*)$/m.exec(fs.readFileSync(output, "utf8"))[1];
     return [pool, callerOs("u4b-engine-client.yml", "transport", pool), callerOs("u6-engine-store-core.yml", "sequences", pool)];
   };
   const stayHosted = ["hosted", "macos-15", "macos-15"];
-  // Quiet repository, then all hosted Mac slots full: the one case that may choose the owner Mac at all.
-  for (const load of [[], hostedLoad(HOSTED_MAC_LIMIT)]) {
+  // Quiet repository, then all hosted Mac slots full.
+  for (const load of [[], hostedLoad(5)]) {
     hosted = load;
     assert.deepEqual(await route(await listed("offline")), stayHosted, `offline, ${load.length} hosted job(s)`);
     assert.deepEqual(await route(""), stayHosted, `no runner list (a branch dispatch), ${load.length} hosted job(s)`);
@@ -1000,16 +1144,16 @@ test("#2459: train native-headless selects idle owner capacity and falls back on
       : { workflow_runs: activeJob && endpoint.searchParams.get("status") === activeJob.status ? [{ id: 1 }] : [] };
     return { ok: true, json: async () => body };
   });
-  const env = { LABEL: macPoolLabel, OWNER_NONGUI_RUNNER_MODE: "self-hosted", GITHUB_REPOSITORY: "modelplan/modelplan" };
+  const env = { ...mainPush, LABEL: macPoolLabel, OWNER_NONGUI_RUNNER_MODE: "self-hosted", GITHUB_REPOSITORY: "modelplan/modelplan" };
   for (const [value, description] of unavailable) {
     assert.equal((await main({ ...env, RUNNER_INVENTORY: value && JSON.stringify(value) })).pool, "hosted", description);
   }
   assert.equal(fetch.mock.callCount(), 0, "unavailable pools do not need an occupancy read");
   const healthy = { ...env, RUNNER_INVENTORY: sent };
-  assert.equal((await main(healthy)).pool, "hosted", "online and idle, but hosted Macs are not short");
+  assert.equal((await main(healthy)).pool, "owner", "online and idle with no hosted demand");
   activeJob = hostedLoad(1)[0];
   const five = activeJob; fiveJobs = [five, five, five, five, five];
-  assert.equal((await main(healthy)).pool, "owner", "online and idle during a hosted shortage");
+  assert.equal((await main(healthy)).pool, "owner", "online and idle with all hosted slots in use");
   fiveJobs = null;
   activeJob = job("in_progress", 1, { labels: [macPoolLabel] });
   assert.equal((await main(healthy)).pool, "hosted", "online but saturated");
@@ -1027,6 +1171,7 @@ test("#2459: train native-headless selects idle owner capacity and falls back on
   assert.match(headless, /needs: \[plan, nongui-pool\]/);
   assert.match(headless, /!cancelled\(\) && needs\.plan\.result == 'success'/);
   assert.match(headless, /fallback_attempt: .*needs\.nongui-pool\.result == 'success' && needs\.nongui-pool\.outputs\.pool == 'owner' && needs\.nongui-pool\.outputs\.attempt/);
+  assert.match(headless, /fallback_attempt: .*github.run_attempt == 1/);
 });
 
 test("#3053: a hosted-only dispatch asks for no owner GUI Mac, and nightlies independently select hosted", async (t) => {

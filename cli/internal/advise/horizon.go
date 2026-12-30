@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/resetevents/deadline"
 )
 
@@ -39,6 +40,9 @@ func Boundaries(in Input) []time.Time {
 			if w.WindowMinutes > 0 {
 				add(w.ResetsAt.Add(-time.Duration(float64(w.WindowMinutes) * soonShare * float64(time.Minute))))
 			}
+		}
+		if len(a.Cards) != 0 && a.ReadingFreshAt(now) {
+			add(a.ObservedAt.Add(quota.ObservationFreshness))
 		}
 		for _, c := range a.Cards {
 			if c.ExpiresAt != nil {

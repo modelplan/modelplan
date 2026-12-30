@@ -241,6 +241,11 @@ func TestD943AnExpiredReadingKeepsThePlaceOnlyWhenTheUserMustAct(t *testing.T) {
 		if tc.place && (len(row.Accounts) != 1 || !row.Accounts[0].keepsPlace || row.Accounts[0].QuotaDisplay[0].State != QuotaStateFailed) {
 			t.Errorf("%s: want one placeholder: %+v", tc.name, row.Accounts)
 		}
+		// The next projection tells of the same failed read, not of a newer one.
+		in.Now = testNow.Add(time.Minute)
+		if later := rowByID(t, Build(in), "claude"); tc.place && !later.Accounts[0].LastFailure.At.Equal(testNow) {
+			t.Errorf("%s: the failed read moved to %v", tc.name, later.Accounts[0].LastFailure.At)
+		}
 	}
 }
 

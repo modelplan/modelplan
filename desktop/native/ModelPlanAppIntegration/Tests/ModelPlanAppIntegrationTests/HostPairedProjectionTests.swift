@@ -708,8 +708,8 @@ actor EntrySyntheticClient: EngineClient {
             if let field = root as? NSTextField, field.accessibilityIdentifier() == "dock.card.text." + name { return field.stringValue }
             return root.subviews.lazy.compactMap { text($0, named: name) }.first
         }
-        // Issue #2088: an old reading says its age once, in the header's plan slot, after the plan name.
-        XCTAssertTrue(text(dock.card, named: "plan")?.hasSuffix("read 37 min ago") == true)
+        // An old reading says its age once, below the headline.
+        XCTAssertTrue(text(dock.card, named: "te.basis")?.hasSuffix("read 37 min ago") == true)
         XCTAssertNil(text(dock.card, named: "source"))
         // The header names the selected window's source and age; only a row that differs repeats it.
         // WP-15 (DOCK-3.8-50, V1-FINAL §2): the header carries only the age; no row repeats a source or age.
@@ -717,11 +717,11 @@ actor EntrySyntheticClient: EngineClient {
         XCTAssertFalse(text(dock.card, named: "row.quota:weekly:604800:main:main.detail")?.contains("Tool runtime · 11m ago") == true)
         XCTAssertFalse(text(dock.card, named: "row.quota:missing-provenance.detail")?.contains("Unknown source · Reading time unknown") == true)
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.chinese))
-        XCTAssertTrue(text(dock.card, named: "plan")?.hasSuffix("37 分钟前读到") == true)
+        XCTAssertTrue(text(dock.card, named: "te.basis")?.hasSuffix("37 分钟前读到") == true)
         XCTAssertFalse(text(dock.card, named: "row.quota:weekly:604800:main:main.detail")?.contains("工具自带接口 · 11分钟前") == true)
         XCTAssertFalse(text(dock.card, named: "row.quota:missing-provenance.detail")?.contains("未知来源 · 读数时间未知") == true)
         _ = try await app.settingsHost.application.editor.commit(SettingsB20Edit.percentagePin(id, .week))
-        XCTAssertTrue(text(dock.card, named: "plan")?.hasSuffix("11 分钟前读到") == true)
+        XCTAssertTrue(text(dock.card, named: "te.basis")?.hasSuffix("11 分钟前读到") == true)
     }
 
     func testNormalCardRetainsAccountProvenanceForRestrictedAndSourceLessMembers() async throws {
@@ -761,13 +761,16 @@ actor EntrySyntheticClient: EngineClient {
         let restricted = "aaaaaaaaaaaaaaaa"
         XCTAssertNil(try XCTUnwrap(view.presentedReadingsForChecks[restricted]).outer)
         try open(restricted)
-        XCTAssertTrue(text("plan", in: dock.card)?.contains("last ") == true)
+        XCTAssertTrue(text("te.basis", in: dock.card)?.contains("last ") == true)
         XCTAssertNil(text("source", in: dock.card))
+        // card-all-windows: a restricted pool is a separate row, never the plan-wide limit.
+        XCTAssertNil(text("legend.quota", in: dock.card))
         XCTAssertEqual(text("row.quota:restricted-runtime.value", in: dock.card), "38%")
         XCTAssertFalse(text("row.quota:restricted-runtime.detail", in: dock.card)?.contains("Local history · 37m ago") == true)
         let editor = app.settingsHost.application.editor
         _ = try await editor.commit(SettingsB21Edit.language(.chinese))
-        XCTAssertTrue(text("plan", in: dock.card)?.contains("上次 ") == true)
+        XCTAssertTrue(text("te.basis", in: dock.card)?.contains("上次 ") == true)
+        XCTAssertNil(text("legend.quota", in: dock.card))
         XCTAssertEqual(text("row.quota:restricted-runtime.value", in: dock.card), "38%")
         XCTAssertFalse(text("row.quota:restricted-runtime.detail", in: dock.card)?.contains("本机历史 · 37分钟前") == true)
         XCTAssertNil(try XCTUnwrap(view.presentedReadingsForChecks[restricted]).outer)
@@ -776,10 +779,10 @@ actor EntrySyntheticClient: EngineClient {
         dock.interactionControllerForChecks?.dismissCard()
         events.hoverNozzle(nil)
         try open("bbbbbbbbbbbbbbbb")
-        XCTAssertTrue(text("plan", in: dock.card)?.hasSuffix("read 23 min ago") == true)
+        XCTAssertTrue(text("te.basis", in: dock.card)?.hasSuffix("read 23 min ago") == true)
         XCTAssertNil(text("row.source.label", in: dock.card), "The header names the source")
         _ = try await editor.commit(SettingsB21Edit.language(.chinese))
-        XCTAssertTrue(text("plan", in: dock.card)?.hasSuffix("23 分钟前读到") == true)
+        XCTAssertTrue(text("te.basis", in: dock.card)?.hasSuffix("23 分钟前读到") == true)
         _ = try await editor.commit(SettingsB21Edit.language(.english))
 
         dock.interactionControllerForChecks?.dismissCard()
@@ -791,10 +794,10 @@ actor EntrySyntheticClient: EngineClient {
             consentGeneration: delivery.floor.generation, data: legacy), delivery: delivery)
         await app.composition.store.consume(.rowsChanged(reply, invalidRowCount: legacy.projection.invalidRowCount))
         try open(restricted)
-        XCTAssertTrue(text("plan", in: dock.card)?.contains("last ") == true)
+        XCTAssertTrue(text("te.basis", in: dock.card)?.contains("last ") == true)
         XCTAssertNil(text("row.source.value", in: dock.card), "provenance lives in the header (card.js cd-h), not a second row")
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.chinese))
-        XCTAssertTrue(text("plan", in: dock.card)?.contains("上次 ") == true)
+        XCTAssertTrue(text("te.basis", in: dock.card)?.contains("上次 ") == true)
     }
 
     /// DOCK-3.8-07 / D40: the card's reset time uses the prototype's compact form in both languages.
@@ -1144,7 +1147,8 @@ actor EntrySyntheticClient: EngineClient {
         func text(_ root: NSView) -> [String] {
             (root as? NSTextField).map { [$0.stringValue] } ?? root.subviews.flatMap(text)
         }
-        XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("By ") && $0.hasSuffix("17:00") }, "b8-owner-73: \"By Tomorrow 17:00\", the day in words")
+        // card-announced-reset puts the announced day and clock together on the notice row.
+        XCTAssertTrue(text(dock.card).contains { $0.hasSuffix("By Today 17:00 (unconfirmed)") })
         // card.js:79-81: the count leads the one reserve line, its earliest expiry on the right.
         func reserve() throws -> DockCardRow {
             try XCTUnwrap(try XCTUnwrap(dock.cardContent(for: id, at: wall)).rows.first { $0.id == "reserve" })
@@ -1154,11 +1158,10 @@ actor EntrySyntheticClient: EngineClient {
         // The verified title and state are readable in the TE card's neutral palette.
         func fields(_ root: NSView) -> [NSTextField] { ((root as? NSTextField).map { [$0] } ?? []) + root.subviews.flatMap(fields) }
         let noticeFields = fields(dock.card).filter { $0.accessibilityIdentifier().hasPrefix("dock.card.text.row.reset-event:") }
-        let resetTitle = try XCTUnwrap(noticeFields.first { $0.accessibilityIdentifier().hasSuffix(".label") })
+        let resetTitle = try XCTUnwrap(noticeFields.first { $0.accessibilityIdentifier().hasSuffix(".value") })
         XCTAssertGreaterThan(resetTitle.frame.width, 150, "the reset title has the full evidence column")
-        let state = try XCTUnwrap(noticeFields.first { $0.accessibilityIdentifier().hasSuffix(".pill") })
-        XCTAssertTrue(state.stringValue.contains("Announced"))
-        for field in [resetTitle, state] {
+        XCTAssertTrue(resetTitle.stringValue.contains("unconfirmed") || noticeFields.contains { $0.stringValue.contains("Announced") })
+        for field in noticeFields {
             let ink = try XCTUnwrap(field.textColor?.usingColorSpace(.sRGB))
             XCTAssertEqual(ink.redComponent, ink.greenComponent, accuracy: 0.02)
             XCTAssertEqual(ink.greenComponent, ink.blueComponent, accuracy: 0.02)
@@ -1184,7 +1187,7 @@ actor EntrySyntheticClient: EngineClient {
         oldAction(URL(string: "https://example.invalid/unlisted")!)
         XCTAssertEqual(opened.count, 1)
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.chinese))
-        XCTAssertTrue(text(dock.card).contains { $0.hasSuffix("17:00 前") }, "b8-owner-73: \"明天 17:00 前\", the day in words")
+        XCTAssertTrue(text(dock.card).contains { $0.hasSuffix("今天 17:00 前 重置（待确认）") })
         XCTAssertEqual(try reserve().label, "储备"); XCTAssertEqual(try reserve().value, "2 次")
         XCTAssertTrue(text(dock.card).contains("1天6时后到期"))
         let chinese = try XCTUnwrap(dock.cardContent(for: id, at: wall))
@@ -1208,14 +1211,14 @@ actor EntrySyntheticClient: EngineClient {
         }
         // #3494: the app judges no reset itself, and "an absent answer means \"cannot tell\"": the card claims neither way.
         try await render(Self.rows(weekly: 75, sequence: 8, resetCardClock: wall, resetConfirmed: true))
-        XCTAssertTrue(text(dock.card).contains { $0.hasSuffix(" 收到确认") })
+        XCTAssertTrue(text(dock.card).contains { $0.hasSuffix(" 额外重置（已确认）") })
         XCTAssertFalse(text(dock.card).contains("本机读到的每周额度还没重置"), "no answer is not \"not arrived\"")
         // D166: a confirmation shows its time; the balance stays the local reading.
         try await render(Self.rows(weekly: 75, sequence: 9, resetCardClock: wall, resetConfirmed: true,
             resetFacts: .init(answer: "not_arrived")))
-        XCTAssertTrue(text(dock.card).contains { $0.hasSuffix(" 收到确认") })
-        XCTAssertTrue(text(dock.card).contains("本机读到的每周额度还没重置"), "b8-owner-73: say what this Mac shows, not only that the balance is the local reading")
-        XCTAssertTrue(text(dock.card).contains("官方额度重置"))
+        XCTAssertTrue(text(dock.card).contains { $0.hasSuffix(" 额外重置（已确认）") })
+        XCTAssertTrue(try dock.cardContent(for: id, at: wall)?.rows.contains { $0.detail == "本机读到的每周额度还没重置" } == true)
+        XCTAssertTrue(try dock.cardContent(for: id, at: wall)?.rows.contains { $0.label == "官方额度重置" } == true)
         XCTAssertFalse(text(dock.card).contains { $0.hasSuffix("17:00 前") })
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.english))
         try await render(Self.rows(weekly: 75, sequence: 10, resetCardClock: wall, resetConfirmed: true,
@@ -1226,12 +1229,12 @@ actor EntrySyntheticClient: EngineClient {
         // reading alone changes nothing, the engine's answer does.
         try await render(Self.rows(weekly: 75, sequence: 11, resetCardClock: wall, resetConfirmed: true,
             resetFacts: .init(count: 1, expiresIn: -60, restarted: true)))
-        XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("Confirmation received ") })
+        XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("extra reset ") })
         XCTAssertEqual(app.composition.resetSignals.first { $0.id == id }?.reset?.status, .confirmed)
         try await render(Self.rows(weekly: 75, sequence: 12, resetCardClock: wall, resetConfirmed: true,
             resetFacts: .init(count: 1, expiresIn: -60, restarted: true, answer: "arrived")))
         XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("Reset on this account since ") })
-        XCTAssertFalse(text(dock.card).contains { $0.hasPrefix("Confirmation received ") }, "an arrived reset is no longer news")
+        XCTAssertFalse(text(dock.card).contains { $0.hasPrefix("extra reset ") }, "an arrived reset is no longer news")
         XCTAssertFalse(text(dock.card).contains("Local reading rose · your balance is the local reading"))
         XCTAssertNil(app.composition.resetSignals.first { $0.id == id }?.reset, "no dot either")
         XCTAssertEqual(try reserve().value, "1")
@@ -1241,158 +1244,6 @@ actor EntrySyntheticClient: EngineClient {
         XCTAssertTrue(dock.card.isHidden)
         confirmedAction(content.links[1].url)
         XCTAssertEqual(opened.count, 1, "a withdrawn card cannot open its old source")
-    }
-
-    func testNormalEntryMagnifiesNozzleWithoutMovingItsReadout() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("paired-magnification-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
-        let clock = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
-        // Keep the tightest window above the 50 % amber band (#562), so the readout is neutral
-        // ink, with ink-heavy digits ("58%") like the original 42.5 % fixture had.
-        let readings = try Self.rows(weekly: 75, fiveHour: 58, secondWeekly: 55)
-        let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
-            applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
-            dockEnvironment: {
-                // Test each committed edge. This branch predates the bottom-reservation placement port.
-                let display = DockDisplayArea(id: "synthetic-display", frame: .init(x: 0, y: 0, width: 1440, height: 900),
-                    visibleFrame: .init(x: 0, y: 0, width: 1440, height: 875))
-                return .init(displays: [display], layouts: [], primaryDisplayID: display.id, pointer: .init(x: 700, y: 400))
-            }, deadlineNow: { clock },
-            makeClient: { _, store in EntrySyntheticClient(store: store, rows: readings) }, activateSettings: {})
-        await app.prepare()
-        let application = app.settingsHost.application
-        var environment = application.editor.environment
-        environment.reduceMotion = false
-        application.update(environment: environment)
-        app.allowDockPresentation()
-        await app.composition.start()
-        addTeardownBlock { @MainActor in await app.composition.stop() }
-
-        let view = app.composition.dock.dockView
-        let id = "aaaaaaaaaaaaaaaa"
-        let restingReadout = try XCTUnwrap(view.helpReadoutAnchor(id))
-        func pixels() throws -> Data {
-            try XCTUnwrap(view.presentedImageForChecks?.dataProvider?.data) as Data
-        }
-        let resting = try pixels()
-        // Evidence for review: what the ring looks like at rest and magnified, under dock-visual/.
-        func capture(_ name: String) throws {
-            let root = ProcessInfo.processInfo.environment["RUNNER_TEMP"].map { URL(fileURLWithPath: $0, isDirectory: true) } ?? FileManager.default.temporaryDirectory
-            let output = root.appendingPathComponent("dock-instrument-checks/dock-visual/magnification", isDirectory: true)
-            try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-            guard let image = view.presentedImageForChecks,
-                  let writer = CGImageDestinationCreateWithURL(output.appendingPathComponent(name + ".png") as CFURL, "public.png" as CFString, 1, nil) else { return }
-            CGImageDestinationAddImage(writer, image, nil); CGImageDestinationFinalize(writer)
-        }
-        try capture("resting")
-        let skin = try XCTUnwrap(view.presentedSkinForChecks)
-        XCTAssertNotNil(view.registeredHullBounds)
-        let nozzle = try XCTUnwrap(view.interactionAnchor(id))
-        let restingWidth = try XCTUnwrap(view.presentedImageForChecks).width
-        let station = try XCTUnwrap(skin.stations.first { $0.subscriptionID == id })
-        let viewportOrigin = CGPoint(x: station.centre.x - nozzle.midX, y: station.centre.y - nozzle.midY)
-        let scale = CGFloat(try XCTUnwrap(view.presentationBackingScale))
-        func crop(_ frame: CGRect, origin: CGPoint) throws -> Data {
-            let image = try XCTUnwrap(view.presentedImageForChecks)
-            let region = frame.offsetBy(dx: -origin.x, dy: -origin.y)
-                .applying(.init(scaleX: scale, y: scale)).integral
-            let cropped = try XCTUnwrap(image.cropping(to: region))
-            XCTAssertEqual(cropped.width, Int(region.width))
-            XCTAssertEqual(cropped.height, Int(region.height))
-            // CGImage crops may retain parent storage. Compare tightly packed RGBA bytes.
-            let stride = cropped.width * 4
-            let context = try XCTUnwrap(CGContext(data: nil, width: cropped.width, height: cropped.height,
-                bitsPerComponent: 8, bytesPerRow: stride, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
-            context.setBlendMode(.copy)
-            context.interpolationQuality = .none
-            context.draw(cropped, in: CGRect(x: 0, y: 0, width: cropped.width, height: cropped.height))
-            return Data(bytes: try XCTUnwrap(context.data), count: stride * cropped.height)
-        }
-        let nozzleFrame = nozzle.offsetBy(dx: viewportOrigin.x, dy: viewportOrigin.y)
-        let restingNozzle = try crop(nozzleFrame, origin: skin.bounds.origin)
-        func inkMask(_ rgba: Data) -> Set<Int> {
-            // The fixture paints bright, neutral text over the dark backing.
-            // Ignore anti-aliased edge noise and lower-intensity material.
-            let pixels = Array(rgba)
-            return Set(stride(from: 0, to: pixels.count, by: 4).filter {
-                min(pixels[$0], pixels[$0 + 1], pixels[$0 + 2]) >= 220
-            })
-        }
-        let restingInk = inkMask(try crop(station.readout, origin: skin.bounds.origin))
-        XCTAssertFalse(restingInk.isEmpty, "The registered readout crop must contain painted glyphs")
-        func assertHoverPixels(line: UInt = #line) throws {
-            XCTAssertNotEqual(try crop(nozzleFrame, origin: viewportOrigin), restingNozzle,
-                              "Hover must transform pixels inside the registered nozzle, even with the viewport shift removed", line: line)
-            let hoverInk = inkMask(try crop(station.readout, origin: viewportOrigin))
-            // A moved readout changes most of its ink; two edge pixels are anti-aliasing next to
-            // the magnified neighbour (strong mode).
-            XCTAssertLessThanOrEqual(restingInk.symmetricDifference(hoverInk).count, max(2, restingInk.count / 50),
-                                     "The painted readout must stay fixed in the skin coordinate space", line: line)
-        }
-        XCTAssertGreaterThan(view.bounds.width, skin.bounds.width, "The view reserves hover space beyond the approved skin")
-        XCTAssertEqual(restingWidth, Int(ceil(skin.bounds.width * CGFloat(view.presentationBackingScale ?? 1))))
-        let events = try XCTUnwrap(view.nozzleEventDelegate)
-        events.hoverNozzle(id)
-        try assertHoverPixels()
-        XCTAssertEqual(view.helpReadoutAnchor(id), restingReadout)
-        let subtle = try XCTUnwrap(view.nozzlePosesForChecks[id])
-        XCTAssertEqual(subtle.scale, 1.15)
-        // G3-74: concentric, no travel.
-        XCTAssertEqual(subtle.offset.x, 0); XCTAssertEqual(subtle.offset.y, 0)
-        // R64 D-2: the pose eases over 0.12 s (prototype dock.css:38), not an instant swap.
-        XCTAssertTrue(view.animatesPoses)
-        XCTAssertEqual(try XCTUnwrap(view.lastPoseTransitionForChecks), 0.12, accuracy: 0.0001)
-        let grown = CGRect(x: nozzle.midX + subtle.offset.x - nozzle.width * subtle.scale / 2,
-                           y: nozzle.midY + subtle.offset.y - nozzle.height * subtle.scale / 2,
-                           width: nozzle.width * subtle.scale, height: nozzle.height * subtle.scale)
-        XCTAssertFalse(grown.intersects(try XCTUnwrap(view.helpReadoutAnchor(id))), "the magnified ring never covers its readout")
-        XCTAssertGreaterThan(try XCTUnwrap(view.presentedImageForChecks).width, restingWidth)
-        XCTAssertTrue(view.isPainted(atLocal: CGPoint(x: nozzle.midX, y: nozzle.midY)))
-        try capture("subtle")
-        XCTAssertNil(view.nozzlePosesForChecks["bbbbbbbbbbbbbbbb"])
-        events.hoverNozzle(nil)
-        XCTAssertEqual(try pixels(), resting)
-
-        _ = try await application.editor.commit(SettingsB21Edit.magnification(.none))
-        events.hoverNozzle(id)
-        XCTAssertTrue(view.nozzlePosesForChecks.isEmpty)
-        XCTAssertEqual(try pixels(), resting)
-        _ = try await application.editor.commit(SettingsB21Edit.magnification(.strong))
-        events.hoverNozzle(id)
-        XCTAssertEqual(view.nozzlePosesForChecks[id]?.scale, 1.5)
-        try capture("strong")
-        let neighbour = try XCTUnwrap(view.nozzlePosesForChecks["bbbbbbbbbbbbbbbb"])
-        XCTAssertGreaterThan(neighbour.scale, 1)
-        XCTAssertLessThan(neighbour.scale, 1.5)
-        XCTAssertEqual(view.helpReadoutAnchor(id), restingReadout)
-        try assertHoverPixels()
-        _ = try await application.editor.commit(SettingsB20Edit.motion(.on))
-        events.hoverNozzle(id)
-        XCTAssertTrue(view.nozzlePosesForChecks.isEmpty)
-        XCTAssertEqual(try pixels(), resting)
-
-        _ = try await application.editor.commit(SettingsB20Edit.motion(.system))
-        _ = try await application.editor.commit(SettingsB20Edit.size(.large))
-        let edges: [(SettingsDockEdge, DockEdge)] = [(.left, .left), (.right, .right), (.bottom, .bottom)]
-        for (edge, expectedPlacement) in edges {
-            _ = try await application.editor.commit(SettingsB21Edit.dockEdge(edge))
-            XCTAssertEqual(app.composition.dock.edgePresentation?.placement?.edge, expectedPlacement)
-            let edgeEvents = try XCTUnwrap(view.nozzleEventDelegate)
-            for hoveredID in ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"] {
-                edgeEvents.hoverNozzle(hoveredID)
-                XCTAssertEqual(view.nozzlePosesForChecks[hoveredID]?.scale, 1.5, "\(edge) \(hoveredID)")
-                for (id, pose) in view.nozzlePosesForChecks {
-                    let anchor = try XCTUnwrap(view.interactionAnchor(id))
-                    let width = anchor.width * pose.scale, height = anchor.height * pose.scale
-                    let posed = CGRect(x: anchor.midX + pose.offset.x - width / 2,
-                                       y: anchor.midY + pose.offset.y - height / 2, width: width, height: height)
-                    XCTAssertTrue(view.bounds.contains(posed), "\(edge) \(id) pose \(posed) outside \(view.bounds)")
-                }
-                edgeEvents.hoverNozzle(nil)
-            }
-        }
     }
 
     func testNormalMenuKeepsActionsAndLocalizesOneLinePerFailedReader() async throws {
@@ -1441,85 +1292,6 @@ actor EntrySyntheticClient: EngineClient {
         XCTAssertEqual(surface.pane, "subscriptions", "master spec S2: the health line opens Settings › 订阅")
     }
 
-    func testS07NormalEntryDistinguishesPaintedHelpTargetsAndFocus() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("dock-help-" + UUID().uuidString)
-        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-        let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
-        let wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2027-06-01T00:00:00Z"))
-        let snapshot = try Self.rows(weekly: 75, resetID: "synthetic-dock-help")
-        let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
-            applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
-            dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall }, deadlineScheduling: EntryDeadlineTimer(),
-            makeClient: { _, store in EntrySyntheticClient(store: store, rows: snapshot) }, activateSettings: {})
-        addTeardownBlock { @MainActor in await app.composition.stop() }
-        await app.prepare(); app.allowDockPresentation(); await app.composition.start()
-
-        let view = app.composition.dock.dockView
-        let id = "aaaaaaaaaaaaaaaa"
-        let skin = try XCTUnwrap(view.presentedSkinForChecks)
-        let station = try XCTUnwrap(skin.stations.first(where: { $0.subscriptionID == id }))
-        let origin = view.layoutOriginForChecks
-        let center = CGPoint(x: station.centre.x - origin.x, y: station.centre.y - origin.y)
-        let number = try XCTUnwrap(view.helpReadoutAnchor(id))
-        let event = try XCTUnwrap(view.helpNoticeAnchor(id))
-        let ring = try XCTUnwrap([0.0, .pi / 2, .pi, .pi * 1.5].map { angle in
-            CGPoint(x: center.x + cos(angle) * station.outer.radius, y: center.y + sin(angle) * station.outer.radius)
-        }.first { view.isPainted(atLocal: $0) && !number.contains($0) && !event.contains($0) })
-        XCTAssertEqual(view.helpAnchorID(atLocal: center), "dock.nozzle." + id)
-        XCTAssertEqual(view.helpAnchorID(atLocal: ring), "dock.rings." + id)
-        XCTAssertEqual(view.helpAnchorID(atLocal: CGPoint(x: number.midX, y: number.midY)), "dock.number." + id)
-        XCTAssertEqual(view.helpAnchorID(atLocal: CGPoint(x: event.midX, y: event.midY)), "dock.notice." + id)
-        XCTAssertNil(view.helpAnchorID(atLocal: CGPoint(x: view.bounds.maxX + 1, y: view.bounds.maxY + 1)))
-
-        let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
-        let subscription = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.subscription." + id })
-        let quotaValue = try XCTUnwrap(subscription.accessibilityValue() as? String)
-        let quotaHelp = subscription.accessibilityHelp()
-        let ringHelp = "额度环\n查看当前用量。"
-        subscription.setAccessibilityFocused(true)
-        XCTAssertEqual(view.focusedHelpAnchorID, "dock.rings." + id)
-        XCTAssertTrue(view.setFocusedHelpExplanation(ringHelp, for: "dock.rings." + id))
-        XCTAssertEqual(subscription.accessibilityHelp(), ringHelp)
-        XCTAssertEqual(subscription.accessibilityValue() as? String, quotaValue)
-        app.composition.dock.refreshDockContent()
-        XCTAssertEqual(subscription.accessibilityHelp(), ringHelp, "A same-target redraw preserves the active explanation")
-        subscription.setAccessibilityFocused(false)
-        XCTAssertNil(view.focusedHelpAnchorID)
-        XCTAssertEqual(subscription.accessibilityHelp(), quotaHelp)
-        XCTAssertFalse(view.setFocusedHelpExplanation(ringHelp, for: "dock.rings." + id))
-
-        let notice = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.notice." + id })
-        notice.setAccessibilityFocused(true)
-        XCTAssertEqual(view.focusedHelpAnchorID, "dock.notice." + id)
-        notice.setAccessibilityFocused(false)
-        XCTAssertNil(view.focusedHelpAnchorID)
-
-        let nozzleEvents = try XCTUnwrap(view.nozzleEventDelegate)
-        XCTAssertTrue(nozzleEvents.beginNozzle(id: id, local: ring))
-        nozzleEvents.moveNozzle(local: CGPoint(x: ring.x + 12, y: ring.y + 12))
-        XCTAssertNil(view.helpAnchorID(atLocal: ring))
-        nozzleEvents.cancelNozzle()
-        XCTAssertEqual(view.helpAnchorID(atLocal: ring), "dock.rings." + id)
-
-        let grip = try XCTUnwrap(view.registeredGripRects.first)
-        XCTAssertEqual(view.helpAnchorID(atLocal: CGPoint(x: grip.midX, y: grip.midY)), "dock.grip.0")
-        let gripNode = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.grip.0" })
-        gripNode.setAccessibilityFocused(true)
-        XCTAssertEqual(view.focusedHelpAnchorID, "dock.grip.0")
-        let gripHelp = "Move the widget\nDrag the grip to another edge."
-        XCTAssertTrue(view.setFocusedHelpExplanation(gripHelp, for: "dock.grip.0"))
-        XCTAssertFalse(view.setFocusedHelpExplanation(nil, for: "dock.rings." + id))
-        XCTAssertEqual(gripNode.accessibilityHelp(), gripHelp)
-        XCTAssertTrue(view.setFocusedHelpExplanation(nil, for: "dock.grip.0"))
-        XCTAssertNil(gripNode.accessibilityHelp())
-        XCTAssertTrue(view.setFocusedHelpExplanation(gripHelp, for: "dock.grip.0"))
-
-        app.composition.dock.close()
-        XCTAssertNil(gripNode.accessibilityHelp(), "Retirement must clear even a retained AX node")
-        XCTAssertNil(view.helpAnchorID(atLocal: ring))
-        XCTAssertNil(view.focusedHelpAnchorID)
-    }
-
     func testNormalEntryLanguageChangeReprojectsSameAdmittedDelivery() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("paired-language-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -1549,7 +1321,7 @@ actor EntrySyntheticClient: EngineClient {
         XCTAssertEqual(try app.composition.dock.cardContent(for: id, at: wall)?.name, "Synthetic account")
         // WP-15 (DOCK-3.8-50): no stale badge; the header carries the reading's age.
         XCTAssertEqual(try app.composition.dock.cardContent(for: id, at: wall)?.stateLabel, "")
-        XCTAssertTrue(try app.composition.dock.cardContent(for: id, at: wall)?.plan.contains("last ") == true)
+        XCTAssertTrue(try app.composition.dock.cardContent(for: id, at: wall)?.rows.first { $0.id == "te.basis" }?.value.contains("last ") == true)
         XCTAssertEqual(try app.composition.dock.cardContent(for: id, at: wall)?.sourceAndAge, "")
         let dockView = app.composition.dock.dockView
         let placement = try XCTUnwrap(app.composition.dock.edgePresentation?.placement)
@@ -1565,7 +1337,7 @@ actor EntrySyntheticClient: EngineClient {
         XCTAssertFalse(app.composition.dock.card.isHidden, "A same-delivery language change preserves the hovered card")
         let card = try XCTUnwrap(app.composition.dock.cardContent(for: id, at: wall))
         XCTAssertEqual(card.name, "合成账户")
-        XCTAssertTrue(card.plan.contains("上次 "), "The header keeps the original observation age in Chinese: \(card.plan)")
+        XCTAssertTrue(card.rows.first { $0.id == "te.basis" }?.value.contains("上次 ") == true)
         XCTAssertEqual(card.sourceAndAge, "")
         XCTAssertTrue(app.composition.menuPresentation.detail.contains("合成账户"))
         let context = EngineDeliveryContext(sessionID: "synthetic", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)

@@ -344,7 +344,8 @@ test('#4055 a second account keeps tool-wide counts in All even when only one ac
   assert.doesNotMatch(usage('en', first).top, /all use on this Mac/);
   source.subscriptionRef = null;
   const second = { ...first, id: 'second', account: { ...first.account, subscriptionRef: null } };
-  first.row.accounts.push(second.account);
+  // The Deck's display row omits the account list. Add the hidden account to the original delivery.
+  data.projection.rows.find(row => row.id === first.row.id).accounts.push(second.account);
   for (const selected of [first, second]) {
     assert.deepEqual(localCountWindows(data, [selected], selected, 'today'), []);
     assert.doesNotMatch(usage('en', selected).top, /data-reading-value="42"/);
@@ -375,7 +376,7 @@ test('#4055 a tool count stays outside measured subscription usage, cost and sha
 test('a selected subscription totals its own count and says when models are not listed', async () => {
   const { rows, count, usage } = await countScene();
   count(12_600, 400_000);
-  for (const [locale, line] of [['en', 'Some models not listed'], ['zh-CN', '部分型号未列出']]) {
+  for (const [locale, line] of [['en', 'Some models not listed'], ['zh-CN', '部分模型未列出']]) {
     const page = usage(locale, rows[0]);
     assert.match(page.lower, /412\.6K token/, locale);
     assert.ok(page.lower.includes(line), locale);

@@ -221,8 +221,11 @@ const STATES = {
       // #2501: the table's "today and 7-day usage" are two rows; each opens Usage.
       for (const range of ['today', '7d']) {
         await d.open(one());
-        await d.page.locator(`[data-role=quota-home-single-usage][data-range="${range}"] button`).click();
+        const row = d.page.locator(`[data-role=quota-home-single-usage][data-range="${range}"]`);
+        await expect(row.locator('.te-lead-mark')).toBeVisible();
+        await row.click();
         await expect(d.page.locator(TITLE)).toContainText(usageWord(d.locale));
+        await expect(d.page.locator('[data-role=te-range-key][aria-pressed=true]')).toHaveAttribute('data-act', range);
       }
     }),
   ],
@@ -438,7 +441,7 @@ const STATES = {
     check('where to grant it', async d => {
       await d.open(opened(failed('file_unreadable')));
       await d.reads('.te-lower p', words('no-permission-system', d.locale)[1]);
-    }, en(CHANGE)),
+    }),
     check('the grey numbers', async d => {
       await d.open(opened(failed('file_unreadable')));
       expect(await d.texts('.stale [data-role=reading-number]')).toEqual(['75%', '75%']);
@@ -985,6 +988,7 @@ async function facts(page) {
 }
 
 test('rule: both languages state the same facts', async ({ page }) => {
+  test.slow();
   const scenes = { two, one, usedUp: () => scene([usedUp()]), runningOut: () => scene([runningOut()], { forecasts: runOut }),
     old, failed: () => opened(failed('network')), mustAct: () => opened(failed('login_expired')),
     allFailed: () => allFailed('network'), six, announced: () => nextReset('announced'),

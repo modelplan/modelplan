@@ -378,7 +378,7 @@ func emitStruct(b *bytes.Buffer, d *declaration) {
 		generic = "<T: Codable & Sendable>"
 	}
 	conform := "Codable, Sendable"
-	if d.Swift == "WireCredentialResult" || d.Swift == "WireReaderKeyHandoff" || d.Swift == "WireRequest" {
+	if d.Swift == "WireCredentialResult" || d.Swift == "WireReaderKeyHandoff" || d.Swift == "WireReaderKeyParams" || d.Swift == "WireRequest" {
 		conform += ", CustomStringConvertible, CustomDebugStringConvertible"
 	}
 	fmt.Fprintf(b, "public struct %s%s: %s {\n", d.Swift, generic, conform)
@@ -604,13 +604,41 @@ func emitStruct(b *bytes.Buffer, d *declaration) {
 	if d.Swift == "WireCredentialResult" {
 		fmt.Fprintln(b, "    public var description: String { \"WireCredentialResult([redacted])\" }\n    public var debugDescription: String { description }")
 	}
-	if d.Swift == "WireReaderKeyHandoff" {
-		fmt.Fprintln(b, "    public var description: String { \"WireReaderKeyHandoff([redacted])\" }\n    public var debugDescription: String { description }")
+	if d.Swift == "WireReaderKeyHandoff" || d.Swift == "WireReaderKeyParams" {
+		fmt.Fprintf(b, "    public var description: String { \"%s([redacted])\" }\n    public var debugDescription: String { description }\n", d.Swift)
 	}
 	if d.Swift == "WireRequest" {
 		fmt.Fprintln(b, "    public var description: String { \"WireRequest([redacted params])\" }\n    public var debugDescription: String { description }")
 	}
 	fmt.Fprint(b, "}\n\n")
+}
+
+// Compile the same catalog used by the web resolver. Swift interpolation consumes
+// the named labels once, so placeholder-like text inside a name stays literal.
+func emitDisplayMessages(b *bytes.Buffer, keys []string) {
+	catalog := rows.SummaryCatalog()
+	fmt.Fprintln(b, "public extension WireDisplayMessage {\n    var resolvedText: RowsText? {\n        switch key {")
+	for _, key := range keys {
+		text := catalog[rows.SummaryMessageKey(key)]
+		fmt.Fprintf(b, "        case .%s:\n", ident(enumCase(key)))
+		for _, arg := range []string{"tools", "action"} {
+			if strings.Contains(text.EN, "{"+arg+"}") {
+				fmt.Fprintf(b, "            guard let %s = args.%s else { return nil }\n", arg, arg)
+			}
+		}
+		label := func(value, locale string) string {
+			return strings.NewReplacer("{tools}", "\\(tools."+locale+")", "{action}", "\\(action."+locale+")").Replace(quoted(value))
+		}
+		fmt.Fprintf(b, "            return try? RowsText(en: %s, zh: %s)\n", label(text.EN, "en"), label(text.ZH, "zh"))
+	}
+	fmt.Fprintln(b, "        case .unknown: return nil\n        }\n    }\n}")
+	fmt.Fprintln(b, `public extension WireCockpitData {
+    var summaryText: RowsText {
+        let fallback = projection.rowsSummary.text
+        guard let text = summaryMessage?.resolvedText, text.en == fallback.en, text.zh == fallback.zh else { return fallback }
+        return text
+    }
+}`)
 }
 
 // Generate derives field presence/nullability from JSON tags and pointer syntax.
@@ -644,5 +672,6 @@ func Generate(root string) ([]byte, error) {
 			emitStruct(&b, d)
 		}
 	}
+	emitDisplayMessages(&b, m.Types["rows.SummaryMessageKey"].Enum)
 	return append(bytes.TrimRight(b.Bytes(), "\n"), '\n'), nil
 }

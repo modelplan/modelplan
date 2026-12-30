@@ -253,12 +253,12 @@ func observeAccounting(cache, source string, paths []string, now time.Time) erro
 	}
 	unlock, ok := lock(cache, "perf.lock")
 	if !ok {
-		return nil
+		return errors.New("accounting busy; retry observation")
 	}
 	defer unlock()
 	l, ok := loadAccounting(cache)
 	if !ok {
-		return nil
+		return errors.New("accounting history unreadable; retry observation")
 	}
 	a := consent.Capture()
 	epoch := currentEpoch(a, source)
@@ -266,17 +266,36 @@ func observeAccounting(cache, source string, paths []string, now time.Time) erro
 		forgetLiveCursors(sourceTool(source))
 		return nil
 	}
-	floor := LoadCleared(cache).floor(source)
-	start := accountingLiveStart(cache, now)
+	cleared := LoadCleared(cache)
+	if cleared.Newer {
+		return nil
+	}
+	if err := cleared.check(); err != nil {
+		return err
+	}
+	floor := cleared.floor(source)
+	perf, ok := loadPerf(cache)
+	if !ok {
+		return errors.New("performance history unreadable; retry accounting")
+	}
+	start := dayStart(now)
+	if !perf.Since.IsZero() {
+		start = dayStart(perf.Since)
+	}
 	retention := windowFrom(now, 35)
 	changed := false
+	var failed error
 	for _, path := range paths {
-		fi, err := os.Stat(path)
-		if err != nil || !fi.Mode().IsRegular() {
-			continue
-		}
 		key := fileKey(path)
 		old, exists := l.Files[key]
+		fi, err := os.Stat(path)
+		if errors.Is(err, os.ErrNotExist) && exists {
+			continue // a removed transcript still has saved usage
+		}
+		if err != nil || !fi.Mode().IsRegular() {
+			failed = errors.New("accounting log unavailable; retry observation")
+			continue
+		}
 		unread := source == toolid.Codex && (old.Ownership == ownershipUnread || !old.Markers || old.Parent != "" && !old.ReviewScanned)
 		if exists && old.LiveObserved && old.Source == source && sameEpoch(old.Epoch, epoch) && old.Tiered && !unread && !old.Pending && old.Size == fi.Size() && old.Modified == fi.ModTime().UnixNano() && old.Cutoff.Equal(start) && old.RetentionFrom != "" && retention >= old.RetentionFrom {
 			continue
@@ -297,6 +316,7 @@ func observeAccounting(cache, source string, paths []string, now time.Time) erro
 			return nil
 		}, cache, source, path, epoch, now)
 		if err != nil {
+			failed = errors.New("accounting log unreadable; retry observation")
 			continue
 		}
 		// Rescan older files once for tiers, thread ownership, marker rules or review snapshots.
@@ -372,16 +392,22 @@ func observeAccounting(cache, source string, paths []string, now time.Time) erro
 			accountingScanRemember(fingerprint)
 		}
 	}
-	// Retain no expired or revoked observations, even from files no longer present.
+	// Only this source's grant authorizes changes to its saved history.
+	// Forget handles explicit erasure, including stopped sources.
 	a = consent.Capture()
+	if !sameEpoch(epoch, currentEpoch(a, source)) {
+		return errGrantWithdrawn
+	}
 	for key, f := range l.Files {
-		if !sameEpoch(f.Epoch, currentEpoch(a, f.Source)) {
+		if f.Source != source {
+			continue
+		}
+		if !sameEpoch(f.Epoch, epoch) {
 			delete(l.Files, key)
 			changed = true
 			continue
 		}
 		records := f.Records[:0]
-		floor := LoadCleared(cache).floor(f.Source)
 		for _, r := range f.Records {
 			if day(r.At) >= windowFrom(now, 35) && !r.At.Before(floor) {
 				records = append(records, r)
@@ -411,12 +437,12 @@ func observeAccounting(cache, source string, paths []string, now time.Time) erro
 		}
 	}
 	if !changed {
-		return nil
+		return failed
 	}
 	if err := os.MkdirAll(filepath.Dir(accountingPath(cache)), 0700); err != nil {
 		return err
 	}
-	return saveAccounting(cache, l)
+	return errors.Join(failed, saveAccounting(cache, l))
 }
 
 // accountingRows merges copies across files. Identical Codex events within one
@@ -1478,14 +1504,6 @@ func codexBuckets(u map[string]int64) usageBuckets {
 	return b
 }
 
-// A live observer backfills its local starting day, never silently importing
-// older days on a later hook. Import ownership is independent of this boundary.
-func accountingLiveStart(cache string, now time.Time) time.Time {
-	if l, ok := loadPerf(cache); ok && !l.Since.IsZero() {
-		return dayStart(l.Since)
-	}
-	return dayStart(now)
-}
 func removeImportedAccountingLocked(cache string) error {
 	l, ok := loadAccounting(cache)
 	if !ok {

@@ -742,6 +742,9 @@
             "$ref": "#/$defs/CockpitSubscription"
           },
           "type": "array"
+        },
+        "summaryMessage": {
+          "$ref": "#/$defs/DisplayMessage"
         }
       },
       "required": [
@@ -2683,7 +2686,16 @@
     "CockpitUsage": {
       "additionalProperties": false,
       "properties": {
+        "accountingVersion": {
+          "minimum": 1,
+          "type": "integer"
+        },
         "measure": {
+          "type": "string"
+        },
+        "pricingPublicationId": {
+          "maxLength": 128,
+          "minLength": 1,
           "type": "string"
         },
         "recent30d": {
@@ -2958,6 +2970,10 @@
           },
           "maxItems": 128,
           "type": "array"
+        },
+        "otherModels": {
+          "minimum": 0,
+          "type": "integer"
         },
         "otherProjects": {
           "minimum": 0,
@@ -3308,6 +3324,14 @@
         },
         "otherSessions": {
           "$ref": "#/$defs/CockpitUsageOther"
+        },
+        "otherSubscriptionProjects": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "otherUnboundModels": {
+          "minimum": 0,
+          "type": "integer"
         },
         "projectCount": {
           "type": "integer"
@@ -4000,6 +4024,95 @@
       ],
       "type": "object"
     },
+    "DisplayEventCandidate": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "dateOnly": {
+          "type": "boolean"
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "reset",
+            "restore",
+            "overage",
+            "forecast",
+            "announced",
+            "confirmed"
+          ],
+          "type": "string"
+        },
+        "priority": {
+          "maximum": 2,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "confirmed",
+            "estimated",
+            "announced"
+          ],
+          "type": "string"
+        },
+        "windowId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "status",
+        "priority",
+        "at",
+        "expiresAt"
+      ],
+      "type": "object"
+    },
+    "DisplayMessage": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "$ref": "#/$defs/DisplayMessageArgs"
+        },
+        "key": {
+          "enum": [
+            "summary.ready",
+            "summary.consentChanged",
+            "summary.readersOff",
+            "summary.noConsent",
+            "summary.noQuota",
+            "summary.reading",
+            "summary.action"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "args"
+      ],
+      "type": "object"
+    },
+    "DisplayMessageArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/Text"
+        },
+        "tools": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
     "Empty": {
       "additionalProperties": false,
       "properties": {},
@@ -4112,6 +4225,15 @@
           "format": "date-time",
           "type": "string"
         },
+        "class": {
+          "enum": [
+            "reading",
+            "user_must_act",
+            "nothing_to_do",
+            "not_applicable"
+          ],
+          "type": "string"
+        },
         "code": {
           "enum": [
             "ok",
@@ -4180,6 +4302,12 @@
             "no_dock_rows"
           ],
           "type": "string"
+        },
+        "nextStep": {
+          "$ref": "#/$defs/Text"
+        },
+        "text": {
+          "$ref": "#/$defs/Text"
         }
       },
       "required": [
@@ -4330,6 +4458,9 @@
     "HistoryImportSource": {
       "additionalProperties": false,
       "properties": {
+        "reason": {
+          "type": "string"
+        },
         "source": {
           "type": "string"
         },
@@ -4338,6 +4469,7 @@
             "imported",
             "skipped_no_consent",
             "nothing_found",
+            "incomplete",
             "off"
           ],
           "type": "string"
@@ -5563,6 +5695,13 @@
           "minItems": 2,
           "type": "array"
         },
+        "events": {
+          "items": {
+            "$ref": "#/$defs/DisplayEventCandidate"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
         "from": {
           "format": "date-time",
           "type": "string"
@@ -5946,6 +6085,15 @@
     "Reason": {
       "additionalProperties": false,
       "properties": {
+        "class": {
+          "enum": [
+            "reading",
+            "user_must_act",
+            "nothing_to_do",
+            "not_applicable"
+          ],
+          "type": "string"
+        },
         "code": {
           "enum": [
             "ok",
@@ -6135,6 +6283,7 @@
             "cursor.account_usage.saved_login",
             "copilot.runtime_usage",
             "kimi.account_usage.saved_login",
+            "kimi.account_usage.api_key",
             "grok.account_usage.saved_login",
             "kiro.runtime_usage",
             "antigravity.runtime_usage",
@@ -8212,7 +8361,8 @@
             "reading",
             "rest",
             "front",
-            "add"
+            "add",
+            "subscriptions"
           ],
           "type": "string"
         },

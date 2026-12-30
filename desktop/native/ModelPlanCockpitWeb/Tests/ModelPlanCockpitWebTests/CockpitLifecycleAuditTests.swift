@@ -713,6 +713,110 @@ import ModelPlanWire
     XCTAssertTrue(rig.deck.installedWeb === rig.page.verificationWebView)
   }
 
+  /// Observe the window writes from the first turn through the final frame, including the stationary fade.
+  func testTEArrivalUpdatesTheVisibleWindowBeforeCompletion() async throws {
+    XCTAssertEqual(CockpitWindowController.arrivalProgress(0.5), 0.883, accuracy: 0.001)
+    let session = CockpitShellSession()
+    let rig = try deckRig(session: session), page = rig.page
+    defer { page.discard() }
+    try await openVisible(rig)
+    let window = try XCTUnwrap(page.window), target = window.frame
+    let landing = CockpitDeckPlacement.Result(frame: target, source: .record, display: nil)
+    for reduced in [false, true] {
+      window.orderOut(nil)
+      let arrival = TEDeckArrival(landing: landing, point: CGPoint(x: target.midX + 300, y: target.midY),
+                                  glance: nil, reduced: reduced)
+      var frames: [(CGRect, CGFloat)] = []
+      session.nextArrival = arrival
+      page.verificationArrivalFrame = { [weak page] panel in
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertTrue(page?.arriving == true)
+        frames.append((panel.frame, panel.alphaValue))
+      }
+      page.open()
+      XCTAssertTrue(page.arriving)
+      for _ in 0..<100 where page.arriving { try await Task.sleep(for: .milliseconds(10)) }
+      XCTAssertFalse(page.arriving)
+      XCTAssertEqual(frames.first?.0, target.offsetBy(dx: reduced ? 0 : 24, dy: 0))
+      XCTAssertEqual(frames.first?.1, 0)
+      let middle = try XCTUnwrap(frames.first { $0.1 > 0.15 && $0.1 < 0.85 })
+      if reduced { XCTAssertEqual(middle.0, target) }
+      else {
+        XCTAssertGreaterThan(middle.0.midX, target.midX)
+        XCTAssertLessThan(middle.0.midX, target.midX + 24)
+      }
+      XCTAssertEqual(frames.last?.0, target)
+      XCTAssertEqual(frames.last?.1, 1)
+    }
+  }
+
+  /// CR-3774: step the real panel without waiting for a display tick. A close and a fresh press both
+  /// start at the last applied frame and opacity, even when the remaining distance is below 40%.
+  func testTEArrivalReversesFromTheVisibleFrameAndOpacity() async throws {
+    for reduced in [false, true] {
+      let session = CockpitShellSession()
+      let rig = try deckRig(reduceMotion: reduced, session: session), page = rig.page
+      defer { page.discard() }
+      try await openVisible(rig)
+      let window = try XCTUnwrap(page.window), target = window.frame
+      let landing = CockpitDeckPlacement.Result(frame: target, source: .record, display: nil)
+      let arrival = TEDeckArrival(landing: landing, point: CGPoint(x: target.midX + 300, y: target.midY),
+                                  glance: nil, reduced: reduced)
+      window.orderOut(nil)
+      session.nextArrival = arrival
+      page.open()
+      let forward = try XCTUnwrap(page.animation.verificationMotionTiming)
+      _ = page.animation.stepMotion(at: forward.start + forward.duration * 0.5)
+      let frame = window.frame, opacity = window.alphaValue
+      XCTAssertGreaterThan(opacity, 0)
+      XCTAssertLessThan(opacity, 1)
+      if reduced { XCTAssertEqual(frame, target) }
+      else { XCTAssertGreaterThan(frame.midX, target.midX) }
+
+      page.requestClose()
+      XCTAssertTrue(page.isClosing)
+      XCTAssertEqual(window.frame, frame)
+      XCTAssertEqual(window.alphaValue, opacity)
+      XCTAssertTrue(page.arriving)
+      let back = try XCTUnwrap(page.animation.verificationMotionTiming)
+      XCTAssertEqual(back.duration, (reduced ? 0.15 : 0.14) * Double(opacity), accuracy: 0.000001)
+      _ = page.animation.stepMotion(at: back.start + back.duration * 0.1)
+      let returningFrame = window.frame, returningOpacity = window.alphaValue
+      XCTAssertLessThan(returningOpacity, opacity)
+      if reduced { XCTAssertEqual(returningFrame, target) }
+      else { XCTAssertGreaterThanOrEqual(returningFrame.midX, frame.midX) }
+
+      page.open()
+      XCTAssertFalse(page.isClosing)
+      XCTAssertEqual(window.frame, returningFrame)
+      XCTAssertEqual(window.alphaValue, returningOpacity)
+      let reopened = try XCTUnwrap(page.animation.verificationMotionTiming)
+      XCTAssertEqual(reopened.duration, arrival.duration * max(0.4, Double(1 - returningOpacity)), accuracy: 0.000001)
+      _ = page.animation.stepMotion(at: .infinity)
+      XCTAssertEqual(window.frame, target)
+      XCTAssertEqual(window.alphaValue, 1)
+      XCTAssertFalse(page.arriving)
+      XCTAssertFalse(page.animation.isMoving)
+
+      // An early close uses the floor and stops the interrupted arrival.
+      window.orderOut(nil)
+      session.nextArrival = arrival
+      page.open()
+      let early = try XCTUnwrap(page.animation.verificationMotionTiming)
+      _ = page.animation.stepMotion(at: early.start + early.duration * 0.05)
+      let earlyFrame = window.frame, earlyOpacity = window.alphaValue
+      page.requestClose()
+      XCTAssertEqual(window.frame, earlyFrame)
+      XCTAssertEqual(window.alphaValue, earlyOpacity)
+      let short = try XCTUnwrap(page.animation.verificationMotionTiming)
+      XCTAssertEqual(short.duration, (reduced ? 0.15 : 0.14) * 0.4, accuracy: 0.000001)
+      _ = page.animation.stepMotion(at: .infinity)
+      XCTAssertFalse(page.arriving)
+      XCTAssertFalse(page.animation.isMoving)
+      XCTAssertFalse(window.isVisible)
+    }
+  }
+
   /// #2624 on the real window: a press elsewhere, another app and another key window leave the TE Deck open; it is an
   /// ordinary window under the mark too; its own close asks the app's entry decision first.
   func testTheTEDeckStaysOpenOnAPressElsewhereAndClosesThroughTheEntryDecision() async throws {

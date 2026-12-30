@@ -104,11 +104,24 @@ export function bankedChip(count, times, ui) {
   const list = [...times].filter(Number.isFinite).sort((x, y) => x - y);
   if (count === 0 || (count === undefined && !list.length)) return '';
   const n = count ?? null, first = list[0];
-  const near = first != null && (first - ui.now) / 3600e3 <= 48, k = first == null ? 0 : list.filter(x => x === first).length;
-  const exp = first == null ? '' : (list.length > 1 && k < list.length ? t('mfd.subBankedExpK', {k, n: k, t: span(Math.max(0, (first - ui.now) / 6e4))}) : t('mfd.subBankedExp', {t: span(Math.max(0, (first - ui.now) / 6e4))}));
-  const lines = list.map(x => `${t('mfd.cardExp', {d: relativeMoment(x, ui, true)})}${(x - ui.now) / 3600e3 <= 48 ? ' ●' : ''}`);
+  const groups = new Map();
+  for (const expiry of list) groups.set(expiry, (groups.get(expiry) ?? 0) + 1);
+  const near = first != null && (first - ui.now) / 3600e3 <= 48, k = groups.get(first);
+  const exp = first == null ? '' : (k < (n ?? list.length) ? t('mfd.subBankedExpK', {k, n: k, t: span(Math.max(0, (first - ui.now) / 6e4))}) : t('mfd.subBankedExp', {t: span(Math.max(0, (first - ui.now) / 6e4))}));
+  const lines = [], spoken = [];
+  for (const [expiry, size] of groups) {
+    const line = t('mfd.cardExp', {n: size, d: relativeMoment(expiry, ui, true)});
+    spoken.push(line);
+    lines.push(line + ((expiry - ui.now) / 3600e3 <= 48 ? ' ●' : ''));
+  }
+  if (n > list.length) {
+    const line = t('mfd.cardUndated', {n: n - list.length});
+    spoken.push(line);
+    lines.push(line);
+  }
   const word = n == null ? t('mfd.subBankedUnknown') : t('mfd.subBanked', {n});
-  return `<span class="pill rc ${near ? 'near' : ''}"${lines.length ? ` data-tip="${tip(lines)}"` : ''} aria-label="${esc(first == null ? word : t('mfd.cardsAria', {n: n ?? list.length, d: relativeMoment(first, ui, true)}))}">${word}${exp ? ` · <em>${exp}</em>` : ''}</span>`;
+  const label = [n == null ? word : t('mfd.cardsAria', {n}), ...spoken].join(t('mfd.cardsAriaSeparator'));
+  return `<span class="pill rc ${near ? 'near' : ''}" role="img"${lines.length ? ` tabindex="0" data-tip="${tip(lines)}"` : ''} aria-label="${esc(label)}">${word}${exp ? ` · <em>${exp}</em>` : ''}</span>`;
 }
 export const cardsBlock = (a, ui) => a.cards.length ? bankedChip(a.cards.length, a.cards.map(c => c.expiresAt), ui) : '';
 // Credits chip: the balance; the read time is in the tooltip only when it differs from the header age by more than 5 min.

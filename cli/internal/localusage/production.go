@@ -338,12 +338,11 @@ func ForgetProductionHistoryLocked(cache, tool string) error {
 	if _, err := os.Stat(filepath.Dir(lockPath)); os.IsNotExist(err) {
 		return nil
 	}
-	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
+	unlock, ok := consent.TryCacheLock(lockPath)
+	if !ok {
 		return errors.New("local history refresh must finish before cleanup")
 	}
-	lock.Close()
-	defer os.Remove(lockPath)
+	defer unlock()
 	entries, err := os.ReadDir(filepath.Join(cache, "observed"))
 	if err != nil {
 		return err

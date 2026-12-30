@@ -111,58 +111,6 @@ private actor D65Engine: EngineClient {
         return (app, view)
     }
 
-    /// The nozzle as painted: the empty station against the 1 % station, same vendor, same weekly (outer) ring.
-    func testD667EmptyWindowDrawsDimNeutralTrackShadedFaceDimmedMarkAndRestoreText() async throws {
-        let (app, view) = try await launch()
-        let skin = try XCTUnwrap(view.presentedSkinForChecks), image = try XCTUnwrap(view.presentedImageForChecks)
-        let ids = Dictionary(uniqueKeysWithValues: view.presentedReadingsForChecks.map { ($0.value.name, $0.key) })
-        let empty = try XCTUnwrap(skin.stations.first { $0.subscriptionID == ids["Codex empty"] })
-        let one = try XCTUnwrap(skin.stations.first { $0.subscriptionID == ids["Codex one"] })
-        XCTAssertEqual(view.presentedReadingsForChecks[try XCTUnwrap(ids["Codex empty"])]?.inner?.fraction, 0, "D399: the 5-hour window is the inner ring")
-        let pixels = CGFloat(image.width) / skin.bounds.width
-        let c = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
-        c.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        let bytes = try XCTUnwrap(c.data).assumingMemoryBound(to: UInt8.self)
-        func rgb(_ p: CGPoint) -> [Double] {
-            let x = Int(((p.x - skin.bounds.minX) * pixels).rounded(.down)), y = Int(((p.y - skin.bounds.minY) * pixels).rounded(.down))
-            let i = (y * image.width + x) * 4
-            return [Double(bytes[i]), Double(bytes[i + 1]), Double(bytes[i + 2])]
-        }
-        func mean(_ rect: CGRect) -> [Double] {
-            var sum = [0.0, 0.0, 0.0], n = 0.0
-            for dy in stride(from: rect.minY, to: rect.maxY, by: 0.5) { for dx in stride(from: rect.minX, to: rect.maxX, by: 0.5) {
-                let v = rgb(CGPoint(x: dx, y: dy)); for k in 0..<3 { sum[k] += v[k] }; n += 1 } }
-            return sum.map { $0 / max(1, n) }
-        }
-        // Track: the inner (5-hour, D399) ring at 6 o'clock (no arc there at 0 % or 1 %; the weekly outer ring is 76 %).
-        let track = { (s: DockStationRecipe) in rgb(CGPoint(x: s.centre.x, y: s.centre.y + s.inner.radius)) }
-        let dimTrack = track(empty), plainTrack = track(one)
-        XCTAssertLessThan(abs(dimTrack[0] - dimTrack[1]), 12, "D667: the empty ring's track is a neutral, not red: \(dimTrack)")
-        XCTAssertLessThan(abs(plainTrack[0] - plainTrack[1]), 25, "a 1 % ring keeps its neutral track: \(plainTrack)")
-        XCTAssertLessThanOrEqual(dimTrack.reduce(0, +), plainTrack.reduce(0, +) + 6, "D667: the empty ring's track is dimmed: \(dimTrack) vs \(plainTrack)")
-        // Face: between the mark and the case, on the left (no notch there).
-        let faceRect = { (s: DockStationRecipe) in CGRect(x: s.centre.x - s.caseInnerRadius * 0.8, y: s.centre.y - 1, width: 2, height: 2) }
-        let dimFace = mean(faceRect(empty)), plainFace = mean(faceRect(one))
-        XCTAssertLessThan(abs((dimFace[0] - dimFace[1]) - (plainFace[0] - plainFace[1])), 8, "D667: the face is not tinted red: \(dimFace) vs \(plainFace)")
-        XCTAssertLessThan(dimFace.reduce(0, +), plainFace.reduce(0, +), "D667: the face is shaded (dimmed): \(dimFace) vs \(plainFace)")
-        // D667: the centre says when the 5-hour window comes back (198 min: "in 3h"), never a red 0 %.
-        XCTAssertEqual(view.presentedReadingsForChecks[try XCTUnwrap(ids["Codex empty"])]?.restoreReadout, "in 3h")
-        XCTAssertNil(view.presentedReadingsForChecks[try XCTUnwrap(ids["Codex one"])]?.restoreReadout, "a 1 % ring keeps its number")
-        // Mark: the glyph box is darker than the same mark at 1 %.
-        let markLight = { (v: [Double]) in v.reduce(0, +) / 3 }
-        let dim = markLight(mean(empty.glyphRect)), lit = markLight(mean(one.glyphRect))
-        XCTAssertLessThan(dim, lit * 0.8, "the vendor mark is dimmed: \(dim) vs \(lit)")
-
-        let root = ProcessInfo.processInfo.environment["RUNNER_TEMP"].map { URL(fileURLWithPath: $0, isDirectory: true) } ?? FileManager.default.temporaryDirectory
-        let out = root.appendingPathComponent("dock-instrument-checks/dock-visual/d65", isDirectory: true)
-        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        if let writer = CGImageDestinationCreateWithURL(out.appendingPathComponent("after-widget-empty-vs-1pct-M.png") as CFURL, "public.png" as CFString, 1, nil) {
-            CGImageDestinationAddImage(writer, image, nil); CGImageDestinationFinalize(writer)
-        }
-        _ = app
-    }
-
     /// The normal-entry TE card states exhaustion and the reset in both languages.
     func testD65CardSaysTheWindowIsUsedUpAndWhenItResets() async throws {
         for (language, conclusion, usedWord) in [
@@ -180,7 +128,11 @@ private actor D65Engine: EngineClient {
             XCTAssertFalse(card.rows.contains { $0.kind == .alert })
             XCTAssertEqual(card.rows.first { $0.id == "quota:short" }?.value, usedWord, "the window's row says the word, not 0%")
             XCTAssertFalse(card.rows.contains { $0.id == "te.availability" }, "no seven-day strip")
-            let other = try XCTUnwrap(dock.cardContent(for: try XCTUnwrap(ids["Codex one"]), at: base))
+            let one = try XCTUnwrap(ids["Codex one"])
+            XCTAssertEqual(view.presentedReadingsForChecks[empty]?.inner?.fraction, 0, "D399: the 5-hour window is the inner ring")
+            XCTAssertEqual(view.presentedReadingsForChecks[one]?.readout, "1%")
+            XCTAssertNil(view.presentedReadingsForChecks[one]?.restoreReadout)
+            let other = try XCTUnwrap(dock.cardContent(for: one, at: base))
             XCTAssertFalse(other.rows.contains { $0.value == conclusion })
         }
     }

@@ -6,7 +6,7 @@ import ModelPlanSettings
 import ModelPlanEngineStore
 import ModelPlanEngineClient
 import ModelPlanWire
-import ModelPlanCockpitWeb
+@testable import ModelPlanCockpitWeb
 import ModelPlanShell
 @testable import ModelPlanAppIntegration
 
@@ -56,7 +56,15 @@ private actor LifecycleEngine: EngineClient {
     func holdNextStop() { holdStop = true }
     func releaseStop() { holdStop = false; stopGate?.resume(); stopGate = nil }
     func isStopHeld() -> Bool { stopGate != nil }
-    init(store: EngineStore, rows: WireRowsSnapshot? = nil) { self.store = store; self.rows = rows }
+    /// #4131: the Deck's coordinator, fed after the store as `CockpitStoreFanout` does. It takes only UUID sessions.
+    private let deck: EngineCockpitCoordinator?
+    private var sessionID: String {
+        deck == nil ? "synthetic-\(starts)" : String(format: "s-00000000-0000-0000-0000-%012ld", starts)
+    }
+    private func deliver(_ event: EngineClientEvent) async { await store.consume(event); await deck?.consume(event) }
+    init(store: EngineStore, rows: WireRowsSnapshot? = nil, deck: EngineCockpitCoordinator? = nil) {
+        self.store = store; self.rows = rows; self.deck = deck
+    }
     func counts() -> (Int, Int) { (starts, stops) }
     /// G3-116: after the process client's crash limit, start() refuses until an explicit retry().
     private var needsRetry = false, retries = 0
@@ -81,9 +89,9 @@ private actor LifecycleEngine: EngineClient {
         if let failNext { self.failNext = nil; throw failNext }
         if needsRetry { throw EngineClientError.notReady }
         starts += 1
-        let value = EngineDeliveryContext(sessionID: "synthetic-\(starts)", floor: .init(storeEpoch: "synthetic-\(starts)", generation: 1), revision: UInt64(starts))
+        let value = EngineDeliveryContext(sessionID: sessionID, floor: .init(storeEpoch: "synthetic-\(starts)", generation: 1), revision: UInt64(starts))
         current = value; if first == nil { first = value }
-        await store.consume(.connection(.ready(value))); await store.consume(.context(value))
+        await deliver(.connection(.ready(value))); await deliver(.context(value))
         if starts == 1, !deferRows { try await publish(value) }
         if let consentError { await store.consume(.featureFailure(.consent, consentError)) }
         else if deferConsent { deferConsent = false }
@@ -95,9 +103,9 @@ private actor LifecycleEngine: EngineClient {
         let retiring = current
         if let retiring { retiredSessions.append(retiring.sessionID) }
         if holdStop { holdStop = false; await withCheckedContinuation { stopGate = $0 } }
-        await store.consume(.clearPrivateViews(.init(revision: UInt64(starts + 1), reason: .stopped, previous: retiring, nextFloor: nil)))
+        await deliver(.clearPrivateViews(.init(revision: UInt64(starts + 1), reason: .stopped, previous: retiring, nextFloor: nil)))
         current = nil
-        await store.consume(.connection(.stopped(.requested)))
+        await deliver(.connection(.stopped(.requested)))
     }
     func retry() async throws -> EngineDeliveryContext { retries += 1; needsRetry = false; return try await start() }
     func publish(_ value: EngineDeliveryContext) async throws {
@@ -155,6 +163,21 @@ private actor LifecycleEngine: EngineClient {
     func hide() { hides += 1 }
 }
 
+/// #4131: a Deck page that never loads; the test reads whether it was built, shown and discarded.
+@MainActor private final class LifecycleDeckPage: CockpitPageSurface {
+    var onReady: (() -> Void)?, onIntent: ((CockpitIntent) -> Void)?, onClosed: (() -> Void)?
+    var queryTicket: CockpitQueryTicket? { nil }
+    private(set) var prewarmed = false, opens = 0, discarded = false
+    func prewarm() { prewarmed = true }
+    func open() { opens += 1 }
+    func display(_ data: WireCockpitData, ticket: CockpitQueryTicket) {}
+    func clearPrivateViews(adopting: CockpitEngineContext?) async {}
+    func discard() {
+        guard !discarded else { return }
+        discarded = true; onClosed?()
+    }
+}
+
 /// glm-690-1: counts the real entry's `activateSettings` calls, the seam the first-run flow activates through.
 @MainActor private final class ActivationCounter { var value = 0 }
 
@@ -174,7 +197,8 @@ private actor LifecycleEngine: EngineClient {
         await app.restoreFirstRunIfNeeded()
         XCTAssertEqual(surface.shows, 0, "A blocked gate must not present first run")
         app.setActivityPaused(false)
-        for _ in 0..<1000 { if surface.shows > 0 { break }; try await Task.sleep(for: .milliseconds(10)) }
+        // #4080: the app is activated one turn after the page is shown, when it has become a regular app.
+        for _ in 0..<1000 { if surface.shows > 0, activations.value > 0 { break }; try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(surface.shows, 1, "First run shows once the gate is open")
         XCTAssertEqual(activations.value, 1, "G3-37: the launch's first presentation brings the app to the front through the real entry")
         workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
@@ -186,7 +210,7 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertEqual(surface.shows, 2)
         XCTAssertEqual(activations.value, 1, "A re-show after wake takes no focus")
         try app.settingsHost.application.editor.request(.previewFirstRun)
-        for _ in 0..<1000 { if surface.shows >= 3 { break }; try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<1000 { if surface.shows >= 3, activations.value >= 2 { break }; try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(surface.shows, 3, "Explicit navigation remains available after resumption")
         XCTAssertEqual(activations.value, 2, "An explicit open still activates")
         await app.stopLifecycle()
@@ -288,7 +312,7 @@ private actor LifecycleEngine: EngineClient {
         // A failed subscription is still listed while the reader owes its first rows.
         var context = editor.context
         context.subscriptions = [.init(id: "codex", name: .init("Codex", "Codex"), vendor: "openai",
-                                       source: .unavailable, causeCode: "rpc_error", tool: "codex")]
+                                       source: .unavailable, cause: .words("rpc_error"), tool: "codex")]
         editor.update(context: context)
         page.perform(tool: "codex", action: "retry", window: NSWindow())
         XCTAssertEqual(entry.controller.retryNotice(tool: "codex"), .waiting(.readings))
@@ -863,6 +887,72 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertEqual(retries, 1, "The resume retries the stopped engine once")
         XCTAssertFalse(app.lifecyclePaused, "Fresh rows after the retry restore the readings")
         await app.stopLifecycle()
+    }
+
+    /// #4131: memory pressure that is never reported over, then a lock. The lock hides the Deck and stops the engine, the
+    /// unlock starts a new session, and its rows let the app recover. Only then the hidden page comes back, once. A Deck
+    /// that was never opened has no console to hide; the stop alone holds the rebuild back.
+    func testTheHiddenDeckPageReturnsOnceAfterLockHideUnlockRecover() async throws {
+        for opened in [false, true] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("lifecycle-deck-page-" + UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let settings = try await completedOnboarding(try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"]))
+            let rows = try rowsFixture()
+            var pages: [LifecycleDeckPage] = [], now = ContinuousClock.now
+            let coordinator = EngineCockpitCoordinator { _ in let page = LifecycleDeckPage(); pages.append(page); return page }
+            coordinator.replacementPrewarmDelay = .zero
+            coordinator.pressureNow = { now }
+            coordinator.prewarmEnabled = true
+            let owner = CockpitConsoleOwner(bundle: root, settingsStore: settings)
+            owner.coordinator = coordinator
+            var client: LifecycleEngine?
+            let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"), applicationVersion: "synthetic", allowedEnvironment: [:]),
+                settingsStore: settings, createsNativePanels: false, cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment,
+                makeClient: { _, store in
+                    let value = LifecycleEngine(store: store, rows: rows, deck: coordinator)
+                    client = value; coordinator.bind(client: value); return value
+                }, makeConsole: { SharedEngineCockpitConsole(owner: owner, composition: $0, isForeground: { false }, activate: {}) },
+                activateSettings: {})
+            app.cockpitRecovery = { [weak coordinator] in coordinator?.recover() }
+            await app.prepare()
+            let engine = try XCTUnwrap(client), locks = NotificationCenter()
+            app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: locks,
+                               displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
+            await until({ !app.lifecyclePaused && pages.count == 1 }, "opened \(opened): the first session has its hidden page")
+            coordinator.memoryPressureChanged(.critical)
+            XCTAssertTrue(try XCTUnwrap(pages.first).discarded)
+            XCTAssertEqual(coordinator.prewarmWait, .seconds(60))
+            if opened {
+                app.showConsole()
+                await until({ pages.count == 2 }, "a click during the wait opens at once")
+                XCTAssertEqual(pages.last?.opens, 1)
+                XCTAssertNil(coordinator.prewarmTask)
+            }
+            let built = pages.count
+
+            locks.post(name: SystemEvents.screenLockedNotification, object: nil)
+            if opened { XCTAssertTrue(try XCTUnwrap(pages.last).discarded, "the lock takes the shown Deck at once") }
+            await until({ coordinator.diagnosticState.contains("delivery=false") }, "the lock stops the engine")
+            XCTAssertNil(coordinator.prewarmTask)
+            now += .seconds(61)
+            await coordinator.consume(.context(.init(sessionID: "s-" + UUID().uuidString.lowercased(),
+                floor: .init(storeEpoch: "late", generation: 1), revision: 100)))
+            XCTAssertNil(coordinator.prewarmTask, "opened \(opened): a session that arrives behind the lock builds nothing")
+
+            locks.post(name: SystemEvents.screenUnlockedNotification, object: nil)
+            await until({ self.isWaitingForRows(app, session: "s-00000000-0000-0000-0000-000000000002") }, "unlocked, waiting for new rows")
+            XCTAssertNil(coordinator.prewarmTask, "nothing before the app recovered")
+            XCTAssertEqual(pages.count, built)
+            try await engine.publishFresh()
+            await until({ !app.lifecyclePaused && pages.count == built + 1 }, "opened \(opened): the recovery brings the page back")
+            for _ in 0..<1_000 { await Task.yield() }
+            XCTAssertEqual(pages.count, built + 1, "and only once")
+            XCTAssertEqual(pages.filter { !$0.discarded }.count, 1)
+            XCTAssertTrue(try XCTUnwrap(pages.last).prewarmed)
+            XCTAssertEqual(pages.last?.opens, 0, "hidden: the unlock opens no Deck")
+            await coordinator.shutdown()
+            await app.stopLifecycle()
+        }
     }
 
     func testSleepWakeAndActivityGateNeverReshowOldRows() async throws {
@@ -1627,7 +1717,7 @@ private actor LifecycleEngine: EngineClient {
         }
     }
 
-    func testD678TEHoverCardOpensInwardWithTheTileGapAndTopAlignment() async throws {
+    func testTEHoverCardOpensInwardWithTwoPointGapAndTopSixPointsAboveTile() async throws {
         let topology = Topology()
         let (rows, ids) = try aliasedRows(memberCount: 3)
         let root = profile()
@@ -1655,12 +1745,14 @@ private actor LifecycleEngine: EngineClient {
             return dock.cardPlateForChecks != nil
         }, seconds: 5)
 
-        let plate = try XCTUnwrap(dock.cardPlateForChecks)
-        XCTAssertEqual(plate.width, 240, accuracy: 1)
-        XCTAssertEqual(tile.minX - plate.maxX, 2, accuracy: 1)
-        XCTAssertEqual(plate.maxY, tile.maxY, accuracy: 1)
-        XCTAssertTrue(topology.primary.visibleFrame.insetBy(dx: -1, dy: -1).contains(plate))
-        XCTAssertNil(dock.cardArrowForChecks)
+        // #3779, approved measures: "Its top is 6 above the top of the tile".
+        let context = "tile \(tile), card \(String(describing: dock.cardPlateForChecks))\n\(dock.card.paintedLinesForChecks)"
+        let plate = try XCTUnwrap(dock.cardPlateForChecks, context)
+        XCTAssertEqual(plate.width, 240, accuracy: 1, context)
+        XCTAssertEqual(tile.minX - plate.maxX, 2, accuracy: 1, context)
+        XCTAssertEqual(plate.maxY - tile.maxY, 6, accuracy: 1, context)
+        XCTAssertTrue(topology.primary.visibleFrame.insetBy(dx: -1, dy: -1).contains(plate), context)
+        XCTAssertNil(dock.cardArrowForChecks, context)
     }
 
     func testD678TEOverflowOpensTheTwoHiddenSubscriptionsFromPointerAndAccessibility() async throws {
