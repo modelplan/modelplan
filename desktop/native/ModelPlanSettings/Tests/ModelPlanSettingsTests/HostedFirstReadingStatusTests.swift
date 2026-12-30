@@ -34,7 +34,7 @@ import ModelPlanWire
         let look = PlainHostedLook()
         for language in SettingsLanguage.allCases {
             for open in [false, true] {
-                for actions in [["paths"], ["permissions", "update", "restore"], ["permissions", "retry"]] {
+                for actions in [["paths"], ["permissions", "update", "restore"]] {
                     let item = SettingsScopeConsentView.SubscriptionManagement(
                         tool: tool.tool, details: [], actions: actions, notice: nil, needsInspection: false,
                         removed: false, pending: false, request: nil, perform: { _, _ in })
@@ -77,13 +77,13 @@ import ModelPlanWire
         func buttons(_ root: NSView) -> [NSButton] {
             (root as? NSButton).map { [$0] } ?? root.subviews.flatMap { buttons($0) }
         }
-        for action in ["permissions", "update", "retry", "restore"] {
+        for action in ["paths", "permissions", "update", "retry", "restore"] {
             let id = "subscriptions." + action + "." + waiting.id
             let matches = buttons(row).filter { $0.accessibilityIdentifier() == id }
-            let expected = actions.contains(action) && (open || action == "retry")
+            let expected = open && actions.contains(action)
             XCTAssertEqual(matches.count, expected ? 1 : 0, id)
             if let button = matches.first {
-                XCTAssertEqual(button.superview === status.superview, action == "retry")
+                XCTAssertFalse(button.superview === status.superview)
                 XCTAssertGreaterThanOrEqual(button.bounds.width + 0.5, button.fittingSize.width)
                 XCTAssertFalse(bounds.intersects(button.convert(button.bounds, to: row)))
             }

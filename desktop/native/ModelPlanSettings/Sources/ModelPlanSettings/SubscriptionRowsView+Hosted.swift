@@ -89,11 +89,9 @@ extension SubscriptionRowsView {
         let offered = keyFieldStandsIn(for: row, entry: entry) ? nil : fix
         let item = configuration.management[row.id]
         let open = configuration.expandedDetails.contains(row.id)
-        // Only a retry offered by the host belongs beside a first-reading instruction.
+        // The app is closed, not a failed read. Keep management actions in the details.
         let firstReading = row.isPending && row.showsStatus && row.fix?.isInformational == true
-        let primary = item?.actions.first { action in
-            firstReading ? action == "retry" : ["permissions", "update", "retry", "restore"].contains(action)
-        }
+        let primary = firstReading ? nil : item?.actions.first { ["permissions", "update", "retry", "restore"].contains($0) }
         // An API account awaiting a key has a neutral status, but its Add key button still needs a line.
         let showStatus = row.needsAttention || row.isNeverRead || firstReading
             || (row.section == .notInstalled && offered != nil)
