@@ -587,7 +587,22 @@ import XCTest
                                             "\(label) on \(dark ? "black" : "silver")")
                 let left = try Self.picture(surface, now: now, chinese: chinese, dark: dark, file: "left-" + row.id)
                 XCTAssertFalse(texts(left).contains(label))
-                XCTAssertEqual(Array(drawn.lines.dropFirst(4)), Array(left.lines.dropFirst(3)))
+                let usedBody = drawn.lines.dropFirst(4)
+                let leftBody = left.lines.dropFirst(3)
+                XCTAssertEqual(usedBody.count, leftBody.count)
+                // Core Text can vary the last digits of a measured width between drawings.
+                for (index, pair) in zip(usedBody, leftBody).enumerated() {
+                    let (used, remaining) = pair
+                    let place = "\(label), \(dark ? "black" : "silver"), line \(index): \(used.text)"
+                    XCTAssertEqual(used.text, remaining.text, place)
+                    XCTAssertEqual(used.size, remaining.size, place)
+                    XCTAssertEqual(used.white, remaining.white, place)
+                    XCTAssertEqual(used.cut, remaining.cut, place)
+                    XCTAssertEqual(used.frame.origin.x, remaining.frame.origin.x, accuracy: 0.001, place)
+                    XCTAssertEqual(used.frame.origin.y, remaining.frame.origin.y, accuracy: 0.001, place)
+                    XCTAssertEqual(used.frame.width, remaining.frame.width, accuracy: 0.001, place)
+                    XCTAssertEqual(used.frame.height, remaining.frame.height, accuracy: 0.001, place)
+                }
             }
         }
     }
