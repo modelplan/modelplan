@@ -640,11 +640,16 @@ function draftRepo(t) {
 }
 
 test("#4216: preflight rejects an unknown capture in the actual draft even without a surface change", (t) => {
-  const { body, preflight } = draftRepo(t);
+  const { body, git, preflight } = draftRepo(t);
   writeFileSync(body, "Visual-change: none\nDesign-captures: 2487-te-deck, unknown-scene");
   const result = preflight({ PR_BODY_FILE: body });
   assert.equal(result.status, 1, result.stdout + result.stderr);
   assert.match(result.stdout, /FAIL  pr-format: Unknown design-capture scenario "unknown-scene"/);
+  assert.ok(!existsSync(join(dirname(body), "preflight", git("rev-parse", "HEAD").trim() + ".ok")));
+  writeFileSync(body, "Design-captures: 2487-te-deck\nDesign-captures: ");
+  const empty = preflight({ PR_BODY_FILE: body });
+  assert.equal(empty.status, 1, empty.stdout + empty.stderr);
+  assert.match(empty.stdout, /FAIL  pr-format: The Design-captures line lists no scenario/);
 });
 
 test("a PR body on main gets a separate snapshot of the same commit", (t) => {
@@ -951,14 +956,17 @@ test("#4216: a stack child checks merged sources under fresh main policy, with t
   git("switch", "-qc", "child");
   write(tools + "/gui-left-out.json", JSON.stringify({ schemaVersion: 1, skips: {}, buildFlags: {} }));
   commit("list only");
+  assert.equal(git("diff", "--name-only", "parent", "child").trim(), tools + "/gui-left-out.json");
   const before = preflight();
   assert.equal(before.status, 0, before.stdout + before.stderr);
   git("switch", "-q", "main");
   write(frozen, JSON.stringify({ browserSpecs: [] }));
   commit("remove exemption");
+  const policy = git("rev-parse", "HEAD").trim();
   git("switch", "-q", "child");
   const stale = preflight({ ROCKET_FROZEN_BASE_REF: base });
   assert.equal(stale.status, 1, stale.stdout + stale.stderr);
+  assert.ok(stale.stdout.includes("native test partition: trusted main " + policy));
   assert.match(stale.stdout, /G1WidgetSettingsJourneysB\/testG1_DOCK_3_1_04 can skip on the gui leg/);
   assert.match(stale.stdout, new RegExp("2 changed file.* vs " + base.slice(0, 9)));
   assert.ok(!existsSync(join(dir, ".git/preflight", git("rev-parse", "HEAD").trim() + ".ok")));

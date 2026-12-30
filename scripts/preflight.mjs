@@ -567,16 +567,18 @@ async function runNodeBatch(files, options) {
 
 // Only the partition sees the PR merge. Keep the head and its comparison base for
 // every other check, including a child branch that carries its parent's changes.
-async function runPartition(snap, check, env) {
+async function runPartition(snap, check, options) {
   git(["fetch", "--no-tags", "origin", "main:refs/remotes/origin/main"], snap);
-  const main = git(["rev-parse", "origin/main"], snap);
+  const main = git(["rev-parse", "refs/remotes/origin/main^{commit}"], snap);
   const head = git(["rev-parse", "HEAD"], snap);
   const args = [...check.args, "--rocket-frozen-ref", main];
-  if (git(["merge-base", main, head], snap) === main) return runGrouped(check.cmd, args, { cwd: snap, env });
+  console.log(`native test partition: trusted main ${main}`);
+  if (git(["merge-base", main, head], snap) === main) return runGrouped(check.cmd, args, options);
   const tree = git(["merge-tree", "--write-tree", main, head], snap);
+  console.log(`native test partition: merged tree ${tree}`);
   git(["read-tree", "-m", "-u", head, tree], snap);
   try {
-    return await runGrouped(check.cmd, args, { cwd: snap, env });
+    return await runGrouped(check.cmd, args, options);
   } finally {
     git(["read-tree", "-m", "-u", tree, head], snap);
   }
@@ -585,7 +587,7 @@ async function runPartition(snap, check, env) {
 export async function runStep(snap, check, inherited = process.env) {
   const env = { ...inherited, ...check.env };
   const options = { cwd: resolve(snap, check.cwd ?? "."), env, timeoutMs: check.timeoutMs };
-  if (check.mergedPartition) return runPartition(snap, check, env);
+  if (check.mergedPartition) return runPartition(snap, check, options);
   if (check.args[0] === "--test") return runNodeBatch(check.args.slice(1), options);
   if (check.name === "webkit spec") {
     // The server otherwise gives the caller's bundle precedence over the checked commit.
