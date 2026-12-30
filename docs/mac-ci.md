@@ -1020,11 +1020,20 @@ the workflow file on the branch itself; the owner compile Mac can also prove suc
 **Drafts.** A draft starts the job by itself only with the label `pictures` and a change under `desktop/native` or a
 declared capture.
 
+For a manual draft start, `plan` first decides whether a Mac is needed and checks for reuse. A new build requires
+`cli` to pass in the latest attempt of the newest `ci.yml` pull request run for this exact head, including for a
+stack child. The rest of CI may still be running. If the evidence is missing, running, failed or unreadable,
+`plan` fails before lane selection and publishes no compile status. Follow the Linux link, fix or retry CI as
+needed, then re-run the failed jobs after `cli` passes. Automatic starts and ready pull requests keep their usual rules.
+
 **Starting by hand.** For one head, dispatch on the pull request's own branch; a dispatch from `main` is refused:
 
 ```
 gh workflow run mac-compile-pr.yml -R modelplan/modelplan --ref <headRefName> -f pr=<n> -f sha=<headRefOid>
 ```
+
+For early diagnosis on a draft, add `-f diagnostic_reason="Investigate the native crash while cli runs"`.
+The plan summary records the reason. The usual Mac tests, required checks and merge rules still apply.
 
 **Waiting and cancelling.** One run per pull request waits while one runs; a newer head replaces the waiting one, and a
 running job is never cancelled by a push. A run that will start no job (another label, a draft without `pictures`) has a
