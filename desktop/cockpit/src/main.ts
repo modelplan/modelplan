@@ -3,7 +3,7 @@ import { CockpitBridge,type BridgeSource } from './bridge.js';
 import { deckModel } from './deck-model.js';
 import { createTESkin } from './skins/te/index.js';
 import { mountTEPanel } from './skins/te/panels.js';
-import { createRocketSkin } from './skins/rocket/index.js';
+import { createRocketSkin, rocketModel } from './skins/rocket/index.js';
 import { newsClock } from './news-clock.js';
 import { bindTEKeyboardHelp } from './te-keyboard-help.js';
 declare global {interface Window {modelPlanCockpit?:{receive(raw:string):boolean;clear(raw:string):boolean;state(pageId?:string):string;reject():string};webkit?:{messageHandlers?:{cockpit?:{postMessage(message:string):void}}}}}
@@ -26,7 +26,8 @@ if(pageId&&origin&&root&&window.top===window&&url.searchParams.get('skin')==='te
   // P2-22: the native shell's page (te-hardware v1). No host asks for it yet; P2-23 does, behind its own switch.
   const native=isTE&&url.searchParams.get('hardware')==='native';
   const te=isTE?createTESkin(native?{frame:frame=>bridge.hardwareFrame(frame)}:undefined):undefined;
-  const skin=te??createRocketSkin();
+  const rocket=te?undefined:createRocketSkin();
+  const skin=te??rocket!;
   const mounted=skin.mount(root,{
     action:(action,tool,sources)=>bridge.action(action,tool,sources),
     acknowledge:ids=>bridge.acknowledgeCautions(ids),
@@ -35,7 +36,8 @@ if(pageId&&origin&&root&&window.top===window&&url.searchParams.get('skin')==='te
     plugins:{state:state=>bridge.pluginsEdit(state),running:ids=>bridge.pluginsRunning(ids),close:id=>bridge.pluginClose(id)},
   });
   const post=(message:string)=>window.webkit?.messageHandlers?.cockpit?.postMessage(message);
-  bridge=new CockpitBridge(pageId,origin,post,{...mounted.view,hardware:te?.hardware,render:(data,now)=>skin.render(deckModel(data,now))},()=>crypto.randomUUID());
+  bridge=new CockpitBridge(pageId,origin,post,{...mounted.view,hardware:te?.hardware,
+    render:(data,now)=>te?te.render(deckModel(data,now)):rocket!.render(rocketModel(data,now))},()=>crypto.randomUUID());
   // D466: first looks go to the host's shared news clock (#1289), when the host keeps one.
   newsClock.onLook((events,at)=>{bridge.newsLook(events,at);});
   const source:BridgeSource=Object.freeze({origin,isMainFrame:true});

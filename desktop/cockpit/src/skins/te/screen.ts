@@ -2,7 +2,7 @@
 import { keepWhereScroll } from './where.js';
 import { backLabel, paintNavigation } from './navigation.js';
 import { teParams } from '../../../generated/te-params.js';
-import { hasConnected, hiddenState } from '../../members.js';
+import { pagesFor } from '../../display/pages.js';
 import { nameHTML } from './label.js';
 import { teConsentWords } from '../../strings/te/consent.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
@@ -12,12 +12,12 @@ import { paintDial, paintDot, paintFinish, paintKeys, paintNav, synchronizeActiv
 import { emptyState } from './overlays/empty.js';
 import { readersOffMessage } from './pages/quota.js';
 import { fitEntry } from './models-entry.js';
-import { comparisonOf, historyRead, modelUsage } from './models-entry.js';
 import { moreModelsHTML } from './overlays/comparison.js';
 import { firstRunHTML, focusedConsentHTML, historyConsentOffer, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
 import type { PageContext } from './page.js';
-import { PAGE_SIZE, modelKeys, quotaRows, selectedModelID, type ModelKey } from './quota.js';
+import type { ModelKey } from '../../display/models.js';
+import { PAGE_SIZE, quotaPage } from '../../display/quota.js';
 import { after } from './state.js';
 import type { TE } from './state.js';
 import { fitHistoryNotices } from './usage-data.js';
@@ -88,8 +88,9 @@ export function refresh(c: TE, deliveredAt: number) {
   const now = c.model?.now ?? Date.now();
   if (c.tapeOffset && now !== c.tapeNow) { follow(c, now - c.tapeNow); if (!c.tapeOffset) resetTape(c); }
   c.tapeNow = now;
-  c.rows = c.model ? quotaRows(c.model.data, now, c.managedSubscriptions) : [];
-  const selected = c.rows.find(row => row.id === c.scope);
+  const quota = c.model?.quota(c.managedSubscriptions, c.scope);
+  c.rows = quota?.rows ?? [];
+  const selected = quota?.selected;
   if (c.scope !== 'all') c.glanceOffset = undefined;
   const pending = pendingTools(c);
   const focusedTool = pending.find(tool => c.scope === 'consent:' + tool.id);
@@ -99,58 +100,32 @@ export function refresh(c: TE, deliveredAt: number) {
     c.scope = 'all'; c.gap = null;
   }
   followMonth(c);
-  const managedWaiting = !c.engineBusy && !c.readersOffText && c.model?.data.projection.rowsSummary?.state !== 'readers_off';
+  const pages = pagesFor(c.model);
+  const managedWaiting = !c.engineBusy && !c.readersOffText && pages.summary?.state !== 'readers_off';
   // Hidden subscriptions are connected, so a page they leave without a column is not a first run.
   const detectionList = (!c.managedSubscriptions || managedWaiting) && pending.length > 0 && c.rows.every(row => row.consent) &&
-    !(!c.rows.length && c.model && hiddenState(c.model.data, c.detected));
+    !(!c.rows.length && pages.hidden(c.detected));
   const allQuotaTitle = !c.rows.length ? tePageNames[c.appearance.locale][0] : !detectionList && c.rows.length > PAGE_SIZE ?
     c.text('quotaAllCount').replace('{n}', String(c.rows.length)) : c.text('quotaAll');
-  const maxPage = Math.max(0, Math.ceil((detectionList ? pending.length : c.rows.length) / PAGE_SIZE) - 1);
   // Cached rows can arrive before the requested subscription page exists. Apply the selection once it does.
-  if (!detectionList && c.glanceOffset !== undefined) {
-    const requested = Math.floor(c.glanceOffset / PAGE_SIZE);
-    if (requested <= maxPage) {
-      c.page = requested;
-      c.glanceOffset = undefined;
-    }
+  if (!detectionList && c.glanceOffset !== undefined && c.glanceOffset < Math.max(PAGE_SIZE, Math.ceil(c.rows.length / PAGE_SIZE) * PAGE_SIZE)) {
+    c.page = Math.floor(c.glanceOffset / PAGE_SIZE);
+    c.glanceOffset = undefined;
   }
-  c.page = Math.min(maxPage, c.page);
-  if (selected && !detectionList) c.page = Math.floor(c.rows.indexOf(selected) / PAGE_SIZE);
-  const visible = c.rows.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
+  const { page, visible, maxPage } = quotaPage(c.rows, selected, c.page, detectionList ? pending.length : undefined);
+  c.page = page;
   const visiblePending = pending.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
   const all = c.scope === 'all';
   const scopedRows = all ? c.rows : selected ? [selected] : [];
   const currentDay = sameLocalDay(new Date(now), new Date(deliveredAt));
   const previousKey = c.models.find(entry => entry.model.id === c.modelID);
-  const includeUnused = c.screenPage === 3 || previousKey?.unused === true || !!c.pickedModelID;
-  c.chartModels = c.model ? modelKeys(c.model.data, scopedRows, c.tapeHome ?? c.range, now, all, currentDay, includeUnused, c.showAllModels, true) : [];
-  c.models = c.chartModels.filter(entry => !entry.unused || entry.model.id === (c.pickedModelID || c.modelID));
-  // A pressed model is given up only when readings for this scope no longer list it.
-  if (c.pickedModelID && c.model && scopedRows.length && !c.models.some(entry => entry.model.id === c.pickedModelID)) c.pickedModelID = '';
-  // With nothing used in the range, the entry view lights the most recently used model, else the strongest. It fills
-  // only an unlit view, or follows the readings of a just opened Deck: a lit model stays lit across a range change, also
-  // into a range that did not use it (#2119). "Nothing used" is a reading: with no local history bound to the scope
-  // (quota only), no key lights and the chart alone marks the strongest.
   const lit = c.modelID;
   const entering = !c.tapeOffset && performance.now() < c.entryUntil;
   if (c.screenPage !== 3 || !c.pages.models.wireframe || c.pickedModelID) c.allModels3D = false;
-  if (c.screenPage === 3 && !c.pickedModelID && !c.allModels3D) {
-    const nothingUsed = !c.chartModels.some(entry => !entry.unused && !entry.chartExcluded);
-    if (nothingUsed && (entering || !c.chartModels.some(entry => entry.model.id === c.modelID))) {
-      const usage = modelUsage(c.model?.data, scopedRows, !all, c.tapeHome ?? c.range, now);
-      const read = historyRead(c.model?.data, scopedRows);
-      const base = comparisonOf(c.chartModels, undefined, c.showAllModels, usage).base?.modelId;
-      // A capped ranking's left-out models are not put on the keys unasked.
-      const listed = c.chartModels.some(entry => entry.model.id === base && !entry.useUnknown);
-      c.modelID = base && listed && (read || usage.lastUsedAt.has(base)) ? base : '';
-      c.models = c.chartModels.filter(entry => !entry.unused || entry.model.id === c.modelID);
-    }
-  }
-  const wanted = c.pickedModelID || (entering ? '' : c.modelID);
-  if (!c.allModels3D && (wanted !== c.modelID || !c.models.some(entry => entry.model.id === c.modelID))) {
-    const chosen = c.model ? selectedModelID(wanted, c.models, c.model.data, scopedRows, all, now) : '';
-    if (chosen !== c.modelID) { c.modelID = chosen; c.preview = null; }
-  }
+  Object.assign(c, pages.models({
+    rows: scopedRows, range: c.tapeHome ?? c.range, now, all, currentDay, entering, onModels: c.screenPage === 3,
+    allModels3D: c.allModels3D, showAll: c.showAllModels, previousUnused: !!previousKey?.unused, modelID: lit, pickedModelID: c.pickedModelID,
+  }));
   if (c.modelID !== lit) c.preview = null;
   const key = c.models.find(entry => entry.model.id === c.modelID);
   if (c.holdingDial && previousKey?.current !== key?.current) c.preview = null;
@@ -178,7 +153,7 @@ export function refresh(c: TE, deliveredAt: number) {
   const pageId = pageView ? openPage.id : undefined;
   const quotaView = c.pages.list[0].render(c, pageContext)!;
   // Hidden and connected subscriptions have their own lines below ("all hidden", "no quota to show"), not this state (ADR 0002).
-  const ownLine = !!c.model && (!!hiddenState(c.model.data, c.detected) || hasConnected(c.model.data));
+  const ownLine = !!pages.hidden(c.detected) || pages.connected();
   const emptyQuota = !c.rows.length && !ownLine && !readersOffMessage(c) && !c.engineBusy && !c.alerts && !pageView && !firstRun && !focusedTool && !c.scope.startsWith('consent:');
   const pageName = tePageNames[c.appearance.locale][c.screenPage];
   const waitingHeading = c.screenPage !== 0 && (firstRun || focusedTool) ?
@@ -270,7 +245,7 @@ export function refresh(c: TE, deliveredAt: number) {
     if (document.fonts.status === 'loading') void document.fonts.ready.then(() => fitQuotaLines(c.top));
   }
   if (!c.tapeOffset && (repaintTop || readingContextChanged)) animateReadings(c);
-  const touringTape = c.root.dataset.tourStep === '4' ? c.model?.data : undefined;
+  const touringTape = c.root.dataset.tourStep === '4' ? c.model?.tape : undefined;
   const shownLower = touringTape ? tapeHTML(touringTape, visible, selected, now, c.range, c.appearance.locale, c.local) : lowerHTML;
   if (c.lower.dataset.html !== shownLower) {
     const active = document.activeElement as HTMLElement | null;

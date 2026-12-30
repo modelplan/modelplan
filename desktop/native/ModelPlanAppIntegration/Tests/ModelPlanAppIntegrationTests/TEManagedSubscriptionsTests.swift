@@ -297,11 +297,15 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             let page = try SubscriptionPage(manager, entry: entry, update: { updates += 1 })
             defer { page.close() }
             let id = "0000000000000011"
-            func fail(_ cause: String, updater: Bool = true) {
+            func fail(_ code: String, updater: Bool = true) {
                 var context = manager.editor.context
                 context.capabilities.updateServiceAvailable = updater
+                // The engine reports this detection block outside the reader failure table.
+                let cause: ReaderCause = code == "update_required"
+                    ? .init(code: code, kind: .notApplicable, reason: .init("Update ModelPlan to read this", "更新 ModelPlan 后才能读取"))
+                    : .words(code, tool: "codex")
                 context.subscriptions = [.init(id: id, name: .init("Codex", "Codex"), source: .unavailable,
-                                               causeCode: cause, tool: "codex", readRoute: .runtimeRpc)]
+                                               cause: cause, tool: "codex", readRoute: .runtimeRpc)]
                 manager.editor.update(context: context)
             }
             fail("file_unreadable")
@@ -377,7 +381,7 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             let id = "0000000000000011"
             var context = manager.editor.context
             context.subscriptions = [.init(id: id, name: .init("Codex", "Codex"), plan: "Pro", source: .unavailable,
-                                           causeCode: "not_signed_in", tool: "codex", readRoute: .runtimeRpc),
+                                           cause: .words("not_signed_in", tool: "codex"), tool: "codex", readRoute: .runtimeRpc),
                                      .init(id: "claude", name: .init("Claude Code", "Claude Code"), source: .fresh, tool: "claude")]
             manager.editor.update(context: context)
             entry.controller.onRetryTool = { _ in }
@@ -926,7 +930,7 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         func paused(_ tool: String, _ name: String, lastCause: String) -> SettingsSubscription {
             SettingsSubscription(id: tool, name: .init(name, name), source: .unavailable, isUnstable: true,
-                                 causeCode: "never_read", tool: tool, lastCauseCode: lastCause)
+                                 cause: .words("never_read", tool: tool, lastCause: lastCause), tool: tool)
         }
         var context = SettingsPageContext()
         context.subscriptions = [paused("kiro", "Kiro", lastCause: "not_signed_in"), paused("cursor", "Cursor", lastCause: "network")]
@@ -1001,7 +1005,7 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         let answer = try XCTUnwrap(RetryNotice.reply([scheduled], tool: tool))
         var context = SettingsPageContext()
         context.subscriptions = [.init(id: tool, name: .init("Test", "Test"), source: .stale,
-                                       causeCode: "timeout", tool: tool, observedAt: Date().addingTimeInterval(-3600))]
+                                       cause: .words("timeout", tool: tool), tool: tool, observedAt: Date().addingTimeInterval(-3600))]
         let editor = SettingsEditor(store: try SettingsStore(url: directory.appendingPathComponent("preferences.json")), context: context)
         let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true })
         entry.controller.onRetryTool = { [weak controller = entry.controller] in controller?.setRetryNotice(answer, tool: $0) }
@@ -1022,6 +1026,10 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             let time = try XCTUnwrap(row()["last"] as? String)
             XCTAssertTrue(try page.words(tool).contains((language == .english ? "Last read " : "上次读到 ") + time))
             XCTAssertEqual(try row()["notice"] as? String, answer.short.value(language))
+            let cause = try XCTUnwrap(context.subscriptions.first?.cause)
+            XCTAssertEqual(try row()["reasonLabel"] as? String, cause.reason.value(language))
+            XCTAssertEqual(try row()["reasonStep"] as? String, cause.stepBesideReason?.value(language))
+            XCTAssertEqual(try row()["reasonClass"] as? String, cause.kind?.rawValue)
             XCTAssertFalse(try XCTUnwrap(row()["last"] as? String).isEmpty)
             try await editor.store.update { $0.subscriptions.hiddenIDs = [tool] }
             await editor.reload()

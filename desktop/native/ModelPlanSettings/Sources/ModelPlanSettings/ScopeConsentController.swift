@@ -79,8 +79,8 @@ public struct FirstRunTool: Sendable, Equatable {
     private var quotaRequest: (id: String, tool: String)?
     private var rowCodes: [String: RowsCode] = [:]
     private var rowStates: [String: RowsState] = [:]
-    /// #3001: how the last read of a paused tool ended.
-    private var rowLastCauses: [String: RowsCode] = [:]
+    /// Why a tool has no new reading, in the engine's words.
+    private var rowCauses: [String: ReaderCause] = [:]
     /// #2991: the engine's local usage state per tool; no entry for a tool whose figures come from the history ledgers.
     private var rowLocalUsage: [String: String] = [:]
     /// #3344: the last reading's tools that failed before any account exists and that the engine may read.
@@ -94,9 +94,18 @@ public struct FirstRunTool: Sendable, Equatable {
     /// The display limit is local to the reply. A scheduled retry names its own deadline instead.
     private struct RetryAnswer: Equatable {
         let notice: RetryNotice
+        let given: Date
         let expires: Date?
     }
-    private var retryNotices: [String: RetryAnswer] = [:]
+    /// #3496: the answer to the menu's Refresh, which asks for every tool, is kept under this name beside those of the tools.
+    public static let everyTool = "*"
+    /// The newest reading the engine has sent. A newer one answers the menu's Refresh, whatever time that named.
+    private var newestReading = ""
+    private var retryNotices: [String: RetryAnswer] = [:] {
+        didSet { if retryNotices != oldValue { onRetryNoticesChanged?() } }
+    }
+    /// #3313: the widget card and the menu show the same answers; the app redraws them when one comes or goes.
+    public var onRetryNoticesChanged: (@MainActor () -> Void)?
     /// The time a Retry notice is measured by; injectable, so that tests move it without waiting.
     public var clock: @MainActor () -> Date = { Date() }
     private var observers: [UUID: @MainActor () -> Void] = [:]
@@ -294,7 +303,7 @@ public struct FirstRunTool: Sendable, Equatable {
         rowCodes = Dictionary(value.projection.rows.map { ($0.id, $0.reason.code) }, uniquingKeysWith: { first, _ in first })
         let previousStates = rowStates
         rowStates = Dictionary(value.projection.rows.map { ($0.id, $0.state) }, uniquingKeysWith: { first, _ in first })
-        rowLastCauses = Dictionary(value.projection.rows.compactMap { row in row.reason.lastCause.map { (row.id, $0) } }, uniquingKeysWith: { first, _ in first })
+        rowCauses = Dictionary(value.projection.rows.map { ($0.id, ReaderCause($0.reason, nextStep: $0.nextStep)) }, uniquingKeysWith: { first, _ in first })
         rowLocalUsage = Dictionary(value.projection.rows.compactMap { row in row.localUsage.map { (row.id.lowercased(), $0) } }, uniquingKeysWith: { first, _ in first })
         lastQuotaAttempt.removeAll()
         for row in value.projection.rows where row.kind == .tool {
@@ -307,13 +316,30 @@ public struct FirstRunTool: Sendable, Equatable {
             let mayRead = row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired
             return row.kind == .tool && row.accounts.isEmpty && failed && mayRead
         }.map(\.id)
+        // A current reading answers the press.
+        let newest = value.projection.rows.flatMap(\.accounts).compactMap { $0.observedAt?.rawValue }.max() ?? ""
+        let readSince = newest > newestReading
+        newestReading = newest
+        // So does a read that was tried after the answer was given and failed: the promised one has been.
+        var failures: [(tool: String, at: Date)] = []
+        for row in value.projection.rows {
+            for account in row.accounts {
+                if let failure = account.lastFailure, let at = RetryNotice.date(failure.at) { failures.append((tool: row.id, at: at)) }
+            }
+        }
         retryNotices = retryNotices.filter { tool, answer in
-            guard rowStates[tool] != .fresh else { return false }
-            guard let started = answer.notice.readingSince else { return true }
-            // A settled row may carry only a reason, with no account or attempt time.
-            if rowStates[tool] != .pending &&
-                (rowStates[tool] != previousStates[tool] || rowCodes[tool] != previousCodes[tool]) { return false }
-            return (lastQuotaAttempt[tool] ?? .distantPast) < started
+            let notice = answer.notice
+            guard tool == Self.everyTool ? !readSince : rowStates[tool] != .fresh else { return false }
+            if let started = notice.readingSince {
+                // A settled row may carry only a reason, with no account or attempt time.
+                if rowStates[tool] != .pending &&
+                    (rowStates[tool] != previousStates[tool] || rowCodes[tool] != previousCodes[tool]) { return false }
+                return (lastQuotaAttempt[tool] ?? .distantPast) < started
+            }
+            guard notice.promisesRead else { return true }
+            return !failures.contains {
+                $0.at > answer.given && (tool == Self.everyTool ? notice.promises($0.tool) : $0.tool == tool)
+            }
         }
         changed()
     }
@@ -336,7 +362,7 @@ public struct FirstRunTool: Sendable, Equatable {
         let now = clock()
         let answer = notice.map { notice in
             // The engine gives a provider read 30 seconds. Bound the feedback even if it sends no rows.
-            RetryAnswer(notice: notice, expires: notice.readingSince == nil ? notice.until : now.addingTimeInterval(30))
+            RetryAnswer(notice: notice, given: now, expires: notice.readingSince == nil ? notice.until : now.addingTimeInterval(30))
         }
         guard retryNotices[tool] != answer else { return }
         retryNotices[tool] = answer; changed()
@@ -364,7 +390,8 @@ public struct FirstRunTool: Sendable, Equatable {
         lastIntentRequestID = nil; pluginToken = nil; pluginPhase = .idle; expectedPluginTool = nil; completedPluginRequestID = nil; pendingPluginResults = []
         activeRequestToken = nil; inspectionToken = nil; diagnosticsToken = nil; diagnosticsSummary = nil;diagnosticsPresentation=nil; notice = .none
         facts = nil; rowsSummary = nil; claudeRowState = nil; rowConsent = nil; selectedIDs = []; phase = .idle
-        rowCodes = [:]; rowStates = [:]; rowLastCauses = [:]; rowLocalUsage = [:]; lastQuotaAttempt = [:]
+        rowCodes = [:]; rowStates = [:]; rowCauses = [:]; rowLocalUsage = [:]; lastQuotaAttempt = [:]
+        newestReading = ""
         // A held note is the app's own word about a press it still has, not something read: it stays until the app drops it.
         retryNotices = retryNotices.filter { $0.value.notice.isHeld }
         failedWithoutAccount = []; changed()
@@ -636,7 +663,7 @@ public struct FirstRunTool: Sendable, Equatable {
         var ids = Set(rowCodes.keys).union(rowStates.keys)
         if let rowConsent { ids.formUnion(rowConsent.keys) }
         var result: [String: ToolRowFacts] = [:]
-        for id in ids { result[id] = ToolRowFacts(consent: rowConsent?[id], state: rowStates[id], code: rowCodes[id]?.rawValue, lastCause: rowLastCauses[id]?.rawValue) }
+        for id in ids { result[id] = ToolRowFacts(consent: rowConsent?[id], state: rowStates[id], cause: rowCauses[id]) }
         return result
     }
     /// b8-owner-56: usage history and sessions answer to their own scope, not to the quota row's consent. A scope the user
@@ -868,10 +895,10 @@ public struct FirstRunTool: Sendable, Equatable {
 }
 
 extension ScopeConsentController {
-    /// Test seam: put an engine row's state and readings in place without building a wire snapshot.
-    func setRowForTesting(_ tool: String, state: RowsState, code: String? = nil, lastCause: String? = nil) {
-        rowCodes[tool] = code.flatMap { RowsCode(rawValue: $0) }
-        rowLastCauses[tool] = lastCause.flatMap { RowsCode(rawValue: $0) }
+    /// Test seam: put an engine row's state and cause in place without building a wire snapshot.
+    func setRowForTesting(_ tool: String, state: RowsState, code: String? = nil, cause: ReaderCause? = nil) {
+        rowCodes[tool] = (cause?.code ?? code).flatMap { RowsCode(rawValue: $0) }
+        rowCauses[tool] = cause ?? code.map { ReaderCause(code: $0, reason: .init("", "")) }
         rowStates[tool] = state; changed()
     }
 }

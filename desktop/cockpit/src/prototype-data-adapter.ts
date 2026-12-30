@@ -116,7 +116,7 @@ export function displayWindow(account:WireAccount,window:WireWindow,now:number):
 
 // A window limited to named models or a named pool is a 专项 / scoped extra:
 // listed under its subscription, never chosen as the plan-wide tightest window.
-export function scopedWindow(window:WireWindow):boolean {
+export function scopedWindow(window:Pick<WireWindow,'modelScope'|'poolKey'>):boolean {
  return (window.modelScope?.models?.length??0)>0 || window.poolKey!=='main';
 }
 
