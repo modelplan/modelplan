@@ -101,11 +101,12 @@ final class TEShellAnimatorTests: XCTestCase {
     XCTAssertEqual(animator.nextFrame()?.modelsLower, 1)
     XCTAssertFalse(animator.isBreathing)
     animator.setLamps(lamps)
-    XCTAssertEqual(animator.nextFrame()?.modelsLower, 0)
+    let lastDrawn = try XCTUnwrap(animator.nextFrame())
     animator.setLamps([:])
     animator.setLamps(lamps)
     clock.advance(1200)
-    XCTAssertEqual(animator.nextFrame()?.modelsLower, 0)
+    XCTAssertNil(animator.nextFrame(), "Reentry leaves the last drawn frame intact")
+    XCTAssertEqual(lastDrawn.modelsLower, 0)
     XCTAssertFalse(animator.isBreathing)
   }
 
