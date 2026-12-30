@@ -47,6 +47,7 @@ struct DockStatusHelpDismissal {
     private var dismissingMap = false
     private var explanationTask: Task<Void, Never>?
     private var explanationInteraction: DockHelpInteraction?
+    var helpPanelForChecks: HelpOverlayPanel? { presenter?.panelForChecks }
     var shownExplanationForChecks: HelpExplanation? { presenter?.shownExplanationForChecks }
     var shownExplanationFrameForChecks: CGRect? { presenter?.shownExplanationFrameForChecks }
     /// G3-62: the pointer stays on the ignition key after the click that opens the cockpit, and its tip drew over the

@@ -158,9 +158,24 @@ import ModelPlanInstruments
                 XCTAssertTrue(help.isEnabled)
                 menu.performActionForItem(at: menu.index(of: help))
                 try await g1Wait("the requested Help map") { dock.helpMapHold }
-                let panel = try XCTUnwrap(NSApp.windows.first { $0 is HelpOverlayPanel && $0.isVisible })
+                let panel = try XCTUnwrap(app.helpPanelForChecks, "Missing Help panel for \(locale)")
+                XCTAssertTrue(panel.isVisible)
                 let layer = try XCTUnwrap(panel.contentView as? HelpUILayerView)
-                let label = try XCTUnwrap(layer.presentation?.mapLabels.first { $0.anchorID == "status.menu" })
+                let presentation = layer.presentation
+                let button = app.statusButtonForTesting
+                let window = button?.window
+                let buttonFrame = button.flatMap { button in
+                    window?.convertToScreen(button.convert(button.bounds, to: nil))
+                }
+                let panelCount = NSApp.windows.filter { $0 is HelpOverlayPanel }.count
+                let labels = presentation?.mapLabels.map { "\($0.id) -> \($0.anchorID)" } ?? []
+                let diagnostic = """
+                    locale=\(locale) statusButtonFrame=\(String(describing: buttonFrame)) hidden=\(String(describing: button?.isHiddenOrHasHiddenAncestor)) \
+                    windowVisible=\(String(describing: window?.isVisible)) alpha=\(String(describing: window?.alphaValue)) miniaturized=\(String(describing: window?.isMiniaturized)) occlusionRaw=\(String(describing: window?.occlusionState.rawValue)) occlusionVisible=\(String(describing: window?.occlusionState.contains(.visible))) \
+                    screens=\(NSScreen.screens.map(\.frame)) panelFrame=\(panel.frame) HelpOverlayPanels=\(panelCount) \
+                    inputAnchors=\(layer.input?.anchors.map(\.id) ?? []) presentationNil=\(presentation == nil) mapLabels=\(labels) unresolved=\(presentation?.unresolvedMapIDs ?? [])
+                    """
+                let label = try XCTUnwrap(presentation?.mapLabels.first { $0.anchorID == "status.menu" }, diagnostic)
                 XCTAssertEqual(label.text, caption)
                 if let output {
                     try await g1Wait("the Help overlay to be visible") { panel.occlusionState.contains(.visible) }
