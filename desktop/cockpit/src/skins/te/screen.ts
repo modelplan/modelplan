@@ -199,11 +199,11 @@ export function refresh(c: TE, deliveredAt: number) {
   const start = c.page * PAGE_SIZE;
   const end = start + visible.length;
   const position = paged ? `<small class="te-row-position" data-role="te-subscription-position">${start + 1}–${end} / ${c.rows.length}</small>` : '';
-  // #4237: a title too long for its room never loses the chosen time. All gives up its count, then "All"; one
-  // subscription's page gives up "Quota", then the end of the name (fitMomentTitle).
+  // #4237: a title too long for its room never loses the chosen time. All gives up its count, then "All", then the page's
+  // name; one subscription's page gives up "Quota", then the end of the name (fitMomentTitle).
   const named = selected ? c.local(selected.row.name) : '';
   const forms = !stamp ? '' : JSON.stringify([heading, ...(named ? [named + ' · ' + stamp] :
-    [...(paged ? [c.text('quotaAll') + ' · ' + stamp] : []), pageName + ' · ' + stamp])]);
+    [...(paged ? [c.text('quotaAll') + ' · ' + stamp] : []), pageName + ' · ' + stamp, stamp])]);
   const titleHTML = nameHTML(heading, 'b').replace('<b ', () =>
     forms ? `<b data-forms="${html(forms)}"${named ? ` data-name="${html(named)}"` : ''} ` : '<b ');
   const topHTML = `<header class="te-screen-title">${back}${titleHTML}${position}${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
@@ -387,6 +387,8 @@ export function fitQuotaConclusion(c: TE) {
   if (more) more.style.display = 'none';
   const previewWord = heading.querySelector<HTMLElement>('[data-role=tape-preview-word]');
   if (previewWord) previewWord.hidden = false;
+  const plate = heading.querySelector<HTMLElement>('.te-tape-plate[data-whole]');
+  if (plate) plate.textContent = plate.dataset.whole!;
   // #3192: what a forecast assumes opens its line and goes with the window name when the line overflows.
   const pace = heading.querySelector<HTMLElement>('[data-role=pace-lead]');
   if (pace) pace.hidden = false;
@@ -400,6 +402,16 @@ export function fitQuotaConclusion(c: TE) {
       // then comes the shorter form, which still gives the time.
       if (previewWord && detail.dataset.role === 'tape-state' && cut()) previewWord.hidden = true;
       if (detail.dataset.tight && cut()) detail.textContent = detail.dataset.tight;
+      // #4237: a model's line keeps naming the model: the plate's day goes first, then the end of the name; never the time.
+      const model = detail.dataset.model;
+      if (model && cut()) {
+        if (plate) plate.textContent = plate.dataset.clock!;
+        const rest = detail.textContent!.slice(model.length), letters = Array.from(model);
+        while (cut() && letters.length > 1) {
+          letters.pop();
+          detail.textContent = letters.join('').trimEnd() + '…' + rest;
+        }
+      }
       // #2919: beside the plate and the arrows the subscription's name keeps its room: "(page 2)" goes first, then "reset".
       // The plate and "Back to now" already say this is a preview, so the word "Preview" goes last.
       if (previewWord && detail.hasAttribute('data-announced')) {
@@ -408,9 +420,36 @@ export function fitQuotaConclusion(c: TE) {
       }
     }
   }
-  const excess = heading.scrollWidth - heading.clientWidth;
-  // One point more than measured: both widths are whole numbers, the text is not.
-  if (name && excess > 0) name.style.maxWidth = `${Math.max(0, name.offsetWidth - excess - 1)}px`;
+  const shortenName = () => {
+    if (name) name.style.maxWidth = 'none';
+    const excess = heading.scrollWidth - heading.clientWidth;
+    // One point more than measured: both widths are whole numbers, the text is not.
+    if (name && excess > 0) name.style.maxWidth = `${Math.max(0, name.offsetWidth - excess - 1)}px`;
+  };
+  // #4237: at a chosen moment a shortened name keeps a letter and "…"; narrower, it would show as a bare letter.
+  let shortest = 0;
+  if (name && detail?.dataset.role === 'tape-state') {
+    const whole = name.textContent!, width = name.offsetWidth;
+    name.textContent = Array.from(whole)[0] + '…';
+    shortest = Math.min(width, name.offsetWidth);
+    name.textContent = whole;
+  }
+  const cramped = () => heading.scrollWidth > heading.clientWidth || !!name && name.offsetWidth < shortest;
+  const fitName = () => {
+    shortenName();
+    if (name && plate && cramped()) {
+      // The plate's day goes before the name: the title and the ruler say it.
+      plate.textContent = plate.dataset.clock!;
+      shortenName();
+    }
+  };
+  fitName();
+  // A peak's hours go only when even the shortest name leaves them no room.
+  if (detail?.dataset.hourless && cramped()) {
+    if (plate) plate.textContent = plate.dataset.whole!;
+    detail.textContent = detail.dataset.hourless;
+    fitName();
+  }
   if (!more) return;
   more.style.display = '';
   if (!more.querySelector('.te-tape-note')) {

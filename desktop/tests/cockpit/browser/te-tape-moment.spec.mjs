@@ -22,13 +22,35 @@ const billed = (reset = after(13 * 1440)) => [sub('codex', { windows: [win('five
   sub('claude')];
 const LONG = 'Codex Research and Development Team Account for the Northern Region';
 const longName = () => [sub('codex', { name: LONG })];
+/** A scene whose first subscription has a limit of one model beside its plan's windows, as the engine sends it: used up
+ *  until Friday 15:30, or with `left` of it until `reset`. */
+function withModel(what, name, { left = 0, reset = FRI_1530 } = {}) {
+  const account = what.data.projection.rows[0].accounts[0], week = account.windows.find(window => window.role === 'weekly');
+  account.windows.push({ ...week, id: MODEL, limitKey: 'other', poolKey: 'other',
+    modelScope: { models: [name === 'Other model' ? 'unknown' : name.toLowerCase()] },
+    label: { en: name, zh: name === 'Other model' ? '其他模型' : name }, remainingPercent: left, resetsAt: reset,
+    validUntil: reset, displayUntil: reset });
+  return what;
+}
+const MODEL = 'weekly:604800:other:other';
+const single = (options = {}) => scene([sub('codex')], { scope: 'codex', ...options });
+const six = () => ['codex', 'claude', 'cursor', 'gemini', 'kimi', 'antigravity'].map(id => sub(id));
+/** Claude Code's peak with no end, and Codex beside it. */
+const openPeak = startsAt => scene(usual(), { scope: 'claude', peaks: [{ rowId: 'claude', status: 'published', startsAt, endsAt: null }] });
 const LOCALES = [
   { locale: 'en', preview: 'Preview', quota: 'Quota', all: 'All', thu: 'Thu 12:40', fri: 'Fri 10:40', sat: 'Sat 10:40',
     used: { one: 'Used up, resets Fri 15:30', oneFull: 'Weekly used up, resets Fri 15:30', all: 'Codex used up until Fri 15:30',
       allFull: 'Codex weekly used up, resets Fri 15:30' },
     expected: { one: 'Likely used up until Sun 10:40', oneFull: 'Weekly likely used up until Sun 10:40',
       all: 'Codex likely used up until Sun 10:40', allFull: 'Codex weekly likely used up until Sun 10:40' },
-    chain: { stamp: 'Fri 10:40', full: 'Codex weekly likely used up until Mon 10:40' }, billed: /^PAYG · in \d+d \d+h$/,
+    model: { used: 'Fable used up, resets Fri 15:30', usedFull: 'Fable used up, resets Fri 15:30',
+      other: 'Other model used up until Fri 15:30', otherFull: 'Other model used up, resets Fri 15:30', otherClock: '12:40',
+      cut: /^F\w*… likely used up until Sun 10:40$/, cutFull: 'Fable likely used up until Sun 10:40' },
+    ranked: { drawn: 'Likely used up until Sun 10:40', full: 'Weekly likely used up until Sun 10:40' },
+    peakAll: 'Claude Code peak hours 10:00–18:00', tentativeAll: 'Claude Code peak hours (tentative)',
+    tentativeFull: 'Claude Code peak hours 10:00–18:00 (tentative)', longDate: 'Dec 31 22:40', paged: 'Jan 9 10:40',
+    chain: { stamp: 'Fri 10:40', drawn: 'Codex likely used up until Mon 10:40',
+      full: 'Codex weekly likely used up until Mon 10:40' }, billed: /^PAYG · in \d+d \d+h$/,
     from: { earlier: 'Peak hours from Tue 10:00', sameDay: 'Peak hours from 10:00' },
     peak: { one: 'Peak hours 10:00–18:00', tentative: 'Peak hours 10:00–18:00 (tentative)', all: 'Claude Code peak hours 10:00–18:00' },
     reset: /^Resets in /, returns: /Resets in /, restore: 'resets', hover: 'Week · Available', atRest: /^In / },
@@ -36,8 +58,14 @@ const LOCALES = [
     used: { one: '已用完，周五 15:30 恢复', oneFull: '每周额度已用完，周五 15:30 恢复', all: 'Codex 已用完，周五 15:30 恢复',
       allFull: 'Codex 每周额度已用完，周五 15:30 恢复' },
     expected: { one: '预计已用完，周日 10:40 恢复', oneFull: '预计每周额度已用完，周日 10:40 恢复',
-      all: 'Codex 预计用完至周日 10:40', allFull: 'Codex 预计每周额度已用完，周日 10:40 恢复' },
-    chain: { stamp: '周五 10:40', full: 'Codex 预计每周额度已用完，周一 10:40 恢复' }, billed: /^按量 · \d+天\d+时后$/,
+      all: 'Codex 预计周日 10:40 才恢复', allFull: 'Codex 预计每周额度已用完，周日 10:40 恢复' },
+    model: { used: 'Fable额度已用完，周五 15:30 恢复', usedFull: 'Fable额度已用完，周五 15:30 恢复',
+      other: '其他模型 周五 15:30 才恢复', otherFull: '其他模型额度已用完，周五 15:30 恢复', otherClock: '周四 12:40',
+      cut: /^Fable 预计周日 10:40 才恢复$/, cutFull: '预计 Fable额度已用完，周日 10:40 恢复' },
+    ranked: { drawn: '预计已用完，周日 10:40 恢复', full: '预计每周额度已用完，周日 10:40 恢复' },
+    peakAll: 'Claude Code 高峰时段 10:00–18:00', tentativeAll: 'Claude Code 高峰时段 10:00–18:00（暂定）',
+    tentativeFull: 'Claude Code 高峰时段 10:00–18:00（暂定）', longDate: '12月31日 22:40', paged: '1月9日 10:40',
+    chain: { stamp: '周五 10:40', drawn: 'Codex 预计周一 10:40 才恢复', full: 'Codex 预计每周额度已用完，周一 10:40 恢复' }, billed: /^按量 · \d+天\d+时后$/,
     from: { earlier: '高峰时段 周二 10:00 起', sameDay: '高峰时段 10:00 起' },
     peak: { one: '高峰时段 10:00–18:00', tentative: '高峰时段 10:00–18:00（暂定）', all: 'Claude Code 高峰时段 10:00–18:00' },
     reset: /后重置$/, returns: /后恢复$/, restore: '恢复', hover: '周 · 额度内可用', atRest: /后$/ },
@@ -69,6 +97,21 @@ async function choose(page, hours) {
 async function point(page, hours) {
   const band = await page.locator('.te-tape-overlay').boundingBox();
   await page.mouse.move(band.x + band.width * hours / 168, band.y + 24);
+}
+
+const fits = locator => locator.evaluate(node => node.scrollWidth <= node.clientWidth);
+
+/** A shortened subscription name still reads as a name: room for a letter and "…", never a bare letter. */
+async function expectNamed(page) {
+  for (const name of await line(page).locator('.te-tape-event-name').all()) {
+    expect((await name.boundingBox()).width).toBeGreaterThanOrEqual(19);
+  }
+}
+
+/** Three hours after now, 13:40 on the same day, chosen with the key: a press would go to an event nearby. */
+async function chooseThreeHours(page) {
+  await page.locator('[data-role=quota-tape]').focus();
+  await page.keyboard.press('Shift+ArrowRight');
 }
 
 /** The full sentence, in the hover title and in the spoken text. */
@@ -127,6 +170,7 @@ for (const words of LOCALES) {
     await expect.poll(() => drawn(page)).toBe(words.expected.all);
     await expectSaid(page, words, words.fri, words.expected.allFull);
     await expectWhole(page);
+    await expectNamed(page);
   });
 
   test(`inside peak hours (${locale})`, async ({ page }) => {
@@ -273,17 +317,130 @@ for (const words of LOCALES) {
     for (const time of await times.allTextContents()) expect(time).toMatch(locale === 'en' ? /[Rr]esets in / : /后重置$/);
     for (const time of await times.all()) expect(await time.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   });
+
+  test(`a model used up keeps its name, the plan still has quota (${locale})`, async ({ page }) => {
+    await open(page, withModel(single(), 'Fable'), locale);
+    await choose(page, 26);
+    await expect.poll(() => drawn(page)).toBe(words.model.used);
+    await expectSaid(page, words, words.thu, words.model.usedFull);
+    await expectWhole(page);
+  });
+
+  test(`a long model name takes the plate's day, not the name (${locale})`, async ({ page }) => {
+    await open(page, withModel(single(), 'Other model'), locale);
+    await choose(page, 26);
+    await expect.poll(() => drawn(page)).toBe(words.model.other);
+    await expect(line(page).locator('.te-tape-plate')).toHaveText(words.model.otherClock);
+    // The title keeps the day; it has less room here, beside a window list that pages.
+    await expect(title(page)).toHaveText(`Codex · ${words.thu}`);
+    await expectSaid(page, words, words.thu, words.model.otherFull);
+    await expectWhole(page);
+  });
+
+  test(`a model's line cuts the name before the time (${locale})`, async ({ page }) => {
+    const forecast = { codex: { [MODEL]: after(1440) } };
+    await open(page, withModel(single({ forecasts: forecast }), 'Fable', { left: 40, reset: after(4 * 1440) }), locale);
+    await choose(page, 48);
+    await expect.poll(() => drawn(page)).toMatch(words.model.cut);
+    await expectSaid(page, words, words.fri, words.model.cutFull);
+    await expectWhole(page);
+  });
+
+  test(`a plan's expected run-out ranks before a model's empty limit (${locale})`, async ({ page }) => {
+    await open(page, withModel(single({ forecasts }), 'Fable'), locale);
+    await choose(page, 48);
+    await expect.poll(() => drawn(page)).toBe(words.ranked.drawn);
+    await expectSaid(page, words, words.fri, words.ranked.full);
+    await expectWhole(page);
+  });
+
+  test(`a peak in All shortens the name before the hours (${locale})`, async ({ page }) => {
+    await open(page, scene(usual(), { peaks: weekdayPeaks('claude') }), locale);
+    await choose(page, 26);
+    await expect.poll(() => drawn(page)).toBe(words.peakAll);
+    await expectSaid(page, words, words.thu, words.peakAll);
+    expect(await fits(line(page))).toBe(true);
+    expect(await fits(line(page).locator('.te-tape-event-name'))).toBe(false);
+    await expectNamed(page);
+  });
+
+  test(`a long date stays whole in a paged title (${locale})`, async ({ page }) => {
+    await open(page, scene(six(), { range: '30d' }), locale);
+    await choose(page, 204 * 168 / 720);
+    await expect(title(page)).toHaveText(new RegExp(`(^| )${words.longDate}$`));
+    expect(await fits(title(page))).toBe(true);
+    // Where the page's name leaves the date no room, the date stands alone.
+    expect(JSON.parse(await title(page).getAttribute('data-forms')).at(-1)).toBe(words.longDate);
+  });
 }
 
-test('the return to now is a named animation that a settle step can skip', async ({ page }) => {
-  // A Mac capture waits for the page's animations before each picture and skips this one (unit/native-source.test.mjs).
-  await open(page, scene(usual(), { scope: 'codex' }), 'en');
-  await choose(page, 72);
-  await page.evaluate(async () => {
-    await document.fonts.ready;
-    await Promise.allSettled(document.getAnimations().filter(a => a.id !== 'te-tape-return' &&
-      Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished));
-  });
-  await expect(line(page)).toContainText('Sat 10:40');
-  expect(await page.evaluate(() => document.getAnimations().map(a => a.id))).toContain('te-tape-return');
-});
+/** A design review's pictures of the chosen moment, one per state, in both finishes and languages. Each is taken after its
+ *  sentence is asserted, whole in its box. The hosted WebKit run keeps them with its results. */
+const PICTURES = {
+  used: { what: () => scene(usedUp()), line: words => words.used.all },
+  expected: { what: () => scene(usual(), { forecasts }), at: 48, line: words => words.expected.all },
+  peak: { what: () => scene(usual(), { peaks: weekdayPeaks('claude') }), line: words => words.peakAll },
+  'open-peak': { what: () => openPeak('2026-12-22T10:00:00Z'), line: words => words.from.earlier },
+  '30d-chain': { what: () => scene(chained(), { range: '30d', forecasts: chain }), at: 48 * 168 / 720,
+    line: words => words.chain.drawn },
+  event: { what: () => scene(usedUp(), { scope: 'codex', peaks: weekdayPeaks('codex') }), at: 52.8, said: words => words.restore },
+  plain: { what: () => scene(usual()), at: 72, said: words => `${words.preview} ${words.sat}` },
+  hint: { what: () => scene(usedUp(), { scope: 'codex' }), hint: true },
+  one: { what: () => scene(usedUp(), { scope: 'codex' }), line: words => words.used.one,
+    title: words => `${words.quota} · Codex · ${words.thu}` },
+  'one-long-name': { what: () => scene(longName(), { scope: 'codex' }),
+    title: words => new RegExp(`^Codex Research .*… · ${words.thu}$`) },
+  'one-model': { what: () => withModel(single(), 'Fable'), line: words => words.model.used },
+  'paged-30d': { what: () => scene(six(), { range: '30d' }), at: 408 * 168 / 720,
+    title: words => new RegExp(`(^| )${words.paged}$`) },
+  'paged-30d-long-date': { what: () => scene(six(), { range: '30d' }), at: 204 * 168 / 720,
+    title: words => new RegExp(`(^| )${words.longDate}$`) },
+  monthly: { what: () => scene([sub('codex'), sub('cursor', { windows: [win('month')] })]), at: 72,
+    cells: locale => locale === 'en' ? /[Rr]esets in / : /后重置$/ },
+  overage: { what: () => scene(billed()), at: 3, billed: words => words.billed },
+  'peak-tentative': { what: () => scene(usual(), { peaks: weekdayPeaks('claude', 'tentative') }), keys: true,
+    line: words => words.tentativeAll },
+};
+
+for (const words of LOCALES) for (const finish of ['silver', 'black']) {
+  const locale = words.locale === 'en' ? 'en-US' : words.locale;
+  for (const [state, shot] of Object.entries(PICTURES)) {
+    test(`picture: ${state}, ${finish}, ${locale}`, async ({ page }, testInfo) => {
+      const what = shot.what();
+      what.theme = finish === 'silver' ? 'day' : 'night';
+      await open(page, what, words.locale);
+      const deck = page.locator('[data-role=te-deck]');
+      await expect(deck).toHaveAttribute('data-finish', finish);
+      if (shot.keys) await chooseThreeHours(page);
+      else await choose(page, shot.at ?? 26);
+      if (shot.line) {
+        await expect.poll(() => drawn(page)).toBe(shot.line(words));
+        expect(await fits(line(page))).toBe(true);
+        await expectNamed(page);
+      }
+      if (shot.said) {
+        await expect.poll(() => flat(line(page))).toContain(shot.said(words));
+        expect(await fits(line(page))).toBe(true);
+      }
+      if (shot.title) {
+        await expect(title(page)).toHaveText(shot.title(words));
+        expect(await fits(title(page))).toBe(true);
+      }
+      if (shot.cells) for (const time of await page.locator('.te-top .te-value small').all()) {
+        await expect(time).toHaveText(shot.cells(words.locale));
+        expect(await fits(time)).toBe(true);
+      }
+      if (shot.billed) {
+        const cell = page.locator('.te-overage-reset[data-bare]');
+        await expect(cell).toHaveText(shot.billed(words));
+        expect(await fits(cell)).toBe(true);
+      }
+      if (shot.hint) {
+        await point(page, 100);
+        await expect(legend(page)).toHaveText(words.hover);
+        expect(await fits(legend(page))).toBe(true);
+      }
+      await deck.screenshot({ path: testInfo.outputPath(`quota-moment-${state}-${finish}-${locale}.png`) });
+    });
+  }
+}

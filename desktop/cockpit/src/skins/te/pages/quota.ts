@@ -19,7 +19,7 @@ import { renderHomeUsage } from '../quota-home-usage.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html, projectedRemaining, tapeEventTime, tapeHTML, tapeNoteText, type Moment, type MomentFact } from '../tape.js';
-import { countdownOffset, previewStamp, readingOffset, tapeEventList, tapeView } from '../tape-input.js';
+import { countdownOffset, plateOffset, previewStamp, readingOffset, tapeEventList, tapeView } from '../tape-input.js';
 import { canPush } from '../tape-push.js';
 import { sameLocalDay } from '../usage.js';
 
@@ -225,28 +225,31 @@ export function readersOffMessage(c: TE) {
   return summary?.state === 'readers_off' ? summary.text : c.readersOffText;
 }
 
-/** #4237: the fact of a chosen moment that is no event: used up, else expected to have run out, else peak hours. The strip
- *  wrote the facts down from its own bands. An overflowing line takes `compact` (no window name), then drops "Preview", then
- *  takes `tight`, which still says the time of a used-up or expected line. A peak's `tight` leaves out its hours, which
- *  the strip's legend still shows. */
+/** #4237: the fact of a chosen moment that is no event: used up, else expected to have run out, else peak hours; a limit
+ *  of the whole plan before one of a single model. The strip wrote the facts down from its own bands. An overflowing line
+ *  takes `compact`, then drops "Preview", then takes `tight`, which still says the time of a used-up or expected line.
+ *  A plan-wide window's name is left out of both. A model's own (`model`) stays in every form, or the line would say the
+ *  whole subscription is used up (fitQuotaConclusion). A peak keeps its hours until a shortened name leaves them no room
+ *  (`hourless`), which the strip's legend still shows. */
 function momentLine(c: TE, facts: readonly MomentFact[], selected: QuotaRow | undefined, now: number) {
-  const rank = { used: 0, expected: 1, peak: 2 };
-  // One subscription's lanes are its windows: the plan's before a model's own, then the later reset. All keeps the strip's order.
-  const [fact] = [...facts].sort((a, b) => rank[a.kind] - rank[b.kind] || (selected && a.window && b.window ?
-    Number(planWide(b.window)) - Number(planWide(a.window)) || b.window.reset - a.window.reset : 0));
+  const rank = ({ kind, window }: MomentFact) => kind === 'peak' ? 4 : (planWide(window!) ? 0 : 2) + (kind === 'used' ? 0 : 1);
+  // One subscription's lanes are its windows: of two alike, the later reset. All keeps the strip's order.
+  const [fact] = [...facts].sort((a, b) => rank(a) - rank(b) || (selected && a.window && b.window ? b.window.reset - a.window.reset : 0));
   if (!fact) return undefined;
   const locale = c.appearance.locale, words = teMomentWords[locale], { window } = fact;
   const said = (line: string) => selected && locale === 'en' ? line.charAt(0).toUpperCase() + line.slice(1) : line;
   if (fact.kind === 'peak') {
     const peak = (hours: string) => said(words.peak(hours) + (fact.tentative ? teTapeLegend[locale].peakHatchTentative.all : ''));
     const line = peak(fact.hours ?? '');
-    return { row: fact.row, estimate: false, full: line, compact: line, tight: peak('') };
+    return { row: fact.row, estimate: false, full: line, compact: line, tight: '', model: '', hourless: peak('') };
   }
-  const name = !window ? '' : planWide(window) ? teForecastWindow(locale, window.wire) : c.local(window.wire.label);
+  const model = window && !planWide(window) ? c.local(window.wire.label) : '';
+  const name = model || (window ? teForecastWindow(locale, window.wire) : '');
   const reset = window && window.reset > now ? tapeEventTime(locale, window.reset, now).text : '';
+  const full = words[fact.kind](name, reset);
   const short = words[fact.kind === 'used' ? 'usedShort' : 'expectedShort'](reset);
-  return { row: fact.row, estimate: fact.kind === 'expected', full: said(words[fact.kind](name, reset)),
-    compact: said(words[fact.kind]('', reset)), tight: said(short) };
+  return { row: fact.row, estimate: fact.kind === 'expected', full: said(full), compact: said(model ? full : words[fact.kind]('', reset)),
+    tight: said(model ? model + ' ' + short : short), model: said(model), hourless: '' };
 }
 
 export function conclusions(c: TE, selected: QuotaRow | undefined, visible: QuotaRow[], now: number, waiting: boolean) {
@@ -328,12 +331,15 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const noticeLine = stamp || !notice ? '' : [event ? noticeHeading : '', noticeDetail].filter(Boolean).join(' · ');
   const note = c.note ? tapeNoteText(locale, c.note, c.local) : '';
   const title = [heading, note || noticeLine].filter(Boolean).join(' · ');
-  const stampHTML = stamp ? `<span class="te-tape-preview"><span data-role="tape-preview-word">${preview}</span> <span class="te-tape-plate">${html(stamp)}</span></span>` : '';
+  // #4237: a line with a fact can give up the plate's day for a name, which the title and the ruler say (fitQuotaConclusion).
+  const clock = state ? ` data-whole="${html(stamp)}" data-clock="${html(c.shortTime(now + plateOffset(c)))}"` : '';
+  const stampHTML = stamp ? `<span class="te-tape-preview"><span data-role="tape-preview-word">${preview}</span> <span class="te-tape-plate"${clock}>${html(stamp)}</span></span>` : '';
   // #2708: names that do not fit the line give way to their number (fitQuotaConclusion); the title keeps them.
   const headingHTML = named && heading === noticeHeading ?
     `<span data-compact="${html(events.expiredCount(old.length))}" title="${html(heading)}">${html(heading)}</span>` : html(heading);
   const stateHTML = state ? `${selected ? '' : `${leadName(nameHTML(factName!, 'span', 'te-tape-event-name'), true)} `}<span data-role="tape-state" data-compact="${
-    html(state.compact)}" data-tight="${html(state.tight)}" title="${html(state.full)}" data-estimate="${state.estimate}">${html(state.full)}</span>` : '';
+    html(state.compact)}" data-tight="${html(state.tight)}"${state.model ? ` data-model="${html(state.model)}"` : ''}${
+    state.hourless ? ` data-hourless="${html(state.hourless)}"` : ''} title="${html(state.full)}" data-estimate="${state.estimate}">${html(state.full)}</span>` : '';
   // The event mark separates the plate from the linked name. Keep the space for the chevron on the preview line.
   const separator = selected || state ? ' · ' : ' ';
   const fact = eventHTML || stateHTML;

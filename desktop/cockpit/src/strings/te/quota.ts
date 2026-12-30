@@ -176,8 +176,8 @@ export const teGlanceConclusion = {
   },
 } as const;
 
-/** #4237: what holds at a chosen moment. An overflowing line leaves out `window` first, then takes the `Short` form, which
- *  still gives the reset time. English writes "resets" for every return of quota, so the events of the chosen moment that
+/** #4237: what holds at a chosen moment. An overflowing line leaves out a plan-wide `window` first, then takes the `Short`
+ *  form, which still gives the reset time. English writes "resets" for every return of quota, so the events of the chosen moment that
  *  otherwise say "back" have their words here too. */
 export const teMomentWords = {
   en: {
@@ -192,10 +192,10 @@ export const teMomentWords = {
   },
   'zh-CN': {
     used: (window: string, reset: string) => [teZhQuota(window, '额度') + '已用完', reset && reset + ' 恢复'].filter(Boolean).join('，'),
-    usedShort: (reset: string) => reset ? '已用完至' + reset : '已用完',
+    usedShort: (reset: string) => reset ? reset + ' 才恢复' : '已用完',
     expected: (window: string, reset: string) =>
-      [`预计${/^\d/.test(window) ? ' ' : ''}${teZhQuota(window, '额度')}已用完`, reset && reset + ' 恢复'].filter(Boolean).join('，'),
-    expectedShort: (reset: string) => reset ? '预计用完至' + reset : '预计已用完',
+      [`预计${/^[\dA-Za-z]/.test(window) ? ' ' : ''}${teZhQuota(window, '额度')}已用完`, reset && reset + ' 恢复'].filter(Boolean).join('，'),
+    expectedShort: (reset: string) => reset ? '预计' + reset + ' 才恢复' : '预计已用完',
     peak: (hours: string) => hours ? '高峰时段 ' + hours : '高峰时段',
     restore: '',
     overage: '',

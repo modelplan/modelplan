@@ -132,10 +132,7 @@ function glideFrom(c: TE, x: number, duration: number, easing = 'cubic-bezier(.2
 /** D759: 60 s without any input on the Deck goes back to now. */
 export function keepTape(c: TE) {
   c.tapeTimer?.cancel();
-  if (!c.tapeOffset || c.tapeDrag) return;
-  c.tapeTimer = tapeAfter(c, RETURN, () => { resetTape(c, true); c.refresh(); });
-  // An idle deadline and no motion: a capture's settle step skips it by this id, so its picture keeps the chosen moment.
-  c.tapeTimer.id = 'te-tape-return';
+  if (c.tapeOffset && !c.tapeDrag) c.tapeTimer = tapeAfter(c, RETURN, () => { resetTape(c, true); c.refresh(); });
 }
 
 /** The range becomes the user's own, from the lever, a key or the host. */

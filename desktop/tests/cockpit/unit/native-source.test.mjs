@@ -51,15 +51,6 @@ test('the Models capture waits for the page’s empty and unscored messages in b
   }
 });
 
-test('the capture settle step skips the strip’s return to now, by the id the page gives it (#4237)', () => {
-  // The return is a minute long: a settle step that waits for it photographs now instead of the chosen moment.
-  const harness = native('tools/ci/design-capture-pilot/DesignCapture2487.swift');
-  const settle = harness.match(/callAsyncJavaScript\("(await document\.fonts\.ready;[^\n]*?return true)"/)[1];
-  const page = readFileSync(new URL('../../../cockpit/src/skins/te/tape-input.ts', import.meta.url), 'utf8');
-  const id = page.match(/tapeTimer\.id = '([^']+)'/)[1];
-  assert.ok(settle.includes(`filter(a => a.id !== '${id}' && `), settle);
-});
-
 test('the replacement handshake preserves located reset readings only at the disconnected floor (#3950)', () => {
   const notifier = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineResetNotifier.swift');
   const clear = notifier.slice(notifier.indexOf('func clearPrivateViews'), notifier.indexOf('func apply('));
