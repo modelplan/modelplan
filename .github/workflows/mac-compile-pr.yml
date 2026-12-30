@@ -47,7 +47,6 @@ jobs:
       p0: ${{ steps.plan.outputs.p0 }}
       lane: ${{ steps.plan.outputs.lane }}
       plan: ${{ steps.plan.outputs.plan }}
-      request: ${{ steps.plan.outputs.request }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -96,7 +95,6 @@ jobs:
       base: ${{ needs.plan.outputs.base }}
       plan: ${{ needs.plan.outputs.plan }}
       captures: ${{ needs.plan.outputs.captures }}
-      request: ${{ needs.plan.outputs.request }}
 
   # The captures' own visible result. It is a report: red here fails neither the run nor any required check.
   captures:

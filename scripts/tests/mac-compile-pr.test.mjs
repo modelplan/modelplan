@@ -8,7 +8,7 @@ import path, { posix } from "node:path";
 import { test } from "node:test";
 import { distributionTest } from "../ci-ok/mac-inputs.mjs";
 import { touchesSmokeScope } from "../merge-gates/queue-mac.mjs";
-import { buildPlan, CAPTURE_STEP, CAPTURES_DONE_STEP, CAPTURES_TRIED_STEP, decide, doneBy, jobRows, macRequest, SHARED_SCRATCH, takesNoLane } from "../mac-compile/pr.mjs";
+import { buildPlan, CAPTURE_STEP, CAPTURES_DONE_STEP, decide, doneBy, jobRows, SHARED_SCRATCH, takesNoLane } from "../mac-compile/pr.mjs";
 import { FILE_LIST_LIMIT, MAC_BUILD_JOB, MAC_HEAD_CHECK_STEP, MAC_READS, evaluatePr, feed, macAffected, needsCompile, needsMac, parseDesignConf, prPaths } from "../merge-gates/rules.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 import { readCaptures } from "../design-captures-plan.mjs";
@@ -341,17 +341,13 @@ test("#3032: a fixture or manifest change compiles the package that holds it", (
 
 test("#3032: an earlier run at the same head counts only when its build, and the captures it owes, passed", async () => {
   const sha = "a".repeat(40), repo = "modelplan/modelplan";
-  const run = (over = {}) => ({ id: 5, path: ".github/workflows/mac-compile-pr.yml", head_sha: sha, head_repository: { full_name: repo },
-    status: "completed", conclusion: "success", display_title: `mac pr #7 @ ${sha}`, ...over });
+  const run = (over = {}) => ({ id: 5, path: ".github/workflows/mac-compile-pr.yml", head_sha: sha, head_repository: { full_name: repo }, display_title: `mac pr #7 @ ${sha}`, ...over });
   const base = `main:${"b".repeat(40)}`;
-  const request = macRequest("packages", false);
-  const pictures = macRequest("packages", true);
-  const step = name => ({ name, conclusion: "success" });
-  const build = ({ steps = [], proof = request, ...over } = {}) => ({ name: "mac / build", status: "completed", conclusion: "success",
-    steps: [step(`Mac comparison base ${base}`), step(`Mac request ${proof}`), step("Build"), ...steps], ...over });
+  const build = ({ steps = [], ...over } = {}) => ({ name: "mac / build", conclusion: "success",
+    steps: [{ name: `Mac comparison base ${base}`, conclusion: "success" }, ...steps], ...over });
   const gh = (runs, jobs) => ({ get: async () => ({ workflow_runs: runs }), all: async () => jobs });
-  const done = (runs, jobs, captures = false) => doneBy(gh(runs, jobs), repo, 7, sha, "9", captures, base, false, [], captures ? pictures : request);
-  assert.deepEqual(await done([run()], [build()]), { id: 5 });
+  const done = (runs, jobs, captures = false) => doneBy(gh(runs, jobs), repo, 7, sha, "9", captures, base);
+  assert.equal(await done([run()], [build()]), 5);
   assert.equal(await done([run()], [{ ...build(), steps: [] }]), null, "an unbound build");
   assert.equal(await done([run()], [build({ steps: [{ name: `Mac comparison base main:${sha}`, conclusion: "success" }] })]), null, "ambiguous base");
   assert.equal(await done([run({ id: 9 })], [build()]), null, "not itself");
@@ -359,10 +355,8 @@ test("#3032: an earlier run at the same head counts only when its build, and the
   await assert.rejects(done([run()], [build({ conclusion: "failure" })]), /nothing is built again/);
   assert.equal(await done([run()], [{ name: "plan", conclusion: "success" }]), null, "a run that built nothing");
   assert.equal(await done([run()], [build()], true), null, "it made no captures");
-  const live = step(`Mac capture request ${pictures.split("-")[1]}`);
-  assert.equal(await done([run()], [build({ proof: pictures, steps: [live, step(CAPTURE_STEP)] })], true), null, "a capture step is green even when it failed");
-  const made = build({ proof: pictures, steps: [live, step(CAPTURES_DONE_STEP), step(CAPTURES_TRIED_STEP)] });
-  assert.deepEqual(await done([run()], [made], true), { id: 5, made: true });
+  assert.equal(await done([run()], [build({ steps: [{ name: CAPTURE_STEP, conclusion: "success" }] })], true), null, "a capture step is green even when it failed");
+  assert.equal(await done([run()], [build({ steps: [{ name: CAPTURES_DONE_STEP, conclusion: "success" }] })], true), 5);
   assert.ok(MAC_BUILD_JOB.test("mac / build") && !MAC_BUILD_JOB.test("mac / verdict"));
 });
 
