@@ -55,7 +55,7 @@ extension SubscriptionRowsView {
         }
     }
 
-    private func managementDetails(_ row: SubscriptionRow, look: any SettingsHostedLook, primary: String?) -> NSView {
+    private func managementDetails(_ row: SubscriptionRow, look: any SettingsHostedLook, shown: [String]) -> NSView {
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -75,7 +75,7 @@ extension SubscriptionRowsView {
             note(text(.init("Antigravity local usage history", "Antigravity 本机用量记录")))
         }
         if item.pending { note(text(.init("Confirm this change to reading permissions?", "确认这次读取权限变更？"))) }
-        for action in item.actions where action != primary {
+        for action in item.actions where !shown.contains(action) {
             if let control = managementButton(action, row: row) { stack.addArrangedSubview(control) }
         }
         return stack
@@ -130,10 +130,13 @@ extension SubscriptionRowsView {
             views.append(SubscriptionStatusLine(reason: status, links: links))
         }
         if open {
+            // What stands on the closed row is not offered a second time.
+            var shown = [reason == nil ? nil : primary].compactMap { $0 }
+            if reason != nil, offered != nil, row.withCapabilityFix.fix?.target == .allowKey { shown.append("key-consent") }
             if let capability, capability.hasProblem {
                 views.append(detailsBlock(row, capability: capability, prefix: "subscriptions."))
             }
-            if item != nil { views.append(managementDetails(row, look: look, primary: reason == nil ? nil : primary)) }
+            if item != nil { views.append(managementDetails(row, look: look, shown: shown)) }
             if row.isNeverRead && item?.needsInspection != true {
                 let off = button(.init("Switch off", "关掉"), id: "subscriptions.switchOff." + row.id,
                                  enabled: configuration.canMutate && configuration.mayRead(row.tool)) {

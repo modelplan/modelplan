@@ -464,7 +464,7 @@ public struct FirstRunTool: Sendable, Equatable {
     /// D27 (owner 11-06): a standard reader the engine reads without a consent click — no saved
     /// decision yet and on by the compiled policy (defaultCheck). Browser sessions always ask first.
     public func isOnByDefault(_ id: String) -> Bool {
-        guard let scope = facts?.scopes.first(where: { $0.scope == id }) else { return false }
+        guard let scope = facts?.scopes.first(where: { $0.scope == id }), !savedKeyWaits(forPath: id) else { return false }
         return id != "antigravity.local_history" && scope.state == .unset && scope.defaultCheck && scope.route.isKnown && scope.route != .knownUnknown &&
             scope.route != .browserSession && !scope.retired && scope.disabledReason == nil
     }
@@ -544,6 +544,8 @@ public struct FirstRunTool: Sendable, Equatable {
         }
         // A key that the tool itself saved on this Mac, never one the user would still have to type.
         let keys = open.filter { $0.route == .apiKeyApi }
+        // #4291: nothing else is read before this decision, and no route fact can say that the key is there.
+        if savedKeyWaits(forTool: tool), let key = keys.first { return key }
         if let found = keys.first(where: { scope in
             facts?.readerRoutes?.contains { $0.scope == scope.scope && $0.presence == "present" } == true
         }) { return found }
@@ -854,14 +856,26 @@ public struct FirstRunTool: Sendable, Equatable {
         return facts?.scopes.first { $0.tool == tool && $0.scope == OpenCodeStoredKey.scope && $0.state == .unset
             && $0.detected && !$0.retired && $0.disabledReason == nil && !$0.cleanupPending }
     }
-    public func openCodeAPIKeyOffer(forTool tool: String) -> WireConsentScope? {
-        let id = "opencodego.account_usage.api_key"
-        guard tool == "opencodego", canChoose(id), let route = facts?.readerRoutes?.first(where: { $0.scope == id }),
-              route.presence == "present", route.reason == "consent_required", !route.admitted else { return nil }
-        return facts?.scopes.first { $0.scope == id && $0.state == .unset }
+    /// #4291: the engine's row says that an older key file may hold this tool's key. Nothing is read, and no other source
+    /// stands in, until the user decides about that key.
+    public func savedKeyWaits(forTool tool: String) -> Bool { rowCodes[tool] == .savedKeyWaits }
+    /// The path that decides it, so that no line calls it on by default or says that nothing is there.
+    func savedKeyWaits(forPath id: String) -> Bool {
+        guard let scope = facts?.scopes.first(where: { $0.scope == id }) else { return false }
+        return scope.route == .apiKeyApi && scope.state == .unset && savedKeyWaits(forTool: scope.tool)
     }
-    @discardableResult public func requestOpenCodeAPIKey(forTool tool: String) -> ScopeConsentConfirmation? {
-        guard let scope = openCodeAPIKeyOffer(forTool: tool) else { return nil }
+    /// The undecided API key path of a tool whose possible older saved key waits, or of an OpenCode Go key
+    /// that was found or, unread, may be there.
+    public func apiKeyOffer(forTool tool: String) -> WireConsentScope? {
+        let id = tool + ".account_usage.api_key"
+        guard canChoose(id), let scope = facts?.scopes.first(where: { $0.scope == id && $0.state == .unset }) else { return nil }
+        if savedKeyWaits(forPath: id) { return scope }
+        guard tool == "opencodego", let route = facts?.readerRoutes?.first(where: { $0.scope == id }),
+              ["present", "unknown"].contains(route.presence), route.reason == "consent_required", !route.admitted else { return nil }
+        return scope
+    }
+    @discardableResult public func requestAPIKey(forTool tool: String) -> ScopeConsentConfirmation? {
+        guard let scope = apiKeyOffer(forTool: tool) else { return nil }
         let value = ScopeConsentConfirmation(id: UUID(), intent: .init(mutation: .allow(scopes: [scope.scope], keychain: [])))
         phase = .confirmation(value); changed(); return value
     }

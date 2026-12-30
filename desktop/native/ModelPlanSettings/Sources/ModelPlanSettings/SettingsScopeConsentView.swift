@@ -243,6 +243,7 @@ import ModelPlanWire
     /// engine is actually reading the path; a compiled default the engine does not admit says so and how to turn it on.
     static func pathStatus(_ controller: ScopeConsentController, id: String, denied: Bool) -> SettingsText {
         if controller.isAllowed(id) { return .init("On", "已开启") }
+        if controller.savedKeyWaits(forPath: id) { return savedKeyPathLine }
         if controller.isOnByDefault(id) {
             return controller.isReading(id)
                 ? .init("On by default. Turn it off to stop reading this path.", "默认开启；关闭后不再读取此路径。")
@@ -251,6 +252,9 @@ import ModelPlanWire
         if denied { return .init("Off. Turn it on to read this path.", "已关闭；打开后才会读取此路径。") }
         return .init("Not granted. Select this path and confirm to allow it.", "尚未授权；选择该读取路径并确认后才会授权。")
     }
+    /// #4291: beside a box that can be ticked.
+    public static let savedKeyPathLine = SettingsText("An older saved key may be here. Nothing is read until you allow this path.",
+                                               "可能有以前保存的密钥。授权此读取路径后才会读取。")
     public static func routeDiagnosticLine(_ fact: WireReaderRouteFact) -> SettingsText {
         let title: SettingsText
         switch fact.route {
@@ -477,7 +481,7 @@ import ModelPlanWire
                 // D90 / SET-9-41: a detected key-only tool that is not being read says why and offers the one
                 // optional key entry right here; an entered key wins over a detected one (owner 2026-11-14).
                 // A saved key with reading off is not "no key found" (GLMREV Q2): say reading is off instead.
-                if !controller.isToolReading(id) {
+                if !controller.isToolReading(id), !controller.savedKeyWaits(forTool: id) {
                     if keyEntry.entry.status.foundInKeychain {
                         // The entry's own line says that a key was found and offers it.
                     } else if keyEntry.entry.status.present {
@@ -493,10 +497,13 @@ import ModelPlanWire
            let note = keySection?.removalNote(for: provider) {
             column.addArrangedSubview(note)
         }
-        if tool.detected, controller.openCodeAPIKeyOffer(forTool: id) != nil {
+        if tool.detected, controller.apiKeyOffer(forTool: id) != nil {
+            if controller.savedKeyWaits(forTool: id), let cause = controller.toolRowFacts[id]?.cause {
+                line(cause.settingsLine(tool: id), id: prefix + "savedKey." + id, color: UIToken.hintNotice)
+            }
             let allow = synchronousButton(.init("Allow API key reading…", "允许读取 API 密钥…"),
                 id: prefix + "apiKey.allow." + id, enabled: controller.canMutate) { [weak self] in
-                    self?.controller.requestOpenCodeAPIKey(forTool: id)
+                    self?.controller.requestAPIKey(forTool: id)
                 }
             column.addArrangedSubview(allow)
         }
@@ -1033,6 +1040,7 @@ import ModelPlanWire
         guard let fix = row.fix else { return false }
         switch fix.target {
         case .allowKeychain: return controller.canAllowKeychain(tool: row.tool)
+        case .allowKey: return controller.apiKeyOffer(forTool: row.tool) != nil
         case .retry: return rowActions.retry != nil
         case .checkUpdate: return rowActions.checkUpdate != nil
         case .addKey: return readerKeys != nil && ReaderKeyProvider(rawValue: row.tool) != nil
@@ -1057,6 +1065,10 @@ import ModelPlanWire
         fixNotices[row.id] = nil
         switch fix.target {
         case .allowKeychain: Task { await controller.allowKeychain(tool: row.tool) }
+        case .allowKey:
+            // The window's row asks its own question under the name; without it the page asks above the rows.
+            if let item = management[row.id], item.actions.contains("key-consent"), let window { item.perform("key-consent", window) }
+            else { controller.requestAPIKey(forTool: row.tool) }
         case .retry: rowActions.retry?(row.tool)
         case .checkUpdate: rowActions.checkUpdate?()
         case .addKey: openKeyEntry(row)

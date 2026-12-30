@@ -282,7 +282,8 @@ import ModelPlanWire
             view.setSubscriptionRows(.init(subscriptions: [added], orderedIDs: [tool], hiddenIDs: [], canSave: true))
             let entryID = "readerkey." + tool
             let rowID = "subscriptions.row." + tool
-            for _ in 0..<200 where element(view, entryID) == nil { try await Task.sleep(for: .milliseconds(10)) }
+            // The status of the saved entry comes from the engine; the form has it once it was asked.
+            for _ in 0..<200 where (element(view, entryID + ".save") as? NSButton)?.title != "Replace" { try await Task.sleep(for: .milliseconds(10)) }
             let entry = try XCTUnwrap(element(view, entryID) as? ReaderKeyEntryView, tool)
             // AppKit may detach the hidden result, but it must stay in the key area's arranged views.
             let result = try XCTUnwrap(entry.arrangedSubviews.first { $0.accessibilityIdentifier() == entryID + ".result" }, tool)
@@ -328,6 +329,128 @@ import ModelPlanWire
                                       ("opencodego.quota.stored_key", "opencodego", "saved_login_api", "unset", false, onByDefault)])
             XCTAssertTrue(said.contains { $0.hasPrefix("Nothing to read on this path") }, "\(said)")
             XCTAssertEqual(said.filter(isStatus).count, 1, "\(onByDefault): \(said)")
+        }
+    }
+
+    /// The keys of a saved-key scene: what the engine says of each, never a key.
+    @MainActor private final class SceneKeyBackend: ReaderKeyBackend {
+        private let keys: [String: ReaderKeyStatus]
+        init(_ keys: [String: ReaderKeyStatus]) { self.keys = keys }
+        private func now(_ provider: ReaderKeyProvider) -> ReaderKeyStatus { keys[provider.rawValue] ?? .init(present: false, region: nil) }
+        private func refusal(_ provider: ReaderKeyProvider) -> ReaderKeyReply { .init(outcome: .failed, status: now(provider)) }
+        func status(_ provider: ReaderKeyProvider) async -> ReaderKeyStatus { now(provider) }
+        func set(_ provider: ReaderKeyProvider, key: String, region: ReaderKeyRegion?) async -> ReaderKeyReply { refusal(provider) }
+        func test(_ provider: ReaderKeyProvider, key: String?, region: ReaderKeyRegion?) async -> ReaderKeyReply { refusal(provider) }
+        func remove(_ provider: ReaderKeyProvider) async -> ReaderKeyReply { refusal(provider) }
+        func useFound(_ provider: ReaderKeyProvider, region: ReaderKeyRegion?) async -> ReaderKeyReply { refusal(provider) }
+        func offersFoundKey(_ provider: ReaderKeyProvider) -> Bool { false }
+        func leavesKeyToSignedApp(_ provider: ReaderKeyProvider) -> Bool { false }
+        func allowReading(_ provider: ReaderKeyProvider) async -> Bool { false }
+    }
+
+    /// What the engine sends for a profile with an older key file (desktop/tests/shared/saved-key-scenes.json, written by its
+    /// own test), as the Settings page shows it.
+    private func savedKeyPage(_ name: String, language: SettingsLanguage, rowsMode: Bool = true) throws
+        -> (view: SettingsScopeConsentView, controller: ScopeConsentController, rows: WireRowsSnapshot) {
+        let file = try captures("WireRowsSnapshot.json").deletingLastPathComponent()
+            .appendingPathComponent("../../../desktop/tests/shared/saved-key-scenes.json").standardizedFileURL
+        let all = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        let scene = try XCTUnwrap((all["scenes"] as? [String: Any])?[name] as? [String: Any], name)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: captures("WireRowsSnapshot.json"))) as? [String: Any])
+        var projection = try XCTUnwrap(json["projection"] as? [String: Any])
+        projection["rows"] = try XCTUnwrap(scene["rows"]); json["projection"] = projection
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(rows.projection.rows.count, ReaderKeyProvider.allCases.count, name)
+        let controller = controller()
+        controller.receiveAcceptedFacts(try WireDecoder.decode(WireConsentFacts.self,
+            from: JSONSerialization.data(withJSONObject: XCTUnwrap(scene["consent"]))))
+        controller.receiveAcceptedRows(rows)
+        let view = SettingsScopeConsentView(controller: controller, language: language, compactTools: true)
+        let keys = try XCTUnwrap(scene["keys"] as? [String: [String: Bool]], name)
+        view.readerKeys = SceneKeyBackend(keys.mapValues { .init(present: $0["present"] == true, region: nil, refused: $0["refused"] == true) })
+        if rowsMode { view.setSubscriptionRows(.init(subscriptions: [], orderedIDs: [], hiddenIDs: [], canSave: true)) }
+        return (view, controller, rows)
+    }
+
+    /// #4291: with and without the environment variable, the row of every provider says that an older saved key waits and
+    /// has the control that decides it. No line says that there is no key, or asks for the variable.
+    func testAWaitingSavedKeySaysSoAndIsDecidedOnItsRow() throws {
+        for scene in ["waits-no-variable", "waits-variable-set"] {
+            for language in [SettingsLanguage.english, .chinese] {
+                for provider in ReaderKeyProvider.allCases {
+                    let tool = provider.rawValue
+                    let (view, controller, rows) = try savedKeyPage(scene, language: language)
+                    let step = try XCTUnwrap(rows.projection.rows.first { $0.id == tool }?.nextStep).text
+                    XCTAssertEqual(text(view, "subscriptions.status." + tool), language == .english ? step.en : step.zh, "\(scene) \(tool)")
+                    let fix = try XCTUnwrap(element(view, "subscriptions.fix." + tool) as? NSButton, "\(scene) \(tool)")
+                    XCTAssertEqual(fix.title, language == .english ? "Allow API key…" : "授权 API 密钥…")
+                    XCTAssertTrue(fix.isEnabled)
+                    for said in views(view).compactMap({ ($0 as? NSTextField)?.stringValue }) {
+                        XCTAssertFalse(said.contains("_API_KEY") || said.contains("key found") || said.contains("没有找到"), said)
+                    }
+                    try press(view, "subscriptions.fix." + tool)
+                    guard case .confirmation(let asked) = controller.phase else { return XCTFail("\(tool): nothing is asked") }
+                    XCTAssertEqual(asked.intent.allowIDs, [tool + ".account_usage.api_key"])
+                }
+            }
+        }
+    }
+
+    /// The tool list without subscription rows says the same and has the same control.
+    func testAWaitingSavedKeyInTheToolListIsNotAMissingKey() throws {
+        for scene in ["waits-no-variable", "waits-variable-set"] {
+            let (view, _, rows) = try savedKeyPage(scene, language: .english, rowsMode: false)
+            for provider in ReaderKeyProvider.allCases {
+                let tool = provider.rawValue
+                let step = try XCTUnwrap(rows.projection.rows.first { $0.id == tool }?.nextStep).text
+                XCTAssertNil(element(view, "scope.settings.nokey." + tool), tool)
+                XCTAssertEqual(text(view, "scope.settings.savedKey." + tool), step.en, tool)
+                XCTAssertEqual((element(view, "scope.settings.apiKey.allow." + tool) as? NSButton)?.isEnabled, true, tool)
+            }
+        }
+    }
+
+    /// The key path is not "on by default" while it is not read, and it is no dead end: its box can be ticked.
+    func testTheKeyPathOfAWaitingKeyCanBeTicked() throws {
+        for scene in ["waits-no-variable", "waits-variable-set"] {
+            let (view, controller, _) = try savedKeyPage(scene, language: .english)
+            view.setPathDetailsExpanded(true)
+            let line = SettingsScopeConsentView.savedKeyPathLine.english
+            XCTAssertEqual(views(view).filter { ($0 as? NSTextField)?.stringValue == line }.count, ReaderKeyProvider.allCases.count)
+            for provider in ReaderKeyProvider.allCases {
+                let path = provider.rawValue + ".account_usage.api_key"
+                XCTAssertFalse(controller.isOnByDefault(path), path)
+                XCTAssertEqual(SettingsScopeConsentView.pathStatus(controller, id: path, denied: false).english, line, path)
+                let box = try XCTUnwrap(element(view, "scope.allow." + path) as? NSButton, path)
+                XCTAssertTrue(box.isEnabled, path); XCTAssertEqual(box.state, .off, path)
+            }
+        }
+    }
+
+    /// The engine has not opened the file, so it cannot call the key present. The offer does not depend on that word.
+    func testAnUnknownKeyIsStillOffered() throws {
+        let (_, controller, _) = try savedKeyPage("waits-no-variable", language: .english)
+        let path = ReaderKeyProvider.opencodego.rawValue + ".account_usage.api_key"
+        let route = try XCTUnwrap(controller.facts?.readerRoutes?.first { $0.scope == path })
+        XCTAssertEqual(route.presence, "unknown"); XCTAssertEqual(route.reason, "consent_required")
+        XCTAssertEqual(controller.apiKeyOffer(forTool: ReaderKeyProvider.opencodego.rawValue)?.scope, path)
+        let withoutRows = self.controller()
+        withoutRows.receiveAcceptedFacts(try XCTUnwrap(controller.facts))
+        XCTAssertEqual(withoutRows.apiKeyOffer(forTool: ReaderKeyProvider.opencodego.rawValue)?.scope, path)
+    }
+
+    /// An entry that holds no usable key stays on its row, which offers to replace or remove it.
+    func testAnUnusableSavedEntryOffersReplaceAndRemove() async throws {
+        let (view, _, rows) = try savedKeyPage("unusable-entry", language: .english)
+        for provider in ReaderKeyProvider.allCases {
+            let tool = provider.rawValue, entryID = "readerkey." + tool
+            // The status of the saved entry comes from the engine; the form has it once it was asked.
+            for _ in 0..<200 where (element(view, entryID + ".save") as? NSButton)?.title != "Replace" { try await Task.sleep(for: .milliseconds(10)) }
+            let reason = try XCTUnwrap(rows.projection.rows.first { $0.id == tool }).reason
+            XCTAssertEqual(reason.code, .savedKeyRefused, tool)
+            XCTAssertEqual(text(view, "subscriptions.status." + tool), reason.text.en, tool)
+            XCTAssertEqual((element(view, entryID + ".save") as? NSButton)?.title, "Replace", tool)
+            XCTAssertEqual((element(view, entryID + ".remove") as? NSButton)?.isEnabled, true, tool)
         }
     }
 

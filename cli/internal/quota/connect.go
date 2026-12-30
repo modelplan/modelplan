@@ -70,6 +70,8 @@ type Selection struct {
 	// no-key.
 	Blocked     string `json:"blocked,omitempty"`
 	AccessClass string `json:"accessClass,omitempty"`
+	// SavedKeyWaits: nothing is read and no other source is used until the user decides about a possible older saved key.
+	SavedKeyWaits bool `json:"-"`
 }
 
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
@@ -299,6 +301,7 @@ func selectionsForProvider(p Paths, admission consent.Admission, only string) ([
 					// D529: OpenCode's store has an opencode-go entry (existence only; the key is read at fetch).
 					x.KeySet = p.openCodeGoStorePresent()
 				}
+				x.KeySet = x.KeySet || !p.diagnosticsOnly && ManualKeyHeld(p.Cache, x.Provider)
 			}
 			switch {
 			case nativeOff():
@@ -328,7 +331,11 @@ func selectionsForProvider(p Paths, admission consent.Admission, only string) ([
 			allowed = policy.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode)
 		}
 		if x.Backend == BackendNative && p.manualKeyNeedsDecision(admission, x.Provider) {
+			x.SavedKeyWaits = x.Blocked != "native-off"
 			allowed = false // the key scope waits for the user's decision; no lower route stands in
+		}
+		if x.Provider == toolid.OpenCodeGo && x.Backend == BackendNative && x.Blocked != "native-off" && p.openCodeGoStoreWaitsForKey(admission) {
+			x.SavedKeyWaits = true // openCodeGoSource already sends nothing here
 		}
 		if !allowed {
 			x.Blocked = "reader-consent-or-privacy"

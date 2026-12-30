@@ -173,6 +173,7 @@ const (
 	CodeCleanupPending                 Code = "cleanup_pending"
 	CodeFileMissing                    Code = "file_missing"
 	CodeFileUnreadable                 Code = "file_unreadable"
+	CodeSavedKeyWaits                  Code = "saved_key_waits" // #4291: an older saved key may be there and only the user's decision allows looking
 	CodeFileLinked                     Code = "file_linked" // #3081: the file is reached through a link and is refused
 	CodeParseError                     Code = "parse_error"
 	CodeSchemaChanged                  Code = "schema_changed"

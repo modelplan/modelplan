@@ -97,6 +97,7 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture3593() async throws { try await edgeCaptures("kiro-format") }
     func testHostedDesignCapture3593Kept() async throws { try await edgeCaptures("kiro-kept") }
     func testHostedDesignCapture3028() async throws { try await edgeCaptures("mcp") }
+    func testHostedDesignCapture4291SavedKeyWaits() async throws { try await edgeCaptures("saved-key-waits") }
     func testHostedDesignCapture3313() async throws { try await edgeCaptures("cause-words") }
     func testHostedDesignCaptureModels2525() async throws { try await edgeCaptures("models-nine") }
     func testHostedDesignCaptureModels3987() async throws { try await edgeCaptures("models-off-dock") }
@@ -159,6 +160,12 @@ extension G1SettingsJourneys {
                     for variant in ["unread-retired", "unread-retired-kept", "unread-keychain", "unread-network"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
+                } else if area == "saved-key-waits" {
+                    #if MODELPLAN_SAVED_KEY_PICTURES
+                    images += try await SettingsWindowCaptureTests(selector: NSSelectorFromString("testCaptureSettingsWindowWhenRequested"))
+                        .drawSavedKeyWaits(into: capture.output, dark: dark, locale: locale)
+                    #endif
+                    images += try await edgeDeck(capture, area: area, suffix: suffix, locale: locale, dark: dark)
                 } else if area == "mcp" {
                     for variant in ["all-fresh-3", "all-fresh-1000", "all-kept-3", "all-kept-1000",
                                     "single-3", "single-0", "single-1000", "single-percentage", "single-window-kept"] {
@@ -487,7 +494,23 @@ extension G1SettingsJourneys {
                      "unread-retired": "unsupported_client", "unread-retired-kept": "unsupported_client",
                      "unread-keychain": "keychain_denied", "unread-network": "network"]
         var rows: [[String: Any]]
-        if let code = codes[area] {
+        if area == "saved-key-waits" {
+            // #4291: OpenCode Go was read before its older key file held the reading back. The engine's own row, with this
+            // run's times, stands beside a subscription that is still read.
+            let file = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/tests/shared/saved-key-scenes.json")
+            let shared = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+            let scene = try XCTUnwrap((shared["scenes"] as? [String: Any])?["read-before"] as? [String: Any])
+            var row = try XCTUnwrap((scene["rows"] as? [[String: Any]])?.first { $0["id"] as? String == ReaderKeyProvider.opencodego.rawValue })
+            var account = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
+            var failure = try XCTUnwrap(account["lastFailure"] as? [String: Any])
+            XCTAssertEqual(failure["code"] as? String, "saved_key_waits")
+            failure["at"] = clock
+            account["lastFailure"] = failure
+            let read = try XCTUnwrap(ISO8601DateFormatter().date(from: clock)).addingTimeInterval(-4_800)
+            account["observedAt"] = ISO8601DateFormatter().string(from: read)
+            row["accounts"] = [account]
+            rows = [row, try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)]
+        } else if let code = codes[area] {
             let kept = area.hasSuffix("-kept") || code == "network"
             let snapshot = try causeRows(code, kept: kept)
             let encoded = try JSONEncoder().encode(snapshot.projection.rows)
@@ -606,7 +629,7 @@ extension G1SettingsJourneys {
         data["subscriptions"] = subscriptions
         let result = try WireDecoder.decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: data))
         XCTAssertEqual(result.projection.invalidRowCount, 0)
-        XCTAssertEqual(result.projection.rows.count, 1)
+        XCTAssertEqual(result.projection.rows.count, area == "saved-key-waits" ? 2 : 1)
         if area.hasPrefix("mcp-") {
             XCTAssertEqual(result.projection.rows.first?.accounts.first?.windows.count, 3)
         }
@@ -624,7 +647,7 @@ extension G1SettingsJourneys {
                      "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed",
                      "deck-light": "deck", "range": "deck",
                      "unsubscribed-counts": "local-counts-unsubscribed"][area] ?? area
-        let quota = area.hasPrefix("kiro-") || area.hasPrefix("mcp-") || area.hasPrefix("unread-")
+        let quota = area.hasPrefix("kiro-") || area.hasPrefix("mcp-") || area.hasPrefix("unread-") || area == "saved-key-waits"
         let review = area.hasPrefix("quota-all-") || area.hasPrefix("quota-payg-") || area.hasPrefix("rows-")
             || area == "no-usage-source" || area == "quota-counted-used"
         var fixture: WireCockpitData
@@ -870,6 +893,12 @@ extension G1SettingsJourneys {
             let count = fixture.projection.rows.count
             try await waitDOM("document.querySelectorAll('.te-quota-home-row').length === \(count)")
             images.append(try await image(area))
+        case "saved-key-waits":
+            try await waitDOM("document.querySelectorAll('.te-quota-home-row').length === 2")
+            images.append(try await image("deck-quota-all"))
+            try await press("key-sub-1")
+            try await waitDOM("!!document.querySelector('[data-role=te-screen] h2') && !!document.querySelector('[data-primary][data-act=subscriptions]')")
+            images.append(try await image("deck-quota-opencode-go"))
         case "rows-top", "rows-long-plan", "rows-old", "rows-failed", "rows-reading":
             try await press("key-sub-1")
             let list = "document.querySelector('[data-role=quota-home-window-scroll]')"

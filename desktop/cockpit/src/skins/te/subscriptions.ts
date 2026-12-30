@@ -155,6 +155,7 @@ export function subscriptionPanel(post: (message: string) => void) {
     const actionFor = (tool: Tool) => {
       if (tool.status === 'signed-out') return tool.actions.includes('retry') ? 'retry' : undefined;
       if (tool.reason === 'saved_key_refused') return tool.actions.includes('key') ? 'key' : undefined;
+      if (tool.reason === 'saved_key_waits') return tool.actions.includes('key-consent') ? 'key-consent' : undefined;
       if (tool.status === 'failed') {
         const offered = tool.reasonClass === 'not_applicable' && tool.reason !== 'never_read'
           ? tool.actions.filter(action => action !== 'retry') : tool.actions;
@@ -181,7 +182,7 @@ export function subscriptionPanel(post: (message: string) => void) {
         ${brand(tool.tool ?? tool.id, tool.name)}${nameHTML(tool.name, 'b')}
         <small>${tool.attached ? words.added : tool.routes.map(routeName).join(' / ') || words[tool.status]}</small></button>`).join('')}</div>`;
     const shortActions = { allow: words.shortAllow, permissions: words.shortPermissions, update: words.shortUpdate,
-      retry: words.shortRetry, key: words.key };
+      retry: words.shortRetry, key: words.key, 'key-consent': words['key-consent'] };
     // The opened row, shared by connected and found rows.
     const opened = (tool: Tool, currentRoute: Route | undefined, primary: Action | undefined) => `<div class="te-sub-disclosure" id="te-sub-${html(tool.id)}">
       ${!tool.dismissed && tool.status !== 'signed-out' && tool.reasonStep ? `<p class="te-sub-step">${html(tool.reasonStep)}</p>` : ''}<dl>
@@ -191,7 +192,7 @@ export function subscriptionPanel(post: (message: string) => void) {
       ${(tool.routeFacts ?? []).map(fact => definition(words.reads, fact)).join('')}
       ${pending?.id === tool.id && pending.action === 'history' ? definition(words.historySource,
         historyDetails(tool.tool ?? tool.id, words.historyDetails)) : ''}</dl>
-      <div class="te-sub-disclosure-actions">${tool.actions.filter(action => Object.hasOwn(confirmations, action) || action === 'remove' || action === 'paths' || action === 'dismiss' || action === 'alias' ||
+      <div class="te-sub-disclosure-actions">${tool.actions.filter(action => Object.hasOwn(confirmations, action) && (primary !== action || pending?.id === tool.id) || action === 'remove' || action === 'paths' || action === 'dismiss' || action === 'alias' ||
         ((action === 'key' || action === 'permissions' || action === 'update') && primary !== action)).map(action => {
           if (Object.hasOwn(confirmations, action) && pending?.id === tool.id && pending.action === action) {
             return button(words[confirmations[action as keyof typeof confirmations]], confirmAction(action as keyof typeof confirmations), tool.id, 'te-sub-outline');

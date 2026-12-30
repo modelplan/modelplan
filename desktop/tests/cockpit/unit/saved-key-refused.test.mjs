@@ -87,3 +87,35 @@ for (const entry of cases) for (const [key, locale] of locales) {
     assert.match(open, /data-sub-action="key" data-sub-id="zai"/);
   });
 }
+
+// #4291: a possible older saved key. The engine's own rows (saved-key-scenes.json) give the words.
+const waiting = JSON.parse(readFileSync(new URL('../../shared/saved-key-scenes.json', import.meta.url), 'utf8')).scenes;
+for (const [key, locale] of locales) {
+  test(`a waiting saved key: the quota block leads to Subscriptions, and each row asks for the permission (${locale})`, () => {
+    const c = { appearance: { locale, teCanUpdate: false }, text: name => name, local: text => text[key] };
+    const row = waiting['read-before'].rows.find(entry => entry.id === 'opencodego');
+    const block = unread(c, { account: undefined, row, display: {}, windows: [], observed: NaN }, 0);
+    assert.ok(block.includes(row.reason.text[key]) && block.includes(row.nextStep.text[key]), block);
+    assert.match(block, /data-primary data-act="subscriptions"/);
+    assert.doesNotMatch(block, /data-act="retry"/);
+
+    const rows = waiting['waits-no-variable'].rows;
+    assert.deepEqual(rows.map(entry => entry.id).sort(), ['deepseek', 'opencodego', 'zai']);
+    for (const entry of rows) {
+      const sent = [], panel = subscriptionPanel(message => sent.push(JSON.parse(message)));
+      const tool = { id: entry.id, tool: entry.id, name: entry.name.en, plan: '', last: '', location: '', attached: true, status: 'failed',
+        routes: ['key'], actions: ['key', 'key-consent', 'paths'], reason: entry.reason.code, reasonLabel: entry.reason.text[key],
+        reasonStep: entry.nextStep.text[key], reasonClass: entry.reason.class };
+      assert.equal(validSubscriptions({ subscriptionTools: [tool] }), true);
+      const { body } = panel.render({ subscriptionTools: [tool] }, locale);
+      assert.ok(body.includes(entry.reason.text[key]), body);
+      assert.equal(body.match(/data-sub-action="key-consent"/g)?.length, 1, body);
+      assert.doesNotMatch(body, /data-sub-action="retry"/);
+      panel.activate({ dataset: { subAction: 'key-consent', subId: entry.id } });
+      assert.deepEqual(sent, [{ action: 'manage', key: entry.id, value: 'key-consent' }]);
+      const open = panel.render({ subscriptionTools: [tool], subscriptionFocus: entry.id }, locale).body;
+      assert.ok(open.includes(entry.nextStep.text[key]), open);
+      assert.equal(open.match(/data-sub-action="key-consent"/g)?.length, 1, 'the opened row does not repeat the key');
+    }
+  });
+}

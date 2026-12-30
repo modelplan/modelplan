@@ -185,9 +185,38 @@ func loadManualKeyChecked(dir, provider string) (ManualKey, bool, error) {
 	k, ok := storedManualKey(provider, entry)
 	if !ok {
 		// The user saved a key here. An entry nobody can use is not an absent one.
-		return ManualKey{}, false, errors.New("manual key entry unusable")
+		return ManualKey{}, false, errManualKeyUnusable
 	}
 	return k, true, nil
+}
+
+var errManualKeyUnusable = errors.New("manual key entry unusable")
+
+// ManualKeyHeld: a key is saved for provider. Unlike ManualKeyPresent it also knows an older file without an index,
+// which it opens only where the key may be read.
+func ManualKeyHeld(dir, provider string) bool {
+	state, mode := consent.Current()
+	if !ManualKeyProvider(provider) || !manualKeyFileUnclassified(dir) || !manualKeyReadAllowed(dir, provider, state, mode) {
+		return ManualKeyPresent(dir, provider)
+	}
+	_, held, err := loadManualKeyChecked(dir, provider)
+	return held || errors.Is(err, errManualKeyUnusable)
+}
+
+// OlderManualKeyHeld: provider's key is in a key file without a usable index, where detection cannot see it.
+func OlderManualKeyHeld(dir, provider string) bool {
+	return manualKeyFileUnclassified(dir) && ManualKeyHeld(dir, provider)
+}
+
+// ManualKeyUnusable: the user saved an entry for provider that holds no usable key. It blocks the lower routes
+// until it is replaced or removed, so it counts as saved. The file is opened only where the key may be read.
+func ManualKeyUnusable(dir, provider string) bool {
+	state, mode := consent.Current()
+	if !ManualKeyProvider(provider) || !manualKeyReadAllowed(dir, provider, state, mode) {
+		return false
+	}
+	_, _, err := loadManualKeyChecked(dir, provider)
+	return errors.Is(err, errManualKeyUnusable)
 }
 
 func manualKeyProvidersPath(dir string) string {
@@ -285,14 +314,62 @@ func (p Paths) manualKeyNeedsDecision(admission consent.Admission, provider stri
 	switch provider {
 	case zaiVendor:
 		// The GLM key scope is on by default, so its projection may classify the file by itself.
-		return !p.ZaiPastedKeyPassed && !zcodeLoginRoute(p, provider) &&
-			zaiManualKeyMayBePresent(p.Cache) && p.projectZaiManualKeyPresent()
+		if p.ZaiPastedKeyPassed || zcodeLoginRoute(p, provider) {
+			return false
+		}
+		if _, known := zaiManualKeyVerdictNow(p.Cache); p.diagnosticsOnly && !known && ManualKeyPresence(p.Cache, provider) != manualKeySaved {
+			return false // a metadata-only check has not looked, so it cannot say that the user must decide
+		}
+		return zaiManualKeyMayBePresent(p.Cache) && p.projectZaiManualKeyPresent()
 	case deepseekVendor:
 		// Every version that could save a DeepSeek key also counted it, so counters without one rule it out.
 		generations := manualKeyGenerations(p.Cache)
 		return len(generations) == 0 || generations[provider] != 0
 	}
 	return !openCodeGoKeyConfirmedAbsent(p.Cache)
+}
+
+// openCodeGoStoreWaitsForKey: OpenCode's own store is allowed, the key scope is undecided, and the unclassified
+// file may hold a saved key, which would win over the store's.
+func (p Paths) openCodeGoStoreWaitsForKey(admission consent.Admission) bool {
+	state, mode := admission.State(), admission.Mode()
+	return manualKeyFileUnclassified(p.Cache) && !state.ScopeDecided(toolid.OpenCodeGo, consent.ExplicitKey) &&
+		state.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode) &&
+		p.openCodeGoManualPresence(admission, ManualKeyPresence(p.Cache, toolid.OpenCodeGo)) != ""
+}
+
+// SavedKeysWaiting names the providers whose reading waits until the user decides about a possible older saved
+// key, with the scope that decides it. No key is opened for a scope that is off by default.
+func SavedKeysWaiting(p Paths, admission consent.Admission) map[string]string {
+	if !manualKeyFileUnclassified(p.Cache) || admission.Mode() == consent.Off || nativeOff() {
+		return nil
+	}
+	selections, err := SelectionsWithAdmission(p, admission)
+	if err != nil {
+		return nil
+	}
+	waiting := map[string]string{}
+	selected := false
+	for _, x := range selections {
+		selected = selected || x.Provider == zaiVendor
+		if x.SavedKeyWaits {
+			waiting[x.Provider] = manualKeyScope(x.Provider)
+		}
+	}
+	// The GLM key scope is on by default, so the engine can find an older saved key without any connection.
+	if !selected && p.manualKeyNeedsDecision(admission, zaiVendor) {
+		waiting[zaiVendor] = manualKeyScope(zaiVendor)
+	}
+	return waiting
+}
+
+func manualKeyScope(provider string) string {
+	for _, d := range consent.Definitions() {
+		if d.Tool == provider && d.Class == consent.ExplicitKey {
+			return d.ID
+		}
+	}
+	return ""
 }
 
 // Only an admitted inspection can confirm a removal. Keep the file revision
@@ -385,7 +462,7 @@ func (p Paths) projectZaiManualKeyPresent() bool {
 	// either: with the key scope allowed, the file itself answers.
 	admitted := admissionFor(p)
 	if manualKeyFileUnclassified(dir) && (len(manualKeyGenerations(dir)) == 0 || status != manualKeySaved &&
-		!p.diagnosticsOnly && admitted.State().AllowsScope(consent.ScopeZaiAccountUsageAPIKey, admitted.Mode())) {
+		(p.diagnosticsOnly || admitted.State().AllowsScope(consent.ScopeZaiAccountUsageAPIKey, admitted.Mode()))) {
 		if p.diagnosticsOnly || revision == "" {
 			return zaiManualKeyMayBePresent(dir)
 		}
@@ -420,13 +497,18 @@ func zaiManualKeyMayBePresent(dir string) bool {
 	if _, err := os.Lstat(path); os.IsNotExist(err) {
 		return false
 	}
-	if value, ok := zaiManualKeyVerdicts.Load(dir); ok {
-		verdict := value.(zaiManualKeyVerdict)
-		if verdict.revision == readerFileRevision(path) {
-			return verdict.present
-		}
+	present, known := zaiManualKeyVerdictNow(dir)
+	return present || !known
+}
+
+// zaiManualKeyVerdictNow is what this process found in the key file as it is now; known is false until it looked.
+func zaiManualKeyVerdictNow(dir string) (present, known bool) {
+	value, ok := zaiManualKeyVerdicts.Load(dir)
+	if !ok {
+		return false, false
 	}
-	return true
+	verdict := value.(zaiManualKeyVerdict)
+	return verdict.present, verdict.revision == readerFileRevision(ManualKeyPath(dir))
 }
 
 // ManualKeyRegion: the stored region name ("global" or "china") for provider, "" when none.
@@ -491,6 +573,9 @@ func publishManualKeys(dir, tmp string, keys map[string]ManualKey) error {
 	}
 	slices.Sort(ids)
 	names, _ := json.Marshal(ids)
+	if err := os.MkdirAll(filepath.Dir(record), 0o700); err != nil { // an older file can stand without the folder
+		return failure
+	}
 	if err := writeAtomic(record, append(names, '\n')); err != nil {
 		return failure
 	}

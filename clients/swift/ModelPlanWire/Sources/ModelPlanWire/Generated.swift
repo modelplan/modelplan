@@ -588,6 +588,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
     case `cleanupPending`
     case `fileMissing`
     case `fileUnreadable`
+    case `savedKeyWaits`
     case `fileLinked`
     case `parseError`
     case `schemaChanged`
@@ -655,6 +656,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
         case "cleanup_pending": self = .`cleanupPending`
         case "file_missing": self = .`fileMissing`
         case "file_unreadable": self = .`fileUnreadable`
+        case "saved_key_waits": self = .`savedKeyWaits`
         case "file_linked": self = .`fileLinked`
         case "parse_error": self = .`parseError`
         case "schema_changed": self = .`schemaChanged`
@@ -724,6 +726,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
         case .`cleanupPending`: return "cleanup_pending"
         case .`fileMissing`: return "file_missing"
         case .`fileUnreadable`: return "file_unreadable"
+        case .`savedKeyWaits`: return "saved_key_waits"
         case .`fileLinked`: return "file_linked"
         case .`parseError`: return "parse_error"
         case .`schemaChanged`: return "schema_changed"

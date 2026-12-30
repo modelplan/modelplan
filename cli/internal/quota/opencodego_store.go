@@ -295,6 +295,7 @@ func pastedKeyScopeAllowed(provider string, state consent.State, mode string) bo
 
 // openCodeGoKeyEnv: the key variable of the configured OpenCode Go selection (OPENCODE_API_KEY by default).
 func openCodeGoKeyEnv(p Paths) string {
+	p.diagnosticsOnly = true // only the name of the variable is asked for, never a saved key
 	if ss, err := Selections(p); err == nil {
 		for _, x := range ss {
 			if x.Provider == "opencodego" && x.Backend == BackendNative && x.KeyEnv != "" {

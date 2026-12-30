@@ -39,7 +39,7 @@ const CAUSES = {
   unsupported_client: 'causeRetired', option_rejected: 'causeIncompatible',
   key_missing: 'causeKey', saved_key_refused: 'causeKeyRefused',
   keychain_unset: 'causeKeychain', keychain_denied: 'causeKeychain', keychain_canceled: 'causeKeychain', keychain_not_found: 'causeKeychain', keychain_unavailable: 'causeKeychain', keychain_confirmation_needed: 'causeKeychain',
-  consent_required: 'causePermission', consent_denied: 'causePermission', consent_outdated: 'causePermission', consent_changed: 'causePermission', no_consent: 'causePermission', browser_session_consent_required: 'causePermission', privacy_blocked: 'causePermission',
+  consent_required: 'causePermission', consent_denied: 'causePermission', consent_outdated: 'causePermission', consent_changed: 'causePermission', no_consent: 'causePermission', saved_key_waits: 'causePermission', browser_session_consent_required: 'causePermission', privacy_blocked: 'causePermission',
   tool_not_found: 'causeInstall', runtime_missing: 'causeInstall', file_missing: 'causeInstall',
   update_required: 'causeUpdate', schema_changed: 'causeUpdate',
   network: 'causeNetwork', timeout: 'causeNetwork', http_5xx: 'causeNetwork', http_429: 'causeNetwork', http_403: 'causeNetwork',

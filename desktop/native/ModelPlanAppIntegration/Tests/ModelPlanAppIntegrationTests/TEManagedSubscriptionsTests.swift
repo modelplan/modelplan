@@ -335,6 +335,48 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         }
     }
 
+    /// #4291: a possible older saved key of each provider is listed with its own reason and one control, which asks
+    /// before anything is allowed. Another try would change nothing, so none is offered.
+    @MainActor func testAWaitingSavedKeyIsDecidedOnItsRow() async throws {
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../tests/shared/saved-key-scenes.json").standardizedFileURL
+        let all = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as? [String: Any])
+        let scenes = try XCTUnwrap(all["scenes"] as? [String: Any])
+        for name in ["waits-no-variable", "waits-variable-set"] {
+            let scene = try XCTUnwrap(scenes[name] as? [String: Any])
+            let capture = fixture.deletingLastPathComponent().appendingPathComponent("../../../schema/app-cli/captures/WireRowsSnapshot.json")
+            var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture.standardizedFileURL)) as? [String: Any])
+            var projection = try XCTUnwrap(json["projection"] as? [String: Any])
+            projection["rows"] = try XCTUnwrap(scene["rows"]); json["projection"] = projection
+            let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: json))
+            let facts = try WireDecoder.decode(WireConsentFacts.self,
+                from: JSONSerialization.data(withJSONObject: XCTUnwrap(scene["consent"])))
+            for provider in ReaderKeyProvider.allCases {
+                let tool = provider.rawValue
+                let (manager, entry, client) = try await Self.manager(.unset)
+                entry.controller.onRetryTool = { _ in XCTFail("no retry") }
+                entry.acceptedFacts(facts)
+                entry.acceptedRows(rows)
+                let listed = try XCTUnwrap(manager.snapshot()["subscriptionTools"] as? [[String: Any]])
+                let row = try XCTUnwrap(listed.first { $0["id"] as? String == tool }, tool)
+                XCTAssertEqual(row["status"] as? String, "failed", tool)
+                XCTAssertEqual(row["reason"] as? String, "saved_key_waits", tool)
+                XCTAssertEqual(row["attached"] as? Bool, true, tool)
+                let actions = try XCTUnwrap(row["actions"] as? [String], tool)
+                XCTAssertTrue(actions.contains("key-consent"), "\(tool): \(actions)")
+                XCTAssertFalse(actions.contains("retry"), "\(tool): \(actions)")
+                let page = try SubscriptionPage(manager, entry: entry)
+                defer { page.close() }
+                try page.press("fix." + tool)
+                guard case .confirmation(let asked) = entry.controller.phase else { return XCTFail("\(tool): nothing is asked") }
+                XCTAssertEqual(asked.intent.allowIDs, [tool + ".account_usage.api_key"])
+                XCTAssertNotNil(page.find("subscriptions.confirm." + tool), tool)
+                let grants = await client.grantCount()
+                XCTAssertEqual(grants, 0, "\(tool): nothing is allowed before the answer")
+            }
+        }
+    }
+
     @MainActor func testPageShowsOnlyEligibleRemovalAndSeparateHistory() async throws {
         for language in [SettingsLanguage.english, .chinese] {
             let (manager, entry, client) = try await Self.manager(.allowed, language: language)

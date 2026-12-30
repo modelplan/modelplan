@@ -513,6 +513,10 @@
    "en": "Key no longer works",
    "zh": "密钥已失效"
   },
+  "saved_key_waits": {
+   "en": "needs permission",
+   "zh": "需要授权"
+  },
   "keychain_unset": {
    "en": "Keychain access needed",
    "zh": "需要钥匙串权限"

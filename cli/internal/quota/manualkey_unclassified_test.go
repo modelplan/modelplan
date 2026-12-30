@@ -181,6 +181,14 @@ func Test4291EnvironmentKeyStillWorks(t *testing.T) {
 func Test4291GLMClassifiesTheFileByItself(t *testing.T) {
 	p := connectedProfile(t, zaiVendor, "Z_AI_API_KEY")
 	legacyKeyFile(t, p.Cache, "", "opencodego")
+	// A metadata-only check has not looked into the file yet. It must not ask for a permission nobody needs.
+	row := diagnosticRow(t, ReaderDiagnostics(p, time.Now()), zaiVendor)
+	if row.State != "unavailable:not_read" || row.Admitted != "yes" {
+		t.Errorf("doctor before the first read = %+v", row)
+	}
+	if key := row.Routes[0]; key.Presence != "unknown" || key.Reason != "not_verified" {
+		t.Errorf("route before the first read = %+v", key)
+	}
 	ks := &keyServer{body: zaiOKBody}
 	useClient(t, ks.serve(t), "api.z.ai")
 	if err := RefreshNative(context.Background(), p, time.Now()); err != nil {
@@ -227,12 +235,20 @@ func Test4291OtherCountersDoNotClassifyTheFile(t *testing.T) {
 		t.Run(c.provider, func(t *testing.T) {
 			p := connectedProfile(t, c.provider, c.keyEnv)
 			legacyKeyFile(t, p.Cache, `{"deepseek":1}`, c.provider, deepseekVendor)
+			unread := func(when string) {
+				key := diagnosticRow(t, ReaderDiagnostics(p, time.Now()), c.provider).Routes[0]
+				if key.Presence == "absent" || key.Reason == "not_detected" || key.Admitted {
+					t.Errorf("%s: key route = %+v", when, key)
+				}
+			}
+			unread("before the read")
 			ks := &keyServer{body: c.body}
 			useClient(t, ks.serve(t), c.host)
 			_ = RefreshNative(context.Background(), p, time.Now())
 			if len(ks.seen()) != 0 {
 				t.Fatal("another provider's counter let the environment key out")
 			}
+			unread("after the read")
 		})
 	}
 }
@@ -276,5 +292,49 @@ func Test4291DoctorReasonIsNotVerifiedWhilePresenceIsUnknown(t *testing.T) {
 				t.Errorf("an unread saved key is called missing: %+v", row)
 			}
 		})
+	}
+}
+
+// A file that holds only a GLM key, looked at by nobody: OpenCode Go's key is neither present nor absent, and the
+// permission that settles it stays on offer.
+func Test4291UnseenOpenCodeGoKeyIsUnknownAndOffered(t *testing.T) {
+	p := connectedProfile(t, "opencodego", "OPENCODE_API_KEY")
+	t.Setenv("OPENCODE_API_KEY", "")
+	legacyKeyFile(t, p.Cache, "", zaiVendor)
+	for name, key := range map[string]ReaderRouteDiagnostic{
+		"engine": OpenCodeGoRouteDiagnostics(p)[0],
+		"doctor": diagnosticRow(t, ReaderDiagnostics(p, time.Now()), "opencodego").Routes[0],
+	} {
+		if key.Presence != "unknown" || key.Reason != "consent_required" || key.Admitted {
+			t.Errorf("%s: route = %+v", name, key)
+		}
+	}
+	if got := SavedKeysWaiting(p, consent.Capture()); got["opencodego"] != consent.ScopeOpenCodeGoAccountUsageAPIKey {
+		t.Errorf("no offer: %v", got)
+	}
+}
+
+// A damaged index beside a GLM counter says as little about the GLM key as no index.
+func Test4291DamagedIndexLeavesTheGLMKeyUnknown(t *testing.T) {
+	p := connectedProfile(t, zaiVendor, "Z_AI_API_KEY")
+	legacyKeyFile(t, p.Cache, `{"zai":1}`, zaiVendor)
+	if err := os.WriteFile(manualKeyProvidersPath(p.Cache), []byte(`{`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if key := diagnosticRow(t, ReaderDiagnostics(p, time.Now()), zaiVendor).Routes[0]; key.Presence != "unknown" || key.Reason != "not_verified" {
+		t.Errorf("route = %+v", key)
+	}
+}
+
+// An inspected file without a GLM key still says so.
+func Test4291InspectedFileWithoutAGLMKeyIsAbsent(t *testing.T) {
+	p := connectedProfile(t, zaiVendor, "Z_AI_API_KEY")
+	legacyKeyFile(t, p.Cache, `{"deepseek":1}`, deepseekVendor)
+	if key := ZCodeRouteDiagnostics(p)[0]; key.Presence != "unknown" {
+		t.Errorf("before the look: %+v", key)
+	}
+	p.projectZaiManualKeyPresent()
+	if key := ZCodeRouteDiagnostics(p)[0]; key.Presence != "absent" {
+		t.Errorf("after the look: %+v", key)
 	}
 }

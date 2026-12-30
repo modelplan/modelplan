@@ -1,0 +1,53 @@
+{
+  "id": "te-saved-key-waits",
+  "surfaces": [
+    "desktop/native/ModelPlanTEShell/Sources/",
+    "desktop/native/ModelPlanCockpitShell/Sources/",
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture4291SavedKeyWaits",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SettingsWindowCaptureTests.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI",
+    "-DMODELPLAN_SAVED_KEY_PICTURES"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "subscriptions-no-variable-silver-en-US.png",
+    "subscriptions-no-variable-silver-zh-CN.png",
+    "subscriptions-no-variable-black-en-US.png",
+    "subscriptions-no-variable-black-zh-CN.png",
+    "subscriptions-variable-set-silver-en-US.png",
+    "subscriptions-variable-set-silver-zh-CN.png",
+    "subscriptions-variable-set-black-en-US.png",
+    "subscriptions-variable-set-black-zh-CN.png",
+    "reading-paths-no-variable-silver-en-US.png",
+    "reading-paths-no-variable-silver-zh-CN.png",
+    "reading-paths-no-variable-black-en-US.png",
+    "reading-paths-no-variable-black-zh-CN.png",
+    "reading-paths-variable-set-silver-en-US.png",
+    "reading-paths-variable-set-silver-zh-CN.png",
+    "reading-paths-variable-set-black-en-US.png",
+    "reading-paths-variable-set-black-zh-CN.png",
+    "deck-quota-all-silver-en-US.png",
+    "deck-quota-all-silver-zh-CN.png",
+    "deck-quota-all-black-en-US.png",
+    "deck-quota-all-black-zh-CN.png",
+    "deck-quota-opencode-go-silver-en-US.png",
+    "deck-quota-opencode-go-silver-zh-CN.png",
+    "deck-quota-opencode-go-black-en-US.png",
+    "deck-quota-opencode-go-black-zh-CN.png",
+    "unusable-entry-rows-silver-en-US.png",
+    "unusable-entry-rows-silver-zh-CN.png",
+    "unusable-entry-rows-black-en-US.png",
+    "unusable-entry-rows-black-zh-CN.png"
+  ],
+  "verifier": null
+}

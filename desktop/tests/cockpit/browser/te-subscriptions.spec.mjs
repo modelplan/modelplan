@@ -741,6 +741,24 @@ for (const [locale, label] of [['en', 'Replace or remove key…'], ['zh-CN', '�
   });
 }
 
+// #4291: a possible older saved key. The row's one key asks for the permission, whole, and asks again before it is given.
+for (const [locale, label] of [['en', 'Allow API key reading…'], ['zh-CN', '允许读取 API 密钥…']]) {
+  test(`the waiting saved key's row key is not cut and asks first (${locale})`, async ({ page }) => {
+    await page.addInitScript(() => {
+      window.sent = [];
+      window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+    });
+    await openReview(page, locale, [reviewTool('opencodego', { status: 'failed', reason: 'saved_key_waits',
+      routes: ['key'], actions: ['key', 'key-consent', 'paths', 'dismiss'] })]);
+    const key = page.locator('.te-sub-row-action button');
+    await expect(key).toHaveText(label);
+    expect(await key.evaluate(node => [node.scrollWidth <= node.clientWidth, node.scrollHeight <= node.clientHeight]))
+      .toEqual([true, true]);
+    await key.click();
+    expect(await page.evaluate(() => window.sent.filter(message => message.action === 'manage'))).toEqual([{ action: 'manage', key: 'opencodego', value: 'key-consent' }]);
+  });
+}
+
 // Ruling on the design check at fa876a0d: the key that opens the removal sheet says more is to come.
 for (const [locale, label] of [['en', 'Remove…'], ['zh-CN', '移除…']]) {
   test(`the row key that opens the removal sheet carries an ellipsis (${locale})`, async ({ page }) => {

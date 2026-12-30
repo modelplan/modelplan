@@ -61,6 +61,25 @@ private actor SettingsSceneEngine: EngineClient {
     func allowReading(_ provider: ReaderKeyProvider) async -> Bool { false }
 }
 
+#if MODELPLAN_SAVED_KEY_PICTURES
+/// The key form of one saved-key scene: what the engine says of each provider's saved key. Nothing is read or sent.
+@MainActor private final class SavedKeySceneKeys: ReaderKeyBackend {
+    private let keys: [String: ReaderKeyStatus]
+    init(_ keys: [String: ReaderKeyStatus]) { self.keys = keys }
+    private func now(_ provider: ReaderKeyProvider) -> ReaderKeyStatus { keys[provider.rawValue] ?? .init(present: false, region: nil) }
+    private func refusal(_ provider: ReaderKeyProvider) -> ReaderKeyReply { .init(outcome: .failed, status: now(provider)) }
+    func status(_ provider: ReaderKeyProvider) async -> ReaderKeyStatus { now(provider) }
+    func set(_ provider: ReaderKeyProvider, key: String, region: ReaderKeyRegion?) async -> ReaderKeyReply { refusal(provider) }
+    func test(_ provider: ReaderKeyProvider, key: String?, region: ReaderKeyRegion?) async -> ReaderKeyReply { refusal(provider) }
+    func remove(_ provider: ReaderKeyProvider) async -> ReaderKeyReply { refusal(provider) }
+    func useFound(_ provider: ReaderKeyProvider, region: ReaderKeyRegion?) async -> ReaderKeyReply { refusal(provider) }
+    func offersFoundKey(_ provider: ReaderKeyProvider) -> Bool { false }
+    func leavesKeyToSignedApp(_ provider: ReaderKeyProvider) -> Bool { false }
+    func savedKeyRefused(_ provider: ReaderKeyProvider) -> Bool { now(provider).refused }
+    func allowReading(_ provider: ReaderKeyProvider) async -> Bool { false }
+}
+#endif
+
 /// #3151: pictures of the new Settings window, opened as the app opens it: every section, the notifications section in
 /// each state of the engine's scenes, silver and black, English and Chinese, Subscriptions once with nine
 /// subscriptions, and with the DeepSeek row: its open key field (#3135), its never-detected reading path and its row
@@ -213,7 +232,7 @@ private actor SettingsSceneEngine: EngineClient {
 
     /// The app on an invented profile, as its own launch builds it.
     private func launch(_ scenes: Scenes, finish: TEWindowFrame.Finish, english: Bool,
-                        keyProvider: ReaderKeyProvider? = nil) async throws -> EngineDockMenuApplication {
+                        keyProvider: ReaderKeyProvider? = nil, engineFacts: WireConsentFacts? = nil) async throws -> EngineDockMenuApplication {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("settings-capture-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile,
@@ -226,7 +245,7 @@ private actor SettingsSceneEngine: EngineClient {
             $0.motion = .on
             $0.notifications.optedIn = true
         }
-        let consent = try facts(tools: scenes.tools, keyProvider: keyProvider)
+        let consent = try engineFacts ?? facts(tools: scenes.tools, keyProvider: keyProvider)
         let rows = scenes.rows, now = scenes.now
         let app = EngineRowsEntry.make(configuration: .init(
                 executableURL: URL(fileURLWithPath: "/Applications/ModelPlan.app/Contents/Helpers/modelplan"),
@@ -257,7 +276,7 @@ private actor SettingsSceneEngine: EngineClient {
 
     /// The facts a test build lacks (version, helper path) and, when the app has published none, the scene's tools.
     private func invent(_ app: EngineDockMenuApplication, _ scenes: Scenes, permission: String? = nil,
-                        nineSubscriptions: Bool = false) async throws {
+                        nineSubscriptions: Bool = false, namesTools: Bool = true) async throws {
         let editor = app.settingsHost.application.editor
         var context = editor.context
         context.about = SettingsAbout(appVersion: "1.0.0-beta.6", cliVersion: "0.5.31", cliState: .ready)
@@ -265,7 +284,7 @@ private actor SettingsSceneEngine: EngineClient {
         context.about.cliExecutablePath = "/Applications/ModelPlan.app/Contents/Helpers/modelplan"
         if nineSubscriptions {
             context.subscriptions = nine(scenes)
-        } else if context.subscriptions.isEmpty {
+        } else if namesTools, context.subscriptions.isEmpty {
             context.subscriptions = scenes.tools.map {
                 let name = SettingsScopeConsentView.toolName($0)
                 return SettingsSubscription(id: $0, name: name, source: .fresh, tool: $0, observedAt: scenes.now)
@@ -401,10 +420,10 @@ private actor SettingsSceneEngine: EngineClient {
 
     /// Opens a section through the app's own entry and writes the whole window, title bar included, at 2x.
     private func picture(_ app: EngineDockMenuApplication, pane: String, key: String, scenes: Scenes,
-                         permission: String? = nil, nineSubscriptions: Bool = false,
+                         permission: String? = nil, nineSubscriptions: Bool = false, namesTools: Bool = true,
                          prepare: (@MainActor (NSView) async throws -> Void)? = nil, file: String, into folder: URL) async throws -> [String: Any] {
         await app.settingsHost.present(paneID: pane, origin: .userInitiated)
-        try await invent(app, scenes, permission: permission, nineSubscriptions: nineSubscriptions)
+        try await invent(app, scenes, permission: permission, nineSubscriptions: nineSubscriptions, namesTools: namesTools)
         let window = try XCTUnwrap(app.settingsHost.window, file)
         let frame = try XCTUnwrap(window.contentView as? TEWindowFrame, "\(file): the new window")
         XCTAssertEqual(frame.selectedSection, key, file)
@@ -484,6 +503,92 @@ private actor SettingsSceneEngine: EngineClient {
                 file: "settings-subs-kiro-format-\(state)-\(finish.rawValue)-\(locale).png", into: folder)
         }
     }
+
+    // Only its own scenario builds this: the others also stage this file beside an app without these words.
+    #if MODELPLAN_SAVED_KEY_PICTURES
+    /// What the engine sends for a profile with an older key file (`saved-key-scenes.json`, written by its own test).
+    private func savedKeyScene(_ name: String) throws -> (scenes: Scenes, facts: WireConsentFacts, keys: SavedKeySceneKeys) {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<6 { root.deleteLastPathComponent() }
+        let data = try Data(contentsOf: root.appendingPathComponent("desktop/tests/shared/saved-key-scenes.json"))
+        let all = try XCTUnwrap((JSONSerialization.jsonObject(with: data) as? [String: Any])?["scenes"] as? [String: Any])
+        let scene = try XCTUnwrap(all[name] as? [String: Any], name)
+        var snapshot = try schema("captures/WireRowsSnapshot.json")
+        var projection = try XCTUnwrap(snapshot["projection"] as? [String: Any])
+        projection["rows"] = try XCTUnwrap(scene["rows"])
+        projection["resetEvents"] = [[String: Any]](); projection["forecasts"] = [[String: Any]]()
+        snapshot["projection"] = projection
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: snapshot))
+        XCTAssertEqual(rows.projection.invalidRowCount, 0, name)
+        let facts = try WireDecoder.decode(WireConsentFacts.self, from: JSONSerialization.data(withJSONObject: XCTUnwrap(scene["consent"])))
+        let keys = try XCTUnwrap(scene["keys"] as? [String: [String: Bool]], name).mapValues {
+            ReaderKeyStatus(present: $0["present"] == true, region: nil, refused: $0["refused"] == true)
+        }
+        XCTAssertEqual(rows.projection.rows.count, ReaderKeyProvider.allCases.count, name)
+        return (Scenes(now: Date(), rows: rows, tools: rows.projection.rows.map(\.id), notices: []), facts, SavedKeySceneKeys(keys))
+    }
+
+    private func words(in view: NSView) -> [String] {
+        ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap { words(in: $0) }
+    }
+
+    /// #4291: a possible older saved key of all three providers, with and without their environment variables, the
+    /// reading paths beside it, and an entry that holds no usable key. The waits hold the words and controls that each
+    /// picture has to show, so a missing one stops the capture.
+    func drawSavedKeyWaits(into folder: URL, dark: Bool, locale: String) async throws -> [[String: Any]] {
+        let finish: TEWindowFrame.Finish = dark ? .black : .silver
+        let english = locale == "en-US"
+        let suffix = "\(finish.rawValue)-\(locale).png"
+        let tools = ReaderKeyProvider.allCases.map(\.rawValue)
+        var images: [[String: Any]] = []
+        for name in ["no-variable", "variable-set"] {
+            let (scenes, facts, keys) = try savedKeyScene("waits-" + name)
+            let app = try await launch(scenes, finish: finish, english: english, engineFacts: facts)
+            defer { app.settingsHost.suspend() }
+            app.scopeConsentEntry.readerKeys = keys
+            let step = try XCTUnwrap(scenes.rows.projection.rows.first?.nextStep).text
+            let sentence = english ? step.en : step.zh
+            images.append(try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes, namesTools: false,
+                prepare: { frame in
+                    for tool in tools {
+                        try await self.wait("\(tool) says that a saved key waits") {
+                            (self.control("subscriptions.status." + tool, in: frame) as? NSTextField)?.stringValue == sentence
+                                && (self.control("subscriptions.fix." + tool, in: frame) as? NSButton)?.isEnabled == true
+                        }
+                    }
+                }, file: "subscriptions-\(name)-\(suffix)", into: folder))
+            images.append(try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes, namesTools: false,
+                prepare: { frame in
+                    try XCTUnwrap(self.control("scope.details.toggle", in: frame) as? NSButton).performClick(nil)
+                    frame.layoutSubtreeIfNeeded()
+                    let path = SettingsScopeConsentView.savedKeyPathLine
+                    try await self.wait("each key path says why it is not read") {
+                        self.words(in: frame).filter { $0 == (english ? path.english : path.chinese) }.count == tools.count
+                    }
+                    for tool in tools {
+                        let box = self.control("scope.allow." + tool + ".account_usage.api_key", in: frame) as? NSButton
+                        XCTAssertEqual(box?.isEnabled, true, tool)
+                        XCTAssertEqual(box?.state, .off, tool)
+                    }
+                }, file: "reading-paths-\(name)-\(suffix)", into: folder))
+        }
+        let (scenes, facts, keys) = try savedKeyScene("unusable-entry")
+        let app = try await launch(scenes, finish: finish, english: english, engineFacts: facts)
+        defer { app.settingsHost.suspend() }
+        app.scopeConsentEntry.readerKeys = keys
+        images.append(try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes, namesTools: false,
+            prepare: { frame in
+                for tool in tools {
+                    try await self.wait("\(tool) offers to replace or remove the entry") {
+                        (self.control("readerkey.\(tool).remove", in: frame) as? NSButton)?.isEnabled == true
+                            && (self.control("readerkey.\(tool).save", in: frame) as? NSButton)?.title == (english ? "Replace" : "更换")
+                            && (self.control("readerkey.\(tool).refused", in: frame) as? NSTextField)?.isHidden == false
+                    }
+                }
+            }, file: "unusable-entry-rows-\(suffix)", into: folder))
+        return images
+    }
+    #endif
 
     /// #3293: invented 30-day counts of sessions without an account for two tools.
     private static let unconfirmedSessions: [String: [String: Int]] = [

@@ -10,6 +10,8 @@ public enum RowFixTarget: String, Sendable, Equatable {
     case restartTool
     /// b8-owner-56: a changed reading format is fixed by a newer ModelPlan, so the button checks for updates (D531).
     case checkUpdate
+    /// #4291: decide about a possible older saved key: the consent of the tool's API key path.
+    case allowKey
 }
 
 /// The button of one row, in both languages. Why there is one is the engine's sentence (`ReaderCause`), never a word here.
@@ -115,6 +117,8 @@ public enum ReaderRowFix {
         case "saved_key_refused":
             // #2986: the button opens this row's key field, which replaces or removes the saved key.
             return .init(action: .init("Replace key", "更换密钥"), target: keyEntryAvailable ? .addKey : .openSettings)
+        case "saved_key_waits":
+            return .init(action: .init("Allow API key…", "授权 API 密钥…"), target: .allowKey)
         case "http_401":
             return .init(action: .init("Check the sign-in", "检查登录状态"), target: .openTool)
         case "http_403":

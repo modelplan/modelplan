@@ -72,7 +72,7 @@ public enum SubscriptionCapabilities {
     /// Codes that heal by themselves: the provider, the network or the tool's own service.
     static let transient: Set<String> = ["timeout", "rpc_error", "http_5xx", "http_429", "closed", "network", "other", "reader_busy", "keychain_temporarily_unavailable"]
     static let permission: Set<String> = ["consent_required", "consent_denied", "consent_outdated", "consent_changed", "no_consent",
-                                          "browser_session_consent_required", "privacy_blocked"]
+                                          "browser_session_consent_required", "privacy_blocked", "saved_key_waits"]
     static let keychain: Set<String> = ["keychain_unset", "keychain_unavailable", "keychain_not_found"]
     static let unparsable: Set<String> = ["schema_changed", "unknown_store_format", "parse_error", "update_required"]
 
@@ -206,6 +206,11 @@ public enum SubscriptionCapabilities {
             line = cause?.settingsLine(tool: id)
             fix = existingFix
             diagnosis = [id, canon, cause?.lastCause.map { ReaderRowFix.canonical($0) }].compactMap { $0 }.joined(separator: " · ")
+        } else if canon == "saved_key_waits", !quotaStale {
+            // #4291: the sentence says what waits, which "Quota: needs permission" would not.
+            line = cause?.settingsLine(tool: id)
+            fix = existingFix
+            diagnosis = id + " · saved_key_waits"
         } else if quotaCode != nil || quotaStale {
             let words = cause?.settingsLine(tool: id)
             switch quotaKind {

@@ -172,6 +172,9 @@ func recordZaiKeyAnswer(cache string, a zaiKeyAttempt, code string, now time.Tim
 // (replace or remove the key) without asking which source the row read. Caches and the black box keep http_401.
 const savedKeyRefusedCode = "saved_key_refused"
 
+// savedKeyWaitsCode: nothing is read until the user decides about a possible older saved key (#4291).
+const savedKeyWaitsCode = "saved_key_waits"
+
 // savedKeyFailure is the failure code a row shows when the pasted key was the source of the failed read.
 func savedKeyFailure(code string) string {
 	if zaiKeyRefusal(code) {
@@ -181,10 +184,17 @@ func savedKeyFailure(code string) string {
 }
 
 // applySavedKeyRefusal: the GLM or DeepSeek row failed on the pasted key itself, the one saved now, and no other
-// source took over. A key found on this Mac and ZCode's sign-in keep their own codes.
+// source took over. A key found on this Mac and ZCode's sign-in keep their own codes. A saved entry without a usable
+// key has the same cause and the same step for every provider: replace or remove it.
 func applySavedKeyRefusal(r *Report, p Paths) {
 	for i := range r.Sources {
 		s := &r.Sources[i]
+		provider := strings.TrimPrefix(s.Source, "native:")
+		if s.Status != "off" && !p.diagnosticsOnly && !(provider == zaiVendor && (p.ZaiPastedKeyPassed || zcodeLoginRoute(p, provider))) &&
+			ManualKeyUnusable(p.Cache, provider) {
+			s.Status, s.Reason, s.ErrorCode = "unavailable", savedKeyRefusedCode, savedKeyRefusedCode
+			continue
+		}
 		zai := s.Source == "native:"+zaiVendor && zaiKeyRefusal(s.ErrorCode) && (zaiAdapter{}).SelectedRoute(p) == routeZaiManualKey && loadZaiRefusedKeys(p.Cache).pasted()
 		if zai || s.Source == "native:"+deepseekVendor && s.ErrorCode == "http_401" && pastedKeyRefused(p.Cache, deepseekVendor) {
 			s.ErrorCode = savedKeyFailure(s.ErrorCode)
@@ -342,8 +352,12 @@ func zaiPassedKeyRetryAt(p Paths, budget readerAttempt) (time.Time, bool) {
 	return budget.AttemptAt.Add(zcodeGenerationRetryFloor), passed
 }
 
-// ManualKeyRefusedNow: the provider refused the key saved for provider now, so it no longer works.
+// ManualKeyRefusedNow: the key saved for provider now does not work: the provider refused it, or the entry holds no
+// usable key.
 func ManualKeyRefusedNow(dir, provider string) bool {
+	if ManualKeyUnusable(dir, provider) {
+		return true
+	}
 	if provider == deepseekVendor {
 		return pastedKeyRefused(dir, provider)
 	}

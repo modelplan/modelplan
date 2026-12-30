@@ -293,6 +293,9 @@ import ModelPlanWire
     /// The place the consent names for a path that takes no saved sign-in; a sign-in is named by `localSource`.
     private func askedLocation(_ scope: WireConsentScope?, tool: String) -> String? {
         guard let scope, scope.route != .savedLoginApi else { return nil }
+        if entry.controller.savedKeyWaits(forTool: tool) {
+            return text("The API key saved in ModelPlan earlier", "以前保存在 ModelPlan 里的 API 密钥")
+        }
         return localSource(tool, route: scope.route)
     }
 
@@ -342,12 +345,15 @@ import ModelPlanWire
             let denied = !firstRun && !mayRead && removal != .none
             let removed = !firstRun && removal == .removed && !notices.values.contains { $0.tool == toolID && $0.removing }
             let eligible = controller.deckQuotaSources(forTool: toolID)
+            // #4291: a possible older saved key waits, also where no account was ever read.
+            let waitingKey = controller.savedKeyWaits(forTool: toolID) ? controller.toolRowFacts[toolID]?.cause : nil
             let localLocation = firstRun ? askedLocation(asked, tool: toolID) : eligible.isEmpty ? nil : eligible.map { quotaSourceLabel($0, for: toolID) }.joined(separator: " · ")
             return candidates.map { found in
                 let rowID = found?.id ?? toolID
                 let dismissalKey = found?.isUnstable == false ? rowID : toolID
                 let reading = (firstRun ? mayRead : !denied) && (found.map { $0.source == .fresh || $0.source == .stale } ?? mayRead)
-                let attached = !removed && (held.contains(toolID) || mayRead || found != nil || permissions.contains { $0.state != .unset || $0.cleanupPending })
+                let staysListed = held.contains(toolID) || waitingKey != nil
+                let attached = !removed && (staysListed || mayRead || found != nil || permissions.contains { $0.state != .unset || $0.cleanupPending })
                 let keptForPress = held.contains(toolID) && found == nil && tool == nil && permissions.isEmpty
                 let key = entry.readerKeys != nil && providers.contains(toolID)
                 let local = tool?.detected == true && tool?.routes.contains(where: Self.localQuotaRoutes.contains) == true
@@ -355,7 +361,8 @@ import ModelPlanWire
                 if local || asked != nil { routes.append("local") }
                 if key { routes.append("key") }
                 let status: String
-                let cause = found?.causeCode ?? ""
+                let stated = found?.cause ?? (found == nil && !denied ? waitingKey : nil)
+                let cause = found?.causeCode ?? stated?.code ?? ""
                 // #3001: a paused tool keeps the step of the cause its last read ended with.
                 let fixCause = cause == "never_read" ? found?.lastCauseCode ?? cause : cause
                 let readRoute = found?.readRoute
@@ -368,6 +375,7 @@ import ModelPlanWire
                 else if firstRun, tool?.block != .unsupportedLogin, let quotaConsent, quotaConsent != "allowed", quotaConsent != "none" { status = "waiting" }
                 // A paused row keeps its "failed" state, and with it "Try again" (#3001), whatever its last try said.
                 else if ReaderCause.notOpen(cause, tool: toolID) { status = "not-open" }
+                else if cause == "saved_key_waits" { status = "failed" }
                 else if tool?.block == .unsupportedLogin || found?.source == .unavailable || found?.source == .readerDisabled ||
                             (!cause.isEmpty && found?.source == .stale) { status = "failed" }
                 else if reading { status = "reading" }
@@ -386,7 +394,7 @@ import ModelPlanWire
                         actions.append("key")
                     }
                     if controller.undecidedHistoryScope(forTool: toolID) != nil { actions.append("history") }
-                    if controller.openCodeAPIKeyOffer(forTool: toolID) != nil { actions.append("key-consent") }
+                    if controller.apiKeyOffer(forTool: toolID) != nil { actions.append("key-consent") }
                     if controller.openCodeStoredKeyOffer(forTool: toolID) != nil { actions.append("store-consent"); actions.append("store-decline") }
                     if !admitted.isEmpty { actions.append("revoke") }
                     if attached && accounts.count <= 1 && !scopes(toolID).isEmpty { actions.append("remove") }
@@ -399,7 +407,7 @@ import ModelPlanWire
                     else if ["schema_changed", "parse_error", "update_required"].contains(fixCause) {
                         if editor.context.capabilities.updateServiceAvailable { actions.append("update") }
                     } else if found?.cause?.kind != .notApplicable && !cause.hasPrefix("keychain_") &&
-                                cause != "saved_key_refused" && controller.onRetryTool != nil { actions.append("retry") }
+                                !["saved_key_refused", "saved_key_waits"].contains(cause) && controller.onRetryTool != nil { actions.append("retry") }
                     // #3001: "Try again" lifts the pause, whatever else the cause offers.
                     if cause == "never_read", !actions.contains("retry"), controller.onRetryTool != nil { actions.append("retry") }
                 }
@@ -416,7 +424,7 @@ import ModelPlanWire
                 // The engine cannot know why the app gave no key; a build without a signature says who keeps it.
                 let signedAppKey = cause == "keychain_not_found" && ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.leavesKeyToSignedApp($0) == true } ?? false
                 let label: String = signedAppKey ? ReaderKeyStatus.keptBySignedAppLine.value(language)
-                    : found?.cause?.reason.value(language) ?? ""
+                    : stated?.reason.value(language) ?? ""
                 let activeRoute = readRoute == .apiKeyApi ? "key" : source == nil ? nil : "local"
                 let alias = editor.snapshot?.preferences.subscriptionSettings[rowID]?.alias
                 let name = alias.flatMap { $0.isEmpty ? nil : $0 } ?? found?.name.value(language) ?? toolTitle(toolID)
@@ -431,8 +439,8 @@ import ModelPlanWire
                            age: observed.map { CommunityObservationAge.cardText(observedAt: $0, now: Date(), english: language == .english) } ?? "",
                            reason: cause.isEmpty && tool?.block == .notSignedIn ? "not_signed_in" : cause,
                            reasonLabel: label, activeRoute: activeRoute, localLocation: localLocation,
-                           reasonStep: signedAppKey ? nil : found?.cause?.stepBesideReason?.value(language),
-                           reasonClass: found?.cause?.kind?.rawValue,
+                           reasonStep: signedAppKey ? nil : stated?.stepBesideReason?.value(language),
+                           reasonClass: stated?.kind?.rawValue,
                            metered: found?.payAsYouGo == true, quotaConsent: quotaConsent,
                            attached: attached, detected: tool?.detected == true, dismissed: isDismissed, hidden: isHidden, canChangeVisibility: canChangeVisibility,
                            isDeclared: declared, keyRefused: keyRefused, routes: routes, actions: actions, routeFacts: (controller.facts?.readerRoutes ?? []).filter { $0.scope.hasPrefix(toolID + ".") }.map { SettingsScopeConsentView.routeDiagnosticLine($0).value(language) },
@@ -710,7 +718,7 @@ import ModelPlanWire
                 }
             }
         case "key-consent":
-            if let confirmation = controller.requestOpenCodeAPIKey(forTool: tool) {
+            if let confirmation = controller.requestAPIKey(forTool: tool) {
                 pending = .init(id: id, action: action, confirmation: confirmation.id)
             }
         case "store-consent", "store-decline":

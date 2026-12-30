@@ -280,6 +280,7 @@ func TestGlanceTableCauses(t *testing.T) {
 		rows.CodeKeychainUnset: keychain, rows.CodeKeychainDenied: keychain, rows.CodeKeychainCanceled: keychain,
 		rows.CodeKeychainNotFound: keychain, rows.CodeKeychainUnavailable: keychain, rows.CodeKeychainConfirmationNeeded: keychain,
 		rows.CodeSavedKeyRefused: text("密钥已失效", "Key no longer works"),
+		rows.CodeSavedKeyWaits:   text("保存的密钥需要授权", "Saved key needs permission"),
 	} {
 		if got := cause(failedMember("claude", code)); got != want || rows.Describe(code).Class != rows.ClassUserMustAct {
 			t.Errorf("%s: %+v, want %+v", code, got, want)

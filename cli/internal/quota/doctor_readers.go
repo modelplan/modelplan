@@ -736,9 +736,13 @@ func ZCodeRouteDiagnostics(p Paths) []ReaderRouteDiagnostic {
 	if !state.AllowsScope(keyScope, mode) && zaiManualKeyMayBePresent(p.Cache) {
 		key.Presence = "unknown"
 	}
-	if state.AllowsScope(keyScope, mode) && !keyPresent && len(manualKeyGenerations(p.Cache)) == 0 &&
+	if state.AllowsScope(keyScope, mode) && !keyPresent &&
 		manualKeyFileUnclassified(p.Cache) && zaiManualKeyMayBePresent(p.Cache) {
 		key.Presence = "unknown"
+	}
+	if p.manualKeyNeedsDecision(admission, zaiVendor) {
+		// The engine holds the reading back for this key, although its scope is on by default.
+		key.Admitted, key.Reason = false, "consent_required"
 	}
 	key.unverified()
 	if key.Admitted {
@@ -805,17 +809,15 @@ func OpenCodeGoRouteDiagnostics(p Paths) []ReaderRouteDiagnostic {
 		}
 		storePresent = p.openCodeGoStorePresent()
 	}
-	configured, selected := false, false
-	if selections, err := Selections(p); err == nil {
+	selected := false
+	metadata := p
+	metadata.diagnosticsOnly = true // the selection may look into an older key file; this projection never does
+	if selections, err := Selections(metadata); err == nil {
 		for _, selection := range selections {
 			if selection.Provider == "opencodego" && selection.Backend == BackendNative {
-				configured = true
 				selected = selected || selection.Blocked == ""
 			}
 		}
-	}
-	if configured && p.manualKeyNeedsDecision(admission, toolid.OpenCodeGo) {
-		keyPresent = true // the possible saved key holds the connection back: offer its consent
 	}
 	key := routeDiagnostic(admission, "api-key", keyScope, keyPresent)
 	// A possible saved key is enough to offer consent. After a grant, the
