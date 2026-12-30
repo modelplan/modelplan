@@ -38,11 +38,11 @@ enum ReaderKeyEarlierRecord: Sendable, Equatable {
     init(_ record: ReaderKeyRecord) { self = record.generation.map(Self.generation) ?? .unknown }
     /// nil: the two records do not tell. Nothing may be deleted then.
     func replaced(by record: ReaderKeyRecord) -> Bool? {
-        guard let now = record.generation else { return nil }
         // The engine has no record of a key held here, so it has none of the replacement either.
-        guard record.inKeychain else { return false }
+        guard record.inKeychain else { return record.generation == nil ? nil : false }
         switch self {
         case .generation(let before):
+            guard let now = record.generation else { return nil }
             if now == before { return false }
             // An older command line rewrites the file without the count, for a save or another provider's.
             return now == 0 ? nil : true

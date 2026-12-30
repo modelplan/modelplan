@@ -590,11 +590,12 @@ private actor VaultEngine: EngineClient {
     // MARK: an end during a save or a removal
 
     /// The next launch over the state an earlier one left.
-    private func relaunch(_ s: Setup, region: WireReaderKeyRegion? = nil, generation: UInt64? = nil) async -> Setup {
+    private func relaunch(_ s: Setup, region: WireReaderKeyRegion? = nil, generation: UInt64? = nil, statesCount: Bool = true) async -> Setup {
         let store = EngineStore()
         let recorded = await s.engine.generation
         let engine = VaultEngine(store, s.journal, fileKey: await s.engine.fileKey, inKeychain: await s.engine.inKeychain,
                                  generation: generation ?? recorded)
+        await engine.leaveOutTheCount(!statesCount)
         if let region {
             await engine.setRecordedRegion(region)
             await engine.setConsent(.denied)
@@ -977,16 +978,21 @@ private actor VaultEngine: EngineClient {
         }
     }
 
-    /// A pair that an app of before #4292 left names only the earlier region. The same region proves nothing.
+    /// A pair that an app of before #4292 left names only the earlier region. The same region proves nothing, another
+    /// one proves the replacement, also in the answer of an engine that states no count.
     func testAPairMarkedWithARegionIsDecidedOnlyByAnotherRegion() async {
-        for region in [WireReaderKeyRegion.global, .china] {
-            let s = setup(item: keyB, inKeychain: true)
-            _ = await s.vault.keep(keyA, for: "zai", replacesUnreadable: true, over: .region("global"))
-            let next = await relaunch(s, region: region)
-            let status = await next.backend.status(.zai), other = region == .china
-            XCTAssertEqual(status.saveUnconfirmed, !other)
-            XCTAssertTrue(next.items.key("zai") == (other ? nil : keyB))
-            XCTAssertTrue(next.items.key(spare) == keyA)
+        for statesCount in [true, false] {
+            for region in [WireReaderKeyRegion.global, .china] {
+                let name = "states a count \(statesCount), \(region)"
+                let s = setup(item: keyB, inKeychain: true)
+                _ = await s.vault.keep(keyA, for: "zai", replacesUnreadable: true, over: .region("global"))
+                let next = await relaunch(s, region: region, statesCount: statesCount)
+                let status = await next.backend.status(.zai), other = region == .china
+                let earlier: String? = other ? nil : keyB
+                XCTAssertEqual(status.saveUnconfirmed, !other, name)
+                XCTAssertTrue(next.items.key("zai") == earlier, name)
+                XCTAssertTrue(next.items.key(spare) == keyA, name)
+            }
         }
     }
 
@@ -1007,6 +1013,10 @@ private actor VaultEngine: EngineClient {
         XCTAssertNil(ReaderKeyEarlierRecord.unknown.replaced(by: now(5)))
         XCTAssertNil(ReaderKeyEarlierRecord.region("global").replaced(by: now(5)))
         XCTAssertEqual(ReaderKeyEarlierRecord.region("global").replaced(by: now(5, true, "china")), true)
+        XCTAssertEqual(ReaderKeyEarlierRecord.region("global").replaced(by: now(nil, true, "china")), true, "a region needs no count")
+        XCTAssertNil(ReaderKeyEarlierRecord.region("global").replaced(by: now(nil)))
+        XCTAssertNil(ReaderKeyEarlierRecord.region("global").replaced(by: now(nil, false, "china")))
+        XCTAssertNil(ReaderKeyEarlierRecord.unknown.replaced(by: now(nil, true, "china")))
     }
 
     func testTheKeychainCommentRoundTripsAndAnOlderAppSeesNoRegionInIt() {
