@@ -280,7 +280,7 @@ export function act(c: TE, action: string, button?: HTMLElement) {
   else if (action === 'retry' && selected) c.actions.action('refreshMember', selected.id);
   else if (action === 'chart-more' && c.screenPage === 3) {
     c.more = c.more === 'chart' ? false : 'chart';
-    c.preview = null; c.alerts = false;
+    c.preview = null; closeAlerts(c);
   }
   else if (action === 'model3' && c.models.length > 3) {
     c.more = c.screenPage !== 3 || !c.more;
