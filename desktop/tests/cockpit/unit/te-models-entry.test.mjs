@@ -2,7 +2,9 @@
 // #2098: what the entry view of the Models page reads, apart from its drawing (the browser cases read that).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
+import { teEdgeFixture } from '../te-edge-fixture.mjs';
 
 linkCompiledStudy();
 const src = '../../../cockpit/.tmp/compiled/src/';
@@ -506,6 +508,42 @@ const rendered = (comparing, { from = mixed(), locale = 'en', lit, showAll = fal
   return { ...page, header: page.header('') };
 };
 
+test('#3217: with quota only, a second press on Models still draws a chart', () => {
+  const from = mixed();
+  delete from.data.history;
+  delete from.data.details.recentSessions;
+  assert.match(rendered('', { from }).top, /<svg.*data-view="ladder"/);
+  const second = rendered('', { from, threeD: true });
+  assert.match(second.top, /<svg.*data-view="wireframe"/);
+  assert.match(second.top, /data-role="te-model-point"/);
+});
+
+test('#3217: a lit model of an unread tool opens 3D when the used models have no tiers', () => {
+  const from = mixed();
+  from.data.details.publication.models.find(model => model.id === 'CodexUsed').efforts = [];
+  assert.match(rendered('', { from, lit: 'ClaudeBetter' }).top, /<svg.*data-view="ladder"/);
+  assert.match(rendered('', { from, lit: 'ClaudeBetter', threeD: true }).top, /<svg.*data-view="wireframe"/);
+});
+
+// What the Mac capture waits for before its outside-tier pictures, on its own fixtures. Model 1 is lit there, so no
+// point of it can be pressed: the lit point itself carries its cost.
+test('#3217: at the capture\'s outside-tier entry the lit point and Model 3 read the same High cost', () => {
+  const harness = readFileSync(new URL('../../../native/tools/ci/design-capture-pilot/DesignCapture2487.swift', import.meta.url), 'utf8');
+  const reviewScene = Function(harness.split('private static let reviewScenes = """')[1].split('"""')[0] + '\nreturn reviewScene')();
+  for (const scene of ['extreme', 'none']) for (const [locale, vs] of [['en', 'vs '], ['zh-CN', '比 ']]) {
+    const data = reviewScene(teEdgeFixture, scene, new Date(now).toISOString());
+    const rows = data.projection.rows.map(tool => ({ id: tool.accounts[0].subscriptionRef, row: tool, account: tool.accounts[0] }));
+    const { top, lower } = rendered('', { from: { data, rows }, locale, lit: 'comparison-0' });
+    assert.equal(lower.match(/data-role="te-base"[^>]*>(.*?)<\/[a-z]+><[a-z]+[^>]*data-role="te-verdict"/s)[1].replace(/<[^>]*>/g, ''), vs + 'Model 1 ★H');
+    assert.doesNotMatch(top, /data-role="te-preview-point"/);
+    for (const point of [/<g[^>]*data-role="te-lit-model"[^>]*>/, /<g[^>]*data-model-id="comparison-2"[^>]*>/]) {
+      const tag = top.match(point)[0];
+      assert.ok(tag.includes('data-cost="3"') && tag.includes('×1.0'), tag);
+    }
+    assert.doesNotMatch(top, /data-model-id="comparison-0"/);
+  }
+});
+
 test('#4059 All includes an unread subscription even when its only model loses every comparison', () => {
   const from = mixed();
   const { details } = from.data;
@@ -656,4 +694,13 @@ test('#3217: the counter says "used" when a point of unknown use is drawn beside
     assert.equal(marks(top).ClaudeBetter, 'unknown-model');
     assert.match(header, new RegExp('data-role="te-model-count">' + words + '<'));
   }
+});
+
+test('#3217: the release note names the knob hint and the level keys, and no flat comparison', () => {
+  const root = new URL('../../../../', import.meta.url);
+  const fragment = new URL('changelog.d/te-models-all-scope-one-read-3217.md', root);
+  const note = readFileSync(existsSync(fragment) ? fragment : new URL('CHANGELOG.md', root), 'utf8');
+  assert.match(note, /the knob hint stays inside the screen when the entry hint is hidden, and Tab, Enter and Space work on the chart’s level buttons\./);
+  // With quota only, a second press on Models opens 3D (#4059), so the note must not say the flat chart stays.
+  assert.doesNotMatch(note, /keeps the comparison chart and verdict/);
 });
