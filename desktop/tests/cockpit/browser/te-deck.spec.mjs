@@ -62,10 +62,11 @@ async function open(page, theme = 'day', load = {}) {
 async function settleDeck(page) {
   await page.locator('[data-role=te-deck]').evaluate(deck => {
     // The opening scale runs on the root. Skip looping lamps and timers with no keyframes.
-    const running = deck.getAnimations({ subtree: true }).filter(animation =>
-      animation.playState === 'running' && animation.effect.getTiming().iterations !== Infinity &&
-      animation.effect.getKeyframes().length > 0);
-    return Promise.all(running.map(animation => animation.finished.catch(() => {})));
+    // Do not filter by playState: WebKit reads 'finished' from the clock while the last frame's scale is still applied (#4246).
+    // Only the finished promise tells that the frame without it has come.
+    const ending = deck.getAnimations({ subtree: true }).filter(animation =>
+      animation.effect.getTiming().iterations !== Infinity && animation.effect.getKeyframes().length > 0);
+    return Promise.all(ending.map(animation => animation.finished.catch(() => {})));
   });
 }
 
