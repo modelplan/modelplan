@@ -1628,7 +1628,7 @@ private actor LifecycleEngine: EngineClient {
         }
     }
 
-    func testD678TEHoverCardOpensInwardWithTheTileGapAndTopAlignment() async throws {
+    func testTEHoverCardOpensInwardWithTwoPointGapAndTopSixPointsAboveTile() async throws {
         let topology = Topology()
         let (rows, ids) = try aliasedRows(memberCount: 3)
         let root = profile()
@@ -1656,12 +1656,14 @@ private actor LifecycleEngine: EngineClient {
             return dock.cardPlateForChecks != nil
         }, seconds: 5)
 
-        let plate = try XCTUnwrap(dock.cardPlateForChecks)
-        XCTAssertEqual(plate.width, 240, accuracy: 1)
-        XCTAssertEqual(tile.minX - plate.maxX, 2, accuracy: 1)
-        XCTAssertEqual(plate.maxY, tile.maxY, accuracy: 1)
-        XCTAssertTrue(topology.primary.visibleFrame.insetBy(dx: -1, dy: -1).contains(plate))
-        XCTAssertNil(dock.cardArrowForChecks)
+        // #3779, approved measures: "Its top is 6 above the top of the tile".
+        let context = "tile \(tile), card \(String(describing: dock.cardPlateForChecks))\n\(dock.card.paintedLinesForChecks)"
+        let plate = try XCTUnwrap(dock.cardPlateForChecks, context)
+        XCTAssertEqual(plate.width, 240, accuracy: 1, context)
+        XCTAssertEqual(tile.minX - plate.maxX, 2, accuracy: 1, context)
+        XCTAssertEqual(plate.maxY - tile.maxY, 6, accuracy: 1, context)
+        XCTAssertTrue(topology.primary.visibleFrame.insetBy(dx: -1, dy: -1).contains(plate), context)
+        XCTAssertNil(dock.cardArrowForChecks, context)
     }
 
     func testD678TEOverflowOpensTheTwoHiddenSubscriptionsFromPointerAndAccessibility() async throws {

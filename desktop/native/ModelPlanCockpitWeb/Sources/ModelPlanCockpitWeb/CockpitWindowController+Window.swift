@@ -94,7 +94,6 @@ extension CockpitWindowController {
       #endif
     }, done: { [weak self] in
       self?.activeArrival = nil
-      arrival.finished?()
       done()
     })
   }
@@ -250,7 +249,6 @@ extension CockpitWindowController {
       let destination: CGRect
       let duration: TimeInterval
       if let motion = activeArrival {
-        if arrival != nil { motion.plan.finished?() }
         destination = motion.destination
         duration = plan.duration * max(0.4, Double(1 - panel.alphaValue))
       } else {
@@ -265,8 +263,7 @@ extension CockpitWindowController {
         self.timing(self.transitionTiming.openStage("animation-complete"))
       }
     } else {
-      if let arrival { arrival.finished?() }
-      else if !arriving { panel.alphaValue = 1 }
+      if arrival == nil && !arriving { panel.alphaValue = 1 }
       bringToFront(panel)
     }
     timing(transitionTiming.openStage("window-visible"))
