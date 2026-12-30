@@ -934,9 +934,12 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck [data-role=te-undrawn] + .te-effort-map:has(+ .te-earlier-scores) { height:144px }
 .te-deck [data-role=te-undrawn] + .te-effort-map:has(+ .te-focused-consent) { height:140px }
 .te-deck .te-effort-map:has(+ .te-earlier-scores) { height:168px }
-.te-deck .te-earlier-scores { display:flex; gap:10px; overflow-x:auto; white-space:nowrap }
+.te-deck .te-effort-map:has(+ .te-focused-consent + .te-earlier-scores) { height:140px }
+.te-deck [data-role=te-undrawn] + .te-effort-map:has(+ .te-focused-consent + .te-earlier-scores) { height:116px }
+.te-deck .te-earlier-scores { display:flex; gap:10px; overflow:hidden; white-space:nowrap }
+.te-deck .te-earlier-scores > span { flex:none }
 .te-deck .te-earlier-scores svg { vertical-align:middle; margin-right:4px }
-.te-deck .te-earlier-scores:has(+ .te-map-waiting) { max-width:calc(100% - 194px) }
+.te-deck .te-earlier-scores:has(~ .te-map-waiting) { max-width:calc(100% - 194px) }
 .te-deck .te-badge .star { color:var(--te-accent); font-style:normal }
 #cockpit.te-panel { width:456px; height:416px; padding:16px 20px }
 #cockpit.te-panel[data-panel=about] { width:360px; height:332px }

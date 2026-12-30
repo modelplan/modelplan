@@ -21,12 +21,17 @@ export function undrawnLine(missing: readonly DisplayModel[], keys: readonly Dis
 
 /** Fit the whole names after layout, including the room needed for the overflow button. */
 export function fitModelsHeader(top: HTMLElement) {
-  const line = top.querySelector<HTMLElement>('[data-role=te-undrawn]');
-  if (!line) return;
+  const lines = top.querySelectorAll<HTMLElement>('[data-role=te-undrawn], .te-earlier-scores');
+  if (!lines.length) return;
   const title = top.querySelector<HTMLElement>('.te-screen-title')!;
   // A long count can leave too little room for the legend next to the title and the open-mark note.
   title.removeAttribute('data-wrap-legend');
-  title.toggleAttribute('data-wrap-legend', title.scrollWidth > title.clientWidth);
+  // Give the legend its own line when the no-speed note and unscored count share the 3D title.
+  title.toggleAttribute('data-wrap-legend', title.scrollWidth > title.clientWidth || !!title.querySelector('[data-no-speed]'));
+  for (const line of lines) fitModelNames(line);
+}
+
+function fitModelNames(line: HTMLElement) {
   const names = [...line.querySelectorAll<HTMLElement>('span')];
   const more = line.querySelector<HTMLButtonElement>('[data-act=chart-more]')!;
   more.hidden = true;
@@ -63,10 +68,10 @@ export function earlierMarks(keys: readonly DisplayModel[], locale: Locale) {
   const marks = keys.flatMap((key, index) => {
     if (!key.earlier || key.unused || key.chartExcluded) return [];
     const caption = html(key.fullName + ' · ' + words.earlierScore);
-    return [`<button type="button" data-act="chart-model:${index}" title="${caption}">
-      <svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.4 2.31"/></svg>${caption}</button>`];
+    return [`<span><button type="button" data-act="chart-model:${index}" title="${caption}">
+      <svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.4 2.31"/></svg>${caption}</button></span>`];
   });
-  return marks.length ? `<div class="te-earlier-scores">${marks.join('')}</div>` : '';
+  return marks.length ? `<div class="te-earlier-scores">${marks.join('')}<button type="button" data-act="chart-more" hidden></button></div>` : '';
 }
 
 /**

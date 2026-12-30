@@ -85,12 +85,12 @@ export function createModelsPage(): ModelsPage {
       const line = undrawnLine(missing, keys, v.appearance.locale);
       return {
         top: settingsOffer && !map.legend ? historySettingsOffer(providerNotice, v.appearance.locale, ' data-role="te-effort-map" data-view="ladder"') :
-          line + map.html + earlierMarks(keys, v.appearance.locale) + settingsOffer + beside + (history && map.speedless && !beside ?
+          line + map.html + settingsOffer + earlierMarks(keys, v.appearance.locale) + beside + (history && map.speedless && !beside ?
           `<p class="te-muted te-map-waiting" data-role="te-history-note">${html(history)}</p>` : ''),
         lower: settingsOffer && !v.modelKey && !map.wireframe ? '' : lower, labels: '', showsFailed: true,
         overridesEffortPreview: comparison !== undefined,
         heading: pageHeading(c, v, map.wireframe ? words.view3D : undefined),
-        header: marker => `${note ? `<small class="te-entry-note" data-role="te-entry-note">${html(note)}</small>` : ''}<span class="te-map-header">${map.legend ? `<small>${map.legend}</small>` : ''}${counter}</span>${marker}`,
+        header: marker => `${note ? `<small class="te-entry-note" data-role="te-entry-note">${html(note)}</small>` : ''}<span class="te-map-header"${map.speedless && unscoredCount ? ' data-no-speed' : ''}>${map.legend ? `<small>${map.legend}</small>` : ''}${counter}</span>${marker}`,
       };
     },
     onReselect() { wireframe = !wireframe; },

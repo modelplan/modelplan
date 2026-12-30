@@ -376,8 +376,9 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
       lastObservedAt: at(-5 - index), totalTokens: 4000 - index * 1000 }));
   } else if (['models-nine', 'models-five', 'models-current-high', 'models-close', 'models-unlisted', 'models-capped', 'models-provisional', 'models-recommended',
     'models-empty-range', 'models-unscored-range', 'models-no-chart', 'models-combined-reasons', 'models-wide-gain', 'models-no-speed',
-    'models-pending'].includes(scenario)) {
-    const used = scenario === 'models-nine' ? 9 : 5;
+    'models-pending', 'models-undrawn-overflow', 'models-earlier-scores-many', 'models-no-speed-unscored'].includes(scenario)) {
+    const crowded = ['models-undrawn-overflow', 'models-earlier-scores-many', 'models-no-speed-unscored'].includes(scenario);
+    const used = scenario === 'models-no-speed-unscored' ? 18 : scenario === 'models-nine' || crowded ? 9 : 5;
     const catalog = Array.from({ length: used + 6 }, (_, index) => {
       const ability = scenario === 'models-close' && index === 1 ? 10.5 : 10 + index * 5;
       const cost = 1 + index;
@@ -406,6 +407,16 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     if (scenario === 'models-pending') {
       Object.assign(catalog[0], { name: 'Astra 6.2', efforts: [], recommended: '' });
       catalog[1].name = 'Astra 6.3';
+    }
+    if (crowded) {
+      const names = scenario === 'models-undrawn-overflow' ?
+        ['Astra 6.2', 'Sol 6.1', 'Aurora Frontier Research Preview Extended 2026', 'Experimental Deep Reasoning 6.2', 'Nova', 'Orion'] :
+        ['Astra 6.2', 'Sol 6.1', 'Nova 5.2', 'Orion 4.1', 'Aurora'];
+      names.forEach((name, i) => Object.assign(catalog[i], { name, efforts: [], recommended: '' }));
+      if (scenario === 'models-no-speed-unscored') {
+        for (const model of catalog.slice(5, 10)) Object.assign(model, { efforts: [], recommended: '' });
+        for (const effort of catalog[10].efforts) effort.time = null;
+      }
     }
     if (scenario === 'models-nine') catalog.at(-1).efforts.find(level => level.star).ability = 1;
     if (scenario === 'models-combined-reasons') {
@@ -607,10 +618,10 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
   return withQuotaDisplay(data);
 }
 
-// #4136: the Quota capture sends this function to WKWebView. Playwright runs it directly.
+// The native capture sends this function to WKWebView. Playwright runs it directly.
 // The Deck wire omits lineage and former scores. Exercise the actual page renderer with a
-// publication fixture inside the live Deck for these two captures, as in the page unit tests.
-export async function modelsScoreScene({ data, state, locale, now }) {
+// publication fixture inside the live Deck for these captures, as in the page unit tests.
+export async function modelsScoreScene({ data, state, locale, now, threeD = false }) {
   const { deckModel } = await import('/src/deck-model.js');
   const { createModelsPage } = await import('/src/skins/te/pages/models.js');
   const { fitModelsHeader } = await import('/src/skins/te/models-entry.js');
@@ -620,18 +631,29 @@ export async function modelsScoreScene({ data, state, locale, now }) {
     Object.assign(old, { lineageId: 'astra', lineageStatus: 'older' });
     Object.assign(newer, { lineageId: 'astra', lineageStatus: 'current' });
   } else {
-    publication.formerScores = { [old.id]: { benchmarkVersion: 'v1', asOf: '2026-10-01',
-      efforts: [{ effort: 'high', ability: 41 }] } };
+    const scores = state === 'earlier-scores-many' ? data.details.publishedModels.slice(0, 4) : [old];
+    publication.formerScores = Object.fromEntries(scores.map(({ id }) => [id, {
+      benchmarkVersion: 'v1', asOf: '2026-10-01', efforts: [{ effort: 'high', ability: 41 }],
+    }]));
+  }
+  const historyOffer = state === 'earlier-score-history-offer';
+  if (historyOffer) {
+    data.history.coverage = 'unavailable';
+    data.history.subscriptions = [];
+    data.history.providerHistory = [{ tool: data.projection.rows[0].id, availability: 'consent_required' }];
   }
   const model = deckModel(data, now);
   const rows = model.quota(false, 'all').rows;
   const range = '30d';
-  const selection = model.models({ rows, now, range, all: true, currentDay: true, onModels: true,
+  const selected = historyOffer ? rows[0] : undefined;
+  const selection = model.models({ rows: selected ? [selected] : rows, now, range, all: !selected, currentDay: true, onModels: true,
     showAll: false, entering: false, previousUnused: false, modelID: old.id, pickedModelID: old.id });
   const appearance = { locale };
   const c = { ...selection, appearance, screenPage: 3, preview: null, range, detected: [],
-    showAllModels: false, text: () => locale === 'en' ? 'All' : '全部' };
-  const view = createModelsPage().render(c, { ...selection, model, rows, now, range, appearance,
+    showAllModels: false, local: name => name[locale === 'en' ? 'en' : 'zh'], text: () => locale === 'en' ? 'All' : '全部' };
+  const page = createModelsPage();
+  if (threeD) page.onReselect();
+  const view = page.render(c, { ...selection, model, rows, selected, now, range, appearance,
     preview: null, modelKey: selection.models.find(key => key.model.id === old.id) });
   const top = document.querySelector('.te-top');
   const title = top.querySelector('.te-screen-title');
@@ -641,6 +663,7 @@ export async function modelsScoreScene({ data, state, locale, now }) {
   top.replaceChildren(title);
   top.insertAdjacentHTML('beforeend', view.top);
   document.querySelector('.te-lower').innerHTML = view.lower;
+  await document.fonts.ready;
   fitModelsHeader(top);
   return true;
 }
@@ -710,7 +733,7 @@ export function verifyQuotaComparison() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv[2] === 'models-score-scene') {
-    process.stdout.write('return await (' + modelsScoreScene + ')({ data, state, locale, now });');
+    process.stdout.write('return await (' + modelsScoreScene + ')({ data, state, locale, now, threeD });');
   } else if (process.argv[2] === 'quota-comparison-verifier') {
     process.stdout.write('(' + verifyQuotaComparison + ')()');
   } else {
