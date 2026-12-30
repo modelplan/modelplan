@@ -120,7 +120,8 @@ extension G1SettingsJourneys {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
                 } else if area == "quota-status" {
-                    for variant in ["quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets"] {
+                    for variant in ["quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets",
+                                    "quota-all-moment"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
                 } else if area == "quota-payg" {
@@ -313,6 +314,48 @@ extension G1SettingsJourneys {
           today.sessions = today.sessions.filter(session => session.subscriptionRef === subscriptionRef);
           today.sessionCount = today.sessions.length;
         }
+        return data;
+      }
+      // #4237: two subscriptions whose strip holds each fact of a chosen moment, in hours from now: Codex's week is used up
+      // until 30, the second subscription has peak hours from 36 to 42, its week is expected to run out at 60 and resets
+      // at 120, and after that nothing holds.
+      if (scene === 'quota-all-moment') {
+        rows.length = 2;
+        const hours = value => at(value * 60);
+        data.details.subscriptions = [];
+        data.details.resetEvents = data.projection.resetEvents = [];
+        data.history.subscriptions = data.history.subscriptions.slice(0, rows.length);
+        for (const [index, row] of rows.entries()) {
+          const account = row.accounts[0];
+          Object.assign(row, { state: 'fresh', reason: { code: 'ok', text: { en: 'Reading available', zh: '已有读数' } },
+            nextStep: null, expiresAt: null, stateAfterExpiry: null });
+          for (const key of ['activity', 'today', 'widgetRefill', 'refreshNotBefore', 'resetCards']) delete account[key];
+          delete row.refreshNotBefore;
+          account.credits = null;
+          Object.assign(account, { observedAt: at(-1), freshUntil: at(60), valueState: 'current', lastFailure: null });
+          account.windows = account.windows.slice(0, 2);
+          for (const window of account.windows) {
+            const weekly = window.role === 'weekly';
+            const reset = hours(!weekly ? 2 : index ? 120 : 30);
+            Object.assign(window, { remainingPercent: !weekly ? 75 : index ? 40 : 0, observedAt: at(-1), current: true,
+              resetsAt: reset, validUntil: reset, displayUntil: reset });
+            delete window.expiresAt;
+          }
+          const week = account.windows.find(window => window.role === 'weekly');
+          const state = index ? 'runs_out' : 'used_up';
+          const display = account.quotaDisplay[0];
+          Object.assign(display, { state, limitingWindowId: week.id, tightestWindowId: week.id,
+            cells: account.windows.map(window => ({ windowId: window.id })),
+            windows: account.windows.map(window => ({ id: window.id, state: window === week ? state : 'normal',
+              ...(window === week && index ? { runsOutAt: hours(60) } : {}) })) });
+          account.quotaDisplay = [display];
+          if (index) data.details.forecasts = data.projection.forecasts = [{ source: row.id,
+            subscriptionRef: account.subscriptionRef, windowId: week.id, observedAt: at(-1), runsOutAt: hours(60),
+            pace: 'tight', basis: 'recent-rate' }];
+        }
+        data.details.peaks = [{ rowId: rows[1].id, status: 'published', startsAt: hours(36), endsAt: hours(42) }];
+        data.subscriptions = rows.map(row => ({ subscriptionRef: row.accounts[0].subscriptionRef,
+          accounts: [{ tool: row.id, account: row.accounts[0] }] }));
         return data;
       }
       const countedUsed = scene === 'quota-counted-used';
@@ -665,6 +708,9 @@ extension G1SettingsJourneys {
         if dateReset {
             coordinator.rangeState = CockpitRangeState()
             coordinator.rangeState?.select(area == "date-reset-today-30d" ? .thirtyDays : .sevenDays)
+        } else if area == "quota-all-moment" {
+            coordinator.rangeState = CockpitRangeState()
+            coordinator.rangeState?.select(.sevenDays)
         } else if area.hasPrefix("30d-") {
             coordinator.rangeState = CockpitRangeState()
             coordinator.rangeState?.select(.thirtyDays)
@@ -854,6 +900,34 @@ extension G1SettingsJourneys {
             let count = fixture.projection.rows.count
             try await waitDOM("document.querySelectorAll('.te-quota-home-row').length === \(count)")
             images.append(try await image(area))
+        case "quota-all-moment":
+            // #4237: Shift and the right arrow move the chosen moment along the strip, three hours a press.
+            let tape = "document.querySelector('[data-role=quota-tape]')"
+            let line = "document.querySelector('.te-quota-conclusion')"
+            let english = locale == "en-US"
+            try await g1Wait("7-day range lever") { mount.lastFrame?.sliderPosition == 1 }
+            try await waitDOM("document.querySelectorAll('.te-quota-home-row').length === 2 && !!\(tape)")
+            window.makeFirstResponder(web)
+            _ = try await web.evaluateJavaScript("\(tape).focus()")
+            var pressed = 0
+            for (name, hours, fact) in [("used", 18, english ? "used up, resets" : "已用完"),
+                                        ("peak", 39, english ? "peak hours" : "高峰时段"),
+                                        ("expected", 75, english ? "likely used up" : "预计"),
+                                        ("plain", 144, "")] {
+                for _ in pressed..<hours / 3 {
+                    let arrow = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
+                        modifierFlags: [.shift, .function, .numericPad], timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: window.windowNumber, context: nil, characters: "\u{F703}",
+                        charactersIgnoringModifiers: "\u{F703}", isARepeat: false, keyCode: 124))
+                    web.keyDown(with: arrow)
+                }
+                pressed = hours / 3
+                let shown = fact.isEmpty
+                    ? "!\(line).querySelector('[data-role=tape-state]') && !\(line).title.includes('·')"
+                    : "\(line).title.includes('\(fact)')"
+                try await waitDOM("Math.abs(parseFloat(\(tape).querySelector('[data-role=tape-handle]').style.left) - \(hours)/1.68) < 0.5 && \(shown)")
+                images.append(try await image("quota-moment-" + name))
+            }
         case "rows-top", "rows-long-plan", "rows-old", "rows-failed", "rows-reading":
             try await press("key-sub-1")
             let list = "document.querySelector('[data-role=quota-home-window-scroll]')"
