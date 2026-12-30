@@ -22,6 +22,8 @@ private let zaiScope = "zai.account_usage.api_key"
     func useFound(_ provider: ReaderKeyProvider, region: ReaderKeyRegion?) async -> ReaderKeyReply { .init(outcome: .failed, status: state) }
     func offersFoundKey(_ provider: ReaderKeyProvider) -> Bool { found }
     func leavesKeyToSignedApp(_ provider: ReaderKeyProvider) -> Bool { signedAppKeeps }
+    var unconfirmed = false
+    func leavesSaveUnconfirmed(_ provider: ReaderKeyProvider) -> Bool { unconfirmed }
     var refused = false
     func savedKeyRefused(_ provider: ReaderKeyProvider) -> Bool { refused }
     func allowReading(_ provider: ReaderKeyProvider) async -> Bool { false }
@@ -280,6 +282,10 @@ private actor KeyEngine: EngineClient {
         keys.found = true
         XCTAssertTrue(try XCTUnwrap(try zcodeRow(manager)["actions"] as? [String]).contains("key"))
         keys.found = false
+        // #4292: an unconfirmed Save has the key step too, where both keys can be removed.
+        keys.unconfirmed = true
+        XCTAssertTrue(try XCTUnwrap(try zcodeRow(manager)["actions"] as? [String]).contains("key"))
+        keys.unconfirmed = false
         let signedAppLines = [ReaderKeyStatus.keptBySignedAppLine.english, ReaderKeyStatus.keptBySignedAppLine.chinese]
         XCTAssertFalse(signedAppLines.contains(try XCTUnwrap(try zcodeRow(manager)["reasonLabel"] as? String)))
         keys.signedAppKeeps = true

@@ -382,7 +382,8 @@ import ModelPlanWire
                     if (status == "waiting" || status == "stopped" || (!firstRun && !attached)) && !mayRead &&
                         (firstRun ? asked != nil : local) && removal != .cleanupPending { actions.append("allow") }
                     let foundKey = ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.offersFoundKey($0) == true } ?? false
-                    if key && (removed || foundKey || !admitted.contains(where: { $0.route == .apiKeyApi }) || fixCause == "key_missing" || fixCause == "file_linked" || keyRefused) {
+                    let unconfirmedKey = ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.leavesSaveUnconfirmed($0) == true } ?? false
+                    if key && (removed || foundKey || unconfirmedKey || !admitted.contains(where: { $0.route == .apiKeyApi }) || fixCause == "key_missing" || fixCause == "file_linked" || keyRefused) {
                         actions.append("key")
                     }
                     if controller.undecidedHistoryScope(forTool: toolID) != nil { actions.append("history") }
@@ -855,7 +856,9 @@ import ModelPlanWire
     private func showKeyEntry(_ provider: ReaderKeyProvider, backend: any ReaderKeyBackend, refused: Bool, window: NSWindow) {
         let alert = NSAlert()
         alert.messageText = provider.title.value(language)
-        let reason = refused ? ReaderKeyStatus.refusedLine.value(language) : provider.help.value(language)
+        // Neither key of an unconfirmed Save is used, and only removing them lets the next one start (#4292).
+        let unconfirmed = backend.leavesSaveUnconfirmed(provider), removable = refused || unconfirmed
+        let reason = (unconfirmed ? ReaderKeyStatus.unconfirmedLine : refused ? ReaderKeyStatus.refusedLine : provider.help).value(language)
         alert.informativeText = reason + "\n\n" + storageDescription(backend.savesInKeychain)
         let stack = NSStackView()
         stack.orientation = .vertical
@@ -871,19 +874,19 @@ import ModelPlanWire
         }
         alert.accessoryView = stack
         alert.addButton(withTitle: refused ? text("Replace", "更换") : text("Test and add", "测试并接入"))
-        if refused { alert.addButton(withTitle: text("Remove", "移除")).keyEquivalent = "" }
+        if removable { alert.addButton(withTitle: text("Remove", "移除")).keyEquivalent = "" }
         alert.addButton(withTitle: text("Cancel", "取消")).keyEquivalent = "\u{1b}"
         alert.window.initialFirstResponder = field
         alert.beginSheetModal(for: window) { [weak self, weak window] reply in
             let typed = field.stringValue
             field.stringValue = ""
-            if refused, reply == .alertSecondButtonReturn {
+            if removable, reply == .alertSecondButtonReturn {
                 Task { @MainActor in
                     guard let self, self.entry.readerKeys === backend, window?.isVisible == true else { return }
                     let key = ReaderKeyEntry(provider: provider, backend: backend)
                     await key.load()
-                    // Only the key the sheet was about: one that works again is left alone.
-                    if key.status.refused { await key.remove() }
+                    // Only the key the sheet was about: one that works again, or was confirmed since, is left alone.
+                    if key.status.refused || key.status.saveUnconfirmed { await key.remove() }
                     if let message = key.message, let window, window.isVisible {
                         let result = NSAlert()
                         result.messageText = message.value(self.language)

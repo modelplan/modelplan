@@ -5996,6 +5996,10 @@
           ],
           "type": "string"
         },
+        "savedGeneration": {
+          "minimum": 0,
+          "type": "integer"
+        },
         "schemaVersion": {
           "maximum": 1,
           "minimum": 1,

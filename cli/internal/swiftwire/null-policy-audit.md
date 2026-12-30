@@ -226,6 +226,7 @@ containers and failure ID retain their required-key checks.
 | InitializeParams.DoNotRead | forbidden | [types.go](../appserver/wire/types.go), client to engine only: omission means nothing is hidden in the app, so everything is read. The engine refuses an invalid list with `invalid_params`. |
 | RowsProjection.ResetEvents | forbidden | Omission means the source is unavailable; an empty array is known empty. Explicit null or a malformed array is rejected. |
 | ReaderKeyResult.Refused | forbidden | [readerkey.go](../appserver/readerkey.go), engine to client only: omission means the saved key is not known to be refused (or an engine that does not say), so the app shows no refusal. |
+| ReaderKeyResult.SavedGeneration | forbidden | [readerkey.go](../appserver/readerkey.go), engine to client only: omission means the record of the saved key cannot be read (or an engine that does not say), so the app keeps both keys of an unconfirmed save. |
 
 The output DTO implementations are generated together in
 [Generated.swift](../../../clients/swift/ModelPlanWire/Sources/ModelPlanWire/Generated.swift).

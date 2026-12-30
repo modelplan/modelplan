@@ -79,10 +79,10 @@ private final class MemoryItems: ReaderKeyItems, @unchecked Sendable {
         }
     }
     func marker(_ account: String) -> ReaderKeyMarker { lock.withLock { markers[account] ?? .plain } }
-    func stage(_ key: String, for account: String, previousRegion: String) -> OSStatus {
+    func stage(_ key: String, for account: String, over earlier: ReaderKeyEarlierRecord) -> OSStatus {
         guard !lock.withLock({ keys[account] != nil }) else { return errSecDuplicateItem }
         let status = write(key, for: account)
-        if status == errSecSuccess { lock.withLock { markers[account] = .pending(previousRegion) } }
+        if status == errSecSuccess { lock.withLock { markers[account] = .pending(earlier) } }
         return status
     }
     func mark(_ account: String, accepted: Bool) -> OSStatus {
@@ -104,7 +104,7 @@ private final class MemoryItems: ReaderKeyItems, @unchecked Sendable {
 /// The engine's side of `readerkey/*` for one provider (zai unless a test says another): a key in its file, or a record
 /// that the app has it.
 private actor VaultEngine: EngineClient {
-    enum Refusal { case none, refused, noAnswer, failedAfterCommit, lostAfterCommit, lostWithUnreadableRecord }
+    enum Refusal { case none, refused, noAnswer, failedAfterCommit, lostAfterCommit, lostWithUnreadableRecord, noAnswerWithUnreadableRecord, lostWithoutACount }
     private let store: EngineStore, journal: Journal, provider: WireReaderKeyProvider
     /// The provider each `readerkey/*` request named, in order.
     private(set) var askedFor: [WireReaderKeyProvider] = []
@@ -114,6 +114,10 @@ private actor VaultEngine: EngineClient {
     private(set) var recordedRegion: WireReaderKeyRegion?
     private var handed = false, refusal = Refusal.none
     private var recordUnavailable = false
+    /// The count of the last recorded save (`savedGeneration`); with `saysNoCount` an answer leaves it out.
+    private(set) var generation: UInt64
+    private var saysNoCount = false
+    func leaveOutTheCount(_ value: Bool) { saysNoCount = value }
     private var probe: (any CredentialAgent)?
     private(set) var readDuringSave: WireCredentialOutcome?
     func probeDuringSave(_ agent: any CredentialAgent) { probe = agent }
@@ -121,7 +125,8 @@ private actor VaultEngine: EngineClient {
     private var testOutcome = WireReaderKeyOutcome.ok
     private var calls = 0
     private let context = EngineDeliveryContext(sessionID: "synthetic-vault", floor: .init(storeEpoch: "synthetic-vault", generation: 1), revision: 1)
-    init(_ store: EngineStore, _ journal: Journal, provider: WireReaderKeyProvider = .zai, fileKey: String? = nil, inKeychain: Bool = false) {
+    init(_ store: EngineStore, _ journal: Journal, provider: WireReaderKeyProvider = .zai, fileKey: String? = nil, inKeychain: Bool = false, generation: UInt64? = nil) {
+        self.generation = generation ?? (fileKey != nil || inKeychain ? 1 : 0)
         self.store = store; self.journal = journal; self.provider = provider; self.fileKey = fileKey; self.inKeychain = inKeychain
     }
     func refuse(_ value: Refusal) { refusal = value }
@@ -166,15 +171,19 @@ private actor VaultEngine: EngineClient {
                     deadline: .now.advanced(by: .seconds(5)), userAction: nil, confirmConsent: { true }))
                 readDuringSave = read.outcome
             }
-            if refusal == .noAnswer { throw EngineClientError.interrupted(.connectionLost) }
+            if refusal == .noAnswer || refusal == .noAnswerWithUnreadableRecord {
+                recordUnavailable = refusal == .noAnswerWithUnreadableRecord
+                throw EngineClientError.interrupted(.connectionLost)
+            }
             outcome = refusal == .none ? .saved : .failed
-            if refusal != .refused { fileKey = nil; inKeychain = true; if method == .kept { recordedRegion = params.region } }
-            if refusal == .lostAfterCommit || refusal == .lostWithUnreadableRecord {
+            if refusal != .refused { fileKey = nil; inKeychain = true; if method == .kept { recordedRegion = params.region; generation += 1 } }
+            if refusal == .lostWithoutACount { saysNoCount = true }
+            if refusal == .lostAfterCommit || refusal == .lostWithUnreadableRecord || refusal == .lostWithoutACount {
                 recordUnavailable = refusal == .lostWithUnreadableRecord
                 throw EngineClientError.interrupted(.connectionLost)
             }
         }
-        if method == .set { fileKey = params.key; inKeychain = false; outcome = .saved }
+        if method == .set { fileKey = params.key; inKeychain = false; generation += 1; outcome = .saved }
         if method == .remove {
             fileKey = nil; inKeychain = false; outcome = .removed
         }
@@ -185,7 +194,7 @@ private actor VaultEngine: EngineClient {
         }
         let present = own && (fileKey != nil || inKeychain)
         let value = try WireReaderKeyResult(schemaVersion: 1, provider: params.provider, region: present ? (recordedRegion ?? .global) : .none, present: present,
-                                            inKeychain: own && inKeychain, otherKeyFound: false, outcome: outcome)
+                                            inKeychain: own && inKeychain, otherKeyFound: false, savedGeneration: saysNoCount ? nil : present ? generation : 0, outcome: outcome)
         await store.consume(.response(requestID: id, .readerKey(.init(envelope: try envelope(value), delivery: context))))
         return .init(requestID: id)
     }
@@ -581,12 +590,16 @@ private actor VaultEngine: EngineClient {
     // MARK: an end during a save or a removal
 
     /// The next launch over the state an earlier one left.
-    private func relaunch(_ s: Setup, region: WireReaderKeyRegion? = nil) async -> Setup {
+    private func relaunch(_ s: Setup, region: WireReaderKeyRegion? = nil, generation: UInt64? = nil) async -> Setup {
         let store = EngineStore()
-        let engine = VaultEngine(store, s.journal, fileKey: await s.engine.fileKey, inKeychain: await s.engine.inKeychain)
+        let recorded = await s.engine.generation
+        let engine = VaultEngine(store, s.journal, fileKey: await s.engine.fileKey, inKeychain: await s.engine.inKeychain,
+                                 generation: generation ?? recorded)
         if let region {
             await engine.setRecordedRegion(region)
             await engine.setConsent(.denied)
+        } else if let saved = await s.engine.recordedRegion {
+            await engine.setRecordedRegion(saved)
         }
         let vault = ReaderKeyVault(items: s.items, keepsKeys: true)
         let backend = AppServerReaderKeyBackend(client: engine, store: store, vault: vault,
@@ -737,13 +750,13 @@ private actor VaultEngine: EngineClient {
                 let free = old == spare ? "zai" : spare
                 _ = s.items.write(keyB, for: old)
                 let kept = await s.vault.keep(keyA, for: "zai", replacesUnreadable: true,
-                                              previousRegion: "global", mayReadEarlier: { false })
+                                              over: .generation(1), mayReadEarlier: { false })
                 XCTAssertEqual(kept?.written, free)
                 XCTAssertEqual(s.items.key(old), keyB)
                 XCTAssertEqual(s.items.key(free), keyA)
                 let pending = await agent(s).handle(try operation())
                 XCTAssertNil(pending.accessToken)
-                let next = await relaunch(s, region: committed ? .china : .global)
+                let next = await relaunch(s, region: committed ? .china : .global, generation: committed ? 2 : 1)
                 let status = await next.backend.status(.zai)
                 XCTAssertEqual(status.region, committed ? .china : .global)
                 XCTAssertEqual(next.items.key(old), committed ? nil : keyB)
@@ -837,12 +850,12 @@ private actor VaultEngine: EngineClient {
         let refused = await s.backend.set(.zai, key: "two words", region: .global)
         XCTAssertEqual(refused.outcome, .notAccepted)
     }
-    private func saveEntry(_ s: Setup, refusal: VaultEngine.Refusal) async -> ReaderKeyEntry {
+    private func saveEntry(_ s: Setup, refusal: VaultEngine.Refusal, region: ReaderKeyRegion = .china) async -> ReaderKeyEntry {
         await s.engine.setConsent(.denied)
         await s.engine.refuse(refusal)
         let entry = ReaderKeyEntry(provider: .zai, backend: s.backend)
         await entry.load()
-        entry.region = .china
+        entry.region = region
         entry.setTyped(keyA)
         await entry.save()
         return entry
@@ -863,10 +876,10 @@ private actor VaultEngine: EngineClient {
     }
 
     func testLostSaveReplyReportsTheRecoveredKey() async {
-        for committed in [false, true] {
+        for (committed, region) in [(false, .global), (true, .global), (false, .china), (true, .china)] as [(Bool, ReaderKeyRegion)] {
             let s = setup(item: keyB, inKeychain: true)
-            let entry = await saveEntry(s, refusal: committed ? .lostAfterCommit : .noAnswer)
-            XCTAssertEqual(entry.status.region, committed ? .china : .global)
+            let entry = await saveEntry(s, refusal: committed ? .lostAfterCommit : .noAnswer, region: region)
+            XCTAssertEqual(entry.status.region, committed ? region : .global)
             XCTAssertEqual(entry.message, committed
                 ? SettingsText("Key saved on this Mac.", "密钥已保存在本机。")
                 : SettingsText("The new key was not saved. The earlier key is unchanged.", "新密钥未保存，原密钥未改动。"))
@@ -888,6 +901,121 @@ private actor VaultEngine: EngineClient {
         let held = await s.vault.read("zai")
         XCTAssertEqual(held, .unreadable(.interactionRequired))
         XCTAssertEqual(s.items.readAccounts, [spare])
+    }
+
+    /// #4292: the reply to a Save is lost. The engine's record alone decides which key stays, at once and after a restart.
+    func testALostReplyEndsAsTheEngineRecordedIt() async {
+        // Whether the engine took the save, and whether the status request after it is answered.
+        let losses: [(VaultEngine.Refusal, Bool, Bool)] = [
+            (.lostAfterCommit, true, true), (.noAnswer, false, true),
+            (.lostWithUnreadableRecord, true, false), (.noAnswerWithUnreadableRecord, false, false)]
+        for first in [false, true] {
+            for region in ReaderKeyRegion.allCases {
+                for (loss, taken, answered) in losses {
+                    let name = "first \(first), \(region), \(loss)"
+                    let s = setup(item: first ? nil : keyB, inKeychain: !first)
+                    await s.engine.refuse(loss)
+                    let reply = await s.backend.set(.zai, key: keyA, region: region)
+                    if answered {
+                        XCTAssertEqual(reply.outcome, taken ? .saved : .failed, name)
+                        let failure: ReaderKeyReply.SaveFailure? = taken ? nil : .notSaved(earlierKeyKept: !first)
+                        XCTAssertEqual(reply.saveFailure, failure, name)
+                        await checkEnd(s, first: first, region: region, taken: taken, name)
+                    } else {
+                        XCTAssertEqual(reply.outcome, .failed, name)
+                        XCTAssertEqual(reply.saveFailure, .unconfirmed, name)
+                        XCTAssertTrue(s.items.key("zai") == (first ? keyA : keyB), name)
+                        XCTAssertTrue(s.items.key(spare) == (first ? nil : keyA), name)
+                    }
+                    await checkEnd(await relaunch(s), first: first, region: region, taken: taken, name + ", restarted")
+                }
+            }
+        }
+    }
+    /// Where a save ends. A first one that was not recorded leaves its key to use or remove.
+    private func checkEnd(_ s: Setup, first: Bool, region: ReaderKeyRegion, taken: Bool, _ name: String) async {
+        let status = await s.backend.status(.zai), held = await s.vault.read("zai")
+        let endRegion: ReaderKeyRegion? = taken ? region : first ? nil : .global
+        let firstName: String? = first ? keyA : taken ? nil : keyB, secondName: String? = !first && taken ? keyA : nil
+        XCTAssertFalse(status.saveUnconfirmed, name)
+        XCTAssertEqual(status.inKeychain, taken || !first, name)
+        XCTAssertEqual(status.foundInKeychain, first && !taken, name)
+        XCTAssertEqual(status.region, endRegion, name)
+        XCTAssertTrue(held == .key(taken || first ? keyA : keyB), name)
+        XCTAssertTrue(s.items.key("zai") == firstName, name)
+        XCTAssertTrue(s.items.key(spare) == secondName, name)
+    }
+
+    /// The status is answered without a count: both keys stay, no other paste starts, and the count decides once it is there.
+    func testAnAnswerWithoutACountKeepsBothKeysUnconfirmed() async throws {
+        for ending in ["count", "restart", "remove"] {
+            let s = setup(item: keyB, inKeychain: true)
+            await s.engine.refuse(.lostWithoutACount)
+            let reply = await s.backend.set(.zai, key: keyA, region: .global)
+            XCTAssertEqual(reply.saveFailure, .unconfirmed)
+            XCTAssertTrue(reply.status.saveUnconfirmed); XCTAssertTrue(reply.status.hasKey)
+            XCTAssertTrue(s.backend.leavesSaveUnconfirmed(.zai)); XCTAssertFalse(s.backend.offersFoundKey(.zai))
+            let read = await agent(s).handle(try operation())
+            XCTAssertNil(read.accessToken)
+            await s.engine.refuse(.none)
+            let next = await s.backend.set(.zai, key: "fake-vault-key-cccc", region: .global)
+            XCTAssertEqual(next.outcome, .failed); XCTAssertEqual(next.saveFailure, .earlierUnconfirmed)
+            XCTAssertTrue(s.items.key("zai") == keyB); XCTAssertTrue(s.items.key(spare) == keyA)
+            switch ending {
+            case "count":
+                await s.engine.leaveOutTheCount(false)
+                await checkEnd(s, first: false, region: .global, taken: true, ending)
+                XCTAssertFalse(s.backend.leavesSaveUnconfirmed(.zai))
+            case "restart":
+                await checkEnd(await relaunch(s), first: false, region: .global, taken: true, ending)
+            default:
+                let removed = await s.backend.remove(.zai)
+                XCTAssertEqual(removed.outcome, .removed)
+                XCTAssertFalse(s.backend.leavesSaveUnconfirmed(.zai))
+                XCTAssertNil(s.items.key("zai")); XCTAssertNil(s.items.key(spare))
+            }
+        }
+    }
+
+    /// A pair that an app of before #4292 left names only the earlier region. The same region proves nothing.
+    func testAPairMarkedWithARegionIsDecidedOnlyByAnotherRegion() async {
+        for region in [WireReaderKeyRegion.global, .china] {
+            let s = setup(item: keyB, inKeychain: true)
+            _ = await s.vault.keep(keyA, for: "zai", replacesUnreadable: true, over: .region("global"))
+            let next = await relaunch(s, region: region)
+            let status = await next.backend.status(.zai), other = region == .china
+            XCTAssertEqual(status.saveUnconfirmed, !other)
+            XCTAssertTrue(next.items.key("zai") == (other ? nil : keyB))
+            XCTAssertTrue(next.items.key(spare) == keyA)
+        }
+    }
+
+    func testTheEarlierRecordDecidesOnlyWhatItCanTell() {
+        func now(_ generation: UInt64?, _ inKeychain: Bool = true, _ region: String = "global") -> ReaderKeyRecord {
+            .init(inKeychain: inKeychain, region: region, generation: generation)
+        }
+        let counted = ReaderKeyEarlierRecord(now(4))
+        XCTAssertEqual(counted, .generation(4))
+        XCTAssertEqual(counted.replaced(by: now(4)), false)
+        XCTAssertEqual(counted.replaced(by: now(5)), true)
+        XCTAssertEqual(counted.replaced(by: now(0, false)), false, "the engine has no Keychain record at all")
+        XCTAssertNil(counted.replaced(by: now(nil)))
+        XCTAssertNil(counted.replaced(by: now(0)), "an older command line dropped the count")
+        XCTAssertEqual(ReaderKeyEarlierRecord(now(0)).replaced(by: now(0)), false)
+        XCTAssertEqual(ReaderKeyEarlierRecord(now(0)).replaced(by: now(1)), true)
+        XCTAssertEqual(ReaderKeyEarlierRecord(now(nil)), .unknown)
+        XCTAssertNil(ReaderKeyEarlierRecord.unknown.replaced(by: now(5)))
+        XCTAssertNil(ReaderKeyEarlierRecord.region("global").replaced(by: now(5)))
+        XCTAssertEqual(ReaderKeyEarlierRecord.region("global").replaced(by: now(5, true, "china")), true)
+    }
+
+    func testTheKeychainCommentRoundTripsAndAnOlderAppSeesNoRegionInIt() {
+        for marker in [.plain, .accepted, .pending(.generation(7)), .pending(.region("china")), .pending(.unknown)] as [ReaderKeyMarker] {
+            XCTAssertEqual(ReaderKeyMarker(comment: marker.comment), marker)
+        }
+        XCTAssertEqual(ReaderKeyMarker(comment: nil), .plain)
+        XCTAssertEqual(ReaderKeyMarker(comment: "pending:global"), .pending(.region("global")))
+        XCTAssertFalse(ReaderKeyMarker.pending(.generation(7)).comment.hasPrefix("pending:"))
     }
 
     func testFailedCheckDistinguishesTestFromSave() async {

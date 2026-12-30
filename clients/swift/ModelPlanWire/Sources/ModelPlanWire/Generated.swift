@@ -8486,6 +8486,7 @@ public struct WireReaderKeyResult: Codable, Sendable {
     public let `inKeychain`: Bool
     public let `otherKeyFound`: Bool
     public let `refused`: Bool?
+    public let `savedGeneration`: UInt64?
     public let `outcome`: WireReaderKeyOutcome
     private enum CodingKeys: String, CodingKey {
         case `schemaVersion`
@@ -8495,9 +8496,10 @@ public struct WireReaderKeyResult: Codable, Sendable {
         case `inKeychain`
         case `otherKeyFound`
         case `refused`
+        case `savedGeneration`
         case `outcome`
     }
-    public init(`schemaVersion`: Int, `provider`: WireReaderKeyProvider, `region`: WireReaderKeyRegion, `present`: Bool, `inKeychain`: Bool, `otherKeyFound`: Bool, `refused`: Bool? = nil, `outcome`: WireReaderKeyOutcome) throws {
+    public init(`schemaVersion`: Int, `provider`: WireReaderKeyProvider, `region`: WireReaderKeyRegion, `present`: Bool, `inKeychain`: Bool, `otherKeyFound`: Bool, `refused`: Bool? = nil, `savedGeneration`: UInt64? = nil, `outcome`: WireReaderKeyOutcome) throws {
         self.`schemaVersion` = `schemaVersion`
         self.`provider` = `provider`
         self.`region` = `region`
@@ -8505,6 +8507,7 @@ public struct WireReaderKeyResult: Codable, Sendable {
         self.`inKeychain` = `inKeychain`
         self.`otherKeyFound` = `otherKeyFound`
         self.`refused` = `refused`
+        self.`savedGeneration` = `savedGeneration`
         self.`outcome` = `outcome`
         try validate()
     }
@@ -8518,6 +8521,8 @@ public struct WireReaderKeyResult: Codable, Sendable {
         self.`otherKeyFound` = try c.decode(Bool.self, forKey: .`otherKeyFound`)
         if c.contains(.`refused`), try c.decodeNil(forKey: .`refused`) { throw WireDecodeError.invalidIdentity }
         self.`refused` = try? c.decodeIfPresent(Bool.self, forKey: .`refused`)
+        if c.contains(.`savedGeneration`), try c.decodeNil(forKey: .`savedGeneration`) { throw WireDecodeError.invalidIdentity }
+        self.`savedGeneration` = try? c.decodeIfPresent(UInt64.self, forKey: .`savedGeneration`)
         self.`outcome` = try c.decode(WireReaderKeyOutcome.self, forKey: .`outcome`)
         try validate()
     }
@@ -8531,6 +8536,7 @@ public struct WireReaderKeyResult: Codable, Sendable {
         try c.encode(`inKeychain`, forKey: .`inKeychain`)
         try c.encode(`otherKeyFound`, forKey: .`otherKeyFound`)
         try c.encodeIfPresent(`refused`, forKey: .`refused`)
+        try c.encodeIfPresent(`savedGeneration`, forKey: .`savedGeneration`)
         try c.encode(`outcome`, forKey: .`outcome`)
     }
     private func validate() throws {

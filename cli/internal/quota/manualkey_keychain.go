@@ -20,12 +20,6 @@ import (
 // because its next step is to paste the key again, never to allow reading ZCode's item.
 const manualKeychainCode = "keychain_not_found"
 
-// ManualKeyInKeychain: the key pasted for provider is held by the app, not by the file.
-func ManualKeyInKeychain(dir, provider string) bool {
-	k, ok := loadManualKey(dir, provider)
-	return ok && k.Keychain
-}
-
 // ManualKeyNeedsApp: the pasted key can only be read while the app runs the engine. The command
 // line alone leaves that provider to the app: no request, no budget, no change to its reading. The
 // selected ZCode sign-in never reads the pasted key, so it goes on.
@@ -77,7 +71,7 @@ func manualKeyChanged(dir, provider string, before, after ManualKey, generation 
 	if before.Keychain || after.Keychain {
 		return before.Region != after.Region || manualKeyGenerations(dir)[provider] != generation
 	}
-	return before != after
+	return before.Key != after.Key || before.Region != after.Region
 }
 
 // manualKeyMovable: the live consent choice names the key's own scope and allows it. An undecided
@@ -134,7 +128,7 @@ func dropMovedManualKey(dir, provider string, moved [sha256.Size]byte) error {
 	if !ok || k.Keychain || k.Digest() != moved {
 		return errors.New("manual key changed")
 	}
-	keys[provider] = ManualKey{Region: k.Region, Keychain: true}
+	keys[provider] = ManualKey{Region: k.Region, Keychain: true, Generation: k.Generation}
 	return writeManualKeys(dir, keys)
 }
 

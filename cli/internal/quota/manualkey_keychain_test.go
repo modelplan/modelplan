@@ -15,6 +15,13 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 )
 
+// ManualKeyInKeychain and ManualKeyRegion name one fact of the saved entry in the tests of this package.
+func ManualKeyInKeychain(dir, provider string) bool {
+	return ReadManualKeyRecord(dir, provider).InKeychain
+}
+
+func ManualKeyRegion(dir, provider string) string { return ReadManualKeyRecord(dir, provider).Region }
+
 // appKeychain stands in for the app's side of the read: an in-memory item and one outcome word.
 type appKeychain struct {
 	key, status string
@@ -465,6 +472,137 @@ func TestARefusedKeychainRecordKeepsTheEarlierEntry(t *testing.T) {
 				t.Fatalf("the next attempt is recorded: %v", err)
 			}
 		})
+	}
+}
+
+// The app compares this count when the reply to a save was lost (#4292). It changes with every save the file
+// recorded, also of the same region, and with nothing else: the counter beside it moves before the file is written.
+func TestSavedGenerationChangesExactlyWithARecordedSave(t *testing.T) {
+	isolateHome(t)
+	dir := t.TempDir()
+	generation := func() uint64 {
+		t.Helper()
+		record := ReadManualKeyRecord(dir, "zai")
+		if record.Generation == nil {
+			t.Fatal("a readable record has no count")
+		}
+		return *record.Generation
+	}
+	save := func(region string) error { return KeepManualKeyInKeychain(dir, "zai", region) }
+	// A directory in the place of a file makes its write fail, for any user.
+	block := func(path string) (unblock func()) {
+		t.Helper()
+		kept, err := os.ReadFile(path)
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if os.RemoveAll(path) != nil || os.MkdirAll(filepath.Join(path, "blocker"), 0o700) != nil {
+			t.Fatal("not blocked")
+		}
+		return func() {
+			if os.RemoveAll(path) != nil || kept != nil && os.WriteFile(path, kept, 0o600) != nil {
+				t.Fatal("not unblocked")
+			}
+		}
+	}
+	if generation() != 0 {
+		t.Fatal("no entry has no count")
+	}
+	seen := map[uint64]bool{0: true}
+	for step, region := range []string{"global", "global", "china", "china"} {
+		if err := save(region); err != nil {
+			t.Fatal(err)
+		}
+		if now := generation(); seen[now] {
+			t.Fatalf("save %d repeats the count %d", step, now)
+		} else {
+			seen[now] = true
+		}
+	}
+
+	before, counter := generation(), manualKeyGenerations(dir)["zai"]
+	unblock := block(manualKeyProvidersPath(dir))
+	if save("china") == nil {
+		t.Fatal("the write failure was not exercised")
+	}
+	if manualKeyGenerations(dir)["zai"] == counter {
+		t.Fatal("the counter did not move, so this proves nothing")
+	}
+	if generation() != before {
+		t.Fatal("a save the file did not record changed its count")
+	}
+	unblock()
+
+	// The entry is written, and only the count of failed first reads could not be reset.
+	unblock = block(firstReadPath(dir, "zai"))
+	if save("china") == nil {
+		t.Fatal("the failure after the write was not exercised")
+	}
+	if generation() == before {
+		t.Fatal("a recorded save kept the count because its answer was a failure")
+	}
+	unblock()
+
+	// Without its counter file the next save still differs from the one before.
+	for range 2 {
+		before = generation()
+		if err := os.Remove(manualKeyGenerationPath(dir)); err != nil {
+			t.Fatal(err)
+		}
+		if err := save("china"); err != nil {
+			t.Fatal(err)
+		}
+		if generation() == before {
+			t.Fatal("the count repeats after the counter was lost")
+		}
+	}
+
+	if err := os.Chmod(ManualKeyPath(dir), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if record := ReadManualKeyRecord(dir, "zai"); record.Generation != nil {
+		t.Fatal("an unreadable record has a count")
+	}
+}
+
+// A move is no new save, and a save of another provider changes nothing here.
+func TestSavedGenerationStaysWithAMoveAndAnotherProvider(t *testing.T) {
+	isolateHome(t)
+	dir := t.TempDir()
+	if err := SetManualKey(dir, "zai", fakeZaiKey, "china"); err != nil {
+		t.Fatal(err)
+	}
+	before := *ReadManualKeyRecord(dir, "zai").Generation
+	moveKey(t, dir, "zai")
+	if err := KeepManualKeyInKeychain(dir, "opencodego", ""); err != nil {
+		t.Fatal(err)
+	}
+	if after := ReadManualKeyRecord(dir, "zai"); before == 0 || !after.InKeychain || *after.Generation != before {
+		t.Fatalf("count %d became %+v", before, after)
+	}
+}
+
+// A status right after a lost reply can arrive while the save still runs. It answers for the state after it.
+func TestTheRecordWaitsForASaveInProgress(t *testing.T) {
+	isolateHome(t)
+	dir := t.TempDir()
+	if err := KeepManualKeyInKeychain(dir, "zai", "global"); err != nil {
+		t.Fatal(err)
+	}
+	before := *ReadManualKeyRecord(dir, "zai").Generation
+	answer := make(chan ManualKeyRecord, 1)
+	manualKeyChangeHook = func() {
+		started := make(chan struct{})
+		go func() { close(started); answer <- ReadManualKeyRecord(dir, "zai") }()
+		<-started
+		time.Sleep(50 * time.Millisecond) // the reader is at the lock, or has wrongly answered already
+	}
+	t.Cleanup(func() { manualKeyChangeHook = nil })
+	if err := KeepManualKeyInKeychain(dir, "zai", "global"); err != nil {
+		t.Fatal(err)
+	}
+	if after := <-answer; after.Generation == nil || *after.Generation == before {
+		t.Fatal("the record of a save in progress was read as unchanged")
 	}
 }
 

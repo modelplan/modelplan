@@ -275,6 +275,15 @@ private let fakeKey = "fake-test-key-0001"
         await view.entry.refreshStatus()
         XCTAssertTrue(line()?.isHidden ?? true)
     }
+    /// #4292: the entry says that a Save is not confirmed, and only Remove goes on from there.
+    func testAnUnconfirmedSaveIsNamedAndCanBeRemoved() async {
+        for language in [SettingsLanguage.english, .chinese] {
+            let view = made(.zai, FakeKeyBackend(stored: .init(present: true, region: .global, inKeychain: true).unconfirmedSave()), language: language)
+            await view.entry.load()
+            XCTAssertEqual(find(view, "readerkey.zai.keychain", as: NSTextField.self)?.stringValue, ReaderKeyStatus.unconfirmedLine.value(language))
+            XCTAssertTrue(button(view, "remove").isEnabled); XCTAssertTrue(button(view, "usefound").isHidden)
+        }
+    }
     /// P2-54: a save ended before the engine recorded its key. The entry says so and offers use and removal.
     func testAKeyFoundInTheKeychainCanBeUsedOrRemoved() async {
         for language in [SettingsLanguage.english, .chinese] {
