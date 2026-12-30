@@ -193,7 +193,7 @@
     {
       "area": "entry-engine-dock-menu-application",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{EngineDockMenuApplication,TEGlanceMount}.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{EngineDockMenuApplication,EngineDockMenuApplication+Place,TEGlanceMount}.swift"
       ],
       "classes": {
         "app-integration": [
@@ -455,7 +455,7 @@
     {
       "area": "entry-static-dock-preview-host",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/StaticDockPreviewHost.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{StaticDockPreviewHost,DockPlaceButton}.swift"
       ],
       "classes": {
         "app-integration": [
@@ -472,6 +472,7 @@
           "H33DockPresenterTests",
           "HeldDockDropTests",
           "IgnitionEntryTests",
+          "IgnitionHoldEntryTests",
           "NormalEntryActivityTests",
           "PluginRingCloseMenuTests",
           "ProductionDockFactoryTests",
