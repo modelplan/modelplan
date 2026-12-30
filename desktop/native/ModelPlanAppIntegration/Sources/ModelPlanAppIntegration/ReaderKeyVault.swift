@@ -196,7 +196,7 @@ protocol ReaderKeyItems: Sendable {
     /// the new item. If marking fails, the pending pair blocks reads until recovery.
     private nonisolated static func accept(_ written: String, replacing old: String, in items: any ReaderKeyItems) -> Bool {
         guard items.mark(written, accepted: true) == errSecSuccess else { return false }
-        if gone(items.delete(old)) { _ = items.mark(written, accepted: false) }
+        _ = items.delete(old)
         return true
     }
 

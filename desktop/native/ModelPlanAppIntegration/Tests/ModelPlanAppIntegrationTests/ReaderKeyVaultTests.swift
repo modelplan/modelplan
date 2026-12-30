@@ -103,7 +103,7 @@ private final class MemoryItems: ReaderKeyItems, @unchecked Sendable {
 /// The engine's side of `readerkey/*` for one provider (zai unless a test says another): a key in its file, or a record
 /// that the app has it.
 private actor VaultEngine: EngineClient {
-    enum Refusal { case none, refused, noAnswer, movedElsewhere }
+    enum Refusal { case none, refused, noAnswer, failedAfterCommit }
     private let store: EngineStore, journal: Journal, provider: WireReaderKeyProvider
     /// The provider each `readerkey/*` request named, in order.
     private(set) var askedFor: [WireReaderKeyProvider] = []
@@ -515,7 +515,7 @@ private actor VaultEngine: EngineClient {
     }
     func testARefusedMoveKeepsTheItemWhenTheFileNoLongerHoldsTheKey() async {
         let s = setup(fileKey: keyA)
-        await s.engine.refuse(.movedElsewhere) // another session finished the same move first
+        await s.engine.refuse(.failedAfterCommit) // another session finished the same move first
         await s.backend.moveFileKeys()
         XCTAssertEqual(s.items.key("zai"), keyA, "the item is the only copy")
     }
@@ -878,6 +878,34 @@ private actor VaultEngine: EngineClient {
                 XCTAssertNil(s.items.key(old))
                 XCTAssertEqual(s.items.key(old == spare ? "zai" : spare), keyA)
             }
+        }
+    }
+    /// The engine wrote the new region before failing to reset the first-read counter.
+    func testFailedReplyAfterRegionChangeUsesOnlyTheNewKeyAcrossRestart() async throws {
+        for old in ["zai", spare] {
+            let s = setup(inKeychain: true)
+            let free = old == spare ? "zai" : spare
+            _ = s.items.write(keyB, for: old)
+            await s.engine.setConsent(.denied)
+            await s.engine.refuse(.failedAfterCommit)
+            let reply = await s.backend.set(.zai, key: keyA, region: .china)
+            XCTAssertEqual(reply.outcome, .saved)
+            XCTAssertTrue(reply.status.inKeychain)
+            XCTAssertEqual(reply.status.region, .china)
+            XCTAssertNil(s.items.key(old))
+            XCTAssertEqual(s.items.key(free), keyA)
+            XCTAssertEqual(s.items.readAccounts, [free])
+
+            await s.engine.setConsent(.allowed)
+            let read = await agent(s).handle(try operation())
+            XCTAssertEqual(read.accessToken, keyA)
+            let next = await relaunch(s, region: await s.engine.recordedRegion)
+            let status = await next.backend.status(.zai)
+            XCTAssertEqual(status.region, .china)
+            await next.engine.setConsent(.allowed)
+            let restarted = await agent(next).handle(try operation())
+            XCTAssertEqual(restarted.accessToken, keyA)
+            XCTAssertEqual(next.items.readAccounts, [free, free, free])
         }
     }
     func testARefusedPasteReadsNoEarlierKeyWhileItsScopeIsDenied() async {

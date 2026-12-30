@@ -124,8 +124,9 @@ import ModelPlanWire
         }
         let mayReadEarlier = await earlierKeyAccess(provider)
         _ = await compared(provider, previous)
+        let previousRegion = previous.inKeychain ? previous.region.rawValue : ""
         guard let kept = await vault.keep(key, for: wire(provider).rawValue, replacesUnreadable: true,
-                                          previousRegion: previous.inKeychain ? previous.region.rawValue : "",
+                                          previousRegion: previousRegion,
                                           mayReadEarlier: mayReadEarlier,
                                           confirmConsent: consentQuestion(provider)) else {
             return .init(outcome: .keychainUnavailable, status: await current(provider))
@@ -135,7 +136,10 @@ import ModelPlanWire
             // the record, leaving both items blocked if status is unavailable too.
             return .init(outcome: .failed, status: await current(provider))
         }
-        let outcome = outcome(result.outcome)
+        // As on restart, a changed Keychain record selects the new key. The engine
+        // can report failure after committing the region if the first-read reset fails.
+        let regionChanged = result.inKeychain && result.region.rawValue != previousRegion
+        let outcome: ReaderKeyOutcome = regionChanged ? .saved : self.outcome(result.outcome)
         if outcome == .saved {
             guard await vault.accept(kept, for: wire(provider).rawValue) else {
                 return .init(outcome: .keychainUnavailable, status: reply(result).status)
