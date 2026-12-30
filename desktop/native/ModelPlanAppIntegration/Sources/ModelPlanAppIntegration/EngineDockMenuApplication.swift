@@ -2223,7 +2223,7 @@ struct StatusNoticePresentation {
         }
         applicationSettingsItem.isEnabled = settingsAvailable
         applicationSettingsItem.keyEquivalent = applicationSettingsItem.isEnabled ? "," : ""
-        let menuItems = statusMenuItems(language: language, feedback: feedback, recovery: recovery, canRetry: canRetry)
+        let menuItems = statusMenuItems(language: language, recovery: recovery, canRetry: canRetry)
         LivePrivateMenus.scrubItems(menu)
         component.replace(with: menuItems)
         liveStatusMenu = menu
@@ -2250,7 +2250,7 @@ struct StatusNoticePresentation {
         #endif
     }
 
-    private func statusMenuItems(language: SettingsLanguage, feedback: String?, recovery: SettingsText,
+    private func statusMenuItems(language: SettingsLanguage, recovery: SettingsText,
                                  canRetry: Bool) -> [DockMenuPresentationItem] {
         let available = !lifecyclePaused
         let admitted = composition.presentedContent.snapshot.presentationRows
@@ -2275,8 +2275,6 @@ struct StatusNoticePresentation {
         let problem: DockMenuPresentationItem?
         if !available {
             problem = nil
-        } else if !usesTEMenuBar, let feedback {
-            problem = .init(title: feedback)
         } else {
             let openDiagnostics: () -> Void = { [weak self] in
                 Task { await self?.settingsHost.present(paneID: "subscriptions", origin: .userInitiated) }

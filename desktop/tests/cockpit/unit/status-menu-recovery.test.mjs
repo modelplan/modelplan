@@ -15,6 +15,9 @@ test('the installed TE menu receives the recovery state independently of widget 
   assert.match(render, /let canRetry = lifecyclePaused && dockPresentationGateOpen/);
   assert.match(render, /checked: \[\.showQuotaBar: widgetShown\]/);
   assert.match(render, /let menuItems = statusMenuItems\([\s\S]*?canRetry: canRetry\)/);
+  assert.match(render, /let normalDetail = feedback \?\?/);
+  assert.match(render, /statusMenuItems\(language: language, recovery: recovery, canRetry: canRetry\)/);
+  assert.doesNotMatch(te, /feedback: String\?|let feedback\b|title: feedback\b/);
   assert.match(render, /component.replace\(with: menuItems\)/);
   const builder = readFileSync(new URL(
     '../../../native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/SurfaceMenu.swift',
