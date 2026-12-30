@@ -150,3 +150,25 @@ func TestEveryCauseNamesItsReasonAndNextStep(t *testing.T) {
 		})
 	}
 }
+
+func TestAccountFailureRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		tool string
+		code Code
+		want Action
+	}{
+		{"kiro", CodeSchemaChanged, ActionUpdateCLI},
+		{"codex", CodeParseError, ActionUpdateCLI},
+		{"codex", CodeNetwork, ActionRefresh},
+		{"codex", CodeSchemaChanged, ActionRefresh},
+	} {
+		t.Run(tc.tool+"/"+string(tc.code), func(t *testing.T) {
+			var row Row
+			applyOutcome(&row, Input{}, &candidate{id: tc.tool}, Describe(tc.code))
+			failure := failureFor(tc.tool, tc.code, nil)
+			if failure.Action != tc.want || failure.Action != row.NextStep.Action {
+				t.Fatalf("account %q, row %q, want %q", failure.Action, row.NextStep.Action, tc.want)
+			}
+		})
+	}
+}

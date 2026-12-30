@@ -26,7 +26,6 @@
 - 放不下时：Header x 132-184 pt, right aligned. Window headings, percentages and ! keep their places with four and eight rows.
 - 出处：#3896
 - 引擎场景：counted_used
-- 代码与设计不同处：The Glance header omits the label for used percentages. [differs: native]
 
 ## 3. top-key-alerts
 

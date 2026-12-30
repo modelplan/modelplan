@@ -30,6 +30,8 @@ type journeyCase struct {
 	Fixture string
 	Reader  string
 	Scope   string
+	// RouteID is empty for a supplementary journey, which is no route.
+	RouteID string `json:"-"`
 	journeyQuota
 	Steps []journeyStep
 	journeyRoute
@@ -147,6 +149,84 @@ func (r journeyRoute) explains() bool {
 	return true
 }
 
+// journeyStepProblems is what a route's cases together neither show nor leave out with a reason, and what a case
+// both leaves out and shows (#3057). Keychain: the case hands over a Keychain value. Failure: a step names a cause.
+// Recovery: a current reading follows it. Change of sign-in: a step answers for another sign-in or account.
+func journeyStepProblems(cases []journeyCase) []string {
+	steps := []string{"keychain", "failure", "recovery", "change-of-sign-in"}
+	shown, omitted := map[string]bool{}, map[string]bool{}
+	var problems []string
+	for _, c := range cases {
+		has, failed := map[string]bool{"keychain": journeyCredentials[c.Fixture] != ""}, false
+		for _, s := range c.Steps {
+			switch {
+			case s.LastFailure != "":
+				has["failure"], failed = true, true
+			case failed:
+				has["recovery"] = true
+			}
+			if s.NewSignIn || strings.HasPrefix(s.Answer, "other-") {
+				has["change-of-sign-in"] = true
+			}
+		}
+		for _, step := range steps {
+			_, left := c.Omitted[step]
+			if left && has[step] {
+				problems = append(problems, c.Fixture+" leaves out and shows "+step)
+			}
+			shown[step], omitted[step] = shown[step] || has[step], omitted[step] || left
+		}
+	}
+	for _, step := range steps {
+		if !shown[step] && !omitted[step] {
+			problems = append(problems, "neither shows nor leaves out "+step)
+		}
+	}
+	return problems
+}
+
+func TestIssue3057EveryRouteShowsEachStepOrSaysWhyNot(t *testing.T) {
+	routes := map[string][]journeyCase{}
+	for _, c := range readerJourneyCases(t) {
+		if c.RouteID != "" {
+			routes[c.RouteID] = append(routes[c.RouteID], c)
+		}
+	}
+	for id, cases := range routes {
+		if problems := journeyStepProblems(cases); len(problems) > 0 {
+			t.Errorf("%s: %s", id, strings.Join(problems, "; "))
+		}
+	}
+
+	// Invented cases: what the check has to name.
+	failure := journeyStep{Answer: "unreachable", LastFailure: "network"}
+	recovered, other := journeyStep{Answer: "recovered"}, journeyStep{Answer: "other-sign-in", NewSignIn: true}
+	with := func(omitted []string, steps ...journeyStep) []journeyCase {
+		c := journeyCase{Fixture: "invented", Steps: steps, journeyRoute: journeyRoute{Omitted: map[string]string{}}}
+		for _, step := range omitted {
+			c.Omitted[step] = "invented reason"
+		}
+		return []journeyCase{c}
+	}
+	for _, tc := range []struct {
+		name  string
+		cases []journeyCase
+		want  []string
+	}{
+		{"all shown or left out", with([]string{"keychain"}, failure, recovered, other), nil},
+		{"two steps silently absent", with(nil, failure, recovered),
+			[]string{"neither shows nor leaves out keychain", "neither shows nor leaves out change-of-sign-in"}},
+		{"a failure that never recovers", with([]string{"keychain", "change-of-sign-in"}, recovered, failure),
+			[]string{"neither shows nor leaves out recovery"}},
+		{"a step left out and simulated", with([]string{"keychain", "change-of-sign-in"}, failure, recovered, other),
+			[]string{"invented leaves out and shows change-of-sign-in"}},
+	} {
+		if got := journeyStepProblems(tc.cases); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 // journeyLines counts what a fixture recorded in one of its logs; none written yet is none.
 func journeyLines(t *testing.T, home, name string) int {
 	t.Helper()
@@ -250,7 +330,7 @@ func readerJourneyCases(t *testing.T) []journeyCase {
 			t.Fatalf("%s: a case left out of the native journey names the issue that adds it back", route.ID)
 		}
 		for _, fixture := range slices.Concat(route.Journey.Cases, route.Journey.GoCases) {
-			fixture.Reader, fixture.Scope = route.Reader, route.Scope
+			fixture.Reader, fixture.Scope, fixture.RouteID = route.Reader, route.Scope, route.ID
 			cases = append(cases, fixture)
 		}
 	}
