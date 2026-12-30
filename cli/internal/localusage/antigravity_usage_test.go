@@ -377,6 +377,56 @@ func TestAntigravityUnlinkedStepResponses(t *testing.T) {
 	}
 }
 
+func TestAntigravityNamedMirrorBeforeWildcard(t *testing.T) {
+	a := agAccess(t)
+	for _, reverseGens := range []bool{false, true} {
+		for _, reverseSteps := range []bool{false, true} {
+			name := fmt.Sprintf("reverseGens=%t_reverseSteps=%t", reverseGens, reverseSteps)
+			t.Run(name, func(t *testing.T) {
+				path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", name+".db")
+				u := &agFix{input: 100, totalOut: 20}
+				pro := agGenBlob("Gemini 2.5 Pro", u, agBase(), nil, nil)
+				flash := agGenBlob("Gemini 2.5 Flash", u, agBase(), nil, nil)
+				if reverseGens {
+					pro, flash = flash, pro
+				}
+				first, second := agStepBlob("", u, agBase()), agStepBlob("Gemini 2.5 Pro", u, agBase())
+				if reverseSteps {
+					first, second = second, first
+				}
+				agWriteDB(t, path, agDB{
+					gens:  map[int64][]byte{1: pro, 2: flash},
+					steps: map[int64][]byte{7: first, 8: second},
+				})
+				r := agRead(t, a, path)
+				for _, model := range []string{"gemini-2.5-pro", "gemini-2.5-flash"} {
+					row := agFindRow(r, model)
+					if len(r.Rows) != 2 || row == nil || n64(row.Input) != 100 || n64(row.Output) != 20 {
+						t.Fatalf("want one call per model, got %d total input: %+v", agInput(r.HistoryResult), r.Rows)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestAntigravityRetryMirrorUsesAttemptModel(t *testing.T) {
+	a := agAccess(t)
+	for i, stepModel := range []string{"", "Gemini 2.5 Pro"} {
+		path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", fmt.Sprintf("flash-retry-%d.db", i))
+		retry := agFix{modelID: 312, input: 60, totalOut: 5}
+		agWriteDB(t, path, agDB{
+			gens:  map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &agFix{input: 100}, agBase(), []agFix{retry}, nil)},
+			steps: map[int64][]byte{7: agStepBlob(stepModel, &retry, agBase())},
+		})
+		r := agRead(t, a, path)
+		pro, flash := agFindRow(r, "gemini-2.5-pro"), agFindRow(r, "gemini-2.5-flash")
+		if len(r.Rows) != 2 || pro == nil || n64(pro.Input) != 100 || flash == nil || n64(flash.Input) != 60 || n64(flash.Output) != 5 {
+			t.Fatalf("step model %q: want one Pro call and one Flash retry, got %d total input: %+v", stepModel, agInput(r.HistoryResult), r.Rows)
+		}
+	}
+}
+
 func TestAntigravitySameCountersDifferentModels(t *testing.T) {
 	a := agAccess(t)
 	for i, tc := range []struct {

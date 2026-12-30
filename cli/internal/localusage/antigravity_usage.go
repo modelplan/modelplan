@@ -453,14 +453,11 @@ func (k agMirrorKey) wildcard() agMirrorKey {
 // Never borrow the preceding call's model for matching. An unfamiliar but
 // explicit name still distinguishes calls, even when reporting groups it as unknown.
 func agMirrorModel(name string, rowID uint64, u agUsage, labels map[string]string) string {
-	if name = strings.TrimSpace(name); name != "" {
-		if model := agNormalizePublishedModel(name, labels); model != "" {
-			return model
-		}
-		return strings.ToLower(name)
-	}
-	if model := agModelFromID(u.modelID, labels); model != "" {
+	if model := agAttemptModel(u, agContext{model: name, modelID: rowID, labels: labels}); model != "" {
 		return model
+	}
+	if name = strings.TrimSpace(name); name != "" {
+		return strings.ToLower(name)
 	}
 	return agModelFromID(rowID, labels)
 }
@@ -1203,28 +1200,20 @@ func agMax(a, b uint64) uint64 {
 // not at all. The name is borrowed in the middle two cases, and agMerge keeps any other name over a
 // borrowed one, so a mirror never renames the call it merges with. A compaction has its own rule.
 func agEventModel(u agUsage, c agContext) (model string, borrowed bool) {
-	idModel := agModelFromID(u.modelID, c.labels)
 	if c.compactionModels != nil {
 		// Each attempt has its own enum. Never inherit the last answer's model.
 		if m := c.compactionModels[u.modelID]; m != "" {
 			return m, false
 		}
-		if idModel != "" {
+		if idModel := agModelFromID(u.modelID, c.labels); idModel != "" {
 			return idModel, false
 		}
 		return agDefaultModel, false
 	}
-	rowModel := agNormalizePublishedModel(c.model, c.labels)
-	switch {
-	case idModel != "" && agResolution(idModel) == 2:
-		return idModel, false
-	case c.modelID == u.modelID && rowModel != "" && agResolution(rowModel) == 2:
-		return rowModel, false
-	case idModel != "":
-		return idModel, false
-	case rowModel != "":
-		return rowModel, false
-	case c.model != "":
+	if model := agAttemptModel(u, c); model != "" {
+		return model, false
+	}
+	if c.model != "" {
 		return agDefaultModel, false
 	}
 	name := c.last
@@ -1238,6 +1227,22 @@ func agEventModel(u agUsage, c agContext) (model string, borrowed bool) {
 		return agDefaultModel, false
 	}
 	return name, true
+}
+
+// Resolve only evidence from this attempt and its row, before borrowing a model.
+func agAttemptModel(u agUsage, c agContext) string {
+	idModel := agModelFromID(u.modelID, c.labels)
+	if idModel != "" && agResolution(idModel) == 2 {
+		return idModel
+	}
+	rowModel := agNormalizePublishedModel(c.model, c.labels)
+	if c.modelID == u.modelID && rowModel != "" && agResolution(rowModel) == 2 {
+		return rowModel
+	}
+	if idModel != "" {
+		return idModel
+	}
+	return rowModel
 }
 
 // agAppend ports append_usage_event. It reports true when a token-bearing record has no
@@ -1633,13 +1638,28 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 	}
 	copied := make([]bool, len(steps))
 	copies := make([][]bool, len(steps))
+	// Match named steps first so a wildcard cannot consume their only compatible
+	// generation. Keep the original order within each group and when emitting events.
+	var wildcards []int
+	matchStep := func(i int) {
+		var ambiguous int
+		copied[i], copies[i], ambiguous = agStepCopies(steps[i], links[stepRows[i].idx], named, mirrors, labels, typed)
+		dropped += ambiguous
+	}
 	for i, s := range steps {
-		copies[i] = make([]bool, len(s.retries))
-		if !stepRows[i].compaction {
-			var ambiguous int
-			copied[i], copies[i], ambiguous = agStepCopies(s, links[stepRows[i].idx], named, mirrors, labels, typed)
-			dropped += ambiguous
+		if stepRows[i].compaction {
+			copies[i] = make([]bool, len(s.retries))
+			continue
 		}
+		attempts := agAttempts(s.usage, s.retries)
+		if len(attempts) > 0 && agMirrorModel(s.model, s.modelID, attempts[0], labels) == "" {
+			wildcards = append(wildcards, i)
+			continue
+		}
+		matchStep(i)
+	}
+	for _, i := range wildcards {
+		matchStep(i)
 	}
 	// Name the generations after matching, which can give one its step's model.
 	answers := make([]agContext, len(gens))
