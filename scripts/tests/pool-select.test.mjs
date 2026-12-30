@@ -786,12 +786,80 @@ for (const [from, to] of [["queued", "in_progress"], ["in_progress", "queued"]])
   });
 }
 
+const compilePick = () => ({ LABEL: "modelplan-compile", CAPACITY: "1", RUNNER_INVENTORY: live(), GITHUB_REPOSITORY: "o/r" });
+const response = (body) => ({ ok: true, json: async () => body });
+
+test("#4149: a stale active count clears on the first reread", async (t) => {
+  const pages = [], pauses = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const query = new URL(url).searchParams;
+    if (query.has("filter")) return response({ jobs: [] });
+    if (query.get("status") !== "queued") return response({ workflow_runs: [] });
+    pages.push(query.get("page"));
+    if (query.get("page") !== "1") return response({ total_count: 2, workflow_runs: [] });
+    return response({ total_count: pages.length === 1 ? 2 : 1, workflow_runs: [{ id: 1 }] });
+  });
+  const result = await main(compilePick(), (ms) => pauses.push(ms));
+  assert.equal(result.pool, "owner", result.reason);
+  assert.deepEqual(pages, ["1", "1"]);
+  assert.deepEqual(pauses, [1000]);
+});
+
+test("#4149: four incomplete job lists select hosted with the original reason", async (t) => {
+  const pages = [], pauses = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const query = new URL(url).searchParams;
+    if (query.has("status")) return response({ workflow_runs: [{ id: 1 }] });
+    pages.push(query.get("page"));
+    return response({ total_count: 1, jobs: [] });
+  });
+  const result = await main(compilePick(), (ms) => pauses.push(ms));
+  assert.deepEqual(result, { pool: "hosted", reason: "pool discovery failed, selecting hosted: incomplete jobs evidence" });
+  assert.deepEqual(pages, ["1", "1", "1", "1"]);
+  assert.deepEqual(pauses, [1000, 1000, 1000]);
+});
+
+test("#4149: a changing count on page two discards both pages before rereading", async (t) => {
+  const pages = [], pauses = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const query = new URL(url).searchParams;
+    if (query.has("status")) return response({ workflow_runs: [{ id: 1 }] });
+    pages.push(query.get("page"));
+    const busy = job("in_progress", 1, { labels: ["modelplan-compile"] });
+    if (pages.length === 1) return response({ total_count: 103, jobs: [busy, ...hostedLoad(99)] });
+    if (pages.length === 2) return response({ total_count: 102, jobs: [busy] });
+    return response({ total_count: 0, jobs: [] });
+  });
+  const result = await main(compilePick(), (ms) => pauses.push(ms));
+  assert.equal(result.pool, "owner", result.reason);
+  assert.deepEqual(pages, ["1", "2", "1"]);
+  assert.deepEqual(pauses, [1000]);
+});
+
+test("#4149: the pick shares a 60-second deadline across reads and pauses", async (t) => {
+  const deadline = new AbortController();
+  const timeout = t.mock.method(AbortSignal, "timeout", () => deadline.signal);
+  const fetch = t.mock.method(globalThis, "fetch", async () => response({ total_count: 1, workflow_runs: [] }));
+  const result = await main(compilePick(), async (ms, value, { signal }) => {
+    assert.equal(signal, deadline.signal);
+    deadline.abort();
+  });
+  assert.equal(timeout.mock.callCount(), 1);
+  assert.equal(timeout.mock.calls[0].arguments[0], 60_000);
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(fetch.mock.calls[0].arguments[1].signal, deadline.signal);
+  assert.equal(result.pool, "hosted");
+  assert.match(result.reason, /aborted/);
+});
+
 test("an Actions rate limit selects hosted and logs the failed read", async (t) => {
+  const pauses = [];
   const fetch = t.mock.method(globalThis, "fetch", async () => ({ ok: false, status: 403 }));
   const log = t.mock.method(console, "log", () => {});
   const result = await main({
     LABEL: "modelplan-compile", RUNNER_INVENTORY: live(), OWN_RUN_ID: "99", GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_TOKEN: "synthetic-token",
-  });
+  }, (ms) => pauses.push(ms));
+  assert.deepEqual(pauses, []);
   assert.equal(result.pool, "hosted");
   assert.match(result.reason, /HTTP 403/);
   assert.match(log.mock.calls[0].arguments[0], /^pool=hosted .*HTTP 403/);
