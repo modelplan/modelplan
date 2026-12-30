@@ -141,11 +141,6 @@ extension CockpitWindowController {
       titleDrag: { dragRegion })
     if let dragRegion, dragRegion.deck != nil { dragRegion.frame = fit.webFrame } // #3302: all of the native Deck
     updateDeckShadow()
-    if let arrival = pendingEntrance?.arrival {
-      // A display or size change while waiting lays out a new landing place.
-      let destination = beginArrival(arrival, in: window)
-      pendingEntrance?.destination = destination
-    }
     moveDeckLight()
     publishAppearance()
   }

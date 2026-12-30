@@ -81,7 +81,6 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   var dragStart: (point: CGPoint, frame: CGRect, detached: Bool)?
   var dragRegion: CockpitWindowDragArea?
   let animation = CockpitWindowAnimation()
-  var pendingEntrance: (id: UUID, arrival: TEDeckArrival?, destination: CGRect, timeout: Task<Void, Never>)?
   var activeArrival: (plan: TEDeckArrival, destination: CGRect, closing: Bool)?
   var arriving: Bool { activeArrival != nil }
   var closing: Bool { closeTask != nil || activeArrival?.closing == true }

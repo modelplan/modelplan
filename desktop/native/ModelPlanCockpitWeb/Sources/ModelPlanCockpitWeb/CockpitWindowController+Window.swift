@@ -64,7 +64,7 @@ extension CockpitWindowController {
     (window as? CockpitPanel)?.deckShadow?.animator().alphaValue = alpha
   }
 
-  func beginArrival(_ arrival: TEDeckArrival, in panel: NSWindow) -> CGRect {
+  private func beginArrival(_ arrival: TEDeckArrival, in panel: NSWindow) -> CGRect {
     let destination = panel.frame
     if arrival.offset != .zero {
       panel.setFrame(destination.offsetBy(dx: arrival.offset.x, dy: arrival.offset.y), display: false)
@@ -144,21 +144,6 @@ extension CockpitWindowController {
     if freezeInProgress { reopenAfterFreeze = true; reopenGlance = shellSession.nextGlance; return }
     let arrival = usesTE ? shellSession.nextArrival : nil
     shellSession.nextArrival = nil
-    if pendingEntrance != nil, let panel = window {
-      // Keep the original deadline. A second entry can bring the window forward or
-      // supply a new arrival, but cannot make a transparent panel visible.
-      shellSession.nextGlance = nil
-      if let arrival, let pending = pendingEntrance {
-        panel.setFrame(pending.destination, display: false)
-        let destination = beginArrival(arrival, in: panel)
-        pendingEntrance?.arrival = arrival
-        pendingEntrance?.destination = destination
-        pending.arrival?.finished?()
-      }
-      bringToFront(panel)
-      lastVisibility = nil; visibilityChanged()
-      return
-    }
     // G3-123: an open during a running entrance (fade) continues that transition's clock.
     if closing || fadeEntranceTiming == nil {
       transitionTiming.beginOpen(requestedAt: CockpitTimingLog.clickAt)
@@ -207,8 +192,35 @@ extension CockpitWindowController {
       publishPluginState()
       installOutsideMonitors()
       occlusionReported = false
-      beginEntrance(in: panel, arrival: arrival, firstOpen: true)
-      guard shown, !ending, !closing else { return }
+      let fadeIn = arrival != nil || !appearance.reduceMotion
+      let destination = arrival.map { beginArrival($0, in: panel) } ?? panel.frame
+      panel.alphaValue = fadeIn ? 0 : 1
+      orderFrontActivated(panel)
+      if fadeIn {
+        fadeEntranceTimingCount += 1
+        let fade = fadeEntranceTimingCount
+        fadeEntranceTiming = fade
+        let complete: @MainActor () -> Void = { [weak self] in
+          guard let self else { return }
+          if self.fadeEntranceTiming == fade { self.fadeEntranceTiming = nil }
+          guard !self.closing, !self.ending else { return }
+          self.timing(self.transitionTiming.openStage("animation-complete"))
+        }
+        if let arrival {
+          animateArrival(arrival, in: panel, to: destination, done: complete)
+        } else {
+          NSAnimationContext.runAnimationGroup({ context in
+            context.duration = Self.openFade
+            Self.animateOpacity(of: panel, to: 1)
+          }, completionHandler: { Task { @MainActor in complete() } })
+        }
+      } else {
+        timing(transitionTiming.openStage("animation-complete"))
+      }
+      timing(transitionTiming.openStage("window-visible"))
+      #if MODELPLAN_TEST_ONLY_SPI
+        verificationEntrance?(fadeIn ? "fade" : "instant")
+      #endif
       onShellChanged?()
       applyPresentationTraits()
       // B6 (owner 11-21): every open re-reads the one Dock presence. An attached open used to leave it alone, so a
@@ -234,13 +246,6 @@ extension CockpitWindowController {
     }
     // D204: an open brings the cockpit in front (a detached one where it is); an unseen attached one is laid out again.
     if !wasVisible, !wasClosing, !shellSession.detached, !arriving { applyLayout() }
-    if !wasClosing, !wasVisible, deck != nil {
-      finishMotion()
-      fadeEntranceTiming = nil
-      beginEntrance(in: panel, arrival: arrival, firstOpen: false)
-      lastVisibility = nil; visibilityChanged()
-      return
-    }
     if let plan = arrival ?? activeArrival?.plan, resume || (arrival != nil && !wasClosing) {
       let destination: CGRect
       let duration: TimeInterval
@@ -273,79 +278,11 @@ extension CockpitWindowController {
     if shellSession.detached || regrown || moved { onPresenceChanged?(shellSession.detached) }
     lastVisibility = nil; visibilityChanged()
   }
-  private func beginEntrance(in panel: NSWindow, arrival: TEDeckArrival?, firstOpen: Bool) {
-    let destination = arrival.map { beginArrival($0, in: panel) } ?? panel.frame
-    guard let deck else {
-      panel.alphaValue = arrival == nil && appearance.reduceMotion ? 1 : 0
-      orderFrontActivated(panel)
-      show(panel, arrival: arrival, destination: destination)
-      return
-    }
-    panel.alphaValue = 0
-    let id = UUID()
-    let deadline = ContinuousClock.now + .milliseconds(150)
-    let timeout = Task { @MainActor [weak self] in
-      do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
-      self?.releaseEntrance(id, timedOut: true)
-    }
-    pendingEntrance = (id, arrival, destination, timeout)
-    if firstOpen { orderFrontActivated(panel) } else { bringToFront(panel) }
-    guard pendingEntrance?.id == id else { return }
-    deck.requestFirstFrame { [weak self] in self?.releaseEntrance(id, timedOut: false) }
-  }
-
-  private func releaseEntrance(_ id: UUID, timedOut: Bool) {
-    guard let pending = pendingEntrance, pending.id == id, shown, !ending, !closing, let panel = window else { return }
-    pendingEntrance = nil
-    pending.timeout.cancel()
-    deck?.cancelFirstFrame()
-    if timedOut { timing(transitionTiming.openStage("first-frame-timeout")) }
-    show(panel, arrival: pending.arrival, destination: pending.destination)
-  }
-
-  func cancelPendingEntrance() {
-    guard let pending = pendingEntrance else { return }
-    pendingEntrance = nil
-    pending.timeout.cancel()
-    deck?.cancelFirstFrame()
-    pending.arrival?.finished?()
-  }
-
-  private func show(_ panel: NSWindow, arrival: TEDeckArrival?, destination: CGRect) {
-    let fadeIn = arrival != nil || !appearance.reduceMotion
-    if !fadeIn && panel.alphaValue != 1 { panel.alphaValue = 1 }
-    timing(transitionTiming.openStage("window-visible"))
-    if fadeIn {
-      fadeEntranceTimingCount += 1
-      let fade = fadeEntranceTimingCount
-      fadeEntranceTiming = fade
-      let complete: @MainActor () -> Void = { [weak self] in
-        guard let self, self.fadeEntranceTiming == fade else { return }
-        self.fadeEntranceTiming = nil
-        guard !self.closing, !self.ending else { return }
-        self.timing(self.transitionTiming.openStage("animation-complete"))
-      }
-      if let arrival {
-        animateArrival(arrival, in: panel, to: destination, done: complete)
-      } else {
-        NSAnimationContext.runAnimationGroup({ context in
-          context.duration = Self.openFade
-          Self.animateOpacity(of: panel, to: 1)
-        }, completionHandler: { Task { @MainActor in complete() } })
-      }
-    } else {
-      timing(transitionTiming.openStage("animation-complete"))
-    }
-    #if MODELPLAN_TEST_ONLY_SPI
-      verificationEntrance?(fadeIn ? "fade" : "instant")
-    #endif
-  }
-
   /// D204: whether the user can see the cockpit: shown and not closing, ordered in, not minimised, on the active Space
   /// and not fully covered (a partly covered window is visible), with the app not hidden. An open of an attached
   /// cockpit the user cannot see lays it out again under the icon of the display asked on before it comes in front.
   public var isVisibleToUser: Bool {
-    guard shown, !ending, !closing, pendingEntrance == nil, let window else { return false }
+    guard shown, !ending, !closing, let window else { return false }
     return CockpitUserVisibility(onScreen: window.isVisible, miniaturized: window.isMiniaturized, onActiveSpace: window.isOnActiveSpace,
       occluded: occlusionReported && !ignoresDesktopOcclusion && !window.occlusionState.contains(.visible), appHidden: NSApp.isHidden).visible
   }
@@ -859,11 +796,6 @@ extension CockpitWindowController {
     forgetPluginDelivery(); stopPluginSampling()
     visibilityFence.invalidate(); visibilityTimeout?.cancel(); visibilityTimeout = nil
     receiptWatchdog.cancel(); renderWatchdog.cancel(); pauseHealth()
-    if pendingEntrance != nil {
-      cancelPendingEntrance()
-      finishUserClose()
-      return
-    }
     let duration: TimeInterval
     if let motion = activeArrival, let window {
       let full = motion.plan.reduced ? motion.plan.duration : 0.14

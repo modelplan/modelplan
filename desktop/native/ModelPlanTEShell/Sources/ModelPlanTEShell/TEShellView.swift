@@ -58,54 +58,12 @@ public final class TEShellView: MTKView, MTKViewDelegate {
 
   @available(*, unavailable) required init(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-  // Only a drawable submitted for this opening and this plate can release the entrance.
-  private var firstFrame: (@MainActor () -> Void)?
-  private var plateGeneration = 0
-  private var preparingPlate = false
-  private var preparedPlate: (generation: Int, screen: CGRect?, size: CGSize)?
-
-  public func prepareFirstFrame() {
-    preparingPlate = true
-    drawPlate()
-  }
-
-  public func requestFirstFrame(_ presented: @escaping @MainActor () -> Void) {
-    preparingPlate = false
-    if let prepared = preparedPlate, prepared.generation == plateGeneration,
-       prepared.screen == window?.screen?.frame, prepared.size == drawableSize {
-      preparedPlate = nil
-      presented()
-      return
-    }
-    preparedPlate = nil
-    firstFrame = presented
-    drawPlate()
-  }
-
-  private func drawPlate() {
-    invalidatePlate()
-    // An ordered, transparent window can be reported as covered. Ask MTKView directly
-    // instead of waiting for an occlusion change or for the paused view to be invalidated.
-    if visibility != .offScreen { draw() }
-  }
-
-  public func cancelFirstFrame() {
-    firstFrame = nil
-    preparingPlate = false
-    preparedPlate = nil
-  }
-
-  public func invalidatePlate() {
-    if !preparingPlate { plateGeneration += 1 }
-    requestDraw()
-  }
-
   public func show(_ scene: TEShellScene) {
     let finishChanged = self.scene.theme != scene.theme
     self.scene = scene
     if finishChanged { loadBrandMark() }
     needsLayout = true
-    invalidatePlate()
+    requestDraw()
   }
 
   private var markRect: TELayout.Rect? {
@@ -237,11 +195,9 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     requestDraw()
   }
 
-  public func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { invalidatePlate() }
+  public func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { requestDraw() }
 
   private func requestDraw() {
-    // A changed lamp, light or control also makes a prepared image obsolete.
-    if preparingPlate { plateGeneration += 1 }
     redraw.stateChanged()
     needsDisplay = true
   }
@@ -295,9 +251,6 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     scheduleRetry(after: nil)
     let number = redraw.submitted()
     let angle = frameState.knobAngle ?? 0
-    let generation = plateGeneration
-    let screen = window?.screen?.frame
-    let size = drawableSize
     drawable.addPresentedHandler { [weak self] shown in
       let time = shown.presentedTime
       guard time > 0 else {
@@ -310,11 +263,6 @@ public final class TEShellView: MTKView, MTKViewDelegate {
       Task { @MainActor [weak self] in
         guard let self, time > (self.presentation?.time ?? 0) else { return }
         self.presentation = (time, angle)
-        guard generation == self.plateGeneration else { return }
-        if self.preparingPlate { self.preparedPlate = (generation, screen, size) }
-        guard let presented = self.firstFrame else { return }
-        self.firstFrame = nil
-        presented()
       }
     }
     cb.present(drawable)

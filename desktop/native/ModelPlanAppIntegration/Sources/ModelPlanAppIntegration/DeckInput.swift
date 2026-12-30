@@ -231,16 +231,6 @@ private extension HardwareKnobStop {
             MainActor.assumeIsolated { self?.showLockHint(missing: level) }
         }
     }
-    // A page or account key commits on press. Until the first hardware frame
-    // enables it, remember the latest selection without inventing a view revision.
-    private var waitingForKeys = false
-    private var openingSelection: String?
-
-    func beginOpening() {
-        waitingForKeys = deck.lastFrame == nil || suspended
-        openingSelection = nil
-    }
-
     private var suspended = false
     private var hasSheet: Bool { deck.window?.hasDeckInputSheet == true }
     private var inputLock: HardwareInputLock? {
@@ -368,8 +358,6 @@ private extension HardwareKnobStop {
     }
 
     func clear() {
-        waitingForKeys = false
-        openingSelection = nil
         tapeContact = false
         cancel(.formChanged)
         timer?.invalidate()
@@ -475,9 +463,6 @@ private extension HardwareKnobStop {
             }
         }
         deck.lcd.setAccessibilityLabel(frame.a11ySummary)
-        let selection = openingSelection
-        waitingForKeys = false
-        openingSelection = nil
         // A late LCD directive must never take focus from an attached sheet.
         guard !hasSheet else { refresh(); return }
         let overlayReturn = lock == nil ? beforeOverlay : nil
@@ -495,7 +480,6 @@ private extension HardwareKnobStop {
             }
         }
         refresh()
-        if let selection, let view = parts[selection], canUse(view) { _ = activate(view) }
     }
 
     func lostFocus(_ view: DeckPartView) {
@@ -609,11 +593,6 @@ private extension HardwareKnobStop {
     }
 
     func begin(_ view: DeckPartView, at p: CGPoint, forceTouch: Bool = false) {
-        if waitingForKeys, !hasSheet, inputLock == nil,
-           view.id.hasPrefix("key-page-") || view.id.hasPrefix("key-sub-") || view.id == "key-all" {
-            openingSelection = view.id
-            return
-        }
         if !view.enabled { showLockHint(view); return }
         guard canUse(view) else { return }
         pointerPressed()
@@ -714,7 +693,6 @@ private extension HardwareKnobStop {
     }
 
     func cancel(_ source: TECancelSource, reason: HardwareCancelReason? = nil) {
-        openingSelection = nil
         deck.dismissKnobHint()
         let target = held
         forceTouchSequence = false

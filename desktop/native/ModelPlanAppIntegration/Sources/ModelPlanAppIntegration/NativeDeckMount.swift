@@ -218,18 +218,6 @@ import WebKit
         lcd.attach(web)
     }
 
-    var verificationFirstFrame: ((@escaping @MainActor () -> Void) -> Void)?
-
-    func prepareFirstFrame() { metal.prepareFirstFrame() }
-
-    func requestFirstFrame(_ presented: @escaping @MainActor () -> Void) {
-        input.beginOpening()
-        if let verificationFirstFrame { verificationFirstFrame(presented); return }
-        metal.requestFirstFrame(presented)
-    }
-
-    func cancelFirstFrame() { metal.cancelFirstFrame() }
-
     func place(in bounds: CGRect, scale: CGFloat) {
         if frame != bounds { dismissKnobHint() }
         frame = bounds
@@ -273,7 +261,6 @@ import WebKit
         controls.recommendedTier = nil
         controls.disabled = []
         metal.apply(pressed: [:], lamps: [:], knobAngle: nil, leverPosition: nil, focus: nil, reduceMotion: true)
-        metal.invalidatePlate()
     }
 
     func apply(_ frame: HardwareFrame) {
