@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import Foundation
 import AppKit
+import CoreText
 import ModelPlanEngineStore
 import ModelPlanDock
 import ModelPlanWire
@@ -190,6 +191,7 @@ public enum EngineDeadlineFacts {
     /// Master spec §2.1 / DOCK-3.8-51 (D474, C23): a verified subscription's today figures from `cost.daily` (total tokens,
     /// priced + unpriced, and the ≈$ text when any usage is priced); nil without a cost section. Keyed by subscription ref.
     public var todayFigures: ((String) -> (tokens: Int64, cost: String?)?)?
+    var cardSpend: ((String, Date) -> (today: String?, week: String?))?
     /// Consumers must discard session placement and scope for these members on every refresh.
     public private(set) var memberInstability:[String:Bool] = [:]
     public var language="en"
@@ -455,13 +457,34 @@ public enum EngineDeadlineFacts {
                         DockInstrumentProjection.admittedRemaining(window, in: input, now: context.now) != nil
                 }
                 let showDetail = arrivedAt == nil || (reading == .observed && showsWeek)
-                reserve.append(.init(id: "reset-event:" + event.id + ":" + event.status, kind: .notice,
+                var notice = DockCardRow(id: "reset-event:" + event.id + ":" + event.status, kind: .notice,
                     label: wording.label(event), value: wording.cardTitle(event, arrivedAt: arrivedAt, now: context.now),
                     detail: showDetail ? wording.detail(event, reading: reading, now: context.now) : "",
                     // D466: the state is a dot and a word: hollow = announced, solid = confirmed (one rule on every surface).
                     pill: event.status == "confirmed" ? (english ? (isNews ? "● Confirmed" : "Confirmed") : (isNews ? "● 已确认" : "已确认"))
                         : pending ? (english ? "Pending" : "待确认")
-                        : (english ? (isNews ? "○ Announced" : "Announced") : (isNews ? "○ 已公告" : "已公告"))))
+                        : (english ? (isNews ? "○ Announced" : "Announced") : (isNews ? "○ 已公告" : "已公告")))
+                notice.teResetArrived = arrivedAt != nil
+                if arrivedAt == nil, event.status == "confirmed" {
+                    let clock = TEWidgetCardWords.resetClock(event.confirmedAt ?? event.publishedAt, now: context.now, chinese: !english)
+                    notice.teNotice = english ? "extra reset \(clock) (confirmed)" : "\(clock) 额外重置（已确认）"
+                } else if arrivedAt == nil, let date = event.scheduledFrom, date == event.scheduledThrough, !pending {
+                    // The title already carries the deadline qualifier. Keep it with the clock
+                    // when the compact card replaces the separate title and detail fields.
+                    let deadline = event.schedulePrecision == "deadline"
+                    let clock = deadline ? notice.value : TEWidgetCardWords.resetClock(date, now: context.now, chinese: !english)
+                    let prefix = deadline ? "announced reset · " : "announced reset "
+                    let line = english ? prefix + clock + " (unconfirmed)" : "官宣 \(clock) 重置（待确认）"
+                    let font = DockCardStyle.teRowFont(StaticDockPreviewHost.teWidgetFont(10, .medium))
+                    let text = CTLineCreateWithAttributedString(NSAttributedString(string: line, attributes: [.font: font]))
+                    if CTLineGetTypographicBounds(text, nil, nil, nil) > 212, let time = line.range(of: clock) {
+                        let timed = String(line[time.lowerBound...])
+                        notice.teNotice = english ? "Reset · " + timed : timed
+                    } else {
+                        notice.teNotice = line
+                    }
+                }
+                reserve.append(notice)
             }
             if let today { reserve.append(today) }
             let resetCount = resetCountRow(member, now: context.now)
@@ -473,7 +496,8 @@ public enum EngineDeadlineFacts {
                     (date(row.expiresAt).map { context.now >= $0 } ?? false) ||
                     (date(account.freshUntil).map { context.now >= $0 } ?? false)
                 func reserveDetail(_ detail: String = "") -> String {
-                    [detail, lastKnown ? (english ? "Last known reading" : "上次读数") : ""].filter { !$0.isEmpty }.joined(separator: " · ")
+                    [detail, lastKnown ? WidgetCardText.lastKnownReading.value(english ? .english : .chinese) : ""]
+                        .filter { !$0.isEmpty }.joined(separator: " · ")
                 }
                 switch credits.unit {
                 case "credits":
@@ -528,6 +552,9 @@ public enum EngineDeadlineFacts {
                 cardState = .loading
             } else if failed {
                 cardState = account.valueState == .retained && account.observedAt != nil ? .errorLastGood : .error
+            } else if account.valueState == .none {
+                // An expired freshness deadline cannot turn an absent reading into a kept one.
+                cardState = .error
             } else if row.state == .stale || account.valueState == .retained ||
                         (date(row.expiresAt).map { context.now >= $0 } ?? false) ||
                         (date(account.freshUntil).map { context.now >= $0 } ?? false) {
@@ -573,9 +600,16 @@ public enum EngineDeadlineFacts {
             presentation.mayRunOverWindowIDs = Set(account.windows.filter { $0.full == true }.map(\.id))
             presentation.lastingWindowIDs = lastingWindowIDs(member, forecasts: value.forecasts, now: context.now)
             presentation.payAsYouGo = account.kind == .api
-            if account.kind == .api, member.isStable, let ref = member.subscriptionRef, member.id == ref,
-               let figures = todayFigures?(ref), figures.tokens > 0 {
-                presentation.paidToday = figures.cost
+            if presentation.payAsYouGo, let credits = displayableCredits(account, now: context.now), credits.unit == "money" {
+                presentation.walletObservedAt = date(credits.observedAt)
+            }
+            if account.kind == .api, member.isStable, let ref = member.subscriptionRef, member.id == ref {
+                let spend = cardSpend?(ref, context.now)
+                presentation.paidToday = spend?.today
+                presentation.paidWeek = spend?.week
+                if spend == nil, let figures = todayFigures?(ref), figures.tokens > 0 {
+                    presentation.paidToday = figures.cost
+                }
             }
             if account.valueState == .current, let refill = account.widgetRefill, let at = date(refill.at) {
                 presentation.widgetRefill = TEWidgetRefillFact(windowID: refill.windowId, at: at, fromEmpty: refill.fromEmpty ?? false)
@@ -588,7 +622,8 @@ public enum EngineDeadlineFacts {
             let arrivedIDs = Set(memberEvents.filter { $0.arrivedAt(for: member.account) != nil }.map(\.id))
             presentation.officialResets = Self.nextOfficialResets(memberEvents, excluding: confirmedIDs.union(arrivedIDs), cardOnly: cardOnlyEventID)
             presentation.hasPeakRules = memberPeaks.hasRules
-            if failed || keptAfterFailure { presentation.failureCause = cause }
+            // An unavailable card can also be a successful observation with no usable quota.
+            if failed || keptAfterFailure || cardState == .error { presentation.failureCause = cause }
             reasons[member.id] = presentation
             if needsKeychain { reasons[member.id]?.actionLabel = english ? "Allow reading" : "允许读取" }
             else if presentation.allowsRetry && (keptAfterFailure || row.state == .failed || row.state == .needsAction) {
@@ -800,7 +835,7 @@ public enum EngineDeadlineFacts {
         if account.valueState == .retained || row.state != .fresh ||
             (date(row.expiresAt).map { now >= $0 } ?? false) ||
             (date(account.freshUntil).map { now >= $0 } ?? false) {
-            details.append(english ? "Last known reading" : "上次读数")
+            details.append(WidgetCardText.lastKnownReading.value(english ? .english : .chinese))
         }
         return (.init(id: "reset-count", kind: .reserve, label: english ? "Reserve" : "储备", value: title, detail: details.joined(separator: " · ")),
                 date(facts.earliestExpiresAt))

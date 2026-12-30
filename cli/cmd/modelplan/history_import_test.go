@@ -13,8 +13,23 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/store"
 )
+
+func TestHistoryImportIncompleteListing(t *testing.T) {
+	result := speed.SourceResult{Source: "codex", Status: speed.StatusIncomplete, Reason: speed.IncompleteListing}
+	for lang, want := range map[string]string{
+		"en": "codex: Some session folders could not be opened. Run modelplan history --import to try again.\n",
+		"zh": "codex: 有些会话文件夹打不开。请运行“modelplan history --import”再试。\n",
+	} {
+		var out bytes.Buffer
+		printImportSource(&out, common{lang: lang}, result)
+		if out.String() != want {
+			t.Errorf("%s: %q", lang, out.String())
+		}
+	}
+}
 
 func TestHistoryImportCommand(t *testing.T) {
 	consentFixtureHome(t)

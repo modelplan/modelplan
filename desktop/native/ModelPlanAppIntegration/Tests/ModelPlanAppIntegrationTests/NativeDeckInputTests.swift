@@ -883,9 +883,9 @@ extension NativeDeckInputTests {
     func testBlankMoreAndNumberedKeysKeepNameAndReason() throws {
         _ = NSApplication.shared
         for (locale, more, numbered) in [(CockpitAppearance.Locale.en, "More models", "Models 3"),
-                                         (.zhCN, "更多型号", "型号 3")] {
+                                         (.zhCN, "更多模型", "模型 3")] {
             let deck = try NativeDeckMount(appearance: .init(theme: .night, locale: locale, profile: .full, skin: .teBlack))
-            let section = numbered.hasPrefix("Models") ? "Models" : "型号"
+            let section = numbered.hasPrefix("Models") ? "Models" : "模型"
             deck.apply(HardwareFrame(context: "blank", viewRevision: 1, lamps: [],
                 disabled: [.init(partId: "key-model-more", reason: "No more"), .init(partId: "key-model-3", reason: "No more")],
                 legends: [.init(partId: "key-page-models", text: section)], a11ySummary: ""))

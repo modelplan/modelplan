@@ -3356,7 +3356,16 @@
     {
       "file": "WireHistoryImportSource.json",
       "type": "WireHistoryImportSource",
-      "optional": [],
+      "optional": [
+        {
+          "field": "reason",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "source",
         "status",

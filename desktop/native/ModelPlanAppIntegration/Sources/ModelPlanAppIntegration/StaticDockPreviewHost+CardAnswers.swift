@@ -51,24 +51,41 @@ extension StaticDockPreviewHost {
         return row.actionLabel
     }
 
-    func teFailureLines(_ row: DockContentRow, observed: Date?, now: Date, language: SettingsLanguage) -> (String, String) {
-        let english = language == .english
-        if let observed, let cause = row.failureCause, cause.kind == .userMustAct || cause.kind == .notApplicable {
-            let clock = TEWidgetTime.lastRead(observed, now: now, chinese: !english)
-            let conclusion = "? " + cause.reason.value(language) + (english ? " · last ok " : " · 上次成功 ") + clock
-            return (conclusion, row.nextStep)
+    /// The provider's keptLine includes the account age. The glass card uses the cause
+    /// itself and the selected window's clock so the reading is dated only once.
+    func teFailureLines(_ row: DockContentRow, cause: ReaderCause, kept: String?, lastOK: String?,
+                        language: SettingsLanguage) -> (String, String, String) {
+        let message = cause.reason.value(language) + (lastOK.map { " · " + $0 } ?? "")
+        if cause.kind == .userMustAct || cause.kind == .notApplicable {
+            return ("? " + message, "", row.nextStep)
         }
-        let conclusion = TEWidgetTime.cannotRead(lastReadAt: observed, now: now, chinese: !english)
-        let reason = [row.reason, row.nextStep].filter { !$0.isEmpty }.joined(separator: " · ")
-        return (conclusion, reason)
+        if let kept { return (kept, message, row.nextStep) }
+        return (message, "", row.nextStep)
     }
 
-    func teCardLines(conclusion: String, reason: String, failureID: String?, language: SettingsLanguage) -> [DockCardRow] {
+    func teCardLines(conclusion: String, reason: String, step: String, failureID: String?,
+                     language: SettingsLanguage) -> [DockCardRow] {
         var lines = [DockCardRow(id: "te.conclusion", kind: .event, label: "", value: conclusion)]
+        let answer = failureID.flatMap { retryAnswerRow(for: $0, rowID: "te.retryAnswer", language: language) }
         if !reason.isEmpty { lines.append(.init(id: "te.basis", kind: .footnote, label: "", value: reason)) }
-        if let failureID, let answer = retryAnswerRow(for: failureID, rowID: "te.retryAnswer", language: language) {
-            lines.append(answer)
+        // A cooldown answer gives the actual retry time. Keep the instruction, but don't
+        // repeat the generic promise from the engine's step above it.
+        var instruction = step
+        if let answer, answer.value.contains(language == .english ? "retry on its own" : "自动重试") {
+            let promise = language == .english ? "retries on its own" : "自动重试"
+            if step.contains(promise) {
+                let clauses = step.split { $0 == ";" || $0 == "；" || $0 == "，" }
+                instruction = clauses.filter { !$0.contains(promise) }.map { $0.trimmingCharacters(in: .whitespaces) }
+                    .joined(separator: language == .english ? "; " : "；")
+                if language == .english, let first = instruction.first {
+                    instruction = first.uppercased() + String(instruction.dropFirst())
+                }
+            }
         }
+        if !instruction.isEmpty {
+            lines.append(.init(id: reason.isEmpty ? "te.basis" : "te.step", kind: .footnote, label: "", value: instruction))
+        }
+        if let answer { lines.append(answer) }
         return lines
     }
 }
