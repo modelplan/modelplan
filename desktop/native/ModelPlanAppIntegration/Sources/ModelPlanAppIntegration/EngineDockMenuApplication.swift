@@ -46,7 +46,7 @@ struct StatusNoticePresentation {
     /// D695: the one TE entry state machine. The mark's click and menu, the widget's tiles and top key and the Deck and
     /// Glance keys all go through it, so a press made while a surface still animates sees where it is going.
     private(set) lazy var teEntry: TEEntryCoordinator = makeTEEntry()
-    let placeCue = TEPlaceCue()
+    var heldDeckArrival: TEDeckArrival?
     var deckLanding: ((CGPoint, CGRect?) -> CockpitDeckPlacement.Result?)?
     var setDeckArrival: ((TEDeckArrival?) -> Void)?
     /// The Glance surface (TE phase 3, part 2). Until one is attached the mark's left click is consumed and Open Glance
@@ -74,7 +74,7 @@ struct StatusNoticePresentation {
         content.route = { [weak glance] entry in glance?.environment.route(entry) }
         (content as? TEGlanceNativeContent)?.panelPress = { [weak self] down in
             guard let self else { return }
-            self.placeCue.press(down ? self.arrival(at: nil) : nil)
+            self.heldDeckArrival = down ? self.arrival(at: nil) : nil
         }
         content.enabled = true
         glance.content = content
@@ -297,7 +297,7 @@ struct StatusNoticePresentation {
     #endif
     private let makeSettingsSurface: (@MainActor (SettingsEditor) -> any SettingsWindowSurface)?
     private let makeConsole: (@MainActor (EngineDockMenuComposition) -> any EngineRowsConsoleSurface)?
-    private var console: (any EngineRowsConsoleSurface)?
+    private(set) var console: (any EngineRowsConsoleSurface)?
     private var firstRunFlow: CommunityConnectionFlow?
     /// #2976: setup is "active" from launch until the first-run page has been shown once. Normally that is the same moment;
     /// while the consent gate does not pass, no page is shown, the engine does not start, the menu bar icon says "setting
@@ -607,10 +607,10 @@ struct StatusNoticePresentation {
             let point = NSEvent.mouseLocation
             self?.openDeckEntry(display: self?.teDisplay(at: point), point: point)
         }
-        composition.dock.teCardAllowed = { [weak self] id in self?.teEntry.opensCard(id) ?? false }
+        wireTEHoverCard()
         composition.dock.teWidgetPlacePress = { [weak self] point in
             guard let self else { return }
-            self.placeCue.press(point.flatMap { self.arrival(at: $0) })
+            self.heldDeckArrival = point.flatMap { self.arrival(at: $0) }
         }
         composition.dock.teWidgetEntryRequested = { [weak self] id, point in
             self?.teWidgetEntry(subscriptionID: id, at: point) ?? false
@@ -1493,7 +1493,7 @@ struct StatusNoticePresentation {
         await coordinator.stop()
     }
     private func withdrawForLifecycle() {
-        placeCue.cancel()
+        heldDeckArrival = nil
         setDeckArrival?(nil)
         guard !terminating else { return }
         if !dockPresentationGateOpen { launchOpen = nil }
@@ -2015,7 +2015,10 @@ struct StatusNoticePresentation {
     }
     /// The display of the status item copy AppKit reports (the menu opened from it).
     private var teStatusDisplay: CGRect? {
-        teStatusDisplayOverride ?? teDisplay(at: status?.button?.window.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) })
+        teStatusDisplayOverride ?? status?.button?.window.flatMap { menuBarDisplay(of: $0.frame)?.frame }
+    }
+    private func menuBarDisplay(of frame: CGRect) -> StatusItemAnchor.Display? {
+        StatusItemAnchor.menuBarDisplay(of: frame, displays: statusDisplays(), menuHeight: NSStatusBar.system.thickness)
     }
     /// Test seam for the display a status menu was used on (production: the status item copy's).
     var teStatusDisplayOverride: CGRect?
@@ -2039,7 +2042,16 @@ struct StatusNoticePresentation {
             TEAppearanceRule.glanceFinish(self?.composition.latestSettings?.snapshot.preferences,
                                           systemIsDark: TEAppearanceRule.systemIsDark(NSApp.effectiveAppearance))
         }
-        environment.anchor = { [weak self] origin, display in self?.teGlanceAnchor(origin: origin, display: display) }
+        environment.anchor = { [weak self] _, display in
+            guard let self else { return nil }
+            return Self.glanceMarkAnchor(click: self.teMarkRect, reported: self.status?.button?.window?.frame,
+                                         display: display, displays: self.statusDisplays(), menuHeight: NSStatusBar.system.thickness)
+        }
+        environment.unplacedMarkWindow = { [weak self] in
+            guard let self, let window = self.status?.button?.window, self.menuBarDisplay(of: window.frame) == nil else { return nil }
+            return window
+        }
+        environment.markDisplay = { [weak self] in self?.menuBarDisplay(of: $0)?.frame }
         environment.visibleFrame = { display in
             (NSScreen.screens.first { screen in display.map { screen.frame == $0 } ?? false } ?? NSScreen.main)?.visibleFrame
         }
@@ -2054,24 +2066,10 @@ struct StatusNoticePresentation {
         }
         return TEGlanceWindow(environment: environment)
     }
-    /// Glance opens under the copy of the mark on `display`: the one last clicked, else the one AppKit reports; with
-    /// neither drawn there it opens at the display's right side (`TEGlanceGeometry.place`).
-    private func teGlanceAnchor(origin: TEEntryOrigin, display: CGRect?) -> CGRect? {
-        return Self.glanceMarkAnchor(click: teMarkRect, reported: status?.button?.window.map(\.frame), display: display)
-    }
-    /// The mark's rect Glance opens under on `display`: the click that is opening it (nil for every other entry, Sol G3),
-    /// else the copy AppKit reports now; nil when neither is on that display.
-    static func glanceMarkAnchor(click: CGRect?, reported: CGRect?, display: CGRect?) -> CGRect? {
-        for rect in [click, reported].compactMap({ $0 }) {
-            if let display, !display.contains(CGPoint(x: rect.midX, y: rect.midY)) { continue }
-            return rect
-        }
-        return nil
-    }
     private func makeTEEntry() -> TEEntryCoordinator {
         var performers = placePerformers()
         performers.closeDeck = { [weak self] in
-            self?.placeCue.cancel()
+            self?.heldDeckArrival = nil
             self?.setDeckArrival?(nil)
             self?.console?.requestClose()
             self?.refreshStatusTooltip()
@@ -2079,9 +2077,6 @@ struct StatusNoticePresentation {
         return TEEntryCoordinator(glanceAvailable: teGlance != nil, performers: performers,
                                   doubleClickMs: { 300 }, deckFacts: { [weak self] in
             guard let self else { return .closed }
-            if self.placeCue.waiting {
-                return .init(showing: true, visibleToUser: false, display: nil, content: self.placeCue.pendingScope ?? .all)
-            }
             guard let console = self.console, console.isShowing else { return .closed }
             // An open asked for while the closed page is still being cleared: the Deck is on its way, not covered.
             let reopening = self.currentCockpitPage?()?.isClearingAfterClose == true && !console.isClosing

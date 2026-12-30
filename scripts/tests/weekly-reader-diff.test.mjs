@@ -1,12 +1,48 @@
 // SPDX-License-Identifier: MIT
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { exitStatus, publishDiffs, runFixture } from '../weekly-reader-diff.mjs';
+import { compareFixture, exitStatus, issueBody, publishDiffs, runFixture } from '../weekly-reader-diff.mjs';
+
+test('a reviewed difference applies only to the same ordered files and exact result', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'reader-diff-'));
+  try {
+    const paths = [join(dir, 'parent'), join(dir, 'child')];
+    writeFileSync(paths[0], 'parent');
+    writeFileSync(paths[1], 'child');
+    const expected = {sessions:2, models:['m'], tokens:{total:12}};
+    const target = {...expected, tokens:{total:10}};
+    const c = {
+      provider:'codex', app:'CodexBar', expected,
+      comparison:{
+        sha256:createHash('sha256').update('parent\0child\0').digest('hex'),
+        expected:target, reason:'Count component tokens only.',
+      },
+    };
+    const match = compareFixture(c, paths, target);
+    assert.equal(match.status, 'MATCH');
+    assert.equal(match.reason, c.comparison.reason);
+    for (const change of [{sessions:1}, {models:[]}, {tokens:{total:11}}]) {
+      const drift = compareFixture(c, paths, {...target, ...change});
+      assert.equal(drift.status, 'DIFF');
+      const issue = issueBody([{...c, ...drift}]);
+      assert.ok(issue.includes(`Reference output: ${JSON.stringify(expected)}`));
+      assert.ok(issue.includes(`Comparison target: ${JSON.stringify(target)}`));
+      assert.ok(issue.includes(c.comparison.reason));
+    }
+    assert.equal(compareFixture(c, [...paths].reverse(), target).status, 'DIFF');
+    writeFileSync(paths[1], 'changed');
+    assert.equal(compareFixture(c, paths, target).status, 'DIFF');
+    assert.equal(compareFixture(c, paths, expected).status, 'MATCH');
+  } finally {
+    rmSync(dir, {recursive:true, force:true});
+  }
+});
 
 test('altered session fixture produces DIFF and a dry-run issue body', () => {
   const dir=mkdtempSync(join(tmpdir(),'reader-diff-'));

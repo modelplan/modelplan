@@ -4221,6 +4221,18 @@
     "Failure": {
       "additionalProperties": false,
       "properties": {
+        "action": {
+          "enum": [
+            "open_settings_consent",
+            "open_settings_keychain",
+            "open_tool",
+            "install_runtime",
+            "refresh",
+            "update_cli",
+            "none"
+          ],
+          "type": "string"
+        },
         "at": {
           "format": "date-time",
           "type": "string"
@@ -4458,6 +4470,9 @@
     "HistoryImportSource": {
       "additionalProperties": false,
       "properties": {
+        "reason": {
+          "type": "string"
+        },
         "source": {
           "type": "string"
         },
@@ -4466,6 +4481,7 @@
             "imported",
             "skipped_no_consent",
             "nothing_found",
+            "incomplete",
             "off"
           ],
           "type": "string"

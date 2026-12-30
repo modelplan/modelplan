@@ -12,7 +12,7 @@ struct TEUniformSlot {
 
 enum TEShellUniforms {
   static let scalarSlots = 9
-  static let colorSlots = 39
+  static let colorSlots = 40
   static let partSlots = 24
   /// Total float4 slots: scalar groups, RGB colours, 4 x 24 parts.
   static let slotCount = scalarSlots + colorSlots + 4 * partSlots
@@ -26,6 +26,7 @@ enum TEShellUniforms {
     s("uPlateR", 2, 0); s("uNight", 2, 1); s("uNB", 2, 2); s("uNW", 2, 3)
     s("uDock", 3, 0, 2); s("uMxFlush", 3, 2); s("uWinR", 3, 3)
     s("uRecLamp", 4, 0, 3); s("uLight", 5, 0, 2)
+    s("uTrackLineOn", 5, 2)
     s("uKnob", 6, 0, 4); s("uThumb", 7, 0, 4); s("uWin", 8, 0, 4)
     let colors = [
       "uCapTop", "uCapBottom", "uCapLit", "uCapShade", "uTop",
@@ -35,7 +36,7 @@ enum TEShellUniforms {
       "uGreyLit", "uGreyShade", "uBlackTop", "uBlackBottom", "uBlackLit",
       "uBlackShade", "uBlankTop", "uBlankBottom", "uTrackTop", "uTrackBottom",
       "uTrackEdge", "uRingTop", "uRingBottom", "uRingSeam", "uTick",
-      "uCapSeam", "uGlass", "uSeal", "uModelGlass",
+      "uCapSeam", "uGlass", "uSeal", "uModelGlass", "uTrackLine",
     ]
     for (index, name) in colors.enumerated() { s(name, scalarSlots + index, 0, 3) }
     m["uB"] = TEUniformSlot(slot: scalarSlots + colorSlots, component: 0, stride: 4, count: partSlots)
@@ -45,7 +46,7 @@ enum TEShellUniforms {
     return m
   }()
 
-  static let unset: Set<String> = ["uDock"]
+  static let unset: Set<String> = ["uDock", "uTrackLineOn"]
 
   /// Packs scene uniforms (prototype name -> values) into slotCount float4s. Unknown names are an error, so a new
   /// prototype parameter can never be dropped silently.

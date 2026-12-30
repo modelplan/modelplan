@@ -14,8 +14,11 @@ A scheduled run (daily, main's head) needs nothing: it walks the commit it was t
 gh workflow run test-build-walkthrough.yml -R modelplan/modelplan -f ref=<branch or commit>
 ```
 
-Each leg packages the resolved commit with `--owner-test`, builds its CLI from that checkout and
-checks the bundled helper's version, source and hashes before launching the app.
+One job builds the CLI and packages the resolved commit with `--owner-test-parts`. Only the
+checked closed app and separate cockpit page travel in the parts zip. Each leg checks the
+digest, permissions and signature, assembles and signs its own app locally, then verifies
+the signature and the bundled helper's version, source and hashes before launch.
+If the parts have expired, a failed leg rerun rebuilds them locally from the same commit.
 The synthetic artifact is `walkthrough-<sha>`. The four finish and language artifacts below are the
 packaged macOS capture input for batch D766 comparisons. Artifacts are kept seven days and upload even when
 an assertion fails. To test a change to the walkthrough itself, also specify `--ref <walkthrough-branch>`.
@@ -144,7 +147,7 @@ The `tile-card-map` step records each tile frame and the name of the card it ope
 
 The owner found about 30 problems in the first hour of build 6. The synthetic walk could not see them: tidy data
 (`synthetic-ok`, short names, one bank), a black notch-less desktop, English only, and nobody comparing the pictures
-with the approved designs. Each run packages and walks the following profiles in parallel:
+with the approved designs. Each run packages once and walks the following profiles:
 
 | Leg | Finish | Language | Artifact |
 |---|---|---|---|
@@ -156,8 +159,8 @@ with the approved designs. Each run packages and walks the following profiles in
 | `keychain` | Default | en | `walkthrough-keychain-<sha>` |
 
 The synthetic leg uses `synthetic.json`. The four dogfood legs use the `walk.only` steps in `dogfood.json` and save the
-finish and language through the packaged app's settings file. Their jobs retain `continue-on-error` so the coordinator
-can inspect each evidence gap. The `notch-geometry` job is described below.
+finish and language through the packaged app's settings file. Each leg decides the run's verdict and uploads
+its evidence even on failure. The `notch-geometry` job is described below.
 
 `dogfood.json` holds, all invented and written through the files the bundled CLI reads:
 

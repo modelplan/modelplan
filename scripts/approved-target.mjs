@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // #3052: the one check of a pull request's standing. It asks two things:
 //   1. the approved target does not change together with the product code that is measured against it;
-//   2. the pull request names its issues, and each of them is open, in an open milestone, with a done-when and without an
-//      open blocker.
+//   2. the pull request names its issues, and each of them is open, in an open milestone, with a done-when and without a
+//      blocker that is open or was closed as not planned.
 // The `checks` job of repo-checks.yml runs main's copy (a pull request: the base branch's) on every pull request event, from
 // the first draft push, and again on a merge group for each pull request it adds to its base. Issues change while a head
 // does not, so nothing about them is kept from an earlier run. The repository variable ISSUE_CHECK=off switches the second
@@ -187,14 +187,18 @@ export function issueProblems(number, issue, repo) {
     problems.push(`Issue #${number} ${now}: move the issue to an open milestone other than "Later", or let this work wait.`);
   }
   if (!hasDoneWhen(issue.body)) problems.push(`Issue #${number} has no done-when. Add a "## Done when" section to the issue that says how one sees that it is finished.`);
-  const blockers = issue.blockedBy.nodes.filter((node) => node?.state === "OPEN");
-  const open = blockers.filter((node) => node.repository.nameWithOwner === repo).map((node) => `#${node.number}`);
-  const count = Math.max(blockers.length, issue.issueDependenciesSummary.blockedBy);
-  if (count) {
-    const hidden = count - open.length;
-    const named = [...open, ...(hidden ? [`${hidden} that cannot be named here`] : [])].join(", ");
-    problems.push(`Issue #${number} has an open blocker (${named}). Finish the blocker first, or remove the "blocked by" link if it no longer holds.`);
-  }
+  // Of `count` blockers only this repository's are named.
+  const named = (blockers, count) => {
+    const own = blockers.filter((node) => node.repository.nameWithOwner === repo).map((node) => `#${node.number}`);
+    const hidden = count - own.length;
+    return [...own, ...(hidden ? [`${hidden} that cannot be named here`] : [])].join(", ");
+  };
+  const open = issue.blockedBy.nodes.filter((node) => node?.state === "OPEN");
+  const count = Math.max(open.length, issue.issueDependenciesSummary.blockedBy);
+  if (count) problems.push(`Issue #${number} has an open blocker (${named(open, count)}). Finish the blocker first, or remove the "blocked by" link if it no longer holds.`);
+  // #4251: dropped work is not done work. GitHub's summary counts open blockers only, so the list alone tells of it.
+  const dropped = issue.blockedBy.nodes.filter((node) => node?.state === "CLOSED" && node.stateReason === "NOT_PLANNED");
+  if (dropped.length) problems.push(`Issue #${number} has a blocker closed as not planned (${named(dropped, dropped.length)}), so that work was not done. Remove the "blocked by" link if it no longer holds, or reopen the blocker and finish it.`);
   return problems;
 }
 
@@ -244,7 +248,8 @@ async function ask(query, variables, env, budget) {
 }
 
 const PULL = "number state body headRefName headRefOid isCrossRepository author{__typename login}";
-const ISSUE = "number state body author{__typename login} labels(first:100){nodes{name}} milestone{title state} issueDependenciesSummary{blockedBy} blockedBy(first:50){nodes{number state repository{nameWithOwner}}}";
+// Without enableDuplicate a duplicate reads as not planned.
+const ISSUE = "number state body author{__typename login} labels(first:100){nodes{name}} milestone{title state} issueDependenciesSummary{blockedBy} blockedBy(first:50){nodes{number state stateReason(enableDuplicate:true) repository{nameWithOwner}}}";
 
 // One request for any number of pull requests and issues: {pulls: Map number -> node, issues: Map number -> node, null or
 // the ReadError of that issue alone}. Every other answer that is not complete throws a ReadError.

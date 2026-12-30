@@ -18,6 +18,7 @@ public final class TEShellRenderer {
   public let device: MTLDevice
   public let pipeline: MTLRenderPipelineState
   public let queue: MTLCommandQueue
+  var increaseContrast = false
   /// Parameter overrides applied on top of each scene's table (tuning). Debug builds start from TESHELL_PARAMS.
   public var parameterOverrides: [String: Double] = TEShellParams.debugOverrides()
   /// Size of the fragment uniform buffer as the compiled shader declares it (reflection).
@@ -57,6 +58,7 @@ public final class TEShellRenderer {
                        lamp: TEDeckLight.Lamp = .rest) throws -> [Float] {
     var o = TEShellDynamicUniforms(scene: scene, frame: frame, layout: layout, dpr: dpr ?? scene.dpr, lamp: lamp).overrides
     if let dpr { o["uDpr"] = [dpr] }
+    o["uTrackLineOn"] = [increaseContrast ? 1 : 0]
     return try TEShellUniforms.pack(scene.uniforms, overrides: o)
   }
 
@@ -75,6 +77,7 @@ public final class TEShellRenderer {
     var dynamic = TEShellDynamicUniforms(scene: scene, frame: frame, layout: layout, dpr: dpr, lamp: lamp)
     if let compact { dynamic.overlay = compact }
     dynamic.overrides["uDpr"] = [dpr]
+    dynamic.overrides["uTrackLineOn"] = [increaseContrast ? 1 : 0]
     var u = try TEShellUniforms.pack(scene.uniforms, overrides: dynamic.overrides)
     var k = try TEShellParams.pack(scene.params, overrides: parameterOverrides)
     guard let enc = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { throw TEShellError.encode("render encoder") }

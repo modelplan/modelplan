@@ -82,7 +82,9 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       // An empty place (no subscription, no model, no further models) has no lamp at all.
       if (button.disabled && (id.startsWith('key-sub-') || id.startsWith('key-model-'))) continue;
       const partId = id + '-lamp';
-      if (button.getAttribute('aria-pressed') === 'true') list.push({ partId, state: 'orange' });
+      if (id === 'key-page-models' && c.screenPage === 3 && c.pages.models.wireframe) {
+        list.push({ partId, state: 'orange', breathing: false });
+      } else if (button.getAttribute('aria-pressed') === 'true') list.push({ partId, state: 'orange' });
       else if (button.dataset.running === 'true') list.push({ partId, state: 'white', breathing: c.root.dataset.reduceMotion !== 'true' && c.root.dataset.steadyLamp !== 'true' });
       else list.push({ partId, state: Number(button.dataset.unread) > 0 ? 'white' : 'off' });
     }

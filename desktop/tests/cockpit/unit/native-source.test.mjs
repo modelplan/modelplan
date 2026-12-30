@@ -11,6 +11,13 @@ import { acceptanceSeedHash, deckClickFixtureHashes, edgeCountsShown, edgePageLa
 
 const native = path => readFileSync(new URL('../../../native/' + path, import.meta.url), 'utf8');
 
+test('the native USD balance uses the engine dollar sign in both languages (#3271)', () => {
+  const swift = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/M5CreditsDisplayFormat.swift');
+  const currency = swift.slice(swift.indexOf('static func currencyText('), swift.indexOf('static func moneyText('));
+  // Foundation's zh_CN default adds US to the engine's $18.46.
+  assert.match(currency, /formatter\.currencyCode = code\s+if code == "USD" \{ formatter\.currencySymbol = "\$" \}/);
+});
+
 test('the outside-tier capture waits for the lit High point and its equal-cost peer in both languages', async t => {
   linkCompiledStudy();
   const src = '../../../cockpit/.tmp/compiled/src/';

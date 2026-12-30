@@ -2,6 +2,7 @@
 import { expect, test } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 import { after, openDeck, openSubscriptions, panelTool, scene, SEEN_0920, sub, win } from '../quota-states-fixture.mjs';
+import { causeWords } from '../quota-display-fixture.mjs';
 import { cutLines } from '../text-fit.mjs';
 import { readFileSync } from 'node:fs';
 
@@ -269,21 +270,29 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) for 
 const { causes } = JSON.parse(readFileSync(new URL('../../shared/cause-words.json', import.meta.url)));
 const longest = causes.reduce((a, b) => a.text.en.length > b.text.en.length ? a : b);
 const retired = causes.find(cause => cause.code === 'unsupported_client' && cause.tools.includes('gemini'));
-for (const cause of [retired, longest]) {
-  test('the whole English cause wraps inside the glass for ' + cause.code, async ({ page }) => {
-    const failed = sub('gemini', { failure: cause.code, state: 'needs_action', placeholder: true });
+for (const [cause, kept] of [[retired, false], [longest, false], [retired, true]]) {
+  test('the whole English cause wraps inside the glass for ' + cause.code + (kept ? ' with a kept reading' : ''), async ({ page }) => {
+    const failed = sub('gemini', { failure: cause.code, state: kept ? 'stale' : 'needs_action',
+      reason: kept ? 'stale_reading' : cause.code, placeholder: !kept });
     const what = scene([failed, sub('claude')]);
     const row = what.data.projection.rows[0];
-    row.reason = { code: cause.code, class: cause.class, text: cause.text };
-    row.nextStep = { action: 'none', text: cause.nextStep };
-    Object.assign(row.accounts[0].lastFailure, { ...row.reason, nextStep: cause.nextStep });
+    const reason = { code: cause.code, class: cause.class, text: cause.text };
+    if (kept) row.reason.class = 'reading';
+    else row.reason = reason;
+    row.nextStep = { action: kept ? 'refresh' : 'none', text: cause.nextStep };
+    Object.assign(row.accounts[0].lastFailure, { ...reason, action: 'none', nextStep: cause.nextStep });
     await page.setViewportSize({ width: 580, height: 528 });
     await openDeck(page, what, 'en', { expect });
     await page.locator('.te-quota-home-row').filter({ hasText: 'Gemini' }).click();
     const lower = page.locator('.te-lower');
     const heading = lower.locator('h2');
     await expect(heading).toContainText(cause.text.en);
-    await expect(heading.locator('.te-badge')).toHaveText('?');
+    if (kept) {
+      await expect(heading.locator('.te-badge')).toHaveCount(0);
+      await expect(heading.locator('small')).toHaveText(/^last ok .+/);
+    } else {
+      await expect(heading.locator('.te-badge')).toHaveText('?');
+    }
     await expect(lower.locator('p')).toHaveText(cause.nextStep.en);
     await expect(lower.locator('[data-act=retry]')).toHaveCount(0);
     await page.evaluate(() => document.fonts.ready);
@@ -293,7 +302,8 @@ for (const cause of [retired, longest]) {
       text.selectNodeContents(node);
       const lines = [...text.getClientRects()].filter(rect => rect.width > 0);
       const lineHeight = parseFloat(getComputedStyle(node).lineHeight);
-      return node.offsetHeight > lineHeight && node.offsetHeight <= 2 * lineHeight + 1 &&
+      return node.parentElement.scrollWidth <= node.parentElement.clientWidth &&
+        node.offsetHeight > lineHeight && node.offsetHeight <= 2 * lineHeight + 1 &&
         lines.every(rect => rect.right <= glass.right && rect.bottom <= glass.bottom);
     })).toBe(true);
   });
@@ -301,13 +311,16 @@ for (const cause of [retired, longest]) {
 
 // #2883: the update cause and its step must fit alongside the date and button.
 for (const locale of ['en', 'zh-CN']) {
-  const reason = locale === 'en' ? 'The returned format changed' : '返回格式变了';
-  const step = locale === 'en' ? 'Update ModelPlan' : '更新 ModelPlan';
+  const language = locale === 'en' ? 'en' : 'zh';
+  const cause = causeWords('kiro', 'schema_changed');
+  const reason = cause.text[language];
+  const step = cause.nextStep[language];
   test('#2883 Kiro kept reading from yesterday shows the whole cause, step, time and button, ' + locale, async ({ page }) => {
     const failed = sub('kiro', { name: 'Kiro', ref: '0000000000000036', failure: 'schema_changed', observed: after(-1440) });
     const what = scene([failed, sub('claude')]);
     const row = what.data.projection.rows[0];
     row.reason.class = 'nothing_to_do';
+    row.accounts[0].lastFailure.action = 'update_cli';
     row.nextStep = { action: 'update_cli', text: { en: 'Update ModelPlan', zh: '更新 ModelPlan' } };
     await page.setViewportSize({ width: 580, height: 528 });
     await openDeck(page, what, locale, { expect });
@@ -317,9 +330,9 @@ for (const locale of ['en', 'zh-CN']) {
     await expect(lower.locator('h2')).toContainText(reason);
     await expect(lower.locator('h2 small')).toContainText(locale === 'en' ? 'last ok yesterday' : '上次成功 昨天');
     await expect(lower.locator('p').last()).toHaveText(step);
-    await expect(lower.locator('.te-badge')).toHaveText('?');
-    await expect(lower.locator('[data-act=retry]')).toHaveCount(0);
-    await expect(lower.locator('[data-primary]')).toBeVisible();
+    await expect(lower.locator('.te-badge, .te-muted')).toHaveCount(0);
+    await expect(lower.locator('button')).toHaveCount(1);
+    await expect(lower.locator('[data-act=subscriptions]')).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     expect(await lower.evaluate(node => {
       const box = node.getBoundingClientRect();
@@ -339,8 +352,72 @@ for (const locale of ['en', 'zh-CN']) {
     await page.evaluate(() => document.fonts.ready);
     expect(await status.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)).toBe(true);
     await page.getByRole('button', { name: /Kiro/ }).first().click();
-    await expect(page.locator('.te-sub-cause')).toHaveText(reason);
-    await expect(page.locator('.te-sub-disclosure')).toContainText(step);
-    await expect(page.locator('.te-sub-cause')).toBeInViewport({ ratio: 1 });
+    const disclosure = page.locator('.te-sub-disclosure');
+    await expect(disclosure).not.toContainText(reason);
+    const instruction = disclosure.locator('.te-sub-step');
+    await expect(instruction).toHaveText(step);
+    await expect(instruction).toBeInViewport({ ratio: 1 });
+    const gap = await instruction.evaluate(node =>
+      node.nextElementSibling.getBoundingClientRect().top - node.getBoundingClientRect().bottom);
+    expect(gap).toBeCloseTo(6, 0);
+    for (const [theme, reasonLabel, reasonStep] of [['night', '', step], ['day', '', undefined]]) {
+      const accepted = await page.evaluate(({ tool, locale, theme }) => window.modelPlanTEPanel.receive({
+        version: 1, locale, theme, reduceMotion: true, appearance: 'system', motion: 'system', contrast: false,
+        channel: 'stable', canUpdate: true, keySounds: false, haptics: true, selfTest: true, appVersion: '1.0.0',
+        subscriptionTools: [tool], subscriptionFocus: tool.id,
+      }), { tool: { ...kiro, reasonLabel, reasonStep }, locale, theme });
+      expect(accepted).toBe(true);
+      await expect(page.locator('[data-sub-row=kiro] [data-sub-action=update]')).toBeVisible();
+      await expect(disclosure.locator('dl > div').first()).toBeVisible();
+      if (reasonStep) await expect(instruction).toHaveText(step);
+      else await expect(disclosure.locator('p')).toHaveCount(0);
+    }
+  });
+
+  test('signed-out subscriptions show the engine step once above the Retry answer, ' + locale, async ({ page }) => {
+    const tools = ['kiro', 'cursor'].map(id => {
+      const signedOut = causeWords(id, 'not_signed_in');
+      return panelTool(id, { tool: id, name: id === 'kiro' ? 'Kiro' : 'Cursor', status: 'signed-out', reason: 'not_signed_in', reasonLabel: signedOut.text[language],
+        reasonStep: signedOut.nextStep[language], reasonClass: signedOut.class, actions: ['retry'],
+        notice: locale === 'en' ? 'Retries at 14:06' : '14:06 自动重试' });
+    });
+    await openSubscriptions(page, tools, locale, { expect });
+    for (const tool of tools) {
+      const row = page.locator(`[data-sub-row="${tool.id}"]`);
+      const status = row.locator('.te-sub-status > span');
+      await expect(status).toHaveText((locale === 'en' ? 'Signed out' : '未登录') + ' ' + tool.reasonStep + tool.notice);
+      await expect(status.locator('small')).toHaveText([tool.reasonStep, tool.notice]);
+      await row.locator('[data-sub-action=expand]').click();
+      await expect(page.locator('.te-sub-disclosure')).not.toContainText(tool.reasonStep);
+    }
+  });
+}
+
+for (const [id, failure, action] of [
+  ['kiro', 'schema_changed', 'update_cli'], ['codex', 'parse_error', 'update_cli'],
+  ['gemini', 'unsupported_client', 'none'], ['codex', 'network', 'refresh'],
+]) {
+  test('#4196 kept ' + failure + ' uses the account recovery with and without an updater', async ({ page }) => {
+    const kept = sub(id, { name: id, ref: '0000000000000036', failure, state: 'stale', reason: 'stale_reading' });
+    const what = scene([kept], { scope: id });
+    const row = what.data.projection.rows[0];
+    row.nextStep = { action: 'refresh', text: { en: 'Refresh', zh: '刷新' } };
+    const cause = causeWords(id, failure);
+    expect(cause.action).toBe(action);
+    Object.assign(row.accounts[0].lastFailure, cause);
+    const { receive, settings } = await openDeck(page, what, 'en', { expect });
+    const lower = page.locator('.te-lower');
+    for (const teCanUpdate of [false, true]) {
+      await receive('appearance', { ...settings, teCanUpdate });
+      await expect(lower.locator('h2')).toContainText(cause.text.en);
+      await expect(lower.locator('.te-badge, .te-muted, .te-warning')).toHaveCount(0);
+      await expect(lower.locator('button')).toHaveText(action === 'none' ? [] : [
+        action === 'refresh' ? 'Retry now' : teCanUpdate ? 'Check for updates' : 'Subscriptions',
+      ]);
+    }
+    if (action === 'update_cli') {
+      await lower.locator('[data-act=update]').click();
+      expect(await page.evaluate(() => window.sent.at(-1).action)).toBe('teCheckUpdates');
+    }
   });
 }

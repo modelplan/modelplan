@@ -194,6 +194,12 @@ private actor CountingEngine: EngineClient {
         try XCTUnwrap(dock.card.onAction)(id)
         for _ in 0..<300 where !words(dock.card).contains(expected) { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(words(dock.card).contains(expected), "\(words(dock.card))")
+        let reply = try XCTUnwrap(dock.card.subviews.compactMap { $0 as? NSTextField }.first {
+            $0.accessibilityIdentifier() == "dock.card.text.te.retryAnswer"
+        })
+        XCTAssertEqual(reply.stringValue, expected)
+        XCTAssertTrue(reply.cell?.wraps == true)
+        XCTAssertTrue(dock.card.bounds.contains(reply.frame))
 
         // A read that starts takes the answer off the open card.
         await engine.answer([try .init(scope: "codex.runtime_usage", at: .init("2026-12-02T00:00:00Z"))])
