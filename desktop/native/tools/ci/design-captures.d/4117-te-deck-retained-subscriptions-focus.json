@@ -1,0 +1,26 @@
+{
+  "id": "4117-te-deck-retained-subscriptions-focus",
+  "surfaces": [
+    "desktop/native/ModelPlanTEShell/Sources/",
+    "desktop/native/ModelPlanCockpitShell/Sources/",
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture4117RetainedFocus",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "deck-retained-subscriptions-focus-silver-en-US.png",
+    "deck-retained-subscriptions-focus-silver-zh-CN.png",
+    "deck-retained-subscriptions-focus-black-en-US.png",
+    "deck-retained-subscriptions-focus-black-zh-CN.png"
+  ],
+  "verifier": null
+}
