@@ -124,6 +124,54 @@ import ModelPlanEngineStore
         }
     }
 
+    func testRetainedFailureStateSurvivesEnglishCopyChanges() throws {
+        let wall = now
+        let host = StaticDockPreviewHost(currentDate: { wall }, createsNativePanels: false, usesTEWidget: true)
+        defer { host.close() }
+        let reply = SettingsText("Retry reply", "重试答复")
+        host.retryAnswer = { _ in reply }
+        for scene in ["login_kept", "network_kept"] {
+            let surface = try teWidgetScene(scene)
+            let tile = try XCTUnwrap(surface.rows.first)
+            let original = try XCTUnwrap(tile.card)
+            let revised = "A different explanation"
+            let changed = try editedTEWidget(surface) { rows in
+                var card = try XCTUnwrap(rows[0]["card"] as? [String: Any])
+                for field in ["cause", "conclusion", "basis", "keptReason", "menuLine"] {
+                    var words = try XCTUnwrap(card[field] as? [String: String])
+                    words["en"] = try XCTUnwrap(words["en"]).replacingOccurrences(of: original.cause.en, with: revised)
+                    card[field] = words
+                }
+                rows[0]["card"] = card
+            }
+            let answer = try XCTUnwrap(changed.rows.first?.card)
+            XCTAssertEqual(answer.cause.en, revised)
+            XCTAssertEqual(answer.cause.zh, original.cause.zh)
+            XCTAssertEqual(answer.readingState, DockCardReadingState.errorLastGood.rawValue)
+            let input = DockInstrumentInput(id: tile.memberId, name: tile.name.en, windows: [])
+            let row = DockContentRow(input: input, reason: "", nextStep: "")
+            for language in SettingsLanguage.allCases {
+                let before = try host.teCardContent(original, row: row, now: wall, language: language, revision: 1, links: [])
+                let after = try host.teCardContent(answer, row: row, now: wall, language: language, revision: 1, links: [])
+                XCTAssertEqual(after.rows.map(\.id), before.rows.map(\.id))
+                XCTAssertTrue(after.teDimmed)
+                XCTAssertEqual(after.teMainRowID, before.teMainRowID)
+                XCTAssertEqual(after.teWrapBasis, before.teWrapBasis)
+                XCTAssertEqual(after.teLastOK, language == .english ? original.lastOk.en : original.lastOk.zh)
+                XCTAssertEqual(after.actionLabel, before.actionLabel)
+                XCTAssertEqual(after.rows.first { $0.id == "te.retryAnswer" }?.value, reply.value(language))
+                let step = language == .english ? original.guidance.en : original.guidance.zh
+                XCTAssertTrue(after.rows.contains { $0.value == step })
+                XCTAssertTrue(after.rows.contains { $0.kind == .quota && $0.value == "34%" })
+                if language == .english {
+                    XCTAssertTrue(after.rows.contains { $0.value.contains(revised) })
+                } else {
+                    XCTAssertEqual(after.rows.map(\.value), before.rows.map(\.value))
+                }
+            }
+        }
+    }
+
     func testHoverRetryFollowsTheReadingStateInBothLanguages() throws {
         let wall = now
         let host = StaticDockPreviewHost(currentDate: { wall }, createsNativePanels: false, usesTEWidget: true)
