@@ -369,6 +369,57 @@ export function fitMomentTitle(c: TE) {
   }
 }
 
+/** #4237: a line at a chosen moment with a fact says who it is about and until when; every other part gives way first, in
+ *  this order: the word "Preview", the tight wording, the plate's day, the plate with its separator, the subscription's
+ *  name (never below three letters and "…"), then a model's name. A peak's hours go only when all of that is not enough. */
+function fitMoment(heading: HTMLElement, state: HTMLElement, name: HTMLElement | null) {
+  const preview = heading.querySelector<HTMLElement>('.te-tape-preview')!;
+  const word = preview.querySelector<HTMLElement>('[data-role=tape-preview-word]')!;
+  const plate = preview.querySelector<HTMLElement>('.te-tape-plate')!;
+  const separator = heading.querySelector<HTMLElement>('[data-role=tape-separator]')!;
+  const over = () => heading.scrollWidth > heading.clientWidth;
+  const cut = (text: string, letters: number) => Array.from(text).slice(0, letters).join('').trimEnd() + '…';
+  let floor = 0;
+  if (name) {
+    const whole = name.textContent!, width = name.offsetWidth;
+    name.textContent = cut(whole, 3);
+    // One point to spare: a width is a whole number, the text is not.
+    floor = Math.min(width, name.offsetWidth + 1);
+    name.textContent = whole;
+  }
+  const fit = (full: string, compact: string, tight: string) => {
+    word.hidden = false;
+    plate.textContent = plate.dataset.whole!;
+    preview.style.display = '';
+    separator.hidden = false;
+    if (name) name.style.maxWidth = 'none';
+    state.textContent = full;
+    for (const giveUp of [
+      () => { state.textContent = compact; },
+      () => { word.hidden = true; },
+      () => { if (tight) state.textContent = tight; },
+      () => { plate.textContent = plate.dataset.clock!; },
+      () => { preview.style.display = 'none'; separator.hidden = true; },
+      () => {
+        // One point more than measured, for the same reason.
+        if (name) name.style.maxWidth = `${Math.max(floor, name.offsetWidth - (heading.scrollWidth - heading.clientWidth) - 1)}px`;
+      },
+      () => {
+        const model = state.dataset.model;
+        if (!model) return;
+        const rest = state.textContent!.slice(model.length);
+        for (let letters = Array.from(model).length - 1; letters >= 3 && over(); letters--) state.textContent = cut(model, letters) + rest;
+      },
+    ]) {
+      if (!over()) return;
+      giveUp();
+    }
+  };
+  fit(state.title, state.dataset.compact!, state.dataset.tight!);
+  const hourless = state.dataset.hourless;
+  if (hourless && over()) fit(hourless, hourless, '');
+}
+
 export function fitQuotaConclusion(c: TE) {
   if (c.screenPage === 3) fitEntry(c.lower);
   const heading = c.lower.querySelector<HTMLElement>('.te-quota-conclusion');
@@ -385,70 +436,31 @@ export function fitQuotaConclusion(c: TE) {
   // Text that only runs on after the fact is cut at the end of the line; it takes no room from the name or the window.
   const more = heading.querySelector<HTMLElement>('.te-conclusion-more');
   if (more) more.style.display = 'none';
-  const previewWord = heading.querySelector<HTMLElement>('[data-role=tape-preview-word]');
-  if (previewWord) previewWord.hidden = false;
-  const plate = heading.querySelector<HTMLElement>('.te-tape-plate[data-whole]');
-  if (plate) plate.textContent = plate.dataset.whole!;
-  // #3192: what a forecast assumes opens its line and goes with the window name when the line overflows.
-  const pace = heading.querySelector<HTMLElement>('[data-role=pace-lead]');
-  if (pace) pace.hidden = false;
-  if (detail) {
-    const cut = () => heading.scrollWidth > heading.clientWidth || !!name && name.scrollWidth > name.clientWidth;
-    detail.textContent = detail.title;
-    if (cut()) {
-      if (pace) pace.hidden = true;
-      detail.textContent = detail.dataset.compact!;
-      // #4237: at a chosen moment the word "Preview" goes before the time, which the plate and "Back to now" already say;
-      // then comes the shorter form, which still gives the time.
-      if (previewWord && detail.dataset.role === 'tape-state' && cut()) previewWord.hidden = true;
-      if (detail.dataset.tight && cut()) detail.textContent = detail.dataset.tight;
-      // #4237: a model's line keeps naming the model: the plate's day goes first, then the end of the name; never the time.
-      const model = detail.dataset.model;
-      if (model && cut()) {
-        if (plate) plate.textContent = plate.dataset.clock!;
-        const rest = detail.textContent!.slice(model.length), letters = Array.from(model);
-        while (cut() && letters.length > 1) {
-          letters.pop();
-          detail.textContent = letters.join('').trimEnd() + '…' + rest;
+  if (detail?.dataset.role === 'tape-state') fitMoment(heading, detail, name);
+  else {
+    const previewWord = heading.querySelector<HTMLElement>('[data-role=tape-preview-word]');
+    if (previewWord) previewWord.hidden = false;
+    // #3192: what a forecast assumes opens its line and goes with the window name when the line overflows.
+    const pace = heading.querySelector<HTMLElement>('[data-role=pace-lead]');
+    if (pace) pace.hidden = false;
+    if (detail) {
+      const cut = () => heading.scrollWidth > heading.clientWidth || !!name && name.scrollWidth > name.clientWidth;
+      detail.textContent = detail.title;
+      if (cut()) {
+        if (pace) pace.hidden = true;
+        detail.textContent = detail.dataset.compact!;
+        if (detail.dataset.tight && cut()) detail.textContent = detail.dataset.tight;
+        // #2919: beside the plate and the arrows the subscription's name keeps its room: "(page 2)" goes first, then "reset".
+        // The plate and "Back to now" already say this is a preview, so the word "Preview" goes last.
+        if (previewWord && detail.hasAttribute('data-announced')) {
+          for (const shorter of [detail.dataset.unpaged!, detail.dataset.brief!]) if (cut()) detail.textContent = shorter;
+          if (cut()) previewWord.hidden = true;
         }
       }
-      // #2919: beside the plate and the arrows the subscription's name keeps its room: "(page 2)" goes first, then "reset".
-      // The plate and "Back to now" already say this is a preview, so the word "Preview" goes last.
-      if (previewWord && detail.hasAttribute('data-announced')) {
-        for (const shorter of [detail.dataset.unpaged!, detail.dataset.brief!]) if (cut()) detail.textContent = shorter;
-        if (cut()) previewWord.hidden = true;
-      }
     }
-  }
-  const shortenName = () => {
-    if (name) name.style.maxWidth = 'none';
     const excess = heading.scrollWidth - heading.clientWidth;
     // One point more than measured: both widths are whole numbers, the text is not.
     if (name && excess > 0) name.style.maxWidth = `${Math.max(0, name.offsetWidth - excess - 1)}px`;
-  };
-  // #4237: at a chosen moment a shortened name keeps a letter and "…"; narrower, it would show as a bare letter.
-  let shortest = 0;
-  if (name && detail?.dataset.role === 'tape-state') {
-    const whole = name.textContent!, width = name.offsetWidth;
-    name.textContent = Array.from(whole)[0] + '…';
-    shortest = Math.min(width, name.offsetWidth);
-    name.textContent = whole;
-  }
-  const cramped = () => heading.scrollWidth > heading.clientWidth || !!name && name.offsetWidth < shortest;
-  const fitName = () => {
-    shortenName();
-    if (name && plate && cramped()) {
-      // The plate's day goes before the name: the title and the ruler say it.
-      plate.textContent = plate.dataset.clock!;
-      shortenName();
-    }
-  };
-  fitName();
-  // A peak's hours go only when even the shortest name leaves them no room.
-  if (detail?.dataset.hourless && cramped()) {
-    if (plate) plate.textContent = plate.dataset.whole!;
-    detail.textContent = detail.dataset.hourless;
-    fitName();
   }
   if (!more) return;
   more.style.display = '';

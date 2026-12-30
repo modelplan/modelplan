@@ -177,14 +177,15 @@ export const teGlanceConclusion = {
 } as const;
 
 /** #4237: what holds at a chosen moment. An overflowing line leaves out a plan-wide `window` first, then takes the `Short`
- *  form, which still gives the reset time. English writes "resets" for every return of quota, so the events of the chosen moment that
+ *  form, which still gives the reset time; an expected run-out reads "likely out" there, and "likely used up" in the hover
+ *  title and in speech. English writes "resets" for every return of quota, so the events of the chosen moment that
  *  otherwise say "back" have their words here too. */
 export const teMomentWords = {
   en: {
     used: (window: string, reset: string) => [[window, 'used up'].filter(Boolean).join(' '), reset && 'resets ' + reset].filter(Boolean).join(', '),
     usedShort: (reset: string) => ['used up', reset && 'until ' + reset].filter(Boolean).join(' '),
     expected: (window: string, reset: string) => [window, 'likely used up', reset && 'until ' + reset].filter(Boolean).join(' '),
-    expectedShort: (reset: string) => ['likely used up', reset && 'until ' + reset].filter(Boolean).join(' '),
+    expectedShort: (reset: string) => ['likely out', reset && 'until ' + reset].filter(Boolean).join(' '),
     peak: (hours: string) => hours ? 'peak hours ' + hours : 'peak hours',
     restore: 'resets',
     overage: 'resets within quota (pay-as-you-go now)',

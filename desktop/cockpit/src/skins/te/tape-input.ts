@@ -110,6 +110,8 @@ function fadePlate(c: TE) {
   if (!scale) return;
   for (const plate of c.lower.querySelectorAll<HTMLElement>('.te-tape-preview .te-tape-plate, .te-tape-ruler-plate')) {
     const box = plate.getBoundingClientRect(), copy = plate.cloneNode(true) as HTMLElement;
+    // #4237: a line that gave up its plate has none to fade.
+    if (!box.width) continue;
     copy.setAttribute('aria-hidden', 'true');
     Object.assign(copy.style, { position: 'absolute', pointerEvents: 'none',
       top: `${(box.top - screen.top) / scale}px`, left: `${(box.left - screen.left) / scale}px`, bottom: 'auto' });

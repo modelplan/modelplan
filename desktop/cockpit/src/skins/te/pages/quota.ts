@@ -227,10 +227,10 @@ export function readersOffMessage(c: TE) {
 
 /** #4237: the fact of a chosen moment that is no event: used up, else expected to have run out, else peak hours; a limit
  *  of the whole plan before one of a single model. The strip wrote the facts down from its own bands. An overflowing line
- *  takes `compact`, then drops "Preview", then takes `tight`, which still says the time of a used-up or expected line.
- *  A plan-wide window's name is left out of both. A model's own (`model`) stays in every form, or the line would say the
- *  whole subscription is used up (fitQuotaConclusion). A peak keeps its hours until a shortened name leaves them no room
- *  (`hourless`), which the strip's legend still shows. */
+ *  takes `compact`, then `tight`, which still says the time of a used-up or expected line. A plan-wide window's name is
+ *  left out of both. A model's own (`model`) stays in every form, or the line would say the whole subscription is used up.
+ *  A peak keeps its hours while the other parts can make them room (`hourless` without them). The order in which the parts
+ *  of the line go is fitQuotaConclusion's. */
 function momentLine(c: TE, facts: readonly MomentFact[], selected: QuotaRow | undefined, now: number) {
   const rank = ({ kind, window }: MomentFact) => kind === 'peak' ? 4 : (planWide(window!) ? 0 : 2) + (kind === 'used' ? 0 : 1);
   // One subscription's lanes are its windows: of two alike, the later reset. All keeps the strip's order.
@@ -331,7 +331,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const noticeLine = stamp || !notice ? '' : [event ? noticeHeading : '', noticeDetail].filter(Boolean).join(' · ');
   const note = c.note ? tapeNoteText(locale, c.note, c.local) : '';
   const title = [heading, note || noticeLine].filter(Boolean).join(' · ');
-  // #4237: a line with a fact can give up the plate's day for a name, which the title and the ruler say (fitQuotaConclusion).
+  // #4237: a line with a fact can give up the plate's day, then the plate, which the title and the ruler say (fitQuotaConclusion).
   const clock = state ? ` data-whole="${html(stamp)}" data-clock="${html(c.shortTime(now + plateOffset(c)))}"` : '';
   const stampHTML = stamp ? `<span class="te-tape-preview"><span data-role="tape-preview-word">${preview}</span> <span class="te-tape-plate"${clock}>${html(stamp)}</span></span>` : '';
   // #2708: names that do not fit the line give way to their number (fitQuotaConclusion); the title keeps them.
@@ -341,7 +341,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
     html(state.compact)}" data-tight="${html(state.tight)}"${state.model ? ` data-model="${html(state.model)}"` : ''}${
     state.hourless ? ` data-hourless="${html(state.hourless)}"` : ''} title="${html(state.full)}" data-estimate="${state.estimate}">${html(state.full)}</span>` : '';
   // The event mark separates the plate from the linked name. Keep the space for the chevron on the preview line.
-  const separator = selected || state ? ' · ' : ' ';
+  const separator = state ? '<span data-role="tape-separator"> · </span>' : selected ? ' · ' : ' ';
   const fact = eventHTML || stateHTML;
   const factHTML = stamp ? stampHTML + (fact ? separator + fact : '') : eventHTML || headingHTML;
   const more = note ? `<span class="te-tape-note">${html(note)}</span>` : !stamp && !event && noticeDetail ? `<span>${html(noticeDetail)}</span>` : '';
