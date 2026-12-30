@@ -10,7 +10,7 @@ import { teUsageWords } from '../strings/te/usage.js';
 import { PAGE_SIZE, type QuotaRow } from './quota.js';
 import { publishedModelLookup, type ModelKey } from './models.js';
 import { historyNotCounted, historyUnread, historyWaiting, localCountWindows, missingUsageWords, noUsageSource,
-  providerHistoryNotice, quotaUsageView, type QuotaUsage, subscriptionUsageModelRows, usageNumber, usageSourceBindings } from './usage-data.js';
+  providerHistoryNotice, quotaUsageView, type QuotaUsage, subscriptionUsageModelRows, type UsageMember, usageNumber, usageSourceBindings } from './usage-data.js';
 
 type Locale = keyof typeof teUsageWords;
 export type UsageCount = { tokens: number; priced: number; usd: number };
@@ -154,7 +154,7 @@ function collectUsage({ history, cost, owner }: ReturnType<typeof usageSourceBin
   return { bars, chartSources, totals, trends, trendSize, recordTrend };
 }
 
-export function subscriptionUsageTotals(data: WireCockpitData | undefined, rows: readonly QuotaRow[], range: CockpitRange,
+export function subscriptionUsageTotals(data: WireCockpitData | undefined, rows: readonly UsageMember[], range: CockpitRange,
     instant: number, locale: Locale, currentDay: boolean, countedAt = NaN): ReadonlyMap<string, QuotaUsage> {
   const { values } = quotaUsageView(data, rows, currentDay, range, Number.isFinite(countedAt));
   const bindings = usageSourceBindings(data, rows);

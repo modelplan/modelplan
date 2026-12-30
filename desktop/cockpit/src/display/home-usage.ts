@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
+import { providerCatalogue } from '../../generated/providers.js';
 import type { WireCockpitData } from '../../generated/wire.js';
+import { deliveredMembers } from '../members.js';
 import type { CockpitRange } from '../range.js';
 import { sessionTool } from '../session-binding.js';
 import { modelKeys, publishedModelLookup } from './models.js';
-import type { QuotaRow } from './quota.js';
+import { quotaDisplay, type QuotaRow } from './quota.js';
 import { subscriptionUsageTotals } from './usage.js';
-import { addLocalCounts, localCountWindows, missingUsageWords, quotaUsageView } from './usage-data.js';
+import { addLocalCounts, localCountWindows, missingUsageWords, quotaUsageView, type UsageMember } from './usage-data.js';
 
 export function projectHomeUsage(data: WireCockpitData | undefined, rows: readonly QuotaRow[], range: CockpitRange,
   now: number, locale: 'en' | 'zh-CN', currentDay: boolean, countedAt: number) {
@@ -17,8 +19,19 @@ export function projectHomeUsage(data: WireCockpitData | undefined, rows: readon
   const bindings = history?.usage?.[range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d']?.bindings;
   const unassignedTools = new Set(bindings?.filter(binding => binding.subscriptionRef === null &&
     (binding.sessions || binding.tokens.total || binding.tokens.output)).map(binding => sessionTool(binding.source)));
-  const measured = [...values.values()].filter(value => !value.localObserved);
-  const completeShare = measured.length === rows.length && !rows.some(row => unassignedTools.has(row.row.id));
+  // #3775: the share is of every subscription delivered, listed here or not; the figures written still come from `rows`.
+  const everyone = new Map<string, UsageMember & { row: Pick<QuotaRow['row'], 'id'> }>((data ? deliveredMembers(data) : [])
+    .map(({ key, row, account }) => [key, { id: key, row, account, consent: quotaDisplay(row, account, now).state === 'consent' }]));
+  for (const row of rows) everyone.set(row.id, row);
+  const members = [...everyone.values()];
+  const readings = subscriptionUsageTotals(data, members, range, now, locale, currentDay, countedAt);
+  const measured = [...readings.values()];
+  // A tool's count without a subscription is in no reading.
+  const unowned = new Set(localCountWindows(data, [], undefined, range).filter(({ window }) => window.tokens)
+    .map(({ source }) => source.source));
+  const countedTools = new Set<string>(providerCatalogue.providers
+    .filter(({ countSources }) => (countSources as readonly string[]).some(source => unowned.has(source))).map(({ id }) => id));
+  const completeShare = members.every(({ id, row }) => readings.has(id) && !unassignedTools.has(row.id) && !countedTools.has(row.id));
   const total = measured.reduce((sum, value) => sum + value.tokens, 0);
   function detail(row: QuotaRow) {
     const usage = values.get(row.id);

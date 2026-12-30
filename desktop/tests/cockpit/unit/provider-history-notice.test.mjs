@@ -244,7 +244,84 @@ test('TE Quota shows the local count, labelled as observed and outside the share
   rows.splice(2);
   assert.doesNotMatch(home(true).detailRows(other).join(''), /%/);
   rows.splice(0, 1, third);
+  // #3775: not listed is not gone. The subscription with no record is still delivered, until the delivery drops it.
+  partialShares();
+  data.projection.rows[0].accounts = [];
   shares(/50% of all subscriptions/, /占全部订阅的 50%/);
+});
+
+// #3775: the subscriptions as the engine delivers them, each with the same measured reading. `rows` is what the Deck
+// lists once the last of them is hidden; `shares` checks the Today and 7 days rows of the first in both languages.
+async function shareScene(t, tools) {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { renderHomeUsage } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-home-usage.js');
+  const { setHiddenMembers } = await import('../../../cockpit/.tmp/compiled/src/members.js');
+  const now = Date.parse('2026-11-04T12:00:00Z');
+  const data = engineProviders()['kimi-local-counts'].display;
+  const [tool] = data.projection.rows;
+  const [account] = tool.accounts;
+  const refs = ['0123456789abcdef', 'fedcba9876543210', '00ff00ff00ff00ff'].slice(0, tools.length);
+  const measured = { state: 'measured', tokens: 500, unit: 'total' };
+  data.projection.rows = [...new Set(tools)].map(id => ({ ...tool, id,
+    accounts: refs.filter((_, index) => tools[index] === id).map(subscriptionRef => ({ ...account, subscriptionRef })) }));
+  data.subscriptions = refs.map(subscriptionRef => ({ ...data.subscriptions[0], subscriptionRef }));
+  data.history.localCounts = [];
+  data.history.subscriptions = refs.map(subscriptionRef => ({ subscriptionRef, sources: [],
+    usage: { today: measured, recent7d: measured, recent30d: measured } }));
+  t.after(() => setHiddenMembers([]));
+  const rows = (hidden = []) => {
+    setHiddenMembers(hidden);
+    return quotaRows(data, now);
+  };
+  const shares = (listed, today, week = today) => {
+    for (const locale of ['en', 'zh-CN']) {
+      const details = renderHomeUsage({ appearance: { locale }, range: 'today', rows: listed, models: [], model: { data },
+        text: key => key }, true, now).detailRows(listed[0]);
+      for (const [index, expected] of [today, week].entries()) {
+        const [percent, complete] = expected;
+        const words = locale === 'en' ? `${percent}% of ${complete ? 'all subscriptions' : 'measured usage'}` :
+          `占${complete ? '全部订阅的' : '已统计用量的'} ${percent}%`;
+        assert.ok(details[index].includes(words), `${locale} ${index ? '7d' : 'today'}: ${words} in ${details[index]}`);
+      }
+    }
+  };
+  return { data, refs, rows, shares };
+}
+
+test('#3775 a hidden subscription stays in the total the share is of', async t => {
+  const { data, refs, rows, shares } = await shareScene(t, ['kimi', 'kimi', 'codex']);
+  shares(rows(), [33, true]);
+  const listed = rows([refs[2]]);
+  assert.deepEqual(listed.map(row => row.id), refs.slice(0, 2));
+  shares(listed, [33, true]);
+  // Unassigned history of the hidden subscription's tool is missing from the total too.
+  const unassigned = { source: 'codex', subscriptionRef: null, state: 'unbound', sessions: 1, tokens: { total: 42, output: 0, complete: true } };
+  data.history.usage = { today: { bindings: [unassigned] } };
+  shares(listed, [33, false], [33, true]);
+  delete data.history.usage;
+  // Without a measured reading the hidden one is not in the total: neither a local count nor no record at all.
+  const hidden = data.history.subscriptions.pop();
+  shares(listed, [50, false]);
+  const window = { measure: 'reader-total', tokens: 42, models: [] };
+  data.history.localCounts = [{ source: 'codex', subscriptionRef: hidden.subscriptionRef, availability: 'ok',
+    today: window, recent7d: window, recent30d: window }];
+  shares(listed, [50, false]);
+});
+
+test('#3775 a listed tool\'s count without a subscription is usage missing from the share', async t => {
+  const { data, rows, shares } = await shareScene(t, ['kimi', 'kimi']);
+  const listed = rows();
+  const window = tokens => ({ measure: 'reader-total', tokens, models: [] });
+  const empty = { measure: '', tokens: null, models: [] };
+  const source = { source: 'kimi', subscriptionRef: null, availability: 'ok', today: window(9300), recent7d: empty, recent30d: empty };
+  data.history.localCounts = [source];
+  shares(listed, [50, false], [50, true]);
+  data.history.localCounts = [{ ...source, availability: 'partial', today: window(0), recent7d: window(1) }];
+  shares(listed, [50, true], [50, false]);
+  // A tool with no subscription in the list, and a count that was not read, leave the share as it is.
+  data.history.localCounts = [{ ...source, source: 'qwen' }, { ...source, availability: 'unavailable' }];
+  shares(listed, [50, true]);
 });
 
 test('after local midnight Usage and Quota keep 7 and 30 day local counts under their date, and clear today', async () => {
