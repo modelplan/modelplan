@@ -32,6 +32,9 @@ type LongLedger struct {
 	// TrimmedFrom: once the size limit dropped the oldest days, the first local day kept whole.
 	TrimmedFrom string  `json:"trimmedFrom,omitempty"`
 	Rows        []Daily `json:"rows"`
+	// Subagents: what Claude Code's subagents used on the days that the response accounting let go
+	// (claude_subagents.go). Rows are perf.json's, which holds none of it.
+	Subagents []Daily `json:"subagents,omitempty"`
 	// ZCodeSplit: 2 once the ZCode days were normalised for the cache split (zcode-db/2).
 	ZCodeSplit int  `json:"zcodeSplit,omitempty"`
 	zsplit     bool // normalised on this load: the next write keeps it
@@ -139,6 +142,8 @@ func (l *LongLedger) prune(now time.Time) ([]byte, bool) {
 	}
 	sortDaily(kept)
 	l.Rows = kept
+	l.Subagents = slices.DeleteFunc(l.Subagents, func(d Daily) bool { return d.Day < from })
+	sortDaily(l.Subagents)
 	dropped := len(kept) < n
 	if l.TrimmedFrom != "" && l.TrimmedFrom <= from {
 		l.TrimmedFrom, dropped = "", true // the window has passed it
@@ -160,6 +165,7 @@ func (l *LongLedger) prune(now time.Time) ([]byte, bool) {
 			l.TrimmedFrom = nextDay(d)
 		}
 		l.Rows, dropped = l.Rows[i:], true
+		l.Subagents = slices.DeleteFunc(l.Subagents, func(d Daily) bool { return d.Day < l.TrimmedFrom })
 		b, _ = json.Marshal(l)
 	}
 	return append(b, '\n'), dropped
