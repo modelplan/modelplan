@@ -181,6 +181,7 @@ private actor D41Engine: EngineClient {
             answered = try card(app)
         }
         XCTAssertTrue(answered.rows.contains { $0.value == answer.text.english }, "the card shows the answer of its own button")
+        XCTAssertEqual(answered.rows.first { $0.id == "te.retryAnswer" }?.value, answer.text.english)
         XCTAssertEqual(answered.actionLabel, "Read again", "and the button stays")
     }
 
