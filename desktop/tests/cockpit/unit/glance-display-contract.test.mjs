@@ -179,3 +179,42 @@ test('displayEventsV1 takes only live Go candidates from the selected account an
   assert.equal(project([]).ordered.length, 0);
   assert.equal(project(undefined).ordered.length, 2);
 });
+
+test('#4196 displayEventsV1 keeps a date at the left edge until local midnight', () => {
+  const { row, account, display } = table.cases.find(entry => entry.name === 'runs_out over runs_out');
+  const start = new Date(2026, 2, 8);
+  const end = new Date(2026, 2, 9);
+  const notice = { kind: 'announced', status: 'announced', priority: 2, dateOnly: true,
+    at: start.toISOString(), expiresAt: end.toISOString() };
+  const events = (at, candidate = notice) => {
+    const quotaDisplay = [{ ...display[0], events: [candidate] }];
+    const tool = { ...row, surfaces: ['dock'], accounts: [{ ...account, quotaDisplay }] };
+    const rows = quotaRows({ projection: { rows: [tool] }, subscriptions: [] }, +at);
+    return quotaEvents({ model: null }, rows, +at).ordered.map(event => event.at);
+  };
+  for (const at of [start, new Date(2026, 2, 8, 12), new Date(2026, 2, 8, 23, 59)]) {
+    assert.deepEqual(events(at), [+at]);
+  }
+  assert.deepEqual(events(end), []);
+  assert.deepEqual(events(new Date(2026, 2, 8, 12), { ...notice, kind: 'confirmed', status: 'confirmed', priority: 0 }), []);
+  assert.deepEqual(events(start, { ...notice, dateOnly: false }), []);
+  assert.deepEqual(events(new Date(2026, 2, 8, 12), { ...notice, expiresAt: new Date(2026, 2, 8, 11).toISOString() }), []);
+});
+
+test('#4196 the capture clock uses negotiated candidates for today and omits a confirmation', () => {
+  const clock = new Date(2026, 11, 30, 10);
+  for (const variant of ['today', 'today-30d', 'confirmed-today']) {
+    const data = teEdgeFixture('capture-date-reset-' + variant, clock.toISOString());
+    const rows = quotaRows(data, +clock);
+    assert.ok(rows[0].eventCandidates);
+    assert.equal(rows[0].eventCandidates.some(event => event.dateOnly), variant !== 'confirmed-today');
+    const { ordered } = quotaEvents({ model: { data } }, rows, +clock);
+    const marks = ordered.filter(event => event.dateOnly);
+    if (variant === 'confirmed-today') {
+      assert.deepEqual(marks, []);
+    } else {
+      assert.deepEqual(marks.map(event => event.at), [+clock]);
+      assert.equal(tapeConclusion(ordered, rows, undefined, +clock, 0).event, marks[0]);
+    }
+  }
+});
