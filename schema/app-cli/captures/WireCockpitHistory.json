@@ -334,7 +334,22 @@
           "model": "synthetic",
           "modelDisplay": "synthetic",
           "modelApprox": false,
-          "effort": "synthetic"
+          "effort": "synthetic",
+          "titleOrigin": "named",
+          "tokenShares": [
+            {
+              "base": "all",
+              "state": "known",
+              "percent": 1
+            }
+          ],
+          "lastModel": {
+            "model": "synthetic",
+            "modelDisplay": "synthetic",
+            "effort": "synthetic",
+            "fast": false
+          },
+          "sameMinuteNumber": 1
         }
       ],
       "otherProjects": {
@@ -509,7 +524,22 @@
           "model": "synthetic",
           "modelDisplay": "synthetic",
           "modelApprox": false,
-          "effort": "synthetic"
+          "effort": "synthetic",
+          "titleOrigin": "named",
+          "tokenShares": [
+            {
+              "base": "all",
+              "state": "known",
+              "percent": 1
+            }
+          ],
+          "lastModel": {
+            "model": "synthetic",
+            "modelDisplay": "synthetic",
+            "effort": "synthetic",
+            "fast": false
+          },
+          "sameMinuteNumber": 1
         }
       ],
       "otherProjects": {
@@ -684,7 +714,22 @@
           "model": "synthetic",
           "modelDisplay": "synthetic",
           "modelApprox": false,
-          "effort": "synthetic"
+          "effort": "synthetic",
+          "titleOrigin": "named",
+          "tokenShares": [
+            {
+              "base": "all",
+              "state": "known",
+              "percent": 1
+            }
+          ],
+          "lastModel": {
+            "model": "synthetic",
+            "modelDisplay": "synthetic",
+            "effort": "synthetic",
+            "fast": false
+          },
+          "sameMinuteNumber": 1
         }
       ],
       "otherProjects": {

@@ -1,6 +1,7 @@
 package speed
 
 import (
+	"slices"
 	"sort"
 	"time"
 
@@ -122,20 +123,28 @@ type UsageRow struct {
 	Ref    string `json:"ref"`
 	Source string `json:"source"`
 	// Sources: the tools of a project row's sessions, sorted; a session row has its own.
-	Sources          []string  `json:"sources"`
-	ProjectRef       *string   `json:"projectRef"`
-	ProjectKind      string    `json:"projectKind"`
-	Label            *string   `json:"label"`
-	Title            *string   `json:"title"`
-	SubscriptionRef  *string   `json:"subscriptionRef"`
-	SubscriptionRefs []string  `json:"subscriptionRefs"`
-	FirstAt          time.Time `json:"firstAt"`
-	LastAt           time.Time `json:"lastAt"`
-	Sessions         int       `json:"sessions"`
-	Running          bool      `json:"running"`
-	Tokens           TokenSums `json:"tokens"`
+	Sources     []string `json:"sources"`
+	ProjectRef  *string  `json:"projectRef"`
+	ProjectKind string   `json:"projectKind"`
+	Label       *string  `json:"label"`
+	// Title: only one the person or the tool gave (TitleOrigin named).
+	Title            *string     `json:"title"`
+	TitleOrigin      TitleOrigin `json:"titleOrigin"`
+	SubscriptionRef  *string     `json:"subscriptionRef"`
+	SubscriptionRefs []string    `json:"subscriptionRefs"`
+	FirstAt          time.Time   `json:"firstAt"`
+	LastAt           time.Time   `json:"lastAt"`
+	Sessions         int         `json:"sessions"`
+	Running          bool        `json:"running"`
+	Tokens           TokenSums   `json:"tokens"`
 	// Share: of the window's total tokens, every row and the background reviews counted.
-	Share   float64         `json:"share"`
+	Share float64 `json:"share"`
+	// ShareOfAll and ShareOfSubscription (session rows only) state that share for display, taken before the list is
+	// cut (token_share.go). ShareOfSubscription is nil for a session under no known account.
+	ShareOfAll          TokenShare  `json:"shareOfAll"`
+	ShareOfSubscription *TokenShare `json:"shareOfSubscription"`
+	// LastUse: the model the session used last (session rows only).
+	LastUse LastUse         `json:"lastUse"`
 	Cost    Cost            `json:"cost"`
 	Configs []SessionConfig `json:"configs"`
 	// Model: the largest configuration's model, or the dated fallback with ModelApprox when it has none.
@@ -169,6 +178,9 @@ type UsageBinding struct {
 }
 
 type UsageWindow struct {
+	// AllSessionRows are the window's sessions before the list is cut, in no particular order.
+	AllSessionRows []UsageRow `json:"-"`
+
 	Bindings []UsageBinding `json:"-"`
 	Total    TokenSums      `json:"total"`
 	Cost     Cost           `json:"cost"`
@@ -427,12 +439,13 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 		}
 		row.Configs = c.top()
 		row.Model, row.ModelApprox = rowModel(s.Source, row.Configs, last)
+		row.LastUse = s.LastUse(v.Now)
 		if projectLabel != "" {
 			l := projectLabel
 			row.Label = &l
 		}
-		if s.Title != "" {
-			t := s.Title
+		row.TitleOrigin = s.Origin()
+		if t := s.StatedTitle(); t != "" {
 			row.Title = &t
 		}
 		if ref != "" {
@@ -620,6 +633,8 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 		sessions[i].Share = share(sessions[i].Tokens.Total)
 		sessions[i].Cost.settle()
 	}
+	stateShares(sessions, w.Total, w.Bindings)
+	w.AllSessionRows = slices.Clone(sessions)
 	w.Projects, w.ProjectRows = projectRows(sessions, share)
 	if admitted != nil {
 		w.ProjectScopes = projectScopes(sessions, share, models)
@@ -1162,7 +1177,7 @@ func (v PerfView) SessionTotals(p Pricer) map[string]SessionTotal {
 func (v PerfView) SessionInfo(ref, source string) (title, kind string, ok bool) {
 	for _, s := range v.Ledger.Sessions {
 		if s.Ref == ref && s.Source == source {
-			return s.Title, s.Kind(), true
+			return s.StatedTitle(), s.Kind(), true
 		}
 	}
 	return "", "", false

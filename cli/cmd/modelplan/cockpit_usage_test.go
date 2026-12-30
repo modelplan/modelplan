@@ -23,8 +23,8 @@ func usageFixture(now time.Time) speed.PerfView {
 	d := speed.SessionDay{Day: now.Local().Format("2006-01-02"), Model: "synthetic-alias", EffortStatus: "reported", Effort: "high", ObservedRequests: 1, ObservedOutputTokens: 100,
 		Kinds: &speed.TokenKinds{TotalTokens: &total, InputTokens: &in, CacheReadTokens: &read, CacheWriteTokens: &write}}
 	return speed.PerfView{OK: true, Recording: true, Now: now, Ledger: speed.PerfLedger{Sessions: []speed.PerfSession{
-		{Ref: "1111111111111111", Key: "k1", Source: "codex", ProjectRef: "r1", ProjectLabel: "sample-site", ProjectKind: speed.KindRepo, ProjectRule: speed.CurrentProjectRule, Title: "Fix the tape", LastAt: now, FirstAt: now, Days: []speed.SessionDay{d}},
-		{Ref: "2222222222222222", Key: "k2", Source: "codex", ProjectRef: "r2", ProjectKind: speed.KindIndependent, ProjectRule: speed.CurrentProjectRule, Title: "A chat", LastAt: now, FirstAt: now, Days: []speed.SessionDay{d}},
+		{Ref: "1111111111111111", Key: "k1", Source: "codex", ProjectRef: "r1", ProjectLabel: "sample-site", ProjectKind: speed.KindRepo, ProjectRule: speed.CurrentProjectRule, Title: "Fix the tape", TitleOrigin: speed.TitleNamed, LastAt: now, FirstAt: now, Days: []speed.SessionDay{d}},
+		{Ref: "2222222222222222", Key: "k2", Source: "codex", ProjectRef: "r2", ProjectKind: speed.KindIndependent, ProjectRule: speed.CurrentProjectRule, Title: "A chat", TitleOrigin: speed.TitleNamed, LastAt: now, FirstAt: now, Days: []speed.SessionDay{d}},
 		{Ref: "3333333333333333", Key: "k3", Source: "claude-code", ProjectRef: "r3", ProjectKind: speed.KindHome, ProjectRule: speed.CurrentProjectRule, LastAt: now, FirstAt: now, Days: []speed.SessionDay{d}},
 		{Ref: "4444444444444444", Key: "k4", Source: "gemini", ProjectRef: "r4", ProjectLabel: "hidden-source", ProjectKind: speed.KindRepo, ProjectRule: speed.CurrentProjectRule, LastAt: now, FirstAt: now, Days: []speed.SessionDay{d}},
 	}}}
@@ -1023,7 +1023,7 @@ func TestCockpitUsageStaysWithinItsMessageBudget(t *testing.T) {
 		d := speed.SessionDay{Day: "2026-11-26", Model: "synthetic-alias", EffortStatus: "reported", Effort: "high", ObservedRequests: 1, ObservedOutputTokens: 10,
 			Kinds: &speed.TokenKinds{TotalTokens: &total, InputTokens: &in}}
 		sessions = append(sessions, speed.PerfSession{Ref: fmt.Sprintf("%016x", i+1), Key: fmt.Sprint(i), Source: "codex", ProjectRef: fmt.Sprintf("%032x", i),
-			ProjectLabel: fmt.Sprintf("%s%d", label, i), ProjectKind: speed.KindRepo, ProjectRule: speed.CurrentProjectRule, Title: title,
+			ProjectLabel: fmt.Sprintf("%s%d", label, i), ProjectKind: speed.KindRepo, ProjectRule: speed.CurrentProjectRule, Title: title, TitleOrigin: speed.TitleNamed,
 			SubscriptionRef: "aaaaaaaaaaaaaaaa", FirstAt: now.Add(-time.Hour), LastAt: now, Days: []speed.SessionDay{d}})
 	}
 	v := speed.PerfView{OK: true, Recording: true, Now: now, Ledger: speed.PerfLedger{Sessions: sessions}}

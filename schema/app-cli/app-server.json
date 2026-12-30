@@ -1456,6 +1456,32 @@
       ],
       "type": "object"
     },
+    "CockpitLastModel": {
+      "additionalProperties": false,
+      "properties": {
+        "approx": {
+          "type": "boolean"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "fast": {
+          "type": "boolean"
+        },
+        "model": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "modelDisplay": {
+          "maxLength": 48,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
     "CockpitLocalCountModel": {
       "additionalProperties": false,
       "properties": {
@@ -2683,6 +2709,37 @@
       ],
       "type": "object"
     },
+    "CockpitTokenShare": {
+      "additionalProperties": false,
+      "properties": {
+        "base": {
+          "enum": [
+            "all",
+            "subscription"
+          ],
+          "type": "string"
+        },
+        "percent": {
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "state": {
+          "enum": [
+            "known",
+            "under-one-percent",
+            "total-incomplete",
+            "account-unknown"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "base",
+        "state"
+      ],
+      "type": "object"
+    },
     "CockpitUsage": {
       "additionalProperties": false,
       "properties": {
@@ -3119,6 +3176,9 @@
           "format": "date-time",
           "type": "string"
         },
+        "lastModel": {
+          "$ref": "#/$defs/CockpitLastModel"
+        },
         "lastObservedAt": {
           "format": "date-time",
           "type": "string"
@@ -3184,6 +3244,10 @@
         "running": {
           "type": "boolean"
         },
+        "sameMinuteNumber": {
+          "minimum": 1,
+          "type": "integer"
+        },
         "sessionRef": {
           "maxLength": 16,
           "pattern": "^[a-f0-9]{16}$",
@@ -3218,6 +3282,21 @@
               "type": "null"
             }
           ]
+        },
+        "titleOrigin": {
+          "enum": [
+            "named",
+            "first-message",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "tokenShares": {
+          "items": {
+            "$ref": "#/$defs/CockpitTokenShare"
+          },
+          "maxItems": 2,
+          "type": "array"
         },
         "tokens": {
           "$ref": "#/$defs/CockpitUsageTokens"
