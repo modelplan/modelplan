@@ -26,6 +26,10 @@ on:
       captures:
         type: string
         required: true
+      request:
+        description: Package plan and capture request from the Linux planner
+        type: string
+        required: false
     outputs:
       captures:
         description: made or not-made; empty when no capture was asked for or the build did not run to the captures
@@ -81,6 +85,9 @@ jobs:
         env:
           BASE: ${{ inputs.base }}
         run: '[[ "$BASE" =~ ^(main|parent):[0-9a-f]{40}$ ]]'
+      - name: Mac request ${{ inputs.request }}
+        if: inputs.request != ''
+        run: echo "Recorded the planned request"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
@@ -168,6 +175,10 @@ jobs:
           if [ -d "$TRUSTED/$list" ]; then main=("$TRUSTED/$list"); fi
           unset GH_TOKEN
           node "$TRUSTED/scripts/design-captures-plan.mjs" "$SCENES/$list" "${main[@]}"
+      # The body can change while the job waits. Record what the reader actually saw.
+      - name: Mac capture request ${{ steps.captures.outputs.request }}
+        if: steps.captures.outcome == 'success' && steps.captures.outputs.request != ''
+        run: echo "Recorded the live capture request"
       - name: Record OS and selected toolchain
         run: |
           export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"

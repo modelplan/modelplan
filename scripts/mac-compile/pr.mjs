@@ -6,14 +6,15 @@
 //
 //   env GITHUB_TOKEN, GITHUB_REPOSITORY, PR, SHA, EVENT (pull_request | workflow_dispatch), RUN_ID, RUN_ATTEMPT,
 //       RUN_SHA (the dispatched ref's commit), GITHUB_RUN_NUMBER, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY
-//   outputs: pr, sha, base, mac (true|false), captures (true|false), p0 (true|false), plan (run.sh's TSV),
+//   outputs: pr, sha, base, mac (true|false), captures (true|false), request, p0 (true|false), plan (run.sh's TSV),
 //       lane (the Mac lane the job waits in, #3163; empty without a Mac job and for priority:P0)
 //
 // Whether a head needs the Mac is needsMac (merge-gates/rules.mjs), the merge gate's own answer. A draft gets the job by itself
 // only with the label "pictures" and a native change or a declared capture; a dispatch on the branch gets it for any such head.
 import { appendFileSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import { declares, missingDeclaration, readCaptures, visualChange } from "../design-captures-plan.mjs";
+import { captureRequest, declares, missingDeclaration, readCaptures, visualChange } from "../design-captures-plan.mjs";
 import { git as runGit, isAncestor, parents } from "../merge-gates/git.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { readStackMembership } from "../merge-gates/native-stacks.mjs";
@@ -91,13 +92,24 @@ export async function pickLane({ number, runNumber, api = "https://api.github.co
   }
 }
 
-// The earlier build this start takes over, or null to build. A start by hand builds, and so does a re-run of a run that
-// built. A re-run of a run that never built (refused, or before its Mac job) takes over a green build like a first start.
-export async function reused(gh, repo, number, sha, runId, captures, event, attempt, base, paths = []) {
-  if (event !== "pull_request") return null;
+export function macRequest(tsv, captures, body) {
+  const packages = createHash("sha256").update(tsv).digest("hex");
+  return `${packages}-${captures ? captureRequest(body) : "none"}`;
+}
+
+// A rerun of a build is intentional. A refused PR run can still take over
+// a green build, as before. An unreadable history cannot prove equivalence.
+export async function reused(gh, repo, number, sha, runId, captures, event, attempt, base, paths, request) {
   const rerun = attempt !== "1";
-  if (rerun && macBuildJob(await gh.all(`/actions/runs/${runId}/jobs?filter=all`, "jobs"))) return null;
-  return doneBy(gh, repo, number, sha, runId, captures, base, rerun, paths);
+  if (event !== "pull_request" && (event !== "workflow_dispatch" || rerun)) return null;
+  if (rerun) {
+    try {
+      if (macBuildJob(await gh.all(`/actions/runs/${runId}/jobs?filter=all`, "jobs"))) return null;
+    } catch {
+      return null;
+    }
+  }
+  return doneBy(gh, repo, number, sha, runId, captures, base, rerun, paths, request, event);
 }
 
 const git = (...args) => runGit(".", args);
@@ -124,30 +136,63 @@ export async function comparisonBase(pr, { gh, repo, number, sha }) {
   return parent.sha;
 }
 
-// The earlier run of this workflow that already did this job for this pull request at this head, or null.
-// ready_for_review and the label follow a push or a hand start of the same head. Newest first, and
-// a run that did nothing is passed over. When the newest build has not succeeded (failed, stopped or still running) this
-// throws: nothing is built again and the run stays red. A re-run asked for by hand (rerun) builds instead. Captures that were tried count, made or not (they are a report);
-// only captures that no build of the head was asked for start another, and never past an older build that did not succeed.
-export async function doneBy(gh, repo, number, sha, runId, captures, base, rerun = false, paths = []) {
+// Compare submission times, not the time the concurrency group let the plan start.
+// Actions timestamps have second precision. A tie at completion could be a retry.
+function overlaps(current, run, job, jobs) {
+  const asked = Date.parse(current?.created_at);
+  const created = Date.parse(run.created_at);
+  if (current?.run_attempt !== 1 || run.status !== "completed" || run.run_attempt !== 1 || job.run_attempt !== 1) return false;
+  // Use the last job, including the report. A later edit to the run can
+  // change updated_at long after a deliberate retry was requested.
+  const ended = Math.max(...jobs.map(j => Date.parse(j.completed_at)));
+  return jobs.every(j => j.status === "completed") && created <= Date.parse(job.completed_at) && asked < ended;
+}
+
+function recorded(job, prefix, value) {
+  const steps = (job.steps ?? []).filter(s => value ? s.name?.startsWith(prefix) : s.name === prefix);
+  return steps.length === 1 && steps[0].name === prefix + value && steps[0].conclusion === "success";
+}
+
+// The first build decides. Even a different request or an unproven comparison
+// ends the search, so an older green build cannot hide a newer failure.
+export async function doneBy(gh, repo, number, sha, runId, captures, base, rerun = false, paths = [], request, event) {
+  if (!request) return null;
   const file = MAC_PR_WORKFLOW.split("/").pop();
-  const { workflow_runs: runs = [] } = await gh.get(`/actions/workflows/${file}/runs?head_sha=${sha}&per_page=100`);
-  let newest = true;
-  for (const run of macPrRunsOf(runs, { number, head: sha, repo })) {
-    if (run.id === Number(runId)) continue;
-    const job = macBuildJob(await gh.all(`/actions/runs/${run.id}/jobs?filter=all`, "jobs"));
-    if (!job) continue;
-    if (job.conclusion !== "success") {
-      if (!newest || rerun) return null;
-      throw new Error(`run ${run.id} already builds or built this head and has not succeeded; nothing is built again: re-run this run once run ${run.id} has succeeded, or push`);
+  let current, run, job, jobs;
+  try {
+    const { workflow_runs } = await gh.get(`/actions/workflows/${file}/runs?head_sha=${sha}&per_page=100`);
+    const runs = macPrRunsOf(workflow_runs, { number, head: sha, repo });
+    current = runs.find(r => r.id === Number(runId));
+    for (const candidate of runs) {
+      if (candidate === current) continue;
+      jobs = await gh.all(`/actions/runs/${candidate.id}/jobs?filter=all`, "jobs");
+      if (!jobs.length) return null;
+      job = macBuildJob(jobs);
+      if (job) {
+        run = candidate;
+        break;
+      }
     }
-    // A different comparison ends the search, including for captures from an older run.
-    if (!macBuildMatchesBase(job, base)) return null;
-    if (deckLightChanged(paths) && !deckLightProof({ run, job }, { number, head: sha, repo }, base)) return null;
-    newest = false;
-    if (!captures || job.steps?.some((s) => [CAPTURES_DONE_STEP, CAPTURES_TRIED_STEP].includes(s.name) && s.conclusion === "success")) return run.id;
+  } catch {
+    return null;
   }
-  return null;
+  if (!job || !macBuildMatchesBase(job, base) || !recorded(job, "Mac request ", request)) return null;
+  const liveCapture = captures && recorded(job, "Mac capture request ", request.split("-")[1]);
+  if (captures && !liveCapture && job.steps.some(s => s.name?.startsWith("Mac capture request "))) return null;
+  if (event === "workflow_dispatch" && (current?.event !== event || !overlaps(current, run, job, jobs))) return null;
+  if (job.conclusion !== "success" || run.conclusion === "failure" || run.conclusion === "cancelled") {
+    if (rerun) return null;
+    throw new Error(`run ${run.id} already builds or built this head and has not succeeded; nothing is built again: re-run this run once run ${run.id} has succeeded, or push`);
+  }
+  if (job.status !== "completed" || run.status !== "completed" || run.conclusion !== "success" ||
+      !recorded(job, "Build", "")) return null;
+  if (deckLightChanged(paths) && !deckLightProof({ run, job }, { number, head: sha, repo }, base)) return null;
+  if (!captures) return { id: run.id };
+  if (!liveCapture || !recorded(job, CAPTURES_TRIED_STEP, "")) return null;
+  const report = jobs.find(j => j.name === "design captures (report only)" && j.run_attempt === job.run_attempt);
+  const made = recorded(job, CAPTURES_DONE_STEP, "");
+  if (report && report.conclusion !== (made ? "success" : "failure")) return null;
+  return report ? { id: run.id, made, reportId: report.id } : { id: run.id, made };
 }
 
 // #4129: discovery may add coverage but cannot change these XCTest identities.
@@ -242,11 +287,7 @@ async function main() {
   const paths = list("diff", "--no-renames", "--name-only", "-z", base, SHA);
   const registry = readCaptures();
   let { mac, captures, why } = decide({ pr, paths, registry, event: EVENT });
-  if (mac) {
-    const done = await reused(gh, repo, Number(PR), SHA, RUN_ID, captures, EVENT, RUN_ATTEMPT, comparison, paths);
-    if (done) { mac = false; captures = false; why = `run ${done} already did this job for this head and base`; }
-  }
-  let tsv = "";
+  let tsv = "", request = "", done;
   if (mac) {
     const files = list("ls-tree", "-r", "-z", "--name-only", SHA, "--", ...TREES);
     // D709: only exclusions already on main can take effect.
@@ -254,14 +295,29 @@ async function main() {
     const rocket = list("ls-tree", "-z", "--name-only", main, "--", ROCKET).includes(ROCKET)
       ? JSON.parse(git("show", `${main}:${ROCKET}`)) : {};
     tsv = buildPlan({ changed: paths, files, read: (f) => git("show", `${SHA}:${f}`), rocket });
+    request = macRequest(tsv, captures, pr.body);
+    done = await reused(gh, repo, Number(PR), SHA, RUN_ID, captures, EVENT, RUN_ATTEMPT, comparison, paths, request);
+    if (done) {
+      mac = false;
+      captures = false;
+      tsv = "";
+      why = `run ${done.id} already did this job for this head and base`;
+    }
   }
   const p0 = takesNoLane(pr);
   // Read last, so the picture of the lanes is as fresh as it can be when the Mac job joins one (#3163).
   const { lane = "", why: laneWhy } = mac && !p0
     ? await pickLane({ number: PR, runNumber: process.env.GITHUB_RUN_NUMBER, api, repo, token }) : {};
-  appendFileSync(GITHUB_OUTPUT, `pr=${PR}\nsha=${SHA}\nbase=${comparison}\nmac=${mac}\ncaptures=${captures}\np0=${p0}\nlane=${lane}\nplan<<MAC_PR_PLAN_EOF\n${tsv}\nMAC_PR_PLAN_EOF\n`);
+  appendFileSync(GITHUB_OUTPUT, `pr=${PR}\nsha=${SHA}\nbase=${comparison}\nmac=${mac}\ncaptures=${captures}\nrequest=${request}\np0=${p0}\nlane=${lane}\nplan<<MAC_PR_PLAN_EOF\n${tsv}\nMAC_PR_PLAN_EOF\n`);
   const lines = [`Mac job for ${SHA.slice(0, 8)} against ${base.slice(0, 8)}: ${mac ? "yes" : "no"} (${why}); captures: ${captures ? "yes" : "no"}.`];
   if (lane) lines.push(`Lane: ${lane} (${laneWhy}).`);
+  if (done?.made !== undefined) {
+    const url = `https://github.com/${repo}/actions/runs/${done.id}`;
+    const result = done.made ? "made and kept" : "not made";
+    const pictures = done.made ? "pictures" : "any partial pictures";
+    const report = done.reportId ? `${url}/job/${done.reportId}` : url;
+    lines.push(`Design captures: ${result}. See the [original report](${report}) and [${pictures}](${url}#artifacts).`);
+  }
   if (tsv) lines.push("```", ...tsv.split("\n").map((row) => row.split("\t").filter((_, i) => i !== 1 && i < 3).join("  ")), "```");
   console.log(lines.join("\n"));
   if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");

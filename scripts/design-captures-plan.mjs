@@ -2,6 +2,7 @@
 // Turns the "Design-captures:" line of a PR body into the list of registered capture scenarios to run.
 // The trusted parser checks the head's registry. Main's registry is used only to diagnose a missing scene.
 import fs from "node:fs";
+import { createHash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -83,6 +84,14 @@ export function registryProblems(registry) {
 
 const DECLARED = /^\s*design-captures\s*:/im;
 export const declares = (body) => DECLARED.test(body ?? "");
+
+// The head fixes the registry and its default. Bind the request to the lines
+// the reader uses, including an explicit declaration of the default scene.
+export function captureRequest(body) {
+  const lines = String(body ?? "").split(/\r?\n/).filter(line =>
+    DECLARED.test(line) || /^\s*Visual-change\s*:/i.test(line.replace(/[*\x60]/g, "")));
+  return createHash("sha256").update(JSON.stringify(lines)).digest("hex");
+}
 const visualLines = (body) => String(body ?? "").split("\n")
   .flatMap((line) => /^\s*Visual-change\s*:[ \t]*(\S.*)/i.exec(line.replace(/[*`]/g, ""))?.[1] ?? []);
 const isNone = (value) => /^none\b/i.test(value);
@@ -148,5 +157,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.exit(1);
   }
   console.log(`Scenarios: ${result.scenarios.map((s) => s.id).join(", ")}`);
-  if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `plan=${JSON.stringify(result)}\nnpm=${result.npm}\n`);
+  if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT,
+    `plan=${JSON.stringify(result)}\nnpm=${result.npm}\nrequest=${captureRequest(process.env.PR_BODY)}\n`);
 }
