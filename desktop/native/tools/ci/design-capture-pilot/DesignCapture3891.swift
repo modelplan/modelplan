@@ -92,16 +92,29 @@ extension CommunityCockpitEntryTests {
         let web = try XCTUnwrap(page.verificationWebView)
         window.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate(ignoringOtherApps: true)
+        let openHeading = "document.querySelector('dialog.te-keyboard-help[open] h2')?.textContent ?? ''"
         try await g1Wait("the visible \(title) dialog", seconds: 30) {
             guard rendered, window.occlusionState.contains(.visible) else { return false }
-            let heading = try? await web.evaluateJavaScript("document.querySelector('dialog.te-keyboard-help[open] h2')?.textContent")
+            let heading = try? await web.evaluateJavaScript(openHeading)
             return heading as? String == title
         }
         XCTAssertNil(app.helpPanelForChecks)
         XCTAssertFalse(dock.helpMapHold)
         XCTAssertTrue(screen.visibleFrame.contains(window.frame))
+        // The heading is in the DOM before the dialog is on screen. The second animation frame starts after the first
+        // one with the dialog was drawn. A page that gets no frames must fail here, not hang the run.
+        let painted = try await web.callAsyncJavaScript("""
+            return await Promise.race([
+              new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))),
+              new Promise(done => setTimeout(() => done(false), 10000))
+            ]);
+            """, arguments: [:], in: nil, contentWorld: .page)
+        XCTAssertEqual(painted as? Bool, true, "The page drew no two frames after \(title) opened")
         let image = try await captureSingleWindow(window, scale: 1)
         try DesignCapture3051.writePNG(image, to: file)
+        // Written first, so a dialog that closed by itself leaves its picture as evidence.
+        let headingAfter = try await web.evaluateJavaScript(openHeading)
+        XCTAssertEqual(headingAfter as? String, title, "The help closed before the user closed it")
     }
 
     @MainActor func testHostedDesignCapture3891DeckMenus() async throws {
