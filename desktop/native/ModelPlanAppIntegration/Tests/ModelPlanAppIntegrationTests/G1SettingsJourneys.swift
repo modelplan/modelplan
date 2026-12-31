@@ -100,7 +100,10 @@ private struct G1WaitTimedOut: Error {}
         // The synthetic capture bundle has no package marker. Select the same entry as the TE capture.
         app.usesPackagedTEDeck = captureSkin != nil
         app.settingsHost.opensNewWindow = false // #3151: this journey reads the former window
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        addTeardownBlock { @MainActor in
+            app.settingsHost.suspend()
+            await app.composition.stop()
+        }
         app.updateService = updateService
         await app.prepare()
         if startsComposition { await app.composition.start() }

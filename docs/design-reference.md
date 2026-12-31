@@ -34,6 +34,28 @@ a build is right. These still come from version 2:
 | Order of conclusions, empty and not-yet-allowed states, monthly-only quota, motion | #2607, second version |
 | Widget and hover card words in #2088 that the widget table replaced (struck: the cell word for waiting for consent, and the card sentences that differ) | `desktop/tests/shared/states/widget.json` |
 
+**Rules of #2600, #2098 and #3295 that a row of the Where or Models table replaces are void.** The row counts; the app follows with the
+issue named here.
+
+- #2600 and #3295: "the whole row is the target, one row has one destination; without › it is read only" and "Where: subscription or model
+  to its page" no longer hold for the session rows of Where. A session has its details below, also with an unknown account, and the tool and
+  model names keep their own destinations (`where.json`, #4239).
+- #2098: the line on the Models page that says what the knob and the Models key do no longer stands once both were used
+  (`models.json`, #4222).
+
+**Older rules that a changed row of the Quota, Glance or widget table replaces are void** in the same way.
+
+- #2501: the Quota page of one subscription has a row of tokens for today and for 7 days, each with a link to Usage, and the
+  All view has a column of 7-day usage. The page now says what share of the quota was used, and the column says whether the
+  quota will last (`quota.json`, #4205).
+- #3192: a run-out line opens with "At this pace, " / "按当前速度，" and names 每周额度. On the Quota page the line now opens
+  with the name and closes with the basis, and reads 周额度 (`quota.json`, #4205); the Glance line gives how much earlier
+  (`glance.json`, #4257).
+- The ruling on items 5 and 8 of #2088 (PR #2864): the card headline names the window and says "lasts to its reset",
+  "out early" or "back in". The headlines of `widget.json` count (#4257).
+- "back" for the return of a quota: the changed rows say "resets" (`quota.json`, #4205; `glance.json` and `widget.json`,
+  #4257).
+
 The contradictions that #2630 lists as decided override older rules too. Plate, keys, knob and edge are separate work (#2981, which replaces
 #2597); no page work changes them.
 
@@ -67,6 +89,9 @@ One place per fact (#3052), each public standard once. The gate says what holds 
 | Sound and haptics | the rule is in its test | tied by `scripts/tests/no-sound-haptics.test.mjs` |
 | Release rules | [`CONTRIBUTING.md`](../CONTRIBUTING.md) (release checks, releasing), `cli/internal/releaseguard/README.md` | the binary guard's wiring into the release build tied by `cli/internal/releaseguard/binary_test.go`; release notes and steps: review only |
 
+- The state tables of the Deck's Where, Usage, Models and Alerts (`desktop/tests/shared/states/where.json`, `usage.json`, `models.json`,
+  `alerts.json`) hold only the changed states and the comparison states of their pages, not every element. A row says what its table leaves
+  out, and presses are in no state table. Each is read by its state spec in `desktop/tests/cockpit/browser/`.
 - A prototype is made for one choice and archived. Until a page has its table, the issue body holds the reconciled facts. What is still to do
   is in the issue, too.
 - Approved pictures, state tables, ADRs and this file do not change together with product code: what ships or builds the app in `cli/`,
