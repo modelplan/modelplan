@@ -38,6 +38,41 @@ func discoverGrokHistory(root string, valid func() bool) ([]string, bool, error)
 		(agentErr != nil && !os.IsNotExist(agentErr)), nil
 }
 
+// historyGrokCounted reports which stored Grok rows enter the totals. One session
+// is counted once and the legacy tree is the established identity: an agent-host
+// row of a turn that legacy counts is left out, whatever model either copy shows,
+// and a session rollup is left out while either tree records the session's turns.
+// The rule is applied to the stored rows, so the reading order does not matter.
+func historyGrokCounted(s historyState) func(historyStored) bool {
+	legacy, recorded := map[string]bool{}, map[string]bool{}
+	for _, c := range s.Files {
+		recorded[c.Decode.GrokTurns] = true
+	}
+	for _, e := range s.Entries {
+		session, turn, ok := strings.Cut(e.GrokTurn, "/")
+		if !ok || turn == grokRollupTurn {
+			continue
+		}
+		recorded[session] = true
+		if !e.GrokAgent && historyGrokScopeEligible(s, e) {
+			legacy[e.GrokTurn] = true
+		}
+	}
+	return func(e historyStored) bool {
+		if !historyGrokScopeEligible(s, e) {
+			return false
+		}
+		if !e.GrokAgent {
+			return true
+		}
+		session, turn, _ := strings.Cut(e.GrokTurn, "/")
+		if turn == grokRollupTurn {
+			return !recorded[session]
+		}
+		return !legacy[e.GrokTurn]
+	}
+}
+
 // Tokscale 6e969ad0 grok.rs tracks the two metadata sidecars and skips
 // companion snapshots beside updates.jsonl. Only keyed generations persist.
 func grokAgentChange(path, change string, a HistoryAccess) string {
@@ -73,7 +108,7 @@ func decodeGrokAgent(data []byte, path string, a HistoryAccess, bytesRead *int64
 	if len(turns) == 0 && snapshot.Session != nil {
 		// A rollup is a fallback only. Never add it to the per-turn records.
 		turns = []grokTurn{*snapshot.Session}
-		turns[0].At = snapshot.Updated
+		turns[0].At, turns[0].key = snapshot.Updated, grokRollupTurn
 	}
 	if len(turns) == 0 {
 		return nil, errUnsupportedHistory
@@ -85,12 +120,13 @@ func decodeGrokAgent(data []byte, path string, a HistoryAccess, bytesRead *int64
 	var checkedModel, checkedMeta bool
 	for i := range turns {
 		turn := &turns[i]
+		turn.display = turn.Primary
 		if turn.Primary == "" && len(turn.Models) == 0 {
 			if fallback == "" && !checkedModel {
 				checkedModel = true
 				fallback = strings.TrimSpace(string(grokSidecar(dir, "grok-session-model", 256, a, bytesRead)))
 			}
-			turn.Primary = fallback
+			turn.display = fallback
 		}
 		if turn.At == "" {
 			turn.At = snapshot.Updated
@@ -105,8 +141,8 @@ func decodeGrokAgent(data []byte, path string, a HistoryAccess, bytesRead *int64
 				turn.At = snapshot.Updated
 			}
 		}
-		if len(turn.Models) == 0 && turn.Primary == "" {
-			turn.Primary = "unknown"
+		if len(turn.Models) == 0 && turn.display == "" {
+			turn.display = "unknown"
 		}
 		if len(turn.Models) == 0 {
 			turn.Models = map[string]grokUsage{turn.Primary: turn.grokUsage}

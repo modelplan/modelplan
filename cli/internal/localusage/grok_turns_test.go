@@ -4,8 +4,11 @@ package localusage
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -143,12 +146,16 @@ func TestGrokAgentExclusionPreservesLegacyTurns(t *testing.T) {
 		return r
 	}
 	refresh("both layouts", testNow)
-	// Seed a second cache with the old single-owner representation.
+	// Seed a second cache as version 6 left it: legacy rows only, without their turn.
 	oldCache := t.TempDir()
 	old := historyReadProfile(cache, "grok", a)
 	old.GrokDecoder = 6
 	for id, entry := range old.Entries {
-		entry.GrokCopy = nil
+		if entry.GrokAgent {
+			delete(old.Entries, id)
+			continue
+		}
+		entry.GrokTurn = ""
 		old.Entries[id] = entry
 	}
 	if !historySave(historyPath(oldCache, "grok", a), old) {
@@ -171,6 +178,155 @@ func TestGrokAgentExclusionPreservesLegacyTurns(t *testing.T) {
 	}
 }
 
+// One session present in both layouts, built one tree at a time.
+type grokLayouts struct {
+	t                          *testing.T
+	a                          HistoryAccess
+	root, cache, legacy, agent string
+	now                        time.Time
+}
+
+func newGrokLayouts(t *testing.T) *grokLayouts {
+	t.Helper()
+	home := t.TempDir()
+	root := filepath.Join(home, "sessions")
+	return &grokLayouts{t: t, a: historyTestAccess(t), root: root, cache: t.TempDir(), now: testNow,
+		legacy: filepath.Join(root, "project", "session"), agent: filepath.Join(home, "agent-host", "sessions", "session")}
+}
+
+func (g *grokLayouts) writeLegacy(usage string) {
+	fixtureFile(g.t, filepath.Join(g.legacy, "summary.json"), `{"info":{},"created_at":"2026-10-23T09:00:00Z","num_messages":1}`)
+	fixtureFile(g.t, filepath.Join(g.legacy, "usage.json"), usage)
+}
+
+func (g *grokLayouts) writeAgent(usage string) {
+	fixtureFile(g.t, filepath.Join(g.agent, "usage.json"), usage)
+}
+
+// Each refresh is later than the last. models is the total per displayed model.
+func (g *grokLayouts) check(step string, models map[string]int64) {
+	g.t.Helper()
+	r := RefreshHistory(context.Background(), "grok", g.root, g.cache, g.a, g.now)
+	g.now = g.now.Add(time.Hour)
+	got := map[string]int64{}
+	for _, row := range append(r.Rows, r.Unallocated...) {
+		if row.Total != nil {
+			got[row.Model] += *row.Total
+		}
+	}
+	if !maps.Equal(got, models) {
+		g.t.Errorf("%s: totals by model %v, want %v", step, got, models)
+	}
+}
+
+// A display fallback (session model, sidecar model or "unknown") is not part of a turn's identity.
+func TestGrokAgentModelFallbackKeepsTurnIdentity(t *testing.T) {
+	const bare = `{"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","totalTokens":30}]}`
+	const session = `{"session":{"primaryModelId":"grok-s","totalTokens":30},"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","totalTokens":30}]}`
+	// The same turn with no turn number is identified by its position.
+	const unnumbered = `{"turns":[{"endedAt":"2026-10-23T10:00:00Z","totalTokens":30}]}`
+	// A turn that records only a cost is one legacy "unknown" cost row.
+	const costOnly = `{"session":{"primaryModelId":"grok-s"},"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","costUsdTicks":100}]}`
+	for _, tc := range []struct {
+		name, usage, sidecar, fallback string
+		tokens                         int64
+	}{
+		{"unknown", bare, "", "unknown", 30},
+		{"session model", session, "", "grok-s", 30},
+		{"sidecar model", bare, "grok-side", "grok-side", 30},
+		{"unnumbered turn", unnumbered, "", "unknown", 30},
+		{"cost only", costOnly, "", "grok-s", 0},
+	} {
+		for _, legacyFirst := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/legacy first %v", tc.name, legacyFirst), func(t *testing.T) {
+				g := newGrokLayouts(t)
+				sidecar := func(model string) {
+					if tc.sidecar != "" {
+						fixtureFile(t, filepath.Join(g.agent, "grok-session-model"), model+"\n")
+					}
+				}
+				legacy := map[string]int64{}
+				agent := map[string]int64{}
+				if tc.tokens != 0 {
+					// The legacy rules leave this turn without a model.
+					legacy[""], agent[tc.fallback] = tc.tokens, tc.tokens
+				}
+				if legacyFirst {
+					g.writeLegacy(tc.usage)
+					g.check("legacy only", legacy)
+					g.writeAgent(tc.usage)
+					sidecar(tc.sidecar)
+				} else {
+					g.writeAgent(tc.usage)
+					sidecar(tc.sidecar)
+					g.check("agent only", agent)
+					g.writeLegacy(tc.usage)
+				}
+				g.check("both", legacy)
+				sidecar("grok-other")
+				g.writeAgent(tc.usage + "\n")
+				g.check("agent reread", legacy)
+				g.writeLegacy(tc.usage + "\n")
+				g.check("legacy reread", legacy)
+				if tc.tokens != 0 {
+					return
+				}
+				r := ReadHistoryCache(g.cache, "grok", g.a, g.now)
+				var cost float64
+				for _, row := range append(r.Rows, r.Unallocated...) {
+					if row.RecordedCostUSD != nil {
+						cost += *row.RecordedCostUSD
+					}
+				}
+				ticks := int64(100)
+				if want := grokTicksUSD(&ticks); cost != *want {
+					t.Errorf("cost %v, want %v once", cost, *want)
+				}
+			})
+		}
+	}
+}
+
+// A session rollup counts only while no layout records that session's turns.
+func TestGrokAgentRollupYieldsToRecordedTurns(t *testing.T) {
+	const turns = `{"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","totalTokens":30,"primaryModelId":"grok-a"}]}`
+	const none = `{"turns":[]}`
+	const rollup = `{"updatedAt":"2026-10-23T11:00:00Z","session":{"totalTokens":40,"primaryModelId":"grok-r"},"turns":[]}`
+	recorded, rolled := map[string]int64{"grok-a": 30}, map[string]int64{"grok-r": 40}
+	t.Run("legacy first", func(t *testing.T) {
+		g := newGrokLayouts(t)
+		g.writeLegacy(turns)
+		g.check("legacy only", recorded)
+		g.writeAgent(rollup)
+		g.check("rollup added", recorded)
+		g.check("unchanged files", recorded)
+		g.writeAgent(rollup + "\n")
+		g.check("rollup reread", recorded)
+		g.writeLegacy(`{`)
+		g.check("legacy unreadable, turns retained", recorded)
+		g.writeLegacy(none)
+		g.check("legacy turns gone", rolled)
+	})
+	t.Run("rollup first", func(t *testing.T) {
+		g := newGrokLayouts(t)
+		g.writeAgent(rollup)
+		g.check("agent only", rolled)
+		g.writeLegacy(none)
+		g.check("legacy without turns", rolled)
+		g.writeLegacy(turns)
+		g.check("legacy turns added", recorded)
+		g.writeLegacy(turns + "\n")
+		g.check("legacy reread", recorded)
+	})
+	t.Run("legacy turns older than the window", func(t *testing.T) {
+		g := newGrokLayouts(t)
+		g.writeLegacy(strings.ReplaceAll(turns, "2026-10-23", "2026-08-01"))
+		g.writeAgent(rollup)
+		g.check("both", map[string]int64{})
+		g.check("unchanged files", map[string]int64{})
+	})
+}
+
 func grokHistoryTotal(t *testing.T, r HistoryResult) int64 {
 	t.Helper()
 	var total int64
@@ -180,6 +336,39 @@ func grokHistoryTotal(t *testing.T, r HistoryResult) int64 {
 		}
 	}
 	return total
+}
+
+// A version 6 cache holds legacy rows without their turn. Adding the agent tree
+// must not count them again, whether the legacy file is still readable or gone.
+func TestGrokAgentBesideVersion6Cache(t *testing.T) {
+	const usage = `{"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","totalTokens":30}]}`
+	const changed = `{"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","totalTokens":30,"primaryModelId":"grok-a"}]}`
+	// The legacy rules never read the session model.
+	const session = `{"session":{"primaryModelId":"grok-s"},"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","totalTokens":30}]}`
+	for _, tc := range []struct{ name, agent string }{{"legacy readable", changed}, {"legacy file gone", usage}, {"legacy file gone, session model", session}} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newGrokLayouts(t)
+			g.writeLegacy(usage)
+			g.check("version 6", map[string]int64{"": 30})
+			state := historyReadProfile(g.cache, "grok", g.a)
+			state.GrokDecoder = 6
+			for id, entry := range state.Entries {
+				entry.GrokTurn = ""
+				state.Entries[id] = entry
+			}
+			if !historySave(historyPath(g.cache, "grok", g.a), state) {
+				t.Fatal("could not seed version 6 cache")
+			}
+			if tc.name != "legacy readable" {
+				if err := os.Remove(filepath.Join(g.legacy, "usage.json")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			g.writeAgent(tc.agent)
+			g.check("upgraded", map[string]int64{"": 30})
+			g.check("unchanged files", map[string]int64{"": 30})
+		})
+	}
 }
 
 // Review macrev2-968-1 / glm-968-1: Grok history decoded before the per-turn rules keeps its old

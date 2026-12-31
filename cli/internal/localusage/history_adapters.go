@@ -39,6 +39,7 @@ var errUnsupportedHistory = errors.New("unsupported history mapping")
 
 type historyDecodeState struct {
 	GrokScope    string `json:"grokScope,omitempty"`
+	GrokTurns    string `json:"grokTurns,omitempty"`
 	Protocol     string `json:"protocol,omitempty"`
 	KimiOverflow bool   `json:"kimiOverflow,omitempty"`
 	kimiRejected *historyDatum
@@ -453,6 +454,18 @@ type grokTurn struct {
 	At      string               `json:"endedAt"`
 	Primary string               `json:"primaryModelId"`
 	Models  map[string]grokUsage `json:"modelUsage"`
+	// key replaces the turn number for a session rollup. display is the model shown
+	// for a row that records none; it is never part of the row's ID.
+	key, display string
+}
+
+// grokRollupTurn is the turn of a row that stands for a whole session.
+const grokRollupTurn = "rollup"
+
+// grokTurnKey is the turn part of a Grok row ID; the model follows the first slash.
+func grokTurnKey(id string) string {
+	key, _, _ := strings.Cut(id, "/")
+	return key
 }
 
 func decodeGrokTurns(turns []grokTurn) ([]historyDatum, error) {
@@ -466,9 +479,17 @@ func decodeGrokTurns(turns []grokTurn) ([]historyDatum, error) {
 			return nil, fmt.Errorf("unsupported history")
 		}
 		at, _ := time.Parse(time.RFC3339Nano, turn.At)
-		key := strconv.Itoa(turn.Number)
-		if turn.Number <= 0 {
+		key := turn.key
+		if key == "" && turn.Number > 0 {
+			key = strconv.Itoa(turn.Number)
+		} else if key == "" {
 			key = "index:" + strconv.Itoa(i)
+		}
+		shown := func(model string) string {
+			if model == "" {
+				model = turn.display
+			}
+			return historyGrokModel(model)
 		}
 		matched := len(turn.Models) > 0
 		var sum int64
@@ -496,7 +517,7 @@ func decodeGrokTurns(turns []grokTurn) ([]historyDatum, error) {
 				}
 				counts = HistoryCounts{Input: only.Input, Output: only.Output, CacheRead: only.Read, CacheWrite: only.Write, Reasoning: only.Reasoning, Total: turn.Total}
 			}
-			d := historyDatum{ID: key + "/" + model, Model: historyGrokModel(model), At: at, Counts: counts, CostUSD: grokTicksUSD(ticks)}
+			d := historyDatum{ID: key + "/" + model, Model: shown(model), At: at, Counts: counts, CostUSD: grokTicksUSD(ticks)}
 			if incomplete {
 				d.Unallocated = "provider_reports_incomplete_usage"
 			}
@@ -524,7 +545,7 @@ func decodeGrokTurns(turns []grokTurn) ([]historyDatum, error) {
 			// A08: only the cost allocation is uncertain, so each model keeps its own tokens
 			// (no model-level cost) and the turn cost is recorded once on a row with no tokens.
 			for id, u := range turn.Models {
-				m := historyDatum{ID: key + "/" + id, Model: historyGrokModel(id), At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Reasoning, Total: u.Total}}
+				m := historyDatum{ID: key + "/" + id, Model: shown(id), At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Reasoning, Total: u.Total}}
 				if turn.Incomplete || u.Incomplete {
 					m.Unallocated = "provider_reports_incomplete_usage"
 				}
@@ -538,7 +559,7 @@ func decodeGrokTurns(turns []grokTurn) ([]historyDatum, error) {
 			continue
 		}
 		for id, u := range turn.Models {
-			d := historyDatum{ID: key + "/" + id, Model: historyGrokModel(id), At: at, CostUSD: grokTicksUSD(ticks[id]), Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Reasoning, Total: u.Total}}
+			d := historyDatum{ID: key + "/" + id, Model: shown(id), At: at, CostUSD: grokTicksUSD(ticks[id]), Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Reasoning, Total: u.Total}}
 			if turn.Incomplete || u.Incomplete {
 				d.Unallocated = "provider_reports_incomplete_usage"
 			}

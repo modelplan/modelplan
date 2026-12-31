@@ -180,3 +180,27 @@ func TestDoctorUsageGrokIncompleteTurnFails(t *testing.T) {
 		})
 	}
 }
+
+// #4321: the diagnostic counts a session held by both Grok layouts once, and an agent-host copy
+// that is not counted cannot fail it.
+func TestDoctorUsageGrokAgentCopyIsNotCounted(t *testing.T) {
+	testenv.IsolateHome(t)
+	for _, env := range []string{"GROK_HOME", "MODELPLAN_READERS", "MODELPLAN_HISTORY"} {
+		t.Setenv(env, "")
+	}
+	home, _ := os.UserHomeDir()
+	root := productionHistoryRoot(home, "grok")
+	usage := func(extra string) string {
+		return `{"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","totalTokens":30,"primaryModelId":"grok-test"` + extra + `}]}`
+	}
+	fixtureFile(t, filepath.Join(root, "project", "synthetic", "usage.json"), usage(""))
+	fixtureFile(t, filepath.Join(root, "project", "synthetic", "summary.json"), `{"info":{},"created_at":"2026-10-23T09:00:00Z","num_messages":1}`)
+	fixtureFile(t, filepath.Join(grokAgentRoot(root), "synthetic", "usage.json"), usage(`,"usageIsIncomplete":true`))
+	if err := consent.Change(consent.Path(), func(s *consent.State) error { return consent.Set(s, "grok", true, "native:grok", "native", testNow) }); err != nil {
+		t.Fatal(err)
+	}
+	sessions, models, state := CheckUsage(context.Background(), home, "", "grok", testNow, consent.Capture())
+	if sessions != 1 || len(models) != 1 || state != "" {
+		t.Fatalf("diagnostic: %d sessions, models %v, result %q; want 1 session, 1 model and no failure", sessions, models, state)
+	}
+}

@@ -11,7 +11,7 @@
 
 Under `grok.local_history`, [Token Monitor's clientSourceRoots](https://github.com/Javis603/token-monitor/blob/6c2626c1/src/shared/clientSources.js#L345-L351) adds the optional `agent-host/sessions` tree under the same Grok home as legacy `sessions`. The [bundled Tokscale scanner](https://github.com/Javis603/tokscale/blob/6e969ad0/crates/tokscale-core/src/sessions/grok.rs#L1016) reads per-session `usage.json` and uses metadata sidecars for fallback model and time. The [ccusage loader](https://github.com/ryoppippi/ccusage/blob/fa4fdc22/rust/adapters/grok/src/loader.rs#L12) reads legacy updates.
 
-ModelPlan keeps its legacy summary checks and uses the existing per-turn accounting for agent-host snapshots. A session rollup supplies counts only when turns are absent. This reader uses the recorded session directory and turn identity, with no unified-log reconciliation or inferred session gaps. The upstream fixture in `TestGrokAgentHostHistory` covers both layouts and a changed model sidecar.
+ModelPlan keeps its legacy summary checks and uses the existing per-turn accounting for agent-host snapshots. One session is counted once: a turn is identified by its session directory and turn number, never by a model, and the legacy `sessions` copy of a turn is the one counted. A session rollup counts only while neither tree records turns for that session. There is no unified-log reconciliation or inferred session gap, so a rollup is left out whole rather than reduced to what the turns do not cover, as the bundled scanner does. The upstream fixture in `TestGrokAgentHostHistory` covers both layouts and a changed model sidecar.
 
 ## Data
 

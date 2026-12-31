@@ -81,7 +81,10 @@ type HistoryResult struct {
 type historyStored struct {
 	diagnosticSession string
 	Copilot           *copilotRecord `json:"copilot,omitempty"`
-	GrokCopy          *historyStored `json:"grokCopy,omitempty"`
+	// GrokTurn is the keyed session and turn of a Grok row, GrokAgent marks the
+	// agent-host copy; historyGrokCounted decides from them what is counted.
+	GrokTurn  string `json:"grokTurn,omitempty"`
+	GrokAgent bool   `json:"grokAgent,omitempty"`
 	// Safe capture-time scope is independent of live cursor retention. An
 	// explicit exclusion invalidates it permanently until a fresh root capture.
 	CapturedScope string    `json:"capturedScope,omitempty"`
@@ -156,7 +159,7 @@ const kimiPairedReadVersion = 2
 // Version 5 keeps each model's tokens when the model costs conflict with the turn cost (A08), so caches
 // decoded by version 4 are read again once.
 // Version 6 marks every row of an incomplete turn, including its separate cost row.
-// Version 7 restores both sources of a shared turn in caches that kept only the last writer.
+// Version 7 records each row's session and turn, so an agent-host copy of a legacy turn is not counted.
 const grokDecoderVersion = 7
 
 type historyGate struct {
@@ -406,8 +409,12 @@ func readHistoryCacheInLocation(cache, tool string, a HistoryAccess, now time.Ti
 	r.NextAttemptAt, r.OwnWait = gate.Next, gate.Own
 	by := map[string]*HistoryRow{}
 	cutoff := now.AddDate(0, 0, -35)
+	var grokCounted func(historyStored) bool
+	if tool == "grok" {
+		grokCounted = historyGrokCounted(s)
+	}
 	emit := func(entry historyStored) {
-		if tool == "grok" && !historyGrokScopeEligible(s, entry) {
+		if grokCounted != nil && !grokCounted(entry) {
 			return
 		}
 		if !historyEntryInWindow(entry, cutoff, now) {
@@ -1085,15 +1092,7 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 	cutoff := now.AddDate(0, 0, -35)
 	kimiFiles := map[string][]string{}
 	for ref, e := range s.Entries {
-		if tool == toolid.Grok && e.GrokCopy != nil && !historyEntryInWindow(*e.GrokCopy, cutoff, now) {
-			e.GrokCopy = nil
-			s.Entries[ref] = e
-		}
 		if (!e.At.IsZero() && e.At.Before(cutoff)) || (e.At.IsZero() && e.CapturedAt.Before(cutoff)) {
-			if tool == toolid.Grok && e.GrokCopy != nil {
-				s.Entries[ref] = *e.GrokCopy
-				continue
-			}
 			delete(s.Entries, ref)
 		} else if tool == "kimi" {
 			kimiFiles[e.File] = append(kimiFiles[e.File], ref)
@@ -1336,24 +1335,19 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 						entry.CapturedScope = "excluded"
 						s.Entries[id] = entry
 					}
-					if entry.GrokCopy != nil && entry.GrokCopy.ScopeRef == fileKey {
-						entry.GrokCopy.CapturedScope = "excluded"
-					}
+				}
+			}
+			// The cursor remembers that this session has recorded turns, also
+			// when all of them are too old to be stored.
+			grokSession := ""
+			if tool == toolid.Grok && filepath.Base(rel) == "usage.json" {
+				grokSession = historyHash(a.Key, "history/grok-session/"+a.ProfileRef, historySession(tool, rel))[:16]
+				if len(rows) > 0 && grokTurnKey(rows[0].ID) != grokRollupTurn {
+					cursor.Decode.GrokTurns = grokSession
 				}
 			}
 			if !isJSONL {
 				for id, e := range s.Entries {
-					if tool == toolid.Grok && e.GrokCopy != nil {
-						if e.File == fileKey {
-							s.Entries[id] = *e.GrokCopy
-							continue
-						}
-						if e.GrokCopy.File == fileKey {
-							e.GrokCopy = nil
-							s.Entries[id] = e
-						}
-						continue
-					}
 					if e.File != fileKey {
 						if i := slices.Index(e.QwenCopies, fileKey); i >= 0 {
 							e.QwenCopies = slices.Delete(e.QwenCopies, i, i+1)
@@ -1419,6 +1413,15 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 						// matching legacy entry as each file reaches it, even on catch-up.
 						delete(destination, historyHash(a.Key, domain, sessionID))
 						id = historyHash(a.Key, domain+"/record", row.ID)
+					} else if agent {
+						// The agent-host copy is stored beside the legacy row, never
+						// over it. An older cache's legacy row learns its turn here.
+						id = historyHash(a.Key, "history/grok-agent-entry/"+a.ProfileRef, sessionID)
+						legacyID := historyHash(a.Key, domain, sessionID)
+						if old, ok := s.Entries[legacyID]; ok && old.GrokTurn == "" {
+							old.GrokTurn = grokSession + "/" + grokTurnKey(row.ID)
+							s.Entries[legacyID] = old
+						}
 					} else {
 						id = historyHash(a.Key, domain, sessionID)
 					}
@@ -1462,12 +1465,10 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 					session = historyHash(a.Key, "doctor/session/"+tool, session)
 				}
 				entry := historyStored{diagnosticSession: session, Copilot: copilot, CapturedScope: capturedScope, ScopeRef: scopeRef, File: fileKey, CapturedAt: now.UTC(), At: row.At, Model: row.Model, Reason: row.Unallocated, KimiCode: row.KimiCode, CostUSD: row.CostUSD, HistoryCounts: c}
-				if previous, ok := destination[id]; tool == toolid.Grok && ok && previous.File != fileKey {
-					// Keep one alternate source, never a chain of copies. Only
-					// the active entry contributes to the model/day totals.
-					previous.GrokCopy = nil
-					entry.GrokCopy = &previous
-				} else if tool == toolid.Qwen && ok {
+				if grokSession != "" {
+					entry.GrokTurn, entry.GrokAgent = grokSession+"/"+grokTurnKey(row.ID), agent
+				}
+				if previous, ok := destination[id]; tool == toolid.Qwen && ok {
 					// A snapshot rewrite replaces only that file's copy.
 					entry.QwenCopies = previous.QwenCopies
 					if previous.File != fileKey {
@@ -1656,7 +1657,15 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 				s.Availability = "partial"
 			}
 		}
+		var grokCounted func(historyStored) bool
+		if tool == toolid.Grok {
+			grokCounted = historyGrokCounted(s)
+		}
 		for _, e := range entries {
+			// An agent-host copy that is not counted cannot make the totals partial.
+			if e.GrokAgent && !grokCounted(e) {
+				continue
+			}
 			if e.Copilot != nil && (e.Copilot.Kind == "shutdown" || e.Copilot.Kind == "checkpoint" || e.Copilot.Kind == "trace" || e.Copilot.Kind == "otel") {
 				continue
 			}
