@@ -15,8 +15,11 @@ import ModelPlanWire
 @MainActor final class DesignCaptureWidget: XCTestCase {
     /// What the widget's host reads about the display and the mouse; a drag moves it.
     @MainActor final class Desk {
-        let display = DockDisplayArea(id: "primary", frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
-            visibleFrame: CGRect(x: 0, y: 80, width: 1440, height: 795), backingScale: 2)
+        let display: DockDisplayArea
+        init(visibleFrame: CGRect = CGRect(x: 0, y: 80, width: 1440, height: 795)) {
+            display = DockDisplayArea(id: "primary", frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+                                      visibleFrame: visibleFrame, backingScale: 2)
+        }
         var pointer = CGPoint(x: 600, y: 450), presence = DockPresence()
         var environment: DockEdgeEnvironment {
             .init(displays: [display], layouts: [], primaryDisplayID: display.id, pointer: pointer, presence: presence)
@@ -130,7 +133,8 @@ import ModelPlanWire
 
     #if DEBUG
     /// The auto-hidden widget's strip at rest, with keyboard focus, with the pointer on it before the dwell ends, and the
-    /// widget the dwell then opens: the whole display at 1x, and the strip or widget at 2x. The refill is at 2x only.
+    /// widget the dwell then opens: the whole display at 1x, and the strip or widget at 2x. The bottom strip and refill
+    /// are at 2x only.
     func testHostedDesignCapture2848WidgetStrip() async throws {
         let out = try output()
         let wall = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
@@ -167,6 +171,18 @@ import ModelPlanWire
                 dock.refreshPresence()
                 XCTAssertEqual(dock.edgePresentation?.state, .expanded, "The pointer on the strip did not open the widget")
                 try capture(dock, desk, "open", finish.name, to: out, prefix: "strip")
+            }
+            // Reserve the left edge for the system Dock so the widget can tuck away at the bottom.
+            let bottomDesk = Desk(visibleFrame: CGRect(x: 80, y: 0, width: 1360, height: 875))
+            try await withRows(rows, count: finished.widget.rows.count, wall: wall, appearance: finish.appearance, autoHide: true,
+                               clock: StripClock(), finished: { finished }, edge: .bottom, desk: bottomDesk) { dock, _ in
+                XCTAssertEqual(dock.edgePresentation?.state, .sliver)
+                let frame = try XCTUnwrap(dock.edgePresentation?.paintedFrame)
+                let strip = try dock.prepareSliver(size: frame.size)
+                XCTAssertEqual(strip.teStrip?.edge, .bottom)
+                XCTAssertEqual(strip.teStrip?.unread, 2)
+                XCTAssertGreaterThan(strip.bounds.width, strip.bounds.height)
+                try write(try draw(strip, scale: 2), to: out.appendingPathComponent("strip-rest-\(finish.name)-bottom-2x.png"))
             }
         }
     }
