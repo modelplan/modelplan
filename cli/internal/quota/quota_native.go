@@ -1309,7 +1309,8 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			r.Sources = append(r.Sources, policyPendingSource(x.Provider))
 			continue
 		}
-		st := SourceStatus{Source: "native:" + x.Provider}
+		// Kimi's sign-in is collected by its managed reader, so a Kimi read on this path used a key.
+		st := SourceStatus{Source: "native:" + x.Provider, apiKey: x.Provider == toolid.Kimi}
 		e, ok := by[x.Provider]
 		e, ok = s.nativeJoin(p, x, e, ok, now)
 		bal := s.balance(x.Provider)

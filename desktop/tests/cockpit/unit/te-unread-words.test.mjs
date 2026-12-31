@@ -15,6 +15,7 @@ const {quotaRowsHTML,conclusions}=await import(compiled+'skins/te/pages/quota.js
 const {subscriptionPanel}=await import(compiled+'skins/te/subscriptions.js');
 const {teCopy,teCountdown}=await import(compiled+'strings/te/common.js');
 const {USER_MUST_ACT,causeWords}=await import('../quota-display-fixture.mjs');
+const {providerCatalogue}=await import('../../../cockpit/.tmp/compiled/generated/providers.js');
 
 const fixture=JSON.parse(readFileSync(new URL('../../shared/reading-places.json',import.meta.url),'utf8'));
 const now=Date.parse(fixture.now),old=Date.parse('2026-12-15T00:30:00Z');
@@ -132,6 +133,32 @@ test('failed-no-valid-reading-must-act: the date of the last good read, and no n
  seen.data.projection.rows[0].accounts[0].observedAt=null;
  const rows=quotaRows(seen.data,now,true);
  assert.equal(flat(page({...seen,rows},'en',{selected:rows[0]}).lower),'?|Sign-in expired|The last numbers have expired; sign in to read again|Retry ⏎');
+});
+
+// #4290: the same 401 from a tool read with a key asks for no sign-in, in the hint over expired numbers too.
+test('a rejected key over expired numbers keeps the engine\'s step; only a saved sign-in asks to sign in',()=>{
+ const keyed=providerCatalogue.providers.filter(p=>p.consentScopes.some(scope=>scope.endsWith('.account_usage.api_key'))).map(p=>p.id);
+ assert.ok(keyed.length>=5,keyed.join());
+ const said={text:{en:'Key rejected',zh:'密钥被拒绝'},nextStep:{en:'Check the API key',zh:'请检查 API 密钥'},class:'user_must_act',action:'open_tool'};
+ for(const id of keyed)for(const locale of locales){
+  const seen=scene('read before, http_401'),row=seen.data.projection.rows[0],key=locale==='en'?'en':'zh';
+  Object.assign(row,{id,reason:{code:'http_401',text:said.text,class:said.class},nextStep:{text:said.nextStep,action:said.action}});
+  Object.assign(row.accounts[0].lastFailure,said);
+  const rows=quotaRows(seen.data,now,true),{lower}=page({...seen,rows},locale,{selected:rows[0]});
+  assert.equal(flat(lower),locale==='en'?`?|Key rejected|last ok ${day}|${said.nextStep[key]}|Retry ⏎`:`?|密钥被拒绝|上次成功 ${day}|${said.nextStep[key]}|重试 ⏎`,id);
+  assert.doesNotMatch(lower,/sign[ -]in|登录/i,id);
+  // Without the engine's sentence, the page's own label claims no sign-in either.
+  delete row.accounts[0].lastFailure.text;delete row.reason.text;delete row.reason.class;
+  const bare=quotaRows(seen.data,now,true);
+  assert.doesNotMatch(page({...seen,rows:bare},locale,{selected:bare[0]}).lower,/sign[ -]in|登录/i,id);
+ }
+ // Kimi also has a saved sign-in: the engine's own sentence for it still asks to sign in.
+ for(const locale of locales){
+  const seen=scene('read before, http_401'),row=seen.data.projection.rows[0];
+  row.id='kimi';Object.assign(row.accounts[0].lastFailure,causeWords('kimi','http_401'));
+  const rows=quotaRows(seen.data,now,true);
+  assert.match(page({...seen,rows},locale,{selected:rows[0]}).lower,locale==='en'?/sign in to read again/:/重新登录后会再读/);
+ }
 });
 
 test('failed-without-last-reading and failed-no-information-no-action have no row',()=>{
