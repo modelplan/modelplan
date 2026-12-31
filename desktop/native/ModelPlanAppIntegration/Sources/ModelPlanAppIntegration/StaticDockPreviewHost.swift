@@ -3318,7 +3318,6 @@ struct DockHelpInteraction: Equatable {
     }
     private var cardOpenSeconds: TimeInterval { cardReducesMotion ? 0.15 : 0.16 }
     private static let cardOpenEasing = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
-    private static let cardCloseEasing = CAMediaTimingFunction(controlPoints: 0.4, 0, 1, 1)
     /// The part of the card its drawer shows first: the 30 % beside the widget.
     private static func cardRevealStart(_ size: CGSize, towardLeft: Bool) -> CGRect {
         CGRect(x: towardLeft ? size.width * 0.7 : 0, y: 0, width: size.width * 0.3, height: size.height)
@@ -3361,36 +3360,16 @@ struct DockHelpInteraction: Equatable {
         guard cardDrawerClose == nil else { return }
         guard let cardPanel, cardPanel.isVisible, let face = card.layer,
               let widget = interactionView.window else { dismissCard(); return }
-        // D24 closeCard: 6 pt back toward the widget in 110 ms, or a 150 ms fade alone under Reduce Motion.
-        let reduced = cardReducesMotion
-        let milliseconds = reduced ? 150 : 110
-        let duration = TimeInterval(milliseconds) / 1000
         stopCardMove()
         cardPanel.ignoresMouseEvents = true
         interactionView.setHotNozzle(nil)
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = face.presentation()?.opacity ?? 1; fade.toValue = 0
-        fade.duration = duration
-        let animation = CAAnimationGroup()
-        var slide: CGFloat = 0
-        if reduced {
-            animation.animations = [fade]
-        } else {
-            slide = cardPanel.frame.midX < widget.frame.midX ? 6 : -6
-            let shift = CABasicAnimation(keyPath: "transform.translation.x")
-            shift.fromValue = 0; shift.toValue = slide
-            shift.duration = duration
-            animation.animations = [fade, shift]
-        }
-        animation.duration = duration
-        animation.timingFunction = Self.cardCloseEasing
-        animation.fillMode = .forwards
-        animation.isRemovedOnCompletion = false
+        let motion = DockCardCloseMotion(reduced: cardReducesMotion, towardRight: cardPanel.frame.midX < widget.frame.midX,
+                                         opacity: face.presentation()?.opacity ?? 1)
         face.removeAllAnimations()
-        face.add(animation, forKey: "te.drawer.close")
-        cardShadow?.fade(to: 0, seconds: duration, timing: Self.cardCloseEasing, slide: slide)
+        face.add(motion.animation, forKey: "te.drawer.close")
+        cardShadow?.fade(to: 0, seconds: motion.animation.duration, timing: motion.animation.timingFunction, slide: motion.slide)
         cardDrawerClose = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(milliseconds))
+            try? await Task.sleep(for: .milliseconds(motion.milliseconds))
             guard !Task.isCancelled else { return }
             self?.dismissCard()
         }
