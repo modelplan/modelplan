@@ -26,6 +26,10 @@ on:
       captures:
         type: string
         required: true
+      asked:
+        description: "#4333: the run attempt in which the plan asked for a hosted Mac"
+        type: string
+        required: true
     outputs:
       captures:
         description: made or not-made; empty when no capture was asked for or the build did not run to the captures
@@ -37,7 +41,44 @@ permissions:
   contents: read
 
 jobs:
+  # #4333: asked again now that this run has its lane. Red ends the run without a Mac and gives the lane back.
+  admission:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      attempt: ${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        if: ${{ vars.MAC_ADMISSION != 'off' }}
+        with:
+          ref: main
+          sparse-checkout: |
+            scripts
+            .github/workflows
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: ${{ vars.MAC_ADMISSION != 'off' }}
+        with:
+          node-version: 22
+      - name: "Ask for a hosted Mac (#4333)"
+        if: ${{ vars.MAC_ADMISSION != 'off' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          AFTER_LANE: ${{ inputs.asked }}
+        run: |
+          # Bootstrap only: until the change that adds this question is on main, nothing is asked.
+          if ! grep -q 'mode === "admit"' scripts/train/busy.mjs; then echo "::notice::main has no Mac admission yet (#4333)"; exit 0; fi
+          node scripts/train/busy.mjs admit
+
   build:
+    needs: admission
+    # "Re-run failed jobs" repeats no job that passed, so it would ask for a Mac without the question above. It then skips the
+    # build, and "mac pr result" is red: re-run all jobs.
+    if: ${{ (vars.MAC_ADMISSION == 'off' || needs.admission.outputs.attempt == github.run_attempt) }}
     # The image of the captures and of the hosted compile before #3032, with its default Xcode: on macOS 26 the capture
     # windows never became visible. This is Swift 6.1; only the main train, after the merge, judges the newest Xcode.
     runs-on: macos-15
@@ -500,9 +541,10 @@ jobs:
           retention-days: 14
 
   # The compile verdict, right after the build. It starts beside "build" and reads the run's job list until the "Build" step
-  # has ended; a conditional request that finds no change costs no API budget. It fails unless the verdict is a success, so
-  # "Re-run failed jobs" judges the new build too.
+  # has ended; a conditional request that finds no change costs no API budget. It fails unless the verdict is a success.
   verdict:
+    needs: admission
+    if: ${{ (vars.MAC_ADMISSION == 'off' || needs.admission.outputs.attempt == github.run_attempt) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     permissions:

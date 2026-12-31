@@ -149,7 +149,7 @@ test("the existing worker retries the PR-only compile smoke when its hosted Mac 
   const run = desktopRun({ ...prHead, id: job.run_id, path: ".github/workflows/mac-compile-runner-smoke.yml", head_sha: job.head_sha });
   const { io, posts } = worker(run, { 1: [job] }, [{ number: 12, draft: false, head: { sha: job.head_sha } }]);
   await main({ ...env, RUN_ID: String(job.run_id) }, io);
-  assert.deepEqual(posts, [`/actions/runs/${job.run_id}/rerun-failed-jobs`]);
+  assert.deepEqual(posts, [`/actions/runs/${job.run_id}/rerun`], "#4333: whole, so that the retry asks for its Mac again");
 });
 
 test("#2293: the retry worker finds a cancelled updater compile beneath a duplicate", async () => {
@@ -161,7 +161,7 @@ test("#2293: the retry worker finds a cancelled updater compile beneath a duplic
   const live = [{ number: 12, draft: false, head: { sha: run.head_sha } }];
   const { io, posts } = worker(run, { 1: [job] }, live, [duplicate, green]);
   await main({ ...env, RUN_ID: String(run.id) }, io);
-  assert.deepEqual(posts, [`/actions/runs/${run.id}/rerun-failed-jobs`]);
+  assert.deepEqual(posts, [`/actions/runs/${run.id}/rerun`], "#4333: whole");
 });
 
 test("#2451: the retry worker allows only one attempt after a native smoke acquisition miss", async () => {
@@ -664,7 +664,8 @@ test("#3032 F3: a mac pr run that got no hosted Mac is retried although its repo
     const get = gh.get.bind(gh);
     gh.get = async (url) => (url.startsWith("/check-runs/") ? [{ message: NOT_ACQUIRED }] : get(url));
     await main({ ...env, RUN_ID: String(run.id) }, io);
-    return posts.includes(`/actions/runs/${run.id}/rerun-failed-jobs`);
+    assert.ok(!posts.some((post) => post.endsWith("/rerun-failed-jobs")), "#4333: never a Mac job alone");
+    return posts.includes(`/actions/runs/${run.id}/rerun`);
   };
   assert.match(jobs[0].workflow_name, /^mac pr #3107 @ [0-9a-f]{40}$/);
   assert.equal(await retried(".github/workflows/mac-compile-pr.yml", jobs), true);

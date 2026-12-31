@@ -520,7 +520,8 @@ test("#3032: the verdict comes right after the one build, whatever follows it", 
     assert.match(String(step.if), /steps\.(build|captures|capture|keep)\.outcome/, step.name ?? step.uses);
   }
   assert.ok(steps.some((s) => s.name === CAPTURE_STEP));
-  assert.equal(jobs.verdict.needs, undefined, "it starts beside the build, not after the job");
+  assert.equal(jobs.verdict.needs, jobs.build.needs, "it starts beside the build, not after the job");
+  assert.equal(jobs.verdict.needs, "admission");
   const [publish] = jobs.verdict.steps;
   assert.match(publish.run, /select\(\.name == "Build" and \.status == "completed"\)/);
   assert.match(publish.run, /context=mac-compile/);

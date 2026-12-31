@@ -455,7 +455,51 @@ Owner-approved train rule (2026-12-21), `scripts/train/busy.mjs`. If the API can
 - **Scheduled macOS jobs.** `reader-perf-macos` and the scheduled `test-build-walkthrough` skip a day while a main train
   is queued or running. The log says why. A dispatched walkthrough is release evidence and always
   runs. A scheduled walkthrough also runs one leg at a time, `notch-geometry` beside it (#3091); a dispatched one
-  is not limited. The pull request Mac job does not wait: the merge gate needs its verdict.
+  is not limited.
+
+### Order of hosted Mac requests (#4333)
+
+GitHub serves hosted Mac jobs in the order they arrive. So the three workflows of pull requests in `PR_MAC_EXCEPTIONS`
+(`mac pr`, `mac-compile runner smoke`, `macOS updater compile`) ask first, on Linux: `node scripts/train/busy.mjs admit`,
+always `main`'s copy. Merge groups, the train and `main` runs ask nothing.
+
+| Class | What |
+|---|---|
+| 1 | a main repair or candidate (`priority:P0`, `queue-unblock`, also as a draft; `main` and release refs) and merge groups |
+| 2 | ready pull requests |
+| 3 | drafts, and work for a later version: label `later`, `parked` or `v1.1`, or all its milestones come after the first open `beta.N` with open issues |
+
+**A class waits while a job of a higher class waits for a hosted Mac.** Only queued jobs without a runner of the current
+attempt count. Own runners, running jobs, jobs behind an approval or a lane, scheduled runs and replaced heads do not.
+Class 1 never waits. When the lists cannot be read whole within two minutes, classes 2 and 3 wait. `mac pr` asks a second
+time once it has its lane. A Mac job that GitHub already has is not taken back.
+
+**A deferral is a red run, no result.** The step `Ask for a hosted Mac (#4333)` or the job `admission` fails, no Mac job
+starts, a lane is given back, and `merge-gates` still misses the verdict.
+
+**Starting again.** The job `admission` of `mac-compile-sweep.yml` starts deferred runs again: a higher class first, then the
+oldest, one run per current head and workflow. Classes 2 and 3 need two complete clear readings five minutes
+apart; a bad one starts the count again. It reads the head and the run once more directly before the start.
+The end of a red run of the three workflows starts this job, because GitHub runs its ten-minute schedule only every few
+hours. It then looks every five minutes and, after 25 minutes, starts a successor. After ten attempts of a run it stops
+and reports it.
+
+By hand: **"Re-run all jobs"**. For a head that was deferred, the run makes the two readings itself. "Re-run failed jobs"
+does not ask again, so it starts no Mac and stays red.
+
+**Reports**, both with the label `mac-admission`, closed by the sweep itself:
+
+- `MAC-ADMISSION: pull request heads wait for a hosted Mac` names each head that waits 30 minutes, or that the sweep could not start.
+- `MAC-ADMISSION: the sweep failed` opens when the sweep job failed, timed out or was cancelled. Re-run it, or switch admission off.
+
+If GitHub never starts the sweep, neither issue appears. The next red run of the three workflows or the schedule then
+finds the waiting runs, and each deferred run says in its own error how to start it by hand.
+
+**Switch.** Set the repository variable `MAC_ADMISSION` to `off` and dispatch `mac-compile-sweep.yml`: every request goes
+straight to GitHub, and the sweep starts what still waits. Any other value, or none, leaves it on.
+
+**Limits.** The updater compile asks once, before its lane: the lane is on the Mac job itself, so what arrives while it
+waits there does not hold it. The hosted capacity retry (six attempts, four hours) counts the attempts of a deferral too.
 
 ### First unattended red
 
@@ -1045,11 +1089,11 @@ ends without building once it reaches the front, and the newer run follows it. C
 
 **Back in draft or closed.** `mac-compile-pr-withdraw.yml` cancels the pull request's runs of that head that are older than the
 event and whose `mac / build` job has not started. It does so only for an open draft without the label `pictures`, or a
-pull request closed and not merged, and it reads the pull request again directly before each cancel. It is the one job
+pull request closed and not merged, and it reads the pull request again directly before each cancel. It is the one job of a pull request event
 with `actions: write`, and it runs no repository code. A running build is left alone (one that starts between the read
 and the cancel is cancelled too).
 
-**A failed verdict.** "Re-run failed jobs" builds again and judges the new build. When the build step did not run to an
+**A failed verdict.** "Re-run all jobs" builds again and judges the new build; "Re-run failed jobs" starts no Mac ([why](#order-of-hosted-mac-requests-4333)). When the build step did not run to an
 end (a lost runner, a failed checkout), no status is posted.
 
 ## Pull request Mac lanes (#3032)

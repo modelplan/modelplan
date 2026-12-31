@@ -16,8 +16,50 @@ concurrency:
   group: mac-compile-smoke-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  smoke:
+  # #4333: red ("deferred") while a merge group or another higher class waits for a hosted Mac (docs/mac-ci.md).
+  admission:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15 # five of them between the two readings of a start by hand
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      attempt: ${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        if: ${{ vars.MAC_ADMISSION != 'off' }}
+        with:
+          ref: main
+          sparse-checkout: |
+            scripts
+            .github/workflows
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: ${{ vars.MAC_ADMISSION != 'off' }}
+        with:
+          node-version: 22
+      - name: "Ask for a hosted Mac (#4333)"
+        if: ${{ vars.MAC_ADMISSION != 'off' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          # Bootstrap only: until the change that adds this question is on main, nothing is asked.
+          if ! grep -q 'mode === "admit"' scripts/train/busy.mjs; then echo "::notice::main has no Mac admission yet (#4333)"; exit 0; fi
+          node scripts/train/busy.mjs admit
+  # "Re-run failed jobs" does not repeat the question above, so the Mac job is skipped there, and this makes the run red.
+  not-asked:
+    needs: [admission, smoke]
+    if: ${{ always() && needs.admission.result == 'success' && needs.smoke.result == 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: 'echo "::error::no Mac was asked for: re-run all jobs, not only the failed ones (#4333)"; exit 1'
+  smoke:
+    needs: admission
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (vars.MAC_ADMISSION == 'off' || needs.admission.outputs.attempt == github.run_attempt) }}
     runs-on: macos-latest
     timeout-minutes: 20
     steps:

@@ -909,7 +909,8 @@ export function macPrProblems(text, path) {
     for (const name of ["plan", "captures", "result"]) if (jobLine(job(name), /^    runs-on:/) !== "runs-on: ubuntu-latest") problems.push(`the ${name} job runs on ubuntu-latest`);
   } else {
     if (onKeys(text).join(",") !== "workflow_call") problems.push("mac-compile-pr-job.yml may start only from workflow_call");
-    if (jobs.map((j) => j.name).join(",") !== "build,verdict") problems.push("mac-compile-pr-job.yml has exactly the jobs build and verdict");
+    if (jobs.map((j) => j.name).join(",") !== "admission,build,verdict") problems.push("mac-compile-pr-job.yml has exactly the jobs admission, build and verdict");
+    if (jobLine(job("admission"), /^    runs-on:/) !== "runs-on: ubuntu-24.04" || ["build", "verdict"].some((name) => jobLine(job(name), /^    needs:/) !== "needs: admission")) problems.push("the admission job asks on Linux before the build job takes a Mac (#4333)");
     if (jobLine(job("build"), /^    runs-on:/) !== "runs-on: macos-15") problems.push("the build job runs on a hosted macos-15 runner");
     if (jobLine(job("verdict"), /^    runs-on:/) !== "runs-on: ubuntu-24.04" || job("verdict").lines.some((l) => /^\s*(?:-\s*)?(?:uses|working-directory):/.test(l))) problems.push("the verdict job, which holds statuses: write, may not check out or run repository code");
   }

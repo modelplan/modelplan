@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Retry confirmed hosted Mac acquisition misses. GitHub owns ordinary CI verdicts.
 import { client } from "./merge-gates/github.mjs";
+import { PR_MAC_EXCEPTIONS } from "./merge-gates/hosted.mjs";
 import { selectRuns, RETRY_WORKFLOWS } from "./merge-gates/rules.mjs";
 import { canHaveCapacityMiss, classifyHostedCapacity, familyName, familyRetries, hostedRetryDelay, hostedRetryStop, hostedIncident, hostedIncidentTitle } from "./merge-gates/hosted-retry.mjs";
 import { readFileSync } from "node:fs";
@@ -93,7 +94,11 @@ async function openIncident(gh, run, stop) {
   console.log(`rerun-once: hosted Mac infrastructure for run ${run.id}: ${stop}; coordinator issue opened`);
 }
 
-async function retryHostedMac(gh, run, io, rerun = `/actions/runs/${run.id}/rerun-failed-jobs`) {
+// #4333: a pull request's Mac workflow runs again whole, because a failed job alone would ask for a Mac without the admission
+// check on Linux, which passed before.
+const rerunOf = (run) => `/actions/runs/${run.id}/` + (PR_MAC_EXCEPTIONS.some((e) => e.workflow === run.path?.split("@")[0]) ? "rerun" : "rerun-failed-jobs");
+
+async function retryHostedMac(gh, run, io, rerun = rerunOf(run)) {
   const now = io.now ?? Date.now;
   if (!hostedRetryStop(run, now())) {
     const wait = Date.parse(run.updated_at) + hostedRetryDelay(run) - now();

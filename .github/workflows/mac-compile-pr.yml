@@ -37,7 +37,7 @@ jobs:
   plan:
     if: ${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && ((!github.event.pull_request.draft && github.event.action != 'labeled') || (contains(github.event.pull_request.labels.*.name, 'pictures') && (github.event.action != 'labeled' || github.event.label.name == 'pictures'))))) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15 # five of them between the two readings of a start by hand (#4333)
     permissions:
       contents: read
       pull-requests: read
@@ -51,6 +51,7 @@ jobs:
       p0: ${{ steps.plan.outputs.p0 }}
       lane: ${{ steps.plan.outputs.lane }}
       plan: ${{ steps.plan.outputs.plan }}
+      attempt: ${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -78,6 +79,16 @@ jobs:
           # Bootstrap only: until the change that adds this plan is on main, the scripts come from the head.
           [ -f scripts/mac-compile/pr.mjs ] || git checkout -q "$SHA" -- scripts desktop/native/tools/ci/design-captures.d
           node scripts/mac-compile/pr.mjs
+      # #4333: red ("deferred") while a merge group or another higher class waits for a hosted Mac. The Mac sweep finds the
+      # deferred runs by this step's name (ADMISSION_STEP in busy.mjs) and starts them again.
+      - name: "Ask for a hosted Mac (#4333)"
+        if: ${{ vars.MAC_ADMISSION != 'off' && steps.plan.outputs.mac == 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          # Bootstrap only: until the change that adds this question is on main, nothing is asked.
+          if ! grep -q 'mode === "admit"' scripts/train/busy.mjs; then echo "::notice::main has no Mac admission yet (#4333)"; exit 0; fi
+          node scripts/train/busy.mjs admit
 
   mac:
     needs: plan
@@ -100,6 +111,7 @@ jobs:
       base: ${{ needs.plan.outputs.base }}
       plan: ${{ needs.plan.outputs.plan }}
       captures: ${{ needs.plan.outputs.captures }}
+      asked: ${{ needs.plan.outputs.attempt }}
 
   # The captures' own visible result. It is a report: red here fails neither the run nor any required check.
   captures:
@@ -142,7 +154,7 @@ jobs:
         run: |
           [ "$MAC" != skipped ] || GUI="GUI classes: no Mac job in this run"
           if [ -z "$GUI" ]; then
-            [ "$MAC" != success ] || { echo "::error::the Mac job passed without saying which GUI classes ran"; exit 1; }
+            [ "$MAC" != success ] || { echo "::error::the Mac job passed without saying which GUI classes ran; after Re-run failed jobs no Mac was asked for: re-run all jobs (#4333)"; exit 1; }
             GUI="GUI classes: not reached, the Mac job ended before them"
           fi
           echo "::notice title=mac pr result::$GUI"

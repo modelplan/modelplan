@@ -2,23 +2,88 @@
 # #2507: the main train's deferred owner GUI evidence (the sweep for a missing mac-compile ended with #3032: a pull
 # request's own "mac pr" run compiles it). Keeps one TRAIN-OWNER-DEFERRED issue and, once a GUI Mac is back, starts one
 # full train on the newest main commit.
+# #4333: also starts the pull request runs that were deferred while a higher class waited for a hosted Mac. GitHub runs the
+# schedule below only every four to eight hours, so the end of a red run of those workflows starts the admission job as well.
 name: mac-compile sweep
 on:
   schedule:
     - cron: "*/10 * * * *"
+  workflow_run:
+    workflows: ["mac pr", "mac-compile runner smoke", "macOS updater compile"] # PR_MAC_EXCEPTIONS (scripts/merge-gates/hosted.mjs)
+    types: [completed]
   workflow_dispatch:
+    inputs:
+      admission_only:
+        description: Only start the deferred pull request runs (a sweep that reached its time hands over with this)
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
-  group: mac-compile-sweep
+  # A run for the admission alone neither waits for nor replaces a full sweep.
+  group: mac-compile-sweep${{ (github.event_name == 'workflow_run' || inputs.admission_only) && format('-admission-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 jobs:
+  admission:
+    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'failure') }}
+    # One at a time. No waiting one is replaced: that would cancel it, which the job below reports as a failed sweep.
+    concurrency:
+      group: mac-admission-sweep
+      queue: max
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: write # re-run a deferred run, and hand over to the next sweep
+      issues: write # the report after 30 minutes
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          sparse-checkout: |
+            scripts
+            .github/workflows
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - name: Start deferred pull request runs, oldest first
+        run: node scripts/train/busy.mjs sweep
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MAC_ADMISSION: ${{ vars.MAC_ADMISSION }}
+  # A sweep that failed, timed out or was stopped starts nothing, so somebody has to be told. It uses no file of the
+  # repository, whose fault it can be. The next good sweep closes the issue (FAILED_TITLE in busy.mjs).
+  admission-failed:
+    needs: admission
+    if: ${{ always() && (needs.admission.result == 'failure' || needs.admission.result == 'cancelled') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open one issue about the failed sweep
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: "MAC-ADMISSION: the sweep failed"
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          open=$(gh api "$repo/issues?state=open&labels=mac-admission&per_page=100" --jq "[.[] | select(.title == \"$TITLE\")] | length")
+          [ "$open" = 0 ] || exit 0
+          gh api "$repo/labels" -f name=mac-admission -f color=fbca04 -f description="Deferred requests for a hosted Mac need a look (#4333)" >/dev/null 2>&1 || true
+          printf '%s\n' "The Mac admission job of [this sweep]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) did not end well, so deferred pull request runs may not be started again." "" \
+            "Re-run it. If it fails again, set the repository variable \`MAC_ADMISSION\` to \`off\`, so that no further run is deferred, and re-run all jobs of each run that says \"Deferred, no Mac asked for\"." "" \
+            "## Done when" "A later sweep ends well. It then closes this issue." > body.md
+          gh api "$repo/issues" -f title="$TITLE" -F body=@body.md -f "labels[]=mac-admission" >/dev/null
   gui-inventory:
-    if: github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.MAIN_TRAIN == 'on'
+    if: github.event_name != 'workflow_run' && !inputs.admission_only && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.MAIN_TRAIN == 'on'
     uses: ./.github/workflows/runner-inventory.yml
   owner-evidence:
     needs: gui-inventory
-    if: ${{ !cancelled() && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.MAIN_TRAIN == 'on' }}
+    if: ${{ !cancelled() && github.event_name != 'workflow_run' && !inputs.admission_only && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.MAIN_TRAIN == 'on' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
