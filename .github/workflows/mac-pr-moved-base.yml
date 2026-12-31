@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: MIT
+# #4305: a landed pull request moves the comparison base of the ready ones that contain it, and no pull_request event
+# follows for them. This starts their "mac pr" by dispatch (scripts/mac-pr-moved-base.mjs, docs/mac-ci.md).
+# Main's definition and scripts only; pull request commits are read with git and never run. actions: write is for the
+# dispatch.
+name: mac pr moved base
+on:
+  push:
+    branches: [main]
+permissions: {}
+# One at a time, so two landings in a row cannot both start the same pull request; every push keeps its own "before".
+concurrency:
+  group: mac-pr-moved-base
+  queue: max
+  cancel-in-progress: false
+jobs:
+  start:
+    if: ${{ github.repository == 'modelplan/modelplan' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          RUN_ID: ${{ github.run_id }}
+        run: node scripts/mac-pr-moved-base.mjs

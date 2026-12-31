@@ -197,7 +197,7 @@ func TestProviderSurfaceWire(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			sessions := cockpitRecentSessions(ledger.Sessions, map[string]bool{tc.scope: true}, map[string]string{tc.source: tc.scope},
+			sessions := cockpitWindowSessions(ledger.Sessions, map[string]bool{tc.scope: true}, map[string]string{tc.source: tc.scope},
 				map[string]*wire.CockpitSubscriptionDetails{surfaceSubscription: {}}, false, view.PublicModels, now)
 			if mixed {
 				if history.Usage == nil || len(history.Usage.Today.Sessions) != 2 || len(sessions) != 2 {

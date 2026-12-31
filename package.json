@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "scripts": {
+    "check:workflows": "MODELPLAN_REQUIRE_YAML=1 node --test scripts/tests/workflow-policy.test.mjs scripts/tests/issue-order.test.mjs"
+  }
+}
