@@ -116,8 +116,10 @@ capture plan reports `merge main: scene <name> came after this branch`. The comp
 
 `lamps not settled after 10.0 s` comes from a `2487-*`, `2525-*` or `2400-*` Deck scenario. Before each image the harness compares the
 lamps of the page, of the native frame and of the hull on screen, and it saves no image while they differ. The message
-names each lamp that differs, the hull's draw count, and whether one more redraw request brought the hull up to date. If
-it did, the app lost or did not present its last hull drawing: that is a fault to fix in the app, not a reason to re-run.
+names each lamp that differs, the hull's draw count, `isOwed`, and whether one more redraw request brought the hull up to
+date. If it did, the app lost or did not present its last hull drawing: that is a fault to fix in the app, not a reason to
+re-run. `isOwed: true` means no picture of the newest state was handed over, or the system reported it as dropped;
+`isOwed: false` means one was handed over and not reported as dropped.
 
 ## Trust boundary
 
