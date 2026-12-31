@@ -164,7 +164,7 @@ Then the rules apply in order:
 | 3 | tool missing from the machine, or retired | needs_action | tool_not_found, catalogue_retired |
 | 4 | no reader exists for the tool | unsupported | no_reader |
 | 5 | the credential read is **actually blocked** by the credential store (Keychain unset/denied/canceled/not found/unavailable/confirmation needed, and no readable credentials file), and C is empty | needs_keychain / needs_action | keychain_unset, keychain_denied, keychain_canceled, keychain_not_found, keychain_unavailable, keychain_confirmation_needed; not_signed_in when the Keychain has no login item (G3-38) |
-| 5a | C and R both empty, and the tool was never read and its automatic reading is paused after five failed reads in a row, unless the last failure is saved_key_refused (row 6: the user can replace that key; a source that takes over from it is still read once) | off | never_read |
+| 5a | C and R both empty, and the tool was never read and its automatic reading is paused after five failed reads in a row, unless the last failure is saved_key_refused or key_save_unconfirmed (row 6: the user can replace or remove that key; a source that takes over from it is still read once) | off | never_read |
 | 6 | C and R both empty, and the latest attempt failed | failed / needs_action | reader error codes (D87 cause codes: not_found, runtime_missing, timeout, rpc_error, closed, key_missing for no_key, region_refused, codex_custom_provider, team_unsupported, no_plan, unsupported_client, option_rejected); login_expired, runtime_missing, not_found, region_refused, no_plan, codex_custom_provider, team_unsupported, unsupported_client, option_rejected and http_401 give needs_action |
 | 7 | C and R both empty, and the latest attempt succeeded with no windows | empty | no_usage_windows |
 | 8 | C and R both empty, and there was no attempt yet, or the reader is busy or cooling down | pending | not_read_yet, reader_busy, no_manual_reading |
@@ -201,6 +201,7 @@ The closed set of codes, with the state and next-step action each one gives:
 | update_required | needs_action | update_cli |
 | key_missing, tool_not_found, not_found, catalogue_retired, http_401, unsupported_login | needs_action | open_settings_consent |
 | saved_key_refused | needs_action (the provider refused the GLM key the user saved in Settings and no other allowed source can be read; "Key no longer works", replace or remove it; a detected key keeps http_401, #2986) | open_settings_consent |
+| key_save_unconfirmed | needs_action (the app holds two pasted keys and cannot tell which one the engine recorded, so neither is read; "Key save not confirmed", remove both and paste one again, #4292) | open_settings_consent |
 | region_refused | needs_action (the configured address is a third-party relay; nothing to retry) | none |
 | no_plan | needs_action (z.ai's quota service answered that this key has no Coding Plan: a state, not a server error; nothing to retry) | none |
 | codex_custom_provider | needs_action (Codex uses Amazon Bedrock or another custom model provider, read-only from its `config.toml`; there are no ChatGPT plan limits, D232) | none |
@@ -337,6 +338,18 @@ No compatibility is kept with released app builds before the official release (o
 1. **Can an allowed tool lose its row?** No. Persisted grants are candidates even when undetected or retired (membership rule 2). An invariant test covers every state.
 2. **Can a revoked tool's readings reappear?** No. A denied tool or one with pending cleanup exports no accounts. The app also rejects snapshots older than the committed floor.
 3. **Success, then a failed refresh 5 minutes later?** The account becomes `retained` with `lastFailure`, so the row is `stale` (#9). It is not shown as fresh.
+
+   Keep an unread quota reminder lit while the same reading is shown. A failed refresh gives no evidence that the remaining share improved. The retained figure still shows its age. Only a current reading can start a reminder.
+
+   | State on a verified subscription | Unread reminder |
+   | --- | --- |
+   | First failed refresh | Keep the same ID, severity and deadline for the retained window. |
+   | Repeated failure | Keep the original deadline. Acknowledged reminders stay read. |
+   | Window resets meanwhile | End at reset or the reading’s display deadline, whichever comes first. An official reset that arrived on this account ends reminders from earlier readings immediately. |
+   | Signed out | End the account’s reminders immediately. Require a fresh reading after sign-in. |
+
+   A forecast reminder also ends when its original verdict expires. A newer successful reading applies the usual thresholds immediately.
+
 4. **Two accounts, one current and one retained?** The row is `stale`. Each account carries its own `valueState`, and the menu minimum skips the retained account's windows.
 5. **Keychain unset but a credentials file works?** The row stays `fresh`. `needs_keychain` appears only when the read is actually blocked (#5).
 6. **Unsupported tool?** Missing or retired tools take priority (#3). Otherwise `unsupported` (#4) comes before the pending check (#8), so it is never pending forever.

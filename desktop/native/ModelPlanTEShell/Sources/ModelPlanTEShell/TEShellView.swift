@@ -248,7 +248,13 @@ public final class TEShellView: MTKView, MTKViewDelegate {
 
   private func requestDraw() {
     redraw.stateChanged()
+    askForPass()
+  }
+
+  /// `draw` ends the retry when the pass comes; the retry itself asks without a further one.
+  private func askForPass() {
     needsDisplay = true
+    scheduleRetry(after: redraw.passAsked(visibility))
   }
 
   private var visibility: TEShellRedraw.Visibility {
@@ -262,7 +268,7 @@ public final class TEShellView: MTKView, MTKViewDelegate {
   func drawIfOwed() {
     guard visibility == .visible else { redraw.wentOutOfSight(); return }
     guard redraw.cameOnScreen() else { return }
-    needsDisplay = true
+    askForPass()
   }
 
   /// One pending retry at most; nil leaves none. A window that went away meanwhile keeps the debt for `drawIfOwed`.

@@ -29,6 +29,29 @@ export const icon = (index: number) => index === 6 ?
   `<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
     <path d="${icons[index]}" ${index < 2 ? 'fill="currentColor"' : 'fill="none" stroke="currentColor"'}/>
   </svg>`;
+
+/** #4063: the sign of a page's key beside its title: the drawing the native page key is printed with
+ *  (NativeDeckMount.drawIcon), from the one parameter table. Inside the app and in the web body it is the same glass. */
+export function titleSign(page: number) {
+  const I = teParams.deckPrint.icons;
+  const stroke = (width: number) => `fill="none" stroke="currentColor" stroke-width="${width}"`;
+  const line = (points: readonly number[], width: number, cap: 'round' | 'butt') =>
+    `<polyline points="${points.join(' ')}" ${stroke(width)} stroke-linecap="${cap}" stroke-linejoin="round"/>`;
+  const boxes = (numbers: readonly number[], paint: string) => Array.from({ length: numbers.length / 4 }, (_, index) => {
+    const [x, y, width, height] = numbers.slice(4 * index, 4 * index + 4);
+    return `<rect x="${x}" y="${y}" width="${width}" height="${height}" ${paint}/>`;
+  }).join('');
+  const dots = (points: readonly number[]) => Array.from({ length: points.length / 2 }, (_, index) =>
+    `<circle cx="${points[2 * index]}" cy="${points[2 * index + 1]}" r="${I.dotRadius}" fill="currentColor"/>`).join('');
+  const drawing = [
+    boxes(I.quotaBars, 'fill="currentColor"') + boxes(I.quotaOutline, stroke(I.outline)),
+    boxes(I.usageBars, 'fill="currentColor"'),
+    line(I.branchUp, I.normal, 'round') + line(I.branchDown, I.normal, 'round'),
+    line(I.modelPath, I.thin, 'butt') + dots(I.modelPath),
+  ][page];
+  return `<span class="te-title-sign" data-page="${page}" aria-hidden="true"><svg width="${I.pageSize}" height="${I.pageSize}" viewBox="0 0 ${I.pageSize} ${I.pageSize}">${drawing}</svg></span>`;
+}
+
 // D24 LP and ANG from the signed knob renderer. D712 keeps the first two stars clear of the lamps.
 const detents = [
   ['L', -120, 'low', 455.8, 501.1, 23],
@@ -230,6 +253,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
   const inMore = c.models.findIndex(entry => entry.model.id === c.modelID) >= 3;
   c.modelButtons.forEach((button, index) => {
     const entry = c.models[index];
+    const effort = entry && keyEffort(entry.model, entry.current);
     button.disabled = index === 3 ? c.models.length <= 3 : !entry;
     button.setAttribute('aria-pressed', String(index === 3 ? !!c.more || inMore : !!entry && entry.model.id === c.modelID));
     if (index === 3) {
@@ -241,7 +265,6 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
         writeKey(button, `<span class="te-model-window">${text} ${detail}</span>`);
       }
     } else if (entry) {
-      const effort = keyEffort(entry.model, entry.current);
       const short = entry.unlisted ? entry.model.name : shortModelName(entry.model.name, peers);
       if (measure) measure.font = '500 10px ' + getComputedStyle(button).getPropertyValue('--te-font');
       // A family and version share the first line when they fit the 50 px key window. Longer names use two lines.
@@ -276,9 +299,11 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
         // The name replaces the printed content for a screen reader, so it also says the effort and the ★ the key prints.
         const { detail, recommended } = c.legends.get(button)!;
         const words = teModelWords[c.appearance.locale];
+        const tier = words.knobHint.tiers[detents.findIndex(([mark]) => mark === detail)];
+        const published = !entry.unlisted && entry.model.efforts.some(level => level.effort === effort);
         button.setAttribute('aria-label', [
           entry.model.name + (entry.unlisted ? teWhereWords[c.appearance.locale].unlistedModel : ''),
-          words.knobHint.tiers[detents.findIndex(([mark]) => mark === detail)],
+          tier ?? (published ? detail : ''),
           recommended ? words.recommendedDisplay : '',
         ].filter(Boolean).join(' · '));
       } else button.removeAttribute('aria-label');

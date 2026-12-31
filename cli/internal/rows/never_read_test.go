@@ -77,7 +77,7 @@ func TestKiroPausedRowNamesExitAndRejectsUnknownSteps(t *testing.T) {
 		t.Fatal("accepted a reason without matching diagnostics")
 	}
 	row = rowByID(t, Build(in), "kiro")
-	if row.Reason != neverReadReason("kiro", CodeClosed, nil) {
+	if row.Reason != neverReadReason("kiro", CodeClosed, nil, false) {
 		t.Fatalf("reason = %+v", row.Reason)
 	}
 }
@@ -91,7 +91,7 @@ func TestNeverReadRowWithoutAFailedRead(t *testing.T) {
 	if err := Validate(in, out); err != nil {
 		t.Fatal(err)
 	}
-	if got := rowByID(t, out, "kiro").Reason; got != reasonForTool("kiro", Describe(CodeNeverRead)) {
+	if got := rowByID(t, out, "kiro").Reason; got != reasonForTool("kiro", Describe(CodeNeverRead), false) {
 		t.Fatalf("reason %+v", got)
 	}
 }

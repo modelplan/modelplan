@@ -16,7 +16,7 @@ const states = [
   'outside-tier-entry', 'outside-tier-preview', 'outside-tier-3d', 'below-low-tier-preview',
   'combined-reasons', 'wide-gain', 'no-speed',
   'current-h-preview-xh', 'unscored-levels-turned',
-  'pending', 'undrawn-3d', 'undrawn-more', 'successor', 'earlier-score',
+  'pending', 'undrawn-3d', 'undrawn-more', 'successor', 'earlier-score', 'earlier-score-successor',
   'earlier-scores-many', 'earlier-scores-many-3d', 'earlier-score-history-offer', 'undrawn-history-offer',
   'undrawn-overflow', 'undrawn-overflow-3d', 'no-speed-unscored-3d',
 ];
@@ -27,7 +27,7 @@ const offDock = ['off-dock-order', 'off-dock-history-level', 'off-dock-session-l
 function checkImages(models, states) {
   assert.ok(models.swiftFlags.includes('-DMODELPLAN_TEST_ONLY_SPI'));
   assert.equal(models.verifier, 'desktop/native/tools/ci/design-capture-pilot/verify2487.py');
-  const expected = ['manifest.json', 'contact-sheet.html'];
+  const expected = ['manifest.json'];
   for (const state of states) {
     for (const finish of silverOnly.has(state) ? ['silver'] : ['silver', 'black']) {
       for (const locale of ['en-US', 'zh-CN']) expected.push(`deck-models-${state}-${finish}-${locale}.png`);
@@ -91,7 +91,8 @@ test('off the Dock, unbound usage moves A onto the first key and only B has a se
 test('Models capture waits for the current empty chart and missing score messages in both locales', () => {
   const harness = readFileSync(new URL('desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift', root), 'utf8');
   const words = readFileSync(new URL('desktop/cockpit/src/strings/te/models.ts', root), 'utf8');
-  for (const [variable, key] of [['empty', 'noModels'], ['unscored', 'empty'], ['noChart', 'noChart'], ['sentence', 'noScoreYet']]) {
+  for (const [variable, key] of [['empty', 'noModels'], ['unscored', 'empty'], ['noChart', 'noChart'], ['sentence', 'noScoreYet'],
+    ['noLevel', 'earlierLimitsNoLevel']]) {
     const messages = [...words.matchAll(new RegExp(`\\b${key}: ["']([^"']+)["']`, 'g'))].map(match => match[1]);
     const wait = harness.match(new RegExp(`let ${variable} = locale == "en-US" \\? "([^"]+)" : "([^"]+)"`));
     assert.deepEqual(wait?.slice(1), messages, key);

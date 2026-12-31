@@ -3,7 +3,7 @@ import { test, expect } from '../../../cockpit/node_modules/@playwright/test/ind
 import { readFileSync } from 'node:fs';
 import { PROVIDER_SCENARIOS } from '../fidelity/fixtures.mjs';
 import { assertChartOrder } from '../chart-order.mjs';
-import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
+import { appearance, commands, pageId, sampleWithDetails, shell, historyOfSessions } from '../fixture.mjs';
 import { withEffortComparisons } from '../te-comparison-fixture.mjs';
 import { teEdgeFixture, unconfirmedScenes } from '../te-edge-fixture.mjs';
 
@@ -457,6 +457,7 @@ function sixSubscriptionUsageSample() {
       source: 'kimi', model: 'model-b', effort: 'high', projectLabel: null,
       lastObservedAt: '2026-11-04T12:20:00Z', totalTokens: 4_000_000 },
   ];
+  data.history.usage = historyOfSessions(data.details.recentSessions).usage;
   data.details.peaks = [{ rowId: 'kimi', startsAt: '2026-11-04T12:00:00Z', endsAt: '2026-11-04T13:00:00Z', status: 'confirmed' }];
   return data;
 }

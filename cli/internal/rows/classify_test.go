@@ -64,6 +64,11 @@ func TestTotalClassifierAndNamedOverlaps(t *testing.T) {
 			f.Latest = AttemptResultFailed
 			f.Failure = CodeSavedKeyRefused
 		}, CodeSavedKeyRefused},
+		{"never read with an unconfirmed key save keeps the key's reason", func(f *classification) {
+			f.NeverRead = true
+			f.Latest = AttemptResultFailed
+			f.Failure = CodeKeySaveUnconfirmed
+		}, CodeKeySaveUnconfirmed},
 		{"a kept value is no never-read row", func(f *classification) { f.NeverRead = true; f.Retained = 1 }, CodeStaleReading},
 		{"busy", func(f *classification) { f.Busy = true }, CodeReaderBusy},
 		{"estimated", func(f *classification) { f.Current = 1; f.Estimated = true }, CodeEstimated},

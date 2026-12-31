@@ -11,9 +11,9 @@ import ModelPlanSettings
         XCTAssertEqual(asked, ["org.modelplan.community.swift.scaffold"])
         XCTAssertEqual(names, ["Old"])
     }
-    func testNoRunningLegacyAppMeansNoNotice() {
+    func testNoRunningLegacyAppMeansNoNotice() async {
         XCTAssertTrue(LegacyAppNotice.runningLegacyNames { _ in [] }.isEmpty)
-        LegacyAppNotice.presentIfNeeded(language: .english, running: [])  // returns without any window
+        await LegacyAppNotice.presentIfNeeded(language: .english, running: [])  // returns without any window
     }
     func testMessageNamesTheRunningAppAndTheLoginItemInBothLanguages() {
         let english = LegacyAppNotice.message(legacyName: "Old Name", language: .english)
