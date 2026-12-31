@@ -1056,6 +1056,10 @@ private actor LifecycleEngine: EngineClient {
         local.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
         lockEvents.post(name: Notification.Name("com.apple.screenIsUnlocked"), object: nil)
         try await Task.sleep(for: .milliseconds(30))
+        // The menu follows the two notifications from its own job; a busy Mac runs it late (#4477).
+        try? await g1Wait("the menu paused without a display", seconds: 10) {
+            app.liveStatusMenu?.item(withTitle: "Readings paused") != nil && app.liveStatusMenu?.item(withTitle: "Refresh")?.isEnabled == false
+        }
         XCTAssertTrue(app.lifecyclePaused, "Unlock must not clear the no-display reason")
         XCTAssertNotNil(app.liveStatusMenu?.item(withTitle: "Readings paused"))
         XCTAssertFalse(try XCTUnwrap(app.liveStatusMenu?.item(withTitle: "Refresh")).isEnabled)

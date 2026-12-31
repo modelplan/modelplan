@@ -365,7 +365,14 @@ private actor CarryEngine: EngineClient {
         XCTAssertEqual(saved.dockDisplayID, "primary")
 
         // A second drag, on the body of the bottom-edge widget, still moves it.
-        try await Task.sleep(for: .milliseconds(50))
+        // The panel and its view come back after the save; a busy Mac does this late (#4477).
+        try await g1Wait("the widget panel on the bottom edge", seconds: 10) {
+            guard let painted = dock.edgePresentation?.paintedFrame else { return false }
+            return NSApplication.shared.windows.contains { panel in
+                guard panel is PulseDockPanel, panel.isVisible, panel.frame.insetBy(dx: 1, dy: 1).intersects(painted) else { return false }
+                return panel.contentView?.subviews.contains { ($0 as? DockInstrumentView)?.backgroundDragDelegate != nil } ?? false
+            }
+        }
         let painted = try XCTUnwrap(dock.edgePresentation?.paintedFrame)
         let window = try XCTUnwrap(NSApplication.shared.windows.first { $0 is PulseDockPanel && $0.isVisible && $0.frame.insetBy(dx: 1, dy: 1).intersects(painted) },
                                    "the widget panel")
@@ -377,7 +384,13 @@ private actor CarryEngine: EngineClient {
         let rest = try XCTUnwrap(dock.edgePresentation?.paintedFrame)
         let down = window.convertToScreen(shown.convert(CGRect(origin: local, size: .zero), to: nil)).origin
         pointer.at = down
-        XCTAssertTrue(drag.beginBackgroundMove(local: local, global: down), "a new drag is taken")
+        let arrival = ContinuousClock.now + .seconds(10)
+        var taken = drag.beginBackgroundMove(local: local, global: down)
+        while !taken, ContinuousClock.now < arrival {
+            try await Task.sleep(for: .milliseconds(10))
+            taken = drag.beginBackgroundMove(local: local, global: down)
+        }
+        XCTAssertTrue(taken, "a new drag is taken")
         let next = CGPoint(x: down.x - 150, y: down.y)
         pointer.at = next
         drag.updateBackgroundMove(global: next)

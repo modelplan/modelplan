@@ -19,6 +19,8 @@ private final class Journal: @unchecked Sendable {
     private var entries: [String] = []
     func add(_ entry: String) { lock.withLock { entries.append(entry) } }
     func take() -> [String] { lock.withLock { defer { entries = [] }; return entries } }
+    /// Looks without taking, for a wait on an entry that is checked next.
+    func holds(_ entry: String) -> Bool { lock.withLock { entries.contains(entry) } }
 }
 
 /// The engine session's answer to "is this delivery still current": false once consent was withdrawn.
@@ -392,6 +394,12 @@ private actor VaultEngine: EngineClient {
 
     private struct Setup { let backend: AppServerReaderKeyBackend; let engine: VaultEngine; let items: MemoryItems; let vault: ReaderKeyVault; let journal: Journal }
     /// `grant` answers the consent grant of the provider's scope; it is noted as "allow".
+    /// Waits, at most ten seconds, for the handoff that is checked next. Its own loop: design captures stage this file
+    /// without the shared wait helpers.
+    private func waitForHandoff(_ journal: Journal) async throws {
+        let end = ContinuousClock.now + .seconds(10)
+        while !journal.holds("readerkey/handoff"), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(10)) }
+    }
     private func setup(fileKey: String? = nil, item: String? = nil, inKeychain: Bool = false, keepsKeys: Bool = true,
                        grant: @escaping @MainActor () -> Bool = { true }) -> Setup {
         let journal = Journal(), store = EngineStore()
@@ -500,6 +508,8 @@ private actor VaultEngine: EngineClient {
             DispatchQueue.global().async { gate.entered.wait(); done.resume() }
         }
         let move = Task { await backend.moveFileKeys() }
+        // A busy Mac hands the key over late (#4477); the pause after it lets the move reach the queue.
+        try await waitForHandoff(s.journal)
         try await Task.sleep(for: .milliseconds(100)) // the key was handed over and the move is queued
         XCTAssertTrue(s.journal.take().contains("readerkey/handoff"))
         s.engine.live.revoke()
@@ -524,6 +534,8 @@ private actor VaultEngine: EngineClient {
                 DispatchQueue.global().async { gate.entered.wait(); done.resume() }
             }
             let move = Task { await backend.moveFileKeys() }
+            // A busy Mac hands the key over late (#4477); the pause after it lets the move reach the queue.
+            try await waitForHandoff(s.journal)
             try await Task.sleep(for: .milliseconds(100)) // the key was handed over and the move is queued
             XCTAssertTrue(s.journal.take().contains("readerkey/handoff"))
             await s.engine.setConsent(state)

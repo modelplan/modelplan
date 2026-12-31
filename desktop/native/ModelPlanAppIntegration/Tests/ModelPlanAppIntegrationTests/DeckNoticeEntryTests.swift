@@ -195,6 +195,12 @@ extension CommunityCockpitEntryTests {
                 rig.answer(button)
                 _ = try await rig.waitForQuestion(open: false)
                 try await Task.sleep(for: .milliseconds(200)) // the answer is followed in the notice's own job
+                let feedbacks = !quits && !history ? 1 : 0
+                let settings = !quits && history && button == .alertFirstButtonReturn ? 1 : 0
+                let fallback = !quits && history && button == .alertSecondButtonReturn
+                try? await g1Wait("\(name): the answer is followed", seconds: 10) { // late on a busy Mac (#4477)
+                    rig.feedbacks == feedbacks && rig.settings == settings && (rig.surface.fallback != nil) == fallback
+                }
                 XCTAssertEqual(rig.feedbacks, !quits && !history ? 1 : 0, name)
                 XCTAssertEqual(rig.settings, !quits && history && button == .alertFirstButtonReturn ? 1 : 0, name)
                 XCTAssertEqual(rig.surface.fallback != nil, !quits && history && button == .alertSecondButtonReturn, name)

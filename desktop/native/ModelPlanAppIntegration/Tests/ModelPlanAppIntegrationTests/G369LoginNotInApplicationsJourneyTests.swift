@@ -50,10 +50,14 @@ import ModelPlanShell
         let row = try await loginRow(app)
         for (language, chinese) in [(SettingsLanguage.english, false), (.chinese, true)] {
             _ = try await editor.commit(SettingsB21Edit.language(language))
-            try await Task.sleep(for: .milliseconds(200))
             let notice = SettingsNativeRow.loginStatus(.unavailable, notInApplications: true, language: language)
             let steps = SettingsNativeRow.loginHowTo(language: language)
             XCTAssertTrue(notice.contains(chinese ? "应用程序" : "Applications folder"), notice)
+            // The row is written again after the commit reaches it; a busy Mac does this late (#4477).
+            let show = chinese ? "显示操作步骤" : "Show how"
+            try? await g1Wait("the open-at-login row in this language", seconds: 10) {
+                texts(row).contains(notice) && !row.loginHowButton.isHidden && row.loginHowButton.title == show && row.loginHowLabel.isHidden
+            }
             XCTAssertTrue(texts(row).contains(notice), "row must show the not-in-Applications copy: \(texts(row))")
             XCTAssertFalse(row.loginHowButton.isHidden)
             XCTAssertEqual(row.loginHowButton.title, chinese ? "显示操作步骤" : "Show how")

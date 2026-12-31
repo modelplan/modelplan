@@ -554,7 +554,7 @@ extension SettingsFrameWindowServerTests {
 
     private func wait(_ what: String, _ condition: () -> Bool) async throws {
         let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(5))
+        let deadline = clock.now.advanced(by: .seconds(10))
         while !condition(), clock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertTrue(condition(), what)
     }
@@ -799,6 +799,13 @@ extension SettingsFrameWindowServerTests {
                 }
                 // Rows that wait for an answer (the cache size, the consent facts) have it before they are read.
                 try await Task.sleep(for: .milliseconds(300))
+                if pane == "privacy" { // the size is measured at utility priority, late on a busy Mac (#4477)
+                    try await wait("the cache size is shown") {
+                        var shown = Offer()
+                        self.collect(frame.bodyView, into: &shown)
+                        return shown.words.contains(TEPrivacySection.sizeLabel(0))
+                    }
+                }
                 frame.layoutSubtreeIfNeeded()
                 var offer = Offer()
                 collect(frame.bodyView, into: &offer)
