@@ -298,7 +298,10 @@ export function act(c: TE, action: string, button?: HTMLElement) {
       c.alerts = true;
       c.alertsOpener = button?.tagName === 'BUTTON' ? button as HTMLButtonElement : c.get<HTMLButtonElement>('te-alert');
     }
-    c.preview = null; c.more = false;
+    // Native Quota keeps the compared tier behind Alerts. The knob ends a timed
+    // return to the current tier when the overlay locks its controls.
+    if (!c.hardware || c.screenPage !== 0) c.preview = null;
+    c.more = false;
   }
   else if (action === 'read-update' && c.alerts && c.appearance.teUpdateReminder && !c.appearance.teUpdateRead) {
     c.actions.action('teAcknowledgeUpdate', c.appearance.teUpdateReminder);

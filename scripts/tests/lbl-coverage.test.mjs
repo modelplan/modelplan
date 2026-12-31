@@ -140,6 +140,23 @@ product.test("#3467: saved native tours grant no field hint and ordinary hints s
   assert.match(allowed, /\[\.ignition,\.field,\.drag\]\.contains\(kind\) && !dwellReady\.contains\(kind\)/);
 });
 
+product.test("#4467: the hover card without a forecast uses card-cannot-tell in both languages", () => {
+  const rows = JSON.parse(fs.readFileSync(path.join(root, "desktop/tests/shared/states/widget.json"), "utf8"));
+  const row = rows.find(row => row.id === "card-cannot-tell");
+  assert.ok(row, "missing card-cannot-tell");
+
+  const swift = fs.readFileSync(path.join(root,
+    "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEHoverCard.swift"), "utf8");
+  // Read only the else of the lasting forecast, between the remaining-quota check and the reset line.
+  const quota = swift.match(/else if reading\.remainingPercent != nil \{([\s\S]*?)reason = TEWidgetCardWords\.reset\(/);
+  assert.ok(quota, "missing remaining-quota branch");
+  const fallback = quota[1].match(/if lasts \{[^{}]*\}\s*else \{([^{}]*)\}/);
+  assert.ok(fallback, "missing no-forecast branch");
+  const headline = fallback[1].match(new RegExp('conclusion\\s*=\\s*english\\s*\\?\\s*' + quoted + '\\s*:\\s*' + quoted));
+  assert.ok(headline, "expected a shared English and Chinese fallback headline");
+  assert.deepEqual({ en: headline[1], zh: headline[2] }, { en: row.en, zh: row.zh });
+});
+
 // Budgets need each string's surface, which the code does not record.
 const KNOWN = {
   "LBL-2.2-06": "budget classes (silkscreen/card) are not recorded in the catalog; needs per-surface tagging",
