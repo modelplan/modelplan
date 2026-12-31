@@ -25,7 +25,6 @@ function fixture() {
     ["draft-proof", "skipped"], ["cli", "success", ["Reader route contracts", "CLI tests"]],
     ["codex", "success", ["Codex plugin on Node 22", "Codex plugin on Node 24"]],
     ["checks", "success", ["skill: evals"]], ["mac-tail", "skipped"], ["claude-code-macos", "skipped"],
-    ["quota-lock-scope", "skipped"], ["recovery", "skipped"],
     ...queueOnlyJobs.map((name) => [name, "skipped"]),
     ["ci result", "success", ["Every expected job ended as expected", "Draft CI evidence"]],
   ].map(([name, conclusion, steps = []]) => ({
@@ -216,14 +215,6 @@ test("the job evidence covers the workflow and the ready-only scope remains outs
   assert.match(yaml, /name: "mac-scope: does a ready PR need the claude-code macOS leg"\n\s+id: scope\n\s+if: .*pull_request.*!github\.event\.pull_request\.draft/);
   for (const name of ["cli", "codex", "checks"]) {
     assert.match(yaml, new RegExp(`^  ${name}:\\n +needs: \\[shared-queue-scope, queue-reuse\\]\\n +if: .*&& !\\(github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true'\\)`, "m"));
-  }
-});
-
-test("#2973: a reusable draft must list both quota lock jobs as skipped", () => {
-  for (const name of ["quota-lock-scope", "recovery"]) {
-    const prior = fixture();
-    prior.jobs.find((job) => job.name === name).conclusion = "success";
-    assert.equal(prior.prove(), null, name);
   }
 });
 

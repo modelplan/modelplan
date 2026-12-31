@@ -101,7 +101,7 @@ export const PR_MAC_EXCEPTIONS = Object.freeze([
     why: "exercises the PR's own copy of scripts/mac-compile/run.sh; the compile Macs run main's trusted copy, so neither Linux nor the train sees an edit of it" },
   { workflow: ".github/workflows/macos-updater-compile.yml", key: "compile",
     why: "compiles the MODELPLAN_SPARKLE=1 updater path that no other workflow builds; only a PR touching those files starts it" },
-  { workflow: ".github/workflows/ci.yml", key: "recovery",
+  { workflow: ".github/workflows/quota-lock-macos.yml", key: "recovery",
     why: "#2973 checks abandoned markers and lock release after process death on Darwin before merge. Linux uses a different kernel and the main train does not run these five tests on macOS." },
 ]);
 

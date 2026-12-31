@@ -26,7 +26,6 @@
 //  4. A run whose job list cannot be read is pending, never green; a required workflow whose whole run was skipped fails.
 import resultNames from "../ci-ok/results.json" with { type: "json" };
 import { distributionTest } from "../ci-ok/mac-inputs.mjs";
-import { quotaLockChanged } from "../ci-ok/queue-scope.mjs";
 import { calledFamily, canHaveCapacityMiss, DESKTOP_FAMILY as DESKTOP, familyName as family, familyRetry, HOSTED_WAIT, hostedRetryFailure, isSharedRun, SHARED_SCOPE_JOB,
   SHARED_SCOPE_WORKFLOW } from "./hosted-retry.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, HOSTED_WORKFLOWS, unassignedGroup } from "./hosted.mjs";
@@ -110,8 +109,7 @@ const exact = (name) => new RegExp(`^${name.replace(/[()]/g, (c) => `\\${c}`)}(?
 const L = (workflow, entries) => entries.map(([key, gate, name = key]) => ({ workflow, key, gate, label: name, name: exact(name) }));
 const DESKTOP_SCOPE = L(DESKTOP, [["queue-scope", ALWAYS], ["native-smoke", gated("queue-scope", "smoke_mac")]]);
 export const TRAIN_REQUIRED = Object.freeze([
-  ...L(".github/workflows/ci.yml", [["queue-reuse", ALWAYS], ["cli", gated("queue-reuse")], ["codex", gated("queue-reuse")],
-    ["checks", gated("queue-reuse")], ["recovery", gated("queue-reuse", "quota_lock")]]),
+  ...L(".github/workflows/ci.yml", [["queue-reuse", ALWAYS], ["cli", gated("queue-reuse")], ["codex", gated("queue-reuse")], ["checks", gated("queue-reuse")]]),
   ...DESKTOP_SCOPE,
   ...L(DESKTOP, [["native-partition", gated("queue-scope")], ["cockpit-pins", gated("queue-scope")]]),
   ...L(".github/workflows/u11-cockpit.yml", [["queue-scope", ALWAYS], ["webkit-shard", gated("queue-scope")], ["webkit", gated("queue-scope")], ["visual", gated("queue-scope", "visual")]]),
@@ -158,9 +156,7 @@ export const SHARED_SCOPE_OUTPUTS = Object.freeze(Object.fromEntries(
 ));
 const SHARED_PREFIX = "Shared queue scope: ";
 export const SHARED_SCOPE_SHA = (sha) => `${SHARED_PREFIX}sha=${sha}`;
-// The gate on main rejects unknown family records. Use the existing job-level record for CI's quota decision.
-export const SHARED_SCOPE_DECISION = (path, out, value) => path === SHARED_SCOPE_WORKFLOW && out === "quota_lock"
-  ? SCOPE_DECISION(out, value) : `${SHARED_PREFIX}${family(path)}.${out}=${value}`;
+export const SHARED_SCOPE_DECISION = (path, out, value) => `${SHARED_PREFIX}${family(path)}.${out}=${value}`;
 
 // A shared CI run can call the family workflows as reusable workflows. GitHub reports
 // their jobs as "family / job" in the caller's jobs list. Project those real records onto
@@ -240,7 +236,7 @@ export function sharedQueueScope(runs, sha) {
   const decisions = new Map(), seen = new Set();
   let bound = false;
   for (const step of job.steps) {
-    if (!step.name.startsWith(SHARED_PREFIX) && !step.name.startsWith("Queue scope decision: quota_lock=")) continue;
+    if (!step.name.startsWith(SHARED_PREFIX)) continue;
     const record = expected.get(step.name);
     if (!record || seen.has(step.name)) return result("failure", `invalid or duplicate record ${step.name}`);
     seen.add(step.name);
@@ -341,7 +337,6 @@ export function producerJobsState(runs, sha, { allowSmokeRetry = false, candidat
   const byPath = new Map(layout.runs.map((run) => [run.path, run]));
   for (const entry of TRAIN_REQUIRED) {
     if (!Object.hasOwn(resultNames, entry.workflow) || entry.key === "native-smoke" || (layout.decisions && scopeKeys.has(entry.key))) continue;
-    if (entry.key === "recovery" && !quotaLockChanged(candidatePaths.join("\0"))) continue;
     for (const name of requiredJobNames(entry)) {
       const jobs = byPath.get(entry.workflow).jobs.filter((job) => job.name === name);
       if (jobs.length !== 1 || jobs[0].status !== "completed" || jobs[0].conclusion !== "success") {

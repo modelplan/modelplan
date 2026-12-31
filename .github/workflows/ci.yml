@@ -26,7 +26,6 @@ jobs:
       contents: read
     outputs:
       ci-run: ${{ steps.scope.outputs.ci-run }}
-      ci-quota_lock: ${{ steps.scope.outputs.ci-quota_lock }}
       repo-checks-run: ${{ steps.scope.outputs.repo-checks-run }}
       desktop-run: ${{ steps.scope.outputs.desktop-run }}
       desktop-smoke_mac: ${{ steps.scope.outputs.desktop-smoke_mac }}
@@ -76,13 +75,6 @@ jobs:
       - name: "Shared queue scope: ci.run=true"
         if: ${{ steps.scope.outputs.ci-run == 'true' }}
         run: echo "ci run=true"
-      # Keep this CI-only decision readable by the gate on main, which rejects unknown shared family records.
-      - name: "Queue scope decision: quota_lock=true"
-        if: ${{ steps.scope.outputs.ci-quota_lock == 'true' }}
-        run: echo "quota_lock=true"
-      - name: "Queue scope decision: quota_lock=false"
-        if: ${{ steps.scope.outputs.ci-quota_lock == 'false' }}
-        run: echo "quota_lock=false"
       - name: "Shared queue scope: repo-checks.run=true"
         if: ${{ steps.scope.outputs.repo-checks-run == 'true' }}
         run: echo "repo-checks run=true"
@@ -455,78 +447,6 @@ jobs:
       - run: node --test claude-code/tests/*.test.mjs
       - name: Native and cockpit strings follow the label rules
         run: node --test scripts/tests/lbl-coverage.test.mjs
-
-  # Ready PRs compare the merge commit with its first parent, including when draft proof is reused.
-  quota-lock-scope:
-    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    outputs:
-      run: ${{ steps.scope.outputs.run }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-          filter: blob:none
-          sparse-checkout: scripts/ci-ok
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-      - id: scope
-        shell: bash
-        run: |
-          git diff --no-renames --name-only -z HEAD^1 HEAD | node --input-type=module -e '
-            import { readFileSync } from "node:fs";
-            import { quotaLockChanged } from "./scripts/ci-ok/queue-scope.mjs";
-            console.log("run=" + quotaLockChanged(readFileSync(0, "utf8")));
-          ' >> "$GITHUB_OUTPUT"
-
-  recovery:
-    needs: [quota-lock-scope, shared-queue-scope]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && ((github.event_name == 'pull_request' && needs.quota-lock-scope.outputs.run == 'true') || (github.event_name == 'merge_group' && needs.shared-queue-scope.outputs.ci-quota_lock == 'true')) }}
-    permissions:
-      contents: read
-    runs-on: macos-15
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: cli/go.mod
-          cache-dependency-path: cli/go.sum
-      - name: Verify quota lock recovery
-        working-directory: cli
-        shell: bash
-        run: |
-          set -euo pipefail
-          log="$RUNNER_TEMP/quota-lock.log"
-          git rev-parse HEAD | tee "$log"
-          go version | tee -a "$log"
-          go test -count=1 -v -run '^(TestForgetCompletesWithAbandonedLockMarkers|TestCleanupLocksWaitForShortHolder)$' ./internal/quota | tee -a "$log"
-          go test -count=1 -v -run '^TestCacheLockExcludesAndIgnoresAbandonedMarkers$' ./internal/consent | tee -a "$log"
-          go test -count=1 -v -run '^TestTwoProcessesShareTheLedgers$' ./internal/history | tee -a "$log"
-          go test -count=1 -v -run '^TestStartupRetriesCleanupAfterLockOwnerExits$' ./internal/appserver | tee -a "$log"
-
-          # go test can succeed with skipped tests or an empty selection.
-          if grep -E '^ *--- SKIP:' "$log"; then
-            exit 1
-          fi
-          for test in TestForgetCompletesWithAbandonedLockMarkers TestCleanupLocksWaitForShortHolder \
-              TestCacheLockExcludesAndIgnoresAbandonedMarkers TestTwoProcessesShareTheLedgers \
-              TestTwoProcessesShareTheLedgers/owner_death TestStartupRetriesCleanupAfterLockOwnerExits; do
-            grep -qF -- "--- PASS: $test (" "$log" || { echo "Missing pass for $test"; exit 1; }
-          done
-          {
-            echo '### Quota lock recovery on macOS'
-            echo '~~~text'
-            cat "$log"
-            echo '~~~'
-          } >> "$GITHUB_STEP_SUMMARY"
 
   # Native required check. Always evaluate dependencies, including cancelled and skipped jobs.
   result:

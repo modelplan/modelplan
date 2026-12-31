@@ -36,10 +36,6 @@ export function matches(pattern, paths) {
   return status === 0;
 }
 
-export function quotaLockChanged(paths) {
-  return matches("^(cli/go\\.(mod|sum)$|cli/internal/(quota|consent|history|speed|appserver)/|\\.github/workflows/ci\\.yml$|scripts/ci-ok/queue-scope\\.mjs$)", paths);
-}
-
 export function queueScope({ base, mode = "" }) {
   const workflow = (family) => readFileSync(`.github/workflows/${family}.yml`, "utf8");
   const changed = (from, ...only) => git("diff", "--no-renames", "--name-only", "-z", from, "HEAD", "--", ...only);
@@ -48,7 +44,6 @@ export function queueScope({ base, mode = "" }) {
   const full = fullQueueCI();
   const list = (family, key = "QUEUE_PATHS") => pathList(workflow(family), key, family);
   const out = {};
-  out["ci-quota_lock"] = quotaLockChanged(own);
   for (const path of Object.keys(results)) {
     const family = path.slice(".github/workflows/".length, -".yml".length);
     out[`${family}-run`] = true;
