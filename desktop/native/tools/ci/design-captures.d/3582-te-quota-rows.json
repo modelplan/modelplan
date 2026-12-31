@@ -17,7 +17,6 @@
   "npmBuild": true,
   "outputs": [
     "manifest.json",
-    "contact-sheet.html",
     "rows-top-silver-en-US.png",
     "rows-top-silver-zh-CN.png",
     "rows-top-black-en-US.png",
