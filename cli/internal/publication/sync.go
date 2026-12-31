@@ -822,9 +822,6 @@ func verify(m manifest, ob []byte) error {
 	_, err := digest.Parse(digest.ComponentClient, ob)
 	return err
 }
-func decodeStorage(b []byte) ([]byte, error) {
-	return decodeStorageLimit(b, maxObjectBytes)
-}
 
 func decodeStorageLimit(b []byte, budget int64) ([]byte, error) {
 	if !bytes.HasPrefix(b, []byte{'M', 'P', 'G', 'Z', '1', 0}) {

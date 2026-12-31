@@ -99,7 +99,8 @@ and builds the TE shell package for the second one.
 Each scene lists the source directories it shows in `surfaces`. A PR that changes a file there needs a
 `Design-captures:` line, or a `Visual-change: none` line when nothing
 visible changes. With neither, `node scripts/preflight.mjs` fails on the body draft, and in the `mac pr` run the
-declaration step reports it, after the build. The message names the directories and the ids. No capture is a required
+declaration step reports the directories and ids before the build. The PR's capture report shows
+“no Design-captures line” in the check name and explains how to fix it. No capture is a required
 check, so this does not block a merge. Cockpit web sources, the Dock, and the menu-bar and other
 `ModelPlanAppIntegration` sources are not listed.
 

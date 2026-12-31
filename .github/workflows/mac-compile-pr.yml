@@ -103,7 +103,7 @@ jobs:
 
   # The captures' own visible result. It is a report: red here fails neither the run nor any required check.
   captures:
-    name: design captures (report only)
+    name: ${{ needs.mac.outputs.missing_declaration == 'true' && 'design captures (report only) - no Design-captures line' || 'design captures (report only)' }}
     needs: [plan, mac]
     if: ${{ !cancelled() && needs.plan.outputs.captures == 'true' && needs.mac.result != 'skipped' }}
     continue-on-error: true
@@ -113,7 +113,13 @@ jobs:
     steps:
       - env:
           MADE: ${{ needs.mac.outputs.captures }}
-        run: '[ "$MADE" = made ] || { echo "::error::the design captures of this head were not made; see the Mac job"; exit 1; }'
+          MISSING: ${{ needs.mac.outputs.missing_declaration }}
+        run: |
+          if [ "$MISSING" = true ]; then
+            echo "::error::This PR has no Design-captures line. Add Design-captures: <id> or Visual-change: none when nothing visible changes. See docs/design-captures.md"
+            exit 1
+          fi
+          [ "$MADE" = made ] || { echo "::error::the design captures of this head were not made; see the Mac job"; exit 1; }
 
   # Red when the Mac job was needed and failed, was cancelled or did not run.
   result:
