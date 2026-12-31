@@ -76,6 +76,12 @@ public struct DockSliverResolvedColorSegment: Equatable {
     public override var canBecomeKeyView:Bool{acceptsFirstResponder && !isHiddenOrHasHiddenAncestor}
     /// A click also makes a view first responder; only a key window means the keyboard is on the strip.
     public var hasKeyboardFocus:Bool{window?.isKeyWindow == true && window?.firstResponder === self}
+    /// The focused strip announces its state alone. Outside keyboard focus the label includes the marks.
+    public var focusedAccessibilityLabel: String?
+    public override func accessibilityLabel() -> String? {
+        if hasKeyboardFocus, let focusedAccessibilityLabel { return focusedAccessibilityLabel }
+        return super.accessibilityLabel()
+    }
     public override func becomeFirstResponder()->Bool{
         guard super.becomeFirstResponder() else{return false}
         needsDisplay=true;return true
@@ -99,6 +105,7 @@ public struct DockSliverResolvedColorSegment: Equatable {
     public override init(frame:NSRect){super.init(frame:frame);wantsLayer=true;layer?.masksToBounds=true;setAccessibilityElement(false);setAccessibilityRole(.button);setAccessibilityEnabled(false)}
     required init?(coder:NSCoder){fatalError("init(coder:) is unsupported")}
     public func clearPresentation() {
+        focusedAccessibilityLabel = nil
         self.image=nil;alpha=[];quotaDrawing=[];retainedBytes=0;failed=true;setAccessibilityElement(false);setAccessibilityLabel(nil);setAccessibilityEnabled(false);needsDisplay=true
     }
     public func apply(image:CGImage?,logicalSize:CGSize,scale:Int,accessibilityLabel:String,quotaReadings:[DockSliverQuotaInput]=[])throws{
@@ -338,6 +345,7 @@ public struct DockSliverResolvedColorSegment: Equatable {
         onReveal?()
     }
     public func dispose(){
+        focusedAccessibilityLabel = nil
         failed=true;quotaDrawing=[];noticeMarks=[];teStrip=nil;onNeedsFreshPresentation=nil;onReveal=nil;isTabStop=nil;onKey=nil;onFocusRequest=nil;image=nil;alpha=[];retainedBytes=0
         setAccessibilityElement(false);setAccessibilityEnabled(false);setAccessibilityLabel(nil);needsDisplay=true
     }

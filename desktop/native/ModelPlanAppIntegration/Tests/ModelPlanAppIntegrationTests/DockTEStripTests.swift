@@ -23,6 +23,10 @@ import XCTest
     /// The view's own drawing at four pixels a point: the sRGB context's own RGBA bytes. They are not read through
     /// `NSBitmapImageRep.colorAt`, which on hosted macOS took them for gamma 1.8 RGB and so lightened every value.
     private func pixel(_ view: NSView, _ x: CGFloat, _ y: CGFloat) throws -> [Int] {
+        try Self.pixel(view, x, y)
+    }
+
+    static func pixel(_ view: NSView, _ x: CGFloat, _ y: CGFloat) throws -> [Int] {
         let width = Int(view.bounds.width * 4), height = Int(view.bounds.height * 4)
         let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
             space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),

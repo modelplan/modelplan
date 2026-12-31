@@ -2692,6 +2692,13 @@ struct DockHelpInteraction: Equatable {
             try sliver.apply(image: geometry.sliverImage, logicalSize: size, scale: min(nativeScale, geometry.sliverScale),
                              accessibilityLabel: sliver.teStrip?.spokenLabel(chinese: preferences.language != .english)
                                  ?? EngineRowsText.showQuotaWidget.value(preferences.language), quotaReadings: quotaReadingsForSliver())
+            if usesTEWidget {
+                // The keyboard announcement is the state-table phrase, independent of the Quota Bar catalogue.
+                switch preferences.language {
+                case .english: sliver.focusedAccessibilityLabel = "Widget (tucked away)"
+                case .chinese: sliver.focusedAccessibilityLabel = "挂件（已收起）"
+                }
+            }
             sliverPrepared = true; preparedSliverGeometrySize = sliverLogicalSize
             return sliver
         } catch { sliverPrepared = false; preparedSliverGeometrySize = nil; throw error }

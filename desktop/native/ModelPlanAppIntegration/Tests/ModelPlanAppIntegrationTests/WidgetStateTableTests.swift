@@ -14,7 +14,7 @@ import ModelPlanWire
 /// then fail in one of its comparisons, and a test that meets such a row in full is red until the tag is deleted. The
 /// table is the only place that says so (#3357). A new row without a scene here says "no scene yet" in code_differs.
 /// The Glance's table, glance.json, is not judged here: TEGlanceFaceTests draws the native face over the scenes its rows
-/// name (desktop/tests/shared/glance-scenes.json). Headless: no window.
+/// name (desktop/tests/shared/glance-scenes.json). Only the strip focus test needs a native panel.
 /// Reference: Pulse (qunqin24/Pulse) for the ring, the hover card and the auto-hide strip.
 @MainActor final class WidgetStateTableTests: XCTestCase {
     /// A Wednesday at 10:40 local time. The lost sign-in scene last succeeded three days earlier, on December 18.
@@ -660,9 +660,72 @@ import ModelPlanWire
 
     // MARK: - Auto-hide strip
 
+    func testStripKeyboardFocus() async throws {
+        _ = NSApplication.shared
+        let id = "strip-keyboard-focus"
+        let row = try WidgetTableRow.row(id)
+        for language in languages {
+            for code: UInt16 in [36, 49] {
+                let scene = try await launch(id, language: language, autoHide: true, nativePanel: true)
+                let host = scene.app.composition.dock
+                defer { host.close() }
+                let panel = try XCTUnwrap(host.nativePanel)
+                let strip = try XCTUnwrap(panel.contentView as? DockSliverView)
+                XCTAssertFalse(panel.canBecomeKey)
+                XCTAssertTrue(strip.canBecomeKeyView)
+                let resting = try stripEdgePixels(strip)
+                strip.setAccessibilityFocused(true)
+                XCTAssertTrue(strip.hasKeyboardFocus)
+                XCTAssertEqual(host.edgePresentation?.state, .sliver)
+                XCTAssertEqual(strip.accessibilityLabel(), language == .english ? row.en : row.zh)
+                let focused = try stripEdgePixels(strip)
+                // Four pixels per point. The inner edge changes for exactly one point on both sides.
+                XCTAssertEqual(focused.prefix(4), focused.suffix(4))
+                XCTAssertTrue(focused.prefix(4).allSatisfy { $0 == focused[0] && $0.last == 255 })
+                XCTAssertNotEqual(focused.prefix(4), resting.prefix(4))
+                XCTAssertEqual(focused.dropFirst(4).dropLast(4), resting.dropFirst(4).dropLast(4))
+
+                let text = code == 36 ? "\r" : " "
+                let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                    timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: text,
+                    charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+                strip.keyDown(with: event)
+                let key = panel.firstResponder as? NSButton
+                check(id, language, host.edgePresentation?.state == .expanded && panel.isKeyWindow
+                      && key?.accessibilityIdentifier() == "dock.ignition")
+            }
+        }
+    }
+
+    private func stripEdgePixels(_ strip: DockSliverView) throws -> [[Int]] {
+        let horizontal = try XCTUnwrap(strip.teStrip).edge.isHorizontal
+        let length = horizontal ? strip.bounds.midX : strip.bounds.midY
+        let width = horizontal ? strip.bounds.height : strip.bounds.width
+        return try (0..<Int(width * 4)).map { index in
+            let across = CGFloat(index) / 4
+            return try DockTEStripTests.pixel(strip, horizontal ? length : across, horizontal ? across : length)
+        }
+    }
+
+    func testStripPointerRevealLeavesPanelNonKey() async throws {
+        _ = NSApplication.shared
+        let scene = try await launch("strip-keyboard-focus", language: .english, autoHide: true, nativePanel: true)
+        let host = scene.app.composition.dock
+        defer { host.close() }
+        let panel = try XCTUnwrap(host.nativePanel)
+        let strip = try XCTUnwrap(panel.contentView as? DockSliverView)
+        let click = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: .init(x: strip.bounds.midX, y: strip.bounds.midY),
+            modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        panel.sendEvent(click)
+        XCTAssertFalse(strip.hasKeyboardFocus)
+        XCTAssertEqual(host.edgePresentation?.state, .expanded)
+        XCTAssertFalse(panel.canBecomeKey)
+        XCTAssertFalse(panel.isKeyWindow)
+    }
+
     func testStripSpokenLabelsAndReveal() async throws {
         for language in languages {
-            for id in ["strip-keyboard-focus", "strip-run-out", "strip-used-up", "strip-failed", "strip-unread", "strip-label"] {
+            for id in ["strip-run-out", "strip-used-up", "strip-failed", "strip-unread", "strip-label"] {
                 let scene = try await launch(id, language: language, autoHide: true)
                 let strip = try sliver(scene)
                 // #2859: the strip has monochrome marks only, so the state is in the mark's kind, not in a colour.
@@ -674,7 +737,7 @@ import ModelPlanWire
                 let holds = try contains(label, id, language)
                 // The strip is spoken as Quota Bar, the table says Widget (#3051). The unread count reaches the widget
                 // through the status item, which this setup does not install.
-                check(id, language, holds && (id != "strip-keyboard-focus" || strip.acceptsFirstResponder))
+                check(id, language, holds)
                 XCTAssertTrue(strip.accessibilityPerformPress(), id)
                 XCTAssertEqual(scene.app.composition.dock.edgePresentation?.state, .expanded, id)
             }
@@ -997,15 +1060,16 @@ import ModelPlanWire
 
     /// Deliver the projection and the surface together, with the clock shifted to the test instant.
     private func launch(_ id: String, language: SettingsLanguage, autoHide: Bool = false,
+                        nativePanel: Bool = false,
                         initialRows: WireRowsSnapshot? = nil, seen: DockSeenSubscriptionsStore? = nil) async throws -> Scene {
         let name = try WidgetTableRow.scene(id)
         let (rows, finished) = try WidgetTableRow.live(name, at: now)
         return try await launch(id, rows: initialRows ?? rows, finished: finished, language: language, autoHide: autoHide,
-                                seen: seen)
+                                nativePanel: nativePanel, seen: seen)
     }
 
     private func launch(_ id: String, rows: WireRowsSnapshot, finished: WireSurfaces?,
-                        language: SettingsLanguage, autoHide: Bool,
+                        language: SettingsLanguage, autoHide: Bool, nativePanel: Bool = false,
                         seen: DockSeenSubscriptionsStore? = nil) async throws -> Scene {
         let shown = finished?.widget.rows.filter { $0.kind == .subscription }.map(\.memberId) ?? []
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("state-table-" + UUID().uuidString)
@@ -1020,7 +1084,7 @@ import ModelPlanWire
         let clock = StateTableClock(wall: now), timer = StateTableTimer()
         let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
             applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
-            settingsStore: settings, createsNativePanels: false, cockpitEntryEnabled: false,
+            settingsStore: settings, createsNativePanels: nativePanel, cockpitEntryEnabled: nativePanel,
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { clock.wall },
             deadlineElapsed: { clock.elapsed }, deadlineScheduling: timer,
             makeClient: { _, store in WP15Engine(store: store, rows: rows, finished: finished) }, activateSettings: {})

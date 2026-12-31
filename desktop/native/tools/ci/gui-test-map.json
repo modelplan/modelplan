@@ -52,6 +52,7 @@
           "TEWidgetSurfaceRuleTests",
           "TEWidgetTileFaceTests",
           "WP15WidgetRingCardGUITests",
+          "WidgetStateTableTests",
           "ZaiMarkSwitchTests"
         ]
       }
@@ -107,6 +108,7 @@
           "SurfaceRecoveryTests",
           "TEWidgetCardWordsTests",
           "WP15WidgetRingCardGUITests",
+          "WidgetStateTableTests",
           "ZaiMarkSwitchTests"
         ]
       }
@@ -147,6 +149,7 @@
           "TEWidgetTileFaceTests",
           "V05CardJourneyTests",
           "WP15WidgetRingCardGUITests",
+          "WidgetStateTableTests",
           "ZaiMarkSwitchTests"
         ]
       }
@@ -254,7 +257,8 @@
           "V01TrayTemplateTests",
           "WP15WidgetRingCardGUITests",
           "WP17DockDeliveryCostTests",
-          "WP17LaunchOpenTests"
+          "WP17LaunchOpenTests",
+          "WidgetStateTableTests"
         ]
       }
     },
@@ -357,7 +361,8 @@
           "WP15WidgetRingCardGUITests",
           "WP17DockDeliveryCostTests",
           "WP17LaunchOpenTests",
-          "WidgetControlsSettingsJourneyTests"
+          "WidgetControlsSettingsJourneyTests",
+          "WidgetStateTableTests"
         ]
       }
     },
@@ -421,7 +426,8 @@
           "TEWidgetSurfaceRuleTests",
           "TEWidgetTileFaceTests",
           "V01TrayTemplateTests",
-          "WP15WidgetRingCardGUITests"
+          "WP15WidgetRingCardGUITests",
+          "WidgetStateTableTests"
         ]
       }
     },
@@ -508,7 +514,8 @@
           "TEWidgetCardWordsTests",
           "TEWidgetSurfaceRuleTests",
           "TEWidgetTileFaceTests",
-          "WP15WidgetRingCardGUITests"
+          "WP15WidgetRingCardGUITests",
+          "WidgetStateTableTests"
         ]
       }
     },
@@ -625,7 +632,8 @@
           "SettingsFrameWindowServerTests",
           "SettingsRecoveryNoticeTests",
           "TEGeneralSectionTests",
-          "TEManagedSubscriptionsTests"
+          "TEManagedSubscriptionsTests",
+          "WidgetStateTableTests"
         ],
         "settings": [
           "AppDialogTests",
@@ -663,7 +671,8 @@
           "TEGlanceFinishTests",
           "TEGlanceMountTests",
           "TEGlanceNativeContentTests",
-          "TEGlanceWindowTests"
+          "TEGlanceWindowTests",
+          "WidgetStateTableTests"
         ]
       }
     },
@@ -682,7 +691,8 @@
           "TEWidgetSurfaceRuleTests",
           "TEWidgetTileFaceTests",
           "TEWidgetTileLayoutTests",
-          "WP15WidgetRingCardGUITests"
+          "WP15WidgetRingCardGUITests",
+          "WidgetStateTableTests"
         ]
       }
     },
