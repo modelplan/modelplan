@@ -1548,7 +1548,7 @@ class LcdPageWitness(unittest.TestCase):
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "walk1841"
 PAGE_STEPS = {"usage": "j-page-subscription", "models": "j-page-effort", "where": "j-page-breakdown"}
-LEGS = ("en", "enblack", "syn")  # silver, black desktop and the synthetic profile of walk 49557856387 (v1841)
+LEGS = ("en", "enblack", "syn")  # silver, black desktop and the synthetic profile; Usage and Where are from walk 52954076326
 
 
 def recorded(leg, page):
@@ -1596,33 +1596,6 @@ class RecordedPageTrees(unittest.TestCase):
             for page, step in PAGE_STEPS.items():
                 with self.subTest(leg=leg, page=page):
                     self.run_checks(step, recorded(leg, page), self.stats(leg, page))
-
-    @staticmethod
-    def new_page(page, title):
-        """The recorded trees show Usage and Where before the #2501 layout and stay as recorded. No tree of the new pages
-        exists yet (it takes a Mac), so this puts one new conclusion line, written by hand, into the recorded synthetic one."""
-        tree = recorded("syn", page)
-        heading = nodes_of(tree, "AXHeading")[0]
-        heading["title"] = title
-        heading["children"] = [dict(heading["children"][0], value=title)]
-        return tree
-
-    def test_the_new_conclusion_lines_prove_their_own_page(self):
-        stats = self.stats("syn", "usage")
-        for title in ("7 days 20M tokens", "7 days"):
-            usage = self.new_page("usage", title)
-            self.run_checks("j-page-subscription", usage, stats)
-            with self.assertRaises(w.WalkthroughError):
-                self.run_checks("j-page-effort", usage, stats, only=("absent",))
-        where = self.new_page("where", "7 days \u00b7 0 sessions")
-        self.run_checks("j-page-breakdown", where, self.stats("syn", "where"))
-        with self.assertRaises(w.WalkthroughError):
-            self.run_checks("j-page-effort", where, stats, only=("absent",))
-        # Where's line starts with the range too: its session count keeps it from passing for Usage.
-        nodes_of(where, "AXTable")[0]["label"] = nodes_of(recorded("syn", "usage"), "AXTable")[0]["label"]
-        with self.assertRaises(w.WalkthroughError) as raised:
-            self.run_checks("j-page-subscription", where, stats, only=("opened", "absent"))
-        self.assertIn("still on screen", str(raised.exception))
 
     def test_no_recorded_tree_carries_a_dom_value_so_no_step_may_ask_for_one(self):
         for leg in LEGS:
@@ -1690,23 +1663,23 @@ class RecordedPageTrees(unittest.TestCase):
                 self.run_checks(step, tree, self.stats("en", page))
 
     def test_the_blank_black_screen_with_its_empty_state_is_not_blank(self):
-        # Recorded on the black desktop (enblack 39): the Where table measures 30 colours, 0.98 dominant, and the page
+        # Recorded on the black desktop with nothing recorded yet (the walk before #2501, enblack 39): the Where table measures 30 colours, 0.98 dominant, and the page
         # shows its empty state ("No projects recorded", 18 colours, 0.65 dominant on its own area).
-        black = self.stats("enblack", "where")
+        black = self.stats("enblack", "where-empty")
         self.assertEqual((black["table"]["colours"], round(black["table"]["dominantShare"], 2)), (30, 0.98))
         self.assertGreater(black["table"]["dominantShare"], w.MAX_DOMINANT)
-        self.run_checks("j-page-breakdown", recorded("enblack", "where"), black)
+        self.run_checks("j-page-breakdown", recorded("enblack", "where-empty"), black)
 
     def test_a_really_empty_screen_still_fails(self):
-        tree = recorded("enblack", "where")
-        black = self.stats("enblack", "where")
+        tree = recorded("enblack", "where-empty")
+        black = self.stats("enblack", "where-empty")
         for label, stats in (("nothing drawn anywhere", {"table": {"colours": 1, "dominantShare": 1.0}, "text": {"colours": 1, "dominantShare": 1.0}}),
                              ("the text is in the tree but not painted", {"table": black["table"], "text": {"colours": 2, "dominantShare": 0.99}})):
             with self.subTest(label), self.assertRaises(w.WalkthroughError) as raised:
                 self.run_checks("j-page-breakdown", tree, stats)
             self.assertIn("blank render", str(raised.exception))
         # No empty-state text in the tree at all: the sparse measure is a blank render, as before.
-        bare = recorded("enblack", "where")
+        bare = recorded("enblack", "where-empty")
         for node in w.nodes(bare):
             if node[0].get("value") == "No projects recorded":
                 node[0]["value"] = "x"

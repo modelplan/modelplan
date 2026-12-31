@@ -276,6 +276,40 @@ import ModelPlanWire
         }
     }
 
+    func testSpendWithoutABalanceUsesOnlyThatAccountsHistory() async throws {
+        let (rows, finished) = try WidgetTableRow.live("spent_today", at: now)
+        let account = try XCTUnwrap(finished.widget.rows.first { $0.tile == .nothing })
+        let wallet = try XCTUnwrap(finished.widget.rows.first { $0.tile == .amount })
+        for language in languages {
+            let scene = try await launch("spent_today", rows: rows, finished: finished, language: language, autoHide: false)
+            let composition = scene.app.composition
+            let before = try XCTUnwrap(composition.dock.cardContent(for: account.memberId, at: now))
+            XCTAssertFalse(text(before).contains("≈$"))
+
+            let until = now.addingTimeInterval(3600)
+            try await DesignCapture3051.deliverSpend(to: scene.app, at: now, peakUntil: until)
+            // The scene supplies the engine rows. The separately delivered cockpit history
+            // supplies the estimates, including a different amount for the wallet account.
+            composition.contentProvider.cardSpend = { ref, _ in
+                ref == account.memberId ? ("≈$3.4", "≈$21") : ("≈$9", "≈$90")
+            }
+            composition.resumeDeadlines()
+            let card = try XCTUnwrap(composition.dock.cardContent(for: account.memberId, at: now))
+            let english = language == .english
+            XCTAssertEqual(card.rows.first?.value, english ? "Today ≈$3.4" : "今天 ≈$3.4")
+            XCTAssertEqual(card.rows.first { $0.id == "te.basis" }?.value,
+                           english ? "7 days ≈$21 · pay as you go" : "7天 ≈$21 · 按量付费，没有额度")
+            let peak = try XCTUnwrap(card.rows.first { $0.id == "te.peak" })
+            XCTAssertEqual(peak.label, english ? "Peak" : "高峰")
+            XCTAssertEqual(peak.value, TEWidgetCardWords.peakNow(until: until, chinese: !english))
+            XCTAssertFalse(card.teDimmed)
+            XCTAssertEqual(composition.presentedContent.snapshot.presentationRows[account.memberId]?.input.dataState, .unavailable)
+            let balance = try XCTUnwrap(composition.dock.cardContent(for: wallet.memberId, at: now))
+            XCTAssertTrue(text(balance).contains("$18.46"))
+            XCTAssertFalse(text(balance).contains("≈$"))
+        }
+    }
+
     // The shared engine scenes have different readings. Keep the table examples as separate checks.
     func testCardExamplesWithTheTableReadings() async throws {
         for language in languages {

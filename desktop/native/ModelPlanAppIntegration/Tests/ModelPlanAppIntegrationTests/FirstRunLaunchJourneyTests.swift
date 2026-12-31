@@ -139,10 +139,13 @@ private actor GateProbe {
         app.makeFirstRunSurface = { _ in page }
         app.firstRunConsentGate = gate?.gate
         if let recoveryNotices { app.presentSettingsRecoveryNotice = recoveryNotices }
-        if prepares { await app.prepare() }
         addTeardownBlock { @MainActor in
+            app.settingsHost.suspend()
+            app.settingsHost.closeFirstRun()
+            await gate?.letGo()
             await app.stopLifecycle(); await app.composition.stop(); app.composition.dock.close()
         }
+        if prepares { await app.prepare() }
         return Launch(app: app, engine: try XCTUnwrap(holder.engine), page: page, settings: settings, profile: profile)
     }
     /// Keep the real status item in setup for the duration of the tooltip capture.

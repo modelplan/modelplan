@@ -431,7 +431,7 @@ import ModelPlanWire
         editor.onHostRequest = { _ in if confirms { folder.bytes = 0 } }
         let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
         let preview = try SettingsFramePreview(editor: editor, presence: presence, measureCache: { folder.bytes })
-        defer { preview.hide() }
+        addTeardownBlock { @MainActor in preview.hide() }
         preview.show()
         preview.select("section-privacy")
         try await waitUntil { self.size(preview.section)?.isEmpty == false }
@@ -457,7 +457,7 @@ import ModelPlanWire
         let editor = try await editor()
         let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
         let preview = try SettingsFramePreview(editor: editor, presence: presence)
-        defer { preview.hide() }
+        addTeardownBlock { @MainActor in preview.hide() }
         var shown = 0
         preview.onDiagnosticsShown = { shown += 1 }
         preview.show()
