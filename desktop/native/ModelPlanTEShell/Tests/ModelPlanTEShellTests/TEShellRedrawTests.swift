@@ -149,6 +149,11 @@ import MetalKit
     return view
   }
   private func spin(_ seconds: TimeInterval) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
+  /// Runs the main run loop until `done`, at most ten seconds: a retry is a timer, and a busy Mac runs it late (#4477).
+  private func spin(until done: () -> Bool) {
+    let end = Date(timeIntervalSinceNow: 10)
+    while !done(), Date() < end { spin(0.02) }
+  }
 
   /// The view asks for another pass by itself; before the repair the state was lost here.
   func testAPassWithoutADrawableAsksForAnotherOne() throws {
@@ -158,7 +163,7 @@ import MetalKit
     XCTAssertEqual(view.drawCount, 0)
     XCTAssertTrue(view.redraw.isOwed)
     XCTAssertEqual(view.retryCount, 0, "not in the same turn")
-    spin(0.3)
+    spin(until: { view.retryCount >= 1 })
     XCTAssertGreaterThanOrEqual(view.retryCount, 1)
   }
 
@@ -171,7 +176,8 @@ import MetalKit
     view.increaseContrast.toggle()
     XCTAssertTrue(view.redraw.isOwed)
     XCTAssertEqual(view.retryCount, 0, "not in the same turn")
-    spin(0.6)
+    spin(until: { view.retryCount >= 1 })
+    spin(0.6) // and no second one
     XCTAssertEqual(view.retryCount, 1, "one retry, not a loop")
     XCTAssertTrue(view.redraw.isOwed, "still owed: no picture was handed over")
   }
@@ -185,7 +191,8 @@ import MetalKit
     XCTAssertEqual(view.retryCount, 0)
     view.visibilityOverride = .visible
     view.viewDidUnhide()
-    spin(0.6)
+    spin(until: { view.retryCount >= 1 })
+    spin(0.6) // and no second one
     XCTAssertEqual(view.retryCount, 1)
   }
 

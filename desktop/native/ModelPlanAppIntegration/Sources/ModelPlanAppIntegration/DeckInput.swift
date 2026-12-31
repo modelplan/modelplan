@@ -264,7 +264,7 @@ private extension HardwareKnobStop {
             tuningPanel?.close()
             #endif
             keys = makeKeys(params: keys.params)
-            _ = knob.resetSubject(real: knob.real, enabled: false, offered: knob.offered)
+            endTimedPreview(enabled: false)
             lever = TELeverMachine(selected: deck.lastFrame?.sliderPosition ?? lever.selected,
                                    params: lever.params, clock: clock)
             if let frame = deck.lastFrame { deck.paint(frame) }
@@ -273,6 +273,22 @@ private extension HardwareKnobStop {
             beforeSuspend = nil
             suspendedFocus = nil
         }
+    }
+
+    /// #4295: a preview resting on the current tier ends by the knob's clock, which only the shell has. Whatever stops that
+    /// clock early ends the preview in the page too. A preview of another tier has no clock and stays with the page.
+    /// No gesture may be held here: call `cancel` first.
+    private func endTimedPreview(enabled: Bool) {
+        let timed = knob.previewActive && knob.shown == knob.real
+        _ = knob.resetSubject(real: knob.real, enabled: enabled, offered: knob.offered)
+        if timed { send(.knobPreviewExit(.init(partId: "knob"))) }
+    }
+
+    /// Sleep and a change of the display leave the Deck running, but not a comparison that was about to end.
+    private func endRestingPreview() {
+        guard !suspended, held == nil, !knob.holdingSpace, knob.previewActive, knob.shown == knob.real else { return }
+        endTimedPreview(enabled: knob.enabled)
+        refresh()
     }
 
     #if DEBUG && !MODELPLAN_E2E_JOURNEY
@@ -407,8 +423,8 @@ private extension HardwareKnobStop {
         let sameView = previous?.context == frame.context && previous?.viewRevision == frame.viewRevision
         let sameSubject = sameView && previous?.currentLevel == current
             && previous?.recommendedTier == frame.recommendedTier && previous?.fallbackTier == frame.fallbackTier
-        let enabled = (lock == nil || lock?.allowedParts?.contains("knob") == true)
-            && !tourLocked.contains("knob") && !disabled.contains("knob") && offered.contains(real)
+        let available = !tourLocked.contains("knob") && !disabled.contains("knob") && offered.contains(real)
+        let enabled = available && (lock == nil || lock?.allowedParts?.contains("knob") == true)
         if sameView, let held, let previous {
             let old = previous.legends?.first { $0.partId == held.id }
             let new = frame.legends?.first { $0.partId == held.id }
@@ -417,15 +433,24 @@ private extension HardwareKnobStop {
         if held?.part.kind == .knob, !sameSubject || real != knob.real || !enabled || offered != knob.offered {
             cancel(.controlDisabled)
         }
-        if !sameSubject || real != knob.real || enabled != knob.enabled || offered != knob.offered {
-            turn(knob.resetSubject(real: real, enabled: enabled, offered: offered), .frame)
-        }
         let preview = frame.previewLevel
+        let sameKnob = sameSubject && real == knob.real && offered == knob.offered
+        if sameKnob, enabled, previous?.inputLock != nil, lock == nil {
+            knob.unlockPreview(ifShowing: preview)
+        }
+        if !sameKnob || enabled != knob.enabled {
+            // A frame rebuild suppresses the machine's previewEnded. Only a resting comparison
+            // still on this tier needs an exit, even if the overlay has locked the knob.
+            let endsRest = sameView && preview == real && real == knob.real && knob.previewActive
+                && knob.shown == real && held?.part.kind != .knob && !knob.holdingSpace
+            turn(knob.resetSubject(real: real, enabled: enabled, offered: offered), .frame)
+            if endsRest { send(.knobPreviewExit(.init(partId: "knob"))) }
+        }
         if !knob.comparing, !knob.dragging, knob.shown != (preview ?? real),
            knob.holdingSpace || held?.part.kind == .knob {
             cancel(.formChanged, reason: .objectChanged)
         }
-        knob.reconcile(preview: preview)
+        knob.reconcile(preview: preview, showWhileLocked: available && frame.inputLock != nil)
         if let index = frame.sliderPosition, !lever.isDragging, lever.selected != index { lever.setSelected(index) }
         if let held, tourLocked.contains(held.id) || disabled.contains(held.id) { cancel(.controlDisabled) }
         for (id, view) in parts {
@@ -811,7 +836,7 @@ private extension HardwareKnobStop {
             // Escape and command keys even if a stale native responder still holds focus.
             if !command && key != "Escape" { return !inLCD }
             guard down else { return true }
-            if key == "Escape" || command && ["w", "1", "2", "3", "4", "Enter"].contains(key) {
+            if TESurfaceRule.overlayShortcut(key, command: command, tour: false) {
                 send(.key(.init(key: key, code: key, modifiers: pressedModifiers, isRepeat: event.isARepeat)))
                 return true
             }
@@ -822,7 +847,7 @@ private extension HardwareKnobStop {
             refresh()
             return true
         }
-        if down, deck.lastFrame?.tour != nil, key == "Escape" || command {
+        if down, deck.lastFrame?.tour != nil, TESurfaceRule.overlayShortcut(key, command: command, tour: true) {
             if key == "Escape", held != nil { cancel(.escape) }
             send(.key(.init(key: key, code: key, modifiers: pressedModifiers, isRepeat: event.isARepeat)))
             return true
@@ -870,10 +895,7 @@ private extension HardwareKnobStop {
             send(.key(.init(key: "?", code: "Slash", modifiers: [.shift], isRepeat: event.isARepeat)))
             return true
         }
-        let shortcuts = ["0", "1", "2", "3", "4", "q", "w", "e", "t", "l"]
-        let navigation = ["Enter", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]
-        guard down, shortcuts.contains(key) || navigation.contains(key) else { return false }
-        if command && !["w", "Enter", "1", "2", "3", "4"].contains(key) { return false }
+        guard down, TESurfaceRule.pageShortcut(key, command: command) else { return false }
         let code = Int(key) != nil ? "Digit" + key : key.count == 1 ? "Key" + key.uppercased() : key
         send(.key(.init(key: key, code: code, modifiers: pressedModifiers,
                         isRepeat: event.isARepeat)))
@@ -905,9 +927,19 @@ private extension HardwareKnobStop {
             object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.cancel(.windowResignedKey) }
             })
+        // The displays changed, or the Deck moved to another one.
+        for (name, object) in [(NSApplication.didChangeScreenParametersNotification, nil),
+                               (NSWindow.didChangeScreenNotification, window)] as [(Notification.Name, NSWindow?)] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.endRestingPreview() }
+            })
+        }
         sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification,
             object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.cancel(.systemSleep) }
+                MainActor.assumeIsolated {
+                    self?.cancel(.systemSleep)
+                    self?.endRestingPreview()
+                }
             }
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
             object: nil, queue: .main) { [weak self] _ in

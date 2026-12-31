@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { focusElement, type TE } from './state.js';
-import { keepTape, resetTape } from './tape-input.js';
-import type { TEKey } from './input.js';
+import { focusElement, type RowOrigin, type TE } from './state.js';
+import { openRow, returnToRow, rowDestination, type TEKey } from './input.js';
 import { tePageNames } from '../../strings/te/common.js';
 
 /** What of the chart takes the keys: a model's point, or a level of the lit model that the knob can choose. */
@@ -9,7 +8,7 @@ export const chartControl = ':is([data-role=te-model-point], [data-level][data-a
 
 const scrollingList = (c: TE) => c.top.querySelector<HTMLElement>('.te-where-sessions, [data-role=quota-home-window-scroll]');
 const rowID = (row: HTMLElement) => row.dataset.lead ?? row.dataset.session ?? row.dataset.readingRow;
-const rows = (c: TE) => [...c.screen.querySelectorAll<HTMLElement>('[data-lead], .te-where-session[data-session], [data-reading-row]')]
+export const visibleRows = (c: TE) => [...c.screen.querySelectorAll<HTMLElement>('[data-lead], .te-where-session[data-session], [data-reading-row]')]
   .filter(row => !row.closest('.te-ghost') && getComputedStyle(row).visibility === 'visible');
 
 /** Where the way back leads, from the saved origin: "Back to Quota · All". Empty when there is none. */
@@ -67,46 +66,18 @@ export function followRow(c: TE, row: HTMLElement) {
     row: row.dataset.lead!, screenPage, page, scope, range, alerts, openedAlertIDs: alerts ? [] : null, modelID, pickedModelID,
     top: c.top.scrollTop, lower: c.lower.scrollTop, listOffset: scrollingList(c)?.scrollTop ?? 0,
   } };
-  if (row.dataset.model) c.modelID = c.pickedModelID = row.dataset.model;
 }
 
-function open(c: TE, row: HTMLElement) {
-  if (!c.active || !rows(c).includes(row) || c.root.hasAttribute('data-tour-step')) return;
-  c.act(row.dataset.role === 'quota-home-single-usage' ? 'page1' : row.dataset.model ? 'page3' : 'member', row);
-  if (c.navigation?.back) focusElement(c, c.screen);
-}
-
-function back(c: TE) {
-  const saved = c.navigation?.back;
-  if (!saved || !c.active) return;
-  c.endKnobDrag?.();
-  c.screenMotion?.cancel();
-  c.pages.models.onLeave();
-  resetTape(c);
-  const { screenPage, page, scope, range, alerts, modelID, pickedModelID } = saved;
-  if (range !== c.range) c.actions.action('rangeSelect', range);
-  if (scope !== c.scope && (scope === 'all' || c.rows.some(row => row.id === scope))) {
-    c.scope = scope;
-    c.actions.action('scopeSelect', scope);
-  }
-  Object.assign(c, { screenPage, page, range, alerts, openedAlertIDs: saved.openedAlertIDs, modelID, pickedModelID, preview: null, more: false });
-  c.navigation = { row: saved.row };
-  keepTape(c);
-  c.refresh();
+export function restoreRowPosition(c: TE, saved: RowOrigin) {
   c.top.scrollTop = saved.top;
   c.lower.scrollTop = saved.lower;
   const list = scrollingList(c);
   if (list) list.scrollTop = saved.listOffset;
-  const row = rows(c).find(item => rowID(item) === saved.row);
+  const row = visibleRows(c).find(item => rowID(item) === saved.row);
   focusElement(c, row ?? c.screen);
-  c.root.dispatchEvent(new Event('cockpit-deadline'));
 }
 
 export function rowKey(c: TE, event: TEKey, target: Element) {
-  if (event.key === 'Escape' && c.navigation?.back) {
-    if (!event.repeat) back(c);
-    return true;
-  }
   if (target.closest(`[data-role=te-dial],[data-role=te-detent-key], ${chartControl}`)) return false;
   const models = picks(c), at = models.findIndex(item => item === target);
   if (at >= 0 || models.length && target === c.screen) {
@@ -138,7 +109,7 @@ export function rowKey(c: TE, event: TEKey, target: Element) {
       return true;
     }
   }
-  const list = rows(c).filter(row => !c.alerts || c.lower.contains(row));
+  const list = visibleRows(c).filter(row => !c.alerts || c.lower.contains(row));
   // The tape follows the last row, but is not itself a row. End still lands on the last reading.
   const tape = c.lower.querySelector<HTMLElement>('[data-role=quota-tape]:not([data-empty], [data-read-only])');
   const onTape = tape?.contains(target);
@@ -155,7 +126,7 @@ export function rowKey(c: TE, event: TEKey, target: Element) {
   }
   if ((event.key === 'Enter' || event.key === ' ' && target.matches('[data-lead-action]')) &&
       !(target instanceof HTMLButtonElement) && current >= 0 && current < list.length && c.screen.contains(target)) {
-    if (!event.repeat && list[current].dataset.lead) open(c, list[current]);
+    if (!event.repeat && list[current].dataset.lead) openRow(c, list[current]);
     return true;
   }
   const steps: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, PageDown: 4, PageUp: -4, Home: -Infinity, End: Infinity };
@@ -188,8 +159,7 @@ function nameActions(c: TE) {
       }
     }
     if (!name) continue;
-    const page = row.dataset.model ? 3 : row.dataset.role === 'quota-home-single-usage' ? 1 :
-      row.dataset.lead === 'conclusion' || c.lower.contains(row) ? 0 : c.screenPage;
+    const { page } = rowDestination(c, row);
     name.setAttribute('role', 'link');
     name.tabIndex = -1;
     name.dataset.leadAction = '';
@@ -221,7 +191,7 @@ export function paintNavigation(c: TE, focused: boolean) {
   if (offer) offer.tabIndex = 0;
   if (pick) pick.tabIndex = 0;
   if (!focused) return;
-  const row = rows(c).find(item => rowID(item) === c.navigation?.row);
+  const row = visibleRows(c).find(item => rowID(item) === c.navigation?.row);
   (row ?? c.screen).focus({ preventScroll: true });
 }
 
@@ -235,7 +205,7 @@ export function wireRows(c: TE) {
   c.screen.addEventListener('pointerdown', event => {
     if (!event.isTrusted || event.button !== 0 || !(event.target instanceof Element)) return;
     const row = event.target.closest<HTMLElement>('[data-lead]');
-    if (!row || !rows(c).includes(row)) return;
+    if (!row || !visibleRows(c).includes(row)) return;
     // The Usage link and the rest of its row share one press, cancellation and destination.
     if (row.dataset.role !== 'quota-home-single-usage' && event.target.closest('button, [data-act]:not([data-lead])')) return;
     cancel();
@@ -251,7 +221,7 @@ export function wireRows(c: TE) {
     if (press?.pointer !== event.pointerId) return;
     const row = inside(event) ? press.row : undefined;
     cancel();
-    if (row) open(c, row);
+    if (row) openRow(c, row);
   }, { signal });
   window.addEventListener('pointercancel', cancel, { signal });
   window.addEventListener('blur', cancel, { signal });
@@ -263,15 +233,15 @@ export function wireRows(c: TE) {
   }, { signal, capture: true });
   c.screen.addEventListener('click', event => {
     if (!event.isTrusted || !(event.target instanceof Element)) return;
-    if (event.target.closest('[data-back]')) back(c);
+    if (event.target.closest('[data-back]')) returnToRow(c);
     else if (event.target.closest('button[data-act=page1]')) {
       const row = event.target.closest<HTMLElement>('[data-lead]');
       if (!row) return;
       event.stopPropagation();
-      if (!event.detail) open(c, row);
+      if (!event.detail) openRow(c, row);
     } else if (!event.detail && !event.target.closest('button')) {
       const row = event.target.closest<HTMLElement>('[data-lead]');
-      if (row) open(c, row);
+      if (row) openRow(c, row);
     }
   }, { signal });
 }

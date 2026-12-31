@@ -89,7 +89,7 @@ public struct SubscriptionRowModel: Equatable, Sendable {
                                       plan: "", section: item.removed ? .detected : .added, consent: nil, state: nil,
                                       causeCode: nil, visible: false, position: nil, addedCount: active.count,
                                       status: .init("Stopped", "已停止"), needsAttention: false, fix: nil,
-                                      canAdd: item.actions.contains("allow"))
+                                      canAdd: item.addAction != nil)
             if item.removed { available.append(row) } else { active.append(row) }
         }
         return .init(added: active, detected: available, notInstalled: supported)
@@ -149,7 +149,10 @@ public struct SubscriptionRowModel: Equatable, Sendable {
         if let cause = facts?.cause, let code = actionableCode(cause.code), !isKeychain(code) {
             // #954 (G3-105): OpenCode Go's missing key keeps its own line (a found sign-in is not read, D230; the key
             // goes in OPENCODE_API_KEY); the row's fix still offers the manual key entry when there is one.
-            if ReaderRowFix.canonical(code) == "key_missing", let line = ToolKeyLines.keyMissingLine(tool) { return (line, true) }
+            if ReaderRowFix.canonical(code) == "key_missing", let line = ToolKeyLines.keyMissingLine(tool) {
+                if tool.canReadHistoryOnly { return (historyOnlyMissingKey, true) }
+                return (line, true)
+            }
             return (cause.settingsLine(tool: tool.tool), !ReaderCause.notOpen(code, tool: tool.tool))
         }
         if tool.promptsKeychain {
@@ -159,6 +162,11 @@ public struct SubscriptionRowModel: Equatable, Sendable {
     }
 
     public static let keychainPromptLine = SettingsText("A Keychain prompt will appear once; choose Always Allow.", "会弹出一次钥匙串授权，请选“始终允许”。")
+
+    // The missing key explains the absent quota. The switch shows whether history is being read.
+    private static let historyOnlyMissingKey = SettingsText(
+        "No OpenCode Go subscription key was found, so no OpenCode Go quota is shown.",
+        "没有找到 OpenCode Go 订阅密钥，因此不显示 OpenCode Go 额度。")
 
     /// Merge the engine's consent facts, row status, cause code and visibility into one row per subscription.
     /// - subscriptions/orderedIDs: the shared order (hidden ones keep their place);
@@ -227,11 +235,13 @@ public struct SubscriptionRowModel: Equatable, Sendable {
             let displayName = name(tool)
             let failCode = actionableCode(toolFacts?.code) ?? Self.consentCode(toolFacts?.code)
             let failure = failCode == nil ? nil : toolFacts?.cause
+            let historyOnly = tool == ReaderKeyProvider.opencodego.rawValue && failCode == "key_missing" &&
+                tools.first(where: { $0.tool == tool })?.canReadHistoryOnly == true
             let failFix = failCode.flatMap { ReaderRowFix.entry(code: $0, tool: tool, toolName: displayName.english, keyEntryAvailable: keyEntryAvailable, reason: failure?.reason) }
             var row = SubscriptionRow(id: tool, tool: tool, name: displayName, plan: "", section: .added,
                                       consent: toolFacts?.consent, state: toolFacts?.state, causeCode: failCode, visible: false,
                                       position: nil, addedCount: ordered.count,
-                                      status: failure?.settingsLine(tool: tool) ?? SettingsText("Reading…", "正在读取…"),
+                                      status: historyOnly ? historyOnlyMissingKey : failure?.settingsLine(tool: tool) ?? SettingsText("Reading…", "正在读取…"),
                                       needsAttention: failCode != "never_read" && failFix.map { !$0.isInformational } ?? false, fix: failFix, canAdd: false)
             row.causeFix = SubscriptionCapabilities.causeButton(tool: tool, toolName: displayName, lastCause: failure?.lastCause, keyEntryAvailable: keyEntryAvailable, reason: failure?.reason)
             return row

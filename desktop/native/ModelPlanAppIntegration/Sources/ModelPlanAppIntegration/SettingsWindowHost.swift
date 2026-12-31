@@ -90,22 +90,19 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         if let frame = framePreview?.hostWindow, frame.isVisible { return frame }
         return (surface as? NativeSettingsWindowSurface)?.controller.window
     }
-    var makeTEWindow: (@MainActor () async -> TEAuxiliaryPanel?)?
     /// #2976: the window of the one-page first run; a build without the page sets none.
     var makeFirstRunWindow: (@MainActor () async -> TEAuxiliaryPanel?)?
     var checkTEUpdates: (() -> Void)?
     var onDeckLightChange: (() -> Void)?
     /// The Diagnostics page came on screen.
     var onDiagnosticsShown: (() -> Void)?
-    private var teWindow: TEAuxiliaryPanel?
     private var framePreview: SettingsFramePreview?
     /// #3274: both editions open the new window from every entry. An app that supplies its own surface keeps it. The
     /// former window stays in the tree until a later change removes it; its journeys turn this off.
     var opensNewWindow: Bool
     private var teObserver: UUID?
     private var teConsentObserver: UUID?
-    private var teSubscriptions: TEManagedSubscriptions?
-    /// #2976: the one-page first run, beside Subscriptions over the same accepted facts.
+    /// #2976: the one-page first run, over the same accepted facts as Settings.
     private var firstRunPanel: TEAuxiliaryPanel?
     private var firstRunSubscriptions: TEManagedSubscriptions?
     var firstRunWindow: NSWindow? { firstRunPanel?.window }
@@ -148,27 +145,20 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         if let firstRunPanel, firstRunPanel.window != nil, let state = firstRunSnapshot(firstRunSubscriptions) { firstRunPanel.update(state) }
     }
 
-    private func refreshTE() {
-        if let teWindow, let state = teSnapshot(teSubscriptions) { teWindow.update(state) }
-        refreshFirstRun()
-    }
-
     private func observeTE(_ entry: ScopeConsentEntry) {
         if teConsentObserver == nil {
             teConsentObserver = entry.controller.observe { [weak self] in
-                self?.teSubscriptions?.factsChanged()
                 self?.firstRunSubscriptions?.factsChanged()
             }
         }
         if teObserver == nil {
-            teObserver = application.editor.observeChanges { [weak self] in self?.refreshTE() }
+            teObserver = application.editor.observeChanges { [weak self] in self?.refreshFirstRun() }
         }
     }
 
     private func updateTE(_ intent: TEAuxiliaryPanel.Intent, panel: TEAuxiliaryPanel?, subscriptions: TEManagedSubscriptions?) {
         guard canPresent(), let window = panel?.window else { return }
         switch intent {
-        case .move(let tool, let target): subscriptions?.move(tool: tool, to: target, window: window)
         case .manage(let tool, let action): subscriptions?.perform(tool: tool, action: action, window: window)
         case .subscriptions: Task { await present(paneID: "subscriptions", origin: .userInitiated) }
         case .retryEngine: onFirstRunRetry?()
@@ -193,7 +183,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
             self.onFirstRunClosed?()
         }
         let management = TEManagedSubscriptions(entry: entry, editor: application.editor, focus: focus, firstRun: true)
-        management.refresh = { [weak self] in self?.refreshTE() }
+        management.refresh = { [weak self] in self?.refreshFirstRun() }
         management.checkForUpdates = { [weak self] in self?.checkTEUpdates?() }
         firstRunSubscriptions = management
         observeTE(entry)
@@ -260,50 +250,13 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
     }
 
     public func present(paneID: String? = nil, origin: SettingsPresentationOrigin = .programmatic,
-                        teSubscriptionsAllowed: Bool = false, subscriptionFocus: String? = nil) async {
+                        subscriptionFocus: String? = nil) async {
         request &+= 1
         let current = request
         guard canPresent() else { return }
         application.update(environment: environment())
         await application.reload()
         guard current == request, canPresent() else { return }
-        if paneID == "subscriptions", teSubscriptionsAllowed, let entry = scopeConsentEntry, let makeTEWindow {
-            let panel: TEAuxiliaryPanel?
-            if let teWindow { panel = teWindow } else { panel = await makeTEWindow() }
-            guard current == request, canPresent() else { return }
-            if let panel {
-                teWindow = panel
-                panel.onIntent = { [weak self] in self?.updateTE($0, panel: self?.teWindow, subscriptions: self?.teSubscriptions) }
-                panel.onClose = { [weak self] window in
-                    self?.teSubscriptions?.cancel()
-                    self?.teSubscriptions = nil
-                    self?.presence.apply(closing: window)
-                }
-                teSubscriptions?.cancel()
-                let management = TEManagedSubscriptions(entry: entry, editor: application.editor, focus: subscriptionFocus)
-                management.refresh = { [weak self] in self?.refreshTE() }
-                management.openOriginal = { [weak self] tool in
-                    Task { await self?.present(paneID: "subscriptions", origin: .userInitiated,
-                                               teSubscriptionsAllowed: false, subscriptionFocus: tool)
-                        self?.scopeConsentEntry?.view.setPathDetailsExpanded(true) }
-                }
-                management.checkForUpdates = { [weak self] in self?.checkTEUpdates?() }
-                teSubscriptions = management
-                observeTE(entry)
-                framePreview?.hide()
-                surface?.hide()
-                if case .userInitiated = origin { activate() }
-                if let state = teSnapshot(teSubscriptions), panel.show(state: state), let window = panel.window {
-                    presence.track(window)
-                    presence.apply()
-                    return
-                }
-                teSubscriptions?.cancel()
-                teSubscriptions = nil
-                teWindow = nil
-            }
-        }
-        teWindow?.close()
         if opensNewWindow {
             var previousFrame: CGRect?
             if let existing = framePreview, !existing.isCurrent(for: application.editor) {
@@ -339,9 +292,9 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         if surface == nil { surface = makeSurface(application.editor) }
         guard let surface else { return }
         if let native = surface as? NativeSettingsWindowSurface {
-            native.controller.showsTESurfaceControls = makeTEWindow != nil
-            native.controller.usesTESettingsContent = makeTEWindow != nil
-            if makeTEWindow != nil, scopeConsentEntry != nil {
+            native.controller.showsTESurfaceControls = makeFirstRunWindow != nil
+            native.controller.usesTESettingsContent = makeFirstRunWindow != nil
+            if makeFirstRunWindow != nil, scopeConsentEntry != nil {
                 native.controller.openSubscriptionManager = { [weak self] in
                     Task { await self?.present(paneID: "subscriptions", origin: .userInitiated) }
                 }
@@ -368,6 +321,5 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         request &+= 1
         framePreview?.hide()
         surface?.hide()
-        teWindow?.close()
     }
 }

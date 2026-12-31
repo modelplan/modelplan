@@ -18,6 +18,7 @@ import AppKit
     private let otherKey = SettingsHostedLabel(wrappingLabelWithString: "")
     /// P2-54: a key found in the Keychain without a record, or one that only the signed app reads.
     private let keychain = SettingsHostedLabel(wrappingLabelWithString: "")
+    private lazy var keychainHeight = keychain.heightAnchor.constraint(greaterThanOrEqualToConstant: 0)
     /// #2986: the provider refused the saved key; Replace and Remove are the steps.
     private let refused = SettingsHostedLabel(wrappingLabelWithString: "")
     /// Sentences longer than one line: the standing line about the key and the result of the last press.
@@ -105,10 +106,18 @@ import AppKit
         super.layout()
         for label in wrapping where !label.isHidden {
             let width = label.bounds.width
-            guard width > 0, abs(label.preferredMaxLayoutWidth - width) > 0.5 else { continue }
+            guard width > 0, label.preferredMaxLayoutWidth != width else { continue }
             label.preferredMaxLayoutWidth = width
             label.invalidateIntrinsicContentSize()
         }
+        // A first Save can reveal the line in an already laid-out row. Its intrinsic height
+        // can still be one line, even though the cell wraps the last words above the picker.
+        guard !keychain.isHidden, keychain.bounds.width > 0, let cell = keychain.cell else { return }
+        let bounds = NSRect(x: 0, y: 0, width: keychain.bounds.width, height: 10_000)
+        let textSize = cell.drawingRect(forBounds: bounds).size
+        let text = keychain.attributedStringValue.boundingRect(with: textSize, options: [.usesLineFragmentOrigin, .usesFontLeading])
+        let height = ceil(max(cell.cellSize(forBounds: bounds).height, text.height))
+        if keychainHeight.constant != height { keychainHeight.constant = height }
     }
 
     private var fieldWell: SettingsFieldWell?
@@ -198,6 +207,8 @@ import AppKit
         useFound.isEnabled = entry.canUseFound; useFound.isHidden = !entry.status.foundInKeychain
         keychain.stringValue = entry.status.keychainLine?.value(language) ?? ""
         keychain.isHidden = keychain.stringValue.isEmpty
+        keychainHeight.isActive = !keychain.isHidden
+        needsLayout = true
         field.isEnabled = !entry.isBusy; picker.isEnabled = !entry.isBusy
         help.stringValue = entry.provider.help.value(language)
         result.stringValue = entry.isBusy ? (language == .english ? "Checking…" : "检查中…") : (entry.message?.value(language) ?? "")

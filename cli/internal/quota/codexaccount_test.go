@@ -144,6 +144,85 @@ func TestFailedRefreshWaitsLongerAndOffMeansOff(t *testing.T) {
 	}
 }
 
+func TestIssue4489CodexPlanChangeAfterRepeatedRPCFailures(t *testing.T) {
+	isolateHome(t)
+	cache := t.TempDir()
+	ctx := context.Background()
+	old, _ := fakeCodex(t, strings.Replace(acctResponse, `"usedPercent":12`, `"usedPercent":100`, 1))
+	if err := RefreshCodexAccount(ctx, cache, old, acctNow); err != nil {
+		t.Fatal(err)
+	}
+	failing := rpcErrorCodex(t, "something went wrong")
+	now := acctNow
+	for i := 0; i < 4; i++ {
+		now = now.Add(AccountEvery)
+		if !AccountDue(cache, now) {
+			t.Fatalf("read %d skipped at the five-minute boundary", i+1)
+		}
+		_ = RefreshCodexAccount(ctx, cache, failing, now)
+		if s := loadAccount(cache); s == nil || s.failureCode() != "rpc_error" || !s.ObservedAt.Equal(now) {
+			t.Fatalf("failure %d: %+v", i+1, s)
+		}
+	}
+	due := now.Add(AccountEvery)
+	before := due.Add(-time.Second)
+	if AccountDue(cache, before) {
+		t.Fatal("read due early")
+	}
+	var retained Report
+	applyAccount(&retained, cache, before)
+	if len(retained.Accounts) != 1 || len(retained.Accounts[0].Windows) == 0 {
+		t.Fatalf("missing retained quota: %+v", retained.Accounts)
+	}
+	a := &retained.Accounts[0]
+	Evaluate(a, before)
+	if !a.Stale || a.Plan != "pro" || !a.ObservedAt.Equal(acctNow) || *a.Windows[0].UsedPercent != 100 {
+		t.Fatalf("retained reading: %+v", a)
+	}
+	changed, _ := fakeCodex(t, strings.Replace(acctResponse, `"planType":"pro"`, `"planType":"plus"`, 1))
+	if err := RefreshCodexAccount(ctx, cache, changed, due); err != nil {
+		t.Fatal(err)
+	}
+	var fresh Report
+	applyAccount(&fresh, cache, due)
+	if len(fresh.Accounts) != 1 || len(fresh.Accounts[0].Windows) == 0 {
+		t.Fatalf("missing new quota: %+v", fresh.Accounts)
+	}
+	a = &fresh.Accounts[0]
+	Evaluate(a, due)
+	if a.Stale || a.Plan != "plus" || !a.ObservedAt.Equal(due) || *a.Windows[0].UsedPercent != 12 {
+		t.Fatalf("new reading: %+v", a)
+	}
+}
+
+func TestIssue4489CodexSavedBackoff(t *testing.T) {
+	isolateHome(t)
+	for _, code := range []string{"rpc_error", "timeout"} {
+		t.Run(code, func(t *testing.T) {
+			cache := t.TempDir()
+			if err := save(cache, &accountSnap{SchemaVersion: 1, Status: "error", ErrorCode: code, ObservedAt: acctNow}); err != nil {
+				t.Fatal(err)
+			}
+			hold := acctNow.Add(accountRetryAfter)
+			budget := readerAttempt{SchemaVersion: 1, AttemptAt: &acctNow, NextAttemptAt: hold}
+			if err := writeReaderAttempt(cache, "codex", budget); err != nil {
+				t.Fatal(err)
+			}
+			due := acctNow.Add(AccountEvery)
+			if AccountDue(cache, due.Add(-time.Second)) || !AccountDue(cache, due) {
+				t.Fatal("saved local backoff changed the account interval")
+			}
+			budget.ServerUntil = &hold
+			if err := writeReaderAttempt(cache, "codex", budget); err != nil {
+				t.Fatal(err)
+			}
+			if AccountDue(cache, due) || !AccountDue(cache, hold) {
+				t.Fatal("server deadline lost")
+			}
+		})
+	}
+}
+
 func TestAccountReadingMergesWithLogsAndAddsCredits(t *testing.T) {
 	isolateHome(t)
 	var resp rlResponse

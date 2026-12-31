@@ -274,7 +274,7 @@ import ModelPlanWire
             dockEnvironment: normalEntryTestEnvironment, edition: .official, deadlineNow: { wall },
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: first) }, activateSettings: {})
         await app.prepare(); app.allowDockPresentation()
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.composition.start()
         let dock = app.composition.dock, view = dock.dockView
         dock.installWorkingEffectsForChecks(pool: EffectResourcePool(), provider: WorkingFixtureFrames(),

@@ -1,0 +1,17 @@
+{
+  "id": "4441-te-general-shortcuts",
+  "surfaces": [],
+  "filter": "DesignCapture2404/testHostedDesignCapture2404SettingsPages",
+  "harnessFiles": [
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2404.swift"
+  ],
+  "swiftFlags": [],
+  "npmBuild": false,
+  "outputs": [
+    "general-refused-silver.png",
+    "general-refused-en-silver.png",
+    "general-refused-black.png",
+    "general-refused-en-black.png"
+  ],
+  "verifier": null
+}

@@ -69,7 +69,8 @@ export function renderView({ name, title, surfaces }, rows, movements = readMove
     const unknown = Object.keys(row).filter(field => !known.includes(field));
     if (unknown.length) throw new Error(`${row.id}: the view does not print ${unknown.join(', ')}`);
     const lines = FIELDS.flatMap(([field, label]) => {
-      if (row[field]) return [`- ${label}：${row[field]}`];
+      // A row that no scene shows yet names none.
+      if (row[field] && !(Array.isArray(row[field]) && !row[field].length)) return [`- ${label}：${row[field]}`];
       return field === 'zh' || field === 'en' ? [`- ${label}：（这个状态不显示字）`] : [];
     });
     return `## ${index + 1}. ${row.id}\n\n${lines.join('\n')}\n`;
