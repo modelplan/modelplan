@@ -1003,6 +1003,34 @@ private actor SettingsSceneEngine: EngineClient {
                         XCTAssertEqual((frame as? TEWindowFrame)?.statusText, expected)
                     }, file: "settings-notify-ask-failed-\(suffix)", into: folder))
                 app.settingsHost.suspend()
+                let hidden = try await launch(scenes, finish: finish, english: english)
+                images.append(try await picture(hidden, pane: "subscriptions", key: "section-subs", scenes: scenes,
+                    prepare: { frame in
+                        let editor = hidden.settingsHost.application.editor
+                        let id = try XCTUnwrap(editor.context.subscriptions.first { $0.source == .fresh && !$0.isUnstable }?.id)
+                        try await editor.commit(SettingsB21Edit.visible(id, false))
+                        try await self.wait("the hidden subscription shows its status and Restore") {
+                            let label = self.control("subscriptions.status." + id, in: frame) as? NSTextField
+                            return label?.stringValue == (english ? "Hidden · quota reading paused" : "已隐藏 · 已停止读取额度")
+                                && self.control("subscriptions.restore." + id, in: frame) != nil
+                        }
+                    }, file: "settings-subs-hidden-" + suffix, into: folder))
+                images.append(try await picture(hidden, pane: "diagnostics", key: "section-diag", scenes: scenes,
+                    prepare: { frame in
+                        let editor = hidden.settingsHost.application.editor
+                        let ids = try XCTUnwrap(editor.snapshot?.preferences.subscriptions.hiddenIDs)
+                        let sub = try XCTUnwrap(editor.context.subscriptions.first { ids.contains($0.id) })
+                        let status = TEDiagnosticsSection.state(sub, hidden: true, language: english ? .english : .chinese)
+                        try await self.wait("Diagnostics shows the hidden reader") {
+                            var views = [frame]
+                            while let view = views.popLast() {
+                                if (view as? NSTextField)?.stringValue == status { return true }
+                                views.append(contentsOf: view.subviews)
+                            }
+                            return false
+                        }
+                    }, file: "settings-diag-hidden-" + suffix, into: folder))
+                hidden.settingsHost.suspend()
                 images += try await captureRefusedSaves(scenes, finish: finish, english: english, suffix: suffix, folder: folder)
                 let broken = try await launch(causes, finish: finish, english: english)
                 images.append(try await picture(broken, pane: "subscriptions", key: "section-subs", scenes: causes,
