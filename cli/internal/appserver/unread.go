@@ -17,6 +17,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/resetevents"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
@@ -29,6 +30,7 @@ type unreadKey struct {
 
 type unreadEntry struct {
 	record       wire.UnreadRecord
+	observedAt   time.Time
 	acknowledged bool
 	reset        int64
 	scope        string // of the reading behind the record and its reset
@@ -44,6 +46,8 @@ type unreadLedger struct {
 // Missing windows supply no evidence about a previously acknowledged condition.
 type unreadObservation struct {
 	record            wire.UnreadRecord
+	observedAt        time.Time
+	retained          bool
 	reset             int64
 	scope             string
 	remaining         float64
@@ -70,6 +74,19 @@ func (l *unreadLedger) update(now time.Time, observations []unreadObservation) {
 	for _, observation := range observations {
 		record := observation.record
 		key := unreadKey{record.Source, record.SubscriptionRef, record.WindowID, wire.UnreadCritical}
+		if observation.retained {
+			// A failed refresh can only carry the exact reading that lit the lamp.
+			if observation.remaining > 25 {
+				key.severity = wire.UnreadWarning
+			}
+			entry, known := l.entries[key]
+			if known && !entry.acknowledged && now.Before(entry.record.ExpiresAt) &&
+				entry.scope == observation.scope && entry.observedAt.Equal(observation.observedAt) &&
+				entry.sameCycle(observation.reset) {
+				next[key] = entry
+			}
+			continue
+		}
 		for _, severity := range []wire.UnreadSeverity{wire.UnreadCritical, wire.UnreadWarning} {
 			key.severity = severity
 			previous, known := next[key]
@@ -114,7 +131,7 @@ func (l *unreadLedger) update(now time.Time, observations []unreadObservation) {
 			rand.Read(id[:])
 			record.ID = hex.EncodeToString(id[:])
 		}
-		next[key] = unreadEntry{record: record, reset: anchor, scope: observation.scope}
+		next[key] = unreadEntry{record: record, reset: anchor, scope: observation.scope, observedAt: observation.observedAt}
 	}
 	l.entries = next
 }
@@ -226,13 +243,22 @@ func projectUnread(projection rows.Projection, now time.Time) []unreadObservatio
 			continue
 		}
 		for _, account := range row.Accounts {
-			if account.ValueState != rows.ValueStateCurrent || account.SubscriptionRef == nil ||
+			retained := account.ValueState == rows.ValueStateRetained && account.LastFailure != nil &&
+				rows.Describe(account.LastFailure.Code).State == rows.StateFailed && row.Reason.Code != rows.CodeNotSignedIn
+			if (account.ValueState != rows.ValueStateCurrent && !retained) || account.SubscriptionRef == nil ||
 				!verifiedUnreadSubscription.MatchString(*account.SubscriptionRef) {
 				continue
 			}
 			for _, window := range account.Windows {
-				if !window.Current || window.ValidUntil == nil || !now.Before(*window.ValidUntil) || window.RemainingPercent == nil ||
+				if window.RemainingPercent == nil || (!retained && (!window.Current || window.ValidUntil == nil || !now.Before(*window.ValidUntil))) ||
 					len(window.ID) == 0 || len(window.ID) > 128 {
+					continue
+				}
+				deadline := window.DisplayUntil
+				if deadline == nil {
+					deadline = window.ValidUntil
+				}
+				if deadline == nil || !now.Before(*deadline) || retained && (window.ObservedAt == nil || window.ObservedAt.After(now)) {
 					continue
 				}
 				remaining := *window.RemainingPercent
@@ -240,7 +266,7 @@ func projectUnread(projection rows.Projection, now time.Time) []unreadObservatio
 				if math.IsNaN(remaining) || remaining < 0 || remaining > 100 || (remaining == 0 && full) {
 					continue
 				}
-				expires := *window.ValidUntil
+				expires := *deadline
 				if window.ResetsAt != nil && window.ResetsAt.Before(expires) {
 					expires = *window.ResetsAt
 				}
@@ -248,7 +274,10 @@ func projectUnread(projection rows.Projection, now time.Time) []unreadObservatio
 					continue
 				}
 				// D26 §7.4: only the trusted early run-out of the display object counts (reset known, reading not old).
-				forecastUntil := account.TrustedRunOutUntil(window.ID, now)
+				var forecastUntil *time.Time
+				if !retained {
+					forecastUntil = account.TrustedRunOutUntil(window.ID, now)
+				}
 				var severity wire.UnreadSeverity
 				switch {
 				case remaining <= 25:
@@ -260,10 +289,14 @@ func projectUnread(projection rows.Projection, now time.Time) []unreadObservatio
 					}
 				}
 				observation := unreadObservation{
+					retained:  retained,
 					remaining: remaining,
 					scope:     window.ReadScope,
 					record: wire.UnreadRecord{Source: row.ID, SubscriptionRef: *account.SubscriptionRef,
 						WindowID: window.ID, Severity: severity, ExpiresAt: expires},
+				}
+				if window.ObservedAt != nil {
+					observation.observedAt = *window.ObservedAt
 				}
 				// A paused forecast has no verdict. Require a current, positive
 				// recovery signal before rearming an acknowledged run-out.
@@ -319,6 +352,22 @@ func (s *Server) updateUnreadLocked(view View, now time.Time) bool {
 		s.unread = unreadLedger{}
 	}
 	observations := projectUnread(view.Projection, now)
+	if view.ResetEvents != nil {
+		observations = slices.DeleteFunc(observations, func(o unreadObservation) bool {
+			for _, event := range *view.ResetEvents {
+				if event.RowID != o.record.Source || event.Kind == resetevents.KindResetCredit {
+					continue
+				}
+				for _, arrival := range event.Arrivals {
+					if arrival.SubscriptionRef == o.record.SubscriptionRef && arrival.State == resetevents.Arrived &&
+						arrival.ArrivedAt != nil && !arrival.ArrivedAt.After(now) && arrival.ArrivedAt.After(o.observedAt) {
+						return true
+					}
+				}
+			}
+			return false
+		})
+	}
 	err := s.unread.change(view, func(ledger *unreadLedger) { ledger.update(now, observations) })
 	if err != nil {
 		return false
