@@ -219,7 +219,7 @@ func (b *builder) verdict(timeline []rows.QuotaDisplay) rows.QuotaDisplay {
 
 func (b *builder) facts(m member) member {
 	plan := m.plan()
-	m.countOnly = len(plan) == 0 && slices.ContainsFunc(m.account.Windows, func(w rows.Window) bool {
+	m.countOnly = m.known() && !m.api() && len(plan) == 0 && slices.ContainsFunc(m.account.Windows, func(w rows.Window) bool {
 		return mcpCount(w) && m.display(&w) != nil
 	})
 	for _, w := range plan {

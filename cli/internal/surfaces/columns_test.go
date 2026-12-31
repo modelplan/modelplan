@@ -211,6 +211,20 @@ func TestMCPCallsLeftAreOnNeitherSurface(t *testing.T) {
 	}
 }
 
+func TestFailedSignInWithOnlyAnMCPCountIsNotCalm(t *testing.T) {
+	count := plan("zai", mcp(5, 9*day))
+	count.failed = "login_expired"
+	s := at(project(count), now)
+	if s.Glance.Sentence != text("现在都读不到", "Nothing can be read now") {
+		t.Errorf("Glance = %+v", s.Glance.Sentence)
+	}
+	for _, row := range []wire.SurfaceRow{s.Glance.Rows[0], s.Widget.Rows[0]} {
+		if row.Mark != wire.SurfaceMarkQuestion || !strings.Contains(row.Spoken.EN, "Sign-in expired") {
+			t.Errorf("missing question or cause: %+v", row)
+		}
+	}
+}
+
 func TestExpiredMCPCountAloneWarnsOnBothSurfaces(t *testing.T) {
 	count := plan("zai", mcp(40, 9*day))
 	count.age = hour + time.Minute
