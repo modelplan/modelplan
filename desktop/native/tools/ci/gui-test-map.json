@@ -707,6 +707,7 @@
         "app-integration": [
           "ReaderKeyNormalEntryTests",
           "ReaderKeyVaultTests",
+          "TEGeneralSectionTests",
           "TEManagedSubscriptionsTests"
         ]
       }
