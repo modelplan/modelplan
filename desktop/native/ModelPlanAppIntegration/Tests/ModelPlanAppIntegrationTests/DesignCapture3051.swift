@@ -417,6 +417,7 @@ struct WidgetTableRow: Decodable {
         var paused = false
         /// A kept reading as the engine sends it: a stale row, with `failure` on its account.
         var staleRow = false
+        var displayName: [String: String]? = nil
     }
 
     private enum Rows {
@@ -730,6 +731,19 @@ struct WidgetTableRow: Decodable {
                                  value: kept ? "retained" : "none", age: 4_800, failure: code)])
     }
 
+    func statusTooltipRows(at now: Date) throws -> WireRowsSnapshot {
+        try snapshot([
+            Sub(provider: "cursor", windows: [week(43)]),
+            Sub(provider: "codex", windows: [week(72)], displayName: [
+                "en": "North Atlantic Research and Engineering Team",
+                "zh": "北大西洋研究与工程团队的共享订阅"
+            ]),
+            Sub(provider: "claude", windows: [week(64)], state: "stale", value: "retained",
+                age: 4_800, failure: "timeout", staleRow: true),
+            Sub(provider: ReaderKeyProvider.deepseek.rawValue, windows: [], balance: 18.46, currency: "USD")
+        ], at: now)
+    }
+
     private func snapshot(_ subs: [Sub], at date: Date? = nil) throws -> WireRowsSnapshot {
         let wall = date ?? self.wall
         let (root, projection, template) = try captured()
@@ -799,7 +813,7 @@ struct WidgetTableRow: Decodable {
             row.removeValue(forKey: "quotaDisplay"); row.removeValue(forKey: "refreshNotBefore")
             row["id"] = rowID; row["order"] = index + 1
             row["vendorKey"] = try XCTUnwrap(provider["vendorKey"] as? String)
-            row["name"] = ["en": name, "zh": name]; row["consent"] = "allowed"
+            row["name"] = sub.displayName ?? ["en": name, "zh": name]; row["consent"] = "allowed"
             row["surfaces"] = ["dock", "menu", "settings"]; row["state"] = sub.state
             if sub.state == "fresh" {
                 let code = sub.balance == nil ? "ok" : "usage_not_reported"
