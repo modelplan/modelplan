@@ -38,9 +38,12 @@ jobs:
           WORKFLOW_SHA: ${{ github.workflow_sha }}
         shell: bash
         run: |
-          # Read the public script at the workflow commit without contents access.
+          # Read both public scripts at the workflow commit without contents access.
           # Download fully before executing so a failed transfer cannot run partial code.
           curl --fail --silent --show-error --retry 2 \
             "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$WORKFLOW_SHA/scripts/issue-order.mjs" \
             -o "$RUNNER_TEMP/issue-order.mjs"
+          curl --fail --silent --show-error --retry 2 \
+            "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$WORKFLOW_SHA/scripts/approved-target.mjs" \
+            -o "$RUNNER_TEMP/approved-target.mjs"
           node "$RUNNER_TEMP/issue-order.mjs" "$ISSUE_NUMBER" --apply
