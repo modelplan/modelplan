@@ -86,6 +86,20 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture2487Alerts() async throws { try await edgeCaptures("alerts") }
     func testHostedDesignCapture4210Alerts() async throws { try await edgeCaptures("half-read") }
     func testHostedDesignCapture2487Deck() async throws { try await edgeCaptures("deck") }
+    func testHostedDesignCapture4422TourStep4() async throws {
+        let capture = try XCTUnwrap(try HostedDesignCapture())
+        let app = NSApplication.shared
+        app.setActivationPolicy(.regular)
+        let saved = app.appearance
+        defer { app.appearance = saved }
+        for (finish, dark) in [("silver", false), ("black", true)] {
+            app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            for locale in ["en-US", "zh-CN"] {
+                _ = try await edgeDeck(capture, area: "tour-step4", suffix: "\(finish)-\(locale)", locale: locale, dark: dark)
+            }
+        }
+    }
+
     func testHostedDesignCapture4207Range() async throws { try await edgeCaptures("range") }
     func testHostedDesignCapture3857MonthStrip() async throws { try await edgeCaptures("month-strip") }
     func testHostedDesignCapture4319ModelKeys() async throws { try await edgeCaptures("model-keys") }
@@ -703,7 +717,7 @@ extension G1SettingsJourneys {
         let clock = ISO8601DateFormatter().string(from: area == "unsubscribed-counts" ? localNoon : now)
         let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread", "deck-half-read": "alerts-half-read",
                      "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed",
-                     "deck-light": "deck", "range": "deck",
+                     "deck-light": "deck", "range": "deck", "tour-step4": "deck",
                      "unsubscribed-counts": "local-counts-unsubscribed",
                      "keys-no-history-all": "keys-no-history", "keys-no-history-one": "keys-no-history"][area] ?? area
         let quota = area.hasPrefix("kiro-") || area.hasPrefix("parse-") || area == "retired-kept" || area == "option-rejected-kept"
@@ -730,7 +744,7 @@ extension G1SettingsJourneys {
         owner.appearance = .init(theme: dark ? .night : .day, locale: locale == "en-US" ? .en : .zhCN,
                                  profile: .full, reduceMotion: true, showUsedPercent: area == "quota-counted-used",
                                  size: .percent100, skin: dark ? .teBlack : .teSilver,
-                                 teCanUpdate: app.updateService != nil)
+                                 teTour: area == "tour-step4", teCanUpdate: app.updateService != nil)
         owner.hasSubscriptions = { true }
         /// Where the menu-bar icon stands, and with it the opening place under it (`deck-light` alone).
         var icon: CGRect?
@@ -1199,6 +1213,44 @@ extension G1SettingsJourneys {
                 reduceMotion: true, size: .percent100, skin: appearance.skin, teContrast: true))
             XCTAssertTrue(mount.metal.increaseContrast)
             try await photograph("contrast")
+        case "tour-step4":
+            // The tour is on the glass. Send WebKit key events so the page handles its trusted keyboard input.
+            func glassKey(_ code: UInt16, _ characters: String, modifiers: NSEvent.ModifierFlags = []) throws {
+                for type in [NSEvent.EventType.keyDown, .keyUp] {
+                    let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers,
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                        characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+                    if type == .keyDown { web.keyDown(with: event) } else { web.keyUp(with: event) }
+                }
+            }
+
+            XCTAssertTrue(window.makeFirstResponder(web))
+            let guide = "document.querySelector('.te-tour')"
+            try await waitDOM("\(guide)?.dataset.step === '1'")
+            for step in 2...4 {
+                try glassKey(124, "\u{F703}")
+                try await waitDOM("\(guide)?.dataset.step === '\(step)'")
+            }
+            try await g1Wait("native Deck tour step 4") { mount.lastFrame?.tour?.step == 4 }
+            let language = locale == "en-US" ? "en" : "zh-CN"
+            try await waitDOM("document.documentElement.lang === '\(language)'")
+            // The native tour shade deliberately dims the hull, including its lamps.
+            images.append(try await image("tour-step4-2x", hullCovered: true, scale: 2))
+
+            if locale == "zh-CN" {
+                let next = "document.querySelector('.te-tour [data-tour=next]')"
+                _ = try await web.evaluateJavaScript("\(next).focus({ preventScroll: true })")
+                try glassKey(48, "\t", modifiers: .shift)
+                try await waitDOM("document.activeElement !== \(next)")
+                try glassKey(48, "\t")
+                try await waitDOM("""
+                    document.activeElement === \(next) &&
+                    \(next).textContent.includes('下一步') &&
+                    getComputedStyle(\(next)).outlineStyle === 'solid' &&
+                    parseFloat(getComputedStyle(\(next)).outlineWidth) > 0
+                    """)
+                images.append(try await image("tour-step4-next-focus-2x", hullCovered: true, scale: 2))
+            }
         case "deck":
             let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))
             let screen = "document.querySelector('[data-role=te-screen]')"
