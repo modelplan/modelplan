@@ -10,7 +10,7 @@
 // The job runs this after the head's code, which can rewrite this file and PATH: it takes no credential and must not be
 // given one. It reads the public repository with git, not the REST API, whose anonymous limit hosted runners share.
 import { execFileSync } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const READ_MS = 30_000;
@@ -47,4 +47,6 @@ function main(point) {
 }
 
 // The real path, as Node names the module: through a linked folder the check would otherwise do nothing and succeed.
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) main(process.argv[2]);
+// argv[1] need not be a file: run.sh imports pr.mjs, and so this file, from a script on stdin, where it is "-".
+const program = process.argv[1];
+if (program && existsSync(program) && import.meta.url === pathToFileURL(realpathSync(program)).href) main(process.argv[2]);
