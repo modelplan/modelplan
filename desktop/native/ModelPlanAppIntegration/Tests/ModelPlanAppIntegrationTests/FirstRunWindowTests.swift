@@ -24,7 +24,7 @@ import ModelPlanWire
         Scene(name: "looking", focus: nil, engine: .looking, tools: false, shows: ".te-first-note"),
         Scene(name: "keychain", focus: "claude", engine: .ready, tools: true, shows: "[data-first-consent=claude]"),
         Scene(name: "default", focus: nil, engine: .ready, tools: true, shows: "[data-first-row=codex] button"),
-        Scene(name: "not-saved", focus: "codex", engine: .ready, tools: true, shows: "[data-first-consent=codex]"),
+        Scene(name: "not-saved", focus: nil, engine: .ready, tools: true, shows: "[data-first-row=codex] button:enabled"),
         Scene(name: "allowed", focus: nil, engine: .ready, tools: true, shows: "[data-first-action=done]"),
     ]
 
@@ -198,6 +198,15 @@ import ModelPlanWire
                     } else if scene.engine == .ready {
                         entry.controller.receiveAcceptedFacts(try facts(tools: scene.tools))
                     }
+                    if scene.name == "not-saved" {
+                        // The page ignores untrusted DOM clicks. Prepare the refused grant through the
+                        // controller before the host draws its list, using only the synthetic client.
+                        let attempt = await entry.controller.allowQuota(forTool: "codex")
+                        XCTAssertEqual(attempt, .rejected, file)
+                        let grants = await client.grantCount()
+                        XCTAssertEqual(grants, 1, file)
+                        XCTAssertTrue(entry.controller.isQuotaNotSaved("codex"), file)
+                    }
                     let settings = SettingsApplicationCoordinator(store: store, apply: { _ in })
                     await settings.reload()
                     let host = SettingsWindowHost(application: settings, canPresent: { true }, activate: {}, scopeConsentEntry: entry)
@@ -227,13 +236,8 @@ import ModelPlanWire
                     XCTAssertGreaterThan(footer.frame.minY, web.frame.maxY, file)
                     try await wait(for: scene.shows, in: web, file)
                     XCTAssertEqual(footer.stringValue.components(separatedBy: "\n").count, 2, file)
-                    if scene.name == "not-saved" {
-                        _ = try await web.callAsyncJavaScript("document.querySelector('[data-first-action=allow]').click()",
-                                                              arguments: [:], in: nil, contentWorld: .page)
-                        try await wait(for: "[data-first-row=codex] button:enabled", in: web, file)
-                    }
                     if scene.name == "not-saved" || scene.name == "default" {
-                        let status = try await web.callAsyncJavaScript("return document.querySelector('[data-first-row=codex] small').textContent",
+                        let status = try await web.callAsyncJavaScript("return document.querySelector('[data-first-row=codex] small')?.textContent ?? null",
                                                                        arguments: [:], in: nil, contentWorld: .page) as? String
                         let expected = scene.name == "default" ? (english ? "Already read by default · you decide" : "默认已在读 · 由你决定")
                             : (english ? "Not saved · try again" : "没能保存 · 请再试一次")
