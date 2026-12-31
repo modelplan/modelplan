@@ -2,45 +2,17 @@
 package main
 
 import (
-	"context"
 	"math"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 
-	"github.com/modelplan/modelplan/cli/internal/appserver"
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/providerdesc"
-	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/rows"
-	"github.com/modelplan/modelplan/cli/internal/store"
 )
-
-// loadCockpitPublication reads only the verified, local publication cache.
-// Unavailable and unverifiable data have the same absent result; cancellation
-// remains observable to the caller. It does not fetch or write publication data.
-func loadCockpitPublication(ctx context.Context, st *store.Store) (*digest.Digest, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if st == nil {
-		return nil, nil
-	}
-	load := publication.LoadShared // read only (WP-17)
-	if appserver.CockpitPeakCalendarEnabled(ctx) {
-		load = publication.LoadSharedWindows
-	}
-	d, _, err := load(st)
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if err != nil {
-		return nil, nil
-	}
-	return d, nil
-}
 
 // publishedCockpitModel copies public verdicts without calculating a rank,
 // multiplier or recommendation. Missing published values stay unknown.
@@ -76,6 +48,23 @@ func publishedCockpitModel(m digest.Model) (wire.CockpitPublicationModel, bool) 
 			effort.AAScore = &aa
 		}
 		out.Efforts = append(out.Efforts, effort)
+	}
+	// The line and the earlier score are optional: a value outside its bound is left out, never the model.
+	if m.LineageID != "" && validText(m.LineageID, 128, true) {
+		id := m.LineageID
+		out.LineageID = &id
+	}
+	if m.LineageStatus != "" {
+		status := m.LineageStatus
+		out.LineageStatus = &status
+	}
+	if m.DefaultSelected != nil {
+		selected := *m.DefaultSelected
+		out.DefaultSelected = &selected
+	}
+	if e := m.EarlierScore; e != nil && validText(e.Version, 64, true) && (e.Effort == nil || validText(*e.Effort, 64, true)) &&
+		!math.IsNaN(e.Ability) && !math.IsInf(e.Ability, 0) {
+		out.EarlierScore = &wire.CockpitEarlierScore{Version: e.Version, AsOf: e.AsOf, Ability: e.Ability, Effort: e.Effort}
 	}
 	return out, true
 }

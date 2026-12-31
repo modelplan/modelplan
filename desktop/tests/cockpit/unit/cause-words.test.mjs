@@ -16,7 +16,8 @@ const {causes}=JSON.parse(readFileSync(new URL('../../shared/cause-words.json',i
 const quotaStates=JSON.parse(readFileSync(new URL('../../shared/states/quota.json',import.meta.url),'utf8'));
 const expired=quotaStates.find(state=>state.id==='failed-no-valid-reading-must-act');
 function expectedStep(cause,language){
- if(['login_expired','http_401'].includes(cause.code)){
+ // #4290: a 401 that the engine words as a rejected key keeps the engine's step: no sign-in repairs a key.
+ if(cause.code==='login_expired'||cause.code==='http_401'&&cause.text.en==='Sign-in expired'){
   const separator=language==='en'?'; ':'；';
   return expired[language].slice(expired[language].indexOf(separator)+separator.length);
  }
@@ -129,5 +130,27 @@ test('a failed sign-in with only the MCP count keeps its notice, cause and actio
   assert.ok(body.includes(selected.account.lastFailure.text[language]));
   assert.ok(body.includes(selected.account.lastFailure.nextStep[language]));
   assert.match(body,/data-primary data-act="retry"/);
+ }
+});
+
+test('a kept failure that asks nothing adds no availability line beside the MCP count',()=>{
+ const golden=JSON.parse(readFileSync(new URL('../../../../schema/app-cli/surfaces/scenes.json',import.meta.url)));
+ const now=Date.parse(golden.now);
+ const {projection}=structuredClone(golden.scenes.find(scene=>scene.name==='count-only-failed'));
+ const account=projection.rows.find(row=>row.id==='zai').accounts[0];
+ const {code,class:kind,text,nextStep}=causes.find(cause=>cause.code==='network');
+ account.lastFailure={code,class:kind,text,nextStep,action:'refresh',at:account.lastFailure.at};
+ // The engine's verdict for it: the kept reading is only old.
+ for(const verdict of account.quotaDisplay){
+  verdict.state='stale';
+  for(const window of verdict.windows)window.state='stale';
+ }
+ const [selected]=quotaRows({projection,subscriptions:[]},now);
+ assert.ok(selected.display.availabilityNotice);
+ for(const [locale,language] of [['en','en'],['zh-CN','zh']]){
+  const c={appearance:{locale},local:value=>value[language],text:key=>key,shortTime:()=>'09:20',since:()=>''};
+  const body=unread(c,selected,now);
+  assert.ok(body.includes(text[language]),body);
+  assert.ok(!body.includes(language==='zh'?'暂不清楚':selected.display.availabilityNotice.heading.en),body);
  }
 });

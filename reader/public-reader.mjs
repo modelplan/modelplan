@@ -666,22 +666,14 @@ var member = z3.object({
   tags,
   dominatedBy: z3.object({ id: text3, kind: z3.enum(["equivalent", "weaker"]) }).strict().nullable()
 }).strict();
-// Keep the history beside models: released readers allow additive client fields
-// but reject unknown keys inside a model.
-var formerScoreSchema = z3.object({
-  benchmarkVersion: text3,
+// The earlier score sits beside models under a key of its own: released readers allow an unknown client
+// key, reject unknown keys inside a model, and v0.5.100 rejects any other shape under its former-score key.
+var earlierScoreSchema = z3.object({
+  version: text3,
   asOf: isoDay,
-  efforts: z3.array(z3.object({
-    effort: text3,
-    ability: scalar,
-    cost: scalar.nonnegative(),
-    time: scalar.nonnegative()
-  }).strict()).min(1),
-  recommended: text3
-}).strict().refine((score) => {
-  const keys = new Set(score.efforts.map((e) => e.effort));
-  return keys.size === score.efforts.length && keys.has(score.recommended);
-}, { message: "invalid_client_former_score" });
+  ability: scalar,
+  effort: text3.nullable()
+}).strict();
 var clientDigestSchema = z3.object({
   // Additive fields are optional for historical publications. The producer is held
   // exact by the publication replay check.
@@ -708,10 +700,10 @@ var clientDigestSchema = z3.object({
   builtAt: date,
   aliasRevision: text3,
   selectionRevision: text3.optional(),
-  formerScores: z3.unknown().superRefine((raw, ctx) => {
+  earlierScores: z3.unknown().superRefine((raw, ctx) => {
     if (raw !== null && typeof raw === "object" && Object.hasOwn(raw, "__proto__"))
-      ctx.addIssue({ code: "custom", message: "invalid_client_former_score" });
-  }).pipe(z3.record(text3, formerScoreSchema)).optional(),
+      ctx.addIssue({ code: "custom", message: "invalid_client_earlier_score" });
+  }).pipe(z3.record(text3, earlierScoreSchema)).optional(),
   developers: z3.array(
     z3.object({ id: text3, name: text3, color: text3, region: text3.nullable() }).strict()
   ),
@@ -865,8 +857,8 @@ var clientDigestSchema = z3.object({
   if (minor < 7 ? efforts.some((e) => e.abilityBasis === "abilityIndex" || e.abilityWithinModel !== void 0) : efforts.some((e) => e.abilityBasis === "abilityWithinModel" || e.abilityWithinModel === void 0))
     fail("invalid_client_v17_projection");
   const modelIds = new Set(d.models.map((m) => m.id));
-  if (d.formerScores !== void 0 && Object.keys(d.formerScores).some((id3) => !modelIds.has(id3)))
-    fail("invalid_client_former_score");
+  if (d.earlierScores !== void 0 && Object.keys(d.earlierScores).some((id3) => !modelIds.has(id3)))
+    fail("invalid_client_earlier_score");
   if (d.usageTrend !== void 0) {
     const ranks = Object.entries(d.usageTrend.ranks);
     if (ranks.some(([id3, days]) => !modelIds.has(id3) || days.length !== d.usageTrend.days) || new TextEncoder().encode(JSON.stringify(d.usageTrend)).length > USAGE_TREND_LIMIT)

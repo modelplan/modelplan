@@ -145,8 +145,14 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 		if today := hoverSpend(m, b.in.SpentToday, true); today != (rows.Text{}) {
 			c.Conclusion = wordf("今天 %s", "Today %s", today)
 		}
-		if week := hoverSpend(m, b.in.SpentSevenDays, false); week != (rows.Text{}) {
+		week := hoverSpend(m, b.in.SpentSevenDays, false)
+		if week != (rows.Text{}) {
 			c.Basis = wordf("7天 %s", "7 days %s", week)
+		}
+		// Spend alone is no reading of the account, so the header dates nothing (#4318).
+		spent := week != (rows.Text{}) || hoverSpend(m, b.in.SpentToday, true) != (rows.Text{})
+		if spent && m.account.ValueState == rows.ValueStateNone && m.account.Credits == nil {
+			c.HeaderAge = rows.Text{}
 		}
 		if c.Conclusion != text("按量付费，没有额度", "pay as you go") {
 			c.Basis = joined(" · ", c.Basis, text("按量付费，没有额度", "pay as you go"))
@@ -183,6 +189,12 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 			c.Guidance = stepBeside(last, c.Reason)
 			if last.Class != rows.ClassUserMustAct && last.Class != rows.ClassNotApplicable {
 				c.ActionLabel = text("重新读取", "Read again")
+			}
+		} else if slices.ContainsFunc(m.counts(), func(w *rows.Window) bool { return w.MCPRemaining != nil }) {
+			// A call count alone is dated: "Reading available" would deny the line above it (#3278).
+			c.Basis = b.hoverHeaderAge(nil)
+			if b.hoverReadAt(m, w) != nil {
+				c.Basis = b.hoverAge(m, w)
 			}
 		}
 	case m.old():

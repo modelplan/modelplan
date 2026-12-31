@@ -84,8 +84,21 @@ func (kimiAdapter) SelectedRoute(p Paths) string {
 }
 
 func (kimiAdapter) Detect(context.Context) adapterTarget { return adapterTarget{} }
-func (kimiAdapter) DiagnosticRoute() string              { return "none" }
 func (kimiAdapter) Read() *nativeReader                  { return kimiReader }
+
+// The legacy selector chooses the key path even when the selected variable is empty.
+// Use the planner's presence flag so diagnostics never need to read a secret.
+func (a kimiAdapter) DiagnosticRoute(p Paths, keySet bool) string {
+	switch a.SelectedRoute(p) {
+	case routeKimiSavedLogin:
+		return "saved-login"
+	case routeKimiAPIKey:
+		if keySet {
+			return "detected-key"
+		}
+	}
+	return "none"
+}
 
 func (kimiAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
 	return parseKimi(raw, now)

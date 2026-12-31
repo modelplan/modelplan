@@ -30,6 +30,9 @@ on:
       captures:
         description: made or not-made; empty when no capture was asked for or the build did not run to the captures
         value: ${{ jobs.build.outputs.captures }}
+      missing_declaration:
+        description: The capture planner found a missing declaration
+        value: ${{ jobs.build.outputs.missing_declaration }}
       gui:
         description: "#3053: how many GUI classes ran and how many were left out; empty when the build did not reach them"
         value: ${{ jobs.build.outputs.gui }}
@@ -45,6 +48,7 @@ jobs:
     timeout-minutes: ${{ inputs.captures == 'true' && 125 || 90 }}
     outputs:
       captures: ${{ steps.captured.outputs.captures }}
+      missing_declaration: ${{ steps.captures.outputs.missing_declaration }}
       gui: ${{ steps.gui.outputs.line }}
     permissions:
       contents: read
@@ -145,6 +149,9 @@ jobs:
           echo "partition=$partition" >> "$GITHUB_OUTPUT"
           # Bootstrap only: until the change that adds this job is on main, the scripts come from the head.
           [ -f "$trusted/scripts/mac-compile/pr.mjs" ] || git archive "$SHA" -- scripts | tar -x -C "$trusted"
+          # Until main has the head check of #4330, the head's. Only steps that hold no token run it.
+          check=scripts/mac-compile/head.mjs
+          if [ ! -f "$trusted/$check" ] && git cat-file -e "$SHA:$check"; then git archive "$SHA" -- "$check" | tar -x -C "$trusted"; fi
           # Until #3787 lands, only the head has a planner that reads scene files.
           list=desktop/native/tools/ci/design-captures.d
           if git cat-file -e "$MAIN:$list"; then
@@ -237,9 +244,18 @@ jobs:
         run: |
           printf '%s\n' "$PLAN" > "$RUNNER_TEMP/mac-pr-plan.tsv"
           bash "$TRUSTED/scripts/mac-compile/run.sh" "$RUNNER_TEMP/mac-pr-plan.tsv" "$RUNNER_TEMP/mac-pr" "$SHA"
-      # Every step below runs after a good build even when an earlier one failed, so one run reports every part.
-      - name: The integrated Community entry is built and linked (no launching or packaging)
+      # #4330: the build can take an hour, so the head is asked again before the tests and before the captures. Only another
+      # head stops the job: red, "superseded". The same step name as at the start: the gate and doneBy count no such job
+      # as a result (macBuildJob). Every step that tests or captures waits for these two checks.
+      # Neither gets a token: the head's code has run by now and can rewrite the script, PATH and BASH_ENV. The head is read
+      # from the public repository without one.
+      - name: Check that this is still the pull request's head
+        id: tests_head
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: node "$TRUSTED/scripts/mac-compile/head.mjs" tests
+      # Every test step below runs after a good build even when an earlier one failed, so one run reports every part.
+      - name: The integrated Community entry is built and linked (no launching or packaging)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
         run: |
           set -euo pipefail
           bin="$HEADLESS_SCRATCH/debug"
@@ -247,12 +263,12 @@ jobs:
           test -x "$bin/ModelPlanCommunityApp" || { echo "::error::ModelPlanCommunityApp was not linked in $bin"; exit 1; }
           ls -l "$bin/ModelPlanCommunityApp"
       - name: Native test partition rules
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
         env:
           ROCKET_FROZEN_BASE_REF: ${{ steps.merge.outputs.main }}
         run: python3 desktop/native/tools/ci/native_test_partition.py check
       - name: App integration tests, headless leg (classes in native-test-partition.json; no window server)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
         timeout-minutes: 30
         env:
           ROCKET_FROZEN_BASE_REF: ${{ steps.merge.outputs.main }}
@@ -276,7 +292,7 @@ jobs:
       # ends by itself within 5 minutes and names what did not fit; the limit here is only for a script that does not.
       - name: App integration tests, GUI classes that name a changed type
         id: gui
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
         timeout-minutes: 7
         env:
           BASE: ${{ steps.base.outputs.base }}
@@ -290,25 +306,25 @@ jobs:
           unset GH_TOKEN
           bash desktop/native/tools/ci/pr-gui-classes.sh
       - name: Field bridge protocol checks (synthetic page adapter)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
         run: node --test desktop/native/ModelPlanField/WebTests/field-bridge.test.mjs
       - name: Dock logic unit checks
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
         run: swift run --package-path desktop/native --scratch-path "$HEADLESS_SCRATCH" --skip-build ModelPlanDockLogicChecks
       - name: Native contract suite
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
         run: swift run --package-path desktop/native --scratch-path "$HEADLESS_SCRATCH" --skip-build ModelPlanContractChecks
       - name: Frozen CLI desktop contract v1 goldens
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
         run: swift run --package-path desktop/native --scratch-path "$HEADLESS_SCRATCH" --skip-build ModelPlanContractV1Checks "$GITHUB_WORKSPACE/testdata/contract-v1"
       - name: Common-run-loop deadline check
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
         run: swift run --package-path desktop/native --scratch-path "$HEADLESS_SCRATCH" --skip-build ModelPlanRunLoopChecks
       - name: Synthetic fixture integrity
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
         run: python3 desktop/native/tools/check-fixture-manifests.py
       - name: Tests of the touched packages (Deck light v1)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
         timeout-minutes: 45
         env:
           PHASE: test
@@ -320,10 +336,14 @@ jobs:
           PACKAGE_MINUTES: "45"
         run: bash "$TRUSTED/scripts/mac-compile/run.sh" "$RUNNER_TEMP/mac-pr-plan.tsv" "$RUNNER_TEMP/mac-pr" "$SHA"
 
+      - name: Check that this is still the pull request's head
+        id: captures_head
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.captures.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
+        run: node "$TRUSTED/scripts/mac-compile/head.mjs" captures
       # Design captures are a report with their own time limits (docs/design-captures.md).
       - name: Capture the declared scenarios
         id: capture
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.captures.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.captures.outcome == 'success' && steps.tests_head.outcome != 'failure' && steps.captures_head.outcome != 'failure' }}
         continue-on-error: true
         timeout-minutes: 23
         env:
@@ -352,7 +372,9 @@ jobs:
             local tests=desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests
             git checkout -q "$MERGED" -- "$tests" && git clean -fdq -- "$tests" || return 1
             while IFS= read -r file; do
-              cp "$SCENES/$file" "$tests/$(basename "$file")" || return 1
+              # Require the head's file, but compile its merged contents, including main's edits.
+              [ -f "$SCENES/$file" ] || return 1
+              git show "$MERGED:$file" > "$tests/$(basename "$file")" || return 1
             done < <(jq -r '.harnessFiles[]' <<< "$s")
           }
           built=
@@ -365,7 +387,7 @@ jobs:
             staged="$RUNNER_TEMP/design-captures-passed/$id"
             coverage=none
             mkdir -p "$MODELPLAN_DESIGN_CAPTURE_OUT" || { fail "cannot create output directory"; continue; }
-            # Every scenario starts from the PR's own test target, then gets its harness files.
+            # Every scenario starts from the merged test target, then gets its harness files.
             prepare || { fail "cannot prepare the test target"; continue; }
             if [ "$(jq -r .npmBuild <<< "$s")" = true ] && [ -z "$built" ]; then
               built=failed

@@ -9,7 +9,8 @@ import { teModelWords } from '../../strings/te/models.js';
 import { consentSources, consentTool, pendingTools } from './overlays/consent.js';
 import { PAGE_SIZE, type ModelKey } from './quota.js';
 import { gapStart } from './pages/quota.js';
-import { keepsCurrentPreview, moveForm, snapshotGlass, wipePage } from './screen.js';
+import { snapshotGlass, wipePage } from './page-wipe.js';
+import { keepsCurrentPreview, moveForm } from './screen.js';
 import { after, focusElement } from './state.js';
 import { scrollWhere } from './where.js';
 import { chartControl, clearNavigation, followRow, rowKey, wireRows } from './navigation.js';
@@ -32,6 +33,38 @@ function crossesKnobCentre(from: KnobPoint, to: KnobPoint) {
 
 const navigationKeys = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', ' ', 'Enter']);
 
+// Keep an empty batch while the Deck closes so repaints cannot capture later arrivals.
+function acknowledgeAlerts(c: TE) {
+  if (!c.alerts) return;
+  if (c.openedAlertIDs?.length) c.heldAlertIDs = c.openedAlertIDs;
+  c.openedAlertIDs = [];
+  if (c.active) reportAlerts(c);
+}
+
+/** Sends the held batch once. The bridge and the host refuse it from a Deck that is not key, so it waits for that. */
+export function reportAlerts(c: TE) {
+  const ids = c.heldAlertIDs;
+  c.heldAlertIDs = null;
+  if (!ids) return;
+  const records = ids.filter(id => id.length === 32);
+  if (records.length) c.actions.acknowledgeUnread(records);
+  const offer = c.appearance.teUpdateReminder;
+  if (offer && !c.appearance.teUpdateRead && ids.includes(offer)) c.actions.action('teAcknowledgeUpdate', offer);
+}
+
+/** The user's own press ends the list: its opening batch is read. */
+export function closeAlerts(c: TE) {
+  acknowledgeAlerts(c);
+  c.alerts = c.alertsLeaving = false;
+  c.openedAlertIDs = null;
+}
+
+/** A clear ends the list: nothing is read, and a batch still waiting is forgotten. */
+export function dropAlerts(c: TE) {
+  c.alerts = c.alertsLeaving = false;
+  c.openedAlertIDs = c.heldAlertIDs = null;
+}
+
 export function select(c: TE, index: number) {
   // Every scope change ends a held knob gesture first, whichever key or action asked for it.
   c.endKnobDrag?.();
@@ -47,7 +80,7 @@ export function select(c: TE, index: number) {
   if (row.consent) { c.act('consent-review:' + row.row.id); return; }
   c.scope = row.id;
   if (c.root.dataset.tourStep === undefined) c.actions.action('scopeSelect', c.scope);
-  c.preview = null; c.more = false; c.alerts = false; resetTape(c);
+  c.preview = null; c.more = false; closeAlerts(c); resetTape(c);
   c.refresh();
 }
 export const dialModel = (c: TE) => c.models.find(entry => entry.model.id === c.modelID);
@@ -65,7 +98,7 @@ function previewEffort(c: TE, key: ModelKey | undefined, effort: string) {
   if (c.preview && !c.hardware && !document.activeElement?.closest('[data-role=te-detent-key]')) {
     focusElement(c, c.get('te-dial'));
   }
-  c.alerts = false; c.more = false;
+  closeAlerts(c); c.more = false;
   c.refresh();
 }
 
@@ -95,7 +128,7 @@ export function allowsAction(c: TE, action: string | undefined, button?: HTMLEle
   }
   return !owner || owner === 'alerts' &&
     (action === 'member' || action === 'read-update' ||
-      action === 'alerts' || action === 'reminder-retry' || action === 'reminder-settings' ||
+      action === 'alerts' || action === 'close' || action === 'reminder-retry' || action === 'reminder-settings' ||
       action !== undefined &&
         (/^(?:[0-3]|all|next|page[0-3]|model3|quota-gap|chart-more|chart-model:\d+)$/.test(action) ||
           action.startsWith('consent-review:') || action.startsWith('consent-disclosure:')));
@@ -128,7 +161,11 @@ export function act(c: TE, action: string, button?: HTMLElement) {
   const disclosure = action.startsWith('consent-disclosure:');
   const previousPage = c.screenPage, previousScope = c.scope, previousRange = c.range, previousWireframe = c.pages.models.wireframe;
   if (action === 'close') {
-    if (c.root.dataset.tourStep === undefined) moveForm(c, false);
+    if (c.root.dataset.tourStep === undefined) {
+      acknowledgeAlerts(c);
+      c.alertsLeaving = c.alerts;
+      moveForm(c, false);
+    }
     return;
   }
   const turnPage = action === 'next' || action === 'previous';
@@ -138,7 +175,7 @@ export function act(c: TE, action: string, button?: HTMLElement) {
     if (turnPage) c.gap = null; else resetTape(c);
     c.scope = 'all';
     if (c.root.dataset.tourStep === undefined) c.actions.action('scopeSelect', 'all');
-    c.preview = null; c.more = false; c.alerts = false;
+    c.preview = null; c.more = false; closeAlerts(c);
     if (turnPage) {
       const count = c.rows.every(row => row.consent) ? pendingTools(c).length : c.rows.length;
       const pages = Math.max(1, Math.ceil(count / PAGE_SIZE));
@@ -153,7 +190,7 @@ export function act(c: TE, action: string, button?: HTMLElement) {
     if (c.screenPage === 3 && action === 'page3') c.pages.models.onReselect();
       else c.pages.models.onLeave();
     c.screenPage = Number(action.slice(-1));
-    resetTape(c); c.preview = null; c.more = false; c.alerts = false;
+    resetTape(c); c.preview = null; c.more = false; closeAlerts(c);
     if (action === 'page1' && button?.dataset.role === 'quota-home-single-usage') {
       const range = button.dataset.range;
       if (range === 'today' || range === '7d') {
@@ -162,16 +199,12 @@ export function act(c: TE, action: string, button?: HTMLElement) {
       }
     }
   } else if (action === 'alerts') {
-    if (c.alerts) {
-      const ids = c.openedAlertIDs ?? [];
-      const records = ids.filter(id => id.length === 32);
-      if (records.length) c.actions.acknowledgeUnread(records);
-      const offer = c.appearance.teUpdateReminder;
-      if (offer && !c.appearance.teUpdateRead && ids.includes(offer)) c.actions.action('teAcknowledgeUpdate', offer);
-    } else {
+    if (c.alerts) closeAlerts(c);
+    else {
+      c.alerts = true;
       c.alertsOpener = button?.tagName === 'BUTTON' ? button as HTMLButtonElement : c.get<HTMLButtonElement>('te-alert');
     }
-    c.alerts = !c.alerts; c.preview = null; c.more = false;
+    c.preview = null; c.more = false;
   }
   else if (action === 'read-update' && c.alerts && c.appearance.teUpdateReminder && !c.appearance.teUpdateRead) {
     c.actions.action('teAcknowledgeUpdate', c.appearance.teUpdateReminder);
@@ -181,7 +214,7 @@ export function act(c: TE, action: string, button?: HTMLElement) {
   else if (action === 'dial') c.preview = null;
   else if (c.alerts && (action === 'reminder-retry' || action === 'reminder-settings')) {
     const intent = action === 'reminder-retry' ? 'retryReadings' : 'openSettingsSubscriptions';
-    c.alerts = false;
+    closeAlerts(c);
     c.refresh();
     c.actions.action(intent);
     return;
@@ -209,7 +242,7 @@ export function act(c: TE, action: string, button?: HTMLElement) {
     c.consentFromKey = disclosure;
     // Entering a disclosure puts focus on its heading below.
     c.alertsOpener = undefined;
-    resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = '';
+    resetTape(c); c.preview = null; c.more = false; closeAlerts(c); c.modelID = '';
   }
   else if (action === 'history-consent') {
     const tool = selected?.row.id;
@@ -242,18 +275,18 @@ export function act(c: TE, action: string, button?: HTMLElement) {
     const window = row?.windows.find(item => item.wire.id === button.dataset.gapWindow);
     if (!row || !window || gapStart(window, row, c.model?.now ?? Date.now()) === null || c.screenPage !== 0) return;
     c.gap = c.gap?.row === row.id && c.gap.window === window.wire.id ? null : { row: row.id, window: window.wire.id };
-    c.alerts = false; c.preview = null; c.more = false;
+    closeAlerts(c); c.preview = null; c.more = false;
   }
   else if (action === 'update' && c.appearance.teCanUpdate) c.actions.action('teCheckUpdates');
   else if (action === 'retry' && selected) c.actions.action('refreshMember', selected.id);
   else if (action === 'chart-more' && c.screenPage === 3) {
     c.more = c.more === 'chart' ? false : 'chart';
-    c.preview = null; c.alerts = false;
+    c.preview = null; closeAlerts(c);
   }
   else if (action === 'model3' && c.models.length > 3) {
     c.more = c.screenPage !== 3 || !c.more;
     if (c.screenPage !== 3) c.pages.models.onLeave();
-    c.screenPage = 3; c.preview = null; c.alerts = false; resetTape(c);
+    c.screenPage = 3; c.preview = null; closeAlerts(c); resetTape(c);
   }
   else if (action.startsWith('chart-model:') || action === 'chart-all') {
     const entry = action === 'chart-all' ? undefined : c.chartModels[Number(action.slice('chart-model:'.length))];
@@ -262,7 +295,7 @@ export function act(c: TE, action: string, button?: HTMLElement) {
     if (entry || leave) {
       c.allModels3D = leave;
       c.modelID = c.pickedModelID = leave ? '' : entry!.model.id;
-      c.alerts = false; c.more = false; c.preview = null;
+      closeAlerts(c); c.more = false; c.preview = null;
     }
   }
   else if (/^model[0-2]$/.test(action) || action.startsWith('extra:')) {
@@ -329,7 +362,7 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
   const leavesAlerts = !event.altKey && (event.metaKey ? /^[1-4]$/ : /^[0-4]$/).test(event.key);
   if (owner === 'alerts' && !leavesAlerts) {
     const key = event.key.toLowerCase();
-    if (event.metaKey && key === 'w') moveForm(c, false);
+    if (event.metaKey && key === 'w') c.act('close');
     else if (key === 'tab' && !event.metaKey && !event.altKey) {
       const stops = [...c.lower.querySelectorAll<HTMLButtonElement>('.te-reminder-action:not(:disabled)')];
       if (!c.hardware) stops.push(c.get<HTMLButtonElement>('te-alert'));
@@ -339,10 +372,8 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
       stops[next]?.focus({ preventScroll: true });
     }
     else if (!event.metaKey && !event.altKey && !event.repeat && key === 'l') c.act('alerts');
-    else if (!event.metaKey && key === 'escape') {
-      c.alerts = false;
-      c.refresh();
-    } else if (event.metaKey || key !== 'enter' && key !== ' ') return;
+    else if (!event.metaKey && key === 'escape') c.act('alerts');
+    else if (event.metaKey || key !== 'enter' && key !== ' ') return;
     else if (!(target instanceof HTMLButtonElement) && !event.repeat && key === 'enter') {
       const primary = c.lower.querySelector<HTMLButtonElement>('.te-reminder-action');
       if (primary?.dataset.act) c.act(primary.dataset.act);
@@ -372,7 +403,6 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
   if (key === 'escape') {
     if (c.preview) c.preview = null;
     else if (c.gap) c.gap = null;
-    else if (c.alerts) c.alerts = false;
     else if (c.tapeOffset || c.tapeHover !== null) resetTape(c, true);
     else if (c.scope.startsWith('consent:')) { c.act('all'); event.preventDefault(); return; }
     else if (c.more) c.more = false;
@@ -600,9 +630,12 @@ export function wireInput(c: TE) {
   }, { signal, passive: false });
   let chartPress: { pointer: number; x: number; y: number; moved: boolean } | undefined;
   c.top.addEventListener('pointerdown', event => {
-    if (event.target instanceof Element && event.target.closest('svg[data-view=wireframe]')) {
-      chartPress = { pointer: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
-    }
+    // Every new press starts a new record (#4159): a drag let go below the top of the glass gets no click that ends it.
+    chartPress = event.target instanceof Element && event.target.closest('svg[data-view=wireframe]') ?
+      { pointer: event.pointerId, x: event.clientX, y: event.clientY, moved: false } : undefined;
+  }, { signal });
+  c.root.addEventListener('pointercancel', event => {
+    if (chartPress?.pointer === event.pointerId) chartPress = undefined;
   }, { signal });
   c.root.addEventListener('pointermove', event => {
     if (chartPress?.pointer === event.pointerId && Math.hypot(event.clientX - chartPress.x, event.clientY - chartPress.y) >= knob.dragStartPt) {

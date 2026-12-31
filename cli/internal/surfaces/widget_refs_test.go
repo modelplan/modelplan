@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -110,6 +111,9 @@ func TestAccountResetCardWording(t *testing.T) {
 func widgetScenes(t *testing.T) map[string]scene {
 	t.Helper()
 	scenes := goldenScenes(t)
+	kept := project(sub{tool: "deepseek", balance: ptr(12.5), age: read0920, failed: string(rows.CodeHTTP401)})
+	kept.Rows[0].Accounts[0].Credits.Currency = "CNY"
+	scenes["wallet_kept"] = scene{Name: "wallet_kept", Projection: kept, Surfaces: at(kept, now)}
 	p := project(sub{tool: "codex", plan: "pro", windows: []rows.WindowInput{week(80, 100*hour)}})
 	event := announcedReset("codex", hour)
 	event.Schedule = &rows.ResetSchedule{Precision: "window", From: now.Add(-hour), Through: now.Add(hour)}
@@ -120,6 +124,15 @@ func widgetScenes(t *testing.T) map[string]scene {
 		s := arrivedResetScene(status)
 		scenes[s.Name] = s
 	}
+
+	// The native top key shows the requested time. The engine supplies both tiles for that instant.
+	held := project(
+		sub{tool: "codex", plan: "pro", windows: []rows.WindowInput{runsOut(week(60, 100*hour), 3*hour)}},
+		sub{tool: "claude", plan: "max", age: 45 * time.Minute, windows: []rows.WindowInput{week(60, 30*time.Minute)}},
+	)
+	scenes["held_preview"] = scene{Name: "held_preview", Projection: held, Surfaces: at(held, now, func(in *Input) {
+		in.Params.At = ptr(now.Add(hour))
+	})}
 	return scenes
 }
 
@@ -286,6 +299,11 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 		"tile-prepaid": {tile("the wallet amount and word alone", func(r wire.SurfaceRow) bool {
 			return r.Tile == wire.SurfaceTileAmount && r.Value == same("$18.46") && r.Detail == text("余额", "Balance") && r.Bar == nil && r.Reset == nil
 		})},
+		"tile-prepaid-old": {card("a kept wallet with the cause and last good reading", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
+			return r.Tile == wire.SurfaceTileKept && r.Value == same("¥12.50") && r.Label == text("旧", "old") &&
+				r.Emphasis == wire.SurfaceEmphasisNone && r.NeedsUser && r.Mark == wire.SurfaceMarkQuestion &&
+				r.Bar == nil && r.Reset == nil && r.RunningUntil == nil && c.Cause != (rows.Text{}) && c.LastOK != (rows.Text{})
+		})},
 		"tile-monthly-only": {tile("a monthly quota", func(r wire.SurfaceRow) bool { return fresh(r) && r.Label == text("月", "mo") && r.Reset != nil })},
 		"tile-peak": {tile("a peak over a partially lit bar", func(r wire.SurfaceRow) bool {
 			return fresh(r) && r.Peak && r.Bar.Lit < 12 && r.Bar.Lit > 0 && r.Card != nil && r.Card.PeakUntil != nil
@@ -297,6 +315,18 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 		"tile-running":     {tile("the lamp on a fresh tile", func(r wire.SurfaceRow) bool { return fresh(r) && r.RunningUntil != nil && r.RunningUntil.After(now) })},
 		"tile-orange-line": {tile("the subscription to select", func(r wire.SurfaceRow) bool { return fresh(r) && r.Card != nil })},
 		"key-unread":       {unread},
+		"key-held-preview": {
+			tile("the fresh weekly tile projected to 40% after one hour", func(r wire.SurfaceRow) bool {
+				return fresh(r) && r.Label == text("周", "wk") && r.Value == same("40") && r.Bar.Lit == 5
+			}),
+			fact("the old tile unchanged from now", func(s scene) bool {
+				live := at(s.Projection, now).Widget.Rows
+				return slices.ContainsFunc(s.Surfaces.Widget.Rows, func(r wire.SurfaceRow) bool {
+					return r.Tile == wire.SurfaceTileKept && r.Label == text("旧", "old") && r.Value == same("60") &&
+						slices.ContainsFunc(live, func(current wire.SurfaceRow) bool { return reflect.DeepEqual(r, current) })
+				})
+			}),
+		},
 		"widget-one": {fact("one subscription", func(s scene) bool {
 			return len(s.Surfaces.Widget.Rows) == 1 && s.Surfaces.Widget.Rows[0].Kind == wire.SurfaceRowSubscription
 		})},

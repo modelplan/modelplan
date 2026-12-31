@@ -5825,8 +5825,8 @@
         "zh": "GLM 密钥被拒绝"
       },
       "guidance": {
-        "en": "Check the GLM API key in Settings",
-        "zh": "请在设置中检查 GLM API 密钥"
+        "en": "Check the GLM API key and region",
+        "zh": "请检查 GLM API 密钥和区域"
       },
       "actionLabel": {
         "en": "",
@@ -5864,8 +5864,8 @@
         "zh": ""
       },
       "menuLine": {
-        "en": "ZCode / GLM · GLM key rejected · Check the GLM API key in Settings",
-        "zh": "ZCode / GLM · GLM 密钥被拒绝 · 请在设置中检查 GLM API 密钥"
+        "en": "ZCode / GLM · GLM key rejected · Check the GLM API key and region",
+        "zh": "ZCode / GLM · GLM 密钥被拒绝 · 请检查 GLM API 密钥和区域"
       },
       "name": {
         "en": "Codex",
@@ -5885,8 +5885,103 @@
         "zh": "GLM 密钥被拒绝"
       },
       "nextStep": {
-        "en": "Check the GLM API key in Settings",
-        "zh": "请在设置中检查 GLM API 密钥"
+        "en": "Check the GLM API key and region",
+        "zh": "请检查 GLM API 密钥和区域"
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
+    "bare:cause:http_401:Key rejected": {
+      "headerAge": {
+        "en": "",
+        "zh": ""
+      },
+      "heldNote": {
+        "en": "Last known reading",
+        "zh": "上次读数"
+      },
+      "readingState": "error",
+      "reason": {
+        "en": "Key rejected",
+        "zh": "密钥被拒绝"
+      },
+      "guidance": {
+        "en": "Check the OpenCode Go API key",
+        "zh": "请检查 OpenCode Go 的 API 密钥"
+      },
+      "actionLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "keptReason": {
+        "en": "Key rejected",
+        "zh": "密钥被拒绝"
+      },
+      "legendQuota": {
+        "en": "",
+        "zh": ""
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": true,
+      "dimmedHeadline": false,
+      "wrapBasis": true,
+      "heldMenuLine": {
+        "en": "OpenCode Go · Last reading",
+        "zh": "OpenCode Go · 上次读数"
+      },
+      "conclusion": {
+        "en": "? Key rejected",
+        "zh": "? 密钥被拒绝"
+      },
+      "basis": {
+        "en": "",
+        "zh": ""
+      },
+      "menuLine": {
+        "en": "OpenCode Go · Key rejected · Check the OpenCode Go API key",
+        "zh": "OpenCode Go · 密钥被拒绝 · 请检查 OpenCode Go 的 API 密钥"
+      },
+      "name": {
+        "en": "Codex",
+        "zh": "Codex"
+      },
+      "plan": {
+        "en": "",
+        "zh": ""
+      },
+      "windows": [],
+      "lastOk": {
+        "en": "",
+        "zh": ""
+      },
+      "cause": {
+        "en": "Key rejected",
+        "zh": "密钥被拒绝"
+      },
+      "nextStep": {
+        "en": "Check the OpenCode Go API key",
+        "zh": "请检查 OpenCode Go 的 API 密钥"
       },
       "today": {
         "en": "",
@@ -6457,6 +6552,101 @@
       "nextStep": {
         "en": "",
         "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
+    "bare:cause:key_save_unconfirmed:Key save not confirmed": {
+      "headerAge": {
+        "en": "",
+        "zh": ""
+      },
+      "heldNote": {
+        "en": "Last known reading",
+        "zh": "上次读数"
+      },
+      "readingState": "error",
+      "reason": {
+        "en": "Key save not confirmed",
+        "zh": "密钥保存未确认"
+      },
+      "guidance": {
+        "en": "Remove both keys in Settings, then paste your key again",
+        "zh": "在设置中移除两个密钥，再重新粘贴"
+      },
+      "actionLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "keptReason": {
+        "en": "Key save not confirmed",
+        "zh": "密钥保存未确认"
+      },
+      "legendQuota": {
+        "en": "",
+        "zh": ""
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": true,
+      "dimmedHeadline": false,
+      "wrapBasis": true,
+      "heldMenuLine": {
+        "en": "Claude Code · Last reading",
+        "zh": "Claude Code · 上次读数"
+      },
+      "conclusion": {
+        "en": "? Key save not confirmed",
+        "zh": "? 密钥保存未确认"
+      },
+      "basis": {
+        "en": "",
+        "zh": ""
+      },
+      "menuLine": {
+        "en": "Claude Code · Key save not confirmed · Remove both keys in Settings, then paste your key again",
+        "zh": "Claude Code · 密钥保存未确认 · 在设置中移除两个密钥，再重新粘贴"
+      },
+      "name": {
+        "en": "Codex",
+        "zh": "Codex"
+      },
+      "plan": {
+        "en": "",
+        "zh": ""
+      },
+      "windows": [],
+      "lastOk": {
+        "en": "",
+        "zh": ""
+      },
+      "cause": {
+        "en": "Key save not confirmed",
+        "zh": "密钥保存未确认"
+      },
+      "nextStep": {
+        "en": "Remove both keys in Settings, then paste your key again",
+        "zh": "在设置中移除两个密钥，再重新粘贴"
       },
       "today": {
         "en": "",
@@ -12288,8 +12478,8 @@
         "zh": "GLM 密钥被拒绝"
       },
       "guidance": {
-        "en": "Check the GLM API key in Settings",
-        "zh": "请在设置中检查 GLM API 密钥"
+        "en": "Check the GLM API key and region",
+        "zh": "请检查 GLM API 密钥和区域"
       },
       "actionLabel": {
         "en": "Read again",
@@ -12327,8 +12517,8 @@
         "zh": ""
       },
       "menuLine": {
-        "en": "ZCode / GLM · 34% · GLM key rejected · Check the GLM API key in Settings",
-        "zh": "ZCode / GLM · 34% · GLM 密钥被拒绝 · 请在设置中检查 GLM API 密钥"
+        "en": "ZCode / GLM · 34% · GLM key rejected · Check the GLM API key and region",
+        "zh": "ZCode / GLM · 34% · GLM 密钥被拒绝 · 请检查 GLM API 密钥和区域"
       },
       "mainWindowId": "weekly:604800:main:main",
       "name": {
@@ -12409,8 +12599,164 @@
         "zh": "GLM 密钥被拒绝"
       },
       "nextStep": {
-        "en": "Check the GLM API key in Settings",
-        "zh": "请在设置中检查 GLM API 密钥"
+        "en": "Check the GLM API key and region",
+        "zh": "请检查 GLM API 密钥和区域"
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
+    "cause:http_401:Key rejected": {
+      "headerAge": {
+        "en": "",
+        "zh": ""
+      },
+      "heldNote": {
+        "en": "Last known reading",
+        "zh": "上次读数"
+      },
+      "readingState": "errorLastGood",
+      "reason": {
+        "en": "Key rejected",
+        "zh": "密钥被拒绝"
+      },
+      "guidance": {
+        "en": "Check the OpenCode Go API key",
+        "zh": "请检查 OpenCode Go 的 API 密钥"
+      },
+      "actionLabel": {
+        "en": "Read again",
+        "zh": "重新读取"
+      },
+      "keptReason": {
+        "en": "Last good reading 2h ago · cause: Key rejected",
+        "zh": "上次成功读取：2 小时前 · 原因：密钥被拒绝"
+      },
+      "legendQuota": {
+        "en": "quota left 34%",
+        "zh": "额度剩 34%"
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": true,
+      "dimmedHeadline": false,
+      "wrapBasis": true,
+      "heldMenuLine": {
+        "en": "OpenCode Go · Last reading · 34%",
+        "zh": "OpenCode Go · 上次读数 · 34%"
+      },
+      "conclusion": {
+        "en": "? Key rejected · last ok yesterday",
+        "zh": "? 密钥被拒绝 · 上次成功 昨天"
+      },
+      "basis": {
+        "en": "",
+        "zh": ""
+      },
+      "menuLine": {
+        "en": "OpenCode Go · 34% · Key rejected · Check the OpenCode Go API key",
+        "zh": "OpenCode Go · 34% · 密钥被拒绝 · 请检查 OpenCode Go 的 API 密钥"
+      },
+      "mainWindowId": "weekly:604800:main:main",
+      "name": {
+        "en": "Codex",
+        "zh": "Codex"
+      },
+      "plan": {
+        "en": "",
+        "zh": ""
+      },
+      "windows": [
+        {
+          "hover": {
+            "age": {
+              "en": "last yesterday",
+              "zh": "上次 昨天"
+            },
+            "name": {
+              "en": "Week",
+              "zh": "周额"
+            },
+            "value": {
+              "en": "34%",
+              "zh": "34%"
+            },
+            "detail": {
+              "en": "in 1d",
+              "zh": "1天后"
+            }
+          },
+          "remainingFraction": 0.34,
+          "windowId": "weekly:604800:main:main",
+          "name": {
+            "en": "Week",
+            "zh": "周"
+          },
+          "value": {
+            "en": "34",
+            "zh": "34"
+          },
+          "unit": {
+            "en": "%",
+            "zh": "%"
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          },
+          "period": {
+            "en": "every 7d",
+            "zh": "每 7 天"
+          },
+          "pace": {
+            "en": "",
+            "zh": ""
+          },
+          "paceBasis": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "none",
+          "bar": {
+            "lit": 5
+          },
+          "tooltip": {
+            "en": "last ok 11/15 23:00",
+            "zh": "上次成功 11/15 23:00"
+          }
+        }
+      ],
+      "lastOk": {
+        "en": "last ok yesterday",
+        "zh": "上次成功 昨天"
+      },
+      "cause": {
+        "en": "Key rejected",
+        "zh": "密钥被拒绝"
+      },
+      "nextStep": {
+        "en": "Check the OpenCode Go API key",
+        "zh": "请检查 OpenCode Go 的 API 密钥"
       },
       "today": {
         "en": "",
@@ -13347,6 +13693,162 @@
       "nextStep": {
         "en": "",
         "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
+    "cause:key_save_unconfirmed:Key save not confirmed": {
+      "headerAge": {
+        "en": "",
+        "zh": ""
+      },
+      "heldNote": {
+        "en": "Last known reading",
+        "zh": "上次读数"
+      },
+      "readingState": "errorLastGood",
+      "reason": {
+        "en": "Key save not confirmed",
+        "zh": "密钥保存未确认"
+      },
+      "guidance": {
+        "en": "Remove both keys in Settings, then paste your key again",
+        "zh": "在设置中移除两个密钥，再重新粘贴"
+      },
+      "actionLabel": {
+        "en": "Read again",
+        "zh": "重新读取"
+      },
+      "keptReason": {
+        "en": "Last good reading 2h ago · cause: Key save not confirmed",
+        "zh": "上次成功读取：2 小时前 · 原因：密钥保存未确认"
+      },
+      "legendQuota": {
+        "en": "quota left 34%",
+        "zh": "额度剩 34%"
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": true,
+      "dimmedHeadline": false,
+      "wrapBasis": true,
+      "heldMenuLine": {
+        "en": "Claude Code · Last reading · 34%",
+        "zh": "Claude Code · 上次读数 · 34%"
+      },
+      "conclusion": {
+        "en": "? Key save not confirmed · last ok yesterday",
+        "zh": "? 密钥保存未确认 · 上次成功 昨天"
+      },
+      "basis": {
+        "en": "",
+        "zh": ""
+      },
+      "menuLine": {
+        "en": "Claude Code · 34% · Key save not confirmed · Remove both keys in Settings, then paste your key again",
+        "zh": "Claude Code · 34% · 密钥保存未确认 · 在设置中移除两个密钥，再重新粘贴"
+      },
+      "mainWindowId": "weekly:604800:main:main",
+      "name": {
+        "en": "Codex",
+        "zh": "Codex"
+      },
+      "plan": {
+        "en": "",
+        "zh": ""
+      },
+      "windows": [
+        {
+          "hover": {
+            "age": {
+              "en": "last yesterday",
+              "zh": "上次 昨天"
+            },
+            "name": {
+              "en": "Week",
+              "zh": "周额"
+            },
+            "value": {
+              "en": "34%",
+              "zh": "34%"
+            },
+            "detail": {
+              "en": "in 1d",
+              "zh": "1天后"
+            }
+          },
+          "remainingFraction": 0.34,
+          "windowId": "weekly:604800:main:main",
+          "name": {
+            "en": "Week",
+            "zh": "周"
+          },
+          "value": {
+            "en": "34",
+            "zh": "34"
+          },
+          "unit": {
+            "en": "%",
+            "zh": "%"
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          },
+          "period": {
+            "en": "every 7d",
+            "zh": "每 7 天"
+          },
+          "pace": {
+            "en": "",
+            "zh": ""
+          },
+          "paceBasis": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "none",
+          "bar": {
+            "lit": 5
+          },
+          "tooltip": {
+            "en": "last ok 11/15 23:00",
+            "zh": "上次成功 11/15 23:00"
+          }
+        }
+      ],
+      "lastOk": {
+        "en": "last ok yesterday",
+        "zh": "上次成功 昨天"
+      },
+      "cause": {
+        "en": "Key save not confirmed",
+        "zh": "密钥保存未确认"
+      },
+      "nextStep": {
+        "en": "Remove both keys in Settings, then paste your key again",
+        "zh": "在设置中移除两个密钥，再重新粘贴"
       },
       "today": {
         "en": "",
@@ -39714,8 +40216,8 @@
     },
     "spent_capture": {
       "headerAge": {
-        "en": "Updated 1 min ago",
-        "zh": "1 分钟前更新"
+        "en": "",
+        "zh": ""
       },
       "heldNote": {
         "en": "",
@@ -39904,8 +40406,8 @@
     },
     "spent_partial": {
       "headerAge": {
-        "en": "Updated 1 min ago",
-        "zh": "1 分钟前更新"
+        "en": "",
+        "zh": ""
       },
       "heldNote": {
         "en": "",
@@ -39999,8 +40501,8 @@
     },
     "spent_today": {
       "headerAge": {
-        "en": "Updated 1 min ago",
-        "zh": "1 分钟前更新"
+        "en": "",
+        "zh": ""
       },
       "heldNote": {
         "en": "",
@@ -80577,8 +81079,8 @@
               },
               "card": {
                 "headerAge": {
-                  "en": "Updated 1 min ago",
-                  "zh": "1 分钟前更新"
+                  "en": "",
+                  "zh": ""
                 },
                 "heldNote": {
                   "en": "",
@@ -80745,8 +81247,8 @@
               "tile": "nothing",
               "peak": false,
               "spoken": {
-                "en": "DeepSeek API, 1, no reading yet",
-                "zh": "DeepSeek API，1，还没有读数"
+                "en": "DeepSeek API, 1, pay as you go",
+                "zh": "DeepSeek API，1，按量付费"
               }
             },
             {
@@ -85400,8 +85902,8 @@
                   "zh": "还没有额度读数"
                 },
                 "basis": {
-                  "en": "Reading available",
-                  "zh": "已读到用量"
+                  "en": "read 1 min ago",
+                  "zh": "1 分钟前读到"
                 },
                 "menuLine": {
                   "en": "ZCode / GLM · Reading available",
@@ -87952,8 +88454,8 @@
                   "zh": "还没有额度读数"
                 },
                 "basis": {
-                  "en": "Reading available",
-                  "zh": "已读到用量"
+                  "en": "read 1 min ago",
+                  "zh": "1 分钟前读到"
                 },
                 "menuLine": {
                   "en": "ZCode / GLM · Reading available",
@@ -141163,8 +141665,8 @@
                   },
                   "action": "open_settings_consent",
                   "nextStep": {
-                    "en": "Replace or remove the key in Settings",
-                    "zh": "在设置中更换或移除密钥"
+                    "en": "Replace the key or region in Settings",
+                    "zh": "在设置中更换密钥或区域"
                   }
                 },
                 "windows": [
@@ -141934,8 +142436,8 @@
                   "zh": "密钥已失效"
                 },
                 "guidance": {
-                  "en": "Replace or remove the key in Settings",
-                  "zh": "在设置中更换或移除密钥"
+                  "en": "Replace the key or region in Settings",
+                  "zh": "在设置中更换密钥或区域"
                 },
                 "actionLabel": {
                   "en": "Read again",
@@ -141973,8 +142475,8 @@
                   "zh": ""
                 },
                 "menuLine": {
-                  "en": "ZCode / GLM · 40% · Key no longer works · Replace or remove the key in Settings",
-                  "zh": "ZCode / GLM · 40% · 密钥已失效 · 在设置中更换或移除密钥"
+                  "en": "ZCode / GLM · 40% · Key no longer works · Replace the key or region in Settings",
+                  "zh": "ZCode / GLM · 40% · 密钥已失效 · 在设置中更换密钥或区域"
                 },
                 "mainWindowId": "weekly:604800:main:main",
                 "name": {
@@ -142055,8 +142557,8 @@
                   "zh": "密钥已失效"
                 },
                 "nextStep": {
-                  "en": "Replace or remove the key in Settings",
-                  "zh": "在设置中更换或移除密钥"
+                  "en": "Replace the key or region in Settings",
+                  "zh": "在设置中更换密钥或区域"
                 },
                 "today": {
                   "en": "",
@@ -142109,8 +142611,8 @@
                   "zh": "读不到 · 上次成功 09:20"
                 },
                 "nextStep": {
-                  "en": "Replace or remove the key in Settings",
-                  "zh": "在设置中更换或移除密钥"
+                  "en": "Replace the key or region in Settings",
+                  "zh": "在设置中更换密钥或区域"
                 }
               },
               "kind": "subscription",
@@ -142471,8 +142973,8 @@
             "nextStep": {
               "action": "open_settings_consent",
               "text": {
-                "en": "Replace or remove the key in Settings",
-                "zh": "在设置中更换或移除密钥"
+                "en": "Replace the key or region in Settings",
+                "zh": "在设置中更换密钥或区域"
               }
             },
             "accounts": [
@@ -142498,8 +143000,8 @@
                   },
                   "action": "open_settings_consent",
                   "nextStep": {
-                    "en": "Replace or remove the key in Settings",
-                    "zh": "在设置中更换或移除密钥"
+                    "en": "Replace the key or region in Settings",
+                    "zh": "在设置中更换密钥或区域"
                   }
                 },
                 "windows": [],
@@ -143159,8 +143661,8 @@
                   "zh": "密钥已失效"
                 },
                 "guidance": {
-                  "en": "Replace or remove the key in Settings",
-                  "zh": "在设置中更换或移除密钥"
+                  "en": "Replace the key or region in Settings",
+                  "zh": "在设置中更换密钥或区域"
                 },
                 "actionLabel": {
                   "en": "",
@@ -143198,8 +143700,8 @@
                   "zh": ""
                 },
                 "menuLine": {
-                  "en": "ZCode / GLM · Key no longer works · Replace or remove the key in Settings",
-                  "zh": "ZCode / GLM · 密钥已失效 · 在设置中更换或移除密钥"
+                  "en": "ZCode / GLM · Key no longer works · Replace the key or region in Settings",
+                  "zh": "ZCode / GLM · 密钥已失效 · 在设置中更换密钥或区域"
                 },
                 "name": {
                   "en": "ZCode / GLM",
@@ -143219,8 +143721,8 @@
                   "zh": "密钥已失效"
                 },
                 "nextStep": {
-                  "en": "Replace or remove the key in Settings",
-                  "zh": "在设置中更换或移除密钥"
+                  "en": "Replace the key or region in Settings",
+                  "zh": "在设置中更换密钥或区域"
                 },
                 "today": {
                   "en": "",
@@ -143273,8 +143775,8 @@
                   "zh": "读不到 · 上次成功 12/12"
                 },
                 "nextStep": {
-                  "en": "Replace or remove the key in Settings",
-                  "zh": "在设置中更换或移除密钥"
+                  "en": "Replace the key or region in Settings",
+                  "zh": "在设置中更换密钥或区域"
                 }
               },
               "kind": "subscription",

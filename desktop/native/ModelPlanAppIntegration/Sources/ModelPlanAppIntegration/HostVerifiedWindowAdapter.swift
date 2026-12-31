@@ -199,6 +199,10 @@ enum HostVerifiedWindowError: Error, Equatable {
                     rows[input.id]?.previewCard = preview
                 }
             }
+            if let subscription = subscriptions[input.id], !subscription.isUnstable,
+               subscription.source == .unavailable || admitted {
+                rows[input.id]?.cardFailure = row.cardFailure
+            }
             rows[input.id]?.expiryTimes = row.expiryTimes.filter { shownIDs.contains($0.key) && $0.value > now }
             // b8-owner-65: an announced official reset is public, like the reset notice above: kept without quota proof.
             rows[input.id]?.officialResets = row.officialResets

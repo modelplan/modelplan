@@ -373,7 +373,8 @@ func TestGlanceTableCauses(t *testing.T) {
 		rows.CodeHTTP403: permission, rows.CodeFileUnreadable: permission, rows.CodeFileLinked: permission,
 		rows.CodeKeychainUnset: keychain, rows.CodeKeychainDenied: keychain, rows.CodeKeychainCanceled: keychain,
 		rows.CodeKeychainNotFound: keychain, rows.CodeKeychainUnavailable: keychain, rows.CodeKeychainConfirmationNeeded: keychain,
-		rows.CodeSavedKeyRefused: text("密钥已失效", "Key no longer works"),
+		rows.CodeSavedKeyRefused:    text("密钥已失效", "Key no longer works"),
+		rows.CodeKeySaveUnconfirmed: text("密钥保存未确认", "Key save not confirmed"),
 	} {
 		if got := cause(failedMember("claude", code)); got != want || rows.Describe(code).Class != rows.ClassUserMustAct {
 			t.Errorf("%s: %+v, want %+v", code, got, want)

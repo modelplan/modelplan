@@ -61,6 +61,29 @@ final class G8ReaderCauseFixtureTests: XCTestCase {
         }
     }
 
+    /// #4290: "Check the key" of a key set outside the app says where that key is set, also when the row is paused and the
+    /// button stands beside "Try again". Sending the press to a help page, or dropping the notice, fails this.
+    @MainActor func testPressingCheckTheKeySaysWhereTheKeyIsSet() throws {
+        for cause in [ReaderCause.words("http_401", tool: "minimax"),
+                      ReaderCause.words("never_read", tool: "minimax", lastCause: "http_401")] {
+            let controller = ScopeConsentController(commands: EngineClientScopeConsentCommands(client: ScopeConsentTestClient(), ready: { true }, makeGrant: { intent in
+                try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic", expectGeneration: 1, consentTextVersion: 17,
+                          allow: intent.allowIDs, deny: intent.denyIDs, forget: intent.forgetIDs)
+            }))
+            let view = SettingsScopeConsentView(controller: controller, language: .english, compactTools: true)
+            let subscription = SettingsSubscription(id: "minimax", name: .init("MiniMax", "MiniMax"), source: .unavailable,
+                                                    cause: cause, tool: "minimax")
+            view.setSubscriptionRows(SubscriptionRowsContext(subscriptions: [subscription], orderedIDs: ["minimax"], hiddenIDs: [], canSave: true))
+            func all(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap { all($0) } }
+            let button = try XCTUnwrap(all(view).compactMap { $0 as? ConnectionButton }.first { $0.title == "Check the key" }, cause.code)
+            XCTAssertTrue(button.isEnabled, cause.code)
+            let said = "Change the key in MINIMAX_CODING_API_KEY, or in the variable you chose instead."
+            XCTAssertFalse(all(view).contains { ($0 as? NSTextField)?.stringValue.contains(said) == true }, cause.code)
+            try XCTUnwrap(button.invoke, "the fix has its production action")()
+            XCTAssertTrue(all(view).contains { ($0 as? NSTextField)?.stringValue.contains(said) == true }, cause.code)
+        }
+    }
+
     /// macrevb-1407-2 ruling, through the production path: the Settings window's Antigravity row shows "Restart Antigravity";
     /// pressing that row's own button (the action the view runs for `.restartTool`) quits the running app, waits for it to exit
     /// and opens it again; an app that is not running is opened; one that will not quit is never reopened and the row says so.

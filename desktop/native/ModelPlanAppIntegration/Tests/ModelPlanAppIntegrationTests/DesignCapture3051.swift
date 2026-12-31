@@ -26,6 +26,30 @@ func teHoverCard(_ name: String) throws -> WireSurfaceCard {
     return try XCTUnwrap(cards.hoverCards[name], name)
 }
 
+/// A shared card with the step the engine says for this row's own tool.
+func teHoverCard(_ name: String, step: [String: String]) throws -> WireSurfaceCard {
+    var card = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(teHoverCard(name))) as? [String: Any])
+    card["guidance"] = step
+    return try JSONDecoder().decode(WireSurfaceCard.self, from: JSONSerialization.data(withJSONObject: card))
+}
+
+/// The engine's row once the account's observation is gone: its card dates no reading.
+func teUndated(_ row: WireSurfaceRow) throws -> WireSurfaceRow {
+    var root = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(row)) as? [String: Any])
+    var card = try XCTUnwrap(root["card"] as? [String: Any])
+    let dated = try XCTUnwrap(card["lastOk"] as? [String: String])
+    for key in ["conclusion", "basis"] {
+        var words = try XCTUnwrap(card[key] as? [String: String])
+        for (language, date) in dated where !date.isEmpty {
+            words[language] = words[language]?.replacingOccurrences(of: " · " + date, with: "")
+        }
+        card[key] = words
+    }
+    card["lastOk"] = ["en": "", "zh": ""]
+    root["card"] = card
+    return try JSONDecoder().decode(WireSurfaceRow.self, from: JSONSerialization.data(withJSONObject: root))
+}
+
 func teCardRow(_ card: WireSurfaceCard, id: String, tool: String) throws -> WireSurfaceRow {
     let empty = try RowsText(en: "", zh: "")
     return try WireSurfaceRow(reason: card.reason, card: card, kind: .subscription, memberId: id, rowId: tool,
@@ -201,6 +225,56 @@ struct WidgetTableRow: Decodable {
         try writeStates(to: out.appendingPathComponent("states.json"))
     }
 
+    /// The five cards of an MCP count, in a scene of their own: #3051's pictures fill the whole capture step. Without an
+    /// output directory it checks the list and does not skip, because the Mac job takes its allowed skips from main.
+    func testHostedDesignCapture4164CountCards() async throws {
+        let shots = try cardShots(countCardScenes())
+        let scenario = try XCTUnwrap(json("desktop/native/tools/ci/design-captures.d/4164-te-count-cards.json") as? [String: Any])
+        let outputs = try XCTUnwrap(scenario["outputs"] as? [String])
+        XCTAssertEqual(shots.map(\.file).sorted(), outputs.sorted())
+        guard let path = ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_OUT"] else { return }
+        let out = URL(fileURLWithPath: path, isDirectory: true)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+
+        for shot in shots { try await shot.take(out) }
+    }
+
+    func testHostedDesignCaptureSpendWithoutBalance() async throws {
+        // Exercise the same rendering and line checks in the headless suite.
+        let out = ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_OUT"].map {
+            URL(fileURLWithPath: $0, isDirectory: true)
+        }
+        if let out {
+            try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        }
+        let name = "spend-no-balance"
+        let scene = WidgetScene(name: name, rows: .engine("spent_today"))
+        let member = try XCTUnwrap(teWidgetScene("spent_today").rows.first { $0.tile == .nothing }).memberId
+        for finish in Self.finishes {
+            for (locale, language) in Self.locales {
+                for peak in [false, true] {
+                    let suffix = peak ? "-peak" : ""
+                    let file = "card-\(name)\(suffix)-\(finish.name)-\(locale).png"
+                    try await withApp(scene, appearance: finish.appearance, size: .medium, language: language) { app in
+                        let until = peak ? self.wall.addingTimeInterval(3600) : nil
+                        try await Self.deliverSpend(to: app, at: self.wall, peakUntil: until)
+                        let host = app.composition.dock
+                        try presentSyntheticHostCard(host, id: member)
+                        let content = try XCTUnwrap(host.cardContent(for: member))
+                        XCTAssertEqual(content.plan, "API")
+                        XCTAssertTrue(content.sourceAndAge.isEmpty)
+                        XCTAssertTrue(content.actionLabel.isEmpty)
+                        XCTAssertFalse(content.teDimmed)
+                        XCTAssertEqual(content.rows.contains { $0.id == "te.peak" }, peak)
+                        try self.assertPaidSpend(host.card, language: language)
+                        let image = try self.draw(card: host.card)
+                        if let out { try self.write(image, to: out.appendingPathComponent(file)) }
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: - The checks that run in every test run
 
     /// The peak card's row comes from the cockpit's reply, which only the app can be given; no output directory is needed.
@@ -209,6 +283,35 @@ struct WidgetTableRow: Decodable {
         for (_, language) in Self.locales {
             try await withApp(scene, appearance: .day, size: .medium, language: language) { app in
                 try self.assertPeakRow(app.composition.dock, language: language)
+            }
+        }
+    }
+
+    /// A call count alone: the card says when it was read, under "No quota reading" and, two hours old, under
+    /// "Last reading". No output directory is needed.
+    func testTheCountOnlyCardSaysWhenItWasRead() async throws {
+        try await assertCountCard("count-only") { english in
+            (english ? "No quota reading" : "还没有额度读数", english ? "read 1 min ago" : "1 分钟前读到")
+        }
+    }
+
+    func testTheOldCountOnlyCardIsDatedAsTheLastReading() async throws {
+        try await assertCountCard("count-only-old") { english in
+            // The engine's finished words keep the scene's 10:30 Shanghai clock.
+            return (english ? "Last reading" : "上次读数", english ? "last 08:30" : "上次 08:30")
+        }
+    }
+
+    private func assertCountCard(_ name: String, _ lines: (Bool) -> (String, String)) async throws {
+        let scene = try XCTUnwrap(countCardScenes().first { $0.name == name })
+        let member = try scene.cardMember()
+        for (_, language) in Self.locales {
+            let (title, basis) = lines(language == .english)
+            try await withApp(scene, appearance: .day, size: .medium, language: language) { app in
+                let card = try XCTUnwrap(app.composition.dock.cardContent(for: member, at: self.wall))
+                XCTAssertEqual(card.rows.first { $0.id == "te.conclusion" }?.value, title)
+                XCTAssertEqual(card.rows.first { $0.id == "te.basis" }?.value, basis)
+                XCTAssertEqual(card.rows.first { $0.label == "MCP" }?.value, "3")
             }
         }
     }
@@ -243,20 +346,21 @@ struct WidgetTableRow: Decodable {
             XCTAssertTrue(pictures.contains { $0.hasPrefix(scene + "-silver-") }, "states.json names no picture: \(scene)")
         }
 
-        let captures = try widgetScenes() + cardScenes()
+        let captures = try widgetScenes() + cardScenes() + countCardScenes()
         var pictured = Set(WidgetTableRow.captureRows.filter { !$0.isEmpty })
         for scene in captures {
             switch scene.rows {
+            case .engine(let name):
+                let (rows, finished) = try WidgetTableRow.live(name, at: wall)
+                XCTAssertEqual(rows.projection.invalidRowCount, 0, name)
+                XCTAssertFalse(finished.widget.rows.isEmpty, name)
+                XCTAssertTrue(finished.widget.rows.contains { $0.rowId == ReaderKeyProvider.zai.rawValue }, name)
             case .table(let id):
                 pictured.insert(id)
                 let (rows, finished) = try WidgetTableRow.live(WidgetTableRow.scene(id), at: wall, cardFixture: scene.name)
                 XCTAssertEqual(rows.projection.invalidRowCount, 0, id)
                 XCTAssertFalse(finished.widget.rows.isEmpty, id)
                 if id.hasPrefix("card-") { _ = try WidgetTableRow.cardRow(id, in: finished.widget) }
-            case .engine(let name):
-                let (rows, finished) = try WidgetTableRow.live(name, at: wall)
-                XCTAssertEqual(rows.projection.invalidRowCount, 0, name)
-                XCTAssertTrue(finished.widget.rows.contains { $0.rowId == ReaderKeyProvider.zai.rawValue }, name)
             case .subs(let subs):
                 if scene.name == "reset-on-account" {
                     let id = "card-reset-on-account"
@@ -271,12 +375,16 @@ struct WidgetTableRow: Decodable {
                 XCTAssertEqual(try snapshot([]).projection.rows.count, 0, scene.name)
             }
         }
-        // The lamp and the strip have their own capture runs. A picture of a tile is not a picture of its spoken label.
-        pictured.formUnion(["widget-one", "key-unread", "strip-rest", "strip-hover", "strip-keyboard-focus", "strip-label"])
+        // The lamp, the strip and the held time (te-widget-held-preview) have their own capture runs. A picture of a tile is
+        // not a picture of its spoken label.
+        pictured.formUnion(["widget-one", "key-unread", "key-held-preview", "strip-rest", "strip-hover", "strip-keyboard-focus",
+                            "strip-label"])
         let withoutPicture: Set<String> = [
             "tile-current-l", "tile-run-out", "tile-failed-nothing-to-show", "tile-prepaid",
+            // wallet_kept is test-only. The separate kept-balance capture uses a synthetic USD wallet.
+            "tile-prepaid-old",
             "tile-announced-reset", "tile-refill", "tile-running", "tile-orange-line",
-            "card-failed-must-act-no-reading", "card-permission-system", "card-permission-keychain",
+            "card-permission-system", "card-permission-keychain",
             "card-announced-reset", "card-confirmed-reset", "card-suppressed",
             // The shared engine scenes lack both account arrivals. Capture #3515 pictures them with synthetic events.
             "card-arrived-reset",
@@ -332,8 +440,57 @@ struct WidgetTableRow: Decodable {
             }
         }
 
-        let cards = try cardScenes()
-        for scene in cards {
+        shots += try cardShots(cardScenes())
+
+        // The saved date after a longer cause than a lost sign-in (#3820).
+        for lost in Self.lostCards {
+            for finish in Self.finishes {
+                for (locale, language) in Self.locales {
+                    let name = "card-states-\(lost.name)-\(finish.name)-\(locale).png"
+                    shots.append(Shot(file: name, take: { out in
+                        try await self.withLostCard(lost, appearance: finish.appearance, language: language) { card, _ in
+                            let image = try self.draw(card: card)
+                            try Self.checkGlass(image, dark: finish.appearance == .night)
+                            try self.write(image, to: out.appendingPathComponent(name))
+                        }
+                    }))
+                }
+            }
+        }
+
+        // Supplied rows and the empty widget's card: each is what the host builds, drawn by the card view.
+        for finish in Self.finishes {
+            for (locale, language) in Self.locales {
+                for scene in try suppliedScenes() {
+                    let name = "card-states-\(scene.name)-\(finish.name)-\(locale).png"
+                    shots.append(Shot(file: name, take: { out in
+                        try await self.withSuppliedCard(scene, appearance: finish.appearance, language: language) { card in
+                            if scene.name == "reading" { XCTAssertEqual(card.bounds.height, 60) }
+                            if scene.name == "paid-spend" { try self.assertPaidSpend(card, language: language) }
+                            try self.write(try self.draw(card: card), to: out.appendingPathComponent(name))
+                        }
+                    }))
+                }
+                for scene in widgets where scene.emptyCard {
+                    let name = "card-states-\(scene.name)-\(finish.name)-\(locale).png"
+                    shots.append(Shot(file: name, take: { out in
+                        try await self.withApp(scene, appearance: finish.appearance, size: .medium, language: language) { app in
+                            let card = try self.emptyCard(app.composition.dock)
+                            let image = try self.draw(card: card)
+                            try Self.checkGlass(image, dark: finish.appearance == .night)
+                            try self.write(image, to: out.appendingPathComponent(name))
+                        }
+                    }))
+                }
+            }
+        }
+        return shots
+    }
+
+    /// The pictures of cards that an engine row reaches.
+    private func cardShots(_ scenes: [WidgetScene]) throws -> [Shot] {
+        var shots: [Shot] = []
+        for scene in scenes {
             for finish in Self.finishes {
                 for (locale, language) in Self.locales {
                     let name = "card-states-\(scene.name)-\(finish.name)-\(locale).png"
@@ -367,6 +524,10 @@ struct WidgetTableRow: Decodable {
                                     if scene.name == "count-only" {
                                         let title = card.rows.first { $0.id == "te.conclusion" }?.value
                                         XCTAssertEqual(title, language == .english ? "No quota reading" : "还没有额度读数")
+                                    } else if scene.name == "count-only-old" {
+                                        let title = card.rows.first { $0.id == "te.conclusion" }?.value
+                                        XCTAssertEqual(title, language == .english ? "Last reading" : "上次读数")
+                                        XCTAssertEqual(count.value, "3")
                                     } else {
                                         let english = language == .english
                                         // live() shifts timestamps, but the engine's finished words keep the scene's 10:30 Shanghai clock.
@@ -402,6 +563,15 @@ struct WidgetTableRow: Decodable {
                                 let prefix = english ? "last ok " : "上次成功 "
                                 XCTAssertTrue(fields.contains { $0.stringValue.contains(prefix) })
                             }
+                            if scene.name == "failed-must-act-no-reading" {
+                                let painted = host.card.subviews.flatMap { [$0] + $0.subviews }
+                                    .compactMap { $0 as? NSTextField }.filter { !$0.isHidden }
+                                    .map(\.stringValue).joined(separator: "\n")
+                                let words = english ? ["?", "Sign-in expired", "last ok 12/18", "Sign in to Gemini again"]
+                                    : ["?", "登录过期", "上次成功 12/18", "重新登录 Gemini 后再读"]
+                                for word in words { XCTAssertTrue(painted.contains(word), word + "\n" + painted) }
+                                XCTAssertFalse(painted.contains("%"), "no quota value without a reading\n" + painted)
+                            }
                             if scene.name == "lasts" || scene.name == "monthly-only" {
                                 let monthly = scene.name == "monthly-only"
                                 let expected = english ? (monthly ? "Monthly" : "Weekly") + " lasts to its reset"
@@ -427,33 +597,6 @@ struct WidgetTableRow: Decodable {
                                 XCTAssertEqual(parts.compactMap { $0.components(separatedBy: ".").last }, ["label", "pill", "value", "detail"])
                             }
                             let image = try self.draw(card: host.card)
-                            try Self.checkGlass(image, dark: finish.appearance == .night)
-                            try self.write(image, to: out.appendingPathComponent(name))
-                        }
-                    }))
-                }
-            }
-        }
-
-        // Cards no engine row reaches, and the empty widget's card: each is what the host builds, drawn by the card view.
-        for finish in Self.finishes {
-            for (locale, language) in Self.locales {
-                for scene in try suppliedScenes() {
-                    let name = "card-states-\(scene.name)-\(finish.name)-\(locale).png"
-                    shots.append(Shot(file: name, take: { out in
-                        try await self.withSuppliedCard(scene, appearance: finish.appearance, language: language) { card in
-                            if scene.name == "reading" { XCTAssertEqual(card.bounds.height, 60) }
-                            if scene.name == "paid-spend" { try self.assertPaidSpend(card, language: language) }
-                            try self.write(try self.draw(card: card), to: out.appendingPathComponent(name))
-                        }
-                    }))
-                }
-                for scene in widgets where scene.emptyCard {
-                    let name = "card-states-\(scene.name)-\(finish.name)-\(locale).png"
-                    shots.append(Shot(file: name, take: { out in
-                        try await self.withApp(scene, appearance: finish.appearance, size: .medium, language: language) { app in
-                            let card = try self.emptyCard(app.composition.dock)
-                            let image = try self.draw(card: card)
                             try Self.checkGlass(image, dark: finish.appearance == .night)
                             try self.write(image, to: out.appendingPathComponent(name))
                         }
@@ -493,6 +636,12 @@ struct WidgetTableRow: Decodable {
         var currency = "CNY"
         /// The engine's return time of a used-up quota or of paid use, already rounded: value, unit (English, Chinese).
         var back: (value: String, en: String, zh: String)? = nil
+        /// The failure came from a read with a key, for a tool that also has a sign-in (#4290).
+        var keyRoute = false
+        /// Never read once, and automatic reading is paused after `failure` (#3001).
+        var paused = false
+        /// A kept reading as the engine sends it: a stale row, with `failure` on its account.
+        var staleRow = false
     }
 
     private enum Rows {
@@ -551,13 +700,20 @@ struct WidgetTableRow: Decodable {
 
     // MARK: - Card scenes
 
-    /// Each card is the first subscription of its rows.
-    private func cardScenes() throws -> [WidgetScene] {
+    private func countCardScenes() -> [WidgetScene] {
         let cards: [(String, Rows)] = [
             ("count-only", .engine("count-only")),
+            ("count-only-old", .engine("count-only-old")),
             ("count-only-failed", .engine("count-only-failed")),
             ("count-tightest", .engine("mcp")),
             ("count-used-up", .engine("count-used-up")),
+        ]
+        return cards.map { WidgetScene(name: $0.0, rows: $0.1) }
+    }
+
+    /// Each card is the first subscription of its rows.
+    private func cardScenes() throws -> [WidgetScene] {
+        let cards: [(String, Rows)] = [
             ("current", .table("card-current")),
             ("lasts", .table("card-current")),
             ("all-windows", .table("card-all-windows")),
@@ -571,6 +727,7 @@ struct WidgetTableRow: Decodable {
                                          age: 1_500), Sub(provider: "codex", windows: [week(62)])])),
             ("failed-kept", .table("card-failed-no-action-kept")),
             ("failed-must-act-kept", .table("card-failed-must-act-kept")),
+            ("failed-must-act-no-reading", .table("card-failed-must-act-no-reading")),
             ("reserve", .table("card-reserve")),
             ("overage", .table("card-overage")),
             ("prepaid", .table("card-prepaid")),
@@ -599,20 +756,26 @@ struct WidgetTableRow: Decodable {
             p.te.appearance = appearance; p.showPercentages = true
             for _ in 0..<16 { p.onboarding.next() }
         }
-        // Put the kept wallet's 80-minute-old observation at 01:17 local time.
-        let wall = scene.name == "kept-balance"
-            ? try XCTUnwrap(Calendar.current.date(bySettingHour: 2, minute: 37, second: 0, of: self.wall))
-            : self.wall
+        // Put the kept wallet's 80-minute-old observation at 01:17 local time. The lost sign-in last succeeded three
+        // days before the scene's instant: a fixed day makes its card say 12/18.
+        let wall: Date
+        switch scene.name {
+        case "kept-balance":
+            wall = try XCTUnwrap(Calendar.current.date(bySettingHour: 2, minute: 37, second: 0, of: self.wall))
+        case "failed-must-act-no-reading":
+            wall = try XCTUnwrap(Calendar(identifier: .gregorian).date(from: DateComponents(
+                year: 2039, month: 12, day: 21, hour: 10, minute: 40)))
+        default:
+            wall = self.wall
+        }
         var subs: [Sub] = []
         let rows: WireRowsSnapshot
         let finished: WireSurfaces?
         switch scene.rows {
+        case .engine(let name):
+            (rows, finished) = try WidgetTableRow.live(name, at: wall)
         case .table(let id):
             let live = try WidgetTableRow.live(WidgetTableRow.scene(id), at: wall, cardFixture: scene.name)
-            rows = live.0
-            finished = live.1
-        case .engine(let name):
-            let live = try WidgetTableRow.live(name, at: wall)
             rows = live.0
             finished = live.1
         case .subs(let value):
@@ -648,16 +811,25 @@ struct WidgetTableRow: Decodable {
             let fixture = scene.name == "lasts" ? "lastsCapture" : scene.name
             let card = try teCardRow(teHoverCard(fixture), id: member, tool: source.rowId)
             app.composition.contentProvider.surfaceRows = { [card] }
+        } else if scene.name == "spend-no-balance", let surface = finished?.widget {
+            let source = try XCTUnwrap(surface.rows.first { $0.tile == .nothing })
+            let card = try teCardRow(teHoverCard("spent_capture"), id: source.memberId, tool: source.rowId)
+            app.composition.contentProvider.surfaceRows = { [card] }
         } else if case .subs = scene.rows, scene.empty == nil, let first = subs.first {
             let key: String
+            var step: [String: String]?
             if let failure = first.failure, scene.name != "kept-balance" {
-                let words = try engineWords(failure, tool: first.provider)
+                let words = try engineWords(failure, tool: first.provider, keyRoute: first.keyRoute)
                 let cause = try XCTUnwrap(words["text"] as? [String: String])
                 key = "cause:" + failure + ":" + (try XCTUnwrap(cause["en"]))
+                // A refused key's step names its own tool; the shared card carries the first tool's.
+                if ["http_401", "saved_key_refused"].contains(failure) { step = words["nextStep"] as? [String: String] }
             } else {
                 key = scene.name
             }
-            let card = try teCardRow(teHoverCard(key), id: Self.ref(0), tool: first.provider)
+            var answer = try teHoverCard(key)
+            if let step { answer = try teHoverCard(key, step: step) }
+            let card = try teCardRow(answer, id: Self.ref(0), tool: first.provider)
             app.composition.contentProvider.surfaceRows = { [card] }
         }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
@@ -703,8 +875,7 @@ struct WidgetTableRow: Decodable {
     /// peak that ends when the finished card says, then the same rows once more, and wait for the card's row.
     private func deliverPeak(to app: EngineDockMenuApplication) async throws {
         let row = try peakCardRow()
-        let store = app.composition.store, stamp = ISO8601DateFormatter()
-        let delivery = try XCTUnwrap(store.snapshot.delivery)
+        let stamp = ISO8601DateFormatter()
         var value = try XCTUnwrap(json("schema/app-cli/captures/WireCockpitData.json") as? [String: Any])
         var details = try XCTUnwrap(value["details"] as? [String: Any])
         for key in ["subscriptions", "sessions", "alerts", "forecasts", "recentSessions"] { details[key] = [Any]() }
@@ -713,19 +884,25 @@ struct WidgetTableRow: Decodable {
                              "endsAt": try XCTUnwrap(row.card?.peakUntil?.rawValue)]]
         value["details"] = details
         let cockpit = try WireDecoder.decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: value))
-        await store.consume(.response(requestID: .string("synthetic-peak"), .cockpit(try EngineReply(
-            envelope: .init(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
-                consentGeneration: delivery.floor.generation, data: cockpit), delivery: delivery))))
         let rows = try WidgetTableRow.live(WidgetTableRow.scene("card-peak"), at: wall, later: true).0
-        await store.consume(.rowsChanged(try EngineReply(
-            envelope: .init(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
-                consentGeneration: delivery.floor.generation, data: rows), delivery: delivery),
-            invalidRowCount: rows.projection.invalidRowCount))
+        try await Self.deliver(cockpit, rows: rows, to: app)
         for _ in 0..<500 {
             let card = try app.composition.dock.cardContent(for: row.memberId, at: wall)
             if card?.rows.contains(where: { $0.id == "te.peak" }) == true { break }
             try await Task.sleep(for: .milliseconds(10))
         }
+    }
+
+    private static func deliver(_ cockpit: WireCockpitData, rows: WireRowsSnapshot, to app: EngineDockMenuApplication) async throws {
+        let store = app.composition.store
+        let delivery = try XCTUnwrap(store.snapshot.delivery)
+        await store.consume(.response(requestID: .string("synthetic-peak"), .cockpit(try EngineReply(
+            envelope: .init(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
+                consentGeneration: delivery.floor.generation, data: cockpit), delivery: delivery))))
+        await store.consume(.rowsChanged(try EngineReply(
+            envelope: .init(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
+                consentGeneration: delivery.floor.generation, data: rows), delivery: delivery),
+            invalidRowCount: rows.projection.invalidRowCount))
     }
 
     private func assertPeakRow(_ host: StaticDockPreviewHost, language: SettingsLanguage) throws {
@@ -779,6 +956,10 @@ struct WidgetTableRow: Decodable {
 
     /// A checked-in JSON file, by its path from the repository root.
     private func json(_ path: String) throws -> Any {
+        try Self.fixture(path)
+    }
+
+    private static func fixture(_ path: String) throws -> Any {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../" + path).standardizedFileURL
         return try JSONSerialization.jsonObject(with: Data(contentsOf: file))
@@ -823,7 +1004,7 @@ struct WidgetTableRow: Decodable {
         switch code {
         case "schema_changed", "option_rejected": return "kiro"
         case "unsupported_client": return "gemini"
-        case "keychain_denied", "saved_key_refused": return "zai"
+        case "keychain_denied", "saved_key_refused", "key_save_unconfirmed": return "zai"
         case "network", "file_unreadable", "parse_error": return "codex"
         case "login_expired": return "gemini"
         default: throw CocoaError(.coderInvalidValue)
@@ -834,7 +1015,7 @@ struct WidgetTableRow: Decodable {
     func failureRows(_ code: String, kept: Bool) throws -> WireRowsSnapshot {
         let provider = try Self.providerID(for: code)
         let state = code == "keychain_denied" ? "needs_keychain" :
-            ["unsupported_client", "saved_key_refused"].contains(code) ? "needs_action" : "failed"
+            ["unsupported_client", "saved_key_refused", "key_save_unconfirmed"].contains(code) ? "needs_action" : "failed"
         return try snapshot([Sub(provider: provider, windows: kept ? [week(34)] : [], state: state,
                                  value: kept ? "retained" : "none", age: 4_800, failure: code)])
     }
@@ -863,7 +1044,7 @@ struct WidgetTableRow: Decodable {
             }
             account["credits"] = NSNull()
             account["subscriptionRef"] = Self.ref(index); account["accountLocator"] = Self.ref(index)
-            account["route"] = "runtime_rpc"; account["valueState"] = sub.value
+            account["route"] = sub.staleRow ? "api_key_api" : "runtime_rpc"; account["valueState"] = sub.value
             account["plan"] = ["id": sub.plan.lowercased().replacingOccurrences(of: " ", with: "-"),
                                "name": ["en": sub.plan, "zh": sub.plan]]
             account["lastFailure"] = NSNull()
@@ -922,13 +1103,26 @@ struct WidgetTableRow: Decodable {
                 row["expiresAt"] = NSNull(); row["stateAfterExpiry"] = NSNull()
             }
             if let code = sub.failure {
-                let words = try engineWords(code, tool: sub.provider)
+                let words = try engineWords(code, tool: sub.provider, keyRoute: sub.keyRoute)
                 if sub.value == "none" { row["surfaces"] = ["menu", "settings"] }
                 let kind = try XCTUnwrap(words["class"]), said = try XCTUnwrap(words["text"]), step = try XCTUnwrap(words["nextStep"])
-                row["reason"] = ["code": code, "class": kind, "text": said]
                 let action = try XCTUnwrap(words["action"] as? String)
-                row["nextStep"] = ["action": action, "text": step, "availableAt": NSNull(), "disabledReason": NSNull()]
+                if sub.staleRow {
+                    row["reason"] = ["code": "stale_reading", "class": "reading",
+                                     "text": ["en": "Showing the last reading", "zh": "显示的是上次读到的数"]]
+                    row["nextStep"] = ["action": "refresh", "text": ["en": "Refresh later", "zh": "稍后再刷新"],
+                                       "availableAt": NSNull(), "disabledReason": NSNull()]
+                } else {
+                    row["reason"] = ["code": code, "class": kind, "text": said]
+                    row["nextStep"] = ["action": action, "text": step, "availableAt": NSNull(), "disabledReason": NSNull()]
+                }
                 account["lastFailure"] = ["code": code, "at": stamp(-60), "class": kind, "text": said, "action": action, "nextStep": step]
+                if sub.paused {
+                    row["state"] = "off"
+                    row["reason"] = ["code": "never_read", "class": "not_applicable", "text": try XCTUnwrap(words["paused"]), "lastCause": code]
+                    row["nextStep"] = ["action": "refresh", "text": ["en": "Try again, or switch it off", "zh": "再试一次，或关掉"],
+                                       "availableAt": NSNull(), "disabledReason": NSNull()]
+                }
             }
             row["accounts"] = sub.value == "none" ? [[String: Any]]() : [account]
             rows.append(row)
@@ -972,9 +1166,9 @@ struct WidgetTableRow: Decodable {
 
     /// The engine's own class, sentence and step of a cause, from the list Go writes
     /// (cli/internal/surfaces/cause_words_test.go). A missing entry would picture a different cause.
-    private func engineWords(_ code: String, tool: String) throws -> [String: Any] {
+    private func engineWords(_ code: String, tool: String, keyRoute: Bool = false) throws -> [String: Any] {
         let file = try XCTUnwrap(json("desktop/tests/shared/cause-words.json") as? [String: Any])
-        let entries = try XCTUnwrap(file["causes"] as? [[String: Any]])
+        let entries = try XCTUnwrap(file[keyRoute ? "keyRouteCauses" : "causes"] as? [[String: Any]])
         return try XCTUnwrap(entries.first {
             $0["code"] as? String == code && ($0["tools"] as? [String])?.contains(tool) == true
         }, "\(tool) \(code)")
@@ -999,21 +1193,8 @@ struct WidgetTableRow: Decodable {
         let finish: SettingsTheme = dark ? .night : .day
         let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
         let suffix = "\(dark ? "black" : "silver")-\(locale).png"
-        // With no previous reading there is no account to hover. Supply the engine's cause and step to the card host.
-        func drawFailedCard(_ failed: WireRowsSnapshot, named name: String) async throws {
-            let row = try XCTUnwrap(failed.projection.rows.first)
-            let cause = ReaderCause(row.reason, nextStep: row.nextStep)
-            var input = DockInstrumentInput(id: Self.ref(0), name: language == .english ? row.name.en : row.name.zh, windows: [])
-            input.dataState = .unavailable
-            var card = DockContentRow(input: input, reason: cause.reason.value(language),
-                                      nextStep: cause.stepBesideReason?.value(language) ?? "", cardReadingState: .error)
-            card.surfaceCard = try teHoverCard("bare:cause:" + row.reason.code.rawValue + ":" + row.reason.text.en)
-            try await withSuppliedCard(SuppliedScene(name: name, row: card), appearance: finish, language: language) { view in
-                try write(try draw(card: view), to: folder.appendingPathComponent("\(name)-\(suffix)"))
-            }
-        }
         for (code, name) in [("file_unreadable", "card-permission-system"), ("login_expired", "card-failed-signed-out")] {
-            try await drawFailedCard(failureRows(code, kept: false), named: name)
+            try await drawFailedCard(failureRows(code, kept: false), named: name, into: folder, dark: dark, locale: locale)
         }
         for (code, name) in [("unsupported_client", "retired"), ("keychain_denied", "keychain"), ("network", "network")] {
             let provider = try Self.providerID(for: code)
@@ -1033,11 +1214,85 @@ struct WidgetTableRow: Decodable {
                 try write(try draw(card: host.card), to: folder.appendingPathComponent("card-long-kept-\(name)-\(suffix)"))
             }
             if code == "network" { continue }
-            try await drawFailedCard(snapshot([failed]), named: "card-long-failed-\(name)")
+            try await drawFailedCard(snapshot([failed]), named: "card-long-failed-\(name)", into: folder, dark: dark, locale: locale)
             let empty = WidgetScene(name: name, rows: .subs([failed]), empty: "causes")
             try await withApp(empty, appearance: finish, size: .medium, language: language) { app in
                 let view = try emptyCard(app.composition.dock)
                 try write(try draw(card: view), to: folder.appendingPathComponent("empty-long-cause-\(name)-\(suffix)"))
+            }
+        }
+    }
+
+    /// With no previous reading there is no account to hover. Supply the engine's cause and step to the card host.
+    private func drawFailedCard(_ failed: WireRowsSnapshot, named name: String, into folder: URL, dark: Bool, locale: String,
+                                check: (@MainActor (DockCardView) -> Void)? = nil) async throws {
+        let finish: SettingsTheme = dark ? .night : .day
+        let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
+        let row = try XCTUnwrap(failed.projection.rows.first)
+        let cause = ReaderCause(row.reason, nextStep: row.nextStep)
+        var input = DockInstrumentInput(id: Self.ref(0), name: language == .english ? row.name.en : row.name.zh, windows: [])
+        input.dataState = .unavailable
+        var card = DockContentRow(input: input, reason: cause.reason.value(language),
+                                  nextStep: cause.stepBesideReason?.value(language) ?? "", cardReadingState: .error)
+        let key = "bare:cause:" + row.reason.code.rawValue + ":" + row.reason.text.en
+        if let step = row.nextStep?.text, ["http_401", "saved_key_refused"].contains(row.reason.code.rawValue) {
+            card.surfaceCard = try teHoverCard(key, step: ["en": step.en, "zh": step.zh])
+        } else {
+            card.surfaceCard = try teHoverCard(key)
+        }
+        try await withSuppliedCard(SuppliedScene(name: name, row: card), appearance: finish, language: language) { view in
+            check?(view)
+            try write(try draw(card: view), to: folder.appendingPathComponent("\(name)-\(dark ? "black" : "silver")-\(locale).png"))
+        }
+    }
+
+    // MARK: - A rejected key (#4290)
+
+    /// One refused key, named as its pictures are: a saved GLM key, or a 401 of one provider; "-kept" keeps the last
+    /// reading, and "paused-" is a tool that was never read once and waits for "Try again".
+    private func rejectedKey(_ name: String) -> Sub {
+        let saved = name.hasPrefix("saved-key-")
+        let provider = saved || name.contains("-glm") ? ReaderKeyProvider.zai.rawValue
+            : name.contains("-kimi") ? "kimi" : name.contains("-minimax") ? "minimax" : ReaderKeyProvider.deepseek.rawValue
+        let kept = name.hasSuffix("-kept")
+        return Sub(provider: provider, windows: kept ? [week(34)] : [], state: kept ? "stale" : "needs_action",
+                   value: kept ? "retained" : "none", age: 4_800, failure: saved ? "saved_key_refused" : "http_401",
+                   keyRoute: provider == "kimi", paused: name.hasPrefix("paused-"), staleRow: kept)
+    }
+
+    /// The cause of the first row, as the app reads it: the account's failure on a kept row, else the row's own.
+    func rejectedKeyCause(_ rows: WireRowsSnapshot) throws -> ReaderCause {
+        let row = try XCTUnwrap(rows.projection.rows.first)
+        let stated = ReaderCause(row.reason, nextStep: row.nextStep)
+        return ReaderCause(row.accounts.first?.lastFailure, row: stated) ?? stated
+    }
+
+    /// The engine rows of the named refused keys, for the Deck, the first run and the Settings window.
+    func rejectedKeyRows(_ names: [String]) throws -> WireRowsSnapshot { try snapshot(names.map(rejectedKey)) }
+
+    /// The hover cards. The step of a refused key stands on one card line, so no word of it is cut or wrapped away.
+    func drawRejectedKeyCards(into folder: URL, dark: Bool, locale: String) async throws {
+        let finish: SettingsTheme = dark ? .night : .day
+        let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
+        for name in ["saved-key-kept", "saved-key-no-reading", "key-rejected-glm-kept", "key-rejected-glm-no-reading",
+                     "key-rejected-kimi-kept", "key-rejected-kimi-no-reading"] {
+            let rows = try rejectedKeyRows([name])
+            let step = try XCTUnwrap(rejectedKeyCause(rows).stepBesideReason?.value(language), name)
+            let oneLine: @MainActor (DockCardView) -> Void = { card in
+                let shown = ["te.basis", "te.step"].map { card.teLinesForChecks($0).map { $0.text } }
+                XCTAssertTrue(shown.contains([step]), "\(name) \(locale): \(shown)")
+            }
+            let sub = rejectedKey(name)
+            if sub.value == "none" {
+                try await drawFailedCard(rows, named: "card-\(name)", into: folder, dark: dark, locale: locale, check: oneLine)
+                continue
+            }
+            try await withApp(WidgetScene(name: name, rows: .subs([sub])), appearance: finish, size: .medium, language: language) { app in
+                let host = app.composition.dock
+                try presentSyntheticHostCard(host, id: Self.ref(0))
+                oneLine(host.card)
+                try write(try draw(card: host.card),
+                          to: folder.appendingPathComponent("card-\(name)-\(dark ? "black" : "silver")-\(locale).png"))
             }
         }
     }
@@ -1092,6 +1347,56 @@ struct WidgetTableRow: Decodable {
             SuppliedScene(name: "reading", row: loadingRow),
             SuppliedScene(name: "paid-spend", row: spend),
         ]
+    }
+
+    /// Deliver the priced history and any confirmed peak before the next rows, as for the peak card.
+    static func deliverSpend(to app: EngineDockMenuApplication, at wall: Date, peakUntil: Date?) async throws {
+        let data = try spendData(at: wall, peakUntil: peakUntil)
+        let rows = try WidgetTableRow.live("spent_today", at: wall, later: true).0
+        try await deliver(data, rows: rows, to: app)
+        for _ in 0..<500 {
+            let card = try app.composition.dock.cardContent(for: Self.ref(0), at: wall)
+            if card?.rows.first?.value.contains("≈$3.4") == true,
+               card?.rows.contains(where: { $0.id == "te.peak" }) == (peakUntil != nil) { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("The hover card did not receive the spend and peak facts")
+    }
+
+    /// The same cost days for both the engine scene and the supplied row.
+    private static func spendData(at wall: Date, peakUntil: Date? = nil) throws -> WireCockpitData {
+        let ref = Self.ref(0)
+        var root = try XCTUnwrap(fixture("schema/app-cli/captures/WireCockpitData.json") as? [String: Any])
+        var details = try XCTUnwrap(root["details"] as? [String: Any])
+        for key in ["subscriptions", "sessions", "alerts", "forecasts", "recentSessions", "peaks"] { details[key] = [Any]() }
+        if let peakUntil {
+            let stamp = ISO8601DateFormatter()
+            details["peaks"] = [["rowId": "deepseek", "status": "confirmed",
+                                 "startsAt": stamp.string(from: wall.addingTimeInterval(-3600)),
+                                 "endsAt": stamp.string(from: peakUntil)]]
+        }
+        root["details"] = details
+        var history = try XCTUnwrap(root["history"] as? [String: Any])
+        var cost = try XCTUnwrap(history["cost"] as? [String: Any])
+        var subscriptions = try XCTUnwrap(history["subscriptions"] as? [[String: Any]])
+        var sources = try XCTUnwrap(subscriptions.first?["sources"] as? [[String: Any]])
+        sources[0]["source"] = "deepseek"
+        subscriptions[0]["sources"] = sources
+        subscriptions[0]["subscriptionRef"] = ref
+        let day = ISO8601DateFormatter()
+        day.formatOptions = [.withFullDate]
+        day.timeZone = .current
+        func bucket(_ at: Date, _ usd: Double) -> [String: Any] {
+            ["at": day.string(from: at), "source": "deepseek", "estimatedUsd": usd, "pricedTokens": 1_000, "unpricedTokens": 0]
+        }
+        cost["basis"] = "api-list-price"
+        cost["currency"] = "USD"
+        cost["daily"] = [bucket(wall, 3.4), bucket(wall.addingTimeInterval(-2 * 86_400), 1_196.6)]
+        history["coverage"] = "local-history"
+        history["cost"] = cost
+        history["subscriptions"] = subscriptions
+        root["history"] = history
+        return try JSONDecoder().decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: root))
     }
 
     private func withSuppliedCard(_ scene: SuppliedScene, appearance: SettingsTheme, language: SettingsLanguage,
@@ -1253,6 +1558,119 @@ struct WidgetTableRow: Decodable {
             result["\(prefix)-\(scene.name)"] = [["id": row.id, "en": row.en, "zh": row.zh]]
         }
         try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]).write(to: file)
+    }
+}
+
+// MARK: - A saved date after a longer cause (#3820)
+
+/// The hover card of a lost subscription says its saved date after a cause longer than "Sign-in expired" too: lost file
+/// permission and missing Keychain access, on the engine's own scenes with the lost account's observation taken away.
+extension DesignCapture3051 {
+    struct LostCard {
+        let name: String
+        /// The engine scene, and its row whose account is read no more.
+        let scene: String
+        let tool: String
+        let cause: (en: String, zh: String)
+    }
+
+    static let lostCards = [
+        LostCard(name: "failed-permission-no-reading", scene: "system_permission", tool: "codex",
+                 cause: ("No permission to read", "没有读取权限")),
+        LostCard(name: "failed-keychain-no-reading", scene: "causes", tool: "cursor",
+                 cause: ("Keychain access needed", "需要钥匙串访问权限")),
+    ]
+
+    /// The cause and the date stand whole, on one line or the date under the cause, with the step under them.
+    func testACardWithALongerCauseSaysItsSavedDateWhole() async throws {
+        for lost in Self.lostCards {
+            for language in [SettingsLanguage.english, .chinese] {
+                let english = language == .english
+                let cause = english ? lost.cause.en : lost.cause.zh
+                let date = english ? "last ok 12/18" : "上次成功 12/18"
+                try await withLostCard(lost, appearance: .day, language: language) { card, step in
+                    @MainActor func drawn(_ id: String) -> String {
+                        card.teLinesForChecks(id).map(\.text).joined().trimmingCharacters(in: .whitespaces)
+                    }
+                    let message = "\(lost.name) [\(language.rawValue)]\n\(drawn("te.conclusion"))\n\(drawn("lastOK"))\n\(drawn("te.basis"))"
+                    XCTAssertEqual(drawn("sign"), "?", message)
+                    let apart = drawn("lastOK")
+                    XCTAssertEqual(apart.isEmpty ? drawn("te.conclusion") : drawn("te.conclusion") + " · " + apart,
+                                   cause + " · " + date, message)
+                    XCTAssertEqual(drawn("te.basis"), english ? step.en : step.zh, message)
+                    XCTAssertFalse(message.contains("…"), message)
+                    XCTAssertFalse(message.contains("%"), "no quota value without a reading\n" + message)
+                    // Nothing overlaps: each field starts under the last line of the one above, inside the card.
+                    var above: (baseline: CGFloat, lines: Int)?
+                    for id in ["te.conclusion", "lastOK", "te.basis"] where !card.teLinesForChecks(id).isEmpty {
+                        let field = try XCTUnwrap(card.subviews.compactMap { $0 as? NSTextField }.first {
+                            $0.accessibilityIdentifier() == "dock.card.text." + id
+                        }, message)
+                        let baseline = field.frame.minY + field.firstBaselineOffsetFromTop
+                        if let above { XCTAssertGreaterThanOrEqual(baseline - above.baseline, CGFloat(above.lines) * 12, message) }
+                        above = (baseline, card.teLinesForChecks(id).count)
+                        XCTAssertLessThanOrEqual(field.frame.maxY, card.bounds.height, message)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The app with the engine's scene, the lost account without an observation and its last read, three days before,
+    /// saved on this Mac; `body` gets the hovered card and the engine's step. A fixed day makes the card say 12/18.
+    func withLostCard(_ lost: LostCard, appearance: SettingsTheme, language: SettingsLanguage,
+                      _ body: @MainActor (DockCardView, RowsText) throws -> Void) async throws {
+        let wall = try XCTUnwrap(Calendar(identifier: .gregorian).date(from: DateComponents(
+            year: 2039, month: 12, day: 21, hour: 10, minute: 40)))
+        let (delivered, finished) = try WidgetTableRow.live(lost.scene, at: wall)
+        var root = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(delivered)) as? [String: Any])
+        var projection = try XCTUnwrap(root["projection"] as? [String: Any])
+        var tools = try XCTUnwrap(projection["rows"] as? [[String: Any]])
+        let index = try XCTUnwrap(tools.firstIndex { $0["id"] as? String == lost.tool }, lost.name)
+        var accounts = try XCTUnwrap(tools[index]["accounts"] as? [[String: Any]])
+        let ref = try XCTUnwrap(accounts.first?["subscriptionRef"] as? String, lost.name)
+        accounts[0].removeValue(forKey: "observedAt")
+        tools[index]["accounts"] = accounts
+        projection["rows"] = tools
+        root["projection"] = projection
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
+        XCTAssertEqual(rows.projection.invalidRowCount, 0, lost.name)
+        let step = try XCTUnwrap(rows.projection.rows.first { $0.id == lost.tool }?.nextStep?.text, lost.name)
+        let saved = DockSeenSubscriptionsStore()
+        saved.keepLastReads([ref: wall.addingTimeInterval(-3 * 86_400)])
+
+        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("design-3820-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: profile) }
+        let settings = try await expandedWidgetSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
+        _ = try await settings.update { p in
+            p.showDock = true; p.dockEdge = .right; p.size = .medium; p.language = language
+            p.te.appearance = appearance; p.showPercentages = true
+            for _ in 0..<16 { p.onboarding.next() }
+        }
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"),
+            applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
+            dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
+            makeClient: { _, store -> any EngineClient in WP15Engine(store: store, rows: rows, finished: finished) },
+            activateSettings: {})
+        app.composition.contentProvider.seenSubscriptions = saved
+        app.composition.dock.teStatedRowsForChecks = nil
+        let dated = try XCTUnwrap((finished.widget.rows + finished.widget.restRows).first { $0.memberId == ref }, lost.name)
+        let answer = try teUndated(dated)
+        app.composition.contentProvider.surfaceRows = { [answer] }
+        await app.prepare(); app.allowDockPresentation(); await app.composition.start()
+        var failure: Error?
+        do {
+            let dock = app.composition.dock
+            for _ in 0..<500 {
+                if try dock.cardContent(for: ref) != nil { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try presentSyntheticHostCard(dock, id: ref)
+            try body(dock.card, step)
+        } catch { failure = error }
+        app.composition.dock.close()
+        await app.composition.stop()
+        if let failure { throw failure }
     }
 }
 
