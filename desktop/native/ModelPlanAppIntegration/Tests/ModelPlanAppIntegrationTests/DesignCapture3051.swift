@@ -230,6 +230,8 @@ struct WidgetTableRow: Decodable {
                             "strip-label"])
         let withoutPicture: Set<String> = [
             "tile-current-l", "tile-run-out", "tile-failed-nothing-to-show", "tile-prepaid",
+            // wallet_kept is test-only. The separate kept-balance capture uses a synthetic USD wallet.
+            "tile-prepaid-old",
             "tile-announced-reset", "tile-refill", "tile-running", "tile-orange-line",
             "card-permission-system", "card-permission-keychain",
             "card-announced-reset", "card-confirmed-reset", "card-suppressed",
