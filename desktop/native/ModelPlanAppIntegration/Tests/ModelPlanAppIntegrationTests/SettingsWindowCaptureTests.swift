@@ -72,6 +72,43 @@ private actor SettingsSceneEngine: EngineClient {
     private struct NoticeScene { let name, permission: String; let on: Bool }
     private struct Scenes { let now: Date; let rows: WireRowsSnapshot; let tools: [String]; let notices: [NoticeScene] }
 
+    private func press(_ title: String, in frame: NSView) throws {
+        let page = try XCTUnwrap((frame as? TEWindowFrame)?.bodyView.subviews.first as? TESettingsPage)
+        let button = try XCTUnwrap(page.controls.compactMap { $0 as? NSButton }.first { $0.title == title }, title)
+        XCTAssertTrue(button.isEnabled, title)
+        button.performClick(nil)
+    }
+
+    private func importState(running: Bool) throws -> WireHistoryImportStatus {
+        try WireHistoryImportStatus(schemaVersion: 1, phase: running ? .running : .done, days: 30,
+            filesDone: running ? 3 : 10, filesTotal: 10, firstRunDone: false,
+            importedRows: running ? 0 : 30, coverage: [], sources: [])
+    }
+
+    private func captureImportFailures(_ app: EngineDockMenuApplication, scenes: Scenes, suffix: String,
+                                       folder: URL) async throws -> [[String: Any]] {
+        let model = try XCTUnwrap(app.scopeConsentEntry.historyImport)
+        var images: [[String: Any]] = []
+        for running in [true, false] {
+            model.receive(try importState(running: running))
+            let action = running ? "cancel" : "remove"
+            let file = "settings-privacy-\(action)-failed-\(suffix)"
+            images.append(try await picture(app, pane: "privacy", key: "section-privacy", scenes: scenes, prepare: { frame in
+                let button = try XCTUnwrap(self.control("settings.historyImport." + action, in: frame) as? NSButton)
+                XCTAssertTrue(button.isEnabled)
+                button.performClick(nil)
+                try await self.wait("the import action failed") { model.actionFailed }
+                if running { model.receive(try self.importState(running: true)) }
+                let language = try XCTUnwrap(app.settingsHost.application.editor.snapshot?.preferences.language)
+                let expected = HistoryImportText.line(model).value(language)
+                frame.layoutSubtreeIfNeeded()
+                XCTAssertTrue(self.says(expected, in: frame), expected)
+            }, file: file, into: folder))
+        }
+        model.stop()
+        return images
+    }
+
     /// The sections other than notifications, by pane and by the key the window selects.
     private static let sections = [("general", "section-general"), ("appearance", "section-appearance"),
                                    ("dock", "section-widget"), ("subscriptions", "section-subs"), ("models", "section-models"),
@@ -702,6 +739,27 @@ private actor SettingsSceneEngine: EngineClient {
             for english in [true, false] {
                 let suffix = "\(finish.rawValue)-\(english ? "en-US" : "zh-CN").png"
                 let app = try await launch(scenes, finish: finish, english: english)
+                let editor = app.settingsHost.application.editor
+                let original = editor.context
+                var unavailable = original
+                unavailable.capabilities.firstRunPreviewAvailable = false
+                editor.update(context: unavailable)
+                images.append(try await picture(app, pane: "general", key: "section-general", scenes: scenes, prepare: { frame in
+                    let reason = english ? "First run is unavailable in this build" : "此版本无法打开首次设置"
+                    XCTAssertTrue(self.says(reason, in: frame))
+                }, file: "settings-general-firstrun-unavailable-\(suffix)", into: folder))
+                var outside = original
+                outside.capabilities.login = .unavailable
+                outside.capabilities.loginFailureReason = nil
+                outside.capabilities.loginNotInApplications = true
+                editor.update(context: outside)
+                images.append(try await picture(app, pane: "general", key: "section-general", scenes: scenes, prepare: { frame in
+                    try self.press(english ? "Show how" : "显示操作步骤", in: frame)
+                    frame.layoutSubtreeIfNeeded()
+                    let steps = SettingsLoginGuidance.howTo.value(english ? .english : .chinese)
+                    XCTAssertTrue(self.says(steps, in: frame))
+                }, file: "settings-general-login-steps-\(suffix)", into: folder))
+                editor.update(context: original)
                 for (pane, key) in Self.sections {
                     if pane == "subscriptions" {
                         for (scene, kept) in [(wallet, false), (keptBalance, true)] {
@@ -720,6 +778,9 @@ private actor SettingsSceneEngine: EngineClient {
                             balance.settingsHost.suspend()
                         }
                     }
+                    if pane == "privacy", finish == .black {
+                        app.scopeConsentEntry.acceptedHistoryImport(try importState(running: true))
+                    }
                     if pane == "privacy", finish == .silver {
                         let source = try WireHistoryImportSource(source: "codex", status: .incomplete, reason: "listing", turns: 0)
                         let status = try WireHistoryImportStatus(schemaVersion: 1, phase: .done, days: 30, filesDone: 0,
@@ -728,6 +789,9 @@ private actor SettingsSceneEngine: EngineClient {
                     }
                     images.append(try await picture(app, pane: pane, key: key, scenes: scenes,
                         file: "settings-\(key.dropFirst("section-".count))-\(suffix)", into: folder))
+                    if pane == "privacy" {
+                        images += try await captureImportFailures(app, scenes: scenes, suffix: suffix, folder: folder)
+                    }
                 }
                 for notice in scenes.notices {
                     _ = try await app.settingsHost.application.editor.store.update { $0.notifications.optedIn = notice.on }
@@ -738,10 +802,29 @@ private actor SettingsSceneEngine: EngineClient {
                     images.append(try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes,
                         nineSubscriptions: true, file: "settings-subs-nine-\(suffix)", into: folder))
                 }
+                try await editor.store.update { $0.notifications.optedIn = true }
+                images.append(try await picture(app, pane: "notifications", key: "section-notify", scenes: scenes,
+                    permission: "notDetermined", prepare: { frame in
+                        // Simulate a lost host before the user presses the permission key.
+                        let host = editor.onHostRequest
+                        defer { editor.onHostRequest = host }
+                        editor.onHostRequest = nil
+                        try self.press(english ? "Ask for permission" : "请求权限", in: frame)
+                        let expected = english ? "Could not ask for notification permission." : "无法请求通知权限。"
+                        XCTAssertEqual((frame as? TEWindowFrame)?.statusText, expected)
+                    }, file: "settings-notify-ask-failed-\(suffix)", into: folder))
                 app.settingsHost.suspend()
                 let broken = try await launch(causes, finish: finish, english: english)
                 images.append(try await picture(broken, pane: "subscriptions", key: "section-subs", scenes: causes,
                     file: "settings-subs-causes-\(suffix)", into: folder))
+                images.append(try await picture(broken, pane: "subscriptions", key: "section-subs", scenes: causes,
+                    prepare: { frame in
+                        let row = try XCTUnwrap(broken.settingsHost.application.editor.context.subscriptions.first)
+                        broken.scopeConsentEntry.controller.setRetryNotice(.waiting(.readings), tool: row.tool)
+                        try await self.wait("the notice appears under the row") {
+                            self.control("subscriptions.notice." + row.id, in: frame) != nil
+                        }
+                    }, file: "settings-subs-row-notice-\(suffix)", into: folder))
                 broken.settingsHost.suspend()
                 // Its own launch, so the other Diagnostics picture keeps the page without the table.
                 let unmatched = try await launch(scenes, finish: finish, english: english)
