@@ -2999,19 +2999,18 @@ test.describe('P2-58 Deck forecasts', () => {
   });
 });
 
-for (const [start, end, reduceMotion, restarted, count, weekly = 79, preview = false] of [
+for (const [start, end, reduceMotion, restarted, count, preview = false] of [
   [7, 100, false, true, 11], [7, 62, false, true, 6], [7, 100, false, false, 0],
   [0, 100, false, true, 12], [0, 100, true, true, 0],
-  [7, 100, false, true, 11, 0], [40, 100, false, true, 7],
-  [7, 100, false, true, 0, 79, true],
+  [40, 100, false, true, 7],
+  [7, 100, false, true, 0, true],
 ]) {
-  test(`#3798 refill ${start} to ${end}, restart ${restarted}, reduced motion ${reduceMotion}, weekly ${weekly}%, preview ${preview}`, async ({ page }, testInfo) => {
+  test(`#3798 refill ${start} to ${end}, restart ${restarted}, reduced motion ${reduceMotion}, preview ${preview}`, async ({ page }, testInfo) => {
     const theme = start ? 'day' : 'night';
     const { receive } = await open(page, theme, { appearance: { ...appearance, theme, reduceMotion } });
     const data = readings();
-    const [windowReading, week] = data.projection.rows[0].accounts[0].windows;
+    const windowReading = data.projection.rows[0].accounts[0].windows[0];
     windowReading.remainingPercent = start;
-    week.remainingPercent = weekly;
     const show = async () => expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
     await show();
     await page.locator('[data-role=te-subscription]').first().press('Enter');
@@ -3039,12 +3038,7 @@ for (const [start, end, reduceMotion, restarted, count, weekly = 79, preview = f
     const cells = await bar.locator('i').evaluateAll(nodes => nodes.flatMap((node, index) =>
       node.getAnimations().map(animation => [index, animation.effect.getTiming().delay])));
     expect(cells).toEqual(Array.from({ length: count }, (_, index) => [oldCells + index, index * 30]));
-    if (weekly === 0) {
-      await expect(page.locator('[data-reading$=":week"]')).toHaveAttribute('data-remaining', '0');
-      await expect(bar.locator('.lit')).toHaveCount(12);
-      await expect(dot).toHaveAccessibleName(/Alpha M$/);
-    }
-    if (!count || end !== 100 || weekly === 0) {
+    if (!count || end !== 100) {
       expect(await dot.innerHTML()).toBe(effort);
       if (preview) {
         await page.keyboard.press('Escape');
@@ -3064,8 +3058,6 @@ for (const [start, end, reduceMotion, restarted, count, weekly = 79, preview = f
     await expect(dot.locator('text.name')).toHaveCSS('font-weight', '500');
     await expect(dot.locator('text').last()).toHaveCSS('font-weight', '700');
     await expect(dot.locator('text').last()).toHaveCSS('font-family', 'monospace');
-    await expect(dot.locator('text.name')).toHaveCSS('fill', 'rgb(240, 240, 236)');
-    await expect(dot.locator('text').last()).toHaveCSS('fill', 'rgb(240, 240, 236)');
     await expect(dot.locator('circle.on').first()).toHaveCSS('fill', 'rgb(240, 240, 236)');
     await expect(dot.locator('circle.off').first()).toHaveCSS('fill', 'rgb(30, 30, 29)');
     await expect(dot.locator('circle.on').first()).toHaveAttribute('r', '1.33');

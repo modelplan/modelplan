@@ -17,7 +17,7 @@ import { firstRunHTML, focusedConsentHTML, historyConsentOffer, pendingTools } f
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
 import type { PageContext } from './page.js';
 import type { ModelKey } from '../../display/models.js';
-import { PAGE_SIZE, planWide, quotaPage, type QuotaRow } from '../../display/quota.js';
+import { PAGE_SIZE, quotaPage, type QuotaRow } from '../../display/quota.js';
 import type { TE } from './state.js';
 import { fitHistoryNotices } from './usage-data.js';
 import { followMonth, paintTapeCursor, resetTape } from './tape-input.js';
@@ -138,11 +138,6 @@ export function refresh(c: TE, deliveredAt: number) {
   paintNav(c, selected, maxPage);
   const reminderView = paintReminderKey(c, now);
   paintKeys(c, selected, detectionList, visible, visiblePending);
-  const exhausted = selected?.windows.some(window => planWide(window) && window.remaining === 0);
-  if (exhausted && c.refill) {
-    c.refill.timer.cancel();
-    c.refill = undefined;
-  }
   const showingPreview = paintDot(c, key, displayedEffort);
   const firstRun = c.scope === 'all' && detectionList;
   const pageContext: PageContext = {
@@ -248,7 +243,7 @@ export function refresh(c: TE, deliveredAt: number) {
     fitQuotaLines(c.top);
     if (document.fonts.status === 'loading') void document.fonts.ready.then(() => fitQuotaLines(c.top));
   }
-  if (!c.tapeOffset && (repaintTop || readingContextChanged)) animateReadings(c, selected, !exhausted);
+  if (!c.tapeOffset && (repaintTop || readingContextChanged)) animateReadings(c, selected);
   const touringTape = c.root.dataset.tourStep === '4' ? c.model?.tape : undefined;
   const shownLower = touringTape ? tapeHTML(touringTape, visible, selected, now, c.range, c.appearance.locale, c.local) : lowerHTML;
   if (c.lower.dataset.html !== shownLower) {
@@ -395,7 +390,7 @@ export function fitQuotaConclusion(c: TE) {
   if (line.right - fact.getBoundingClientRect().right < line.width * .15) more.style.display = 'none';
 }
 
-function animateReadings(c: TE, selected: QuotaRow | undefined, canShowFull: boolean) {
+function animateReadings(c: TE, selected: QuotaRow | undefined) {
   const previousReadings = new Map(c.numbers);
   c.numbers.clear();
   if (!c.active || c.tapeOffset) return;
@@ -413,7 +408,7 @@ function animateReadings(c: TE, selected: QuotaRow | undefined, canShowFull: boo
         selected && selected.id === reading.dataset.readingOwner && canPlayRefill(c)) {
       [...segments].slice(previous.lit).forEach((segment, index) =>
         segment.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 60, delay: index * 30, fill: 'backwards' }));
-      if (next.remaining === 100 && canShowFull) showFull(c, c.local(selected.row.name));
+      if (next.remaining === 100) showFull(c, c.local(selected.row.name));
     }
     if (next.unit === undefined || previous.unit !== next.unit || previous.text === next.text ||
         previous.value === next.value || !Object.is(previous.reset, next.reset)) continue;
