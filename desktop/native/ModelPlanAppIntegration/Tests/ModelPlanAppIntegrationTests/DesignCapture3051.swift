@@ -565,6 +565,9 @@ struct WidgetTableRow: Decodable {
             ("kept-balance", .subs([Sub(provider: ReaderKeyProvider.deepseek.rawValue, windows: [], state: "stale",
                                         value: "retained", age: 4_800, failure: "network", balance: 18.46, currency: "USD")])),
             ("monthly-only", .table("card-monthly-only")),
+            // #2645: a monthly window that runs out early has no state row of its own.
+            ("monthly-run-out", .subs([Sub(provider: "codex", windows: [Window(role: "monthly", left: 60, resetHours: 288)],
+                                           runOutHours: 240)])),
             ("long-names", .table("card-long-names")),
             ("peak", .table("card-peak")),
             ("reset-on-account", .subs([Sub(provider: "codex", windows: [week(80)], resetArrived: true)])),

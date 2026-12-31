@@ -3151,7 +3151,7 @@ struct DockHelpInteraction: Equatable {
               (try? memberSafePreferences.presentedSubscriptionIDs(model?.inputs.map(\.id) ?? []))?.contains(id) == true,
               let content = supplied ?? interactionCardContent(id), content.subscriptionID == id,
               content.revision == (application?.snapshot.revision ?? 0) else { dismissCard(); return }
-        if usesTEWidget, cardID != id, teCardAllowed?(id) == false { dismissCard(); return }
+        if usesTEWidget, teCardAllowed?(id) == false { dismissCard(); return }
         // #3048: only a card that was not open opens. An open one stays and moves to the new cell.
         let opens = cardID == nil || cardID == Self.emptyCardID || cardPanel?.isVisible != true || cardDrawerClose != nil
         let opensDrawer = usesTEWidget && opens, changesCell = usesTEWidget && !opens && cardID != id

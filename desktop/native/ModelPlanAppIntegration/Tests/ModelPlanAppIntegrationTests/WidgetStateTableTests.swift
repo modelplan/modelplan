@@ -366,6 +366,88 @@ import ModelPlanWire
         }
     }
 
+    /// #2645: each window's row name is drawn whole at ten points in the approved 34 pt column. The window in the
+    /// headline has no row, so two readings are needed to draw all three names.
+    func testWindowRowNamesFitTheirColumnAtTenPoints() async throws {
+        for language in languages {
+            var drawn = Set<String>()
+            for (fiveHour, week) in [(0.0, 40.0), (40.0, 0.0)] {
+                let scene = try await launch([Sub(name: "Codex", windows: [
+                    .init(.fiveHour, left: fiveHour, resetIn: 7_200), .init(.week, left: week, resetIn: 367_200),
+                    .init(.month, left: 50, resetIn: 1_040_400),
+                ])], language: language)
+                let host = scene.app.composition.dock
+                try presentSyntheticHostCard(host, id: ref(0))
+                let labels = host.card.subviews.compactMap { $0 as? NSTextField }.filter {
+                    $0.accessibilityIdentifier().hasPrefix("dock.card.text.row.quota:")
+                        && $0.accessibilityIdentifier().hasSuffix(".label")
+                }
+                XCTAssertEqual(labels.count, 2)
+                for label in labels {
+                    XCTAssertEqual(label.font?.pointSize, 10)
+                    XCTAssertLessThanOrEqual(label.attributedStringValue.size().width, 34, label.stringValue)
+                    let id = String(label.accessibilityIdentifier().dropFirst("dock.card.text.".count))
+                    XCTAssertEqual(host.card.teLinesForChecks(id).map(\.text), [label.stringValue])
+                    drawn.insert(label.stringValue)
+                }
+            }
+            XCTAssertEqual(drawn, Set(try parts("card-all-windows", language)[0]))
+        }
+    }
+
+    /// #2645: a monthly-only card says when it resets, with the local date, on one full line under the headline.
+    func testMonthlyResetOccupiesOneFullLineUnderTheHeadline() async throws {
+        for language in languages {
+            let english = language == .english
+            for hours in [288, 407] {
+                let window = Window(.month, left: 60, resetIn: TimeInterval(hours * 3600))
+                let scene = try await launch([Sub(name: "Codex", windows: [window], lasting: true)], language: language)
+                let host = scene.app.composition.dock
+                let content = try XCTUnwrap(host.cardContent(for: ref(0), at: now))
+                let quota = content.rows.filter { $0.id.hasPrefix("quota:") }
+                XCTAssertEqual(quota.map(\.label), [english ? "Month" : "月额"])
+                XCTAssertEqual(content.rows.first { $0.id == "te.conclusion" }?.value,
+                               english ? "Monthly lasts to its reset" : "月额度够用到下次重置")
+                try presentSyntheticHostCard(host, id: ref(0))
+                let fields = host.card.subviews.compactMap { $0 as? NSTextField }
+                func line(_ id: String) throws -> NSTextField {
+                    try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text." + id })
+                }
+                let headline = try line("te.conclusion"), reset = try line("te.basis")
+                let duration = english ? (hours == 288 ? "12d" : "16d 23h") : (hours == 288 ? "12天" : "16天23时")
+                let date = TEWidgetCardWords.resetClock(now.addingTimeInterval(TimeInterval(hours * 3600)), now: now,
+                                                        chinese: !english)
+                XCTAssertEqual(reset.stringValue, (english ? "resets in \(duration)" : "\(duration)后恢复") + " · " + date)
+                XCTAssertEqual(host.card.teLinesForChecks("te.basis").map(\.text), [reset.stringValue])
+                XCTAssertEqual(reset.frame.width - 4, 212)
+                XCTAssertLessThanOrEqual(try XCTUnwrap(host.card.teLinesForChecks("te.basis").first).width, 212)
+                let resetBaseline = reset.frame.minY + reset.firstBaselineOffsetFromTop
+                let headlineBaseline = headline.frame.minY + headline.firstBaselineOffsetFromTop
+                XCTAssertEqual(resetBaseline - headlineBaseline, 18, accuracy: 0.5)
+                XCTAssertEqual(fields.filter { $0.stringValue.contains(duration) }.count, 1)
+                XCTAssertNil(dockCardText("row.quota:" + windowID(.month) + ".detail", in: host.card))
+            }
+        }
+    }
+
+    /// #2645: a monthly window that runs out early says when it is back on one line, and the legend keeps the figures.
+    func testMonthlyRunOutBasisFitsOnOneLine() async throws {
+        for language in languages {
+            let english = language == .english
+            let window = Window(.month, left: 60, resetIn: 288 * 3600)
+            let scene = try await launch([Sub(name: "Codex", windows: [window], runOutIn: 240 * 3600)], language: language)
+            XCTAssertNotNil(scene.view.presentedReadingsForChecks[ref(0)]?.widgetRunOutAt)
+            let host = scene.app.composition.dock
+            try presentSyntheticHostCard(host, id: ref(0))
+            let basis = english ? "Back in 12d" : "12天后恢复"
+            XCTAssertEqual(dockCardText("te.basis", in: host.card), basis)
+            XCTAssertEqual(host.card.teLinesForChecks("te.basis").map(\.text), [basis])
+            XCTAssertLessThanOrEqual(try XCTUnwrap(host.card.teLinesForChecks("te.basis").first).width, 212)
+            XCTAssertEqual(dockCardText("legend.quota", in: host.card), english ? "quota left 60%" : "额度剩 60%")
+            XCTAssertEqual(dockCardText("legend.time", in: host.card), english ? "time left 40%" : "本周期时间剩 40%")
+        }
+    }
+
     func testOldAndRetainedWalletsKeepTheWarningAndReadingTime() async throws {
         for language in languages {
             let english = language == .english
