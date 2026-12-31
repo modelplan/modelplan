@@ -246,3 +246,22 @@ test("CLI: the GitHub token is never sent to an alternate API origin (macrevb-14
     assert.deepEqual(seen.filter(Boolean), []);
   } finally { s.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("both languages or one explicit claim, with the same fix as the gate", () => {
+  const en = "Release notes (en): Glance shows the reset date.";
+  const zh = "Release notes (zh): 速览显示重置日期。";
+  const none = "Release notes: no visible change";
+  const pair = [en, zh].join("\n");
+  const check = body => checkBody(body, [], { notesMode: "on" }).errors;
+  for (const body of [none, pair, zh + "\r\n" + en]) assert.deepEqual(check(body), []);
+  for (const body of ["", en, zh, pair + "\n" + none, pair + "\n" + en, none + "\n" + none,
+    "<!--\n" + pair + "\n-->", "```\n" + none + "\n```", "> " + none,
+    pair.replace("速览显示重置日期。", "Glance shows the date."), pair.replace("Glance shows the reset date.", "速览显示日期。"),
+    pair.replace("date.", "date. It also shows the time."), pair.replace("日期。", "日期。还有时间。"),
+    pair.replace("date.", "date"), pair.replace("日期。", "日期"), pair.replace("Glance", "<b>Glance</b>")]) {
+    assert.match(check(body)[0].fix, /no visible change/);
+  }
+  assert.deepEqual(R.releaseNotes({ user: { type: "Bot" } }), { exempt: true });
+  assert.deepEqual(R.releaseNotes({ body: "" }, { generated: true }), { exempt: true });
+  assert.ok(R.releaseNotes({ body: "", head: { ref: "train-revert/pr-7-abcdef123456" } }).problem);
+});

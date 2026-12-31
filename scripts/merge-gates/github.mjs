@@ -79,7 +79,7 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
   const jobMemo = new Map();
   const jobFlight = new Map();
   const jobUses = new Map();
-  async function request(method, path, body, retry, etag) {
+  async function request(method, path, body, retry, etag, archive = false) {
     const url = path.startsWith("http") ? path : `${api}/repos/${repo}${path}`;
     const endpoint = requestCounts && new URL(url).pathname.replace(/^\/repos\/[^/]+\/[^/]+/, "");
     const family = requestCounts && (ENDPOINT_FAMILIES.find(([, match]) => match.test(endpoint))?.[0] ?? "other");
@@ -87,7 +87,7 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
     // for one try. An abort of the guard is its own limit, not a drop.
     const read = retry && (method === "GET" || /^\s*query\b/.test(body?.query ?? ""));
     for (let attempt = 0, drops = 0, waited = false; ; ) {
-      const kept = method === "GET" && !etag ? etags?.get(url) : undefined;
+      const kept = method === "GET" && !etag && !archive ? etags?.get(url) : undefined;
       const tag = etag ?? kept?.etag;
       const requestHeaders = tag ? { ...headers, "if-none-match": tag } : headers;
       const requestBody = body ? JSON.stringify(body) : undefined;
@@ -98,6 +98,17 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
       let r, answer = "";
       try {
         r = await fetch(url, { method, headers: requestHeaders, body: requestBody, signal });
+        if (archive && r.ok) {
+          // Fetch drops Authorization on the cross-origin redirect to artifact storage.
+          const chunks = [];
+          let size = 0;
+          for await (const chunk of r.body) {
+            size += chunk.length;
+            if (size > 64 * 1024 * 1024) throw new Error("capture archive too large");
+            chunks.push(chunk);
+          }
+          return Buffer.concat(chunks, size);
+        }
         if (r.ok && r.status !== 204) answer = await r.text();
       } catch (e) {
         if (!read || signal?.aborted || drops >= DROP_WAITS.length || !isDropped(e) || !mayWait(DROP_WAITS[drops])) throw e;
@@ -156,6 +167,19 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
       observe?.({ method, path, body, response });
     }
     return response;
+  }
+  // Only the immutable archive bytes are read here. The caller observes the run's
+  // artifact list separately and checks its digest before using the bytes.
+  async function downloadArtifact(id) {
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error("invalid artifact id");
+    const path = `/actions/artifacts/${id}/zip`;
+    try {
+      const work = request("GET", path, undefined, false, undefined, true);
+      guard?.track?.(work);
+      return await work;
+    } finally {
+      guard?.after("GET", path);
+    }
   }
   const revalidate = (path, etag) => request("GET", path, undefined, false, etag);
   // Immutable reads (a commit by sha, a file at a sha, annotations) are fetched once per process.
@@ -233,12 +257,12 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
   // (GET /actions/runs?head_sha=, every run of that commit at once), and a GET by id for a run that listing lacks. Returns
   // the uses whose run no longer names that completed attempt, and drops their kept lists; the caller then evaluates again
   // on fresh reads (group-pass.mjs greenOnCurrentAttempts). A failed read throws and leaves every use to be confirmed again.
-  async function confirmJobAttempts() {
+  async function confirmJobAttempts({ byId = false } = {}) {
     const uses = [...jobUses.entries()];
     if (!uses.length) return [];
     const before = stats.requests;
     const now = new Map();
-    const shas = [...new Set(uses.map(([, u]) => u.sha).filter(Boolean))];
+    const shas = byId ? [] : [...new Set(uses.map(([, u]) => u.sha).filter(Boolean))];
     for (const list of await Promise.all(shas.map((sha) => all(`/actions/runs?head_sha=${sha}`, "workflow_runs", 1000)))) for (const r of list) now.set(r.id, r);
     const missing = [...new Set(uses.map(([, u]) => u.id).filter((id) => !now.has(id)))];
     for (const [id, r] of await Promise.all(missing.map(async (id) => [id, await get(`/actions/runs/${id}`)]))) now.set(id, r);
@@ -263,5 +287,5 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
     if (!json?.data) throw new Error(`GraphQL: HTTP ${status} returned no data`);
     return json?.data;
   }
-  return { get, revalidate, pages, all, runJobs, confirmJobAttempts, post, patch, graphql, rateLimit, stats };
+  return { get, revalidate, pages, all, runJobs, confirmJobAttempts, post, patch, graphql, rateLimit, stats, downloadArtifact };
 }

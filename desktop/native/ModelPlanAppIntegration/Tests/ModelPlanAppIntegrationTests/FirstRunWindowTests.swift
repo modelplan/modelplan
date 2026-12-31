@@ -125,10 +125,10 @@ import ModelPlanWire
         let host = SettingsWindowHost(application: settings, canPresent: { true }, activate: {}, scopeConsentEntry: entry)
         host.makeFirstRunWindow = { TEAuxiliaryPanel(bundle: bundle, surface: surface, kind: .firstRun) }
         host.firstRunEngine = { .ready }
+        addTeardownBlock { @MainActor in host.closeFirstRun() }
         await host.prepareFirstRun()
         XCTAssertTrue(host.showFirstRun(focus: nil), file)
         let window = try XCTUnwrap(host.firstRunWindow, file)
-        defer { host.closeFirstRun() }
         let web = try XCTUnwrap(webView(in: try XCTUnwrap(window.contentView, file)), file)
         try await wait(for: "[data-first-row=\(row.id)] .te-first-cause", in: web, file)
         let shown = try await web.callAsyncJavaScript("return document.querySelector('.te-first-cause').textContent",
@@ -176,6 +176,7 @@ import ModelPlanWire
                     let host = SettingsWindowHost(application: settings, canPresent: { true }, activate: {}, scopeConsentEntry: entry)
                     host.makeFirstRunWindow = { TEAuxiliaryPanel(bundle: bundle, surface: surface, kind: .firstRun) }
                     host.firstRunEngine = { scene.engine }
+                    addTeardownBlock { @MainActor in host.closeFirstRun() }
                     await host.prepareFirstRun()
                     XCTAssertTrue(host.showFirstRun(focus: scene.focus), file)
                     let window = try XCTUnwrap(host.firstRunWindow, file)
