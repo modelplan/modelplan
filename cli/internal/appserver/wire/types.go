@@ -497,8 +497,12 @@ type ReaderKeyResult struct {
 	Refused bool `json:"refused,omitempty" null:"forbidden"`
 	// Unusable (#4291): the saved entry holds no key that can be sent, so no provider refused it. Refused is set too, for
 	// the same way out. Absent: the entry holds a key, or an engine that does not say.
-	Unusable bool             `json:"unusable,omitempty" null:"forbidden"`
-	Outcome  ReaderKeyOutcome `json:"outcome"`
+	Unusable bool `json:"unusable,omitempty" null:"forbidden"`
+	// SavedGeneration (#4292): the count of the last save the engine recorded for this entry; 0 without an entry or a
+	// count. It changes with every recorded save, also of the same region, so an app that lost the reply to a save
+	// compares it with the value before. Absent: the record cannot be read, or an engine that does not say.
+	SavedGeneration *uint64          `json:"savedGeneration,omitempty" null:"forbidden"`
+	Outcome         ReaderKeyOutcome `json:"outcome"`
 }
 
 // HistoryImportStartParams starts the local usage-history import (metadata only, from the

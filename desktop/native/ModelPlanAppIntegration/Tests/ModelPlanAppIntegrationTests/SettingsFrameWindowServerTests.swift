@@ -41,6 +41,9 @@ import ModelPlanWire
                 let id = try XCTUnwrap(button.identifier?.rawValue)
                 let oldPage = try XCTUnwrap(frame.bodyView.subviews.first)
                 let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+                // #4236: read before the click, and said only if the page does not change. A hosted Mac's click lands
+                // with neither, so they are no precondition.
+                let focus = "app active \(NSApp.isActive ? "yes" : "no"), window key \(window.isKeyWindow ? "yes" : "no")"
                 let start = ProcessInfo.processInfo.systemUptime
                 func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
                     try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: start,
@@ -61,7 +64,7 @@ import ModelPlanWire
                 XCTAssertEqual(button.state, .on)
                 XCTAssertEqual(window.title, button.title)
                 let page = try XCTUnwrap(frame.bodyView.subviews.first as? TESettingsPage)
-                XCTAssertFalse(page === oldPage)
+                XCTAssertFalse(page === oldPage, "\(id) visit \(visit): \(focus)")
                 XCTAssertTrue(page.window === window)
                 XCTAssertGreaterThan(page.contentHeight, 0)
                 XCTAssertFalse(page.subviews.isEmpty)

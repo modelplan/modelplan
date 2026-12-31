@@ -142,6 +142,9 @@ public enum ReaderRowFix {
             return .init(action: .init("Replace key", "更换密钥"), target: keyEntryAvailable ? .addKey : .openSettings)
         case "saved_key_waits":
             return .init(action: .init("Allow API key…", "授权 API 密钥…"), target: .allowKey)
+        case "key_save_unconfirmed":
+            // #4292: the button opens this row's key field, whose Remove takes both keys away. There is nothing to retry.
+            return .init(action: .init("Remove saved keys…", "移除已存密钥…"), target: keyEntryAvailable ? .addKey : .openSettings)
         case "http_401":
             if refusedSignIn(tool, reason: reason) { return .init(action: .init("Check the sign-in", "检查登录状态"), target: .openTool) }
             // A tool whose key is pasted here gets its key field; a key set outside the app is checked where it is set.

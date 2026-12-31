@@ -707,9 +707,9 @@ for (const empty of [false, true]) {
   test(`the models verifier rejects ${empty ? "an empty" : "a missing"} manifest and all pictures reach the partial upload`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
     const id = "2525-te-models";
     const pictures = registry.scenarios[id].outputs.filter((name) => name.endsWith(".png"));
-    assert.equal(pictures.length, 172);
+    assert.equal(pictures.length, 176);
     for (const locale of ["en-US", "zh-CN"]) {
-      for (const state of ["pending", "successor", "earlier-score", "undrawn-3d"])
+      for (const state of ["pending", "successor", "earlier-score", "earlier-score-successor", "undrawn-3d"])
         assert.ok(pictures.includes(`deck-models-${state}-silver-${locale}.png`));
     }
     assert.equal(pictures.filter(name => name.includes("compare-close")).length, 2);
@@ -1292,6 +1292,36 @@ test("a silver manual-result picture that came out dark is refused (#3687)", (t)
   const same = verify(drawn, (name) => name.replace("-black-", "-silver-"));
   assert.notEqual(same.status, 0);
   assert.match(same.stderr, /the silver picture is the black one/);
+});
+
+test("the unconfirmed key scenario presents the app's own sheet, dialog and entry, and measures the entry's sentences (#4292)", () => {
+  const p = plan("Design-captures: te-reader-key-unconfirmed", registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, true, "the Deck page is the official bundle");
+  const [scenario] = p.scenarios;
+  const names = ["sheet-unconfirmed", "dialog-paste-refused", "subs-row-unconfirmed", "entry-unconfirmed", "entry-test-unconfirmed",
+    "entry-test-typed-unconfirmed", "entry-paste-refused", "entry-reply-lost", "subs-manager-row-unconfirmed",
+    "subs-manager-open-unconfirmed", "deck-unconfirmed"];
+  const pictures = names.flatMap(name => ["silver", "black"].flatMap(finish => ["en-US", "zh-CN"].map(locale => `${name}-${finish}-${locale}.png`)));
+  assert.deepEqual(scenario.outputs, ["manifest.json", ...pictures]);
+  assert.equal(scenario.verifier, "desktop/native/tools/ci/design-capture-pilot/verify_reader_key_unconfirmed.py");
+  const read = file => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+  const [settings, deck, harness] = ["SettingsWindowCaptureTests", "DesignCapture2487", "DesignCaptureReaderKeyUnconfirmed"]
+    .map(name => read(scenario.harnessFiles.find(file => file.endsWith(`/${name}.swift`))));
+  assert.ok(harness.includes(`func ${scenario.filter.split("/")[1]}()`));
+  assert.match(harness, /TEManagedSubscriptions\.unconfirmedKeyAlert\(\.zai, language: language\)/);
+  assert.match(harness, /TEManagedSubscriptions\.keyResultAlert\(message, language: language\)/);
+  assert.match(harness, /edgeDeck\(capture, area: "unconfirmed"/);
+  assert.match(deck, /"unconfirmed": "key_save_unconfirmed"/);
+  const entries = ["subs-row-unconfirmed", "entry-unconfirmed", "entry-test-unconfirmed", "entry-test-typed-unconfirmed",
+    "entry-paste-refused", "entry-reply-lost"];
+  for (const name of entries) assert.ok(settings.includes(`("${name}", [`), name);
+  const managers = ["subs-manager-row-unconfirmed", "subs-manager-open-unconfirmed"];
+  for (const name of managers) assert.ok(harness.includes(`("${name}", `), name);
+  assert.match(harness, /losesReply: true\) \{ await lostReplyBackend\(\) \}/);
+  // The verifier counts every measured picture, so a family that is dropped or not measured fails the job.
+  const count = (entries.length + managers.length) * 4;
+  assert.match(read(scenario.verifier), new RegExp(`len\\(measured\\) != ${count}:`));
 });
 
 test("the three later scenarios are offered for the registered directories they show (#3621, #3515)", () => {

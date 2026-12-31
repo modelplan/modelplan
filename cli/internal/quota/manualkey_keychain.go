@@ -21,11 +21,9 @@ import (
 // because its next step is to paste the key again, never to allow reading ZCode's item.
 const manualKeychainCode = "keychain_not_found"
 
-// ManualKeyInKeychain: the key pasted for provider is held by the app, not by the file.
-func ManualKeyInKeychain(dir, provider string) bool {
-	k, ok := loadManualKey(dir, provider)
-	return ok && k.Keychain
-}
+// manualKeyUnconfirmedCode: the app holds two pasted keys and cannot tell which one it recorded here, so
+// it gives neither (#4292). No Keychain access is missing: the user removes both and pastes one again.
+const manualKeyUnconfirmedCode = "key_save_unconfirmed"
 
 // ManualKeyNeedsApp: the pasted key can only be read while the app runs the engine. The command
 // line alone leaves that provider to the app: no request, no budget, no change to its reading. The
@@ -67,6 +65,8 @@ func manualKeyForRead(ctx context.Context, p Paths, provider string, k ManualKey
 		return ManualKey{}, manualKeychainCode
 	case "denied", "canceled", "not_found", "interaction_required":
 		return ManualKey{}, manualKeychainCode
+	case "save_unconfirmed":
+		return ManualKey{}, manualKeyUnconfirmedCode
 	}
 	return ManualKey{}, "timeout" // the app did not answer this time; the next read asks again
 }
@@ -78,7 +78,7 @@ func manualKeyChanged(dir, provider string, before, after ManualKey, generation 
 	if before.Keychain || after.Keychain {
 		return before.Region != after.Region || manualKeyGenerations(dir)[provider] != generation
 	}
-	return before != after
+	return before.Key != after.Key || before.Region != after.Region
 }
 
 // manualKeyMovable: the live consent choice names the key's own scope and allows it. An undecided
@@ -139,7 +139,7 @@ func dropMovedManualKey(dir, provider string, moved [sha256.Size]byte) error {
 	if !ok || k.Keychain || k.Digest() != moved {
 		return errors.New("manual key changed")
 	}
-	entry, err := json.Marshal(ManualKey{Region: k.Region, Keychain: true})
+	entry, err := json.Marshal(ManualKey{Region: k.Region, Keychain: true, Generation: k.Generation})
 	if err != nil {
 		return errors.New("manual key file not written")
 	}

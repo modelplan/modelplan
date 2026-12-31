@@ -24,7 +24,7 @@ function failureControls(selected: QuotaRow, code: string, kind: QuotaRow['row']
   if (recovery === 'none' || kind === 'reading') return { asks, action: undefined };
   if (code === 'file_unreadable') return { asks, action: 'permission' };
   if (recovery === 'open_settings_keychain' || (recovery === 'open_settings_consent' && code !== 'http_401') ||
-      code === 'saved_key_refused' || code === 'saved_key_waits' || code === 'privacy_blocked' || code === 'file_linked' ||
+      code === 'saved_key_refused' || code === 'saved_key_waits' || code === 'key_save_unconfirmed' || code === 'privacy_blocked' || code === 'file_linked' ||
       (code.startsWith('keychain_') && code !== 'keychain_temporarily_unavailable')) {
     return { asks, action: 'subscriptions' };
   }
@@ -44,7 +44,7 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
   const privacy = code === 'privacy_blocked';
   const permission = code === 'file_unreadable';
   const format = ['schema_changed', 'parse_error', 'update_required'].includes(code);
-  const savedKey = code === 'saved_key_refused';
+  const savedKey = code === 'saved_key_refused' || code === 'key_save_unconfirmed';
   const linked = code === 'file_linked';
   // #4290: the engine words a 401 by the route it read. Without its sentence, only a tool that takes no key was refused a sign-in.
   const signIn = code === 'login_expired' || (code === 'http_401' &&

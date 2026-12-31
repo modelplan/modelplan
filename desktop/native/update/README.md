@@ -50,11 +50,33 @@ of the feeds it writes; the GitHub releases keep every build.
    for example because a newer train failed while an approval waited, they stop, and the release is dispatched again
    with the newest proven commit; whoever starts the release watches it to its end. The
    build job has no secrets. The sign job (environment `macos-release`, owner approval) signs with Developer ID,
-   notarizes and staples. The feed job (environment `macos-update`, owner approval again) signs the stapled zip
+   notarizes and staples, and leaves the result as a private candidate (below). The feed job (environment `macos-update`,
+   owner approval again) is the publishing step: it refuses an unfinished milestone, takes exactly the proven file, signs it
    with `SPARKLE_ED25519_PRIVATE_KEY`, adds it to the feed and leaves a draft GitHub release with the zip,
    the feed file(s) (`appcast-beta.xml`, and `appcast.xml` for stable), `SHA256SUMS` and the build receipt.
 3. Publish the reviewed draft by hand, as below.
 4. The workflow runs only from main; tags never reach its jobs (a tag would choose the workflow code that checks it).
+
+### Private signed candidate (#4337)
+
+The checks on a real Mac need a signed file, so they do not wait for the last issue. A release run may start while issues of
+the version's milestone are open; its `candidate` job only names them.
+
+1. The `sign` job leaves `ModelPlan-arm64.zip`, `build-receipt.json` and `SHA256SUMS` in the draft
+   `release-candidate-<run id>-<attempt>` of the private repository `OWNER_TEST_RELEASE_REPO`, where the owner test packages go.
+   No artifact of this repository holds a signed file: every signed-in user could download it. The run keeps the SHA-256 of
+   the archive and the receipt as outputs of the `sign` job.
+2. The run then waits for the approval of `macos-update`. Check the private file on a real Mac now, and compare its
+   SHA-256 with the run summary.
+3. Approve once the file is proven and the milestone is finished. The `feed` job reads the milestone again and refuses, before
+   any key, while an issue is open or the milestone cannot be read completely. It then downloads the private file and refuses
+   it when one byte differs from what the `sign` job signed.
+4. A waiting run holds the release queue. To free it for a newer candidate or an owner test build, reject the approval; the
+   private draft stays. A rejected or refused run publishes the same file later through "Re-run failed jobs" (GitHub allows
+   that for 30 days after the run started). Never use "Re-run all jobs": it signs another file.
+
+Owner setup, once, before the first publication this way: the secret `OWNER_TEST_RELEASE_TOKEN` and the variable
+`OWNER_TEST_RELEASE_REPO` also in the `macos-update` environment. Without them the `feed` job stops before the Sparkle key.
 
 ### Release freeze
 
@@ -111,8 +133,9 @@ Settings > About, where "Check for updates" shows Sparkle's window. A scheduled 
 ## Publishing a reviewed draft (manual for now, CR-1796701374)
 
 The release run stops at a draft GitHub release with `ModelPlan-<version>-<build>-arm64.zip`, the feed file(s)
-(`appcast-beta.xml`; for stable also `appcast.xml`), `SHA256SUMS` and `build-receipt.json`. The same files are the
-run's `modelplan-macos-update-signed` artifact (kept 90 days). CI uploads nothing to the update host. The owner does
+(`appcast-beta.xml`; for stable also `appcast.xml`), `SHA256SUMS` and `build-receipt.json`. The same files except the
+archive are the run's `modelplan-macos-update-signed` artifact (kept 90 days); its `SHA256SUMS` names the archive's digest
+(#4337). CI uploads nothing to the update host. The owner does
 it by hand, in this order:
 
 1. Review the run you approved (its summary lists the files and digests). The approval is that run: anyone with write
@@ -191,5 +214,7 @@ needs the previous version now downloads it from the GitHub release page.
 
 Publish the full output of `withdraw`. It keeps the channel's highest published build in `modelplanHighestBuild`,
 even when no items remain. For an older feed, `withdraw` takes that number from the newest item before removing it.
+Practise a withdrawal on copies of both feeds first (`--previous <copy> --output <new file>` writes only that new file), as
+`test_4337_withdrawal_is_practised_on_copies_of_both_feeds` does. A stable build has to go from both feeds.
 Run `update_publish.py check-build --build <new build> --channel <stable or beta>` for the replacement.
 Both `check-build` and the final `check-upload` require a higher number. After withdrawing build 30, use 31 or higher.
