@@ -107,7 +107,8 @@ public struct DockTEStrip: Equatable, Sendable {
         if focused { c.addPath(body); c.setStrokeColor(focusColor.cgColor); c.setLineWidth(2); c.strokePath() }
     }
 
-    /// The engine supplies the unread count and marks. Standalone strips can still speak their local marks.
+    /// The state table's words (#3020, #4470): the widget's state, the unread count, then the marks in cell order. The
+    /// engine supplies count and marks as one sentence; without it the strip speaks its own. Keyboard focus reads the same.
     public func spokenLabel(chinese: Bool, sentence: String? = nil) -> String {
         let state = chinese ? "挂件（已收起）" : "Widget (tucked away)"
         let prefix = state + (chinese ? "：" : ": ")

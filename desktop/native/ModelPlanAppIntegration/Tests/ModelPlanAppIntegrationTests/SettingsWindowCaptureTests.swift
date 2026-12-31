@@ -532,6 +532,7 @@ private actor SettingsSceneEngine: EngineClient {
     /// Draw the open window using its current editor state, including the system title bar.
     static func captureWindow(_ app: EngineDockMenuApplication, key: String,
                               prepare: (@MainActor (NSView) async throws -> Void)? = nil,
+                              notice: NSTextField? = nil,
                               file: String, into folder: URL) async throws -> [String: Any] {
         let window = try XCTUnwrap(app.settingsHost.window, file)
         let frame = try XCTUnwrap(window.contentView as? TEWindowFrame, "\(file): the new window")
@@ -545,6 +546,11 @@ private actor SettingsSceneEngine: EngineClient {
         frame.maximumContentHeight = 4000
         frame.layoutSubtreeIfNeeded()
         if let page = frame.bodyView.subviews.first as? TESettingsPage {
+            // The hosted stack has now laid out the wrapping label at the column width.
+            if notice != nil {
+                page.invalidateRowSizes()
+                page.layoutSubtreeIfNeeded()
+            }
             frame.setBodyHeight(page.contentHeight, reduceMotion: true)
         }
         try await Task.sleep(for: .milliseconds(100))
@@ -563,8 +569,45 @@ private actor SettingsSceneEngine: EngineClient {
             }
         }
         XCTAssertTrue(samples.contains { $0 != samples.first }, "\(file) is blank")
+        if let notice {
+            try checkNotice(notice, in: chrome, bitmap: bitmap, file: file)
+        }
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent(file))
         return ["file": file, "section": key, "windowSizePoints": ["width": Double(bounds.width), "height": Double(bounds.height)]]
+    }
+
+    private static func checkNotice(_ field: NSTextField, in chrome: NSView, bitmap: NSBitmapImageRep,
+                                    file: String) throws {
+        XCTAssertFalse(field.isHiddenOrHasHiddenAncestor, file)
+        XCTAssertFalse(field.stringValue.isEmpty, file)
+        let visible = field.visibleRect
+        XCTAssertFalse(visible.isEmpty, file)
+        let cell = try XCTUnwrap(field.cell, file)
+        let needed = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: field.bounds.width, height: 10_000))
+        XCTAssertGreaterThanOrEqual(visible.height + 1, needed.height, "\(file): clipped notice")
+        XCTAssertGreaterThanOrEqual(visible.width + 1, field.bounds.width, "\(file): clipped notice")
+
+        // Bitmap rows start at the top. Stay inside the field so a rule at its edge cannot count as text.
+        let box = chrome.convert(visible, from: field).intersection(chrome.bounds).insetBy(dx: 0.5, dy: 0.5)
+        guard box.width >= 1, box.height >= 1 else {
+            XCTFail("\(file): notice outside the bitmap")
+            return
+        }
+        let top = chrome.isFlipped ? box.minY - chrome.bounds.minY : chrome.bounds.maxY - box.maxY
+        let left = box.minX - chrome.bounds.minX
+        let x = Int(ceil(left * 2))..<Int(floor((left + box.width) * 2))
+        let y = Int(ceil(top * 2))..<Int(floor((top + box.height) * 2))
+        var darkest: CGFloat = 1
+        var lightest: CGFloat = 0
+        for row in y {
+            for column in x {
+                guard let pixel = bitmap.colorAt(x: column, y: row) else { continue }
+                let brightness = (pixel.redComponent + pixel.greenComponent + pixel.blueComponent) / 3
+                darkest = min(darkest, brightness)
+                lightest = max(lightest, brightness)
+            }
+        }
+        XCTAssertGreaterThan(lightest - darkest, 0.2, "\(file): no ink inside the visible notice")
     }
 
     func drawRefusedReplacement(into folder: URL, makeBackend: @escaping @MainActor () async -> any ReaderKeyBackend) async throws {
@@ -928,7 +971,11 @@ private actor SettingsSceneEngine: EngineClient {
                         let frame = try XCTUnwrap(app.settingsHost.window?.contentView)
                         let field = pane == "about" ? credits(in: frame)
                             : control("subscriptions.keyboardHint", in: frame) as? NSTextField
-                        image["contrastRatio"] = try contrast(XCTUnwrap(field, file), file: file)
+                        let label = try XCTUnwrap(field, file)
+                        if pane == "about" {
+                            XCTAssertEqual(label.textColor, NSColor.labelColor, file)
+                        }
+                        image["contrastRatio"] = try contrast(label, file: file)
                     }
                     images.append(image)
                     if pane == "privacy" {
@@ -956,20 +1003,49 @@ private actor SettingsSceneEngine: EngineClient {
                         XCTAssertEqual((frame as? TEWindowFrame)?.statusText, expected)
                     }, file: "settings-notify-ask-failed-\(suffix)", into: folder))
                 app.settingsHost.suspend()
+                let hidden = try await launch(scenes, finish: finish, english: english)
+                images.append(try await picture(hidden, pane: "subscriptions", key: "section-subs", scenes: scenes,
+                    prepare: { frame in
+                        let editor = hidden.settingsHost.application.editor
+                        let id = try XCTUnwrap(editor.context.subscriptions.first { $0.source == .fresh && !$0.isUnstable }?.id)
+                        try await editor.commit(SettingsB21Edit.visible(id, false))
+                        try await self.wait("the hidden subscription shows its status and Restore") {
+                            let label = self.control("subscriptions.status." + id, in: frame) as? NSTextField
+                            return label?.stringValue == (english ? "Hidden · quota reading paused" : "已隐藏 · 已停止读取额度")
+                                && self.control("subscriptions.restore." + id, in: frame) != nil
+                        }
+                    }, file: "settings-subs-hidden-" + suffix, into: folder))
+                images.append(try await picture(hidden, pane: "diagnostics", key: "section-diag", scenes: scenes,
+                    prepare: { frame in
+                        let editor = hidden.settingsHost.application.editor
+                        let ids = try XCTUnwrap(editor.snapshot?.preferences.subscriptions.hiddenIDs)
+                        let sub = try XCTUnwrap(editor.context.subscriptions.first { ids.contains($0.id) })
+                        let status = TEDiagnosticsSection.state(sub, hidden: true, language: english ? .english : .chinese)
+                        try await self.wait("Diagnostics shows the hidden reader") {
+                            var views = [frame]
+                            while let view = views.popLast() {
+                                if (view as? NSTextField)?.stringValue == status { return true }
+                                views.append(contentsOf: view.subviews)
+                            }
+                            return false
+                        }
+                    }, file: "settings-diag-hidden-" + suffix, into: folder))
+                hidden.settingsHost.suspend()
                 images += try await captureRefusedSaves(scenes, finish: finish, english: english, suffix: suffix, folder: folder)
                 let broken = try await launch(causes, finish: finish, english: english)
                 images.append(try await picture(broken, pane: "subscriptions", key: "section-subs", scenes: causes,
                     file: "settings-subs-causes-\(suffix)", into: folder))
-                images.append(try await picture(broken, pane: "subscriptions", key: "section-subs", scenes: causes,
-                    prepare: { frame in
-                        let row = try XCTUnwrap(broken.settingsHost.application.editor.context.subscriptions.first)
-                        broken.scopeConsentEntry.controller.setRetryNotice(.waiting(.readings), tool: row.tool)
-                        try await self.wait("the notice appears under the row") {
-                            self.control("subscriptions.notice." + row.id, in: frame) != nil
-                        }
-                        let notice = try XCTUnwrap(self.control("subscriptions.notice." + row.id, in: frame) as? NSTextField)
-                        _ = try self.contrast(notice, file: "settings-subs-row-notice-\(suffix)")
-                    }, file: "settings-subs-row-notice-\(suffix)", into: folder))
+                let frame = try XCTUnwrap(broken.settingsHost.window?.contentView)
+                let row = try XCTUnwrap(broken.settingsHost.application.editor.context.subscriptions.first)
+                let id = "subscriptions.notice." + row.id
+                broken.scopeConsentEntry.controller.setRetryNotice(.waiting(.readings), tool: row.tool)
+                try await wait("the notice appears under the row") {
+                    self.control(id, in: frame) != nil
+                }
+                let notice = try XCTUnwrap(control(id, in: frame) as? NSTextField)
+                let file = "settings-subs-row-notice-\(suffix)"
+                images.append(try await Self.captureWindow(broken, key: "section-subs", notice: notice, file: file, into: folder))
+                _ = try contrast(notice, file: file)
                 broken.settingsHost.suspend()
                 // Its own launch, so the other Diagnostics picture keeps the page without the table.
                 let unmatched = try await launch(scenes, finish: finish, english: english)

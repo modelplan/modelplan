@@ -16,7 +16,7 @@ SPEC = importlib.util.spec_from_file_location('owner_test_parts', Path(__file__)
 parts_tool = importlib.util.module_from_spec(SPEC); SPEC.loader.exec_module(parts_tool)
 
 
-def make_parts(root, edition='community', pin_in_executable=True):
+def make_parts(root, edition='community', pin_in_executable=True, extra_files=None):
     parts = Path(root) / 'parts'
     app = parts / 'ModelPlan.app'
     (app / 'Contents/MacOS').mkdir(parents=True)
@@ -25,11 +25,12 @@ def make_parts(root, edition='community', pin_in_executable=True):
             'ModelPlanEdition': 'official' if edition == 'official' else 'neutral', 'SUFeedURL': 'https://updates.modelplan.ai/macos/appcast.xml'}
     (app / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
     page = parts / 'Cockpit' / edition
-    page.mkdir(parents=True)
-    html = ('synthetic ' + edition + ' page').encode()
-    (page / 'index.html').write_bytes(html)
+    files = {'index.html': ('synthetic ' + edition + ' page').encode(), **(extra_files or {})}
+    for name, data in files.items():
+        (page / name).parent.mkdir(parents=True, exist_ok=True)
+        (page / name).write_bytes(data)
     manifest = json.dumps({'schemaVersion': 1, 'edition': edition, 'interfaceOnly': True,
-                           'files': {'index.html': hashlib.sha256(html).hexdigest()}}).encode()
+                           'files': {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}}).encode()
     (page / 'bundle-manifest.json').write_bytes(manifest)
     pin = hashlib.sha256(manifest).hexdigest()
     (app / 'Contents/MacOS/ModelPlan').write_bytes(b'synthetic executable ' + (pin.encode() if pin_in_executable else b''))
@@ -123,19 +124,38 @@ class Assemble(unittest.TestCase):
             parts_tool.assemble(self.parts, self.output)
 
     def test_official_page_must_match_this_commits_reserved_visuals(self):
-        parts, _ = make_parts(Path(self.temp.name) / 'official', edition='official')
-        page = parts / 'Cockpit/official'
-        logo = b'<svg>not the reserved logo</svg>'
-        (page / 'assets').mkdir()
-        (page / 'assets/logo.svg').write_bytes(logo)
-        manifest = json.loads((page / 'bundle-manifest.json').read_text())
-        manifest['files']['assets/logo.svg'] = hashlib.sha256(logo).hexdigest()
-        data = json.dumps(manifest).encode(); (page / 'bundle-manifest.json').write_bytes(data)
-        (parts / 'ModelPlan.app/Contents/MacOS/ModelPlan').write_bytes(hashlib.sha256(data).hexdigest().encode())
-        parts_tool.check_parts(parts)
-        with self.assertRaises(parts_tool.PartsError) as caught:
-            parts_tool.assemble(parts, Path(self.temp.name) / 'official-out')
-        self.assertIn('reserved source', str(caught.exception))
+        root = Path(self.temp.name)
+        pins = parts_tool._pins_module(parts_tool.ROOT)
+        reserved_prefix, _ = pins.register(parts_tool.ROOT)
+        visuals = parts_tool.ROOT / reserved_prefix
+        files = {
+            'assets/te/deck-black.svg': (visuals / 'te/deck-black.svg').read_bytes(),
+            'runtime/field-scene/launch-field.css': (visuals / 'runtime/field-scene/launch-field.css').read_bytes(),
+            'assets/art/rockets/falcon9-256.webp': (visuals / 'runtime/field-scene/rockets/falcon9-256.webp').read_bytes(),
+        }
+        marks = {'assets/brands/vendor.svg': b'<svg/>', 'assets/SOURCES.md': b'Vendor credits'}
+        parts, _ = make_parts(root / 'matching', 'official', extra_files={**files, **marks})
+        parts_tool.assemble(parts, self.output)
+        for name, data in files.items():
+            with self.subTest(name=name):
+                # Both the manifest and the executable agree with the altered page.
+                parts, _ = make_parts(root / name, 'official', extra_files={**files, name: data + b'changed'})
+                parts_tool.check_parts(parts)
+                output = root / name / 'out'
+                with self.assertRaises(parts_tool.PartsError) as caught:
+                    parts_tool.assemble(parts, output)
+                self.assertIn('reserved source: ' + name, str(caught.exception))
+                self.assertFalse(output.exists())
+
+    def test_official_page_refuses_unmapped_artwork(self):
+        for name in ('assets/unmapped.svg', 'assets/SOURCES.md.svg'):
+            with self.subTest(name=name):
+                parts, _ = make_parts(Path(self.temp.name) / name, 'official', extra_files={name: b'<svg/>'})
+                parts_tool.check_parts(parts)
+                with self.assertRaises(parts_tool.PartsError) as caught:
+                    parts_tool.assemble(parts, self.output)
+                self.assertIn('reserved source: ' + name, str(caught.exception))
+                self.assertFalse(self.output.exists())
 
     def test_cli_reports_failure_without_a_traceback(self):
         (self.parts / 'ModelPlan.app/Contents/MacOS/ModelPlan').write_bytes(b'no pin')

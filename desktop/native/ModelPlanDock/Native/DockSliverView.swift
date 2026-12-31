@@ -130,7 +130,8 @@ public struct DockSliverResolvedColorSegment: Equatable {
     public func clearPresentation() {
         self.image=nil;alpha=[];quotaDrawing=[];retainedBytes=0;failed=true;setAccessibilityElement(false);setAccessibilityLabel(nil);setAccessibilityEnabled(false);needsDisplay=true
     }
-    public func apply(image:CGImage?,logicalSize:CGSize,scale:Int,accessibilityLabel:String,quotaReadings:[DockSliverQuotaInput]=[])throws{
+    public func apply(image:CGImage?,logicalSize:CGSize,scale:Int,accessibilityLabel:String,
+                      quotaReadings:[DockSliverQuotaInput]=[])throws{
         clearPresentation()
         guard (1...2).contains(scale),logicalSize.width.isFinite,logicalSize.height.isFinite,
             logicalSize.width>0,logicalSize.height>0,logicalSize.width<=4096,logicalSize.height<=4096 else{throw DockArtworkError.invalidManifest}
@@ -184,7 +185,8 @@ public struct DockSliverResolvedColorSegment: Equatable {
             let segment = DockSliverResolvedColorSegment(from:value.from,through:value.through,rgbaHex:hex,remainingPercent:value.remainingPercent,quotaRole:value.quotaRole,subscriptionID:value.subscriptionID,opacity:value.opacity,span:value.span)
             return (segment,value.ink)
         }
-        self.scale=scale;frame.size=logicalSize;failed=false;setAccessibilityElement(true);setAccessibilityEnabled(onReveal != nil);setAccessibilityLabel(accessibilityLabel);setAccessibilityIdentifier("dock.sliver")
+        self.scale=scale;frame.size=logicalSize;failed=false;setAccessibilityElement(true);setAccessibilityEnabled(onReveal != nil)
+        setAccessibilityLabel(accessibilityLabel);setAccessibilityIdentifier("dock.sliver")
     }
     public func isPainted(atLocal point:CGPoint)->Bool{
         guard !failed,!isHiddenOrHasHiddenAncestor,bounds.contains(point),point.x.isFinite,point.y.isFinite else{return false}

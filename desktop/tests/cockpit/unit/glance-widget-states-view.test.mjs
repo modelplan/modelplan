@@ -62,6 +62,17 @@ test('movements: each row names a test that exists, or says why it cannot', () =
       const helper = source.slice(source.indexOf('private func glance('), source.indexOf('func testGlanceOpens('));
       assert.match(helper, /XCTAssertEqual\(TEGlanceMotion\.duration\(opening: opening, from: from, reduceMotion: false\), row\.seconds,\s*accuracy: 1e-9, id\)/);
       assert.doesNotMatch(helper, /XCTExpectFailure/);
+    } else if (row.id === 'card-close' && row.repair === 'follow-up of #3020 (Reduce Motion)') {
+      // #4458 lands the Swift repair before the table-only update, as for Glance above.
+      const close = source.slice(source.indexOf('func testCardCloses('), source.indexOf('private func shadowFollows('));
+      assert.match(close, /MovementRow\.named\("card-close"\)/);
+      assert.match(close, /XCTAssertEqual\(closing\.duration, row\.seconds,/);
+      assert.match(close, /for place in \[CardMovementPlace\.right, \.left, \.floating\]/);
+      assert.match(close, /widget\(reduceMotion: true, place: place\)/);
+      assert.match(close, /XCTAssertEqual\(parts\.count, 1,/);
+      assert.match(close, /XCTAssertEqual\(fade\.keyPath, "opacity"\)/);
+      assert.match(close, /XCTAssertEqual\(fade\.duration, row\.reducedSeconds,/);
+      assert.doesNotMatch(close, /XCTExpectFailure/);
     } else if (row.repair) assert.ok(source.includes(`"${row.id}"`) && source.includes('XCTExpectFailure'),
       `${row.id}: ${path} marks no expected failure for it`);
   }

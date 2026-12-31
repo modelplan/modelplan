@@ -43,9 +43,9 @@ export function unlistedNameHTML(name: string, marker: string, tag: 'b' | 'span'
 }
 
 /** SVG labels use the prototype's measured ellipsis, retaining a trailing version and tier. */
-export function fitName(name: string, suffix: string, fits: (text: string) => boolean) {
+export function fitName(name: string, suffix: string, fits: (text: string) => boolean, keepVersion = true) {
   if (fits(name + suffix)) return name + suffix;
-  const trailingVersion = name.match(/ (\S*\d\S*)$/)?.[0] ?? '';
+  const trailingVersion = keepVersion ? name.match(/ (\S*\d\S*)$/)?.[0] ?? '' : '';
   const prefix = [...(trailingVersion ? name.slice(0, -trailingVersion.length) : name)];
   const end = '…' + trailingVersion + suffix;
   while (prefix.length && !fits(prefix.join('') + end)) prefix.pop();

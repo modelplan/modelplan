@@ -3,7 +3,7 @@ import {test,expect} from '../../../cockpit/node_modules/@playwright/test/index.
 import {pageId} from '../fixture.mjs';
 
 test('cockpit permits embedded image art but still blocks network connections',async({page})=>{
- await page.goto('/?pageId='+pageId);
+ await page.goto('/?skin=te&pageId='+pageId);
  const result=await page.evaluate(async()=>{
   const image=new Image();image.src='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
   const loaded=await new Promise(resolve=>{image.onload=()=>resolve(true);image.onerror=()=>resolve(false);});

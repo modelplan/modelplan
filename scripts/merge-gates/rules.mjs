@@ -1976,9 +1976,6 @@ export function guiLegState(jobs, { cover = null, groupSha = null, runId = null,
 // green (coverGuiState); a main without this line makes gui-defer answer own=true, so no group skips native-headless
 // before main can verify its cover.
 export const GUI_COVER_MARKER = "D547-v1";
-// D489 rollout: the visual job (desktop/tests/cockpit/visual-diff.mjs) stays strict, failing on any changed pixel like the
-// retired baselines, until main's rules.mjs carries this exact line, i.e. until this evaluator judges its reports.
-export const VISUAL_DIFF_MARKER = "D489-v1";
 export const GUI_DEFER_JOB = "gui-defer";
 // Owner 2026-12-02 (gui-pool): in the merge queue native-owner-gui may be deferred when the owner
 // GUI Macs started no GUI job for 30 minutes. desktop.yml's gui-owner-deferral job (and its recording step) then runs in place
@@ -2311,7 +2308,7 @@ export function queueNativeSmoke({ queueRuns, queueStatuses, groupSha, repo = RE
   return status;
 }
 
-export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), visual = null, visualRequired = false, members = [], queueMac = "legacy", mac = null, producer = null }) {
+export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), visual = null, members = [], queueMac = "legacy", mac = null, producer = null }) {
   if (!steps.length) return { state: FAILURE, why: "no PR found in the merge group" };
   const macExempt = steps.every((s) => s.prResult?.hostedExempt === true);
   let pendingPr;
@@ -2336,7 +2333,7 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
   const memberState = (m, i) => {
     const at = steps.findIndex((s) => s.sha && s.sha === m.sha);
     const upto = decls(at >= 0 ? at : i);
-    const judged = visualState(m.visual ?? null, bindGroup(m.sha ?? null, upto), { required: !!m.visualRequired });
+    const judged = visualState(m.visual ?? null, bindGroup(m.sha ?? null, upto));
     const vis = upto.some((d) => d.decl?.strict) ? judged : reportOnlyVisual(judged);
     return vis?.state === FAILURE ? { state: FAILURE, why: vis.why } : { state: SUCCESS };
   };
@@ -2353,9 +2350,8 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
   // D489: the group commit's visual diff against the queue base may change only the areas its PRs declare (union), unless
   // one of them carries a trusted VISUAL-ACCEPT at its head.
   // The report must name this group commit and the run's merge_group.base_sha (visual.mjs bindGroup).
-  // visualRequired: the group changes a watched path against merge_group.base_sha (evaluate.mjs), so it needs that report.
   // D681: report-only unless a PR of the group is a content/skin split (its decl.strict).
-  const judged = visualState(visual, bindGroup(groupSha, steps.map((s) => ({ decl: s.prResult.visual }))), { required: visualRequired });
+  const judged = visualState(visual, bindGroup(groupSha, steps.map((s) => ({ decl: s.prResult.visual }))));
   const vis = steps.some((s) => s.prResult.visual?.strict) ? judged : reportOnlyVisual(judged);
   if (vis?.state === FAILURE) return { state: FAILURE, why: `group ${vis.why}` };
   return pendingPr ?? { state: SUCCESS, why: `group of ${steps.length}: gates pass` };
