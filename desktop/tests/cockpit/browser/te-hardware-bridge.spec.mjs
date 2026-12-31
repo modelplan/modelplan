@@ -177,6 +177,63 @@ test('#4136: Quota echoes the current preview through release and refresh until 
   expect(await actions()).toEqual(initialActions);
 });
 
+// #4295: the four seconds of a released preview run in the shell. No way of leaving the Deck may keep the page's half of it.
+test('#4295: a comparison resting on the current tier ends when the Deck is covered, loses its page or the shell ends it', async ({ page }) => {
+  const data = withEffortComparisons(withFiveEffortSessions(FIXTURES.normal.skin.mut(acceptanceFixture().data)));
+  const start = Date.parse(NOW);
+  await page.clock.setFixedTime(start);
+  const { send, receive, input, frames } = await load(page, '&hardware=native');
+  const shown = { visible: true, occluded: false, key: true };
+  const visibility = state => receive(send('visibility', { ...shown, ...state }));
+  const take = async (event, head) => expect(await receive(input({ partId: 'knob', ...event }, { head }))).toBe(true);
+  const frame = async () => (await frames()).at(-1).frame;
+  const values = page.locator('.te-lower [data-role=comparison-value]');
+  expect(await visibility()).toBe(true);
+  expect(await receive(send('display', { data }))).toBe(true);
+  const model = await page.locator('[data-role=te-model-key][aria-pressed=true]').innerText();
+  const covered = [{ occluded: true, key: false }, { visible: false, key: false }];
+  let pointerGen = 0;
+  const ends = {
+    'covered, and no exit reaches the page': async () => {
+      expect(await visibility(covered[0])).toBe(true);
+      expect((await frame()).previewTier).toBeUndefined();
+    },
+    'hidden, and no exit reaches the page': async () => { expect(await visibility(covered[1])).toBe(true); },
+    'covered, and the exit comes late': async () => {
+      expect(await visibility(covered[0])).toBe(true);
+      await take({ kind: 'knobPreviewExit' }, covered[0]);
+    },
+    // Sleep and a change of the display: the Deck stays in sight, and another app can have the keyboard.
+    'an exit while the Deck is key': () => take({ kind: 'knobPreviewExit' }),
+    'an exit while another window is key': async () => {
+      expect(await visibility({ key: false })).toBe(true);
+      expect((await frame()).previewTier, 'losing the keyboard alone ends nothing').toBeDefined();
+      await take({ kind: 'knobPreviewExit' }, { key: false });
+    },
+    'another page and back': async () => {
+      await take({ kind: 'commit', partId: 'key-page-usage', pointerGen: ++pointerGen });
+      expect((await frame()).previewTier).toBeUndefined();
+      await take({ kind: 'commit', partId: 'key-page-quota', pointerGen: ++pointerGen });
+    },
+  };
+  for (const [way, end] of Object.entries(ends)) {
+    for (const tier of ['XH', 'H']) await take({ kind: 'knobStep', tier });
+    expect((await frame()).previewTier, way).toBe('H');
+    await expect(values, way).toHaveCount(3);
+    await end();
+    await page.clock.setFixedTime(start + 5000);
+    expect(await visibility()).toBe(true);
+    const after = await frame();
+    expect(after, way).toMatchObject({ currentTier: 'H' });
+    expect(after.previewTier, way).toBeUndefined();
+    expect(await page.locator('[data-role=te-model-key][aria-pressed=true]').innerText(), way).toBe(model);
+    await expect(values, way).toHaveCount(0);
+    await expect(page.locator('.te-lower .te-quota-conclusion'), way).toBeVisible();
+    await expect(page.locator('.te-lower [data-role=quota-tape]'), way).toBeVisible();
+    await page.clock.setFixedTime(start);
+  }
+});
+
 test('a press before any visibility message lights its lamp once, and a clear ends its view', async ({ page }) => {
   const { send, receive, input, frames } = await load(page, '&hardware=native');
   expect(await page.evaluate(() => window.posted.map(message => message.type).slice(0, 2))).toEqual(['ready', 'hardwareFrame']);

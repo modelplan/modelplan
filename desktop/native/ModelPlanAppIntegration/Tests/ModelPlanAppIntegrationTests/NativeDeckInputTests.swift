@@ -844,6 +844,70 @@ extension NativeDeckInputTests {
 }
 
 extension NativeDeckInputTests {
+    /// #4295: the knob's clock is the only one that ends a comparison. Whatever stops it ends the comparison in the page too.
+    func testCoverSleepAndDisplayChangeEndAReleasedPreviewHereAndInThePage() throws {
+        let exit = HardwareInputEvent.knobPreviewExit(.init(partId: "knob"))
+        let ways: [(String, (NativeDeckMount, NSWindow) -> Void)] = [
+            ("covered", { deck, _ in deck.setInputSuspended(true) }),
+            ("sleep", { _, _ in
+                NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.willSleepNotification, object: nil) }),
+            ("displays changed", { _, _ in
+                NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil) }),
+            ("another display", { _, window in
+                NotificationCenter.default.post(name: NSWindow.didChangeScreenNotification, object: window) }),
+        ]
+        for (way, leave) in ways {
+            let clock = TEManualClock()
+            try withDial(clock: clock) { deck, knob, window in
+                var events = [HardwareInputEvent]()
+                deck.onInput = { events.append($0.event) }
+                XCTAssertTrue(knob.accessibilityPerformIncrement())
+                deck.apply(dialFrame(.xh))
+                XCTAssertTrue(knob.accessibilityPerformDecrement())
+                deck.apply(dialFrame(.h))
+                XCTAssertTrue(deck.input.knob.previewActive, way)
+                clock.advance(1000)
+                XCTAssertFalse(events.contains(exit), way)
+                leave(deck, window)
+                XCTAssertEqual(events.filter { $0 == exit }, [exit], way)
+                XCTAssertFalse(deck.input.knob.previewActive, way)
+                // The page's answer arrives while the Deck is away; the old deadline passes.
+                deck.apply(dialFrame())
+                clock.advance(4000)
+                deck.setInputSuspended(false)
+                XCTAssertFalse(deck.input.knob.previewActive, way)
+                XCTAssertEqual(deck.input.knob.shown, .high, way)
+                XCTAssertTrue(deck.input.knob.enabled, way)
+                XCTAssertEqual(events.filter { $0 == exit }, [exit], way)
+
+                // A preview of another tier has no clock: the page keeps it, and the knob is back on it.
+                XCTAssertTrue(knob.accessibilityPerformIncrement())
+                deck.apply(dialFrame(.xh))
+                leave(deck, window)
+                deck.setInputSuspended(false)
+                XCTAssertEqual(events.filter { $0 == exit }, [exit], way)
+                XCTAssertEqual(deck.input.knob.shown, .xhigh, way)
+            }
+        }
+    }
+
+    /// The page leaves Quota: its frame has no preview, and the clock of the old one must not run on.
+    func testAChangeOfPageEndsTheReleasedPreviewAndItsClock() throws {
+        let clock = TEManualClock()
+        try withDial(clock: clock) { deck, knob, _ in
+            XCTAssertTrue(knob.accessibilityPerformIncrement())
+            deck.apply(dialFrame(.xh))
+            XCTAssertTrue(knob.accessibilityPerformDecrement())
+            deck.apply(dialFrame(.h))
+            XCTAssertTrue(deck.input.knob.previewActive)
+            deck.apply(dialFrame())
+            XCTAssertFalse(deck.input.knob.previewActive)
+            clock.advance(4000)
+            XCTAssertEqual(deck.input.knob.poll(), [])
+            XCTAssertNil(deck.input.knob.nextDeadlineMs)
+        }
+    }
+
     func testTabDuringSpaceCancelsPendingAndActiveComparison() throws {
         try withDial { deck, knob, window in
             for active in [false, true] {

@@ -264,7 +264,7 @@ private extension HardwareKnobStop {
             tuningPanel?.close()
             #endif
             keys = makeKeys(params: keys.params)
-            _ = knob.resetSubject(real: knob.real, enabled: false, offered: knob.offered)
+            endTimedPreview(enabled: false)
             lever = TELeverMachine(selected: deck.lastFrame?.sliderPosition ?? lever.selected,
                                    params: lever.params, clock: clock)
             if let frame = deck.lastFrame { deck.paint(frame) }
@@ -273,6 +273,22 @@ private extension HardwareKnobStop {
             beforeSuspend = nil
             suspendedFocus = nil
         }
+    }
+
+    /// #4295: a preview resting on the current tier ends by the knob's clock, which only the shell has. Whatever stops that
+    /// clock early ends the preview in the page too. A preview of another tier has no clock and stays with the page.
+    /// No gesture may be held here: call `cancel` first.
+    private func endTimedPreview(enabled: Bool) {
+        let timed = knob.previewActive && knob.shown == knob.real
+        _ = knob.resetSubject(real: knob.real, enabled: enabled, offered: knob.offered)
+        if timed { send(.knobPreviewExit(.init(partId: "knob"))) }
+    }
+
+    /// Sleep and a change of the display leave the Deck running, but not a comparison that was about to end.
+    private func endRestingPreview() {
+        guard !suspended, held == nil, !knob.holdingSpace, knob.previewActive, knob.shown == knob.real else { return }
+        endTimedPreview(enabled: knob.enabled)
+        refresh()
     }
 
     #if DEBUG && !MODELPLAN_E2E_JOURNEY
@@ -905,9 +921,19 @@ private extension HardwareKnobStop {
             object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.cancel(.windowResignedKey) }
             })
+        // The displays changed, or the Deck moved to another one.
+        for (name, object) in [(NSApplication.didChangeScreenParametersNotification, nil),
+                               (NSWindow.didChangeScreenNotification, window)] as [(Notification.Name, NSWindow?)] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.endRestingPreview() }
+            })
+        }
         sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification,
             object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.cancel(.systemSleep) }
+                MainActor.assumeIsolated {
+                    self?.cancel(.systemSleep)
+                    self?.endRestingPreview()
+                }
             }
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
             object: nil, queue: .main) { [weak self] _ in

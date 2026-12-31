@@ -16,8 +16,9 @@ import ModelPlanShellInterface
 /// - a focus directive outlives the frame that carried it and is handed over once, unless the user moved focus since.
 ///   The shell's `focusChanged` for a directive only confirms it, so it never retires a newer one;
 /// - the end of a gesture is never lost: if it cannot be delivered, the page gets a cancel before any later input, as
-///   soon as the queue has room. The tape has no pointer number to cancel, so it gets its end late. The focused part is
-///   state, so its last value is delivered late rather than never.
+///   soon as the queue has room. The tape has no pointer number to cancel, so it gets its end late, and so does a knob
+///   preview, whose clock runs in the shell only (#4295). The focused part is state, so its last value is delivered late
+///   rather than never.
 @MainActor final class CockpitHardwareLink {
   private let bridge: CockpitBridgeState
   private unowned let delivery: CockpitPageDelivery
@@ -207,7 +208,9 @@ import ModelPlanShellInterface
     let input = calling.removeValue(forKey: sequence)
     // Calls complete in order, so a tape gesture still in `calling` began after this end. A second end would stop that
     // gesture; its own end releases the tape for both.
-    if unknown, let input, !(input.event.endsTape && calling.values.contains { $0.event.beginsTape }) { lost(input) }
+    // The same holds for a preview: a turn made after its end began a new one.
+    if unknown, let input, !(input.event.endsTape && calling.values.contains { $0.event.beginsTape }),
+       !(input.event.endsPreview && calling.values.contains { $0.event.turnsKnob }) { lost(input) }
     if refused, unanswered.remove(sequence) != nil { settle() }
     flush()
   }
@@ -226,6 +229,8 @@ import ModelPlanShellInterface
       owe(.init(partId: hold.partId, pointerGen: sentPointerGen, reason: .superseded))
     case .tapeScroll(let scroll) where scroll.phase == .ended:
       if !owed.contains(where: { $0.event.endsTape }) { owed.append(input) }
+    case .knobPreviewExit:
+      if !owed.contains(where: { $0.event.endsPreview }) { owed.append(input) }
     default: break
     }
   }
@@ -265,11 +270,19 @@ private extension HardwareInputEvent {
     case .cancel: return true
     case .knobDrag(let drag): return drag.phase == .ended || drag.phase == .cancelled
     case .knobHold(let hold): return hold.phase == .ended
-    default: return endsTape
+    default: return endsTape || endsPreview
     }
   }
   var beginsTape: Bool { if case .tapeScroll(let scroll) = self { return scroll.phase == .began } else { return false } }
   var endsTape: Bool { if case .tapeScroll(let scroll) = self { return scroll.phase == .ended } else { return false } }
+  var endsPreview: Bool { if case .knobPreviewExit = self { return true } else { return false } }
+  var turnsKnob: Bool {
+    switch self {
+    case .knobStep, .knobScroll: return true
+    case .knobDrag(let drag): return drag.phase == .began || drag.phase == .changed
+    default: return false
+    }
+  }
   var isFocusChange: Bool { if case .focusChanged = self { return true } else { return false } }
   var pointerGen: Int? {
     switch self {
