@@ -2143,7 +2143,7 @@ test("test-build-walkthrough resolves its subject once to a full sha before any 
   const resolve = text.split("\n  resolve:\n")[1].split("\n  package:\n")[0];
   assert.match(resolve, /set -euo pipefail/);
   assert.match(resolve, /\[\[ "\$sha" =~ \^\[0-9a-f\]\{40\}\$ \]\]/, "a non-empty full sha or the run stops");
-  assert.match(resolve, /SUBJECT_REF: \$\{\{ inputs\.ref \|\| github\.sha \}\}/, "a scheduled run walks the commit it was triggered at");
+  assert.match(resolve, /SUBJECT_REF: \$\{\{ inputs\.ref \}\}/, "the dispatch names the subject");
   assert.equal((text.match(/gh api "repos\/\$GITHUB_REPOSITORY\/commits\//g) ?? []).length, 1, "resolved once");
   for (const job of ["package", "notch-geometry"]) assert.match(text.split(`\n  ${job}:\n`)[1], /^(?:    #.*\n)*    needs: resolve\n/, job);
   assert.doesNotMatch(text.split("\n  package:\n")[1], /steps\.find\.outputs/, "the jobs read the resolved outputs, not their own");
@@ -2155,9 +2155,9 @@ product.test("#4229: all walkthrough legs require the one verified package of th
   const sha = "${{ needs.resolve.outputs.sha }}";
   assert.equal(build.strategy, undefined);
   assert.equal(build.if, geometry.if);
-  assert.equal(build.if, "${{ needs.resolve.outputs.busy != 'true' }}");
+  assert.equal(build.if, undefined);
   assert.deepEqual(walk.needs, ["resolve", "package"]);
-  assert.equal(walk.if, "${{ needs.resolve.outputs.busy != 'true' && needs.package.result == 'success' }}");
+  assert.equal(walk.if, "${{ needs.package.result == 'success' }}");
   assert.equal(walk.name, "walkthrough (${{ matrix.leg }})");
   assert.equal(walk.strategy.matrix.include.length, 6);
   const script = fs.readFileSync(new URL("../../desktop/native/verification/walkthrough/build-parts.sh", import.meta.url), "utf8");
@@ -2251,7 +2251,7 @@ product.test("#4229: only a missing or expired artifact on retry triggers a loca
   }
 });
 
-product.test("#4229: scheduled and dispatched walks launch six locally assembled apps and retry only the failed leg", { skip: !HAVE_YAML }, (t) => {
+product.test("#4229: daily and manual walks launch six locally assembled apps and retry only the failed leg", { skip: !HAVE_YAML }, (t) => {
   const root = fileURLToPath(new URL("../../", import.meta.url));
   const jobs = parseWorkflowYaml(fs.readFileSync(path.join(root, ".github/workflows/test-build-walkthrough.yml"), "utf8")).doc.jobs;
   const steps = jobs.walkthrough.steps;
@@ -2333,11 +2333,11 @@ PY
   };
   const read = file => fs.readFileSync(file, "utf8").trim().split("\n");
   const matrix = jobs.walkthrough.strategy.matrix.include;
-  for (const event of ["schedule", "workflow_dispatch"]) {
+  for (const daily of [true, false]) {
     const producer = fs.mkdtempSync(path.join(dir, "producer-"));
     fs.writeFileSync(path.join(dir, "trace"), "");
-    run(producer, jobs.resolve.steps[0].run, { GITHUB_EVENT_NAME: event, GITHUB_REPOSITORY: "modelplan/modelplan",
-      GITHUB_SHA: event === "schedule" ? sha : "b".repeat(40), SUBJECT_REF: event === "schedule" ? sha : "candidate" });
+    run(producer, jobs.resolve.steps[0].run, { GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REPOSITORY: "modelplan/modelplan",
+      GITHUB_SHA: "b".repeat(40), SUBJECT_REF: daily ? sha : "candidate" });
     assert.ok(read(path.join(producer, "out")).includes("sha=" + sha));
     run(producer, jobs.package.steps.find(s => s.id === "archive").run);
     const zip = path.join(producer, "parts.zip");
@@ -2544,16 +2544,16 @@ test("macos-release packages a commit from before the source CLI build and one w
 
 // #3091: the daily run walks one leg at a time, so it holds two hosted Macs at most (geometry runs beside it). A
 // dispatch on main is release evidence somebody waits for and is not limited. One from another branch walks two (#3163).
-test("test-build-walkthrough: the scheduled run and a branch's dispatch are throttled, main's dispatch is not (#3091, #3163)", { skip: !HAVE_YAML && "PyYAML unavailable" }, () => {
+test("test-build-walkthrough: the daily dispatch and a branch's dispatch are throttled, main's dispatch is not (#3091, #3163)", { skip: !HAVE_YAML && "PyYAML unavailable" }, () => {
   const parsed = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8"));
   assert.ok(parsed.doc, parsed.error ?? "no parsed document");
   const limit = parsed.doc.jobs.walkthrough.strategy["max-parallel"];
-  assert.equal(limit, "${{ github.event_name == 'schedule' && 1 || github.ref == 'refs/heads/main' && 256 || 2 }}");
+  assert.equal(limit, "${{ inputs.daily && 1 || github.ref == 'refs/heads/main' && 256 || 2 }}");
   // ==, && and || on these strings and numbers mean the same in a workflow expression and in JavaScript.
-  const legs = new Function("github", `return ${limit.slice(3, -2)}`);
-  for (const [event_name, ref, most] of [["schedule", "refs/heads/main", 1], ["workflow_dispatch", "refs/heads/main", 256],
+  const legs = new Function("github", "inputs", `return ${limit.slice(3, -2)}`);
+  for (const [event_name, ref, most] of [["workflow_dispatch", "refs/heads/main", 1], ["workflow_dispatch", "refs/heads/main", 256],
     ["workflow_dispatch", "refs/heads/claude/a-branch", 2], ["workflow_dispatch", "refs/heads/main-2", 2]])
-    assert.equal(legs({ event_name, ref }), most, `${event_name} on ${ref}; 256 is the most legs a matrix can have`);
+    assert.equal(legs({ event_name, ref }, { daily: most === 1 }), most, `${event_name} on ${ref}; 256 is the most legs a matrix can have`);
   assert.equal(parsed.doc.jobs["notch-geometry"].needs, "resolve", "geometry runs beside the legs");
 });
 

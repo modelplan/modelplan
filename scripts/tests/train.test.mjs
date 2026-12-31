@@ -1178,11 +1178,10 @@ test("#2818: a walkthrough rerun after its jobs were read withholds the build", 
 
 test("the walkthrough run is titled after its subject, which build-check binds to the commit", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8");
-  assert.match(text, /\nrun-name: "Test build walkthrough \$\{\{ inputs\.ref \|\| github\.sha \}\}"\n/);
-  assert.match(text, /\n  schedule:\n    - cron: "\d+ \d+ \* \* \*"\n  workflow_dispatch:\n/, "daily schedule plus the manual fallback");
-  assert.match(text, /SUBJECT_REF: \$\{\{ inputs\.ref \|\| github\.sha \}\}/, "the packaged object is the triggering commit");
+  assert.match(text, /\nrun-name: "Test build walkthrough \$\{\{ inputs\.ref \}\}"\n/);
+  assert.doesNotMatch(text, /\n  schedule:/);
+  assert.match(text, /SUBJECT_REF: \$\{\{ inputs\.ref \}\}/);
   assert.match(text, /timeout-minutes: 45\n/);
-  assert.match(text, /event_name == 'schedule' && github\.ref == 'refs\/heads\/main'/);
 });
 
 test("canary: a newer run or a rerun at the commit appearing at any read before the write withholds success, green and the build (macrevb/macrevc-1543-1)", async () => {

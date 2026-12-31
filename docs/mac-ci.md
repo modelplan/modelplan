@@ -325,7 +325,7 @@ ref exactly (expressions ignore case) and stops a hosted fallback.
 
 A normal train never asks for the owner GUI Mac (#3250). In every train the hosted `train-native` starts after
 `hosted-u11-native`, even if U11 failed or got no runner. The owner measurement starts after the plan. Neither leg reads inventory.
-At 04:41 UTC daily, `desktop-perf-daily.yml` dispatches `desktop.yml` with `perf=true` on the current `green` branch (#3757).
+The daily candidate dispatches `desktop.yml` with `perf=true` on `green` when it needs a hosted measurement.
 
 A commit that is to be released needs the owner evidence. The input `owner_gui` of `train.yml` (default false) is the only way
 to that Mac: it adds the performance measurement there to that one train, and again in a rerun. The GUI tests stay on the hosted
@@ -455,10 +455,9 @@ the incident opens at once (#2555).
 
 Owner-approved train rule (2026-12-21), `scripts/train/busy.mjs`. If the API cannot be read, the job or the train runs as before.
 
-- **Scheduled macOS jobs.** `reader-perf-macos` and the scheduled `test-build-walkthrough` skip a day while a main train
-  is queued or running. The log says why. A dispatched walkthrough is release evidence and always
-  runs. A scheduled walkthrough also runs one leg at a time, `notch-geometry` beside it (#3091); a dispatched one
-  is not limited. The pull request Mac job does not wait: the merge gate needs its verdict.
+- **Scheduled macOS jobs.** The reader measurement and daily candidate wait for active main trains.
+  The daily walkthrough runs one leg at a time with geometry beside it. Manual main dispatches run all legs.
+  The pull request Mac job does not wait: the merge gate needs its verdict.
 
 ### First unattended red
 
@@ -540,11 +539,9 @@ verified commit, and builds use only that commit or hold.
 ## Test build walkthrough
 
 `test-build-walkthrough.yml` is a separate workflow on a hosted `macos-15`: it never uses the
-pinned reusable workflow or the dedicated group. It runs daily (TG-05) at main's head, binding its title and the packaged
-app to the commit it was triggered at, and by manual dispatch with a full candidate sha (the fallback for a commit with no
-scheduled run of its own). A scheduled run that left the Macs to a waiting train is green without a walk, so `build-check` also reads its jobs.
-Either way it accepts only a green main run titled with exactly the build's sha; a
-scheduled run must also have been triggered at that sha. It walks a packaged owner test app with synthetic
+pinned reusable workflow or the dedicated group. The daily candidate and manual dispatches name the full
+candidate SHA. The title binds the subject and build-check reads the jobs to prove the walk ran.
+It walks a packaged owner test app with synthetic
 data and uploads screenshots and a manifest (45-minute cap). See
 [WALKTHROUGH.md](../desktop/native/verification/walkthrough/WALKTHROUGH.md).
 

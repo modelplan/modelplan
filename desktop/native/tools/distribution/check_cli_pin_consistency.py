@@ -53,7 +53,7 @@ def requires_check(repo, event, merge):
     return candidate or diff.returncode == 1
 
 
-def assert_pin_matches(repo, pin=None):
+def assert_pin_matches(repo, pin=None, *, exact=False):
     try:
         version = json.loads(Path(pin or Path(repo) / PIN).read_text())['version']
     except (OSError, ValueError, KeyError, TypeError) as error:
@@ -94,7 +94,7 @@ def assert_pin_matches(repo, pin=None):
         record = read_exception(repo)
     except ValueError as error:
         raise ValueError(f'{error}\n{summary}\n{action}') from error
-    if record is None:
+    if record is None or exact:
         if not paths:
             return 'candidate CLI tree matches pinned tag'
         raise ValueError(f'{summary}\n{action}')
@@ -230,6 +230,7 @@ def main():
     parser.add_argument('--source-sha', help='with --app: require an owner helper built from this full commit')
     parser.add_argument('--require-release-identity', action='store_true',
                         help='with --app: require the release helper version/source records in Info.plist')
+    parser.add_argument('--exact', action='store_true', help='require the pinned tree even with a reviewed exception')
     args = parser.parse_args()
     enforce = args.force or args.release_candidate
     try:
@@ -249,7 +250,7 @@ def main():
         if not enforce and not requires_check(args.repo, json.loads(args.event.read_text()), args.merge):
             print('not a release candidate or native CLI pin change')
             return 0
-        print(assert_pin_matches(args.repo, args.pin))
+        print(assert_pin_matches(args.repo, args.pin, exact=args.exact))
         return 0
     except (ValueError, OSError, json.JSONDecodeError) as error:
         print('CLI pin consistency: ' + str(error), file=sys.stderr)
