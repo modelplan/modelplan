@@ -264,6 +264,8 @@ class CandidateCommandTests(SyntheticRepo, unittest.TestCase):
         result = self.run_gate('--release-candidate')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('New provider fix', result.stdout)
+        self.assertEqual(self.run_gate('--release-candidate', '--exact').returncode, 1)
+        self.assertEqual(self.run_gate('--release-candidate', '--exact', '--commit', self.base).returncode, 0)
         # Even edits to the same changed path invalidate the reviewed tree.
         (self.repo / 'cli/source.go').write_text('another engine fix\n')
         self.commit()

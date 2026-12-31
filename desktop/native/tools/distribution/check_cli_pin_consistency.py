@@ -53,15 +53,16 @@ def requires_check(repo, event, merge):
     return candidate or diff.returncode == 1
 
 
-def assert_pin_matches(repo, pin=None, *, exact=False):
+def assert_pin_matches(repo, pin=None, *, exact=False, commit="HEAD"):
     try:
-        version = json.loads(Path(pin or Path(repo) / PIN).read_text())['version']
+        raw = git(repo, 'show', f'{commit}:{PIN}').stdout if commit != 'HEAD' else Path(pin or Path(repo) / PIN).read_text()
+        version = json.loads(raw)['version']
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise ValueError('invalid native CLI pin') from error
     if not isinstance(version, str) or not re.fullmatch(VERSION, version):
         raise ValueError('invalid native CLI pin version')
     try:
-        source = (Path(repo) / MINIMUM).read_text()
+        source = git(repo, 'show', f'{commit}:{MINIMUM}').stdout if commit != 'HEAD' else (Path(repo) / MINIMUM).read_text()
     except OSError as error:
         raise ValueError('missing app minimum CLI version') from error
     matches = re.findall(r'\bminimumAppServerVersion\s*=\s*"(' + VERSION + r')"', source)
@@ -75,8 +76,8 @@ def assert_pin_matches(repo, pin=None, *, exact=False):
     if resolved.returncode:
         raise ValueError('pinned CLI release tag is unavailable')
     pin_commit = resolved.stdout.strip()
-    tree = git(repo, 'rev-parse', '--verify', 'HEAD:cli')
-    diff = git(repo, 'diff', '--name-only', '-z', '--no-renames', pin_commit, 'HEAD', '--', 'cli/')
+    tree = git(repo, 'rev-parse', '--verify', commit + ':cli')
+    diff = git(repo, 'diff', '--name-only', '-z', '--no-renames', pin_commit, commit, '--', 'cli/')
     if tree.returncode or diff.returncode:
         raise ValueError('cannot compare candidate CLI with pinned tag')
     paths = sorted(diff.stdout.split('\0')[:-1])
@@ -230,6 +231,7 @@ def main():
     parser.add_argument('--source-sha', help='with --app: require an owner helper built from this full commit')
     parser.add_argument('--require-release-identity', action='store_true',
                         help='with --app: require the release helper version/source records in Info.plist')
+    parser.add_argument('--commit', default='HEAD', help='inspect the exact tree at a full commit SHA')
     parser.add_argument('--exact', action='store_true', help='require the pinned tree even with a reviewed exception')
     args = parser.parse_args()
     enforce = args.force or args.release_candidate
@@ -250,7 +252,9 @@ def main():
         if not enforce and not requires_check(args.repo, json.loads(args.event.read_text()), args.merge):
             print('not a release candidate or native CLI pin change')
             return 0
-        print(assert_pin_matches(args.repo, args.pin, exact=args.exact))
+        if args.commit != 'HEAD' and (not args.exact or args.pin or not re.fullmatch(r'[a-f0-9]{40}', args.commit)):
+            raise ValueError('--commit requires --exact, a full SHA and the committed pin')
+        print(assert_pin_matches(args.repo, args.pin, exact=args.exact, commit=args.commit))
         return 0
     except (ValueError, OSError, json.JSONDecodeError) as error:
         print('CLI pin consistency: ' + str(error), file=sys.stderr)

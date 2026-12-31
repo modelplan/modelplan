@@ -1213,6 +1213,14 @@ const SIGN_RECHECK_RUN = RELEASE_RECHECK_RUN + String.raw`if [ "$OWNER_TEST" = t
   [[ "$ACCEPTED_WALKTHROUGH" =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] || { echo "::error::missing or invalid accepted walkthrough proof"; exit 1; }
   current=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${"${ACCEPTED_WALKTHROUGH%/*}"}" --jq '"\(.id)/\(.run_attempt) \(.status) \(.conclusion)"')
   [ "$current" = "$ACCEPTED_WALKTHROUGH completed success" ] || { echo "::error::walkthrough proof changed after approval was requested; nothing was signed"; exit 1; }
+  if [ -n "$DAILY_PROOF" ]; then
+    prefix="${"${ACCEPTED_TRAIN/\\//-}"}.${"${ACCEPTED_WALKTHROUGH/\\//-}"}."
+    [[ "$DAILY_PROOF" == "$prefix"* ]] || exit 1
+    perf=${'${DAILY_PROOF#"$prefix"}'}
+    [[ "$perf" =~ ^[1-9][0-9]*-[1-9][0-9]*$ ]] || exit 1
+    current=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${"${perf%-*}"}" --jq '"\(.id)-\(.run_attempt) \(.head_sha) \(.status) \(.conclusion)"')
+    [ "$current" = "$perf $SOURCE_COMMIT completed success" ] || { echo "::error::performance proof changed before signing"; exit 1; }
+  fi
 fi
 `;
 const checkoutSteps = (job) => stepList(job).filter((s) => typeof s.uses === "string" && /^actions\/checkout@/i.test(s.uses));
@@ -1240,7 +1248,7 @@ function releaseCommitProblems(jobs) {
       const recheck = id === "sign" ? SIGN_RECHECK_RUN : RELEASE_RECHECK_RUN;
       if (again?.env?.ACCEPTED_TRAIN !== RELEASE_TRAIN || again.env.SOURCE_COMMIT !== RELEASE_COMMIT || again.if != null || again["continue-on-error"] != null || again.run !== recheck)
         say(id, "must check the train proof again right before its first secret");
-      if (id === "sign" && (again?.env?.OWNER_TEST !== "${{ inputs.owner_test }}" || again?.env?.ACCEPTED_WALKTHROUGH !== "${{ needs.candidate.outputs.walkthrough }}"))
+      if (id === "sign" && (again?.env?.DAILY_PROOF !== "${{ inputs.daily_proof }}" || again?.env?.OWNER_TEST !== "${{ inputs.owner_test }}" || again?.env?.ACCEPTED_WALKTHROUGH !== "${{ needs.candidate.outputs.walkthrough }}"))
         say(id, "must recheck the accepted walkthrough for owner tests before its first secret");
       if (steps.some((s) => secret(s) && /\b(?:always|failure|cancelled)\s*\(/i.test(String(s.if ?? "")))) say(id, "may read no secret after a failed step");
     }
@@ -1557,6 +1565,29 @@ export function runnerInventoryProblems(text, path) {
   return problems;
 }
 
+// The dispatch steps are the only Actions writers. Pin the whole job, including its inputs and dependencies.
+const DAILY_WRITERS = {
+  ".github/workflows/daily-candidate.yml": { dispatch: "e72613453015f3c0", owner: "16b6cd5bced545b2" },
+  ".github/workflows/candidate-alarm.yml": { monitor: "6fa2d3d776bb5d59" },
+};
+function dailyProblems(text, path) {
+  const { doc } = parseWorkflowYaml(text);
+  const writers = DAILY_WRITERS[path];
+  const gate = "${{ github.repository == 'modelplan/modelplan' && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.ref_protected && vars.DAILY_CANDIDATE == 'enabled' && github.run_attempt == 1 }}";
+  if (!doc || Object.keys(doc.on ?? {}).join() !== "schedule" || !doc.permissions || Object.keys(doc.permissions).length ||
+    secretUses(doc).length || (writers.owner && doc.jobs?.plan?.if !== gate))
+    return ["daily candidate workflows require a gated schedule, empty default permissions and no secrets"];
+  const problems = [];
+  for (const [id, job] of Object.entries(doc.jobs ?? {})) {
+    if (job.environment || job.uses || job["runs-on"] !== "ubuntu-latest" ||
+      (!Object.hasOwn(writers, id) && Object.values(job.permissions ?? {}).some(v => v !== "read")))
+      problems.push(path + ": unexpected privilege in " + id);
+  }
+  for (const [id, hash] of Object.entries(writers))
+    if (stepRunHash(JSON.stringify(doc.jobs?.[id])) !== hash) problems.push(path + ": changed the pinned writer " + id);
+  return problems;
+}
+
 export function workflowProblems(text, path = "") {
   const problems = new Set();
   const check = (raw) => {
@@ -1567,6 +1598,7 @@ export function workflowProblems(text, path = "") {
     if (path === RUNNER_SMOKE_PATH && raw.trim() === RUNNER_SMOKE_ROUTE) return;
     lineProblems(raw, problems, path);
   };
+  if (Object.hasOwn(DAILY_WRITERS, path)) for (const p of dailyProblems(text, path)) problems.add(p);
   if (path === PR_REVIEW_PATH) for (const p of prReviewProblems(text)) problems.add(p);
   if (path === MERGE_GATES_PATH) for (const p of mergeGatesProblems(text)) problems.add(p);
   if (path === PR_REVIEW_SOL_PATH) for (const p of prReviewSolProblems(text)) problems.add(p);

@@ -1022,6 +1022,40 @@ const walkOf = (s) => ({ id: 77, path: ".github/workflows/test-build-walkthrough
 const walkJobs = (walk, over = {}) => ["resolve", "walkthrough (dogfood-zh)", ...WALKTHROUGH_JOBS].map((name) => ({ id: nextId++, name, run_id: walk.id, head_sha: walk.head_sha, status: "completed",
   conclusion: "success", ...(name === "resolve" ? { runner_name: "GitHub Actions 2", labels: ["ubuntu-latest"] } : HOSTED15), ...(over[name] ?? {}) })).filter((j) => !j.absent);
 const walksOf = (...walks) => Object.fromEntries(walks.map((w) => [w.id, walkJobs(w)]));
+test("daily candidate binds every run and the owner delivery to the same subject", async () => {
+  const { candidate, proofFor } = await import("../train/daily-candidate.mjs");
+  const train = run(A);
+  const walk = { ...walkOf(A), run_attempt: 1 };
+  const perf = { ...walk, id: 78, path: ".github/workflows/desktop.yml", head_branch: "green", display_title: "Desktop performance " + A };
+  const proof = train.id + "-1.77-1.78-1";
+  const version = "1.0.0-beta.5";
+  const owner = { ...walk, id: 79, path: ".github/workflows/macos-release.yml", display_title: "Owner test " + A + " " + version + " " + proof };
+  const runsById = { 77: walk, 78: perf, 79: owner };
+  const gh = fakeGitHub({ trainRuns: [train], jobsByRun: { [train.id]: jobs(train), ...walksOf(walk) }, green: A, runsById });
+  const job = (run, name, step) => ({ ...run, ...HOSTED15, name, run_id: run.id, steps: [{ name: step, status: "completed", conclusion: "success" }] });
+  const measurement = job(perf, "perf", "Measure the cockpit (cold start, attached and detached open/close, idle CPU)");
+  const delivery = job(owner, "sign", "Deliver the owner test package to the private draft release (owner only)");
+  gh.runJobs = async run => run.id === 78 ? [measurement] : [delivery];
+  const owners = [{ run: owner, sha: A, proof, version }];
+  const git = lineGit([A, G0]);
+  const ready = () => candidate(gh, owners, { git, checkTree: () => [] });
+  assert.equal(await proofFor(gh, A, "77", "78", git), proof);
+  assert.deepEqual(await ready(), { sha: A, version, proof, owner: "79-1" });
+  assert.equal(await candidate(gh, owners, { git, checkTree: () => ["notes zh"] }), null);
+  for (const [item, change] of [
+    [perf, { head_sha: B }], [perf, { run_attempt: 2 }], [walk, { display_title: "Test build walkthrough " + B }],
+    [measurement, { steps: [] }], [measurement, { labels: ["self-hosted", "macos-15"] }],
+    [delivery, { conclusion: "skipped" }], [owner, { conclusion: "failure" }],
+  ]) {
+    const original = { ...item };
+    Object.assign(item, change);
+    assert.equal(await ready(), null, JSON.stringify(change));
+    Object.assign(item, original);
+  }
+  assert.equal(await proofFor(gh, A, "77", ""), null);
+  assert.equal(await proofFor(gh, A, "", "78"), null);
+});
+
 test("canary: a build needs a passing train at exactly its commit, green at or past it and the D553 walkthrough", async () => {
   const ra = run(A);
   const base = { trainRuns: [ra], jobsByRun: { [ra.id]: jobs(ra), ...walksOf(walkOf(A), { ...walkOf(B), id: 78 }) }, green: A, runsById: { 77: walkOf(A), 78: { ...walkOf(B), id: 78 } } };

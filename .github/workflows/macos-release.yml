@@ -1,6 +1,7 @@
 name: macOS release signing
+run-name: "${{ inputs.owner_test && format('Owner test {0} {1} {2}', inputs.expected_sha, inputs.version, inputs.daily_proof) || 'macOS release signing' }}"
 # D594: Developer ID signing and notarization of the official app (Bundle ID ai.modelplan.app, D550), Apple silicon only.
-# Manual only, from the protected main branch: a tag would select the very workflow code that is meant to check it
+# Dispatch only, from the protected main branch: a tag would select the very workflow code that is meant to check it
 # (macrevb-1550-1), so tags never reach this workflow's jobs. The build job has no secrets and no environment; only the
 # sign job is bound to the macos-release environment (owner as required reviewer, deployment ref main), so no pull
 # request, merge group, train or other workflow can reach the Developer ID key or the notary key. The ad-hoc CI path
@@ -72,6 +73,10 @@ on:
         description: "D617: sign and notarize the owner test package (cockpit open) for the owner only; never published"
         type: boolean
         default: false
+      daily_proof:
+        description: Daily owner test only, train.walkthrough.performance run-attempt pairs
+        type: string
+        required: false
       walkthrough_run:
         description: "Owner tests require the successful Test build walkthrough run ID for expected_sha"
         type: string
@@ -153,9 +158,13 @@ jobs:
           INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }} # as train-ok.yml: both judge a train by the same rules
           OWNER_TEST: ${{ inputs.owner_test }}
           WALKTHROUGH_RUN: ${{ inputs.walkthrough_run }}
+          DAILY_PROOF: ${{ inputs.daily_proof }}
         # A public release needs the owner hardware evidence too. The private owner test build does not; the step names what was not run (#3053).
         run: |
           set -euo pipefail
+          if [ -n "$DAILY_PROOF" ]; then
+            node scripts/train/daily-candidate.mjs check
+          fi
           if [ "$OWNER_TEST" = true ]; then
             node scripts/train/train.mjs build-check --sha "$EXPECTED_SHA" --walkthrough-run "$WALKTHROUGH_RUN" --allow-owed \
               || { echo "::error::$EXPECTED_SHA needs a passing train and a successful walkthrough"; exit 1; }
@@ -218,6 +227,7 @@ jobs:
           VERSION: ${{ inputs.version }}
           CHANNEL: ${{ inputs.channel }}
           UPDATER: ${{ inputs.updater }}
+          DAILY_PROOF: ${{ inputs.daily_proof }}
           OWNER_TEST: ${{ inputs.owner_test }}
           SOURCE_COMMIT: ${{ needs.candidate.outputs.sha }}
         run: |
@@ -228,10 +238,13 @@ jobs:
           if [ "$CHANNEL" = beta ] && [ "$OWNER_TEST" != true ] && [ "$UPDATER" != true ]; then
             echo "::error::a beta channel release package opens the cockpit entry (D770) and needs the updater"; exit 1
           fi
+          if [ -n "$DAILY_PROOF" ]; then
+            [[ "$OWNER_TEST" = true && "$UPDATER" = true && "$CHANNEL" = beta ]]
+          fi
           if [ "$UPDATER" = true ]; then
             test -s desktop/native/update/sparkle-public-key.txt || { echo "::error::commit desktop/native/update/sparkle-public-key.txt first"; exit 1; }
             # Release notes are for the feed; an owner test package never enters one (D625, D665).
-            if [ "$OWNER_TEST" != true ]; then
+            if [ "$OWNER_TEST" != true ] || [ -n "$DAILY_PROOF" ]; then
               for lang in en zh; do
                 test -s "desktop/native/update/notes/$VERSION.$lang.md" || { echo "::error::missing desktop/native/update/notes/$VERSION.$lang.md"; exit 1; }
               done
@@ -280,6 +293,9 @@ jobs:
       - name: Require the release candidate CLI tree to match its reviewed pin
         if: ${{ !inputs.owner_test }}
         run: python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --release-candidate
+      - name: Require the daily owner build to match the pinned CLI exactly
+        if: ${{ inputs.daily_proof != '' }}
+        run: python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --release-candidate --exact
       - name: Fetch the approved prebuilt credential helper
         env:
           GH_TOKEN: ${{ github.token }}
@@ -472,6 +488,7 @@ jobs:
           ACCEPTED_TRAIN: ${{ needs.candidate.outputs.train }}
           OWNER_TEST: ${{ inputs.owner_test }}
           ACCEPTED_WALKTHROUGH: ${{ needs.candidate.outputs.walkthrough }}
+          DAILY_PROOF: ${{ inputs.daily_proof }}
         run: |
           set -euo pipefail
           newest=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/train.yml/runs?branch=main&head_sha=$SOURCE_COMMIT&per_page=100" --jq '
@@ -484,6 +501,14 @@ jobs:
             [[ "$ACCEPTED_WALKTHROUGH" =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] || { echo "::error::missing or invalid accepted walkthrough proof"; exit 1; }
             current=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${ACCEPTED_WALKTHROUGH%/*}" --jq '"\(.id)/\(.run_attempt) \(.status) \(.conclusion)"')
             [ "$current" = "$ACCEPTED_WALKTHROUGH completed success" ] || { echo "::error::walkthrough proof changed after approval was requested; nothing was signed"; exit 1; }
+            if [ -n "$DAILY_PROOF" ]; then
+              prefix="${ACCEPTED_TRAIN/\//-}.${ACCEPTED_WALKTHROUGH/\//-}."
+              [[ "$DAILY_PROOF" == "$prefix"* ]] || exit 1
+              perf=${DAILY_PROOF#"$prefix"}
+              [[ "$perf" =~ ^[1-9][0-9]*-[1-9][0-9]*$ ]] || exit 1
+              current=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${perf%-*}" --jq '"\(.id)-\(.run_attempt) \(.head_sha) \(.status) \(.conclusion)"')
+              [ "$current" = "$perf $SOURCE_COMMIT completed success" ] || { echo "::error::performance proof changed before signing"; exit 1; }
+            fi
           fi
       - name: Import the Developer ID identity into a temporary keychain
         env:

@@ -2655,6 +2655,7 @@ function releaseWorld(t) {
   const candidate = (sha, { head = three.merge, proof = 0, routes = 0, higher = 0, ownerTest = false, walkthrough = "77", channel = "beta" } = {}) => {
     // The workflow pins the boundary on this repository's main; the synthetic history has its own.
     const value = { "7c612a8089397e0e79dd4187a0d972b497943f4d": boundary, "${{ inputs.expected_sha }}": sha, "${{ inputs.version }}": "1.2.3-beta.6", "${{ inputs.channel }}": channel, "${{ inputs.owner_test }}": String(ownerTest), "${{ github.token }}": "synthetic", "${{ vars.MAC_POOL_INVENTORY }}": "on" };
+    value["${{ inputs.daily_proof }}"] = "";
     value["${{ inputs.walkthrough_run }}"] = walkthrough;
     fs.writeFileSync(log, ""); fs.writeFileSync(out, "");
     let result = null, text = "";
@@ -2797,6 +2798,7 @@ exec jq -r "$4" "${dir}/runs.json"
     assert.doesNotMatch(JSON.stringify(steps.slice(0, at)), /secrets\./, id);
     const value = { "${{ github.token }}": "synthetic", "${{ needs.candidate.outputs.sha }}": "a".repeat(40), "${{ needs.candidate.outputs.train }}": accepted };
     value["${{ inputs.owner_test }}"] = String(ownerTest);
+    value["${{ inputs.daily_proof }}"] = "";
     value["${{ needs.candidate.outputs.walkthrough }}"] = walkthrough;
     fs.writeFileSync(path.join(dir, "walk.json"), JSON.stringify({ id: 77, run_attempt: 1, status: "completed", conclusion: "success", ...walk }));
     const bound = Object.fromEntries(Object.entries(step.env).map(([k, v]) => { assert.ok(v in value, v); return [k, value[v]]; }));

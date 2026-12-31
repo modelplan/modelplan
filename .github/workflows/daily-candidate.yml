@@ -1,0 +1,136 @@
+# SPDX-License-Identifier: MIT
+name: Daily tested candidate
+on:
+  schedule:
+    - cron: '17 10 * * *'
+permissions: {}
+concurrency:
+  group: daily-candidate
+  cancel-in-progress: false
+env:
+  VERSION: ${{ vars.DAILY_CANDIDATE_VERSION }}
+  INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }}
+jobs:
+  plan:
+    if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.ref_protected && vars.DAILY_CANDIDATE == 'enabled' && github.run_attempt == 1 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      perf: ${{ steps.plan.outputs.perf }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/train/daily-candidate.mjs plan
+
+  dispatch:
+    needs: plan
+    if: ${{ needs.plan.outputs.sha != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    outputs:
+      walk: ${{ steps.start.outputs.walk }}
+      perf: ${{ steps.start.outputs.perf }}
+    steps:
+      - id: start
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.plan.outputs.sha }}
+          PERF: ${{ needs.plan.outputs.perf }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[a-f0-9]{40}$ ]]
+          endpoint="repos/$GITHUB_REPOSITORY/actions/workflows"
+          if [ -z "$PERF" ]; then
+            PERF=$(gh api "$endpoint/desktop.yml/dispatches" -F return_run_details=true -f ref=green -F 'inputs[perf]=true' -q .workflow_run_id)
+          fi
+          [[ "$PERF" =~ ^[1-9][0-9]*$ ]]
+          echo "perf=$PERF" >> "$GITHUB_OUTPUT"
+          walk=$(gh api "$endpoint/test-build-walkthrough.yml/dispatches" -F return_run_details=true -f ref=main -f "inputs[ref]=$SHA" -F 'inputs[daily]=true' -q .workflow_run_id)
+          [[ "$walk" =~ ^[1-9][0-9]*$ ]]
+          echo "walk=$walk" >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: [plan, dispatch]
+    runs-on: ubuntu-latest
+    timeout-minutes: 190
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      proof: ${{ steps.verify.outputs.proof }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: verify
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.plan.outputs.sha }}
+          WALK: ${{ needs.dispatch.outputs.walk }}
+          PERF: ${{ needs.dispatch.outputs.perf }}
+        run: node scripts/train/daily-candidate.mjs verify
+
+  owner:
+    needs: [plan, dispatch, verify]
+    if: ${{ needs.verify.outputs.proof != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    outputs:
+      run: ${{ steps.start.outputs.run }}
+    steps:
+      - id: start
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.plan.outputs.sha }}
+          WALK: ${{ needs.dispatch.outputs.walk }}
+          PROOF: ${{ needs.verify.outputs.proof }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[a-f0-9]{40}$ && "$WALK" =~ ^[1-9][0-9]*$ && "$PROOF" =~ ^[0-9.-]+$ ]]
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/macos-release.yml/dispatches" \
+            -F return_run_details=true -f ref=main -F 'inputs[owner_test]=true' -F 'inputs[updater]=true' \
+            -f 'inputs[channel]=beta' -f "inputs[version]=$VERSION" -f "inputs[expected_sha]=$SHA" \
+            -f "inputs[walkthrough_run]=$WALK" -f "inputs[daily_proof]=$PROOF" -q .workflow_run_id)
+          [[ "$run" =~ ^[1-9][0-9]*$ ]]
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  record:
+    needs: [plan, dispatch, verify, owner]
+    if: ${{ !cancelled() && needs.plan.result != 'skipped' && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && github.ref_protected && vars.DAILY_CANDIDATE == 'enabled' && github.run_attempt == 1 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 255
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: record
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          WALK: ${{ needs.dispatch.outputs.walk }}
+          PERF: ${{ needs.dispatch.outputs.perf }}
+          OWNER: ${{ needs.owner.outputs.run }}
+        run: node scripts/train/daily-candidate.mjs record
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.record.outputs.name }}
+          path: readiness.json
+          if-no-files-found: error
+          retention-days: 14
