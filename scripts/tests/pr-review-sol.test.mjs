@@ -430,7 +430,7 @@ test("workflow: trusted triggers, off until the mode variable, PR concurrency, s
     ["PR checkout", text.replace("          ref: main\n          fetch-depth: 0", "          ref: ${{ steps.prep.outputs.head }}\n          fetch-depth: 0")],
     ["self-hosted", text.replace("runs-on: ubuntu-24.04\n    environment", "runs-on: [self-hosted, Linux]\n    environment")],
     ["write permission", text.replace("      statuses: read", "      statuses: write")],
-    ["key in prepare", text.replace("          GITHUB_TOKEN: ${{ github.token }}\n        run: node scripts/pr-review/sol-prepare.mjs", "          GITHUB_TOKEN: ${{ github.token }}\n          K: ${{ secrets.OPENAI_API_KEY }}\n        run: node scripts/pr-review/sol-prepare.mjs")],
+    ["key in prepare", text.replace("        run: node scripts/pr-review/sol-prepare.mjs", "          K: ${{ secrets.OPENAI_API_KEY }}\n        run: node scripts/pr-review/sol-prepare.mjs")],
     ["key in post", text.replace("          GH_TOKEN: ${{ secrets.PR_REVIEW_COMMENT_TOKEN }}", "          GH_TOKEN: ${{ secrets.OPENAI_API_KEY }}")],
     ["other script with the key", text.replace("run: node scripts/pr-review/sol-call.mjs", "run: node scripts/pr-review/sol-prepare.mjs")],
     ["GLM key in post", text.replace("          GH_TOKEN: ${{ secrets.PR_REVIEW_COMMENT_TOKEN }}", "          GH_TOKEN: ${{ secrets.PR_REVIEW_COMMENT_TOKEN }}\n          G: ${{ secrets.GLM_API_KEY }}")],
@@ -2230,7 +2230,8 @@ test("macrevb-1478-1: a status function in any letter case cannot let a pr-revie
 
 test("WP4b pr-review-sol.yml passes the Codex mode and the event to the prepare step only", () => {
   const text = readFileSync(join(root, PR_REVIEW_SOL_PATH), "utf8");
-  assert.match(text, /id: prep\n +env:\n(?: +#.*\n)? +CODEX_REVIEW_MODE: \$\{\{ vars\.CODEX_REVIEW_MODE \}\}\n +LOCAL_REVIEW_SCOPE: \$\{\{ vars\.LOCAL_REVIEW_SCOPE \}\}\n +EVENT: \$\{\{ github\.event_name \}\}\n +GITHUB_TOKEN: \$\{\{ github\.token \}\}\n +run: node scripts\/pr-review\/sol-prepare\.mjs/);
+  assert.equal(text.match(/^          RELEASE_NOTES_MODE: \$\{\{ vars\.RELEASE_NOTES_MODE \}\}\n        run: node scripts\/pr-review\/sol-prepare\.mjs$/gm)?.length, 2);
+  assert.match(text, /id: prep\n +env:\n(?: +#.*\n)? +CODEX_REVIEW_MODE: \$\{\{ vars\.CODEX_REVIEW_MODE \}\}\n +LOCAL_REVIEW_SCOPE: \$\{\{ vars\.LOCAL_REVIEW_SCOPE \}\}\n +EVENT: \$\{\{ github\.event_name \}\}\n +GITHUB_TOKEN: \$\{\{ github\.token \}\}\n +RELEASE_NOTES_MODE: \$\{\{ vars\.RELEASE_NOTES_MODE \}\}\n +run: node scripts\/pr-review\/sol-prepare\.mjs/);
   assert.deepEqual(workflowProblems(text, PR_REVIEW_SOL_PATH), []);
   assert.match(readFileSync(join(root, "scripts/pr-review/sol-prepare.mjs"), "utf8"), /codex, localScope, dispatched, comments, fallbackHead, admittedDataSync/);
 });

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { backLabel, paintNavigation } from './navigation.js';
 import { fitBrands } from './brand.js';
-import { pagesFor } from '../../display/pages.js';
+import { historyConsentPending, pagesFor } from '../../display/pages.js';
 import { nameHTML } from './label.js';
 import { teConsentWords } from '../../strings/te/consent.js';
 import { tePageNames } from '../../strings/te/common.js';
@@ -18,7 +18,7 @@ import { animateReadings, changeReadingContext } from './readings.js';
 import { fitRowPosition, rail } from './row-range.js';
 import { fitModelsHeader } from './models-entry.js';
 import { moreModelsHTML } from './overlays/comparison.js';
-import { firstRunHTML, focusedConsentHTML, historyConsentOffer, pendingTools } from './overlays/consent.js';
+import { firstRunHTML, focusedConsentHTML, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
 import type { PageContext } from './page.js';
 import type { ModelKey } from '../../display/models.js';
@@ -29,7 +29,6 @@ import { followMonth, followVoice, paintTapeCursor, resetTape } from './tape-inp
 import { teHardwareWords } from '../../strings/te/hardware.js';
 import { follow } from './tape-push.js';
 import { escapeHTML as html, tapeHTML } from './tape.js';
-import { sameLocalDay } from './usage.js';
 
 // The native knob ends a return to the real tier with knobPreviewExit. The web body
 // keeps the comparison through the drag and folds it on release.
@@ -39,7 +38,7 @@ export function keepsCurrentPreview(c: TE, key: ModelKey) {
 }
 
 /** Step 1: the scope, the subscriptions and the model that this repaint shows. */
-function choose(c: TE, deliveredAt: number) {
+function choose(c: TE) {
   const now = c.model?.now ?? Date.now();
   if (c.tapeOffset && now !== c.tapeNow) { follow(c, now - c.tapeNow); if (!c.tapeOffset) resetTape(c); }
   c.tapeNow = now;
@@ -70,13 +69,12 @@ function choose(c: TE, deliveredAt: number) {
   const visiblePending = pending.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
   const all = c.scope === 'all';
   const scopedRows = all ? c.rows : selected ? [selected] : [];
-  const currentDay = sameLocalDay(new Date(now), new Date(deliveredAt));
   const previousKey = c.models.find(entry => entry.model.id === c.modelID);
   const lit = c.modelID;
   const entering = !c.tapeOffset && performance.now() < c.entryUntil;
   if (c.screenPage !== 3 || !c.pages.models.wireframe || c.pickedModelID) c.allModels3D = false;
   Object.assign(c, pages.models({
-    rows: scopedRows, range: c.tapeHome ?? c.range, now, all, currentDay, entering, onModels: c.screenPage === 3,
+    rows: scopedRows, range: c.tapeHome ?? c.range, now, all, entering, onModels: c.screenPage === 3,
     allModels3D: c.allModels3D, showAll: c.showAllModels, previousUnused: !!previousKey?.unused, modelID: lit, pickedModelID: c.pickedModelID,
   }));
   if (c.modelID !== lit) c.preview = null;
@@ -115,7 +113,7 @@ function openView(c: TE, choice: Choice, showingPreview: boolean) {
   const quotaView = c.pages.list[0].render(c, pageContext)!;
   const emptyQuota = !c.rows.length && !ownLine && !readersOff && !c.engineBusy && !c.alerts && !pageView && !firstRun && !focusedTool && !c.scope.startsWith('consent:');
   // A page that offers history permission leaves its upper half empty: the quota may well have been read.
-  const offersHistory = !!pageView && !!historyConsentOffer(c, selected?.row.id);
+  const offersHistory = !!pageView && historyConsentPending(c.detected, selected?.row.id);
   const paged = !selected && !firstRun && !focusedTool && !offersHistory && c.scope === 'all' &&
     !(pageView && openPage.unpaged) && c.rows.length > PAGE_SIZE;
   return { firstRun, openPage: pageView && openPage, pageView, quotaView, emptyQuota, bareTitle: emptyQuota || bare && open,
@@ -248,10 +246,10 @@ function paintLower(c: TE, lowerHTML: string) {
 }
 
 /** One repaint: only the order of its steps. What a single page draws, keeps or fits stands in that page's module. */
-export function refresh(c: TE, deliveredAt: number) {
+export function refresh(c: TE) {
   if (!c.appearance) return;
   const focusedRow = c.screen.contains(document.activeElement) && document.activeElement?.matches('[data-lead], .te-where-session, [data-reading-row]');
-  const choice = choose(c, deliveredAt);
+  const choice = choose(c);
   const { now, selected, detectionList, visible, visiblePending, maxPage, key } = choice;
   const displayedEffort = paintDial(c, key);
   paintFinish(c);
