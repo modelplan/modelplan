@@ -179,23 +179,6 @@ func TestMCPCountBesideAWeekIsNeverTheMainNumber(t *testing.T) {
 	}
 }
 
-// withoutCardDetails is the widget without the lines of its hover cards that are details alone (#3278).
-func withoutCardDetails(s wire.Surface) wire.Surface {
-	s.Rows, s.RestRows = slices.Clone(s.Rows), slices.Clone(s.RestRows)
-	for _, list := range [][]wire.SurfaceRow{s.Rows, s.RestRows} {
-		for i, row := range list {
-			if row.Card == nil {
-				continue
-			}
-			card := *row.Card
-			card.HoverReserve = nil
-			card.Windows = slices.DeleteFunc(slices.Clone(card.Windows), func(w wire.SurfaceWindow) bool { return w.DetailOnly })
-			list[i].Card = &card
-		}
-	}
-	return s
-}
-
 // #3028: the MCP calls left stand on a subscription's own Deck page. The Glance and the widget write none, with one
 // subscription or several, also beside windows with nothing read.
 func TestMCPCallsLeftAreOnNeitherSurface(t *testing.T) {
@@ -217,7 +200,7 @@ func TestMCPCallsLeftAreOnNeitherSurface(t *testing.T) {
 				t.Fatalf("%s: the projection should carry the calls left", name)
 			}
 			s := at(p, now)
-			for _, words := range append(glanceTexts(s.Glance), glanceTexts(withoutCardDetails(s.Widget))...) {
+			for _, words := range append(glanceTexts(s.Glance), glanceTexts(s.Widget)...) {
 				for _, said := range []string{"MCP", "3 left", "剩 3 次"} {
 					if strings.Contains(words.ZH+words.EN, said) {
 						t.Errorf("%s, %d subscriptions: %+v", name, len(subs), words)

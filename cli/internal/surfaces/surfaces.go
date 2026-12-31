@@ -35,8 +35,6 @@ type builder struct {
 	plain bool
 	// Expiry pictures can stay on screen indefinitely, so they use absolute read times.
 	fixedReadTimes bool
-	// live counts from now where this builder writes a later instant; nil on the builder of now.
-	live *builder
 }
 
 // reach is how far ahead the strip and the sentence look.
@@ -87,7 +85,7 @@ func build(in Input, withExpiries bool) wire.Surfaces {
 	tiles := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return m.waiting })
 	widget := wire.Surface{State: stateOf(tiles), Title: text("额度条", "Quota Bar"), Sentence: b.tucked(tiles, expired), Note: updates, Days: []wire.SurfaceDay{}}
 	widget.Unread = b.unread()
-	widget.Rows, widget.RestRows = b.widgetRows(tiles)
+	widget.Rows, widget.RestRows = b.widgetRows(tiles), []wire.SurfaceRow{}
 	if state == wire.SurfaceConsent {
 		glance.Days = []wire.SurfaceDay{} // nothing is read, so there is no strip (consent-first-run)
 	}
@@ -186,9 +184,6 @@ func (b *builder) base(m member, showBalance bool) wire.SurfaceRow {
 		Mark: wire.SurfaceMarkNone, Emphasis: wire.SurfaceEmphasisValue, RunningUntil: m.runningUntil, Peak: m.peak, Spoken: b.spoken(m, showBalance)}
 	if m.reading {
 		row.Kind, row.MarkDimmed, row.Emphasis = wire.SurfaceRowReading, true, wire.SurfaceEmphasisNone
-	} else {
-		reason := m.reason()
-		row.Reason = &reason
 	}
 	return row
 }
@@ -371,7 +366,7 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 	if m.window != nil {
 		row.Label, _ = m.words(*m.window)
 	}
-	row.Spoken = plus(row.Spoken, opensDeck)
+	row.Spoken = plus(row.Spoken, b.keptSaid(m), opensDeck)
 	var spend rows.Text
 	if m.left == nil && !m.balance() {
 		spend = b.spend(m, b.in.SpentToday)
@@ -416,14 +411,13 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 		row.Plan, _ = b.readAt(m)
 		row.Emphasis = wire.SurfaceEmphasisNone
 	}
-	// From five rows there is no plan line: a kept reading says "old" and when it was read, behind the name (D946). The
-	// name needs the room, so an earlier day is its date alone and the tooltip keeps its time (#3320). Kept numbers behind
-	// "?" keep that time too (D943); a "?" row without numbers has none.
-	if b.dense && (row.Mark != wire.SurfaceMarkQuestion || m.left != nil) {
-		if at, _ := b.keptAt(m); at != nil {
-			row.Plan = wordf("旧 %s", "old %s", b.timeOrDate(*at))
-			row.PlanIsAge = true
-		}
+	// From five rows there is no plan line: a kept reading says "old" and when it was read, behind the name (D946). With two
+	// to four rows a wholly kept row says its age on the plan line above, and one kept window beside a current reading takes
+	// that line with the same words (#4297). An earlier day is its date alone and the tooltip keeps its time (#3320). Kept
+	// numbers behind "?" keep that time too (D943); a "?" row without numbers has none.
+	if at, window := b.keptAt(m); at != nil && (window != nil || b.dense && (row.Mark != wire.SurfaceMarkQuestion || m.left != nil)) {
+		row.Plan = wordf("旧 %s", "old %s", b.timeOrDate(*at))
+		row.PlanIsAge = true
 	}
 	row.Tooltip = b.tooltip(m, row)
 	return row
@@ -542,15 +536,6 @@ func failure(m member) rows.Failure {
 
 // cause is why a subscription has no current reading.
 func cause(m member) rows.Text { return *failure(m).Text }
-
-// The row may stand for several accounts. Only this member's failure can
-// replace the shared row reason.
-func (m member) reason() rows.Text {
-	if m.State == rows.QuotaStateFailed || m.keptAfterFailure() {
-		return cause(m)
-	}
-	return m.row.Reason.Text
-}
 
 // behind summarises the members a "+N" stands for: the lowest remaining share of them and whether any is at risk. A
 // wallet has no share; a waiting or failed one no number.
@@ -686,15 +671,11 @@ func (b *builder) spoken(m member, showBalance bool) rows.Text {
 		case m.overage():
 			out = plus(out, wordf("，%s额度用完，超额按量，%s", ", %s quota used up, pay as you go now, %s", window, b.back(until)))
 		default:
-			value, unit := b.number(m.window)
-			pattern := [2]string{"，%s额度剩 %s", ", %s quota %s left"}
-			if b.in.Params.Basis == wire.SurfaceBasisUsed {
-				pattern = [2]string{"，%s额度已用 %s", ", %s quota %s used"}
-			}
+			said := b.quotaSaid(window, m.window)
 			if b.plain {
-				pattern = [2]string{"，%s额度%.0s", ", %s quota%.0s"}
+				said = wordf("%s额度", "%s quota", window)
 			}
-			out = plus(out, wordf(pattern[0], pattern[1], window, plus(value, unit)))
+			out = plus(out, wordf("，%s", ", %s", said))
 			switch {
 			case m.risk() && m.forecast != m.window:
 				_, forecast := m.words(*m.forecast)
@@ -716,6 +697,29 @@ func (b *builder) spoken(m member, showBalance bool) rows.Text {
 		out = plus(out, wordf("。%s", ". %s", long))
 	}
 	return out
+}
+
+// quotaSaid is one quota and its figure as a row says them.
+func (b *builder) quotaSaid(name rows.Text, w *rows.Window) rows.Text {
+	value, unit := b.number(w)
+	switch {
+	case *w.RemainingPercent <= 0 && !w.Full && b.in.Params.Basis != wire.SurfaceBasisUsed:
+		return wordf("%s额度用完", "%s quota used up", name)
+	case b.in.Params.Basis == wire.SurfaceBasisUsed:
+		return wordf("%s额度已用 %s", "%s quota %s used", name, plus(value, unit))
+	}
+	return wordf("%s额度剩 %s", "%s quota %s left", name, plus(value, unit))
+}
+
+// keptSaid names the kept window that a row draws beside a current one (#4297): its figure and when it was read. A row
+// that is wholly current or wholly kept has none.
+func (b *builder) keptSaid(m member) rows.Text {
+	at, window := b.keptAt(m)
+	if window == nil {
+		return rows.Text{}
+	}
+	_, name := m.words(*window)
+	return wordf("。%s，上次成功 %s", ". %s, last read %s", b.quotaSaid(name, window), b.readStamp(*at))
 }
 
 // expiredNotice is what both forms say about readings that are out of date, as the Deck does even while others are

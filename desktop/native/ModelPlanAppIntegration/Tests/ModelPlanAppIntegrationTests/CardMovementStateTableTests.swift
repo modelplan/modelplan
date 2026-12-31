@@ -153,8 +153,6 @@ private enum CardMovementPlace { case right, left, floating }
             }, makeSettingsSurface: { _ in CardMovementNoWindowSurface() },
             isolatedResetNotificationLedger: profile.appendingPathComponent("reset-notifications.json"), activateSettings: {})
         app.makeFirstRunSurface = { _ in CardMovementNoWindowSurface() }
-        // Three cards with their own words; the second has a reserve line, so it is taller than the others.
-        try teAnswerCards(app.composition, ["spent_today", "keptCredits", "kept-balance"])
         await app.prepare()
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
         app.allowDockPresentation()

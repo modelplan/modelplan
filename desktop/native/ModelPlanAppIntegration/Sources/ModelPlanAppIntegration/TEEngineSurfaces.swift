@@ -26,7 +26,6 @@ import ModelPlanWire
     private struct Accepted {
         let surfaces: WireSurfaces
         let delivery: EngineDeliveryContext
-        let basis: Basis?
         let hidden: Set<String>
         let countsUsed: Bool
     }
@@ -110,24 +109,6 @@ import ModelPlanWire
             return shown(previewedRows).widget
         }
         return display.surfaces.widget
-    }
-
-    /// A card or a menu line must still belong to the rows that the host is proving.
-    /// The widget may keep painting the previous picture while its replacement is in flight.
-    var dockRows: [WireSurfaceRow] {
-        guard !suspended, let accepted, accepted.delivery == liveDelivery, accepted.basis == basis,
-              let basis, basis.rows == store.snapshot.rows?.sequence else { return [] }
-        if let end = EngineResetTimestampContract.date(accepted.surfaces.nextChangeAt), now() >= end { return [] }
-        let surface = shown(accepted).widget
-        return (surface.rows + surface.restRows).filter { !$0.memberId.isEmpty }
-    }
-
-    var previewCards: [WireSurfaceRow] {
-        guard let previewedRows, previewedRows.basis == basis, previewedRows.delivery == liveDelivery,
-              !suspended, previewed != nil else { return [] }
-        if let end = EngineResetTimestampContract.date(previewedRows.surfaces.nextChangeAt), now() >= end { return [] }
-        let surface = shown(previewedRows).widget
-        return surface.rows + surface.restRows
     }
 
     /// The rows without a subscription hidden since the answer. The widget keeps its other tiles; the Glance, whose sentence
@@ -257,7 +238,6 @@ import ModelPlanWire
         unread = nextUnread
         connection = snapshot.connection
         if replaced { forget() }
-        if asks { previewedRows = nil }
         if asks { ask(); askPreview() }
         if shownChanged { onChange?() }
     }
@@ -311,7 +291,7 @@ import ModelPlanWire
             glanceOpening = false
             let surfaces = reply.envelope.data
             clearAnswer()
-            accepted = Accepted(surfaces: surfaces, delivery: delivery, basis: basis, hidden: preferences.subscriptions.hiddenIDs,
+            accepted = Accepted(surfaces: surfaces, delivery: delivery, hidden: preferences.subscriptions.hiddenIDs,
                                 countsUsed: preferences.percentageMode == .used)
             failed = false
             wake(at: surfaces.nextChangeAt)
@@ -359,7 +339,7 @@ import ModelPlanWire
                     let instant = try WireTimestamp(ISO8601DateFormatter().string(from: at))
                     let reply = try await self.send(try self.query(preferences, at: instant))
                     guard !Task.isCancelled, self.previewed == at, reply.delivery == delivery, self.liveDelivery == delivery else { return }
-                    self.previewedRows = Accepted(surfaces: reply.envelope.data, delivery: delivery, basis: self.basis,
+                    self.previewedRows = Accepted(surfaces: reply.envelope.data, delivery: delivery,
                                                   hidden: preferences.subscriptions.hiddenIDs, countsUsed: preferences.percentageMode == .used)
                     self.previewExpired = false
                     self.onChange?()
@@ -415,7 +395,7 @@ import ModelPlanWire
             self.previewedRows = nil
             self.previewExpired = self.previewed != nil
             self.askPreview()
-            if hadPreview || self.appliedExpiries != before || stamp != nil { self.onChange?() }
+            if hadPreview || self.appliedExpiries != before { self.onChange?() }
         }
     }
 

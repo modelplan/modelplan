@@ -120,7 +120,6 @@ private actor CardDismissalClient: EngineClient {
                 env.pointer = pointer
                 return env
             }, deadlineNow: { now }, deadlineElapsed: { elapsed }, makeClient: { _, store in CardDismissalClient(store: store, rows: fixture) }, activateSettings: {})
-        try teAnswerCards(app.composition)
         await app.prepare()
         let dock = app.composition.dock
         XCTAssertTrue(dock.interactionBindingInstalled)

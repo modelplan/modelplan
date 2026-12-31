@@ -208,7 +208,6 @@ containers and failure ID retain their required-key checks.
 | rows.QuotaWindowDisplay.RunsOutAt | forbidden | Same projection (Q2): present only for a trusted early run-out. |
 | Surfaces.NextChangeAt | forbidden | [surfaces.go](../surfaces/surfaces.go), `Build` (P2-31): the first instant at which any drawn text, mark or lamp changes by the clock; absent when nothing is scheduled. |
 | SurfaceRow.VendorKey | forbidden | Same producer, `base`: absent for a tool without a vendor mark and on "+N" and "add". |
-| SurfaceRow.Reason | forbidden | [surfaces.go](../surfaces/surfaces.go), `base`: only a subscription has a reading reason. |
 | SurfaceRow.PlanIsAge | forbidden | Same producer, `glanceRow` (#3639): present when the dense Glance puts a kept reading's age in Plan. Absent on other rows and from older engines. |
 | Surface.RangeDays | forbidden | Same producer, `Build` (#2967): 7 or 30, always present on the Glance; absent on the widget, on the offline rows and from an engine before it, which means seven. |
 | Surface.Columns | forbidden | Same producer, `columns` (#2967): the two column titles of the Glance; absent on the widget, on the offline rows and from an engine before it. |
@@ -221,13 +220,6 @@ containers and failure ID retain their required-key checks.
 | SurfaceRow.NeedsUser | forbidden | Same producer, `mustAct`: omission means the user has nothing to do. |
 | SurfaceRow.SpokenPlain | forbidden | Same producer, `widgetRow`: absent on the Glance and on a tile without a number. |
 | SurfaceRow.RunningUntil | forbidden | Same producer, `running`: present only for verified activity of a fresh account. |
-| SurfaceCard.MainWindowID | forbidden | [hover.go](../surfaces/hover.go), `hover` (#3278) omits the large bar's window when there is no quota to draw. |
-| SurfaceCard.HoverReserve | forbidden | Same producer, `hoverReserve`: absent without an admitted banked reset or credit balance. |
-| SurfaceWindow.WindowID | forbidden | [widget.go](../surfaces/widget.go), `card` (#3278) identifies the window in a card. The Glance's single view omits it. |
-| SurfaceWindow.RemainingFraction | forbidden | Same producer, `card` (#3278) sends the continuous fill on the card, absent from the Glance's segmented bars. |
-| SurfaceWindow.DetailOnly | forbidden | Same producer, `card`: true only for the MCP count of a hover card; omission means a quota. |
-| SurfaceWindow.Second | forbidden | [hover.go](../surfaces/hover.go), `secondLine`: absent without a second line and on the Glance. |
-| SurfaceWindow.Hover | forbidden | Same producer, `hoverWindow`: only a hover card uses the narrow headings. |
 | SurfaceRow.Lane | forbidden | [strip.go](../surfaces/strip.go), `lane`: present on every Glance row with a member; absent on the widget, "+N", "add" and a tool without a member. |
 | SurfaceBand.Until | forbidden | Same producer: absent on the last band, which runs to the right edge. |
 | SurfaceDay.At | forbidden | Same producer, `days`: absent on the first label, which stands at the moment now. |

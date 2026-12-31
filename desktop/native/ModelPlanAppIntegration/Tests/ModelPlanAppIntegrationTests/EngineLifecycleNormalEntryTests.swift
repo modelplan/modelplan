@@ -1727,7 +1727,6 @@ private actor LifecycleEngine: EngineClient {
             $0.size = .medium
             for _ in 0..<16 { $0.onboarding.next() }
         }
-        try teAnswerCards(app.composition)
         _ = start(app)
         app.allowDockPresentation()
         let dock = app.composition.dock, view = dock.dockView

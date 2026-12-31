@@ -641,10 +641,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
             XCTAssertFalse(plan.contains("resets in"), name + " must give no forecast on an old reading")
             let time: String
             if withheld {
-                // The engine writes the age of a kept reading; the card shows that text.
-                let sent = application.composition.presentedContent.snapshot.presentationRows[shown.member.id]?.surfaceCard
-                let age = try XCTUnwrap(sent?.basis.en, name)
-                XCTAssertFalse(age.isEmpty, name + " must have the age of its reading from the engine")
+                let age = try XCTUnwrap(StaticDockPreviewHost.teReadingAge(observedAt: observed, now: now, english: true))
                 XCTAssertEqual(plan, age, name)
                 time = age
             } else {

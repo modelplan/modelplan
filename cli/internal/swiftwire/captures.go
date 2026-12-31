@@ -34,8 +34,6 @@ func captureRoots() []captureRoot {
 		reflect.TypeFor[wire.DesktopNotice](), reflect.TypeFor[wire.DesktopNoticeSettings](),
 		reflect.TypeFor[wire.UnreadAcknowledgeParams](), reflect.TypeFor[wire.UnreadState](), reflect.TypeFor[wire.UnreadRecord](),
 		reflect.TypeFor[wire.SurfaceGlanceExpiry](),
-		reflect.TypeFor[wire.SurfaceSecondLine](),
-		reflect.TypeFor[wire.SurfaceHoverLine](),
 		reflect.TypeFor[wire.SurfacesQueryParams](), reflect.TypeFor[wire.SurfaceAlias](), reflect.TypeFor[wire.Surfaces](), reflect.TypeFor[wire.Surface](), reflect.TypeFor[wire.SurfaceRow](), reflect.TypeFor[wire.SurfaceCard](), reflect.TypeFor[wire.SurfaceSpeech](), reflect.TypeFor[wire.SurfaceCell](), reflect.TypeFor[wire.SurfaceColumns](), reflect.TypeFor[wire.SurfaceBar](), reflect.TypeFor[wire.SurfaceDay](), reflect.TypeFor[wire.SurfaceLane](), reflect.TypeFor[wire.SurfaceBand](), reflect.TypeFor[wire.SurfaceSingle](), reflect.TypeFor[wire.SurfaceWindow](), reflect.TypeFor[wire.SurfaceReserve](), reflect.TypeFor[wire.SurfaceStripLane](), reflect.TypeFor[wire.SurfaceSubject](), reflect.TypeFor[wire.SurfacePeak](),
 	}
 	out := []captureRoot{}

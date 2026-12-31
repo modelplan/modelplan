@@ -339,7 +339,6 @@ actor S4RowsClient: EngineClient {
             deliveries.append(id)
             titles.append(title)
         }
-        try teAnswerCards(entry.composition)
         await entry.prepare();await entry.composition.start()
         defer { entry.composition.dock.close() }
         guard case .available(let decoded)=entry.composition.rowEvents else { throw Failure(description:"normal entry must admit the explicit reset event fixture") }
@@ -834,7 +833,6 @@ actor S4RowsClient: EngineClient {
         defer { removeScratch(directory) }
         let store=try SettingsStore(url:directory.appendingPathComponent("settings.json"))
         let entry=EngineRowsEntry.make(configuration:.init(executableURL:URL(fileURLWithPath:"/synthetic/never-launched"),applicationVersion:"s4",allowedEnvironment:[:],offline:true,readOnly:true),settingsStore:store,createsNativePanels:false,makeClient:{_,store in S4RowsClient(store:store,rows:rows)},activateSettings:{})
-        try teAnswerCards(entry.composition, ["native-language", "native-language:2", "native-language:3"])
         await entry.prepare();await entry.composition.start()
         defer { entry.composition.dock.close() }
         for language in [SettingsLanguage.chinese,.english,.chinese] {

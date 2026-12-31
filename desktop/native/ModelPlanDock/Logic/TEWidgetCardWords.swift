@@ -28,10 +28,6 @@ public enum TEWidgetCardWords {
     public struct Legend: Sendable, Equatable {
         public let quota: String
         public let time: String?
-        public init(quota: String, time: String?) {
-            self.quota = quota
-            self.time = time
-        }
     }
 
     public static func legend(remainingPercent: Double, timeLeft: Double?, chinese: Bool) -> Legend {
@@ -48,13 +44,15 @@ public enum TEWidgetCardWords {
         return [words.quota, words.time ?? ""].joined(separator: chinese ? "，" : ", ")
     }
 
-    public static func reset(_ date: Date?, now: Date, chinese: Bool, calendar: Calendar = .current) -> String {
+    public static func reset(_ date: Date?, now: Date, chinese: Bool, calendar: Calendar = .modelPlan) -> String {
         guard let date, let duration = TEWidgetTime.duration(until: date, now: now, chinese: chinese) else { return "" }
         let when = resetClock(date, now: now, chinese: chinese, calendar: calendar)
         return (chinese ? "\(duration)后恢复" : "resets in \(duration)") + " · " + when
     }
 
-    public static func resetClock(_ date: Date, now: Date, chinese: Bool, calendar: Calendar = .current) -> String {
+    public static func resetClock(_ date: Date, now: Date, chinese: Bool, calendar: Calendar = .modelPlan) -> String {
+        // The month names below are twelve: the month must be a Gregorian one, whatever calendar the caller holds.
+        let calendar = Calendar.modelPlan(of: calendar)
         let parts = calendar.dateComponents([.month, .day, .weekday, .hour, .minute], from: date)
         let clock = String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
         let weekday = (parts.weekday ?? 1) - 1
@@ -74,7 +72,7 @@ public enum TEWidgetCardWords {
     }
 
     /// The value of the card's Peak row while a peak runs: "现在，到 18:00" / "now, until 18:00".
-    public static func peakNow(until end: Date?, chinese: Bool, calendar: Calendar = .current) -> String {
+    public static func peakNow(until end: Date?, chinese: Bool, calendar: Calendar = .modelPlan) -> String {
         guard let end else { return chinese ? "现在" : "now" }
         let parts = calendar.dateComponents([.hour, .minute], from: end)
         let clock = String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)

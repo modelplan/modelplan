@@ -58,8 +58,6 @@ type member struct {
 	short, long *rows.Window
 	// countOnly: the reading holds ZCode's MCP call count and no quota of the plan, so nothing is known about the plan.
 	countOnly bool
-	// withheld: the reading has windows that the native host cannot prove, so the card does not list them.
-	withheld bool
 	// blocker is the exhausted plan-wide window that clears last. If any blocker has no future reset, there is no
 	// known return (D26 7.4). The displayed window can differ from the blocker during a hold.
 	blocker      *rows.Window
@@ -346,22 +344,6 @@ func (m member) plan() (out []*rows.Window) {
 		}
 	}
 	return out
-}
-
-// counts lists ZCode's MCP counts that are shown with a value: details of the hover card alone, never a quota.
-func (m member) counts() (out []*rows.Window) {
-	for i := range m.account.Windows {
-		w := &m.account.Windows[i]
-		if mcpCount(*w) && w.RemainingPercent != nil && m.display(w) != nil {
-			out = append(out, w)
-		}
-	}
-	return out
-}
-
-// kept: the window's own verdict is a reading from before.
-func kept(d *rows.QuotaWindowDisplay) bool {
-	return d.State == rows.QuotaStateStale || d.State == rows.QuotaStateFailed
 }
 
 // monthlyOnly: the plan has monthly quotas and no other, so seven days would show nothing of it.

@@ -318,13 +318,6 @@ func distinctLabels(windows []Window) {
 	}
 }
 
-// PeriodNamed: the window's name says its period and no more. A further limit over that period has a number (#2988), a
-// model or a pool its own name.
-func PeriodNamed(w Window) bool {
-	_, period := role(string(w.Role))
-	return w.Role != RoleOther && (w.Label == period || w.Label == fiveHourLabel)
-}
-
 // unnumbered takes off the number distinctLabels adds: the same one, 1 to 64, in both languages.
 func unnumbered(label Text) (Text, bool) {
 	i := strings.LastIndexByte(label.EN, ' ')

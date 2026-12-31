@@ -10,8 +10,6 @@
   },
   "windows": [
     {
-      "detailOnly": true,
-      "windowId": "week",
       "name": {
         "en": "Weekly",
         "zh": "周"

@@ -207,7 +207,6 @@ private actor RingCardClient: EngineClient {
             deadlineNow: { now }, deadlineElapsed: { [unowned self] in self.elapsed }, deadlineScheduling: RingCardHostTimer(),
             makeClient: { _, store in RingCardClient(store: store, rows: snapshot) }, activateSettings: {})
         addTeardownBlock { @MainActor in app.composition.dock.close() }
-        try teAnswerCards(app.composition)
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let dock = app.composition.dock, id = "aaaaaaaaaaaaaaaa"
         XCTAssertEqual(dock.edgePresentation?.state, .expanded)

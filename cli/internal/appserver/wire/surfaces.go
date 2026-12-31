@@ -75,10 +75,10 @@ type Surface struct {
 	NoteDrops bool `json:"noteDrops,omitempty" null:"forbidden"`
 	// Subject is the one subscription the Glance's sentence is about. Absent when the sentence names none, or several.
 	Subject *SurfaceSubject `json:"subject,omitempty" null:"forbidden"`
-	// Rows is all there is to draw. RestRows is empty on the Glance (D925).
-	// On the widget it carries the individual cards and menu lines behind +N.
+	// Rows is all there is to draw. The Glance has no page turning (D925), so RestRows is always empty; it stays for clients
+	// of surfacesV1 that expect it.
 	Rows     []SurfaceRow `json:"rows" schema:"maxItems=8"`
-	RestRows []SurfaceRow `json:"restRows"`
+	RestRows []SurfaceRow `json:"restRows" schema:"maxItems=8"`
 	// Days label the Glance's time strip, left to right. The strip runs from now to RangeDays later; every instant on it
 	// is at (at - now) / RangeDays of its width. Empty on the widget.
 	Days []SurfaceDay `json:"days" schema:"maxItems=8"`
@@ -123,15 +123,7 @@ type SurfaceSingle struct {
 
 // SurfaceWindow is one window's row: its share and bar, the time until something happens to it, its period and pace.
 type SurfaceWindow struct {
-	Hover *SurfaceHoverLine `json:"hover,omitempty" null:"forbidden"`
-	// The compact card's second line and its typography travel together.
-	Second *SurfaceSecondLine `json:"second,omitempty" null:"forbidden"`
-	// The continuous fill on a card, independent of the percentage basis.
-	RemainingFraction *float64 `json:"remainingFraction,omitempty" null:"forbidden" schema:"minimum=0,maximum=1"`
-	// DetailOnly marks a count that is listed on the hover card and is never the main quota: ZCode's MCP calls.
-	DetailOnly bool      `json:"detailOnly,omitempty" null:"forbidden"`
-	WindowID   string    `json:"windowId,omitempty" null:"forbidden"`
-	Name       rows.Text `json:"name"`
+	Name rows.Text `json:"name"`
 	// Value with a unit is a number; without one it is "used up". Detail is the time.
 	Value  rows.Text `json:"value"`
 	Unit   rows.Text `json:"unit"`
@@ -149,8 +141,7 @@ type SurfaceWindow struct {
 	Tooltip *rows.Text `json:"tooltip,omitempty" null:"forbidden"`
 }
 
-// SurfaceReserve is the banked resets: "Reserve", how many, and when the first one lapses (empty when unknown). On a hover
-// card it holds the credits too, and Expiry also says what limits the figures.
+// SurfaceReserve is the banked resets: "Reserve", how many, and when the first one lapses (empty when unknown).
 type SurfaceReserve struct {
 	Name   rows.Text `json:"name"`
 	Value  rows.Text `json:"value"`
@@ -190,22 +181,8 @@ type SurfaceCell struct {
 	Bar      *SurfaceBar     `json:"bar,omitempty" null:"forbidden"`
 }
 
-type SurfaceHoverLine struct {
-	Name   rows.Text `json:"name"`
-	Value  rows.Text `json:"value"`
-	Detail rows.Text `json:"detail"`
-}
-
-type SurfaceSecondLine struct {
-	Kind string    `json:"kind"`
-	Text rows.Text `json:"text"`
-}
-
 // SurfaceRow is one Glance row or one widget tile.
 type SurfaceRow struct {
-	// The same underlying reason as the card and the Deck, even when the
-	// compact layout uses a number in its place.
-	Reason *rows.Text `json:"reason,omitempty" null:"forbidden"`
 	// Card and Speech belong to the widget's subscription tiles. Neither is needed to read older rows.
 	Card   *SurfaceCard       `json:"card,omitempty" null:"forbidden"`
 	Speech *SurfaceSpeech     `json:"speech,omitempty" null:"forbidden"`
@@ -222,7 +199,8 @@ type SurfaceRow struct {
 	Name       rows.Text `json:"name"`
 	// Plan on the widget is the word that tells two subscriptions of one provider apart, and empty without a second one.
 	Plan rows.Text `json:"plan"`
-	// PlanIsAge puts the kept reading's time beside the name in dense Glance rows, even when another window is current.
+	// PlanIsAge says that Plan is a kept reading's time, even when another window is current. Dense Glance rows put it beside
+	// the name.
 	PlanIsAge bool `json:"planIsAge,omitempty" null:"forbidden"`
 	// Label is the window column of the Glance and the word of a widget tile. LabelLong is the one-line caption of a large
 	// tile in clients before Reset; no present client draws it.
@@ -270,39 +248,18 @@ type SurfaceRow struct {
 // SurfaceDay is one day label. Without At it stands at the left edge, the moment now.
 // SurfaceCard holds the facts of one subscription, including a failure even when its last figures are still valid.
 type SurfaceCard struct {
-	// The native hover reserve uses a duration, unlike the Glance clock.
-	HoverReserve   *SurfaceReserve `json:"hoverReserve,omitempty" null:"forbidden"`
-	HeldNote       rows.Text       `json:"heldNote"`
-	ReadingState   string          `json:"readingState"`
-	Reason         rows.Text       `json:"reason"`
-	Guidance       rows.Text       `json:"guidance"`
-	ActionLabel    rows.Text       `json:"actionLabel"`
-	KeptReason     rows.Text       `json:"keptReason"`
-	LegendQuota    rows.Text       `json:"legendQuota"`
-	LegendTime     rows.Text       `json:"legendTime"`
-	StateLabel     rows.Text       `json:"stateLabel"`
-	Dimmed         bool            `json:"dimmed"`
-	DimmedHeadline bool            `json:"dimmedHeadline"`
-	WrapBasis      bool            `json:"wrapBasis"`
-	// The menu can keep this line while the host holds a reading across a restart.
-	HeldMenuLine rows.Text `json:"heldMenuLine"`
-	// The hover card and menu use the same admitted reading as the tile.
-	Conclusion   rows.Text       `json:"conclusion"`
-	Basis        rows.Text       `json:"basis"`
-	MenuLine     rows.Text       `json:"menuLine"`
-	MainWindowID string          `json:"mainWindowId,omitempty" null:"forbidden"`
-	Name         rows.Text       `json:"name"`
-	Plan         rows.Text       `json:"plan"`
-	Windows      []SurfaceWindow `json:"windows"`
-	Reserve      *SurfaceReserve `json:"reserve,omitempty" null:"forbidden"`
-	PeakUntil    *time.Time      `json:"peakUntil,omitempty" null:"forbidden"`
-	LastOK       rows.Text       `json:"lastOk"`
-	Cause        rows.Text       `json:"cause"`
-	NextStep     rows.Text       `json:"nextStep"`
-	Today        rows.Text       `json:"today"`
-	SevenDays    rows.Text       `json:"sevenDays"`
-	Balance      rows.Text       `json:"balance"`
-	ResetEvent   rows.Text       `json:"resetEvent"`
+	Name       rows.Text       `json:"name"`
+	Plan       rows.Text       `json:"plan"`
+	Windows    []SurfaceWindow `json:"windows"`
+	Reserve    *SurfaceReserve `json:"reserve,omitempty" null:"forbidden"`
+	PeakUntil  *time.Time      `json:"peakUntil,omitempty" null:"forbidden"`
+	LastOK     rows.Text       `json:"lastOk"`
+	Cause      rows.Text       `json:"cause"`
+	NextStep   rows.Text       `json:"nextStep"`
+	Today      rows.Text       `json:"today"`
+	SevenDays  rows.Text       `json:"sevenDays"`
+	Balance    rows.Text       `json:"balance"`
+	ResetEvent rows.Text       `json:"resetEvent"`
 }
 
 // SurfaceSpeech gives the parts in reading order. A hidden percentage can be omitted independently of the state.

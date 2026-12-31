@@ -14,19 +14,6 @@ import ModelPlanEngineStore
 @MainActor struct D3494Scene {
     let now: Date
 
-    /// The two account locators of this fixture are independent of the
-    /// engine's window names. Bind the corresponding finished answers.
-    func supplyCards(_ snapshot: WireRowsSnapshot, to app: EngineDockMenuApplication, picture: String) throws {
-        let card = try teHoverCard(picture)
-        let answers = try snapshot.projection.rows.flatMap { row in
-            try row.accounts.compactMap { account -> WireSurfaceRow? in
-                guard let id = account.subscriptionRef else { return nil }
-                return try teCardRow(card, id: id, tool: row.id)
-            }
-        }
-        app.composition.contentProvider.surfaceRows = { answers }
-    }
-
     func iso(_ offset: TimeInterval) -> String { ISO8601DateFormatter().string(from: now.addingTimeInterval(offset)) }
     func arrived(_ ref: String, at offset: TimeInterval) -> [String: Any] {
         ["subscriptionRef": ref, "state": "arrived", "arrivedAt": iso(offset)]
@@ -117,7 +104,7 @@ import ModelPlanEngineStore
     private let a = "0123456789abcdef", b = "fedcba9876543210"
     private let first = "synthetic-reset-1", second = "synthetic-reset-2"
     /// Noon today, so the card names a time ten minutes earlier with its clock alone.
-    private let now = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 12))!
+    private let now = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date())!
     private var sent: [String] = []
     private var directory: URL!
     /// The settings of the app last launched.
@@ -164,8 +151,6 @@ import ModelPlanEngineStore
             isolatedResetNotificationLedger: directory.appendingPathComponent("ledger.json"), activateSettings: {})
         let clock = now
         app.composition.currentDate = { clock }
-        let picture = snapshot.projection.rows.first?.accounts.first?.windows.count == 2 ? "arrivalBoth" : "arrivalWeek"
-        try scene.supplyCards(snapshot, to: app, picture: picture)
         if byKind {
             app.composition.setNotificationDelivery { [weak self] kind, episode in self?.sent.append(kind.rawValue + "|" + episode) }
         } else {
@@ -176,8 +161,7 @@ import ModelPlanEngineStore
         return app
     }
 
-    private func read(_ app: EngineDockMenuApplication, _ snapshot: WireRowsSnapshot, picture: String = "arrivalWeek") async throws {
-        try scene.supplyCards(snapshot, to: app, picture: picture)
+    private func read(_ app: EngineDockMenuApplication, _ snapshot: WireRowsSnapshot) async throws {
         let client = try XCTUnwrap(app.composition.client as? S4RowsClient)
         try await client.replaceRows(snapshot)
     }
@@ -304,7 +288,7 @@ import ModelPlanEngineStore
         XCTAssertEqual(arrival.detail, "This Mac now reads the new weekly period")
 
         // A weekly extra pool can have a number while the plan's weekly limit is unknown.
-        try await read(app, scene.rows([reset], weekLimitKey: "week"), picture: "arrivalExtra")
+        try await read(app, scene.rows([reset], weekLimitKey: "week"))
         let notice = try card(app, a, first)
         let unknown = try XCTUnwrap(app.composition.dock.cardContent(for: a))
         XCTAssertEqual(unknown.rows.first { $0.id == "quota:week" }?.kind, .extraQuota)
@@ -320,7 +304,7 @@ import ModelPlanEngineStore
         XCTAssertEqual(try card(app, a, first).detail, "This Mac now reads the new weekly period")
 
         // The weekly reading expires at its reset. The session still has a number.
-        try await read(app, rows([reset], week: (0, -60), fiveHour: true), picture: "arrivalFive")
+        try await read(app, rows([reset], week: (0, -60), fiveHour: true))
         let notice = try card(app, a, first)
         let content = try XCTUnwrap(app.composition.dock.cardContent(for: a))
         XCTAssertNotNil(content.rows.first { $0.id == "quota:five" }?.remainingFraction)

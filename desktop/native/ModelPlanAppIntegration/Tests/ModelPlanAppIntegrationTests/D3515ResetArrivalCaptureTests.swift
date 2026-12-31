@@ -138,7 +138,6 @@ import ModelPlanWire
             makeClient: { _, store -> any EngineClient in S4RowsClient(store: store, rows: rows) },
             isolatedResetNotificationLedger: profile.appendingPathComponent("ledger.json"), activateSettings: {})
         app.composition.currentDate = { now }
-        try scene.supplyCards(rows, to: app, picture: state.outOfDate ? "expired" : "arrivalWeek")
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         var failure: Error?
         do {
@@ -157,11 +156,10 @@ import ModelPlanWire
             XCTAssertTrue(said.value.contains(language == .english ? state.title.english : state.title.chinese),
                           "\(state.name): \(said.value)")
             let content = try XCTUnwrap(host.cardContent(for: Self.a))
+            let week = try XCTUnwrap(content.rows.first { $0.id == "quota:week" })
             if state.outOfDate {
                 XCTAssertEqual(said.detail, "")
-                XCTAssertNil(content.rows.first { $0.id == "quota:week" }?.remainingFraction)
             } else {
-                let week = try XCTUnwrap(content.rows.first { $0.id == "quota:week" })
                 XCTAssertEqual(week.remainingFraction, 0.8, state.name)
                 let headline = try XCTUnwrap(content.rows.first { $0.id == "te.conclusion" })
                 XCTAssertEqual(headline.value, language == .english ? "Quota available" : "现在有额度可用", state.name)

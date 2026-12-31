@@ -4123,22 +4123,6 @@
       "type": "WireSurfaceCard",
       "optional": [
         {
-          "field": "hoverReserve",
-          "omission": true,
-          "null": false,
-          "wrongType": false,
-          "strict": true,
-          "nullPolicy": "forbidden"
-        },
-        {
-          "field": "mainWindowId",
-          "omission": true,
-          "null": false,
-          "wrongType": false,
-          "strict": true,
-          "nullPolicy": "forbidden"
-        },
-        {
           "field": "reserve",
           "omission": true,
           "null": false,
@@ -4156,22 +4140,6 @@
         }
       ],
       "required": [
-        "heldNote",
-        "readingState",
-        "reason",
-        "guidance",
-        "actionLabel",
-        "keptReason",
-        "legendQuota",
-        "legendTime",
-        "stateLabel",
-        "dimmed",
-        "dimmedHeadline",
-        "wrapBasis",
-        "heldMenuLine",
-        "conclusion",
-        "basis",
-        "menuLine",
         "name",
         "plan",
         "windows",
@@ -4242,16 +4210,6 @@
       ]
     },
     {
-      "file": "WireSurfaceHoverLine.json",
-      "type": "WireSurfaceHoverLine",
-      "optional": [],
-      "required": [
-        "name",
-        "value",
-        "detail"
-      ]
-    },
-    {
       "file": "WireSurfaceLane.json",
       "type": "WireSurfaceLane",
       "optional": [
@@ -4309,14 +4267,6 @@
       "file": "WireSurfaceRow.json",
       "type": "WireSurfaceRow",
       "optional": [
-        {
-          "field": "reason",
-          "omission": true,
-          "null": false,
-          "wrongType": false,
-          "strict": true,
-          "nullPolicy": "forbidden"
-        },
         {
           "field": "card",
           "omission": true,
@@ -4465,15 +4415,6 @@
       ]
     },
     {
-      "file": "WireSurfaceSecondLine.json",
-      "type": "WireSurfaceSecondLine",
-      "optional": [],
-      "required": [
-        "kind",
-        "text"
-      ]
-    },
-    {
       "file": "WireSurfaceSingle.json",
       "type": "WireSurfaceSingle",
       "optional": [
@@ -4552,46 +4493,6 @@
       "file": "WireSurfaceWindow.json",
       "type": "WireSurfaceWindow",
       "optional": [
-        {
-          "field": "hover",
-          "omission": true,
-          "null": false,
-          "wrongType": false,
-          "strict": true,
-          "nullPolicy": "forbidden"
-        },
-        {
-          "field": "second",
-          "omission": true,
-          "null": false,
-          "wrongType": false,
-          "strict": true,
-          "nullPolicy": "forbidden"
-        },
-        {
-          "field": "remainingFraction",
-          "omission": true,
-          "null": false,
-          "wrongType": false,
-          "strict": true,
-          "nullPolicy": "forbidden"
-        },
-        {
-          "field": "detailOnly",
-          "omission": true,
-          "null": false,
-          "wrongType": false,
-          "strict": true,
-          "nullPolicy": "forbidden"
-        },
-        {
-          "field": "windowId",
-          "omission": true,
-          "null": false,
-          "wrongType": false,
-          "strict": true,
-          "nullPolicy": "forbidden"
-        },
         {
           "field": "bar",
           "omission": true,
