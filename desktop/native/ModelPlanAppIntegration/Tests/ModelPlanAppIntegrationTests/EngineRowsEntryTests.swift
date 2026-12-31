@@ -223,6 +223,36 @@ private actor RowsEntryClient: EngineClient {
         XCTAssertFalse(entry.controller.canMutate)
         XCTAssertTrue(entry.controller.canInspect, "An online engine must allow consent recovery after clear")
     }
+    func testEntryMigratesSettingsForRunningEditionAndKeepsSharedChoice() async throws {
+        let left = Data(#"{"schemaVersion":1,"preferences":{"dockEdge":"left"}}"#.utf8)
+        let right = Data(#"{"schemaVersion":1,"preferences":{"dockEdge":"right"}}"#.utf8)
+        let damaged = Data("invalid JSON".utf8)
+        let cases: [(ProductionEdition, Data?, Data?, SettingsDockEdge)] = [
+            (.official, left, right, .left),
+            (.neutral, left, right, .right),
+            (.official, nil, right, .right),
+            (.neutral, left, nil, .left),
+            (.official, damaged, right, .right),
+            (.neutral, left, damaged, .left)
+        ]
+        for (edition, official, community, expected) in cases {
+            let support = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: support) }
+            for (group, bytes) in [("Beta07", official), ("Native", community)] {
+                guard let bytes else { continue }
+                let directory = support.appendingPathComponent("ModelPlan").appendingPathComponent(group)
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                try bytes.write(to: directory.appendingPathComponent("settings-v1.json"))
+            }
+            let first = try EngineRowsEntry.makeSettingsStore(applicationSupport: support, edition: edition)
+            let initial = await first.snapshot()
+            XCTAssertEqual(initial.preferences.dockEdge, expected)
+            let restarted = try EngineRowsEntry.makeSettingsStore(applicationSupport: support, edition: edition)
+            let saved = await restarted.snapshot()
+            XCTAssertEqual(saved.preferences.dockEdge, expected)
+        }
+    }
+
     func testNormalEntryStoreReadsMigratedSettingsAndCoreAfterRestart() async throws {
         let support = FileManager.default.temporaryDirectory.appendingPathComponent("u6-migration-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: support) }
