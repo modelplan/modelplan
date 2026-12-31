@@ -40,6 +40,9 @@ jobs:
           {
             echo "Weekly run: $RUN_URL (exit $CODE; 0 unchanged, 10 a selector changed, 11 comparison incomplete)"
             echo
+            echo "## Done when"
+            echo "The weekly comparison completes and all pinned selectors match upstream."
+            echo
             echo '```'
             head -c 60000 "$RUNNER_TEMP/report.txt"
             echo '```'

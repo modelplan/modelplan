@@ -99,8 +99,20 @@ func (b *builder) previewed(m member, now time.Time) member {
 
 // widgetRow is one tile; twin is the word that tells two subscriptions of one provider apart.
 func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
-	row := b.base(m)
+	failed := m.State == rows.QuotaStateFailed
+	balance := m.api() && m.account.Credits != nil && m.account.Credits.Balance != nil && *m.account.Credits.Balance >= 0
+	unreadable := failed && m.left == nil && !(balance && b.balanceKept(m))
+	showBalance := m.api() && (m.balance() || failed && balance)
+	row := b.base(m, showBalance && !unreadable)
 	row.Plan = twin
+	if !m.reading {
+		row.Card = b.card(m)
+		row.Refill = m.account.WidgetRefill
+		row.Speech = b.speech(m, twin, row.Card)
+		if twin != (rows.Text{}) {
+			row.Spoken = plus(m.name, text("，", ", "), twin, text(strings.TrimPrefix(row.Spoken.ZH, m.name.ZH), strings.TrimPrefix(row.Spoken.EN, m.name.EN)))
+		}
+	}
 	caption := func(t rows.Text) { row.Label, row.LabelLong = t, t }
 	old := func(tile wire.SurfaceTile) wire.SurfaceRow {
 		caption(text("旧", "old"))
@@ -118,22 +130,24 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 			row.Counted = &counted
 		}
 	}
-	failed := m.State == rows.QuotaStateFailed
-	balance := m.api() && m.account.Credits != nil && m.account.Credits.Balance != nil && *m.account.Credits.Balance >= 0
 	switch {
 	case m.reading:
 		row.Tile = wire.SurfaceTileReading
 		caption(text("读取中", "Reading"))
 		return row
-	case failed && m.left == nil && !(balance && b.balanceKept(m)):
+	case unreadable:
 		row.Tile, row.Mark, row.Emphasis, row.MarkDimmed, row.NeedsUser = wire.SurfaceTileUnreadable, wire.SurfaceMarkQuestion, wire.SurfaceEmphasisNone, true, true
 		row.Value = same("—")
 		caption(text("读不到", "No data"))
 		return row
 	}
 	row.SpokenPlain = b.spokenPlain(m)
-	if m.api() && (m.balance() || failed && balance) {
-		row.Tile, row.Value = wire.SurfaceTileAmount, same(money(*m.account.Credits, true))
+	if twin != (rows.Text{}) {
+		plain := *row.SpokenPlain
+		*row.SpokenPlain = plus(m.name, text("，", ", "), twin, text(strings.TrimPrefix(plain.ZH, m.name.ZH), strings.TrimPrefix(plain.EN, m.name.EN)))
+	}
+	if showBalance {
+		row.Tile, row.Value = wire.SurfaceTileAmount, same(rows.Money(*m.account.Credits, true))
 		if m.old() {
 			return old(wire.SurfaceTileKept)
 		}
@@ -142,15 +156,10 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 		return row
 	}
 	if m.left == nil {
-		if usd, ok := b.spentToday(m); ok {
-			paid := same(usdText(usd))
-			row.Tile, row.Value = wire.SurfaceTileAmount, paid
-			caption(text("今天", "today"))
-			row.Detail = row.Label
-			row.Spoken = plus(m.name, wordf("，按量付费，今天 %s", ", pay as you go, today %s", paid), runningWords(m))
-			said := plus(m.name, text("，按量付费", ", pay as you go"), runningWords(m))
-			row.SpokenPlain = &said
-			return row
+		// A pay-as-you-go account without a balance has no number, but no reading is missing, so the sentence without a
+		// number is the whole one. A balance the engine withdrew as out of date is missing and says so (#2708, #4159).
+		if m.api() && !(m.AvailabilityNotice != nil && m.AvailabilityNotice.ShowWithAvailable) {
+			row.Spoken = *row.SpokenPlain
 		}
 		row.Tile, row.Value, row.Emphasis, row.SpokenPlain = wire.SurfaceTileNothing, same("—"), wire.SurfaceEmphasisNone, nil
 		return row
@@ -205,7 +214,10 @@ func (b *builder) widgetRest(list []member) wire.SurfaceRow {
 	if risk {
 		row.Mark = wire.SurfaceMarkInverted
 	}
-	row.Spoken = plus(restSpoken(list), text("，打开完整面板看它们", ", opens the Deck"))
+	action := text("，打开完整面板看它们", ", opens the Deck")
+	row.Spoken = plus(restSpoken(len(list), lowest, risk), action)
+	plain := plus(restSpoken(len(list), nil, risk), action)
+	row.SpokenPlain = &plain
 	return row
 }
 
@@ -213,7 +225,7 @@ func (b *builder) widgetRest(list []member) wire.SurfaceRow {
 func (b *builder) spokenPlain(m member) *rows.Text {
 	quiet := *b
 	quiet.plain = true
-	said := quiet.spoken(m)
+	said := quiet.spoken(m, false)
 	b.next = quiet.next
 	return &said
 }
@@ -225,39 +237,21 @@ func (b *builder) balanceKept(m member) bool {
 		(until == nil || until.After(b.in.Now))
 }
 
-// spentToday is what a pay-as-you-go account without a balance has used today.
-func (b *builder) spentToday(m member) (usd float64, ok bool) {
+// Glance shows estimated spend only for the matching pay-as-you-go account.
+func (b *builder) spend(m member, amounts map[string]float64) rows.Text {
+	usd, ok := b.spent(m, amounts)
+	if !ok {
+		return rows.Text{}
+	}
+	return same("$" + strings.TrimSuffix(strconv.FormatFloat(usd, 'f', 2, 64), ".00"))
+}
+
+func (b *builder) spent(m member, amounts map[string]float64) (usd float64, ok bool) {
 	if !m.api() || m.account.SubscriptionRef == nil || m.old() {
 		return 0, false
 	}
-	usd, ok = b.in.SpentToday[*m.account.SubscriptionRef]
+	usd, ok = amounts[*m.account.SubscriptionRef]
 	return usd, ok && usd >= 0 && !math.IsInf(usd, 0)
-}
-
-// usdText is an estimated spend in the words of the cockpit: "≈$3.4", from $100 whole dollars, from $1000 "≈$1.2k".
-func usdText(usd float64) string {
-	digits := func(v float64, n int) string {
-		if out := strconv.FormatFloat(v, 'g', n, 64); !strings.Contains(out, "e") {
-			return out
-		}
-		return strconv.FormatFloat(v, 'f', 0, 64)
-	}
-	switch thousands := usd / 1000; {
-	case usd == 0:
-		return "≈$0"
-	case usd < 0.01:
-		return "<$0.01"
-	case usd < 100:
-		return "≈$" + digits(usd, 2)
-	case usd < 999.5:
-		return "≈$" + strconv.FormatFloat(math.Round(usd), 'f', 0, 64)
-	case thousands < 100:
-		return "≈$" + digits(thousands, 2) + "k"
-	case thousands < 999.5:
-		return "≈$" + digits(thousands, 3) + "k"
-	default:
-		return "≈$" + digits(thousands/1000, 2) + "M"
-	}
 }
 
 // twinWords tell the subscriptions of one provider apart, by member: the user's own name, else the first word of the plan
@@ -307,4 +301,126 @@ func twinWords(list []member, aliases []wire.SurfaceAlias) map[string]rows.Text 
 		}
 	}
 	return out
+}
+
+// card keeps the last successful read independently of the availability of the figures.
+func (b *builder) card(m member) *wire.SurfaceCard {
+	c := &wire.SurfaceCard{Name: m.name, Plan: planLine(m), Windows: []wire.SurfaceWindow{}, Reserve: b.reserve(m)}
+	c.LastOK, _ = b.lastOK(m)
+	if m.State == rows.QuotaStateFailed || m.keptAfterFailure() {
+		last := failure(m)
+		c.Cause = *last.Text
+		if last.Class == rows.ClassUserMustAct && last.NextStep != nil {
+			c.NextStep = *last.NextStep
+		}
+	}
+	if m.api() && (m.balance() || m.State == rows.QuotaStateFailed && m.account.Credits != nil && m.account.Credits.Balance != nil && b.balanceKept(m)) {
+		c.Balance = same(rows.Money(*m.account.Credits, false))
+	}
+	if m.left != nil {
+		// Each window is judged by its own verdict: one can be kept while another is current, and the member then reads as
+		// old although that other window is not.
+		listed := b.listed(m)
+		kept := func(w *rows.Window) bool {
+			state := m.display(w).State
+			return state == rows.QuotaStateStale || state == rows.QuotaStateFailed
+		}
+		mixed := slices.ContainsFunc(listed, func(w *rows.Window) bool { return !kept(w) })
+		for _, w := range listed {
+			own := m
+			own.State = m.display(w).State
+			own.windowState = own.State
+			line := b.windowRow(own, w)
+			if kept(w) {
+				line.Detail, line.Bar.Needle, line.Tooltip = rows.Text{}, nil, nil
+				// The account's last read is not this window's while another window is newer.
+				if _, read := b.lastOK(m); !mixed && read != (rows.Text{}) {
+					line.Tooltip = &read
+				}
+			}
+			c.Windows = append(c.Windows, line)
+		}
+	}
+	for _, peak := range b.peaksOf(m) {
+		if peak.Status == "confirmed" && !peak.StartsAt.After(b.in.Now) && peak.EndsAt != nil && peak.EndsAt.After(b.in.Now) {
+			c.PeakUntil = peak.EndsAt
+			break
+		}
+	}
+	if _, next := b.nextAnnouncement([]member{m}); !next.at.IsZero() {
+		when := b.announcedTime(next)
+		when.ZH = strings.TrimPrefix(when.ZH, "周")
+		c.ResetEvent = wordf("官宣 %s 重置（待确认）", "announced reset %s (unconfirmed)", when)
+	} else {
+		_, c.ResetEvent = b.confirmedReset([]member{m})
+	}
+	return c
+}
+
+func (b *builder) speech(m member, tag rows.Text, c *wire.SurfaceCard) *wire.SurfaceSpeech {
+	s := &wire.SurfaceSpeech{Name: m.name, Tag: tag, Running: runningWords(m), NextStep: c.NextStep}
+	// #3206: without a plan-wide window the reading is the engine's headline, one model's or pool's quota. Its parts are
+	// given apart, so that a hidden percentage can be left out here too.
+	said := m.headline()
+	if said != nil {
+		m = m.headlined(said)
+	}
+	if m.old() {
+		_, s.LastRead = b.readAt(m)
+		if c.Cause != (rows.Text{}) {
+			s.LastRead = joined(" · ", text("读不到", "can't read"), c.LastOK)
+		}
+	}
+	switch {
+	case m.left == nil && c.Cause != (rows.Text{}):
+		s.State = text("读不到额度", "quota can't be read")
+	case m.api() && said == nil:
+		s.State = text("按量付费", "pay as you go")
+		if c.Balance != (rows.Text{}) {
+			s.Value = wordf("余额 %s", "balance %s", c.Balance)
+		}
+	case m.left == nil:
+		s.State = text("还没有读数", "no reading yet")
+	default:
+		name := func(w *rows.Window) rows.Text {
+			if said != nil {
+				return w.Label // a model's or pool's quota goes by its own name
+			}
+			_, long := m.words(*w)
+			return long
+		}
+		s.Window = name(m.window)
+		switch {
+		case m.displayUsedUp() && !m.old():
+			s.State = text("用完", "used up")
+			if !m.window.OneTime { // a spent grant never returns
+				s.Window, s.Timing = name(m.blocker), b.back(m.returnsAt)
+			}
+		case m.overage() && !m.old():
+			s.State = text("超额", "Overage")
+			s.Timing = b.back(m.window.ResetsAt)
+		default:
+			value, unit := b.number(m.window)
+			s.Value = plus(value, unit)
+			s.State = text("剩", "left")
+			if b.in.Params.Basis == wire.SurfaceBasisUsed {
+				s.State = text("已用", "used")
+			}
+			if m.risk() && m.forecast != m.window {
+				// The held window is shown, but another one runs out.
+				s.Timing = wordf("%s额度预计 %s后用完", "%s quota runs out in %s", name(m.forecast), b.span(m.runsOutAt))
+			} else if m.risk() {
+				s.Timing = wordf("预计 %s后用完", "runs out in %s", b.span(m.runsOutAt))
+			} else if !m.old() {
+				s.Timing = b.after(m.window.ResetsAt)
+				if m.window.ResetsAt != nil && m.window.ResetsAt.After(b.in.Now) {
+					s.Timing = wordf("%s后重置", "resets in %s", b.span(m.window.ResetsAt))
+				}
+				if m.window.OneTime {
+					s.Timing = b.expires(m.window.ExpiresAt)
+				}
+			}
+		}
+	}
+	return s
 }

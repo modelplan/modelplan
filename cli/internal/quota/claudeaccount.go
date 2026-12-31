@@ -62,7 +62,48 @@ func (claudeAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEn
 	if !ok {
 		return codexbarEntry{Status: "error", ErrorCode: "schema_changed"}
 	}
-	return codexbarEntry{Status: "ok", Windows: windows}
+	return codexbarEntry{Status: "ok", Windows: windows, Cards: claudeResetCards(payload["cedar_ember"], now)}
+}
+
+// CodexBar 4fe80b9893462a85ea3a472f76afdcba2d913a27, ClaudeRateLimitResetCredits.swift.
+// Decode only display facts. The redemption handle has no field in this projection.
+func claudeResetCards(raw json.RawMessage, now time.Time) []Card {
+	var status struct {
+		Eligible bool              `json:"eligible"`
+		Grants   []json.RawMessage `json:"grants"`
+	}
+	if json.Unmarshal(raw, &status) != nil || !status.Eligible || len(status.Grants) > 200 {
+		return nil
+	}
+	var expiries []*time.Time
+	for _, record := range status.Grants {
+		var grant struct {
+			Left   int        `json:"resets_left"`
+			Total  *int       `json:"resets_total"`
+			Starts *time.Time `json:"starts_at"`
+			Ends   *time.Time `json:"ends_at"`
+			Paused *bool      `json:"paused"`
+		}
+		if json.Unmarshal(record, &grant) != nil || grant.Paused == nil || *grant.Paused ||
+			grant.Left <= 0 || grant.Total != nil && grant.Left > *grant.Total ||
+			grant.Starts != nil && grant.Starts.After(now) || grant.Ends != nil && !grant.Ends.After(now) {
+			continue
+		}
+		if grant.Ends != nil {
+			end := grant.Ends.UTC()
+			if end.Year() < 1 || end.Year() > 9999 {
+				continue
+			}
+			grant.Ends = &end
+		}
+		if grant.Left > 50-len(expiries) {
+			return nil
+		}
+		for range grant.Left {
+			expiries = append(expiries, grant.Ends)
+		}
+	}
+	return creditCards(len(expiries), expiries)
 }
 
 // The file credential, besides the account file in the profile (#911).
@@ -115,7 +156,16 @@ func (l *claudeOAuthLogin) expired(now time.Time) bool {
 }
 
 func claudeFailure(state, notice string, codes ...string) readerOutcome {
-	return readerOutcome{Entry: readerEntry{Status: state, Notice: notice, ErrorCode: failureCode(state, codes)}}
+	out := readerOutcome{Entry: readerEntry{Status: state, Notice: notice, ErrorCode: failureCode(state, codes)}}
+	// A profile answer can precede a usage timeout in the same attempt.
+	if out.Entry.ErrorCode == "network" || out.Entry.ErrorCode == "timeout" {
+		out.FailedAt = claudeClock()
+	}
+	return out
+}
+
+func (m readerMetadata) sameClaudeSubscription(previous readerMetadata) bool {
+	return m.AccountKey != "" && m.AccountKey == previous.AccountKey && m.OrganizationKey == previous.OrganizationKey
 }
 
 // Refuse API keys, alternate hosts, cloud logins and auth helpers locally. The
@@ -261,13 +311,19 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 	cold := meta.CredentialKey != credentialKey || meta.AccountKey == "" || meta.VerifiedAt.After(r.Now) || r.Now.Sub(meta.VerifiedAt) >= 24*time.Hour
 	proven := false
 	var binding *Binding
+	if !IdentityOff() {
+		// A cached profile from an earlier read may lack its reference.
+		if r.Previous.Account != nil {
+			binding = r.Previous.Account.Subscription
+		}
+		cold = cold || binding == nil || binding.Ref == ""
+	}
+	var profile claudeOAuthProfile
 	if cold {
-		var profile claudeOAuthProfile
 		state, retry, code := claudeGet(ctx, c, "/api/oauth/profile", oauth.AccessToken, usable, &profile, r.Now)
 		if state != "" {
-			out := claudeFailure(state, claudeNextStep(state))
+			out := claudeFailure(state, claudeNextStep(state), code)
 			out.Invalidate = changed
-			out.Entry.ErrorCode = code
 			out.RetryAfter = retry
 			return out
 		}
@@ -279,21 +335,7 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 		}
 		before := meta
 		meta = readerMetadata{CredentialKey: credentialKey, AccountKey: readerHash(r.Paths.Cache, "claude:account", account), OrganizationKey: readerHash(r.Paths.Cache, "claude:organization", org), VerifiedAt: r.Now.UTC(), Plan: claudePlan(oauth.SubscriptionType)}
-		proven = changed && meta.AccountKey != "" && meta.AccountKey == before.AccountKey &&
-			meta.OrganizationKey != "" && meta.OrganizationKey == before.OrganizationKey
-		if !IdentityOff() {
-			ref := assignSubscription(r.Paths.Cache, "claude-oauth", account+"\x00"+org, r.Now)
-			if ref != "" {
-				binding = &Binding{Ref: ref, Status: "verified", Basis: "claude-oauth", ObservedAt: r.Now.UTC()}
-			}
-		}
-	} else {
-		if !IdentityOff() && r.Previous.Account != nil {
-			binding = r.Previous.Account.Subscription
-		}
-	}
-	if binding != nil && HiddenAccount(ctx, binding.Ref) || binding == nil && hiddenAccountsOf(ctx).unverified(toolid.Claude) {
-		return hiddenOutcome(r, toolid.ClaudeCodeSource, binding, meta)
+		proven = changed && meta.OrganizationKey != "" && meta.sameClaudeSubscription(before)
 	}
 	meta.FromKeychain = !fromFile
 	// The requests take time: a reading is only good while the login they were made with is still the
@@ -319,6 +361,23 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 		out.Invalidate = true
 		return out, true
 	}
+	if cold && !IdentityOff() {
+		account, org := profile.ids()
+		ref := r.Grant.publishSubscription(r.Paths.Cache, "claude-oauth", account+"\x00"+org, r.Now)
+		if ref == "" {
+			if out, gone := discarded(); gone {
+				return out
+			}
+			out := claudeFailure("unavailable", "Account reference unavailable")
+			previous := r.Previous.Metadata
+			out.Invalidate = meta.CredentialKey != previous.CredentialKey || !meta.sameClaudeSubscription(previous)
+			return out
+		}
+		binding = &Binding{Ref: ref, Status: "verified", Basis: "claude-oauth", ObservedAt: r.Now.UTC()}
+	}
+	if binding != nil && HiddenAccount(ctx, binding.Ref) || binding == nil && hiddenAccountsOf(ctx).unverified(toolid.Claude) {
+		return hiddenOutcome(r, toolid.ClaudeCodeSource, binding, meta)
+	}
 	// #3220: the profile has just proven that the changed token belongs to the last reading's account
 	// and organization, so a failed usage read keeps that reading, bound to the proven login.
 	usageFailed := func(out readerOutcome) readerOutcome {
@@ -333,8 +392,7 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 	var usage json.RawMessage
 	state, retry, code := claudeGet(ctx, c, "/api/oauth/usage", oauth.AccessToken, usable, &usage, r.Now)
 	if state != "" {
-		out := claudeFailure(state, claudeNextStep(state))
-		out.Entry.ErrorCode = code
+		out := claudeFailure(state, claudeNextStep(state), code)
 		out.RetryAfter = retry
 		return usageFailed(out)
 	}
@@ -347,7 +405,10 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 	if out, gone := discarded(); gone {
 		return out
 	}
-	a := &Account{Source: "claude-code", Plan: meta.Plan, Via: "native", ObservedAt: r.Now.UTC(), Windows: reading.Windows, Subscription: binding}
+	a := &Account{Source: "claude-code", Plan: meta.Plan, Via: "native", ObservedAt: r.Now.UTC(), Windows: reading.Windows, Cards: reading.Cards, Subscription: binding}
+	for i := range a.Windows {
+		a.Windows[i].savedLogin = true
+	}
 	// D99: the model access Claude Code itself cached locally; only that field, read-only, no extra request.
 	models := claudeModelAccess
 	if meta.FromKeychain {
@@ -509,6 +570,9 @@ func claudeGet(ctx context.Context, c *http.Client, path, token string, usable f
 	if err != nil {
 		return "unavailable", time.Time{}, "other"
 	}
+	if path == "/api/oauth/usage" {
+		req.URL.RawQuery = "cedar_ember=1"
+	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("anthropic-beta", "oauth-2025-04-20")
@@ -660,7 +724,7 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 		seen[spec.key] = true
 	}
 	flatNames := map[string]string{}
-	locked := map[string]bool{} // plan-wide kinds the flat fields mark as spent
+	locked := map[string]bool{} // plan-wide kinds marked as spent in either shape
 	flat := make([]string, 0, len(raw))
 	for key := range raw {
 		if strings.HasPrefix(key, "seven_day_") && !seen[key] {
@@ -728,6 +792,7 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 		}
 		listPresent = true
 		have := map[string]bool{}
+		scopedSpent := map[string]bool{}
 		totals := map[string]Window{}
 		for _, w := range ws {
 			have[strings.ToLower(w.Limit)] = true
@@ -748,7 +813,7 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 				} `json:"scope"`
 			}
 			// One malformed entry reads as absent; it never discards its siblings.
-			if json.Unmarshal(e, &v) != nil || v.Percent == nil || math.IsNaN(*v.Percent) || math.IsInf(*v.Percent, 0) || *v.Percent < 0 {
+			if json.Unmarshal(e, &v) != nil || v.Percent != nil && (math.IsNaN(*v.Percent) || math.IsInf(*v.Percent, 0) || *v.Percent < 0) {
 				continue
 			}
 			reset := stamp(v.ResetsAt)
@@ -757,22 +822,24 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 			}
 			window := Window{Kind: "weekly", WindowMinutes: 10080, UsedPercent: v.Percent, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()}
 			spent := claudeSpent(v.LockedReason, v.Severity)
-			if spent {
-				markSpent(&window)
-			}
 			switch v.Kind {
 			case "session":
 				window.Kind, window.WindowMinutes = "five_hour", 300
-				totals[window.Kind] = window
-				continue
 			case "weekly_all":
-				totals[window.Kind] = window
-				continue
 			case "weekly_scoped":
 				if v.Group != "" && v.Group != "weekly" {
 					continue
 				}
 			default:
+				continue
+			}
+			if v.Kind != "weekly_scoped" {
+				if spent {
+					locked[window.Kind] = true
+				}
+				if v.Percent != nil {
+					totals[window.Kind] = window
+				}
 				continue
 			}
 			label := strings.TrimSpace(v.Scope.Model.DisplayName)
@@ -781,13 +848,14 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 			}
 			name := claudeScopeName(label)
 			idSlug := claudeSlug(v.Scope.Model.ID)
-			// An entry for a flat window of the same name is skipped below; its mark is not.
-			for i := range ws {
-				if spent && label != "" && ws[i].Kind == "weekly" && strings.EqualFold(ws[i].Limit, name) {
-					markSpent(&ws[i])
-				}
+			if label == "" || claudeAllModels(claudeSlug(v.Scope.Model.DisplayName)) || claudeAllModels(idSlug) {
+				continue
 			}
-			if label == "" || claudeAllModels(claudeSlug(v.Scope.Model.DisplayName)) || claudeAllModels(idSlug) || have[strings.ToLower(name)] || idSlug != "" && have["id:"+idSlug] {
+			// A marker can precede or follow the measurement, including a flat window.
+			if spent {
+				scopedSpent[strings.ToLower(name)] = true
+			}
+			if v.Percent == nil || have[strings.ToLower(name)] || idSlug != "" && have["id:"+idSlug] {
 				continue
 			}
 			have[strings.ToLower(name)] = true
@@ -796,6 +864,11 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 			}
 			window.Limit, window.ScopeName, window.ModelIDs = name, name, claudeScopeModels(name)
 			ws = append(ws, window)
+		}
+		for i := range ws {
+			if ws[i].Kind == "weekly" && scopedSpent[strings.ToLower(ws[i].Limit)] {
+				markSpent(&ws[i])
+			}
 		}
 		// Prefer a measured list total for its own window. Keep legacy windows
 		// for pools the list omits, including distinct model-scoped limits.
@@ -847,7 +920,7 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 	}
 	for i := range ws {
 		ws[i].ScopeKnown = true
-		// A list total replaces the flat window above; the flat field's mark stays on it.
+		// A mark from either shape applies to the measured total.
 		if ws[i].Limit == "" && locked[ws[i].Kind] {
 			markSpent(&ws[i])
 		}

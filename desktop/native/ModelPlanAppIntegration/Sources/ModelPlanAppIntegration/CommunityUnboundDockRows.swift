@@ -18,6 +18,9 @@ public struct DockContentRow: Sendable {
     public let input: DockInstrumentInput
     public let reason: String
     public let nextStep: String
+    /// Only failed reads carry a class. A retired service has no reading to retry.
+    var failureCause: ReaderCause?
+    var allowsRetry: Bool { failureCause?.kind != .notApplicable }
     /// D41: the label of a local action the card offers for this row; empty when none.
     public var actionLabel = ""
     public let originalObservedAt: Date?
@@ -41,7 +44,10 @@ public struct DockContentRow: Sendable {
     var lastingWindowIDs: Set<String> = []
     /// #2088: an API account pays as it goes; `paidToday` is today's spend at list price when the history has it.
     var payAsYouGo = false
+    /// A wallet can have its own observation, independent of the account's quota windows.
+    var walletObservedAt: Date?
     var paidToday: String?
+    var paidWeek: String?
     /// #2392: the confirmed refill of the shown window, as the engine reports it.
     var widgetRefill: TEWidgetRefillFact?
     /// D466: this subscription's published peak windows (empty when the producer sends none); `hasPeakRules` is whether it
@@ -144,7 +150,7 @@ public struct DockContentRow: Sendable {
     }
     /// D466 section 5: the card's "接下来" block, the same lines as the cockpit strip hover. It replaces the footer alert
     /// sentence, which repeated the quota row above it.
-    func cardNextRows(at now: Date, english: Bool, inAlert: Bool = false, calendar: Calendar = .current) -> [DockCardRow] {
+    func cardNextRows(at now: Date, english: Bool, inAlert: Bool = false, calendar: Calendar = .modelPlan) -> [DockCardRow] {
         var facts = [DockNextFact]()
         for window in input.windows where window.isGeneral {
             guard let reset = resetTimes[window.id] ?? window.resetsAt, reset > now else { continue }
@@ -320,10 +326,9 @@ enum CommunityUnboundDockRows {
                       !text.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return fallback }
                 return text
             }
-            // D87 slice 4: the shared table names the cause and its one action; no lumped line.
-            func causeResult(_ code: String?) -> (String, String)? {
-                guard let code, let entry = ReaderCauseTable.entry(code: ReaderCauseTable.outsideSettings(code), tool: provider, toolName: title(provider, language)) else { return nil }
-                return (both(entry.reason.english, entry.reason.chinese), next(both(entry.action.english, entry.action.chinese)))
+            // #3313: this feed names a failure by its code only. The engine's rows hold the sentence; here it stays one line.
+            func unavailable() -> (String, String) {
+                (both("Reading unavailable", "读取暂不可用"), next(both("Check reader status in Settings", "在设置检查读取状态")))
             }
             if current { return (both("Local account reading", "本地账户读数"), next(both("Check connected tools in Settings", "在设置检查已连接工具"))) }
             let status = source?.status ?? connection?.quota?.status
@@ -334,7 +339,7 @@ enum CommunityUnboundDockRows {
             if causeCode == nil, provider == "codex" {
                 causeCode = sources.first(where: { $0.source == "codex-account" })?.errorCode
             }
-            if let causeCode, causeCode != "other", let result = causeResult(causeCode) { return result }
+            if let causeCode, causeCode != "other" { return unavailable() }
             if provider == "claude", ["consent_required", "keychain_choice_needed", "keychain_denied"].contains(code ?? "") {
                 return (code == "keychain_denied" ? both("Keychain permission denied", "钥匙串许可被拒绝") : both("Keychain permission required", "需要钥匙串许可"),
                         next(both("Allow Keychain for Claude Code in Settings", "在设置允许Claude Code使用钥匙串")))
@@ -348,11 +353,8 @@ enum CommunityUnboundDockRows {
             case "not_detected": return (both("Reader not detected", "未检测到读取组件"), next(both("Sign in to the tool, then check Settings", "登录工具后在设置检查")))
             case "expired", "stale": return (both("Reading expired", "读数已过期"), next(both("Check this tool in Settings", "在设置检查此工具")))
             case "unsupported_schema": return (both("Reader update required", "需要更新读取组件"), next(both("Check component updates in Settings", "在设置检查组件更新")))
-            case "not_found", "rpc_error", "closed", "region_refused", "no_key", "key_missing":
-                return causeResult(code) ?? (both("Reading unavailable", "读取暂不可用"), next(both("Check reader status in Settings", "在设置检查读取状态")))
-            // A bare `timeout` or `runtime_missing` reason string (no engine errorCode) stays the generic line; the
-            // specific cause above comes from the engine's errorCode.
-            case "reader_error", "parse_error", "timeout", "runtime_missing", "error", "unavailable": return (both("Reading unavailable", "读取暂不可用"), next(both("Check reader status in Settings", "在设置检查读取状态")))
+            case "not_found", "rpc_error", "closed", "region_refused", "no_key", "key_missing",
+                 "reader_error", "parse_error", "timeout", "runtime_missing", "error", "unavailable": return unavailable()
             default: return (both("No current reading", "还没有当前读数"), next(both("Check connected tools in Settings", "在设置检查已连接工具")))
             }
         }

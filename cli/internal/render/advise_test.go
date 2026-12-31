@@ -1,13 +1,16 @@
 package render
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/advise"
+	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/resetevents"
 )
 
 func TestThousands(t *testing.T) {
@@ -15,6 +18,111 @@ func TestThousands(t *testing.T) {
 		if got := Thousands(v); got != want {
 			t.Errorf("Thousands(%v) = %s, want %s", v, got, want)
 		}
+	}
+}
+
+func TestTightAnnouncedResetLines(t *testing.T) {
+	now := time.Date(2026, 12, 27, 13, 0, 0, 0, time.Local)
+	deadline, own := now.Add(20*time.Hour), now.Add(6*24*time.Hour)
+	left, minutes := 47.0, 6*24*60
+	for _, tc := range []struct {
+		name    string
+		outlook resetevents.Outlook
+		hours   int
+		zh, en  string
+	}{
+		{"lasts", resetevents.Lasts, 20,
+			"Codex 官方预告明天 09:00 前重置，每周额度还剩 47%，可以放开用，可升到 High（如果包含你的账号）",
+			"Codex announced a reset by tomorrow 09:00, weekly quota has 47% left, so spend freely, step up to High (if it covers your account)"},
+		{"usual", resetevents.Usual, 17,
+			"Codex 官方预告明天 09:00 前重置，按最近的用量会早约 3 小时用完，照常用，不必省到 6 天后（如果包含你的账号）",
+			"Codex announced a reset by tomorrow 09:00, at the recent rate you'll run out about 3 hours early, so go on as usual, no need to save for 6 days (if it covers your account)"},
+		{"heavy work", resetevents.HoldHeavy, 7,
+			"Codex 官方预告明天 09:00 前重置，按最近的用量今晚 20:00 就用完，重活先放一放（如果包含你的账号）",
+			"Codex announced a reset by tomorrow 09:00, at the recent rate you'll run out by tonight 20:00, so hold back heavy work until the reset (if it covers your account)"},
+		{"unknown rate", resetevents.UnknownRate, 0,
+			"Codex 官方预告明天 09:00 前重置，每周额度偏紧（剩 47%）（如果包含你的账号）",
+			"Codex announced a reset by tomorrow 09:00, weekly quota is tight (47% left) (if it covers your account)"},
+		{"used up", "", 0,
+			"Codex 官方预告明天 09:00 前重置，每周额度已用完，原定 6 天后重置（如果包含你的账号）",
+			"Codex announced a reset by tomorrow 09:00, weekly quota is used up, with its regular reset in 6 days (if it covers your account)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := advise.Event{Type: advise.WindowTight, Source: "codex", Window: "weekly", At: &own, InMinutes: &minutes,
+				RemainingPercent: &left, AnnouncedAt: &deadline, Outlook: tc.outlook, DerivedAt: now}
+			if tc.hours > 0 {
+				runout := tc.hours * 60
+				e.RunsOutInMinutes = &runout
+			}
+			if tc.outlook == resetevents.Lasts {
+				lead := 20 * 60
+				e.Type, e.At, e.InMinutes = advise.AnnouncedSurplus, &deadline, &lead
+				e.Suggest = &advise.Step{Action: "step_up", Label: "High"}
+			} else if tc.outlook == "" {
+				e.Type = advise.WindowExhausted
+			}
+			for _, lang := range []struct {
+				style Text
+				want  string
+			}{{ZH, tc.zh}, {EN, tc.en}} {
+				if got := (Style{T: lang.style}).AdviceLine(e); got != lang.want {
+					t.Errorf("got %q, want %q", got, lang.want)
+				}
+			}
+		})
+	}
+}
+
+// #4078: half a minute after midnight a time rebuilt from a countdown in whole minutes, rounded up, can
+// fall in the previous day. The day is named from the time the hint was derived at.
+func TestAnnouncedResetDayJustAfterMidnight(t *testing.T) {
+	now := time.Date(2026, 12, 27, 0, 0, 30, 0, time.Local)
+	// The window's own reset and one deadline have a later second than now, so their countdowns round back past midnight.
+	week := time.Date(2027, 1, 2, 7, 0, 45, 0, time.Local)
+	morning := time.Date(2026, 12, 27, 10, 0, 59, 0, time.Local)
+	evening := time.Date(2026, 12, 27, 20, 0, 0, 0, time.Local)
+	for _, tc := range []struct {
+		name    string
+		through time.Time
+		runout  time.Duration // zero: the recent rate is unknown
+		zh, en  []string
+	}{
+		{"unknown rate", evening, 0, []string{"官方预告今晚 20:00 前重置"}, []string{"a reset by tonight 20:00,"}},
+		{"lasts", morning, 20 * time.Hour, []string{"官方预告10:00 前重置"}, []string{"a reset by 10:00,"}},
+		{"heavy work", evening, 10 * time.Hour, []string{"官方预告今晚 20:00 前重置", "按最近的用量10:00 就用完"},
+			[]string{"a reset by tonight 20:00,", "run out by 10:00,"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			used := 80.0
+			account := quota.Account{Source: "codex", ObservedAt: now, Windows: []quota.Window{
+				{Kind: "weekly", UsedPercent: &used, ResetsAt: &week, WindowMinutes: 10080, ResetMode: "fixed", ObservedAt: now}},
+				ResetReadings: []quota.ResetReading{{Kind: "weekly", Minutes: 10080, At: now.Add(-4 * time.Hour), Reset: week},
+					{Kind: "weekly", Minutes: 10080, At: now, Reset: week}}}
+			quota.Evaluate(&account, now)
+			if tc.runout > 0 {
+				minutes := int(tc.runout.Minutes())
+				account.Windows[0].RunsOutInMinutes = &minutes
+			}
+			d := &digest.Digest{Resets: []json.RawMessage{json.RawMessage(fmt.Sprintf(
+				`{"id":"reset","provider":"openai","eventType":"direct_reset_announced","status":"upstream-announced","publishedAt":%q,"schedule":{"through":%q}}`,
+				now.Add(-2*time.Hour).Format(time.RFC3339), tc.through.Format(time.RFC3339)))}}
+			var zh, en string
+			for _, e := range advise.Derive(advise.Input{Report: quota.Report{Accounts: []quota.Account{account}}, Digest: d, Now: now}) {
+				if e.AnnouncedAt != nil {
+					zh, en = (Style{T: ZH}).AdviceLine(e), (Style{T: EN}).AdviceLine(e)
+				}
+			}
+			for _, want := range tc.zh {
+				if !strings.Contains(zh, want) {
+					t.Errorf("got %q, want %q", zh, want)
+				}
+			}
+			for _, want := range tc.en {
+				if !strings.Contains(en, want) {
+					t.Errorf("got %q, want %q", en, want)
+				}
+			}
+		})
 	}
 }
 
@@ -70,6 +178,18 @@ func TestAdviceLines(t *testing.T) {
 		{advise.Event{Type: advise.WindowExhausted, Source: "codex", Window: "weekly", InMinutes: n(7500), Suggest: &advise.Step{Action: "wait"}, Credits: &quota.Credits{Unlimited: true}},
 			"Codex 每周额度已用完，5天5时后重置：继续用会扣点数（不限量）",
 			"Codex week window used up, resets in 5d5h: further use draws on credits (unlimited)"},
+		{advise.Event{Type: advise.WindowExhausted, Source: "codex", Window: "weekly", InMinutes: n(7500), Suggest: &advise.Step{Action: "use_card"}},
+			"Codex 每周额度已用完，5天5时后重置：有额外重置次数可用（需在 Codex 里自己使用）",
+			"Codex week window used up, resets in 5d5h: a banked reset is available (use it in Codex)"},
+		{advise.Event{Type: advise.WindowExhausted, Source: "claude-code", Window: "weekly", InMinutes: n(7500), Suggest: &advise.Step{Action: "use_card"}},
+			"Claude Code 每周额度已用完，5天5时后重置：有额外重置次数可用（需在 Claude Code 里自己使用）",
+			"Claude Code week window used up, resets in 5d5h: a banked reset is available (use it in Claude Code)"},
+		{advise.Event{Type: advise.WindowExhausted, Source: "claude-code", Window: "weekly", InMinutes: n(7500), Suggest: &advise.Step{Action: "use_card"}, Credits: &quota.Credits{Unlimited: true}},
+			"Claude Code 每周额度已用完，5天5时后重置：继续用会扣点数（不限量）；另有额外重置次数可用（需在 Claude Code 里自己使用）",
+			"Claude Code week window used up, resets in 5d5h: further use draws on credits (unlimited); a banked reset is also available (use it in Claude Code)"},
+		{advise.Event{Type: advise.WindowExhausted, Source: "user", Window: "weekly", InMinutes: n(7500), Suggest: &advise.Step{Action: "use_card"}},
+			"手填 每周额度已用完，5天5时后重置：有额外重置次数可用",
+			"manual week window used up, resets in 5d5h: a banked reset is available"},
 	}
 	for _, c := range cases {
 		if got := (Style{T: ZH}).AdviceLine(c.e); got != c.zh {

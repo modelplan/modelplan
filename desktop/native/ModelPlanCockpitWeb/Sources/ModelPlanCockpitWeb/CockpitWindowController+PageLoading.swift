@@ -140,6 +140,10 @@ extension CockpitWindowController {
   /// Hide synchronously before yielding; acknowledge only after clear receipt
   /// or complete view disposal. An unknown floor remains blocked after receipt.
   public func clearPrivateViews(adopting context: CockpitEngineContext? = nil) async {
+    await clearPrivateViews(adopting: context, dismissed: false)
+  }
+
+  func clearPrivateViews(adopting context: CockpitEngineContext?, dismissed: Bool) async {
     freshnessDriver.hide(); freshnessDriver.invalidate(); bridge.cancelDeadlineReports(); visibilityFence.invalidate()
     delivery.invalidate(); refreshAfterHiddenDisplay = false; appearanceGate.invalidate(); cancelAppearanceWait()
     // After the queue is dropped: an input lost with it puts the last frame back on the deck.
@@ -162,7 +166,7 @@ extension CockpitWindowController {
       return
     }
     do {
-      let message = try bridge.clear(adopting: context)
+      let message = try bridge.clear(adopting: context, dismissed: dismissed)
       await delivery.clear(message)
     } catch { fail(.clearRejected, error: error) }
   }
@@ -295,12 +299,10 @@ extension CockpitWindowController {
     verificationDidDiscard?()
     #endif
     closeTask?.cancel(); closeTask = nil; cancelDrag(); putBackActivation.retire()
-    stopRack()
-    settlePendingShutter(); shutterMoving = false
+    stopMotion()
     if let window { leavePlace(window.frame) }
     shellSession.glanceGrown = nil
     input.removeOutsideMonitors()
-    removePassThroughMonitors()
     dragRegion?.event = nil; dragRegion = nil
     if let raw = bridge.unload(), let web {
       web.callAsyncJavaScript(

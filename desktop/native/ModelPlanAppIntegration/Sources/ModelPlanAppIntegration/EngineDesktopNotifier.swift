@@ -11,7 +11,7 @@ import ModelPlanWire
     private let client: any EngineClient
     private let center: UNUserNotificationCenter?
     private let now: @MainActor () -> Date
-    private let open: @MainActor (WireDesktopNoticeForm, String) -> Void
+    private let open: @MainActor (WireDesktopNoticeForm, String, String?) -> Void
     private var snapshot: EngineStoreSnapshot?
     private var settings: SettingsPreferences?
     private var sentPolicy: WireDesktopNoticeSettings?
@@ -24,7 +24,7 @@ import ModelPlanWire
     var deliveryOverride: (@MainActor (String) async throws -> Void)?
 
     init(client: any EngineClient, live: Bool, now: @escaping @MainActor () -> Date,
-         open: @escaping @MainActor (WireDesktopNoticeForm, String) -> Void) {
+         open: @escaping @MainActor (WireDesktopNoticeForm, String, String?) -> Void) {
         self.client = client
         center = live && Bundle.main.bundleURL.pathExtension == "app" ? .current() : nil
         self.now = now
@@ -207,16 +207,26 @@ import ModelPlanWire
             body = body.replacingOccurrences(of: "{runsOutAt}", with: time.formatted(.dateTime.month().day().hour().minute().locale(locale)))
         }
         guard !body.contains("{") else { return nil }
+        return content(title: title, body: body, form: notice.form, subscription: notice.subscriptionRef)
+    }
+
+    static func content(title: String, body: String, form: WireDesktopNoticeForm,
+                        subscription: String, locator: String? = nil) -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
-        content.userInfo = ["modelplanNoticeForm": notice.form.rawValue, "subscription": notice.subscriptionRef]
+        content.userInfo = ["modelplanNoticeForm": form.rawValue, "subscription": subscription]
+        if let locator { content.userInfo["accountLocator"] = locator }
         return content
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        notification.request.content.userInfo["modelplanNoticeForm"] == nil ? [] : [.banner, .list]
+        Self.presentationOptions(for: notification.request.content)
+    }
+
+    nonisolated static func presentationOptions(for content: UNNotificationContent) -> UNNotificationPresentationOptions {
+        content.userInfo["modelplanNoticeForm"] == nil ? [] : [.banner, .list]
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
@@ -230,6 +240,8 @@ import ModelPlanWire
               let ref = info["subscription"] as? String else { return }
         let form = WireDesktopNoticeForm(rawValue: rawForm)
         guard form.isKnown else { return }
-        await open(form, ref)
+        let locator = info["accountLocator"] as? String
+        guard info["accountLocator"] == nil || locator != nil else { return }
+        await open(form, ref, locator)
     }
 }

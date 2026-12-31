@@ -10,6 +10,7 @@ const repo = new URL('../../../../', import.meta.url);
 const wire = {
   generator: 'desktop/cockpit/generate-wire.mjs',
   inputs: ['schema/app-cli/app-server.json', 'schema/app-cli/provider-descriptors.json',
+    'schema/app-cli/display-messages.json',
     // Hand-owned here: this generator only checks that no other file sits beside its own outputs.
     'desktop/cockpit/generated/hardware.ts', 'desktop/cockpit/generated/te-params.ts'],
   outputs: ['desktop/cockpit/generated/wire.ts', 'desktop/cockpit/generated/providers.ts'],
@@ -79,3 +80,8 @@ for (const [name, target, drift] of [['wire', wire, /drift/], ['hardware', hardw
     assert.match(stale.stderr, drift);
   });
 }
+
+test('the native Deck holds the fixed key names of the page strings', () => {
+  const result = spawnSync(process.execPath, [new URL('desktop/cockpit/generate-fixed-keys.mjs', repo).pathname, '--check'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+});

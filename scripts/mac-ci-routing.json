@@ -8,7 +8,7 @@
       "via": "trusted-mac",
       "os": "macos-latest",
       "reason": "GUI leg needs the owner GUI Macs (window server, Keychain prompts); the full suite hit the 70 minute limit on hosted",
-      "snapshot": "0468d4e956a80603"
+      "snapshot": "e9d23be328788d7f"
     },
     {
       "workflow": "desktop.yml",
@@ -17,7 +17,7 @@
       "via": "trusted-mac",
       "os": "macos-latest",
       "reason": "ownerGui classes cannot pass on a hosted Mac (signature, Keychain or a system permission of the signed app)",
-      "snapshot": "2bbabfa728b8f70d"
+      "snapshot": "ab456200e1737141"
     },
     {
       "workflow": "desktop.yml",
@@ -49,7 +49,7 @@
       "job": "build",
       "route": "hosted",
       "via": "runs-on",
-      "reason": "one hosted Mac job per pull request head: build, tests and captures (#3032)"
+      "reason": "one hosted Mac job per pull request head and comparison base: build, tests and captures (#3032)"
     },
     {
       "workflow": "desktop.yml",
@@ -57,7 +57,7 @@
       "route": "pooled",
       "via": "trusted-mac",
       "os": "macos-latest",
-      "reason": "Hosted macos-latest first; an admitted run uses an idle non-GUI owner Mac only during a confirmed hosted shortage (#2430). Queue coverage and train routing stay as before."
+      "reason": "An admitted main dispatch prefers an idle non-GUI owner Mac in fresh inventory (#4211). Otherwise use hosted macos-latest."
     },
     {
       "workflow": "desktop.yml",
@@ -81,7 +81,7 @@
       "route": "pooled",
       "via": "trusted-mac",
       "os": "macos-15",
-      "reason": "Hosted macos-15 first; admitted branch dispatches and standalone main pushes use an idle non-GUI owner Mac only during a confirmed hosted shortage (#2430). Linux still covers PRs."
+      "reason": "Admitted dispatches and standalone pushes on protected main prefer an idle non-GUI owner Mac in fresh inventory (#4211). Otherwise use hosted macos-15. Linux still covers PRs."
     },
     {
       "workflow": "u6-engine-store-core.yml",
@@ -89,7 +89,7 @@
       "route": "pooled",
       "via": "trusted-mac",
       "os": "macos-15",
-      "reason": "Hosted macos-15 first; admitted branch dispatches and standalone main pushes use an idle non-GUI owner Mac only during a confirmed hosted shortage (#2430). Linux still covers PRs."
+      "reason": "Admitted dispatches and standalone pushes on protected main prefer an idle non-GUI owner Mac in fresh inventory (#4211). Otherwise use hosted macos-15. Linux still covers PRs."
     }
   ]
 }

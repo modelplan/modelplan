@@ -25,7 +25,7 @@ const (
 	placeNone     = "none"
 	placeNumber   = "number"        // the last valid reading with its "old" mark
 	placeQuestion = "question"      // "?"
-	placeAsking   = "number_asking" // that number, and the subscription's own page says "?" with the cause
+	placeAsking   = "number_asking" // that number with "?" and the cause
 	placeWaiting  = "waiting"       // the first run's sign-in that waits for permission, on the Glance alone
 )
 
@@ -45,6 +45,8 @@ type placeInput struct {
 	consent    rows.Consent
 	before     bool
 	kept       time.Duration // the last reading still runs this long; zero: there is none
+	paused     bool          // no read of this tool ever succeeded, and automatic reading has stopped (#3001)
+	apiKey     bool          // the read went out with a key, for a tool that also has a sign-in (#4290)
 	want       string
 }
 
@@ -81,7 +83,7 @@ func placeProjection(tool string, c placeInput) rows.Projection {
 	ref := placeRef
 	profile := rows.ProfileState{ToolID: tool, ProfileKey: "p", LatestAttempt: rows.AttemptResultFailed, AttemptedAt: in(0), LastFailure: &rows.FailureInput{Code: c.code, At: in(0)}}
 	input := rows.Input{Now: now,
-		Catalogue: []rows.CatalogueEntry{{ToolID: tool, Detected: true, ReaderExists: true}},
+		Catalogue: []rows.CatalogueEntry{{ToolID: tool, Detected: true, ReaderExists: true, NeverRead: c.paused}},
 		Consents:  []rows.ConsentRecord{{ToolID: tool, State: c.consent}}}
 	if c.kept > 0 {
 		profile.ObservedAt = in(-2 * hour)
@@ -94,13 +96,16 @@ func placeProjection(tool string, c placeInput) rows.Projection {
 		input.Accounts = []rows.AccountInput{account}
 	}
 	input.Profiles = []rows.ProfileState{profile}
+	if c.apiKey {
+		input.Sources = []rows.SourceState{{ToolID: tool, Source: tool, APIKey: true}}
+	}
 	if c.before {
 		input.Established = map[string]rows.Established{tool: {SubscriptionRefs: []string{ref}, ReadAt: map[string]time.Time{ref: *in(-6 * 24 * hour)}}}
 	}
 	return rows.Build(input)
 }
 
-func placeOf(t *testing.T, where string, list []wire.SurfaceRow, tool string) string {
+func placeOf(t *testing.T, where, form string, list []wire.SurfaceRow, tool string, c placeInput) string {
 	t.Helper()
 	found := ""
 	for i, row := range list {
@@ -118,6 +123,11 @@ func placeOf(t *testing.T, where string, list []wire.SurfaceRow, tool string) st
 			t.Errorf("%s: not at its place in the saved order: %d %+v", where, i, row)
 		}
 		switch {
+		case row.Mark == wire.SurfaceMarkQuestion && strings.HasSuffix(row.Value.EN, "40") && row.Emphasis == wire.SurfaceEmphasisNone:
+			found = placeAsking
+			if cause := askingCause(tool, rows.Code(c.code)); form == "Glance" && row.Plan != cause {
+				t.Errorf("%s: plan %+v, want the cause %+v", where, row.Plan, cause)
+			}
 		case row.Mark == wire.SurfaceMarkQuestion:
 			found = placeQuestion
 		case strings.HasSuffix(row.Value.EN, "40") && row.Emphasis == wire.SurfaceEmphasisNone, prepaid(tool) && strings.Contains(row.Value.EN, "40"):
@@ -127,6 +137,20 @@ func placeOf(t *testing.T, where string, list []wire.SurfaceRow, tool string) st
 		}
 	}
 	return cmp.Or(found, placeNone)
+}
+
+// askingCause is the cause that a kept reading behind "?" names: the engine's words for the tool (#3313).
+func askingCause(tool string, code rows.Code) rows.Text {
+	// A tool that is only read with a key says that the key was rejected (#4290).
+	if code == rows.CodeHTTP401 {
+		switch tool {
+		case "zai":
+			return text("GLM 密钥被拒绝", "GLM key rejected")
+		case "minimax", "opencodego", "deepseek":
+			return text("密钥被拒绝", "Key rejected")
+		}
+	}
+	return rows.Describe(code).Text
 }
 
 // D943 (#2990): every tool of the catalogue against every class of cause, on the Glance and the widget. The engine's rows of
@@ -151,18 +175,15 @@ func TestD943EveryToolFollowsTheClassOfItsCause(t *testing.T) {
 				s := at(p, now, func(in *Input) { in.Params.Seen, in.Params.Order = &[]string{}, []string{placeRef} })
 				for form, list := range map[string][]wire.SurfaceRow{"Glance": s.Glance.Rows, "widget": s.Widget.Rows} {
 					want := c.want
-					if want == placeAsking {
-						// The Glance has room for the grey number; the widget's tile and a refused balance say "?".
-						if want = placeQuestion; form == "Glance" && !prepaid(tool) {
-							want = placeNumber
-						}
+					if want == placeAsking && prepaid(tool) {
+						want = placeQuestion
 					}
 					// Nothing is allowed at all: a first run, whose Glance lists the sign-in as waiting (consent-first-run).
 					if c.consent == rows.ConsentUnset && !beside && form == "Glance" {
 						want = placeWaiting
 					}
 					where := fmt.Sprintf("%s, %s, beside another %t, %s", tool, c.name, beside, form)
-					if got := placeOf(t, where, list, tool); got != want {
+					if got := placeOf(t, where, form, list, tool, c); got != want {
 						t.Errorf("%s: %s, want %s", where, got, want)
 					}
 				}
@@ -170,6 +191,11 @@ func TestD943EveryToolFollowsTheClassOfItsCause(t *testing.T) {
 			row := placeProjection(tool, c).Rows[0]
 			for i := range row.Accounts {
 				row.Accounts[i].Plan, row.Accounts[i].Kind = rows.Plan{ID: "unknown"}, ""
+				if last := row.Accounts[i].LastFailure; last != nil {
+					// Compare placement across tools. Their words and recovery actions can differ.
+					said := rows.Describe(last.Code).Text
+					last.Text, last.NextStep, last.Action = &said, nil, ""
+				}
 			}
 			accounts, err := json.Marshal(row.Accounts)
 			if err != nil {

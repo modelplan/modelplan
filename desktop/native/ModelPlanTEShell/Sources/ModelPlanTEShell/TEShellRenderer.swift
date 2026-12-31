@@ -18,6 +18,7 @@ public final class TEShellRenderer {
   public let device: MTLDevice
   public let pipeline: MTLRenderPipelineState
   public let queue: MTLCommandQueue
+  var increaseContrast = false
   /// Parameter overrides applied on top of each scene's table (tuning). Debug builds start from TESHELL_PARAMS.
   public var parameterOverrides: [String: Double] = TEShellParams.debugOverrides()
   /// Size of the fragment uniform buffer as the compiled shader declares it (reflection).
@@ -57,6 +58,7 @@ public final class TEShellRenderer {
                        lamp: TEDeckLight.Lamp = .rest) throws -> [Float] {
     var o = TEShellDynamicUniforms(scene: scene, frame: frame, layout: layout, dpr: dpr ?? scene.dpr, lamp: lamp).overrides
     if let dpr { o["uDpr"] = [dpr] }
+    o["uTrackLineOn"] = [increaseContrast ? 1 : 0]
     return try TEShellUniforms.pack(scene.uniforms, overrides: o)
   }
 
@@ -64,11 +66,18 @@ public final class TEShellRenderer {
   public func encode(_ scene: TEShellScene, dpr: Double, into pass: MTLRenderPassDescriptor, commandBuffer: MTLCommandBuffer,
                      frame: TEShellAnimator.Frame = .rest, layout: TELayout.Surface? = nil,
                      lamp: TEDeckLight.Lamp = .rest) throws {
+    try encode(scene, dpr: dpr, into: pass, commandBuffer: commandBuffer, frame: frame, layout: layout, lamp: lamp, compact: nil)
+  }
+
+  private func encode(_ scene: TEShellScene, dpr: Double, into pass: MTLRenderPassDescriptor, commandBuffer: MTLCommandBuffer,
+                      frame: TEShellAnimator.Frame, layout: TELayout.Surface?, lamp: TEDeckLight.Lamp, compact: [Float]?) throws {
     pass.colorAttachments[0].loadAction = .clear
     pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
     pass.colorAttachments[0].storeAction = .store
     var dynamic = TEShellDynamicUniforms(scene: scene, frame: frame, layout: layout, dpr: dpr, lamp: lamp)
+    if let compact { dynamic.overlay = compact }
     dynamic.overrides["uDpr"] = [dpr]
+    dynamic.overrides["uTrackLineOn"] = [increaseContrast ? 1 : 0]
     var u = try TEShellUniforms.pack(scene.uniforms, overrides: dynamic.overrides)
     var k = try TEShellParams.pack(scene.params, overrides: parameterOverrides)
     guard let enc = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { throw TEShellError.encode("render encoder") }
@@ -79,12 +88,6 @@ public final class TEShellRenderer {
     TEShellDynamicUniforms.lampInk.withUnsafeBytes { ink in
       if let storage = ink.baseAddress { enc.setFragmentBytes(storage, length: ink.count, index: 3) }
     }
-    let windowInk = layout?.id == "settings"
-      ? TEWindowMaterial.ink(black: scene.uniforms["uNight"]?.first == 1)
-      : TEWindowMaterial.emptyInk
-    windowInk.withUnsafeBytes { ink in
-      if let storage = ink.baseAddress { enc.setFragmentBytes(storage, length: ink.count, index: 4) }
-    }
     enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
     enc.endEncoding()
   }
@@ -93,6 +96,11 @@ public final class TEShellRenderer {
   public func render(_ scene: TEShellScene, dpr: Double? = nil,
                      frame: TEShellAnimator.Frame = .rest, layout: TELayout.Surface? = nil,
                      lamp: TEDeckLight.Lamp = .rest) throws -> TEShellImage {
+    try render(scene, dpr: dpr, frame: frame, layout: layout, lamp: lamp, compact: nil)
+  }
+
+  func render(_ scene: TEShellScene, dpr: Double? = nil, frame: TEShellAnimator.Frame = .rest,
+              layout: TELayout.Surface? = nil, lamp: TEDeckLight.Lamp = .rest, compact: [Float]?) throws -> TEShellImage {
     let r = dpr ?? scene.dpr
     let c = scene.canvasPoints
     let w = Int((c.width * r).rounded()), h = Int((c.height * r).rounded())
@@ -104,7 +112,7 @@ public final class TEShellRenderer {
           let cb = queue.makeCommandBuffer() else { throw TEShellError.encode("resources") }
     let pass = MTLRenderPassDescriptor()
     pass.colorAttachments[0].texture = tex
-    try encode(scene, dpr: r, into: pass, commandBuffer: cb, frame: frame, layout: layout, lamp: lamp)
+    try encode(scene, dpr: r, into: pass, commandBuffer: cb, frame: frame, layout: layout, lamp: lamp, compact: compact)
     guard let blit = cb.makeBlitCommandEncoder() else { throw TEShellError.encode("blit") }
     blit.copy(from: tex, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
               sourceSize: MTLSize(width: w, height: h, depth: 1), to: out, destinationOffset: 0,

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // topFixture is two Claude Code sessions recorded by the live observer.
@@ -61,6 +62,57 @@ func (f topFixture) want(what, log, ref, want string) {
 	f.t.Helper()
 	if got := f.top(log, ref); got != want {
 		f.t.Fatalf("%s: %q, want %q", what, got, want)
+	}
+}
+
+func (f topFixture) rollout(name, header string, start, tokens float64) string {
+	f.t.Helper()
+	path := filepath.Join(f.dir, "rollout-"+name+".jsonl")
+	lines := []string{cx(start, "session_meta", header)}
+	writeLines(f.t, path, append(lines, cxTurnLines(start, high, 30, req{tokens, 20, 1})...)...)
+	return path
+}
+
+func (f topFixture) codexTop(asking string, logs ...string) TopSession {
+	f.t.Helper()
+	const acct = "acct-1"
+	if err := ObserveCodex(f.cache, logs, isBackgroundLog, Ingest{Subscription: acct}, f.now); err != nil {
+		f.t.Fatal(err)
+	}
+	top, ok := TopSessionSince(f.cache, toolid.Codex, asking, acct, f.from, consent.Capture(), f.now)
+	if !ok {
+		f.t.Fatal("no leading session")
+	}
+	return top
+}
+
+func TestTopSessionCodexContinuedThread(t *testing.T) {
+	f := newTopFixture(t)
+	f.from, f.now = t0.Add(-time.Minute), t0.Add(5*time.Minute)
+	seedPerf(t, f.cache, f.from)
+	const thread = "11111111-1111-1111-1111-111111111111"
+	const header = `{"id":"` + thread + `","source":"cli"}`
+	first := f.rollout("2026-10-17T09-00-01-"+thread, header, 1, 60000)
+	continued := f.rollout("2026-10-17T09-02-00-"+thread+"_22222222-2222-2222-2222-222222222222", header, 120, 60000)
+	other := f.rollout("other", `{"id":"other","source":"cli"}`, 60, 90000)
+	for _, asking := range []string{continued, first, other} {
+		top := f.codexTop(asking, continued, other, first)
+		if top.This != (asking != other) || !top.FirstAt.Equal(t0) {
+			t.Fatalf("asking from %s: got %+v, want the 120000-token thread starting at %v", filepath.Base(asking), top, t0)
+		}
+	}
+}
+
+func TestTopSessionCodexExcludesSubagent(t *testing.T) {
+	f := newTopFixture(t)
+	f.from, f.now = t0.Add(-time.Minute), t0.Add(5*time.Minute)
+	seedPerf(t, f.cache, f.from)
+	parent := f.rollout("parent", `{"id":"parent","source":"cli"}`, 1, 5000)
+	agent := f.rollout("child", `{"id":"child","source":{"subagent":{"thread_spawn":{"parent_thread_id":"parent"}}}}`, 60, 70000)
+	guardian := f.rollout("background", `{"id":"guardian"}`, 90, 60000)
+	other := f.rollout("other", `{"id":"other","source":"cli"}`, 120, 4000)
+	if top := f.codexTop(other, parent, agent, guardian, other); top.This || !top.FirstAt.Equal(t0) {
+		f.t.Fatalf("got %+v, want the parent starting at %v", top, t0)
 	}
 }
 

@@ -1,34 +1,29 @@
 // SPDX-License-Identifier: MIT
 import type { CockpitView, ShellState } from '../../bridge.js';
-import { deckModel, type CockpitActions, type DeckModel } from '../../deck-model.js';
+import type { CockpitActions, DeckModel } from '../../deck-model.js';
 import { forgetSeenSubscriptions, setHiddenMembers, setMemberOrder, setSeenSubscriptions } from '../../members.js';
-import { drawnNews, newsClock } from '../../news-clock.js';
+import { newsClock, newsMark, renderedMarks } from '../../news-clock.js';
 import { INITIAL_RANGE } from '../../range.js';
-import { nextSessionActivityDeadline } from '../../session-activity.js';
 import { buildControls } from './controls.js';
-import { glanceResetDeadline } from './glance.js';
 import { mountHardware, type HardwarePort } from './hardware.js';
-import type { TEForm } from './index.js';
-import { act, inputOwner, releaseKey, wireInput, wireKeyPress } from './input.js';
+import { act, closeAlerts, dropAlerts, inputOwner, releaseKey, reportAlerts, wireInput, wireKeyPress } from './input.js';
 import { createPages } from './pages/registry.js';
-import { quotaDeadline } from './quota.js';
 import { moveForm, refresh } from './screen.js';
 import { after, createTE, focusElement } from './state.js';
-import { keepTape, pickRange, resetTape, restoreTapeReading, wireTape } from './tape-input.js';
+import { endFailedPreview, keepTape, pickRange, resetTape, restoreTapeReading, wireTape } from './tape-input.js';
 import { mountTETour } from './tour.js';
 import { pendingTools } from './overlays/consent.js';
-import { countedDay, nextUsageDeadline } from './usage.js';
 
 /** #2119: how long after an open the readings still decide an automatic model choice. */
 const ENTRY_MS = 3000;
 
-export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm, port?: HardwarePort) {
-  const c = createTE(root, actions, form);
+export function mountTE(root: HTMLElement, actions: CockpitActions, port?: HardwarePort) {
+  const c = createTE(root, actions);
   c.pages = createPages();
   c.refresh = () => {
     c.root.toggleAttribute('data-alerts-open', c.alerts);
     inputOwnerChanged();
-    refresh(c, countedDay(c.model?.data.calculatedOn));
+    refresh(c, c.model?.deliveredAt ?? NaN);
     if (!c.alerts && c.alertsOpener) {
       const opener = c.alertsOpener;
       c.alertsOpener = undefined;
@@ -36,14 +31,28 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     }
     c.hardware?.changed();
   };
-  c.act = (action, button) => act(c, action, button);
+  // D466: the Deck counts presence for eligible news, but only the open Alerts list draws its lines.
+  let visible = false;
+  function lookAtAlerts() {
+    if (!visible || !c.model || !c.alerts) return false;
+    const marks = renderedMarks(c.lower);
+    const now = Math.max(c.model.now, Date.now());
+    const events = c.model.news(now).filter(event => marks.has(newsMark(event)));
+    return newsClock.look(events, now);
+  }
+  c.act = (action, button) => {
+    const before = lookAtAlerts();
+    act(c, action, button);
+    if (lookAtAlerts() || before) c.root.dispatchEvent(new Event('cockpit-deadline'));
+  };
   buildControls(c);
   c.screen = c.get('te-screen');
+  c.screen.tabIndex = 0;
   c.screen.innerHTML = '<div class="te-top" role="table"></div><div class="te-lower"></div><output class="te-tape-legend" data-role="te-tape-legend" hidden></output>';
   c.screen.insertAdjacentHTML('afterend', '<output class="te-tape-voice" data-role="te-tape-voice"></output>');
   c.tour = mountTETour(c.root, c.screen, () => {
-    const { page, screenPage, scope, range, modelID, pickedModelID, preview, tapeHome, tapeHover,
-      alerts, openedAlertIDs, more, gap, widgetTapeMinute, monthRange } = c;
+    const { page, screenPage, scope, range, modelID, pickedModelID, allModels3D, preview, tapeHome, tapeHover,
+      alerts, openedAlertIDs, navigation, more, gap, widgetTapeMinute, monthRange } = c;
     const tapeInstant = c.tapeOffset && c.model ? c.model.now + c.tapeOffset : 0;
     const wireframe = c.pages.models.wireframe;
     return () => {
@@ -52,8 +61,8 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       resetTape(c);
       c.tapeTimer?.cancel();
       const tapeOffset = c.model && tapeInstant ? Math.max(0, tapeInstant - c.model.now) : 0;
-      Object.assign(c, { page, screenPage, scope, range, modelID, pickedModelID, preview, tapeHome, tapeHover, tapeOffset,
-        alerts, openedAlertIDs, more, gap, widgetTapeMinute, monthRange });
+      Object.assign(c, { page, screenPage, scope, range, modelID, pickedModelID, allModels3D, preview, tapeHome, tapeHover, tapeOffset,
+        alerts, openedAlertIDs, navigation, more, gap, widgetTapeMinute, monthRange });
       if (c.pages.models.wireframe !== wireframe) c.pages.models.onReselect();
       restoreTapeReading(c);
       keepTape(c);
@@ -90,12 +99,13 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     c.gap = gap;
     c.refresh();
   }, { signal });
-  if (!c.glance) wireTape(c);
+  wireTape(c);
   wireKeyPress(c);
   if (port) c.hardware = mountHardware(c, port);
 
   const replaceModel = (value: DeckModel) => {
     c.model = value;
+    newsClock.observe(value.news(value.now), value.now, visible, false);
   };
   let readDelay: number | undefined;
   let readTimer: Animation | undefined;
@@ -118,6 +128,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     c.appearance = value; c.redBelow = threshold; c.yellowBelow = caution; c.showUsed = used === true; c.showAllModels = allModels === true; setMemberOrder(order); setHiddenMembers(hidden); c.refresh();
   };
   const view: Omit<CockpitView, 'render'> = {
+    pluginScreens: [],
     configure,
     seen(ids) {
       c.managedSubscriptions = true;
@@ -125,23 +136,32 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       c.refresh();
     },
     updateAppearance(value, now, threshold, used, all, order, hidden, caution) {
-      if (c.model) replaceModel(deckModel(c.model.received, now));
+      if (c.model) replaceModel(c.model.at(now));
       configure(value, threshold, used, all, order, hidden, caution);
     },
     shell(value: ShellState) {
       const nextRange = value.range ?? INITIAL_RANGE;
       const revision = value.scopeRevision ?? 0;
+      if (revision !== c.hostScopeRevision || value.scope !== c.hostScope) c.glanceOffset = value.glanceOffset;
       const reviewsConsent = c.scope.startsWith('consent:');
-      const nextScope = c.glance ? (reviewsConsent ? c.scope : 'all') :
-        (!reviewsConsent || value.scope !== c.hostScope || revision !== c.hostScopeRevision) ? value.scope : c.scope;
+      const nextScope = (!reviewsConsent || value.scope !== c.hostScope || revision !== c.hostScopeRevision) ? value.scope : c.scope;
       if (c.root.dataset.tourStep === undefined) {
         if (nextScope !== c.scope) c.gap = null;
         // A range the tape widened for its preview is not the host's: only a new choice there replaces it (D875).
         // Nor is the 30 days a page of monthly quotas stands on (#2607).
         const chosen = nextRange !== (c.monthRange?.home ?? c.tapeHome ?? c.range);
-        if (nextScope !== c.scope || chosen) {
+        // #4225: a press on a quota opens Quota, whatever page was open last. The press is a new selection that names a
+        // subscription, or Glance's "+N" with the first one it left out; the other opens keep the page.
+        const toQuota = revision !== c.hostScopeRevision && (value.scope !== 'all' || value.glanceOffset !== undefined) &&
+          (c.screenPage !== 0 || c.alerts);
+        if (nextScope !== c.scope || chosen || toQuota) {
+          c.navigation = undefined;
           resetDial();
           c.preview = null;
+        }
+        if (toQuota) {
+          c.pages.models.onLeave(); c.screenPage = 0; closeAlerts(c); c.more = false;
+          resetTape(c); c.clearModelComparison?.();
         }
         if (chosen) pickRange(c, nextRange);
         c.scope = nextScope;
@@ -155,6 +175,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     },
     reopened() {
       c.entryUntil = performance.now() + ENTRY_MS;
+      if (c.alertsLeaving) closeAlerts(c);
       c.refresh();
     },
     // A consent or store barrier: the pressed model came from readings it withdraws. A plain clear, as on a close, keeps it.
@@ -165,9 +186,11 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       if (!changed) return;
       updateReadingIndicator();
       if (value) {
+        reportAlerts(c);
+        // The Deck is back from a close that did not finish.
+        if (c.alertsLeaving) closeAlerts(c);
         c.refresh();
-        // The Glance window grows and shrinks natively (#1704); only the Deck page plays its own open.
-        if (!c.glance) moveForm(c, true);
+        moveForm(c, true);
         if (c.appearance?.teSelfTest && !c.selfTestDone && c.root.dataset.reduceMotion !== 'true') {
           c.selfTestDone = true;
           c.root.dataset.selfTest = 'true';
@@ -180,29 +203,41 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
         resetHeldInput(); c.refresh();
       }
     },
+    visible(value) {
+      if (value === visible) return;
+      visible = value;
+      const now = Math.max(c.model?.now ?? 0, Date.now());
+      newsClock.present(value, now);
+      if (value && c.model) {
+        replaceModel(c.model.at(now));
+        c.refresh();
+        lookAtAlerts();
+        // The host's previous deadline included the time the Deck was covered.
+        c.root.dispatchEvent(new Event('cockpit-deadline'));
+      }
+    },
     nextDeadline() {
       if (!c.model) return null;
-      const next = Math.min(quotaDeadline(c.rows, c.model.now) ?? Infinity, nextSessionActivityDeadline(c.model.received, c.model.now),
-        newsClock.nextChange(drawnNews(c.model.data, c.model.now), c.model.now) ?? Infinity,
-        c.glance ? glanceResetDeadline(c) : Infinity,
-        c.model.data.details?.effortComparisons ? nextUsageDeadline(c.model.now, '30d') : Infinity,
+      const next = Math.min(c.model.nextDeadline(c.rows),
+        newsClock.nextChange(c.model.news(c.model.now), c.model.now) ?? Infinity,
         ...c.pages.list.map(page => page.nextDeadline?.(c) ?? Infinity));
       return Number.isFinite(next) ? next : null;
     },
-    glance(value: boolean) { if (c.glance && c.offersDeck !== value) { c.offersDeck = value; c.refresh(); } },
-    // #1756: Glance's "Allow in the Deck" opens this tool's disclosure here, over whatever page or subscription was shown.
+    endFailedPreview(at) { endFailedPreview(c, at); },
+    // #1756: a consent disclosure the host hands to the Deck opens this tool's disclosure here, over whatever page or subscription was shown.
     consentReview(tool: string) {
       const currentOwner = inputOwner(c);
-      if (c.glance || currentOwner === 'help' || currentOwner === 'tour' || !pendingTools(c).some(entry => entry.id === tool)) return;
+      if (currentOwner === 'help' || currentOwner === 'tour' || !pendingTools(c).some(entry => entry.id === tool)) return;
       if (c.screenPage !== 0) { c.pages.models.onLeave(); c.screenPage = 0; }
       c.scope = 'consent:' + tool;
+      c.navigation = undefined;
       resetDial();
-      resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = ''; c.clearModelComparison?.(); c.gap = null;
+      resetTape(c); c.preview = null; c.more = false; closeAlerts(c); c.modelID = ''; c.clearModelComparison?.(); c.gap = null;
       c.refresh();
     },
     tick(now, reason) {
       if (reason === 'wake') c.wokeAt = performance.now();
-      if (c.model) { replaceModel(deckModel(c.model.received, now)); c.refresh(); }
+      if (c.model) { replaceModel(c.model.at(now)); c.refresh(); }
     },
     news(items) { newsClock.host(items); if (c.model) c.refresh(); },
     detected(tools, idle, reading) {
@@ -210,14 +245,16 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       if (selected && c.detected.some(tool => tool.id === selected) && !tools.some(tool => tool.id === selected && tool.detected)) { c.scope = 'all'; resetDial(); }
       c.detected = tools; c.detectedIdle = idle === true; c.detectedReading = reading === true; c.refresh();
     },
-    clear() {
+    clear(dismissed = false) {
+      if (dismissed) { closeAlerts(c); reportAlerts(c); }
       stopReadingIndicator();
       forgetSeenSubscriptions();
       c.root.dispatchEvent(new CustomEvent('te-keyboard-help', { detail: 'reset' }));
       resetHeldInput();
       c.numbers.clear(); c.noteTimer?.cancel(); c.screenMotion?.cancel(); c.note = null;
-      c.openedAlertIDs = null;
-      c.model = null; c.detected = []; c.detectedIdle = false; c.detectedReading = false; c.page = 0; c.screenPage = 0; c.pages.models.clear(); c.scope = 'all'; c.gap = null; c.preview = null; c.alerts = false; c.more = false; c.modelID = ''; c.clearModelComparison?.();
+      c.navigation = undefined;
+      c.glanceOffset = undefined;
+      c.model = null; c.detected = []; c.detectedIdle = false; c.detectedReading = false; c.page = 0; c.screenPage = 0; c.pages.models.clear(); c.scope = 'all'; c.gap = null; c.preview = null; dropAlerts(c); c.more = false; c.modelID = ''; c.clearModelComparison?.();
       c.refresh();
     },
     dispose() { stopReadingIndicator(); c.keyClick.dispose(); c.formMotion?.cancel(); c.screenMotion?.cancel(); resetTape(c); c.noteTimer?.cancel(); c.abort.abort(); c.root.replaceChildren(); c.model = null; c.detected = []; },

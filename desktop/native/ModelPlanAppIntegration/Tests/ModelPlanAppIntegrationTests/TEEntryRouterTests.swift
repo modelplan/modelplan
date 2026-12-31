@@ -131,13 +131,16 @@ import XCTest
         }
         XCTAssertEqual(TESurfaceRule.effects(.menuOpenDeck, open: state(false, .onAnotherDisplay, .all)), [.moveDeck(scope: nil)])
         XCTAssertEqual(TESurfaceRule.effects(.menuOpenGlance, open: state(false, .closed, .all)), [.showGlance(offersDeck: false)])
+        XCTAssertEqual(TESurfaceRule.effects(.deckOpenGlance, open: state(false, .here(covered: false), .all)),
+                       [.closeDeck, .showGlance(offersDeck: false)])
+        XCTAssertEqual(TESurfaceRule.effects(.deckOpenGlance, open: state(false, .closed, .all)), [])
         XCTAssertEqual(TESurfaceRule.effects(.menuOpenGlance, open: state(false, .onAnotherDisplay, .all)), [.showGlance(offersDeck: true)])
         for covered in [false, true] {
             XCTAssertEqual(TESurfaceRule.effects(.menuOpenGlance, open: state(false, .here(covered: covered), .all)), [], "the Deck never turns into the Glance")
         }
-        XCTAssertEqual(TESurfaceRule.effects(.menuClose, open: state(true, .onAnotherDisplay, .all)), [.closeGlance, .closeDeck])
-        XCTAssertEqual(TESurfaceRule.effects(.menuClose, open: state(true, .closed, .all)), [.closeGlance])
-        XCTAssertEqual(TESurfaceRule.effects(.menuClose, open: state(false, .closed, .all)), [])
+        XCTAssertEqual(TESurfaceRule.effects(.deckClose, open: state(true, .onAnotherDisplay, .all)), [.closeGlance, .closeDeck])
+        XCTAssertEqual(TESurfaceRule.effects(.deckClose, open: state(true, .closed, .all)), [])
+        XCTAssertEqual(TESurfaceRule.effects(.deckClose, open: state(false, .closed, .all)), [])
     }
     /// From #2386: which rule each entry reaches with the Deck closed, and that the display of the press reaches the open.
     func testP250EveryEntryReachesOneOfThePlacementRules() {
@@ -173,7 +176,7 @@ import XCTest
         XCTAssertTrue(router.opensCard("b"))
     }
     private static let entries: [TEEntry] = [.pointAtCell("a"), .widgetTile("a"), .widgetTile("b"), .widgetTopKey, .markClick, .menuOpenDeck,
-        .menuOpenGlance, .menuClose, .glanceToDeck, .glanceOpenMember("a"), .glanceTearOff, .glanceDismiss, .glanceEscape, .deckClose]
+        .menuOpenGlance, .deckOpenGlance, .glanceToDeck, .glanceMore(7), .glanceOpenMember("a"), .glanceTearOff, .glanceDismiss, .glanceEscape, .deckClose]
     /// Over every entry in every state: the Glance never comes up where the Deck stands, and a Deck on another display is
     /// closed only by an entry that closes everything.
     func testNoEntryShowsTheGlanceBesideTheDeckOrClosesAFarDeck() {
@@ -181,8 +184,12 @@ import XCTest
             for deck in [TEOpenSurfaces.Deck.closed, .here(covered: false), .here(covered: true), .onAnotherDisplay] {
                 let open = Self.state(glance: glance, deck, content), effects = TESurfaceRule.effects(entry, open: open)
                 let name = "\(entry) with \(open)"
-                if case .here = deck { XCTAssertFalse(effects.contains(.showGlance(offersDeck: false)) || effects.contains(.showGlance(offersDeck: true)), name) }
-                if deck == .onAnotherDisplay, effects.contains(.closeDeck) { XCTAssertTrue([.deckClose, .menuClose].contains(entry), name) }
+                if case .here = deck, effects.contains(.showGlance(offersDeck: false)) {
+                    XCTAssertEqual(entry, .deckOpenGlance, name)
+                    XCTAssertEqual(Array(effects.suffix(2)), [.closeDeck, .showGlance(offersDeck: false)], name)
+                }
+                if case .here = deck { XCTAssertFalse(effects.contains(.showGlance(offersDeck: true)), name) }
+                if deck == .onAnotherDisplay, effects.contains(.closeDeck) { XCTAssertEqual(entry, .deckClose, name) }
                 if deck == .closed { XCTAssertFalse(effects.contains(.closeDeck), name) }
                 XCTAssertEqual(effects.isEmpty, TESurfaceRule.decide(entry, open: open).map { $0.surface == .card } ?? true, name)
             }
@@ -205,6 +212,7 @@ import XCTest
         switch scope {
         case nil: return "keep"
         case .all?: return "all"
+        case .allFromGlance(let offset)?: return "all from \(offset)"
         case .subscription(let id)?: return id
         }
     }
@@ -344,9 +352,9 @@ import XCTest
     }
     func testADoubleClickDoesNotOpenAndClose() {
         for press in [TEEntry.markClick, .widgetTopKey, .widgetTile("a")] {
-            let world = World(), entry = coordinator(world, doubleClickMs: 500)
+            let world = World(), entry = coordinator(world, doubleClickMs: 300)
             entry.handle(press, display: left)
-            world.clock += 499
+            world.clock += 299
             XCTAssertEqual(entry.handle(press, display: left), [], "\(press): the second half of a double click")
             XCTAssertTrue(entry.glanceOpen || world.deckShowing)
             world.clock += 1
@@ -354,12 +362,13 @@ import XCTest
             XCTAssertFalse(entry.glanceOpen || world.deckShowing)
         }
         // Two cells in quick succession are two presses, and a double click on a covered Deck only raises it.
-        let world = World(), entry = coordinator(world, doubleClickMs: 500)
+        let world = World(), entry = coordinator(world, doubleClickMs: 300)
         entry.handle(.widgetTile("a"), display: left); entry.handle(.widgetTile("b"), display: left)
         XCTAssertEqual(world.log, ["open(a)", "select(b)"])
         world.clock += 1000; world.deckOverlapped = true
         entry.handle(.widgetTopKey, display: left); entry.handle(.widgetTopKey, display: left)
         XCTAssertEqual(world.log.last, "raise(keep)")
+        XCTAssertEqual(entry.handle(.widgetTopKey, display: right), [.moveDeck(scope: .all)])
     }
     /// The Deck of an open that has not reported itself visible yet is here and not covered.
     func testAPressDuringTheDecksOpeningActsOnTheOpenDeck() {
@@ -396,9 +405,9 @@ import XCTest
         let world = World(); world.deckShowing = true; world.deckVisible = true; world.deckDisplay = right
         let entry = coordinator(world)
         entry.handle(.markClick, display: left)
-        XCTAssertTrue(entry.canHandle(.menuClose))
-        XCTAssertEqual(entry.handle(.menuClose, display: left), [.closeGlance, .closeDeck])
-        XCTAssertFalse(entry.canHandle(.menuClose))
+        XCTAssertTrue(entry.canHandle(.deckClose))
+        XCTAssertEqual(entry.handle(.deckClose, display: left), [.closeGlance, .closeDeck])
+        XCTAssertFalse(entry.canHandle(.deckClose))
     }
     func testD695AnEntryRaisedByAPerformerRunsAfterTheCurrentOne() {
         let world = World(), entry = coordinator(world)
@@ -450,12 +459,54 @@ import XCTest
         XCTAssertFalse(entry.glanceOpen)
         XCTAssertEqual(world.log.last, "closeGlance")
     }
+    /// #3188: the router says when the Deck follows, so that a closing Glance leaves the keyboard alone. It says it also
+    /// when the Glance no longer counts as open (its movement may still run), and never for a close or for the Glance.
+    func testTheRouterSaysThatTheDeckFollows() {
+        let world = World(), entry = coordinator(world)
+        entry.performers.surfaceFollows = { world.log.append("follows") }
+        func log(_ press: TEEntry, _ display: CGRect) -> [String] {
+            world.log = []
+            entry.handle(press, display: display)
+            return world.log
+        }
+        XCTAssertEqual(log(.markClick, left), ["glance(false)"])
+        XCTAssertEqual(log(.markClick, left), ["closeGlance"], "the Glance alone")
+        XCTAssertEqual(log(.widgetTile("a"), left), ["follows", "open(a)"], "while the Glance may still be on its way out")
+        XCTAssertEqual(log(.widgetTile("b"), left), ["follows", "select(b)"])
+        XCTAssertEqual(log(.menuOpenDeck, left), ["follows", "raise(keep)"])
+        XCTAssertEqual(log(.widgetTile("b"), left), ["closeDeck"])
+        XCTAssertEqual(log(.markClick, left), ["glance(false)"])
+        XCTAssertEqual(log(.widgetTopKey, left), ["follows", "closeGlance", "open(all)"])
+        XCTAssertEqual(log(.markClick, right), ["glance(true)"], "Deck to Glance")
+        XCTAssertEqual(log(.glanceEscape, right), ["closeGlance"])
+        XCTAssertEqual(log(.widgetTile("a"), right), ["follows", "move(a)"])
+        XCTAssertEqual(log(.markClick, left), ["glance(true)"])
+        XCTAssertEqual(log(.markClick, right), ["closeGlance", "closeDeck"], "both close: nothing follows")
+        XCTAssertEqual(log(.markClick, left), ["glance(false)"])
+        XCTAssertEqual(log(.glanceToDeck, left), ["follows", "expand(all)"])
+        XCTAssertEqual(log(.deckClose, left), ["closeDeck"])
+        XCTAssertEqual(log(.markClick, left), ["glance(false)"])
+        world.log = []
+        XCTAssertTrue(entry.deckBecameVisible(display: left), "a Deck that comes up by itself")
+        XCTAssertEqual(world.log, ["follows", "closeGlance"])
+    }
     /// G3: only the click that opens Glance anchors it; any other entry uses the mark where AppKit reports it now.
     func testD696GlanceAnchorsToTheRelocatedMarkOutsideTheClick() {
         let old = CGRect(x: 1200, y: 958, width: 28, height: 24), moved = CGRect(x: 1100, y: 958, width: 28, height: 24)
-        XCTAssertEqual(EngineDockMenuApplication.glanceMarkAnchor(click: nil, reported: moved, display: left), moved)
-        XCTAssertEqual(EngineDockMenuApplication.glanceMarkAnchor(click: old, reported: moved, display: left), old,
+        let displays = [left, right].map { StatusItemAnchor.Display(frame: $0, visibleFrame: $0) }
+        func anchor(_ click: CGRect?, _ reported: CGRect, _ display: CGRect?) -> CGRect? {
+            EngineDockMenuApplication.glanceMarkAnchor(click: click, reported: reported, display: display,
+                                                       displays: displays, menuHeight: 24)
+        }
+        XCTAssertEqual(anchor(nil, moved, left), moved)
+        XCTAssertEqual(anchor(old, moved, left), old,
                        "during the click itself the pressed copy wins")
-        XCTAssertNil(EngineDockMenuApplication.glanceMarkAnchor(click: nil, reported: moved, display: right))
+        XCTAssertNil(anchor(nil, moved, right))
+        let parked = CGRect(x: 0, y: 0, width: 36, height: 0)
+        XCTAssertNil(anchor(nil, parked, left))
+        XCTAssertEqual(anchor(parked, moved, left), moved)
+        XCTAssertNil(anchor(parked, .zero, left))
+        XCTAssertNil(anchor(nil, CGRect(x: 0, y: 958, width: 36, height: 24), nil))
+        XCTAssertNil(anchor(nil, CGRect(x: 1200, y: -40, width: 36, height: 24), nil))
     }
 }

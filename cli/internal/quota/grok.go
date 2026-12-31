@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
 	"math"
@@ -23,7 +24,48 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
-var grokReader = &nativeReader{Name: "Grok Build", Regions: []string{"oauth"}, Profiles: grokProfiles, Managed: collectGrok}
+type grokAdapter struct{}
+
+func init() { registerReaderAdapter(grokAdapter{}) }
+
+func (grokAdapter) Vendor() string { return toolid.Grok }
+
+func (grokAdapter) Routes() []contract.Route {
+	return []contract.Route{{
+		Owner: toolid.Grok, ID: "grok.saved_login", Permission: consent.ScopeGrokAccountUsageSavedLogin,
+		Priority: 1, BudgetGroup: "x-subscription",
+	}}
+}
+
+func (grokAdapter) Detect(context.Context) adapterTarget {
+	return adapterTarget{profiles: grokProfiles()}
+}
+
+func (grokAdapter) DiagnosticRoute() string { return "saved-login" }
+
+var grokReader = &nativeReader{
+	Name: "Grok Build", Regions: []string{"oauth"},
+	Profiles: func() []ReaderProfile { return (grokAdapter{}).Detect(context.Background()).profiles },
+	Managed: collectGrok,
+}
+
+func (grokAdapter) Read() *nativeReader { return grokReader }
+
+func (grokAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+	var billing grokBilling
+	if err := json.Unmarshal(raw, &billing); err != nil {
+		return codexbarEntry{Status: "error", ErrorCode: jsonErrorCode(err)}
+	}
+	account, ok := parseGrokBilling(billing, now)
+	if !ok {
+		return codexbarEntry{Status: "error", ErrorCode: "schema_changed"}
+	}
+	return codexbarEntry{
+		Provider: toolid.Grok, Status: "ok", ObservedAt: account.ObservedAt,
+		Plan: account.Plan, Windows: account.Windows, Balance: account.Credits,
+	}
+}
+
 var grokHost = "https://cli-chat-proxy.grok.com"
 
 const grokDefaultClient = "b1a00492-073a-47ea-816f-4c329264a828"
@@ -62,6 +104,10 @@ type grokAuth struct {
 	PrincipalType string `json:"principal_type"`
 	Principal     string `json:"principal_id"`
 	Team          string `json:"team_id"`
+}
+
+func (auth grokAuth) identity() string {
+	return auth.User + "\x00" + auth.PrincipalType + "\x00" + auth.Principal + "\x00" + auth.Team
 }
 
 // Pointer fields preserve omitted versus explicitly empty provider values.
@@ -263,7 +309,7 @@ func collectGrok(ctx context.Context, c *http.Client, r readerContext) readerOut
 	}
 	auth, found := store[scope]
 	credentialKey := readerHash(r.Paths.Cache, "grok:credential", auth.Key)
-	identity := auth.User + "\x00" + auth.PrincipalType + "\x00" + auth.Principal + "\x00" + auth.Team
+	identity := auth.identity()
 	accountKey := readerHash(r.Paths.Cache, "grok:account", identity)
 	changed = (meta.CredentialKey != "" && (credentialKey == "" || meta.CredentialKey != credentialKey)) || (meta.AccountKey != "" && (accountKey == "" || meta.AccountKey != accountKey))
 	if !found || (auth.Mode != "oidc" && auth.Mode != "external") || strings.TrimRight(auth.Issuer, "/") != "https://auth.x.ai" || !grokID.MatchString(auth.User) || auth.Key == "" || len(auth.Key) > 16<<10 || strings.ContainsAny(auth.Key, " \t\r\n") {
@@ -335,7 +381,13 @@ func collectGrok(ctx context.Context, c *http.Client, r readerContext) readerOut
 	}
 	// D99: the session-scoped model list on the same host with the same headers; best effort, 3 s.
 	reported := reportedModelsGET(ctx, c, grokHost+"/v1/models", grokHeaders(auth))
-	return readerOutcome{Entry: readerEntry{Status: "ok", Account: a, Notice: notice, ReportedModels: reported, Metadata: readerMetadata{CredentialKey: credentialKey, AccountKey: accountKey, VerifiedAt: r.Now.UTC(), Plan: a.Plan}}}
+	// The display defaults to Grok Build even when billing omits the plan flag.
+	// Only an explicit flag can establish a change of plan.
+	plan := ""
+	if billing.Config.Unified != nil {
+		plan = a.Plan
+	}
+	return readerOutcome{Entry: readerEntry{Status: "ok", Account: a, Notice: notice, ReportedModels: reported, Metadata: readerMetadata{CredentialKey: credentialKey, AccountKey: accountKey, VerifiedAt: r.Now.UTC(), Plan: plan}}}
 }
 
 // grokTeamUnsupported: the billing call refused the request itself (a 4xx other than the

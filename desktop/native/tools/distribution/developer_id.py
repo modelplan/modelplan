@@ -68,6 +68,7 @@ def _load(name, path):
     return module
 
 
+cli_pin = _load('developer_id_cli_pin', Path(__file__).with_name('check_cli_pin_consistency.py'))
 release = _load('developer_id_release', Path(__file__).with_name('release.py'))
 architectures = _load('developer_id_architectures', Path(__file__).with_name('check_app_architectures.py'))
 agent = _load('developer_id_agent', ROOT / 'desktop/native/ModelPlanCredentialAgent/tools/check_embedded_agent.py')
@@ -157,8 +158,10 @@ def write_private(path, data):
 
 
 def fetch_ca():
-    with urlopen(CA_URL, timeout=60) as response:
-        return response.read(65537)
+    try:
+        return release.download(CA_URL, limit=65537, opener=urlopen)
+    except release.DownloadError as error:
+        raise StageError(str(error)) from None
 
 
 def keychain_list(text):
@@ -250,10 +253,10 @@ def setup_keychain(env, root, run, fetch_ca=fetch_ca):
     state = Path(root) / STATE
     if state.exists():
         raise StageError('Signing state already exists; run the cleanup stage first')
-    state.mkdir(mode=0o700); state.chmod(0o700)
     ca = fetch_ca()
     if hashlib.sha256(ca).hexdigest() != CA_SHA256:
         raise StageError('Apple Developer ID intermediate certificate does not match its pin')
+    state.mkdir(mode=0o700); state.chmod(0o700)
     ca_path = state / 'DeveloperIDG2CA.cer'; ca_path.write_bytes(ca)
     keychain = state / 'signing.keychain-db'
     p12 = state / 'identity.p12'
@@ -571,6 +574,14 @@ def notarize_app(app, output, env, root, run, pin_file=CREDENTIAL_PIN_FILE, upda
     if record.get('cockpitEntry') != cockpit_entry(info) or record.get('updateChannel') != info.get('ModelPlanUpdateChannel'):
         raise StageError('Signing record was made for another cockpit entry or update channel (D770)')
     verify_signed(app, record, team, run)
+    # The build job checked the helper's own version before signing. Never execute it beside signing secrets.
+    version = cli_pin.load_pin(ROOT / cli_pin.PIN)['version']
+    if owner_test:
+        version = cli_pin.owner_version(version, source_commit)
+    try:
+        provenance = cli_pin.cli_provenance(info, source_commit, version)
+    except ValueError as error:
+        raise StageError(str(error)) from error
     require_architectures(app, app / 'Contents/MacOS' / info['CFBundleExecutable'], record['credentialHelper']['signedSHA256'], run, update)
     output = Path(output)
     if output.exists():
@@ -633,6 +644,7 @@ def notarize_app(app, output, env, root, run, pin_file=CREDENTIAL_PIN_FILE, upda
         # entry on any feed but beta.
         'cockpitEntry': cockpit_entry(info), 'updateChannel': info.get('ModelPlanUpdateChannel'),
         'archive': archive.name, 'archiveSHA256': sha256(archive),
+        **provenance,
         'cliSHA256': record['cliSHA256'], 'credentialHelper': record['credentialHelper'],
     }
     (output / 'build-receipt.json').write_text(json.dumps(build, indent=2) + '\n')

@@ -7,6 +7,7 @@ enough of codesign, security, ditto, notarytool, stapler and spctl to check orde
 import base64
 import hashlib
 import importlib.util
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -183,7 +184,9 @@ def make_app(directory):
     manifest = {'schemaVersion': 1, 'sha256': sha(helper), 'bytes': helper.stat().st_size,
                 'inputSHA256': 'c' * 64, 'bundleIdentifier': 'ai.modelplan.credential-agent'}
     (contents / 'Resources/credential-agent.json').write_text(json.dumps(manifest, sort_keys=True) + '\n')
+    cli_version = json.loads((ROOT / devid.cli_pin.PIN).read_text())['version']
     (contents / 'Info.plist').write_bytes(plistlib.dumps({
+        'ModelPlanPublicSource': SOURCE, 'ModelPlanHelperVersion': cli_version,
         'CFBundleIdentifier': 'ai.modelplan.app', 'CFBundleExecutable': 'ModelPlan', 'ModelPlanEdition': 'official',
         'CFBundleShortVersionString': '0.1.0', 'CFBundleVersion': '1', 'ModelPlanBundledHelperSHA256': sha(cli),
         'ModelPlanCockpitEntryEnabled': False}))
@@ -386,6 +389,14 @@ class Keychain(unittest.TestCase):
         with self.assertRaises(devid.StageError):
             devid.setup_keychain(trusted_env(), self.root, FakeMac(), fetch_ca=lambda: b'not the Apple intermediate')
 
+    def test_intermediate_download_retries_a_timeout_before_checking_the_pin(self):
+        with patch('time.sleep'), patch.object(devid, 'urlopen', side_effect=[
+                TimeoutError(), BytesIO(b'wrong intermediate')]) as open_url:
+            with self.assertRaisesRegex(devid.StageError, 'does not match its pin'):
+                devid.setup_keychain(trusted_env(), self.root, FakeMac())
+        self.assertEqual(open_url.call_count, 2)
+        self.assertFalse((self.root / devid.STATE).exists())
+
     def test_cleanup_restores_search_list_and_deletes_keychain(self):
         mac = FakeMac()
         devid.setup_keychain(trusted_env(), self.root, mac, fetch_ca=self.ca)
@@ -586,6 +597,10 @@ class Notarization(unittest.TestCase):
         self.assertEqual(receipt['bundleIdentifier'], 'ai.modelplan.app')
         self.assertEqual(receipt['architectures'], ['arm64'])
         self.assertEqual(receipt['sourceCommit'], SOURCE)
+        version = json.loads((ROOT / devid.cli_pin.PIN).read_text())['version']
+        self.assertEqual((receipt['cliOrigin'], receipt['cliVersion'], receipt['cliReleaseTag']),
+                         ('release', version, 'v' + version))
+        self.assertNotIn('cliSourceCommit', receipt)
         sums = (self.output / 'SHA256SUMS').read_text()
         self.assertIn('  ModelPlan-arm64.zip\n', sums)
         self.assertIn(sha(self.output / 'ModelPlan-arm64.zip'), sums)
@@ -856,6 +871,7 @@ class OwnerTestPackage(unittest.TestCase):
         self.app, self.pin = make_app(self.root)
         info_path = self.app / 'Contents/Info.plist'
         info = plistlib.loads(info_path.read_bytes())
+        del info['ModelPlanHelperVersion']
         info.update(ModelPlanOwnerTestBuild=True, ModelPlanCockpitEntryEnabled=True)
         info_path.write_bytes(plistlib.dumps(info))
         self.output = self.root / 'signed-artifact'
@@ -906,6 +922,18 @@ class OwnerTestPackage(unittest.TestCase):
         self.assertIs(receipt['updateCandidate'], False)
         self.assertEqual(receipt['updateFeedURL'], UpdaterBuild.FEED)
         self.assertEqual(receipt['archive'], 'ModelPlan-owner-test-arm64.zip')
+
+        version = json.loads((ROOT / devid.cli_pin.PIN).read_text())['version']
+        self.assertEqual((receipt['cliOrigin'], receipt['cliVersion'], receipt['cliSourceCommit']),
+                         ('source', version + '+owner.' + SOURCE[:12], SOURCE))
+        self.assertNotIn('cliReleaseTag', receipt)
+        publish = devid._load('publish', Path(__file__).with_name('update_publish.py'))
+        # Even a receipt mistakenly marked as a candidate with the public archive name must be refused.
+        receipt.update(updateCandidate=True, archive='ModelPlan-arm64.zip')
+        (self.output / 'build-receipt.json').write_text(json.dumps(receipt))
+        (self.output / 'ModelPlan-owner-test-arm64.zip').rename(self.output / receipt['archive'])
+        with self.assertRaisesRegex(publish.PublishError, 'owner test build'):
+            publish.receipt(self.output, receipt['version'], receipt['build'], UpdaterBuild.FEED, self.root / 'feed')
 
     def test_owner_test_package_without_the_owner_test_flag_is_refused(self):
         mac = FakeMac(self.app)
@@ -971,9 +999,9 @@ class WorkflowShape(unittest.TestCase):
             if name not in ('sign', 'feed'):
                 self.assertNotIn('environment:', text)
         # The Developer ID job never sees the update keys, and the feed job never sees a Developer ID or notary key.
-        # D665: the sign job also holds the private owner test repository's token, read only by the delivery step.
+        # D665, #4337: both hold the private repository's token, read only by the steps that write or take a private draft.
         self.assertEqual(set(re.findall(r'secrets\.([A-Z0-9_]+)', jobs['sign'])), set(devid.ALL_SECRETS) | {'OWNER_TEST_RELEASE_TOKEN'})
-        self.assertEqual(set(re.findall(r'secrets\.([A-Z0-9_]+)', jobs['feed'])), {'SPARKLE_ED25519_PRIVATE_KEY'})
+        self.assertEqual(set(re.findall(r'secrets\.([A-Z0-9_]+)', jobs['feed'])), {'SPARKLE_ED25519_PRIVATE_KEY', 'OWNER_TEST_RELEASE_TOKEN'})
         self.assertIn('needs: [candidate, build, sign]', jobs['feed'])
         self.assertIn('inputs.updater', re.search(r'^    if: (.*)$', jobs['feed'], re.M).group(1))
         self.assertIn('--draft', jobs['feed'])
@@ -1055,9 +1083,7 @@ class WorkflowShape(unittest.TestCase):
         """macrevb-1594-2 + D665: Actions artifacts and releases of this public repository are readable beyond the owner;
         the signed owner test package goes only to a draft release of the private repository OWNER_TEST_RELEASE_REPO."""
         steps = self.steps('sign')
-        uploads = [s for s in steps if 'actions/upload-artifact@' in s[0]]
-        self.assertEqual(len(uploads), 1)
-        self.assertEqual(uploads[0][1], '${{ !inputs.owner_test }}')
+        self.assertEqual([s for s in steps if 'upload-artifact' in s[2]], [])  # #4337: no signed file is ever an artifact
         deliver = [s for s in steps if 'private draft release' in s[0]]
         self.assertEqual(len(deliver), 1)
         head, condition, body = deliver[0]
@@ -1071,13 +1097,28 @@ class WorkflowShape(unittest.TestCase):
         self.assertEqual(re.findall(r'secrets\.([A-Z0-9_]+)', body), ['OWNER_TEST_RELEASE_TOKEN'])
         self.assertIn('          GH_TOKEN: ${{ secrets.OWNER_TEST_RELEASE_TOKEN }}\n', body)
         self.assertIn('          OWNER_TEST_RELEASE_REPO: ${{ vars.OWNER_TEST_RELEASE_REPO }}\n', body)
-        # The token is read by that one step only, and that step reads no other secret.
-        self.assertEqual(self.workflow.count('secrets.OWNER_TEST_RELEASE_TOKEN'), 1)
+        # #4337: besides that step only the release candidate's delivery reads the token here, and one step of the feed job.
+        holders = {job: [s[0] for s in self.steps(job) if 'secrets.OWNER_TEST_RELEASE_TOKEN' in s[2]] for job in ('sign', 'feed')}
+        self.assertEqual(holders, {'sign': ['name: Deliver the signed release candidate to a private draft (owner only)', deliver[0][0]],
+                                   'feed': ['name: Take exactly the proven candidate from the private draft']})
+        self.assertEqual(self.workflow.count('secrets.OWNER_TEST_RELEASE_TOKEN'), 3)
         self.assertLess(steps.index(deliver[0]), next(i for i, s in enumerate(steps) if 'Delete the temporary keychain' in s[0]))
         self.assertIn('\n      contents: read\n', self.jobs()['sign'])
         self.assertNotIn('contents: write', self.jobs()['sign'])
         self.assertIn('\n      contents: read\n', self.jobs()['build'])
         self.assertIn('OWNER_TEST_RELEASE_TOKEN', devid.TOKENS)
+
+    def test_4337_no_artifact_holds_a_signed_file(self):
+        """Artifacts of a public repository are readable for every signed-in user: the build job uploads before any
+        signature, and the feed job uploads the feeds, the digests and the receipt, never the archive."""
+        paths = {}
+        for job in self.jobs():
+            for head, _, chunk in self.steps(job):
+                if 'actions/upload-artifact@' in head:
+                    block = chunk.split('          path: ', 1)[1].split('          if-no-files-found:', 1)[0]
+                    paths.setdefault(job, []).extend(re.findall(r'runner\.temp \}\}/(\S+)', block))
+        self.assertEqual(paths, {'build': ['unsigned/ModelPlan-owner-test-parts.zip', 'unsigned/ModelPlan-arm64-unsigned.zip'],
+                                 'feed': ['update-artifact/appcast*.xml', 'update-artifact/SHA256SUMS', 'update-artifact/build-receipt.json']})
 
     def test_step_bodies_never_expand_a_possibly_empty_array(self):
         """macrevb-1594-1: the hosted runner's /bin/bash is 3.2, where an empty "${a[@]}" under set -u aborts."""
@@ -1090,11 +1131,23 @@ class WorkflowShape(unittest.TestCase):
         for the owner test package too (gear lamp, D625); the feed job still never runs for it."""
         import subprocess
         bodies = []
+        excluded = []
+        validation_steps = [
+            ('build', 'name: Check the version, channel and release notes'),
+            ('sign', 'name: Require the accepted train proof to be the newest still'),
+        ]
         for job in ('build', 'sign'):
             for head, _, chunk in self.steps(job):
-                # The version check (#1393) reads OWNER_TEST only to skip the feed's notes; it runs no package command.
-                if 'OWNER_TEST: ' in chunk and 'run: |' in chunk and 'Check the version' not in head:
-                    bodies.append((head, chunk.split('run: |\n', 1)[1]))
+                if 'OWNER_TEST: ' not in chunk or 'run: |' not in chunk:
+                    continue
+                body = chunk.split('run: |\n', 1)[1]
+                # These checks use OWNER_TEST for release notes and walkthrough proof, respectively.
+                if (job, head) in validation_steps:
+                    self.assertNotRegex(body, r'package-neutral\.sh|distribution/|developer_id\.py', head)
+                    excluded.append((job, head))
+                    continue
+                bodies.append((head, body))
+        self.assertEqual(excluded, validation_steps)
         self.assertEqual(len(bodies), 4, [b[0] for b in bodies])
         for owner, updater, channel in [(o, u, c) for o in ('true', 'false') for u in ('true', 'false') for c in ('beta', 'stable')]:
             for head, body in bodies:
@@ -1111,6 +1164,7 @@ class WorkflowShape(unittest.TestCase):
                 self.assertEqual(len(calls), 1, (head, owner, calls))
                 call = calls[0]
                 if 'check_cli_pin_consistency' in call:
+                    self.assertEqual(f'--source-sha {SOURCE}' in call, owner == 'true', (head, owner, call))
                     self.assertEqual('--require-release-identity' in call, owner == 'false', (head, owner, call))
                 else:
                     self.assertEqual('--owner-test' in call, owner == 'true', (head, owner, call))

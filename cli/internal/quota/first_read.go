@@ -113,7 +113,7 @@ func keepPastReading(cache, tool string) {
 func pastReading(cache, tool string) bool {
 	if s := loadNative(cache); s != nil {
 		for _, e := range s.Providers {
-			if e.Provider == tool && (e.Status == "ok" || len(e.Windows) > 0 || e.SubscriptionRef != "") {
+			if e.Provider == tool && !e.Withheld && (len(e.Windows) > 0 || e.Balance != nil || len(e.Cards) > 0) {
 				return true
 			}
 		}
@@ -123,13 +123,14 @@ func pastReading(cache, tool string) bool {
 	}
 	if s, err := loadReaderState(cache, tool); err == nil {
 		for _, e := range s.Entries {
-			if e.Status == "ok" || e.Account != nil && len(e.Account.Windows) > 0 {
+			// A hidden account can have status ok with only its identity.
+			if a := e.Account; a != nil && (len(a.Windows) > 0 || a.Credits != nil || len(a.Cards) > 0) {
 				return true
 			}
 		}
 	}
 	if tool == toolid.Codex {
-		if s := loadAccount(cache); s != nil && (s.Status == "ok" || s.Good != nil || len(s.Windows) > 0) {
+		if s := loadAccount(cache); s != nil && !s.Withheld && (s.Status == "ok" || s.Good != nil || len(s.Windows) > 0) {
 			return true
 		}
 	}
@@ -142,35 +143,22 @@ func pastReading(cache, tool string) bool {
 	return false
 }
 
-// ledgerNames reports a quota-history row of tool, whichever way the ledger groups its rows.
+// Only cycles count as a past success. A daily entry can outlive its cycle.
 func ledgerNames(b []byte, tool string) bool {
-	var v any
-	if json.Unmarshal(b, &v) != nil {
+	var ledger struct {
+		Cycles []struct {
+			Source string `json:"source"`
+		} `json:"cycles"`
+	}
+	if json.Unmarshal(b, &ledger) != nil {
 		return false
 	}
-	var walk func(any) bool
-	walk = func(v any) bool {
-		switch x := v.(type) {
-		case map[string]any:
-			// A row keeps the reading's source, which names a reader and is not the tool id.
-			if source, ok := x["source"].(string); ok && toolid.Canonical(source) == tool {
-				return true
-			}
-			for _, child := range x {
-				if walk(child) {
-					return true
-				}
-			}
-		case []any:
-			for _, child := range x {
-				if walk(child) {
-					return true
-				}
-			}
+	for _, c := range ledger.Cycles {
+		if toolid.Canonical(c.Source) == tool {
+			return true
 		}
-		return false
 	}
-	return walk(v)
+	return false
 }
 
 // resetFirstRead starts the count again after the user switched the tool off or saved a new key.

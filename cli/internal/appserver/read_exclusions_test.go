@@ -4,13 +4,20 @@ package appserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
@@ -234,28 +241,27 @@ func TestTheListIsChecked(t *testing.T) {
 	}
 }
 
-// A credential the app hands over after the hide is not read with.
 func TestACredentialThatArrivesAfterAHideIsNotReadWith(t *testing.T) {
-	const scope = consent.ScopeClaudeAccountUsageSavedLogin
-	for _, member := range []bool{false, true} {
-		backend, paths, _ := claudeGrantFixture(t)
-		ref := hiddenRef
-		backend.view.Projection.Rows = []rows.Row{{ID: "claude", Accounts: []rows.Account{{Route: rows.RouteSavedLoginAPI, SubscriptionRef: &ref}}}}
-		reads := 0
-		s := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: backend, Paths: paths,
-			Plan: func(_ quota.Paths, _ string, at time.Time) (quota.ScopeRefreshPlan, error) {
-				return quota.ScopeRefreshPlan{Admitted: true, BudgetKnown: true, At: at}, nil
-			},
-			Run:     func(context.Context, quota.Paths, string, time.Time) error { reads++; return nil },
-			Outcome: func(quota.Paths, string, time.Time) string { return "succeeded" }})
-		defer s.Close()
-		s.Exclude(excludeList(ref))
-		token := "synthetic-grant"
-		err := s.AcceptCredential(context.Background(), backend.view.Stamp, CredentialNeed{Provider: "claude", Scope: scope, manualRefresh: true, member: member},
-			wire.CredentialResult{OperationID: "op", Outcome: wire.OutcomeOK, AccessToken: &token})
-		if err != nil || (reads == 1) != member {
-			t.Fatalf("member=%v: %d reads, %v", member, reads, err)
-		}
+	backend, paths, _ := claudeGrantFixture(t)
+	s := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: backend, Paths: paths})
+	defer s.Close()
+	checked := false
+	broker := &CredentialBroker{PathsFor: paths, UserRead: func(ctx context.Context, p quota.Paths, scope string, stamp Stamp, _ func(context.Context, time.Time) error) error {
+		return s.UserRead(ctx, p, scope, stamp, func(ctx context.Context, _ time.Time) error {
+			checked = true
+			if !quota.HiddenAccount(ctx, hiddenRef) {
+				t.Error("the reader did not receive the hide made while the credential was pending")
+			}
+			return nil
+		})
+	}}
+	need := CredentialNeed{Provider: "claude", Scope: consent.ScopeClaudeAccountUsageSavedLogin, Interactive: true}
+	s.Exclude(excludeList(hiddenRef))
+	token := "synthetic-grant"
+	err := broker.AcceptCredential(context.Background(), backend.view.Stamp, need,
+		wire.CredentialResult{OperationID: "op", Outcome: wire.OutcomeOK, AccessToken: &token})
+	if err != nil || !checked {
+		t.Fatalf("reader checked=%v: %v", checked, err)
 	}
 }
 
@@ -505,5 +511,75 @@ func TestACredentialResultDoesNotOvertakeAnEarlierList(t *testing.T) {
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatal("the credential result was not accepted")
+	}
+}
+
+func TestHiddenLoginRewriteDoesNotReopenCredentialsInSnapshot(t *testing.T) {
+	_, paths, _ := claudeGrantFixture(t)
+	now := time.Now().UTC()
+	file := filepath.Join(os.Getenv("HOME"), ".claude", ".credentials.json")
+	writeLogin := func(token string) {
+		t.Helper()
+		data := fmt.Sprintf(`{"claudeAiOauth":{"accessToken":%q,"expiresAt":%d,"scopes":["user:profile"]}}`, token, now.Add(time.Hour).UnixMilli())
+		if err := os.WriteFile(file, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeLogin("synthetic-first")
+	transport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	http.DefaultTransport = credentialTestTransport{func(req *http.Request) (*http.Response, error) {
+		body := `{"five_hour":{"utilization":25}}`
+		if req.URL.Path == "/api/oauth/profile" {
+			body = `{"account":{"uuid":"synthetic-account"}}`
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	}}
+	backend, err := NewSharedBackend(SharedConfig{
+		now:   func() time.Time { return now },
+		Paths: paths,
+		Detect: func() detect.Report {
+			return detect.Report{Tools: []detect.Tool{{Entry: detect.Entry{ProviderID: "claude", ReaderID: "native:claude", Preferred: "native"}, Detected: true}}}
+		},
+		Cleanup: func(string, bool, consent.EraseGuard) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	s := NewRefreshScheduler(ctx, RefreshConfig{Backend: backend, Paths: paths})
+	defer s.Close()
+	if err := quota.ExecuteScopeRefresh(ctx, paths(consent.Capture()), consent.ScopeClaudeAccountUsageSavedLogin, now); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := func() View {
+		t.Helper()
+		view, err := backend.Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	first := snapshot()
+	if len(first.QuotaReport.Accounts) != 1 || first.QuotaReport.Accounts[0].Subscription == nil {
+		t.Fatal("missing initial subscription")
+	}
+	ref := first.QuotaReport.Accounts[0].Subscription.Ref
+	s.Exclude(excludeList(ref))
+	writeLogin("synthetic-replacement")
+	hidden := snapshot()
+	if len(hidden.QuotaReport.Accounts) != 1 || hidden.QuotaReport.Accounts[0].Subscription == nil ||
+		hidden.QuotaReport.Accounts[0].Subscription.Ref != ref {
+		t.Error("the report inspected the hidden replacement login")
+	}
+	if !slices.ContainsFunc(hidden.Projection.Rows, func(row rows.Row) bool {
+		return row.ID == "claude" && len(row.Accounts) == 1 && row.Accounts[0].SubscriptionRef != nil &&
+			*row.Accounts[0].SubscriptionRef == ref && len(row.Accounts[0].Windows) > 0
+	}) {
+		t.Error("the snapshot dropped the hidden account or its quota")
+	}
+	s.Exclude(excludeList())
+	if len(snapshot().QuotaReport.Accounts) != 0 {
+		t.Fatal("the shown account kept the previous login's figures")
 	}
 }

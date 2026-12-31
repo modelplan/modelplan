@@ -24,9 +24,14 @@ func (b *builder) shape(glance *wire.Surface, list []member) {
 		m := list[0]
 		glance.Title = wordf("额度 · %s", "Quota · %s", m.name)
 		windows := b.listed(m)
+		windows = windows[:min(len(windows), 3)]
 		single := &wire.SurfaceSingle{MemberID: m.id, Plan: planName(m), Windows: []wire.SurfaceWindow{}, Reserve: b.reserve(m)}
 		if m.old() {
-			single.Plan, _ = b.readAt(m)
+			plan, spoken := b.readAt(m)
+			single.Plan = plan
+			if b.fixedReadTimes {
+				single.SpokenRead = &spoken
+			}
 		}
 		for _, w := range windows {
 			single.Windows = append(single.Windows, b.windowRow(m, w))
@@ -55,7 +60,7 @@ func (b *builder) readable(m member) bool {
 	return m.hasQuota() && m.State != rows.QuotaStateConsent && m.State != rows.QuotaStateFailed && !m.keptAfterFailure() && len(b.listed(m)) > 0
 }
 
-// listed are the windows with a row of their own, three at most: the week, the five hours, then the plan's others and last
+// listed are the windows with a row of their own: the week, the five hours, then the plan's others and last
 // the model's or pool's, the least left first. ZCode's MCP count is not shown on the Glance.
 func (b *builder) listed(m member) []*rows.Window {
 	out := []*rows.Window{}
@@ -78,7 +83,7 @@ func (b *builder) listed(m member) []*rows.Window {
 	slices.SortStableFunc(out, func(x, y *rows.Window) int {
 		return cmp.Or(rank(x)-rank(y), cmp.Compare(*x.RemainingPercent, *y.RemainingPercent))
 	})
-	return out[:min(len(out), 3)]
+	return out
 }
 
 // windowName is "Week", "5h" or "Month" for the plan's own window of that length. Any other window, and a further limit
@@ -131,7 +136,7 @@ func (b *builder) pace(m member, w *rows.Window) (note, basis rows.Text) {
 		return rows.Text{}, rows.Text{}
 	}
 	if shown.State == rows.QuotaStateRunsOut && shown.RunsOutAt != nil {
-		return wordf("约 %s 用完", "runs out ~%s", b.when(*shown.RunsOutAt, true)), paceBasis
+		return wordf("约 %s 用完", "runs out ~%s", b.glanceTime(*shown.RunsOutAt, true)), paceBasis
 	}
 	if w.ResetsAt == nil || w.DurationSeconds == nil || *w.DurationSeconds <= 0 {
 		return rows.Text{}, rows.Text{}
@@ -160,6 +165,11 @@ func (b *builder) windowRow(m member, w *rows.Window) wire.SurfaceWindow {
 	out := wire.SurfaceWindow{Name: m.windowName(*w), Period: period(*w), Mark: wire.SurfaceMarkNone, Emphasis: wire.SurfaceEmphasisNone, Bar: b.bar(w)}
 	out.Value, out.Unit, out.Detail = b.reading(w)
 	out.Pace, out.PaceBasis = b.pace(m, w)
+	// When the header still shows the plan, put the kept window's age in its idle pace field.
+	if !m.old() && m.display(w).State == rows.QuotaStateStale {
+		m.window, m.windowState = w, rows.QuotaStateStale
+		out.Pace, _ = b.readAt(m)
+	}
 	if _, read := b.lastOK(m); read != (rows.Text{}) {
 		out.Tooltip = &read
 	}
@@ -191,7 +201,7 @@ func (b *builder) windowLane(m member, w *rows.Window) *wire.SurfaceLane {
 	outages := []outage{}
 	ahead := w.ResetsAt != nil && w.ResetsAt.After(b.in.Now)
 	switch shown := m.display(w); {
-	case !m.ReadingUsable:
+	case !m.ReadingUsable || shown.State == rows.QuotaStateStale:
 		outages = append(outages, outage{})
 	case *w.RemainingPercent <= 0 && !w.Full:
 		back := outage{}
@@ -216,7 +226,7 @@ func (b *builder) reserve(m member) *wire.SurfaceReserve {
 		return nil
 	}
 	n := same(strconv.Itoa(*cards.Count))
-	out := &wire.SurfaceReserve{Name: text("储备", "Reserve"), Value: wordf("%s 次", "%s×", n)}
+	out := &wire.SurfaceReserve{Name: text("可重置", "Spare resets"), Value: wordf("%s 次", "%s×", n)}
 	if first := cards.EarliestExpiresAt; first != nil && first.After(b.in.Now) {
 		b.wake(*first)
 		local := first.In(b.in.Zone)
@@ -274,18 +284,17 @@ func (b *builder) threeLanes(list []member) ([]wire.SurfaceStripLane, *rows.Text
 	for _, m := range picked {
 		lanes = append(lanes, stripLane(m, b.lane(m)))
 	}
+	if len(picked) == 0 {
+		if !slices.ContainsFunc(list, func(m member) bool { return !m.waiting }) {
+			return lanes, nil
+		}
+		line := wordf("%s 个都没有当前额度读数", "None of the %s has a current quota reading", same(strconv.Itoa(len(list))))
+		return lanes, &line
+	}
 	// The number and the lanes add up to the title's, so a wallet is one of the others.
 	rest := slices.DeleteFunc(slices.Clone(list), func(m member) bool {
 		return slices.ContainsFunc(picked, func(p member) bool { return p.id == m.id })
 	})
-	if len(picked) == 0 {
-		plans := len(slices.DeleteFunc(rest, func(m member) bool { return !m.hasQuota() }))
-		if plans == 0 {
-			return lanes, nil
-		}
-		line := wordf("%s 个都没有当前读数", "None of the %s has a current reading", same(strconv.Itoa(plans)))
-		return lanes, &line
-	}
 	if len(rest) == 0 {
 		return lanes, nil
 	}
@@ -303,11 +312,11 @@ func (b *builder) threeLanes(list []member) ([]wire.SurfaceStripLane, *rows.Text
 	switch {
 	case more > 0:
 		n, days := same(strconv.Itoa(more)), same(strconv.Itoa(int(b.reach()/(24*time.Hour))))
-		line = wordf("还有 %s 个这 %s 天里有变化，看上面的行", "%s more change in these %s days, see the rows", n, days)
+		line = wordf("另有 %s 个在这 %s 天内有变化，见上方各行", "%s more change in these %s days, see the rows", n, days)
 	case good == len(rest):
-		line = wordf("其余 %s 个都够用到恢复", "The other %s last to their reset", all)
+		line = wordf("其余 %s 个都够用到下次重置", "The other %s last to their reset", all)
 	case good > 0:
-		line = wordf("其余 %s 个里，%s 个够用到恢复", "%[2]s of the other %[1]s last to their reset", all, some)
+		line = wordf("其余 %s 个里，%s 个够用到下次重置", "%[2]s of the other %[1]s last to their reset", all, some)
 	default:
 		line = wordf("其余 %s 个没有已知的提前用完", "No early run-out known for the other %s", all)
 	}

@@ -1,17 +1,28 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanCockpitWeb
 import ModelPlanEngineClient
 import ModelPlanWire
 
 extension EngineDockMenuApplication {
+    /// Management links go straight to Settings even when another tool awaits consent.
+    func openGlanceSubscriptions() {
+        Task { await settingsHost.present(paneID: "subscriptions", origin: .userInitiated) }
+    }
+
     /// The native face in the Glance panel, fed by the engine's rows (`TEEngineSurfaces`) and the store's unread alerts.
-    func mountNativeGlance(reviewConsent: @escaping @MainActor (String) -> Void, addSubscription: @escaping @MainActor () -> Void) {
+    func mountNativeGlance(reviewConsent: @escaping @MainActor (String) -> Void, addSubscription: @escaping @MainActor () -> Void,
+                           deckPlace: @escaping @MainActor (CGRect) -> CGPoint? = { _ in nil }) {
         let surfaces = composition.teSurfaces
         let content = TEGlanceNativeContent(environment: .init(
-            surface: { surfaces.display.surfaces.glance },
+            display: {
+                let display = surfaces.display
+                return (display.surfaces.glance, display.countsUsed)
+            },
             want: { surfaces.setGlance(on: $0) },
-            alerts: { [weak self] names, now, chinese in
-                self?.teGlanceAlerts(names: names, now: now, chinese: chinese) ?? TEGlanceAlerts(rows: [], ids: [], update: nil, chinese: chinese)
+            alerts: { [weak self] names, now, chinese, countsUsed in
+                self?.teGlanceAlerts(names: names, now: now, chinese: chinese, countsUsed: countsUsed)
+                    ?? TEGlanceAlerts(rows: [], ids: [], update: nil, chinese: chinese)
             },
             acknowledge: { [weak self] ids, update in self?.acknowledgeTEAlerts(ids, update: update) },
             chinese: { [weak self] in (self?.composition.latestSettings?.effective.language ?? .fallback) == .chinese },
@@ -21,15 +32,24 @@ extension EngineDockMenuApplication {
             },
             zaiMarkEnabled: Bundle.main.object(forInfoDictionaryKey: "zaiMarkEnabled") as? Bool ?? false,
             now: { [weak self] in self?.composition.currentDate() ?? Date() },
-            addSubscription: addSubscription,
-            reviewConsent: reviewConsent))
+            // #3188: Settings follows the Glance this press closes.
+            addSubscription: { [weak self] in self?.teGlance?.surfaceFollows(); addSubscription() },
+            manageSubscriptions: { [weak self] in
+                self?.teGlance?.surfaceFollows()
+                self?.openGlanceSubscriptions()
+            },
+            reviewConsent: reviewConsent,
+            deckPlace: { [weak self] in
+                guard let frame = (self?.teGlance as? TEGlanceWindow)?.placement?.frame else { return nil }
+                return deckPlace(frame)
+            }))
         // The medium widget listens to the same rows (#2971).
         let widget = surfaces.onChange
         surfaces.onChange = { [weak content] in widget?(); content?.refresh() }
         teGlanceContent = content
     }
 
-    private func teGlanceAlerts(names: [String: String], now: Date, chinese: Bool) -> TEGlanceAlerts {
+    private func teGlanceAlerts(names: [String: String], now: Date, chinese: Bool, countsUsed: Bool) -> TEGlanceAlerts {
         // The same facts as the menu: nothing after a privacy clear or while the presentation is withdrawn.
         let live = composition.provider.dockContent.status != .cleared
         let content = live ? composition.presentedContent.snapshot : nil
@@ -37,7 +57,7 @@ extension EngineDockMenuApplication {
                               hidden: composition.latestSettings?.snapshot.preferences.subscriptions.hiddenIDs ?? [],
                               update: teUpdateAlert, inputs: content?.inputs ?? [],
                               runOuts: content?.presentationRows.mapValues(\.runOutTimes) ?? [:],
-                              names: names, now: now, chinese: chinese)
+                              names: names, now: now, chinese: chinese, countsUsed: countsUsed)
     }
 
     private func acknowledgeTEAlerts(_ ids: [String], update: UUID?) {

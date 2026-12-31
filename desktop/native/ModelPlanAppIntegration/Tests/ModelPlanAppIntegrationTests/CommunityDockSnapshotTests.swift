@@ -504,7 +504,7 @@ import ModelPlanSettings
                 let labels = descendants(host.card).compactMap { $0 as? NSTextField }
                 let source = try XCTUnwrap(labels.first { $0.accessibilityIdentifier() == "dock.card.text.source" })
                 // WP-15 DOCK-3.8-50 uses WidgetCardText's updated/unknown card-header copy.
-                XCTAssertEqual(source.stringValue, accountRow ? "刚刚更新" : "未读取")
+                XCTAssertEqual(source.stringValue, accountRow ? "刚刚更新" : "还没读取")
                 XCTAssertEqual(source.accessibilityLabel(), source.stringValue)
                 if !accountRow { XCTAssertTrue(labels.contains { $0.stringValue.contains("Keychain") }) }
                 let button = try XCTUnwrap(descendants(host.card).compactMap { $0 as? NSButton }.first { $0.accessibilityIdentifier() == "dock.card.enter" })
@@ -584,8 +584,7 @@ import ModelPlanSettings
             XCTAssertEqual(opens, 0, "identity/revision mismatches cannot enter")
             let live = try retainedConsoleButton(in: host.card)
             XCTAssertEqual(live.title, hide ? "完整面板" : "Deck")
-            // MENU-11: the Dock context-menu action is 打开完整面板 / Open Cockpit.
-            XCTAssertTrue(host.menu().items.contains { $0.title == (hide ? "打开完整面板" : "Open Deck") })
+            XCTAssertFalse(host.menu().items.contains { $0.title == "打开完整面板" || $0.title == "Open Deck" })
             _ = (try XCTUnwrap(live.target as? NSObject)).perform(try XCTUnwrap(live.action), with: live)
             XCTAssertEqual(opens, 1, "a current selector still enters once")
             opens = 0

@@ -20,6 +20,35 @@ func longView(t *testing.T, cache string, now time.Time) PerfView {
 
 // The ledger rolls perf.json's days up as they are counted, keeps them after perf.json lets them
 // go, never counts a request twice and holds nothing but days, sources, models and two sums.
+func TestAuditDailyAfterDetailPrune(t *testing.T) {
+	utc(t)
+	cache := t.TempDir()
+	seedPerf(t, cache, t0)
+	add := func(l *PerfLedger) bool {
+		l.Rows = append(l.Rows, PerfRow{Day: day(t0), Source: "codex", Model: "a", ObservedRequests: 1, ObservedOutputTokens: 10})
+		return true
+	}
+	if err := observePerf(cache, t0, Ingest{}, func(l *PerfLedger) bool {
+		add(l)
+		for i := 0; i < maxRows; i++ {
+			l.Rows = append(l.Rows, PerfRow{Day: day(t0), Source: "codex", Model: fmt.Sprint(i), ObservedRequests: 1})
+		}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := observePerf(cache, t0, Ingest{}, add); err != nil {
+		t.Fatal(err)
+	}
+	l, _ := LoadLong(cache)
+	for _, row := range l.Rows {
+		if row.Model == "a" && row.ObservedRequests == 2 && row.ObservedOutputTokens == 20 {
+			return
+		}
+	}
+	t.Fatal("daily total lost an observation after pruning")
+}
+
 func TestDailyLongFromLogs(t *testing.T) {
 	utc(t)
 	cache, logs := t.TempDir(), t.TempDir()

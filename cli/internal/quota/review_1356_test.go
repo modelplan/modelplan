@@ -68,7 +68,7 @@ func TestReview1356KeySwitchNeverShowsTheRetainedReading(t *testing.T) {
 				t.Fatalf("same key: the stale reading is not kept (%+v)", kept.sources)
 			}
 			ref := kept.account.Subscription.Ref
-			t.Setenv(nativeReaders[id].KeyEnv, "synthetic-key-b-"+id)
+			t.Setenv(nativeFor(id).KeyEnv, "synthetic-key-b-"+id)
 			lcNoWindowsOf(t, "pending retry after the switch", observe(12*time.Minute), ref)
 			refresh(10*time.Minute + nativeRetryAfter + time.Minute)
 			lcNoWindowsOf(t, "failed refresh with key B", observe(10*time.Minute+nativeRetryAfter+2*time.Minute), ref)

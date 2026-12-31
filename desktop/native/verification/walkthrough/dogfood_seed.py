@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Realistic seed parts for the dogfood walk (seed-dogfood.json, WALKTHROUGH.md "Dogfood seed").
+"""Realistic seed parts for the dogfood walk (walkthrough/dogfood.json, WALKTHROUGH.md "Dogfood seed").
 
 Pure builders (tested in tests/test_walkthrough.py) plus the file writes walkthrough.py calls. Everything here is
 invented data written through the files the bundled CLI already reads; nothing reaches a provider.
@@ -192,6 +192,26 @@ def freshen_ready_after(seed):
 def freshen_sessions(home, seed, now):
     """The d-freshen rewrite: the seed's live sessions as one short recent turn each."""
     return write_sessions(home, freshened_seed(seed), now, live_only=True)
+
+
+def freshen_codex_reading(home, now):
+    """The seeded Codex reading as one read at `now`: only its observation times move, every value and reset stays.
+
+    The engine reads Codex itself five minutes after observedAt. The runner has no codex command, so that read fails and
+    rightly ends the reading's reminders (#4347). A reading the engine already replaced is an error, not repaired here."""
+    path = Path(home) / "Library/Caches/modelplan/observed/codex-account.json"
+    reading = json.loads(path.read_text(encoding="utf-8"))
+    if reading["status"] != "ok":
+        raise ValueError("the engine's own Codex read failed before the refresh")
+    observed = stamp(now)
+    for part in (reading, *reading["windows"], *filter(None, [reading.get("usageCredits")])):
+        part["observedAt"] = observed
+    # The running engine watches the directory, not the file (watchedStamps in shared_backend.go), so the file must be
+    # replaced: an in-place write would go unseen until something else changes there.
+    fresh = path.with_name(".codex-account.walkthrough")
+    fresh.write_text(json.dumps(reading), encoding="utf-8")
+    fresh.replace(path)
+    return observed
 
 
 def write_files(home, files, now):

@@ -3,9 +3,94 @@ import Foundation
 import XCTest
 import ModelPlanWire
 @testable import ModelPlanEngineClient
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 
 private let credentialScope = "claude.account_usage.saved_login"
 private let tokenCanary = "U4B-SYNTHETIC-TOKEN-CANARY"
+
+final class CredentialPipeTests: XCTestCase {
+    func testWithdrawalWhileFirstWriteIsBlocked() async throws {
+        try await checkWithdrawal(afterPartialWrite: false)
+    }
+
+    func testWithdrawalAfterPartialWriteCompletesFrame() async throws {
+        try await checkWithdrawal(afterPartialWrite: true)
+    }
+
+    private func checkWithdrawal(afterPartialWrite: Bool) async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        let helper = folder.appendingPathComponent("engine")
+        let drain = folder.appendingPathComponent("drain")
+        try """
+        #!/bin/sh
+        while [ ! -f "$HOME/drain" ]; do sleep 0.01; done
+        exec cat
+        """.write(to: helper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
+        let config = EngineClientConfiguration(executableURL: helper, applicationVersion: "test",
+            allowedEnvironment: ["HOME": folder.path, "PATH": "/bin:/usr/bin"])
+        let (lines, output) = AsyncStream<Data>.makeStream()
+        let engine = try EngineProcess(id: UUID(), configuration: config, writeTimeout: 5,
+            frame: { _, line in output.yield(line) }, ended: { _, _ in output.finish() })
+        addTeardownBlock {
+            try? Data().write(to: drain)
+            _ = await engine.finish()
+        }
+
+        let pipe = try XCTUnwrap(engine.process.standardInput as? Pipe)
+        let fd = pipe.fileHandleForWriting.fileDescriptor
+        var prefix = Data()
+        if !afterPartialWrite {
+            // Fill even the last few bytes, independent of the platform's pipe capacity.
+            let block = [UInt8](repeating: 120, count: 4096)
+            var size = block.count
+            while true {
+                let count = write(fd, block, size)
+                if count > 0 { prefix.append(contentsOf: block.prefix(count)); continue }
+                guard count == -1, errno == EAGAIN else { throw TestFailure.childFailed }
+                if size == 1 { break }
+                size = 1
+            }
+        }
+
+        let authority = DeliveryAuthority()
+        let delivery = EngineDeliveryContext(sessionID: "test", floor: .init(storeEpoch: "test", generation: 1), revision: 1)
+        authority.replace(with: delivery)
+        let admitted = DispatchSemaphore(value: 0)
+        let frame = Data(repeating: 121, count: afterPartialWrite ? 1 << 20 : 1) + Data([10])
+        let sending = Task {
+            try await engine.send(frame) {
+                let allowed = authority.isCurrent(delivery)
+                admitted.signal()
+                return allowed
+            }
+        }
+        try await eventually { admitted.wait(timeout: .now()) == .success }
+        try await eventually {
+            var descriptor = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+            return poll(&descriptor, 1, 0) == 0
+        }
+        // Give the writer a poll interval with the reader still held.
+        try await Task.sleep(for: .milliseconds(50))
+        authority.replace(with: nil)
+        try Data().write(to: drain)
+        let sent = try await sending.value
+        XCTAssertEqual(sent, afterPartialWrite)
+        // Terminate the prefix and expose even a stray byte to the line reader.
+        if !afterPartialWrite { try await engine.send(Data([10])) }
+        await engine.closeInput()
+        var received = Data()
+        for await line in lines { received.append(line); received.append(10) }
+        let expected = afterPartialWrite ? frame : prefix + Data([10])
+        XCTAssertTrue(received == expected, "received \(received.count) bytes, expected \(expected.count)")
+    }
+}
 
 actor SyntheticAgent: CredentialAgent {
     enum Mode { case success, wrongOperation, blocked, refusedWhenReleased, consentBetweenQueries, expired, oversized }

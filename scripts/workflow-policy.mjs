@@ -305,7 +305,7 @@ export const PR_REVIEW_ENV_TRIGGERS = Object.freeze(["workflow_run", "workflow_d
 const MAIN_GATE = "github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main'";
 const PR_REVIEW_ENV_LINE = /^\s*(?:-\s*)?environment\s*:\s*["']?pr-review["']?\s*(?:#.*)?$|^\s*(?:-\s*)?name\s*:\s*["']?pr-review["']?\s*(?:#.*)?$/im;
 // The top-level && conjuncts of a job condition ("if: ..." text, a folded block joined), or null when it has a top-level ||
-// or cannot be split (unbalanced parentheses or quotes): such a condition never counts as requiring anything.
+// or cannot be split (unbalanced parentheses, brackets or quotes): such a condition never counts as requiring anything.
 export function topConjuncts(cond) {
   let s = String(cond ?? "").trim().replace(/^if:\s*/, "").replace(/^[>|](?:[1-9][+-]?|[+-][1-9]?)?\s+/, "").trim();
   const wrapped = /^\$\{\{([\s\S]*)\}\}$/.exec(s);
@@ -317,8 +317,8 @@ export function topConjuncts(cond) {
     const ch = s[i];
     if (quote) { if (ch === "'") { if (s[i + 1] === "'") i++; else quote = false; } continue; }
     if (ch === "'") quote = true;
-    else if (ch === "(") depth++;
-    else if (ch === ")") { if (--depth < 0) return null; }
+    else if (ch === "(" || ch === "[") depth++;
+    else if (ch === ")" || ch === "]") { if (--depth < 0) return null; }
     else if (depth === 0 && s.startsWith("||", i)) return null;
     else if (depth === 0 && s.startsWith("&&", i)) { out.push(s.slice(start, i).trim()); start = i + 2; i++; }
   }
@@ -721,7 +721,7 @@ export const MAC_COMPILE_SEED_IF = `if: \${{ !cancelled() && needs.plan.result =
 // write, which runs no repository code. No other workflow may call it, and neither file may name a secret.
 export const MAC_PR_PATH = ".github/workflows/mac-compile-pr.yml";
 export const MAC_PR_JOB_PATH = ".github/workflows/mac-compile-pr-job.yml";
-export const MAC_PR_PLAN_IF = "if: ${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && ((!github.event.pull_request.draft && github.event.action != 'labeled') || (github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'pictures') && (github.event.action != 'labeled' || github.event.label.name == 'pictures'))))) }}";
+export const MAC_PR_PLAN_IF = "if: ${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && ((!github.event.pull_request.draft && github.event.action != 'labeled') || (contains(github.event.pull_request.labels.*.name, 'pictures') && (github.event.action != 'labeled' || github.event.label.name == 'pictures'))))) }}";
 export const MAC_PR_MAC_IF = "if: ${{ needs.plan.outputs.mac == 'true' }}";
 const MAC_PR_CALL = "uses: ./.github/workflows/mac-compile-pr-job.yml";
 
@@ -1117,11 +1117,12 @@ export function reviewLabelProblems(text) {
 // the parsed YAML (scalar, block-object and inline-object `environment` forms alike); the text rules stay as a fallback.
 export const MACOS_RELEASE_PATH = ".github/workflows/macos-release.yml";
 export const RELEASE_ENVIRONMENTS = {
-  // D665: OWNER_TEST_RELEASE_TOKEN writes the owner test draft release to the private repository; only the delivery step
-  // of the sign job reads it (ownerTestHandoffProblems).
+  // D665, #4337: OWNER_TEST_RELEASE_TOKEN writes the owner test package and the signed release candidate to drafts in the
+  // private repository; only the two delivery steps of the sign job read it (ownerTestHandoffProblems, signedFileProblems).
   "macos-release": { jobs: ["sign"], secrets: ["MACOS_CERTIFICATE_P12_BASE64", "MACOS_CERTIFICATE_PASSWORD", "MACOS_TEAM_ID", "APPLE_NOTARY_KEY_P8_BASE64", "APPLE_NOTARY_KEY_ID", "APPLE_NOTARY_ISSUER_ID", "OWNER_TEST_RELEASE_TOKEN"] },
-  // D531: the feed job signs the appcast entry with the Sparkle key only.
-  "macos-update": { jobs: ["feed"], secrets: ["SPARKLE_ED25519_PRIVATE_KEY"] },
+  // D531: the feed job signs the appcast entry with the Sparkle key only. #4337: one step of it takes the signed candidate
+  // from the private draft with that repository's token.
+  "macos-update": { jobs: ["feed"], secrets: ["SPARKLE_ED25519_PRIVATE_KEY", "OWNER_TEST_RELEASE_TOKEN"] },
 };
 // R1393-1: GitHub matches environment names case-insensitively, so every check here does too.
 const RELEASE_ENV_WORD = () => new RegExp(`(?<![\\w.-])(?:${Object.keys(RELEASE_ENVIRONMENTS).join("|")})(?![\\w-]|\\.ya?ml)`, "i");
@@ -1177,7 +1178,7 @@ export function macosReleaseProblems(text, path = "") {
     }
     for (const [env, rule] of Object.entries(RELEASE_ENVIRONMENTS))
       if (JSON.stringify(holders[env] ?? []) !== JSON.stringify(rule.jobs)) problems.push(`macos-release.yml: environment ${env} must be used by exactly ${rule.jobs.join(", ")}`);
-    problems.push(...ownerTestHandoffProblems(doc, jobs), ...releaseCommitProblems(jobs));
+    problems.push(...ownerTestHandoffProblems(doc, jobs), ...releaseCommitProblems(jobs), ...signedFileProblems(jobs));
     return [...new Set(problems)];
   }
   // Text fallback (no PyYAML): the release environment on exactly its job's own line, and secrets only inside it.
@@ -1197,7 +1198,7 @@ export function macosReleaseProblems(text, path = "") {
 // accepted and the train run and attempt that proved it. Every other job checks out exactly that commit, once, and names no
 // other. An absent ref would check out the head. A job with an environment may have waited for its approval, so the step
 // right before its first secret compares the accepted train with the newest one, and no secret step runs after a failure.
-// That step's script is RELEASE_RECHECK_RUN to the letter in every such job: a changed one might succeed whatever it reads.
+// Signing also checks the accepted walkthrough attempt for owner tests. Pin both scripts to the letter.
 export const RELEASE_COMMIT = "${{ needs.candidate.outputs.sha }}";
 export const RELEASE_TRAIN = "${{ needs.candidate.outputs.train }}";
 export const RELEASE_RECHECK_RUN = String.raw`set -euo pipefail
@@ -1208,6 +1209,12 @@ newest=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/train.yml/runs?branc
   | max_by(.id) // empty | "\(.id)/\(.run_attempt) \(.status)"')
 [ "$newest" = "$ACCEPTED_TRAIN completed" ] || { echo "::error::the train proof of $SOURCE_COMMIT changed after it was accepted: run/attempt $ACCEPTED_TRAIN was accepted, the newest is now ${"${newest:-none}"}; nothing was signed; dispatch the release again with the newest proven commit"; exit 1; }
 `;
+const SIGN_RECHECK_RUN = RELEASE_RECHECK_RUN + String.raw`if [ "$OWNER_TEST" = true ]; then
+  [[ "$ACCEPTED_WALKTHROUGH" =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] || { echo "::error::missing or invalid accepted walkthrough proof"; exit 1; }
+  current=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${"${ACCEPTED_WALKTHROUGH%/*}"}" --jq '"\(.id)/\(.run_attempt) \(.status) \(.conclusion)"')
+  [ "$current" = "$ACCEPTED_WALKTHROUGH completed success" ] || { echo "::error::walkthrough proof changed after approval was requested; nothing was signed"; exit 1; }
+fi
+`;
 const checkoutSteps = (job) => stepList(job).filter((s) => typeof s.uses === "string" && /^actions\/checkout@/i.test(s.uses));
 function releaseCommitProblems(jobs) {
   const problems = [];
@@ -1215,7 +1222,8 @@ function releaseCommitProblems(jobs) {
   const say = (id, why) => problems.push(`macos-release.yml: job ${id} ${why} (#3059)`);
   if (!candidate || candidate.environment != null || secretUses(candidate).length) say("candidate", "must exist without an environment or a secret");
   const accept = stepList(candidate).at(-1);
-  if (JSON.stringify(candidate?.outputs) !== JSON.stringify({ sha: "${{ steps.accept.outputs.sha }}", train: "${{ steps.proof.outputs.train }}" }) || accept?.id !== "accept") say("candidate", "must output only the commit its last step accepted and the train that proved it");
+  const outputs = { sha: "${{ steps.accept.outputs.sha }}", train: "${{ steps.proof.outputs.train }}", walkthrough: "${{ steps.proof.outputs.walkthrough }}" };
+  if (JSON.stringify(candidate?.outputs) !== JSON.stringify(outputs) || accept?.id !== "accept") say("candidate", "must output only the commit its last step accepted and the train that proved it, plus the accepted owner-test walkthrough");
   if (!stepList(candidate).some((s) => s.id === "proof" && /scripts\/train\/train\.mjs verify --sha "\$EXPECTED_SHA"/.test(s.run ?? ""))) say("candidate", "must take the accepted train from the step that verifies it");
   const own = checkoutSteps(candidate);
   if (own.length !== 1 || own[0].with?.ref !== "${{ github.sha }}" || own[0].with?.repository != null) say("candidate", "must check out github.sha, once");
@@ -1229,8 +1237,11 @@ function releaseCommitProblems(jobs) {
     if (job?.environment != null) {
       const steps = stepList(job), secret = (s) => secretUses(s).length > 0;
       const again = steps[steps.findIndex(secret) - 1];
-      if (again?.env?.ACCEPTED_TRAIN !== RELEASE_TRAIN || again.env.SOURCE_COMMIT !== RELEASE_COMMIT || again.if != null || again["continue-on-error"] != null || again.run !== RELEASE_RECHECK_RUN)
+      const recheck = id === "sign" ? SIGN_RECHECK_RUN : RELEASE_RECHECK_RUN;
+      if (again?.env?.ACCEPTED_TRAIN !== RELEASE_TRAIN || again.env.SOURCE_COMMIT !== RELEASE_COMMIT || again.if != null || again["continue-on-error"] != null || again.run !== recheck)
         say(id, "must check the train proof again right before its first secret");
+      if (id === "sign" && (again?.env?.OWNER_TEST !== "${{ inputs.owner_test }}" || again?.env?.ACCEPTED_WALKTHROUGH !== "${{ needs.candidate.outputs.walkthrough }}"))
+        say(id, "must recheck the accepted walkthrough for owner tests before its first secret");
       if (steps.some((s) => secret(s) && /\b(?:always|failure|cancelled)\s*\(/i.test(String(s.if ?? "")))) say(id, "may read no secret after a failed step");
     }
     if (/\bgithub\s*(?:\.\s*(?:workflow_)?sha\b|\[)|\bGITHUB_(?:WORKFLOW_)?SHA\b|\bexpected_sha\b/i.test(JSON.stringify(job))) say(id, "may name no commit but the accepted one");
@@ -1249,9 +1260,9 @@ function releaseCommitProblems(jobs) {
 // (3) the runnable owner test app is never packaged in this workflow (package-neutral.sh --owner-test); it is assembled
 //     (owner_test_parts.py assemble) only in the macos-release environment job, which runs no dependency code;
 // (4) OWNER_TEST_RELEASE_TOKEN is read only in the step env of one owner_test step of that job that creates a --draft
-//     release in "$OWNER_TEST_RELEASE_REPO", and that step reads no other secret;
-// (5) the feed job never runs for owner_test and downloads only artifacts that exist only when owner_test is off, so an
-//     owner test receipt cannot reach it.
+//     release in "$OWNER_TEST_RELEASE_REPO", and that step reads no other secret; #4337 adds the pinned release candidate
+//     steps (PINNED_STEPS);
+// (5) the feed job never runs for owner_test and downloads no artifact (#4337), so an owner test receipt cannot reach it.
 const DEPENDENCY_RUN = /\b(?:npm|pnpm|yarn|bun)\s+(?:ci|install|i|add|exec|run|x|dlx)\b|\bnpx\b|\bpnpx\b|\bcorepack\b|package-neutral\.sh|\bswift\s+(?:build|test|run|package)\b|\bxcodebuild\s+(?!-version\b)\S|\bpip3?\s+install\b|-m\s+pip\b|\bgo\s+(?:run|build|get|install|generate|mod)\b|\bbrew\s+install\b|\bgem\s+install\b/;
 const DEPENDENCY_USES = /^(?:actions\/(?:setup-node|setup-go|cache)|pnpm\/action-setup|oven-sh\/setup-bun)@/;
 // A conjunction (no ||) that requires owner_test off.
@@ -1266,7 +1277,6 @@ const stepList = (job) => (Array.isArray(job?.steps) ? job.steps.filter((s) => s
 function ownerTestHandoffProblems(doc, jobs) {
   const problems = [];
   const writes = (p) => (p === "write-all" ? true : p && typeof p === "object" ? Object.values(p).some((v) => v === "write") : false);
-  const releaseOnlyArtifacts = new Set();
   const tokenWord = new RegExp(`\\b${OWNER_TEST_TOKEN}\\b`, "i");
   for (const [id, job] of Object.entries(jobs)) {
     const steps = stepList(job);
@@ -1282,8 +1292,7 @@ function ownerTestHandoffProblems(doc, jobs) {
       if (/owner_test_parts\.py\s+assemble\b/.test(run) && !(releaseEnv && ownerTestOn(s.if)))
         problems.push(`macos-release.yml: job ${id} assembles the owner test app outside the macos-release job's owner_test steps (D665)`);
       if (typeof s.uses !== "string" || !/^actions\/upload-artifact@/.test(s.uses)) return;
-      const releaseOnly = ownerTestOff(s.if) || ownerTestOff(job?.if);
-      if (releaseOnly) { if (typeof s.with?.name === "string") releaseOnlyArtifacts.add(s.with.name); return; }
+      if (ownerTestOff(s.if) || ownerTestOff(job?.if)) return;
       const checked = steps.slice(0, i).some((p) => ownerTestOn(p.if) && p["continue-on-error"] == null && typeof p.run === "string" && /owner_test_parts\.py\s+check-parts\b/.test(p.run));
       const parts = s.with?.name === OWNER_TEST_PARTS && ownerTestOn(s.if) && job?.environment == null && !secretUses(job).length && checked;
       if (!parts) problems.push(`macos-release.yml: job ${id} uploads an artifact during an owner test run other than the checked owner test parts (D665)`);
@@ -1292,22 +1301,74 @@ function ownerTestHandoffProblems(doc, jobs) {
     for (const use of secretUses(job)) {
       if (!tokenWord.test(use.value)) continue;
       const step = use.path[0] === "steps" && typeof use.path[1] === "number" ? job.steps[use.path[1]] : null;
+      if (use.path[2] === "env" && isPinnedStep(id, step)) continue;
       const others = step ? secretUses(step).filter((u) => !tokenWord.test(u.value) || u.value.replace(new RegExp(tokenWord.source, "gi"), "").match(/\bsecrets\s*\.\s*\w/)) : [];
       const run = typeof step?.run === "string" ? step.run : "";
       const ok = releaseEnv && step && use.path.length === 4 && use.path[2] === "env" && ownerTestOn(step.if) && !others.length
         && /\bgh\s+release\s+create\b/.test(run) && /\s--draft\b/.test(run) && /-R\s+"\$OWNER_TEST_RELEASE_REPO"/.test(run) && !/--draft=false/.test(run);
-      if (!ok) problems.push(`macos-release.yml: job ${id} may read ${OWNER_TEST_TOKEN} only in the env of the owner_test step that creates the private draft release (D665)`);
+      if (!ok) problems.push(`macos-release.yml: job ${id} may read ${OWNER_TEST_TOKEN} only in the env of the owner_test step that creates the private draft release (D665), or of a pinned candidate step (#4337)`);
     }
   }
   for (const [id, job] of Object.entries(jobs)) {
     const env = environmentName(job?.environment);
     if (env === null || env.normalize("NFKC").toLowerCase() !== "macos-update") continue;
     if (!ownerTestOff(job?.if)) problems.push(`macos-release.yml: the feed job ${id} must not run for owner_test (D665)`);
-    for (const s of stepList(job)) {
-      if (typeof s.uses !== "string" || !/^actions\/download-artifact@/.test(s.uses)) continue;
-      if (!releaseOnlyArtifacts.has(s.with?.name)) problems.push(`macos-release.yml: the feed job ${id} may download only release-only artifacts (D665)`);
+    if (stepList(job).some((s) => /download-artifact/i.test(String(s.uses ?? "")))) problems.push(`macos-release.yml: the feed job ${id} may download no artifact; the signed file comes from the private draft (D665, #4337)`);
+  }
+  return problems;
+}
+
+// #4337: a signed file never becomes an artifact of this public repository, which every signed-in user can download.
+// (1) The workflow uploads exactly the artifacts below: two made in the build job, before any signature, and the feeds with
+//     their digests. No action other than those named runs, so none can store a file elsewhere.
+// (2) In the jobs that hold a signed file, only the pinned steps send anything out or bring the candidate in: the two private
+//     drafts of the sign job, and in the feed job the proven file and the draft of this repository. Each is pinned whole
+//     (guard, env and script), so its private-repository check and its digest comparison cannot be edited out unnoticed.
+// (3) The feed job refuses an unfinished milestone (pinned too) before its first secret, and takes the digests from the sign
+//     job's own outputs.
+// A reviewed change of a pinned step puts the new hash here; the error prints it.
+const RELEASE_UPLOADS = {
+  "modelplan-macos-owner-test-parts": ["build", "${{ runner.temp }}/unsigned/ModelPlan-owner-test-parts.zip"],
+  "modelplan-macos-release-unsigned": ["build", "${{ runner.temp }}/unsigned/ModelPlan-arm64-unsigned.zip"],
+  "modelplan-macos-update-signed": ["feed", ["appcast*.xml", "SHA256SUMS", "build-receipt.json"].map((f) => "${{ runner.temp }}/update-artifact/" + f + "\n").join("")],
+};
+const RELEASE_ACTIONS = /^actions\/(?:checkout|setup-(?:python|node|go)|(?:up|down)load-artifact)@/;
+export const PINNED_STEPS = {
+  "deliver-candidate": ["sign", "7b5afb6971ff2212"],
+  "deliver-owner-test": ["sign", "032147b1ecac01ed"],
+  milestone: ["feed", "c3e4d41f6aa411dd"],
+  proven: ["feed", "6db66354c6477323"],
+  draft: ["feed", "49aeac1e8f209f7a"],
+};
+const SIGN_OUTPUTS = Object.fromEntries(["tag", "archive_sha256", "receipt_sha256"].map((k) => [k, "${{ steps.deliver-candidate.outputs." + k + " }}"]));
+// Anything that could carry a file off the runner. Reading with `gh api` stays allowed; a write needs a method or a body.
+const SENDS = /\bgh\s+(?:release|gist|repo|run|workflow|issue|pr)\b|\bgh\s+api\b[^\n]*\s(?:-X|--method|-f|-F|--field|--raw-field|--input)\b|uploads\.github\.com|ACTIONS_(?:RUNTIME|RESULTS)|\b(?:curl|wget|scp|sftp|rsync|rclone|wrangler|aws|gsutil|nc)\b|\bgit\s+push\b/;
+const isPinnedStep = (job, step) => Object.hasOwn(PINNED_STEPS, step?.id ?? "") && PINNED_STEPS[step.id][0] === job && PINNED_STEPS[step.id][1] === stepRunHash(JSON.stringify(step));
+function signedFileProblems(jobs) {
+  const problems = [];
+  const say = (id, why) => problems.push(`macos-release.yml: job ${id} ${why} (#4337)`);
+  for (const [id, job] of Object.entries(jobs)) {
+    const signed = job?.environment != null;
+    for (const step of stepList(job)) {
+      const label = step.name ?? step.id ?? step.uses;
+      if (step.uses != null && !RELEASE_ACTIONS.test(String(step.uses))) say(id, `may not run the action ${step.uses}`);
+      if (/upload-artifact/i.test(String(step.uses ?? ""))) {
+        const [owner, path] = Object.hasOwn(RELEASE_UPLOADS, step.with?.name ?? "") ? RELEASE_UPLOADS[step.with.name] : [];
+        if (owner !== id || path !== step.with?.path) say(id, `uploads an artifact that is not listed ("${step.with?.name}"); a signed file goes only to the private draft`);
+      }
+      if (signed && SENDS.test(joinContinuations(step.run ?? "")) && !isPinnedStep(id, step)) say(id, `may send or fetch a file only in a pinned step, not in "${label}"`);
     }
   }
+  for (const [stepId, [id, hash]] of Object.entries(PINNED_STEPS)) {
+    const found = stepList(jobs[id]).filter((s) => s.id === stepId);
+    if (found.length !== 1) say(id, `must have the step ${stepId}, once`);
+    else if (!isPinnedStep(id, found[0])) say(id, `changed the pinned step ${stepId}: ${stepRunHash(JSON.stringify(found[0]))} is not ${hash}`);
+  }
+  if (JSON.stringify(jobs.sign?.outputs) !== JSON.stringify(SIGN_OUTPUTS)) say("sign", "must hand on exactly the private draft and the digests of the file it signed");
+  const feed = stepList(jobs.feed), at = (id) => feed.findIndex((s) => s.id === id);
+  if (!(at("milestone") >= 0 && at("milestone") < at("proven") && at("proven") === feed.findIndex((s) => secretUses(s).length) && at("proven") < at("draft")))
+    say("feed", "must check the milestone, then take the proven file, before any other key or draft");
+  if (![jobs.feed?.needs].flat().includes("sign")) say("feed", "must need the sign job");
   return problems;
 }
 
@@ -1417,24 +1478,80 @@ function runsOnBlocks(text) {
   return out;
 }
 
-// #2430: the runner inventory token. Only runner-inventory.yml names it or its environment: once, in the one step that runs
-// main's inventory.mjs, in a job that only main reaches. Everything else gets the sanitized counts and seed-slot runner IDs.
+// #4149: GitHub supplies the environment secret only when every call declares and passes it.
 export const RUNNER_INVENTORY_PATH = ".github/workflows/runner-inventory.yml";
+const NONGUI_POOL_PATH = ".github/workflows/nongui-pool.yml";
+const INVENTORY_CALLS = new Map([
+  [".github/workflows/train.yml", ["nongui-pool", NONGUI_POOL_PATH]],
+  [NONGUI_POOL_PATH, ["inventory", RUNNER_INVENTORY_PATH]],
+  [".github/workflows/runner-inventory-proof.yml", ["read", RUNNER_INVENTORY_PATH]],
+]);
+const INVENTORY_VALUE = "${{ secrets.RUNNER_INVENTORY_TOKEN }}";
+const INVENTORY_BINDING = "RUNNER_INVENTORY_TOKEN: " + INVENTORY_VALUE;
+
 export function runnerInventoryProblems(text, path) {
   const live = [text, decodedVariant(text)].map((t) => t.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n"));
-  if (path !== RUNNER_INVENTORY_PATH) {
-    return live.some((t) => /RUNNER_INVENTORY_TOKEN|environment\s*:[^\n]*runner-inventory|^\s*name\s*:\s*["']?runner-inventory\b/im.test(t))
-      ? ["the runner inventory token and environment belong to runner-inventory.yml only"] : [];
-  }
+  const reader = path === RUNNER_INVENTORY_PATH;
+  const declares = reader || path === NONGUI_POOL_PATH;
+  const call = INVENTORY_CALLS.get(path);
   const problems = [];
-  const jobs = jobBlocks(text), holders = jobs.filter((j) => j.lines.some((l) => l.includes("secrets.") || /^    environment:/.test(l)));
-  if (live.some((t) => (t.match(/\bsecrets\b/g) ?? []).length !== 1) || !text.includes("RUNNER_INVENTORY_TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN }}")) problems.push("runner-inventory.yml names one secret, RUNNER_INVENTORY_TOKEN, once");
+  if (!reader && live.some((t) => /environment\s*:[^\n]*runner-inventory|^\s*name\s*:\s*["']?runner-inventory\b/im.test(t)))
+    problems.push("the runner inventory environment belongs to runner-inventory.yml only");
+
+  const jobs = jobBlocks(text);
+  if (declares) {
+    const declaration = "  workflow_call:\n    secrets:\n      RUNNER_INVENTORY_TOKEN:\n        required: false\n";
+    if (!topLevelBlock(text, "on")?.includes("\n" + declaration))
+      problems.push("workflow_call must declare only the optional RUNNER_INVENTORY_TOKEN");
+  }
+  if (call) {
+    const [name, target] = call;
+    const lines = jobs.find((j) => j.name === name)?.lines ?? [];
+    const pass = ["    uses: ./" + target, "    secrets:", "      " + INVENTORY_BINDING];
+    if (!("\n" + lines.join("\n") + "\n").includes("\n" + pass.join("\n") + "\n"))
+      problems.push(name + " must pass RUNNER_INVENTORY_TOKEN by name to " + target);
+  }
+
+  // Count both the binding key and its expression, including case variants and escaped spellings.
+  const mentions = Number(declares) + (reader || call ? 2 : 0);
+  if (live.some((t) => (t.match(/RUNNER_INVENTORY_TOKEN/gi) ?? []).length !== mentions))
+    problems.push("RUNNER_INVENTORY_TOKEN is allowed only in the inventory declaration, approved calls and read step");
+  if (live.some((t) => INHERIT_SECRETS.test(t))) problems.push("secrets: inherit is refused");
+  if (!reader && !call) return problems;
+
+  const secretWords = Number(declares) + (call ? 2 : 1);
+  if (live.some((t) => (t.match(/\bsecrets\b/gi) ?? []).length !== secretWords))
+    problems.push("only the inventory credential may be declared, passed or read here");
+  // Check the YAML paths too, so a block scalar or a nested mapping cannot impersonate an approved binding.
+  const { doc, error } = parseWorkflowYaml(text);
+  if (error) problems.push("invalid inventory workflow YAML");
+  if (doc) {
+    const declaration = doc.on?.workflow_call?.secrets;
+    if (declares && (Object.keys(declaration ?? {}).length !== 1 || declaration?.RUNNER_INVENTORY_TOKEN?.required !== false))
+      problems.push("only RUNNER_INVENTORY_TOKEN may be declared under workflow_call.secrets");
+    if (call) {
+      const job = doc.jobs?.[call[0]];
+      if (job?.uses !== "./" + call[1] || Object.keys(job?.secrets ?? {}).length !== 1 || job?.secrets?.RUNNER_INVENTORY_TOKEN !== INVENTORY_VALUE)
+        problems.push("only the approved call may pass RUNNER_INVENTORY_TOKEN");
+    }
+    if (reader) {
+      const step = doc.jobs?.read?.steps?.[1];
+      if (step?.run !== "node scripts/ci-pool/inventory.mjs" || step?.env?.RUNNER_INVENTORY_TOKEN !== INVENTORY_VALUE)
+        problems.push("the inventory credential belongs in the read step's env");
+    }
+  }
+  if (!reader) return problems;
+
+  const holders = jobs.filter((j) => j.lines.some((l) => l.includes("secrets.") || /^    environment:/.test(l)));
   if (live.some((t) => /\b(?:pull_request|merge_group)\b|\bwrite\b/.test(t))) problems.push("runner-inventory.yml has no pull request or merge group path and no write permission");
   const body = holders[0]?.lines ?? [], gate = body.find((l) => /^    if:/.test(l)) ?? "";
   if (holders.length !== 1 || !body.includes("    environment: runner-inventory")
     || !gate.startsWith("    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && github.ref_protected && (")) problems.push("one main-only job reads the runner inventory in its environment");
   const steps = stepBlocks(body), commands = steps.flat().filter((l) => /^\s*(?:-\s+)?(?:run|uses):/.test(l)).map((l) => l.trim().replace(/^-\s+/, ""));
   if (commands.length !== 2 || !/^uses: actions\/checkout@[0-9a-f]{40}\b/.test(commands[0]) || commands[1] !== "run: node scripts/ci-pool/inventory.mjs") problems.push("the token's job only checks out and runs scripts/ci-pool/inventory.mjs");
+  const read = steps.find((step) => step.includes("        run: node scripts/ci-pool/inventory.mjs"));
+  if (holders[0]?.name !== "read" || !read?.includes("          " + INVENTORY_BINDING) || !read.includes("        env:"))
+    problems.push("only the inventory.mjs step may bind RUNNER_INVENTORY_TOKEN");
   const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
   if (checkouts !== (text.match(/^\s+ref: main$/gm) ?? []).length || checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length) problems.push("runner-inventory.yml checks out main only, without credentials");
   return problems;
@@ -1591,7 +1708,7 @@ function runsMacos(text) {
 // Only main's own (protected) ref joins the group: a dispatch from any other ref, or a case variant of main,
 // gets a group of its own and its plan job refuses it (macrevb-1543-5).
 export const TRAIN_CONCURRENCY = "concurrency:\n  group: ${{ github.ref == 'refs/heads/main' && github.ref_protected && 'main-train' || format('main-train-other-{0}', github.run_id) }}\n  queue: max\n  cancel-in-progress: false";
-export const TRAIN_ON = "on:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n        description: Exact main SHA requested by cadence or candidate reservation\n        type: string\n        required: false\n      owner_gui:\n        description: Run both GUI legs on the owner GUI Mac instead of hosted Macs. For a commit that is to be released (CLI or app)\n        type: boolean\n        default: false\n        required: false";
+export const TRAIN_ON = "on:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n        description: Exact main SHA requested by cadence or candidate reservation\n        type: string\n        required: false\n      owner_gui:\n        description: Also run the performance measurement, on a hosted Mac like the GUI tests. For a commit that is to be released (CLI or app)\n        type: boolean\n        default: false\n        required: false";
 const TRAIN_ROLLBACK_ON = TRAIN_ON.replace("on:\n", "on:\n  push:\n    branches: [main]\n");
 const REPO_CHECKS_PATH = ".github/workflows/repo-checks.yml";
 const REPO_CHECKS_CONCURRENCY = "concurrency:\n  group: repo-checks-${{ github.event.pull_request.number && format('pr-{0}-{1}', github.event.pull_request.number, github.event.pull_request.head.sha) || github.run_id }}\n  queue: max\n  cancel-in-progress: false";
@@ -1628,7 +1745,7 @@ export function macConcurrencyProblems(text, path = "") {
 // Draft PRs iterate locally (queue rule, 11-05 round 8): a workflow with a pull_request
 // trigger must not start macOS jobs for a draft head. Every job that starts macOS jobs
 // carries a draft guard (the standard `if: github.event_name != 'pull_request' ||
-// !github.event.pull_request.draft`, a dispatch-only if, or a matrix that collapses to
+// !github.event.pull_request.draft`, an exclusion of every PR, a dispatch-only if, or a matrix that collapses to
 // ubuntu on drafts — the u6-engine-store-core pattern), and the workflow keeps a
 // `workflow_dispatch:` trigger so a lane can still request Mac CI for a draft head
 // (a lane can still request Mac CI for a draft head through the workflow_dispatch trigger).
@@ -1640,7 +1757,7 @@ function jobBlocks(text) {
   let cur = null;
   for (const line of lines.slice(start + 1)) {
     if (/^[A-Za-z_"'-]+:/.test(line)) break;               // next top-level key: jobs section ended
-    const job = /^  ([A-Za-z][\w-]*):\s*$/.exec(line);      // exactly 2-space indent: a job name
+    const job = /^  ([A-Za-z][\w-]*):(?:\s+#.*)?\s*$/.exec(line);      // exactly 2-space indent: a job name
     if (job) { cur = { name: job[1], lines: [] }; jobs.push(cur); continue; }
     if (cur) cur.lines.push(line);
   }
@@ -1668,7 +1785,9 @@ function jobDraftGuarded(lines) {
   // Meaning, not the presence of "draft" text: `github.event_name == 'pull_request' ||
   // !github.event.pull_request.draft` is always true on pull_request events (it would run drafts),
   // and a bare `if: github.event.pull_request.draft` runs ONLY drafts — both are rejections.
-  return lines.some((l) => l.includes(STANDARD_GUARD))                              // the standard guard, also inside a larger conjunction
+  const terms = topConjuncts(jobIfText(lines)) ?? [];
+  return terms.some((term) => /^github\.event_name\s*!=\s*'pull_request'$/i.test(term.replace(/^\((.*)\)$/, "$1").trim()))
+    || lines.some((l) => l.includes(STANDARD_GUARD))                              // the standard guard, also inside a larger conjunction
     || lines.some((l) => l.includes(DISPATCH_OR_NOT_DRAFT))                         // dispatch-or-ready (u14-macos shape)
     // a matrix collapse is a draft guard only when the DRAFT branch is ubuntu-only
     // (macrevb-579-3: a collapse whose both branches contain macOS runs macOS on drafts)

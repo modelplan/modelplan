@@ -230,6 +230,11 @@ func TestD506_LifecycleRoutePermissions(t *testing.T) {
 				}) {
 					t.Errorf("%s: no displayed window with %g%% remaining: %+v", stage, c.remaining, a.Windows)
 				}
+				for _, w := range a.Windows {
+					if w.ReadScope != c.scope {
+						t.Errorf("%s: window %s is attributed to %q, want %q", stage, w.ID, w.ReadScope, c.scope)
+					}
+				}
 				if a.ObservedAt == nil || !a.ObservedAt.Equal(observed) || (row.State == rows.StateFresh) == stale {
 					t.Errorf("%s: observed=%v (want %v), state=%s (want stale=%t), reason=%s", stage, a.ObservedAt, observed, row.State, stale, row.Reason.Code)
 				}
@@ -412,7 +417,7 @@ printf '[{"provider":"%s","source":"api","usage":{"primary":{"usedPercent":25,"w
 			ok := slices.ContainsFunc(row.Accounts, func(account rows.Account) bool {
 				return account.ObservedAt != nil && account.ObservedAt.Equal(observed) &&
 					slices.ContainsFunc(account.Windows, func(w rows.Window) bool {
-						return w.RemainingPercent != nil && *w.RemainingPercent == 75
+						return w.ReadScope == provider+".account_usage.codexbar" && w.RemainingPercent != nil && *w.RemainingPercent == 75
 					})
 			})
 			if !ok || row.State != wantState {

@@ -16,6 +16,21 @@ import (
 
 var firstReadNow = time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
 
+func TestPastReadingCountsCyclesOnly(t *testing.T) {
+	cache := t.TempDir()
+	path := filepath.Join(cache, "observed", "pace.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const body = `{"schemaVersion":1,"cycles":[{"source":"codex","kind":"weekly"}],"days":[{"source":"claude-code","kind":"five_hour"}]}`
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if pastReading(cache, "claude") || !pastReading(cache, "codex") {
+		t.Fatal("only the tool with a cycle should count as read")
+	}
+}
+
 // neverReadKiro is a kiro-cli that goes away before it answers while broken holds, and reads otherwise.
 type neverReadKiro struct {
 	t      *testing.T
@@ -96,6 +111,32 @@ func TestNeverReadToolPausesAfterFiveFailedReads(t *testing.T) {
 	plan, err := PlanScopeRefresh(k.p, consent.ScopeKiroRuntimeUsage, k.at.Add(48*time.Hour))
 	if err != nil || !plan.Paused {
 		t.Fatalf("plan = %+v, %v", plan, err)
+	}
+}
+
+func TestHiddenNeverReadToolPausesAfterFiveFailures(t *testing.T) {
+	k := newNeverReadKiro(t)
+	if k.read(hiding(k.p.Cache, "kiro#runtime_rpc")) {
+		t.Fatal("the hidden member started kiro-cli")
+	}
+	if got := k.automaticReads(FirstReadLimit + 1); got != FirstReadLimit {
+		t.Fatalf("automatic reads after showing the member = %d, want %d", got, FirstReadLimit)
+	}
+	if !FirstReadPaused(k.p, "kiro") {
+		t.Fatal("five failures after showing the member did not pause the tool")
+	}
+}
+
+func TestIdentityOnlyReaderEntryDoesNotCountAsPastReading(t *testing.T) {
+	cache := t.TempDir()
+	out := hiddenOutcome(readerContext{Now: firstReadNow}, "grok", nil, readerMetadata{})
+	state := &readerState{SchemaVersion: 1, Provider: "grok", Entries: []readerEntry{out.Entry}}
+	if err := saveReaderState(cache, state); err != nil {
+		t.Fatal(err)
+	}
+	keepPastReading(cache, state.Provider)
+	if loadFirstRead(cache, state.Provider).Read {
+		t.Fatal("a hidden account counted as a usage reading")
 	}
 }
 

@@ -126,7 +126,7 @@ func (f *upgradeFixture) assertCopilotRuntimeClosed() {
 	if plan, _ := quota.PlanScopeRefresh(f.paths(admission), consent.ScopeCopilotRuntimeUsage, time.Now()); plan.Admitted {
 		f.t.Fatal("copilot.runtime_usage is admitted for a refresh after the upgrade")
 	}
-	for _, scope := range liveRefreshScopes(state, admission.Mode()) {
+	for _, scope := range liveRefreshScopes(f.paths(admission), state, admission.Mode()) {
 		if scope == consent.ScopeCopilotRuntimeUsage {
 			f.t.Fatal("copilot.runtime_usage is scheduled after the upgrade")
 		}

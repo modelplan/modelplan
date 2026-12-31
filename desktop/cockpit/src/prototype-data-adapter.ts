@@ -8,13 +8,24 @@ export interface PrototypeEngineSupplement {
  readonly reserveCredits:WireAccount['credits'];
 }
 type ResetCounts=NonNullable<PrototypeEngineSupplement['resetCards']>;
-// A subscription with no reference at all (ZCode's saved sign-in derives none by design) has no cockpit detail, so
-// its reserve is the account's own reset-card facts: one entry per expiry, the unlisted rest with no expiry. An unknown
-// count or none left says nothing, exactly like the detail path.
-export function accountResetCounts(account:WireAccount):ResetCounts|null {
+// The Deck and Reserve row share the same admission rule for an unbound saved login.
+function unboundResetCards(account:WireAccount):WireAccount['resetCards']|null {
  const f=account.resetCards;
- // Only facts the account's own ZCode reset reading produced: another source's facts (Codex, CodexBar) never stand in here.
- if(!f||!f.sources.length||!f.sources.every(x=>x.source==='zcode-account')||(f.state!=='complete'&&f.state!=='partial')||f.count===null||!(f.count>0))return null;
+ if(account.subscriptionRef!==null||!f||!f.sources.length||!f.sources.every(x=>(x.source==='zcode-account'||x.source==='claude-account') && x.source===f.sources[0]!.source)||(f.state!=='complete'&&f.state!=='partial')||f.count===null||!(f.count>0))return null;
+ return f;
+}
+function subscriptionDetail(account:WireAccount,data?:WireCockpitData){
+ const ref=account.subscriptionRef;
+ if(ref===null||!data?.subscriptions.some(s=>s.subscriptionRef===ref))return null;
+ const matches=data.details?.subscriptions.filter(s=>s.subscriptionRef===ref)??[];
+ return matches.length===1?matches[0]!:null;
+}
+export function deckResetCards(account:WireAccount,data?:WireCockpitData){
+ return account.subscriptionRef===null?unboundResetCards(account):subscriptionDetail(account,data)?.resetCards??null;
+}
+export function accountResetCounts(account:WireAccount):ResetCounts|null {
+ const f=unboundResetCards(account);
+ if(!f||f.count===null)return null;
  const byExpiry=new Map<string|null,number>();
  for(const item of f.items??[])byExpiry.set(item.expiresAt,(byExpiry.get(item.expiresAt)??0)+1);
  const listed=[...byExpiry.values()].reduce((n,v)=>n+v,0);
@@ -24,9 +35,7 @@ export function accountResetCounts(account:WireAccount):ResetCounts|null {
 }
 export function prototypeEngineSupplement(account:WireAccount,data?:WireCockpitData):PrototypeEngineSupplement {
  const ref=account.subscriptionRef;
- const verified=ref!==null&&data?.subscriptions.some(s=>s.subscriptionRef===ref);
- const matches=verified?data?.details?.subscriptions.filter(s=>s.subscriptionRef===ref)??[]:[];
- const detail=matches.length===1?matches[0]:null;
+ const detail=subscriptionDetail(account,data);
  // Multiple sources cannot be averaged without their underlying denominators.
  const eligible=detail?.today.filter(t=>t.bindingBasis==='source-wide-current-binding'&&t.observedOutputTokens>=0&&(t.generationTps===null||t.generationTps>=0))??[];
  const today=eligible.length===1&&detail?.today.length===1?eligible[0]:null;
@@ -107,7 +116,7 @@ export function displayWindow(account:WireAccount,window:WireWindow,now:number):
 
 // A window limited to named models or a named pool is a 专项 / scoped extra:
 // listed under its subscription, never chosen as the plan-wide tightest window.
-export function scopedWindow(window:WireWindow):boolean {
+export function scopedWindow(window:Pick<WireWindow,'modelScope'|'poolKey'>):boolean {
  return (window.modelScope?.models?.length??0)>0 || window.poolKey!=='main';
 }
 

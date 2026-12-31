@@ -16,6 +16,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/logindex"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/speed"
 	"math"
 	"os"
 	"regexp"
@@ -60,8 +61,8 @@ func (w *Window) evalRequests(now time.Time) {
 type Window struct {
 	Disabled bool   `json:"disabled,omitempty"` // The provider explicitly disabled this window.
 	Origin   string `json:"-"`
-	// savedLogin: the reading came by Codex's saved sign-in (codex.account_usage.saved_login), so
-	// what the derived ledgers keep of it goes when that scope is forgotten (AUD-01). Memory only.
+	// savedLogin: this reading came from the tool's saved sign-in. Forget of that
+	// scope erases its derived ledger entries (AUD-01). Memory only.
 	savedLogin         bool
 	scopedCodexRuntime bool
 	// fromSession: a Claude Code session reported this, and repeats it while idle. disputed: an open
@@ -79,6 +80,7 @@ type Window struct {
 	ScopeKnown    bool     `json:"scopeKnown,omitempty"`
 	Kind          string   `json:"kind"` // five_hour | weekly | monthly | spend | unknown
 	Limit         string   `json:"limit,omitempty"`
+	MCPRemaining  *int64   `json:"mcpRemaining,omitempty"`
 	UsedPercent   *float64 `json:"usedPercent"`
 	WindowMinutes int      `json:"windowMinutes,omitempty"`
 	// DurationUnreported keeps WindowMinutes as a sort key when cycle length is unknown.
@@ -195,6 +197,11 @@ type Harness struct {
 	Endpoint    string     `json:"endpoint,omitempty"`    // Claude Code: ANTHROPIC_BASE_URL (scheme, host, path) when set
 }
 
+// IsFast covers the status line's explicit flag and the rollout's service tier.
+func (h *Harness) IsFast() bool {
+	return h != nil && (h.FastMode != nil && *h.FastMode || speed.CodexFast(h.ServiceTier))
+}
+
 type Card struct {
 	Kind      string     `json:"kind"`
 	Count     *int       `json:"count"`
@@ -285,8 +292,10 @@ type Account struct {
 	// standsFor: the profile whose retained login reading this one stands in for (#3232).
 	signedInAs claudeAccountKeys
 	standsFor  string
-	Harness    *Harness `json:"harness,omitempty"`
-	Windows    []Window `json:"windows"`
+	// readScope: the consent scope of the capture, when the reader's cache names it. Memory only.
+	readScope string
+	Harness   *Harness `json:"harness,omitempty"`
+	Windows   []Window `json:"windows"`
 	// RevisionWindows preserves the source facts behind clock-projected Windows.
 	// Snapshot revisions use these to remain stable when a reset hides a window.
 	RevisionWindows []Window `json:"-"`
@@ -378,6 +387,7 @@ func (a *Account) InPool(w *Window) bool {
 
 type SourceStatus struct {
 	kiroExit  *rows.KiroExit
+	apiKey    bool   // this read used an API key, for a tool that also has a sign-in (#4290)
 	ErrorCode string `json:"errorCode,omitempty"`
 	Beta      bool   `json:"beta,omitempty"`
 	Source    string `json:"source"`
@@ -420,6 +430,8 @@ var defaultMinutes = map[string]int{"five_hour": 300, "weekly": 10080, "monthly"
 
 // Paths lets tests point every reader at a temporary tree.
 type Paths struct {
+	// Doctor can inspect cached readings and file metadata without opening credential stores.
+	diagnosticsOnly             bool
 	Admission                   *consent.Admission // immutable command input; live reader/publication fences remain live
 	CLIVersion                  string             // framework admission: minCli for the verified catalogue
 	Cache, CodexHome, LocalFile string
@@ -433,10 +445,13 @@ type Paths struct {
 	ClaudeKeychainPending       bool                      // a Keychain-only Claude Code login awaits the user's choice (D41)
 	ClaudeSessionAccess         *localusage.HistoryAccess // explicit consent/profile scope for cache-only session projection
 	ReaderAccess                *ReaderAccess             // explicit shared-consent admission for saved-login readers
-	ZCodeNoProviderFile         bool                      // ZCode is present on the default route but keeps no provider file (G3-21)
-	ZCodeKeychainPending        string                    // D380: ZCode's Keychain-bound sign-in awaits the Keychain choice ("unset" | "denied")
-	ZCodeLoginConsent           bool                      // ZCode's sign-in is there but its saved-login scope is undecided (D369)
-	ZCodeLoginDenied            bool                      // ZCode's sign-in is there but the user denied its saved-login scope
+	// ProjectionHidden is the app session's live do-not-read list. It restricts
+	// login checks during projection while leaving the cached account visible.
+	ProjectionHidden     func(id string) bool
+	ZCodeNoProviderFile  bool   // ZCode is present on the default route but keeps no provider file (G3-21)
+	ZCodeKeychainPending string // D380: ZCode's Keychain-bound sign-in awaits the Keychain choice ("unset" | "denied")
+	ZCodeLoginConsent    bool   // ZCode's sign-in is there but its saved-login scope is undecided (D369)
+	ZCodeLoginDenied     bool   // ZCode's sign-in is there but the user denied its saved-login scope
 	// ZCodeLoginRoute (b8-owner-61, doctor only): which branch of applyZCodeLogin decided the sign-in
 	// route, a fixed name ("selected", "login_file_missing:setting.json", "login_stamp_unkeyed", ...).
 	// "selected_unresolved": selected, but the projection could not name the account of the sealed
@@ -461,9 +476,9 @@ type Paths struct {
 	// last woke, as reported to this process; zero when unknown. With the local agent activity they
 	// set the read rhythm (#3166, refresh_schedule.go).
 	LookedAt, WokeAt time.Time
-	// NetworkReturnedAt: when the network last came back, as reported to this process; zero when
-	// unknown. It ends the wait after a network failure or a timeout (#3219, refresh_schedule.go).
+	// Only a system report can lift the first-read pause. Either signal ends a network back-off.
 	NetworkReturnedAt time.Time
+	NetworkAnsweredAt time.Time
 	eraseGuard        consent.EraseGuard // retry erasure fence, checked under the reader lock (macrevb-1218-5)
 }
 
@@ -570,6 +585,7 @@ func expiredQuotaWindows(windows []Window, observedAt, now time.Time, pool strin
 }
 
 type displayReading struct {
+	plan       string
 	windows    []Window
 	lastGoodAt time.Time
 	stale      bool
@@ -587,6 +603,7 @@ type displayReading struct {
 }
 
 type displayAttempt struct {
+	plan       string
 	ok         bool
 	code       string
 	windows    []Window // A balance-only answer supplies no windows.
@@ -636,6 +653,11 @@ func decideDisplay(previous displayReading, attempt displayAttempt, now time.Tim
 	}
 	if attempt.sessions != nil {
 		return decideSessionReport(previous, attempt, now)
+	}
+	// A partial answer can fill gaps only within the same known plan.
+	if attempt.ok && !attempt.observedAt.Before(previous.lastGoodAt) &&
+		previous.plan != "" && attempt.plan != "" && previous.plan != attempt.plan {
+		previous = displayReading{}
 	}
 	current := displayReading{lastGoodAt: previous.lastGoodAt, reason: attempt.code}
 	for _, window := range previous.windows {
@@ -708,7 +730,7 @@ func decideSessionReport(previous displayReading, attempt displayAttempt, now ti
 			// current is false for numbers of another or an unknown account, repeated under this one.
 			take = current
 			if ev.Dropped && !fresh {
-				later := w.ResetsAt != nil && (ev.DroppedReset == nil || w.ResetsAt.After(*ev.DroppedReset)) && !sameCycle(w.ResetsAt, ev.DroppedReset)
+				later := w.ResetsAt != nil && (ev.DroppedReset == nil || w.ResetsAt.After(*ev.DroppedReset)) && !SameCycle(w.ResetsAt, ev.DroppedReset)
 				take = take && (said == saidRepeat && report.Since.After(ev.Since) || said == saidFirstSight && later && !expired(w.ResetsAt, now))
 			}
 			if !take {
@@ -874,6 +896,21 @@ func Boundaries(a *Account) []time.Time {
 
 func round1(v float64) *float64 { x := math.Round(v*10) / 10; return &x }
 
+// RemainingForDisplay keeps the report's one-decimal value for notices and
+// supplies the unrounded remainder to rows and whole-percent displays.
+func (w Window) RemainingForDisplay() *float64 {
+	if w.RemainingPercent == nil || w.UsedPercent == nil {
+		return w.RemainingPercent
+	}
+	left := math.Max(0, 100-*w.UsedPercent)
+	// A provider fraction such as 0.42 can come back one float below 42
+	// after conversion to used percent. Never snap a positive value to zero.
+	if whole := math.Round(left); whole > 0 && whole < 100 && math.Nextafter(left, whole) == whole {
+		left = whole
+	}
+	return &left
+}
+
 // ObservedUsage returns the original reading, including after evaluation hides an expired
 // cycle. It is for identifying observation changes, never for displaying current allowance.
 func (w *Window) ObservedUsage() (*float64, *float64) {
@@ -995,7 +1032,7 @@ func recentRate(w *Window, now time.Time) {
 		base = unknownCycleBase(w)
 	} else {
 		for _, s := range w.recent {
-			if sameCycle(s.ResetsAt, w.ResetsAt) && !s.At.After(w.ObservedAt) && w.ObservedAt.Sub(s.At) <= recentLook && s.At.Before(base.At) {
+			if SameCycle(s.ResetsAt, w.ResetsAt) && !s.At.After(w.ObservedAt) && w.ObservedAt.Sub(s.At) <= recentLook && s.At.Before(base.At) {
 				base = s
 			}
 		}
@@ -1033,13 +1070,13 @@ func unknownCycleBase(w *Window) Sample {
 	return base
 }
 
-// sameOrUnknownCycle is sameCycle, and also two readings that both lack a reset time.
+// sameOrUnknownCycle is SameCycle, and also two readings that both lack a reset time.
 func sameOrUnknownCycle(a, b *time.Time) bool {
-	return (a == nil && b == nil) || sameCycle(a, b)
+	return (a == nil && b == nil) || SameCycle(a, b)
 }
 
-// sameCycle: two readings name the same reset, within the jitter of a computed reset time.
-func sameCycle(a, b *time.Time) bool {
+// SameCycle: two readings name the same reset, within the jitter of a computed reset time.
+func SameCycle(a, b *time.Time) bool {
 	if a == nil || b == nil {
 		return false
 	}
@@ -1051,7 +1088,7 @@ func sameCycle(a, b *time.Time) bool {
 // the existing cycle's jitter tolerance.
 func ObservedCycleReset(previous, next *time.Time, observedAt time.Time) bool {
 	return previous != nil && next != nil && !observedAt.Before(*previous) &&
-		next.After(observedAt) && !sameCycle(previous, next)
+		next.After(observedAt) && !SameCycle(previous, next)
 }
 
 // History keeps a sparse day for the full-day rate and a dense hour for bursts.

@@ -2,11 +2,9 @@ package speed
 
 import (
 	"encoding/json"
-	"errors"
-	"github.com/modelplan/modelplan/cli/internal/idlework"
 	"github.com/modelplan/modelplan/cli/internal/localday"
-	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 )
@@ -16,9 +14,8 @@ import (
 // after perf.json has let its older days go. It is a roll-up of perf.json and nothing else: it is
 // written right after perf.json, under the same lock, and counts nothing perf.json did not count.
 // It holds days, sources, model names and two sums; no prompts, replies, paths, sessions or ids.
-// A day's figures in perf.json only grow (until the day is pruned), so a roll-up keeps the larger
-// of the stored and the rolled-up figures: writing it again never counts a request twice, and
-// perf.json letting a day go never shrinks it here. MODELPLAN_HISTORY=off stops it with perf.json;
+// A roll-up carries forward pruned requests and keeps the larger figures after proven removals.
+// Writing it again never counts a request twice. MODELPLAN_HISTORY=off stops it with perf.json;
 // deleting the file clears it.
 
 const (
@@ -35,6 +32,9 @@ type LongLedger struct {
 	// TrimmedFrom: once the size limit dropped the oldest days, the first local day kept whole.
 	TrimmedFrom string  `json:"trimmedFrom,omitempty"`
 	Rows        []Daily `json:"rows"`
+	// Subagents: what Claude Code's subagents used on the days that the response accounting let go
+	// (claude_subagents.go). Rows are perf.json's, which holds none of it.
+	Subagents []Daily `json:"subagents,omitempty"`
 	// ZCodeSplit: 2 once the ZCode days were normalised for the cache split (zcode-db/2).
 	ZCodeSplit int  `json:"zcodeSplit,omitempty"`
 	zsplit     bool // normalised on this load: the next write keeps it
@@ -47,15 +47,11 @@ func LongPath(cache string) string { return filepath.Join(cache, "observed", "da
 // the file is there but cannot be used (unreadable, too large, another schema or no Since); it is
 // then left as it is.
 func LoadLong(cache string) (l LongLedger, ok bool) {
-	b, err := idlework.ReadFile(LongPath(cache))
-	if errors.Is(err, os.ErrNotExist) {
+	missing, err := readLedger(LongPath(cache), maxLongFile, &l)
+	if missing {
 		return LongLedger{SchemaVersion: LedgerSchema, ZCodeSplit: 2}, true
 	}
-	if err != nil || len(b) > maxLongFile {
-		return LongLedger{}, false
-	}
-	idlework.Decode()
-	if json.Unmarshal(b, &l) != nil || l.SchemaVersion < 1 || l.SchemaVersion > LedgerSchema || l.Since.IsZero() {
+	if err != nil || l.SchemaVersion < 1 || l.SchemaVersion > LedgerSchema || l.Since.IsZero() {
 		return LongLedger{}, false // another schema (a newer build's) is not ours to read or overwrite
 	}
 	if l.SchemaVersion == 1 && l.ZCodeSplit < 2 { // split once, here; a later schema is never split again (see LedgerSchema)
@@ -71,7 +67,7 @@ func LoadLong(cache string) (l LongLedger, ok bool) {
 
 // observeLong rolls perf.json's rows (roll, taken before perf.json pruned them) into the ledger.
 // The caller holds perf.flock and has just written perf.json, whose since is perfSince.
-func observeLong(cache string, now, perfSince time.Time, roll []Daily) error {
+func observeLong(cache string, now, perfSince time.Time, roll []Daily, removed ...Daily) error {
 	l, ok := LoadLong(cache)
 	if !ok {
 		return nil // not ours to overwrite
@@ -84,12 +80,41 @@ func observeLong(cache string, now, perfSince time.Time, roll []Daily) error {
 			l.Since = start
 		}
 	}
-	changed := l.merge(roll)
+	changed := l.subtractRemoved(removed)
+	if l.merge(roll) {
+		changed = true
+	}
 	b, dropped := l.prune(now)
 	if !created && !changed && !dropped && !l.zsplit {
 		return nil
 	}
 	return write(LongPath(cache), b)
+}
+
+// Apply only requests taken out of perf.json in this write, before merging the new roll-up.
+// A day can also contain requests whose detail rows have already been pruned.
+func (l *LongLedger) subtractRemoved(removed []Daily) bool {
+	changed := false
+	for _, r := range removed {
+		i := slices.IndexFunc(l.Rows, func(d Daily) bool {
+			return d.Day == r.Day && d.Source == r.Source && d.Model == r.Model
+		})
+		if i < 0 {
+			continue
+		}
+		d := &l.Rows[i]
+		if d.ObservedRequests < 1 || d.ObservedOutputTokens < r.ObservedOutputTokens {
+			continue
+		}
+		d.ObservedRequests--
+		d.ObservedOutputTokens -= r.ObservedOutputTokens
+		d.TokenKinds.sub(r.TokenKinds)
+		if d.ObservedRequests == 0 && d.ObservedOutputTokens == 0 {
+			l.Rows = slices.Delete(l.Rows, i, i+1)
+		}
+		changed = true
+	}
+	return changed
 }
 
 // from: the first local day the ledger covers, before the LongDays window is applied.
@@ -117,6 +142,8 @@ func (l *LongLedger) prune(now time.Time) ([]byte, bool) {
 	}
 	sortDaily(kept)
 	l.Rows = kept
+	l.Subagents = slices.DeleteFunc(l.Subagents, func(d Daily) bool { return d.Day < from })
+	sortDaily(l.Subagents)
 	dropped := len(kept) < n
 	if l.TrimmedFrom != "" && l.TrimmedFrom <= from {
 		l.TrimmedFrom, dropped = "", true // the window has passed it
@@ -138,6 +165,7 @@ func (l *LongLedger) prune(now time.Time) ([]byte, bool) {
 			l.TrimmedFrom = nextDay(d)
 		}
 		l.Rows, dropped = l.Rows[i:], true
+		l.Subagents = slices.DeleteFunc(l.Subagents, func(d Daily) bool { return d.Day < l.TrimmedFrom })
 		b, _ = json.Marshal(l)
 	}
 	return append(b, '\n'), dropped
@@ -167,6 +195,34 @@ func rollup(rows []PerfRow, from string) []Daily {
 	}
 	sortDaily(out)
 	return out
+}
+
+// A roll-up after pruning only includes surviving detail. Carry forward the
+// part already in daily-long but absent from the detail before this scan.
+func carryPrunedDays(roll, previous, saved []Daily, shed []ShedDay) {
+	byKey := func(rows []Daily) map[[3]string]Daily {
+		out := make(map[[3]string]Daily, len(rows))
+		for _, r := range rows {
+			out[[3]string{r.Day, r.Source, r.Model}] = r
+		}
+		return out
+	}
+	before, totals := byKey(previous), byKey(saved)
+	for i := range roll {
+		r := &roll[i]
+		if !slices.ContainsFunc(shed, func(s ShedDay) bool { return s.Source == r.Source && r.Day <= s.Day }) {
+			continue
+		}
+		key := [3]string{r.Day, r.Source, r.Model}
+		old, prior := totals[key], before[key]
+		if old.ObservedRequests <= prior.ObservedRequests || r.ObservedRequests <= prior.ObservedRequests {
+			continue
+		}
+		r.ObservedRequests += old.ObservedRequests - prior.ObservedRequests
+		r.ObservedOutputTokens += max(0, old.ObservedOutputTokens-prior.ObservedOutputTokens)
+		old.TokenKinds.sub(prior.TokenKinds)
+		r.TokenKinds.add(old.TokenKinds, false)
+	}
 }
 
 // mergeDaily adds src's rows from day `from` on into dst, keeping the larger figures per day,

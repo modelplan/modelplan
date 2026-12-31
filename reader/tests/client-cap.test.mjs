@@ -7,7 +7,7 @@ import {ClientDataReader, encodePublicJSON, publicContentHash} from '../public-r
 // One published client component, padded to exactly `size` bytes through a model name, served as plain bytes or
 // as the storage envelope the producer may use (MPGZ1, declared decoded length).
 async function serve(size, {envelope = false, declared} = {}) {
-  const v = JSON.parse(await readFile(new URL('../../codex/tests/fixtures/client-publication.json', import.meta.url), 'utf8'));
+  const v = JSON.parse(await readFile(new URL('../../testdata/client-publication.json', import.meta.url), 'utf8'));
   const pad = n => { const c = structuredClone(v.component); c.data.models[0].name += 'x'.repeat(n); return encodePublicJSON(c); };
   const cb = pad(size - pad(0).length);
   assert.equal(cb.length, size);

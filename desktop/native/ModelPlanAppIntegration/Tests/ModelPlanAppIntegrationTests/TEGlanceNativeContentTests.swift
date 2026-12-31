@@ -8,15 +8,17 @@ import XCTest
 @MainActor final class TEGlanceNativeContentTests: XCTestCase {
     private var routed: [TEEntry] = []
     private var surface = WireOfflineSurfaces.loading.glance
+    private var countsUsed = false
     private var unread: [String] = []
     private var acknowledged: [[String]] = []
     private var wanted: [Bool] = []
     private var settings = 0
+    private var managed = 0
     private var reviewed: [String] = []
     private var opened: [TEGlanceWindow] = []
 
     override func setUp() async throws {
-        routed = []; unread = []; acknowledged = []; wanted = []; settings = 0; reviewed = []
+        routed = []; unread = []; acknowledged = []; wanted = []; settings = 0; managed = 0; reviewed = []
         surface = try Self.scene("normal")
     }
 
@@ -36,16 +38,19 @@ import XCTest
         return try XCTUnwrap(JSONDecoder().decode(Fixture.self, from: data).scenes.first { $0.name == name }, name).surfaces.glance
     }
 
-    private func content() -> TEGlanceNativeContent {
+    private func content(chinese: Bool = false, onAlerts: @escaping (Bool) -> Void = { _ in }) -> TEGlanceNativeContent {
         let content = TEGlanceNativeContent(environment: .init(
-            surface: { [unowned self] in surface },
+            display: { [unowned self] in (surface, countsUsed) },
             want: { [unowned self] in wanted.append($0 != nil) },
-            alerts: { [unowned self] _, _, chinese in
-                TEGlanceAlerts(rows: unread.map { .init(id: $0, memberID: $0, name: $0, message: "", time: "") }, ids: unread, update: nil, chinese: chinese)
+            alerts: { [unowned self] _, _, chinese, used in
+                onAlerts(used)
+                return TEGlanceAlerts(rows: unread.map { .init(id: $0, memberID: $0, name: $0, message: "", time: "") },
+                                      ids: unread, update: nil, chinese: chinese)
             },
             acknowledge: { [unowned self] ids, _ in acknowledged.append(ids) },
-            chinese: { false }, dark: { false }, zaiMarkEnabled: true, now: { Date(timeIntervalSince1970: 1_797_000_000) },
+            chinese: { chinese }, dark: { false }, zaiMarkEnabled: true, now: { Date(timeIntervalSince1970: 1_797_000_000) },
             addSubscription: { [unowned self] in settings += 1 },
+            manageSubscriptions: { [unowned self] in managed += 1 },
             reviewConsent: { [unowned self] in reviewed.append($0) }))
         content.enabled = true
         return content
@@ -90,6 +95,82 @@ import XCTest
 
     private let secondRow = CGPoint(x: 100, y: 52 + 40 + 48 + 20)
     private let alertsKey = CGPoint(x: 230, y: 32), panelKey = CGPoint(x: 318, y: 32)
+
+    func testFullPanelOpensOnReleaseAndSlidingOffCancels() throws {
+        let content = content()
+        let (_, panel) = try open(content)
+        var presses: [Bool] = []
+        content.panelPress = { presses.append($0) }
+        panel.sendEvent(try mouse(.mouseMoved, panelKey, panel))
+        XCTAssertTrue(presses.isEmpty)
+        panel.sendEvent(try mouse(.leftMouseDown, panelKey, panel))
+        XCTAssertEqual(presses, [true])
+        XCTAssertTrue(routed.isEmpty)
+        panel.sendEvent(try mouse(.leftMouseDragged, secondRow, panel))
+        XCTAssertEqual(presses, [true, false])
+        panel.sendEvent(try mouse(.leftMouseDragged, panelKey, panel))
+        panel.sendEvent(try mouse(.leftMouseUp, panelKey, panel))
+        XCTAssertTrue(routed.isEmpty)
+        try click(panelKey, panel)
+        XCTAssertEqual(routed, [.glanceToDeck])
+    }
+
+    func testNineSubscriptionsOpenThePageOfTheFirstOmittedRowByClickAndReturn() throws {
+        surface = try Self.scene("nine")
+        let content = content()
+        let (_, panel) = try open(content)
+        let view = try XCTUnwrap(content.view as? TEGlanceFaceView)
+        let last = try XCTUnwrap(view.face?.elements.first { $0.target == .row("#7") })
+        try click(CGPoint(x: last.frame.midX, y: last.frame.midY), panel)
+        for _ in 0..<8 { try press(panel, 48, "\t") }
+        XCTAssertEqual(content.interaction.focused, last.target)
+        try press(panel, 36, "\r")
+        var surfaces = TEOpenSurfaces()
+        surfaces.glance = true
+        XCTAssertEqual(routed.count, 2)
+        for entry in routed {
+            XCTAssertEqual(TESurfaceRule.effects(entry, open: surfaces), [.expandGlance(scope: .allFromGlance(7))])
+        }
+        try click(panelKey, panel)
+        XCTAssertEqual(routed.last, .glanceToDeck)
+    }
+
+    func testOpenAlertsFollowTheAcceptedDisplayOnRefresh() throws {
+        var alertModes: [Bool] = []
+        let content = content(onAlerts: { alertModes.append($0) })
+        content.willShow(offersDeck: false) {}
+        defer { content.didHide() }
+        content.perform(.toggleAlerts)
+        let view = try XCTUnwrap(content.view as? TEGlanceFaceView)
+        XCTAssertNotNil(view.face?.alerts)
+        XCTAssertEqual(alertModes.last, false)
+        surface = try Self.scene("counted_used")
+        countsUsed = true
+        content.refresh()
+        XCTAssertEqual(view.face?.countsUsed, true)
+        XCTAssertNotNil(view.face?.alerts)
+        XCTAssertEqual(alertModes.last, true)
+    }
+
+    func testAnAlertArrivingInAnEmptyOpenListStaysUnread() throws {
+        for chinese in [false, true] {
+            unread = []
+            acknowledged = []
+            let content = content(chinese: chinese)
+            let (_, panel) = try open(content)
+            let view = try XCTUnwrap(content.view as? TEGlanceFaceView)
+            try click(alertsKey, panel)
+            unread = ["new"]
+            content.refresh()
+            let face = try XCTUnwrap(view.face)
+            let hint = chinese ? "再按一次收起" : "Press again to close"
+            XCTAssertEqual(face.alerts?.hint, hint)
+            XCTAssertEqual(face.summary, (chinese ? "1 条未读提醒 " : "1 unread alert ") + hint)
+            try click(alertsKey, panel)
+            XCTAssertEqual(acknowledged, [[]])
+            XCTAssertEqual(view.face?.unread, true)
+        }
+    }
 
     func testAClickOnARowOpensItAndAKeyDoesItsOwnThing() throws {
         let content = content()
@@ -178,12 +259,66 @@ import XCTest
         let (_, panel) = try open(content)
         let face = try XCTUnwrap(content.view as? TEGlanceFaceView)
         XCTAssertTrue(panel.allowsToolTipsWhenApplicationIsInactive)
-        XCTAssertEqual(face.tips.values.sorted(), surface.rows.compactMap(\.tooltip?.en).sorted())
-        let (tag, words) = try XCTUnwrap(face.tips.first)
+        XCTAssertNil(surface.subject)
+        let summary = try XCTUnwrap(face.face?.summary)
+        XCTAssertEqual(summary, "Nothing can be read now")
+        let rowTips = surface.rows.compactMap(\.tooltip?.en)
+        XCTAssertEqual(face.tips.values.sorted(), (rowTips + [summary]).sorted())
+        let summaryTag = try XCTUnwrap(face.tips.first { $0.value == summary }?.key)
+        XCTAssertEqual(face.view(face, stringForToolTip: summaryTag, point: .zero, userData: nil), summary)
+        let children = try XCTUnwrap(face.accessibilityChildren() as? [NSAccessibilityElement])
+        let spoken = children.filter { $0.accessibilityLabel() == summary }
+        XCTAssertEqual(spoken.count, 1)
+        let conclusion = try XCTUnwrap(spoken.first)
+        XCTAssertEqual(conclusion.accessibilityRole(), .staticText)
+        XCTAssertFalse(conclusion.accessibilityPerformPress())
+        try click(CGPoint(x: 80, y: 52 + 232 + 15), panel)
+        XCTAssertTrue(routed.isEmpty)
+        let (tag, words) = try XCTUnwrap(face.tips.first { $0.value != summary })
         XCTAssertEqual(face.view(face, stringForToolTip: tag, point: .zero, userData: nil), words)
         XCTAssertEqual(words, "Can't reach the service · last ok 09:20")
         content.didHide()
         XCTAssertTrue(face.tips.isEmpty)
+    }
+
+    /// The tooltip is the sentence and its grey note. The line under the strip is on screen, so only VoiceOver has it.
+    func testAnUnnamedConclusionSaysItsSentenceAndBasisUnderThePointer() throws {
+        let cases: [(String, Bool, String?, String)] = [
+            ("all_kept", false, "Nothing can be read now", "Nothing can be read now"),
+            ("all_kept", true, "现在都读不到", "现在都读不到"),
+            ("peak_one", false, "Lasts to the reset (at current pace)",
+             "Lasts to the reset (at current pace) Hatching = peak, weekdays 10–18"),
+            ("peak_one", true, "够用到下次重置（按当前速度）", "够用到下次重置 （按当前速度） 斜线 = 高峰 工作日 10–18"),
+            ("empty", false, nil, ""),
+            ("empty", true, nil, ""),
+        ]
+        for (name, chinese, words, spoken) in cases {
+            surface = try Self.scene(name)
+            XCTAssertNil(surface.subject, name)
+            let content = content(chinese: chinese)
+            content.willShow(offersDeck: false) {}
+            let face = try XCTUnwrap(content.view as? TEGlanceFaceView)
+            let shown = try XCTUnwrap(face.face, name)
+            XCTAssertEqual(shown.summary, spoken, name)
+            let rowTips = shown.elements.compactMap(\.tooltip)
+            XCTAssertEqual(face.tips.values.sorted(), (rowTips + [words].compactMap { $0 }).sorted(), name)
+            content.didHide()
+        }
+    }
+
+    /// With nothing unread the alerts add no element, so only the summary says that the tooltips are others now.
+    func testAlertsWithNothingUnreadTakeTheTooltipOfTheConclusionAway() throws {
+        surface = try Self.scene("all_kept")
+        let content = content()
+        let (_, panel) = try open(content)
+        let face = try XCTUnwrap(content.view as? TEGlanceFaceView)
+        let words = "Nothing can be read now", rowTips = surface.rows.compactMap(\.tooltip?.en)
+        XCTAssertEqual(face.tips.values.sorted(), (rowTips + [words]).sorted())
+        try click(alertsKey, panel)
+        XCTAssertTrue(content.takesEscape)
+        XCTAssertEqual(face.tips.values.sorted(), rowTips.sorted())
+        try click(alertsKey, panel)
+        XCTAssertEqual(face.tips.values.sorted(), (rowTips + [words]).sorted())
     }
 
     func testAlertsOpenCloseAndMarkAsReadWhatWasUnreadThen() throws {
@@ -196,6 +331,8 @@ import XCTest
         // One more arrives while the list is open: nobody has seen it yet.
         unread = ["a", "b", "c"]
         content.refresh()
+        let view = try XCTUnwrap(content.view as? TEGlanceFaceView)
+        XCTAssertEqual(view.face?.alerts?.hint, "Press again to close")
         try click(alertsKey, panel)
         XCTAssertEqual(acknowledged, [["a", "b"]])
         XCTAssertFalse(content.takesEscape)
@@ -212,6 +349,16 @@ import XCTest
         try click(alertsKey, panel)
         try click(CGPoint(x: 100, y: 52 + 232 + 37 + 10), panel)
         XCTAssertEqual(routed, [.glanceOpenMember("a")])
+    }
+
+    func testSubscriptionsRowBypassesTheAddFlow() throws {
+        surface = try Self.scene("nothing_to_show")
+        let content = content()
+        let (_, panel) = try open(content)
+        try click(CGPoint(x: 100, y: 52 + 40 + 20), panel)
+        XCTAssertEqual(routed, [.glanceDismiss])
+        XCTAssertEqual(settings, 0, "never enter the add flow")
+        XCTAssertEqual(managed, 1)
     }
 
     func testAddOpensSettingsAndConsentOpensTheDeckOnTheTool() throws {

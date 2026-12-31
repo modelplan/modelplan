@@ -120,12 +120,16 @@ type registryJourneyCase struct {
 	NoAccount    bool
 	RefusedFirst bool
 	Omitted      map[string]string
+	// #3422: where the journey of an optional route is checked. A required one needs every surface and names none.
+	Surfaces []string
 }
 
 type registryRoute struct {
 	Journey struct {
 		Cases  []registryJourneyCase
 		Reason string
+		// Cases that only the Go journey runs; Reason names the issue that adds them to the native one.
+		GoCases []registryJourneyCase
 	} `json:"journey"`
 	// #3147: whether a release candidate needs this route's journey case, or why it does not.
 	Candidate *struct {
@@ -230,10 +234,8 @@ func loadRouteRegistry(t *testing.T) routeRegistry {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var r routeRegistry
-	dec := json.NewDecoder(strings.NewReader(string(b)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&r); err != nil {
+	r, err := decodeRouteRegistry(string(b))
+	if err != nil {
 		t.Fatalf("routes.registry.json: %v", err)
 	}
 	if r.Schema != "modelplan-route-registry/1" || r.Decision != "D507" || len(r.Routes) == 0 {
@@ -241,6 +243,72 @@ func loadRouteRegistry(t *testing.T) routeRegistry {
 	}
 	fillPrimaries(t, &r)
 	return r
+}
+
+// decodeRouteRegistry refuses an unknown field, and surfaces that a journey may not name (#3422).
+func decodeRouteRegistry(data string) (routeRegistry, error) {
+	var r routeRegistry
+	dec := json.NewDecoder(strings.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&r); err != nil {
+		return r, err
+	}
+	check := func(id string, optional bool, c registryJourneyCase) error {
+		if c.Surfaces != nil && !optional {
+			return fmt.Errorf("%s: the journey %s needs every surface and names none", id, c.Fixture)
+		}
+		for _, s := range c.Surfaces {
+			if s != "deck" && s != "glance" && s != "widget" {
+				return fmt.Errorf("%s: the journey %s names the unknown surface %q", id, c.Fixture, s)
+			}
+		}
+		return nil
+	}
+	for _, route := range r.Routes {
+		optional := route.Candidate != nil && !route.Candidate.Required && strings.TrimSpace(route.Candidate.Reason) != ""
+		for _, c := range route.Journey.Cases {
+			if err := check(route.ID, optional, c); err != nil {
+				return r, err
+			}
+		}
+	}
+	for _, j := range r.SupplementaryJourneys {
+		if err := check(j.Scope, false, j.registryJourneyCase); err != nil {
+			return r, err
+		}
+	}
+	return r, nil
+}
+
+// te-audit-fast.spec.mjs reads the same example.
+func TestIssue3422OnlyAnOptionalJourneyNamesItsSurfaces(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("testdata", "optional-journey.registry.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	example := string(b)
+	r, err := decodeRouteRegistry(example)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var named []string
+	for _, c := range r.Routes[0].Journey.Cases {
+		named = append(named, strings.Join(c.Surfaces, "+"))
+	}
+	if got := strings.Join(named, ","); got != "deck+glance,glance+widget," {
+		t.Errorf("the journeys name %q", got)
+	}
+	for change, want := range map[[2]string]string{
+		{`"deck"`, `"dekc"`}:                      `names the unknown surface "dekc"`,
+		{`"widget"`, `"Widget"`}:                  `names the unknown surface "Widget"`,
+		{`"required": false`, `"required": true`}: "needs every surface and names none",
+		{`"surfaces"`, `"surface"`}:               `unknown field "surface"`,
+	} {
+		changed := strings.Replace(example, change[0], change[1], 1)
+		if _, err := decodeRouteRegistry(changed); changed == example || err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s for %s: error %v, want %q", change[1], change[0], err, want)
+		}
+	}
 }
 
 // fillPrimaries fills in the app and repository of each authority that names none: the primary is declared once, in
@@ -357,7 +425,7 @@ func TestD507RouteRegistrySchema(t *testing.T) {
 		if c := r.Candidate; c == nil || c.Required == (strings.TrimSpace(c.Reason) != "") {
 			t.Errorf("%s: candidate %+v must be required, or say why it is not", where, c)
 		}
-		if nativeReaders[r.Reader] == nil && r.Reader != "codex" {
+		if nativeFor(r.Reader) == nil && r.Reader != "codex" {
 			t.Errorf("%s: reader %q is not a native reader or Codex", where, r.Reader)
 		}
 		if r.Adapter != "" {
@@ -491,7 +559,7 @@ func TestD507EveryNativeReaderRouteHasARegistryEntry(t *testing.T) {
 			sources[r.ConfigSource] = r.Status
 		}
 	}
-	for provider := range nativeReaders {
+	for provider := range sharedReaders {
 		scopes := 0
 		for _, d := range consent.Definitions() {
 			if d.Tool != provider || d.Class == consent.Local || d.Requires != "" {
@@ -677,7 +745,7 @@ func TestD507EveryShippedProviderHasAPinnedSelection(t *testing.T) {
 		}
 	}
 	want := map[string]bool{"codex": true}
-	for p := range nativeReaders {
+	for p := range sharedReaders {
 		want[p] = true
 	}
 	seen := map[string]bool{}
@@ -773,7 +841,7 @@ func TestIssue3166RhythmAndChoiceArePinned(t *testing.T) {
 		t.Fatal("no pinned rhythm")
 	}
 	var managed []string
-	for p, n := range nativeReaders {
+	for p, n := range sharedReaders {
 		if n.Managed != nil {
 			managed = append(managed, p)
 		}

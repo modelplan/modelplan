@@ -3,8 +3,10 @@ import type { HardwareDisabledPart, HardwareFocus, HardwareFrame, HardwareInput,
 import { COCKPIT_RANGES } from '../../range.js';
 import { keepTape } from './tape-input.js';
 import { teHardwareWords } from '../../strings/te/hardware.js';
+import { ladderAngles } from './controls.js';
 import { effortMark } from './dot.js';
 import { allowsAction, dialModel, inputOwner, keyInput, lockedKeyReason, modelsWaiting, showLockedKeyHint } from './input.js';
+import { glassTab } from './navigation.js';
 import type { TE } from './state.js';
 import { leverPosition } from './tape-push.js';
 
@@ -80,7 +82,9 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       // An empty place (no subscription, no model, no further models) has no lamp at all.
       if (button.disabled && (id.startsWith('key-sub-') || id.startsWith('key-model-'))) continue;
       const partId = id + '-lamp';
-      if (button.getAttribute('aria-pressed') === 'true') list.push({ partId, state: 'orange' });
+      if (id === 'key-page-models' && c.screenPage === 3 && c.pages.models.wireframe) {
+        list.push({ partId, state: 'orange', breathing: false });
+      } else if (button.getAttribute('aria-pressed') === 'true') list.push({ partId, state: 'orange' });
       else if (button.dataset.running === 'true') list.push({ partId, state: 'white', breathing: c.root.dataset.reduceMotion !== 'true' && c.root.dataset.steadyLamp !== 'true' });
       else list.push({ partId, state: Number(button.dataset.unread) > 0 ? 'white' : 'off' });
     }
@@ -118,10 +122,24 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       owner = next;
     }
     const model = dialModel(c);
+    const efforts = model?.ladder?.efforts;
+    const preview = c.holdingDial ? undefined : c.preview;
+    const ladder = !dial.disabled && efforts?.some(effort => !tierOf(effort)) ? efforts : undefined;
+    const angles = ladder ? ladderAngles(ladder) : [];
+    const currentIndex = ladder?.indexOf(model?.current ?? '') ?? -1;
+    const previewIndex = ladder?.indexOf(preview ?? '') ?? -1;
+    const knobLadder = ladder && {
+      stops: ladder.map((effort, index) => {
+        const tier = tierOf(effort);
+        return { angle: angles[index], ...(tier ? { tier } : { label: effortMark(effort) }) };
+      }),
+      ...(currentIndex >= 0 ? { currentIndex } : {}),
+      ...(previewIndex >= 0 ? { previewIndex } : {}),
+    };
     const currentTier = dial.disabled ? undefined : tierOf(model?.current);
-    const previewTier = dial.disabled || c.holdingDial ? undefined : tierOf(c.preview);
+    const previewTier = dial.disabled ? undefined : tierOf(preview);
     const recommendedTier = tierOf(model?.model.recommended);
-    const fallbackTier = !dial.disabled && !currentTier && !recommendedTier && model?.ladder?.baseline?.basis === 'fallback' ?
+    const fallbackTier = !dial.disabled && currentIndex < 0 && !currentTier && !recommendedTier && model?.ladder?.baseline?.basis === 'fallback' ?
       tierOf(model.base) : undefined;
     const tour = c.tour.frame();
     const words = teHardwareWords[c.appearance.locale];
@@ -133,6 +151,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
         owner === 'tour' ? { allowedParts: tourParts } : {}) } : undefined;
     const frame: HardwareFrame = {
       ...current, lamps: lamps(), disabled: disabled(), legends: legends(),
+      ...(knobLadder ? { knobLadder } : {}),
       ...(inputLock ? { inputLock } : {}),
       ...(tour ? { tour: { ...tour, lockedParts, lockReason: words.tour } } : {}),
       ...(currentTier ? { currentTier } : {}), ...(previewTier ? { previewTier } : {}), ...(recommendedTier ? { recommendedTier } : {}),
@@ -157,9 +176,14 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
     focusPart = partId;
   }
 
-  function turn(tier: HardwareTier | undefined) {
+  function turn(tier: HardwareTier | undefined, ladderIndex?: number) {
     // While A/B is held the pair is fixed; a level reported meanwhile is not a new choice.
-    if (tier && !c.holdingDial && available(dial)) c.act('effort:' + tiers.find(([name]) => name === tier)![1]);
+    if (!tier || c.holdingDial || !available(dial)) return;
+    const effort = tier === 'UNMARKED' ? dialModel(c)?.ladder?.efforts[ladderIndex ?? -1] : tiers.find(([name]) => name === tier)?.[1];
+    if (!effort || (tier === 'UNMARKED' && tierOf(effort))) return;
+    const before = c.preview;
+    c.act('effort:' + effort);
+    if (c.preview && c.preview !== before && focusPart !== KNOB) requestFocus(KNOB);
   }
 
   /** What the knob is turning. A preview the drag did not leave there means that the page moved on. */
@@ -231,10 +255,10 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
           if (event.phase === 'cancelled') { cancelDrag(held); return true; }
           // Its own turn repaints too, and must not end it.
           drag = undefined;
-          turn(event.tier);
+          turn(event.tier, event.ladderIndex);
           if (event.phase === 'changed') drag = { ...held, subject: subject() }; }
         return true;
-      case 'knobStep': case 'knobScroll': turn(event.tier); return true;
+      case 'knobStep': case 'knobScroll': turn(event.tier, event.ladderIndex); return true;
       case 'knobHold': hold(event.phase === 'started'); return true;
       case 'knobPreviewExit':
         hold(false);
@@ -246,7 +270,9 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
         if (event.phase === 'committed' && range && (range !== c.range || c.tapeHome !== null) && available(c.buttons('te-range-key')[event.position])) c.act(range);
         return true;
       }
-      case 'key': if (c.active) press(event); return true;
+      case 'key':
+        if (c.active || event.key === 'w' && event.modifiers.includes('meta')) press(event);
+        return true;
       case 'lockedKeyHint': {
         // A printed tier is no part of its own: its line comes from the web dial's detent key.
         const button = parts.get(event.partId) ?? tierKeys.find((_, index) => tierPartId(index) === event.partId);
@@ -264,11 +290,8 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
     const { activeElement } = document;
     if (activeElement !== document.body && !c.screen.contains(activeElement)) return;
     event.preventDefault();
-    const stops = [...c.screen.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])')]
-      .filter(element => element.getClientRects().length > 0 && getComputedStyle(element).visibility === 'visible');
-    const index = stops.indexOf(activeElement as HTMLElement);
-    const next = index < 0 ? (event.shiftKey ? stops.length - 1 : 0) : index + (event.shiftKey ? -1 : 1);
-    if (stops[next]) { stops[next].focus({ preventScroll: true }); return; }
+    if (glassTab(c, activeElement, event.shiftKey)) return;
+    if (activeElement === document.body) { c.screen.focus({ preventScroll: true }); return; }
     if (activeElement instanceof HTMLElement) activeElement.blur();
     focusPart = undefined;
     focus = { kind: 'focusExit', partId: LCD, direction: event.shiftKey ? 'prev' : 'next' };

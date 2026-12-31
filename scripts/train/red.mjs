@@ -26,12 +26,12 @@
 //                                            TRAIN_RED_INCIDENT, TRAIN_REVERT, GITHUB_OUTPUT (revert=<plan json>)
 import { appendFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { readJobAnnotations, testIds } from "./test-evidence.mjs";
+import { failedTestIds, readJobAnnotations, testIds } from "./test-evidence.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { capacityNotes, isCapacityMiss, trainUnstarted } from "../merge-gates/hosted-retry.mjs";
 import { SHARED_MAC_GROUP_NAMES } from "./shared-mac.mjs";
 import { replacementFor } from "./fallback.mjs";
-import { POLICY, allLegs, evaluateSha, latestPerSha, readGreen, gitTools, judgeTrain, earlierAttemptJobs } from "./train.mjs";
+import { POLICY, allLegs, evaluateSha, latestPerSha, readGreen, gitTools, judgeTrain, earlierAttemptJobs, interruptedHeadless, headlessLoss, headlessReleased } from "./train.mjs";
 
 export const LABEL = "train-red";
 export const INERT = Object.freeze([/^docs\//, /^[^/]+\.md$/]);
@@ -76,7 +76,10 @@ export function evidence(verdict, jobs, earlier = null) {
   const out = [];
   for (const f of verdict.failed) {
     if (f.cls === "missing" && earlier && earlier.legs.some((l) => l.key === f.key && l.conclusion === "success") && !earlier.failed.some((e) => e.key === f.key)) continue;
-    if (f.cls !== "product") { out.push({ ...f, cls: f.cls === "not-acquired" ? "infrastructure" : f.cls, step: null }); continue; }
+    if (f.cls !== "product") {
+      out.push({ ...f, ...(f.cls === "not-acquired" ? { cls: "infrastructure", outcome: "not acquired" } : {}), step: null });
+      continue;
+    }
     // The Jobs API has one outcome for the whole composite, including checkout,
     // setup and uploads. Name the check, but require finer evidence for a revert.
     if (f.shared) { out.push({ ...f, cls: "infrastructure" }); continue; }
@@ -134,19 +137,23 @@ export function parseState(body) {
 // the revert PR) is built from this allow-list only. A failed leg is its policy key, its class and the failing step's
 // name (text of the public workflow file); never the runner name, runner group, labels or a free-text reason, which
 // carry owner-runner identity (train.mjs's "why"). Shared job outcomes are reported separately from revert eligibility.
-export const CLASSES = Object.freeze({ product: "failed on an admitted runner", infrastructure: "runner, admission or setup problem", missing: "no job for this leg in the attempt" });
+export const CLASSES = Object.freeze({ product: "failed on an admitted runner", infrastructure: "cause not separated",
+  unknown: "cause not separated", missing: "no job for this leg in the attempt" });
 const SAFE_KEY = /^[a-z0-9][a-z0-9:._-]{0,80}$/i;
 const safeStep = (s) => (typeof s === "string" && s ? s.replace(/[\x00-\x1f]/g, " ").slice(0, 160) : null);
 const SHARED_CAUSE = "one job for several checks, cause not separated";
 export function publicLeg(f) {
+  const hosted = trainLegs.find((leg) => leg.caller && leg.match({ name: f?.key }));
   const leg = {
-    key: SAFE_KEY.test(String(f?.key ?? "")) ? f.key : "unknown",
-    cls: Object.hasOwn(CLASSES, f?.cls) ? f.cls : "infrastructure",
+    key: hosted ? hosted.caller.slice("hosted-".length) : SAFE_KEY.test(String(f?.key ?? "")) ? f.key : "unknown",
+    cls: Object.hasOwn(CLASSES, f?.cls) ? f.cls : "unknown",
     step: safeStep(f?.step),
   };
   const tests = f?.tests?.filter((id) => /^[A-Za-z_][A-Za-z0-9_./:-]{0,199}$/.test(id));
+  if (f?.repetitionUnknown === true) leg.repetitionUnknown = true;
   if (tests?.length) return { ...leg, outcome: "test failure", tests };
   if (f?.shared || f?.outcome === SHARED_CAUSE) return { ...leg, outcome: SHARED_CAUSE };
+  if (["not acquired", "cancelled", "setup step failed", "admission refused"].includes(f?.outcome)) leg.outcome = f.outcome;
   return leg;
 }
 const sha40 = (v) => (/^[0-9a-f]{40}$/.test(String(v ?? "")) ? v : null);
@@ -162,21 +169,26 @@ export function publicState(s) {
     previous: Array.isArray(s.previous) ? s.previous.map(publicLeg) : null,
     range: (s.range ?? []).map((c) => ({ sha: sha40(c.sha), pr: int(c.pr), inert: !!c.inert })),
     attribution: { kind: ["none", "await-rerun", "infrastructure", "ambiguous", "culprit"].includes(a.kind) ? a.kind : "ambiguous", culprit: ref(a.culprit), suspects: (a.suspects ?? []).map(ref).filter(Boolean), why: String(a.why ?? "").slice(0, 600) },
-    revertPr: int(s.revertPr), plannedAt: typeof s.plannedAt === "string" ? s.plannedAt.slice(0, 40) : null,
+    revertPr: int(s.revertPr), revertHead: s.revertPr ? sha40(s.revertHead) : null,
+    plannedAt: typeof s.plannedAt === "string" ? s.plannedAt.slice(0, 40) : null,
   };
 }
 export function renderIncident(input, repo) {
   const s = publicState(input);
   const cell = (v) => String(v ?? "").replaceAll("|", BS + "|");
   const legs = s.failed.map((f) => {
+    const previous = s.previous?.find((p) => p.key === f.key && p.step === f.step);
+    const repeated = s.attempt >= 2 && f.tests?.length && previous?.tests?.join(",") === f.tests.join(",");
+    const comparison = f.repetitionUnknown ? " (repetition unknown)" : repeated ? " (failed the same way twice)" : "";
     const detail = f.tests?.length ? f.outcome + ": " + f.tests.join(", ") : f.outcome ?? CLASSES[f.cls];
-    return "| " + f.key + " | " + (f.outcome ? "shared job" : f.cls) + " | " + cell(f.step) + " | " + cell(detail) + " |";
+    const kind = f.tests?.length ? "test" : f.outcome === SHARED_CAUSE ? "shared job" : f.cls === "product" ? f.cls : "unconfirmed";
+    return "| " + f.key + " | " + kind + " | " + cell(f.step) + " | " + cell(detail) + comparison + " |";
   });
   const a = s.attribution;
-  const shared = s.failed.some((f) => f.outcome);
+  const inconclusive = s.failed.some((f) => f.outcome === SHARED_CAUSE || f.tests?.length && f.cls !== "product");
   const next = a.kind === "culprit"
     ? "Culprit: #" + a.culprit.pr + " (merge " + a.culprit.sha.slice(0, 12) + "): " + a.why + ". " + (s.revertPr ? "Revert: #" + s.revertPr + "." : s.plannedAt ? "A revert PR is being opened (planned " + s.plannedAt + ")." : "TRAIN_REVERT is off: the qualified fixer decides.")
-    : shared ? "No automatic revert: a shared job cannot establish which merge caused the failure. The qualified fixer decides."
+    : inconclusive || a.kind === "infrastructure" ? "No automatic revert: the evidence does not establish which merge caused the failure. The qualified fixer decides."
     : "No automatic revert (" + a.kind + "): " + a.why + ". The qualified fixer decides.";
   return [
     "The main train is red (D587 WP3). Merging continues; test builds are withheld for every commit from " + s.red.slice(0, 12) + " until green passes it.",
@@ -190,6 +202,9 @@ export function renderIncident(input, repo) {
     "",
     next,
     "",
+    "## Done when",
+    "The repair is on main and the next train is green in the failed leg.",
+    "",
     "<!-- train-red-state " + JSON.stringify(s).replaceAll("-->", "--" + BS + "u003e") + " -->",
   ].join("\n");
 }
@@ -198,7 +213,10 @@ export function renderIncident(input, repo) {
 // -> {rerun: run id | null, incident: {fingerprint, green, red, latest, run, attempt, failed} | null,
 //     close: [{number, why}]}
 // Reduced historical coverage withholds full proof but is not a red-train incident.
-const isRed = ({ train }) => train.state === "fail";
+// A lost headless Mac can need the ordinary retry when requeue did not run.
+// Only the first attempt qualifies, so a loss alone never opens an incident.
+const isRed = ({ train }) => train.state === "fail" ||
+  (train.state === "unverified" && train.attempt === 1 && train.failed.length === 1 && train.failed[0].notRun);
 export function plan({ green, records, open, isAncestor }) {
   const reds = records.filter(isRed);
   const first = reds.at(-1) ?? null; // the oldest red after green
@@ -223,7 +241,8 @@ export function nextState({ incident, assessed, prev, carry, revertOn, now }) {
   const attribution = assessed.attribution;
   const s = { fingerprint: incident.fingerprint, green: incident.green, red: incident.red, latest: incident.latest, run: incident.run, attempt: incident.attempt,
     failed: assessed.failed.map(publicLeg), previous: Array.isArray(assessed.previous) ? assessed.previous.map(publicLeg) : null, range: assessed.range.map(({ sha, pr, files }) => ({ sha, pr: pr ?? null, inert: Array.isArray(files) && files.length > 0 && files.every(inert) })),
-    attribution, revertPr: prev?.revertPr ?? carry?.revertPr ?? null, plannedAt: prev?.plannedAt ?? carry?.plannedAt ?? null };
+    attribution, revertPr: prev?.revertPr ?? carry?.revertPr ?? null, revertHead: prev?.revertPr ? prev.revertHead : carry?.revertHead ?? null,
+    plannedAt: prev?.plannedAt ?? carry?.plannedAt ?? null };
   const revert = attribution.kind === "culprit" && revertOn && !s.revertPr;
   if (revert && !s.plannedAt) s.plannedAt = now;
   return { state: s, revert };
@@ -275,9 +294,13 @@ async function ordinaryRetryAfterAcquisition(gh, run, cache, train) {
     if (n > 1) {
       const rerun = current.map((j) => previous.get(j.name)).filter(Boolean);
       if (rerun.some((j) => j.runner_name && ["failure", "cancelled", "timed_out"].includes(j.conclusion)
-          && (sharedJobs.has(j.name) || trainLegs.some((leg) => leg.match(j))))) return false;
-      const notes = await capacityNotes(gh, rerun, trainUnstarted);
-      if (!rerun.some((j) => isCapacityMiss(j, notes, trainUnstarted))) return false;
+          && (sharedJobs.has(j.name) || trainLegs.some((leg) => leg.match(j))) && !headlessLoss(j))) return false;
+      if (rerun.some((j) => headlessLoss(j) || headlessReleased(j))) {
+        if ([...previous.values()].some((j) => j.steps?.some((step) => step.conclusion === "failure"))) return false;
+      } else {
+        const notes = await capacityNotes(gh, rerun, trainUnstarted);
+        if (!rerun.some((j) => isCapacityMiss(j, notes, trainUnstarted))) return false;
+      }
     }
     for (const j of current) {
       seen.add(j.id);
@@ -290,20 +313,72 @@ async function ordinaryRetryAfterAcquisition(gh, run, cache, train) {
     && ["failure", "cancelled", "timed_out"].includes(j.conclusion)
     && j.steps?.some((step) => step.conclusion && step.conclusion !== "skipped"));
 }
+// Standalone jobs do not all emit the shared Mac annotations. Only the
+// bounded identifiers from the test reader may leave the job log.
+async function jobTests(job, step, repo, subtests) {
+  const token = process.env.GITHUB_TOKEN;
+  const headers = { "user-agent": "modelplan-train-red" };
+  if (token) headers.authorization = "Bearer " + token;
+  try {
+    const response = await fetch(`https://api.github.com/repos/${repo}/actions/jobs/${job.id}/logs`, {
+      headers, signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) return [];
+    const failed = job.steps.find((s) => s.name === step && s.conclusion === "failure");
+    const start = Date.parse(failed.started_at);
+    const end = Date.parse(failed.completed_at);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return [];
+    const lines = (await response.text()).split("\n").map((line) => {
+      const stamp = /^\d{4}-\d\d-\d\dT[\d:.]+Z /.exec(line);
+      if (!stamp) return "";
+      const time = Date.parse(stamp[0].trim());
+      if (!Number.isFinite(time) || time < start || time >= end + 1000) return "";
+      return line.slice(stamp[0].length);
+    });
+    return failedTestIds(lines.join("\n"), { structuredOnly: true, subtests }).sort();
+  } catch {
+    return [];
+  }
+}
+
+async function describeFailures(gh, repo, attempt, failures, annotations, subtests, earlier = false) {
+  for (const f of failures) {
+    const row = attempt.verdict.legs.find((l) => l.key === f.key);
+    const job = attempt.jobs.find((j) => j.run_attempt === attempt.verdict.attempt && (row ? j.id === row.id : j.name === f.key));
+    if (job?.conclusion === "cancelled") f.outcome = "cancelled";
+    if (!job || job.conclusion !== "failure" || !Number.isSafeInteger(job.id) || job.head_sha !== attempt.verdict.sha) continue;
+    if (!f.shared) f.step = failingStep(job);
+    if (!f.step) continue;
+    if (SETUP_STEPS.some((re) => re.test(f.step))) {
+      f.outcome = /owner Macs only|^Infrastructure admission/i.test(f.step) ? "admission refused" : "setup step failed";
+      continue;
+    }
+    if (!annotations.has(job.id)) {
+      try {
+        annotations.set(job.id, await readJobAnnotations(gh, job.id));
+      } catch (error) {
+        // A composite job needs stage-specific annotations. A standalone
+        // job can still supply evidence from its own failed step.
+        if (f.shared && !earlier) throw error;
+        annotations.set(job.id, null);
+      }
+    }
+    f.tests = testIds(annotations.get(job.id), f.step);
+    if (!f.shared && !f.tests.length) {
+      const paths = new Set();
+      f.tests = await jobTests(job, f.step, repo, paths);
+      subtests.set(f, paths);
+    }
+    if (earlier && !f.tests.length && annotations.get(job.id) === null) f.repetitionUnknown = true;
+  }
+}
+
 // Everything an attribution of the train run at red rests on, read fresh from GitHub and git.
-export async function assess({ gh, green, red, run, readRange = rangeOf, recordTests = false }) {
+export async function assess({ gh, green, red, run, readRange = rangeOf, recordTests = false, repo = "modelplan/modelplan" }) {
   const n = run.run_attempt;
   const cur = await judgeAttempt(gh, run, red, n);
   const before = n >= 2 ? await judgeAttempt(gh, run, red, n - 1) : null;
   const failed = evidence(cur.verdict, cur.jobs, before?.verdict ?? null);
-  const annotations = new Map();
-  for (const f of failed.filter((f) => recordTests && f.shared && f.step)) {
-    const row = cur.verdict.legs.find((l) => l.key === f.key);
-    if (row?.id != null) {
-      if (!annotations.has(row.id)) annotations.set(row.id, await readJobAnnotations(gh, row.id));
-      f.tests = testIds(annotations.get(row.id), f.step);
-    }
-  }
   const previous = before ? evidence(before.verdict, before.jobs) : null;
   const range = await verifyRange(gh, readRange(green, red));
   const separateExecutions = failed.every(({ key }) => {
@@ -312,7 +387,25 @@ export async function assess({ gh, green, red, run, readRange = rangeOf, recordT
     return current?.id != null && earlier?.id != null && current.attempt === n && current.id !== earlier.id;
   });
   const attribution = attribute({ failed, previous: separateExecutions ? previous : null, attempt: n, range });
-
+  if (recordTests) {
+    const annotations = new Map();
+    const subtests = new Map();
+    await describeFailures(gh, repo, cur, failed, annotations, subtests);
+    if (before) {
+      const comparable = previous.filter((p) => failed.some((f) => f.key === p.key && f.tests?.length));
+      await describeFailures(gh, repo, before, comparable, annotations, subtests, true);
+      for (const f of failed) {
+        const prior = comparable.find((p) => p.key === f.key && p.step === f.step);
+        if (!prior) continue;
+        const currentPaths = subtests.get(f) ?? new Set();
+        const earlierPaths = subtests.get(prior) ?? new Set();
+        if (prior.repetitionUnknown || currentPaths.size !== earlierPaths.size ||
+            [...currentPaths].some((path) => !earlierPaths.has(path))) {
+          f.repetitionUnknown = true;
+        }
+      }
+    }
+  }
   return { run: run.id, attempt: n, failed, previous, range, attribution };
 }
 
@@ -358,7 +451,11 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
       : { sha, train: { state: "pending", run: run.id, status: run.status } };
     // A cancelled run alone is not a product incident, but cancellation must
     // not hide a product failure that already ran on this exact commit.
-    if (run.conclusion === "cancelled" && !record.train.failed?.some((failure) => failure.cls === "product")) continue;
+    const lost = record.train.state === "unverified" && record.train.failed?.some((failure) => failure.notRun);
+    if (lost || (run.conclusion === "cancelled" && !record.train.failed?.some((failure) => failure.cls === "product"))) {
+      if ([...runs.values()].some((r) => r.id > run.id) ||
+          !await interruptedHeadless(gh, run, cache.get(run.id + "#" + run.run_attempt))) continue;
+    }
     records.push(record);
   }
   const firstRed = records.findLast(isRed);
@@ -375,13 +472,14 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
     const fresh = await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 100);
     const newest = latestPerSha(fresh).get(p.rerunSha) ?? exact;
     const sameAttempt = (r) => r?.id === p.rerun && r.status === "completed" && r.run_attempt === p.rerunAttempt;
-    if (!sameAttempt(exact) || !sameAttempt(newest)) say({ deferred: p.rerun, why: "run " + p.rerun + " is no longer the newest completed run at " + p.rerunSha.slice(0, 12) });
+    const train = records.find((e) => e.sha === p.rerunSha).train;
+    const superseded = train.state === "unverified" && [...latestPerSha(fresh).values()].some((r) => r.id > p.rerun);
+    if (!sameAttempt(exact) || !sameAttempt(newest) || superseded) say({ deferred: p.rerun, why: "run " + p.rerun + " is no longer the newest completed run at " + p.rerunSha.slice(0, 12) });
     else {
       // Rerunning every failed job would also start hosted misses that a replacement already covered. Then rerun one failed leg
       // only; the others are not reproduced, so the attribution goes to the fixer. Not with MAC_POOL_INVENTORY off.
       const all = Array.from({ length: p.rerunAttempt }, (_, i) => cache.get(p.rerun + "#" + (i + 1)) ?? []).flat();
       const covered = switchOn && all.some((j) => replacementFor(all, j));
-      const train = records.find((e) => e.sha === p.rerunSha).train;
       // A failure outside every named check has the physical job's name as its key, not a leg's (#2555).
       const physical = (key) => all.filter((j) => j.name === key && j.runner_name && ["failure", "cancelled", "timed_out"].includes(j.conclusion)).at(-1)?.id;
       const target = covered ? train.failed.map((f) => train.legs.find((l) => l.key === f.key && l.id != null)?.id ?? physical(f.key)).find(Boolean) : null;
@@ -403,7 +501,7 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
     const prev = open.find((s) => s.fingerprint === p.incident.fingerprint);
     const carry = open.find((s) => s.red === p.incident.red && s.fingerprint !== p.incident.fingerprint);
     const run = runs.get(p.incident.red);
-    const assessed = await assess({ gh, green, red: p.incident.red, run, readRange, recordTests: true });
+    const assessed = await assess({ gh, green, red: p.incident.red, run, readRange, recordTests: true, repo });
     const { state, revert } = nextState({ incident: p.incident, assessed, prev, carry, revertOn, now: now() });
     const body = renderIncident(state, repo);
     let number = prev?.number;

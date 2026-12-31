@@ -7,8 +7,8 @@ export const teHardwareWords = {
     tour: 'Locked during the tour', help: 'Keyboard shortcuts are open', alerts: 'Reminders are open',
   },
   'zh-CN': {
-    emptySlot: '这个位置还没有订阅', onePage: '订阅只有一页，不用翻页', emptyModelSlot: '这个位置还没有型号', noMoreModels: '没有更多型号',
-    locked: '同意读取后才显示', noTiers: '这个型号没有可以比较的档位', noTier: '这个型号没有这一档',
+    emptySlot: '这个位置还没有订阅', onePage: '订阅只有一页，不用翻页', emptyModelSlot: '这个位置还没有模型', noMoreModels: '没有更多模型',
+    locked: '同意读取后才显示', noTiers: '这个模型没有可以比较的档位', noTier: '这个模型没有这一档',
     tour: '导览中，先不能操作', help: '按键说明已打开', alerts: '提醒已打开',
   },
 } as const;

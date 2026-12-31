@@ -41,7 +41,8 @@ async function openDeck(page, state) {
   const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw) || window.modelPlanCockpit.reject(), send(type, payload));
   const { data, detected } = deckClickFixture(state);
-  expect(await receive('load', { appearance: { ...appearance, theme: 'day', reduceMotion: true, teCanUpdate: true }, shell: { ...shell, range: 'today' } })).toBe(true);
+  const update = state === 'update' ? { teUpdateReminder: '00000000-0000-4000-8000-000000000123', teUpdateRead: false } : {};
+  expect(await receive('load', { appearance: { ...appearance, theme: 'day', reduceMotion: true, teCanUpdate: true, ...update }, shell: { ...shell, range: 'today' } })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await receive('display', { data })).toBe(true);
   expect(await receive('detected', { tools: detected })).toBe(true);
@@ -82,6 +83,9 @@ async function openDeck(page, state) {
     if (target === 'lcd') {
       const point = (await read()).targets.find(item => item.element === element);
       expect(point, element + ' is on the glass').toBeTruthy();
+      if (row.action === 'member') {
+        expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('[data-lead]')?.dataset.member, point)).toBeTruthy();
+      }
       await page.mouse.click(point.x, point.y);
       await page.mouse.move(0, 0);
     } else if (event === 'commit') await input([commit(target)]);

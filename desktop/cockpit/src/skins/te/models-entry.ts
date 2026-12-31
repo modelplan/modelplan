@@ -1,148 +1,77 @@
 // SPDX-License-Identifier: MIT
 // #2098: what the entry view of the Models page compares, and the verdict block under its chart.
-import type { WireCockpitData } from '../../../generated/wire.js';
-import { providerCatalogue } from '../../../generated/providers.js';
-import { displayEffort, shortModelName } from '../../../shared/runtime/model-display.js';
-import { hasHiddenMembers } from '../../members.js';
-import { memberModelList } from '../../plan-models.js';
-import type { CockpitRange } from '../../range.js';
+import { shortModelName } from '../../../shared/runtime/model-display.js';
+import { comparisonOf, type DisplayModel, type ModelFacts } from '../../display/model-facts.js';
+export * from '../../display/model-facts.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { effortMark } from './dot.js';
-import { fitName, escapeHTML as html } from './label.js';
-import { buildModelsComparison } from './models-comparison.js';
+import { fitName, nameHTML, unlistedNameHTML, escapeHTML as html } from './label.js';
+import { teWhereWords } from '../../strings/te/where.js';
 import { abilityChange, multiplier } from './overlays/comparison.js';
-import { publishedModelLookup, type ModelKey, type QuotaRow } from './quota.js';
+import type { ModelKey } from './quota.js';
 
 type Locale = keyof typeof teModelWords;
 
-export const tiers = ['low', 'medium', 'high', 'xhigh', 'max'];
-
-/** What the keys alone do not say about the current scope. */
-export type ModelFacts = {
-  /** One subscription is selected: its own models, or the levels of its only model. */
-  subscription?: boolean;
-  lastUsedAt?: ReadonlyMap<string, number>;
-  usedEfforts?: ReadonlyMap<string, ReadonlySet<string>>;
-  /** The knob is trying a level: the lit model's line shows. */
-  unfolded?: boolean;
-  /** No key is lit: the chart alone marks the model, whose point can still be pressed. */
-  chartOnly?: boolean;
-  /** #2887: the levels the knob can choose for the lit model, which the chart's levels preview when pressed. */
-  pressable?: readonly string[];
-  /** False when no local history was read for the scope: a model with no record is then not known to be unused. */
-  read?: boolean;
-  /** A press on Models would now give a 3D view: only then does the hint offer one. */
-  threeD?: boolean;
-};
-
-/** Whether local history was read for the subscriptions in scope, so that "not used" can be said of them. */
-export function historyRead(data: WireCockpitData | undefined, rows: readonly QuotaRow[]) {
-  const history = data?.history;
-  return history?.coverage === 'local-history' &&
-    history.subscriptions.some(binding => rows.some(row => row.id === binding.subscriptionRef));
+export function undrawnLine(missing: readonly DisplayModel[], keys: readonly DisplayModel[], locale: Locale) {
+  if (!missing.length) return '';
+  const names = missing.map((key, index) =>
+    `<span>${index ? ' · ' : ''}<button type="button" data-act="chart-model:${keys.indexOf(key)}">${html(key.fullName)}</button></span>`);
+  return `<div data-role="te-undrawn">${html(teModelWords[locale].notOnChart)} ${names.join('')}<button type="button" data-act="chart-more" hidden></button></div>`;
 }
 
-/**
- * #3217: one read tool does not tell the use of another's models. While a tool of the scope has no history read (no binding,
- * or it waits for permission), a model not seen used counts as unused only where a read tool offers it and no unread one does.
- */
-export function unreadUnknown(keys: readonly ModelKey[], data: WireCockpitData | undefined, rows: readonly QuotaRow[],
-  waiting: ReadonlySet<string>): readonly ModelKey[] {
-  if (!data || !historyRead(data, rows)) return keys;
-  const tools = new Set(rows.filter(row => !waiting.has(row.row.id) && historyRead(data, [row])).map(row => row.row.id));
-  if (!waiting.size && rows.every(row => tools.has(row.row.id))) return keys;
-  const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
-  const carriers = rows.flatMap(row => row.account?.subscriptionRef === row.id && verified.has(row.id) ? [{
-    read: tools.has(row.row.id),
-    makerIDs: providerCatalogue.providers.find(provider => provider.id === row.row.id)?.defaultMakers ?? [],
-    models: memberModelList(data, row.row.id, row.account.plan.id, row.account.subscriptionRef),
-  }] : []);
-  const developers = publishedModelLookup(data.details);
-  return keys.map(key => {
-    if (!key.unused || key.useUnknown) return key;
-    const developer = developers.get(key.model.id)?.developerId;
-    const offering = carriers.filter(carrier => carrier.models ? carrier.models.has(key.model.id) :
-      (carrier.makerIDs as readonly string[]).includes(developer ?? ''));
-    return offering.length && offering.every(carrier => carrier.read) ? key : { ...key, useUnknown: true };
+/** Fit the whole names after layout, including the room needed for the overflow button. */
+export function fitModelsHeader(top: HTMLElement) {
+  const lines = top.querySelectorAll<HTMLElement>('[data-role=te-undrawn], .te-earlier-scores');
+  if (!lines.length) return;
+  const title = top.querySelector<HTMLElement>('.te-screen-title')!;
+  // A long count can leave too little room for the legend next to the title and the open-mark note.
+  title.removeAttribute('data-wrap-legend');
+  // Give the legend its own line when the no-speed note and unscored count share the 3D title.
+  title.toggleAttribute('data-wrap-legend', title.scrollWidth > title.clientWidth || !!title.querySelector('[data-no-speed]'));
+  for (const line of lines) fitModelNames(line);
+}
+
+function fitModelNames(line: HTMLElement) {
+  const names = [...line.querySelectorAll<HTMLElement>('span')];
+  const more = line.querySelector<HTMLButtonElement>('[data-act=chart-more]')!;
+  more.hidden = true;
+  for (const name of names) name.hidden = false;
+  const fits = () => (more.hidden ? names[names.length - 1] : more).getBoundingClientRect().right <= line.getBoundingClientRect().right;
+  for (let i = names.length - 1; i >= 0 && !fits(); i--) {
+    names[i].hidden = true;
+    more.hidden = false;
+    more.textContent = '+' + (names.length - i);
+  }
+  more.disabled = more.hidden;
+  for (const name of names) name.querySelector('button')!.disabled = name.hidden;
+}
+
+/** No current point means no comparison. A successor uses the same action as pressing its chart label. */
+export function missingScore(key: DisplayModel, keys: readonly DisplayModel[], locale: Locale) {
+  const words = teModelWords[locale];
+  const next = keys.find(entry => entry.model.id === key.successorID);
+  const link = next ? `<p>${html(words.newerModel)} <button type="button" class="te-outline" data-act="chart-model:${keys.indexOf(next)}">${html(next.fullName)}</button></p>` : '';
+  const { earlier } = key;
+  const name = key.unlisted ? unlistedNameHTML(key.fullName, teWhereWords[locale].unlistedModel) :
+    nameHTML(key.fullName, 'span', 'te-compare-name');
+  const marker = key.unlisted ? `<p><small class="te-unlisted">${html(words.unlisted)}</small></p>` : '';
+  if (!earlier) return `<h2>${name}</h2>${marker}<p data-role="te-no-score">${html(words.noScoreYet)}</p>${link}`;
+  return `<h2>${name} · ${html(words.earlierScore)}</h2>
+    <p>${html(words.earlierBenchmark(earlier.asOf))}</p>
+    <p>${earlier.effort ? html(effortMark(earlier.effort)) + ' · ' : ''}${html(words.columns.ability)} ${earlier.ability} · ${html(words.columns.cost)} — · ${html(words.columns.speed)} —</p>
+    <p class="te-muted">${html(earlier.effort ? words.earlierLimits : words.earlierLimitsNoLevel)}</p>${link}`;
+}
+
+/** Keep earlier measurements off the current cost and speed axes, where a position would invent both values. */
+export function earlierMarks(keys: readonly DisplayModel[], locale: Locale) {
+  const words = teModelWords[locale];
+  const marks = keys.flatMap((key, index) => {
+    if (!key.earlier || key.unused || key.chartExcluded) return [];
+    const caption = html(key.fullName + ' · ' + words.earlierScore);
+    return [`<span><button type="button" data-act="chart-model:${index}" title="${caption}">
+      <svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.4 2.31"/></svg>${caption}</button></span>`];
   });
-}
-
-/**
- * When each model of the scope last ran, also before the selected range, and the levels it ran at inside it.
- * All with a hidden subscription reads the visible ones only: unbound records and Go's All scope include the hidden.
- */
-export function modelUsage(data: WireCockpitData | undefined, rows: readonly QuotaRow[], selected: boolean,
-  range: CockpitRange, now: number) {
-  const lastUsedAt = new Map<string, number>();
-  const usedEfforts = new Map<string, Set<string>>();
-  if (!data) return { lastUsedAt, usedEfforts };
-  const hidden = !selected && hasHiddenMembers(data);
-  const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
-  const refs = new Set(rows.flatMap(row =>
-    row.account?.subscriptionRef === row.id && verified.has(row.id) ? [row.id] : []));
-  const visible = (ref: string | null) => ref === null ? !selected && !hidden : refs.has(ref);
-  const today = new Date(now);
-  const daysBack = range === 'today' ? 0 : range === '7d' ? 6 : 29;
-  const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - daysBack).getTime();
-  const note = (model: string | null, effort: string | null, observedAt: string) => {
-    const at = Date.parse(observedAt);
-    if (!model || !(at <= now)) return;
-    lastUsedAt.set(model, Math.max(at, lastUsedAt.get(model) ?? at));
-    if (effort && at >= since) usedEfforts.set(model, (usedEfforts.get(model) ?? new Set<string>()).add(effort));
-  };
-  const usage = data.history?.coverage === 'local-history' ? data.history.usage : undefined;
-  const windows = [usage?.today, usage?.recent7d, usage?.recent30d];
-  for (const session of [...windows.flatMap(window => window?.sessions ?? []),
-    ...data.details?.recentSessions ?? [], ...data.details?.sessions ?? []]) {
-    if (visible(session.subscriptionRef) && !('modelApprox' in session && session.modelApprox)) {
-      note(session.model, session.effort, session.lastObservedAt);
-    }
-  }
-  for (const window of windows) {
-    for (const scope of window?.subscriptionProjects ?? []) {
-      if (refs.has(scope.subscriptionRef)) for (const model of scope.models ?? []) note(model.model, model.effort, model.lastObservedAt);
-    }
-    if (visible(null)) for (const model of window?.unboundModels ?? []) note(model.model, model.effort, model.lastObservedAt);
-  }
-  const comparisons = data.details?.effortComparisons;
-  const scope = selected ? [...refs][0] : hidden ? undefined : 'all';
-  for (const window of comparisons ? [comparisons.today, comparisons.recent7d, comparisons.recent30d] : []) {
-    const ranked = window.find(entry => entry.scope === scope);
-    for (const entry of [...ranked?.models ?? [], ...ranked?.liveModels ?? []]) {
-      if (entry.current) note(entry.model, entry.current.effort, entry.current.observedAt);
-    }
-  }
-  return { lastUsedAt, usedEfforts };
-}
-
-type Level = ModelKey['model']['efforts'][number];
-/** The one filter for what the chart can draw: its points and the reference tier its labels name. */
-export const plottable = (level: Level): level is Level & { ability: number; cost: number } =>
-  tiers.includes(level.effort) && level.ability !== null && level.cost !== null && level.cost > 0;
-
-/** The level a key's one point stands at; none when nothing published can place the model on the chart. */
-export const pointEffort = (key: ModelKey) =>
-  displayEffort(key.model.efforts.filter(plottable), key.model.recommended).effort?.effort;
-
-/** The used models the chart cannot draw: unlisted, or without a published score to place them by. */
-export const unscoredCount = (keys: readonly ModelKey[]) =>
-  keys.filter(key => !key.unused && !key.chartExcluded && !pointEffort(key)).length;
-
-/** The keys keep the order slice 1 expects: used in usage order, then each subscription's strongest ★, then the rest. */
-export function comparisonOf(keys: readonly ModelKey[], selectedModelId: string | undefined, showAll: boolean,
-  facts: ModelFacts = {}) {
-  const models = keys.filter(key => !key.chartExcluded).flatMap(key => {
-    const efforts = key.model.efforts.filter(plottable);
-    const recommended = pointEffort(key);
-    if (!recommended) return [];
-    const usedEfforts = new Set(facts.usedEfforts?.get(key.model.id));
-    if (key.current) usedEfforts.add(key.current);
-    return [{ model: { id: key.model.id, name: key.model.name, recommended, efforts }, used: !key.unused, extra: key.extra, useUnknown: key.useUnknown,
-      lastUsedAt: facts.lastUsedAt?.get(key.model.id), usedEfforts }];
-  });
-  const comparison = buildModelsComparison(models, { selectedModelId, showAll,
-    subscriptionModelIds: facts.subscription ? new Set(models.map(entry => entry.model.id)) : undefined });
-  return { ...comparison, models };
+  return marks.length ? `<div class="te-earlier-scores">${marks.join('')}<button type="button" data-act="chart-more" hidden></button></div>` : '';
 }
 
 /**
@@ -208,21 +137,34 @@ export function entryLower(keys: readonly ModelKey[], lit: ModelKey, showAll: bo
       html(other.modelId)}" role="group" aria-label="${html(reference)}">${titles}<span class="te-entry-names">${
       pairName('b', other.name, name)}${pairName('small', base.name, shortModelName(base.name, peers))}</span>${cells}</div>`;
   }
-  const table = (['cheapestStronger', 'strongestCheaper', 'fastest'] as const).slice(0, timed ? 3 : 2).flatMap((id, index) => {
+  // Each answer refers to the same point for a given model or level. Keep its first place in the table,
+  // and use the first nearest answer only when the point won no category.
+  const grouped = new Map<Row['point'], { id: keyof typeof rows; row: Row; index: number }[]>();
+  for (const [index, id] of (['cheapestStronger', 'strongestCheaper', 'fastest'] as const).entries()) {
     const row = rows[id];
-    if (!row) return [];
+    if (!row) continue;
+    const group = grouped.get(row.point) ?? [];
+    group.push({ id, row, index });
+    grouped.set(row.point, group);
+  }
+  const table = [...grouped.values()].map(group => {
+    const qualified = group.filter(answer => !answer.row.nearest);
+    const reasons = qualified.length ? qualified : [group[0]!];
+    const { id, row } = reasons[0]!;
     const { modelId, name, effort, used } = row.point;
-    const why = row.nearest ? words.nearest : words.reasons[index]!;
     const full = name + ' ' + spokenTier(modelId, effort);
     // One model's levels are told apart by their level alone.
     const who = levels ? `<i class="te-answer-tier">${tier(modelId, effort)}</i>` : `<span class="te-name" data-name="${html(shortModelName(name, peers))}">${html(shortModelName(name, peers))}</span>`;
     const values = figures(row);
-    const spoken = [words.answers[index], full, ...values.map((value, column) => columns[column] + ' ' + value),
+    const spoken = [...reasons.map(answer => words.answers[answer.index]), full, ...values.map((value, column) => columns[column] + ' ' + value),
       ...used ? [words.used] : facts.read === false || keys.find(key => key.model.id === modelId)!.useUnknown ? [] : [words.unused]].join(' · ');
-    return [`<div class="te-entry-row" data-role="te-answer" data-answer="${id}" data-model-id="${html(modelId)}"${row.nearest ? ' data-nearest="true"' : ''} role="group" aria-label="${html(spoken)}">
-      <b class="te-entry-name" title="${html(full)}">${who}</b>${values.map((value, column) => column === index ?
-        `<span class="te-entry-figure" data-deciding="true"><strong data-role="te-answer-gain">${value}</strong><em data-role="te-answer-why">${why}</em></span>` :
-        `<span class="te-entry-figure"><strong>${value}</strong></span>`).join('')}</div>`];
+    return `<div class="te-entry-row" data-role="te-answer" data-answer="${id}" data-model-id="${html(modelId)}"${row.nearest ? ' data-nearest="true"' : ''} role="group" aria-label="${html(spoken)}">
+      <b class="te-entry-name" title="${html(full)}">${who}</b>${values.map((value, column) => {
+        const reason = reasons.find(answer => answer.index === column);
+        if (!reason) return `<span class="te-entry-figure"><strong>${value}</strong></span>`;
+        const why = row.nearest ? words.nearest : words.reasons[column]!;
+        return `<span class="te-entry-figure" data-deciding="true"><strong data-role="te-answer-gain">${value}</strong><em data-role="te-answer-why" data-column="${column}">${why}</em></span>`;
+      }).join('')}</div>`;
   }).join('');
   const said = (beyondPlans ? words.planVerdict[verdict as keyof typeof words.planVerdict] : undefined) ??
     (levels ? words.levelVerdict : words.verdict)[verdict as keyof typeof words.verdict];
@@ -281,14 +223,17 @@ export function fitEntry(lower: HTMLElement) {
   for (const bar of lower.querySelectorAll<HTMLElement>('[data-width]')) bar.style.width = bar.dataset.width + 'px';
   for (const why of lower.querySelectorAll<HTMLElement>('[data-role=te-answer-why]')) {
     const row = why.closest<HTMLElement>('.te-entry-row')!;
-    const [ability, cost] = row.querySelectorAll<HTMLElement>('.te-entry-figure');
-    // "cheapest" is what names its row: with no room beside the ability it stands beside that row's cost.
-    const cells = [row.querySelector<HTMLElement>('[data-deciding]')!,
-      ...row.dataset.answer === 'cheapestStronger' && !row.dataset.nearest && ability && cost ? [cost] : []];
+    const figures = row.querySelectorAll<HTMLElement>('.te-entry-figure');
+    const column = Number(why.dataset.column);
+    const cells = [figures[column]!];
+    // The cheapest stronger label can move to the cost if that figure has no reason of its own.
+    const cost = figures[1];
+    if (column === 0 && !row.dataset.nearest && cost && !cost.hasAttribute('data-deciding')) cells.push(cost);
     why.hidden = false;
+    why.style.whiteSpace = 'nowrap';
     why.hidden = !cells.some(cell => {
       cell.append(why);
-      return cell.scrollWidth <= cell.clientWidth;
+      return why.getBoundingClientRect().right <= cell.getBoundingClientRect().right;
     });
   }
 }

@@ -22,7 +22,11 @@ import (
 const someoneElse = "fedcba9876543210"
 
 func hiding(cache string, ids ...string) context.Context {
-	return WithHiddenAccounts(context.Background(), cache, func(id string) bool { return slices.Contains(ids, id) })
+	hidden := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		hidden[id] = true
+	}
+	return WithHiddenAccounts(context.Background(), cache, func() map[string]bool { return hidden })
 }
 
 // recordRequests notes the path of every request the readers send from now on. answer nil keeps the
@@ -275,6 +279,53 @@ func TestCodexSignInWithoutAnEmailIsNotReadWhileOneIsHidden(t *testing.T) {
 	}
 }
 
+func TestHiddenNativeIdentityOffSkipsKeyFile(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("MODELPLAN_IDENTITY", "off")
+	decideZaiKeyScope(t, true)
+	p := nativePaths(t)
+	// A read of this file fails closed. The fixed member id needs no key.
+	if err := os.MkdirAll(ManualKeyPath(p.Cache), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	x := Selection{Provider: "zai"}
+	ctx := hiding(p.Cache, x.Provider+"#"+string(rows.RouteAPIKeyAPI))
+	e, _, hidden, _ := hiddenNative(ctx, p, x, consent.Capture().Fence())
+	if !hidden || !e.Withheld || e.SubscriptionRef != "" {
+		t.Fatal("the hidden member id must suffice even when the key file is unreadable")
+	}
+}
+
+func TestHiddenNativeDeniedKeySkipsReferenceLookup(t *testing.T) {
+	for _, provider := range []string{"zai", "opencodego", "deepseek"} {
+		t.Run(provider, func(t *testing.T) {
+			isolateHome(t)
+			t.Setenv("MODELPLAN_IDENTITY", "on")
+			p := nativePaths(t)
+			x := Selection{Provider: provider}
+			if err := SetManualKey(p.Cache, provider, "synthetic-key", ""); err != nil {
+				t.Fatal(err)
+			}
+			ref := assignSubscription(p.Cache, nativeIdentityBasis(x), "synthetic-key", time.Now())
+			if ref == "" {
+				t.Fatal("missing fixture reference")
+			}
+			switch provider {
+			case "zai":
+				decideZaiKeyScope(t, false)
+			case "opencodego":
+				d529Set(t, []string{consent.ScopeOpenCodeGoAccountUsageOpenCodeStore}, []string{consent.ScopeOpenCodeGoAccountUsageAPIKey})
+			case "deepseek":
+				productionConsent(t, provider, false)
+			}
+			e, _, hidden, _ := hiddenNative(hiding(p.Cache, ref), p, x, consent.Capture().Fence())
+			if hidden || e.SubscriptionRef != "" {
+				t.Fatal("the denied file key was matched to its reference")
+			}
+		})
+	}
+}
+
 func TestHiddenKeyAccountSendsNothing(t *testing.T) {
 	refuse := readerFixtureRoundTripper(func(*http.Request) (*http.Response, error) { return nil, errors.New("synthetic") })
 	for provider, basis := range map[string]string{"zai": "api-key:zai", "minimax": "api-key:minimax:international",
@@ -282,9 +333,9 @@ func TestHiddenKeyAccountSendsNothing(t *testing.T) {
 		t.Run(provider, func(t *testing.T) {
 			isolateHome(t)
 			t.Setenv("MODELPLAN_READERS", "")
-			t.Setenv(nativeReaders[provider].KeyEnv, "synthetic-key")
+			t.Setenv(nativeFor(provider).KeyEnv, "synthetic-key")
 			p := nativePaths(t)
-			source := QuotaSource{Provider: provider, Backend: BackendNative, Enabled: true, Region: nativeReaders[provider].Regions[0]}
+			source := QuotaSource{Provider: provider, Backend: BackendNative, Enabled: true, Region: nativeFor(provider).Regions[0]}
 			if err := SetConnection(p.ConnectionsFile, source); err != nil {
 				t.Fatal(err)
 			}
@@ -322,14 +373,14 @@ func TestHiddenKeychainKeySendsNothing(t *testing.T) {
 		t.Run(c.provider, func(t *testing.T) {
 			isolateHome(t)
 			t.Setenv("MODELPLAN_READERS", "")
-			t.Setenv(nativeReaders[c.provider].KeyEnv, "")
+			t.Setenv(nativeFor(c.provider).KeyEnv, "")
 			ks := &keyServer{body: c.body}
 			useClient(t, ks.serve(t), c.host)
 			p := nativePaths(t)
 			if err := KeepManualKeyInKeychain(p.Cache, c.provider, c.region); err != nil {
 				t.Fatal(err)
 			}
-			if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: c.provider, Backend: BackendNative, Enabled: true, Region: nativeReaders[c.provider].Regions[0]}); err != nil {
+			if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: c.provider, Backend: BackendNative, Enabled: true, Region: nativeFor(c.provider).Regions[0]}); err != nil {
 				t.Fatal(err)
 			}
 			productionConsent(t, c.provider, true)
@@ -417,12 +468,11 @@ func TestHiddenToolWithoutAnAccountNameIsNotRead(t *testing.T) {
 			}
 			productionConsent(t, provider, true)
 			at := time.Now().UTC()
-			reader := *nativeReaders[provider]
-			old, reads := nativeReaders[provider], 0
+			reader := *nativeFor(provider)
+			reads := 0
 			answer := codexbarEntry{Status: "error", ErrorCode: "network", ObservedAt: at}
 			reader.Collect = func(context.Context, *http.Client, string, time.Time) codexbarEntry { reads++; return answer }
-			nativeReaders[provider] = &reader
-			t.Cleanup(func() { nativeReaders[provider] = old })
+			installFixtureReader(t, provider, &reader)
 			if err := RefreshNativeProviders(hiding(p.Cache, provider+"#runtime_rpc"), p, at, []string{provider}); err != nil {
 				t.Fatal(err)
 			}
@@ -435,6 +485,34 @@ func TestHiddenToolWithoutAnAccountNameIsNotRead(t *testing.T) {
 				t.Fatal("a shown tool is not read at once")
 			}
 		})
+	}
+}
+
+func TestKiroHiddenDuringInitializeSendsNoUsageRequest(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("MODELPLAN_READERS", "")
+	bin, log := fakeKiro(t, kiroUsage)
+	t.Setenv("MODELPLAN_KIRO", bin)
+	p := nativePaths(t)
+	if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "kiro", Backend: BackendNative, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	productionConsent(t, "kiro", true)
+	// The fake records initialize before answering it. From then on the app hides Kiro.
+	ctx := WithHiddenAccounts(context.Background(), p.Cache, func() map[string]bool {
+		calls, _ := os.ReadFile(log)
+		return map[string]bool{"kiro#runtime_rpc": bytes.Contains(calls, []byte("\ninitialize\n"))}
+	})
+	at := time.Now().UTC()
+	if err := RefreshNativeProviders(ctx, p, at, []string{"kiro"}); err != nil {
+		t.Fatal(err)
+	}
+	if calls := kiroCalls(t, log); len(calls) != 2 || calls[1] != "initialize" {
+		t.Fatalf("expected only initialize, got %v", calls)
+	}
+	onlyNamed(t, shownInput(p, "kiro", at), "")
+	if !readerAttemptDue(p.Cache, "kiro", at) {
+		t.Fatal("the handshake alone should not delay the next usage read")
 	}
 }
 

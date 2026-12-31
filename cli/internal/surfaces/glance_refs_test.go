@@ -24,12 +24,14 @@ const glanceRefsFile = "../../../desktop/tests/shared/glance-scenes.json"
 // that brings it.
 type glanceRef struct {
 	ID    string         `json:"id"`
-	Scene string         `json:"scene"`
+	Scene sceneNames     `json:"scene"`
 	Gaps  map[string]int `json:"gaps,omitempty"`
 }
 
-// glanceFact is one thing a row needs from the display object of its scene.
-type glanceFact struct {
+type glanceFact = sceneFact
+
+// A sceneFact is one condition or visible fact the row requires in each scene.
+type sceneFact struct {
 	name  string
 	holds func(scene) bool
 }
@@ -75,12 +77,24 @@ func glanceRowIDs(t *testing.T) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var table []struct{ ID string }
+	var table []struct {
+		ID    string
+		Scene sceneNames
+	}
 	if err := json.Unmarshal(raw, &table); err != nil {
 		t.Fatal(err)
 	}
 	out := []string{}
+	refs := readGlanceRefs(t)
 	for _, row := range table {
+		if len(row.Scene) == 0 || !slices.ContainsFunc(refs, func(r glanceRef) bool {
+			if r.ID != row.ID || !slices.Equal(r.Scene, row.Scene) {
+				return false
+			}
+			return r.ID != "tight-announced-reset" || (slices.Equal(r.Scene, sceneNames{"tight_announced"}) && len(r.Gaps) == 0)
+		}) {
+			t.Errorf("%s: table scene %q does not match the shared reference", row.ID, row.Scene)
+		}
 		out = append(out, row.ID)
 	}
 	return out
@@ -149,11 +163,45 @@ func wholeCell(t *testing.T, id string) rows.Text {
 	return rows.Text{}
 }
 
+func glanceSubscriptions(s scene) []wire.SurfaceRow {
+	return slices.DeleteFunc(slices.Clone(s.Surfaces.Glance.Rows), func(r wire.SurfaceRow) bool { return r.Kind != wire.SurfaceRowSubscription })
+}
+
+func glanceRowFact(name string, holds func(wire.SurfaceRow) bool) glanceFact {
+	return glanceFact{name, func(s scene) bool { return slices.ContainsFunc(glanceSubscriptions(s), holds) }}
+}
+
+func glanceCells(r wire.SurfaceRow) []wire.SurfaceCell {
+	out := []wire.SurfaceCell{}
+	for _, c := range []*wire.SurfaceCell{r.Short, r.Long} {
+		if c != nil {
+			out = append(out, *c)
+		}
+	}
+	return out
+}
+
+func glanceCellFact(name string, holds func(wire.SurfaceCell) bool) glanceFact {
+	return glanceRowFact(name, func(r wire.SurfaceRow) bool { return slices.ContainsFunc(glanceCells(r), holds) })
+}
+
+func currentGlanceFacts(reset rows.Text) []glanceFact {
+	return []glanceFact{
+		glanceRowFact("a white main number beside a grey one", func(r wire.SurfaceRow) bool {
+			c := glanceCells(r)
+			return len(c) == 2 && (c[0].Emphasis == wire.SurfaceEmphasisValue) != (c[1].Emphasis == wire.SurfaceEmphasisValue)
+		}),
+		glanceCellFact("a bar with its time needle and the time to the reset", func(c wire.SurfaceCell) bool {
+			return c.Bar != nil && c.Bar.Needle != nil && reads(c.Detail, reset)
+		}),
+	}
+}
+
 // glanceFacts lists what each row of the table needs. Words are read from the table.
 func glanceFacts(t *testing.T) map[string][]glanceFact {
 	t.Helper()
 	words := func(id, field string, values ...string) []rows.Text { return tableFacts(t, id, field, values...) }
-	when := []string{"五 15:30", "{t}", "Fri 15:30", "{t}", "四 12:42", "{t}", "Thu 12:42", "{t}", "五 20:42", "{t}", "Fri 20:42", "{t}"}
+	when := []string{"周五 15:30", "{t}", "Fri 15:30", "{t}", "周四 12:42", "{t}", "Thu 12:42", "{t}", "周五 20:42", "{t}", "Fri 20:42", "{t}"}
 	fact := func(name string, holds func(scene) bool) glanceFact { return glanceFact{name, holds} }
 	glance := func(s scene) wire.Surface { return s.Surfaces.Glance }
 	said := func(name string, want rows.Text) glanceFact {
@@ -169,27 +217,11 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			return slices.ContainsFunc(want, func(w rows.Text) bool { return reads(line(glance(s)), w) })
 		})
 	}
-	listed := func(s scene) []wire.SurfaceRow {
-		return slices.DeleteFunc(slices.Clone(glance(s).Rows), func(r wire.SurfaceRow) bool { return r.Kind != wire.SurfaceRowSubscription })
-	}
-	anyRow := func(name string, holds func(wire.SurfaceRow) bool) glanceFact {
-		return fact(name, func(s scene) bool { return slices.ContainsFunc(listed(s), holds) })
-	}
+	listed, anyRow := glanceSubscriptions, glanceRowFact
 	rowOf := func(s scene, tool string) bool {
 		return slices.ContainsFunc(glance(s).Rows, func(r wire.SurfaceRow) bool { return r.RowID == tool })
 	}
-	cells := func(r wire.SurfaceRow) []wire.SurfaceCell {
-		out := []wire.SurfaceCell{}
-		for _, c := range []*wire.SurfaceCell{r.Short, r.Long} {
-			if c != nil {
-				out = append(out, *c)
-			}
-		}
-		return out
-	}
-	anyCell := func(name string, holds func(wire.SurfaceCell) bool) glanceFact {
-		return anyRow(name, func(r wire.SurfaceRow) bool { return slices.ContainsFunc(cells(r), holds) })
-	}
+	cells, anyCell := glanceCells, glanceCellFact
 	columns := func(short, long rows.Text) glanceFact {
 		return fact("the column titles", func(s scene) bool {
 			c := glance(s).Columns
@@ -236,6 +268,8 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 	months, mixed := words("monthly-column-only", ""), words("second-column-mixed", "")
 	old, keptDense := words("old", "")[0], words("kept-dense-old", "")[0]
 	failedKept, failedTip := words("failed-reading-no-action", "")[0], words("failed-reading-no-action", "tooltip")[0]
+	earlier := words("failed-reading-earlier-day", "")[0]
+	earlierTip := words("failed-reading-earlier-day", "tooltip")[0]
 	mustAct := text(strings.TrimPrefix(words("failed-reading-user-must-act", "")[0].ZH, "? "),
 		strings.TrimPrefix(words("failed-reading-user-must-act", "")[0].EN, "? "))
 	lost := words("failed-no-valid-reading-must-act", "", "12/18", "{t}")
@@ -251,17 +285,24 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 	longName := func(t rows.Text) rows.Text { return text("{name} "+t.ZH, "{name} "+t.EN) }
 	hidden, someHidden := words("all-hidden", ""), words("some-hidden-rest-empty", "")
 	noTool, readersOff, reading := words("no-tool", ""), words("readers-off", ""), words("reading", "")
-	addRow := func(name string, want rows.Text, get func(wire.SurfaceRow) rows.Text) glanceFact {
+	link := func(kind wire.SurfaceRowKind, name string, want rows.Text, get func(wire.SurfaceRow) rows.Text) glanceFact {
 		return fact(name, func(s scene) bool {
 			g := glance(s)
-			return len(g.Rows) == 1 && g.Rows[0].Kind == wire.SurfaceRowAdd && get(g.Rows[0]) == want
+			return len(g.Rows) == 1 && g.Rows[0].Kind == kind && get(g.Rows[0]) == want
 		})
+	}
+	addRow := func(name string, want rows.Text, get func(wire.SurfaceRow) rows.Text) glanceFact {
+		return link(wire.SurfaceRowAdd, name, want, get)
 	}
 	legend := words("peak-known-one", "", "工作日 10–18", "{t}", "weekdays 10–18", "{t}")[0]
 
 	return map[string][]glanceFact{
 		// The key and its word are the face's own.
 		"top-key-full-panel": {fact("an open Glance", func(s scene) bool { return len(listed(s)) > 0 })},
+		"glance-counted-used": {
+			fact("percentages count what is used", func(s scene) bool { return s.Basis == wire.SurfaceBasisUsed }),
+			glanceCellFact("a percentage with a bar", func(c wire.SurfaceCell) bool { return c.Unit.EN == "%" && c.Bar != nil }),
+		},
 		"top-key-alerts": {fact("the alerts and their count", func(s scene) bool {
 			return slices.ContainsFunc(glanceTexts(glance(s)), func(got rows.Text) bool {
 				for _, w := range words("top-key-alerts", "") {
@@ -326,7 +367,7 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 		},
 		"lanes-rest": {
 			fact("three lanes", func(s scene) bool { return len(stripLanes(s)) == 3 }),
-			fact("one of the three lines about the rest", func(s scene) bool {
+			fact("a line about the rest", func(s scene) bool {
 				line := glance(s).LanesRest
 				return line != nil && slices.ContainsFunc(rest, func(w rows.Text) bool { return reads(*line, w) })
 			}),
@@ -346,15 +387,7 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			})
 			return counted && !slices.ContainsFunc(glanceTexts(glance(s)), func(got rows.Text) bool { return strings.Contains(got.EN, "MCP") })
 		})},
-		"current": {
-			anyRow("a white main number beside a grey one", func(r wire.SurfaceRow) bool {
-				c := cells(r)
-				return len(c) == 2 && (c[0].Emphasis == wire.SurfaceEmphasisValue) != (c[1].Emphasis == wire.SurfaceEmphasisValue)
-			}),
-			anyCell("a bar with its time needle and the time to the reset", func(c wire.SurfaceCell) bool {
-				return c.Bar != nil && c.Bar.Needle != nil && reads(c.Detail, words("current", "")[0])
-			}),
-		},
+		"current": currentGlanceFacts(words("current", "")[0]),
 		"old": {anyRow("a grey row with its age in the place of the plan, no \"!\" and no lane times", func(r wire.SurfaceRow) bool {
 			return (reads(r.Plan, choice(old, 0)) || reads(r.Plan, choice(old, 1))) && r.Emphasis == wire.SurfaceEmphasisNone &&
 				r.Mark == wire.SurfaceMarkNone && r.Lane != nil && !slices.ContainsFunc(r.Lane.Bands, func(b wire.SurfaceBand) bool { return b.Time != nil })
@@ -368,10 +401,26 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			}),
 			said("the full cause sentence", failedTip),
 		},
+		"failed-reading-earlier-day": {
+			anyRow("the earlier date beside the last-read label", func(r wire.SurfaceRow) bool {
+				return r.Plan == earlier
+			}),
+			anyRow("the full timestamp in the tooltip", func(r wire.SurfaceRow) bool {
+				return r.Tooltip != nil && *r.Tooltip == earlierTip
+			}),
+			anyRow("the reset time without a warning", func(r wire.SurfaceRow) bool {
+				return r.Plan != (rows.Text{}) && r.Mark == wire.SurfaceMarkNone && slices.ContainsFunc(cells(r), func(c wire.SurfaceCell) bool {
+					return c.Detail != (rows.Text{}) && c.Mark != wire.SurfaceMarkWarning
+				})
+			}),
+		},
 		"failed-reading-user-must-act": {
 			anyRow("the kept numbers, grey", func(r wire.SurfaceRow) bool { return len(cells(r)) > 0 && r.Emphasis == wire.SurfaceEmphasisNone }),
 			anyRow("the \"?\" mark", func(r wire.SurfaceRow) bool { return r.Mark == wire.SurfaceMarkQuestion && len(cells(r)) > 0 }),
-			said("the cause", mustAct),
+			anyRow("the cause beside the kept figures", func(r wire.SurfaceRow) bool {
+				return r.Mark == wire.SurfaceMarkQuestion && r.Plan == mustAct && r.Unit == same("%") && r.Value != (rows.Text{}) &&
+					r.Tooltip != nil && strings.Contains(r.Tooltip.EN, "last ok") && strings.Contains(r.Spoken.EN, "last ok") && strings.Contains(r.Spoken.EN, mustAct.EN)
+			}),
 		},
 		"failed-no-valid-reading-must-act": {
 			anyRow("a row with \"?\" and the cause", func(r wire.SurfaceRow) bool {
@@ -398,6 +447,7 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			}),
 		},
 		"some-unreadable-rest-last": {conclusion(words("some-unreadable-rest-last", "")[0])},
+		"one-readable-rest-last":    {conclusion(wholeCell(t, "one-readable-rest-last"))},
 		"conclusion-calm":           {conclusion(pace(choice(calm, 0)), choice(calm, 1))},
 		"conclusion-run-out": {
 			conclusion(words("conclusion-run-out", "", when...)[0]),
@@ -425,7 +475,9 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			anyRow("a pay-as-you-go row without bars or a lane", func(r wire.SurfaceRow) bool {
 				return walletRow(r) && r.Bar == nil && len(cells(r)) == 0 && r.Lane == nil
 			}),
-			said("today's spend", choice(api, 0)),
+			anyRow("today's spend", func(r wire.SurfaceRow) bool {
+				return walletRow(r) && r.Value == same("$3.40") && reads(joined(" ", r.Value, r.Detail), choice(api, 0)) && r.Tooltip != nil && *r.Tooltip == choice(api, 1)
+			}),
 		},
 		"paid-use-overage": {
 			anyCell("the overage cell", func(c wire.SurfaceCell) bool { return c.Detail == words("paid-use-overage", "")[0] }),
@@ -437,6 +489,7 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			}),
 			said("the full label", words("prepaid-balance", "tooltip")[0]),
 		},
+		"tight-announced-reset": {conclusion(words("tight-announced-reset", "")[0])},
 		"announced-reset": {
 			fact("a mark on the lane", func(s scene) bool {
 				return slices.ContainsFunc(listed(s), func(r wire.SurfaceRow) bool { return r.Lane != nil && len(r.Lane.Announced) > 0 }) &&
@@ -444,7 +497,16 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			}),
 			conclusion(longName(announced)),
 		},
-		"confirmed-reset": {said("the confirmed line", confirmed)},
+		"confirmed-reset": {
+			conclusion(longName(confirmed)),
+			fact("the newest confirmation's subscription opens on the Deck", func(s scene) bool {
+				subject := glance(s).Subject
+				return subject != nil && subject.MemberID != "" && reads(subject.Rest, text(" "+confirmed.ZH, " "+confirmed.EN)) &&
+					slices.ContainsFunc(listed(s), func(r wire.SurfaceRow) bool {
+						return r.RowID == "codex" && subject.MemberID == r.MemberID && subject.Name == r.Name
+					})
+			}),
+		},
 		"strip": {
 			fact("\"now\" and a tick for each day", func(s scene) bool {
 				g := glance(s)
@@ -473,9 +535,12 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			return len(s.Hidden) == 1 && len(listed(s)) == 1 && !rowOf(s, "claude") &&
 				!slices.ContainsFunc(glanceTexts(glance(s)), func(got rows.Text) bool { return strings.Contains(got.EN, "Claude") })
 		})},
-		"all-hidden":                            {said("the all-hidden words", hidden[0]), said("the way to restore one", hidden[1]), noStrip},
-		"some-hidden-rest-empty":                {said("the nothing-to-show words", someHidden[0]), said("the hidden words", someHidden[1]), noRows, noStrip},
-		"nothing-readable-none-has-information": {said("the nothing-to-show words", words("nothing-readable-none-has-information", "")[0]), noRows},
+		"all-hidden":             {said("the all-hidden words", hidden[0]), said("the way to restore one", hidden[1]), noStrip, noRows, link(wire.SurfaceRowSubscriptions, "the restore action", hidden[1], func(r wire.SurfaceRow) rows.Text { return r.Name })},
+		"some-hidden-rest-empty": {said("the nothing-to-show words", someHidden[0]), said("the hidden words", someHidden[1]), noRows, noStrip, link(wire.SurfaceRowSubscriptions, "the subscriptions action", someHidden[1], func(r wire.SurfaceRow) rows.Text { return r.Name })},
+		"nothing-readable-none-has-information": {
+			said("the nothing-to-show words", words("nothing-readable-none-has-information", "")[0]), noRows, noStrip,
+			link(wire.SurfaceRowSubscriptions, "the action opens Subscriptions", text("订阅管理", "Subscriptions"), func(r wire.SurfaceRow) rows.Text { return r.Name }),
+		},
 		"no-tool": {
 			addRow("the way to add a tool", noTool[0], func(r wire.SurfaceRow) rows.Text { return r.Name }),
 			addRow("that none was found", noTool[1], func(r wire.SurfaceRow) rows.Text { return r.Plan }),
@@ -517,48 +582,122 @@ func glanceProblems(table []string, refs []glanceRef, scenes map[string]scene, f
 	}
 	for _, id := range table {
 		i := slices.IndexFunc(refs, func(r glanceRef) bool { return r.ID == id })
-		if marks.sceneless[id] && (i < 0 || len(facts[id]) == 0) {
-			continue
-		}
-		if i < 0 {
+		if i < 0 || len(refs[i].Scene) == 0 {
 			add("%s: names no scene", id)
 			continue
 		}
-		s, known := scenes[refs[i].Scene]
-		if !known {
-			add("%s: no scene %q", id, refs[i].Scene)
+		ref := refs[i]
+		out = append(out, sceneProblems(id, ref.Scene, scenes, facts[id], ref.Gaps, marks.differs[id])...)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// togetherRow is the one row that several scenes show together: each of them holds one of its spoken states.
+const togetherRow = "a11y-cell-states"
+
+// Each named scene must show the whole row, except those of togetherRow. Gaps and engine marks apply to each scene
+// separately.
+func sceneProblems(id string, names sceneNames, scenes map[string]scene, facts []sceneFact, gaps map[string]int, differs bool) []string {
+	var out []string
+	add := func(format string, a ...any) { out = append(out, fmt.Sprintf(format, a...)) }
+	if len(facts) == 0 {
+		add("%s: nobody has said what this row needs", id)
+	}
+	for name := range gaps {
+		if !slices.ContainsFunc(facts, func(f sceneFact) bool { return f.name == name }) {
+			add("%s: the gap %q is no fact of this row", id, name)
+		}
+	}
+	shown := []scene{}
+	for i, name := range names {
+		if slices.Contains(names[:i], name) {
+			add("%s: scene %q named twice", id, name)
 			continue
 		}
-		if len(facts[id]) == 0 {
-			add("%s: nobody has said what this row needs", id)
+		if s, known := scenes[name]; known {
+			shown = append(shown, s)
+		} else {
+			add("%s: no scene %q", id, name)
 		}
-		named := map[string]bool{}
-		met := len(facts[id]) > 0
-		for _, f := range facts[id] {
-			named[f.name] = true
-			met = met && f.holds(s)
-			switch issue, recorded := refs[i].Gaps[f.name]; {
-			case !f.holds(s) && !recorded:
-				if !marks.differs[id] {
-					add("%s: scene %s lacks %s", id, s.Name, f.name)
-				}
-			case recorded && f.holds(s):
-				add("%s: scene %s has %s: remove the gap", id, s.Name, f.name)
+	}
+	// Each view is a set of scenes that has to show the whole row: every scene by itself.
+	views := [][]scene{}
+	for _, s := range shown {
+		views = append(views, []scene{s})
+	}
+	// The one exception: the scenes of togetherRow show the row together, and each has to supply a part of it.
+	if id == togetherRow && len(shown) > 1 {
+		for _, s := range shown {
+			if !slices.ContainsFunc(facts, func(f sceneFact) bool { return f.holds(s) }) {
+				add("%s: scene %s supplies no fact", id, s.Name)
+			}
+		}
+		views = [][]scene{shown}
+	}
+	for _, view := range views {
+		in := []string{}
+		for _, s := range view {
+			in = append(in, s.Name)
+		}
+		where := strings.Join(in, ", ")
+		met := len(facts) > 0
+		for _, f := range facts {
+			there := slices.ContainsFunc(view, f.holds)
+			met = met && there
+			switch issue, recorded := gaps[f.name]; {
+			case !there && !recorded:
+				add("%s: scene %s lacks %s", id, where, f.name)
+			case there && recorded:
+				add("%s: scene %s has %s: remove the gap", id, where, f.name)
 			case recorded && issue <= 0:
 				add("%s: the gap %s names no issue", id, f.name)
 			}
 		}
-		for name := range refs[i].Gaps {
-			if !named[name] {
-				add("%s: the gap %q is no fact of this row", id, name)
-			}
-		}
-		if marks.differs[id] && met {
-			add("%s: scene %s holds the row: delete the mark ([differs: engine] in its code_differs)", id, s.Name)
+		if differs && met {
+			add("%s: scene %s holds the row: delete the mark ([differs: engine] in its code_differs)", id, where)
 		}
 	}
-	slices.Sort(out)
 	return out
+}
+
+func TestGlanceCountedUsedHeader(t *testing.T) {
+	const id = "glance-counted-used"
+	refs := readGlanceRefs(t)
+	index := slices.IndexFunc(refs, func(ref glanceRef) bool { return ref.ID == id })
+	if index < 0 {
+		t.Fatalf("no scene reference for %s", id)
+	}
+	check := func(label rows.Text, scenes sceneNames) error {
+		if label.ZH != "已用比例" || label.EN != "% used" {
+			return fmt.Errorf("%s: got zh %q and en %q, want 已用比例 and %% used", id, label.ZH, label.EN)
+		}
+		if !slices.Equal(scenes, sceneNames{"counted_used"}) {
+			return fmt.Errorf("%s: got scenes %q, want counted_used", id, scenes)
+		}
+		return nil
+	}
+	label, scenes := wholeCell(t, id), refs[index].Scene
+	if err := check(label, scenes); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []struct {
+		name   string
+		label  rows.Text
+		scenes sceneNames
+	}{
+		{"wrong Chinese", text("剩余比例", label.EN), scenes},
+		{"wrong English", text(label.ZH, "% left"), scenes},
+		{"wrong scene", label, sceneNames{"normal"}},
+	} {
+		t.Run(bad.name, func(t *testing.T) {
+			err := check(bad.label, bad.scenes)
+			if err == nil {
+				t.Fatal("accepted a mismatched header or scene")
+			}
+			t.Log(err)
+		})
+	}
 }
 
 func TestEveryGlanceRowNamesASceneThatHoldsIt(t *testing.T) {
@@ -585,17 +724,21 @@ func TestTheGlanceSceneCheckRefuses(t *testing.T) {
 		},
 			"new-state: names no scene"},
 		"a scene that does not exist": {func(table []string, refs []glanceRef) ([]string, []glanceRef) {
-			at(refs, "current").Scene = "nowhere"
+			at(refs, "current").Scene = sceneNames{"nowhere"}
 			return table, refs
 		}, `current: no scene "nowhere"`},
 		"a scene without the fact": {func(table []string, refs []glanceRef) ([]string, []glanceRef) {
-			at(refs, "conclusion-run-out").Scene = "calm"
+			at(refs, "conclusion-run-out").Scene = sceneNames{"calm"}
 			return table, refs
 		}, `conclusion-run-out: scene calm lacks "!" on the cell`},
-		"a new gap": {func(table []string, refs []glanceRef) ([]string, []glanceRef) {
-			at(refs, "confirmed-reset").Gaps = nil
+		"a missing cause with a retained figure": {func(table []string, refs []glanceRef) ([]string, []glanceRef) {
+			at(refs, "failed-reading-user-must-act").Scene = sceneNames{"failed_kept"}
 			return table, refs
-		}, "confirmed-reset: scene confirmed_reset lacks the confirmed line"},
+		}, "failed-reading-user-must-act: scene failed_kept lacks the \"?\" mark"},
+		"a new gap": {func(table []string, refs []glanceRef) ([]string, []glanceRef) {
+			at(refs, "top-key-alerts").Gaps = nil
+			return table, refs
+		}, "top-key-alerts: scene normal lacks the alerts and their count"},
 		"an issue number alone": {func(table []string, refs []glanceRef) ([]string, []glanceRef) {
 			at(refs, "confirmed-reset").Gaps = map[string]int{"": 3050}
 			return table, refs
@@ -609,6 +752,45 @@ func TestTheGlanceSceneCheckRefuses(t *testing.T) {
 		if got := glanceProblems(changedTable, refs, scenes, facts, tableMarks{}); !slices.Contains(got, c.want) {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
+	}
+}
+
+func TestGlanceChecksEachScene(t *testing.T) {
+	var refs []glanceRef
+	if err := json.Unmarshal([]byte(`[{"id":"current","scene":["normal","calm"]}]`), &refs); err != nil {
+		t.Fatal(err)
+	}
+	facts := map[string][]glanceFact{"current": currentGlanceFacts(text("{t}后", "in {t}"))}
+	fresh := func(name string) scene {
+		s := scene{Name: name}
+		s.Surfaces.Glance.Rows = []wire.SurfaceRow{{
+			Kind: wire.SurfaceRowSubscription,
+			Short: &wire.SurfaceCell{
+				Emphasis: wire.SurfaceEmphasisValue,
+				Detail:   text("2小时后", "in 2h"),
+				Bar:      &wire.SurfaceBar{Needle: ptr(0.5)},
+			},
+			Long: &wire.SurfaceCell{Emphasis: wire.SurfaceEmphasisNone},
+		}}
+		return s
+	}
+	scenes := map[string]scene{"normal": fresh("normal"), "calm": fresh("calm")}
+	check := func() []string {
+		return glanceProblems([]string{"current"}, refs, scenes, facts, tableMarks{})
+	}
+	if got := check(); len(got) != 0 {
+		t.Fatalf("two complete scenes: %v", got)
+	}
+	// Each scene still supplies a fact the other lacks.
+	scenes["normal"].Surfaces.Glance.Rows[0].Short.Emphasis = wire.SurfaceEmphasisNone
+	scenes["calm"].Surfaces.Glance.Rows[0].Short.Bar = nil
+	got := check()
+	want := []string{
+		"current: scene calm lacks a bar with its time needle and the time to the reset",
+		"current: scene normal lacks a white main number beside a grey one",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("split facts: %q, want %q", got, want)
 	}
 }
 

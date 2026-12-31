@@ -43,7 +43,7 @@ func TestDiscardedReadReleasesSharedBudgets(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-					n := nativeReaders[provider]
+					n := nativeFor(provider)
 					old := n.Managed
 					t.Cleanup(func() { n.Managed = old })
 					allowed := true

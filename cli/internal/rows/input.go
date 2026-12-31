@@ -113,6 +113,12 @@ type ProfileState struct {
 	NextAttemptAt *time.Time
 }
 
+// FreshAt reports whether the latest attempt can support a current claim.
+func (p ProfileState) FreshAt(now time.Time) bool {
+	return p.LatestAttempt == AttemptResultSucceeded && p.WithinFreshness &&
+		p.FreshUntil != nil && now.Before(*p.FreshUntil)
+}
+
 type FailureInput struct {
 	// Compiled status/error value, mapped and validated before export.
 	Code string
@@ -158,6 +164,8 @@ type CreditsInput struct {
 // applies allow-lists and generic fallbacks before forming any exported field.
 type WindowInput struct {
 	Source WindowSource
+	// ReadScope is the consent scope this reading was taken under; "" when the producer cannot tell.
+	ReadScope string
 	// ModelIDs is explicit provider scope; nil means plan-wide.
 	ModelIDs []string
 	// ScopeName names an unreviewed model scope. Only its safe form is ever shown (SafeScopeName).
@@ -169,6 +177,7 @@ type WindowInput struct {
 	Limit            string
 	Pool             string
 	ResetMode        string
+	MCPRemaining     *int64
 	RemainingPercent *float64
 	ResetsAt         *time.Time
 	// OneTime: a grant that never refills (Kiro bonus credits). ExpiresAt is when it lapses, when known.
@@ -202,6 +211,8 @@ type SourceState struct {
 	Reason    string
 	ErrorCode string
 	Blocked   string
+	// APIKey: this read went out with an API key, for a tool that can also be read with a sign-in (#4290).
+	APIKey bool
 }
 
 // KeychainBlock is READERS' actual credential-read-blocked fact. A saved unset

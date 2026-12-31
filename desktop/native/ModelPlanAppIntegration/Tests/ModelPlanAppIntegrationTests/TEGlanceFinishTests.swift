@@ -26,8 +26,10 @@ import ModelPlanTEShell
             NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
             body.draw(bounds)
             let actual = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+            // The fifth point below a key is y=49, the shaded lip just above the glass
+            // at y=50. Keep that lip in both images so only the key cast differs.
             let unshaded = try XCTUnwrap(empty.image(.glance, size: size, radius: TEGlanceGeometry.cornerRadius,
-                dark: finish == .black, scale: 1, keys: []))
+                dark: finish == .black, scale: 1, keys: [], glass: TEGlanceFace.glass))
             let reference = NSBitmapImageRep(cgImage: try XCTUnwrap(unshaded.cgImage(forProposedRect: nil, context: nil, hints: nil)))
             func red(_ image: NSBitmapImageRep, _ x: Int, _ y: Int) throws -> CGFloat {
                 try XCTUnwrap(image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
@@ -38,7 +40,7 @@ import ModelPlanTEShell
                 XCTAssertEqual(try red(actual, x, y), try red(reference, x, y), accuracy: 2.0 / 255, "\(finish)")
             }
             // The caps end at the keys' own edges. The slot is the first point outside them; a key is low, so its shadow
-            // still shows two points under it and the plate is clear again four points under it.
+            // still shows two points under it and its cast is gone at the screen lip five points under it.
             func points(_ key: CGRect) -> [(Int, Int)] {
                 [(Int(key.minX) + 40, Int(key.maxY)),
                  (Int(key.maxX), Int(key.midY)),
@@ -57,18 +59,18 @@ import ModelPlanTEShell
                 XCTAssertEqual(alertShade, expandShade, accuracy: 0.06, "\(finish)")
             }
             for key in keys {
-                let x = Int(key.minX) + 40, shaded = Int(key.maxY) + 2, clear = Int(key.maxY) + 4
+                let x = Int(key.minX) + 40, shaded = Int(key.maxY) + 2, clear = Int(key.maxY) + 5
                 XCTAssertLessThan(try red(actual, x, shaded), try 0.95 * red(reference, x, shaded), "\(finish), \(x)")
                 XCTAssertEqual(try red(actual, x, clear), try red(reference, x, clear), accuracy: 2.0 / 255, "\(finish), \(x)")
             }
-            // The cap itself is drawn here; the page above writes only its words.
+            // The cap itself is drawn here.
             let (x, y) = (Int(keys[0].minX) + 40, Int(keys[0].midY))
             XCTAssertLessThan(try red(actual, x, y), 0.6 * (finish == .silver ? try red(reference, x, y) : 1), "\(finish) cap")
         }
     }
 
-    /// #2082: the page drops its own key cast shadows, so the plate without the Deck material casts them. Since #2981 the
-    /// page draws no key face either, so this plate draws it, in the approved key colour.
+    /// #2082: the plate without the Deck material casts the key shadows itself, and since #2981 it draws the key faces too,
+    /// in the approved key colour.
     func testTheFallbackPlateCastsTheFunctionKeyShadows() throws {
         let size = TEGlanceGeometry.size
         let bounds = CGRect(origin: .zero, size: size)
@@ -91,10 +93,12 @@ import ModelPlanTEShell
             body.finish = finish
             let actual = try bitmap { _ in body.draw(bounds) }
             let hull = try bitmap { TEGlancePlate.draw(in: $0, size: size, finish: finish) }
-            // `uCol[2]` of the approved scene is the function key's colour: three values per colour, so red is at 6.
-            let colors = try XCTUnwrap(TEShellScene.bundled(finish == .black ? "black" : "silver").uniforms["uCol"])
+            // Without Metal use the midpoint of the approved grey key.
+            let colors = try TEShellScene.bundled(finish == .black ? "black" : "silver").uniforms
+            let top = try XCTUnwrap(colors["uGreyTop"]), bottom = try XCTUnwrap(colors["uGreyBottom"])
             let face = try bitmap {
-                $0.setFillColor(CGColor(srgbRed: colors[6], green: colors[7], blue: colors[8], alpha: 1))
+                let rgb = zip(top, bottom).map { CGFloat(($0 + $1) / 510) }
+                $0.setFillColor(CGColor(srgbRed: rgb[0], green: rgb[1], blue: rgb[2], alpha: 1))
                 $0.fill(bounds)
             }
             // A key's maxY is the first row under it.
@@ -110,7 +114,7 @@ import ModelPlanTEShell
         }
     }
 
-    private func preferences(_ appearance: SettingsTheme, skin: SettingsSkin = .graphite) -> SettingsPreferences {
+    private func preferences(_ appearance: SettingsTheme, skin: SettingsSkin = .teSystem) -> SettingsPreferences {
         var value = SettingsPreferences()
         value.te.appearance = appearance
         value.skin = skin
@@ -134,7 +138,7 @@ import ModelPlanTEShell
     /// The signed beta.5 fault: dark macOS with the TE appearance on day drew a black Glance beside a silver Deck.
     func testDayOnDarkMacOSIsSilverEvenWithTheSettingsSkinOnBlack() {
         XCTAssertEqual(TEAppearanceRule.glanceFinish(preferences(.day), systemIsDark: true), .silver)
-        for skin in [SettingsSkin.teBlack, .teSilver, .teSystem, .graphite, .grey] {
+        for skin in [SettingsSkin.teBlack, .teSilver, .teSystem] {
             XCTAssertEqual(TEAppearanceRule.glanceFinish(preferences(.day, skin: skin), systemIsDark: true), .silver,
                            "the Deck ignores the settings skin \(skin); so does Glance")
             XCTAssertEqual(TEAppearanceRule.glanceFinish(preferences(.night, skin: skin), systemIsDark: false), .black)
@@ -221,71 +225,6 @@ import ModelPlanTEShell
         glance.handOffToDeck()
     }
 
-    // MARK: the page under the plate
-
-    /// The Glance page takes its theme from the plate's finish, so its wordmark, logo and keys are the plate's silver or black.
-    func testThePageThemeIsThePlateFinishForEverySettingOnLightAndDarkMacOS() {
-        for appearance in SettingsTheme.allCases {
-            for systemDark in [false, true] {
-                let finish = TEAppearanceRule.glanceFinish(preferences(appearance), systemIsDark: systemDark)
-                XCTAssertEqual(TEAppearanceRule.glanceTheme(appearance, systemIsDark: systemDark), finish == .black ? .night : .day,
-                               "\(appearance) \(systemDark)")
-            }
-        }
-        XCTAssertEqual(TEAppearanceRule.glanceTheme(.day, systemIsDark: true), .day, "the signed beta.5 fault: day on dark macOS, black page on a silver plate")
-        XCTAssertEqual(TEAppearanceRule.glanceTheme(.night, systemIsDark: false), .night)
-    }
-
-    private func makeOwner(_ appearance: SettingsTheme) async throws -> (CockpitConsoleOwner, SettingsStore) {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-glance-finish-" + UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-        let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("settings"), preferredLanguages: ["en"])
-        try await store.update { $0.te.appearance = appearance }
-        let owner = CockpitConsoleOwner(bundle: root.appendingPathComponent("package"), settingsStore: store)
-        owner.adoptAppearance(await store.snapshot(), applied: nil)
-        return (owner, store)
-    }
-
-    /// The app's answer for the page (what the coordinator reads at every send) equals the plate's finish: day, night and
-    /// system, on a light and a dark macOS, at load and after a settings change, whatever the Deck's own theme is.
-    func testTheAppAnswersThePageWithThePlateFinishAtLoadAndAfterASettingsChange() async throws {
-        for appearance in SettingsTheme.allCases {
-            let (owner, store) = try await makeOwner(appearance)
-            for systemDark in [false, true] {
-                owner.systemIsDark = { systemDark }
-                let finish = TEAppearanceRule.glanceFinish(preferences(appearance), systemIsDark: systemDark)
-                XCTAssertEqual(owner.glanceTheme(), finish == .black ? .night : .day, "load: \(appearance) \(systemDark)")
-            }
-            for next in SettingsTheme.allCases {
-                try await store.update { $0.te.appearance = next }
-                owner.adoptAppearance(await store.snapshot(), applied: nil)
-                for systemDark in [false, true] {
-                    owner.systemIsDark = { systemDark }
-                    let finish = TEAppearanceRule.glanceFinish(preferences(next), systemIsDark: systemDark)
-                    XCTAssertEqual(owner.glanceTheme(), finish == .black ? .night : .day, "after a change to \(next): \(systemDark)")
-                }
-            }
-        }
-    }
-    /// Day on a dark Mac: the Deck's theme is pinned to night in v1 (`CockpitDayPolicy`), the Glance page is day, and only
-    /// the theme differs.
-    func testDayOnDarkMacOSGivesTheGlancePageDayWhileTheDeckThemeStaysNight() async throws {
-        let (owner, _) = try await makeOwner(.day)
-        owner.systemIsDark = { true }
-        XCTAssertEqual(owner.appearance.theme, .night, "v1 pins the Deck page to night")
-        XCTAssertEqual(owner.glanceTheme(), .day)
-        XCTAssertEqual(owner.appearance.withTheme(owner.appearance.theme), owner.appearance, "withTheme keeps every other field")
-    }
-    /// macOS switching while the setting is System is read when asked, never cached.
-    func testSystemFollowsMacOSSwitchingForThePage() async throws {
-        let (owner, _) = try await makeOwner(.system)
-        owner.systemIsDark = { false }
-        XCTAssertEqual(owner.glanceTheme(), .day)
-        owner.systemIsDark = { true }
-        XCTAssertEqual(owner.glanceTheme(), .night)
-    }
-
     @MainActor private final class FinishContent: TEGlanceContent {
         var view: NSView?
         var onViewChanged: (() -> Void)?
@@ -297,8 +236,8 @@ import ModelPlanTEShell
         func didHide() {}
         func finishDidChange() { finishChanges += 1 }
     }
-    /// An open Glance tells its page each time it reads the finish again (a setting, or macOS switching), and a hidden one
-    /// tells nothing (the page reads the plate when it is shown).
+    /// An open Glance tells its content each time it reads the finish again (a setting, or macOS switching), and a hidden one
+    /// tells nothing (the content reads the plate when it is shown).
     func testAnOpenGlanceTellsItsPageWhenTheFinishIsReadAgain() throws {
         let setting = Setting()
         setting.preferences = preferences(.system)

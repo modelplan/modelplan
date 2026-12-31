@@ -9,6 +9,39 @@ public enum HardwareTier: String, Codable, Equatable, Sendable {
   case h = "H"
   case xh = "XH"
   case max = "MAX"
+  case unmarked = "UNMARKED"
+}
+
+public struct HardwareKnobStop: Codable, Equatable, Sendable {
+  public let tier: HardwareTier?
+  public let label: String?
+  public let angle: Double
+
+  public init(
+    tier: HardwareTier? = nil,
+    label: String? = nil,
+    angle: Double
+  ) {
+    self.tier = tier
+    self.label = label
+    self.angle = angle
+  }
+}
+
+public struct HardwareKnobLadder: Codable, Equatable, Sendable {
+  public let stops: [HardwareKnobStop]
+  public let currentIndex: Int?
+  public let previewIndex: Int?
+
+  public init(
+    stops: [HardwareKnobStop],
+    currentIndex: Int? = nil,
+    previewIndex: Int? = nil
+  ) {
+    self.stops = stops
+    self.currentIndex = currentIndex
+    self.previewIndex = previewIndex
+  }
 }
 
 public enum HardwareCancelReason: String, Codable, Equatable, Sendable {
@@ -110,13 +143,16 @@ public struct HardwareCancel: Codable, Equatable, Sendable {
 
 public struct HardwareKnobStep: Codable, Equatable, Sendable {
   public let partId: String
+  public let ladderIndex: Int?
   public let tier: HardwareTier
 
   public init(
     partId: String,
+    ladderIndex: Int? = nil,
     tier: HardwareTier
   ) {
     self.partId = partId
+    self.ladderIndex = ladderIndex
     self.tier = tier
   }
 }
@@ -126,6 +162,7 @@ public struct HardwareKnobDrag: Codable, Equatable, Sendable {
   public let pointerGen: Int
   public let mode: HardwareDragMode
   public let phase: HardwareDragPhase
+  public let ladderIndex: Int?
   public let tier: HardwareTier?
 
   public init(
@@ -133,12 +170,14 @@ public struct HardwareKnobDrag: Codable, Equatable, Sendable {
     pointerGen: Int,
     mode: HardwareDragMode,
     phase: HardwareDragPhase,
+    ladderIndex: Int? = nil,
     tier: HardwareTier? = nil
   ) {
     self.partId = partId
     self.pointerGen = pointerGen
     self.mode = mode
     self.phase = phase
+    self.ladderIndex = ladderIndex
     self.tier = tier
   }
 }
@@ -146,15 +185,18 @@ public struct HardwareKnobDrag: Codable, Equatable, Sendable {
 public struct HardwareKnobScroll: Codable, Equatable, Sendable {
   public let partId: String
   public let source: HardwareScrollSource
+  public let ladderIndex: Int?
   public let tier: HardwareTier
 
   public init(
     partId: String,
     source: HardwareScrollSource,
+    ladderIndex: Int? = nil,
     tier: HardwareTier
   ) {
     self.partId = partId
     self.source = source
+    self.ladderIndex = ladderIndex
     self.tier = tier
   }
 }
@@ -538,6 +580,7 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
   public let lamps: [HardwareLamp]
   public let disabled: [HardwareDisabledPart]
   public let legends: [HardwareLegend]?
+  public let knobLadder: HardwareKnobLadder?
   public let currentTier: HardwareTier?
   public let previewTier: HardwareTier?
   public let recommendedTier: HardwareTier?
@@ -555,6 +598,7 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
     lamps: [HardwareLamp],
     disabled: [HardwareDisabledPart],
     legends: [HardwareLegend]? = nil,
+    knobLadder: HardwareKnobLadder? = nil,
     currentTier: HardwareTier? = nil,
     previewTier: HardwareTier? = nil,
     recommendedTier: HardwareTier? = nil,
@@ -571,6 +615,7 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
     self.lamps = lamps
     self.disabled = disabled
     self.legends = legends
+    self.knobLadder = knobLadder
     self.currentTier = currentTier
     self.previewTier = previewTier
     self.recommendedTier = recommendedTier

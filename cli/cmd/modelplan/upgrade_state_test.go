@@ -19,7 +19,24 @@ import (
 )
 
 // lastRelease is the newest release whose state is kept in testdata/upgrade (README.md there).
-const lastRelease = "v0.5.92"
+const lastRelease = "v0.5.101"
+
+func TestUpgradeFixtureMatchesPinnedRelease(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", "claude-code", "cli-pin.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pin struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(b, &pin); err != nil {
+		t.Fatal(err)
+	}
+	if lastRelease != "v"+pin.Version {
+		t.Fatalf("upgrade fixture %s, pinned CLI v%s", lastRelease, pin.Version)
+	}
+	t.Logf("Upgrade fixture %s", lastRelease)
+}
 
 // releasedState puts the state the last release wrote into a fresh home and returns its config and
 // cache folders. edit, when set, changes each JSON file's text first.
@@ -67,15 +84,15 @@ func assertReleasedSettings(t *testing.T, config, cache string) {
 	if state.AllowsScope(consent.ScopeCodexLocalHistory, consent.Automatic) || state.Scopes[consent.ScopeCodexLocalHistory].ConsentTextVersion == 0 {
 		t.Error("the recorded refusal was lost")
 	}
-	if plans := quota.DeclaredPlans(filepath.Join(config, "local.json"), time.Now()); len(plans) != 1 || !strings.Contains(fmt.Sprintf("%+v", plans[0]), "zhipu-global-pro") {
+	if plans := quota.DeclaredPlans(filepath.Join(config, "local.json"), time.Now()); len(plans) != 1 || plans[0].Plan != "zhipu-global-pro" || plans[0].Generation != "credits" {
 		t.Errorf("declared plan: %+v", plans)
 	}
 	home, _ := os.UserHomeDir()
 	if speed.ProjectLabels(speed.ProjectLabelsFile(home)) {
 		t.Error("project labels are on again")
 	}
-	if s := localusage.QwenStatus(home, time.Now()).Status; s == "off" || s == "disabled" {
-		t.Errorf("Qwen local usage is off again (%s)", s)
+	if !localusage.QwenStatus(home, time.Now()).Enabled {
+		t.Error("Qwen local usage is off again")
 	}
 	var suggestion struct{ Enabled bool }
 	if b, err := os.ReadFile(filepath.Join(cache, "observed", "effort-suggestion.json")); err != nil || json.Unmarshal(b, &suggestion) != nil || !suggestion.Enabled {
@@ -83,52 +100,46 @@ func assertReleasedSettings(t *testing.T, config, cache string) {
 	}
 }
 
-// releasedCycles counts the release's two windows (12% to 39%, 27 points under one configuration).
-func releasedCycles(cache string) (n int) {
+func assertReleasedHistory(t *testing.T, cache string) {
+	t.Helper()
+	windows := map[string]int{"five_hour": 300, "weekly": 10080}
 	for _, c := range history.Load(cache).Cycles {
-		if c.FirstUsed == 12 && c.LastUsed == 39 && len(c.Spent) == 1 && c.Spent[0].Points == 27 && c.Spent[0].Model == "claude-opus-5-5" && c.Spent[0].Effort == "high" {
-			n++
+		if minutes, ok := windows[c.Kind]; ok && c.Source == "claude-code" && c.WindowMinutes == minutes &&
+			c.FirstUsed == 12 && c.LastUsed == 39 && len(c.Spent) == 1 &&
+			c.Spent[0].Points == 27 && c.Spent[0].Model == "claude-opus-5-5" && c.Spent[0].Effort == "high" {
+			delete(windows, c.Kind)
 		}
 	}
-	return n
-}
-
-func releasedImport(cache string) (turns int) {
+	if len(windows) != 0 {
+		t.Errorf("missing recorded quota windows: %v", windows)
+	}
 	ledger, ok := speed.LoadImported(cache)
-	if !ok {
-		return -1
+	if !ok || len(ledger.Rows) != 1 {
+		t.Fatalf("expected one imported row, got %+v", ledger.Rows)
 	}
-	for _, r := range ledger.Rows {
-		if r.Source == "claude-code" && r.Model == "claude-opus-5-5" {
-			turns += r.Turns
-		}
+	r := ledger.Rows[0]
+	if r.Origin != "import" || r.Source != "claude-code" || r.Model != "claude-opus-5-5" ||
+		r.Effort != "high" || r.Turns != 1 || r.TurnMs != 3000 || r.TurnOutputTokens != 200 {
+		t.Errorf("imported turn: %+v", r)
 	}
-	return turns
 }
 
 // #2846: settings and history written by the last release stay readable, byte for byte as it wrote them.
 func TestUpgradeReadsStateOfTheLastRelease(t *testing.T) {
 	config, cache := releasedState(t, nil)
 	assertReleasedSettings(t, config, cache)
-	if n := releasedCycles(cache); n != 2 {
-		t.Errorf("%d of 2 recorded quota windows are readable", n)
-	}
-	if n := releasedImport(cache); n != 1 {
-		t.Errorf("imported turns: %d, want 1", n)
-	}
+	assertReleasedHistory(t, cache)
 	code, out, errOut := consentRun([]string{"consent", "--json"}, "")
-	if code != 0 || !strings.Contains(out, "c88014263150900abbe40b023b4b1415") {
+	if code != 0 || !strings.Contains(out, "06f5592d60aa26f0d1f2ffaba447b82d") {
 		t.Errorf("consent --json: %d %s %s", code, out, errOut)
 	}
 }
 
-// The first readings recorded after the upgrade add to the release's history and change no setting.
-func TestUpgradeKeepsStateOfTheLastReleaseWhenWriting(t *testing.T) {
-	// History has a retention period, so the fixture's dates move to today as a whole.
-	written := time.Date(2026, 12, 23, 13, 0, 0, 0, time.UTC)
-	days := int(time.Since(written).Hours() / 24)
-	date := regexp.MustCompile(`\b2026-\d\d-\d\d\b`)
-	config, cache := releasedState(t, func(s string) string {
+func shiftReleaseDates(t *testing.T, days int) func(string) string {
+	t.Helper()
+	// A word boundary after the day would miss the T in timestamps and window keys.
+	date := regexp.MustCompile(`\b20\d\d-\d\d-\d\d`)
+	return func(s string) string {
 		return date.ReplaceAllStringFunc(s, func(d string) string {
 			v, err := time.Parse(time.DateOnly, d)
 			if err != nil {
@@ -136,7 +147,23 @@ func TestUpgradeKeepsStateOfTheLastReleaseWhenWriting(t *testing.T) {
 			}
 			return v.AddDate(0, 0, days).Format(time.DateOnly)
 		})
-	})
+	}
+}
+
+func TestUpgradeShiftsDatesAndWindowKeysTogether(t *testing.T) {
+	const state = `{"day":"2026-12-25","resetAt":"2026-12-31T21:34:35Z","key":"window_tight|claude-code||weekly||2026-12-31T21:34:35Z","next":"2027-01-04T22:54:59Z"}`
+	const want = `{"day":"2027-02-23","resetAt":"2027-03-01T21:34:35Z","key":"window_tight|claude-code||weekly||2027-03-01T21:34:35Z","next":"2027-03-05T22:54:59Z"}`
+	if got := shiftReleaseDates(t, 60)(state); got != want {
+		t.Fatalf("shifted state: %s, want %s", got, want)
+	}
+}
+
+// The first readings recorded after the upgrade add to the release's history and change no setting.
+func TestUpgradeKeepsStateOfTheLastReleaseWhenWriting(t *testing.T) {
+	// History has a retention period, so the fixture's dates move to today as a whole.
+	written := time.Date(2026, 12, 31, 5, 48, 20, 0, time.UTC)
+	days := int(time.Since(written).Hours() / 24)
+	config, cache := releasedState(t, shiftReleaseDates(t, days))
 	reset := time.Now().Add(100 * time.Hour).Unix()
 	reading := fmt.Sprintf(`{"session_id":"after-upgrade","model":{"id":"claude-opus-5-5"},"effort":{"level":"high"},"rate_limits":{"seven_day":{"used_percentage":5,"resets_at":%d}}}`, reset+400000)
 	started := startDetached
@@ -149,13 +176,8 @@ func TestUpgradeKeepsStateOfTheLastReleaseWhenWriting(t *testing.T) {
 		t.Fatal(code, out, errOut)
 	}
 	assertReleasedSettings(t, config, cache)
-	if n := releasedCycles(cache); n != 2 {
-		t.Errorf("%d of 2 recorded quota windows survived the first write", n)
-	}
+	assertReleasedHistory(t, cache)
 	if n := len(history.Load(cache).Cycles); n != 3 {
 		t.Errorf("%d quota windows, want the release's 2 and the new one", n)
-	}
-	if n := releasedImport(cache); n != 1 {
-		t.Errorf("imported turns: %d, want 1", n)
 	}
 }

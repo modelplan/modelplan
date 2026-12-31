@@ -49,8 +49,8 @@ const zcodeLoginTool = "zcode-login"
 // host; Token Monitor sends every family there, ModelPlan sends only the z.ai family.
 const zcodeBillingURL = "https://zcode.z.ai/api/v1/zcode-plan/billing/balance"
 
-// ZCodeLoginDir: the folder ZCode Desktop keeps its sign-in in.
-func ZCodeLoginDir(home string) string { return filepath.Join(home, ".zcode", "v2") }
+// ZCodeLoginDir: the folder ZCode Desktop keeps its sign-in in ($ZCODE_DATA_BASE_DIR/.zcode/v2 when set).
+func ZCodeLoginDir(home string) string { return detect.ZCodeLoginDir(home) }
 
 // ZCodeLoginPresent: ZCode's sign-in layout is there (detect.ZCodeLoginPresent; metadata only).
 func ZCodeLoginPresent(home string) bool { return detect.ZCodeLoginPresent(home) }
@@ -759,6 +759,13 @@ func parseZCodeBilling(r zcodeBillingResponse, now time.Time) codexbarEntry {
 	groups := map[string]*bucket{}
 	var order []string
 	for i, b := range r.Data.Balances {
+		at := zcodeSeconds(b.ExpiresAt)
+		if at == nil {
+			at = zcodeSeconds(b.PeriodEnd)
+		}
+		if at != nil && !at.After(now) {
+			continue
+		}
 		total, used, remaining := b.Total, b.Used, b.Remaining
 		if total == nil && used == nil && remaining == nil {
 			continue
@@ -810,10 +817,6 @@ func parseZCodeBilling(r zcodeBillingResponse, now time.Time) codexbarEntry {
 			}
 		}
 		g.periods[p] = true
-		at := zcodeSeconds(b.ExpiresAt)
-		if at == nil {
-			at = zcodeSeconds(b.PeriodEnd)
-		}
 		if at != nil {
 			g.resets[at.Unix()] = true
 			if g.earliest == nil || at.Before(*g.earliest) {
@@ -839,7 +842,7 @@ func parseZCodeBilling(r zcodeBillingResponse, now time.Time) codexbarEntry {
 		if len(g.periods) == 1 && g.periods["daily"] && len(g.resets) <= 1 {
 			w.WindowMinutes = 24 * 60
 		}
-		if g.earliest != nil && g.earliest.After(now) {
+		if g.earliest != nil {
 			at := *g.earliest
 			w.ResetsAt = &at
 		}
