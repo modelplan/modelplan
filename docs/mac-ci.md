@@ -206,7 +206,10 @@ listed suite and verifies each, so together they are exactly the old GUI leg. Th
 runs all of its classes, and its step `Hosted GUI leg: every mapped class ran and passed` succeeds only after the share check.
 A class goes on `ownerGui` when it cannot pass on a hosted Mac, with one of the closed reasons in `ownerGuiReasons`: second
 display; real sleep and unlock; signature, Keychain or a system permission of the signed app; an installed vendor app; frame
-cost on a known GPU. The hosted leg's summary names each of them as NOT RUN. The hosted display has 1024 x 768 points, so the
+cost on a known GPU. The hosted leg's summary names each of them as NOT RUN. The list is empty since #4336:
+`D41KeychainJourneyTests` and `DockAccessibilityFrameTests` passed three of three hosted runs. With an empty list a hosted run
+starts no owner leg. With `QUEUE_MAC_MODE=legacy` the merge gate still asks a hosted full group for that leg, so such a group
+fails until the gate reads the empty list. The hosted display has 1024 x 768 points, so the
 job hides the system Dock to leave room for the cockpit window. A `gui_pool=hosted-only` dispatch runs the hosted leg alone and
 starts no owner Mac; it proves nothing about the `ownerGui` classes, and the merge gate does not accept it for them. Unset, `gui-pool` (desktop.yml) chooses the owner GUI Mac when the live inventory shows it online with a free slot,
 and otherwise selects the hosted split. `MAC_CI_GUI_POOL` and the `gui_pool`
@@ -272,10 +275,9 @@ as `GITHUB_TOKEN`. Run `GITHUB_REPOSITORY=modelplan/modelplan node scripts/train
 repository root. Cancelled attempts with zero jobs cannot clear that finding. A nonzero exit is a finding. The AO check does not dispatch or cancel trains and needs no coordinator cron entry.
 Rollback is to restore the main push trigger in `train.yml` and disable the cadence dispatch.
 
-The pinned `trusted-mac.yml` runs `native` and `perf` on the owner GUI Mac only for a train dispatched with `owner_gui`
-(see below) and `native-headless` on the ordinary owner Macs when available. When native-headless falls back to hosted, a
-normal train requests **five hosted Macs** and an `owner_gui` train four. The ordinary train schedules U11 and the
-hosted GUI leg in sequence.
+The pinned `trusted-mac.yml` runs `perf` on the owner GUI Mac only for a train dispatched with `owner_gui` (see below) and
+`native-headless` on the ordinary owner Macs when available. When native-headless falls back to hosted, every train requests
+**five hosted Macs**. It schedules U11 and the hosted GUI leg in sequence.
 
 | Hosted jobs | Checks |
 | --- | --- |
@@ -321,13 +323,14 @@ ref exactly (expressions ignore case) and stops a hosted fallback.
 
 ### GUI legs without a GUI Mac (#2507)
 
-A normal train never asks for the owner GUI Mac (#3250). Its hosted `train-native` starts after `hosted-u11-native`,
-even if U11 failed or got no runner. The owner route starts after the plan. Neither route reads inventory for these legs.
+A normal train never asks for the owner GUI Mac (#3250). In every train the hosted `train-native` starts after
+`hosted-u11-native`, even if U11 failed or got no runner. The owner measurement starts after the plan. Neither leg reads inventory.
 At 04:41 UTC daily, `desktop-perf-daily.yml` dispatches `desktop.yml` with `perf=true` on the current `green` branch (#3757).
 
 A commit that is to be released needs the owner evidence. The input `owner_gui` of `train.yml` (default false) is the only way
-to that Mac: it sends both GUI legs of that one train there, and again in a rerun. A queued job waits for the Mac. While the
-commit is the head of main:
+to that Mac: it adds the performance measurement there to that one train, and again in a rerun. The GUI tests stay on the hosted
+Mac (#4336), so no train proves a class listed in `ownerGui`: while that list is not empty, a public release stays refused. A
+queued job waits for the Mac. While the commit is the head of main:
 
 ```sh
 gh workflow run train.yml --ref main -f owner_gui=true -f expected_sha=<sha>
@@ -338,7 +341,7 @@ A release reservation (below) dispatches the same train. Recovery from hosted mi
 
 | Leg | On a hosted Mac | Owner evidence owed |
 | --- | --- | --- |
-| `train-native` | `native-hosted-gui` on `macos-15`: native XCTests, Settings, Dock, AppKit, window/input and primitive checks, and every app-integration GUI class except the two at the right | `D41KeychainJourneyTests` and `DockAccessibilityFrameTests` |
+| `train-native` | `native-hosted-gui` on `macos-15`: native XCTests, Settings, Dock, AppKit, window/input and primitive checks, and every app-integration GUI class except those in `ownerGui` | The `ownerGui` classes of the judged commit; none since #4336 |
 | `train-perf` | Daily WP-17 report on `macos-15` outside the train | A passing measurement on owner hardware |
 
 The result of the performance measurement is a report on every pool (#3250): a failed, timed out or cancelled job fails no
@@ -1201,7 +1204,8 @@ Before every test build or release, reserve or join the candidate train. Dispatc
 for it with its expected SHA and `owner_gui` (#3250), also when an earlier train of that
 commit passed without the owner evidence. Keep landing paused until that dispatch
 is recorded at the candidate SHA. An existing active train at that SHA is joined;
-an existing full passing train suffices. An older candidate with its own original
+an existing full passing train suffices, by the same accounting as `verify`: a proven hosted GUI leg, an empty `ownerGui`
+list at that commit and a passing measurement on the project's own Mac are full proof (#4336). An older candidate with its own original
 train can reserve a full rerun at that exact commit; a rerun keeps the inputs of that
 train. A candidate with no original train that is no longer main cannot be dispatched
 at a different ref.

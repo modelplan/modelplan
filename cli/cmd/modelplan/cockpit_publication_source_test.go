@@ -387,3 +387,14 @@ func TestPublishedCockpitModelCarriesAAScoreOnlyWhenPublished(t *testing.T) {
 		t.Fatalf("non-finite aaScore: %+v %v", got.Efforts, ok)
 	}
 }
+
+// A line or earlier score outside the wire bounds is left out; the model stays.
+func TestCockpitModelLeavesOutOversizedLineAndEarlierScore(t *testing.T) {
+	long := string(bytes.Repeat([]byte("x"), 129))
+	m := digest.Model{ID: "astra", Name: "Astra", DeveloperID: "openai", LineageID: long,
+		EarlierScore: &digest.EarlierScore{Version: long, AsOf: "2026-10-01", Ability: 41}}
+	got, ok := publishedCockpitModel(m)
+	if !ok || got.LineageID != nil || got.EarlierScore != nil {
+		t.Fatalf("got %+v, %v", got, ok)
+	}
+}

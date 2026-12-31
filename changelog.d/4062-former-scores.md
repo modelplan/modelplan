@@ -1,1 +1,1 @@
-The publication readers now accept optional earlier benchmark scores by model, keeping their effort levels and recommendation separate from current results.
+The publication readers now accept an optional earlier benchmark score by model (its version, day, ability and, when known, effort level), kept apart from current results and recommendations.
