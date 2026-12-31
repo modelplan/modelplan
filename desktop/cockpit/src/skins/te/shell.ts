@@ -218,9 +218,8 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
     },
     nextDeadline() {
       if (!c.model) return null;
-      const next = Math.min(c.model.nextDeadline(c.rows),
-        newsClock.nextChange(c.model.news(c.model.now), c.model.now) ?? Infinity,
-        ...c.pages.list.map(page => page.nextDeadline?.(c) ?? Infinity));
+      const next = Math.min(c.model.nextDeadline(c.rows, c.screenPage === 1 ? c.range : '30d'),
+        newsClock.nextChange(c.model.news(c.model.now), c.model.now) ?? Infinity);
       return Number.isFinite(next) ? next : null;
     },
     endFailedPreview(at) { endFailedPreview(c, at); },

@@ -6,14 +6,41 @@ import { sessionTool } from '../session-binding.js';
 import { teCopy, teRangeNames } from '../strings/te/common.js';
 import { unconfirmedReason } from '../strings/te/where.js';
 import { teUsageWords } from '../strings/te/usage.js';
+import { teHomeQuotaWords } from '../strings/te/quota.js';
+import { observation } from './observation.js';
 import { PAGE_SIZE, type QuotaRow } from './quota.js';
 import { publishedModelLookup, type ModelKey } from './models.js';
-import { historyNotCounted, historyUnread, historyWaiting, localCountWindows, missingUsageWords, noUsageSource,
+import { currentReading, historyConsentPending, historyNotCounted, historyUnread, historyWaiting, localCountUnit, localCountWindows, missingUsageWords, noUsageSource,
   providerHistoryNotice, quotaUsageView, type QuotaUsage, subscriptionUsageModelRows, type UsageMember, usageNumber, usageSourceBindings,
   usageSourceName } from './usage-data.js';
 
 type Locale = keyof typeof teUsageWords;
 export type UsageCount = { tokens: number; priced: number; usd: number };
+type UsageLine = {
+  key: string;
+  name: string;
+  brand?: QuotaRow;
+  detail?: string;
+  member?: string;
+  modelID?: string;
+  current: boolean;
+} & ({
+  kind: 'reading';
+  stale: boolean;
+  published: boolean;
+  unlisted: boolean;
+  effort?: { current: string | null; recommended: boolean };
+  value?: UsageCount;
+  unit: string;
+  share: number | null;
+  trend?: number[];
+  missing?: { text: string; title?: string; sourceTitle?: string };
+} | {
+  kind: 'local';
+  tokens: number;
+  caption: string;
+  partial: boolean;
+});
 type Slot = { label: string; name: string; current: boolean; future: boolean; startsAt: number; endsAt: number };
 const zero = (): UsageCount => ({ tokens: 0, priced: 0, usd: 0 });
 const add = (a: UsageCount, b: UsageCount) => {
@@ -205,7 +232,8 @@ export type UsagePageModel = ReturnType<typeof projectUsage>;
 
 export function projectUsage(data: WireCockpitData | undefined, rows: readonly QuotaRow[], visible: readonly QuotaRow[],
   selected: QuotaRow | undefined, keys: readonly ModelKey[], instant: number, deliveredAt: number, range: CockpitRange,
-  locale: Locale, detected: Parameters<typeof historyWaiting>[3] = []) {
+  locale: Locale, detected: Parameters<typeof historyWaiting>[3] = [],
+  observe = (row: QuotaRow) => observation(locale, row, instant, true)) {
   const words = teUsageWords[locale], now = new Date(instant), delivery = new Date(deliveredAt);
   const pagedAll = !selected && rows.length > PAGE_SIZE;
   const scopeLabel = selected ? selected.row.name[locale === 'en' ? 'en' : 'zh'] :
@@ -312,9 +340,7 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
   // An account's chart stands beside its total, so it is drawn only when it adds up to it, as the large one below.
   const displayedCount = (row: QuotaRow, counted: UsageCount | undefined) =>
     waiting.tools.has(row.row.id) && !counted?.tokens ? undefined : counted;
-  const statuses = new Map(visible.map(row => [row.id, {
-    missing: missingUsageWords(data, row, locale), noSource: noUsageSource(data, row),
-  }]));
+  const offerHistory = historyConsentPending(detected, selected?.row.id);
   const single = [...models].filter(([, value]) => value.tokens > 0).sort((a, b) => b[1].tokens - a[1].tokens);
   const localEntries = currentDay || retained ? localCountWindows(data, rows, selected, range)
     .map(({ source, window }) => ({
@@ -428,14 +454,103 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
     unpriced: usageUnit === 'total' && bindingRows ? Math.max(0, total.tokens - total.priced) : null,
     partial: incompleteTotal || !!localEntries.length || !!omittedModels || !!usage?.otherSubscriptionProjects || !!usage?.otherUnboundModels,
   } as const;
+  const entries: UsageLine[] = [];
+  const rowName = (row: QuotaRow) => row.row.name[locale === 'en' ? 'en' : 'zh'];
+  const plan = (row: QuotaRow) => observe(row) || row.account?.plan.name?.[locale === 'en' ? 'en' : 'zh'] || '';
+  const linkedModel = (id: string) => names.has(id) && efforts.has(id) ? id : undefined;
+  const reading = (row: QuotaRow, key: string, name: string, counted: UsageCount | undefined, share: number | null, model?: string) => {
+    const value = displayedCount(row, counted);
+    const blocked = row.consent || waiting.tools.has(row.row.id);
+    const missing = value || blocked ? undefined : missingUsageWords(data, row, locale);
+    const sourceTitle = !value && !blocked && !model && noUsageSource(data, row) ?
+      teHomeQuotaWords[locale].noUsageSourceTitle.replace('{tool}', rowName(row)) : undefined;
+    const trend = trends.get(model ?? key);
+    // A subscription's trend must account for the whole reading.
+    const complete = model || trend?.reduce((sum, tokens) => sum + tokens, 0) === (value?.tokens ?? 0);
+    entries.push({
+      kind: 'reading', key, name, brand: selected ? undefined : row, detail: selected ? undefined : plan(row),
+      member: !row.consent && !selected ? row.id : undefined,
+      modelID: !row.consent && model ? linkedModel(model) : undefined,
+      stale: row.stale, current: currentReading(row, retained), value, share,
+      unit: bindingRows && model ? 'total' : usageUnit, trend: complete ? trend : undefined,
+      published: !!model && names.has(model), unlisted: !!model && unlisted.has(model),
+      effort: model ? efforts.get(model) : undefined,
+      missing: value ? undefined : { text: blocked ? words.waiting : missing?.short ?? words.noRecord, title: missing?.title, sourceTitle },
+    });
+  };
+  const local = (entry: typeof localEntries[number], key: string, name: string, tokens: number,
+      destination: Pick<UsageLine, 'member' | 'modelID' | 'brand' | 'detail'> = {}) => {
+    const measure = entry.window.measure;
+    entries.push({
+      kind: 'local', key, name, tokens, ...destination, current: !retained,
+      caption: measure === 'input-output' ? words.captionInputOutput : localCountUnit(measure, locale),
+      partial: entry.source.availability === 'partial',
+    });
+  };
+  if (selected) {
+    for (const [id, value] of single) {
+      const share = !listsLocal && !bindingOutput && total.tokens > 0 ? Math.min(100, 100 * value.tokens / total.tokens) : null;
+      reading(selected, selected.id + ':' + id, names.get(id)?.name ?? unlisted.get(id) ?? id, value, share, id);
+    }
+    for (const entry of localEntries) {
+      const { source, window } = entry;
+      if (source.subscriptionRef === null) {
+        local(entry, source.source, rowName(selected), window.tokens ?? 0, { detail: words.toolWide });
+      } else if (!window.models.length) {
+        local(entry, selected.id, rowName(selected), window.tokens ?? 0);
+      } else {
+        for (const { model, tokens } of window.models)
+          local(entry, selected.id + ':' + model, names.get(model)?.name ?? model, tokens, { modelID: linkedModel(model) });
+      }
+    }
+  } else {
+    for (const row of visible) {
+      const value = totals.get(row.id);
+      const share = !missingReadings.length && !listsLocal && total.tokens > 0 && value ? 100 * value.tokens / total.tokens : null;
+      if (value || !countRefs.has(row.id)) reading(row, row.id, rowName(row), value, share);
+      for (const entry of localEntries.filter(entry => entry.source.subscriptionRef === row.id))
+        local(entry, row.id, rowName(row), entry.window.tokens ?? 0, {
+          brand: row, detail: plan(row), member: row.consent ? undefined : row.id,
+        });
+    }
+    for (const entry of localEntries.filter(entry => !entry.source.subscriptionRef)) {
+      const id = entry.source.source;
+      local(entry, id, sourceNames.get(id) ?? id, entry.window.tokens ?? 0);
+    }
+  }
+  const unsubscribed = !rows.length;
+  const emptyPage = unsubscribed && !entries.length && !unboundBySource.size ?
+    (range === 'today' ? words.noToday : words.noFigures) : undefined;
+  const unboundRows = selected ? [] : [...unboundBySource].map(([source, value]) => ({
+    source, value, name: sourceNames.get(source) ?? source, current: !retained,
+  }));
+  const showChart = hasTotals || split;
+  const emptyChart = single.length ? words.noTimeBreakdown : uncounted.notice ? words.historyNotCounted :
+    nothing ?? (range === 'today' && !currentDay ? words.noToday : words.empty);
+  const chartSlots = slots.map((slot, index) => ({
+    ...slot, peak: overlapsPeak(slot), bar: bars[index], unconfirmed: grey[index],
+    showBar: !split || !!bars[index].tokens,
+    description: bars[index].tokens || (measuredRange && !slot.future) ? amount(bars[index]) + ' ' + unit :
+      waiting.notice || uncounted.notice || nothing || words.empty,
+  }));
+  // The chart and its empty state use the same coverage decision as the heading.
+  const lower = showChart ? (scoped ? 'chart' : 'no-breakdown') :
+    notice === words.historyConsent ? 'settings' : localEntries.length ? 'local' :
+    !notice && waiting.notice ? 'waiting' : 'message';
   return {
-    range, locale, visible, selected, unsubscribed: !rows.length, delivery, scopeLabel, retained, currentDay, measuredRange, hasTotals, total, totals,
+    offerHistory, entries, settingsNotice: notice === words.historyConsent ? notice : undefined,
+    range, locale, selected, unsubscribed, delivery, scopeLabel, retained, hasTotals, total, totals,
     usageUnit, unit, greyUnit, incompleteTotal, cost: !!cost, publicationStale: cost?.publicationStale,
-    bindingRows: !!bindingRows, bindingOutput, unboundBySource, reason, unbound, slots, bars, grey, split,
-    maximum, greyBars, greyDrawn, scoped, trends, trendSize, current, hasPeak, overlapsPeak,
-    single, names: new Map([...names].map(([id, model]) => [id, model.name])), modelNames, unlisted, efforts,
-    someModelsMissing, localEntries, listsLocal, countRefs, sourceNames, coverage,
-    statuses, missingReadings, displayedCount, elsewhere, waiting, uncounted, notice, nothing, start, recordedSince,
+    unboundRows, showUnbound: !!bindingRows && !!unboundBySource.size, reason, unbound,
+    chartSlots, lower, emptyChart: lower === 'no-breakdown' ? words.noTimeBreakdown : notice ?? emptyChart,
+    showPeak: hasPeak && hasTotals && scoped, showOwnKey: greyBars && bars.some(bar => bar.tokens),
+    maximum, greyBars, greyDrawn, scoped, trendSize, current, split,
+    showLocalExclusion: hasTotals && !!localEntries.length, showUnboundKey: split && !!unbound.tokens,
+    emptyPage, emptyRows: totals.size && selected ? words.noModels : '',
+    showDate: retained && !!(totals.size || hasTotals || split || single.length || localEntries.length),
+    columnUnit: hasTotals && !(bindingRows && selected) ? unit : words.tokens,
+    modelNames, someModelsMissing, coverage,
+    elsewhere, waiting, uncounted, notice, start, recordedSince,
     allTotal, conclusion,
   } as const;
 }
