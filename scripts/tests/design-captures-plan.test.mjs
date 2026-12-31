@@ -388,6 +388,28 @@ test("the widget tile scenario pictures the engine's own scenes at three sizes, 
   assert.ok(harness.includes("drawKeptBalance(into: out)"));
 });
 
+test("the Deck MCP pictures use the engine scenes on both finishes and in both languages", () => {
+  const result = plan("Design-captures: 4164-te-mcp-count", registry);
+  assert.equal(result.error, undefined);
+  assert.equal(result.npm, true);
+  const [scenario] = result.scenarios;
+  const harness = fs.readFileSync(new URL("../../" + scenario.harnessFiles.find(file => file.endsWith("DesignCapture4164.swift")), import.meta.url), "utf8");
+  assert.ok(harness.includes("func " + scenario.filter.split("/")[1] + "()"));
+  const { scenes } = JSON.parse(fs.readFileSync(new URL("../../schema/app-cli/surfaces/scenes.json", import.meta.url)));
+  const pictures = ["alone-selected"];
+  for (const [, name, picture] of harness.matchAll(/\("(count-only[a-z-]*)", "([a-z-]+)"\)/g)) {
+    const scene = scenes.find(scene => scene.name === name);
+    const account = scene.projection.rows.find(row => row.id === "zai").accounts[0];
+    assert.equal(account.windows[0].mcpRemaining, 3);
+    assert.ok(account.quotaDisplay[0].availabilityNotice);
+    pictures.push(picture);
+  }
+  assert.equal(pictures.length, 5);
+  const files = pictures.flatMap(picture => ["silver", "black"].flatMap(finish =>
+    ["en-US", "zh-CN"].map(locale => `deck-count-only-${picture}-${finish}-${locale}.png`)));
+  assert.deepEqual([...scenario.outputs].sort(), ["manifest.json", "contact-sheet.html", ...files].sort());
+});
+
 test("the widget state scenario names a test of its harness, and every picture that test writes", () => {
   const p = plan("Design-captures: 3051-te-widget-states", registry);
   assert.equal(p.error, undefined);
@@ -401,11 +423,11 @@ test("the widget state scenario names a test of its harness, and every picture t
   assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);
   // The scene names are read from the harness, so a scene added there without its pictures listed fails here.
   const widgets = [...harness.matchAll(/WidgetScene\(name: "([a-z-]+)"([^\n]*(?:\n {24}[^\n]*)?)/g)];
-  const cards = [...harness.matchAll(/^ {12}\("([a-z-]+)", \.(?:table|subs)\(/gm), ...harness.matchAll(/SuppliedScene\(name: "([a-z-]+)"/g)].map((m) => m[1]);
+  const cards = [...harness.matchAll(/^ {12}\("([a-z-]+)", \.(?:table|subs|engine)\(/gm), ...harness.matchAll(/SuppliedScene\(name: "([a-z-]+)"/g)].map((m) => m[1]);
   const emptyCards = widgets.filter((m) => m[2].includes("emptyCard: true")).map((m) => m[1]);
   // The card of an empty widget is named after its scene, like every other card.
   assert.equal(harness.split('"card-states-\\(scene.name)-\\(finish.name)-\\(locale).png"').length - 1, 3);
-  assert.deepEqual([widgets.length, cards.length, emptyCards.length], [11, 22, 6]);
+  assert.deepEqual([widgets.length, cards.length, emptyCards.length], [11, 26, 6]);
   const of = (first, ...lists) => lists.reduce((names, list) => names.flatMap((name) => list.map((part) => `${name}-${part}`)), [first]).map((name) => `${name}.png`);
   const finishes = ["silver", "black"], locales = ["en-US", "zh-CN"];
   assert.deepEqual([...s.outputs].sort(), [

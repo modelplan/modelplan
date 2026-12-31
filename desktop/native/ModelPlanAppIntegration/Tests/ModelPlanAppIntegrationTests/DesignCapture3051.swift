@@ -210,6 +210,10 @@ struct WidgetTableRow: Decodable {
                 XCTAssertEqual(rows.projection.invalidRowCount, 0, id)
                 XCTAssertFalse(finished.widget.rows.isEmpty, id)
                 if id.hasPrefix("card-") { _ = try WidgetTableRow.cardRow(id, in: finished.widget) }
+            case .engine(let name):
+                let (rows, finished) = try WidgetTableRow.live(name, at: wall)
+                XCTAssertEqual(rows.projection.invalidRowCount, 0, name)
+                XCTAssertTrue(finished.widget.rows.contains { $0.rowId == "zai" }, name)
             case .subs(let subs):
                 if scene.name == "reset-on-account" {
                     let id = "card-reset-on-account"
@@ -307,6 +311,28 @@ struct WidgetTableRow: Decodable {
                                 let time = EngineResetEventWording(english: english).time(self.wall.addingTimeInterval(-600), now: self.wall)
                                 let cardTime = english ? time.replacingOccurrences(of: " ", with: "\u{00A0}") : time
                                 XCTAssertEqual(row.value, words.replacingOccurrences(of: "{time}", with: cardTime))
+                            }
+                            if case .engine = scene.rows {
+                                let card = try XCTUnwrap(host.cardContent(for: member, at: self.wall))
+                                let count = try XCTUnwrap(card.rows.first { $0.label == "MCP" })
+                                XCTAssertEqual(card.rows.filter { $0.label == "MCP" }.count, 1)
+                                XCTAssertFalse(count.detail.isEmpty)
+                                XCTAssertNotEqual(card.teMainRowID, count.id)
+                                if scene.name.hasPrefix("count-only") {
+                                    XCTAssertNil(card.teMainRowID)
+                                    XCTAssertNil(card.teLegend)
+                                    if scene.name == "count-only" {
+                                        let title = card.rows.first { $0.id == "te.conclusion" }?.value
+                                        XCTAssertEqual(title, language == .english ? "No quota reading" : "还没有额度读数")
+                                    } else {
+                                        XCTAssertFalse(card.rows.first { $0.id == "te.basis" }?.value.isEmpty ?? true)
+                                    }
+                                } else {
+                                    let main = try XCTUnwrap(card.rows.first { $0.id == card.teMainRowID })
+                                    XCTAssertEqual(main.remainingFraction, 0.4)
+                                    XCTAssertEqual(main.label, language == .english ? "Week" : "周额")
+                                    XCTAssertNotNil(card.teLegend)
+                                }
                             }
                             if scene.name == "peak" { try self.assertPeakRow(host, language: language) }
                             try presentSyntheticHostCard(host, id: member)
@@ -415,6 +441,8 @@ struct WidgetTableRow: Decodable {
 
     private enum Rows {
         case table(String)
+        // A finished engine scene outside the shared widget state table.
+        case engine(String)
         /// Subscriptions with a reading.
         case subs([Sub])
         /// One row without an account, as the engine sends it for a tool it did not read.
@@ -435,6 +463,10 @@ struct WidgetTableRow: Decodable {
         var paused = false
         var hidden = false
         @MainActor func cardMember() throws -> String {
+            if case .engine(let scene) = rows {
+                let surface = try teWidgetScene(scene)
+                return try XCTUnwrap(surface.rows.first { $0.rowId == "zai" }).memberId
+            }
             guard case .table(let id) = rows else { return DesignCapture3051.ref(0) }
             let surface = try teWidgetScene(WidgetTableRow.scene(id))
             if name == "lasts" { return try XCTUnwrap(surface.rows.first { $0.rowId == "codex" }).memberId }
@@ -466,6 +498,10 @@ struct WidgetTableRow: Decodable {
     /// Each card is the first subscription of its rows.
     private func cardScenes() throws -> [WidgetScene] {
         let cards: [(String, Rows)] = [
+            ("count-only", .engine("count-only")),
+            ("count-only-old", .engine("count-only-old")),
+            ("count-tightest", .engine("mcp")),
+            ("count-used-up", .engine("count-used-up")),
             ("current", .table("card-current")),
             ("lasts", .table("card-current")),
             ("all-windows", .table("card-all-windows")),
@@ -517,6 +553,10 @@ struct WidgetTableRow: Decodable {
         switch scene.rows {
         case .table(let id):
             let live = try WidgetTableRow.live(WidgetTableRow.scene(id), at: wall, cardFixture: scene.name)
+            rows = live.0
+            finished = live.1
+        case .engine(let name):
+            let live = try WidgetTableRow.live(name, at: wall)
             rows = live.0
             finished = live.1
         case .subs(let value):
