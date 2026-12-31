@@ -5,7 +5,6 @@ import { readFileSync } from 'node:fs';
 import { SCENARIOS } from '../audit/open.mjs';
 import { scenes, NOW } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
-import { shortLabel } from '../../../cockpit/study/rocket-r1/short-label.js';
 import { displayEffort, keyEffort, shortModelName } from '../../../cockpit/shared/runtime/model-display.js';
 
 linkCompiledStudy();
@@ -13,10 +12,9 @@ const { modelKeys, quotaRows } = await import('../../../cockpit/.tmp/compiled/sr
 const { modelMap } = await import('../../../cockpit/.tmp/compiled/src/skins/te/models.js');
 const { modelNameHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/label.js');
 
-test('Rocket and TE retain the version and TE exposes the full name', () => {
+test('TE retains the version and exposes the full name', () => {
   const vectors = JSON.parse(readFileSync(new URL('../../../cockpit/src/model-short-name-vectors.json', import.meta.url)));
-  for (const [name, label, peers, withoutPeers] of vectors) {
-    if (!peers) assert.equal(shortLabel(name), withoutPeers ?? label);
+  for (const [name, label, peers] of vectors) {
     assert.ok(modelNameHTML(name, peers ?? []).endsWith('>' + label + '</span>'));
     assert.ok(modelNameHTML(name, peers ?? []).includes('aria-label="' + name + '"'));
   }

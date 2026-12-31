@@ -73,6 +73,20 @@ const drawn = names => names.evaluate(node => {
 });
 
 for (const [locale, text] of Object.entries(words)) {
+  test('#3391 Where keeps the permission notice below the no-project row: ' + locale, async ({ page }) => {
+    const data = sessionsData(['claude']);
+    for (const session of data.history.usage.today.sessions) {
+      Object.assign(session, { projectRef: null, projectKind: 'none', projectState: 'none', projectLabel: null });
+    }
+    await open(page, data, { locale });
+    await page.keyboard.press('Meta+3');
+    const projects = page.locator('[data-role=te-where-projects]');
+    await expect(projects.locator('li')).toContainText(locale === 'en' ? 'No project' : '没有项目');
+    await expect(projects.locator('li strong')).toHaveText('10K');
+    await expect(projects.locator('h2')).not.toContainText(locale === 'en' ? '1 project' : '1 个项目');
+    await expect(projects.locator('[data-role=te-where-waiting]')).toHaveText(text.one);
+  });
+
   test('#2709 Models and Where name the waiting tools whole, or say how many: ' + locale, async ({ browser }) => {
     for (const [waiting, want] of [[['claude'], text.one], [['codex', 'claude'], text.two], [['claude', 'antigravity', 'copilot'], text.three]]) {
       const page = await browser.newPage({ timezoneId: 'UTC', viewport: { width: 580, height: 528 } });

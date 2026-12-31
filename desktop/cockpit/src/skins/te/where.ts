@@ -49,7 +49,7 @@ export const whereHTML = standaloneWhere(renderWhere);
 
 export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) => string, modelIDs: ReadonlySet<string> = new Set()) {
   const { range, deliveredAt, selected, modelNames, listedRows, sessionNotice, listClause, permission,
-    projectReadings, otherProjects, partial, unlistedProjects, projectTotal, accountNotice, legacyCapped,
+    projectReadings, otherProjects, partial, unlistedProjects, accountNotice, legacyCapped,
     localCounts, noRecords, historyNotice, activity, showsDate, conclusion, listedSubtotal, currentDay, scrollScope,
     scopeLabel, noticeOnly } = appearance;
   const waiting = permission.notice, waitingHTML = historyNoticeHTML(permission);
@@ -83,8 +83,9 @@ export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) =
   const noticeHTML = (text: string) => waiting && text.startsWith(waiting) ? waitingHTML + html(text.slice(waiting.length)) : html(text);
   // The floating notice has no room for a tool's name: once rows fill the list, the waiting tools take a line under the
   // projects, unless the projects' own empty sentence already names them.
+  // The no-project bucket occupies a row even when the heading counts zero projects.
   const waitingLine = !!waiting && listedRows.length >= rowsInView &&
-    !(!projectTotal && !otherProjects && !legacyCapped && !historyNotice);
+    (projectReadings.length > 0 || otherProjects || legacyCapped || !!historyNotice);
   // Once rows fill the list, the account sentence stands there too.
   const accountLine = listedRows.length >= rowsInView ? accountNotice : undefined;
   // The floating foot holds a few words; the local count note is a whole sentence, so a full list moves it below the projects.
