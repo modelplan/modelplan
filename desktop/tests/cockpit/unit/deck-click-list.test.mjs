@@ -47,6 +47,7 @@ test('the click list is consistent', () => {
     assert.equal(!row.expect, row.visibleChange.startsWith('None: '), row.element + ' either changes something or says that it does not');
   }
   for (const scene of list.scenes) {
+    assert.equal(scene.outOfView, undefined, scene.id + ' must walk clipped rows too');
     const elements = list.rows.filter(row => matches(row, scene)).map(row => row.element);
     assert.equal(new Set(elements).size, elements.length, scene.id + ' has one row for each element');
   }
@@ -54,4 +55,18 @@ test('the click list is consistent', () => {
   for (const page of ['quota', 'usage', 'where', 'models', 'alerts']) for (const view of ['all', 'tool-1'])
     for (const state of ['ready', 'stale', 'waiting', ...view === 'all' ? ['empty'] : []])
       assert.ok(list.scenes.some(scene => scene.id === [page, view, state].join('/')), [page, view, state].join('/'));
+});
+
+test('the large screen lists each subscription on Usage and Where and each alert separately', () => {
+  for (const scene of list.scenes.filter(scene => /^(usage|where)\/all\/(ready|stale|failed)/.test(scene.id))) {
+    const rows = list.rows.filter(row => matches(row, scene) && row.element.startsWith(scene.page + ':'));
+    const keys = list.rows.filter(row => matches(row, scene) && /^key-sub-[1-4]$/.test(row.element));
+    assert.deepEqual(rows.map(row => row.expect.tool).sort(), keys.map(row => row.expect.tool).sort(), scene.id);
+    assert.ok(rows.every(row => row.expect.page === (scene.page === 'usage' ? 'Usage' : 'Where')), scene.id);
+  }
+  for (const scene of list.scenes.filter(scene => scene.page === 'alerts' && scene.state === 'ready')) {
+    const alerts = list.rows.filter(row => matches(row, scene) && row.element.startsWith('alert:'));
+    assert.equal(alerts.length, 5, scene.id);
+    assert.ok(alerts.every(row => row.expect.page === 'Quota' && row.expect['lamp:key-alert'] === 'off'), scene.id);
+  }
 });
