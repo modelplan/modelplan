@@ -245,6 +245,7 @@ extension CommunityCockpitEntryTests {
 
     @MainActor private func withComposedCockpit(
         edition: ProductionEdition = .current, viaQuotaBarHelp: Bool = false, takesKeys: Bool = false,
+        needsDrag: Bool = false,
         _ body: (_ entry: EngineDockMenuApplication, _ page: CockpitWindowController, _ settings: SettingsStore) async throws -> Void
     ) async throws {
         let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
@@ -270,7 +271,7 @@ extension CommunityCockpitEntryTests {
         }
         defer { CommunityCockpitApplicationFactory.verificationPage = saved }
         let settings = try await completedOnboarding(try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("support"), preferredLanguages: ["en"]))
-        if viaQuotaBarHelp || takesKeys {
+        if viaQuotaBarHelp || takesKeys || needsDrag {
             _ = try await settings.update {
                 if viaQuotaBarHelp {
                     $0.showDock = true
@@ -304,8 +305,14 @@ extension CommunityCockpitEntryTests {
         }
         for _ in 0..<3000 where shown() == nil { try await Task.sleep(for: .milliseconds(10)) }
         let page = try XCTUnwrap(shown(), "the click shows the real cockpit page")
-        if !viaQuotaBarHelp { try await Task.sleep(for: .milliseconds(500)) }
-        do { try await body(entry, page, settings) }
+        do {
+            if !viaQuotaBarHelp {
+                try await waitUntil("the Deck finishes opening") {
+                    page.shown && page.fadeEntranceTiming == nil && !page.animation.isMoving && page.window?.alphaValue == 1
+                }
+            }
+            try await body(entry, page, settings)
+        }
         catch { await entry.composition.stop(); throw error }
         await entry.composition.stop()
     }
@@ -323,12 +330,17 @@ extension CommunityCockpitEntryTests {
         let area = try dragArea(window)
         let start = CGPoint(x: area.frame.midX, y: area.frame.midY)
         area.mouseDown(with: try event(.leftMouseDown, window, at: start))
+        guard area.isDragging else {
+            XCTFail("The Deck rejected the press on its drag area")
+            return
+        }
         area.mouseDragged(with: try event(.leftMouseDragged, window, at: CGPoint(x: start.x - 90, y: start.y - 120)))
         area.mouseDragged(with: try event(.leftMouseDragged, window, at: CGPoint(x: start.x - 180, y: start.y - 240)))
         area.mouseUp(with: try event(.leftMouseUp, window, at: CGPoint(x: start.x - 180, y: start.y - 240)))
     }
     @MainActor private func waitUntil(_ what: String, _ condition: () -> Bool) async throws {
-        for _ in 0..<300 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(condition(), what)
     }
     @MainActor private func newVisibleWindows(since before: Set<Int>, except window: NSWindow) -> [NSWindow] {
@@ -419,19 +431,39 @@ extension CommunityCockpitEntryTests {
 
     /// Only the moved Deck offers Put back.
     @MainActor func testShell29ResetPositionInAllThreeMenusReturnsTheCockpitToItsAnchor() async throws {
-        try await withComposedCockpit { entry, page, _ in
+        for attempt in 1...20 {
+            try await checkResetPosition(attempt: attempt)
+        }
+    }
+
+    @MainActor private func checkResetPosition(attempt: Int) async throws {
+        try await withComposedCockpit(needsDrag: true) { entry, page, _ in
             let window = try XCTUnwrap(page.window)
+            func canDrag() -> Bool {
+                !page.deckInputOwned && !page.isAwayFromMark && !page.isClosing && !page.animation.isMoving
+            }
+            try await waitUntil("the attached Deck can receive the drag", canDrag)
+            guard canDrag() else { return }
             let home = window.frame.origin
             let title = "Put back under the menu bar"
             XCTAssertFalse(titles(try XCTUnwrap(page.contextMenuProvider?())).contains(title))
             try dragAway(window)
-            XCTAssertGreaterThan(hypot(window.frame.origin.x - home.x, window.frame.origin.y - home.y), 20)
+            func distanceFromHome() -> CGFloat {
+                hypot(window.frame.origin.x - home.x, window.frame.origin.y - home.y)
+            }
+            func moved() -> Bool {
+                page.isAwayFromMark && !page.animation.isMoving && distanceFromHome() > 20
+            }
+            try await waitUntil("the drag detaches the Deck and moves it over 20 points", moved)
+            print("Deck drag \(attempt)/20, distance \(distanceFromHome()), detached \(page.isAwayFromMark)")
+            guard moved() else { return }
             let menu = try XCTUnwrap(page.contextMenuProvider?())
             XCTAssertFalse(titles(try XCTUnwrap(entry.liveStatusMenu)).contains(title))
             XCTAssertFalse(titles(entry.composition.dock.menu()).contains(title))
             menu.performActionForItem(at: try XCTUnwrap(menu.items.firstIndex { $0.title == title }))
             try await waitUntil("the cockpit returns to its anchor") {
-                abs(window.frame.origin.x - home.x) < 1.5 && abs(window.frame.origin.y - home.y) < 1.5
+                !page.isAwayFromMark && !page.animation.isMoving &&
+                    abs(window.frame.origin.x - home.x) < 1.5 && abs(window.frame.origin.y - home.y) < 1.5
             }
             XCTAssertFalse(titles(try XCTUnwrap(page.contextMenuProvider?())).contains(title))
         }

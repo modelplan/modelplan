@@ -218,31 +218,63 @@ extension CommunityCockpitEntryTests {
     /// A question the app opened takes all input, so nothing of the app may lie over it: not the Quota Bar, at rest or
     /// dragged, nor the Glance or the widget's spotlight, also when they open after it.
     @MainActor func testNoWindowOfTheAppOpensOverAQuestion() async throws {
+        for attempt in 1...20 {
+            try await checkQuestionOrder(attempt: attempt)
+        }
+    }
+
+    @MainActor private func checkQuestionOrder(attempt: Int) async throws {
         let rig = try DeckNoticeRig()
         try await rig.openDeck()
         await rig.featureFails()
         rig.clock.advance(by: 4_000)
         let opened = try await rig.waitForQuestion(open: true)
         XCTAssertTrue(opened, "fixture: the notice is open")
-        try await Task.sleep(for: .milliseconds(200)) // AppKit sets its own level as the session starts
         let question = try XCTUnwrap(NSApplication.shared.modalWindow)
-        XCTAssertGreaterThan(question.level.rawValue, CockpitWindowController.widgetLevel.rawValue, "the Quota Bar")
+        defer { if NSApplication.shared.modalWindow === question { rig.answer(.abort) } }
+        let start = ContinuousClock.now
+        let openingLevel = question.level.rawValue
+        // AppKit can set its own level on entry to runModal. AppDialog places the same window again inside the session.
+        while question.level != AppDialog.level, ContinuousClock.now < start + .seconds(5) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let placedLevel = question.level.rawValue
+        let placementTime = ContinuousClock.now - start
         var later: [NSPanel] = []
+        defer { later.forEach { $0.close() } }
         for level in [CockpitWindowController.widgetLevel, CockpitWindowController.aboveCockpitLevel, .statusBar, QuotaWidgetSpotlightStyle.level] {
             let panel = NSPanel(contentRect: question.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             panel.isReleasedWhenClosed = false; panel.level = level
             panel.orderFrontRegardless()
             later.append(panel)
         }
-        let order = (NSWindow.windowNumbers(options: []) ?? []).map(\.intValue) // front to back
-        let place = try XCTUnwrap(order.firstIndex(of: question.windowNumber))
+        let deadline = ContinuousClock.now + .seconds(5)
+        var order: [Int] = []
+        while true {
+            order = (NSWindow.windowNumbers(options: []) ?? []).map(\.intValue) // front to back
+            if NSApplication.shared.modalWindow === question, question.level == AppDialog.level,
+               let place = order.firstIndex(of: question.windowNumber),
+               later.allSatisfy({ (order.firstIndex(of: $0.windowNumber) ?? -1) > place }) { break }
+            guard ContinuousClock.now < deadline else { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let positions = later.map { "\($0.level.rawValue)=\(order.firstIndex(of: $0.windowNumber) ?? -1)" }
+        let trace = "Question \(attempt)/20, level \(openingLevel) at open, \(placedLevel) after \(placementTime), "
+            + "\(question.level.rawValue) at \(ContinuousClock.now - start), "
+            + "index \(order.firstIndex(of: question.windowNumber) ?? -1), panel indices \(positions)"
+        print(trace)
+        XCTAssertTrue(NSApplication.shared.modalWindow === question, trace)
+        XCTAssertEqual(placedLevel, AppDialog.level.rawValue, trace)
+        XCTAssertEqual(question.level, AppDialog.level, trace)
+        XCTAssertGreaterThan(question.level.rawValue, CockpitWindowController.widgetLevel.rawValue, "the Quota Bar")
+        let place = try XCTUnwrap(order.firstIndex(of: question.windowNumber), trace)
         for panel in later {
             let index = try XCTUnwrap(order.firstIndex(of: panel.windowNumber), "level \(panel.level.rawValue) is on screen")
             XCTAssertGreaterThan(index, place, "a window at level \(panel.level.rawValue) stays behind the question")
         }
-        later.forEach { $0.close() }
         rig.answer(.alertFirstButtonReturn)
-        _ = try await rig.waitForQuestion(open: false)
+        let closed = try await rig.waitForQuestion(open: false)
+        XCTAssertTrue(closed, "The question closes before the next attempt")
         try await rig.finish()
     }
 }
