@@ -89,29 +89,6 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture4207Range() async throws { try await edgeCaptures("range") }
     func testHostedDesignCapture3857MonthStrip() async throws { try await edgeCaptures("month-strip") }
     func testHostedDesignCapture4319ModelKeys() async throws { try await edgeCaptures("model-keys") }
-    #if MODELPLAN_DATE_RESET_GLANCE
-    func testHostedDesignCapture4196GlanceDateReset() throws {
-        let capture = try XCTUnwrap(try HostedDesignCapture())
-        var images: [[String: Any]] = []
-        for (finish, dark) in [("silver", false), ("black", true)] {
-            for locale in ["en-US", "zh-CN"] {
-                let name = "glance-date-reset-today-\(finish)-\(locale)"
-                let png = try TEGlanceFaceTests.capturePNG("glance_date_reset_today", chinese: locale == "zh-CN", dark: dark)
-                let file = name + ".png"
-                try png.write(to: capture.output.appendingPathComponent(file), options: .atomic)
-                images.append(["scenarioID": name, "headSHA": capture.headSHA, "locale": locale,
-                    "teFinish": finish, "displayScale": 2, "runAttempt": capture.attempt,
-                    "sha256": [file: SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()]])
-            }
-        }
-        try capture.writeManifest([
-            "subjectPR": try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_PR"].flatMap(Int.init)),
-            "headSHA": capture.headSHA,
-            "harnessSHA": try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA"]),
-            "runAttempt": capture.attempt, "area": "glance-date-reset", "captures": images
-        ])
-    }
-    #endif
 
     func testHostedDesignCapture4142DateReset() async throws {
         continueAfterFailure = true
@@ -1980,11 +1957,11 @@ extension G1SettingsJourneys {
         while let last = await difference() {
             if ContinuousClock.now >= end {
                 // One redraw request, only to name the cause: the capture fails either way.
-                let draws = mount.metal.drawCount
+                let draws = mount.metal.drawCount, owed = mount.metal.redraw.isOwed
                 mount.metal.needsDisplay = true
                 try await Task.sleep(for: .seconds(1))
                 let after = await difference() == nil ? "agree" : "still differ"
-                XCTFail("\(scenario): lamps not settled after \(seconds) s: \(last). Hull draws: \(draws); after one more redraw request: \(mount.metal.drawCount), lamps \(after)")
+                XCTFail("\(scenario): lamps not settled after \(seconds) s: \(last). Hull draws: \(draws), isOwed: \(owed); after one more redraw request: \(mount.metal.drawCount), lamps \(after)")
                 if allowUnsettled { return }
                 throw HostedDesignCapture.CaptureError.invalidImage
             }
