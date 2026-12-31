@@ -465,13 +465,13 @@ extension NativeDeckInputTests {
     }
 
     func testTierHitUsesThePrintedLabelAndLampOutsideTheRim() throws {
-        let lamp = CGRect(x: 533, y: 490, width: 5, height: 5)
+        let lamp = CGRect(x: 529, y: 490, width: 5, height: 5)
         let target = DeckTierTarget(level: .max, lamp: lamp)
         let center = CGPoint(x: 496, y: 472)
-        XCTAssertTrue(target.contains(CGPoint(x: 553, y: 493), center: center))
-        XCTAssertTrue(target.contains(CGPoint(x: 531, y: 493), center: center))
-        XCTAssertFalse(target.contains(CGPoint(x: 527, y: 489), center: center))
-        XCTAssertFalse(target.contains(CGPoint(x: 553, y: 507), center: center))
+        XCTAssertTrue(target.contains(CGPoint(x: 549, y: 493), center: center))
+        XCTAssertTrue(target.contains(CGPoint(x: 527, y: 493), center: center))
+        XCTAssertFalse(target.contains(CGPoint(x: 523, y: 489), center: center))
+        XCTAssertFalse(target.contains(CGPoint(x: 549, y: 507), center: center))
     }
 }
 
