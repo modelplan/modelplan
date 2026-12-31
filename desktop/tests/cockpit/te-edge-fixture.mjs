@@ -754,14 +754,17 @@ export async function modelsScoreScene({ data, state, locale, now, threeD = fals
   const { fitModelsHeader } = await import('/src/skins/te/models-entry.js');
   const publication = data.details.publication;
   const [old, newer] = publication.models;
-  if (state === 'successor') {
+  // One state has both: an older model with its newer one, and an earlier score whose level is not known.
+  const both = state === 'earlier-score-successor';
+  if (state === 'successor' || both) {
     Object.assign(old, { lineageId: 'astra', lineageStatus: 'older' });
     Object.assign(newer, { lineageId: 'astra', lineageStatus: 'current' });
-  } else {
+  }
+  if (state !== 'successor') {
     const scores = state === 'earlier-scores-many' ? data.details.publishedModels.slice(0, 4) : [old];
     const scored = new Set(scores.map(model => model.id));
     for (const model of [...data.details.publishedModels, ...publication.models]) {
-      if (scored.has(model.id)) model.earlierScore = { version: 'v1', asOf: '2026-10-01', ability: 41, effort: 'high' };
+      if (scored.has(model.id)) model.earlierScore = { version: 'v1', asOf: '2026-10-01', ability: 41, effort: both ? null : 'high' };
     }
   }
   const historyOffer = state === 'earlier-score-history-offer' || state === 'undrawn-history-offer';

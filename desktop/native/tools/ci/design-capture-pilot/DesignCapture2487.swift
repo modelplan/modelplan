@@ -1456,16 +1456,18 @@ extension G1SettingsJourneys {
                     "now": now.timeIntervalSince1970 * 1000, "threeD": threeD
                 ], in: nil, contentWorld: .page)
             }
-            for state in ["successor", "earlier-score"] {
-                try await renderScore(state)
-                if state == "successor" {
-                    try await waitDOM("document.querySelector('.te-lower button[data-act^=\"chart-model:\"]')?.textContent === 'Astra 6.3'")
-                    images.append(try await image("deck-models-successor"))
-                } else {
-                    try await waitDOM("!!document.querySelector('.te-earlier-scores [stroke-dasharray]') && document.querySelector('.te-lower').textContent.includes('2026-10-01')")
-                    images.append(try await image("deck-models-earlier-score"))
-                }
-            }
+            let noLevel = locale == "en-US" ? "Cost, speed, effort level and the former recommendation were not published." : "未公布成本、速度、档位和当时的推荐档。"
+            let newer = "document.querySelector('.te-lower button[data-act^=\"chart-model:\"]')?.textContent === 'Astra 6.3'"
+            let earlierScore = "!!document.querySelector('.te-earlier-scores [stroke-dasharray]') && document.querySelector('.te-lower').textContent.includes('2026-10-01')"
+            try await renderScore("successor")
+            try await waitDOM(newer)
+            images.append(try await image("deck-models-successor"))
+            try await renderScore("earlier-score")
+            try await waitDOM(earlierScore)
+            images.append(try await image("deck-models-earlier-score"))
+            try await renderScore("earlier-score-successor")
+            try await waitDOM("\(earlierScore) && \(newer) && document.querySelector('.te-lower').textContent.includes('\(noLevel)')")
+            images.append(try await image("deck-models-earlier-score-successor"))
             let overflow = """
                 ((row, total) => {
                   if (!row) return false;

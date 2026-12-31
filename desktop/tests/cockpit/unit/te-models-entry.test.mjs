@@ -575,24 +575,28 @@ function scoreModels(from, scores) {
 }
 
 test('#4062 an earlier score is named and dated beside its level, and without a level when none is known', () => {
-  for (const [effort, figures] of [
-    ['high', { en: 'H · Ability 41 · Cost — · Speed —', 'zh-CN': 'H · 能力 41 · 成本 — · 速度 —' }],
-    [null, { en: 'Ability 41 · Cost — · Speed —', 'zh-CN': '能力 41 · 成本 — · 速度 —' }],
+  // Without a level the last sentence cannot speak of the "other" levels: none is shown.
+  for (const [effort, figures, limitsSaid] of [
+    ['high', { en: 'H · Ability 41 · Cost — · Speed —', 'zh-CN': 'H · 能力 41 · 成本 — · 速度 —' },
+      { en: 'Cost, speed, other levels and the former recommendation were not published.',
+        'zh-CN': '未公布成本、速度、其他档位和当时的推荐档。' }],
+    [null, { en: 'Ability 41 · Cost — · Speed —', 'zh-CN': '能力 41 · 成本 — · 速度 —' },
+      { en: 'Cost, speed, effort level and the former recommendation were not published.',
+        'zh-CN': '未公布成本、速度、档位和当时的推荐档。' }],
   ]) {
     const score = { version: 'v1', asOf: '2026-10-01', ability: 41, effort };
     const from = scoreModels(pendingPublication(), { old: score, CodexUsed: score });
     for (const threeD of [false, true]) {
-      for (const [locale, name, dated, limits] of [
-        ['en', 'Astra 6.2 · earlier score', 'Earlier benchmark, 2026-10-01; not comparable with new scores',
-          'Cost, speed, other levels and the former recommendation were not published.'],
-        ['zh-CN', 'Astra 6.2 · 旧版分数', '旧版评测，2026-10-01，不能和新分数直接比', '未公布成本、速度、其他档位和当时的推荐档。'],
+      for (const [locale, name, dated] of [
+        ['en', 'Astra 6.2 · earlier score', 'Earlier benchmark, 2026-10-01; not comparable with new scores'],
+        ['zh-CN', 'Astra 6.2 · 旧版分数', '旧版评测，2026-10-01，不能和新分数直接比'],
       ]) {
         const { top, lower } = rendered('', { from, locale, threeD, lit: 'old' });
         assert.match(top, /<circle [^>]*r="4\.5" fill="none" stroke="currentColor" stroke-width="1\.5" stroke-dasharray="2\.4 2\.31"/);
         assert.ok(top.includes(name), top);
         assert.ok(lower.includes(dated), lower);
         assert.ok(lower.includes('<p>' + figures[locale] + '</p>'), lower);
-        assert.ok(lower.includes(limits), lower);
+        assert.ok(lower.includes('<p class="te-muted">' + limitsSaid[locale] + '</p>'), lower);
         assert.doesNotMatch(lower, /te-verdict|te-answer|comparison-value|★/);
       }
       // A current score comes first.
