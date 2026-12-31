@@ -6,8 +6,11 @@
 // harmless. This judges nothing and publishes nothing.
 //   node scripts/train/start-publisher.mjs [--dry-run]   GITHUB_TOKEN (actions: write), GITHUB_REPOSITORY
 import { client } from "../merge-gates/github.mjs";
+import { retryJobs } from "../merge-gates/hosted-retry.mjs";
 import { trainRuns, WORKFLOW_API } from "./requeue.mjs";
-import { TRAIN_OK_WORKFLOW } from "./train.mjs";
+import { awaitTrain } from "./await-train.mjs";
+import { isHostedFallback, matchesRequestedSha, POLICY, TRAIN_OK_WORKFLOW } from "./train.mjs";
+import { SHARED_MAC_GROUP_NAMES } from "./shared-mac.mjs";
 
 const PUBLISHER_API = "/actions/workflows/" + TRAIN_OK_WORKFLOW.split("/").pop();
 // A publisher that failed, was cancelled or only requeued a train gets one more start per finished attempt, not one per sweep.
@@ -30,10 +33,52 @@ export function publishersOf(train, publishers) {
     && (r.display_title === title || Date.parse(r.run_started_at ?? r.created_at) >= Date.parse(train.updated_at)));
 }
 
-export async function startPublisher({ gh, dryRun = false, say = () => {} }) {
+// GitHub lists a job only after the jobs it needs have ended, so a job that is not listed has not passed.
+const nativeLeg = POLICY.legs.find((leg) => leg.key === "native");
+const REQUIRED = [(j) => j.name === nativeLeg.job || isHostedFallback(nativeLeg, j),
+  ...["hosted-mac-checks", "hosted-mac-evidence"].map((group) => (j) => j.name.startsWith(group) && SHARED_MAC_GROUP_NAMES.includes(j.name))];
+const allListed = (jobs) => REQUIRED.every((match) => jobs.some((j) => match(j) && j.conclusion !== "skipped"));
+
+// #4149: cancel only when the queued headless leg is the sole job a rerun would repeat.
+async function releaseQueuedHeadless(gh, run, now, dryRun) {
+  const path = "/actions/runs/" + run.id;
+  const headless = POLICY.legs.find((leg) => leg.key === "native-headless").job;
+  const same = (r) => trainRuns([r]).length && matchesRequestedSha(r) && r.id === run.id &&
+    r.head_sha === run.head_sha && r.run_attempt === 1;
+  const queued = async () => {
+    const jobs = await gh.runJobs(run, 1000, { confirmAttempt: true });
+    if (jobs.some((j) => j.run_id !== run.id || j.head_sha !== run.head_sha || j.run_attempt !== 1)) return null;
+    if (!allListed(jobs)) return null;
+    const gaps = retryJobs(jobs);
+    const job = gaps[0];
+    if (gaps.length !== 1 || job.name !== headless || job.status !== "queued" || job.runner_id || job.runner_name ||
+        !job.labels?.includes("self-hosted") || !job.labels.includes("modelplan-mac-nongui") ||
+        job.labels.includes("modelplan-mac-gui") || !(now() - Date.parse(job.created_at) >= 10 * 60_000)) return null;
+    return job.id;
+  };
+  const id = await queued();
+  if (!Number.isSafeInteger(id)) return false;
+  if (await queued() !== id) return false;
+  const fresh = await gh.get(path);
+  if (!same(fresh) || fresh.status !== "in_progress") return false;
+  if (dryRun) return true;
+  await gh.post(path + "/cancel", {}, { retry: false });
+  const finished = await awaitTrain({ gh, run: run.id, attempt: 1 });
+  if (same(finished) && finished.conclusion === "cancelled") {
+    await gh.post(path + "/rerun-failed-jobs", {}, { retry: false });
+  }
+  return true;
+}
+
+export async function startPublisher({ gh, dryRun = false, say = () => {}, now = Date.now }) {
   const done = (plan) => { say({ publisher: plan, dryRun }); return plan; };
   // Trains first: a publisher that starts between the two reads is then seen.
-  const train = lastFinished(await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 100));
+  const trains = await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 100);
+  const active = trainRuns(trains).find((r) => r.status === "in_progress" && r.run_attempt === 1 && matchesRequestedSha(r));
+  if (active && await releaseQueuedHeadless(gh, active, now, dryRun)) {
+    return done({ start: false, train: active.id, attempt: 1, why: "headless owner job queued for ten minutes" });
+  }
+  const train = lastFinished(trains);
   if (!train) return done({ start: false, why: "no finished main train" });
   const about = { train: train.id, attempt: train.run_attempt };
   const mine = publishersOf(train, await gh.all(PUBLISHER_API + "/runs?branch=main", "workflow_runs", 100));

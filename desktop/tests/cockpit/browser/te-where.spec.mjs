@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { assertChartOrder } from '../chart-order.mjs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
+import { edgeClock, teEdgeFixture } from '../te-edge-fixture.mjs';
 
 const now = new Date('2026-11-04T12:30:00Z');
 const start = '2026-11-04T10:01:00Z', last = '2026-11-04T12:25:00Z';
@@ -274,6 +275,21 @@ async function openWhere(page, data, instant = now) {
     projects: page.locator('[data-role=te-where-projects]'),
   };
 }
+
+test('#3165 Where keeps the selected plan visible when the language changes', async ({ page }) => {
+  const { receive } = await openWhere(page, usageData());
+  await page.keyboard.press('1');
+  const column = page.locator('.te-where-labels .te-last-column');
+  const plan = column.locator('.te-column-plan');
+  for (const [locale, name] of [['en', 'Synthetic plan'], ['zh-CN', '模拟方案'], ['en', 'Synthetic plan']]) {
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    await expect(plan).toHaveText(name);
+    await expect(plan).toHaveAttribute('title', name);
+    await expect(plan).toBeInViewport({ ratio: 1 });
+    await expect(plan).toHaveCSS('text-overflow', 'ellipsis');
+    await expect(column.locator('small').first()).toBeInViewport({ ratio: 1 });
+  }
+});
 
 test('MP-07 and D698: capped subscriptions retain project totals, model order and observed effort', async ({ page }) => {
   const data = usageData();
@@ -575,9 +591,9 @@ test('#2050: Where lists running sessions first, then by recent activity, never 
   // One subscription counts its running sessions without "first", as the approved design words it.
   await expect(summary).toContainText(/Today · 6 sessions · 1 project 2 running(?! first)/);
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
-  await expect(summary).toContainText(/今天 6 个会话 · 1 个项目 运行中 2 个(?!在前)/);
+  await expect(summary).toContainText(/今天 6 个会话 · 1 个项目 运行中 2 个(?!排在前面)/);
   await page.getByRole('button', { name: '全部', exact: true }).click();
-  await expect(summary).toContainText('运行中 2 个在前');
+  await expect(summary).toContainText('运行中的 2 个排在前面');
 });
 
 function pagedWhereData() {
@@ -633,13 +649,13 @@ test('D732 Where pages the listed sessions while keeping the full six-subscripti
   await expect(projects.locator('li strong')).toHaveText('24K');
   await expect(projects.locator('h2')).toHaveText('Today · 4 sessions · 1 project 1 running first');
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
-  await expect.soft(title).toHaveText('去向 · 全部 6 家', { timeout: 1500 });
+  await expect.soft(title).toHaveText('去向 · 全部 6 个', { timeout: 1500 });
 
   const today = data.history.usage.today;
   today.sessions = today.sessions.slice(0, 2);
   today.otherSessions = { ...other, count: 2, tokens: tokens(14_000) };
   expect(await receive('display', { data })).toBe(true);
-  await expect.soft(sessions).toContainText('可能还有未列出', { timeout: 1500 });
+  await expect.soft(sessions).toContainText('可能还有会话没列出', { timeout: 1500 });
   await expect(sessions).not.toContainText('没有会话记录');
   await expect.soft(names).toHaveCount(0, { timeout: 1500 });
   await expect(bank).toHaveText('2/2');
@@ -688,7 +704,7 @@ test('F06 / D732: Where distinguishes capped and empty banks across six subscrip
   await capture('silver-capped');
   expect(await receive('appearance', { ...appearance, theme: 'night', locale: 'zh-CN' })).toBe(true);
   await expect(sessions).toContainText('2 个会话未列出');
-  await expect(projects.locator('h2')).toHaveText('今天 已列出 2 个会话 · 1 个项目 运行中 1 个在前');
+  await expect(projects.locator('h2')).toHaveText('今天 已列出 2 个会话 · 1 个项目 运行中的 1 个排在前面');
   await capture('black-capped');
   expect(await receive('appearance', appearance)).toBe(true);
 
@@ -769,6 +785,78 @@ const box = locator => locator.evaluate(node => {
   return { x, y, width, height };
 });
 const scrolled = list => list.evaluate(node => node.scrollTop);
+
+for (const locale of ['en', 'zh-CN']) {
+  test(`#3295 Where and Usage open one destination and restore the row in ${locale}`, async ({ page }) => {
+    const data = manySessions(8);
+    const today = data.history.usage.today;
+    today.bindings = [];
+    today.subscriptionProjects = [{ subscriptionRef: data.subscriptions[0].subscriptionRef, sessionCount: 8, projects: [], otherProjects: 0,
+      models: [{ model: 'model-a', effort: 'medium', lastObservedAt: last, tokens: 10000 }] }];
+    const { receive, sessions } = await openWhere(page, data);
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    const title = page.locator('.te-screen-title b'), back = page.locator('[data-back]');
+    const model = page.locator('[data-role=te-model-key][aria-pressed=true]');
+    const rows = sessions.getByRole('row');
+    const original = await title.innerText();
+    await expect(rows.first().locator('.te-where-tool .te-lead-mark')).toBeVisible();
+    await expect(rows.first().getByRole('link')).toHaveAccessibleName(locale === 'en' ? 'Codex · Where' : 'Codex · 去向');
+    await expect(rows.first().locator('.te-where-model .te-lead-mark')).toHaveCount(0);
+    for (const [key, index] of [['Home', 0], ['PageDown', 4], ['ArrowDown', 5], ['PageUp', 1], ['End', 7], ['ArrowUp', 6]]) {
+      await page.keyboard.press(key);
+      await expect(rows.nth(index)).toBeFocused();
+    }
+    expect(await scrolled(sessions)).toBeGreaterThan(0);
+    await page.keyboard.press('Enter');
+    await expect(title).toContainText('Codex');
+    await expect(rows.first().locator('.te-where-model .te-lead-mark')).toBeVisible();
+    await expect(rows.first().getByRole('link')).toHaveAccessibleName(locale === 'en' ? 'Alpha · Models' : 'Alpha · 模型');
+    await expect(rows.first().locator('.te-where-tool .te-lead-mark')).toHaveCount(0);
+    await rows.first().click();
+    await expect(page.locator('[data-act=page3]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(model).toHaveAttribute('title', 'Alpha');
+    await back.click();
+    await expect(rows.first()).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(model).toHaveAttribute('title', 'Alpha');
+    await page.keyboard.press('Escape');
+    await expect(rows.first()).toBeFocused();
+    await page.keyboard.press('0');
+    await page.keyboard.press('End');
+    const end = await scrolled(sessions);
+    await rows.last().click();
+    await back.click();
+    await expect(title).toHaveText(original);
+    await expect(rows.last()).toBeFocused();
+    expect(await scrolled(sessions)).toBe(end);
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Escape');
+    expect(await scrolled(sessions)).toBe(end);
+    await expect(rows.last()).toBeFocused();
+
+    await page.keyboard.press('Meta+2');
+    const usage = page.locator('.te-usage-row[data-lead]');
+    const codex = usage.filter({ hasText: 'Codex' });
+    await expect(codex.getByRole('link')).toHaveAccessibleName(locale === 'en' ? 'Codex · Usage' : 'Codex · 用量');
+    await codex.click();
+    await expect(title).toContainText('Codex');
+    await expect(usage.first().locator('.te-lead-mark')).toBeVisible();
+    await usage.first().click();
+    await expect(model).toHaveAttribute('title', 'Alpha');
+    await back.click();
+    await expect(usage.first()).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('[data-act=page3]')).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('0');
+    await page.keyboard.press('Home');
+    await expect(codex).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(title).toContainText('Codex');
+    await page.keyboard.press('Escape');
+    await expect(codex).toBeFocused();
+  });
+}
 // A row is reachable when it is drawn whole inside the list's window.
 async function expectInList(list, row) {
   await expect.poll(async () => {
@@ -778,17 +866,24 @@ async function expectInList(list, row) {
 }
 
 for (const [locale, count] of [['en', 5], ['en', 8], ['zh-CN', 5], ['zh-CN', 8]]) {
-  test(`#2044: ${count} Where sessions in ${locale} keep the header, show the visible range and reach every row`, async ({ page }) => {
+  test(`#2044: ${count} Where sessions in ${locale} keep the header, show the visible range and reach every row`, async ({ page }, info) => {
     const { receive, sessions } = await openWhere(page, manySessions(count));
-    expect(await receive('appearance', { ...appearance, locale })).toBe(true);
+    const theme = locale === 'en' ? 'day' : 'night';
+    expect(await receive('appearance', { ...appearance, locale, theme })).toBe(true);
     // The Deck's opening scale must be over before anything is measured.
     await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(a => a.finished)));
     const rows = sessions.getByRole('row');
     const header = page.locator('.te-where-labels'), more = page.locator('[data-role=te-where-position]');
+    const rail = page.locator('[data-role=te-where-rail]');
     for (const range of ['today', '7d', '30d']) {
       expect(await receive('shell', { ...shell, range })).toBe(true);
       await expect(rows).toHaveCount(count);
       await expect(more).toHaveText(`1–4 / ${count}`);
+      await expect(rail.locator('i')).toHaveCount(count);
+      await expect(rail.locator('i[data-visible]')).toHaveCount(4);
+      await expect(rail).toHaveCSS('width', '3px');
+      await rail.hover();
+      await expect(rail).toHaveCSS('width', '5px');
       await expect(more).toBeInViewport();
       expect(await scrolled(sessions)).toBe(0);
       const top = await box(page.locator('[data-role=te-screen] .te-top'));
@@ -804,6 +899,14 @@ for (const [locale, count] of [['en', 5], ['en', 8], ['zh-CN', 5], ['zh-CN', 8]]
       expect(await box(header)).toEqual(headerBox);
       expect(await page.locator('[data-role=te-screen] .te-top').evaluate(node => node.scrollTop)).toBe(0);
       await expect(more).toHaveText(`${count - 3}–${count} / ${count}`);
+      await expect(rail.locator('i').first()).not.toHaveAttribute('data-visible');
+      await expect(rail.locator('i').last()).toHaveAttribute('data-visible');
+      if (count === 8 && range === 'today') {
+        const state = locale === 'en' ? '3296-sessions-silver-end' : '3296-sessions-black-end';
+        const path = info.outputPath(state + '.png');
+        await page.locator('[data-role=te-deck]').screenshot({ animations: 'disabled', path });
+        await info.attach(state, { path, contentType: 'image/png' });
+      }
       await page.mouse.wheel(0, -2000);
       await expectInList(sessions, rows.first());
 
@@ -812,7 +915,8 @@ for (const [locale, count] of [['en', 5], ['en', 8], ['zh-CN', 5], ['zh-CN', 8]]
       await page.keyboard.press('Home');
       await expectInList(sessions, rows.first());
       await page.keyboard.press('PageDown');
-      await expectInList(sessions, rows.nth(Math.min(count - 1, 7)));
+      await expect(rows.nth(4)).toBeFocused();
+      await expectInList(sessions, rows.nth(4));
       await page.keyboard.press('PageUp');
       await expectInList(sessions, rows.first());
     }
@@ -825,7 +929,8 @@ test('#2044: a focused Where list scrolls by arrows, keeps its place across repa
   const rows = sessions.getByRole('row');
   await sessions.focus();
   await page.keyboard.press('ArrowDown');
-  await expect.poll(() => scrolled(sessions)).toBe(48);
+  await expect(rows.first()).toBeFocused();
+  await expect.poll(() => scrolled(sessions)).toBe(0);
   // Arrows belong to the focused list: the deck does not select a subscription.
   await expect(page.getByRole('button', { name: 'All', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.keyboard.press('ArrowUp');
@@ -837,7 +942,7 @@ test('#2044: a focused Where list scrolls by arrows, keeps its place across repa
   expect(await receive('display', { data })).toBe(true);
   await expect(rows.last()).toContainText('Renamed work');
   expect(await scrolled(sessions)).toBe(offset);
-  await expect(sessions).toBeFocused();
+  await expect(rows.last()).toBeFocused();
   expect(await receive('shell', { ...shell, range: '7d' })).toBe(true);
   await expect.poll(() => scrolled(sessions)).toBe(0);
 });
@@ -879,6 +984,7 @@ test('#2044: four Where sessions show no count, and an unlisted-session notice s
   await expect(sessions.getByRole('row')).toHaveCount(4);
   await expect(more).toHaveCount(0);
   await expect(page.locator('[data-role=te-where-position]')).toHaveCount(0);
+  await expect(page.locator('[data-role=te-where-rail]')).toHaveCount(0);
   await expect(sessions).not.toHaveAttribute('tabindex', '0');
   const today = data.history.usage.today;
   today.otherSessions = { ...other, count: 3, tokens: tokens(12_000) };
@@ -887,6 +993,140 @@ test('#2044: four Where sessions show no count, and an unlisted-session notice s
   await expect(more).toBeInViewport();
   expect(await sessions.evaluate(node => node.scrollHeight - node.clientHeight)).toBe(0);
 });
+
+function withUnassignedSessions(data, sources) {
+  const today = data.history.usage.today;
+  const entries = today.sessions.slice(-sources.length);
+  today.bindings = sources.map((source, index) => {
+    const session = entries[index];
+    Object.assign(session, { source, subscriptionRef: null });
+    return { source, state: 'unbound', subscriptionRef: null, sessions: 1,
+      reason: 'signed_out_at_read', pricedTokens: 0, tokens: session.tokens, costUsd: null };
+  });
+  return data;
+}
+
+test('Where names unassigned tools in both languages', async ({ page }) => {
+  const data = manySessions(4);
+  const [claude, codex] = usageData().history.usage.today.sessions;
+  withUnassignedSessions(data, [codex.source, claude.source, 'claude-code', 'Unknown CLI']);
+  const { receive, sessions } = await openWhere(page, data);
+  for (const locale of ['en', 'zh-CN']) {
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    await expect(sessions.locator('.te-where-tool')).toHaveText(['Codex', 'Claude Code', 'Claude Code', 'Unknown CLI']);
+  }
+});
+
+test('Where capture keeps all four tool names whole and clear of the status column', async ({ page }) => {
+  const { receive, sessions } = await openWhere(page, teEdgeFixture('where-unassigned'), new Date(edgeClock));
+  const rows = sessions.getByRole('row');
+  for (const theme of ['day', 'night']) {
+    for (const locale of ['en', 'zh-CN']) {
+      expect(await receive('appearance', { ...appearance, theme, locale, reduceMotion: true })).toBe(true);
+      await expect(rows.locator('.te-where-tool')).toHaveText(['Codex', 'Claude Code', 'GitHub Copilot', 'local-cli']);
+      await page.evaluate(() => document.fonts.ready.then(() => true));
+      const measurements = await rows.evaluateAll(nodes => nodes.map(row => {
+        const title = row.querySelector('b');
+        const tool = row.querySelector('.te-where-tool');
+        const text = document.createRange();
+        text.selectNodeContents(tool.querySelector('.te-name'));
+        const bounds = text.getBoundingClientRect();
+        return {
+          mark: !!row.querySelector('.te-vendor'),
+          titleLeft: title.getBoundingClientRect().left,
+          toolLeft: bounds.left,
+          lines: text.getClientRects().length,
+          fits: bounds.right <= tool.getBoundingClientRect().right && tool.scrollWidth <= tool.clientWidth,
+          clear: bounds.right < row.querySelector('.te-where-status').getBoundingClientRect().left,
+        };
+      }));
+      expect(measurements.map(row => row.mark)).toEqual([true, false, false, false]);
+      for (const row of measurements) {
+        expect(row.titleLeft).toBe(measurements[0].titleLeft);
+        expect(row.toolLeft).toBe(row.titleLeft);
+        expect(row.lines).toBe(1);
+        expect(row.fits).toBe(true);
+        expect(row.clear).toBe(true);
+      }
+    }
+  }
+});
+
+test('Where aligns rows without a vendor mark', async ({ page }) => {
+  const data = manySessions(2);
+  withUnassignedSessions(data, [data.history.usage.today.sessions[1].source]);
+  const { receive, sessions } = await openWhere(page, data);
+  const headers = sessions.getByRole('rowheader');
+  for (const theme of ['day', 'night']) {
+    expect(await receive('appearance', { ...appearance, theme, reduceMotion: true })).toBe(true);
+    await expect(headers.first().locator('.te-vendor')).toHaveCount(1);
+    await expect(headers.last().locator('.te-vendor')).toHaveCount(0);
+    const edges = await headers.evaluateAll(nodes => nodes.map(header =>
+      Array.from(header.querySelectorAll('.te-name'), text => text.getBoundingClientRect().left)));
+    expect(edges[0]).toHaveLength(2);
+    expect(edges[1]).toEqual(edges[0]);
+  }
+});
+
+// #3293: the unconfirmed heading takes a row's height, so three sessions and the heading fill the list.
+for (const locale of ['en', 'zh-CN']) {
+  test(`#3293: a list filled by the unconfirmed heading keeps the unlisted notice in view (${locale})`, async ({ page }) => {
+    const data = manySessions(3);
+    // Two unconfirmed sessions the history does not list; two reasons give the longest reason sentence.
+    data.history.usage.today.bindings = ['signed_out_at_read', 'two_accounts'].map(reason => ({ source: 'codex',
+      state: 'unbound', subscriptionRef: null, sessions: 1, reason, pricedTokens: 0, tokens: tokens(4_000), costUsd: null }));
+    const { receive, sessions } = await openWhere(page, data);
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    await page.getByRole('button', { name: '1 · Codex' }).click();
+    await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(a => a.finished)));
+    await page.evaluate(() => document.fonts.ready.then(() => 0));
+    await expect(sessions.getByRole('row')).toHaveCount(3);
+    const heading = sessions.locator('.te-where-unconfirmed'), more = page.locator('[data-role=te-where-more]');
+    await expect(more).toHaveText(locale === 'en' ? 'More not listed' : '还有会话未列出');
+    await expect(more).toBeInViewport();
+    expect(await sessions.evaluate(node => node.scrollHeight - node.clientHeight)).toBe(0);
+    // The floating notice covers none of the heading's text.
+    const notice = await box(more);
+    const lines = await heading.evaluate(node => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return [...range.getClientRects()].map(({ left, right, top, bottom }) => ({ left, right, top, bottom }));
+    });
+    expect(lines.filter(line => line.left < notice.x + notice.width && line.right > notice.x &&
+      line.top < notice.y + notice.height && line.bottom > notice.y)).toEqual([]);
+  });
+}
+
+// #3293: the unconfirmed group's heading takes a row's place, so the counter names the session rows really in view.
+for (const [own, unconfirmed, top, bottom] of [[0, 5, '1–3 / 5', '2–5 / 5'], [2, 2, '1–3 / 4', '2–4 / 4'], [0, 4, '1–3 / 4', '1–4 / 4']]) {
+  test(`#3293: ${own} confirmed and ${unconfirmed} unconfirmed sessions are counted as they are in view`, async ({ page }) => {
+    const data = manySessions(own + unconfirmed);
+    data.history.usage.today.sessions.slice(own).forEach(session => { session.subscriptionRef = null; });
+    data.history.usage.today.bindings = [{ source: 'codex', state: 'unbound', subscriptionRef: null, sessions: unconfirmed,
+      reason: 'signed_out_at_read', pricedTokens: 0, tokens: tokens(4_000), costUsd: null }];
+    const { sessions } = await openWhere(page, data);
+    await page.getByRole('button', { name: '1 · Codex' }).click();
+    await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(a => a.finished)));
+    await expect(sessions.getByRole('row')).toHaveCount(own + unconfirmed);
+    const position = page.locator('[data-role=te-where-position]');
+    // The session rows drawn whole inside the list's box, by their place in the list.
+    const inView = () => sessions.evaluate(list => {
+      const view = list.getBoundingClientRect();
+      const places = [...list.querySelectorAll('.te-where-session')].flatMap((row, index) => {
+        const { top, bottom } = row.getBoundingClientRect();
+        return top >= view.top - 1 && bottom <= view.bottom + 1 ? [index + 1] : [];
+      });
+      return `${places[0]}–${places.at(-1)} / ${list.querySelectorAll('.te-where-session').length}`;
+    });
+    await expect(position).toHaveText(top);
+    expect(await inView()).toBe(top);
+    await sessions.evaluate(list => { list.scrollTop = list.scrollHeight; });
+    await expect(position).toHaveText(bottom);
+    expect(await inView()).toBe(bottom);
+    await sessions.evaluate(list => { list.scrollTop = 0; });
+    await expect(position).toHaveText(top);
+  });
+}
 
 test('#2044: unassigned sessions count towards the visible range and can be reached', async ({ page }) => {
   const data = manySessions(6);
@@ -900,9 +1140,27 @@ test('#2044: unassigned sessions count towards the visible range and can be reac
   await expect(page.locator('[data-role=te-where-position]')).toHaveText('1–4 / 6');
   // The account sentence stands under the projects, not over a row.
   await expect(page.locator('[data-role=te-where-more]')).toHaveCount(0);
-  await expect(page.locator('[data-role=te-where-account]')).toContainText('3 unassigned sessions');
+  await expect(page.locator('[data-role=te-where-account]')).toContainText('3 sessions without an account');
   await page.keyboard.press('End');
   await expectInList(sessions, rows.last());
+  await expect(rows.last()).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-back]')).toHaveCount(0);
+});
+
+test('#3295: an unconfirmed session in a scoped Where opens nothing', async ({ page }) => {
+  const data = manySessions(2);
+  const { sessions: listed } = data.history.usage.today;
+  listed[1].subscriptionRef = null;
+  const { sessions } = await openWhere(page, data);
+  await page.keyboard.press('1');
+  const rows = sessions.getByRole('row');
+  await expect(rows.first().locator('.te-where-model .te-lead-mark')).toBeVisible();
+  for (const row of await rows.all()) {
+    const id = await row.getAttribute('data-session');
+    if (id) await expect(row.locator('.te-lead-mark')).toHaveCount(0);
+  }
+  await expect(sessions.locator(`[data-lead="${listed[1].sessionRef}"]`)).toHaveCount(0);
 });
 
 for (const how of ['number key', 'subscription key']) {
@@ -1028,11 +1286,17 @@ test('#2118 unpublished models keep their names and tokens on Where and Usage', 
     const row = where.getByRole('row').filter({ hasText: name });
     await expect(row).toContainText(count);
     await expect(row.locator('.star')).toHaveCount(0);
+    await expect(row).not.toHaveAttribute('data-lead');
+    await expect(row).toHaveAccessibleName(/Read only$/);
+    await expect(row.getByRole('button')).toHaveCount(0);
+    await expect(row.getByRole('link')).toHaveCount(0);
   }
   await expect(where.getByText('unknown', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Usage', exact: true }).click();
   const usage = page.locator('[data-role=te-usage-rows]').getByRole('row').filter({ hasText: 'Aurora' });
   await expect(usage.getByTitle('Aurora · Unlisted', { exact: true })).toHaveText('Aurora');
+  await expect(usage).not.toHaveAttribute('data-lead');
+  await expect(usage).toHaveAccessibleName(/Read only$/);
   await expect(usage.locator('.te-unlisted')).toHaveText('· Unlisted');
   await expect(usage).toContainText('3K');
   await expect(usage.locator('.star')).toHaveCount(0);
@@ -1043,7 +1307,7 @@ for (const [locale, words] of Object.entries({
     allow: 'Allow history…', missing: 'Local history not found', unread: 'No readings yet',
     undated: ['12 sessions', '2 running · From the listed sessions'], dated: ['12 sessions listed', 'As of Nov 4 · 2 running'] },
   'zh-CN': { quota: '额度', usage: '用量', models: '模型', where: '去向', asOf: '截至 11月4日', offer: '尚未授权读取历史',
-    allow: '允许读取历史…', missing: '没有找到本地历史', unread: '还没有读数',
+    allow: '允许读取历史…', missing: '没有找到本机历史', unread: '还没有读数',
     undated: ['12 个会话', '运行中 2 个 · 按列表中的会话统计'], dated: ['已列出 12 个会话', '截至 11月4日 · 运行中 2 个'] },
 })) {
   const openLocalised = async (page, data, range, at = '2026-11-04T23:59:00Z') => {
@@ -1179,10 +1443,10 @@ for (const range of ['7d', '30d']) {
 
 // #2501 design round 2: the account sentences have the full line under the projects, whole, in both languages.
 const accountWords = {
-  en: { plain: 'History can’t be linked to an account · 3 unassigned sessions', zcode: 'ZCode history can’t be linked to an account · 3 unassigned sessions',
-    reason: 'Used under two accounts', may: 'May not be all', more: 'More not listed' },
-  'zh-CN': { plain: '历史无法归到账号 · 3 个会话未归属', zcode: 'ZCode 历史无法归到账号 · 3 个会话未归属',
-    reason: '使用过两个账号', may: '可能还有未列出', more: '还有会话未列出' },
+  en: { plain: '3 sessions without an account', zcode: '3 sessions without an account',
+    reason: 'Two accounts used the same session', may: 'May not be all', more: 'More not listed' },
+  'zh-CN': { plain: '没对上账号 · 3 个会话', zcode: '没对上账号 · 3 个会话',
+    reason: '同一会话使用过两个账号', may: '可能还有会话没列出', more: '还有会话未列出' },
 };
 /** The line is whole, has no ellipsis to use, stands in the glass under the projects and covers none of them. */
 async function expectWholeLine(page, line) {
@@ -1208,7 +1472,7 @@ for (const [locale, words] of Object.entries(accountWords)) {
       await expect(page.locator('[data-role=te-where-more]')).toHaveCount(0);
       const line = page.locator('[data-role=te-where-account]');
       await expect(line).toHaveText(source === 'zcode' ? words.zcode : words.plain);
-      await expect(line).toHaveAttribute('title', new RegExp(words.reason));
+      await expect(line).toHaveAttribute('title', /single verified account|同一个已验证的账号/);
       await expectWholeLine(page, line);
       // With more sessions than the history lists, the box says only that and the sentence keeps its line.
       data.history.usage.today.otherSessions = { ...other, count: 3, tokens: tokens(12_000) };

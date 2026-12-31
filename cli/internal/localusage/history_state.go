@@ -3,6 +3,7 @@ package localusage
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -19,6 +20,54 @@ const (
 	// history ledgers alone (toolid.LedgerSources); a count adapter's records never enter them.
 	UsageNotCounted = "not_counted"
 )
+
+// SavedUsage checks the count adapters' retained profiles, including days
+// outside the display window. It never looks at the tool's original logs.
+func SavedUsage(cache string, admission consent.Admission) map[string]bool {
+	saved := map[string]bool{}
+	if cache == "" || admission.Mode() == consent.Off || os.Getenv("MODELPLAN_HISTORY") == "off" {
+		return saved
+	}
+	state := admission.State()
+	dir := filepath.Join(cache, "observed")
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return saved
+	}
+	for _, file := range files {
+		tool, valid := HistoryCacheTool(file.Name())
+		if _, supported := historyDepths[tool]; !valid || !supported {
+			continue
+		}
+		scope := state.ScopeFor(tool, consent.Local)
+		if saved[scope] || admission.CleanupPending(scope) || admission.CleanupPending(tool) ||
+			(!state.HistoryStopped(scope) && !state.AllowsScope(scope, admission.Mode())) {
+			continue
+		}
+		path := filepath.Join(dir, file.Name())
+		if tool == antigravityTool {
+			profile, ok := loadAntigravityCache(path)
+			if ok && state.CaptureAllowed(profile.Admission, scope) {
+				saved[scope] = slices.ContainsFunc(profile.Rows, func(row HistoryRow) bool {
+					return row.HistoryCounts.valid().known()
+				})
+			}
+			continue
+		}
+		var profile historyState
+		if !historyLoad(path, &profile, 8<<20) || profile.SchemaVersion != 1 ||
+			!state.CaptureAllowed(profile.Admission, scope) {
+			continue
+		}
+		for _, entry := range profile.Entries {
+			if entry.HistoryCounts.valid().known() || entry.CostUSD != nil {
+				saved[scope] = true
+				break
+			}
+		}
+	}
+	return saved
+}
 
 // UsageState is the one answer to "what is there of this tool's local usage", for Settings and the cockpit alike (#2991).
 // scopes are the admitted consent scopes. Empty means the totals speak for the tool: it feeds the history ledgers.
@@ -55,7 +104,8 @@ func UsageState(cache, tool string, scopes []string, admission consent.Admission
 		return result.Availability
 	}
 	from := now.UTC().AddDate(0, 0, -29).Format("2006-01-02")
-	if len(result.Unallocated) > 0 || slices.ContainsFunc(result.Rows, func(row HistoryRow) bool { return row.Day >= from }) {
+	inRange := func(row HistoryRow) bool { return row.Day == "" || row.Day >= from }
+	if slices.ContainsFunc(result.Unallocated, inRange) || slices.ContainsFunc(result.Rows, inRange) {
 		return UsageNotCounted
 	}
 	if result.Availability == "ok" {

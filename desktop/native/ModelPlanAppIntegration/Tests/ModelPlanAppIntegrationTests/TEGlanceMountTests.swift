@@ -7,9 +7,32 @@ import ModelPlanEngineClient
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
-/// F01 (daily audit 2026-12-12, P0): the native Glance opened from the menu-bar mark shows the cockpit page's Glance
-/// form in its content host, fed by the engine data, with its controls live. GUI leg (status bar, panels, WebKit).
+/// F01 (daily audit 2026-12-12, P0): the native Glance opened from the menu-bar mark shows content in its content host,
+/// with its controls live. GUI leg (status bar, panels, WebKit).
 @MainActor final class TEGlanceMountTests: XCTestCase {
+    func testWidgetAndGlanceArrivals() {
+        let target = CGRect(x: 200, y: 100, width: 400, height: 500)
+        let landing = CockpitDeckPlacement.Result(frame: target, source: .record, display: nil)
+        let near = TEDeckArrival(landing: landing, point: CGPoint(x: 400, y: 510), glance: nil, reduced: false)
+        XCTAssertFalse(near.far)
+        XCTAssertEqual(near.duration, 0.20)
+        XCTAssertEqual(near.offset, CGPoint(x: 0, y: 10))
+        let far = TEDeckArrival(landing: landing, point: CGPoint(x: 400, y: 511), glance: nil, reduced: false)
+        XCTAssertTrue(far.far)
+        XCTAssertEqual(far.duration, 0.24)
+        XCTAssertEqual(far.offset, CGPoint(x: 0, y: 24))
+        let glance = CGRect(x: 216, y: 176, width: 368, height: 424)
+        let grown = TEDeckArrival(landing: .init(frame: target, source: .glance, display: nil),
+                                  point: .zero, glance: glance, reduced: false)
+        XCTAssertEqual(grown.duration, 0.24)
+        XCTAssertEqual(grown.offset, .zero)
+        for point in [CGPoint(x: 400, y: 510), CGPoint.zero] {
+            let reduced = TEDeckArrival(landing: landing, point: point, glance: nil, reduced: true)
+            XCTAssertEqual(reduced.duration, 0.15)
+            XCTAssertEqual(reduced.offset, .zero)
+        }
+    }
+
     /// The Deck as the entry sees it.
     @MainActor private final class DeckConsole: EngineRowsConsoleSurface {
         var shows = 0
@@ -61,15 +84,6 @@ import ModelPlanWire
         XCTAssertEqual(glance.phase, phase, file: file, line: line)
     }
 
-    private func waitForPage(_ web: WKWebView, _ expression: String, file: StaticString = #filePath, line: UInt = #line) async throws {
-        let deadline = ContinuousClock.now + .seconds(8)
-        while ContinuousClock.now < deadline {
-            if (try? await web.callAsyncJavaScript("return " + expression, arguments: [:], in: nil, contentWorld: .page)) as? Bool == true { return }
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        XCTFail("Glance did not show \(expression)", file: file, line: line)
-    }
-
     /// ghglm-1704-6 and F01 through the real menu-bar entry: the status button's click (`handleStatusClick`) goes through
     /// the production performers to the real Glance panel, which mounts the page in its content host and grows only
     /// after the page drew; click, click, click-away and the page's own 展开 key all go through the state machine.
@@ -90,7 +104,7 @@ import ModelPlanWire
             makeConsole: { _ in console }, activateSettings: {})
         await app.prepare()
         defer { app.removeStatusItem(); app.composition.dock.close() }
-        XCTAssertEqual(app.composition.latestSettings?.effective.skin, .graphite, "the release does not write a TE skin preference")
+        XCTAssertEqual(app.composition.latestSettings?.effective.skin, .teSystem, "the release does not write a TE skin preference")
         app.installStatusItem(); app.renderMenu()
         app.teEntry.doubleClickMs = { 0 }    // every click below is a press of its own
         let glance = try XCTUnwrap(app.teGlance as? TEGlanceWindow, "the TE skin has a Glance")
@@ -104,6 +118,21 @@ import ModelPlanWire
         feed.onChange?()
         XCTAssertEqual(widgetHeard, 1, "the Glance does not take the rows' news from the medium widget")
         feed.onChange = listener
+        let screen = try XCTUnwrap(NSScreen.main)
+        let session = CockpitShellSession()
+        app.mountNativeGlance(reviewConsent: { _ in }, addSubscription: {}, deckPlace: {
+            session.deckPlace(fromGlance: $0, size: .automatic, anchor: nil)
+        })
+        glance.show(origin: .mark, offersDeck: false, display: screen.frame)
+        let view = try XCTUnwrap(glance.content?.view as? TEGlanceFaceView)
+        let grown = try XCTUnwrap(view.face?.deckPlace)
+        let display = try XCTUnwrap(CockpitScreenSelection.system().first { $0.frame == screen.frame })
+        session.remember(screen.visibleFrame.origin, arrangement: CockpitDeckPlacement.key(for: display), on: screen.frame)
+        feed.onChange?()
+        let remembered = try XCTUnwrap(view.face?.deckPlace)
+        XCTAssertLessThan(remembered.x, grown.x)
+        XCTAssertGreaterThan(remembered.y, grown.y)
+        glance.closeAtOnce()
         let content = PageContent()
         app.teGlanceContent = content
         XCTAssertTrue(content.enabled)
@@ -266,14 +295,26 @@ import ModelPlanWire
         }
         XCTAssertEqual(openedOn.count, 4)
         console.isDetached = false
+        app.composition.dock.setPresentationAllowed(true)
+        app.statusPointerLocation = { CGPoint(x: a.frame.midX, y: a.frame.midY) }
+        var overlayRequests = 0
+        app.requestHelpMap = { overlayRequests += 1; return true }
+        let menu = app.composition.dock.menu()
+        let help = try XCTUnwrap(menu.item(withTitle: "Help…"))
+        XCTAssertTrue(help.isEnabled)
+        menu.performActionForItem(at: menu.index(of: help))
+        XCTAssertEqual(openedOn.count, 5)
+        XCTAssertEqual(openedOn.last ?? nil, b.frame, "Quota Bar Help opens on the widget's display")
+        XCTAssertEqual(overlayRequests, 0)
+        console.requestClose()
         app.teEntry.handle(.widgetTopKey)
         XCTAssertEqual(openedOn.last ?? nil, b.frame, "the widget's key stays on the widget's display")
         console.requestClose()
         app.performShortcut(.openCockpit)
         XCTAssertEqual(openedOn.last ?? nil, b.frame, "the shortcut stays on the widget's display")
-        // The status menu's attach item puts a panel grown from Glance back.
+        // Putting a panel grown from Glance back uses the same placement as the Deck key.
         console.grown = true
-        app.toggleCockpitAttachment()
+        console.setAttached(console.isAwayFromMark)
         XCTAssertEqual(console.attachRequests, [true])
     }
 
@@ -284,6 +325,7 @@ import ModelPlanWire
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-other-display-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let store = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        _ = try await store.update { $0.motion = .off }
         let helper = root.appendingPathComponent("test-helper")
         try Data("synthetic helper".utf8).write(to: helper)
         let bundle = try CommunityCockpitEntryTests.betaReleaseShapedApp(at: root.appendingPathComponent("package"),
@@ -312,6 +354,49 @@ import ModelPlanWire
             return app.teWidgetEntry(subscriptionID: nil, at: CGPoint(x: widget.midX, y: widget.midY))
         }
         let deckOnA = CGRect(x: left + 600, y: 400, width: 580, height: 528)
+        // The widget keeps the plan during the hold. Release starts the arrival in this turn.
+        var selections: [TEDeckScope] = []
+        app.selectTEDeckScope = { selections.append($0) }
+        let landing = CockpitDeckPlacement.Result(frame: deckOnA, source: .record, display: a.frame)
+        app.deckLanding = { _, _ in landing }
+        var arrivals: [TEDeckArrival] = []
+        app.setDeckArrival = { if let arrival = $0 { arrivals.append(arrival) } }
+        let point = CGPoint(x: left + 260, y: 360)
+        let hold = try XCTUnwrap(app.composition.dock.teWidgetPlacePress)
+        hold(CGPoint(x: deckOnA.midX + 100, y: deckOnA.midY))
+        XCTAssertEqual(app.heldDeckArrival?.duration, 0.20)
+        XCTAssertEqual(console.shows, 0)
+        hold(nil)
+        hold(point)
+        let held = try XCTUnwrap(app.heldDeckArrival)
+        XCTAssertEqual(hypot(held.offset.x, held.offset.y), 24, accuracy: 0.001)
+        XCTAssertEqual(console.shows, 0)
+        hold(nil)
+        XCTAssertNil(app.heldDeckArrival)
+        XCTAssertEqual(console.shows, 0)
+
+        hold(point)
+        XCTAssertTrue(press(on: a))
+        XCTAssertEqual(console.shows, 1)
+        XCTAssertEqual(openedOn, [a.frame])
+        XCTAssertNil(app.heldDeckArrival)
+        XCTAssertEqual(arrivals.first?.duration, 0.24)
+        console.deckFrame = deckOnA
+        XCTAssertTrue(app.teWidgetEntry(subscriptionID: "first", at: point))
+        XCTAssertTrue(app.teWidgetEntry(subscriptionID: "second", at: point))
+        XCTAssertEqual(selections, [.all, .subscription("first"), .subscription("second")])
+        XCTAssertEqual(console.shows, 1)
+        XCTAssertEqual(arrivals.count, 1)
+        hold(point)
+        XCTAssertTrue(press(on: a))
+        XCTAssertFalse(console.isShowing)
+        XCTAssertEqual(console.shows, 1)
+        app.selectTEDeckScope = nil
+        app.setDeckArrival = nil
+        app.deckLanding = nil
+        console.deckFrame = nil
+        openedOn.removeAll()
+
         for detached in [false, true] {
             for closing in [false, true] {
                 let state = "\(closing ? "closing" : "closed") on A, detached \(detached)"
@@ -348,214 +433,4 @@ import ModelPlanWire
         app.statusDisplays = { [b] }
         XCTAssertEqual(app.cockpitStatusScreen, b.frame, "the removed display is no target")
     }
-
-    /// Six subscriptions, read now: more than four, so each has a row of its own and there is no second page.
-    private func sixSubscriptions() throws -> WireCockpitData {
-        let url = try XCTUnwrap(Bundle.module.url(forResource: "te-glance-cockpit", withExtension: "json"))
-        var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-        var projection = try XCTUnwrap(root["projection"] as? [String: Any])
-        let seedRow = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
-        let seedSubscription = try XCTUnwrap((root["subscriptions"] as? [[String: Any]])?.first)
-        let format = ISO8601DateFormatter(); format.formatOptions = [.withInternetDateTime]
-        let now = format.string(from: Date()), later = format.string(from: Date().addingTimeInterval(3 * 3600))
-        func fresh(_ account: [String: Any], ref: String) -> [String: Any] {
-            var account = account
-            account["subscriptionRef"] = ref; account["accountLocator"] = ref
-            account["valueState"] = "current"; account["observedAt"] = now; account["freshUntil"] = later
-            var window = (account["windows"] as? [[String: Any]])?.first ?? [:]
-            window["id"] = "session:18000:main:main"; window["role"] = "session"; window["durationSeconds"] = 18_000
-            window["limitKey"] = "main"; window["poolKey"] = "main"
-            window.removeValue(forKey: "modelScope")
-            window["label"] = ["en": "5 hours", "zh": "5时"]; window["current"] = true; window["remainingPercent"] = 61
-            window["observedAt"] = now; window["validUntil"] = later; window["resetsAt"] = later
-            account["windows"] = [window]
-            return account
-        }
-        var rows: [[String: Any]] = [], subscriptions: [[String: Any]] = []
-        for (index, (id, name)) in [("codex", "Codex"), ("claude", "Claude Code"), ("cursor", "Cursor"), ("gemini", "Gemini CLI"),
-                                    ("kimi", "Kimi"), ("antigravity", "Antigravity")].enumerated() {
-            let ref = String(format: "%016x", 0xa0 + index)
-            var row = seedRow
-            row["id"] = id; row["vendorKey"] = id; row["order"] = index + 1; row["name"] = ["en": name, "zh": name]
-            row["state"] = "fresh"; row["expiresAt"] = later
-            let account = fresh(((seedRow["accounts"] as? [[String: Any]])?.first) ?? [:], ref: ref)
-            row["accounts"] = [account]
-            rows.append(row)
-            var subscription = seedSubscription
-            subscription["subscriptionRef"] = ref
-            subscription["accounts"] = [["tool": id, "account": account]]
-            subscriptions.append(subscription)
-        }
-        projection["rows"] = rows
-        root["projection"] = projection
-        root["subscriptions"] = subscriptions
-        return try JSONDecoder().decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: root))
-    }
-
-    /// F01, the WebKit check through the entry path: the official page (Glance form) in the real panel, the real
-    /// coordinator fed one engine reply, opened by the mark's click through the entry state machine. Every quota row
-    /// renders without a pager (#2607); closing empties the page (nothing private stays in a hidden Glance).
-    func testD695F01MarkClickRendersAQuotaRowAndThePagerFromTheEngineReply() async throws {
-        guard NSScreen.main != nil else { throw XCTSkip("needs a display for the Glance panel") }
-        guard CommunityCockpitApplicationFactory.manifestPins["official"] != nil else {
-            throw XCTSkip("Generate the build-time pins for the canonical cockpit, as the hosted desktop cockpit tests do")
-        }
-        let official = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
-        guard FileManager.default.fileExists(atPath: official.appendingPathComponent("bundle-manifest.json").path) else {
-            throw XCTSkip("Build the canonical official cockpit before running this package journey")
-        }
-        _ = NSApplication.shared
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-glance-webkit-" + UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-        let helper = root.appendingPathComponent("test-helper")
-        try Data("synthetic helper".utf8).write(to: helper)
-        let bundle = try CommunityCockpitEntryTests.ownerTestShapedApp(at: root.appendingPathComponent("package"), helper: helper,
-                                                                        ownerTest: true, official: official)
-        let executable = bundle.appendingPathComponent("Contents/Helpers/modelplan")
-        let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("settings"), preferredLanguages: ["en"])
-        try await store.update { $0.language = .english; $0.followsSystemLanguage = false }
-        let owner = CockpitConsoleOwner(bundle: bundle, settingsStore: store)
-        owner.adoptAppearance(await store.snapshot(), applied: nil)
-        owner.prepare()
-        await owner.awaitPreparedBundle()
-        _ = try XCTUnwrap(owner.verifiedBundle, "the owner-test package is admitted")
-        let coordinator = EngineCockpitCoordinator { [weak owner] context in
-            guard let owner else { throw CockpitBridgeError.unavailable }
-            return try owner.makePage(context: context, executable: executable)
-        }
-        owner.coordinator = coordinator
-        coordinator.makeGlancePage = { [weak owner] context in
-            guard let owner else { throw CockpitBridgeError.unavailable }
-            return try owner.makeGlancePage(context: context)
-        }
-        let client = GlanceEngine()
-        coordinator.bind(client: client)
-        addTeardownBlock { await client.stop() }
-        let content = TEGlancePageContent(owner: owner, coordinator: coordinator)
-
-        var environment = TEGlanceWindow.Environment()
-        environment.finish = { .silver }
-        environment.visibleFrame = { _ in NSScreen.main?.visibleFrame }
-        var routed: [TEEntry] = []
-        let entry = TEEntryCoordinator(glanceAvailable: true, deckFacts: { .closed }, now: { 0 })
-        environment.route = { routed.append($0); _ = entry.handle($0) }
-        let glance = TEGlanceWindow(environment: environment)
-        entry.performers.showGlance = { offers, display in glance.show(origin: .mark, offersDeck: offers, display: display) }
-        entry.performers.closeGlance = { glance.close() }
-        content.route = { glance.environment.route($0) }
-        glance.content = content
-        content.enabled = true
-        defer { coordinator.glanceEnabled = false; glance.handOffToDeck() }
-
-        let detected = CockpitDetectedTool(id: "zai", name: "ZCode", detected: true, quotaSources: ["runtime"])
-        coordinator.detectedTools = [detected]
-        entry.handle(.markClick)
-        let panel = try XCTUnwrap(glance.panel)
-        XCTAssertTrue(panel.isVisible)
-        XCTAssertNil(coordinator.glancePage, "the mark opens before the engine is ready")
-        let delivery = EngineDeliveryContext(sessionID: "s-" + UUID().uuidString.lowercased(),
-                                             floor: .init(storeEpoch: "te-glance", generation: 1), revision: 1)
-        await coordinator.consume(.context(delivery))
-        let page = try XCTUnwrap(coordinator.glancePage as? TEGlancePage, "the Glance page is made for the first context")
-        let web = try XCTUnwrap(page.view as? WKWebView)
-        XCTAssertTrue(glance.contentHost.subviews.contains(web), "the page's web view is in the panel's content host")
-
-        var asked = false
-        for _ in 0..<600 where !asked { asked = await client.requests > 0; try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertTrue(asked, "a single mark click before connection still asks for the first engine reply")
-        let data = try sixSubscriptions()
-        await coordinator.consume(.response(requestID: .string("te-glance"), .cockpit(.init(envelope: try WireEnvelope(
-            sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch, consentGeneration: delivery.floor.generation,
-            data: data), delivery: delivery))))
-        let drawn = """
-            const root = document.querySelector('[data-role=te-deck][data-form=glance]');
-            const rows = [...(root?.querySelectorAll('.te-glance-row') ?? [])];
-            const readings = rows.filter(row => row.querySelector('[data-role=quota-value][data-remaining="61"]')).length;
-            const pager = root?.querySelector('[data-role=page-index]')?.textContent?.replace(/\\s+/g, ' ').trim() ?? '';
-            return rows.length + '|' + readings + '|' + pager;
-            """
-        var seen = ""
-        let deadline = ContinuousClock.now + .seconds(20)
-        while ContinuousClock.now < deadline {
-            seen = (try? await web.callAsyncJavaScript(drawn, arguments: [:], in: nil, contentWorld: .page)) as? String ?? ""
-            if seen == "6|6|" { break }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        XCTAssertEqual(seen, "6|6|", "six quota rows showing the engine's 61%, and no pager")
-        try await waitForPage(web, "!document.querySelector('[data-act=\"consent-review:zai\"]')")
-        await waitFor(.open, glance)
-        XCTAssertEqual(glance.currentProgress(), 1, accuracy: 0.01)
-
-        entry.handle(.markClick)
-        await waitFor(.hidden, glance)
-        var emptied = false
-        for _ in 0..<200 where !emptied {
-            let rows = (try? await web.callAsyncJavaScript("return document.querySelectorAll('.te-glance-row .te-reading-name').length",
-                                                           arguments: [:], in: nil, contentWorld: .page)) as? Int
-            emptied = rows == 0
-            if !emptied { try await Task.sleep(for: .milliseconds(20)) }
-        }
-        XCTAssertTrue(emptied, "a closed Glance keeps no readings")
-        XCTAssertEqual(routed, [], "nothing but the mark opened and closed it")
-        await client.complete()
-
-        // F02: a client that has not negotiated managed Subscriptions can still show a detection-only disclosure.
-        // The normal coordinator assertion above covers the current managed path. This real page covers the fallback
-        // bridge receipts without relying on a JavaScript-generated click (the page accepts only trusted clicks).
-        let fallback = try owner.makeGlancePage(context: page.bridge.context)
-        let fallbackWeb = try XCTUnwrap(fallback.view as? WKWebView)
-        let host = NSPanel(contentRect: panel.frame, styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered, defer: false)
-        host.contentView = fallbackWeb
-        host.orderFrontRegardless()
-        defer { fallback.discard(); host.orderOut(nil) }
-        let consentRow = "document.querySelector('[data-act=\"consent-review:zai\"]')"
-        // P2-44: a waiting Glance row is one line; the reading place is on the Deck's consent row (te-deck.spec.mjs).
-        let waitingRow = consentRow + "?.closest('.te-first-row')?.textContent.includes('Sign-in found · waiting for consent')"
-        fallback.setDetected([detected], idle: true)
-        fallback.present(true, offersDeck: false)
-        try await waitForPage(fallbackWeb, waitingRow)
-        fallback.present(false, offersDeck: false)
-        try await waitForPage(fallbackWeb, "!" + consentRow)
-        fallback.present(true, offersDeck: false)
-        try await waitForPage(fallbackWeb, waitingRow)
-    }
-}
-
-/// The engine as the coordinator sees it: each cockpit query waits until the test answers it.
-private actor GlanceEngine: EngineClient {
-    nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { false }
-    var requests = 0
-    private var waiters: [CheckedContinuation<EngineRequestCompletion, Error>] = []
-    func start() throws -> EngineDeliveryContext { throw EngineClientError.notReady }
-    func retry() throws -> EngineDeliveryContext { throw EngineClientError.notReady }
-    func complete() {
-        for waiter in waiters { waiter.resume(returning: .init(requestID: .string("te-glance"))) }
-        waiters.removeAll()
-    }
-    func stop() {
-        for waiter in waiters { waiter.resume(throwing: EngineClientError.interrupted(.cancelled)) }
-        waiters.removeAll()
-    }
-    func cockpit(timeout: Duration?) async throws -> EngineRequestCompletion {
-        requests += 1
-        return try await withCheckedThrowingContinuation { waiters.append($0) }
-    }
-    func subscribeRows(timeout: Duration?) throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
-    func consent(timeout: Duration?) throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
-    func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?, timeout: Duration?) throws -> EngineRequestCompletion {
-        throw EngineClientError.unsupportedCapability
-    }
-    func refresh(_ request: WireRefreshRequestParams, timeout: Duration?) throws -> EngineRequestCompletion {
-        throw EngineClientError.unsupportedCapability
-    }
-    func history(_ query: WireHistoryQueryParams, timeout: Duration?) throws -> EngineRequestCompletion {
-        throw EngineClientError.unsupportedCapability
-    }
-    func pluginInstall(_ request: WirePluginInstallParams, timeout: Duration?) throws -> EngineRequestCompletion {
-        throw EngineClientError.unsupportedCapability
-    }
-    func publication(timeout: Duration?) throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
-    func diagnostics(timeout: Duration?) throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
 }

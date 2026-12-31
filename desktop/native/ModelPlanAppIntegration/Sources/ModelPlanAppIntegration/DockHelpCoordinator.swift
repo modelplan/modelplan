@@ -38,9 +38,6 @@ struct DockStatusHelpDismissal {
     private var cockpitSurface: DockHelpSurface?
     private let statusRequestID: @MainActor () -> UUID?
     private let statusDidDismiss: @MainActor (UUID) -> Void
-    /// D641: the first-run tour; built with the presenter, driven from the same surface updates.
-    private var tour: TourCoordinator?
-    private let tourSupport: TourSupport
     private var statusDismissal = DockStatusHelpDismissal()
     private var activeSurface: DockHelpSurface?
     private var statusSurface: DockHelpSurface?
@@ -50,6 +47,7 @@ struct DockStatusHelpDismissal {
     private var dismissingMap = false
     private var explanationTask: Task<Void, Never>?
     private var explanationInteraction: DockHelpInteraction?
+    var helpPanelForChecks: HelpOverlayPanel? { presenter?.panelForChecks }
     var shownExplanationForChecks: HelpExplanation? { presenter?.shownExplanationForChecks }
     var shownExplanationFrameForChecks: CGRect? { presenter?.shownExplanationFrameForChecks }
     /// G3-62: the pointer stays on the ignition key after the click that opens the cockpit, and its tip drew over the
@@ -60,27 +58,14 @@ struct DockStatusHelpDismissal {
         cockpitShowing = showing
         if showing { explanationTask?.cancel(); explanationTask = nil; presenter?.hideExplanation() }
         else if let interaction = explanationInteraction { interactionDidChange(interaction) }
-        tour?.refresh()
     }
     var isInstalled: Bool { !retired && presenter != nil && binding != nil }
-    /// D641: what the app supplies to the tour beyond the Dock surface.
-    struct TourSupport {
-        var cockpitTourFrames: @MainActor () -> [String: CGRect] = { [:] }
-        var refreshCockpitTourFrames: @MainActor () -> Void = {}
-        var openCockpit: @MainActor () -> Void = {}
-        var hasSubscription: @MainActor () -> Bool = { true }
-    }
-    /// "See what's here" starts the tour; false when this build has no tour (no cockpit entry).
-    @discardableResult func startTourFromFirstRun() -> Bool { tour?.startFromFirstRun() == true }
-
     private init(dock: StaticDockPreviewHost, application: SettingsApplicationCoordinator,
                  composition: InstrumentHelpComposition, router: HelpOverlayRouter,
                  statusAnchor: @escaping @MainActor () -> DockStatusHelpAnchor?,
                  cockpitAnchor: @escaping @MainActor () -> CockpitAttachmentHintAnchor?,
                  statusRequestID: @escaping @MainActor () -> UUID?,
-                 statusDidDismiss: @escaping @MainActor (UUID) -> Void,
-                 tourSupport: TourSupport) {
-        self.tourSupport = tourSupport
+                 statusDidDismiss: @escaping @MainActor (UUID) -> Void) {
         self.dock = dock; self.application = application
         self.composition = composition; self.router = router
         self.statusAnchor = statusAnchor; self.cockpitAnchor = cockpitAnchor
@@ -92,8 +77,7 @@ struct DockStatusHelpDismissal {
                          statusAnchor: @escaping @MainActor () -> DockStatusHelpAnchor? = { nil },
                          cockpitAnchor: @escaping @MainActor () -> CockpitAttachmentHintAnchor? = { nil },
                          statusRequestID: @escaping @MainActor () -> UUID? = { nil },
-                         statusDidDismiss: @escaping @MainActor (UUID) -> Void = { _ in },
-                         tourSupport: TourSupport = TourSupport()) async -> DockHelpCoordinator? {
+                         statusDidDismiss: @escaping @MainActor (UUID) -> Void = { _ in }) async -> DockHelpCoordinator? {
         var routed: HelpOverlayRouter?
         let composition = await InstrumentHelpComposition.restored(application: application, overlayFactory: { cockpit in
             let router = HelpOverlayRouter(cockpit: cockpit)
@@ -104,8 +88,7 @@ struct DockStatusHelpDismissal {
         let owner = DockHelpCoordinator(dock: dock, application: application,
                                         composition: composition, router: router, statusAnchor: statusAnchor,
                                         cockpitAnchor: cockpitAnchor,
-                                        statusRequestID: statusRequestID, statusDidDismiss: statusDidDismiss,
-                                        tourSupport: tourSupport)
+                                        statusRequestID: statusRequestID, statusDidDismiss: statusDidDismiss)
         owner.install()
         return owner
     }
@@ -138,7 +121,7 @@ struct DockStatusHelpDismissal {
                 case .findWidget: return (EngineRowsText.widgetCollapsedHint.value(zh ? .chinese : .english), zh ? "知道了" : "OK")
                 case .widgetOff: return (EngineRowsText.widgetTurnedOffHint.value(zh ? .chinese : .english), zh ? "知道了" : "OK")
                 case .ignition: return (zh ? "点按打开完整面板" : "Tap to open Deck", zh ? "关闭" : "Close")
-                case .drag: return (zh ? "拖喷口换顺序，拖底座换到别的边" : "Drag a nozzle to reorder; drag the base to move to another edge", zh ? "关闭" : "Close")
+                case .drag: return (zh ? "拖动图标换顺序，拖动底部可移到屏幕另一边" : "Drag an icon to reorder; drag the base to move to another edge", zh ? "关闭" : "Close")
                 // D88: the keys' glyphs are an arrow out of a box (detach) and an arrow into it (put back).
                 case .detach: return (zh ? "拖动标题条或点 ↗ 可把完整面板变成独立窗口" : "Drag the title strip or press ↗ to float the Deck as a window", zh ? "关闭" : "Close")
                 case .putBack: return (zh ? "点 ↙ 或拖回菜单栏图标即可贴在菜单栏" : "Press ↙ or drag it back to the menu-bar icon to attach it to the menu bar", zh ? "关闭" : "Close")
@@ -173,22 +156,18 @@ struct DockStatusHelpDismissal {
             guard accepted, case .resetHelpHints = edit.kind else { return }
             self?.refresh()
         }
-        installTour()
         router.installDock(binding)
         dock.dockHelpSurfaceDidChange = { [weak self] surface in self?.update(surface) }
         dock.dockHelpInteractionDidChange = { [weak self] interaction in self?.interactionDidChange(interaction) }
     }
 
-    /// G3-10: hover (after the 500 ms dwell) or keyboard focus (at once) shows the element's
-    /// explanation; VoiceOver reads the same text on the focused control. Leaving clears it.
+    /// AppKit owns pointer tips. Only keyboard focus presents the G3-10 explanation.
     private func interactionDidChange(_ interaction: DockHelpInteraction?) {
         explanationTask?.cancel(); explanationTask = nil
         presenter?.hideExplanation()
         explanationInteraction = interaction
-        guard let interaction, !retired, !suspended, !cockpitShowing, mapSurface == nil else { return }
-        let dwell: Duration = interaction.source == .keyboard ? .zero : .milliseconds(500)
+        guard let interaction, interaction.source == .keyboard, !retired, !suspended, !cockpitShowing, mapSurface == nil else { return }
         explanationTask = Task { @MainActor [weak self] in
-            if dwell > .zero { try? await Task.sleep(for: dwell) }
             guard let self, !Task.isCancelled else { return }
             self.explanationTask = nil
             self.presentExplanation(interaction)
@@ -202,11 +181,8 @@ struct DockStatusHelpDismissal {
         let language: InstrumentLanguage = application.latest?.effective.language == .chinese ? .chinese : .english
         guard let explanation = DockHoverExplanation.explanation(anchorID: interaction.anchor.id, language: language,
                                                                  refreshAvailable: dock.ringRefreshAvailable) else { return }
-        if interaction.source == .keyboard {
-            dock.setDockHelpAccessibilityExplanation(explanation.accessibleDescription, for: interaction, on: surface)
-        }
-        // A pointer explanation never covers the open quota card or a first-use hint.
-        guard presenter?.showsHint != true, interaction.source == .keyboard || dock.card.isHidden else { return }
+        dock.setDockHelpAccessibilityExplanation(explanation.accessibleDescription, for: interaction, on: surface)
+        guard presenter?.showsHint != true else { return }
         _ = presenter?.showExplanation(explanation, id: interaction.receipt.uuidString,
                                         anchor: interaction.anchor.rect, surface: surface)
     }
@@ -243,8 +219,7 @@ struct DockStatusHelpDismissal {
         let admittedSurface = eligible ? (cockpitSurface ?? statusSurface ?? surface) : nil
         activeSurface = admittedSurface
         var context = composition.host.hints.context
-        // D641: no one-time hint appears while the tour invite or a tour step is up.
-        context.helpMapVisible = mapSurface != nil || tour?.blocksHints == true
+        context.helpMapVisible = mapSurface != nil
         context.v1MinimalHints = true
         context.ringRefreshAvailable = statusSurface == nil && dock?.ringRefreshAvailable == true
         context.widgetConcealed = concealed
@@ -261,54 +236,6 @@ struct DockStatusHelpDismissal {
             // Do not mark an unverified offer as shown on invalid geometry or time.
             composition.host.suspend()
         }
-        tour?.refresh()
-    }
-
-    private func installTour() {
-        let support = tourSupport
-        let environment = TourCoordinator.Environment(
-            host: composition.host,
-            language: { [weak self] in self?.application.latest?.effective.language == .chinese ? .chinese : .english },
-            reduceMotion: { [weak self] in self?.application.latest?.effective.reduceMotion ?? true },
-            cockpitEntryAvailable: { [weak self] in self?.dock?.cockpitEntryEnabled == true },
-            hasSubscription: { support.hasSubscription() },
-            widgetShown: { [weak self] in
-                guard let self else { return false }
-                return self.application.latest?.snapshot.preferences.onboarding.completed == true
-                    && self.dock?.spotlightHold != true && self.dock?.currentDockHelpSurface != nil
-            },
-            spotlightHold: { [weak self] in self?.dock?.spotlightHold == true },
-            widgetTurnedOff: { [weak self] in
-                if case .suppressed(.userHidden)? = self?.dock?.edgePresentation?.state { return true }
-                return false
-            },
-            helpMapVisible: { [weak self] in self?.mapSurface != nil },
-            dragging: { [weak self] in self?.activeSurface?.dragging == true },
-            widgetFrame: { [weak self] in
-                guard let rects = self?.dock?.currentDockHelpSurface?.anchors.values, let first = rects.first else { return nil }
-                return rects.reduce(first) { $0.union($1) }
-            },
-            launchButtonFrame: { [weak self] in self?.dock?.currentDockHelpSurface?.anchors[.ignition] },
-            menuBarIconFrame: { [weak self] in self?.statusAnchor()?.frame },
-            cockpitAttachmentKey: { [weak self] in self?.cockpitAnchor() },
-            cockpitTourFrames: { support.cockpitTourFrames() },
-            refreshCockpitFrames: { support.refreshCockpitTourFrames() },
-            cockpitShowing: { [weak self] in self?.cockpitShowing == true },
-            openCockpit: { support.openCockpit() },
-            windowPolicy: { [weak self] in
-                guard let self else { return nil }
-                if let anchor = self.cockpitAnchor() { return (anchor.sharing, anchor.collection) }
-                if let surface = self.dock?.currentDockHelpSurface, let policy = self.dock?.dockHelpWindowPolicy(surface) { return policy }
-                if let anchor = self.statusAnchor() { return (anchor.sharing, anchor.collection) }
-                return nil
-            })
-        let coordinator = TourCoordinator(environment)
-        coordinator.onReplayFromMap = { [weak self] in
-            self?.dismissRequestedMap()
-            self?.tour?.replay()
-        }
-        coordinator.onBlocksHintsChange = { [weak self] in self?.refresh() }
-        tour = coordinator
     }
 
     @discardableResult func presentRequestedMap() -> Bool {
@@ -326,7 +253,7 @@ struct DockStatusHelpDismissal {
         var anchors = surface.mapAnchors.map { DockRequestedHelpAnchor(id: $0.id, region: $0.region, rect: local($0.rect), visible: $0.visible, caption: $0.caption) }
         if let status = statusAnchor(), viewport.contains(status.frame) {
             mapStatusFrame = status.frame
-            let caption = application.latest?.effective.language == .chinese ? "右键点菜单栏图标，选「找到额度条」。" : "Right-click the menu bar icon and choose Find Quota Bar."
+            let caption = application.latest?.effective.language == .chinese ? "右键点菜单栏图标，可显示或隐藏额度条。" : "Right-click the menu bar icon to show or hide the Quota Bar."
             anchors.append(.init(id: "status.menu", region: .sliver, rect: local(status.frame), visible: true, caption: caption))
         } else { mapStatusFrame = nil }
         let blockers = (dock?.dockHelpMapBlockingRects(surface) ?? []).map(local)
@@ -347,7 +274,6 @@ struct DockStatusHelpDismissal {
             guard mapSurface == surface, !retired, !suspended, isCurrent(surface) else { finishMap(); return false }
             statusDismissal.arm(requestID)
             dock?.helpMapHold = true
-            tour?.showReplayFooter()
             return true
         } catch { finishMap(); return false }
     }
@@ -364,7 +290,7 @@ struct DockStatusHelpDismissal {
     private func finishMap(reason: HelpUIDismissReason? = nil) {
         dock?.helpMapHold = false
         let id = statusDismissal.take(reason: reason)
-        mapSurface = nil; mapStatusFrame = nil; presenter?.endMap(); tour?.hideReplayFooter()
+        mapSurface = nil; mapStatusFrame = nil; presenter?.endMap()
         if let id { statusDidDismiss(id) }
     }
 
@@ -389,7 +315,6 @@ struct DockStatusHelpDismissal {
         explanationTask?.cancel(); explanationTask = nil; explanationInteraction = nil; presenter?.hideExplanation()
         dismissRequestedMap()
         suspended = true
-        tour?.suspend()
         if let binding { try? binding.update(nil, context: composition.host.hints.context, host: composition.host) }
         composition.host.suspend()
     }
@@ -404,7 +329,6 @@ struct DockStatusHelpDismissal {
         dismissRequestedMap(); retired = true; activeSurface = nil; statusSurface = nil; cockpitSurface = nil; dock?.dockHelpSurfaceDidChange = nil
         dock?.dockHelpInteractionDidChange = nil
         if let binding { try? binding.retire(context: composition.host.hints.context, host: composition.host) }
-        tour?.dispose(); tour = nil
         router.installDock(nil); presenter?.dispose(); presenter = nil; binding = nil
         await composition.flush()
         composition.dispose()

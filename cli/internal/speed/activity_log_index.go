@@ -2,15 +2,16 @@
 package speed
 
 import (
-	"github.com/modelplan/modelplan/cli/internal/confine"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/confine"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/logindex"
+	"github.com/modelplan/modelplan/cli/internal/zcodepath"
 )
 
 // ActivityDiscoveryInterval is the longest a new log in a directory where logs appear (a
@@ -90,11 +91,10 @@ func checkedLogParents(path, root string, checked map[string]bool) bool {
 // runs this right before it opens the logs (D397, macrevb-1222-4). An empty home admits nothing.
 func ConfinedLogs(logs []LiveLog, claudeHome, codexHome string) []LiveLog {
 	roots := map[string]string{}
-	if claudeHome != "" {
-		roots["claude-code"] = filepath.Join(claudeHome, "projects")
-	}
-	if codexHome != "" {
-		roots["codex"] = filepath.Join(codexHome, "sessions")
+	for _, root := range activityRoots(claudeHome, codexHome, "") {
+		if root.enabled {
+			roots[root.source] = root.dir
+		}
 	}
 	checked := map[string]bool{}
 	out := []LiveLog{}
@@ -135,9 +135,9 @@ func HistoryRoots() []string {
 		codex = filepath.Join(home, ".codex")
 	}
 	var roots []string
-	for _, root := range []string{filepath.Join(claude, "projects"), filepath.Join(codex, "sessions"), filepath.Join(home, ".zcode", "cli", "log")} {
-		if filepath.IsAbs(root) {
-			roots = append(roots, root)
+	for _, root := range activityRoots(claude, codex, filepath.Join(zcodepath.BaseDir(home), ".zcode")) {
+		if root.enabled && filepath.IsAbs(root.dir) {
+			roots = append(roots, root.dir)
 		}
 	}
 	return roots

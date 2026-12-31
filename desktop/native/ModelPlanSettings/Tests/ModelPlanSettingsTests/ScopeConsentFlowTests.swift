@@ -6,6 +6,18 @@ import ModelPlanWire
 @testable import ModelPlanSettings
 
 @MainActor final class ScopeConsentFlowTests: XCTestCase {
+    func testRemoveSeparatesLocalHistoryFromQuotaCleanup() {
+        let history = "tool.local_history"
+        let quota = "tool.runtime_usage"
+        let remove = ScopeConsentIntent(mutation: .remove(scopes: [history, quota]))
+        XCTAssertEqual(remove.stopHistoryIDs, [history])
+        XCTAssertEqual(remove.forgetIDs, [quota])
+        XCTAssertTrue(remove.denyIDs.isEmpty)
+        let erase = ScopeConsentIntent(mutation: .forget(scopes: [history]))
+        XCTAssertEqual(erase.forgetIDs, [history])
+        XCTAssertTrue(erase.stopHistoryIDs.isEmpty)
+    }
+
     func testChangingSurfaceLanguagePreservesDraft() throws {
         let commands = EngineClientScopeConsentCommands(client: ScopeConsentTestClient(), ready: { true }, makeGrant: { intent in
             try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic", expectGeneration: 1, consentTextVersion: 17, allow: intent.allowIDs, deny: intent.denyIDs)
@@ -158,7 +170,7 @@ import ModelPlanWire
         let sub = SettingsSubscription(id: "antigravity", name: .init("Antigravity", "Antigravity"), vendor: "antigravity", source: .fresh)
         let tool = FirstRunTool(tool: "antigravity", scopes: ["antigravity.runtime_usage", "antigravity.local_history"], routes: [], block: nil, promptsKeychain: false)
         let cells = SubscriptionRowModel.build(subscriptions: [sub], orderedIDs: ["antigravity"], hiddenIDs: [], tools: [tool],
-                                               facts: ["antigravity": ToolRowFacts(consent: .allowed, state: .fresh, code: nil)], isReading: { _ in true },
+                                               facts: ["antigravity": ToolRowFacts(consent: .allowed, state: .fresh)], isReading: { _ in true },
                                                capabilityFacts: facts, name: { .init($0, $0) }).added[0].capability?.cells
         XCTAssertEqual(cells?[1].word.chinese, "需要授权", "a quota permission is no usage permission")
         entry.clearPrivateViews()
@@ -174,7 +186,7 @@ import ModelPlanWire
             let sub = SettingsSubscription(id: "codex", name: .init("Codex", "Codex"), vendor: "codex", source: .fresh)
             let model = SubscriptionRowModel.build(
                 subscriptions: [sub], orderedIDs: ["codex"], hiddenIDs: [], tools: entry.controller.settingsTools,
-                facts: ["codex": ToolRowFacts(consent: .allowed, state: .fresh, code: nil)], isReading: { _ in true },
+                facts: ["codex": ToolRowFacts(consent: .allowed, state: .fresh)], isReading: { _ in true },
                 capabilityFacts: entry.controller.capabilityFacts, name: { .init($0, $0) })
             XCTAssertEqual(model.added[0].capability?.cells.map(\.word.chinese), ["已同步", "需要授权", "需要授权"], "cleanupPending=\(pending)")
         }
@@ -185,7 +197,7 @@ import ModelPlanWire
         let tool = FirstRunTool(tool: "codex", scopes: ["codex.runtime_usage", "codex.local_history"], routes: [], block: nil, promptsKeychain: false)
         func cells(_ facts: [String: [ReaderCapability: CapabilityFacts]]) -> [CapabilityCell]? {
             SubscriptionRowModel.build(subscriptions: [sub], orderedIDs: ["codex"], hiddenIDs: [], tools: [tool],
-                                       facts: ["codex": ToolRowFacts(consent: .allowed, state: .fresh, code: nil)], isReading: { _ in true },
+                                       facts: ["codex": ToolRowFacts(consent: .allowed, state: .fresh)], isReading: { _ in true },
                                        capabilityFacts: facts, name: { .init($0, $0) }).added[0].capability?.cells
         }
         let without = cells([:])

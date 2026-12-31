@@ -32,66 +32,58 @@ final class TEShellRenderTests: XCTestCase {
     let re = try NSRegularExpression(pattern: #"P\[(\d+)\]"#)
     let ns = src as NSString
     let used = Set(re.matches(in: src, range: NSRange(location: 0, length: ns.length)).compactMap { Int(ns.substring(with: $0.range(at: 1))) })
-    // Shadows follow the height of the part: the old key, slider and knob shadow values keep their index and their value in the
-    // scene files, and nothing reads them. Every other parameter is read.
-    let retired = Set(TEShellVisuals.parameterNames.indices.filter { index in
-      let name = TEShellVisuals.parameterNames[index]
-      return name == "pocket.cast" || ["cast.", "slot.contact", "slot.soft", "knob.cast", "knob.seat"].contains { name.hasPrefix($0) }
-    })
-    XCTAssertEqual(retired.count, 23)
-    XCTAssertTrue(used.isDisjoint(with: retired), "a retired parameter is read again")
-    XCTAssertEqual(used, Set(0..<TEShellVisuals.parameterNames.count).subtracting(retired))
+    XCTAssertEqual(used, Set(TEShellVisuals.parameterNames.indices))
   }
 
-  /// The aluminium hull reads its lobe from slot 17 of the block (uMetal).
+  /// The midtone is explicit in the new three-stop finish. No legacy specular lobe.
   func testPackedUniformBlockHoldsTheHullMaterial() throws {
-    let expected: [String: [Float]] = ["silver": [0.4, 7], "black": [0.41, 7]]
+    let slot = try XCTUnwrap(TEShellUniforms.layout["uMiddle"]).slot * 4
     for theme in TEShellScene.themes {
       let scene = try TEShellScene.bundled(theme)
       let packed = try TEShellUniforms.pack(scene.uniforms)
       XCTAssertEqual(packed.count * MemoryLayout<Float>.stride, TEShellUniforms.byteCount, theme)
-      XCTAssertEqual(Array(packed[68..<70]), try XCTUnwrap(expected[theme]), theme)
-      let plain = try TEShellUniforms.pack(scene.uniforms, overrides: ["uMetal": [0, 0]])
-      XCTAssertEqual(packed.indices.filter { packed[$0] != plain[$0] }, [68, 69], theme)
+      let expected: [Float] = theme == "silver" ? [213, 215, 217] : [48, 49, 52]
+      XCTAssertEqual(Array(packed[slot..<slot + 3]), expected, theme)
+      let plain = try TEShellUniforms.pack(scene.uniforms, overrides: ["uMiddle": [0, 0, 0]])
+      XCTAssertEqual(packed.indices.filter { packed[$0] != plain[$0] }, Array(slot..<slot + 3), theme)
     }
   }
 
-  /// Mean colour of small areas of the hull, knob ring, LCD frame and a key slot against the approved material reference of
-  /// each finish. The whole-image comparison stays in tools/compare.mjs. The silver plate below a key lies in the longer
-  /// cast shadow of #3291 and follows that instead.
+  /// #4036 replaces the studio lobe, key contact and knob casts. CPU samples of the approved
+  /// sRGB stops, cut profile, grain and Gaussian shadows at the original 2x probes.
   func testHullMaterialMatchesTheApprovedFinish() throws {
     let r = try renderer()
     // Device pixels of the canvas at DPR 2: x, y, width, height, then the mean R, G, B.
     let areas: [String: [(name: String, box: [Int], mean: [Double])]] = [
       "silver": [
-        ("face left", [136, 700, 16, 16], [203.44, 204.41, 205.38]),
-        ("face right", [1250, 700, 16, 16], [176.79, 177.67, 178.52]),
-        ("face lower right", [1240, 1150, 16, 16], [171.12, 171.97, 172.8]),
-        ("knob ring", [1072, 1104, 16, 16], [165.82, 166.63, 168.16]),
-        ("LCD edge", [1248, 500, 8, 64], [155.1, 155.86, 156.62]),
-        ("key pocket", [188, 226, 40, 8], [151.63, 152.48, 153.33]),
-        ("lit top cut", [600, 128, 16, 3], [206.56, 207.48, 208.5]),
-        ("lit left cut", [128, 700, 3, 16], [195.67, 196.6, 197.6]),
-        ("shadowed bottom cut", [600, 1181, 16, 3], [141.42, 142.13, 142.9]),
-        ("knob ring below the cap", [1118, 1120, 16, 6], [125.05, 125.7, 126.91]),
-        ("plate below a key", [188, 509, 32, 6], [206.39, 207.37, 208.36]),
-        ("LCD glass top", [736, 228, 64, 4], [56.94, 57.21, 57.48]),
-        ("slider track top", [572, 164, 64, 4], [161.87, 162.88, 163.88]),
+        ("face left", [136, 700, 16, 16], [213.44, 215.44, 217.44]),
+        ("face right", [1250, 700, 16, 16], [210.41, 212.34, 214.26]),
+        ("face lower right", [1240, 1150, 16, 16], [211.48, 213.48, 215.48]),
+        ("knob ring", [1072, 1104, 16, 16], [196.24, 198.18, 200.18]),
+        ("LCD edge", [1248, 500, 8, 64], [180.32, 181.91, 183.49]),
+        ("key pocket", [188, 226, 40, 8], [148.04, 149.56, 152.04]),
+        ("lit top cut", [600, 128, 16, 3], [239.54, 240.4, 241.31]),
+        ("lit left cut", [128, 700, 3, 16], [229.56, 230.79, 231.98]),
+        ("shadowed bottom cut", [600, 1181, 16, 3], [197.79, 199.69, 201.75]),
+        ("knob ring below the cap", [1118, 1120, 16, 6], [146.95, 148.48, 149.56]),
+        ("plate below a key", [188, 509, 32, 6], [206.11, 208.04, 209.99]),
+        ("LCD glass top", [736, 228, 64, 4], [58.8, 59.34, 59.86]),
+        ("slider track top", [572, 164, 64, 4], [137.2, 138.7, 141.7]),
       ],
       "black": [
-        ("face left", [136, 700, 16, 16], [39.93, 40.66, 42.09]),
-        ("face right", [1250, 700, 16, 16], [36.9, 37.59, 38.92]),
-        ("face lower right", [1240, 1150, 16, 16], [32.68, 33.27, 34.52]),
-        ("knob ring", [1072, 1104, 16, 16], [30.67, 31.25, 33.02]),
-        ("LCD edge", [1248, 500, 8, 64], [41.07, 41.88, 43.38]),
-        ("key pocket", [188, 226, 40, 8], [54.5, 55.37, 57.68]),
-        ("lit top cut", [600, 128, 16, 3], [92.08, 93.83, 97.13]),
-        ("lit left cut", [128, 700, 3, 16], [73.31, 74.69, 77.42]),
-        ("shadowed bottom cut", [600, 1181, 16, 3], [39.04, 39.5, 40.5]),
-        ("knob ring below the cap", [1118, 1120, 16, 6], [18.06, 18.48, 19.5]),
-        ("plate below a key", [188, 509, 32, 6], [47.64, 48.54, 50.25]),
-        ("LCD glass top", [736, 228, 64, 4], [12.88, 13.07, 13.55]),
-        ("slider track top", [572, 164, 64, 4], [12.55, 13.58, 15.61]),
+        ("face left", [136, 700, 16, 16], [49.04, 50.04, 53.04]),
+        ("face right", [1250, 700, 16, 16], [49.26, 50.3, 53.32]),
+        ("face lower right", [1240, 1150, 16, 16], [44.67, 45.67, 48.67]),
+        ("knob ring", [1072, 1104, 16, 16], [48.33, 49.25, 51.98]),
+        ("LCD edge", [1248, 500, 8, 64], [49.67, 50.69, 53.41]),
+        ("key pocket", [188, 226, 40, 8], [54.58, 55.37, 58.27]),
+        ("lit top cut", [600, 128, 16, 3], [111.4, 112.83, 117.04]),
+        ("lit left cut", [128, 700, 3, 16], [88.73, 90.1, 93.83]),
+        ("shadowed bottom cut", [600, 1181, 16, 3], [41.19, 42.0, 44.88]),
+        ("knob ring below the cap", [1118, 1120, 16, 6], [20.62, 20.96, 22.25]),
+        ("plate below a key", [188, 509, 32, 6], [46.86, 47.76, 50.55]),
+        ("LCD glass top", [736, 228, 64, 4], [12.54, 12.8, 13.53]),
+        ("slider track top", [572, 164, 64, 4], [10.5, 11.1, 12.1]),
       ],
     ]
     for theme in TEShellScene.themes {
@@ -119,8 +111,10 @@ final class TEShellRenderTests: XCTestCase {
     let r = try renderer()
     // Device pixels: x, y, side, then the approved value of silver and of black.
     let patches: [Double: [(box: [Int], approved: [Double])]] = [
-      2: [([136, 676, 24], [3.18, 1.96]), ([1240, 1150, 24], [2.34, 1.39])],
-      1: [([108, 404, 24], [3.03, 1.71]), ([620, 572, 14], [2.39, 1.43])],
+      2: [([136, 676, 24], [3.335, 1.575]), ([1240, 1150, 24], [3.194, 1.517])],
+      // CPU reference at 1x: scale the unit grain by the approved picture’s 1.96 / 3.24
+      // before applying each finish’s sigma, rounding RGB to bytes and detrending as below.
+      1: [([108, 404, 24], [1.948, 0.946]), ([620, 572, 14], [1.877, 0.859])],
     ]
     for (finish, theme) in ["silver", "black"].enumerated() {
       let scene = try TEShellScene.bundled(theme)
@@ -257,7 +251,11 @@ final class TEShellRenderTests: XCTestCase {
         XCTAssertEqual(img.pixel(img.width / 2, img.height / 2).a, 255, name)
         try dump(name, img)
         let gpu = String(format: "%.3f", try gpuMilliseconds(r, scene, dpr))
-        lines.append("TESHELL-DECK \(name) \(try TEDeckMeasure(img, scale: Int(dpr), scene: scene).line) gpu \(gpu) ms, median of 50 (\(r.device.name))")
+        let saved = r.parameterOverrides
+        r.parameterOverrides["key.bevelAlpha"] = 0
+        let flat = try r.render(scene, dpr: dpr)
+        r.parameterOverrides = saved
+        lines.append("TESHELL-DECK \(name) \(try TEDeckMeasure(img, scale: Int(dpr), scene: scene, flat: flat).line) gpu \(gpu) ms, median of 50 (\(r.device.name))")
       }
     }
     lines.forEach { emit($0) }

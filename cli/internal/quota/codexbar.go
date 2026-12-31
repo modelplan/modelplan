@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"io"
 	"math"
@@ -394,11 +395,13 @@ type codexbarEntry struct {
 	CursorState       string `json:"cursorState,omitempty"`
 	Region            string `json:"region,omitempty"`
 	KeyEnv            string `json:"keyEnv,omitempty"`
-	Provider          string `json:"provider"`
-	Source            string `json:"source,omitempty"` // CodexBar's: api | web | cli | oauth | local | …
-	Status            string `json:"status"`           // ok | estimated | error
-	Error             string `json:"error,omitempty"`
-	Plan              string `json:"plan,omitempty"`
+	// Per-reading proof for native environment keys when identity is off.
+	EnvironmentKeyCheck *nativeKeyCheck `json:"environmentKeyCheck,omitempty"`
+	Provider            string          `json:"provider"`
+	Source              string          `json:"source,omitempty"` // CodexBar's: api | web | cli | oauth | local | …
+	Status              string          `json:"status"`           // ok | estimated | error
+	Error               string          `json:"error,omitempty"`
+	Plan                string          `json:"plan,omitempty"`
 	// DetectedKeyRef (D90, owner 2026-11-14): the local reference (identity.go) of the GLM key detected on
 	// this Mac at this reading, "" when none. Compared with the entered key's reference; never a key.
 	DetectedKeyRef string `json:"detectedKeyRef,omitempty"`
@@ -544,7 +547,12 @@ func RefreshCodexBar(ctx context.Context, p Paths, bin string, now time.Time) er
 			}
 		}
 		if e.identity != "" && !IdentityOff() {
-			e.SubscriptionRef = assignSubscription(p.Cache, "codexbar:"+prov, e.identity, now)
+			if err := consent.Publish(state.Fence(), func() error {
+				e.SubscriptionRef = assignSubscription(p.Cache, "codexbar:"+prov, e.identity, now)
+				return nil
+			}); err != nil {
+				return err
+			}
 		}
 		if e.Status == "ok" && len(e.Windows) != 0 {
 			e.Admission = state.CaptureStamp(state.ScopeFor(prov, consent.Bridge))
@@ -611,20 +619,22 @@ func runCodexBar(ctx context.Context, bin, provider string, access ...string) ([
 }
 
 func runCodexBarGeneration(ctx context.Context, bin, provider, class string, fence consent.Fence) ([]byte, error) {
+	ctx = readers.WithLiveAdmission(ctx, func() bool { return consent.CurrentFence(fence) })
 	ctx, cancel := context.WithTimeout(ctx, codexbarTimeout)
 	defer cancel()
+	defer watchRuntime(ctx, cancel)()
 	first, err := codexBarStarts(ctx, provider)
 	if err != nil {
 		return nil, err
 	}
 	config, cleanup, err := codexBarUsageConfig(ctx, bin, provider, class)
+	if err != nil && !consent.CurrentFence(fence) {
+		return nil, errors.New("consent changed; helper usage not started")
+	}
 	if err != nil {
 		return nil, err
 	}
 	defer cleanup()
-	if !consent.CurrentFence(fence) {
-		return nil, errors.New("consent changed; helper usage not started")
-	}
 	cmd, err := toolcli.Command(ctx, bin, "--provider", provider, "--format", "json", "--json-only")
 	if err != nil {
 		return nil, err
@@ -635,6 +645,9 @@ func runCodexBarGeneration(ctx context.Context, bin, provider, class string, fen
 	var out bytes.Buffer
 	cmd.Stdout = &limited{w: &out, n: codexbarMaxOut}
 	err = toolcli.Run(cmd)
+	if !consent.CurrentFence(fence) {
+		return nil, errors.New("consent changed; helper stopped")
+	}
 	if ctx.Err() != nil {
 		return nil, codeError("timeout", "timed out")
 	}
@@ -922,7 +935,7 @@ func applyCodexBar(r *Report, p Paths, now time.Time) {
 		}
 		account := Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt,
 			Windows: e.Windows, Via: "codexbar", Subscription: e.binding("codexbar"), retained: e.Status != "ok",
-			expiredQuotaReading: expired}
+			readScope: e.Admission.ScopeID(), expiredQuotaReading: expired}
 		if ok && len(e.Windows) != 0 && !e.ObservedAt.After(now.Add(5*time.Minute)) {
 			r.Accounts = append(r.Accounts, account)
 		} else if expired && s.Status == "ok" {

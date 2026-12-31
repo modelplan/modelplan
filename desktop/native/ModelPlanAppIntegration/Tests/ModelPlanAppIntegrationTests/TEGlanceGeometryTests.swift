@@ -33,47 +33,45 @@ final class TEGlanceGeometryTests: XCTestCase {
         let there = try XCTUnwrap(TEGlanceGeometry.place(origin: .mark, anchor: CGRect(x: -300, y: 1055, width: 28, height: 24), visible: other))
         XCTAssertTrue(other.contains(there.frame))
     }
-    func testD696GlanceBesideTheWidgetFacesTheMiddleAndGrowsFromTheWidgetSide() throws {
-        let widget = CGRect(x: 1440, y: 400, width: 64, height: 300)
-        let place = try XCTUnwrap(TEGlanceGeometry.place(origin: .widget, anchor: widget, visible: visible))
-        XCTAssertEqual(place.frame.maxX, 1436)
-        XCTAssertEqual(place.frame.maxY, 700)
-        XCTAssertEqual(place.grow, CGPoint(x: 368, y: 384))
-        let leftWidget = CGRect(x: 8, y: 400, width: 64, height: 300)
-        let onLeft = try XCTUnwrap(TEGlanceGeometry.place(origin: .widget, anchor: leftWidget, visible: visible))
-        XCTAssertEqual(onLeft.frame.minX, 76)
-        XCTAssertEqual(onLeft.grow.x, 0)
+    func testD696WidgetOpensTheDeckInsteadOfGrowingAGlance() {
+        XCTAssertEqual(TESurfaceRule.effects(.widgetTopKey, open: .init()), [.openDeck(scope: .all)])
+        XCTAssertEqual(TESurfaceRule.effects(.widgetTopKey, open: .init(deck: .here(covered: false))), [.closeDeck])
     }
     func testD696MotionValues() {
-        XCTAssertEqual(TEGlanceMotion.duration(opening: true, from: 0, reduceMotion: false), 0.18, accuracy: 1e-9)
-        XCTAssertEqual(TEGlanceMotion.duration(opening: false, from: 1, reduceMotion: false), 0.16, accuracy: 1e-9)
+        XCTAssertEqual(TEGlanceMotion.duration(opening: true, from: 0, reduceMotion: false), 0.20, accuracy: 1e-9)
+        XCTAssertEqual(TEGlanceMotion.duration(opening: false, from: 1, reduceMotion: false), 0.14, accuracy: 1e-9)
         XCTAssertEqual(TEGlanceMotion.duration(opening: true, from: 0, reduceMotion: true), 0.15, accuracy: 1e-9)
-        XCTAssertEqual(TEGlanceMotion.duration(opening: true, from: 0, reduceMotion: false, slow: 3), 0.54, accuracy: 1e-9)
+        XCTAssertEqual(TEGlanceMotion.duration(opening: true, from: 0, reduceMotion: false, slow: 3), 0.60, accuracy: 1e-9)
         XCTAssertEqual(TEGlanceMotion.frame(progress: 0, reduceMotion: false), .init(scale: 0.9, opacity: 0))
         XCTAssertEqual(TEGlanceMotion.frame(progress: 1, reduceMotion: false), .init(scale: 1, opacity: 1))
         // Reduce Motion: a fade only, no scale.
         XCTAssertEqual(TEGlanceMotion.frame(progress: 0.5, reduceMotion: true), .init(scale: 1, opacity: 0.5))
-        // The open curve front-loads (cubic-bezier(.2,.8,.2,1)), the close curve starts slowly (cubic-bezier(.4,0,1,1)).
-        XCTAssertGreaterThan(TEGlanceMotion.progress(opening: true, from: 0, at: 0.06, reduceMotion: false), 0.5)
+        XCTAssertEqual(TEGlanceMotion.bezier(TEGlanceMotion.openCurve, 0.5), 0.883, accuracy: 0.001)
         XCTAssertGreaterThan(TEGlanceMotion.progress(opening: false, from: 1, at: 0.04, reduceMotion: false), 0.85)
         XCTAssertEqual(TEGlanceMotion.bezier(TEGlanceMotion.openCurve, 0), 0)
         XCTAssertEqual(TEGlanceMotion.bezier(TEGlanceMotion.openCurve, 1), 1)
         var last: CGFloat = 0
-        for step in 0...18 {
+        for step in 0...20 {
             let value = TEGlanceMotion.progress(opening: true, from: 0, at: Double(step) / 100, reduceMotion: false)
             XCTAssertGreaterThanOrEqual(value, last); last = value
         }
         XCTAssertEqual(last, 1, accuracy: 1e-6)
     }
     func testD696AnInterruptedMoveContinuesFromWhereItIs() {
-        // Opened for 60 ms, then closed: the close starts at the same progress and takes the share of 160 ms left.
+        // The reverse starts at the same progress, with at least 40% of the full time.
         let mid = TEGlanceMotion.progress(opening: true, from: 0, at: 0.06, reduceMotion: false)
         XCTAssertEqual(TEGlanceMotion.progress(opening: false, from: mid, at: 0, reduceMotion: false), mid)
-        XCTAssertEqual(TEGlanceMotion.duration(opening: false, from: mid, reduceMotion: false), 0.16 * Double(mid), accuracy: 1e-9)
+        XCTAssertEqual(TEGlanceMotion.duration(opening: false, from: mid, reduceMotion: false), 0.14 * Double(mid), accuracy: 1e-9)
+        XCTAssertEqual(TEGlanceMotion.duration(opening: false, from: 0.1, reduceMotion: false), 0.056, accuracy: 1e-9)
         XCTAssertEqual(TEGlanceMotion.progress(opening: false, from: mid, at: 1, reduceMotion: false), 0)
         // Re-opened during that close: again from where it is, never a jump to closed.
         let back = TEGlanceMotion.progress(opening: false, from: mid, at: 0.03, reduceMotion: false)
         XCTAssertEqual(TEGlanceMotion.progress(opening: true, from: back, at: 0, reduceMotion: false), back)
-        XCTAssertEqual(TEGlanceMotion.duration(opening: true, from: back, reduceMotion: false), 0.18 * Double(1 - back), accuracy: 1e-9)
+        let remaining = Double(1 - back)
+        XCTAssertGreaterThan(remaining, 0.4)
+        XCTAssertEqual(TEGlanceMotion.duration(opening: true, from: back, reduceMotion: false),
+                       0.20 * max(0.4, remaining), accuracy: 1e-9)
+        XCTAssertEqual(TEGlanceMotion.duration(opening: true, from: 0.9, reduceMotion: false), 0.08, accuracy: 1e-9)
+        XCTAssertEqual(TEGlanceMotion.duration(opening: true, from: 0.9, reduceMotion: true), 0.06, accuracy: 1e-9)
     }
 }

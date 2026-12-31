@@ -2,12 +2,72 @@ package quota
 
 import (
 	"context"
+	"strconv"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
 )
+
+func TestCodexBindingRequiresVerifiedEvidence(t *testing.T) {
+	isolateHome(t)
+	cache := t.TempDir()
+	t.Setenv("CODEX_HOME", t.TempDir())
+	writeCodexAuth(t, CodexHome(), map[string]any{})
+	generation := CodexLoginGeneration(CodexHome())
+	codexGrant(t, consent.ScopeCodexRuntimeUsage)
+	stamp := consent.Capture().State().CaptureStamp(consent.ScopeCodexRuntimeUsage)
+	at := acctNow.Add(time.Hour)
+	for _, tc := range []struct {
+		name string
+		change func(*accountSnap)
+		want bool
+	}{
+		{"timeout", func(s *accountSnap) { s.ErrorCode = "timeout" }, true},
+		{"transport", func(s *accountSnap) { s.ErrorCode = "network" }, true},
+		{"closed", func(s *accountSnap) { s.ErrorCode = "closed" }, true},
+		{"signed out", func(s *accountSnap) { s.ErrorCode = "not_signed_in" }, false},
+		{"unknown generation", func(s *accountSnap) { s.LoginGeneration = "" }, false},
+		{"missing original generation", func(s *accountSnap) { s.FailedReadBinding.Generation = "" }, false},
+		{"different generation", func(s *accountSnap) { s.FailedReadBinding.Generation = "other" }, false},
+		{"different account", func(s *accountSnap) { s.SubscriptionRef = "other" }, false},
+		{"no original grant", func(s *accountSnap) { s.FailedReadBinding.Admission = nil }, false},
+		{"no attempt grant", func(s *accountSnap) { s.Admission = nil }, false},
+		{"missing verification time", func(s *accountSnap) { s.FailedReadBinding.Observed = time.Time{} }, false},
+		{"missing cutoff", func(s *accountSnap) { s.FailedReadBinding.Since = time.Time{} }, false},
+		{"withheld success", func(s *accountSnap) { s.Status, s.SubscriptionRef, s.Withheld = "ok", "account", true }, false},
+		{"old snapshot", func(s *accountSnap) {
+			s.FailedReadBinding = nil
+			s.Good = &accountSnap{Status: "ok", SubscriptionRef: "account", LoginGeneration: generation, Admission: stamp, ObservedAt: acctNow}
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &accountSnap{
+				SchemaVersion: 1, Status: "error", ErrorCode: "schema_changed", ObservedAt: at,
+				LoginGeneration: generation, Admission: stamp, Route: "app-server",
+				FailedReadBinding: &codexSessionEvidence{
+					Ref: "account", Generation: generation, Observed: acctNow, Since: acctNow, Admission: stamp,
+				},
+			}
+			tc.change(s)
+			if err := save(cache, s); err != nil {
+				t.Fatal(err)
+			}
+			ref, since := CodexSessionBinding(cache, at)
+			if tc.want && (ref != "account" || !since.Equal(acctNow)) || !tc.want && (ref != "" || !since.IsZero()) {
+				t.Fatalf("binding %q since %v", ref, since)
+			}
+			next := &accountSnap{Status: "ok", SubscriptionRef: "account", LoginGeneration: generation, Admission: stamp, ObservedAt: at}
+			next.updateSessionBinding(loadAccount(cache), consent.Capture(), at)
+			if next.sessionBindingStart().Equal(acctNow) != tc.want {
+				t.Fatalf("unexpected recovery cutoff %v", next.sessionBindingStart())
+			}
+		})
+	}
+}
 
 func TestClaudeCodeSubscription(t *testing.T) {
 	isolateHome(t)
@@ -137,4 +197,71 @@ func TestNativeAndCodexBarSubscriptions(t *testing.T) {
 func testdataDir(t *testing.T) string {
 	wd, _ := os.Getwd()
 	return filepath.Join(wd, "testdata")
+}
+
+func TestPublishSubscriptionKeepsKnownReferencesDuringContention(t *testing.T) {
+	cache := t.TempDir()
+	now := time.Now()
+	grant := ReaderGrant{Publish: func(func() error) error { return consent.ErrBusy }}
+	if got := grant.publishSubscription(cache, "basis", "account", now); got != "" || lookupSubscription(cache, "basis", "account") != "" {
+		t.Fatal("created a reference without publication")
+	}
+	grant.Publish = func(write func() error) error { return write() }
+	ref := grant.publishSubscription(cache, "basis", "account", now)
+	if ref == "" || lookupSubscription(cache, "basis", "account") != ref {
+		t.Fatal("failed to publish a new reference")
+	}
+	grant.Publish = func(func() error) error {
+		t.Fatal("fresh reference required publication")
+		return consent.ErrBusy
+	}
+	if got := grant.publishSubscription(cache, "basis", "account", now.Add(time.Minute)); got != ref {
+		t.Fatal("lost the fresh reference")
+	}
+	due := now.Add(2 * time.Hour)
+	grant.Publish = func(func() error) error { return consent.ErrBusy }
+	if got := grant.publishSubscription(cache, "basis", "account", due); got != ref {
+		t.Fatal("lost the known reference while consent was busy")
+	}
+	grant.Publish = func(func() error) error { return consent.ErrChanged }
+	if got := grant.publishSubscription(cache, "basis", "account", due); got != "" {
+		t.Fatal("returned the known reference after the consent fence changed")
+	}
+	grant.Publish = func(write func() error) error { return write() }
+	holdCacheLock(t, filepath.Join(cache, "observed", "subscriptions.lock"))
+	if got := grant.publishSubscription(cache, "basis", "account", due); got != ref {
+		t.Fatal("lost the known reference while the subscription lock was busy")
+	}
+	grant.StillValid = func() bool { return false }
+	if grant.publishSubscription(cache, "basis", "account", now) != "" {
+		t.Fatal("returned a reference after withdrawal")
+	}
+}
+
+func TestPublishSubscriptionRefreshProtectsActiveReferenceAtCap(t *testing.T) {
+	cache := t.TempDir()
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	grant := ReaderGrant{Publish: func(write func() error) error { return write() }}
+	oldest := grant.publishSubscription(cache, "basis", "active", now)
+	if oldest == "" {
+		t.Fatal("missing active reference")
+	}
+	for i := 1; i < maxSubscriptions; i++ {
+		if grant.publishSubscription(cache, "basis", strconv.Itoa(i), now.Add(time.Duration(i)*time.Minute)) == "" {
+			t.Fatalf("missing reference %d", i)
+		}
+	}
+	refresh := now.Add(time.Duration(maxSubscriptions) * time.Minute)
+	if got := grant.publishSubscription(cache, "basis", "active", refresh); got != oldest {
+		t.Fatalf("refresh changed reference %q to %q", oldest, got)
+	}
+	if grant.publishSubscription(cache, "basis", "new", refresh.Add(time.Minute)) == "" {
+		t.Fatal("missing new reference")
+	}
+	if got := lookupSubscription(cache, "basis", "active"); got != oldest {
+		t.Fatalf("active reference %q lost at cap, got %q", oldest, got)
+	}
+	if got := lookupSubscription(cache, "basis", "1"); got != "" {
+		t.Fatalf("oldest idle reference survived eviction: %q", got)
+	}
 }

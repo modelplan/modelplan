@@ -13,7 +13,10 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/appserver"
 	"github.com/modelplan/modelplan/cli/internal/appserver/queries"
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
 // P2-31: the first run has no admitted scope, and the Glance still has rows to draw.
@@ -163,5 +166,106 @@ func TestSurfacesQueryMarksAnAnnouncedResetForAClientThatAskedForEvents(t *testi
 		if err := <-done; err != nil {
 			t.Errorf("app-server exit: %v", err)
 		}
+	}
+}
+
+// #3637: the registered query serves both faces. Six minutes after the last
+// unchanged reading, only opening Glance should bring the idle read forward.
+func TestGlanceOpeningReplansQueuedRead(t *testing.T) {
+	testenv.IsolateHome(t)
+	t.Setenv("MODELPLAN_READERS", "automatic")
+	const scope = consent.ScopeKimiAccountUsageSavedLogin
+	if _, err := consent.EnsureStore(consent.Path()); err != nil {
+		t.Fatal(err)
+	}
+	if err := consent.Change(consent.Path(), func(state *consent.State) error {
+		if err := consent.Set(state, "kimi", true, "native:kimi", quota.BackendNative, time.Now()); err != nil {
+			return err
+		}
+		state.RequireConsent = true
+		state.Scopes[scope] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	last := time.Now().UTC().Truncate(time.Second)
+	now := last.Add(6 * time.Minute)
+	idle := last.Add(30 * time.Minute)
+	reads := make(chan time.Time, 1)
+	queued := make(chan struct{}, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	server, closeBackend, err := newAppServerWithSources(ctx, appServerOptions{}, appServerSources{
+		Refresh: func(cfg *appserver.RefreshConfig) {
+			cfg.Now = func() time.Time { return now }
+			cfg.Changed = func() {
+				select {
+				case queued <- struct{}{}:
+				default:
+				}
+			}
+			cfg.Plan = func(p quota.Paths, _ string, at time.Time) (quota.ScopeRefreshPlan, error) {
+				due := idle
+				if p.LookedAt.After(last) {
+					due = last.Add(5 * time.Minute)
+				}
+				return quota.ScopeRefreshPlan{At: due, ManualAt: &at, Admitted: true, BudgetKnown: true}, nil
+			}
+			cfg.Run = func(ctx context.Context, _ quota.Paths, _ string, at time.Time) error {
+				select {
+				case reads <- at:
+				case <-ctx.Done():
+				}
+				return nil
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeBackend()
+	in, send := io.Pipe()
+	receive, out := io.Pipe()
+	defer receive.Close()
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(ctx, in, out) }()
+	defer func() {
+		send.Close()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	client := &queryBinary{t: t, in: send, frames: make(chan []byte, 8)}
+	go client.readFrames(ctx, receive)
+	client.call("initialize", wire.InitializeParams{
+		SessionID: "glance", ProtocolVersion: wire.ProtocolVersion, AppVersion: "test",
+		Capabilities: []string{queries.CapabilitySurfacesV1},
+	})
+	select {
+	case <-queued:
+	case <-ctx.Done():
+		t.Fatal("no queued idle read")
+	}
+	params := map[string]any{"order": []string{}, "hidden": []string{}, "aliases": []wire.SurfaceAlias{},
+		"basis": wire.SurfaceBasisRemaining, "timeZone": "UTC", "glanceSlots": 4}
+	if reply := client.call("surfaces/query", params); reply["result"] == nil {
+		t.Fatalf("widget: %s", reply["error"])
+	}
+	select {
+	case at := <-reads:
+		t.Fatalf("widget moved the read to %v", at)
+	default:
+	}
+	params["glanceOpened"] = true
+	if reply := client.call("surfaces/query", params); reply["result"] == nil {
+		t.Fatalf("Glance: %s", reply["error"])
+	}
+	select {
+	case at := <-reads:
+		if !at.Equal(now) {
+			t.Fatalf("Glance read at %v, want %v", at, now)
+		}
+	case <-ctx.Done():
+		t.Fatal("Glance left the idle read queued")
 	}
 }

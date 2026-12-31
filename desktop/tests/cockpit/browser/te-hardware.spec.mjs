@@ -42,7 +42,7 @@ async function open(page, { native, name = 'normal', load = {}, data: given, thr
       ['/src/bridge.js', '/src/deck-model.js', '/src/skins/te/index.js'].map(path => import(path)));
     window.sent = []; window.frames = [];
     const root = document.getElementById('cockpit');
-    const skin = createTESkin('deck', native ? { frame: (frame, input) => window.frames.push(structuredClone({ frame, input })) } : undefined);
+    const skin = createTESkin(native ? { frame: (frame, input) => window.frames.push(structuredClone({ frame, input })) } : undefined);
     let bridge;
     const mounted = skin.mount(root, { action: (...call) => bridge.action(...call), acknowledge: ids => bridge.acknowledgeCautions(ids), pin() {}, plugins: {} });
     bridge = new CockpitBridge(pageId, location.origin, raw => window.sent.push(JSON.parse(raw)),
@@ -110,7 +110,13 @@ async function open(page, { native, name = 'normal', load = {}, data: given, thr
       for (let step = 1; step <= steps; step++) await drag('changed', TIERS[at + step]);
       await drag('ended', TIERS[at + steps]);
     },
-    tier: index => input({ kind: 'knobStep', partId: 'knob', tier: TIERS[index] }),
+    tier: async index => {
+      // A press on the real label is a return, which the shell finishes with previewEnded.
+      const tier = TIERS[index];
+      const { currentTier, previewTier } = await lastFrame(page);
+      await input({ kind: 'knobStep', partId: 'knob', tier });
+      if (tier === currentTier && previewTier) await shellSide.exit();
+    },
     // The tier the knob machine reports with a hold is not sent: it could bring a preview back that the page has dropped meanwhile.
     holdStart: () => input({ kind: 'knobHold', partId: 'knob', phase: 'started' }),
     holdEnd: () => input({ kind: 'knobHold', partId: 'knob', phase: 'ended' }),
@@ -356,6 +362,34 @@ test('web body: a knob drag ends when the subscription changes, though the model
   expect(await shown()).toBe(await observed());
 });
 
+test('after Settings leaves another app active, a visible Deck still takes Close', async ({ page }) => {
+  const { receive, keyEvent } = await open(page, { native: true, name: 'multi-page', throughBridge: true });
+  const { context, viewRevision } = await lastFrame(page);
+  const hardware = (event, key) => receive('hardware', {
+    visible: true, occluded: false, key, input: { context, viewRevision, event },
+  });
+  const commit = (partId, pointerGen) => ({ kind: 'commit', partId, pointerGen });
+  expect(await receive('appearance', { ...appearance, teTour: true })).toBe(true);
+  expect(await hardware(keyEvent('Escape'), true)).toBe(true);
+  expect((await lastFrame(page)).tour).toBeUndefined();
+  for (const [index, part] of ['key-page-usage', 'key-range-30d', 'key-alert', 'key-alert'].entries()) {
+    expect(await hardware(commit(part, index + 1), true)).toBe(true);
+  }
+  expect(await receive('visibility', { visible: true, occluded: false, key: false })).toBe(true);
+  expect(await hardware({ kind: 'focusChanged', partId: 'key-close' }, false)).toBe(true);
+  const closes = () => page.evaluate(() => window.sent.filter(message => message.action === 'close').length);
+  expect(await closes()).toBe(0);
+  expect(await hardware(commit('key-close', 5), false)).toBe(true);
+  expect(await closes()).toBe(1);
+  expect(await hardware(commit('key-close', 5), false)).toBe('hardware.refused');
+  expect(await hardware(keyEvent('w', ['meta']), false)).toBe(true);
+  expect(await closes()).toBe(2);
+  expect(await receive('hardware', { visible: false, occluded: true, key: false,
+    input: { context, viewRevision, event: commit('key-close', 6) } })).toBe('hardware.closeRefused');
+  expect(await hardware(commit('key-close', 6), true)).toBe('hardware.refused');
+  expect(await closes()).toBe(2);
+});
+
 test('a replayed sequence neither presses twice nor changes the state', async ({ page }) => {
   const { send, keyEvent } = await open(page, { native: true, name: 'multi-page', throughBridge: true });
   const { context, viewRevision } = await lastFrame(page);
@@ -397,14 +431,16 @@ test('a replayed sequence neither presses twice nor changes the state', async ({
 
   const close = commit('key-close', 5);
   const openState = await trace(page);
-  const blockedPacket = await take(close);
-  expect(await trace(page)).toEqual(openState);
-  await replay(blockedPacket, packet(close));
+  const closePacket = await take(close);
+  const closing = await trace(page);
+  expect(closing.asked.filter(action => action === 'close')).toEqual(['close']);
+  expect(closing.lower).toEqual(openState.lower);
+  await replay(closePacket, packet(close));
   const escapePacket = await take(keyEvent('Escape'));
   await expect(reminders).toHaveCount(0);
 
-  // An input consumed under the overlay stays spent once the same control is available again.
-  await replay(blockedPacket, packet(close));
+  // The same press stays spent even after the overlay is gone.
+  await replay(closePacket, packet(close));
   await take(commit('key-page-models', 6));
   await take(slider(1));
   expect(await trace(page)).toMatchObject({ lit: { 'key-page-models': 'orange' }, range: 1 });
@@ -415,7 +451,7 @@ test('a replayed sequence neither presses twice nor changes the state', async ({
   await replay(escapePacket);
   await take(keyEvent('Escape'));
   await take(commit('key-close', 8));
-  expect((await trace(page)).asked.filter(action => action === 'close')).toEqual(['close']);
+  expect((await trace(page)).asked.filter(action => action === 'close')).toEqual(['close', 'close']);
 });
 
 test('a cancelled knob drag returns to the preview it started from and its leftovers do not count', async ({ page }) => {
@@ -435,7 +471,7 @@ test('a cancelled knob drag returns to the preview it started from and its lefto
   await input({ kind: 'key', key: '2', code: 'Digit2', modifiers: [], isRepeat: false });
   await drag(3, 'cancelled');
   expect((await lastFrame(page)).previewTier).toBeUndefined();
-  // Also when the drag had already turned back to the current tier, so the preview alone does not show the change.
+  // Also when the drag had already turned back to the current tier.
   await input({ kind: 'knobStep', partId: 'knob', tier: 'XH' });
   await drag(4, 'began'); await drag(4, 'changed', 'H');
   await input({ kind: 'key', key: '4', code: 'Digit4', modifiers: [], isRepeat: false });
@@ -460,7 +496,7 @@ test('a knob drag is over once its subject changed, also when the page is back o
     await input({ kind: 'knobStep', partId: 'knob', tier: 'XH' });
     await drag(gen, 'began'); await drag(gen, 'changed', 'H');
     const before = await lastFrame(page);
-    expect(before, label).toMatchObject({ currentTier: 'H' });
+    expect(before, label).toMatchObject({ currentTier: 'H', previewTier: 'H' });
     await change(gen);
     if (late === 'cancel') await input({ kind: 'cancel', partId: 'knob', pointerGen: gen + 3, reason: 'windowResignedKey' });
     else expect(await drag(gen, late, late === 'cancelled' ? undefined : 'MAX'), label).toBe(false);
@@ -841,7 +877,7 @@ test('D791: reminders own Deck input until dismissed', async ({ page }) => {
   await expect(reminders).toBeVisible();
   expect(await lastFrame(page)).toMatchObject({ lamps: shown.lamps, sliderPosition: shown.sliderPosition });
   expect((await lastFrame(page)).previewTier).toBeUndefined();
-  expect(await page.evaluate(() => window.sent.some(message => message.action === 'close'))).toBe(false);
+  expect(await page.evaluate(() => window.sent.some(message => message.action === 'close'))).toBe(true);
 
   await hardware.key('Escape');
   await expect(reminders).toHaveCount(0);
@@ -864,6 +900,39 @@ test('D26: hiding or losing Deck focus releases the comparison before another ha
     await hardware.tier(4);
     expect((await lastFrame(page)).previewTier).toBe('MAX');
   }
+});
+
+test('#3663: native frames locate an unmarked current and preview on the model ladder', async ({ page }) => {
+  const { data } = fixture('knob');
+  const model = data.details.publication.models[0];
+  model.efforts = model.efforts.map(level => level.effort === 'max' ? { ...level, effort: 'extra', label: 'extra' } : level);
+  for (const session of data.details.recentSessions) session.effort = 'extra';
+  const { input } = await open(page, { native: true, data: withEffortComparisons(data) });
+  const drag = (phase, tier, ladderIndex) => input({ kind: 'knobDrag', partId: 'knob', pointerGen: 1, mode: 'capCentre', phase,
+    ...(tier ? { tier } : {}), ...(ladderIndex === undefined ? {} : { ladderIndex }) });
+  const frame = await lastFrame(page);
+  expect(frame.recommendedTier).toBe('H');
+  expect(frame.knobLadder).toEqual({ currentIndex: 4, stops: [
+    { tier: 'L', angle: -120 }, { tier: 'M', angle: -60 }, { tier: 'H', angle: 0 },
+    { tier: 'XH', angle: 60 }, { label: 'EXTR', angle: 120 },
+  ] });
+  await drag('began');
+  await drag('changed', 'XH');
+  expect((await lastFrame(page)).previewTier).toBe('XH');
+  await drag('changed', 'UNMARKED', 4);
+  await drag('ended');
+  // The native release keeps the current comparison until the knob sends previewEnded.
+  expect(await lastFrame(page)).toMatchObject({
+    a11ySummary: 'Quota · All · Preview Alpha EXTR · now EXTR',
+    knobLadder: { currentIndex: 4, previewIndex: 4 },
+  });
+  await input({ kind: 'knobPreviewExit', partId: 'knob' });
+  expect(await lastFrame(page)).toEqual(frame);
+
+  for (const session of data.details.recentSessions) session.effort = 'high';
+  const deck = await open(page, { native: true, data: withEffortComparisons(data) });
+  await deck.input({ kind: 'knobStep', partId: 'knob', tier: 'UNMARKED', ladderIndex: 4 });
+  expect((await lastFrame(page)).knobLadder).toMatchObject({ currentIndex: 2, previewIndex: 4 });
 });
 
 test('a tier the model does not publish is named and refused', async ({ page }) => {
@@ -945,21 +1014,17 @@ test('the native page draws its two glasses exactly as the web body does, and no
 test('focus leaves the glass at either end and comes back to the key that opened the tour', async ({ page }) => {
   const { receive, input, keyEvent } = await open(page, { native: true });
   const directive = () => page.evaluate(() => window.frames.at(-1).frame.focus);
-  // Arrow keys walk the subscription keys: the shell owns that focus.
+  // Arrow keys move into the glass and then between its rows.
   await input({ kind: 'focusChanged', partId: 'key-sub-1' });
   await input(keyEvent('ArrowDown'));
-  expect(await directive()).toEqual({ kind: 'focusRequest', partId: 'key-sub-2' });
+  expect(await directive()).toEqual({ kind: 'focusRequest', partId: 'lcd-main' });
   await input(keyEvent('ArrowDown'));
-  expect(await directive()).toEqual({ kind: 'focusRequest', partId: 'key-sub-3' });
-  await input({ kind: 'focusChanged', partId: 'key-sub-3' });
+  await expect(page.locator('[data-lcd-key="1"]')).toBeFocused();
+  await input({ kind: 'focusChanged', partId: 'lcd-main' });
   expect(await directive()).toBeUndefined();
 
   await input({ kind: 'focusChanged', partId: 'lcd-main' });
-  const stops = await page.evaluate(() => [...document.querySelectorAll('.te-screen button:not(:disabled), .te-screen [tabindex="0"]')].length);
-  for (let step = 0; step < stops; step++) {
-    await page.keyboard.press('Tab');
-    expect(await page.evaluate(() => document.querySelector('.te-screen').contains(document.activeElement))).toBe(true);
-  }
+  await expect(page.locator('.te-screen [tabindex="0"]')).toHaveCount(0);
   await page.keyboard.press('Tab');
   expect(await directive()).toEqual({ kind: 'focusExit', partId: 'lcd-main', direction: 'next' });
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
@@ -1031,17 +1096,19 @@ async function asksFocus(page, act, partId) {
   expect(last.input).toBeUndefined();
 }
 
-test('a key pressed inside the glass moves focus to the hull at once', async ({ page }) => {
+test('a key pressed inside the glass moves focus between rows at once', async ({ page }) => {
   // The web view is first responder, so its keys arrive as DOM events and no input is being answered.
   const { input } = await open(page, { native: true });
   const before = await frameCount(page);
-  await asksFocus(page, () => page.keyboard.press('ArrowDown'), 'key-sub-1');
+  await asksFocus(page, () => page.keyboard.press('ArrowDown'), 'lcd-main');
+  await expect(page.locator('[data-lcd-key="0"]')).toBeFocused();
   expect(await frameCount(page)).toBe(before + 1);
   // The same key as an input is still answered by one frame, which carries the request.
-  await input({ kind: 'focusChanged', partId: 'key-sub-1' });
+  await input({ kind: 'focusChanged', partId: 'lcd-main' });
   expect(await input({ kind: 'key', key: 'ArrowDown', code: 'ArrowDown', modifiers: [], isRepeat: false })).toBe(true);
   expect(await frameCount(page)).toBe(before + 3);
-  expect((await lastFrame(page)).focus).toEqual({ kind: 'focusRequest', partId: 'key-sub-2' });
+  expect((await lastFrame(page)).focus).toEqual({ kind: 'focusRequest', partId: 'lcd-main' });
+  await expect(page.locator('[data-lcd-key="1"]')).toBeFocused();
 });
 
 test('a click inside the glass that moves focus tells the shell at once', async ({ page }) => {
@@ -1385,9 +1452,9 @@ test('the design captures read the same lamps from the page as the native frame 
   await settled({ 'key-all-lamp': 'off', 'key-sub-1-lamp': 'orange', 'key-page-usage-lamp': 'orange' });
 });
 
-test('the count-only design captures wait for each page to show its local counts, and for the quota on Glance (#2400)', async ({ page }) => {
+test('the count-only design captures wait for each page to show its local counts (#2400)', async ({ page }) => {
   const script = edgeCountsShown;
-  const states = ['glance', 'quota-all', 'quota-single', 'usage', 'where', 'models'];
+  const states = ['quota-all', 'quota-single', 'usage', 'where', 'models'];
   // Exactly the state on screen is shown, so a capture cannot be taken one page too early.
   const shown = expected => expect.poll(() => page.evaluate(([source, states, names]) =>
     states.filter(state => new Function('state', 'names', source)(state, names)), [script, states, countTools])).toEqual(expected);
@@ -1413,19 +1480,6 @@ test('the count-only design captures wait for each page to show its local counts
   await shown([]);
   expect(await receive('display', { data: teEdgeFixture('local-counts-unsubscribed') })).toBe(true);
   await shown(['models']);
-
-  // Glance draws the quota of the same data on its own page, and no usage (#2607).
-  await page.setViewportSize({ width: 368, height: 424 });
-  await page.addInitScript(() => { window.webkit = { messageHandlers: { cockpit: { postMessage() {} } } }; });
-  await page.goto('/?skin=te&form=glance&pageId=' + pageId);
-  const send = commands();
-  const glance = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
-  expect(await glance('load', { appearance: { ...appearance, theme: 'day' }, shell })).toBe(true);
-  expect(await glance('visibility', { visible: true, occluded: false, key: true })).toBe(true);
-  await shown([]);
-  expect(await glance('display', { data })).toBe(true);
-  await shown(['glance']);
-  await expect(page.locator('[data-role=te-deck]')).toHaveAttribute('data-finish', 'silver');
 });
 
 test('local counts keep their captions in their own rows, stay out of the total aloud, and keep the Where note whole', async ({ page }) => {
@@ -1456,4 +1510,39 @@ test('local counts keep their captions in their own rows, stay out of the total 
   await expect(note).toHaveText('Local counts cannot be linked to an account’s sessions (unattributed).');
   expect(await note.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
   await expect(page.locator('[data-role=te-where-more]')).toHaveCount(0);
+});
+
+for (const part of ['key-page-quota', 'key-sub-1', 'key-alert']) {
+  test(`#3288: Enter after leaving a preview on Usage ignores the old ${part} focus`, async ({ page }) => {
+    const { do: web } = await open(page, { native: false, name: 'knob' });
+    await page.locator('[data-act=page1]').click();
+    const oldKey = page.locator('[data-role=' + PARTS[part][0] + ']').nth(PARTS[part][1] ?? 0);
+    await oldKey.focus();
+    await expect(oldKey).toBeFocused();
+    const before = await trace(page);
+    await page.locator('[data-role=te-dial]').hover();
+    await page.mouse.wheel(0, -80);
+    await expect.poll(async () => (await trace(page)).preview).toBe('XH');
+    await web.key('Escape');
+    await expect.poll(async () => (await trace(page)).preview).toBeNull();
+    await web.key('Enter');
+    expect(await trace(page)).toEqual(before);
+  });
+}
+
+test('#3288: scrolling the native knob on Usage transfers focus before Enter', async ({ page }) => {
+  const { input, do: hardware } = await open(page, { native: true, name: 'knob' });
+  await hardware.press('key-page-usage');
+  await hardware.release();
+  await input({ kind: 'focusChanged', partId: 'key-alert' });
+  await input({ kind: 'knobScroll', partId: 'knob', tier: 'XH', source: 'wheel' });
+  const preview = await lastFrame(page);
+  expect(preview.previewTier).toBe('XH');
+  expect(preview.focus).toEqual({ kind: 'focusRequest', partId: 'knob' });
+  await input({ kind: 'focusChanged', partId: 'knob' });
+  await hardware.key('Escape');
+  expect((await lastFrame(page)).previewTier).toBeUndefined();
+  const before = await trace(page);
+  await hardware.key('Enter');
+  expect(await trace(page)).toEqual(before);
 });

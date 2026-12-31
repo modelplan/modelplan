@@ -62,7 +62,7 @@ func claudeDefaultReader(state consent.State, mode, version string, routes map[s
 	if _, decided := state.Tools[id]; decided || mode != consent.Automatic || !state.AllowsScope(consent.ScopeClaudeAccountUsageSavedLogin, mode) {
 		return nil, false
 	}
-	n := nativeReaders[id]
+	n := nativeFor(id)
 	if n == nil || n.Managed == nil {
 		return nil, false
 	}

@@ -50,9 +50,12 @@ the train run and attempt `candidate` accepted is still the newest at that commi
 build, it also refuses a commit where a route marked `candidate.required` in
 `cli/internal/quota/routes.registry.json` has no journey case, or where the journeys did
 not run green in the commit's train, and names each such route (#3147,
-`scripts/train/candidate-routes.mjs`). Any other route without proof refuses nothing and is
+`scripts/train/candidate-routes.mjs`). That train step reads from its log on which
+surfaces (Deck, Glance, widget) each journey proved its figure, and fails, naming the route and the surface, where a
+required route lacks one; a step without that check proves none of them (#3422, `scripts/train/journey-surfaces.mjs`). Any other route without proof refuses nothing and is
 printed as unproven for the release notes. The milestone named like the version's
-pre-release part (`beta.6`) must exist, hold issues and have none open (#3057). Its
+pre-release part (`beta.6`) must exist, hold issues and have none open (#3057)
+before the `feed` job publishes; until then the run makes a private signed candidate only and names what is open (#4337). Its
 `build` job has no secrets and builds the ad-hoc package (with `updater` on, the
 Sparkle edition, D531). Only its `sign` job is bound to the `macos-release` environment
 (and only the `feed` job to `macos-update`) (owner as required
@@ -176,8 +179,10 @@ empty array under `set -u` aborts.
 
 Secret values are read from step environments only, never passed to child processes'
 environments, and redacted from tool output; `security` output is never shown. The
-workflow itself publishes nothing from these jobs: it uploads a 14-day CI artifact (the
-`feed` job also leaves a draft release; uploading to the update host stays manual).
+workflow itself publishes nothing from these jobs: the signed app goes only to a draft in the private
+repository (#4337), never into an artifact (the `feed` job also leaves a draft release here; uploading to the
+update host stays manual). `scripts/workflow-policy.mjs` (`signedFileProblems`) lists the only three artifacts this
+workflow may upload, none with a signed file, and pins each step that sends or fetches a signed file.
 
 ### Updater path (D531, build 11 onward)
 
@@ -191,7 +196,8 @@ and `desktop/native/update/sparkle-public-key.txt`, and sign Sparkle's
 `updateCandidate: true` and the feed.
 
 The `feed` job is the only job bound to the `macos-update` environment (owner
-approval, `main` only) and reads only the Sparkle key. It never sees a Developer ID or notary key,
+approval, `main` only) and reads only the Sparkle key and, in one step, the private repository's token
+(`OWNER_TEST_RELEASE_TOKEN`), with which it takes the signed candidate by its digest (#4337). It never sees a Developer ID or notary key,
 and the `sign` job never sees the update keys (`scripts/workflow-policy.mjs`).
 It runs `update_publish.py receipt` (the stapled archive of this version, build and
 feed only, renamed `ModelPlan-<version>-<build>-arm64.zip`), fetches Sparkle

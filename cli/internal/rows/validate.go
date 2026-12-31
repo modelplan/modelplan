@@ -106,7 +106,7 @@ func Validate(in Input, out Projection) error {
 			}
 		}
 		exit := kiroExitFor(row.ID, in.Sources, row.Reason.Code, row.Reason.LastCause)
-		if err := validateOutcome(row.ID, exit, &row.Name, row.State, row.Reason, row.NextStep, in.Now); err != nil {
+		if err := validateOutcome(row.ID, exit, usesAPIKey(row.ID, in.Sources), &row.Name, row.State, row.Reason, row.NextStep, in.Now); err != nil {
 			return err
 		}
 		var expiry *time.Time
@@ -137,7 +137,7 @@ func Validate(in Input, out Projection) error {
 			if row.StateAfterExpiry == nil || row.StateAfterExpiry.State == StateFresh {
 				return fail("missing/conservative latch")
 			}
-			if err := validateOutcome(row.ID, nil, nil, row.StateAfterExpiry.State, row.StateAfterExpiry.Reason, row.StateAfterExpiry.NextStep, in.Now); err != nil {
+			if err := validateOutcome(row.ID, nil, usesAPIKey(row.ID, in.Sources), nil, row.StateAfterExpiry.State, row.StateAfterExpiry.Reason, row.StateAfterExpiry.NextStep, in.Now); err != nil {
 				return err
 			}
 		}
@@ -168,14 +168,14 @@ func Validate(in Input, out Projection) error {
 
 // name: the row's name, whose not-signed-in sentence names the tool (G3-38); nil for the expiry
 // latch, which keeps the generic action text.
-func validateOutcome(tool string, exit *KiroExit, name *Name, state State, reason Reason, step *NextStep, now time.Time) error {
+func validateOutcome(tool string, exit *KiroExit, apiKey bool, name *Name, state State, reason Reason, step *NextStep, now time.Time) error {
 	expected, ok := outcomes[reason.Code]
 	if reason.Code == CodeNeverRead && reason.LastCause != "" {
 		if _, known := outcomes[reason.LastCause]; !known || reason.LastCause == CodeNeverRead || reason.LastCause == CodeOK {
 			return fmt.Errorf("invalid rows field: last cause")
 		}
 	}
-	message := attemptReason(tool, expected, reason.LastCause, exit)
+	message := attemptReason(tool, expected, reason.LastCause, exit, apiKey)
 	if !ok || expected.State != state || message != reason {
 		return fmt.Errorf("invalid rows field: state/reason message table")
 	}
@@ -188,18 +188,9 @@ func validateOutcome(tool string, exit *KiroExit, name *Name, state State, reaso
 	if step.Action != stepAction(tool, expected) {
 		return fmt.Errorf("invalid rows field: action")
 	}
-	text := actionTexts[step.Action]
-	if reason.Code == CodeNoReader {
-		text = Text{EN: "ModelPlan cannot read this tool yet", ZH: "还读不了这个工具"}
-	}
-	if reason.Code == CodeNoManualReading {
-		text = Text{EN: "Add a manual reading in Settings", ZH: "在设置中填写手动读数"}
-	}
+	text := causeStep(tool, reason.Code, apiKey)
 	if reason.Code == CodeNotSignedIn && name != nil {
 		text = NotSignedInText(name.EN, name.ZH)
-	}
-	if own, ok := toolStepText(tool, reason.Code); ok {
-		text = own
 	}
 	if exit != nil {
 		text = exit.nextStep()
@@ -318,6 +309,11 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 		if _, ok := outcomes[a.LastFailure.Code]; !ok || !validTime(&a.LastFailure.At) || a.LastFailure.At.After(in.Now) {
 			return fail("failure code/time")
 		}
+		said := failureFor(tool, a.LastFailure.Code, kiroExitFor(tool, in.Sources, a.LastFailure.Code, ""), usesAPIKey(tool, in.Sources))
+		said.At = a.LastFailure.At
+		if !reflect.DeepEqual(said, *a.LastFailure) {
+			return fail("failure words")
+		}
 	}
 	switch a.ValueState {
 	case ValueStateCurrent:
@@ -399,6 +395,9 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 		}
 		if w.RemainingPercent != nil && finite(w.RemainingPercent, 0, 100) == nil {
 			return fail("percentage")
+		}
+		if w.MCPRemaining != nil && (w.LimitKey != "mcp" || w.RemainingPercent == nil || *w.MCPRemaining < 0) {
+			return fail("MCP remaining")
 		}
 		for _, at := range []*time.Time{w.ResetsAt, w.ExpiresAt, w.ObservedAt, w.ValidUntil, w.DisplayUntil, w.NextChangeAt} {
 			if at != nil && !validTime(at) {

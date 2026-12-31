@@ -9,14 +9,15 @@ Runs only in the feed job of .github/workflows/macos-release.yml (environment ma
 
 In that workflow's candidate job, before anything is built (#3059):
 
-  check-build  the build number of the commit to release must be higher than every build the channel's own live feed offers
+  check-build  the build number of the commit to release must be higher than the channel's highest published build
 
 Uploading to the update host is manual for now (CR-1796701374). Before any write to the bucket the owner runs, on
 their own Mac:
 
   check-upload  the draft files must be byte for byte the files of the owner-approved release run's own artifact
                 (--run-id; R1393-5): a draft editor can replace draft files, SHA256SUMS and the release body together,
-                but not a finished run's artifact. Every feed it would replace must hold only older builds (R1393-8); a
+                but not a finished run's artifact. #4337: that artifact holds the feeds and the digests, never the signed
+                archive, which every signed-in user could download. It checks the highest published build of each target feed (R1393-8); a
                 beta release replaces appcast-beta.xml only, so the stable offer stays (R1393-9). It prints the upload
                 order: archive first, then the feeds. It writes nothing to the update host. D770: a stable release
                 (appcast.xml) is refused unless the archive's own Info.plist keeps the cockpit entry closed; only the
@@ -32,7 +33,6 @@ After the upload, on any machine and daily in .github/workflows/macos-publicatio
 import argparse
 from datetime import datetime, timedelta, timezone
 import hashlib
-from http.client import HTTPException
 import importlib.util
 import json
 from pathlib import Path
@@ -44,7 +44,6 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 APP_ID = 'ai.modelplan.app'
@@ -146,6 +145,16 @@ def archive_cockpit_entry(archive):
     return info.get('ModelPlanCockpitEntryEnabled') if isinstance(info, dict) else None
 
 
+def compare_live_build(feeds, name, url, live, build):
+    """Return the highest published build and whether the candidate is higher."""
+    try:
+        rss = feeds.parse_feed(live, url)
+    except (ValueError, feeds.ET.ParseError) as error:
+        raise PublishError(f'the live {name} is not a valid feed: {error}') from None
+    highest = rss.find('channel').findtext(feeds.HIGHEST_BUILD)
+    return highest, highest is None or build > feeds.build_version(highest)
+
+
 def check_upload(draft, approved, fetch_live, *, feed=FEED_URL, download_base=DOWNLOAD_BASE, first_publication=()):
     """The ordered uploads for a reviewed draft, or PublishError before anything is written.
 
@@ -207,22 +216,17 @@ def check_upload(draft, approved, fetch_live, *, feed=FEED_URL, download_base=DO
             if name not in first_publication:
                 raise PublishError(f'{url} could not be read; pass --first-publication {name} only if it was never published')
         else:
-            try:
-                live_builds = [each.findtext(f'{{{feeds.NS}}}version') for each in feeds.items(feeds.parse_feed(live, url))]
-                newest = max(live_builds, key=feeds.build_version, default=None)
-            except (ValueError, feeds.ET.ParseError) as error:
-                raise PublishError(f'the live {name} is not a valid feed: {error}') from None
-            # R1393-8: never replace a feed that already offers this build or a newer one.
-            if newest is not None and feeds.build_version(newest) >= build:
+            newest, higher = compare_live_build(feeds, name, url, live, build)
+            if not higher:
                 if index == 0:
-                    raise PublishError(f'the live {name} already offers build {newest}, newer than or equal to this draft')
-                continue  # A stable release older than the live beta leaves the beta feed alone.
+                    raise PublishError(f'the live {name} records build {newest}, newer than or equal to this draft')
+                continue  # A stable release can only replace beta if it advances that feed too.
         plan.append({'file': draft / name, 'key': f'macos/{name}', 'url': url, 'contentType': CONTENT_TYPES['xml']})
     return plan
 
 
 def check_build(build, channel, fetch_live, *, feed=FEED_URL):
-    """#3059: the newest build the channel's own live feed offers (None without one), or PublishError unless build is higher.
+    """#3059: the highest build published on the channel (None without one), or PublishError unless build is higher.
 
     Only the channel's own feed counts, as in check_upload: a stable release may repeat or trail the live beta's number.
     A feed the host does not have passes here; check_upload still wants --first-publication for it."""
@@ -231,13 +235,9 @@ def check_build(build, channel, fetch_live, *, feed=FEED_URL):
     live = fetch_live(url)
     if live is None:
         return None
-    try:
-        live_builds = [each.findtext(f'{{{feeds.NS}}}version') for each in feeds.items(feeds.parse_feed(live, url))]
-        newest = max(live_builds, key=feeds.build_version, default=None)
-    except (ValueError, feeds.ET.ParseError) as error:
-        raise PublishError(f'the live {name} is not a valid feed: {error}') from None
-    if newest is not None and feeds.build_version(str(build)) <= feeds.build_version(newest):
-        raise PublishError(f'build {build} is not higher than build {newest}, which the live {name} already offers')
+    newest, higher = compare_live_build(feeds, name, url, live, feeds.build_version(str(build)))
+    if not higher:
+        raise PublishError(f'build {build} is not higher than build {newest}, recorded in the live {name}')
     return newest
 
 
@@ -246,8 +246,10 @@ def _gh(args):
 
 
 def approved_from_run(run_id, *, gh=_gh):
-    """#1393 P1-2: {file name: SHA-256} of the zip and feed files in the update artifact of a finished, successful
-    manual main run of the release workflow (both environments were owner-approved for it to succeed)."""
+    """#1393 P1-2: {file name: SHA-256} of the zip and feed files of a finished, successful manual main run of the release
+    workflow (both environments were owner-approved for it to succeed), from the SHA256SUMS in its update artifact.
+    #4337: the artifact holds the feeds but not the archive. Every update file it does hold must have its listed digest
+    (runs from before that change hold the archive too)."""
     if not re.fullmatch(r'[1-9][0-9]{0,19}', str(run_id)):
         raise PublishError('--run-id must be the numeric id of the release run')
     try:
@@ -266,43 +268,52 @@ def approved_from_run(run_id, *, gh=_gh):
             gh(['run', 'download', str(run_id), '-R', REPOSITORY, '-n', UPDATE_ARTIFACT, '-D', directory])
         except (subprocess.SubprocessError, OSError) as error:
             raise PublishError(f'the {UPDATE_ARTIFACT} artifact of run {run_id} could not be downloaded ({type(error).__name__})') from None
-        approved = {path.name: sha256(path) for path in Path(directory).iterdir()
-                    if path.is_file() and not path.is_symlink()
-                    and (ARCHIVE_NAME.fullmatch(path.name) or path.name in ('appcast.xml', 'appcast-beta.xml'))}
-    if not approved:
-        raise PublishError(f'run {run_id} has no update files in {UPDATE_ARTIFACT}')
+        feeds = ('appcast.xml', 'appcast-beta.xml')
+        held = {path.name: sha256(path) for path in Path(directory).iterdir()
+                if path.is_file() and not path.is_symlink() and (ARCHIVE_NAME.fullmatch(path.name) or path.name in feeds)}
+        sums = Path(directory) / 'SHA256SUMS'
+        if not held or sums.is_symlink() or not sums.is_file():
+            raise PublishError(f'run {run_id} has no update files with their SHA256SUMS in {UPDATE_ARTIFACT}')
+        approved = {}
+        for line in sums.read_text(encoding='utf-8').splitlines():
+            row = re.fullmatch(r'([0-9a-f]{64})  (\S+)', line)
+            if not row or row[2] in approved or not (ARCHIVE_NAME.fullmatch(row[2]) or row[2] in feeds):
+                raise PublishError(f'SHA256SUMS of run {run_id} is not a list of its update files')
+            approved[row[2]] = row[1]
+    if any(approved.get(name) != digest for name, digest in held.items()) or any(name in feeds and name not in held for name in approved):
+        raise PublishError(f'the update files of run {run_id} differ from its SHA256SUMS')
+    if sum(1 for name in approved if ARCHIVE_NAME.fullmatch(name)) != 1:
+        raise PublishError(f'SHA256SUMS of run {run_id} must name exactly one archive')
     return approved
+
+
+def _download(request, **options):
+    release = _release()
+    try:
+        return release.download(request, opener=urlopen, **options)
+    except release.DownloadError as error:
+        if error.code == 404:
+            return None
+        raise PublishError(str(error)) from None
 
 
 def fetch_public(url):
     """The live feed from the host, None for a 404; any other failure refuses. A one-off query string makes the CDN
     miss its cache (Cloudflare ignores a request's Cache-Control: no-cache), so the origin's current copy is read."""
     request = Request(f'{url}?check={secrets.token_hex(8)}', headers={'Cache-Control': 'no-cache', 'User-Agent': 'modelplan-update-check'})
-    try:
-        with urlopen(request, timeout=30) as response:
-            return response.read(4 * 1024 * 1024 + 1)
-    except HTTPError as error:
-        if error.code == 404:
-            return None
-        raise PublishError(f'{url} answered HTTP {error.code}') from None
-    except OSError as error:
-        raise PublishError(f'{url} could not be read ({type(error).__name__})') from None
+    return _download(request, timeout=30, limit=4 * 1024 * 1024 + 1)
 
 
 def live_archive_digest(url):
     """SHA-256 of the archive as users get it (README step 5), None for a 404; any other failure refuses."""
-    digest = hashlib.sha256()
-    try:
-        with urlopen(Request(url, headers={'User-Agent': 'modelplan-update-check'}), timeout=60) as response:
-            for block in iter(lambda: response.read(1 << 20), b''):
-                digest.update(block)
-    except HTTPError as error:
-        if error.code == 404:
-            return None
-        raise PublishError(f'{url} answered HTTP {error.code}') from None
-    except (OSError, HTTPException) as error:  # HTTPException: the connection ended before the whole archive arrived.
-        raise PublishError(f'{url} could not be read ({type(error).__name__})') from None
-    return digest.hexdigest()
+    def digest_response(response):
+        digest = hashlib.sha256()
+        for block in iter(lambda: response.read(1 << 20), b''):
+            digest.update(block)
+        return digest.hexdigest()
+
+    request = Request(url, headers={'User-Agent': 'modelplan-update-check'})
+    return _download(request, read=digest_response)
 
 
 def _time(value):

@@ -44,6 +44,22 @@ func tileText(row wire.SurfaceRow, get func(rows.Text) string) string {
 	return fmt.Sprintf("%s: %s, %s, %s, %s, %s, %s%s", row.Tile, get(row.Plan), word, figure, reset, row.Mark, bar, flags)
 }
 
+func TestRetainedWalletTileSpeaksItsDrawnBalanceAfterKeyRejection(t *testing.T) {
+	kept := wallet
+	kept.age = 70 * time.Minute
+	kept.failed = string(rows.CodeHTTP401)
+	row := at(project(kept), now).Widget.Rows[0]
+	if row.Tile != wire.SurfaceTileKept || row.Value != same("$18.46") || !row.NeedsUser {
+		t.Fatalf("expected a retained balance after rejection: %+v", row)
+	}
+	if !strings.Contains(row.Spoken.EN, row.Value.EN) || !strings.Contains(row.Spoken.ZH, row.Value.ZH) {
+		t.Fatalf("tile draws %+v but speaks %+v", row.Value, row.Spoken)
+	}
+	if row.SpokenPlain == nil || strings.Contains(row.SpokenPlain.EN+row.SpokenPlain.ZH, "18.46") {
+		t.Fatalf("hidden numbers must stay silent: %+v", row.SpokenPlain)
+	}
+}
+
 // #3272: the row states every fact of a tile, so the client derives none.
 func TestEveryStateOfATileIsStated(t *testing.T) {
 	kept := func(s sub, code rows.Code) sub { s.failed, s.age = string(code), 70*time.Minute; return s }
@@ -82,7 +98,7 @@ func TestEveryStateOfATileIsStated(t *testing.T) {
 		{"kept after a failure, the user must act", kept(one(week(34, 4*day)), rows.CodeLoginExpired), nil, "kept: , 旧, 34%, -, question, 5 grey act", "kept: , old, 34%, -, question, 5 grey act"},
 		{"wallet", wallet, nil, "amount: , 余额, $18.46/余额, -, none, -", "amount: , Balance, $18.46/Balance, -, none, -"},
 		{"wallet kept after a failure", keptWallet, nil, "kept: , 旧, $18.46, -, question, - grey act", "kept: , old, $18.46, -, question, - grey act"},
-		{"spent today", key, func(in *Input) { in.SpentToday = map[string]float64{"0000000000000001": 3.4} }, "amount: 1, 今天, ≈$3.4/今天, -, none, -", "amount: 1, today, ≈$3.4/today, -, none, -"},
+		{"spend without a balance", key, func(in *Input) { in.SpentToday = map[string]float64{"0000000000000001": 3.4} }, "nothing: 1, , —, -, none, - grey", "nothing: 1, , —, -, none, - grey"},
 		{"a balance comes before what was spent", wallet, func(in *Input) { in.SpentToday = map[string]float64{"0000000000000001": 3.4} }, "amount: , 余额, $18.46/余额, -, none, -", "amount: , Balance, $18.46/Balance, -, none, -"},
 		{"another account's spend", key, func(in *Input) { in.SpentToday = map[string]float64{"0000000000000002": 3.4} }, "nothing: 1, , —, -, none, - grey", "nothing: 1, , —, -, none, - grey"},
 		{"reading", sub{tool: "codex", unread: true}, nil, "reading: , 读取中, , -, none, - grey dimmed", "reading: , Reading, , -, none, - grey dimmed"},
@@ -139,7 +155,10 @@ func TestTheNumberOfATileCanBeLeftUnspoken(t *testing.T) {
 	}
 	for _, s := range scenes() {
 		for _, row := range s.Surfaces.Widget.Rows {
-			has := row.MemberID != "" && row.Value != same("—") || row.Tile == wire.SurfaceTileUsedUp || row.Tile == wire.SurfaceTilePaidUse
+			has := row.MemberID != "" && row.Value != same("—") || row.Tile == wire.SurfaceTileUsedUp || row.Tile == wire.SurfaceTilePaidUse || row.Tile == wire.SurfaceTileRest
+			if s.Name == "nine" && row.Tile == wire.SurfaceTileRest {
+				checkRestTilePlainSentence(t, row)
+			}
 			if (row.SpokenPlain != nil) != has {
 				t.Errorf("%s: %s %s, plain %+v", s.Name, row.Tile, row.Name.EN, row.SpokenPlain)
 			}
@@ -153,6 +172,28 @@ func TestTheNumberOfATileCanBeLeftUnspoken(t *testing.T) {
 			}
 		}
 	}
+}
+
+func checkRestTilePlainSentence(t *testing.T, row wire.SurfaceRow) {
+	t.Helper()
+	want := text("其余 2 个，有的会提前用完，打开完整面板看它们", "2 more, some run out early, opens the Deck")
+	if row.Tile != wire.SurfaceTileRest || row.SpokenPlain == nil || *row.SpokenPlain != want {
+		t.Errorf("rest tile %s: plain %+v, want %+v", row.Tile, row.SpokenPlain, want)
+	}
+}
+
+func TestTheRestTileHasAPlainSentenceWhenCountedAsUsed(t *testing.T) {
+	nine := sceneNamed(t, "nine")
+	tiles := at(nine.Projection, now, func(in *Input) {
+		// Keep the same subscriptions behind +N in both modes.
+		for _, row := range nine.Surfaces.Widget.Rows {
+			if row.MemberID != "" {
+				in.Params.Order = append(in.Params.Order, row.MemberID)
+			}
+		}
+		in.Params.Basis = wire.SurfaceBasisUsed
+	}).Widget.Rows
+	checkRestTilePlainSentence(t, tiles[len(tiles)-1])
 }
 
 // State table, "widget-twins": the user's own name, else the first plan word the other does not have, else the number.
@@ -248,11 +289,25 @@ func TestAKeptTileAsksExactlyWhereTheUserMustAct(t *testing.T) {
 	}
 }
 
-func TestSpendIsWrittenAsInTheCockpit(t *testing.T) {
-	for usd, want := range map[float64]string{0: "≈$0", 0.004: "<$0.01", 0.052: "≈$0.052", 3.4: "≈$3.4", 12.34: "≈$12", 99.7: "≈$100", 123.6: "≈$124",
-		999.6: "≈$1k", 1234: "≈$1.2k", 123400: "≈$123k", 1234000: "≈$1.2M"} {
-		if got := usdText(usd); got != want {
-			t.Errorf("%v: %s, want %s", usd, got, want)
+// #4159: a pay-as-you-go tool without a balance has no number on its tile, but no reading of it is missing. The whole
+// sentence VoiceOver reads says how it is paid; where a reading really is missing, it still says that.
+func TestATileWithoutABalanceSaysPayAsYouGo(t *testing.T) {
+	// A tool without any reading has no place of its own (D76), so another account of its tool stands beside it.
+	key := sub{tool: "deepseek", key: true}
+	past := now.Add(-time.Second)
+	for _, c := range []struct {
+		name   string
+		subs   []sub
+		zh, en string
+	}{
+		{"no balance", []sub{key, wallet}, "DeepSeek API，1，按量付费", "DeepSeek API, 1, pay as you go"},
+		{"a plan without a reading", []sub{{tool: "codex", plan: "prolite"}, codexOK}, "Codex，1，还没有读数", "Codex, 1, no reading yet"},
+		{"a balance that is out of date", []sub{{tool: "deepseek", balance: ptr(42.0), keepUntil: &past, before: true}},
+			"DeepSeek API，读数已过期", "DeepSeek API, reading is out of date"},
+	} {
+		row := at(project(c.subs...), now).Widget.Rows[0]
+		if row.Tile != wire.SurfaceTileNothing || row.Spoken != text(c.zh, c.en) || row.SpokenPlain != nil {
+			t.Errorf("%s: %s, spoken %+v, plain %+v", c.name, row.Tile, row.Spoken, row.SpokenPlain)
 		}
 	}
 }

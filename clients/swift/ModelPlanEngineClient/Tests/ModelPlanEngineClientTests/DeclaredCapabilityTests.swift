@@ -17,6 +17,16 @@ final class DeclaredCapabilityTests: XCTestCase {
         XCTAssertTrue(ProcessEngineClient.declaredCapabilities(withCredentials: true).contains("unreadRecordsV1"))
     }
 
+    /// Issue #3494: `projection.resetEvents[].arrivals` reaches only a client that declares it beside `resetEvents`; the
+    /// app's reset card and notification, and the cockpit page the app hosts, read the answer.
+    func testHandshakeDeclaresResetArrivalsV1() {
+        for withCredentials in [false, true] {
+            let declared = ProcessEngineClient.declaredCapabilities(withCredentials: withCredentials)
+            XCTAssertTrue(declared.contains("resetEvents"))
+            XCTAssertTrue(declared.contains("resetArrivalsV1"))
+        }
+    }
+
     func testCredentialsAreDeclaredOnlyWithACredentialAgent() {
         XCTAssertFalse(ProcessEngineClient.declaredCapabilities(withCredentials: false).contains("credentials"))
         XCTAssertTrue(ProcessEngineClient.declaredCapabilities(withCredentials: true).contains("credentials"))
@@ -88,6 +98,19 @@ final class DeclaredCapabilityTests: XCTestCase {
         XCTAssertNil(whole.partial)
         XCTAssertEqual(whole.requestId, "done"); XCTAssertEqual(whole.expectStoreEpoch, "epoch"); XCTAssertEqual(whole.expectGeneration, 3)
         XCTAssertEqual(whole.allow, grant.allow); XCTAssertEqual(whole.deny, grant.deny); XCTAssertEqual(whole.keychain?[scope], .allow)
+    }
+
+    /// Issue #4292: only a client with pasted keys declares the outcome, and an engine that does not know it gets the old one.
+    func testAnUnconfirmedSaveIsSentOnlyWhereTheEngineTakesIt() throws {
+        let name = ProcessEngineClient.keySaveUnconfirmed
+        XCTAssertFalse(ProcessEngineClient.declaredCapabilities(withCredentials: true).contains(name))
+        XCTAssertTrue(ProcessEngineClient.declaredCapabilities(withCredentials: true, withReaderKeys: true).contains(name))
+        let result = try WireCredentialResult(operationId: "done", outcome: .saveUnconfirmed)
+        XCTAssertEqual(ProcessEngineClient.supported(result, by: [name]).outcome, .saveUnconfirmed)
+        let plain = ProcessEngineClient.supported(result, by: ["readerKeyVaultV1"])
+        XCTAssertEqual(plain.outcome, .interactionRequired); XCTAssertEqual(plain.operationId, "done")
+        let other = try WireCredentialResult(operationId: "other", outcome: .denied)
+        XCTAssertEqual(ProcessEngineClient.supported(other, by: []).outcome, .denied)
     }
 
     func testDeclaredCapabilitiesHaveNoDuplicates() {

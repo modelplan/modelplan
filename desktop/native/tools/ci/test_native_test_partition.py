@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import re
 import subprocess
 import tempfile
 import unittest
@@ -29,13 +30,12 @@ def log(cases):
 
 
 class PlanTests(unittest.TestCase):
-    def test_d709_frozen_tests_are_reported_without_disabling_their_behaviour_neighbours(self):
+    def test_frozen_tests_are_excluded_and_the_report_leg_is_rejected(self):
         pkg = {**PKG, "rocketReport": ["FastLater", "Window/testC"]}
         _, required, _ = partition.plan(pkg, LISTED, "gui")
-        args, report, _ = partition.plan(pkg, LISTED, "rocket-report")
         self.assertEqual(required, ["Mod.Window/testHostedOnly"])
-        self.assertEqual(report, ["Mod.FastLater/testB", "Mod.Window/testC"])
-        self.assertEqual(args, ["--filter", r"^Mod\.FastLater/", "--filter", r"^Mod\.Window/testC$"])
+        with self.assertRaisesRegex(partition.PartitionError, "unknown leg"):
+            partition.plan(pkg, LISTED, "rocket-report")
 
     def test_legs_partition_the_listed_suite_exactly(self):
         _, gui, summary = partition.plan(PKG, LISTED, "gui")
@@ -80,7 +80,6 @@ class VerifyTests(unittest.TestCase):
                             partition.verify(PKG, self.expected, log([("Mod.Fast/testA", "failed"), ("Mod.Fast/testEnvGated", "passed")]), "headless")))
 
     def test_repository_admits_exactly_the_deferred_settings_and_capture_skips_on_the_gui_leg(self):
-        import re
         pkg = MANIFEST["packages"]["app-integration"]
         source = (ROOT / "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift").read_text()
         methods = re.findall(r"func (testG1_\w+)\(\) async throws \{(.*?)\n    \}\n", source, re.S)
@@ -388,6 +387,43 @@ class CheckTests(unittest.TestCase):
     def test_conditionally_compiled_headless_class_fails(self):
         self.assertTrue(any("conditionally" in e for e in self.run_check("#if DRIVE\nfinal class Fast: XCTestCase {}\n#endif")))
 
+    def test_official_page_tests_must_pass_after_the_build(self):
+        pkg = MANIFEST["packages"]["app-integration"]
+        cases = set()
+        partition.skip_problems(ROOT, pkg, partition.source_classes(ROOT, pkg), official_tests=cases)
+        # These captures only run with an explicit output directory. The General capture also builds its own page.
+        captures = {
+            "NativeDeckMountTests/testMountedOfficialPage",
+            "D3515ResetArrivalCaptureTests/testCaptureTheResetArrivalDeck",
+            "TEGeneralSectionTests/testCaptureGeneralWhenRequested",
+        }
+        self.assertTrue(captures <= cases)
+        for capture in captures:
+            self.assertIn("opt-in", pkg["allowedSkips"][capture]["reason"])
+        cases -= captures
+        self.assertIn("D726ReaderRouteJourneys/testD726_ConsentToRealReaderCardByRoute", cases)
+        self.assertIn("NativeDeckMountTests/testColdOpenDrawsSavedDeckFinishOnFirstFrame", cases)
+        for path in (".github/workflows/desktop.yml", ".github/actions/train-mac/cockpit-spi-tests/action.yml"):
+            with self.subTest(path=path):
+                job = (ROOT / path).read_text()
+                if path.endswith("desktop.yml"):
+                    job = job.split("\n  cockpit-spi-tests:\n", 1)[1].split("\n  app-smoke:", 1)[0]
+                commands = re.sub(r" *\\\n\s*", " ", job)
+                build = re.search(r"^\s*npm run build:official --prefix desktop/cockpit$", commands, re.M)
+                self.assertIsNotNone(build)
+                run = re.search(
+                    r'^\s*swift test --package-path desktop/native/ModelPlanAppIntegration .*'
+                    r'--filter "([^"]+)" 2>&1 \| tee "\$log"$',
+                    commands[build.end():], re.M)
+                self.assertIsNotNone(run)
+                checks = commands[build.end() + run.end():]
+                for case in sorted(cases):
+                    with self.subTest(case=case):
+                        test_id = f"{pkg['testModule']}.{case}"
+                        self.assertRegex(test_id, run.group(1))
+                        passed = f"""grep -Fq "Test Case '-[{test_id.replace('/', ' ')}]' passed" "$log" """
+                        self.assertRegex(checks, r"(?m)^ *" + re.escape(passed) + r'\|\| \{ [^\n]*exit 1; \}$')
+
     def test_repository_manifest_passes(self):
         manifest = partition.load_manifest()
         frozen = json.loads((ROOT / partition.FROZEN_PATH).read_text())
@@ -522,6 +558,27 @@ class OwnerGuiTests(unittest.TestCase):
         pkg = {**OWNER, "ownerGuiReasons": {"Window": "second display"}, "allowedSkips": {"FastLater/testB": {"leg": "gui", "reason": "synthetic"}}}
         self.assertEqual(partition.not_run(pkg, log([("Mod.FastLater/testB", "skipped")])),
                          ["NOT RUN Window: second display (owed before a public release)", "NOT RUN FastLater/testB: skipped, on the owner's Mac too: synthetic"])
+
+    def test_the_classes_moved_from_the_owner_mac_must_run_on_the_hosted_leg(self):
+        """#4336: a hosted train is release proof for them, so one that is missing, skipped or not built fails the leg."""
+        pkg = {**MANIFEST["packages"]["app-integration"], "rocketReport": []}
+        module, classes = pkg["testModule"], partition.source_classes(ROOT, pkg)
+        for name, count in (("D41KeychainJourneyTests", 7), ("DockAccessibilityFrameTests", 3)):
+            self.assertIn(name, classes)
+            tests = [f"{module}.{name}/{t}" for t in re.findall(r"func (test\w+)\(", classes[name].read_text())]
+            self.assertEqual(len(tests), count)
+            self.assertFalse([k for k in pkg["allowedSkips"] if k.startswith(name + "/")])
+            headless = [f"{module}.{n}/testX" for n in pkg["headless"]]
+            listed = headless + [f"{module}.OtherGuiTests/testX"] + tests
+            _, expected, _ = partition.plan(pkg, listed, "hosted-gui")
+            self.assertTrue(set(tests) <= set(expected))
+            run = lambda state: partition.verify(pkg, expected, log([(i, state if i == tests[0] else "passed") for i in expected if state or i != tests[0]]), "hosted-gui")
+            self.assertEqual(run("passed"), [])
+            self.assertEqual(run("failed"), [f"failed: {tests[0]}"])
+            self.assertEqual(run("skipped"), [f"skipped without an allowed-skip entry for the hosted-gui leg: {tests[0]}"])
+            self.assertEqual(run(None), [f"expected on the hosted-gui leg but not executed: {tests[0]}"])
+            self.assertIn(name, partition.unlisted_classes(ROOT, pkg, [i for i in expected if i not in tests]))
+            self.assertNotIn(name, partition.unlisted_classes(ROOT, pkg, expected))
 
     def test_no_owner_list_means_no_owner_leg(self):
         with self.assertRaises(partition.PartitionError):
@@ -705,14 +762,11 @@ class TrustedRocketExclusionTests(unittest.TestCase):
                                                        ("Mod.Window/testHostedOnly", "skipped")]), "gui")
         self.assertIn("failed: Mod.Window/testC", errors)
 
-    def test_an_approved_exclusion_leaves_the_required_leg_and_runs_in_the_report_leg(self):
+    def test_an_approved_exclusion_leaves_the_required_leg(self):
         root = self.repo(self.frozen("Window"), self.frozen("Window"))
         pkg = {**PKG, **self.packages(partition.trusted_frozen(root))}
         _, required, _ = partition.plan(pkg, LISTED, "gui")
-        args, report, _ = partition.plan(pkg, LISTED, "rocket-report")
         self.assertEqual(required, ["Mod.FastLater/testB"])
-        self.assertEqual(report, ["Mod.Window/testC", "Mod.Window/testHostedOnly"])
-        self.assertEqual(args, ["--filter", r"^Mod\.Window/"])
 
     def test_an_exclusion_removed_in_the_head_is_still_excluded_until_it_merges_and_a_missing_base_excludes_nothing(self):
         root = self.repo(self.frozen("Window"), {})

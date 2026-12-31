@@ -20,23 +20,25 @@ import (
 // because its next step is to paste the key again, never to allow reading ZCode's item.
 const manualKeychainCode = "keychain_not_found"
 
-// ManualKeyInKeychain: the key pasted for provider is held by the app, not by the file.
-func ManualKeyInKeychain(dir, provider string) bool {
-	k, ok := loadManualKey(dir, provider)
-	return ok && k.Keychain
-}
+// manualKeyUnconfirmedCode: the app holds two pasted keys and cannot tell which one it recorded here, so
+// it gives neither (#4292). No Keychain access is missing: the user removes both and pastes one again.
+const manualKeyUnconfirmedCode = "key_save_unconfirmed"
 
 // ManualKeyNeedsApp: the pasted key can only be read while the app runs the engine. The command
 // line alone leaves that provider to the app: no request, no budget, no change to its reading. The
 // selected ZCode sign-in never reads the pasted key, so it goes on.
 func ManualKeyNeedsApp(p Paths, provider string) bool {
-	return p.ManualKeychain == nil && ManualKeyInKeychain(p.Cache, provider) && !zcodeLoginRoute(p, provider) && !(provider == zaiVendor && p.ZaiPastedKeyPassed)
+	if p.ManualKeychain != nil || !ManualKeyProvider(provider) || zcodeLoginRoute(p, provider) {
+		return false
+	}
+	k, ok, _ := p.pastedKey(provider)
+	return ok && k.Keychain
 }
 
 // ManualKeyNeedsAppText says so in one sentence, with the environment variable as the alternative.
 func ManualKeyNeedsAppText(provider, lang string) string {
 	name, env := ProviderName(provider), ""
-	if n := nativeReaders[provider]; n != nil {
+	if n := nativeFor(provider); n != nil {
 		env = n.KeyEnv
 	}
 	if lang == "zh" {
@@ -62,6 +64,8 @@ func manualKeyForRead(ctx context.Context, p Paths, provider string, k ManualKey
 		return ManualKey{}, manualKeychainCode
 	case "denied", "canceled", "not_found", "interaction_required":
 		return ManualKey{}, manualKeychainCode
+	case "save_unconfirmed":
+		return ManualKey{}, manualKeyUnconfirmedCode
 	}
 	return ManualKey{}, "timeout" // the app did not answer this time; the next read asks again
 }
@@ -73,7 +77,7 @@ func manualKeyChanged(dir, provider string, before, after ManualKey, generation 
 	if before.Keychain || after.Keychain {
 		return before.Region != after.Region || manualKeyGenerations(dir)[provider] != generation
 	}
-	return before != after
+	return before.Key != after.Key || before.Region != after.Region
 }
 
 // manualKeyMovable: the live consent choice names the key's own scope and allows it. An undecided
@@ -130,7 +134,7 @@ func dropMovedManualKey(dir, provider string, moved [sha256.Size]byte) error {
 	if !ok || k.Keychain || k.Digest() != moved {
 		return errors.New("manual key changed")
 	}
-	keys[provider] = ManualKey{Region: k.Region, Keychain: true}
+	keys[provider] = ManualKey{Region: k.Region, Keychain: true, Generation: k.Generation}
 	return writeManualKeys(dir, keys)
 }
 

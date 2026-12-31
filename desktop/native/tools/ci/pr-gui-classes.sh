@@ -3,8 +3,9 @@
 # #3053: the window-server (GUI) classes that name a type the pull request changes, run in the pull request's own hosted
 # Mac job on the products that job has already built (mac-compile-pr-job.yml; docs/mac-ci.md, "Pull request Mac job").
 #
-#   env BASE     the merge base of main and the head; empty when it could not be read
-#       HEAD     the head commit, checked out in the current directory
+#   env BASE     the live PR base; empty when the comparison cannot be read
+#       HEAD     the recorded merge result, even if Git's HEAD has moved
+#       ROCKET_FROZEN_BASE_REF  the main commit for all exclusions
 #       SCRATCH  the scratch path that holds the built app-integration tests
 #       MODELPLAN_U11_TEST_CLI  the real CLI of this head for the tests that start it; without it they skip, which is red
 #       GUI_SECONDS (default 280)  the time cap: with the clean-up the whole step ends within 5 minutes
@@ -26,13 +27,14 @@ rm -rf "$dir"; mkdir -p "$dir"
 list="$dir/list.txt"; all="$dir/all.log"; late="$dir/late.txt"
 : > "$all"; : > "$late"
 select_py="$tools/gui_test_selection.py"
+main=${ROCKET_FROZEN_BASE_REF:-origin/main}
 partition() { python3 "$tools/native_test_partition.py" "$1" --package app-integration --leg hosted-gui --list "$list" "${@:2}"; }
 
 finish() {
   local status=$? line
   [ -z "${dock_hidden:-}" ] || { defaults write com.apple.dock autohide -bool false; killall Dock || true; }
   # One line in any case. When it cannot be made the step is red: "mac pr result" asks for it. 3: it names a refused class.
-  line=$(python3 "$select_py" report --only "$only" --log "$all" --late "$late") || { [ $? = 3 ] || line=; status=1; }
+  line=$(python3 "$select_py" report --unstable-ref "$main" --only "$only" --log "$all" --late "$late") || { [ $? = 3 ] || line=; status=1; }
   [ ! -s "$late" ] || echo "::warning title=GUI classes held for the main train::did not fit into the time cap: $(paste -sd, "$late")"
   if [ -n "$line" ]; then
     line="$line; $([ "$status" = 0 ] && echo passed || echo FAILED) in ${SECONDS} s"
@@ -53,7 +55,7 @@ fi
 [[ $only =~ ^(full|none|[A-Za-z_][A-Za-z0-9_]*(,[A-Za-z_][A-Za-z0-9_]*)*)$ ]] || only=full
 echo "GUI selection, the closest first: $only"
 [ "$only" != none ] || exit 0
-python3 "$select_py" batches --only "$only" > "$dir/batches.txt"
+python3 "$select_py" batches --only "$only" --unstable-ref "$main" > "$dir/batches.txt"
 [ -s "$dir/batches.txt" ] && [ -n "$(cat "$dir/batches.txt")" ] || exit 0 # every selected class is listed as unstable
 
 # A hosted display is 1024 x 768 points; with the system Dock on it nine cockpit window tests skip (#3053). It comes back
@@ -93,7 +95,7 @@ while IFS= read -r batch <&3; do
     if [ "$idle" -ge "$idle_limit" ]; then
       echo "::error::the GUI classes hung: no output for ${idle} s before the time cap; last line: $(tail -n 1 "$log")"; failed=1
     fi
-    done_=$(python3 "$select_py" cut --only "$batch" --log "$log")
+    done_=$(python3 "$select_py" cut --unstable-ref "$main" --only "$batch" --log "$log") || failed=1
     tr , '\n' <<< "$batch" | grep -vxF -f <(tr , '\n' <<< "$done_") >> "$late" || true
     batch=$done_
   elif [ "$status" != 0 ]; then
@@ -101,7 +103,7 @@ while IFS= read -r batch <&3; do
   fi
   cat "$log" >> "$all"
   # Exactly the batch (of a stopped one, the classes it finished) ran, nothing failed, and every skip is one that main allows here.
-  partition verify --left-out-ref origin/main --only "$batch" --log "$log" || failed=1
+  partition verify --left-out-ref "$main" --only "$batch" --log "$log" || failed=1
   [ "$batch" = none ] || finished=1
 done 3< "$dir/batches.txt"
 [ "$finished" = 1 ] || { echo "::error::the time cap was reached before one GUI class finished"; failed=1; }

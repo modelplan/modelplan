@@ -41,6 +41,14 @@ name: macOS release signing
 # entry closed, unchanged; owner test runs are unchanged. developer_id.py --beta-cockpit signs only a package whose entry
 # matches the dispatch, the receipt says cockpitEntry (open/closed) and updateChannel, and update_feed.py,
 # update_publish.py receipt and check-upload refuse a stable feed carrying an open-cockpit build.
+#
+# #4337: a private signed candidate. Artifacts of a public repository are readable by every signed-in user, so no artifact
+# here holds a signed file. The sign job hands the signed release app, as it does the owner test app, only to a draft in the
+# private repository OWNER_TEST_RELEASE_REPO and keeps its SHA-256 as a job output, which nobody can edit. The candidate job
+# therefore accepts a commit while issues of its milestone are open and only names them; the run then waits at the approval
+# of macos-update. After that approval the feed job, the publishing step, refuses while the milestone has an open issue, and
+# takes only the file with the sign job's digest. A refused or rejected feed job is started again with "Re-run failed jobs":
+# it publishes the same proven file, nothing is built or signed with Developer ID again.
 on:
   workflow_dispatch:
     inputs:
@@ -64,6 +72,10 @@ on:
         description: "D617: sign and notarize the owner test package (cockpit open) for the owner only; never published"
         type: boolean
         default: false
+      walkthrough_run:
+        description: "Owner tests require the successful Test build walkthrough run ID for expected_sha"
+        type: string
+        required: false
 env:
   # Fixed at build time inside every updater app; change only in a reviewed PR (Codex update-host request, 2026-12-07).
   MODELPLAN_UPDATE_FEED_URL: https://updates.modelplan.ai/macos/appcast.xml
@@ -86,7 +98,7 @@ jobs:
       contents: read
       actions: read
       checks: read
-      # The milestone of the version and what is open in it (#3057).
+      # The milestone of the version and what is open in it (#3057): named here, refused in the feed job (#4337).
       issues: read
       pull-requests: read
     runs-on: ubuntu-latest
@@ -94,6 +106,7 @@ jobs:
     outputs:
       sha: ${{ steps.accept.outputs.sha }}
       train: ${{ steps.proof.outputs.train }}
+      walkthrough: ${{ steps.proof.outputs.walkthrough }}
     steps:
       - name: Require a full commit SHA
         env:
@@ -139,24 +152,29 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }} # as train-ok.yml: both judge a train by the same rules
           OWNER_TEST: ${{ inputs.owner_test }}
+          WALKTHROUGH_RUN: ${{ inputs.walkthrough_run }}
         # A public release needs the owner hardware evidence too. The private owner test build does not; the step names what was not run (#3053).
         run: |
           set -euo pipefail
-          owed=
-          [ "$OWNER_TEST" != true ] || owed=--allow-owed
-          node scripts/train/train.mjs verify --sha "$EXPECTED_SHA" ${owed:+"$owed"} || { echo "::error::$EXPECTED_SHA has no full train proof"; exit 1; }
-      - name: Require proof of every required subscription route and a finished milestone for a candidate
+          if [ "$OWNER_TEST" = true ]; then
+            node scripts/train/train.mjs build-check --sha "$EXPECTED_SHA" --walkthrough-run "$WALKTHROUGH_RUN" --allow-owed \
+              || { echo "::error::$EXPECTED_SHA needs a passing train and a successful walkthrough"; exit 1; }
+          else
+            node scripts/train/train.mjs verify --sha "$EXPECTED_SHA" || { echo "::error::$EXPECTED_SHA has no full train proof"; exit 1; }
+          fi
+      - name: Require proof of every required subscription route, and name what still bars publication
         env:
           VERSION: ${{ inputs.version }}
           EXPECTED_SHA: ${{ inputs.expected_sha }}
           GITHUB_TOKEN: ${{ github.token }}
           INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }}
           OWNER_TEST: ${{ inputs.owner_test }}
-        # #3147: routes.registry.json marks the required routes; the milestone of the version has no open issue left. The private owner test build is no candidate.
+        # #3147: routes.registry.json marks the required routes. #4337: an open issue in the version's milestone does not stop the
+        # private signed candidate; it is named here and refused by the feed job. The private owner test build is no candidate.
         run: |
           set -euo pipefail
           [ "$OWNER_TEST" = true ] || node scripts/train/candidate-routes.mjs --sha "$EXPECTED_SHA" --version "$VERSION" \
-            || { echo "::error::$EXPECTED_SHA is no release candidate: a required subscription route has no proof or the milestone is not finished (named above)"; exit 1; }
+            || { echo "::error::$EXPECTED_SHA is no release candidate: a required subscription route has no proof (named above)"; exit 1; }
       - name: Require a higher build number than the published one, then accept the commit
         id: accept
         env:
@@ -267,7 +285,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 desktop/native/tools/distribution/fetch_credential_artifact.py --output "$RUNNER_TEMP/credential-agent-input" --github-env "$GITHUB_ENV"
       - name: Fetch CLI archives from the reviewed native consent pin
+        if: ${{ !inputs.owner_test }}
         run: python3 desktop/native/tools/distribution/release.py fetch-cli --pin desktop/native/consent-cli-pin.json --output "$RUNNER_TEMP/cli-archives"
+      # The tools here are the accepted commit's own, and it may predate the owner source build (#3541): such a commit
+      # has no source_cli.py and is packaged with the reviewed consent pin release, as before.
+      - name: Build owner CLI archives from the accepted commit
+        if: ${{ inputs.owner_test }}
+        env:
+          SOURCE_COMMIT: ${{ needs.candidate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          if [ -f desktop/native/tools/distribution/source_cli.py ]; then
+            python3 desktop/native/tools/distribution/source_cli.py --subject . --sha "$SOURCE_COMMIT" --out "$RUNNER_TEMP/cli-archives"
+          else
+            echo "::warning::$SOURCE_COMMIT predates the source CLI build: packaging the consent pin release"
+            python3 desktop/native/tools/distribution/release.py fetch-cli --pin desktop/native/consent-cli-pin.json --output "$RUNNER_TEMP/cli-archives"
+          fi
       - name: Build the Apple silicon release app (ad-hoc, signed later)
         env:
           MODELPLAN_EDITION: official
@@ -292,14 +325,17 @@ jobs:
           fi
       - name: Require the one-app name, identifier and official edition
         run: python3 desktop/native/tools/distribution/check_release_names.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --edition official
-      - name: Require the bundled helper to be the pinned CLI release
+      - name: Verify the bundled helper against the accepted source or release pin
         env:
+          SOURCE_COMMIT: ${{ needs.candidate.outputs.sha }}
           OWNER_TEST: ${{ inputs.owner_test }}
         run: |
           set -euo pipefail
           # The owner test parts carry the unverified consent identity (package-neutral.sh --owner-test-parts, as
           # desktop.yml's owner test build); the release package must carry the release identity.
-          if [ "$OWNER_TEST" = true ]; then
+          if [ "$OWNER_TEST" = true ] && [ -f desktop/native/tools/distribution/source_cli.py ]; then
+            python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --source-sha "$SOURCE_COMMIT"
+          elif [ "$OWNER_TEST" = true ]; then
             python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --pin desktop/native/consent-cli-pin.json
           else
             python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --pin desktop/native/consent-cli-pin.json --require-release-identity
@@ -338,7 +374,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        # Release package only: it is published once signed.
+        # Release package only, before any signature: the signed file never becomes an artifact (#4337).
         if: ${{ !inputs.owner_test }}
         with:
           name: modelplan-macos-release-unsigned
@@ -349,8 +385,13 @@ jobs:
   sign:
     needs: [candidate, build]
     if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+    outputs:
+      # #4337: the one signed candidate of this run: where it is, and the digests the feed job compares it with.
+      tag: ${{ steps.deliver-candidate.outputs.tag }}
+      archive_sha256: ${{ steps.deliver-candidate.outputs.archive_sha256 }}
+      receipt_sha256: ${{ steps.deliver-candidate.outputs.receipt_sha256 }}
     permissions:
-      # The owner test draft goes to the private repository with its own token; this job writes nothing here.
+      # Both private drafts go to the private repository with its own token; this job writes nothing here.
       contents: read
       # The train runs at the accepted commit, read again before signing.
       actions: read
@@ -429,6 +470,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SOURCE_COMMIT: ${{ needs.candidate.outputs.sha }}
           ACCEPTED_TRAIN: ${{ needs.candidate.outputs.train }}
+          OWNER_TEST: ${{ inputs.owner_test }}
+          ACCEPTED_WALKTHROUGH: ${{ needs.candidate.outputs.walkthrough }}
         run: |
           set -euo pipefail
           newest=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/train.yml/runs?branch=main&head_sha=$SOURCE_COMMIT&per_page=100" --jq '
@@ -437,6 +480,11 @@ jobs:
               and ((.display_title // "" | startswith("main train ") | not) or .display_title == "main train " + .head_sha))]
             | max_by(.id) // empty | "\(.id)/\(.run_attempt) \(.status)"')
           [ "$newest" = "$ACCEPTED_TRAIN completed" ] || { echo "::error::the train proof of $SOURCE_COMMIT changed after it was accepted: run/attempt $ACCEPTED_TRAIN was accepted, the newest is now ${newest:-none}; nothing was signed; dispatch the release again with the newest proven commit"; exit 1; }
+          if [ "$OWNER_TEST" = true ]; then
+            [[ "$ACCEPTED_WALKTHROUGH" =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] || { echo "::error::missing or invalid accepted walkthrough proof"; exit 1; }
+            current=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${ACCEPTED_WALKTHROUGH%/*}" --jq '"\(.id)/\(.run_attempt) \(.status) \(.conclusion)"')
+            [ "$current" = "$ACCEPTED_WALKTHROUGH completed success" ] || { echo "::error::walkthrough proof changed after approval was requested; nothing was signed"; exit 1; }
+          fi
       - name: Import the Developer ID identity into a temporary keychain
         env:
           MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
@@ -473,18 +521,48 @@ jobs:
           [ "$OWNER_TEST" != true ] && [ "$CHANNEL" = beta ] && owner=--beta-cockpit
           feed=; [ "$UPDATER" = true ] && feed="$MODELPLAN_UPDATE_FEED_URL"
           python3 desktop/native/tools/distribution/developer_id.py notarize --app "$RUNNER_TEMP/release-app/ModelPlan.app" --output "$RUNNER_TEMP/signed-artifact" --source-commit "$SOURCE_COMMIT" ${owner:+"$owner"} ${feed:+--update-feed-url "$feed"}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        # Release package only: Actions artifacts of this public repository are readable by any signed-in reader.
+      - name: Deliver the signed release candidate to a private draft (owner only)
+        # #4337: the same private place and token as the owner test package below; never an Actions artifact. The digests are
+        # taken from the files this job notarized, before they leave the runner. scripts/workflow-policy.mjs pins this step.
+        id: deliver-candidate
         if: ${{ !inputs.owner_test }}
-        with:
-          name: modelplan-macos-developer-id
-          path: ${{ runner.temp }}/signed-artifact/
-          if-no-files-found: error
-          retention-days: 14
+        env:
+          GH_TOKEN: ${{ secrets.OWNER_TEST_RELEASE_TOKEN }}
+          OWNER_TEST_RELEASE_REPO: ${{ vars.OWNER_TEST_RELEASE_REPO }}
+          SOURCE_COMMIT: ${{ needs.candidate.outputs.sha }}
+          VERSION: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+          BUILD: ${{ needs.build.outputs.build_number }}
+        run: |
+          set -euo pipefail
+          [ -n "$GH_TOKEN" ] || { echo "::error::OWNER_TEST_RELEASE_TOKEN is not set in the macos-release environment"; exit 1; }
+          [[ "$OWNER_TEST_RELEASE_REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] && [ "$OWNER_TEST_RELEASE_REPO" != "$GITHUB_REPOSITORY" ] \
+            || { echo "::error::OWNER_TEST_RELEASE_REPO must name the private owner test repository"; exit 1; }
+          [ "$(gh api "repos/$OWNER_TEST_RELEASE_REPO" -q .private)" = true ] || { echo "::error::the release candidate repository must be private"; exit 1; }
+          cd "$RUNNER_TEMP/signed-artifact"
+          tag="release-candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          archive=$(shasum -a 256 ModelPlan-arm64.zip | awk '{print $1}')
+          receipt=$(shasum -a 256 build-receipt.json | awk '{print $1}')
+          gh release create "$tag" ModelPlan-arm64.zip build-receipt.json SHA256SUMS \
+            -R "$OWNER_TEST_RELEASE_REPO" --draft \
+            --title "ModelPlan $VERSION (build $BUILD, $CHANNEL) release candidate, run $GITHUB_RUN_ID" \
+            --notes "Signed and notarized release candidate (#4337) from modelplan/modelplan $SOURCE_COMMIT, run $GITHUB_RUN_ID. Not published. Draft only; never publish it here: the feed job of the run publishes exactly this file."
+          {
+            echo "tag=$tag"
+            echo "archive_sha256=$archive"
+            echo "receipt_sha256=$receipt"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Release candidate: private draft $tag, not published"
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Deliver the owner test package to the private draft release (owner only)
         # Never an Actions artifact and never a release of this public repository: a draft in the private repository
         # OWNER_TEST_RELEASE_REPO, written with OWNER_TEST_RELEASE_TOKEN (that repository's contents only). No signing key
         # is in this step's environment.
+        id: deliver-owner-test
         if: ${{ inputs.owner_test }}
         env:
           GH_TOKEN: ${{ secrets.OWNER_TEST_RELEASE_TOKEN }}
@@ -518,10 +596,15 @@ jobs:
     # takes only updateCandidate receipts).
     # The only job that reads the Sparkle EdDSA key; its environment requires the owner's approval and allows main only.
     # It receives the stapled archive, never a Developer ID secret, and uploads nothing to the update host.
+    # #4337: this is the publishing step. Before its first key it refuses an unfinished milestone, then it takes the signed
+    # candidate from the private draft (OWNER_TEST_RELEASE_TOKEN of this environment, read by that one step) by its digest.
     permissions:
       contents: write
       # The train runs at the accepted commit, read again before signing.
       actions: read
+      # The milestone of the version and what is open in it.
+      issues: read
+      pull-requests: read
     runs-on: macos-latest
     environment: macos-update
     timeout-minutes: 30
@@ -536,29 +619,36 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: modelplan-macos-developer-id
-          path: ${{ runner.temp }}/signed-artifact
-      - name: Check the notarized archive and name it for the feed
-        id: archive
-        env:
-          VERSION: ${{ inputs.version }}
-          BUILD: ${{ needs.build.outputs.build_number }}
-          CHANNEL: ${{ inputs.channel }}
-        run: |
-          set -euo pipefail
-          python3 desktop/native/tools/distribution/update_publish.py receipt --artifact "$RUNNER_TEMP/signed-artifact" \
-            --version "$VERSION" --build "$BUILD" --feed "$MODELPLAN_UPDATE_FEED_URL" --channel "$CHANNEL" --output "$RUNNER_TEMP/update-artifact" \
-            --github-output "$GITHUB_OUTPUT"
-          mkdir "$RUNNER_TEMP/app"
-          ditto -x -k "$RUNNER_TEMP/update-artifact/$(cat "$RUNNER_TEMP/update-artifact/ARCHIVE")" "$RUNNER_TEMP/app"
       - name: Fetch Sparkle's sign_update (pinned release and SHA-256)
         env:
           # Sparkle 2.9.6, the version Package.swift compiles in; the digest is the one GitHub records for the asset.
           SPARKLE_TOOLS_URL: https://github.com/sparkle-project/Sparkle/releases/download/2.9.6/Sparkle-2.9.6.tar.xz
           SPARKLE_TOOLS_SHA256: 52bf9e88cdd972fc0c81501377a880e90d47031bd8ca5462488f843e2609e192
         run: python3 desktop/native/tools/distribution/release.py fetch-sparkle --output "$RUNNER_TEMP/sparkle-tools"
+      - name: Refuse publication while the milestone of the version has an open issue
+        # #3057, #4337: the milestone is named like the pre-release part of the version (beta.7), or like a version without
+        # one. Anything but a complete read of a milestone whose issues are all closed refuses. Written here because this
+        # checkout is the accepted commit's; the rule is milestoneProblems of scripts/train/candidate-routes.mjs.
+        id: milestone
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_COMMIT: ${{ needs.candidate.outputs.sha }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          export MILESTONE="${VERSION#*-}"
+          refuse() { echo "::error::$SOURCE_COMMIT may not be published yet: milestone $MILESTONE $1; nothing was published; the private candidate stays, so use Re-run failed jobs on this run once that is settled"; exit 1; }
+          found=$(gh api --paginate "repos/$GITHUB_REPOSITORY/milestones?state=all&per_page=100" --jq '.[] | select(.title == env.MILESTONE) | "\(.number) \(.open_issues) \(.closed_issues)"') || refuse "cannot be read"
+          [ -n "$found" ] || refuse "does not exist"
+          [[ "$found" =~ ^([0-9]+)\ ([0-9]+)\ ([0-9]+)$ ]] || refuse "cannot be read"
+          number=${BASH_REMATCH[1]}; open=${BASH_REMATCH[2]}; closed=${BASH_REMATCH[3]}
+          [ $((open + closed)) -gt 0 ] || refuse "is empty"
+          # GitHub counts pull requests as issues here, and so does the list; an open pull request is no open issue.
+          items=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&milestone=$number&per_page=100" --jq '.[] | if .pull_request then "pull request" else "#\(.number)" end') || refuse "cannot be read"
+          issues=$(printf '%s\n' "$items" | awk '/^#/ {printf "%s%s", sep, $0; sep = ", "}')
+          [ -z "$issues" ] || refuse "has open issues: $issues"
+          read=$(printf '%s\n' "$items" | awk 'NF {n++} END {print n + 0}')
+          [ "$read" -ge "$open" ] || refuse "was not read completely: $read of $open open items"
       - name: Require the accepted train proof to be the newest still
         # #3059: a newer train at this commit can fail while this job waits for its approval. The candidate job accepted
         # one run and attempt; it must still be the newest, and completed, as latestPerSha and confirmNewest pick it
@@ -575,6 +665,41 @@ jobs:
               and ((.display_title // "" | startswith("main train ") | not) or .display_title == "main train " + .head_sha))]
             | max_by(.id) // empty | "\(.id)/\(.run_attempt) \(.status)"')
           [ "$newest" = "$ACCEPTED_TRAIN completed" ] || { echo "::error::the train proof of $SOURCE_COMMIT changed after it was accepted: run/attempt $ACCEPTED_TRAIN was accepted, the newest is now ${newest:-none}; nothing was signed; dispatch the release again with the newest proven commit"; exit 1; }
+      - name: Take exactly the proven candidate from the private draft
+        # #4337: the digests are the sign job's outputs, so a changed draft, archive or receipt is refused before the Sparkle
+        # key is read. scripts/workflow-policy.mjs pins this step.
+        id: proven
+        env:
+          GH_TOKEN: ${{ secrets.OWNER_TEST_RELEASE_TOKEN }}
+          OWNER_TEST_RELEASE_REPO: ${{ vars.OWNER_TEST_RELEASE_REPO }}
+          CANDIDATE_TAG: ${{ needs.sign.outputs.tag }}
+          PROVEN_ARCHIVE_SHA256: ${{ needs.sign.outputs.archive_sha256 }}
+          PROVEN_RECEIPT_SHA256: ${{ needs.sign.outputs.receipt_sha256 }}
+        run: |
+          set -euo pipefail
+          [ -n "$GH_TOKEN" ] || { echo "::error::OWNER_TEST_RELEASE_TOKEN is not set in the macos-update environment"; exit 1; }
+          [[ "$OWNER_TEST_RELEASE_REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] && [ "$OWNER_TEST_RELEASE_REPO" != "$GITHUB_REPOSITORY" ] \
+            || { echo "::error::OWNER_TEST_RELEASE_REPO must name the private owner test repository"; exit 1; }
+          gh release download "$CANDIDATE_TAG" -R "$OWNER_TEST_RELEASE_REPO" -D "$RUNNER_TEMP/signed-artifact" -p ModelPlan-arm64.zip -p build-receipt.json
+          for file in ModelPlan-arm64.zip build-receipt.json; do
+            proven=$PROVEN_ARCHIVE_SHA256; [ "$file" = ModelPlan-arm64.zip ] || proven=$PROVEN_RECEIPT_SHA256
+            digest=$(shasum -a 256 "$RUNNER_TEMP/signed-artifact/$file" | awk '{print $1}')
+            [[ "$proven" =~ ^[0-9a-f]{64}$ ]] && [ "$digest" = "$proven" ] \
+              || { echo "::error::$file of $CANDIDATE_TAG is not the proven file: its SHA-256 is $digest, the sign job signed ${proven:-none}; nothing was published"; exit 1; }
+          done
+      - name: Check the notarized archive and name it for the feed
+        id: archive
+        env:
+          VERSION: ${{ inputs.version }}
+          BUILD: ${{ needs.build.outputs.build_number }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          python3 desktop/native/tools/distribution/update_publish.py receipt --artifact "$RUNNER_TEMP/signed-artifact" \
+            --version "$VERSION" --build "$BUILD" --feed "$MODELPLAN_UPDATE_FEED_URL" --channel "$CHANNEL" --output "$RUNNER_TEMP/update-artifact" \
+            --github-output "$GITHUB_OUTPUT"
+          mkdir "$RUNNER_TEMP/app"
+          ditto -x -k "$RUNNER_TEMP/update-artifact/$(cat "$RUNNER_TEMP/update-artifact/ARCHIVE")" "$RUNNER_TEMP/app"
       - name: Sign the archive with the Sparkle key and add it to the feed
         env:
           SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}
@@ -592,9 +717,9 @@ jobs:
             --output-dir "$RUNNER_TEMP/update-artifact"
           rm -f "$RUNNER_TEMP/update-artifact/ARCHIVE"
           (cd "$RUNNER_TEMP/update-artifact" && shasum -a 256 "$ARCHIVE" appcast*.xml > SHA256SUMS)
-          # R1393-5 / #1393 P1-2: the approval is this run. check-upload --run-id compares the draft with this run's
-          # modelplan-macos-update-signed artifact, which nobody can replace after the run; anyone with write access could
-          # replace the draft files, SHA256SUMS and the release body together.
+          # R1393-5 / #1393 P1-2: the approval is this run. check-upload --run-id compares the draft with the feeds and
+          # SHA256SUMS in this run's modelplan-macos-update-signed artifact, which nobody can replace after the run; anyone
+          # with write access could replace the draft files, SHA256SUMS and the release body together.
           {
             echo "### Update files (check-upload --run-id $GITHUB_RUN_ID compares the draft with this run's artifact)"
             echo '```'
@@ -604,12 +729,20 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: modelplan-macos-update-signed
-          path: ${{ runner.temp }}/update-artifact/
+          # #4337: the feeds, the digests (the archive's among them) and the receipt, never the signed archive itself.
+          path: |
+            ${{ runner.temp }}/update-artifact/appcast*.xml
+            ${{ runner.temp }}/update-artifact/SHA256SUMS
+            ${{ runner.temp }}/update-artifact/build-receipt.json
           if-no-files-found: error
           # #2755: macos-publication-check.yml compares the live files with this artifact for as long as it exists.
           retention-days: 90
       - name: Leave a draft release (archive of every build, mirror for the previous version)
+        # The one step that brings the signed archive to this repository: a draft (readable with write access only) after the
+        # approval and the finished milestone, and only the proven bytes (#4337). scripts/workflow-policy.mjs pins this step.
+        id: draft
         env:
+          PROVEN_ARCHIVE_SHA256: ${{ needs.sign.outputs.archive_sha256 }}
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
           CHANNEL: ${{ inputs.channel }}
@@ -619,6 +752,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/update-artifact"
+          [ "$(shasum -a 256 "$ARCHIVE" | awk '{print $1}')" = "$PROVEN_ARCHIVE_SHA256" ] || { echo "::error::$ARCHIVE is not the proven file; no draft was made"; exit 1; }
           # ghglm-1393-7: the tag names the build, so dispatching the same version again from a later commit never collides.
           gh release create "macos-v$VERSION-b$BUILD" "$ARCHIVE" appcast*.xml SHA256SUMS build-receipt.json -R "$GITHUB_REPOSITORY" \
             --draft --target "$SOURCE_COMMIT" --title "ModelPlan $VERSION (build $BUILD) for macOS ($CHANNEL)" \

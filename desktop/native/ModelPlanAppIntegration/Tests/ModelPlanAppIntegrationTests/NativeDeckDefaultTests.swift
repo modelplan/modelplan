@@ -152,7 +152,7 @@ import XCTest
             let deck = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first)
             deck.place(in: CGRect(x: 14, y: 12, width: 290, height: 264), scale: 0.5)
             page.windowDidResize(Notification(name: NSWindow.didResizeNotification, object: window))
-            XCTAssertEqual(shadow.casts.map(\.shadowOpacity), theme == .night ? [0.48, 0.35] : [0.42, 0.30])
+            XCTAssertEqual(shadow.casts.map(\.shadowOpacity), theme == .night ? [0.38, 0.50] : [0.16, 0.26])
             let visibleHull = window.convertToScreen(deck.convert(deck.bounds, to: nil))
             XCTAssertNotEqual(visibleHull, window.frame)
             let path = try XCTUnwrap(shadow.casts.first?.shadowPath)
@@ -219,7 +219,11 @@ import XCTest
     func testTheCommunityPageNeverAsksForTheDeck() throws {
         let owner = try makeOwner()
         owner.makeDeck = { _, _ in XCTFail("a community page has no TE deck"); throw NativeDeckResources.Failure.layout }
-        try assertWebShell(try built(owner, edition: "community"), "community")
+        let page = try built(owner, edition: "community")
+        XCTAssertNil(page.window, "prewarm must not mount a community page")
+        page.open()
+        XCTAssertNil(page.window, "a Deck request must not fall back to the retired web shell")
+        XCTAssertFalse(page.hasNativeDeck)
         XCTAssertEqual(owner.nativeDeckRefusals, [])
     }
 }

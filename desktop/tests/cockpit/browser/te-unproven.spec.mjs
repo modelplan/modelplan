@@ -3,7 +3,7 @@
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { acceptanceFixture, NOW } from '../acceptance-fixture.mjs';
 import { assertChartOrder } from '../chart-order.mjs';
-import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
+import { appearance, commands, historyOfSessions, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 import { withEffortComparisons } from '../te-comparison-fixture.mjs';
 
 test.use({ timezoneId: 'UTC' });
@@ -274,9 +274,9 @@ test('#2014 the 30-day time band draws no five-hour forecast', async ({ page }) 
 test('#2014 nine subscriptions page as 4, 4 and 1 under one All conclusion and wrap to the first page', async ({ page }) => {
   await scene(page, 'nine', { locale: 'zh-CN' });
   const title = page.locator('.te-screen-title').first();
-  const conclusion = 'Gemini CLI 13:00 回到额度内（现在按量）';
+  const conclusion = 'Gemini CLI 13:00 恢复额度（现在按量付费）';
   for (const [bank, keys] of [['1/3', 4], ['2/3', 4], ['3/3', 1], ['1/3', 4]]) {
-    await expect(title).toContainText('额度 · 全部 9 家');
+    await expect(title).toContainText('额度 · 全部 9 个订阅');
     await expect(title).toContainText(bank);
     await expect(subscriptionKeys(page).and(page.locator(':enabled'))).toHaveCount(keys);
     await expect(page.locator('.te-lower h2')).toHaveAttribute('title', conclusion + (bank === '1/3' ? '' : '（第 1 页）'));
@@ -358,6 +358,7 @@ function rankedModels(totals) {
   data.details.recentSessions = totals.map(([id, totalTokens, subscription = 0], index) => ({
     sessionRef: '00000000000000a' + index, subscriptionRef: data.subscriptions[subscription].subscriptionRef,
     source: 'codex', model: id, effort: 'medium', projectLabel: null, lastObservedAt: '2026-11-04T11:00:00Z', totalTokens }));
+  data.history = historyOfSessions(data.details.recentSessions);
   return data;
 }
 

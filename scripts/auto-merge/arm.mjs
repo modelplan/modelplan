@@ -28,7 +28,7 @@ const ROLLUP_NODES = `nodes { __typename
 const ROLLUP_PAGE_INFO = "pageInfo { hasNextPage endCursor }";
 // The head commit with its first page of checks; completeRollup reads the rest.
 export const HEAD_ROLLUP = `commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { contexts(first: 100) { ${ROLLUP_PAGE_INFO} ${ROLLUP_NODES} } } } } }`;
-const fields = `id number state isDraft baseRefName headRefOid isCrossRepository isInMergeQueue mergeable mergeStateStatus reviewDecision
+const fields = `id number state isDraft baseRefName headRefOid isCrossRepository isInMergeQueue mergeable reviewDecision
   headRepository { nameWithOwner }
   author { login ... on User { databaseId } }
   labels(first: 50) { nodes { name } }

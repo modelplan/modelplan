@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanTEShell
 
 /// The TE widget's collapsed strip (#2859 design review; the strip rows of the widget state table, #3020): the widget's
 /// finish, one dark slot and monochrome marks. No quota colour and no notice dot is part of it.
@@ -27,12 +28,11 @@ public struct DockTEStrip: Equatable, Sendable {
     private static func srgb(_ red: Int, _ green: Int, _ blue: Int) -> NSColor {
         NSColor(srgbRed: CGFloat(red) / 255, green: CGFloat(green) / 255, blue: CGFloat(blue) / 255, alpha: 1)
     }
-    /// One even tone: the base tone of the widget's plate in the approved material (#2981).
-    public var bodyColor: NSColor { dark ? Self.srgb(52, 53, 55) : Self.srgb(206, 207, 208) }
-    /// The black of a widget cell.
-    public var slotColor: NSColor { NSColor(white: dark ? 0.025 : 0.045, alpha: 1) }
-    /// The inner edge line darkens the body, by the mean of the approved material's lit and unlit sides.
-    public var edgeColor: NSColor { NSColor(white: 0, alpha: dark ? 0.63 : 0.47) }
+    private var metal: TEAluminium { .finish(dark: dark) }
+    /// The collapsed strip stays flat, at the middle tone of the expanded widget.
+    public var bodyColor: NSColor { metal.middle }
+    public var slotColor: NSColor { metal.glass }
+    public var edgeColor: NSColor { metal.rim }
     public var focusColor: NSColor { dark ? Self.srgb(255, 241, 222) : Self.srgb(133, 65, 47) }
     /// Runs out and unread are the widget's white; used up and unreadable are the two greys.
     public static func markColor(_ kind: Kind?) -> NSColor {

@@ -3,12 +3,20 @@ import AppKit
 import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock
 import ModelPlanPrimitives
-import ModelPlanOfficialDock
 import ModelPlanSettings
 import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanWire
 @_spi(DockResourceChecks) @testable import ModelPlanAppIntegration
+
+/// Calibration frames exist only in these synthetic tests, never as production art.
+@MainActor final class WorkingFixtureFrames: EffectFrameProvider {
+    let identifier = "org.modelplan.synthetic-working-test", revision = "1"
+    func draw(pose: Int, request: EffectFrameRequest, in context: CGContext) throws {
+        context.setFillColor(CGColor(gray: CGFloat(pose + 1) / 10, alpha: 1))
+        context.fillEllipse(in: CGRect(x: 0, y: 0, width: context.width, height: context.height))
+    }
+}
 
 /// #2392: the widget's usage bar fills cell by cell, once, when the engine confirms that the shown window reset.
 @MainActor final class TEWidgetRefillTests: XCTestCase {
@@ -269,7 +277,7 @@ import ModelPlanWire
         addTeardownBlock { @MainActor in await app.composition.stop() }
         await app.composition.start()
         let dock = app.composition.dock, view = dock.dockView
-        dock.installWorkingEffectsForChecks(pool: EffectResourcePool(), provider: try T2FlameFrameProvider.bundled(),
+        dock.installWorkingEffectsForChecks(pool: EffectResourcePool(), provider: WorkingFixtureFrames(),
                                             systemReduceMotion: { false })
         view.teRefillClockForChecks = { [weak self] in self?.clock ?? 0 }
         let context = EngineDeliveryContext(sessionID: "synthetic", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)
@@ -281,11 +289,19 @@ import ModelPlanWire
         XCTAssertTrue(dock.isWidgetShown)
         XCTAssertNil(view.teRefillIDForChecks, "an app start never plays the reset it already carries")
 
+        func waitForRefillToFinish() async throws {
+            let deadline = ContinuousClock.now + .seconds(3)
+            while view.teRefillIDForChecks != nil, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertNil(view.teRefillIDForChecks, "the display tick finishes the refill")
+        }
+
         try await deliver(rows(100, sequence: 8, at: "2026-12-01T23:00:00Z"))
         XCTAssertEqual(view.presentedReadingsForChecks[id]?.remainingPercent, 100)
         XCTAssertEqual(view.teRefillIDForChecks, id, "a newly confirmed reset plays")
         clock += 5
-        spin(0.05)
+        try await waitForRefillToFinish()
         XCTAssertNil(view.teRefillIDForChecks)
         try await deliver(rows(100, sequence: 9, at: "2026-12-01T23:00:00Z"))
         XCTAssertNil(view.teRefillIDForChecks, "the same reset in a later delivery does not")
@@ -293,7 +309,7 @@ import ModelPlanWire
         try await deliver(rows(100, sequence: 10, at: "2026-12-01T23:10:00Z"))
         XCTAssertEqual(view.teRefillIDForChecks, id, "a reset confirmed with unchanged numbers is not held back")
         clock += 5
-        spin(0.05)
+        try await waitForRefillToFinish()
 
         dock.reportWidgetShownForChecks(false)
         try await deliver(rows(50, sequence: 11, at: "2026-12-01T23:20:00Z"))

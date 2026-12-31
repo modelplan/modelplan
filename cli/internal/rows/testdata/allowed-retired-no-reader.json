@@ -21,6 +21,7 @@
         "state": "needs_action",
         "reason": {
           "code": "catalogue_retired",
+          "class": "not_applicable",
           "text": {
             "en": "The allowed tool was retired from the catalogue",
             "zh": "已授权工具已从目录移除"

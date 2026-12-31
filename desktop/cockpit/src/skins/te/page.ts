@@ -1,32 +1,19 @@
 // SPDX-License-Identifier: MIT
-import type { Appearance } from '../../bridge.js';
-import type { DeckModel } from '../../deck-model.js';
-import type { CockpitRange } from '../../range.js';
+import type { DisplayContext, DisplayPages } from '../../display/pages.js';
 import { tePageNames } from '../../strings/te/common.js';
 import { providerMarkFile } from '../../provider-marks.js';
 import { brand } from './brand.js';
-import type { TEForm } from './index.js';
-import { lastReadFailed, type ModelKey, type QuotaRow } from './quota.js';
+import { keptAfterFailure } from '../../display/events.js';
+import type { QuotaRow } from './quota.js';
 import type { TE } from './state.js';
 
 export type PageId = 'quota' | 'usage' | 'where' | 'models';
 
 /** What a page may read when it draws; the shell owns all of it. */
-export interface PageContext {
-  readonly model: DeckModel | null;
-  readonly now: number;
-  readonly appearance: Appearance;
-  readonly form: TEForm;
-  readonly range: CockpitRange;
-  readonly rows: readonly QuotaRow[];
-  readonly visible: readonly QuotaRow[];
-  readonly selected?: QuotaRow;
-  readonly models: readonly ModelKey[];
-  readonly chartModels?: readonly ModelKey[];
-  readonly modelKey?: ModelKey;
+export interface PageContext extends DisplayContext {
+  readonly model: DisplayPages | null;
   /** The effort being previewed, or null while nothing is previewed or the dial is held. */
   readonly preview: string | null;
-  readonly tapeOffset: number;
   readonly showUsed: boolean;
   readonly firstRun: boolean;
   readonly focusedTool: boolean;
@@ -93,14 +80,7 @@ export function readAt(c: TE, observed: number, now: number): string {
   return (date.getMonth() + 1) + '/' + date.getDate();
 }
 
-/** #2592: a kept reading whose last read failed. Go draws it as old, so it keeps its numbers and its lane, and its status
- * says it could not be read. A failed verdict is not one: it draws no grey numbers. */
-export const keptAfterFailure = (row: QuotaRow) => !row.failed && row.stale && lastReadFailed(row.account);
-
-/** #2592, #2990: the last read of everything listed failed, so the list is no calm one and draws no conclusion from its kept
- * numbers. A row that waits for consent is read by nobody and does not count. */
-export const nothingReadable = (rows: readonly QuotaRow[]) =>
-  rows.some(row => !row.consent) && rows.every(row => row.consent || row.failed || keptAfterFailure(row));
+export { keptAfterFailure, nothingReadable } from '../../display/events.js';
 
 /** A row in an All list is narrow: a failed reading takes the short words there, so its time or day is not cut off. */
 export function observe(c: TE, row: QuotaRow, now: number, narrow = false): string {

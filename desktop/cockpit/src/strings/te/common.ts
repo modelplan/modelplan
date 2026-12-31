@@ -4,8 +4,8 @@ export const teCopy = {
   "en": {
     cannotRead: "Can't read",
     yesterday: "yesterday",
-    failed: "Can't read · ",
-    failedShort: "failed ",
+    failed: "Can't read · last read ",
+    failedShort: "Can't read · ",
     yesterdayShort: "yday",
     last: "Last ",
     ago: " ago",
@@ -20,11 +20,6 @@ export const teCopy = {
     consentTitle: "We ask before reading",
     consentScope: "Read quota endpoints only. Windows, amounts and reset times stay on this Mac.",
     notNow: "Not now",
-    permissions: "No permission to read",
-    vendorFormat: "The vendor changed its format",
-    signedOut: "Signed out",
-    signInExpired: "Sign-in expired",
-    network: "Can't reach the service",
     checkUpdates: "Check for updates",
     readerSettings: "Open reader settings",
     retry: "Retry now",
@@ -35,9 +30,8 @@ export const teCopy = {
     untilUsed: " until used up",
     preview: "Effort preview",
     close: "Close",
-    expand: "Expand",
-    toDeckLabel: "Expand — bring the Deck forward (⌘↩)",
-    expandLabel: "Expand to the Deck (⌘↩)",
+    back: "Back to {place}",
+    readOnly: "Read only",
     all: "All",
     next: "Next",
     alerts: "Alerts",
@@ -57,13 +51,13 @@ export const teCopy = {
     today: "today",
     sevenDays: "7d",
     payAsYouGo: "Pay as you go",
-    noReset: "No reset",
+    noReset: "No reset cycle",
     walletBalance: "Wallet balance",
   },
   "zh-CN": {
     cannotRead: "读不到",
     yesterday: "昨天",
-    failed: "读不到 · ",
+    failed: "读不到 · 上次成功 ",
     failedShort: "读不到 · ",
     yesterdayShort: "昨天",
     last: "上次 ",
@@ -71,7 +65,7 @@ export const teCopy = {
     full: "满",
     used: "用完",
     reset: "恢复 ",
-    availability: "可用带 · 橙线 = 现在",
+    availability: "可用时间 · 橙线 = 现在",
     ability: "能力",
     cost: "成本",
     speed: "速度",
@@ -79,11 +73,6 @@ export const teCopy = {
     consentTitle: "读之前先问你",
     consentScope: "只读额度相关的接口，本机保存窗口、余量和重置时间，不上传",
     notNow: "以后再说",
-    permissions: "没有读取权限",
-    vendorFormat: "这家的接口变了",
-    signedOut: "未登录",
-    signInExpired: "登录过期",
-    network: "连不上服务",
     checkUpdates: "检查更新",
     readerSettings: "打开读取设置",
     retry: "现在重试",
@@ -94,17 +83,16 @@ export const teCopy = {
     untilUsed: "后用完",
     preview: "档位预演",
     close: "收起",
-    expand: "展开",
-    toDeckLabel: "展开，切换到完整面板（⌘↩）",
-    expandLabel: "展开为完整面板（⌘↩）",
+    back: "返回 {place}",
+    readOnly: "只读",
     all: "全部",
     next: "翻页",
     alerts: "提醒",
     more: "更多",
-    moreModels: "更多型号",
+    moreModels: "更多模型",
     quotaPrefix: "额度 · ",
     quotaAll: "额度 · 全部",
-    quotaAllCount: "额度 · 全部 {n} 家",
+    quotaAllCount: "额度 · 全部 {n} 个订阅",
     consentHint: "等你同意 · 按编号看要读什么",
     signedIn: "找到登录 · 等你同意",
     waiting: "等你同意",
@@ -116,7 +104,7 @@ export const teCopy = {
     today: "今天",
     sevenDays: "7天",
     payAsYouGo: "按量付费",
-    noReset: "没有重置",
+    noReset: "不设重置",
     walletBalance: "钱包余额",
   },
 } as const;
@@ -127,7 +115,7 @@ export const tePageNames = {
 } as const;
 /** The prototype's words for two keys, printed by the native shell and the web body. */
 export const teShellKeyWords = {
-  en: { next: 'Page', where: 'Where' },
+  en: { next: 'Next', where: 'Where' },
   'zh-CN': { next: '翻页', where: '去向' },
 } as const;
 
@@ -135,6 +123,28 @@ export const teRangeNames = {
   en: { today: 'Today', '7d': '7 days', '30d': '30 days' },
   'zh-CN': { today: '今天', '7d': '7天', '30d': '30天' },
 } as const;
+
+const fixedKeys = (locale: keyof typeof teCopy) => {
+  const page = tePageNames[locale], range = teRangeNames[locale], short = locale === 'en';
+  return {
+    'key-close': { text: teCopy[locale].close, icon: 'close' },
+    'key-all': { text: teCopy[locale].all },
+    'key-next': { text: teShellKeyWords[locale].next, icon: 'next' },
+    'key-alert': { text: teCopy[locale].alerts, icon: 'alert' },
+    'key-page-quota': { text: page[0], icon: 'quota' },
+    'key-page-usage': { text: page[1], icon: 'usage' },
+    'key-page-where': { text: teShellKeyWords[locale].where, icon: 'where' },
+    'key-page-models': { text: page[3], icon: 'models' },
+    'key-range-today': { text: range.today },
+    'key-range-7d': { text: short ? '7d' : range['7d'] },
+    'key-range-30d': { text: short ? '30d' : range['30d'] },
+  } as const;
+};
+/**
+ * The print of the Deck keys that say the same for every account and reading. The page prints it from here, and
+ * generate-fixed-keys.mjs writes it for the native Deck, which shows it until the page's first frame.
+ */
+export const teFixedKeys = { en: fixedKeys('en'), 'zh-CN': fixedKeys('zh-CN') };
 
 export function teDuration(locale: keyof typeof teCopy, minutes: number): string {
   const days = Math.floor(minutes / 1440), hours = Math.floor(minutes / 60) % 24, rest = minutes % 60;

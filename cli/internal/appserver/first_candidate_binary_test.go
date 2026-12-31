@@ -388,7 +388,7 @@ func TestRealBinaryRefreshSharedBudgetAndDeferrals(t *testing.T) {
 			}
 			methods = append(methods, request.Method)
 		}
-		if !reflect.DeepEqual(methods, []string{"initialize", "initialized", "account/rateLimits/read", "account/read", "model/list"}) {
+		if !reflect.DeepEqual(methods, []string{"initialize", "initialized", "account/read", "account/rateLimits/read", "account/read", "model/list"}) {
 			t.Fatalf("logical read escaped its approved request set: %v", methods)
 		}
 		if stderr.Len() != 0 {

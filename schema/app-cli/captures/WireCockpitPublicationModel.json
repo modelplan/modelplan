@@ -12,5 +12,14 @@
       "cost": 2,
       "time": 1.2
     }
-  ]
+  ],
+  "lineageId": "synthetic-line",
+  "lineageStatus": "older",
+  "defaultSelected": false,
+  "earlierScore": {
+    "version": "v1",
+    "asOf": "2026-10-01",
+    "ability": 41,
+    "effort": "medium"
+  }
 }

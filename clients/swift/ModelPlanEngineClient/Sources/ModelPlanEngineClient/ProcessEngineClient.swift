@@ -249,10 +249,12 @@ public actor ProcessEngineClient: EngineClient {
     /// feature the app renders must be listed here. scripts/tests/capability-handshake.test.mjs checks this list
     /// against the server's advertised capabilities.
     static func declaredCapabilities(withCredentials: Bool, withReaderKeys: Bool = false) -> [String] {
-        ["rows", "consent", "diagnostics", "refresh", "history", "cockpit", "cockpitDetailsV1", "cockpitForecastV1", "cockpitHistoryV1", "cockpitLocalCountsV1", "cockpitModelsV1", "cockpitSessionsV1", "cockpitPeaksV1", "cockpitPeakCalendarV1", "cockpitPublicationStateV1", "cockpitVisibleScopeV1", "publication", "plugin_install", "history_import_v1", "reader_key", "resetEvents", "memberRefreshV1", "windowSourcesV1", "resetEventLinksV1", "accountTodayV1", "apiAccountsV1", "windowDeadlinesV1", "unreadRecordsV1", "quotaDisplayV1", "surfacesV1", "widgetRefillV1", "windowExpiryV1", "localUsageV1", "lastCauseV1", "desktopNoticesV1", "partialGrantV1"] + (withCredentials ? ["credentials", "credentialRecoveryV1"] : []) + (withReaderKeys ? ["readerKeyVaultV1"] : [])
+        ["rows", "consent", "diagnostics", "refresh", "history", "cockpit", "cockpitDetailsV1", "cockpitForecastV1", "cockpitHistoryV1", "cockpitDisplayCoverageV1", "cockpitLocalCountsV1", "cockpitModelsV1", "cockpitSessionsV1", "cockpitPeaksV1", "cockpitPeakCalendarV1", "cockpitPublicationStateV1", "cockpitVisibleScopeV1", "displayMessagesV1", "displayEventsV1", "publication", "plugin_install", "history_import_v1", "reader_key", "resetEvents", "resetArrivalsV1", "memberRefreshV1", "windowSourcesV1", "resetEventLinksV1", "accountTodayV1", "apiAccountsV1", "windowDeadlinesV1", "unreadRecordsV1", "quotaDisplayV1", "surfacesV1", "widgetRefillV1", "windowExpiryV1", "localUsageV1", "lastCauseV1", "causeFactsV1", "desktopNoticesV1", "partialGrantV1"] + (withCredentials ? ["credentials", "credentialRecoveryV1"] : []) + (withReaderKeys ? ["readerKeyVaultV1", "keySaveUnconfirmedV1"] : [])
     }
     /// Issue #2157: the engine takes `temporarily_unavailable` and the `unlock` signal only when it advertises this.
     static let credentialRecovery = "credentialRecoveryV1"
+    /// Issue #4292: the engine takes `save_unconfirmed` for a pasted key only when it advertises this.
+    static let keySaveUnconfirmed = "keySaveUnconfirmedV1"
     /// Issue #2984: the engine takes `partial` in consent/grant only when it advertises this.
     static let partialGrant = "partialGrantV1"
 
@@ -612,7 +614,7 @@ public actor ProcessEngineClient: EngineClient {
     static func supported(_ value: WireConsentGrantParams, by capabilities: Set<String>) throws -> WireConsentGrantParams {
         guard value.partial != nil, !capabilities.contains(partialGrant) else { return value }
         return try WireConsentGrantParams(requestId: value.requestId, expectStoreEpoch: value.expectStoreEpoch, expectGeneration: value.expectGeneration,
-            consentTextVersion: value.consentTextVersion, allow: value.allow, deny: value.deny, forget: value.forget, keychain: value.keychain)
+            consentTextVersion: value.consentTextVersion, allow: value.allow, deny: value.deny, stopHistory: value.stopHistory, forget: value.forget, keychain: value.keychain)
     }
     public func grant(_ requested: WireConsentGrantParams, userAction: EngineUserAction? = nil, timeout: Duration? = nil) async throws -> EngineRequestCompletion {
         let value = try Self.supported(requested, by: capabilities)

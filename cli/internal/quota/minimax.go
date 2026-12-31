@@ -11,12 +11,39 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 )
 
 // Original implementation; schema evidence from CodexBar ee890b5 and Token
 // Monitor e1c393c (MIT), Tokscale 669fdae (MIT). See docs/minimax-quota.md.
 var minimaxHosts = map[string]string{"international": "https://api.minimax.io", "china": "https://api.minimaxi.com"}
-var minimaxReader = &nativeReader{Name: "MiniMax", Regions: []string{"international", "china"}, KeyEnv: "MINIMAX_CODING_API_KEY", Fetch: fetchMiniMax}
+var minimaxReader = &nativeReader{Name: "MiniMax", Regions: []string{"international", "china"}, KeyEnv: "MINIMAX_CODING_API_KEY", Fetch: fetchMiniMax, AttemptRecorded: true}
+
+type minimaxAdapter struct{}
+
+func init() { registerReaderAdapter(minimaxAdapter{}) }
+
+func (minimaxAdapter) Vendor() string {
+	scope, _ := consent.Definition(consent.ScopeMiniMaxAccountUsageAPIKey)
+	return scope.Tool
+}
+
+func (a minimaxAdapter) Routes() []contract.Route {
+	return []contract.Route{{
+		Owner: a.Vendor(), ID: "minimax.api_key", Permission: consent.ScopeMiniMaxAccountUsageAPIKey,
+		Priority: 1, BudgetGroup: "minimax.account",
+	}}
+}
+
+// The host selects the key under consent. This route has no black box recording.
+func (minimaxAdapter) Detect(context.Context) adapterTarget { return adapterTarget{} }
+func (minimaxAdapter) DiagnosticRoute() string              { return "" }
+func (minimaxAdapter) Read() *nativeReader                  { return minimaxReader }
+
+func (minimaxAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+	entry, _ := parseMiniMax(raw, now)
+	return entry
+}
 
 const miniMaxCurrentPath = "/v1/token_plan/remains"
 const miniMaxLegacyPath = "/v1/api/openplatform/coding_plan/remains"

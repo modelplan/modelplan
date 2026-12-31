@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
+import { teEdgeFixture } from '../te-edge-fixture.mjs';
 
 const tools = [
   { id: 'codex', name: 'Codex', plan: 'Pro', status: 'reading', attached: true, routes: ['local'],
@@ -28,21 +29,26 @@ async function firstRun(page, locale = 'zh-CN', consent = 'claude', claudeLocati
   if (consent) await page.locator(`[data-first-row=${consent}] button.te-first-open`).click();
 }
 
-async function quota(page, form, detected = true, locale = 'zh-CN', managed = true) {
-  await page.setViewportSize(form === 'glance' ? { width: 352, height: 396 } : { width: 580, height: 528 });
+async function openDeck(page, data, locale, managed = true, range = shell.range) {
+  await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(new Date('2026-11-04T12:00:00Z'));
-  await page.goto('/?skin=te&pageId=' + pageId + '&form=' + form);
-  const data = sampleWithDetails();
-  data.projection.rows = [];
-  data.subscriptions = [];
-  data.details = null;
+  await page.goto('/?skin=te&pageId=' + pageId);
   const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
-  expect(await receive('load', { appearance: { ...appearance, locale, reduceMotion: true }, shell })).toBe(true);
+  expect(await receive('load', { appearance: { ...appearance, locale, reduceMotion: true }, shell: { ...shell, range } })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await receive('display', { data })).toBe(true);
   // The Mac app sends its own subscription list; without one, detected tools are listed as waiting rows.
   if (managed) expect(await receive('seen', { ids: [] })).toBe(true);
+  return receive;
+}
+
+async function quota(page, detected = true, locale = 'zh-CN', managed = true) {
+  const data = sampleWithDetails();
+  data.projection.rows = [];
+  data.subscriptions = [];
+  data.details = null;
+  const receive = await openDeck(page, data, locale, managed);
   if (detected === 'history') {
     expect(await receive('detected', { tools: [{ id: 'antigravity', name: 'Antigravity', detected: true, historyConsentPending: true }] })).toBe(true);
     return;
@@ -52,51 +58,44 @@ async function quota(page, form, detected = true, locale = 'zh-CN', managed = tr
   return receive;
 }
 
-test('P2-44 B empty 1 places a 48 pt first row and 18 pt action under the title in both forms', async ({ page }) => {
-  // The Glance glass sits at y 52 since main's two-column Glance; the row keeps its place inside it.
+test('P2-44 B empty 1 places a 48 pt first row and 18 pt action under the title', async ({ page }) => {
   // A tool that waits for quota consent is listed as a waiting row (#2086, consent-first-run); this block is for a history-only one.
-  for (const [form, y, state, key] of [['glance', 89, 'history', '接入 Antigravity ⏎'], ['deck', 96, 'history', '接入 Antigravity ⏎']]) {
-    await quota(page, form, state);
-    const intro = page.locator('.te-empty-intro');
-    await expect(intro).toBeVisible();
-    const row = await intro.boundingBox();
-    const button = await page.getByRole('button', { name: key }).boundingBox();
-    expect(row.y).toBeCloseTo(y, -1);
-    expect(row.height).toBe(48);
-    expect(button.y - row.y - row.height).toBe(4);
-    expect(button.height).toBe(18);
-  }
+  await quota(page, 'history');
+  const intro = page.locator('.te-empty-intro');
+  await expect(intro).toBeVisible();
+  const row = await intro.boundingBox();
+  const button = await page.getByRole('button', { name: '接入 Antigravity ⏎' }).boundingBox();
+  expect(row.y).toBeCloseTo(96, -1);
+  expect(row.height).toBe(48);
+  expect(button.y - row.y - row.height).toBe(4);
+  expect(button.height).toBe(18);
 });
 
-test('P2-44 B empty 2 keeps only the left title in both headers', async ({ page }) => {
-  for (const [form, state] of [['glance', 'history'], ['deck', 'history']]) {
-    await quota(page, form, state);
-    const title = page.locator('.te-screen-title');
-    await expect(title).toHaveText('额度');
-    expect(await title.evaluate(node => getComputedStyle(node, '::before').content)).toBe('none');
-    await expect(page.locator('.te-quota-home-labels')).toHaveCount(0);
-    // The title starts on the same left edge as the block under it.
-    const left = async locator => (await locator.boundingBox()).x;
-    expect(await left(title.locator('b')), form).toBe(await left(page.locator('.te-empty-intro h2')));
-  }
+test('P2-44 B empty 2 keeps only the left title in the header', async ({ page }) => {
+  await quota(page, 'history');
+  const title = page.locator('.te-screen-title');
+  await expect(title).toHaveText('额度');
+  expect(await title.evaluate(node => getComputedStyle(node, '::before').content)).toBe('none');
+  await expect(page.locator('.te-quota-home-labels')).toHaveCount(0);
+  // The title starts on the same left edge as the block under it.
+  const left = async locator => (await locator.boundingBox()).x;
+  expect(await left(title.locator('b'))).toBe(await left(page.locator('.te-empty-intro h2')));
 });
 
 test('P2-44 B empty 3 names detected tools in both languages', async ({ page }) => {
-  await quota(page, 'glance', 'history');
+  await quota(page, 'history');
   await expect(page.getByText('本机找到 Antigravity', { exact: true })).toBeVisible();
-  await quota(page, 'glance', 'history', 'en');
+  await quota(page, 'history', 'en');
   await expect(page.getByText('Found on this Mac: Antigravity', { exact: true })).toBeVisible();
-  // Tools that wait for quota consent are named as waiting rows in both forms (#2086, consent-first-run).
-  for (const form of ['glance', 'deck']) {
-    await quota(page, form, true, 'en');
-    await expect(page.locator('.te-top .te-first-row button')).toHaveText(['Codex', 'Claude Code']);
-    await expect(page.locator('.te-empty-state')).toHaveCount(0);
-  }
+  // Tools that wait for quota consent are named as waiting rows (#2086, consent-first-run).
+  await quota(page, true, 'en');
+  await expect(page.locator('.te-top .te-first-row button')).toHaveText(['Codex', 'Claude Code']);
+  await expect(page.locator('.te-empty-state')).toHaveCount(0);
 });
 
 // The host sends history-only waiting for one tool (first-run-detection.ts), so the block has one connect key.
 test('P2-44 B empty 4 marks the first action and places management on a separate row', async ({ page }) => {
-  await quota(page, 'glance', 'history');
+  await quota(page, 'history');
   const primary = page.getByRole('button', { name: '接入 Antigravity ⏎' });
   await expect(primary).toBeVisible();
   const [first, note, manage] = await Promise.all([
@@ -108,7 +107,7 @@ test('P2-44 B empty 4 marks the first action and places management on a separate
 });
 
 test('P2-44 B empty 5 puts the white monospace command below the hint and separator', async ({ page }) => {
-  await quota(page, 'glance', 'history');
+  await quota(page, 'history');
   const hint = page.getByText('读不到、找不到工具？在终端里运行');
   const command = page.locator('.te-empty-state code');
   await expect(hint).toBeVisible();
@@ -122,8 +121,8 @@ test('P2-44 B empty 5 puts the white monospace command below the hint and separa
 });
 
 test('P2-44 B empty 6 renders the frozen E2 routes and primary action', async ({ page }) => {
-  await quota(page, 'glance', false);
-  for (const text of ['这台 Mac 上没有找到能读的工具', '本机读取 Claude Code、Codex、Cursor、GitHub Copilot、Gemini CLI、Grok Build、Kimi Code、ZCode / GLM、OpenCode Go、Kiro、Antigravity',
+  await quota(page, false);
+  for (const text of ['本机没找到支持的工具', '本机读取 Claude Code、Codex、Cursor、GitHub Copilot、Gemini CLI、Grok Build、Kimi Code、ZCode / GLM、OpenCode Go、Kiro、Antigravity',
     'API 密钥 Kimi Code、ZCode / GLM、OpenCode Go、MiniMax、DeepSeek API', '装了却没找到？在终端里运行']) await expect(page.getByText(text, { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '接入… ⏎' })).toBeVisible();
 });
@@ -178,38 +177,147 @@ test('P2-44 B first run 6 fits the English settings action in the button', async
   expect(await button.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
 });
 
-for (const [locale, waiting] of [['zh-CN', '找到登录 · 等你同意'], ['en', 'Sign-in found · waiting for consent']]) {
-  test(`P2-44 each Glance row waiting for consent is one line over the full row (${locale})`, async ({ page }) => {
-    const receive = await quota(page, 'glance', true, locale, false);
-    // A known reading place, an unknown one, and the longest tool name.
-    expect(await receive('detected', { tools: [
-      { id: 'codex', name: 'Codex', detected: true, quotaSources: ['runtime'] },
-      { id: 'claude', name: 'Claude Code', detected: true },
-      { id: 'copilot', name: 'GitHub Copilot', detected: true, quotaLocations: ['saved-login'] },
-    ] })).toBe(true);
-    const rows = page.locator('.te-top .te-first-row');
-    await expect(rows).toHaveCount(3);
-    await page.evaluate(() => document.fonts.ready);
-    for (const row of await rows.all()) {
-      await expect(row.locator(':scope > span:last-child')).toHaveText(waiting);
-      const drawn = await row.evaluate(node => {
-        const name = node.querySelector('button'), status = node.querySelector(':scope > span:last-child');
-        const range = document.createRange();
-        range.selectNodeContents(status);
-        const lines = new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size;
-        const [row, title, text, box] = [node, name, range, status].map(part => part.getBoundingClientRect());
-        return { lines, sameLine: text.top < title.bottom && title.top < text.bottom,
-          clipped: status.scrollWidth - status.clientWidth, spare: Math.abs(row.right - box.right) };
-      });
-      expect(drawn).toEqual({ lines: 1, sameLine: true, clipped: 0, spare: 0 });
-    }
+test('Usage shows local counts without a subscription', async ({ page }) => {
+  await openDeck(page, teEdgeFixture('local-counts-unsubscribed'), 'en', true, 'today');
+  await page.keyboard.press('Meta+2');
+  const row = page.locator('.te-usage-row');
+  await expect(row.locator('[data-role=reading-number]')).toHaveText('412.6K');
+});
+
+test('Where explains why local counts are unassigned without a subscription', async ({ page }) => {
+  await openDeck(page, teEdgeFixture('local-counts-unsubscribed'), 'en');
+  await page.keyboard.press('Meta+3');
+  await expect(page.getByText('Local counts cannot be linked to an account’s sessions (unattributed).')).toBeVisible();
+});
+
+const readersOffText = { en: 'Tool readers are disabled', zh: '工具读取器已停用' };
+for (const [locale, hidden, connected, action, today, empty, unassigned] of [
+  ['en', 'All subscriptions are hidden', 'No quota to show', 'Subscriptions',
+    'Nothing recorded today yet', 'No figures to total yet', 'Local counts cannot be linked to an account’s sessions (unattributed).'],
+  ['zh-CN', '订阅已全部隐藏', '没有额度可以显示', '订阅管理',
+    '还没有今天的记录', '还没有能加总的数据', '本地计数无法归到账号的会话。'],
+]) {
+  for (const [state, message] of [['hidden', hidden], ['readers off', readersOffText[locale === 'en' ? 'en' : 'zh']], ['connected', connected]]) {
+    test(`#3635 local counts preserve the ${state} message and action on both pages (${locale})`, async ({ page }) => {
+      const data = teEdgeFixture('local-counts-unsubscribed');
+      const [tool] = data.projection.rows;
+      const quotaData = sampleWithDetails();
+      const [connectedTool] = quotaData.projection.rows;
+      if (state === 'connected') {
+        data.projection.rows.push({ ...connectedTool, accounts: [] });
+      }
+      if (state === 'hidden') {
+        data.projection.rows.push(connectedTool);
+        data.subscriptions = quotaData.subscriptions;
+      }
+      const receive = await openDeck(page, data, locale);
+      if (state === 'hidden') {
+        const hiddenMembers = [tool.id, ...data.subscriptions.map(sub => sub.subscriptionRef)];
+        expect(await receive('appearance', { ...appearance, locale, hiddenMembers })).toBe(true);
+      }
+      if (state === 'readers off') expect(await receive('shell', { ...shell, readersOffText })).toBe(true);
+      const lower = page.locator('[data-role=te-screen] > .te-lower');
+      for (const key of ['Meta+2', 'Meta+3']) {
+        await page.keyboard.press(key);
+        await expect(lower.locator('h2')).toHaveText(message);
+        await expect(lower.getByRole('button', { name: action, exact: true })).toBeVisible();
+      }
+    });
+  }
+
+  test(`#3635 Alerts keep the retained Usage date visible (${locale})`, async ({ page }) => {
+    await openDeck(page, teEdgeFixture('local-counts-unsubscribed', '2026-11-01T12:00:00Z'), locale, true, '7d');
+    await page.keyboard.press('Meta+2');
+    await expect(page.locator('.te-usage-row [data-role=reading-number]')).toHaveText('1.7M');
+    const date = locale === 'en' ? 'As of Nov 1' : '截至 11月1日';
+    await expect(page.getByText(date, { exact: true })).toBeVisible();
+    await page.keyboard.press('l');
+    await expect(page.locator('[data-role=te-reminder-list]')).toBeVisible();
+    await expect(page.locator('.te-top').getByText(date, { exact: true })).toBeVisible();
+  });
+
+  test(`#3635 Alerts keep the retained Usage date visible beside subscription rows (${locale})`, async ({ page }) => {
+    await openDeck(page, teEdgeFixture('local-counts', '2026-11-01T12:00:00Z'), locale, true, '7d');
+    await page.keyboard.press('Meta+2');
+    const date = locale === 'en' ? 'As of Nov 1' : '截至 11月1日';
+    await expect(page.locator('.te-lower').getByText(date, { exact: true })).toBeVisible();
+    await page.keyboard.press('l');
+    await expect(page.locator('[data-role=te-reminder-list]')).toBeVisible();
+    await expect(page.locator('.te-top').getByText(date, { exact: true })).toBeVisible();
+  });
+
+  test(`#3635 empty Usage messages start as far below the rule as Where (${locale})`, async ({ page }) => {
+    const receive = await openDeck(page, teEdgeFixture('unsubscribed-nothing-today'), locale, true, 'today');
+    const top = page.locator('.te-top');
+    const gap = async text => {
+      const line = top.getByText(text, { exact: true });
+      await expect(line).toBeVisible();
+      const rule = await top.locator('.te-screen-title').boundingBox();
+      return (await line.boundingBox()).y - rule.y - rule.height;
+    };
+    await page.keyboard.press('Meta+3');
+    const where = await gap(today);
+    await page.keyboard.press('Meta+2');
+    expect(await gap(today)).toBeCloseTo(where, 0);
+    expect(await receive('display', { data: teEdgeFixture('unsubscribed-unattributed-only') })).toBe(true);
+    expect(await receive('shell', { ...shell, range: '7d' })).toBe(true);
+    expect(await gap(empty)).toBeCloseTo(where, 0);
+  });
+
+  test(`#3635 unassigned sessions add up to the named tool's Usage total (${locale})`, async ({ page }) => {
+    await openDeck(page, teEdgeFixture('unsubscribed-unassigned'), locale, true, '7d');
+    await page.keyboard.press('Meta+2');
+    const row = page.locator('.te-usage-row');
+    await expect(row.locator('[data-role=reading-number]')).toHaveText('12K');
+    await expect(page.locator('.te-usage-chart h2')).toContainText('12K');
+    await expect(page.locator('[data-role=te-usage-unbound]')).toBeVisible();
+    await expect(row.locator('.te-usage-name')).toHaveText('Qwen');
+    await page.keyboard.press('Meta+3');
+    await expect(page.locator('.te-where-session [data-role=reading-number]')).toHaveText(['8K', '4K']);
+    await expect(page.locator('.te-where-tool')).toHaveText(['Qwen', 'Qwen']);
+    await expect(page.locator('.te-where-sessions')).toContainText(locale === 'en' ? '2 sessions without an account' : '没对上账号 · 2 个会话');
+    await expect(page.locator('.te-where-projects strong')).toHaveText('12K');
+  });
+
+  test(`#3635 earlier counts give both pages a Today message (${locale})`, async ({ page }) => {
+    const data = teEdgeFixture('unsubscribed-nothing-today');
+    const receive = await openDeck(page, data, locale, true, 'today');
+    const checkToday = async () => {
+      for (const key of ['Meta+2', 'Meta+3']) {
+        await page.keyboard.press(key);
+        await expect(page.locator('.te-top').getByText(today, { exact: true })).toBeVisible();
+        await expect(page.locator('.te-empty-state, .te-usage-labels, .te-where-labels')).toHaveCount(0);
+      }
+    };
+    await checkToday();
+    expect(await receive('display', { data: teEdgeFixture('local-counts-unsubscribed', '2026-11-03T12:00:00Z') })).toBe(true);
+    await checkToday();
+    expect(await receive('shell', { ...shell, range: '7d' })).toBe(true);
+    await page.keyboard.press('Meta+2');
+    await expect(page.locator('.te-usage-row [data-role=reading-number]')).toHaveText('1.7M');
+  });
+
+  test(`#3635 unassigned history without a count leaves no empty Usage columns (${locale})`, async ({ page }) => {
+    const data = teEdgeFixture('unsubscribed-unattributed-only');
+    await openDeck(page, data, locale);
+    await page.keyboard.press('Meta+2');
+    await expect(page.getByText(empty, { exact: true })).toBeVisible();
+    await expect(page.locator('.te-usage-labels, .te-usage-row')).toHaveCount(0);
+  });
+
+  test(`#3635 counts alone show the Where notice without session columns (${locale})`, async ({ page }) => {
+    await openDeck(page, teEdgeFixture('local-counts-unsubscribed'), locale);
+    await page.keyboard.press('Meta+3');
+    await expect(page.getByText(unassigned, { exact: true })).toBeVisible();
+    await expect(page.locator('.te-where-labels, .te-where-session')).toHaveCount(0);
+    await expect(page.locator('.te-where-projects h2')).not.toContainText('0');
   });
 }
 
 for (const [locale, pages] of [['zh-CN', ['用量', '去向']], ['en', ['Usage', 'Where']]]) {
   test(`P2-44 Usage and Where without subscriptions draw the Quota empty state and no column names (${locale})`, async ({ page }) => {
     for (const detected of ['history', false]) {
-      await quota(page, 'deck', detected, locale);
+      await quota(page, detected, locale);
       const top = page.locator('[data-role=te-screen] > .te-top');
       const lower = page.locator('[data-role=te-screen] > .te-lower');
       const block = top.locator('.te-empty-state');
@@ -230,7 +338,7 @@ for (const [locale, pages] of [['zh-CN', ['用量', '去向']], ['en', ['Usage',
 
 for (const [locale, pages, off] of [['zh-CN', ['用量', '去向'], '工具读取器已停用'], ['en', ['Usage', 'Where'], 'Tool readers are disabled']]) {
   test(`P2-44 Usage and Where without subscriptions keep their title under Alerts, a busy reader and readers off (${locale})`, async ({ page }) => {
-    const receive = await quota(page, 'deck', false, locale);
+    const receive = await quota(page, false, locale);
     const title = page.locator('[data-role=te-screen] > .te-top .te-screen-title b');
     const lower = page.locator('[data-role=te-screen] > .te-lower');
     for (const [index, name] of pages.entries()) {
@@ -256,15 +364,13 @@ test('P2-44 a history-pending tool on an empty list opens its Subscriptions row'
     window.sent = [];
     window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
   });
-  for (const form of ['deck', 'glance']) {
-    await quota(page, form, 'history', 'en');
-    const sent = () => page.evaluate(() => window.sent.filter(item => item.action === 'openSettingsRow').map(item => item.key));
-    await page.getByRole('button', { name: 'Connect Antigravity ⏎' }).click();
-    expect(await sent()).toEqual(['antigravity']);
-    await page.evaluate(() => { window.sent = []; document.activeElement?.blur(); });
-    await page.keyboard.press('Enter');
-    expect(await sent()).toEqual(['antigravity']);
-  }
+  await quota(page, 'history', 'en');
+  const sent = () => page.evaluate(() => window.sent.filter(item => item.action === 'openSettingsRow').map(item => item.key));
+  await page.getByRole('button', { name: 'Connect Antigravity ⏎' }).click();
+  expect(await sent()).toEqual(['antigravity']);
+  await page.evaluate(() => { window.sent = []; document.activeElement?.blur(); });
+  await page.keyboard.press('Enter');
+  expect(await sent()).toEqual(['antigravity']);
 });
 
 test('P2-44 "Subscriptions › Connect…" opens the general screen, not the first found tool’s row', async ({ page }) => {
@@ -273,14 +379,12 @@ test('P2-44 "Subscriptions › Connect…" opens the general screen, not the fir
     window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
   });
   const sent = () => page.evaluate(() => window.sent.filter(item => item.action?.startsWith('openSettings')).map(({ action, key }) => ({ action, key })));
-  for (const [form, state, id, name] of [['deck', 'history', 'antigravity', 'Antigravity'], ['glance', 'history', 'antigravity', 'Antigravity']]) {
-    await quota(page, form, state, 'en');
-    await page.getByRole('button', { name: 'Subscriptions › Connect…' }).click();
-    expect(await sent()).toEqual([{ action: 'openSettingsSubscriptions', key: undefined }]);
-    await page.evaluate(() => { window.sent = []; });
-    await page.getByRole('button', { name: `Connect ${name} ⏎` }).click();
-    expect(await sent()).toEqual([{ action: 'openSettingsRow', key: id }]);
-  }
+  await quota(page, 'history', 'en');
+  await page.getByRole('button', { name: 'Subscriptions › Connect…' }).click();
+  expect(await sent()).toEqual([{ action: 'openSettingsSubscriptions', key: undefined }]);
+  await page.evaluate(() => { window.sent = []; });
+  await page.getByRole('button', { name: 'Connect Antigravity ⏎' }).click();
+  expect(await sent()).toEqual([{ action: 'openSettingsRow', key: 'antigravity' }]);
 });
 
 // The host's own words for a Claude sign-in that may sit in either place (TEManagedSubscriptions.localSource).

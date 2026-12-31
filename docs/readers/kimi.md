@@ -9,6 +9,12 @@
 
 ## Data
 
+### Local history
+
+The separate local history grant covers the legacy CLI and Kimi Code session logs. The reader uses an absolute `KIMI_CODE_HOME` for the Code store when configured. The existing `KIMI_DATA_DIR` list takes precedence over both default stores. Migrated copies pair one for one by second and token counts, preferring the copy with a model. [Pulse store discovery](https://github.com/qunqin24/Pulse/blob/bdbd4ca0/Sources/Pulse/Usage/SpendAgent.swift#L448-L452) and [request pairing](https://github.com/qunqin24/Pulse/blob/bdbd4ca0/Sources/Pulse/Usage/KimiCLIStore.swift#L66-L70)
+
+Missing additive counters contribute zero. Invalid counts discard the turn. Overflow in a turn or the combined history marks coverage partial and the reader continues with later turns. A recorded legacy total can leave output unknown. The Pulse fixtures exercise both stores, invalid counts and overflow in `kimi_reference_test.go`. [Pulse validation](https://github.com/qunqin24/Pulse/blob/0a220151/Sources/Pulse/Usage/KimiCLIStore.swift#L160-L197)
+
 Supported legacy usage/limit counters and explicit five-hour, seven-day, monthly and other duration/ratio windows. Preserve provided reset times, native counts and duration labels; do not invent request units, a model, MCP quota, cash balance or unlimited entitlement.
 
 - [CodexBar@ee890b5f](https://github.com/steipete/CodexBar/blob/ee890b5f392e70d6e20162d3e95cf9f1be265b60/Sources/CodexBarCore/Providers/Kimi/KimiUsageFetcher.swift): Supports key, saved-login/device and optional web paths. Usage/schema and credential layout are compared; custom-host/web/session/refresh behaviors are not adopted.
@@ -27,6 +33,7 @@ Supported legacy usage/limit counters and explicit five-hour, seven-day, monthly
 ## Incidents and pitfalls
 
 The reference links above are source-reported behavior/pitfalls, not new incidents observed with a real account by this card.
+- [CodexBar@0b23a3d6c](https://github.com/steipete/CodexBar/blob/0b23a3d6c0a551a9a08caf9f33e806d89f9377a4/Sources/CodexBarCore/Providers/Kimi/KimiAPIError.swift#L39-L44) classifies expired Code credentials as authentication failures. ModelPlan reports `login_expired` when the saved expiry or the token expiry falls inside the one-minute safety margin. `TestKimiChangedInvalidBindingNeverInheritsQuota` checks both paths without sending a request.
 - A login file does not establish international issuing region; guessed host switching could expose a credential. → fixture [TestKimiLoginUnsupportedModesMakeNoRequests](https://github.com/modelplan/modelplan/blob/670fe9e7f9c2ac44ec64ac22e647b3baac73f11e/cli/internal/quota/kimi_login_test.go) (`TestKimiLoginUnsupportedModesMakeNoRequests`).
 - Changed expired/unsupported credentials or a missing device ID must not inherit old quota. → fixture [TestKimiChangedInvalidBindingNeverInheritsQuota](https://github.com/modelplan/modelplan/blob/670fe9e7f9c2ac44ec64ac22e647b3baac73f11e/cli/internal/quota/kimi_review_test.go) (`TestKimiChangedInvalidBindingNeverInheritsQuota`).
 - Other durations and overlapping monthly counters must not be mislabelled or added twice. → fixture [TestKimiOtherDurationRetainsLabel](https://github.com/modelplan/modelplan/blob/670fe9e7f9c2ac44ec64ac22e647b3baac73f11e/cli/internal/quota/kimi_login_test.go) (`TestKimiOtherDurationRetainsLabel`).
@@ -36,6 +43,7 @@ The reference links above are source-reported behavior/pitfalls, not new inciden
 - Chosen path and tier: Key route: H/K, standard key; explicitly configured ModelPlan keys keep enabled behavior, an environment-only key is offered unchecked. Login route: L→H/O, standard, not pre-selected; Automatic consent only. A blocked new login grant does not fall back to the legacy key route.
 - Why: The fixed usage endpoint returns coding-plan windows. Separate scopes preserve the distinction between an explicitly supplied plan key and another tool’s saved login/device identity.
 - Licence: Independent Go adapter. CodexBar MIT and Pulse Apache-2.0 are schema/behavior comparisons, with no code or upstream account fixture copied by this card.
+- [CodexBar@0b23a3d6c](https://github.com/steipete/CodexBar/blob/0b23a3d6c0a551a9a08caf9f33e806d89f9377a4/Sources/CodexBarCore/Providers/Kimi/KimiAPIError.swift#L39-L44) classifies expired Code credentials as authentication failures. ModelPlan reports `login_expired` when the saved expiry or the token expiry falls inside the one-minute safety margin. `TestKimiChangedInvalidBindingNeverInheritsQuota` checks both paths without sending a request.
 - Rejected paths and their red lines are listed in Candidate paths. No W/web scraping, automatic source waterfall or catalogue-driven authority expansion is admitted.
 
 ### Fixed request set

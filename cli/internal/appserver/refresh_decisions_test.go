@@ -8,6 +8,16 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 )
 
+func TestKimiKeyRefreshDecision(t *testing.T) {
+	var ring refreshDecisionRing
+	now := time.Now()
+	ring.add(now, consent.ScopeKimiAccountUsageAPIKey, refreshSucceeded, refreshCompleted)
+	got := ring.snapshot(now)
+	if len(got) != 1 || got[0].Scope != consent.ScopeKimiAccountUsageAPIKey || got[0].Outcome != refreshSucceeded {
+		t.Fatalf("Kimi key refresh diagnostics: %+v", got)
+	}
+}
+
 func TestRefreshDecisionRingBoundsCodesAndLifetime(t *testing.T) {
 	var ring refreshDecisionRing
 	now := time.Unix(1700000000, 0)

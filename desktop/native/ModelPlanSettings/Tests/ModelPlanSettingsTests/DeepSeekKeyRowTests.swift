@@ -24,7 +24,17 @@ import XCTest
 
     func testAMissingRefusedOrUnreadableKeyOffersTheKeyField() {
         for code in ["key_missing", "saved_key_refused", "keychain_not_found"] {
-            XCTAssertEqual(ReaderCauseTable.rowEntry(code: code, tool: "deepseek", keyEntryAvailable: true)?.target, .addKey, code)
+            XCTAssertEqual(ReaderRowFix.entry(code: code, tool: "deepseek", keyEntryAvailable: true)?.target, .addKey, code)
+        }
+    }
+
+    /// #4292: two keys wait, so the row's button takes them away instead of asking for one more or for a retry.
+    func testAnUnconfirmedSaveOffersToRemoveTheKeys() {
+        for tool in ["zai", "deepseek", "opencodego"] {
+            let fix = ReaderRowFix.entry(code: "key_save_unconfirmed", tool: tool, keyEntryAvailable: true)
+            XCTAssertEqual(fix?.target, .addKey, tool)
+            XCTAssertEqual(fix?.action, SettingsText("Remove saved keys…", "移除已存密钥…"), tool)
+            XCTAssertEqual(ReaderRowFix.entry(code: "key_save_unconfirmed", tool: tool, keyEntryAvailable: false)?.target, .openSettings, tool)
         }
     }
 

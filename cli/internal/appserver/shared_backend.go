@@ -81,6 +81,7 @@ func (b *SharedBackend) now() time.Time {
 }
 
 type SharedBackend struct {
+	scheduler     atomic.Pointer[RefreshScheduler]
 	quotaHolds    rows.QuotaWindowHolds
 	widgetRefills widgetRefills
 	activityMu    sync.Mutex
@@ -154,7 +155,8 @@ func NewSharedBackend(config SharedConfig) (*SharedBackend, error) {
 	return b, nil
 }
 func (b *SharedBackend) Capabilities() []string {
-	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitLocalCountsV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1, CapabilityCockpitPublicationStateV1, CapabilityCockpitVisibleScopeV1, CapabilityAPIAccountsV1, CapabilityWindowDeadlinesV1, CapabilityQuotaDisplayV1, CapabilityWidgetRefillV1, CapabilityWindowExpiryV1, CapabilityLocalUsageV1, CapabilityLastCauseV1, CapabilityCredentialRecoveryV1, CapabilityPartialGrantV1}
+	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitDisplayCoverageV1, CapabilityCockpitLocalCountsV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1, CapabilityCockpitPublicationStateV1, CapabilityCockpitVisibleScopeV1, CapabilityAPIAccountsV1, CapabilityWindowDeadlinesV1, CapabilityQuotaDisplayV1, CapabilityWidgetRefillV1, CapabilityWindowExpiryV1, CapabilityLocalUsageV1, CapabilityLastCauseV1, CapabilityCredentialRecoveryV1, CapabilityPartialGrantV1, CapabilityKeySaveUnconfirmedV1}
+	caps = append(caps, CapabilityCauseFactsV1, CapabilityDisplayMessagesV1, CapabilityDisplayEventsV1)
 	if b.config.ResetPublication != nil {
 		caps = append(caps, CapabilityResetEvents, CapabilityResetEventLinksV1, CapabilityResetArrivalsV1)
 	}
@@ -321,6 +323,9 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 	}
 	var report quota.Report
 	if !changed && admission.Mode() != consent.Off {
+		if scheduler := b.scheduler.Load(); scheduler != nil {
+			p.ProjectionHidden = scheduler.HiddenMember
+		}
 		quota.AppendManagedRows(&in, p)
 		report = quota.ReadPermitted(p, in.Now)
 		in.Established = report.Established
@@ -559,7 +564,12 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 				row.LocalUsage = localusage.UsageState(p.Cache, row.ID, scopes, admission, in.Now)
 			}
 		}
-		perf := b.perfMemo.Read(p.Cache, admission, in.Now)
+		perf, saved := b.perfMemo.ReadWithHistory(p.Cache, admission, in.Now)
+		counts := localusage.SavedUsage(p.Cache, admission)
+		for i := range facts.Scopes {
+			scope := &facts.Scopes[i]
+			scope.HistoryKept = saved[scope.Scope] || counts[scope.Scope]
+		}
 		if perf.OK && !perf.Ledger.Since.IsZero() {
 			attachAccountToday(&projection, report.Accounts, perf)
 			todayDeadline = nextAccountTodayDeadline(report.Accounts, perf, in.Now)
@@ -582,7 +592,11 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 	// otherwise identical backend view look changed to rows subscribers.
 	report.EvaluatedAt = time.Time{}
 	facts.FirstRunUsage = firstRunUsage(facts.Scopes)
-	return View{Publication: published, PublicationState: publicationStatus, QuotaReport: report, PublicModels: publicModels, PublicCheckedAt: publicCheckedAt, PublicSpeedTiers: publicSpeedTiers, PublicMultipliers: publicMultipliers, Stamp: stampOf(admission.Fence()), Projection: projection, ActivityObserved: b.config.Activity != nil, ResetEvents: resetEvents, DroppedResetConfirmations: droppedResetConfirmations, Consent: facts, Scopes: scopes, Diagnostics: diagnostics, Health: health, accountTodayDeadline: todayDeadline, quotaProjectedAt: in.Now}
+	var unreadCache string
+	if !b.config.ReadOnly {
+		unreadCache = p.Cache
+	}
+	return View{unreadCache: unreadCache, Publication: published, PublicationState: publicationStatus, QuotaReport: report, PublicModels: publicModels, PublicCheckedAt: publicCheckedAt, PublicSpeedTiers: publicSpeedTiers, PublicMultipliers: publicMultipliers, Stamp: stampOf(admission.Fence()), Projection: projection, ActivityObserved: b.config.Activity != nil, ResetEvents: resetEvents, DroppedResetConfirmations: droppedResetConfirmations, Consent: facts, Scopes: scopes, Diagnostics: diagnostics, Health: health, accountTodayDeadline: todayDeadline, quotaProjectedAt: in.Now}
 }
 
 func (b *SharedBackend) paths(admission consent.Admission) quota.Paths {
@@ -625,7 +639,7 @@ func (b *SharedBackend) grant(ctx context.Context, p wire.ConsentGrantParams, cl
 			tools[tool.ProviderID] = tool
 		}
 	}
-	grant := consent.Grant{RequestID: p.RequestID, ExpectStoreEpoch: p.ExpectStoreEpoch, ExpectGeneration: p.ExpectGeneration, ConsentTextVersion: p.TextVersion, Allow: p.Allow, Deny: p.Deny, Forget: p.Forget, Keychain: keychain, Partial: p.Partial}
+	grant := consent.Grant{RequestID: p.RequestID, ExpectStoreEpoch: p.ExpectStoreEpoch, ExpectGeneration: p.ExpectGeneration, ConsentTextVersion: p.TextVersion, Allow: p.Allow, Deny: p.Deny, Forget: p.Forget, StopHistory: p.StopHistory, Keychain: keychain, Partial: p.Partial}
 	receipt, err := consent.ApplyGrant(consent.Path(), grant, consent.GrantHooks{Admit: func(definition consent.ScopeDefinition) (consent.Record, error) {
 		tool, ok := tools[definition.Tool]
 		if !ok {
@@ -642,6 +656,9 @@ func (b *SharedBackend) grant(ctx context.Context, p wire.ConsentGrantParams, cl
 			_, record.KeyEnv, _ = quota.NativeReader(definition.Tool)
 			if record.KeyEnv == "" {
 				return consent.Record{}, errors.New("reader_unavailable")
+			}
+			if definition.ID == consent.ScopeKimiAccountUsageAPIKey {
+				record.KeyEnv = quota.KimiKeyEnv()
 			}
 			// D90: saving a manual GLM key allows this scope too. Where ZCode's own provider file is the detected
 			// source, the record must not name an environment key: that would count as a chosen source and switch ZCode's

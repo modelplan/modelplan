@@ -23,6 +23,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -30,7 +31,9 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/historysource"
 	"github.com/modelplan/modelplan/cli/internal/profile"
+	"github.com/modelplan/modelplan/cli/internal/providerdesc"
 )
 
 // Kind is the stable name of a place.
@@ -77,26 +80,145 @@ var (
 // (LegacyAppNotice.swift). Both apps share the settings folder.
 var BundleIDs = []string{"ai.modelplan.app", "org.modelplan.community.swift.scaffold"}
 
-// cacheEntries are the names ModelPlan's clients write at the top of the store folder; a trailing
-// or leading * matches the temporary files of an interrupted write.
-var cacheEntries = []string{"state.json", "objects", "releases", "sync.lock", "detected-tools.json", "observed",
-	"codexbar", "read-schedule", "first-read", "diagnostics", "reader-keys-v1.json", ".tmp-*", ".keys-*", "state.json.tmp-*"}
-
-func knownCacheEntry(name string) bool {
-	return slices.ContainsFunc(cacheEntries, func(p string) bool { ok, _ := filepath.Match(p, name); return ok })
+// Only these directories can contain ModelPlan data. A file name never admits a subtree.
+var cacheDirs = []string{"objects", "releases", "diagnostics", "first-read", "read-schedule", "codexbar", "observed"}
+var cacheFiles = []string{
+	"state.json", "sync.lock", "detected-tools.json", "reader-keys-v1.json",
+	"calendar-refusal.json", "desktop-notice-marks.json",
 }
 
-// keptLock: name is one of consent's lock files in the settings folder. They carry no settings, and
-// every client finds them by path: removing one lets a client that has it open and a client that
-// recreates it hold "the" lock at the same time (consent/lock_unix.go). So a reset leaves them. Only
-// a plain file is such a lock; a link with its name is unlinked like any other.
-func keptLock(dir, name string) bool {
-	base := filepath.Base(consent.Path())
-	if name != base+".lock" && name != base+".readers.lock" {
+// Go uses os.CreateTemp. The Codex disk adapter appends a UUID to the destination.
+var rootTemp = regexp.MustCompile(`^\.(tmp|keys|detected-tools|desktop-notices)-[0-9]+$`)
+var nodeTemp = regexp.MustCompile(`\.tmp-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
+func knownCacheEntry(name string) bool {
+	return slices.Contains(cacheDirs, name) || slices.Contains(cacheFiles, name) ||
+		rootTemp.MatchString(name) || nodeTemp.ReplaceAllString(name, "") == "state.json"
+}
+
+// Publication IDs and hashes have the shapes checked by publication/sync.go.
+// Interrupted atomic writes leave a decimal suffix from os.CreateTemp.
+var (
+	publicationDir = regexp.MustCompile(`^releases/[0-9a-f]{24}$`)
+	objectFile     = regexp.MustCompile(`^[0-9a-f]{64}\.json$`)
+	helperDir      = regexp.MustCompile(`^codexbar/([0-9]+\.[0-9]+\.[0-9]+|\.fetch-[0-9]+)$`)
+	temporaryFile  = regexp.MustCompile(`^\.tmp-[0-9]+$`)
+	cacheTools     = providerdesc.All().Providers
+)
+
+var observedFiles = []string{
+	"cycles-feeds.json", "pace-feeds.json",
+	// Older builds left marker files before the switch to persistent flock files.
+	"native.lock", "codexbar.lock", "codex-account.lock", "subscriptions.lock",
+	"pace.lock", "cycles.lock", "speed.lock", "perf.lock",
+	"pace-warning.lock", "effort-suggestion.lock", "advice-save-error.lock",
+	"deepseek-baseline.json",
+	"cycles.json", "pace.json", "pace-warning.json", "effort-suggestion.json", "advice.json", "advice-save-error.json",
+	"speed.json", "perf.json", "imported.json", "daily-long.json", "cleared.json", "accounting.json.gz", "import-subagents.json.gz",
+	"project-key", "project-worktrees.json", "project-roots.json", "manual-key-generations.json",
+	"native.json", "codexbar.json", "codex-account.json", "codex-cli.json", "claude-code.json", "subscriptions.json",
+	"manual-key-providers.json", "reminder-reads.json",
+	"observe-decisions.json", "zcode-login.json", "zcode-provider-keyless.json", "zai-deferred.json",
+	"zai-refused-keys.json", "x-subscription-attempt.json", "amp-v1.json", "antigravity-v1.json",
+	"copilot-v1.json", "kimi-attempt-v1.json", "zai-config-v1.json", "qwen-usage-gate-v1.json",
+	"amp.lock", "antigravity.lock", "copilot.lock", "zai.lock", "qwen-usage.lock", "blackbox.lock",
+	"native.lock.flock", "codexbar.lock.flock", "codex-account.lock.flock", "subscriptions.lock.flock",
+	"pace.lock.flock", "cycles.lock.flock", "speed.flock",
+	"qwen-usage.lock.flock", "history-opencode.lock.flock",
+}
+
+var observedVariable = regexp.MustCompile(`^(qwen-usage-v1-[0-9a-f]{64}\.json|\.(tmp|cycles|speed|advice|advice-error|history|qwen-usage|keys)-[0-9]+)$`)
+var blackboxFile = regexp.MustCompile(`^(enabled|last\.json|daily-health\.json|rounds-[0-9]{8}\.jsonl|preview-[0-9a-f]{16}\.json|\.tmp-[0-9]+)$`)
+var diagnosticsTemp = regexp.MustCompile(`^\.tmp-observe-[0-9]+$`)
+var keychainTemp = regexp.MustCompile(`^\.keychain-state-[0-9]+$`)
+
+func knownCachePath(path string, mode fs.FileMode) bool {
+	path = filepath.ToSlash(path)
+	if mode.IsDir() {
+		switch path {
+		case "observed/readers", "observed/reader-attempts", "observed/keychain", "observed/blackbox":
+			return true
+		}
+		return slices.Contains(cacheDirs, path) || publicationDir.MatchString(path) || helperDir.MatchString(path)
+	}
+	if !mode.IsRegular() {
 		return false
 	}
-	info, err := os.Lstat(filepath.Join(dir, name))
-	return err == nil && info.Mode().IsRegular()
+	dir, name := filepath.ToSlash(filepath.Dir(path)), filepath.Base(path)
+	switch dir {
+	case ".":
+		return knownCacheEntry(name) && !slices.Contains(cacheDirs, name)
+	case "objects":
+		return objectFile.MatchString(nodeTemp.ReplaceAllString(name, "")) || temporaryFile.MatchString(name)
+	case "diagnostics":
+		return name == "observe-decisions.json" || diagnosticsTemp.MatchString(name)
+	case "codexbar":
+		return name == "fetch-result" || temporaryFile.MatchString(name)
+	case "observed/keychain":
+		return name == "claude-code.json" || name == "claude-code.json.lock" || keychainTemp.MatchString(name)
+	case "observed/blackbox":
+		return name == "ring.lock" || blackboxFile.MatchString(name)
+	case "observed":
+		// Claude's session history has a name of its own (localusage/projection.go).
+		if slices.Contains(dataLocks, name) || slices.Contains(observedFiles, name) || observedVariable.MatchString(name) || historyRecord("claude-projection", name) {
+			return true
+		}
+	case "first-read", "read-schedule", "observed/readers", "observed/reader-attempts":
+		if temporaryFile.MatchString(name) {
+			return true
+		}
+	default:
+		if publicationDir.MatchString(dir) {
+			dest := nodeTemp.ReplaceAllString(name, "")
+			return dest == "manifest.json" || objectFile.MatchString(dest) || temporaryFile.MatchString(name)
+		}
+		return helperDir.MatchString(dir) && (name == "CodexBarCLI" || name == "VERSION")
+	}
+	return knownToolFile(dir, name)
+}
+
+func knownToolFile(dir, name string) bool {
+	if dir == "observed/reader-attempts" && name == "claude-session.json" {
+		return true
+	}
+	for _, tool := range cacheTools {
+		id := tool.ID
+		switch dir {
+		case "first-read", "observed/reader-attempts":
+			if name == id+".json" {
+				return true
+			}
+		case "read-schedule":
+			if name == id+".json" || name == id+".read-before.json" {
+				return true
+			}
+		case "observed/readers":
+			if name == id+".json" || name == id+".json.lock" || name == id+".json.lock.flock" {
+				return true
+			}
+		case "observed":
+			if historyRecord(id, name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// historyRecord: the gate, lock and checkpoint of one local history reader (localusage).
+func historyRecord(tool, name string) bool {
+	if name == "history-"+tool+".lock.flock" {
+		// Qwen and OpenCode have their own lock names in observedFiles.
+		spec, ok := historysource.Lookup(tool)
+		return tool == "claude-projection" || ok && spec.Storage == "counts" && tool != "qwen"
+	}
+	hash, checkpoint := strings.CutPrefix(name, "history-v1-"+tool+"-")
+	return name == "history-"+tool+"-gate-v1.json" || name == "history-"+tool+".lock" || checkpoint && objectFile.MatchString(hash)
+}
+
+func consentLock(name string) bool {
+	base := filepath.Base(consent.Path())
+	return name == base+".lock" || name == base+".readers.lock"
 }
 
 // lockClients keeps readers and every change of a permission out while a reset removes: a consent
@@ -119,14 +241,22 @@ func lockClients() (func(), error) {
 	}
 	unlockReaders, err := consent.ReaderLockWait()
 	if err != nil {
-		return nil, err
+		return nil, lockError(consent.Path()+".readers.lock", err)
 	}
 	_, unlockConsent, err := lockFileWait(consent.Path() + ".lock")
 	if err != nil {
 		unlockReaders()
-		return nil, err
+		return nil, lockError(consent.Path()+".lock", err)
 	}
 	return func() { unlockConsent(); unlockReaders() }, nil
+}
+
+// A lock can be replaced after inspection. O_NOFOLLOW also protects the open itself.
+func lockError(path string, err error) error {
+	if errors.Is(err, syscall.ELOOP) || plain(path, func(mode fs.FileMode) bool { return mode&fs.ModeSymlink != 0 }) {
+		return fmt.Errorf("%s %w", path, ErrLink)
+	}
+	return err
 }
 
 // lockFileWait waits as long as a consent transaction does.
@@ -175,7 +305,7 @@ func places(home string) (items []Item, otherCache string, err error) {
 		}
 	}
 	items = append(items, data)
-	// The Codex plugin's launcher looks for its Node setting under $XDG_CONFIG_HOME (codex/launch.cjs).
+	// The former Codex plugin launcher stored its Node setting under $XDG_CONFIG_HOME.
 	if x := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(x) && filepath.Join(x, "modelplan") != config {
 		items = append(items, Item{Kind: NodeSetting, Path: filepath.Join(x, "modelplan", "runtime.json")})
 	}
@@ -257,7 +387,18 @@ func (i *Item) inspect() (bool, error) {
 	kept := false
 	for _, e := range entries {
 		switch {
-		case i.Kind == Settings && keptLock(i.Path, e.Name()):
+		case i.Kind == Settings && consentLock(e.Name()):
+			path := filepath.Join(i.Path, e.Name())
+			info, err := os.Lstat(path)
+			if err != nil {
+				return false, err
+			}
+			if info.Mode()&fs.ModeSymlink != 0 {
+				return false, fmt.Errorf("%s %w", path, ErrLink)
+			}
+			if !info.Mode().IsRegular() {
+				return false, fmt.Errorf("%s %w", path, ErrForeign)
+			}
 		case i.Kind == LocalData && onlyDataLocks(i.Path, e.Name()):
 			kept = true
 		case !i.shared || knownCacheEntry(e.Name()):
@@ -271,8 +412,23 @@ func (i *Item) inspect() (bool, error) {
 	}
 	for _, name := range i.Contents {
 		// WalkDir never follows a link.
-		_ = filepath.WalkDir(filepath.Join(i.Path, name), func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || i.Kind == LocalData && filepath.Dir(path) == observedDir(i.Path) && keptDataLock(filepath.Dir(path), d.Name()) {
+		err := filepath.WalkDir(filepath.Join(i.Path, name), func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				if i.shared {
+					return err
+				}
+				return nil
+			}
+			if i.shared {
+				rel, err := filepath.Rel(i.Path, path)
+				if err != nil {
+					return err
+				}
+				if !knownCachePath(rel, d.Type()) {
+					return fmt.Errorf("%s %w", path, ErrForeign)
+				}
+			}
+			if d.IsDir() || i.Kind == LocalData && filepath.Dir(path) == observedDir(i.Path) && keptDataLock(filepath.Dir(path), d.Name()) {
 				return nil
 			}
 			i.Files++
@@ -281,6 +437,9 @@ func (i *Item) inspect() (bool, error) {
 			}
 			return nil
 		})
+		if err != nil {
+			return false, err
+		}
 	}
 	return !i.shared && i.Kind != Settings && !kept || len(i.Contents) > 0, nil
 }
@@ -371,7 +530,7 @@ func (p Plan) Apply(clear clearDefaults) (removed []string, err error) {
 	settings := slices.IndexFunc(items, func(i Item) bool { return i.Kind == Settings })
 	clearSettings := func() error {
 		dir := items[settings].Path
-		return removeEntries(dir, func(name string) bool { return !keptLock(dir, name) })
+		return removeEntries(dir, func(name string) bool { return !consentLock(name) })
 	}
 	if settings >= 0 {
 		// consent.json first: without it nothing is permitted to read.

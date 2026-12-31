@@ -11,14 +11,28 @@ import ModelPlanWire
 actor S4RowsClient: EngineClient {
     nonisolated func isCurrent(_ context:EngineDeliveryContext) -> Bool { true }
     let store:EngineStore, rows:WireRowsSnapshot
-    let context=EngineDeliveryContext(sessionID:"s4-fixture",floor:.init(storeEpoch:"s4-fixture",generation:1),revision:1)
+    private var context=EngineDeliveryContext(sessionID:"s4-fixture",floor:.init(storeEpoch:"s4-fixture",generation:1),revision:1)
     var revision:UInt64=1
     init(store:EngineStore,rows:WireRowsSnapshot) { self.store=store;self.rows=rows }
     func start() async throws -> EngineDeliveryContext {
         await store.consume(.connection(.ready(context)))
         await store.consume(.context(context))
-        await store.consume(.rowsChanged(.init(envelope:try .init(sessionId:context.sessionID,storeEpoch:context.floor.storeEpoch,consentGeneration:1,data:rows),delivery:context),invalidRowCount:rows.projection.invalidRowCount))
+        await store.consume(.rowsChanged(.init(envelope:try .init(sessionId:context.sessionID,storeEpoch:context.floor.storeEpoch,consentGeneration:context.floor.generation,data:rows),delivery:context),invalidRowCount:rows.projection.invalidRowCount))
         return context
+    }
+    func restart(advanceConsent: Bool) async throws {
+        let retiring = context
+        revision += 1
+        await store.consume(.clearPrivateViews(.init(revision: revision, reason: .connectionLost,
+            previous: retiring, nextFloor: retiring.floor)))
+        try await S4QuotaJourney.require(store.snapshot.rows == nil, "connection loss must clear the rows")
+        let handshake = EngineDeliveryContext(sessionID: "s4-restarted", floor: retiring.floor, revision: revision)
+        let floor = EngineConsentFloor(storeEpoch: retiring.floor.storeEpoch,
+            generation: retiring.floor.generation + (advanceConsent ? 1 : 0))
+        revision += 1
+        await store.consume(.clearPrivateViews(.init(revision: revision, reason: .generationAdvanced,
+            previous: handshake, nextFloor: floor)))
+        context = EngineDeliveryContext(sessionID: handshake.sessionID, floor: floor, revision: revision)
     }
     func replaceRows(_ rows:WireRowsSnapshot) async throws {
         revision += 1
@@ -452,40 +466,35 @@ actor S4RowsClient: EngineClient {
         let originalProjection=captured["projection"] as! [String:Any]
         let originalRow=(originalProjection["rows"] as! [[String:Any]])[0]
         let originalAccount=(originalRow["accounts"] as! [[String:Any]])[0]
-        // macrev2-1289-4 (round 4), the shared rule (desktop/tests/shared/direct-reset-restart.json): only a window longer
-        // than 5 h whose cycle began within 60 s of the confirmation proves the reset. A 5-hour cycle restarting around the
-        // confirmation while the weekly cycle began a day earlier keeps the notice; then the weekly cycle restarts.
+        // #3494: only the engine says whether the reset has reached an account. A weekly period that started at the
+        // confirmation, without an arrival from the engine, leaves the notice where it was.
         let template=(originalAccount["windows"] as! [[String:Any]])[0]
-        func window(_ id:String,_ role:String,duration:Int,cycleStart:TimeInterval) -> [String:Any] {
-            var w=template;w.removeValue(forKey:"modelScope");w["id"]=id;w["role"]=role;w["current"]=true;w["durationSeconds"]=duration
-            w["observedAt"]=formatter.string(from:confirmationClock)
-            w["resetsAt"]=formatter.string(from:confirmationClock.addingTimeInterval(cycleStart+TimeInterval(duration)))
-            return w
-        }
-        func reading(weeklyCycleStart:TimeInterval) throws -> WireRowsSnapshot {
-            var eventRows=projection["rows"] as! [[String:Any]], eventAccounts=eventRows[0]["accounts"] as! [[String:Any]]
-            eventAccounts[0]["valueState"]="current"
-            eventAccounts[0]["windows"]=[window("five","session",duration:18000,cycleStart:-30),window("week","weekly",duration:604800,cycleStart:weeklyCycleStart)]
-            eventRows[0]["accounts"]=eventAccounts;projection["rows"]=eventRows;data["projection"]=projection
-            return try WireDecoder.decode(WireRowsSnapshot.self,from:JSONSerialization.data(withJSONObject:data))
-        }
-        try await synthetic.replaceRows(reading(weeklyCycleStart:-86400))
+        var week=template;week.removeValue(forKey:"modelScope");week["id"]="week";week["role"]="weekly";week["current"]=true
+        week["durationSeconds"]=604800;week["observedAt"]=formatter.string(from:confirmationClock)
+        week["resetsAt"]=formatter.string(from:confirmationClock.addingTimeInterval(604800))
+        var eventRows=projection["rows"] as! [[String:Any]], eventAccounts=eventRows[0]["accounts"] as! [[String:Any]]
+        eventAccounts[0]["valueState"]="current";eventAccounts[0]["windows"]=[week]
+        eventRows[0]["accounts"]=eventAccounts;projection["rows"]=eventRows;data["projection"]=projection
+        try await synthetic.replaceRows(WireDecoder.decode(WireRowsSnapshot.self,from:JSONSerialization.data(withJSONObject:data)))
         try await Task.sleep(for:.milliseconds(50))
-        guard let fiveHourOnly=entry.composition.resetSignals.first(where:{$0.id == matching.id}) else { throw Failure(description:"member missing after the 5-hour restart") }
-        try require(fiveHourOnly.reset?.status == .confirmed && DockNoticeProjection.selected(for:fiveHourOnly,at:confirmationClock) != nil,"a 5-hour cycle restarting never clears the confirmed notice")
-        let restarted=try reading(weeklyCycleStart:0)
-        try await synthetic.replaceRows(restarted)
-        // DOCK-3.7-03 / C19 (D474, macrev2-1289-4): once the current reading shows the window restarted after the
-        // confirmation, the confirmed direct reset is no longer news on any surface: the signal carries no reset (so no
-        // dot, menu notice or card block), where D166 kept the event and only flagged the restart. Wait for that reading.
-        func restartedMember() -> DockSubscriptionSignal? { entry.composition.resetSignals.first(where:{$0.id == matching.id}) }
-        func cleared() -> Bool { restartedMember()?.reset == nil && entry.noticeIndicator.notice == nil && entry.composition.menuPresentation.title.isEmpty }
+        guard let unanswered=entry.composition.resetSignals.first(where:{$0.id == matching.id}) else { throw Failure(description:"member missing before the arrival") }
+        try require(unanswered.reset?.status == .confirmed && DockNoticeProjection.selected(for:unanswered,at:confirmationClock) != nil,"a new period alone must not clear the confirmed notice")
+        // The engine's answer for this account: the dot and the menu notice clear, the card says since when.
+        var arrivedEvent=events[0]
+        arrivedEvent["arrivals"]=[["subscriptionRef":matching.id,"state":"arrived","arrivedAt":formatter.string(from:confirmationClock)]]
+        projection["resetEvents"]=[superseded,arrivedEvent];data["projection"]=projection
+        try await synthetic.replaceRows(WireDecoder.decode(WireRowsSnapshot.self,from:JSONSerialization.data(withJSONObject:data)))
+        func arrivedMember() -> DockSubscriptionSignal? { entry.composition.resetSignals.first(where:{$0.id == matching.id}) }
+        func cleared() -> Bool { arrivedMember()?.reset == nil && entry.noticeIndicator.notice == nil && entry.composition.menuPresentation.title.isEmpty }
         for _ in 0..<100 where !cleared() { try await Task.sleep(for:.milliseconds(10)) }
-        guard let restartedSignal=restartedMember() else { throw Failure(description:"restarted member missing") }
-        try require(restartedSignal.reset == nil && DockNoticeProjection.selected(for:restartedSignal,at:confirmationClock) == nil,"a current reading restarted after confirmation must clear the confirmed notice")
-        try require(entry.noticeIndicator.notice == nil && entry.composition.menuPresentation.title.isEmpty,"the restarted reading must leave no menu-bar notice")
-        let restartedCard=try entry.composition.dock.cardContent(for:matching.id)
-        try require(restartedCard?.rows.contains(where:{$0.id.hasPrefix("reset-event:"+decoded[0].id)}) != true,"the card news block must clear with the dot")
+        guard let arrivedSignal=arrivedMember() else { throw Failure(description:"arrived member missing") }
+        try require(arrivedSignal.reset == nil && DockNoticeProjection.selected(for:arrivedSignal,at:confirmationClock) == nil,"an arrived reset must clear the confirmed notice")
+        try require(entry.noticeIndicator.notice == nil && entry.composition.menuPresentation.title.isEmpty,"an arrived reset must leave no menu-bar notice")
+        let arrivedCard=try entry.composition.dock.cardContent(for:matching.id)
+        let arrivedRow=arrivedCard?.rows.first(where:{$0.id.hasPrefix("reset-event:"+decoded[0].id)})
+        try require(arrivedRow?.value.hasPrefix("Reset on this account since ") == true,"the card must say that the reset arrived on this account: \(arrivedRow?.value ?? "no row")")
+        try require(deliveries.count == 1,"an arrival after the confirmation notice must not notify again")
+        projection["resetEvents"]=[superseded,events[0]];data["projection"]=projection
         events[0].removeValue(forKey:"confirms");projection["resetEvents"]=events;data["projection"]=projection
         let unlinked=try WireDecoder.decode(WireRowsSnapshot.self,from:JSONSerialization.data(withJSONObject:data))
         try await synthetic.replaceRows(unlinked)
@@ -702,8 +711,13 @@ actor S4RowsClient: EngineClient {
         guard let input=entry.composition.presentedContent.snapshot.inputs.first,
               let card=try entry.composition.dock.cardContent(for:input.id) else { throw Failure(description:"unknown-facts member/card missing") }
         try require(card.plan.isEmpty && !card.rows.contains{$0.kind == .reserve},"unavailable plan/reserve must stay absent, not become zero or an inferred current value")
-        try require(card.rows.first(where:{$0.kind == .quota})?.value == "--","unknown quota must not become zero fuel")
-        try require(card.rows.first(where:{$0.kind == .quota})?.detail == "","unknown reset time stays blank, never invented (board-3)")
+        // card-failed-must-act-no-reading: without a reading there are no windows, bars or countdowns.
+        let lines = card.rows.map { "\($0.id): \($0.value)" }.joined(separator: "\n")
+        try require(card.rows.first?.value == "No quota reading","unknown quota must not become zero fuel\n" + lines)
+        try require(!card.rows.contains { $0.value.contains("0%") },"unknown quota must not show a percentage\n" + lines)
+        try require(card.teLegend == nil && card.teMainRowID == nil,"unknown quota must have no fuel bar")
+        try require(!card.rows.contains{$0.kind == .quota || $0.kind == .extraQuota || $0.remainingFraction != nil || $0.fillFraction != nil || $0.timeLeftFraction != nil},"unknown reset time stays blank, never invented (board-3)")
+        try require(card.rows.first(where:{$0.id == "te.basis"})?.value == "Not read yet","the card must say that the reading time is missing")
         try require(card.sourceAndAge == "Not read yet","missing reading time must not use rendering time")
         await entry.composition.stop()
     }
@@ -840,7 +854,7 @@ actor S4RowsClient: EngineClient {
                 try require(!prose.unicodeScalars.contains{(65...90).contains(Int($0.value)) || (97...122).contains(Int($0.value))},"Chinese projection must not leak raw English unit or fallback text: "+prose)
                 try require(!visible.joined().contains("观测"),"reading age must use user-facing glossary copy")
                 try require(content.snapshot.inputs.map(\.name).prefix(2) == ["合成工具","合成工具 · 2"],"duplicate member copy is numbered the same way in Chinese")
-                try require(cards.allSatisfy{$0.rows.first(where:{$0.kind == .quota})?.label == "5时"},"the short quota row must use the glossary label")
+                try require(cards.allSatisfy{$0.rows.first(where:{$0.kind == .quota})?.label == "5时额"},"the short quota row must use the glossary label")
             } else {
                 try require(!visible.joined().unicodeScalars.contains{(0x3400...0x9FFF).contains(Int($0.value))},"English projection must not retain Chinese strings after language change")
                 try require(cards.allSatisfy{$0.rows.first(where:{$0.kind == .quota})?.label == "5h"},"English quota row must use the glossary label")
@@ -859,12 +873,15 @@ actor S4RowsClient: EngineClient {
     }
     /// A current Codex window read twice: the second reading reports the next reset instant after
     /// the first one passed. "Quota reset" on → delivered once per episode; off → not delivered.
-    static func quotaResetDelivery(capture:URL,kindOn:Bool) async throws {
+    static func quotaResetDelivery(capture:URL,kindOn:Bool,switchAccount:Bool = false,disconnect:Bool = false,
+                                   advanceConsent:Bool = false,failedReading:Bool = false) async throws {
         var root=try JSONSerialization.jsonObject(with:Data(contentsOf:capture)) as! [String:Any]
         var projection=root["projection"] as! [String:Any],row=(projection["rows"] as! [[String:Any]])[0]
         var account=(row["accounts"] as! [[String:Any]])[0],window=(account["windows"] as! [[String:Any]])[0]
         row["state"]="fresh";row["consent"]="allowed";row["surfaces"]=["dock","menu"];row["expiresAt"]="2099-01-01T00:00:00Z"
         account["subscriptionRef"]="0123456789abcdef";account["valueState"]="current";account["freshUntil"]="2099-01-01T00:00:00Z"
+        // Without a verified subscription the member key is the tool and route.
+        if switchAccount { account.removeValue(forKey:"subscriptionRef") }
         window["id"]="five-hour";window["role"]="session";window["limitKey"]="five_hour";window["poolKey"]="main"
         window["current"]=true;window["remainingPercent"]=10;window["validUntil"]="2099-01-01T00:00:00Z"
         window.removeValue(forKey:"modelScope");projection.removeValue(forKey:"resetEvents")
@@ -881,7 +898,8 @@ actor S4RowsClient: EngineClient {
         try await store.update { $0.language = .english; $0.notifications.optedIn = true; if !kindOn { $0.notifications.kinds.remove(.reset) } }
         let first=try rows(observed:start.addingTimeInterval(-7200),resets:start.addingTimeInterval(-3600),remaining:10)
         let entry=EngineRowsEntry.make(configuration:.init(executableURL:URL(fileURLWithPath:"/synthetic/never-launched"),applicationVersion:"s4",allowedEnvironment:[:],offline:true,readOnly:true),settingsStore:store,createsNativePanels:false,makeClient:{_,engine in S4RowsClient(store:engine,rows:first)},activateSettings:{})
-        entry.composition.currentDate = { start }
+        var now = disconnect ? start.addingTimeInterval(-5400) : start
+        entry.composition.currentDate = { now }
         var deliveries:[String]=[]
         entry.composition.setNotificationDelivery { kind,episode in deliveries.append(kind.rawValue+"|"+episode) }
         await entry.prepare();await entry.composition.start()
@@ -894,11 +912,63 @@ actor S4RowsClient: EngineClient {
         }
         try await Task.sleep(for:.milliseconds(50))
         try require(deliveries.isEmpty,"the first reading of a window must not notify")
+        if disconnect {
+            let engine = entry.composition.store
+            try require(engine.snapshot.rows?.projection.rows.first?.accounts.first?.accountLocator != nil,
+                        "the reconnect fixture needs an account locator")
+            try await client.restart(advanceConsent: advanceConsent)
+            try require(engine.snapshot.rows == nil,"the restart must clear the rows")
+            now = start
+        }
+        if switchAccount {
+            var signedOut=account
+            signedOut["valueState"]="none";signedOut["windows"]=[]
+            signedOut.removeValue(forKey:"observedAt");signedOut.removeValue(forKey:"freshUntil")
+            signedOut["lastFailure"]=["code":"not_signed_in","at":formatter.string(from:start.addingTimeInterval(-120))]
+            row["state"]="failed";row["accounts"]=[signedOut];projection["rows"]=[row];root["projection"]=projection
+            try await client.replaceRows(WireDecoder.decode(WireRowsSnapshot.self,from:JSONSerialization.data(withJSONObject:root)))
+            row["state"]="fresh"
+            account["accountLocator"]="fedcba9876543210"
+        }
+        if failedReading {
+            // The same account with nothing still valid, for a reason other than a sign-out.
+            var failed=account
+            failed["valueState"]="none";failed["windows"]=[]
+            for key in ["observedAt","freshUntil","accountLocator"] { failed.removeValue(forKey:key) }
+            failed["lastFailure"]=["code":"timeout","at":formatter.string(from:start.addingTimeInterval(-120))]
+            row["state"]="failed";row["accounts"]=[failed];projection["rows"]=[row];root["projection"]=projection
+            try await client.replaceRows(WireDecoder.decode(WireRowsSnapshot.self,from:JSONSerialization.data(withJSONObject:root)))
+            row["state"]="fresh"
+            try await Task.sleep(for:.milliseconds(100))
+            try require(deliveries.isEmpty,"a failed reading must not notify: \(deliveries)")
+        }
         let second=try rows(observed:start.addingTimeInterval(-60),resets:start.addingTimeInterval(4*3600),remaining:100)
         try await client.replaceRows(second)
+        if advanceConsent {
+            try await Task.sleep(for:.milliseconds(100))
+            try require(deliveries.isEmpty,"a consent change or Forget during restart must clear the baseline: \(deliveries)")
+            await entry.composition.stop()
+            return
+        }
+        if switchAccount {
+            try await Task.sleep(for:.milliseconds(100))
+            try require(deliveries.isEmpty,"the new account's first reading must not announce the previous account's reset: \(deliveries)")
+            now=start.addingTimeInterval(5*3600)
+            let next=try rows(observed:now.addingTimeInterval(-60),resets:now.addingTimeInterval(4*3600),remaining:100)
+            try await client.replaceRows(next)
+            for _ in 0..<100 where deliveries.isEmpty { try await Task.sleep(for:.milliseconds(10)) }
+            try require(deliveries == ["reset|quota:five-hour:"+String(Int(start.timeIntervalSince1970)+4*3600)],
+                        "the new account's own reset must deliver once: \(deliveries)")
+            await entry.composition.stop()
+            return
+        }
         if kindOn {
             for _ in 0..<100 where deliveries.isEmpty { try await Task.sleep(for:.milliseconds(10)) }
             try require(deliveries.count == 1 && deliveries[0].hasPrefix("reset|quota:five-hour:"),"a read reset must deliver one Quota reset notice: \(deliveries)")
+            if disconnect || failedReading {
+                let expired = Int(start.timeIntervalSince1970) - 3600
+                try require(deliveries == ["reset|quota:five-hour:\(expired)"],"the notice must name the cycle read before the gap")
+            }
         } else {
             try await Task.sleep(for:.milliseconds(100))
             try require(deliveries.isEmpty,"Quota reset off must not deliver: \(deliveries)")

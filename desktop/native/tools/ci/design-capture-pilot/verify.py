@@ -4,21 +4,22 @@
 import hashlib
 import json
 import os
+import sys
 from pathlib import Path
 
 output = Path(os.environ["MODELPLAN_DESIGN_CAPTURE_OUT"])
-manifest = json.loads((output / "manifest.json").read_text())
 variants = [f"{finish}-{locale}" for finish in ("silver", "black") for locale in ("en-US", "zh-CN")]
 scenarios = [
     "about-current", "about-checking", "about-available", "about-automatic-off",
     "about-updater-unavailable", "about-after-read", "diagnostics",
     "menubar-unread", "menubar-read",
-] + [
-    f"te-{surface}-{state}"
-    for surface in ("deck", "glance")
-    for state in ("closed-unread", "alerts-unread", "closed-read", "alerts-read")
-]
+] + [f"te-deck-{state}" for state in ("closed-unread", "alerts-unread", "closed-read", "alerts-read")]
 expected = {f"{scenario}-{variant}" for scenario in scenarios for variant in variants}
+if sys.argv[1:] == ["--picture-names"]:
+    for scenario in sorted(expected):
+        print(f"{scenario}.png")
+    sys.exit(0)
+manifest = json.loads((output / "manifest.json").read_text())
 head = os.environ["MODELPLAN_DESIGN_CAPTURE_SHA"]
 pr = int(os.environ["MODELPLAN_DESIGN_CAPTURE_PR"])
 attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])

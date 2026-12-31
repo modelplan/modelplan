@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+import hashlib
 import io
 import json
 import os
@@ -9,7 +10,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import packaged_fixtures as fixtures
 import packaged_perf as perf
@@ -27,6 +28,139 @@ PS = f"""  100     1   0:10.00  204800 /work/ModelPlan.app/Contents/MacOS/ModelP
 
 
 class SamplingTests(unittest.TestCase):
+    def test_retry_diagnostics_distinguish_a_press_from_a_request_and_reply(self):
+        lines = ["info [retry] pressed reason=awaiting-consent", "info [retry] request", "info [retry] reply"]
+        self.assertTrue(perf.after_press(0, lines).endswith("Retry: pressed reason=awaiting-consent, request, reply"))
+
+    def test_retry_timeout_identifies_where_the_ready_press_stopped(self):
+        for stages in (
+            ["queued"],
+            ["queued", "task"],
+            ["queued", "task", "deferred gate", "held reason=paused"],
+            ["queued", "task", "dropped stopped"],
+            ["queued", "task", "deferred delivery", "held reason=awaiting-rows"],
+            ["queued", "task", "request", "reply runtime=cooldown"],
+            ["queued", "task", "request", "reply runtime=scheduled"],
+        ):
+            with self.subTest(stages=stages):
+                lines = ["info [retry] pressed reason=ready", *[f"info [retry] {stage}" for stage in stages]]
+                lines.append("info [retry] unrelated private text")
+                self.assertEqual(perf.after_press(0, lines),
+                                 "0 readings asked after the press, row then: unchanged; Retry: "
+                                 + ", ".join(["pressed reason=ready", *stages])
+                                 + "; Retry lines this script does not know: 1")
+
+    def test_a_stage_of_a_newer_app_is_counted_not_left_out(self):
+        lines = ["info [retry] pressed reason=ready", "info [retry] parked", "info [retry] parked again"]
+        said = perf.after_press(0, lines)
+        self.assertTrue(said.endswith("Retry: pressed reason=ready; Retry lines this script does not know: 2"), said)
+        self.assertNotIn("does not know", perf.after_press(0, lines[:1]))
+        self.assertIn("aaa", perf.script_note("bbb", "aaa"))
+        self.assertIsNone(perf.script_note("bbb", "bbb"))
+        self.assertIsNone(perf.script_note("bbb", None))
+
+    def test_a_press_without_a_reading_keeps_the_trace_the_window_and_the_stack(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory) / "work"
+            work.mkdir()
+            home = work / "manual"
+            press = "2026-12-30T11:50:38.000Z info [retry] "
+            shown = [press + "pressed reason=ready", press + "queued",
+                     "2026-12-30T11:50:38.100Z info [lifecycle] presentation=withdrawn reason=paused pause=screenSleep"]
+            other = "2026-12-30T11:50:38.100Z info [dock] elsewhere"
+
+            class Stub(perf.Session):
+                def __init__(self, rig, _):
+                    self.rig, self.ui, self.log = rig, Mock(), SimpleNamespace(lines=lambda: [])
+                    self.process = SimpleNamespace(pid=41)
+                    self.stop, self.open_retry = Mock(), lambda: "subscriptions.fix.codex"
+                    self.save_ui_evidence = saved
+
+                def wait_for(self, read, seconds, what):
+                    if "refreshed" in what:
+                        raise perf.MeasurementError("timed out")
+                    return read()
+
+            def profile(*_, **__):
+                home.mkdir()
+                return home
+
+            saved, log = Mock(), io.StringIO()
+            settings = work / "settings.json"
+            settings.write_text("{}")
+            rig = SimpleNamespace(out=Path(directory) / "after.json", work=work, profile=profile)
+            with patch.object(perf, "Session", Stub), patch("packaged_perf.time.sleep"), \
+                    patch.object(perf.fixtures, "request_times", return_value=[0.0] * 4), \
+                    patch.object(perf.fixtures, "set_codex_readable"), \
+                    patch.object(perf, "AppLog", return_value=SimpleNamespace(lines=lambda: [*shown, other])), \
+                    patch("packaged_perf.subprocess.run") as run, redirect_stdout(log), \
+                    self.assertRaisesRegex(perf.MeasurementError, "Retry: pressed reason=ready, queued$"):
+                perf.measure_manual_refresh(rig, settings)
+            self.assertEqual(log.getvalue().splitlines(), ["After the press: " + line for line in shown])
+            self.assertIn(str(Path(directory) / "after.sample.txt"), run.call_args.args[0])
+            saved.assert_called_once()
+
+    def test_manual_refresh_uses_the_settings_page_retry_button(self):
+        ui = Mock()
+        ui.await_target.return_value = {"id": "subscriptions.fix.codex.account"}
+        with patch("packaged_perf.time.sleep"):
+            button = perf.Session.open_retry(SimpleNamespace(ui=ui))
+        pane = {"within": "settings-window", "match": "ax:section-subs"}
+        ui.op_await.assert_called_with({"target": pane, "timeout": 30})
+        ui.op_click.assert_called_with({"target": pane})
+        ui.await_target.assert_called_once_with(
+            {"within": "settings-window", "match": "ax^:subscriptions.fix.codex"}, 45)
+        self.assertEqual(button, "subscriptions.fix.codex.account")
+
+    def test_retry_timeout_keeps_tree_and_settings_picture_beside_result(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "after.json"
+            frame = [10, 20, 600, 400]
+            pane = {"id": "section-subs", "frame": [20, 30, 80, 20]}
+            tree = {"windows": [{"role": "AXWindow", "title": "Settings", "frame": frame, "children": [pane]}],
+                    "extras": {"children": [{"frame": [1, 2, 3, 4]}]}}
+            host = Mock()
+            host.now.side_effect = [0, 0, 1, 1, 2, 47]
+            host.helper.side_effect = lambda op, *_: {
+                "tree": tree, "windows": [{"id": 7, "onScreen": True, "bounds": frame}], "press": {"pressed": True}
+            }.get(op)
+            host.capture_window.side_effect = lambda path, _: path.write_bytes(b"picture")
+            session = perf.Session.__new__(perf.Session)
+            session.rig = SimpleNamespace(out=out)
+            session.ui = perf.walk.Walkthrough(host, "ModelPlan.app", directory, [], {}, (1280, 800))
+            session.log = SimpleNamespace(lines=lambda: ["reader tool=codex state=failed cause=rpc_error"])
+            session.stop = Mock()
+            log = io.StringIO()
+            with patch("packaged_perf.time.sleep"), redirect_stdout(log), self.assertRaisesRegex(
+                    perf.walk.WalkthroughError, "timed out waiting for .*subscriptions.fix.codex"):
+                with session:
+                    session.open_retry()
+            self.assertIn("Codex row on this launch: state=failed cause=rpc_error", log.getvalue())
+            self.assertEqual(json.loads(out.with_suffix(".tree.json").read_text()), tree)
+            picture = out.with_suffix(".window.png")
+            host.capture_window.assert_called_once_with(picture, 7)
+            self.assertEqual(picture.read_bytes(), b"picture")
+            session.stop.assert_called_once()
+
+    def test_missing_window_keeps_truncated_tree_and_screen(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "before.json"
+            session = perf.Session.__new__(perf.Session)
+            session.rig = SimpleNamespace(out=out)
+            session.ui = Mock()
+            session.ui.tree.return_value = {"windows": [], "truncated": True}
+            session.ui.host.capture.side_effect = lambda path: path.write_bytes(b"screen")
+            session.log = SimpleNamespace(lines=lambda: [])
+            session.stop = Mock()
+            with redirect_stdout(io.StringIO()), self.assertRaisesRegex(
+                    perf.walk.WalkthroughError, "timed out waiting for settings-window"):
+                with session:
+                    raise perf.walk.WalkthroughError("timed out waiting for settings-window")
+            self.assertEqual(json.loads(out.with_suffix(".tree.json").read_text()), session.ui.tree.return_value)
+            self.assertEqual(out.with_suffix(".screen.png").read_bytes(), b"screen")
+            session.ui.host.capture_window.assert_not_called()
+            session.stop.assert_called_once()
+
     def test_tree_holds_app_engine_and_new_webkit_only(self):
         found = perf.app_processes(perf.parse_processes(PS), 100, {201, 300}, STAND_INS)
         self.assertEqual(sorted(found), [100, 101, 200])
@@ -58,9 +192,9 @@ class LogTests(unittest.TestCase):
         self.assertAlmostEqual(perf.fresh_at(self.LINES) % 60, 1.25, places=3)
 
     def test_a_press_without_a_reading_says_what_followed(self):
-        self.assertEqual(perf.after_press(0, []), "0 readings asked after the press, row then: unchanged")
+        self.assertEqual(perf.after_press(0, []), "0 readings asked after the press, row then: unchanged; Retry: no action logged")
         self.assertEqual(perf.after_press(1, self.LINES[:2]),
-                         "1 readings asked after the press, row then: state=failed cause=rpc_error")
+                         "1 readings asked after the press, row then: state=failed cause=rpc_error; Retry: no action logged")
 
     def test_log_reads_only_complete_new_lines(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -168,16 +302,46 @@ class ArchiveTests(unittest.TestCase):
             (subject / "codex/cli-pin.json").write_text('{"version": "1.2.3"}')
             (subject / "cli/THIRD-PARTY-NOTICES.md").write_text("notices")
 
-            def build(command, **_):
-                self.assertIn("-X main.version=1.2.3+perf." + "b" * 12, command)
+            (subject / "LICENSE").write_text("license")
+            native = subject / perf.source_cli.PIN
+            native.parent.mkdir(parents=True)
+            native.write_text('{"version": "2.3.4"}')
+
+            def build(command, env, **_):
+                self.assertEqual((env["GOOS"], env["CGO_ENABLED"]), ("darwin", "0"))
+                self.assertIn(env["GOARCH"], ("arm64", "amd64"))
+                self.assertIn(flags, command)
                 Path(command[command.index("-o") + 1]).write_text("engine")
-            with patch.object(perf.subprocess, "check_output", return_value="b" * 40 + "\n"), \
-                    patch.object(perf.subprocess, "run", side_effect=build):
-                perf.build_archives(subject, out)
-            for line in (out / "checksums.txt").read_text().splitlines():
-                name = line.split("  ")[1]
-                with tarfile.open(out / name) as archive:
-                    self.assertIn(name.removesuffix(".tar.gz") + "/modelplan", archive.getnames())
+
+            sha = "b" * 40
+            with patch.dict(os.environ, SUBJECT_SHA=sha), patch.object(perf.subprocess, "run", side_effect=build):
+                flags = "-X main.version=1.2.3+perf." + sha[:12]
+                with patch.object(perf.subprocess, "check_output", side_effect=[sha, ""]):
+                    perf.build_archives(subject, out)
+                flags = "-s -w -X main.version=2.3.4+owner." + sha[:12]
+                with patch.object(perf.subprocess, "check_output", side_effect=[sha, ""]):
+                    perf.source_cli.build_archives(subject, sha, out.with_name("owner"))
+            for folder in (out, out.with_name("owner")):
+                lines = (folder / "checksums.txt").read_text().splitlines()
+                self.assertEqual(len(lines), 2)
+                for arch in ("arm64", "amd64"):
+                    name = f"modelplan_darwin_{arch}"
+                    path = folder / (name + ".tar.gz")
+                    self.assertIn(hashlib.sha256(path.read_bytes()).hexdigest() + "  " + path.name, lines)
+                    with tarfile.open(path) as archive:
+                        for member in ("modelplan", "LICENSE", "THIRD-PARTY-NOTICES.md"):
+                            self.assertIn(name + "/" + member, archive.getnames())
+
+    def test_wrong_sha_and_dirty_checkout_fail_before_building(self):
+        with tempfile.TemporaryDirectory() as directory:
+            subject = Path(directory)
+            out = subject / "out"
+            sha = "b" * 40
+            for responses, reason in [(["a" * 40], "HEAD"), ([sha, "?? extra.go"], "clean")]:
+                with patch.object(perf.subprocess, "check_output", side_effect=responses):
+                    with self.assertRaisesRegex(ValueError, reason):
+                        perf.source_cli.build_archives(subject, sha, out)
+                self.assertFalse(out.exists())
 
 
 class GuardTests(unittest.TestCase):

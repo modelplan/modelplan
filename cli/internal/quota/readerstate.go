@@ -72,8 +72,8 @@ type readerPlanDetails struct {
 	Unified         bool       `json:"unified"`
 }
 
-// readerFailure retains only a bounded reader code and the per-profile attempt
-// time. The rows projection owns conversion to its public reason vocabulary.
+// readerFailure retains a bounded reader code and the failure time. Older entries
+// and readers without a separate failure clock use the attempt time.
 type readerFailure struct {
 	Code string    `json:"code"`
 	At   time.Time `json:"at"`
@@ -146,6 +146,7 @@ type readerContext struct {
 type readerOutcome struct {
 	Entry      readerEntry
 	Invalidate bool
+	FailedAt   time.Time
 	// Proven: a failed read whose changed login was proven to be the last reading's own account. The
 	// kept reading is bound to that login from now on.
 	Proven     *readerMetadata
@@ -273,10 +274,17 @@ func managedDue(p Paths, provider string, now time.Time) bool {
 	}
 	g, _ := readerAllowed(p, provider)
 	early := s.retryEarly(p, provider, g, now)
-	if !early && firstReadPaused(p.Cache, provider) && !s.signedInSince(p, provider, g) {
+	if firstReadPaused(p.Cache, provider) && !s.pauseEnded(p, provider, g) {
 		return false
 	}
-	return (early || !now.Before(s.deadline(p, now)) && readerAttemptDue(p.Cache, provider, now)) && nativeReaders[provider].budgetDue(p.Cache, now) && xSubscriptionDue(p.Cache, provider, now)
+	return (early || !now.Before(s.deadline(p, now)) && readerAttemptDue(p.Cache, provider, now)) && nativeFor(provider).budgetDue(p.Cache, now) && xSubscriptionDue(p.Cache, provider, now)
+}
+
+// An answer from another request ends a back-off (#3584) but cannot lift the pause (#3669).
+func (s *readerState) pauseEnded(p Paths, provider string, g ReaderGrant) bool {
+	p.NetworkAnsweredAt = time.Time{}
+	_, early := s.earlyAt(p, provider, g)
+	return early || s.signedInSince(p, provider, g)
 }
 
 // retryEarly (G3-103): after failed reads the back-off grows to an hour, and a user who signs in
@@ -309,7 +317,7 @@ func (s *readerState) networkFailureEnded(p Paths) bool {
 		if e.LastFailure.Code == "http_429" {
 			return false
 		}
-		ended = ended || e.AttemptedAt.Equal(s.AttemptedAt) && p.endsWait(s.AttemptedAt, e.LastFailure.Code, false)
+		ended = ended || e.AttemptedAt.Equal(s.AttemptedAt) && p.endsWait(e.LastFailure.At, e.LastFailure.Code, false)
 	}
 	return ended && s.Failures > 0
 }
@@ -433,7 +441,7 @@ func (s *readerState) signInChanged(p Paths, provider string, g ReaderGrant, cou
 	}
 	profiles := g.Profiles
 	if len(profiles) == 0 {
-		if n := nativeReaders[provider]; n != nil && n.Profiles != nil {
+		if n := nativeFor(provider); n != nil && n.Profiles != nil {
 			profiles = n.Profiles()
 		}
 	}
@@ -455,7 +463,7 @@ func (s *readerState) signInChanged(p Paths, provider string, g ReaderGrant, cou
 // it a good one or any failure (#3219). Claude Code's account file and Cursor's database change with
 // every use, so they count only for a failure at the sign-in (signInChanged).
 func (s *readerState) signedInAfter(p Paths, provider string, g ReaderGrant) bool {
-	n := nativeReaders[provider]
+	n := nativeFor(provider)
 	if n == nil || provider == toolid.Cursor {
 		return false
 	}
@@ -501,7 +509,7 @@ func loginStamp(provider string, profile ReaderProfile) string {
 	if profile.AccountFile != "" {
 		files = append(files, profile.AccountFile)
 	}
-	if n := nativeReaders[provider]; n != nil && n.LoginFiles != nil {
+	if n := nativeFor(provider); n != nil && n.LoginFiles != nil {
 		files = append(files, n.LoginFiles(profile)...)
 	}
 	stamps := make([]string, 0, len(files))
@@ -552,7 +560,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	var round *blackbox.Round
 	if adapter := readerAdapters[provider]; adapter != nil {
 		ctx, round = blackbox.Begin(ctx, p.Cache, provider, blackboxTrigger(ctx))
-		round.Route(adapter.DiagnosticRoute())
+		round.Route(adapterDiagnosticRoute(adapter, p, false))
 		defer func() {
 			if !round.Committed() && g.StillValid != nil && !g.StillValid() {
 				round.Discard("consent")
@@ -573,9 +581,9 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	origState := cloneReaderState(s)
 	due := !now.Before(s.deadline(p, now)) && readerAttemptDue(p.Cache, provider, now)
 	early := !due && !localBackoffSpent && s.retryEarly(p, provider, g, now)
-	// #3001: paused automatic reading still runs for the user and for a new sign-in or grant.
+	// #3001: the user can still request a read while automatic reading is paused.
 	keepPastReading(p.Cache, provider)
-	if !askedByUser(ctx) && !localBackoffSpent && firstReadPaused(p.Cache, provider) && !s.retryEarly(p, provider, g, now) && !s.signedInSince(p, provider, g) {
+	if !askedByUser(ctx) && !localBackoffSpent && firstReadPaused(p.Cache, provider) && !s.pauseEnded(p, provider, g) {
 		due, early = false, false
 	}
 	if s.unlockedSince(p) {
@@ -590,7 +598,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		round.Cache("unchanged", "")
 		return nil
 	}
-	n := nativeReaders[provider]
+	n := nativeFor(provider)
 	if !n.budgetDue(p.Cache, now) || !xSubscriptionDue(p.Cache, provider, now) {
 		return nil
 	}
@@ -687,7 +695,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	s.PendingAttempts = append(s.PendingAttempts, readerProfileAttempt{ProfileKey: profileKey, At: now.UTC(), GenerationChanged: generationChanged})
 	if !IdentityOff() {
 		// Allocation belongs to an authorized collection, never a cache read.
-		assignSubscription(p.Cache, readerProfileBasis(provider), profileKey, now)
+		g.publishSubscription(p.Cache, readerProfileBasis(provider), profileKey, now)
 	}
 	if err := saveReaderState(p.Cache, s); err != nil {
 		return err
@@ -710,6 +718,11 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	})
 	login := loginStamp(provider, profile)
 	out := n.Managed(call, nativeClient, readerContext{Paths: p, Grant: g, Profile: profile, ProfileKey: profileKey, Previous: previous, Now: now})
+	// The optional model request can outlast the login checked by the usage reader.
+	if out.Entry.Status == "ok" && (provider == toolid.Kimi || provider == toolid.Grok) &&
+		valid() && loginStamp(provider, profile) != login {
+		out = readerOutcome{Entry: readerEntry{Status: "unavailable", Notice: "Sign-in changed during the read"}, Invalidate: true}
+	}
 	e := out.Entry
 	end.unsent = stopped.Load() && !dispatched.Load()
 	end.serverWait = e.ErrorCode == "http_429" || !out.RetryAfter.IsZero()
@@ -745,17 +758,15 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		}
 		round.Result(code, e.Status == "ok" && windows == 0, windows)
 	}
-	sameClaudeSubscription := provider == "claude" &&
-		e.Metadata.AccountKey != "" && e.Metadata.AccountKey == previous.Metadata.AccountKey &&
-		e.Metadata.OrganizationKey == previous.Metadata.OrganizationKey
+	sameClaudeSubscription := provider == "claude" && e.Metadata.sameClaudeSubscription(previous.Metadata)
 	sameGrokSubscription := provider == "grok" && e.Account != nil && previous.Account != nil &&
 		e.Account.Subscription != nil && previous.Account.Subscription != nil &&
 		e.Account.Subscription.Status == "verified" && previous.Account.Subscription.Status == "verified" &&
 		e.Account.Subscription.Ref != "" && e.Account.Subscription.Ref == previous.Account.Subscription.Ref
 	if !out.Hidden && (sameClaudeSubscription || sameGrokSubscription) && e.Account != nil && previous.Account != nil && e.Status == "ok" && !out.Invalidate &&
 		!generationChanged && captureAllowed(p, provider, previous.Admission, false) {
-		old := displayReading{windows: previous.Account.Windows, lastGoodAt: previous.Account.ObservedAt}
-		attempt := displayAttempt{ok: true, windows: e.Account.Windows, observedAt: e.Account.ObservedAt}
+		old := displayReading{plan: previous.Account.Plan, windows: previous.Account.Windows, lastGoodAt: previous.Account.ObservedAt}
+		attempt := displayAttempt{plan: e.Metadata.Plan, ok: true, windows: e.Account.Windows, observedAt: e.Account.ObservedAt}
 		reading := decideDisplay(old, attempt, now, displayBoundary{})
 		e.Account.Windows = reading.windows
 		if !reading.lastGoodAt.IsZero() {
@@ -775,7 +786,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	e.LoginStamp = login
 	e.LoginChanged, e.GenerationChanged = out.Invalidate, generationChanged || contains(s.GenerationDiscards, profileKey)
 	if e.Status != "ok" {
-		e.LastFailure = &readerFailure{Code: readerAttemptCode(e), At: now.UTC()}
+		e.LastFailure = &readerFailure{Code: readerAttemptCode(e), At: laterRefreshTime(now, out.FailedAt)}
 	} else {
 		e.LastFailure = nil
 		e.LoginChanged, e.GenerationChanged = false, false
@@ -870,8 +881,12 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		// D943: before the state that says the login or grant changed, so no later read finds the old references.
 		// A read that succeeds says nothing of a change, so the account it names is compared with the one before.
 		otherAccount := e.Status == "ok" && previous.Metadata.AccountKey != "" && previous.Metadata.AccountKey != e.Metadata.AccountKey
-		if e.LoginChanged || e.GenerationChanged || otherAccount {
-			if err := forgetReadBeforeAccounts(p.Cache, rows.CanonicalTool(provider)); err != nil {
+		if generationChanged || e.GenerationChanged || e.LoginChanged || otherAccount {
+			locator := ""
+			if !generationChanged && !e.GenerationChanged {
+				locator = readerProfileLocator(p.Cache, provider, profileKey)
+			}
+			if err := forgetReadBeforeAccounts(p.Cache, rows.CanonicalTool(provider), locator); err != nil {
 				return err
 			}
 		}
@@ -995,7 +1010,7 @@ func AppendManagedRows(in *rows.Input, p Paths) {
 			in.Sources = append(in.Sources, rows.SourceState{ToolID: provider, Source: "native:" + provider, Status: "unavailable", ErrorCode: "policy_pending"})
 			continue
 		}
-		if n := nativeReaders[provider]; n != nil && n.Managed != nil && g.SavedLogin && g.Generation != "" {
+		if n := nativeFor(provider); n != nil && n.Managed != nil && g.SavedLogin && g.Generation != "" {
 			providers = append(providers, provider)
 		}
 	}
@@ -1007,6 +1022,7 @@ func AppendManagedRows(in *rows.Input, p Paths) {
 			in.Sources = append(in.Sources, rows.SourceState{ToolID: provider, Source: "native:" + provider, Status: "unavailable", ErrorCode: "other"})
 			s = &readerState{}
 		}
+		s.Entries = visibleReaderEntries(p, provider, s)
 		// The row's cooldown gates the refresh the user asks for, which the rhythm does not hold.
 		held, ok := s.manualRetryAt(p.Cache, provider)
 		if !ok {
@@ -1072,6 +1088,7 @@ func AppendManagedRows(in *rows.Input, p Paths) {
 						f.FreshUntil = readerTime(a.ObservedAt.Add(staleAfter))
 						f.WithinFreshness = in.Now.Before(*f.FreshUntil)
 					}
+					a.readScope = e.Admission.ScopeID()
 					in.Accounts = append(in.Accounts, managedRowsAccount(provider, joinKey, a, p.Cache, in.Now, in.IdentityOff))
 				}
 			}
@@ -1172,6 +1189,9 @@ func managedRowsAccount(provider, key string, a *Account, cache string, now time
 		out.SubscriptionRef = readerString(existingReaderSubscription(cache, provider, a.Subscription))
 	}
 	out.ResetCards = a.ResetCards
+	if provider == toolid.Claude {
+		out.ResetCards = accountResetFacts(rows.ResetCardClaudeAccount, a.Cards, a.ObservedAt, now)
+	}
 	if c := a.Credits; c != nil {
 		out.Credits = &rows.CreditsInput{Balance: c.Balance, Unit: c.Unit, Currency: c.Currency, Peak: c.Peak, PeakSince: c.PeakSince, ObservedAt: readerTime(c.ObservedAt), KeepUntil: retentionCeiling(c.ObservedAt)}
 	}
@@ -1179,7 +1199,7 @@ func managedRowsAccount(provider, key string, a *Account, cache string, now time
 		if provider == "claude" && !displayWindowCurrent(w, a.ObservedAt, now) {
 			continue
 		}
-		v := rows.WindowInput{Source: rows.WindowSourceSavedLogin, Kind: w.Kind, Limit: w.Limit, ModelIDs: w.ModelIDs, ScopeName: w.ScopeName, OtherModel: w.OtherModel, Pool: windowPool(a.Pool, w), ResetMode: w.ResetMode, OneTime: w.OneTime(), ExpiresAt: w.ExpiresAt, RemainingPercent: w.RemainingPercent, ResetsAt: w.ResetsAt, ObservedAt: readerTime(w.ObservedAt), Forecast: w.RunOutForecast(),
+		v := rows.WindowInput{Source: rows.WindowSourceSavedLogin, ReadScope: a.readScope, Kind: w.Kind, Limit: w.Limit, ModelIDs: w.ModelIDs, ScopeName: w.ScopeName, OtherModel: w.OtherModel, Pool: windowPool(a.Pool, w), ResetMode: w.ResetMode, OneTime: w.OneTime(), ExpiresAt: w.ExpiresAt, RemainingPercent: w.RemainingForDisplay(), MCPRemaining: w.MCPRemaining, ResetsAt: w.ResetsAt, ObservedAt: readerTime(w.ObservedAt), Forecast: w.RunOutForecast(),
 			KeepUntil: retentionCeiling(quotaWindowObservedAt(w, a.ObservedAt))} // Q1: same ceiling visibleQuotaWindows applied above
 		if w.WindowMinutes > 0 && !w.DurationUnreported {
 			seconds := int64(w.WindowMinutes) * 60
@@ -1230,8 +1250,151 @@ func managedReadingRetained(e readerEntry) bool {
 	return e.Status != "busy"
 }
 
-// applyManaged loads only ModelPlan's sanitized cache. It never calls collectors,
-// stats tool files, writes freshness, or launches a refresh (including --json).
+// Match the current profiles before choosing the newest reading for a subscription.
+// Check a changed file under live consent. Cache-only callers have no profile
+// admission, and a missing store alone is not evidence of a replacement login.
+func visibleReaderEntries(p Paths, provider string, state *readerState) []readerEntry {
+	entries := state.Entries
+	if provider == toolid.Gemini {
+		if project := configuredGeminiProject(); project != "" {
+			scope := lookupReaderHash(p.Cache, "gemini:project", project)
+			entries = slices.DeleteFunc(entries, func(e readerEntry) bool {
+				return e.Account != nil && (scope == "" || e.Metadata.ScopeKey != scope)
+			})
+		}
+	}
+	if p.ReaderAccess == nil || len(entries) == 0 {
+		return entries
+	}
+	g, ok := p.ReaderAccessGrant(provider)
+	if !ok || !g.SavedLogin {
+		return nil
+	}
+	profiles := g.Profiles
+	if len(profiles) == 0 && slices.ContainsFunc(entries, func(e readerEntry) bool { return e.Account != nil }) {
+		if n := nativeFor(provider); n != nil && n.Profiles != nil && (g.StillValid == nil || g.StillValid()) {
+			profiles = n.Profiles()
+		}
+	}
+	active := make(map[string]ReaderProfile)
+	for _, profile := range profiles[:min(len(profiles), 16)] {
+		key := lookupReaderHash(p.Cache, provider+":profile", profile.Root+"\x00"+profile.AccountFile)
+		if key != "" {
+			active[key] = profile
+		}
+	}
+	visible := entries[:0]
+	for _, e := range entries {
+		profile, ok := active[e.ProfileKey]
+		if !ok {
+			// A legacy cache without a grant or profile binding can still report
+			// the provider's status, but cannot attribute its figures to a login.
+			if len(active) == 0 && state.GrantKey == "" && e.LoginStamp == "" && e.Metadata.CredentialKey == "" {
+				visible = append(visible, readerEntry{Status: e.Status, ErrorCode: e.ErrorCode})
+				continue
+			}
+			// A provider-level failure can predate profile selection.
+			if len(g.Profiles) == 0 && e.Account == nil {
+				visible = append(visible, e)
+			}
+			continue
+		}
+		if e.Account != nil && e.LoginStamp != "" {
+			if g.StillValid != nil && !g.StillValid() {
+				return nil
+			}
+			if p.ProjectionHidden != nil {
+				id := existingReaderSubscription(p.Cache, provider, e.Account.Subscription)
+				if id == "" {
+					id = provider + "#" + string(rows.RouteSavedLoginAPI)
+				}
+				if p.ProjectionHidden(id) {
+					visible = append(visible, e)
+					continue
+				}
+			}
+			current := loginStamp(provider, profile)
+			// Claude's config can change independently of the Keychain login.
+			// Compare the file component alone for a Keychain-backed reading.
+			previous := e.LoginStamp
+			if e.Metadata.FromKeychain && profile.AccountFile != "" {
+				_, previous, _ = strings.Cut(previous, ";")
+				_, current, _ = strings.Cut(current, ";")
+			}
+			// A size:mtime pair means at least one of the profile's files exists.
+			if current != previous && strings.Contains(current, ":") &&
+				!sameSavedLogin(p.Cache, provider, profile, g, e) {
+				e = readerEntry{ProfileKey: e.ProfileKey, LoginChanged: true, Status: "unavailable", Notice: "Sign-in changed; refresh required"}
+			}
+		}
+		visible = append(visible, e)
+	}
+	return visible
+}
+
+// A tool can rewrite the same login or update unrelated database fields. On a
+// changed stamp, compare only the existing keyed bindings, without a request,
+// a Keychain prompt or an identity-store write.
+func sameSavedLogin(cache, provider string, profile ReaderProfile, grant ReaderGrant, e readerEntry) bool {
+	meta := e.Metadata
+	if meta.CredentialKey == "" || grant.StillValid != nil && !grant.StillValid() {
+		return false
+	}
+	match := func(domain, token string) bool {
+		return token != "" && lookupReaderHash(cache, domain, token) == meta.CredentialKey
+	}
+	switch provider {
+	case toolid.Claude:
+		b, status := readBounded(claudeLoginFiles(profile)[0], 64<<10)
+		defer clear(b)
+		var login claudeCredential
+		if status != "" || json.Unmarshal(b, &login) != nil || login.OAuth == nil {
+			return false
+		}
+		// The expired file that led to Keychain fallback never supplied the
+		// reading's token. A new usable login must still prove its binding.
+		if meta.FromKeychain && login.OAuth.wellFormed() && login.OAuth.ExpiresAt <= e.Account.ObservedAt.UnixMilli() {
+			return true
+		}
+		return match("claude:credential", login.OAuth.AccessToken)
+	case toolid.Cursor:
+		ctx := readers.WithLiveAdmission(context.Background(), grant.StillValid)
+		session, err := readCursorSessionAt(ctx, cursorLoginFiles(profile)[0], e.Account.ObservedAt)
+		return err == nil && match("cursor:credential", session.token) &&
+			lookupReaderHash(cache, "cursor:account", session.user) == meta.AccountKey
+	case toolid.Gemini, toolid.Kimi:
+		b, status := readBounded(nativeFor(provider).LoginFiles(profile)[0], 64<<10)
+		defer clear(b)
+		var login struct {
+			Access string `json:"access_token"`
+		}
+		if status != "" || json.Unmarshal(b, &login) != nil {
+			return false
+		}
+		if provider == toolid.Kimi {
+			return match("kimi-login:credential", login.Access)
+		}
+		return match("gemini:credential", login.Access)
+	case toolid.Grok:
+		scope, ok := grokAuthScope(profile.Root)
+		if !ok {
+			return false
+		}
+		b, status := readBounded(profile.AccountFile, 256<<10)
+		defer clear(b)
+		var store map[string]grokAuth
+		if status != "" || json.Unmarshal(b, &store) != nil || len(store) > 64 {
+			return false
+		}
+		auth := store[scope]
+		return match("grok:credential", auth.Key) &&
+			lookupReaderHash(cache, "grok:account", auth.identity()) == meta.AccountKey
+	}
+	return false
+}
+
+// applyManaged projects the sanitized cache without writing freshness or
+// launching a refresh (including --json).
 func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 	if _, pending := PolicyPending(provider); pending {
 		r.Sources = append(r.Sources, policyPendingSource(provider))
@@ -1248,8 +1411,9 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 	if len(s.Entries) == 0 {
 		return
 	}
+	entries := visibleReaderEntries(p, provider, s)
 	newest := map[string]time.Time{}
-	for _, e := range s.Entries {
+	for _, e := range entries {
 		if e.Account == nil || !captureAllowed(p, provider, e.Admission, false) {
 			continue
 		}
@@ -1271,7 +1435,7 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 		}
 	}
 	seen := map[string]bool{}
-	for _, e := range s.Entries {
+	for _, e := range entries {
 		st := SourceStatus{Beta: true, Source: "native:" + provider, Status: e.Status, Reason: e.Notice}
 		if e.Status != "ok" && e.ErrorCode != "" {
 			st.ErrorCode = ReaderErrorCode(e.ErrorCode)
@@ -1285,6 +1449,7 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 		if e.Account != nil && captureAllowed(p, provider, e.Admission, false) {
 			a := *e.Account
 			a.Beta = true
+			a.readScope = e.Admission.ScopeID()
 			// macrevb-1356-5: after a failed read the account shows its last good reading, marked retained (stale).
 			a.retained = managedReadingRetained(e)
 			a.ReportedModels = append([]string(nil), e.ReportedModels...)
@@ -1293,6 +1458,10 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 			// its value on the legacy report path, but never label it plan-wide.
 			if provider == "claude" || provider == "gemini" {
 				for i := range a.Windows {
+					if provider == toolid.Claude {
+						// Restore the in-memory feed after reading the saved-login cache.
+						a.Windows[i].savedLogin = true
+					}
 					if !a.Windows[i].ScopeKnown {
 						a.Windows[i].ModelIDs = []string{"unknown"}
 					}
@@ -1307,6 +1476,7 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 			if !seen[key] && !a.ObservedAt.Before(newest[key]) {
 				seen[key] = true
 				if provider == "claude" {
+					a.Cards = liveCards(a.Cards, now)
 					if stand, ok := claudeStandIn(a, e, line, now); ok {
 						a = stand
 					}

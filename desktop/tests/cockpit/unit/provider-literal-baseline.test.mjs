@@ -187,3 +187,57 @@ test('the standalone check reports growth from an earlier commit on the branch',
   f.commit();
   assert.throws(() => f.check(), error => error.actual.includes(file + ': 0 -> 1 provider-id literal(s)'));
 });
+
+function pullRequestBaseRef() {
+  const bases = readFileSync(join(repo, '.github/workflows/repo-checks.yml'), 'utf8').split(/^ {6}- /m)
+    .filter(part => part.includes('provider-literal-baseline.test.mjs') || /npm test --prefix desktop\/cockpit$/m.test(part))
+    .map(part => part.match(/^\s*PROVIDER_LITERAL_BASE:\s*(.+?)\s*$/m)?.[1]);
+  assert.equal(bases.length, 1);
+  const expression = bases[0]?.match(/^\$\{\{(.*)\}\}$/)?.[1];
+  assert.ok(expression);
+  return new Function('github', 'return (' + expression + ')')({event_name: 'pull_request', event: {}});
+}
+
+test('the sole provider check in repo-checks.yml uses the first parent on pull requests', () => {
+  assert.equal(pullRequestBaseRef(), 'HEAD^1');
+});
+
+// The PR merge commit was built when main had two literals. origin/main has moved on since.
+function staleMergeCommit(t, {mainCount, prCount = 2}) {
+  const f = fixture(t);
+  const file = 'cli/internal/history/history.go';
+  const commit = count => {
+    f.write(file, '"zai"\n'.repeat(count));
+    return f.commit();
+  };
+
+  f.git('symbolic-ref', 'HEAD', 'refs/heads/main');
+  const base = commit(2);
+  f.git('checkout', '-q', '-b', 'pr');
+  commit(prCount);
+  f.git('checkout', '-q', '-b', 'merge', 'main');
+  f.git('merge', '-q', '--no-ff', '-m', 'merge pr', 'pr');
+  f.git('checkout', '-q', 'main');
+  if (mainCount !== 2) commit(mainCount);
+  f.git('update-ref', 'refs/remotes/origin/main', 'main');
+  f.git('checkout', '-q', 'merge');
+
+  const ref = pullRequestBaseRef();
+  assert.equal(f.git('rev-parse', ref), base);
+  assert.deepEqual(scan(f.root, ['zai'], ref), {[file]: 2});
+  return {file, check: () => f.check(ref)};
+}
+
+for (const [direction, mainCount] of [['higher', 3], ['lower', 1]]) {
+  test(`a stale PR merge commit passes against its first parent when main has a ${direction} count`, t => {
+    const f = staleMergeCommit(t, {mainCount});
+    f.check();
+  });
+}
+
+for (const [main, mainCount] of [['is unchanged', 2], ['has since added the same literal', 3]]) {
+  test(`a PR merge commit that adds a literal fails when main ${main}`, t => {
+    const f = staleMergeCommit(t, {mainCount, prCount: 3});
+    assert.throws(f.check, error => error.actual.includes(`${f.file}: 2 -> 3 provider-id literal(s)`));
+  });
+}

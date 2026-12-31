@@ -166,7 +166,7 @@ final class HelpCatalogTests: XCTestCase {
             }
         }
         XCTAssertEqual(HelpMapCatalog(.english).metaphor, "Engine = subscription · Effort slider = model · Glow = working now")
-        XCTAssertEqual(map.menuTitle, "说明…"); XCTAssertTrue(map.dismissal.contains("Esc"))
+        XCTAssertEqual(map.menuTitle, "帮助…"); XCTAssertTrue(map.dismissal.contains("Esc"))
     }
 
     func testMapPreservesQuotaBlankAndOtherMeaningsAndNoFlameAlert() {

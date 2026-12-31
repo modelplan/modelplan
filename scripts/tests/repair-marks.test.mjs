@@ -36,7 +36,7 @@ const TREE = {
 };
 
 // Runs the shipped step on the tree with one event.
-function run(t, event) {
+function run(t, event, bodies = {}) {
   const dir = mkdtempSync(join(tmpdir(), "repair-marks-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const [path, text] of Object.entries({ ...TREE, "scripts/repair-marks.mjs": "" })) {
@@ -44,20 +44,39 @@ function run(t, event) {
     writeFileSync(join(dir, path), text);
   }
   copyFileSync(new URL("../repair-marks.mjs", import.meta.url), join(dir, "scripts/repair-marks.mjs"));
+  copyFileSync(new URL("../approved-target.mjs", import.meta.url), join(dir, "scripts/approved-target.mjs"));
   execFileSync("git", ["init", "-q"], { cwd: dir });
   execFileSync("git", ["add", "-A"], { cwd: dir });
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args],
+    { cwd: dir, encoding: "utf8" }).trim();
+  const repository = {};
+  const number = event.merge_group?.head_ref.match(/\/pr-(\d+)-/)?.[1];
+  if (number) {
+    const tree = git("write-tree");
+    let head = event.merge_group.base_sha = git("commit-tree", tree, "-m", "base");
+    const members = Object.entries(bodies).filter(([n]) => n !== number);
+    members.push([number, bodies[number] ?? ""]);
+    for (const [n, body] of members) {
+      const side = git("commit-tree", tree, "-p", head, "-m", "change");
+      head = git("commit-tree", tree, "-p", head, "-p", side, "-m", `Merge pull request #${n} from owner/work`);
+      repository[`p${n}`] = { number: Number(n), body, state: "OPEN", headRefName: "work", isCrossRepository: false };
+    }
+    git("update-ref", "HEAD", head);
+  }
+  const mock = `globalThis.fetch = async () => Response.json(${JSON.stringify({ data: { repository } })})`;
   const file = join(dir, event.merge_group ? "event.json" : "pr-event.json");
   writeFileSync(file, JSON.stringify({ repository: { full_name: "owner/repo" }, ...event }));
   const child = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", step().run], { cwd: dir, encoding: "utf8", env: {
-    PATH: process.env.PATH, RUNNER_TEMP: dir, GITHUB_EVENT_NAME: event.merge_group ? "merge_group" : "pull_request", GITHUB_EVENT_PATH: file } });
+    PATH: process.env.PATH, RUNNER_TEMP: dir, GITHUB_EVENT_NAME: event.merge_group ? "merge_group" : "pull_request", GITHUB_EVENT_PATH: file,
+    GITHUB_REPOSITORY: "owner/repo", GITHUB_TOKEN: "t", NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(mock)}` } });
   const lines = [...child.stdout.matchAll(/^::error file=([^,]+),line=(\d+),/gm)].map((m) => `${m[1].replaceAll("%3A", ":")}:${m[2]}`);
   return { status: child.status, lines: lines.sort(), log: child.stdout + child.stderr };
 }
 const pr = (number, body = "") => ({ pull_request: { number, body } });
 const group = (number) => ({ merge_group: { head_ref: `refs/heads/gh-readonly-queue/main/pr-${number}-${"a".repeat(40)}` } });
 
-test("#3094: the step runs on the pull request and in the merge group, never skipped by evidence reuse", () => {
-  assert.equal(step().if, "${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}");
+test("#3094: the step runs on the current pull request and in the merge group, never skipped by evidence reuse", () => {
+  assert.equal(step().if, "${{ !cancelled() && (steps.metadata.outputs.current == 'true' || github.event_name == 'merge_group') }}");
 });
 
 test("#3094: a marked number is refused with file and line, on the pull request and in the group", (t) => {
@@ -76,7 +95,7 @@ test("#3094: a compound value counts; another number, another field and another 
   assert.equal(clean.status, 0, clean.log);
 });
 
-test("#3094: an issue the body closes counts on the pull request; the group reads the ref only", (t) => {
+test("#3094: an issue the body closes counts on the pull request", (t) => {
   for (const body of ["Closes #52", "fixes: owner/repo#52", "Resolved https://github.com/owner/repo/issues/52"]) {
     assert.deepEqual(run(t, pr(7, body)).lines, [`${SWIFT}:4`, `${TABLE}:3`], body);
   }
@@ -85,6 +104,12 @@ test("#3094: an issue the body closes counts on the pull request; the group read
     assert.equal(result.status, 0, `${body}: ${result.log}`);
   }
   assert.equal(run(t, group(7)).status, 0);
+});
+
+test("#3645: a group checks the numbers and closing issues of every pull request", (t) => {
+  const result = run(t, group(7), { 7: "Closes #52", 41: "Fixes #30\nRefs #410" });
+  assert.equal(result.status, 1, result.log);
+  assert.deepEqual(result.lines, [`${SWIFT}:2`, `${SWIFT}:3`, `${SWIFT}:4`, `${TABLE}:3`]);
 });
 
 test("#3094: a group ref without a number fails", (t) => {

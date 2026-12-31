@@ -38,7 +38,7 @@ const (
 )
 
 var (
-	providers = set("zai", "codex", "claude", "copilot", "antigravity", "kiro")
+	providers = set("zai", "codex", "claude", "copilot", "antigravity", "kiro", "kimi")
 	routes    = set("saved-login", "pasted-key", "provider-file", "detected-key", "oauth", "app-server", "stdio", "none", "loopback", "cli", "acp")
 	triggers  = set(TriggerAuto, TriggerManual, TriggerDesktop)
 	skips     = set("not_due", "busy", "consent", "too_soon", "route_moved", "key_changed", "off", "reader_gate")
