@@ -258,7 +258,7 @@ private actor RowsEntryClient: EngineClient {
         var projection = try XCTUnwrap(object["projection"] as? [String: Any])
         var rows = try XCTUnwrap(projection["rows"] as? [[String: Any]])
         rows[0]["surfaces"] = ["dock", "menu"]
-        rows[0]["expiresAt"] = "2027-01-01T00:00:00Z" // This scenario is live; the separate expiry scenario advances beyond it.
+        rows[0]["expiresAt"] = "2099-01-01T00:00:00Z" // This scenario is live on the real clock; the separate expiry scenario advances beyond it.
         rows[0]["name"] = ["en": "Engine-only row", "zh": "引擎行"]
         rows[0]["reason"] = ["code": "ok", "text": ["en": "Engine-only reason", "zh": "引擎原因"]]
         projection["rows"] = rows; object["projection"] = projection
@@ -288,6 +288,7 @@ private actor RowsEntryClient: EngineClient {
         XCTAssertEqual(settingsEvents, [], "The start of the app neither shows Settings nor activates for it")
         app.composition.dock.showSettings?()
         await fulfillment(of: [pressEnded], timeout: 10)
+        XCTAssertEqual(settingsSurface.shown.count, 1, "One press shows Settings once")
         XCTAssertEqual(settingsEvents, onePress, "One press shows Settings once, between its two activations")
         app.composition.dock.showConsole?(); XCTAssertEqual(consoleSurface?.shown, 1)
         XCTAssertEqual(consoleSurface?.lastRows, ["codex"])
