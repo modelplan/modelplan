@@ -23,7 +23,7 @@ import ModelPlanCommunityHost
         guard let host, !host.showFirstRun(focus: focus) else { return }
         let focus = focus
         // Nothing of the page is on screen: the flow must not count Settings as an open first run.
-        Task { await host.present(paneID: "subscriptions", origin: .userInitiated, teSubscriptionsAllowed: false, subscriptionFocus: focus) }
+        Task { await host.present(paneID: "subscriptions", origin: .userInitiated, subscriptionFocus: focus) }
         onClosed?()
     }
     func hide() { host?.closeFirstRun() }

@@ -561,7 +561,7 @@ private actor RowsEntryClient: EngineClient {
                            displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false }, screenLocked: { false })
         for _ in 0..<300 where app.lifecycleState?.reason != .awaitingConsent { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(app.lifecycleState?.reason, .awaitingConsent)
-        await app.settingsHost.present(paneID: "subscriptions", teSubscriptionsAllowed: false)
+        await app.settingsHost.present(paneID: "subscriptions")
         let view = app.scopeConsentEntry.view
         view.layoutSubtreeIfNeeded()
         let status = try XCTUnwrap(settingNode(view, id: "subscriptions.status.codex") as? NSTextField).stringValue

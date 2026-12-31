@@ -20,7 +20,7 @@ const exempt = {
 test('every action of the TE page has a click-list row or a stated exemption', () => {
   const source = readdirSync(skin, { recursive: true }).filter(name => name.endsWith('.ts'))
     .map(name => readFileSync(new URL(name, skin), 'utf8')).join('\n');
-  // The Deck's one click handler. The Settings and Subscriptions windows have their own `data-action` and handlers.
+  // The Deck's one click handler. The panel pages have their own `data-action` and handlers.
   const input = readFileSync(new URL('input.ts', skin), 'utf8');
   const actions = new Set([...source.matchAll(/data-act="([a-z][a-z0-9-]*)/g), ...input.matchAll(/\baction === '([^']+)'/g),
     ...input.matchAll(/\baction\.startsWith\('([^':]+):'\)/g)].map(match => match[1]));

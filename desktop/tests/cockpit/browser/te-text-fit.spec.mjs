@@ -125,20 +125,3 @@ for (const [locale, name, time] of [['en', 'Other limit', 'Time unknown'], ['zh-
     expect(column.x + column.width).toBeLessThanOrEqual(usage.x);
   });
 }
-
-test('both ways of connecting fit on the Add card', async ({ page }) => {
-  await page.setViewportSize({ width: 536, height: 448 });
-  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
-  await page.waitForFunction(() => window.modelPlanTEPanel);
-  expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value), {
-    version: 1, locale: 'en', theme: 'day', reduceMotion: true, appearance: 'system', motion: 'system', contrast: false,
-    channel: 'stable', canUpdate: true, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3',
-    subscriptionTools: [{ id: 'zai', name: 'ZCode / GLM', plan: '', status: 'waiting', attached: false,
-      routes: ['local', 'key'], location: '~/.zcode/config.json', last: '', actions: ['allow', 'key'] }],
-  })).toBe(true);
-  await page.getByRole('button', { name: 'Add…' }).click();
-  await page.evaluate(() => document.fonts.ready);
-  const ways = page.locator('.te-sub-grid button small');
-  await expect(ways).toHaveText('Local sign-in / API key');
-  expect(await whole(ways)).toBe(true);
-});

@@ -30,7 +30,7 @@ import ModelPlanWire
         let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() },
                                       activate: {}, makeSurface: { _ in surface })
         var webBuilds = 0
-        host.makeTEWindow = { webBuilds += 1; return nil }
+        host.makeFirstRunWindow = { webBuilds += 1; return nil }
         await host.present(origin: .userInitiated)
         await host.present(paneID: "subscriptions", origin: .userInitiated, subscriptionFocus: "codex")
         XCTAssertEqual(webBuilds, 0)
@@ -177,6 +177,27 @@ import ModelPlanWire
         let saved = try XCTUnwrap(app.editor.snapshot?.preferences)
         XCTAssertEqual(try saved.presentedSubscriptionIDs(["0000000000000011", "claude"], includingHidden: true),
                        ["claude", "0000000000000011"])
+    }
+
+    func testD943ARetiredToolOrOneThatIsNotOpenIsOfferedNoRetry() async throws {
+        let (manager, entry, _) = try await TEManagedSubscriptionsTests.manager(.allowed)
+        entry.controller.onRetryTool = { _ in }
+        func row(_ tool: String, code: String) throws -> [String: Any] {
+            var context = manager.editor.context
+            context.subscriptions = [.init(id: "0000000000000011", name: .init("Codex", "Codex"), source: .unavailable,
+                                           cause: .words(code, tool: tool), tool: tool, readRoute: .runtimeRpc)]
+            manager.editor.update(context: context)
+            let rows = try XCTUnwrap(manager.snapshot()["subscriptionTools"] as? [[String: Any]])
+            return try XCTUnwrap(rows.first { ($0["id"] as? String) == "0000000000000011" })
+        }
+        let lost = try row("codex", code: "network")
+        XCTAssertEqual(lost["status"] as? String, "failed")
+        XCTAssertTrue(try XCTUnwrap(lost["actions"] as? [String]).contains("retry"))
+        for (tool, code, status) in [("codex", "unsupported_client", "failed"), ("antigravity", "runtime_missing", "not-open")] {
+            let offered = try row(tool, code: code)
+            XCTAssertEqual(offered["status"] as? String, status, code)
+            XCTAssertFalse(try XCTUnwrap(offered["actions"] as? [String]).contains("retry"), code)
+        }
     }
 
     func testManagementExportsDeclaredPlansAsReadOnlyRowsBesideTools() async throws {

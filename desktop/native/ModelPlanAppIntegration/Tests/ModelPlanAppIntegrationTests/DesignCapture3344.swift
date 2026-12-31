@@ -205,7 +205,7 @@ private actor RetryPictureEngine: EngineClient {
     }
 
     private func pictureShow(_ app: EngineDockMenuApplication) async throws {
-        await app.settingsHost.present(paneID: "subscriptions", origin: .userInitiated, teSubscriptionsAllowed: false)
+        await app.settingsHost.present(paneID: "subscriptions", origin: .userInitiated)
         try await pictureWait(app, "the row is drawn") { self.pictureNodes(app, "subscriptions.row.codex").count == 1 }
     }
 

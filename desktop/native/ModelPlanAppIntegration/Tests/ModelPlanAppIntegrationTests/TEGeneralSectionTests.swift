@@ -1144,7 +1144,6 @@ import ModelPlanWire
         try captureRetryAnswers(to: out, surface: surface, panes: panes)
         // #3291: the Deck, Glance and floating widget with their shadow panels, which no other hosted picture holds.
         try await TEBodyShadowPictures.write(to: out)
-        try await TERetryAnswerPictures.write(to: out)
         try await TERetryAnswerNativePictures.write(to: out)
     }
 
@@ -1160,6 +1159,16 @@ import ModelPlanWire
                         surface: surface, panes: panes)
     }
 
+    /// The stale subscription of the retry rows. Its last successful read predates the admitted retry.
+    private func retryingReading() throws -> (subscription: SettingsSubscription, notice: RetryNotice) {
+        let observed = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-25T13:05:07Z"))
+        let subscription = SettingsSubscription(id: "codex", name: .init("Codex", "Codex"), vendor: "openai",
+                                                source: .stale, cause: .words("timeout"), tool: "codex",
+                                                readRoute: .runtimeRpc, observedAt: observed)
+        let admitted = try WireRefreshScheduled(scope: "codex.runtime_usage", at: .init("2026-12-25T14:05:07Z"))
+        return (subscription, try XCTUnwrap(RetryNotice.reply([admitted], tool: subscription.tool)))
+    }
+
     /// #3344 and #3410: a scheduled read, no reply, and a retry in progress on a stale subscription.
     private func captureRetryAnswers(to out: URL, surface: TELayout.Surface, panes: [String: String]) throws {
         var subscriptions = [("kiro", "Kiro"), ("cursor", "Cursor")].map { item in
@@ -1167,7 +1176,7 @@ import ModelPlanWire
         }
         let waiting = try WireRefreshScheduled(scope: "kiro.runtime_usage", at: .init("2026-12-25T14:05:07Z"), disabledReason: .cooldown)
         let answer = try XCTUnwrap(RetryNotice.reply([waiting], tool: "kiro", timeZone: try XCTUnwrap(TimeZone(identifier: "UTC"))))
-        let reading = try TERetryAnswerPictures.reading()
+        let reading = try retryingReading()
         subscriptions.append(reading.subscription)
         try captureRows(subscriptions, notices: ["kiro": answer.text, "cursor": RetryNotice.unanswered.text,
                                                  reading.subscription.id: reading.notice.text], name: "subscriptions-retry",

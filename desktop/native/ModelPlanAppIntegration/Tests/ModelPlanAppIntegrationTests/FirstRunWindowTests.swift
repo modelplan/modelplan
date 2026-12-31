@@ -123,7 +123,7 @@ import ModelPlanWire
                                                       cause: ReaderCause(row.reason, nextStep: row.nextStep), tool: row.id)]
         settings.editor.update(context: context)
         let host = SettingsWindowHost(application: settings, canPresent: { true }, activate: {}, scopeConsentEntry: entry)
-        host.makeFirstRunWindow = { TEAuxiliaryPanel(bundle: bundle, surface: surface, kind: .firstRun) }
+        host.makeFirstRunWindow = { TEAuxiliaryPanel(bundle: bundle, surface: surface) }
         host.firstRunEngine = { .ready }
         await host.prepareFirstRun()
         XCTAssertTrue(host.showFirstRun(focus: nil), file)
@@ -174,7 +174,7 @@ import ModelPlanWire
                     let settings = SettingsApplicationCoordinator(store: store, apply: { _ in })
                     await settings.reload()
                     let host = SettingsWindowHost(application: settings, canPresent: { true }, activate: {}, scopeConsentEntry: entry)
-                    host.makeFirstRunWindow = { TEAuxiliaryPanel(bundle: bundle, surface: surface, kind: .firstRun) }
+                    host.makeFirstRunWindow = { TEAuxiliaryPanel(bundle: bundle, surface: surface) }
                     host.firstRunEngine = { scene.engine }
                     await host.prepareFirstRun()
                     XCTAssertTrue(host.showFirstRun(focus: scene.focus), file)
@@ -198,6 +198,9 @@ import ModelPlanWire
                     XCTAssertTrue(frame.bounds.contains(web.frame), file)
                     XCTAssertTrue(frame.bounds.contains(footer.frame), file)
                     XCTAssertGreaterThan(footer.frame.minY, web.frame.maxY, file)
+                    XCTAssertFalse(footer.stringValue.isEmpty, file)
+                    let needed = try XCTUnwrap(footer.cell, file).cellSize(forBounds: NSRect(x: 0, y: 0, width: footer.bounds.width, height: 10_000))
+                    XCTAssertLessThanOrEqual(needed.height, footer.bounds.height, "the privacy sentence is cut: " + file)
                     try await wait(for: scene.shows, in: web, file)
                     if let folder { images.append(try await picture(window, web: web, file: file, into: folder)) }
                     host.closeFirstRun()
