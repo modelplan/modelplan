@@ -14,7 +14,7 @@ import ModelPlanWire
 /// then fail in one of its comparisons, and a test that meets such a row in full is red until the tag is deleted. The
 /// table is the only place that says so (#3357). A new row without a scene here says "no scene yet" in code_differs.
 /// The Glance's table, glance.json, is not judged here: TEGlanceFaceTests draws the native face over the scenes its rows
-/// name (desktop/tests/shared/glance-scenes.json). Only the strip focus test needs a native panel.
+/// name (desktop/tests/shared/glance-scenes.json). The strip focus and pointer tests need a native panel.
 /// Reference: Pulse (qunqin24/Pulse) for the ring, the hover card and the auto-hide strip.
 @MainActor final class WidgetStateTableTests: XCTestCase {
     /// A Wednesday at 10:40 local time. The lost sign-in scene last succeeded three days earlier, on December 18.
@@ -744,6 +744,8 @@ import ModelPlanWire
                 let strip = try XCTUnwrap(panel.contentView as? DockSliverView)
                 XCTAssertFalse(panel.canBecomeKey)
                 XCTAssertTrue(strip.canBecomeKeyView)
+                XCTAssertEqual(strip.teStrip?.unread, 0)
+                XCTAssertEqual(strip.teStrip?.marks, [])
                 let resting = try stripEdgePixels(strip)
                 strip.setAccessibilityFocused(true)
                 XCTAssertTrue(strip.hasKeyboardFocus)
@@ -765,6 +767,26 @@ import ModelPlanWire
                 check(id, language, host.edgePresentation?.state == .expanded && panel.isKeyWindow
                       && key?.accessibilityIdentifier() == "dock.ignition")
             }
+        }
+    }
+
+    func testFocusedStripAnnouncesUnreadAndMarksInCellOrder() async throws {
+        _ = NSApplication.shared
+        let id = "strip-label"
+        let row = try WidgetTableRow.row(id)
+        for language in languages {
+            let scene = try await launch(id, language: language, autoHide: true, nativePanel: true)
+            let host = scene.app.composition.dock
+            defer { host.close() }
+            let panel = try XCTUnwrap(host.nativePanel)
+            let strip = try XCTUnwrap(panel.contentView as? DockSliverView)
+            // Supply the scene's count at the same input as the status item.
+            host.teUnreadCount = try XCTUnwrap(scene.surface.unread)
+            XCTAssertEqual(strip.teStrip?.unread, 2)
+            XCTAssertEqual(strip.teStrip?.marks.map(\.kind), [.runsOut, .usedUp])
+            strip.setAccessibilityFocused(true)
+            XCTAssertTrue(strip.hasKeyboardFocus)
+            XCTAssertEqual(strip.accessibilityLabel(), language == .english ? row.en : row.zh)
         }
     }
 
@@ -1150,6 +1172,12 @@ import ModelPlanWire
             preferences.autoHide = autoHide; preferences.showDock = true; preferences.language = language
             preferences.size = .medium; preferences.motion = .on
             preferences.subscriptions = DockSubscriptionPreferences(order: shown)
+            // The normal scene has a run-out mark. Exercise the bare state with strip alerts off.
+            if id == "strip-keyboard-focus" { preferences.sliverAlert = false }
+            // The strip-label row uses the short name for the scene's Claude Code subscription.
+            if id == "strip-label", nativePanel, let claude = finished?.widget.rows.first(where: { $0.name.en == "Claude Code" }) {
+                preferences.subscriptionSettings[claude.memberId] = SubscriptionSetting(alias: "Claude")
+            }
             for _ in 0..<16 { preferences.onboarding.next() }
         }
         let clock = StateTableClock(wall: now), timer = StateTableTimer()
