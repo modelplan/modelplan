@@ -8,7 +8,7 @@ import { teConsentWords } from '../../strings/te/consent.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
 import { tePayAsYouGo } from '../../strings/te/quota.js';
 import { teTourWords } from '../../strings/te/tour.js';
-import { canPlayRefill, paintDial, paintDot, paintFinish, paintKeys, paintNav, showFull, synchronizeActivityLamps } from './controls.js';
+import { paintDial, paintDot, paintFinish, paintKeys, paintNav, synchronizeActivityLamps } from './controls.js';
 import { emptyState } from './overlays/empty.js';
 import { readersOffMessage } from './pages/quota.js';
 import { fitEntry } from './models-entry.js';
@@ -17,7 +17,8 @@ import { firstRunHTML, focusedConsentHTML, historyConsentOffer, pendingTools } f
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
 import type { PageContext } from './page.js';
 import type { ModelKey } from '../../display/models.js';
-import { PAGE_SIZE, quotaPage, type QuotaRow } from '../../display/quota.js';
+import { PAGE_SIZE, quotaPage } from '../../display/quota.js';
+import { after } from './state.js';
 import type { TE } from './state.js';
 import { fitHistoryNotices } from './usage-data.js';
 import { followMonth, paintTapeCursor, resetTape } from './tape-input.js';
@@ -243,7 +244,7 @@ export function refresh(c: TE, deliveredAt: number) {
     fitQuotaLines(c.top);
     if (document.fonts.status === 'loading') void document.fonts.ready.then(() => fitQuotaLines(c.top));
   }
-  if (!c.tapeOffset && (repaintTop || readingContextChanged)) animateReadings(c, selected);
+  if (!c.tapeOffset && (repaintTop || readingContextChanged)) animateReadings(c);
   const touringTape = c.root.dataset.tourStep === '4' ? c.model?.tape : undefined;
   const shownLower = touringTape ? tapeHTML(touringTape, visible, selected, now, c.range, c.appearance.locale, c.local) : lowerHTML;
   if (c.lower.dataset.html !== shownLower) {
@@ -390,25 +391,29 @@ export function fitQuotaConclusion(c: TE) {
   if (line.right - fact.getBoundingClientRect().right < line.width * .15) more.style.display = 'none';
 }
 
-function animateReadings(c: TE, selected: QuotaRow | undefined) {
+function animateReadings(c: TE) {
   const previousReadings = new Map(c.numbers);
   c.numbers.clear();
   if (!c.active || c.tapeOffset) return;
   for (const reading of c.top.querySelectorAll<HTMLElement>('[data-reading][data-reading-value]')) {
     const id = JSON.stringify([reading.dataset.reading, reading.dataset.readingOwner]);
     const number = reading.querySelector<HTMLElement>('[data-role=reading-number]')!;
-    const segments = reading.querySelectorAll('.te-bar .lit');
-    const next = { text: number.textContent ?? '', value: Number(reading.dataset.readingValue), lit: segments.length,
+    const next = { text: number.textContent ?? '', value: Number(reading.dataset.readingValue),
       unit: reading.dataset.readingUnit, remaining: Number(reading.dataset.remaining), reset: Number(reading.dataset.reset) };
     const previous = previousReadings.get(id);
     c.numbers.set(id, next);
     if (!previous) continue;
     const reduced = c.root.dataset.reduceMotion === 'true';
-    if (next.reset > previous.reset && next.remaining > previous.remaining &&
-        selected && selected.id === reading.dataset.readingOwner && canPlayRefill(c)) {
-      [...segments].slice(previous.lit).forEach((segment, index) =>
+    if (next.reset > previous.reset && previous.remaining === 0 && next.remaining === 100 &&
+        !reduced && c.scope === reading.dataset.readingOwner && !c.preview && !c.holdingDial &&
+        c.root.dataset.tourStep === undefined) {
+      [...reading.querySelectorAll('.te-bar .lit')].forEach((segment, index) =>
         segment.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 60, delay: index * 30, fill: 'backwards' }));
-      if (next.remaining === 100) showFull(c, c.local(selected.row.name));
+      const dot = c.get('te-dot'), original = dot.innerHTML;
+      if (dot.textContent !== '100 FULL') {
+        dot.textContent = '100 FULL';
+        after(c, dot, 1000, () => { if (dot.textContent === '100 FULL') dot.innerHTML = original; });
+      }
     }
     if (next.unit === undefined || previous.unit !== next.unit || previous.text === next.text ||
         previous.value === next.value || !Object.is(previous.reset, next.reset)) continue;

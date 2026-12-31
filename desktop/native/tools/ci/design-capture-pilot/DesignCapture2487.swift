@@ -91,7 +91,6 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture3582() async throws { try await edgeCaptures("quota-rows") }
     func testHostedDesignCaptureQuotaPaygSpend() async throws { try await edgeCaptures("quota-payg") }
     func testHostedDesignCapture3691() async throws { try await edgeCaptures("no-usage-source") }
-    func testHostedDesignCapture3798() async throws { try await edgeCaptures("refill") }
     func testHostedDesignCapture3775UsageShare() async throws { try await edgeCaptures("usage-share") }
     func testHostedDesignCapture3593() async throws { try await edgeCaptures("kiro-format") }
     func testHostedDesignCapture3593Kept() async throws { try await edgeCaptures("kiro-kept") }
@@ -109,8 +108,7 @@ extension G1SettingsJourneys {
         var images: [[String: Any]] = []
         for (finish, dark) in [("silver", false), ("black", true)] {
             app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-            let locales = area == "no-usage-source" ? ["zh-CN"] :
-                ["deck-light", "refill"].contains(area) ? ["en-US"] : ["en-US", "zh-CN"]
+            let locales = area == "no-usage-source" ? ["zh-CN"] : area == "deck-light" ? ["en-US"] : ["en-US", "zh-CN"]
             for locale in locales {
                 let suffix = "\(finish)-\(locale)"
                 if area == "date-reset" {
@@ -322,13 +320,12 @@ extension G1SettingsJourneys {
         return data;
       }
       const countedUsed = scene === 'quota-counted-used';
-      const refill = scene === 'refill' || scene === 'refilled';
-      const single = scene.startsWith('rows-') || refill;
+      const single = scene.startsWith('rows-');
       const noUsage = scene === 'no-usage-source';
       rows.length = single ? 1 : noUsage || scene === 'quota-all-named-countdown' ? 2 :
         countedUsed || scene === 'quota-all-spare-resets' ? 3 : 4;
       const plans = ['Pro', 'Pro 200', 'Pro 200 Extended Research and Development Subscription'];
-      const reserve = !refill && (single || scene === 'quota-all-spare-resets');
+      const reserve = single || scene === 'quota-all-spare-resets';
       data.details.subscriptions = [];
       data.details.forecasts = [];
       data.projection.forecasts = [];
@@ -364,7 +361,7 @@ extension G1SettingsJourneys {
           }
         }
         const windows = account.windows.slice(0, 2);
-        if (!refill && (single || scene === 'quota-all-named-countdown' || countedUsed && index === 0)) {
+        if (single || scene === 'quota-all-named-countdown' || countedUsed && index === 0) {
           const third = { ...windows[0], id: 'extra', poolKey: 'models', label: { en: 'Extra model', zh: '专项型号' } };
           if (index === 1) {
             Object.assign(row, { id: vendor, vendorKey: vendor, name: title });
@@ -387,11 +384,6 @@ extension G1SettingsJourneys {
           windows[0].resetsAt = windows[0].validUntil = windows[0].displayUntil = at(60);
         }
         account.windows = windows;
-        if (refill) {
-          const first = windows[0];
-          first.remainingPercent = scene === 'refill' ? 7 : 100;
-          if (scene === 'refilled') first.resetsAt = first.validUntil = first.displayUntil = at(300);
-        }
         const limiting = windows.at(-1).id;
         const display = account.quotaDisplay[0];
         Object.assign(display, { state: kept ? 'stale' : single || windows.length === 2 ? 'normal' : 'used_up',
@@ -629,7 +621,7 @@ extension G1SettingsJourneys {
                      "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed", "deck-light": "deck"][area] ?? area
         let quota = area.hasPrefix("kiro-") || area.hasPrefix("mcp-") || area.hasPrefix("unread-")
         let review = area.hasPrefix("quota-all-") || area.hasPrefix("quota-payg-") || area.hasPrefix("rows-")
-            || area == "no-usage-source" || area == "quota-counted-used" || area == "refill"
+            || area == "no-usage-source" || area == "quota-counted-used"
         var fixture: WireCockpitData
         if review { fixture = try reviewFixture(area, clock: clock) }
         else if quota { fixture = try quotaFixture(area, clock: clock) }
@@ -643,7 +635,7 @@ extension G1SettingsJourneys {
         let owner = CockpitConsoleOwner(bundle: root, settingsStore: app.settingsHost.application.editor.store)
         owner.verifiedBundle = bundle
         owner.appearance = .init(theme: dark ? .night : .day, locale: locale == "en-US" ? .en : .zhCN,
-                                 profile: .full, reduceMotion: area != "refill", showUsedPercent: area == "quota-counted-used",
+                                 profile: .full, reduceMotion: true, showUsedPercent: area == "quota-counted-used",
                                  size: .percent100, skin: dark ? .teBlack : .teSilver,
                                  teCanUpdate: app.updateService != nil)
         owner.hasSubscriptions = { true }
@@ -720,8 +712,7 @@ extension G1SettingsJourneys {
         func image(_ name: String, hullCovered: Bool = false, scale: CGFloat = 1,
                    holdingComparison: Bool = false) async throws -> [String: Any] {
             try await waitDOM("document.querySelector('[data-role=te-deck]')?.dataset.finish === '\(dark ? "black" : "silver")'")
-            let held = area == "refill" ? "a.playState === 'paused' && a.effect?.target?.matches('.te-dot')" : "false"
-            _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => !(\(held)) && Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
+            _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
             try await edgeLampsSettled(window, mount, web, scenario: "\(name)-\(suffix)", hullCovered: hullCovered,
                                        holdingComparison: holdingComparison)
             var result = try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale,
@@ -941,23 +932,6 @@ extension G1SettingsJourneys {
             try await press("key-page-usage")
             try await waitDOM("document.querySelector('[data-role=te-usage-rows]')?.textContent.includes('Aurora Frontier Research Preview Extended 2026')")
             images.append(try await image(first))
-        case "refill":
-            try await press("key-sub-1")
-            try await waitDOM("document.querySelector('[data-remaining=\"7\"] .te-bar .lit') !== null")
-            // Hold the real one-second display while the bar settles and the window is photographed.
-            _ = try await web.callAsyncJavaScript("""
-                const animate = Element.prototype.animate;
-                Element.prototype.animate = function (frames, options) {
-                  const animation = animate.call(this, frames, options);
-                  if (this.matches('.te-dot') && options.duration === 1000) animation.pause();
-                  return animation;
-                };
-                return true;
-                """, arguments: [:], in: nil, contentWorld: .page)
-            fixture = try reviewFixture("refilled", clock: clock)
-            coordinator.refresh()
-            try await waitDOM("document.querySelector('.te-dot svg text[y=\"56\"]')?.textContent === 'FULL'")
-            images.append(try await image("deck-refill"))
         case let name where name.contains("-unconfirmed-"):
             let scenes = try JSONDecoder().decode([String: EdgeUnconfirmedScene].self, from: edgeOutput(["unconfirmed-scenes"]))
             let scene = try XCTUnwrap(scenes[name], name)

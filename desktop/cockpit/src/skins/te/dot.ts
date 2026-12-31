@@ -5,8 +5,6 @@ import type { ModelKey } from './quota.js';
 // D24.2 small display (spec 1.2): 68 x 80, three 5 x 7 dot glyphs at a 3.6 pitch, the ★ glyph orange,
 // a five-step ladder at the bottom; a preview inverts the display and marks the current step in orange.
 const glyphs: Readonly<Record<string, readonly string[]>> = {
-  '1': ['..#..', '.##..', '..#..', '..#..', '..#..', '..#..', '.###.'],
-  '0': ['.###.', '#...#', '#..##', '#.#.#', '##..#', '#...#', '.###.'],
   '★': ['..#..', '..#..', '#####', '.###.', '.###.', '##.##', '#...#'],
   L: ['#....', '#....', '#....', '#....', '#....', '#....', '#####'],
   M: ['#...#', '##.##', '#.#.#', '#.#.#', '#...#', '#...#', '#...#'],
@@ -33,7 +31,16 @@ export function dotMatrix(entry: ModelKey | undefined, effort: string | null, pr
   const unknown = !!effort && !knownMarks.has(effort);
   const letters = entry && effort && !unknown ? [...mark] : [];
   const shown = (recommended && letters.length < 3 ? ['★', ...letters] : letters).concat([' ', ' ', ' ']).slice(0, 3);
-  const cells = drawGlyphs(shown);
+  const cells = shown.map((letter, cell) => {
+    const rows = glyphs[letter] ?? blank;
+    let dots = '';
+    for (let row = 0; row < 7; row++) for (let column = 0; column <= (cell < 2 ? 5 : 4); column++) {
+      const lit = column < 5 && rows[row][column] === '#';
+      dots += `<circle cx="${(left + (cell * 6 + column) * pitch).toFixed(2)}" cy="${(top + row * pitch).toFixed(2)}" r="${lit ? 1.33 : .86}"
+        class="${lit ? letter === '★' ? 'star' : 'on' : 'off'}"/>`;
+    }
+    return dots;
+  }).join('');
   const starMark = entry?.model.recommended ? effortMark(entry.model.recommended) : '';
   const right = !starMark ? '' : recommended ? '<tspan class="star">★</tspan>' : `<tspan class="star">★</tspan>${escapeHTML(starMark)}`;
   const ladder = Array.from({ length: 5 }, (_, index) => {
@@ -49,27 +56,5 @@ export function dotMatrix(entry: ModelKey | undefined, effort: string | null, pr
       ' textLength="36" lengthAdjust="spacingAndGlyphs"' : ''}>${escapeHTML(baseCaption)}</text>` : ''}${unknown ? `<text class="name" x="34" y="44" text-anchor="middle">${escapeHTML(mark)}</text>` : cells}
     ${right ? `<text class="name" x="63" y="56" text-anchor="end">${right}</text>` : ''}
     ${marker ? `<text class="name note" x="63" y="56" text-anchor="end">${escapeHTML(marker)}</text>` : ''}${ladder}
-  </svg>`;
-}
-
-function drawGlyphs(shown: string[]) {
-  return shown.map((letter, cell) => {
-    const rows = glyphs[letter] ?? blank;
-    let dots = '';
-    for (let row = 0; row < 7; row++) for (let column = 0; column <= (cell < 2 ? 5 : 4); column++) {
-      const lit = column < 5 && rows[row][column] === '#';
-      dots += `<circle cx="${(left + (cell * 6 + column) * pitch).toFixed(2)}" cy="${(top + row * pitch).toFixed(2)}" r="${lit ? 1.33 : .86}"
-        class="${lit ? letter === '★' ? 'star' : 'on' : 'off'}"/>`;
-    }
-    return dots;
-  }).join('');
-}
-
-export function fullMatrix(subscription: string) {
-  return `<svg viewBox="0 0 68 80" aria-hidden="true">
-    <rect class="bg" width="68" height="80"/>
-    <text class="name" x="5" y="13">${escapeHTML(subscription)}</text>
-    ${drawGlyphs(['1', '0', '0'])}
-    <text x="5" y="56" font-family="monospace">FULL</text>
   </svg>`;
 }
