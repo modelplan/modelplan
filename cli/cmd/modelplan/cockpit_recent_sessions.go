@@ -16,21 +16,11 @@ const (
 	cockpitRecentSessionLimit = 200
 )
 
-// cockpitRecentSessions exports the recorded sessions last seen within the past seven days, newest first and
-// capped. The sessions are already admitted against the current grant epochs; a source whose consent scope is
+// cockpitWindowSessions returns the full seven-day window, newest first, before the tape limit.
+// The sessions are already admitted against the current grant epochs; a source whose consent scope is
 // not admitted is skipped. A session keeps only what the 7-day time view shows: when it was last seen, its
 // model on its last recorded day, that model's last dated effort, its project label while labels are on, and a subscription only
-// under a binding the cockpit already verified. It has no end time. Its title (the tool's own, while labels are on), total tokens and
-// ≈cost are added by enrichRecentSessions when known (D470).
-func cockpitRecentSessions(sessions []speed.PerfSession, allowed map[string]bool, sourceScope map[string]string, verified map[string]*wire.CockpitSubscriptionDetails, labels bool, models []digest.Model, now time.Time) []wire.CockpitRecentSession {
-	out := cockpitWindowSessions(sessions, allowed, sourceScope, verified, labels, models, now)
-	if len(out) > cockpitRecentSessionLimit {
-		out = out[:cockpitRecentSessionLimit]
-	}
-	return out
-}
-
-// cockpitWindowSessions is the full admitted last-sighting window, in tape order.
+// under a binding the cockpit already verified. It has no end time. The tool's title appears only while labels are on.
 func cockpitWindowSessions(sessions []speed.PerfSession, allowed map[string]bool, sourceScope map[string]string, verified map[string]*wire.CockpitSubscriptionDetails, labels bool, models []digest.Model, now time.Time) []wire.CockpitRecentSession {
 	from := now.Add(-cockpitRecentSessionDays * 24 * time.Hour)
 	recent := make([]speed.PerfSession, 0, len(sessions))
@@ -108,12 +98,8 @@ func recentSessionEffort(requests []speed.SessionRequest, model, lastDay string,
 	return nil
 }
 
-// enrichRecentSessions adds each session's total tokens and ≈cost so far (the tape's tokens slot, D470). Absent
+// applyRecentSessionTotals adds each session's total tokens and ≈cost so far (the tape's tokens slot, D470). Absent
 // while unknown, never zero.
-func enrichRecentSessions(sessions []wire.CockpitRecentSession, perf speed.PerfView, pricer speed.Pricer) {
-	applyRecentSessionTotals(sessions, perf.SessionTotals(pricer))
-}
-
 func applyRecentSessionTotals(sessions []wire.CockpitRecentSession, totals map[string]speed.SessionTotal) {
 	for i := range sessions {
 		t, ok := totals[sessions[i].SessionRef]

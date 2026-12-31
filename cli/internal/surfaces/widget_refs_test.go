@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -120,6 +121,15 @@ func widgetScenes(t *testing.T) map[string]scene {
 		s := arrivedResetScene(status)
 		scenes[s.Name] = s
 	}
+
+	// The native top key shows the requested time. The engine supplies both tiles for that instant.
+	held := project(
+		sub{tool: "codex", plan: "pro", windows: []rows.WindowInput{runsOut(week(60, 100*hour), 3*hour)}},
+		sub{tool: "claude", plan: "max", age: 45 * time.Minute, windows: []rows.WindowInput{week(60, 30*time.Minute)}},
+	)
+	scenes["held_preview"] = scene{Name: "held_preview", Projection: held, Surfaces: at(held, now, func(in *Input) {
+		in.Params.At = ptr(now.Add(hour))
+	})}
 	return scenes
 }
 
@@ -297,6 +307,18 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 		"tile-running":     {tile("the lamp on a fresh tile", func(r wire.SurfaceRow) bool { return fresh(r) && r.RunningUntil != nil && r.RunningUntil.After(now) })},
 		"tile-orange-line": {tile("the subscription to select", func(r wire.SurfaceRow) bool { return fresh(r) && r.Card != nil })},
 		"key-unread":       {unread},
+		"key-held-preview": {
+			tile("the fresh weekly tile projected to 40% after one hour", func(r wire.SurfaceRow) bool {
+				return fresh(r) && r.Label == text("周", "wk") && r.Value == same("40") && r.Bar.Lit == 5
+			}),
+			fact("the old tile unchanged from now", func(s scene) bool {
+				live := at(s.Projection, now).Widget.Rows
+				return slices.ContainsFunc(s.Surfaces.Widget.Rows, func(r wire.SurfaceRow) bool {
+					return r.Tile == wire.SurfaceTileKept && r.Label == text("旧", "old") && r.Value == same("60") &&
+						slices.ContainsFunc(live, func(current wire.SurfaceRow) bool { return reflect.DeepEqual(r, current) })
+				})
+			}),
+		},
 		"widget-one": {fact("one subscription", func(s scene) bool {
 			return len(s.Surfaces.Widget.Rows) == 1 && s.Surfaces.Widget.Rows[0].Kind == wire.SurfaceRowSubscription
 		})},

@@ -610,7 +610,7 @@
 - 操作：Subscription › P10
 - 不能出现：bars, reset times, spend
 - 出处：owner 2026-12-24
-- 代码与设计不同处：Code on main differs: English writes the amount as "CN¥12.50"; the opened page shows local spend, or "No record", in place of the balance. The last words are "No reset" / "没有重置" ("Pay as you go · No reset" / "按量付费 · 没有重置" on the opened page).
+- 代码与设计不同处：Code on main differs: the opened page shows local spend, or "No record", in place of the balance. The last words are "No reset" / "没有重置" ("Pay as you go · No reset" / "按量付费 · 没有重置" on the opened page).
 
 ## 58. monthly-only
 

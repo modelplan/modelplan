@@ -163,7 +163,7 @@ import ModelPlanWire
             let removal = removal(for: row.tool)
             let checking = notices.values.contains { $0.tool == row.tool && $0.state != .failed }
             let blocked = checking || scopes(row.tool).contains(where: \.cleanupPending)
-            let removed = removal == .removed && !notices.values.contains { $0.tool == row.tool }
+            let removed = removal == .removed && !notices.values.contains { $0.tool == row.tool && $0.removing }
             var actions = row.actions
             if blocked { actions.removeAll { $0 != "paths" } }
             if checkForUpdates == nil { actions.removeAll { $0 == "update" } }
@@ -416,9 +416,8 @@ import ModelPlanWire
                 let isHidden = canChangeVisibility && hidden.contains(rowID)
                 let isDismissed = !declared && (isHidden || dismissed.contains(dismissalKey))
                 if declared || keptForPress { actions = [] }
-                else if removed && !notices.values.contains(where: { $0.tool == toolID }) {
-                    actions = actions.filter { ["allow", "key", "paths"].contains($0) }
-                }
+                // A refused re-add files a notice and the row stays removed: the notice adds no action of a listed one.
+                else if removed { actions = actions.filter { ["allow", "key", "paths"].contains($0) } }
                 else if isDismissed { actions = actions.filter { $0 == "move" || $0 == "alias" } + ["restore"] }
                 else if canChangeVisibility || ((attached || tool?.detected == true) && status != "reading") { actions.append("dismiss") }
                 let observed = found?.observedAt
@@ -614,8 +613,9 @@ import ModelPlanWire
         } catch { return .notSent }
         notice.factsAtDispatch = controller.acceptedFactsCallbackToken
         let attempt = await controller.confirm(confirmation.id)
-        if notice.removing, !wasRemoved, attempt == .notSent || attempt == .rejected {
-            _ = try? await editor.commit(TESurfaceEdit.removedSubscription(tool, false))
+        // A refused press leaves the mark as it was: a removal adds none, adding again keeps it (#4078).
+        if notice.removing != wasRemoved, attempt == .notSent || attempt == .rejected {
+            _ = try? await editor.commit(TESurfaceEdit.removedSubscription(tool, wasRemoved))
         }
         return attempt
     }
@@ -675,13 +675,15 @@ import ModelPlanWire
             let factsAtPress = controller.acceptedFactsCallbackToken
             let pathAtPress = controller.quotaConsentScope(forTool: tool)?.scope
             Task {
-                await controller.allowQuota(forTool: tool) {
+                let wasRemoved = self.markedRemoved(tool)
+                let attempt = await controller.allowQuota(forTool: tool) {
                     guard let pathAtPress, controller.acceptedFactsCallbackToken == factsAtPress,
                           controller.quotaConsentScope(forTool: tool)?.scope == pathAtPress else {
                         throw ScopeConsentCommandFailure.intentMismatch
                     }
                     if self.markedRemoved(tool) { try await self.editor.commit(TESurfaceEdit.removedSubscription(tool, false)) }
                 }
+                if wasRemoved, attempt != .sent { _ = try? await self.editor.commit(TESurfaceEdit.removedSubscription(tool, true)) }
                 self.refresh?()
             }
         case "allow":

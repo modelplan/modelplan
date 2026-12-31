@@ -18,6 +18,9 @@ const (
 	adviceStateSaveFailed = "advice_state_save_failed"
 )
 
+// Tests can synchronize withdrawal with the pre-output wait for the advice lock.
+var waitForAdviceSave = (*advise.State).WaitForSave
+
 // saveAdviceState retries only lock contention, once. No filesystem error text,
 // quota values or identifiers enter the diagnostic record or fallback stderr.
 func saveAdviceState(state *advise.State, cache string, now time.Time) {
