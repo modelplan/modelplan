@@ -262,9 +262,7 @@
       "sourceModelId": "zhipuai/glm-5.4",
       "harnessIds": {
         "api": [
-          "glm-5.4",
-          "GLM-5.4",
-          "glm-5-4"
+          "glm-5.4"
         ],
         "claude-code": [
           "glm-5.4",

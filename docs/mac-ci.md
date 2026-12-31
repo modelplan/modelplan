@@ -440,7 +440,8 @@ then attributed over the first-parent range from `green`: only when GitHub recor
 request merged into main as exactly that commit, every diff is readable, and exactly one of them changes anything
 outside `docs/` and root markdown is that PR the culprit. Two candidates, a direct push, an unreadable diff,
 infrastructure or a mix stay with the fixer. One `train-red` issue per red range records it; it closes when `green`
-passes the red. All of this runs only with `TRAIN_RED_INCIDENT=on` (unset: no rerun, no incident, no revert). The incident shows leg keys,
+passes the red, but not while an open pull request names it as its issue (`Closes` or `Part of`): the merge queue would
+refuse that repair, so the issue stays open with nothing added to it (#4281). All of this runs only with `TRAIN_RED_INCIDENT=on` (unset: no rerun, no incident, no revert). The incident shows leg keys,
 classes and failing step names. A failed shared step identifies its check. Because the API reports one result covering
 setup, the workload and uploads, that result alone cannot authorize an automatic revert. With `TRAIN_RED_INCIDENT=on` and `TRAIN_REVERT=on` (environment `train-revert`, secret `TRAIN_REVERT_TOKEN`) a culprit gets one
 revert PR (`scripts/train/revert.mjs`), unarmed, through the normal review and checks. The writer re-reads green, the
