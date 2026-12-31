@@ -402,7 +402,12 @@ test("#3032 review 3: captures are a report with their own result and time; comp
   const caller = parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc.jobs;
   assert.equal(caller.captures["continue-on-error"], true, "its red fails neither the run nor a required check");
   assert.ok(!caller.result.needs.includes("captures"));
-  const red = (made) => spawnSync("bash", ["-c", caller.captures.steps[0].run], { env: { PATH: process.env.PATH, MADE: made } }).status;
+  const report = caller.captures;
+  assert.match(report.name, /needs\.mac\.outputs\.missing_declaration == 'true' && 'design captures \(report only\) - no Design-captures line'/);
+  const missing = spawnSync("bash", ["-c", report.steps[0].run], { encoding: "utf8", env: { MADE: "not-made", MISSING: "true" } });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stdout, /^::error::.*no Design-captures line.*Visual-change: none/);
+  const red = (made) => spawnSync("bash", ["-c", report.steps[0].run], { env: { PATH: process.env.PATH, MADE: made } }).status;
   assert.deepEqual([red("made"), red("not-made"), red("")], [0, 1, 1]);
 });
 
