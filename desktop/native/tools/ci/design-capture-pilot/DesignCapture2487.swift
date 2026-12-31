@@ -551,10 +551,11 @@ extension G1SettingsJourneys {
                      "parse-kept": "parse_error", "parse-kept-no-updater": "parse_error",
                      "retired-kept": "unsupported_client", "option-rejected-kept": "option_rejected",
                      "unread-retired": "unsupported_client", "unread-retired-kept": "unsupported_client",
-                     "unread-keychain": "keychain_denied", "unread-network": "network"]
+                     "unread-keychain": "keychain_denied", "unread-network": "network",
+                     "unconfirmed": "key_save_unconfirmed"]
         var rows: [[String: Any]]
         if given != nil || codes[area] != nil {
-            let kept = area.contains("-kept") || codes[area] == "network"
+            let kept = area.contains("-kept") || ["network", "key_save_unconfirmed"].contains(codes[area] ?? "")
             let snapshot = try given ?? causeRows(XCTUnwrap(codes[area]), kept: kept)
             let encoded = try JSONEncoder().encode(snapshot.projection.rows)
             rows = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [[String: Any]])
@@ -701,6 +702,7 @@ extension G1SettingsJourneys {
                      "unsubscribed-counts": "local-counts-unsubscribed"][area] ?? area
         let quota = area.hasPrefix("kiro-") || area.hasPrefix("parse-") || area == "retired-kept" || area == "option-rejected-kept"
             || area.hasPrefix("mcp-") || area.hasPrefix("unread-")
+            || area == "unconfirmed"
         let review = area.hasPrefix("quota-all-") || area.hasPrefix("quota-payg-") || area.hasPrefix("rows-")
             || area == "no-usage-source" || area == "quota-counted-used"
         var fixture: WireCockpitData
@@ -1056,7 +1058,7 @@ extension G1SettingsJourneys {
                 """)
             images.append(try await image("deck-" + area))
         case "kiro-format-update", "kiro-format-no-updater", "unread-retired", "unread-retired-kept",
-             "unread-keychain", "unread-network":
+             "unread-keychain", "unread-network", "unconfirmed":
             try await press("key-sub-1")
             // The empty-state page also has a heading and a button, so Kiro waits for its own cause.
             let heading = area.hasPrefix("kiro-") ? "h2.te-update-cause" : "h2"
@@ -1504,8 +1506,8 @@ extension G1SettingsJourneys {
             images.append(try await image("deck-models-undrawn-more"))
             try await press("key-model-1")
             try await waitDOM(missingScore)
-            // The cockpit wire omits lineage and former scores. Supply the publication fixtures directly
-            // to the bundled Models page inside the live Deck.
+            // These scenes set the lineage and the earlier score on a publication fixture and give it
+            // directly to the bundled Models page inside the live Deck.
             let scoreScene = String(decoding: try edgeOutput(["models-score-scene"]), as: UTF8.self)
             @MainActor func renderScore(_ state: String, fixture: String = "models-pending", threeD: Bool = false) async throws {
                 let data = try JSONSerialization.jsonObject(with: edgeOutput([fixture, clock]))
@@ -1514,16 +1516,18 @@ extension G1SettingsJourneys {
                     "now": now.timeIntervalSince1970 * 1000, "threeD": threeD
                 ], in: nil, contentWorld: .page)
             }
-            for state in ["successor", "earlier-score"] {
-                try await renderScore(state)
-                if state == "successor" {
-                    try await waitDOM("document.querySelector('.te-lower button[data-act^=\"chart-model:\"]')?.textContent === 'Astra 6.3'")
-                    images.append(try await image("deck-models-successor"))
-                } else {
-                    try await waitDOM("!!document.querySelector('.te-earlier-scores [stroke-dasharray]') && document.querySelector('.te-lower').textContent.includes('2026-10-01')")
-                    images.append(try await image("deck-models-earlier-score"))
-                }
-            }
+            let noLevel = locale == "en-US" ? "Cost, speed, effort level and the former recommendation were not published." : "未公布成本、速度、档位和当时的推荐档。"
+            let newer = "document.querySelector('.te-lower button[data-act^=\"chart-model:\"]')?.textContent === 'Astra 6.3'"
+            let earlierScore = "!!document.querySelector('.te-earlier-scores [stroke-dasharray]') && document.querySelector('.te-lower').textContent.includes('2026-10-01')"
+            try await renderScore("successor")
+            try await waitDOM(newer)
+            images.append(try await image("deck-models-successor"))
+            try await renderScore("earlier-score")
+            try await waitDOM(earlierScore)
+            images.append(try await image("deck-models-earlier-score"))
+            try await renderScore("earlier-score-successor")
+            try await waitDOM("\(earlierScore) && \(newer) && document.querySelector('.te-lower').textContent.includes('\(noLevel)')")
+            images.append(try await image("deck-models-earlier-score-successor"))
             let overflow = """
                 ((row, total) => {
                   if (!row) return false;

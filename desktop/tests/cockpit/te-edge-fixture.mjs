@@ -759,22 +759,26 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
 }
 
 // The native capture sends this function to WKWebView. Playwright runs it directly.
-// The Deck wire omits lineage and former scores. Exercise the actual page renderer with a
-// publication fixture inside the live Deck for these captures, as in the page unit tests.
+// These scenes change the publication a live Deck was given: they set the lineage and the earlier
+// score on its models and run the actual page renderer, as in the page unit tests.
 export async function modelsScoreScene({ data, state, locale, now, threeD = false }) {
   const { deckModel } = await import('/src/deck-model.js');
   const { createModelsPage } = await import('/src/skins/te/pages/models.js');
   const { fitModelsHeader } = await import('/src/skins/te/models-entry.js');
   const publication = data.details.publication;
   const [old, newer] = publication.models;
-  if (state === 'successor') {
+  // One state has both: an older model with its newer one, and an earlier score whose level is not known.
+  const both = state === 'earlier-score-successor';
+  if (state === 'successor' || both) {
     Object.assign(old, { lineageId: 'astra', lineageStatus: 'older' });
     Object.assign(newer, { lineageId: 'astra', lineageStatus: 'current' });
-  } else {
+  }
+  if (state !== 'successor') {
     const scores = state === 'earlier-scores-many' ? data.details.publishedModels.slice(0, 4) : [old];
-    publication.formerScores = Object.fromEntries(scores.map(({ id }) => [id, {
-      benchmarkVersion: 'v1', asOf: '2026-10-01', efforts: [{ effort: 'high', ability: 41 }],
-    }]));
+    const scored = new Set(scores.map(model => model.id));
+    for (const model of [...data.details.publishedModels, ...publication.models]) {
+      if (scored.has(model.id)) model.earlierScore = { version: 'v1', asOf: '2026-10-01', ability: 41, effort: both ? null : 'high' };
+    }
   }
   const historyOffer = state === 'earlier-score-history-offer' || state === 'undrawn-history-offer';
   if (historyOffer) {

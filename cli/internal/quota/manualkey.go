@@ -37,11 +37,13 @@ var manualKeyRegions = map[string]string{"global": "global", "china": "bigmodel-
 var manualKeyProviders = map[string]bool{"zai": true, "opencodego": false, deepseekVendor: false}
 
 // ManualKey is one stored entry. Region is "global" or "china" (zai only). Keychain: the ModelPlan
-// app holds the key (manualkey_keychain.go) and Key is empty.
+// app holds the key (manualkey_keychain.go) and Key is empty. Generation counts the saves (#4292): it is in the
+// same atomic write as the entry, so it changes exactly when a save is recorded. 0: saved before it was counted.
 type ManualKey struct {
-	Key      string `json:"key,omitempty"`
-	Region   string `json:"region,omitempty"`
-	Keychain bool   `json:"keychain,omitempty"`
+	Key        string `json:"key,omitempty"`
+	Region     string `json:"region,omitempty"`
+	Keychain   bool   `json:"keychain,omitempty"`
+	Generation uint64 `json:"generation,omitempty"`
 }
 
 type manualKeyFile struct {
@@ -142,11 +144,16 @@ func loadManualKeys(dir string) (map[string]ManualKey, error) {
 	return out, nil
 }
 
-func storedManualKey(provider string, entry ManualKey) (ManualKey, bool) {
+func storedManualKey(provider string, entry ManualKey) (k ManualKey, ok bool) {
 	if entry.Keychain && entry.Key == "" {
-		return keychainEntry(provider, entry.Region)
+		k, ok = keychainEntry(provider, entry.Region)
+	} else {
+		k, ok = normalizeManualKey(provider, entry.Key, entry.Region)
 	}
-	return normalizeManualKey(provider, entry.Key, entry.Region)
+	if ok {
+		k.Generation = entry.Generation
+	}
+	return k, ok
 }
 
 // loadManualKey: the stored key for provider, if there is a usable one.
@@ -363,10 +370,32 @@ func zaiManualKeyMayBePresent(dir string) bool {
 	return true
 }
 
-// ManualKeyRegion: the stored region name ("global" or "china") for provider, "" when none.
-func ManualKeyRegion(dir, provider string) string {
-	k, _ := loadManualKey(dir, provider)
-	return k.Region
+// ManualKeyRecord is what the file says about provider's entry, read once and without its key. Region is "" when
+// there is no entry. Generation is the count of its last recorded save, 0 without an entry or a count, and nil when
+// the file cannot be read or locked, so that nobody takes an unknown record for an unchanged one (#4292).
+type ManualKeyRecord struct {
+	Region     string
+	InKeychain bool
+	Generation *uint64
+}
+
+// ReadManualKeyRecord waits for a save in progress, so its answer is the state before or after that save.
+func ReadManualKeyRecord(dir, provider string) ManualKeyRecord {
+	// The lock creates the directory. Without one there is no entry and nothing to wait for.
+	settled := true
+	if _, err := os.Stat(dir); err == nil {
+		if unlock, err := lockManualKeys(dir); err == nil {
+			defer unlock()
+		} else {
+			settled = false
+		}
+	}
+	k, _, err := loadManualKeyChecked(dir, provider)
+	record := ManualKeyRecord{Region: k.Region, InKeychain: k.Keychain}
+	if err == nil && settled {
+		record.Generation = &k.Generation
+	}
+	return record
 }
 
 // writeManualKeys replaces the file atomically with mode 0600 in a 0700 directory. An empty set
@@ -478,6 +507,9 @@ func storeManualKey(dir, provider string, k ManualKey) error {
 	if err := invalidateManualKeyReadings(dir, provider); err != nil {
 		return err
 	}
+	// The counter alone would also move when the write below fails. The entry's own count changes with the entry,
+	// and never repeats the one it replaces, also when the counter file was lost.
+	k.Generation = max(manualKeyGenerations(dir)[provider], keys[provider].Generation+1)
 	keys[provider] = k
 	if err := writeManualKeys(dir, keys); err != nil {
 		return err
@@ -798,7 +830,7 @@ func TestStoredManualKey(ctx context.Context, c *http.Client, dir, provider stri
 	}
 	switch code {
 	case "":
-	case manualKeychainCode:
+	case manualKeychainCode, manualKeyUnconfirmedCode: // the app compares the two keys and says which it is
 		return ManualKeyKeychain
 	default:
 		return ManualKeyFailed

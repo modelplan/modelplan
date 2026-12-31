@@ -58,8 +58,8 @@ export function missingScore(key: DisplayModel, keys: readonly DisplayModel[], l
   if (!earlier) return `<h2>${name}</h2>${marker}<p data-role="te-no-score">${html(words.noScoreYet)}</p>${link}`;
   return `<h2>${name} · ${html(words.earlierScore)}</h2>
     <p>${html(words.earlierBenchmark(earlier.asOf))}</p>
-    <p>${html(effortMark(earlier.effort))} · ${html(words.columns.ability)} ${earlier.ability} · ${html(words.columns.cost)} — · ${html(words.columns.speed)} —</p>
-    <p class="te-muted">${html(words.earlierLimits)}</p>${link}`;
+    <p>${earlier.effort ? html(effortMark(earlier.effort)) + ' · ' : ''}${html(words.columns.ability)} ${earlier.ability} · ${html(words.columns.cost)} — · ${html(words.columns.speed)} —</p>
+    <p class="te-muted">${html(earlier.effort ? words.earlierLimits : words.earlierLimitsNoLevel)}</p>${link}`;
 }
 
 /** Keep earlier measurements off the current cost and speed axes, where a position would invent both values. */
