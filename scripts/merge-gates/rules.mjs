@@ -279,7 +279,7 @@ export function macComparison(pr, base) {
 }
 // A workflow run can be retried after a retarget. Only the build attempt's own steps
 // identify which comparison it used. A missing, ambiguous or failed record proves nothing.
-// #4305: main's merge base also moves when a pull request that this head contains lands. covers(recorded, current) then
+// #4305: main's merge base also moves when a pull request that this head contains lands. covers(recorded, current, job) then
 // says whether the build still proves the head (macBaseCovers, mac-compile/base.mjs); only two bases on main are asked about.
 export function macBuildMatchesBase(job, base, covers = () => false) {
   const step = "Mac comparison base ";
@@ -287,7 +287,7 @@ export function macBuildMatchesBase(job, base, covers = () => false) {
   if (!/^(main|parent):[0-9a-f]{40}$/.test(base) || records.length !== 1 || records[0].conclusion !== "success") return false;
   const recorded = records[0].name.slice(step.length);
   if (recorded === base) return true;
-  return [recorded, base].every((b) => /^main:[0-9a-f]{40}$/.test(b)) && covers(recorded.slice(5), base.slice(5)) === true;
+  return [recorded, base].every((b) => /^main:[0-9a-f]{40}$/.test(b)) && covers(recorded.slice(5), base.slice(5), job) === true;
 }
 
 export const DECK_LIGHT_TESTS = "desktop/native/ModelPlanTEShell/Tests/ModelPlanTEShellTests/TEDeckLightTests.swift";

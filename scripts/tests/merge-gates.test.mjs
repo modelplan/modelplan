@@ -6,6 +6,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { macSteps, nativeFiles, TYPES, types } from "./mac-base-fixture.mjs";
 import * as R from "../merge-gates/rules.mjs";
 import * as G from "../merge-gates/git.mjs";
 import { recordConflicts } from "../record-wire-conflicts.mjs";
@@ -8982,24 +8983,29 @@ for (const change of ["retarget", "rewind"]) {
 
 test("#4305: the gate keeps a build when a pull request that the head contains lands, and refuses a base that is no ancestor", async () => {
   await gateReplay(async ({ replay, posts, statuses, intercept, setCompiled, base, pulls, git, commit, dir }) => {
-    const put = (path, parent) => {
-      mkdirSync(join(dir, dirname(path)), { recursive: true });
-      writeFileSync(join(dir, path), "// text\n");
-      git("add", path);
-      return git("commit-tree", git("write-tree"), "-m", path, "-p", parent);
+    const put = (files, parent) => {
+      for (const [path, text] of Object.entries(files)) {
+        mkdirSync(join(dir, dirname(path)), { recursive: true });
+        writeFileSync(join(dir, path), text);
+        git("add", path);
+      }
+      return git("commit-tree", git("write-tree"), "-m", "step", "-p", parent);
     };
-    const landed = put("desktop/native/ModelPlanSettings/Package.swift", base);
-    const head = put("desktop/native/Package.swift", landed);
+    const built = put(nativeFiles(), base);
+    git("update-ref", "refs/heads/main", built);
+    git("update-ref", "refs/remotes/origin/main", built);
+    const landed = put({ [TYPES]: types(2, 1) }, built);
+    const head = put({ [TYPES]: types(2, 2) }, landed);
     pulls[0].head.sha = head;
     setCompiled(head);
-    let builtAgainst = `main:${base}`;
+    let builtAgainst = `main:${built}`;
     const mac = run(R.MAC_PR_WORKFLOW, "success", 9000, "completed", { head_sha: head, run_attempt: 1, display_title: `mac pr #7 @ ${head}` });
     intercept((path, query) => {
       if (path === "/actions/runs" && query.get("head_sha") === head)
         return { workflow_runs: [run(R.ANCHOR_WORKFLOW, "success", 20, "completed", { head_sha: head }), mac] };
       if (path === "/actions/runs/9000/attempts/1/jobs") return { total_count: 1, jobs: [{
         id: 1, run_id: 9000, head_sha: head, name: "mac / build", status: "completed", conclusion: "success", run_attempt: 1,
-        steps: [{ name: `Mac comparison base ${builtAgainst}`, conclusion: "success" }],
+        steps: macSteps({ base: builtAgainst, merged: built, sha: head }),
       }] };
       if (path === "/issues/7/comments") return [{ ...comment(v("merge", head, "macrev2")), created_at: "2026-11-04T00:00:00Z" }];
       if (path.startsWith("/compare/") && path.endsWith(`...${head}`)) return { files: [file("desktop/native/Package.swift")] };
@@ -9013,7 +9019,7 @@ test("#4305: the gate keeps a build when a pull request that the head contains l
     git("update-ref", "refs/heads/main", landed);
     git("update-ref", "refs/remotes/origin/main", landed);
     assert.match(await judged(), /^success /, "the same head after its parent landed");
-    for (const refused of [`parent:${base}`, `main:${commit("beside main", base)}`, `main:${"b".repeat(40)}`]) {
+    for (const refused of [`parent:${built}`, `main:${commit("beside main", built)}`, `main:${"b".repeat(40)}`]) {
       builtAgainst = refused;
       assert.match(await judged(), /^pending .*current comparison base/, refused);
     }

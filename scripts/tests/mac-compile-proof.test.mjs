@@ -10,7 +10,8 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { macBaseCovers, planRows, rowsCover } from "../mac-compile/base.mjs";
+import { GUI_STEP, GUI_UNCAPPED_MS, macBaseCovers, planRows, rowsCover } from "../mac-compile/base.mjs";
+import { APP as INTEGRATION, leftOut, macSteps, nativeFiles, TESTS, TYPES, types } from "./mac-base-fixture.mjs";
 import { CAPTURES_DONE_STEP, CAPTURES_TRIED_STEP, comparisonBase, decide, doneBy, reused } from "../mac-compile/pr.mjs";
 import * as R from "../merge-gates/rules.mjs";
 
@@ -519,10 +520,11 @@ test("B2: the action a refused run names turns the gate green", async () => {
   assert.equal((await gate("success")).state, R.SUCCESS);
 });
 
-// #4305: the planner and the gate, asked about one green build of `sha` recorded against `recorded`.
-async function bothAccept(cwd, recorded, current, sha) {
-  const covers = (was, now) => macBaseCovers(cwd, was, now, sha).ok;
-  const job = build("success", { base: recorded });
+// #4305: the planner and the gate, asked about one green build of `sha` recorded against `recorded`, made on main `merged`.
+async function bothAccept(cwd, recorded, current, sha, { merged = recorded.split(":")[1], seconds, main = "origin/main" } = {}) {
+  const covers = (was, now, job) => macBaseCovers(cwd, was, now, sha, job, main).ok;
+  const job = build("success");
+  job.steps = [job.steps[0], ...macSteps({ base: recorded, merged, sha, seconds }), ...job.steps.slice(2)];
   const run = macRun(10, { head_sha: sha, display_title: `mac pr #7 @ ${sha}` });
   const gh = { get: async () => ({ workflow_runs: [run] }), all: async () => [job] };
   const planner = await reused(gh, REPO, 7, sha, "99", false, "pull_request", "1", `main:${current}`, [], covers) === 10;
@@ -532,16 +534,8 @@ async function bothAccept(cwd, recorded, current, sha) {
   return planner;
 }
 
-test("#4305: the build of #3891 still proves its head after #4266 landed", async () => {
-  const cwd = fileURLToPath(new URL("../..", import.meta.url));
-  const built = "765aee0eeedb6608d97023d4bcd854b10dd45d1c", landed = "4f0759ce23c0aec004f6a55cd09443a8b7084fe5";
-  const head = "6e64375f271887002e0150b0812695ec2cf1b9b3";
-  assert.equal(await bothAccept(cwd, `main:${built}`, landed, head), true);
-  assert.equal(await bothAccept(cwd, `parent:${built}`, landed, head), false, "a parent record");
-  assert.equal(await bothAccept(cwd, `main:${landed}`, built, head), false, "a base that is no ancestor");
-});
-
-test("#4305: a parent record, a base that is no ancestor and an unreadable comparison stay refused, and so does a build that left something out", async (t) => {
+// A repository on disk: commit(files) adds a commit to the checked out one, at(commit) goes back to another.
+function repository(t, first) {
   const cwd = mkdtempSync(join(tmpdir(), "mac-base-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const git = (...args) => execFileSync("git", ["-c", "user.name=test", "-c", "user.email=t@example.invalid",
@@ -555,33 +549,124 @@ test("#4305: a parent record, a base that is no ancestor and an unreadable compa
     git("commit", "--allow-empty", "-qm", "step");
     return git("rev-parse", "HEAD");
   };
-  const app = "desktop/native/ModelPlanAppIntegration";
-  const suites = (name, count) => ({ [`${app}/Tests/T/${name}.swift`]: Array.from({ length: count }, (_, i) => `final class ${name}${i}Tests: XCTestCase {}\n`).join("") });
   git("init", "-q");
-  const base = commit({ [`${app}/Package.swift`]: "", [`${app}/Sources/A.swift`]: "// a\n" });
-  git("update-ref", "refs/remotes/origin/main", base);
-  const landed = commit({ ...suites("Parent", 5), [`${app}/Sources/A.swift`]: "// b\n" });
-  const head = commit(suites("Own", 3));
+  const base = commit(first);
+  const why = (recorded, current, sha, over = {}) =>
+    macBaseCovers(cwd, recorded, current, sha, { steps: macSteps({ base: `main:${recorded}`, merged: recorded, sha, ...over }) }).why;
+  return { cwd, git, commit, base, why, at: (sha) => git("checkout", "-q", "--detach", sha), main: (sha) => git("update-ref", "refs/remotes/origin/main", sha) };
+}
+const suites = (name, count) => Object.fromEntries(Array.from({ length: count }, (_, i) =>
+  [`${TESTS}/${name}${i}Tests.swift`, `final class ${name}${i}Tests: XCTestCase { func testIt() {} }\n`]));
+
+// The build of run 52791742927 as GitHub recorded it. Its GUI step took 289 s, so it was at its time cap.
+test("#4305: the build of #3891 still proves its head after #4266 landed", async () => {
+  const cwd = fileURLToPath(new URL("../..", import.meta.url));
+  const built = "765aee0eeedb6608d97023d4bcd854b10dd45d1c", landed = "4f0759ce23c0aec004f6a55cd09443a8b7084fe5";
+  const head = "6e64375f271887002e0150b0812695ec2cf1b9b3";
+  const at = { merged: "fc81ecc6fb3538f4dd162f37da7d98f771681cb8", seconds: 289, main: "c4a60ec157f18fc843205723c4ef9d7b70052742" };
+  assert.equal(await bothAccept(cwd, `main:${built}`, landed, head, at), true);
+  assert.equal(await bothAccept(cwd, `parent:${built}`, landed, head, at), false, "a parent record");
+  assert.equal(await bothAccept(cwd, `main:${landed}`, built, head, at), false, "a base that is no ancestor");
+});
+
+test("#4305: a parent record, a base that is no ancestor and an unreadable comparison stay refused", async (t) => {
+  const { cwd, git, commit, base, at, main, why } = repository(t, nativeFiles());
+  const middle = commit({ "docs/b.md": "" });
+  const landed = commit({ [TYPES]: types(2, 1) });
+  const head = commit({ [TYPES]: types(2, 2) });
+  main(landed);
   assert.equal(await bothAccept(cwd, `main:${base}`, landed, head), true);
   assert.equal(await bothAccept(cwd, `parent:${base}`, landed, head), false, "a parent record");
-  git("checkout", "-q", "--detach", base);
+  at(base);
   const beside = commit({ "docs/a.md": "" });
   assert.equal(await bothAccept(cwd, `main:${beside}`, landed, head), false, "no ancestor");
+  assert.match(why(beside, landed, head), /not an ancestor/);
   assert.equal(await bothAccept(cwd, `main:${OLD}`, landed, head), false, "a commit Git cannot read");
-  assert.equal(macBaseCovers(cwd, OLD, landed, head).unreadable, true);
-  assert.equal(macBaseCovers(join(cwd, "missing"), base, landed, head).ok, false);
+  assert.match(why(base, landed, head, { merged: beside }), /does not lie between/);
+  const job = { steps: macSteps({ base: `main:${base}`, merged: base, sha: head }) };
+  assert.equal(macBaseCovers(cwd, base, landed, head, { steps: [job.steps[0]] }).ok, false, "no record of the merged main");
+  assert.equal(macBaseCovers(cwd, base, landed, head, { steps: job.steps.slice(0, 2) }).ok, false, "no record of the GUI classes");
+  assert.equal(macBaseCovers(join(cwd, "missing"), base, landed, head, job).unreadable, true);
+  // Git cannot say whether base is an ancestor when a commit between is missing. That is no negative answer.
+  rmSync(join(cwd, ".git/objects", middle.slice(0, 2), middle.slice(2)));
+  assert.throws(() => git("merge-base", "--is-ancestor", base, landed), /Could not read/);
+  const broken = macBaseCovers(cwd, base, landed, head, job);
+  assert.deepEqual([broken.ok, broken.unreadable], [false, true], broken.why);
+});
 
-  // The head puts a file back to what it was before the landed pull request: only today's list has it.
-  git("checkout", "-q", "--detach", landed);
-  const undone = commit({ [`${app}/Sources/A.swift`]: "// a\n" });
-  assert.match(macBaseCovers(cwd, base, landed, undone).why, /did not count .*A\.swift as changed/);
+test("#4305: a GUI class that only today's diff selects refuses the build", async (t) => {
+  const { cwd, commit, base, at, main, why } = repository(t, nativeFiles());
+  const landed = commit({ [TYPES]: types(2, 1) });
+  main(landed);
+  // The head takes the landed change of A back and changes B: both diffs name the file, only today's touches A.
+  const undone = commit({ [TYPES]: types(1, 2) });
   assert.equal(await bothAccept(cwd, `main:${base}`, landed, undone), false);
+  assert.match(why(base, landed, undone), /did not select the GUI class ATests/);
+  at(landed);
+  const kept = commit({ [TYPES]: types(2, 2) });
+  assert.equal(await bothAccept(cwd, `main:${base}`, landed, kept), true, "A and B were selected, B is needed");
+  assert.equal(await bothAccept(cwd, `main:${base}`, landed, kept, { seconds: 285 }), false, "B may not have fitted behind A");
+  // Only today's diff has a file that the head put back whole.
+  at(landed);
+  const whole = commit({ [TYPES]: types(1, 1) });
+  assert.match(why(base, landed, whole), /did not count .*Types\.swift as changed/);
+  assert.equal(await bothAccept(cwd, `main:${base}`, landed, whole), false);
+  // At the time cap the same classes in the same order are as good as a new build.
+  at(base);
+  const docs = commit({ "docs/a.md": "" });
+  main(docs);
+  const same = commit({ [TYPES]: types(1, 2) });
+  assert.equal(await bothAccept(cwd, `main:${base}`, docs, same, { seconds: 285 }), true);
+});
 
-  // Nine touched classes were only built; today's four are few enough to run.
-  git("checkout", "-q", "--detach", landed);
-  const many = commit(suites("Own", 4));
-  assert.match(macBaseCovers(cwd, base, landed, many).why, /left out a test/);
-  assert.equal(await bothAccept(cwd, `main:${base}`, landed, many), false);
+test("#4305: what main let a GUI class leave out then does not count as run now", async (t) => {
+  const unstable = (names) => ({ "desktop/native/tools/ci/gui-unstable.json": JSON.stringify({ schemaVersion: 1, classes: Object.fromEntries(names.map((name) =>
+    [name, { issue: 1, until: "2020-01-01", evidence: "https://github.com/o/r/actions/runs/1" }])) }) });
+  const { cwd, commit, base, main, why, at } = repository(t, { ...nativeFiles(), ...unstable(["BTests"]) });
+  const landed = commit({ "docs/a.md": "" });
+  const head = commit({ [TYPES]: types(1, 2) });
+  main(landed);
+  assert.equal(await bothAccept(cwd, `main:${base}`, landed, head), false, "excused then, past its end date now");
+  assert.match(why(base, landed, head), /did not select the GUI class BTests/);
+  at(landed);
+  main(commit(leftOut("BTests/testB")));
+  assert.match(why(base, landed, head), /what main lets the GUI classes leave out has changed/);
+});
+
+test("#4305: a build that only built its nine touched classes is not credited with today's exclusions", async (t) => {
+  // An opt-in class of gui-left-out.json: once listed, it no longer counts towards the limit of eight.
+  const optIn = "SettingsWindowCaptureTests", only = "testCaptureSettingsWindowWhenRequested";
+  const own = { ...suites("Own", 3), [`${TESTS}/${optIn}.swift`]: `final class ${optIn}: XCTestCase { func ${only}() {} }\n` };
+  const { cwd, git, commit, base, at, main, why } = repository(t, nativeFiles([optIn, ...[0, 1, 2, 3, 4].flatMap((i) => [`Parent${i}Tests`, `Own${i}Tests`])]));
+  const stack = (parents) => {
+    at(base);
+    const landed = commit(suites("Parent", parents)), head = commit(own);
+    at(landed);
+    main(commit(leftOut(`${optIn}/${only}`)));
+    return [landed, head];
+  };
+  const nine = stack(5);
+  assert.equal(await bothAccept(cwd, `main:${base}`, ...nine), false, "nine were built, none ran");
+  assert.match(why(base, ...nine), /left out a test/);
+  assert.equal(await bothAccept(cwd, `main:${base}`, ...stack(4)), true, "eight ran, today's three among them");
+  // The exclusion lands between the plan and the start of the job: the nine were still only built.
+  at(base);
+  const listed = commit(leftOut(`${optIn}/${only}`));
+  at(base);
+  const landed = commit(suites("Parent", 5)), head = commit(own);
+  at(listed);
+  git("merge", "-q", "--no-edit", landed);
+  main(git("rev-parse", "HEAD"));
+  assert.equal(await bothAccept(cwd, `main:${base}`, landed, head, { merged: listed }), false);
+  assert.match(why(base, landed, head, { merged: listed }), /left out a test/);
+});
+
+test("#4305: the job names the steps that the comparison reads, and its time cap is above the limit used there", () => {
+  const says = (file) => readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+  const workflow = says(".github/workflows/mac-compile-pr-job.yml");
+  for (const name of [GUI_STEP, "Merge head ${{ inputs.sha }} into base ${{ steps.base.outputs.base }}"]) assert.ok(workflow.includes(`- name: ${name}\n`), name);
+  assert.ok(!workflow.includes("GUI_SECONDS"));
+  assert.ok(Number(/^limit=\$\{GUI_SECONDS:-(\d+)\}$/m.exec(says("desktop/native/tools/ci/pr-gui-classes.sh"))[1]) * 1000 > GUI_UNCAPPED_MS);
 });
 
 test("#4305: a plan covers another only when it builds and tests at least as much", () => {
@@ -593,9 +678,11 @@ test("#4305: a plan covers another only when it builds and tests at least as muc
   assert.equal(covers(row("filter", "A"), row("skip")), false);
   assert.equal(covers(row("build-tests"), row("filter", "A")), false);
   assert.equal(covers(row("filter", "A"), row("build-tests")), true);
+  assert.equal(covers({ ...row("skip"), skip: "X" }, row("skip")), false, "a case skipped then and not now");
+  assert.equal(covers(row("skip"), { ...row("skip"), skip: "X" }), true);
   assert.equal(covers(row("skip"), row("build-tests", "", "b")), false, "another package");
   assert.equal(covers(row("skip"), row("build-tests", "", "a", "-DX")), false, "another configuration");
   const files = ["desktop/native/P/Package.swift", "desktop/native/P/Tests/T/A.swift"];
-  assert.deepEqual(planRows({ changed: [files[1]], files, read: (f) => f.endsWith("A.swift") ? "class ATests: XCTestCase {}" : "", rocket: {} })
+  assert.deepEqual(planRows({ changed: [files[1]], files, read: (f) => f.endsWith("A.swift") ? "class ATests: XCTestCase {}" : "", rocket: {}, skips: {} })
     .map((r) => [r.dir, r.mode, r.filter]), [["desktop/native/P", "filter", "ATests"]]);
 });

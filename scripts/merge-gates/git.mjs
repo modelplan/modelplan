@@ -15,6 +15,8 @@ export function gitEnv(base = process.env) {
 // The default SIGTERM lets git remove its lock files, so later work in the same clone is not blocked by them.
 let timeLimit = null;
 export const limitTime = (left) => { timeLimit = left; };
+// The same limit for another process that works for a proof, at most `most` ms.
+export const timeFor = (most) => timeLimit ? Math.min(most, timeLimit()) : most;
 
 export function git(cwd, args, { allowFail = false, negativeExit, encoding = "utf8" } = {}) {
   try {
@@ -22,7 +24,8 @@ export function git(cwd, args, { allowFail = false, negativeExit, encoding = "ut
     return execFileSync("git", args, { cwd, encoding, stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 << 20,
       env: gitEnv(), ...(timeLimit && { timeout: timeLimit() }) });
   } catch (e) {
-    if (allowFail || (negativeExit !== undefined && e.status === negativeExit)) return null;
+    // merge-base also ends with 1 when it cannot read a commit on its way, and then says so.
+    if (allowFail || (negativeExit !== undefined && e.status === negativeExit && !/^(error|fatal):/m.test(String(e.stderr)))) return null;
     throw e;
   }
 }
@@ -41,9 +44,9 @@ export const tree = (cwd, sha) => git(cwd, ["rev-parse", `${sha}^{tree}`]).trim(
 export const isAncestor = (cwd, a, b) => git(cwd, ["merge-base", "--is-ancestor", a, b], { allowFail: true }) !== null;
 export const mergeBase = (cwd, a, b) => (git(cwd, ["merge-base", a, b], { allowFail: true }) ?? "").trim() || null;
 
-// For a carry proof, Git's negative answer is conclusive only at exit 1. Missing
+// For a carry proof, Git's negative answer is conclusive only at exit 1 without an error. Missing
 // objects, failed lazy fetches and other command errors must reach the evaluator.
-const provesAncestor = (cwd, a, b) => git(cwd, ["merge-base", "--is-ancestor", a, b], { negativeExit: 1 }) !== null;
+export const provesAncestor = (cwd, a, b) => git(cwd, ["merge-base", "--is-ancestor", a, b], { negativeExit: 1 }) !== null;
 const proofMergeBase = (cwd, a, b) => git(cwd, ["merge-base", a, b], { negativeExit: 1 })?.trim();
 
 // The commits reachable from sha that main does not have, as a Set of full ids.

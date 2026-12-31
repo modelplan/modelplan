@@ -588,11 +588,17 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
     return proof;
   };
   const explicitCarry = trackProof(proveCarry);
-  // #4305: said in the log, because the status only says that a build is missing. An answer Git could not give is no evidence to keep.
-  const olderBase = (recorded, current) => {
-    const proof = macBaseCovers(cwd, recorded, current, head);
+  // #4305: said in the log, because the status only says that a build is missing. An answer Git could not give is no evidence
+  // to keep, and a merge group waits for the next one instead of failing.
+  const asked = new Map();
+  let olderBaseUnreadable = false;
+  const olderBase = (recorded, current, job) => {
+    const key = `${recorded} ${current} ${job.id}`;
+    if (asked.has(key)) return asked.get(key);
+    const proof = macBaseCovers(cwd, recorded, current, head, job);
+    asked.set(key, proof.ok);
     log({ pr: number, head, macBase: { recorded, current, ...proof } });
-    if (proof.unreadable) invalidateEvidence?.();
+    olderBaseUnreadable ||= proof.unreadable === true;
     return proof.ok;
   };
   // #3183: an admitted data mirror is compared with the published release at this exact head. Until it is proven, no evidence is
@@ -604,6 +610,10 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
     if (sync.mirror.state !== SUCCESS) invalidateEvidence?.();
   }
   let result = evaluatePr({ designMode, codex, claudeWait: claudeSelected(env.AUTO_REVIEW_PROVIDER) ? claudeWait(comments, head) : null, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, reviews, macBuild, macBase, macBaseCovers: olderBase, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync, glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null, admission });
+  if (olderBaseUnreadable) {
+    invalidateEvidence?.();
+    if (result.state === PENDING) result = { ...result, carryUnreadable: true };
+  }
   if (carryUnreadable) {
     invalidateEvidence?.();
     if (result.state !== FAILURE) result = { ...result, state: PENDING, why: "carry proof temporarily unavailable", carryUnreadable };

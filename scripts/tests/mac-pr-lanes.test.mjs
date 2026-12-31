@@ -11,6 +11,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { jobLines, read } from "../mac-ci-routing.mjs";
+import { macSteps, nativeFiles } from "./mac-base-fixture.mjs";
 import { LANE_READ_MS, MAC_PR_LANES, pickLane } from "../mac-compile/pr.mjs";
 import { SCENE_DIR } from "../design-captures-plan.mjs";
 
@@ -250,7 +251,7 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
       completed_at: "2026-12-30T01:20:00Z",
       steps: [`Mac comparison base ${previous.base}`, "Build",
         ...(previous.captures ? ["Say what the captures gave"] : [])
-      ].map(name => ({ name, conclusion: "success" })),
+      ].map(name => ({ name, conclusion: "success" })).concat(stack?.landed ? macSteps({ base: previous.base, merged: previous.base.slice(5), sha }).slice(1) : []),
     }, ...(duplicate ? [{ name: "design captures (report only)", id: 101, status: "completed",
       conclusion: "failure", run_attempt: 1, completed_at: "2026-12-30T01:21:00Z" }] : [])] });
     send(404, {});
@@ -261,6 +262,7 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
     git("init", "-q");
     cpSync(new URL("../../" + SCENE_DIR, import.meta.url), path.join(dir, SCENE_DIR), { recursive: true });
     git("add", SCENE_DIR);
+    if (stack?.landed) for (const [name, text] of Object.entries(nativeFiles())) put(name, text);
     git("commit", "-qm", "base");
     git("update-ref", "refs/remotes/origin/main", "HEAD");
     const repo = { full_name: "o/r" };

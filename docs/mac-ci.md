@@ -1011,12 +1011,21 @@ head that did something. The build attempt records `main:<sha>` or `parent:<sha>
 `Mac comparison base` step. The adjacent merge step names the full head and live base SHAs. Both the planner and the gate require the comparison step to have succeeded for the current
 comparison. A missing or different record requires a new build, with one exception (#4305): when a pull request that the head
 contains lands, the merge base with `main` moves although the head does not. `macBaseCovers` in `scripts/mac-compile/base.mjs`,
-which the planner and the gate both ask, then still accepts a build recorded as `main:<sha>` if that commit is an ancestor
-of today's merge base, every file changed against today's base was also changed against the recorded one, and the package
-plan of the recorded base builds and tests at least what today's would. The last two are checked because the head can undo a
-change that landed, and because more than eight touched app integration test classes are only built. A `parent:` record, a base
-that is no ancestor and a comparison that Git cannot read are refused. The GUI classes and the captures are not compared: the
-classes are chosen against the live base and capped in time, and the main train runs all of them. A later run that built nothing does not replace a failed one. A `mac-compile` success that the
+which the planner and the gate both ask, then still accepts a build recorded as `main:<sha>` if all of this holds:
+
+- That commit is an ancestor of today's merge base, and every file changed against today's base was also changed against it.
+  The head can undo a change that landed; such a file is only in today's list.
+- The package plan the build had builds and tests at least what today's would. More than eight touched app integration test
+  classes are only built, so a longer list can test less. What main left out is read as it was: for every state of
+  `rocket-frozen.json` and `gui-left-out.json` between the recorded base and the main that the job merged.
+- The build selected every GUI class that today's diff selects. Both selections are made again by `scripts/mac-compile/gui_order.py`,
+  the one of the build from the main named in its merge step. When its GUI step took 270 s or more, a class may not have fitted
+  into the time cap; then today's classes have to be the first ones of the build, in the same order.
+- `plan.mjs` and the scripts of the GUI selection are the same as then, and so are main's reasons for leaving a GUI class out.
+
+A `parent:` record, a base that is no ancestor and a comparison that Git cannot read are refused; the last one is read again
+later and is not kept. The captures are not compared: they are a report, and the plan asks whether today's were tried.
+A later run that built nothing does not replace a failed one. A `mac-compile` success that the
 owner compile Mac posted (`mac-compile.yml`) counts where no `mac / build` job exists for the head; it never clears a
 failed one.
 

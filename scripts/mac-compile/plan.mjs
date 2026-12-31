@@ -33,7 +33,7 @@ export const NEVER_RUN = Object.freeze(["DockBehaviourTests", "DockClickFocusTes
 // D480 (11-27): hosted macos-15 measures SettingsB5GridTests a consistent +7 px off (it passes on the owner's GUI runner), so the
 // hosted pull request job (mac-compile-pr.yml, D486) never runs these classes; the owner pool and the GUI legs still do.
 export const HOSTED_NEVER_RUN = Object.freeze(["SettingsB5GridTests"]);
-const LEFT_OUT = "desktop/native/tools/ci/gui-left-out.json";
+export const LEFT_OUT = "desktop/native/tools/ci/gui-left-out.json";
 const MODULE = "ModelPlanAppIntegrationTests"; // swift test ids read <module>.<class>/<test>
 export const FILTER_MAX = 700;
 export const LIMITED_PACKAGE = "ModelPlanAppIntegration";

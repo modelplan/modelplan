@@ -18,7 +18,7 @@ import { git as runGit, isAncestor, parents } from "../merge-gates/git.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { readStackMembership } from "../merge-gates/native-stacks.mjs";
 import { ANCHOR_WORKFLOW, DECK_LIGHT_TESTS, MAC_PR_WORKFLOW, deckLightChanged, deckLightProof, macBuildJob, macBuildMatchesBase, macComparison, macPrRunsOf, needsMac, prRunScope } from "../merge-gates/rules.mjs";
-import { changedPaths, macBaseCovers, planInputs, planRows } from "./base.mjs";
+import { changedPaths, exclusions, macBaseCovers, planInputs, planRows } from "./base.mjs";
 import { headState, superseded } from "./head.mjs";
 import { HOSTED_NEVER_RUN, LIMITED_PACKAGE, NEVER_RUN, ROOT, testCases, toTsv } from "./plan.mjs";
 
@@ -317,13 +317,13 @@ export function checkDeckResults(log) {
   if (missing.size) throw new Error(`Missing Deck light passes: ${[...missing].join(", ")}`);
 }
 
-export function buildPlan({ changed, files, read, rocket }) {
+export function buildPlan({ changed, files, read, rocket, skips }) {
   const deck = deckLightChanged(changed);
   if (deck) {
     if (!files.includes(DECK_LIGHT_TESTS)) throw new Error("Missing Deck light test source");
     checkDeckSource(read(DECK_LIGHT_TESTS));
   }
-  const tsv = toTsv(jobRows(planRows({ changed, files, read, rocket })));
+  const tsv = toTsv(jobRows(planRows({ changed, files, read, rocket, skips })));
   if (deck) checkDeckSelection(tsv);
   return tsv;
 }
@@ -342,8 +342,8 @@ async function main() {
   const registry = readCaptures();
   let { mac, captures, why } = decide({ pr, paths, registry, event: EVENT });
   if (mac) {
-    const covers = (recorded, current) => {
-      const proof = macBaseCovers(".", recorded, current, SHA);
+    const covers = (recorded, current, job) => {
+      const proof = macBaseCovers(".", recorded, current, SHA, job);
       console.log(`An earlier build against main ${recorded.slice(0, 8)}: ${proof.ok ? "counts" : "does not count"} (${proof.why}).`);
       return proof.ok;
     };
@@ -357,7 +357,7 @@ async function main() {
     if (!diagnostic) await requireLinux(gh, repo, pr);
   }
   if (mac) {
-    tsv = buildPlan({ changed: paths, ...planInputs(".", SHA) });
+    tsv = buildPlan({ changed: paths, ...planInputs(".", SHA), ...exclusions(".", "origin/main") });
   }
   const p0 = takesNoLane(pr);
   // Read last, so the picture of the lanes is as fresh as it can be when the Mac job joins one (#3163).
