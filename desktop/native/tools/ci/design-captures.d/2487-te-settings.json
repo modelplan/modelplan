@@ -15,7 +15,6 @@
   "npmBuild": false,
   "outputs": [
     "manifest.json",
-    "contact-sheet.html",
     "about-automatic-off-current-silver-en-US.png",
     "about-automatic-off-current-silver-zh-CN.png",
     "about-automatic-off-current-black-en-US.png",
