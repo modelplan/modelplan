@@ -323,14 +323,14 @@ import XCTest
         let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, activateSettings: {})
-        addTeardownBlock { @MainActor in await app.stopLifecycle(); await app.composition.stop() }
+        tearDownOnMain { await app.stopLifecycle(); await app.composition.stop() }
         await app.prepare()
         let close = try XCTUnwrap(app.applicationMenu.items.first?.submenu?.items.first { $0.keyEquivalent == "w" })
         XCTAssertEqual(close.action, #selector(NSWindow.performClose(_:)), "the app menu carries Close on ⌘W")
         XCTAssertEqual(close.title, "Close")
         let savedMenu = NSApp.mainMenu
         NSApp.mainMenu = app.applicationMenu
-        addTeardownBlock { @MainActor in NSApp.mainMenu = savedMenu }
+        tearDownOnMain { NSApp.mainMenu = savedMenu }
 
         let glance = glance()
         glance.show(origin: .mark, offersDeck: false, display: nil)

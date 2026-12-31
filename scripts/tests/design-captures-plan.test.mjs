@@ -367,6 +367,7 @@ test("the strip and face scenarios name tests of their harness, and every pictur
   const same = (a, b) => assert.deepEqual([...a].sort(), [...b].sort());
   same(strip.outputs, [
     ...of("strip", ["rest", "focus", "hover", "open"], ["silver", "black"], ["display", "2x"]),
+    ...of("strip", ["rest"], ["silver", "black"], ["bottom-2x"]),
     ...of("strip", ["refill"], ["silver", "black"], ["2x"]),
   ]);
   same(face.outputs, [...of("widget-face", ["1", "3", "8"], ["silver", "black"], ["small", "medium", "large"], ["en-US", "zh-CN"]),
@@ -1037,7 +1038,8 @@ test("the Settings window scenario runs the pull request's capture from its harn
   if (scenes.noticeScenes) assert.deepEqual(scenes.noticeScenes.map((s) => s.name), notices);
   const names = ["general", "appearance", "widget", "subs", "subs-wallet", "subs-wallet-kept", "subs-causes", "models", "privacy", "diag", "diag-unconfirmed", "about",
     "general-login-steps", "general-firstrun-unavailable", "privacy-cancel-failed", "privacy-remove-failed",
-    "notify-ask-failed", "subs-row-notice", "subs-hidden", "diag-hidden",
+    "notify-ask-failed", "subs-row-notice", "subs-save-failed", "notify-save-failed",
+    "subs-hidden", "diag-hidden",
     "subs-deepseek-key", "subs-deepseek-paths", "subs-deepseek-removed", "subs-zai-removed",
     ...notices.map((name) => `notify-${name}`)];
   const pictures = names.flatMap((name) => ["silver", "black"].flatMap((finish) =>

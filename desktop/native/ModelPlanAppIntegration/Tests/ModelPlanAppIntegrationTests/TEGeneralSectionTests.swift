@@ -143,7 +143,7 @@ import ModelPlanWire
         try XCTUnwrap(window.contentView).addSubview(section.page)
         section.page.layoutSubtreeIfNeeded()
         let record = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSButton }.first {
-            ["打开完整面板", "Open the Deck"].contains($0.accessibilityLabel() ?? "")
+            ["录制打开完整面板的快捷键", "Record shortcut for Open the Deck"].contains($0.accessibilityLabel() ?? "")
         })
         _ = record.sendAction(record.action, to: record.target)
         XCTAssertEqual(section.recording, .openCockpit)
@@ -155,6 +155,51 @@ import ModelPlanWire
         return try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.control, .option], timestamp: 0,
             windowNumber: window.windowNumber, context: nil, characters: "k", charactersIgnoringModifiers: "k",
             isARepeat: false, keyCode: 40))
+    }
+
+    func testAssignedShortcutCanBeReplacedThroughTheKeyLoop() async throws {
+        for (language, clearOpen, clearFind, recordOpen) in [
+            (SettingsLanguage.english, "Clear shortcut for Open the Deck", "Clear shortcut for Find the Quota Bar",
+             "Record shortcut for Open the Deck"),
+            (.chinese, "清除打开完整面板的快捷键", "清除找到额度条的快捷键", "录制打开完整面板的快捷键")
+        ] {
+            let editor = try await editor()
+            try await speak(editor, language)
+            let original = ShortcutChord("M", modifiers: [.control, .option])
+            let other = ShortcutChord("J", modifiers: [.control, .option])
+            try await editor.commit(SettingsB21Edit.shortcut(.openCockpit, original))
+            try await editor.commit(SettingsB21Edit.shortcut(.toggleDock, other))
+            let section = TEGeneralSection(editor: editor, finish: .silver)
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 456, height: 400), styleMask: [.titled],
+                                  backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            let page = section.page
+            page.frame = try XCTUnwrap(window.contentView).bounds
+            window.contentView?.addSubview(page)
+            page.layoutSubtreeIfNeeded()
+            page.linkKeyViews(after: nil, before: nil)
+
+            let popup = try XCTUnwrap(page.controls.first { $0 is NSPopUpButton })
+            let clear = try XCTUnwrap(popup.nextKeyView as? NSButton)
+            XCTAssertEqual(clear.accessibilityLabel(), clearOpen)
+            XCTAssertEqual(clear.nextKeyView?.accessibilityLabel(), clearFind)
+            XCTAssertTrue(window.makeFirstResponder(clear))
+            clear.performClick(nil)
+            try await waitUntil { editor.snapshot?.preferences.openShortcut.isUnassigned == true }
+
+            page.layoutSubtreeIfNeeded()
+            let newPopup = try XCTUnwrap(page.controls.first { $0 is NSPopUpButton })
+            let record = try XCTUnwrap(newPopup.nextKeyView as? NSButton)
+            XCTAssertEqual(record.accessibilityLabel(), recordOpen)
+            XCTAssertTrue(window.firstResponder === record)
+            record.performClick(nil)
+            XCTAssertEqual(section.recording, .openCockpit)
+            XCTAssertNil(section.capture(try chord(in: window)))
+            let replacement = ShortcutChord("K", modifiers: [.control, .option])
+            try await waitUntil { editor.snapshot?.preferences.openShortcut == replacement }
+            XCTAssertEqual(editor.snapshot?.preferences.dockShortcut, other)
+        }
     }
 
     func testShortcutRecordingTakesKeysOfItsOwnWindowOnly() async throws {
@@ -432,7 +477,7 @@ import ModelPlanWire
         editor.onHostRequest = { _ in if confirms { folder.bytes = 0 } }
         let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
         let preview = try SettingsFramePreview(editor: editor, presence: presence, measureCache: { folder.bytes })
-        addTeardownBlock { @MainActor in preview.hide() }
+        tearDownOnMain { preview.hide() }
         preview.show()
         preview.select("section-privacy")
         try await waitUntil { self.size(preview.section)?.isEmpty == false }
@@ -458,7 +503,7 @@ import ModelPlanWire
         let editor = try await editor()
         let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
         let preview = try SettingsFramePreview(editor: editor, presence: presence)
-        addTeardownBlock { @MainActor in preview.hide() }
+        tearDownOnMain { preview.hide() }
         var shown = 0
         preview.onDiagnosticsShown = { shown += 1 }
         preview.show()
@@ -1134,6 +1179,20 @@ import ModelPlanWire
                     XCTAssertEqual(frame.bounds.height, max(window.contentMinSize.height, section.page.contentHeight), accuracy: 0.5)
                 }
                 try capture(name)
+                if name == "general" {
+                    let chord = try XCTUnwrap(editor.snapshot?.preferences.openShortcut)
+                    var refused = context
+                    refused.shortcutObservations = [.init(action: .openCockpit, chord: chord, registration: .denied)]
+                    editor.update(context: refused)
+                    section.page.layoutSubtreeIfNeeded()
+                    frame.setBodyHeight(section.page.contentHeight, reduceMotion: true)
+                    frame.layoutSubtreeIfNeeded()
+                    try capture("general-refused")
+                    editor.update(context: context)
+                    section.page.layoutSubtreeIfNeeded()
+                    frame.setBodyHeight(section.page.contentHeight, reduceMotion: true)
+                    frame.layoutSubtreeIfNeeded()
+                }
                 if name == "general", !english {
                     let popup = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSPopUpButton }.first)
                     let rocker = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSSegmentedControl }.first)
