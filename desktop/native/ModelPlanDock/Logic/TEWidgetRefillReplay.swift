@@ -67,11 +67,11 @@ public struct TEWidgetRefillGate: Sendable {
         }
         guard let fact, fact.at > known else { return nil }
         consumed[subscriptionID] = fact.at
-        guard !reduceMotion, fact.windowID == displayedWindowID,
+        guard fact.windowID == displayedWindowID,
               let previousCells, let newCells else { return nil }
-        // The tucked strip signals the event even when the number of lit segments stays the same.
+        // The tucked strip holds one white mark even with Reduce Motion on. Only the bar replays its cells.
         onStripRefill?()
-        guard visible else { return nil }
+        guard visible, !reduceMotion else { return nil }
         let from = fact.fromEmpty ? 0 : max(0, min(TEWidgetRefillReplay.cells, previousCells))
         let to = max(0, min(TEWidgetRefillReplay.cells, newCells))
         guard to > from else { return nil }

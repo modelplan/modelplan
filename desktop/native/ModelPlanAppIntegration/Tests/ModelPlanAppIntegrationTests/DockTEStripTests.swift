@@ -97,7 +97,8 @@ import XCTest
             defer { widget.dispose(); strip.dispose() }
             var clock: TimeInterval = 10
             strip.stripClockForChecks = { clock }
-            func deliver(_ seconds: TimeInterval, tucked: Bool = true, reset: Bool = false) throws {
+            func deliver(_ seconds: TimeInterval, tucked: Bool = true, reset: Bool = false,
+                         reduceMotion: Bool = false, playsRefills: Bool = false) throws {
                 let rows = try ["a", "b"].map { id in
                     var input = DockInstrumentInput(id: id, name: id, windows: [
                         DockQuotaWindowInput(id: "week", period: .week, label: "Week", remainingPercent: 100,
@@ -110,7 +111,8 @@ import XCTest
                 let layout = TEWidgetLayout(side: 56, count: rows.count, horizontal: edge.isHorizontal)
                 let fact = TEWidgetRefillFact(windowID: "week", at: now.addingTimeInterval(seconds), fromEmpty: reset)
                 try widget.applyTEWidget(face.tiles, rows: rows, layout: layout, dark: dark, locale: "en",
-                                         topMark: nil, now: now, deckOpen: false, refills: ["b": fact],
+                                         topMark: nil, now: now, deckOpen: false, reduceMotion: reduceMotion,
+                                         refills: ["b": fact], playsRefills: playsRefills,
                                          refillStrip: tucked ? strip : nil)
                 strip.teStrip = DockTEStrip(dark: dark, edge: edge, marks: widget.teStripMarks(), unread: 0,
                                             cells: widget.teStripCells())
@@ -139,6 +141,15 @@ import XCTest
             XCTAssertLessThan(try slot("b")[0], 30, "hidden")
             try deliver(3)
             XCTAssertLessThan(try slot("b")[0], 30, "no delayed flash on return")
+
+            // Offer a reset that would fill all twelve segments if the bar replay were allowed.
+            try deliver(4, reset: true, reduceMotion: true, playsRefills: true)
+            assertColour(try slot("b"), [240, 240, 236], "Reduce Motion still lights the strip")
+            XCTAssertLessThan(try slot("a")[0], 30, "Reduce Motion leaves the neighbour dark")
+            XCTAssertNil(widget.teRefillIDForChecks)
+            XCTAssertFalse(widget.teRefillTimerRunsForChecks)
+            clock += 1
+            XCTAssertLessThan(try slot("b")[0], 30, "Reduce Motion flash ends after one second")
         }
     }
 
