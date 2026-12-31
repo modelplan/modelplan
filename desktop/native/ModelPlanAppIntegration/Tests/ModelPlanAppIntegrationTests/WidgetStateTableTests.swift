@@ -675,14 +675,16 @@ import ModelPlanWire
                 if id == "strip-unread" {
                     let face = try XCTUnwrap(strip.teStrip)
                     let mark = face.unreadRect(in: strip.bounds)
-                    let top = try DockTEStripTests.pixel(strip, mark.midX, 4.5)
-                    let bottom = try DockTEStripTests.pixel(strip, mark.midX, 6.5)
-                    let below = try DockTEStripTests.pixel(strip, mark.midX, 7.5)
+                    let above = try DockTEStripTests.pixel(strip, mark.midX, 5.5)
+                    let top = try DockTEStripTests.pixel(strip, mark.midX, 6.5)
+                    let bottom = try DockTEStripTests.pixel(strip, mark.midX, 8.5)
+                    let below = try DockTEStripTests.pixel(strip, mark.midX, 9.5)
                     let white = [240, 240, 236, 255]
                     let painted = [top, bottom].allSatisfy { pixel in
                         zip(pixel, white).allSatisfy { abs($0 - $1) <= 4 }
                     }
-                    holds = holds && mark.minY == 4 && mark.height == 3 && painted && below[0] < 30
+                    holds = holds && mark == CGRect(x: 2, y: 6, width: 2, height: 3) && painted
+                        && above[0] < 30 && below[0] < 30
                 }
                 // The strip is spoken as Quota Bar, the table says Widget (#3051).
                 check(id, language, holds && (id != "strip-keyboard-focus" || strip.acceptsFirstResponder))
