@@ -213,7 +213,7 @@ struct WidgetTableRow: Decodable {
             case .engine(let name):
                 let (rows, finished) = try WidgetTableRow.live(name, at: wall)
                 XCTAssertEqual(rows.projection.invalidRowCount, 0, name)
-                XCTAssertTrue(finished.widget.rows.contains { $0.rowId == "zai" }, name)
+                XCTAssertTrue(finished.widget.rows.contains { $0.rowId == ReaderKeyProvider.zai.rawValue }, name)
             case .subs(let subs):
                 if scene.name == "reset-on-account" {
                     let id = "card-reset-on-account"
@@ -465,7 +465,7 @@ struct WidgetTableRow: Decodable {
         @MainActor func cardMember() throws -> String {
             if case .engine(let scene) = rows {
                 let surface = try teWidgetScene(scene)
-                return try XCTUnwrap(surface.rows.first { $0.rowId == "zai" }).memberId
+                return try XCTUnwrap(surface.rows.first { $0.rowId == ReaderKeyProvider.zai.rawValue }).memberId
             }
             guard case .table(let id) = rows else { return DesignCapture3051.ref(0) }
             let surface = try teWidgetScene(WidgetTableRow.scene(id))

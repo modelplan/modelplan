@@ -656,13 +656,7 @@ extension G1SettingsJourneys {
     }
 
     /// Also the Deck pictures of DesignCapture3621.swift, which stages this file beside its own.
-    typealias DeckScene = @MainActor (
-        @MainActor (String) async throws -> Void, @MainActor (String) async throws -> Void,
-        @MainActor (String) async throws -> [String: Any]
-    ) async throws -> [[String: Any]]
-
-    func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool,
-                  data: WireCockpitData? = nil, scene: DeckScene? = nil) async throws -> [[String: Any]] {
+    func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
         let dateReset = area.hasPrefix("date-reset-")
         let now = dateReset ? try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 10))) : Date()
         // The fixture uses the ISO date. Local noon keeps its counted day stable across midnight.
@@ -677,8 +671,7 @@ extension G1SettingsJourneys {
         let review = area.hasPrefix("quota-all-") || area.hasPrefix("quota-payg-") || area.hasPrefix("rows-")
             || area == "no-usage-source" || area == "quota-counted-used"
         var fixture: WireCockpitData
-        if let data { fixture = data }
-        else if review { fixture = try reviewFixture(area, clock: clock) }
+        if review { fixture = try reviewFixture(area, clock: clock) }
         else if quota { fixture = try quotaFixture(area, clock: clock) }
         else { fixture = try edgeData(dateReset ? "capture-" + first : first, clock: clock) }
         let rows = try WireRowsSnapshot(sequence: 1, projection: fixture.projection)
@@ -793,9 +786,6 @@ extension G1SettingsJourneys {
             let renderedFinish = try await web.evaluateJavaScript("document.querySelector('[data-role=te-deck]').dataset.finish") as? String
             result["teFinish"] = try XCTUnwrap(renderedFinish)
             return result
-        }
-        if let scene {
-            return try await scene(press, waitDOM, { try await image($0) })
         }
         /// Waits for one state of the count-only fixtures (`edgeCountsShown`).
         func waitCounts(_ state: String) async throws { try await edgeWaitCounts(state, in: web) }
@@ -1844,7 +1834,7 @@ extension G1SettingsJourneys {
     /// Waits until the page, the native frame and the hull on screen show the same lamps. The hull is a paused Metal view:
     /// it can keep an older drawing after the page and the native frame moved on, and no DOM wait sees that.
     /// `hullCovered`: a page dialog lies over some lamps, so only the page and the native frame are compared.
-    private func edgeLampsSettled(_ window: NSWindow, _ mount: NativeDeckMount, _ web: WKWebView, scenario: String,
+    func edgeLampsSettled(_ window: NSWindow, _ mount: NativeDeckMount, _ web: WKWebView, scenario: String,
                                   hullCovered: Bool = false, holdingComparison: Bool = false,
                                   seconds: Double = 10, allowUnsettled: Bool = false) async throws {
         /// What differs now; nil when all lamps agree.
@@ -1985,7 +1975,7 @@ extension G1SettingsJourneys {
     }
 }
 
-private actor EdgeRouteClient: EngineClient {
+actor EdgeRouteClient: EngineClient {
     nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { false }
     var stops=0
     var holdCockpit=true
