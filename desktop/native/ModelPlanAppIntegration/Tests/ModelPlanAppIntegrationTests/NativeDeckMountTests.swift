@@ -681,7 +681,7 @@ extension NativeDeckMountTests {
         // Settings takes key. Closing it can leave another application frontmost.
         let (manager, consent, _) = try await TEManagedSubscriptionsTests.manager(.allowed)
         let settings = try SubscriptionPage(manager, entry: consent)
-        addTeardownBlock { @MainActor in settings.close() }
+        tearDownOnMain { settings.close() }
         page.verificationApplicationActive = { false }
         page.visibilityChanged()
         try settings.press("connect")

@@ -265,7 +265,7 @@ private actor LifecycleEngine: EngineClient {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("retry-held-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
-        addTeardownBlock { @MainActor in
+        tearDownOnMain {
             await engine.releaseStop(); await engine.releaseRefresh(); await engine.releaseExclude(); await app.stopLifecycle()
         }
         if !rows { await engine.deferInitialRows() }
@@ -504,7 +504,7 @@ private actor LifecycleEngine: EngineClient {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
-        addTeardownBlock { @MainActor in await engine.releaseStop(); await app.stopLifecycle() }
+        tearDownOnMain { await engine.releaseStop(); await app.stopLifecycle() }
         let workspace = NotificationCenter()
         app.startLifecycle(workspace: workspace, local: NotificationCenter(), lockEvents: NotificationCenter(),
                            displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
@@ -537,7 +537,7 @@ private actor LifecycleEngine: EngineClient {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
-        addTeardownBlock { @MainActor in await app.stopLifecycle() }
+        tearDownOnMain { await app.stopLifecycle() }
         await engine.failNextConsent(.rpc(code: WireErrorCode.consentChanged, context: try .init(sessionId: "synthetic-1")))
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(),
                            displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
@@ -573,7 +573,7 @@ private actor LifecycleEngine: EngineClient {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
-        addTeardownBlock { @MainActor in await app.stopLifecycle() }
+        tearDownOnMain { await app.stopLifecycle() }
         app.usesPackagedTEDeck = true
         _ = try await completedOnboarding(app.foundationStore)
         try await app.foundationStore.update { $0.showDock = false }
@@ -651,7 +651,7 @@ private actor LifecycleEngine: EngineClient {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
-        addTeardownBlock { @MainActor in await app.stopLifecycle() }
+        tearDownOnMain { await app.stopLifecycle() }
         await engine.deferInitialRows()
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(),
                            displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
@@ -682,7 +682,7 @@ private actor LifecycleEngine: EngineClient {
         let app = EngineRowsEntry.make(configuration: configuration, settingsStore: settings, createsNativePanels: false,
             dockEnvironment: { .init(displays: [display], layouts: [], primaryDisplayID: "synthetic", pointer: .zero) },
             activateSettings: {})
-        addTeardownBlock { @MainActor in
+        tearDownOnMain {
             app.settingsHost.suspend()
             app.settingsHost.closeFirstRun()
             await app.stopLifecycle()
@@ -752,7 +752,7 @@ private actor LifecycleEngine: EngineClient {
             createsNativePanels: false, activateSettings: {})
         app.firstRunConsentGate = nil // the stand-in engine keeps no permission store that could be prepared
         let release = root.appendingPathComponent("rows-release")
-        addTeardownBlock { @MainActor in
+        tearDownOnMain {
             try? Data().write(to: release)
             await app.stopLifecycle()
         }
@@ -786,7 +786,7 @@ private actor LifecycleEngine: EngineClient {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lifecycle-stated-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
-        addTeardownBlock { @MainActor in await app.stopLifecycle() }
+        tearDownOnMain { await app.stopLifecycle() }
         await engine.deferInitialRows()
         await engine.failNextConsent(.rpc(code: WireErrorCode.consentChanged, context: try .init(sessionId: "synthetic-1")))
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(),
@@ -823,7 +823,7 @@ private actor LifecycleEngine: EngineClient {
         DiagnosticsLog.shared.configure(app: log, engine: nil)
         addTeardownBlock { DiagnosticsLog.shared.configure(app: previous.app, engine: previous.engine) }
         let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
-        addTeardownBlock { @MainActor in await app.stopLifecycle() }
+        tearDownOnMain { await app.stopLifecycle() }
         await engine.failNextConsent(.rpc(code: WireErrorCode.consentChanged, context: try .init(sessionId: "synthetic-1")))
         let workspace = NotificationCenter()
         app.startLifecycle(workspace: workspace, local: NotificationCenter(), lockEvents: NotificationCenter(),
@@ -1137,7 +1137,7 @@ private actor LifecycleEngine: EngineClient {
             isolatedResetNotificationLedger: isolatedResetNotificationLedger, activateSettings: {})
         beforePrepare?(app)
         await app.prepare()
-        addTeardownBlock { @MainActor in await app.stopLifecycle(); app.composition.dock.close() }
+        tearDownOnMain { await app.stopLifecycle(); app.composition.dock.close() }
         return app
     }
 
@@ -1344,7 +1344,7 @@ private actor LifecycleEngine: EngineClient {
         #if MODELPLAN_DOCK_NATIVE_JOURNEY
         if native {
             EngineRowsEntry.nativeJourneyProfile = root
-            addTeardownBlock { @MainActor in EngineRowsEntry.nativeJourneyProfile = nil }
+            tearDownOnMain { EngineRowsEntry.nativeJourneyProfile = nil }
         }
         #endif
         let topology = Topology()

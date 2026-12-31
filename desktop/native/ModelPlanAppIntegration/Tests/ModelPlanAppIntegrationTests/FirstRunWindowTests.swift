@@ -125,7 +125,7 @@ import ModelPlanWire
         let host = SettingsWindowHost(application: settings, canPresent: { true }, activate: {}, scopeConsentEntry: entry)
         host.makeFirstRunWindow = { TEAuxiliaryPanel(bundle: bundle, surface: surface, kind: .firstRun) }
         host.firstRunEngine = { .ready }
-        addTeardownBlock { @MainActor in host.closeFirstRun() }
+        tearDownOnMain { host.closeFirstRun() }
         await host.prepareFirstRun()
         XCTAssertTrue(host.showFirstRun(focus: nil), file)
         let window = try XCTUnwrap(host.firstRunWindow, file)
@@ -176,7 +176,7 @@ import ModelPlanWire
                     let host = SettingsWindowHost(application: settings, canPresent: { true }, activate: {}, scopeConsentEntry: entry)
                     host.makeFirstRunWindow = { TEAuxiliaryPanel(bundle: bundle, surface: surface, kind: .firstRun) }
                     host.firstRunEngine = { scene.engine }
-                    addTeardownBlock { @MainActor in host.closeFirstRun() }
+                    tearDownOnMain { host.closeFirstRun() }
                     await host.prepareFirstRun()
                     XCTAssertTrue(host.showFirstRun(focus: scene.focus), file)
                     let window = try XCTUnwrap(host.firstRunWindow, file)

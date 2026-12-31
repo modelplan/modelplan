@@ -271,7 +271,7 @@ private actor SettingsSceneEngine: EngineClient {
             settingsStore: store, createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment,
             deadlineNow: { now }, makeClient: { _, target in SettingsSceneEngine(store: target, facts: consent, rows: rows) },
             activateSettings: {})
-        addTeardownBlock { @MainActor in
+        tearDownOnMain {
             app.settingsHost.suspend()
             await app.composition.stop()
             app.composition.dock.close()

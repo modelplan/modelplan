@@ -85,7 +85,7 @@ import ModelPlanWire
             makeConsole: { composition in
                 SharedEngineCockpitConsole(owner: owner, composition: composition, isForeground: { false }, activate: {})
             }, activateSettings: {})
-        addTeardownBlock { @MainActor in
+        tearDownOnMain {
             await cockpit.shutdown()
             await app.stopNativeDockJourney()
             if native { EngineRowsEntry.nativeJourneyProfile = nil }

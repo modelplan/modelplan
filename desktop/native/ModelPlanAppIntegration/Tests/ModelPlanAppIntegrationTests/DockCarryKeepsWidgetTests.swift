@@ -68,7 +68,7 @@ private actor CarryEngine: EngineClient {
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: snapshot) }, activateSettings: {})
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         let dock = app.composition.dock, view = dock.dockView, editor = app.settingsHost.application.editor
         func ringNodes() -> Set<String> {
             Set((view.accessibilityChildren() ?? []).compactMap { ($0 as? NSAccessibilityElement)?.accessibilityIdentifier() }
@@ -138,7 +138,7 @@ private actor CarryEngine: EngineClient {
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: snapshot) }, activateSettings: {})
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         let dock = app.composition.dock, view = dock.dockView
         let start = try XCTUnwrap(dock.edgePresentation?.paintedFrame)
         let drag = try XCTUnwrap(view.backgroundDragDelegate, "the widget body is draggable")

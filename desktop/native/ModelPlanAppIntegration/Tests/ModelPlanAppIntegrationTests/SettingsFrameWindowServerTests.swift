@@ -26,7 +26,7 @@ import ModelPlanWire
         try await app.editor.commit(SettingsB21Edit.language(.english))
         let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() },
                                       scopeConsentEntry: try entry())
-        addTeardownBlock { @MainActor in host.suspend() }
+        tearDownOnMain { host.suspend() }
         await host.present(origin: .userInitiated)
         let window = try XCTUnwrap(host.window)
         let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
@@ -233,7 +233,7 @@ import ModelPlanWire
         let widget = ProductionDockFactory.community()
         let app = try application()
         let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() })
-        addTeardownBlock { @MainActor in host.suspend(); widget.close() }
+        tearDownOnMain { host.suspend(); widget.close() }
         await app.reload()
         try await app.editor.commit(SettingsB21Edit.showDock(true))
         widget.apply(try XCTUnwrap(app.latest))
@@ -289,7 +289,7 @@ import ModelPlanWire
         XCTAssertEqual(stored.preferences.language, storedBefore.preferences.language)
 
         let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() })
-        addTeardownBlock { @MainActor in host.suspend() }
+        tearDownOnMain { host.suspend() }
         await host.present(origin: .userInitiated)
         XCTAssertNotNil(app.editor.snapshot, "the window is only shown after the snapshot is loaded")
         try await app.editor.commit(SettingsB21Edit.language(.chinese))
@@ -300,7 +300,7 @@ import ModelPlanWire
     func testP239ReopeningRebuildsTheFrameAfterLanguageOrAppearanceChanges() async throws {
         let app = try application()
         let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() })
-        addTeardownBlock { @MainActor in host.suspend() }
+        tearDownOnMain { host.suspend() }
         // The app loads the editor at launch and `host.present` reloads before it shows anything; a user never
         // edits an unloaded editor. Load it the same way before the first edit.
         await app.reload()
@@ -325,7 +325,7 @@ import ModelPlanWire
     func testRebuiltFrameKeepsThePlaceTheUserMovedItTo() async throws {
         let app = try application()
         let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() })
-        addTeardownBlock { @MainActor in host.suspend() }
+        tearDownOnMain { host.suspend() }
         await app.reload()
         try await app.editor.commit(SettingsB21Edit.language(.chinese))
 
@@ -375,7 +375,7 @@ extension SettingsFrameWindowServerTests {
         let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true }, language: .english)
         let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
         let preview = try SettingsFramePreview(editor: app.editor, presence: presence, consentEntry: entry)
-        addTeardownBlock { @MainActor in preview.hide() }
+        tearDownOnMain { preview.hide() }
         preview.show(paneID: "subscriptions")
         let window = preview.hostWindow
         func words(in view: NSView) -> [String] {
@@ -417,7 +417,7 @@ extension SettingsFrameWindowServerTests {
         let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true })
         let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
         let preview = try SettingsFramePreview(editor: app.editor, presence: presence, consentEntry: entry)
-        addTeardownBlock { @MainActor in preview.hide() }
+        tearDownOnMain { preview.hide() }
         preview.show(paneID: "subscriptions")
         XCTAssertTrue(entry.view.window === preview.hostWindow)
         preview.show(paneID: "general")
@@ -431,7 +431,7 @@ extension SettingsFrameWindowServerTests {
         let app = try application()
         await app.reload()
         let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() })
-        addTeardownBlock { @MainActor in host.suspend() }
+        tearDownOnMain { host.suspend() }
         let before = Set(NSApplication.shared.windows.map(\.windowNumber))
         await host.present(origin: .userInitiated)
         let window = try XCTUnwrap(NSApp.windows.first { !before.contains($0.windowNumber) && $0.isVisible })
@@ -456,7 +456,7 @@ extension SettingsFrameWindowServerTests {
         let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
         let before = Set(NSApplication.shared.windows.map(\.windowNumber))
         let preview = try SettingsFramePreview(editor: app.editor, presence: presence, consentEntry: try entry())
-        addTeardownBlock { @MainActor in preview.hide() }
+        tearDownOnMain { preview.hide() }
         preview.show(paneID: "about")
         let window = try XCTUnwrap(NSApp.windows.first { !before.contains($0.windowNumber) && $0.isVisible })
         let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
@@ -491,7 +491,7 @@ extension SettingsFrameWindowServerTests {
             environment.reduceMotion = true
             return environment
         })
-        addTeardownBlock { @MainActor in host.suspend() }
+        tearDownOnMain { host.suspend() }
         let before = Set(NSApplication.shared.windows.map(\.windowNumber))
         await host.present(origin: .userInitiated)
         let window = try XCTUnwrap(NSApp.windows.first { !before.contains($0.windowNumber) && $0.isVisible })
@@ -568,7 +568,7 @@ extension SettingsFrameWindowServerTests {
         let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
         let preview = try SettingsFramePreview(editor: app.editor, presence: presence, consentEntry: try entry(),
                                                cockpitPlugins: plugins ? CockpitPluginSettingsModel() : nil)
-        addTeardownBlock { @MainActor in preview.hide() }
+        tearDownOnMain { preview.hide() }
         let frame = try XCTUnwrap(preview.hostWindow.contentView as? TEWindowFrame)
         frame.maximumContentHeight = maximumHeight
         preview.show(paneID: pane)
@@ -751,7 +751,7 @@ extension SettingsFrameWindowServerTests {
         await app.reload()
         try await app.editor.commit(SettingsB21Edit.language(.english))
         let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() })
-        addTeardownBlock { @MainActor in host.suspend() }
+        tearDownOnMain { host.suspend() }
         let before = Set(NSApplication.shared.windows.map(\.windowNumber))
         await host.present(origin: .userInitiated)
         let window = try XCTUnwrap(NSApp.windows.first { !before.contains($0.windowNumber) && $0.isVisible })
