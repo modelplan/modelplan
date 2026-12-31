@@ -152,9 +152,9 @@ func tableScenes() []scene {
 		{Name: "glance_used_one", Basis: wire.SurfaceBasisUsed, input: []sub{codexOut}},
 		{Name: "dense_used_up_month", input: six(plan("grok", month(0, 12*day+3*hour)))},
 		{Name: "dense_used_up_unknown", input: unknown},
-		// The same two used-up windows with two rows, where each cell names its own and reads "—" (CR-4412c).
+		// The same two used-up windows in three rows, where each cell names its own and reads "—" (CR-4412c).
 		{Name: "used_up_unknown_named", input: []sub{{tool: "gemini", windows: []rows.WindowInput{noReturn(window("daily", day, 0, hour)), week(40, 4*day)}},
-			plan("grok", noReturn(month(0, day)))}},
+			plan("grok", noReturn(month(0, day))), lasting("claude")}},
 		{Name: "card_counted_used_up", Basis: wire.SurfaceBasisUsed, input: []sub{plan("codex", five(0, 2*hour), week(0, 26*hour))}},
 	}
 }
