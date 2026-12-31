@@ -1244,13 +1244,6 @@ test("the reset arrival child processes run the pull request's captures without 
         "card-confirmed-cannot-tell"]],
     ["3515-te-reset-arrival-deck", "testCaptureTheResetArrivalDeck", "TEARRIVAL_DECK_OUTPUT",
       ["alerts-arrived", "quota-arrived", "quota-arrived-ahead", "alerts-both-waiting", "quota-both-waiting"]],
-    ["3956-rocket-reset-news", "testCaptureTheResetArrivalCalendar", "ROCKETARRIVAL_CALENDAR_OUTPUT",
-      ["band-not-arrived", "band-arrived", "band-both-waiting", "band-two-same-plan",
-        "calendar-today-not-arrived", "calendar-today-arrived", "calendar-today-cannot-tell",
-        "calendar-today-both-waiting", "calendar-today-confirmed-yesterday", "calendar-today-two-accounts",
-        "calendar-today-two-accounts-banked", "calendar-7d-two-accounts", "calendar-30d-two-accounts",
-        "calendar-today-timed", "calendar-7d-timed", "calendar-day-list",
-        "calendar-popover-not-arrived", "calendar-popover-arrived", "calendar-popover-cannot-tell"]],
   ]) {
     const p = plan("Design-captures: " + id, registry);
     assert.equal(p.error, undefined);

@@ -5,7 +5,6 @@
 import AppKit
 import ImageIO
 import XCTest
-import WebKit
 @testable import ModelPlanCockpitWeb
 @_spi(DockResourceChecks) import ModelPlanDock
 import ModelPlanSettings
@@ -133,13 +132,13 @@ import ModelPlanWire
         }
     }
 
-    // MARK: - Deck and calendar reset news (#3956)
+    // MARK: - Deck reset news (#3956)
 
     func testD3515ConfirmedResetNewsKeepsWaitingAccounts() throws {
         let noon = try XCTUnwrap(Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date()))
         let scene = D3494Scene(now: noon)
         for state in ["both-waiting", "two-same-plan"] {
-            let data = try calendarScene(scene, state: state).data
+            let data = try confirmedReset(scene, state: state)
             XCTAssertEqual(data.subscriptions.map(\.subscriptionRef), [Self.a, Self.b], state)
             let events = try XCTUnwrap(data.details?.resetEvents)
             XCTAssertEqual(events.count, 1, state)
@@ -165,185 +164,19 @@ import ModelPlanWire
         }
     }
 
-    func testCaptureTheResetArrivalCalendar() async throws {
-        let out = try output("ROCKETARRIVAL_CALENDAR_OUTPUT")
-        let root = Self.repository().appendingPathComponent("desktop/cockpit/.tmp/official")
-        let manifest = try Data(contentsOf: root.appendingPathComponent("bundle-manifest.json"))
-        let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
-        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("d3956-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: profile) }
-        let owner = CockpitConsoleOwner(bundle: root,
-            settingsStore: try SettingsStore(url: profile.appendingPathComponent("settings.json")))
-        owner.hasSubscriptions = { true }
-        try standInForTheFrontWindow()
-        let application = NSApplication.shared
-        let savedPolicy = application.activationPolicy()
-        application.setActivationPolicy(.regular)
-        defer { application.setActivationPolicy(savedPolicy) }
-
-        for finish in Self.finishes {
-            for (locale, language) in Self.locales {
-                let dark = finish.appearance == .night
-                owner.appearance = .init(theme: dark ? .night : .day, locale: language == .english ? .en : .zhCN,
-                                         profile: .full, reduceMotion: true, size: .percent100, skin: dark ? .graphite : .grey)
-                for state in ["not-arrived", "arrived", "cannot-tell", "both-waiting", "two-same-plan",
-                              "confirmed-yesterday", "two-accounts", "two-accounts-banked", "timed"] {
-                    let scene = D3494Scene(now: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)))
-                    let input = try calendarScene(scene, state: state)
-                    try await captureCalendar(input.data, json: input.json, state: state, owner: owner, bundle: bundle,
-                                              out: out, suffix: "-\(finish.name)-\(locale).png")
-                }
-            }
-        }
-    }
-
-    private func calendarScene(_ scene: D3494Scene, state: String) throws -> (data: WireCockpitData, json: Data) {
+    /// A confirmed reset for two accounts: both still waiting, or the first one already arrived.
+    private func confirmedReset(_ scene: D3494Scene, state: String) throws -> WireCockpitData {
         let midnight = Calendar.current.startOfDay(for: scene.now)
-        if state == "timed" {
-            let start = max(-600, midnight.timeIntervalSince(scene.now))
-            let event = scene.event(Self.reset, "announced", published: start, through: 600,
-                arrivals: [scene.arrived(Self.a, at: start), scene.answer(Self.b, "not_arrived")])
-            return try cockpitReply(scene, event)
-        }
-        let offset = state == "confirmed-yesterday" ? midnight.timeIntervalSince(scene.now) - 1 :
-            max(-120, midnight.timeIntervalSince(scene.now))
-        let waiting = scene.answer(Self.a, "not_arrived")
-        let arrived = scene.arrived(Self.a, at: offset)
-        var answers = [waiting]
-        switch state {
-        case "arrived": answers = [arrived]
-        case "cannot-tell": answers = [scene.answer(Self.a, "cannot_tell")]
-        case "both-waiting": answers.append(scene.answer(Self.b, "not_arrived"))
-        case "two-same-plan": answers = [arrived, scene.answer(Self.b, "not_arrived")]
-        case "two-accounts": answers.append(scene.arrived(Self.b, at: offset))
-        case "two-accounts-banked": answers = []
-        default: break
-        }
-        let banked = state == "two-accounts-banked"
-        let differentPlans = state == "two-accounts" || banked || state == "both-waiting"
-        var event = scene.event(Self.reset, "confirmed", published: offset, arrivals: banked ? nil : answers)
-        event["kind"] = banked ? "reset_credit" : "direct_reset"
+        let offset = max(-120, midnight.timeIntervalSince(scene.now))
+        let first = state == "two-same-plan" ? scene.arrived(Self.a, at: offset) : scene.answer(Self.a, "not_arrived")
+        var event = scene.event(Self.reset, "confirmed", published: offset,
+                                arrivals: [first, scene.answer(Self.b, "not_arrived")])
+        event["kind"] = "direct_reset"
         event["confirmedAt"] = scene.iso(offset)
         event["confirmedAtBasis"] = "published"
+        let differentPlans = state == "both-waiting"
         if differentPlans { event.removeValue(forKey: "planIds") }
-        let single = answers.count == 1
-        return try cockpitReply(scene, event, without: single ? Self.b : nil, differentPlans: differentPlans)
-    }
-
-    private func captureCalendar(_ data: WireCockpitData, json: Data, state: String, owner: CockpitConsoleOwner,
-                                 bundle: VerifiedCockpitBundle, out: URL, suffix: String) async throws {
-        let page = owner.makePage(context: try CockpitEngineContext(sessionID: UUID(), storeEpoch: "test", generation: 1),
-                                  verified: bundle)
-        defer { page.discard() }
-        page.updateRange(.today)
-        var rendered = false
-        page.onFailure = { XCTFail("Page failure: \($0)") }
-        page.onRendered = { rendered = true }
-        page.onReady = { [weak page] in
-            if let ticket = page?.queryTicket { page?.display(data, ticket: ticket) }
-        }
-        page.open()
-        NSApplication.shared.activate(ignoringOtherApps: true)
-        let window = try XCTUnwrap(page.window)
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-        try await wait("a rendered Deck") { rendered }
-        let web = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? WKWebView }.first)
-        let two = state == "both-waiting" || state.hasPrefix("two-") || state == "timed"
-        try await checkRocket(web, selector: "[data-role=te-subscription]:enabled", count: two ? 2 : 1)
-        try await press(web: web, window: window, selector: "[data-role=te-alert]")
-        try await checkRocket(web, selector: "[data-role=te-reminder-list]", count: 1)
-        try await checkRocket(web, selector: "[data-role=te-reminder-list] [data-news]", count: state == "arrived" ? 0 : 1)
-        if ["not-arrived", "arrived", "both-waiting", "two-same-plan"].contains(state) {
-            try await picture(window, to: out.appendingPathComponent("band-" + state + suffix))
-        }
-        if state == "two-same-plan" { return }
-
-        // The Deck no longer mounts a calendar tab. Render the component with the
-        // same verified bundle and the same decoded display, without a new route.
-        _ = try await web.callAsyncJavaScript("""
-            const { calendarModel } = await import('./src/calendar-model.js')
-            const { paintCalendarPage } = await import('./src/calendar-page.js')
-            const { setLanguage } = await import('./shared/runtime/i18n.js')
-            const data = JSON.parse(payload)
-            setLanguage(locale)
-            const root = document.querySelector('#cockpit')
-            const panel = document.createElement('div')
-            panel.style.cssText = 'position:fixed;inset:0;margin:auto;width:380px;height:310px;background:#0d1015;z-index:10000'
-            panel.style.setProperty('--f-lcd',getComputedStyle(root).getPropertyValue('--f-lcd'))
-            root.after(panel)
-            const options = {locale,range:'today',filter:null,filterName:null,day:0,pickDay:()=>draw()}
-            function draw(){paintCalendarPage(panel,calendarModel(data,Date.now()),options)}
-            window.drawRange = range => {options.range=range;draw()}
-            await document.fonts.load('10px "JetBrains Mono"')
-            draw()
-            """, arguments: ["payload": String(decoding: json, as: UTF8.self),
-                            "locale": suffix.contains("zh-CN") ? "zh-CN" : "en"], in: nil, contentWorld: .page)
-        try await checkRocket(web, selector: ".cal-page[data-view=today]", count: 1)
-        if state == "timed" {
-            try await checkRocket(web, selector: ".ag-rc.official", count: 2)
-            try await picture(window, to: out.appendingPathComponent("calendar-today-timed" + suffix))
-            _ = try await web.evaluateJavaScript("window.drawRange('7d')")
-            try await checkRocket(web, selector: ".cal-page[data-view='7d'] .w7-rc.official", count: 2)
-            try await picture(window, to: out.appendingPathComponent("calendar-7d-timed" + suffix))
-            try await press(web: web, window: window, selector: ".w7-dh[data-day='0']")
-            try await checkRocket(web, selector: ".cal-pop.day .cp-r", count: 2)
-            try await picture(window, to: out.appendingPathComponent("calendar-day-list" + suffix))
-            return
-        }
-        let chip = state == "two-accounts-banked" ? ".ag-chip.credit" : ".ag-chip.official"
-        // A waiting account and an arrived account keep separate records even at the same instant.
-        let chips = two ? 2 : 1
-        try await checkRocket(web, selector: chip, count: state == "confirmed-yesterday" ? 0 : chips)
-        try await picture(window, to: out.appendingPathComponent("calendar-today-" + state + suffix))
-        if ["not-arrived", "arrived", "cannot-tell"].contains(state) {
-            // A window mouse move need not cross a WebKit target boundary. Send the
-            // chip's pointerover through the calendar's delegated hover handler.
-            _ = try await web.evaluateJavaScript("""
-                document.querySelector('.cal-page[data-view=today] \(chip)[data-pop]')
-                    .dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))
-                """)
-            try await checkRocket(web, selector: ".cal-page[data-view=today] .cal-pop[role=tooltip] .cp-h", count: 1)
-            try await picture(window, to: out.appendingPathComponent("calendar-popover-" + state + suffix))
-        }
-        if state == "two-accounts" {
-            for range in [CockpitRange.sevenDays, .thirtyDays] {
-                _ = try await web.evaluateJavaScript("window.drawRange('\(range.rawValue)')")
-                try await checkRocket(web, selector: ".cal-page[data-view=\"\(range.rawValue)\"] .official", count: chips)
-                try await picture(window, to: out.appendingPathComponent("calendar-\(range.rawValue)-" + state + suffix))
-            }
-        }
-    }
-
-    private func checkRocket(_ web: WKWebView, selector: String, count: Int) async throws {
-        let end = ContinuousClock.now.advanced(by: .seconds(10))
-        repeat {
-            let found = try await web.callAsyncJavaScript("return document.querySelectorAll(selector).length",
-                arguments: ["selector": selector], in: nil, contentWorld: .page) as? Int
-            if found == count { return }
-            try await Task.sleep(for: .milliseconds(30))
-        } while ContinuousClock.now < end
-        XCTFail("Expected \(count) matches for \(selector)")
-        throw CancellationError()
-    }
-
-    // The Alerts key and day headers accept only a trusted press at the live element's centre.
-    private func press(web: WKWebView, window: NSWindow, selector: String) async throws {
-        let centre = try await web.evaluateJavaScript("""
-            (() => {
-                const r = document.querySelector("\(selector)").getBoundingClientRect()
-                return [(r.left + r.width / 2) / innerWidth, (r.top + r.height / 2) / innerHeight]
-            })()
-            """)
-        let xy = try XCTUnwrap(centre as? [Double])
-        let point = web.convert(NSPoint(x: CGFloat(xy[0]) * web.bounds.width, y: CGFloat(xy[1]) * web.bounds.height), to: nil)
-        let types: [NSEvent.EventType] = [.leftMouseDown, .leftMouseUp]
-        for type in types {
-            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
-            window.sendEvent(event)
-        }
+        return try cockpit(scene, event, differentPlans: differentPlans)
     }
 
     // MARK: - The card
@@ -450,16 +283,10 @@ import ModelPlanWire
 
     /// The engine's cockpit reply with the card's rows and event: the checked-in wire capture, without its own sessions,
     /// alerts and history.
-    private func cockpit(_ scene: D3494Scene, _ event: [String: Any], without: String? = nil,
-                         differentPlans: Bool = false) throws -> WireCockpitData {
-        try cockpitReply(scene, event, without: without, differentPlans: differentPlans).data
-    }
-
-    private func cockpitReply(_ scene: D3494Scene, _ event: [String: Any], without: String? = nil,
-                              differentPlans: Bool = false) throws -> (data: WireCockpitData, json: Data) {
+    private func cockpit(_ scene: D3494Scene, _ event: [String: Any], differentPlans: Bool = false) throws -> WireCockpitData {
         let capture = Self.repository().appendingPathComponent("schema/app-cli/captures/WireCockpitData.json")
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
-        var projection = try XCTUnwrap(try scene.reply([event], without: without)["projection"] as? [String: Any])
+        var projection = try XCTUnwrap(try scene.reply([event])["projection"] as? [String: Any])
         var rows = try XCTUnwrap(projection["rows"] as? [[String: Any]])
         var accounts = try XCTUnwrap(rows.first?["accounts"] as? [[String: Any]])
         if differentPlans {
@@ -480,10 +307,9 @@ import ModelPlanWire
         for key in ["subscriptions", "sessions", "alerts", "forecasts", "recentSessions", "peaks"] { details[key] = [Any]() }
         root["details"] = details
         root.removeValue(forKey: "history")
-        let json = try JSONSerialization.data(withJSONObject: root)
-        let data = try WireDecoder.decode(WireCockpitData.self, from: json)
+        let data = try WireDecoder.decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: root))
         XCTAssertEqual(data.projection.invalidRowCount, 0, "the synthetic row was refused")
-        return (data, json)
+        return data
     }
 
     /// A hosted runner cannot activate an app, and the page acts only for a visible key window of an active one: until the

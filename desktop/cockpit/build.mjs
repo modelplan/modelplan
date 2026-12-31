@@ -30,7 +30,7 @@ await cp(resolve(here,'web/index.html'),resolve(output,'index.html'));
 // Renderer code only. Visual resources are managed separately by their owner.
 const sharedModules=[
   'alert-sentence.js','model-display.js','i18n.js','quota-colour.js','reserve-expiry.js','mfd-pages/fmt.js',
-  'strings/plugins.js','strings/common.js','strings/mfd.js','strings/host.js','strings/run-out-words.js','strings/calendar.js',
+  'strings/plugins.js','strings/common.js','strings/mfd.js','strings/host.js','strings/run-out-words.js',
 ];
 for(const name of sharedModules){
   const target=resolve(output,'shared/runtime',name);await mkdir(dirname(target),{recursive:true});

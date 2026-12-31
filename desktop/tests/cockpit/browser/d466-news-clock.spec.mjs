@@ -4,7 +4,6 @@
 import {test,expect} from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import {appearance,commands,pageId,shell} from '../fixture.mjs';
 import {visualFixture} from '../visual-fixture.mjs';
-import {keyNews} from '../calendar-fixture.mjs';
 
 const NOW=new Date(2026,10,27,9,24).getTime(),MIN=60_000,H=36e5,iso=t=>new Date(t).toISOString();
 async function open(page,data,{news,visible=true}={}){
@@ -54,7 +53,6 @@ test.describe('TE Deck',()=>{
   cycle(confirmedAt-4*MIN);
   const {send,receive}=await open(page,data);
   const check=async expected=>{
-   expect(await keyNews(page,data)).toBe(expected?'confirmed':null);
    await alert(page).click();
    await expect(page.locator('[data-news="direct-1127#confirmed"]')).toHaveCount(expected?1:0);
    await alert(page).click();
