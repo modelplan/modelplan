@@ -30,6 +30,9 @@ on:
       captures:
         description: made or not-made; empty when no capture was asked for or the build did not run to the captures
         value: ${{ jobs.build.outputs.captures }}
+      missing_declaration:
+        description: The capture planner found a missing declaration
+        value: ${{ jobs.build.outputs.missing_declaration }}
       gui:
         description: "#3053: how many GUI classes ran and how many were left out; empty when the build did not reach them"
         value: ${{ jobs.build.outputs.gui }}
@@ -45,6 +48,7 @@ jobs:
     timeout-minutes: ${{ inputs.captures == 'true' && 125 || 90 }}
     outputs:
       captures: ${{ steps.captured.outputs.captures }}
+      missing_declaration: ${{ steps.captures.outputs.missing_declaration }}
       gui: ${{ steps.gui.outputs.line }}
     permissions:
       contents: read

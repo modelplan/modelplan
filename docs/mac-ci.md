@@ -259,14 +259,14 @@ lacks or shares with the GUI Mac's session.
 
 The protected-main `train-cadence.yml` dispatches `train.yml` if main has moved since the last train request. The
 `ci` run of a push to main starts it (that run skips every job while the train is on, #3336), and so does 17 minutes
-past every third UTC hour, because GitHub schedule delivery is unreliable (#2481, #2804). It can also be started
+past every UTC hour, because GitHub schedule delivery is unreliable (#2481, #2804, #2955). It can also be started
 manually. Every start reads main's current head. The train runs every leg on one commit at a time. Only main's protected ref joins the serialized train group.
 
 One admission rule (`recentTrain` in `scripts/train/cadence.mjs`) holds for every trigger and for a candidate
 reservation: no new train within three hours of the last one. A waiting request counts from when it was made, and a
 rerun from its own start. A run cancelled before any job, a run with a skipped plan and a dispatch that main had left do
 not count. If the recent trains cannot be read, no train starts. A held merge or tick dispatches nothing: the next one
-reads main again. A held reservation fails and has to be made again.
+reads main again. A held reservation fails. The recovery procedure is below.
 
 The cadence run fails if main changed and no train has started for four hours. The AO automation is the missed-tick
 check that does not depend on GitHub starting a run. Configure the AO check to run hourly in a reviewed
@@ -1210,6 +1210,11 @@ train can reserve a full rerun at that exact commit; a rerun keeps the inputs of
 train. A candidate with no original train that is no longer main cannot be dispatched
 at a different ref.
 
+If the reservation is refused, the only way to start a new train for the candidate is to dispatch
+`gh workflow run train.yml --ref main -f expected_sha=<full SHA> -f owner_gui=true` by hand.
+Keep landing paused and wait for the three-hour window to clear. The candidate must still be the
+head of protected main. The plan stops before any leg if main has moved.
+
 Wait for `node scripts/train/train.mjs verify --sha <full SHA>` to succeed before
 starting a build or release. A test build also requires
 `node scripts/train/train.mjs build-check --sha <full SHA> --walkthrough-run <id>`.
@@ -1217,5 +1222,8 @@ The Mac release candidate job independently verifies the exact full train and gr
 evidence; the private owner test build and the CLI release pass `--allow-owed` and name what was not run (#3053, #3440).
 A train dispatched with `owner_gui=true` produces that evidence (see "GUI legs without a GUI Mac"); the refusal of `verify` prints the command (#3250).
 Every `train.mjs verify` step passes `INVENTORY_SWITCH`, so it accepts exactly the trains that the publisher accepts (#2751).
+Before enabling `MAC_POOL_INVENTORY=on`, include both manual commands in the live proofs of #2751.
+With the switch on, prefix each manual `verify` and `build-check` command above with `INVENTORY_SWITCH=on`
+so both count the same owner fallback evidence as the publisher.
 A red train receives immediate investigation through the existing red procedure.
 The serialized queue retains waiting candidates and acquisition retries.
