@@ -80,6 +80,49 @@ func TestGrokUsageCountsEachTurnOnce(t *testing.T) {
 	}
 }
 
+func TestGrokAgentHostHistory(t *testing.T) {
+	a := historyTestAccess(t)
+	home := filepath.Join(t.TempDir(), "agent-host")
+	t.Setenv("GROK_HOME", home)
+	root := productionHistoryRoot(t.TempDir(), "grok")
+	cache := t.TempDir()
+	// Tokscale 6e969ad0 grok.rs parses_agent_host_usage_file_turns_with_inclusive_buckets_and_meta.
+	const id = "128d6723-a0d4-45cf-9a43-a9c2585ed99e"
+	const usage = `{"sessionId":"128d6723-a0d4-45cf-9a43-a9c2585ed99e","updatedAt":"2026-12-04T13:32:20.026805202+00:00","session":{"inputTokens":356014,"outputTokens":4072,"cachedReadTokens":290304,"cacheCreationTokens":0,"reasoningTokens":2729,"totalTokens":360086,"modelCalls":7,"turnCount":2,"primaryModelId":"grok-4.7","modelUsage":{"grok-4.7":{"inputTokens":356014,"outputTokens":4072,"cachedReadTokens":290304,"cacheCreationTokens":0,"reasoningTokens":2729,"totalTokens":360086,"modelCalls":7}}},"turns":[{"turnNumber":1,"endedAt":"2026-12-04T13:28:36.219163088+00:00","turnId":"b38eaf47-2f79-4868-a2ea-6b7017ee419e","inputTokens":288253,"outputTokens":3665,"cachedReadTokens":223744,"cacheCreationTokens":0,"reasoningTokens":2457,"totalTokens":291918,"modelCalls":6,"turnCount":1,"primaryModelId":"grok-4.7","modelUsage":{"grok-4.7":{"inputTokens":288253,"outputTokens":3665,"cachedReadTokens":223744,"cacheCreationTokens":0,"reasoningTokens":2457,"totalTokens":291918,"modelCalls":6}}},{"turnNumber":2,"endedAt":"2026-12-04T13:30:42.297479410+00:00","turnId":"ce4ab5b4-e25f-4681-961d-1ec68bce7925","inputTokens":67761,"outputTokens":407,"cachedReadTokens":66560,"cacheCreationTokens":0,"reasoningTokens":272,"totalTokens":68168,"modelCalls":1,"turnCount":1,"primaryModelId":"grok-4.7","modelUsage":{"grok-4.7":{"inputTokens":67761,"outputTokens":407,"cachedReadTokens":66560,"cacheCreationTokens":0,"reasoningTokens":272,"totalTokens":68168,"modelCalls":1}}}]}`
+	agent := filepath.Join(home, "agent-host", "sessions", id)
+	fixtureFile(t, filepath.Join(agent, "usage.json"), usage)
+	if !HistoryToolRootLive("grok", root) {
+		t.Fatal("agent-only store was not detected")
+	}
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	check := func(want int64) HistoryResult {
+		t.Helper()
+		r := RefreshHistory(context.Background(), "grok", root, cache, a, now)
+		if got := grokHistoryTotal(t, r); got != want || r.Availability != "ok" {
+			t.Fatalf("total %d, availability %s, want %d and ok", got, r.Availability, want)
+		}
+		now = now.Add(time.Hour)
+		return r
+	}
+	check(360086)
+	legacy := filepath.Join(root, "project", id)
+	fixtureFile(t, filepath.Join(legacy, "summary.json"), `{"info":{},"created_at":"2026-12-04T13:00:00Z","num_messages":2}`)
+	fixtureFile(t, filepath.Join(legacy, "usage.json"), usage)
+	check(360086)
+	// Same upstream scanner's session-only fixture, with a model sidecar.
+	rollup := filepath.Join(home, "agent-host", "sessions", "session-only")
+	fixtureFile(t, filepath.Join(rollup, "usage.json"), `{"sessionId":"session-only","updatedAt":"2026-12-04T15:00:00Z","session":{"inputTokens":1000,"outputTokens":100,"cachedReadTokens":600,"reasoningTokens":40,"totalTokens":1100,"modelCalls":4},"turns":[]}`)
+	fixtureFile(t, filepath.Join(rollup, "grok-session-model"), "grok-4.7\n")
+	check(361186)
+	fixtureFile(t, filepath.Join(rollup, "grok-session-model"), "grok-test\n")
+	changed := check(361186)
+	if len(changed.Rows) != 2 || (changed.Rows[0].Model != "grok-test" && changed.Rows[1].Model != "grok-test") {
+		t.Fatalf("model sidecar change was not reflected: %+v", changed.Rows)
+	}
+	fixtureFile(t, filepath.Join(rollup, "updates.jsonl"), "{}\n")
+	check(360086)
+}
+
 func grokHistoryTotal(t *testing.T, r HistoryResult) int64 {
 	t.Helper()
 	var total int64

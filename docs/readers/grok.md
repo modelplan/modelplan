@@ -7,6 +7,12 @@
 - Scope: `grok.account_usage.saved_login`. Local history and other access classes do not grant this account route.
 - Status: card/evidence inventory, not a catalogue enablement or owner-shaped acceptance. This docs change enables no source and changes no consent/default.
 
+## Local history
+
+Under `grok.local_history`, [Token Monitor's clientSourceRoots](https://github.com/Javis603/token-monitor/blob/6c2626c1/src/shared/clientSources.js#L345-L351) adds the optional `agent-host/sessions` tree under the same Grok home as legacy `sessions`. The [bundled Tokscale scanner](https://github.com/Javis603/tokscale/blob/6e969ad0/crates/tokscale-core/src/sessions/grok.rs#L1016) reads per-session `usage.json` and uses metadata sidecars for fallback model and time. The [ccusage loader](https://github.com/ryoppippi/ccusage/blob/fa4fdc22/rust/adapters/grok/src/loader.rs#L12) reads legacy updates.
+
+ModelPlan keeps its legacy summary checks and uses the existing per-turn accounting for agent-host snapshots. A session rollup supplies counts only when turns are absent. This reader uses the recorded session directory and turn identity, with no unified-log reconciliation or inferred session gaps. The upstream fixture in `TestGrokAgentHostHistory` covers both layouts and a changed model sidecar.
+
 ## Data
 
 Included creditUsagePercent and explicit current-period bounds/type; legacy monthly USD-cent budget meters stay separate. Supported prepaid balance and on-demand spend/cap remain separate monetary fields. Empty versus absent Cent objects retain the evidenced proto distinction. Shared-pool eligibility does not verify a shared Cursor/Grok seat.

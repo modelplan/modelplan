@@ -214,6 +214,8 @@ func historyAllowed(tool, rel string) bool {
 		return strings.HasSuffix(name, ".jsonl")
 	case "grok":
 		return (len(p) == 2 || len(p) == 3) && (name == "usage.json" || name == "summary.json")
+	case "grok-agent":
+		return len(p) == 2 && name == "usage.json"
 	case "qwen":
 		return ((len(p) == 4 && (p[0] == "projects" || p[0] == "tmp") && p[2] == "chats") || (len(p) == 3 && p[1] == "chats")) && (strings.HasSuffix(name, ".jsonl") || (strings.HasPrefix(name, "session-") && strings.HasSuffix(name, ".json")))
 	case "gemini":
@@ -423,122 +425,127 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 			}
 			return nil, nil
 		}
-		type usage struct {
-			Input      *int64    `json:"inputTokens"`
-			Output     *int64    `json:"outputTokens"`
-			Read       *int64    `json:"cachedReadTokens"`
-			Write      *int64    `json:"cacheCreationTokens"`
-			Reasoning  *int64    `json:"reasoningTokens"`
-			Total      *int64    `json:"totalTokens"`
-			Ticks      grokTicks `json:"costUsdTicks"`
-			Incomplete bool      `json:"usageIsIncomplete"`
-		}
 		var r struct {
-			Turns []struct {
-				Number     int              `json:"turnNumber"`
-				At         string           `json:"endedAt"`
-				Total      *int64           `json:"totalTokens"`
-				Ticks      grokTicks        `json:"costUsdTicks"`
-				Primary    string           `json:"primaryModelId"`
-				Incomplete bool             `json:"usageIsIncomplete"`
-				Models     map[string]usage `json:"modelUsage"`
-			} `json:"turns"`
+			Turns []grokTurn `json:"turns"`
 		}
 		if json.Unmarshal(b, &r) != nil || len(r.Turns) > 20000 {
 			return nil, fmt.Errorf("unsupported history")
 		}
-		// Each turn counts once (CodexBar 7e51f6593, behaviour only): the turn's own totalTokens
-		// and endedAt are authoritative. Model subtotals are kept as the breakdown only while
-		// they add up to that total; otherwise the turn counts as one row. The session-level
-		// figures are never read, so nothing is added on top of the turns.
-		var out []historyDatum
-		for i, turn := range r.Turns {
-			if len(turn.Models) > 256 {
-				return nil, fmt.Errorf("unsupported history")
+		return decodeGrokTurns(r.Turns)
+	}
+	return nil, errUnsupportedHistory
+}
+
+type grokUsage struct {
+	Input      *int64    `json:"inputTokens"`
+	Output     *int64    `json:"outputTokens"`
+	Read       *int64    `json:"cachedReadTokens"`
+	Write      *int64    `json:"cacheCreationTokens"`
+	Reasoning  *int64    `json:"reasoningTokens"`
+	Total      *int64    `json:"totalTokens"`
+	Ticks      grokTicks `json:"costUsdTicks"`
+	Incomplete bool      `json:"usageIsIncomplete"`
+}
+
+type grokTurn struct {
+	grokUsage
+	Number  int                  `json:"turnNumber"`
+	At      string               `json:"endedAt"`
+	Primary string               `json:"primaryModelId"`
+	Models  map[string]grokUsage `json:"modelUsage"`
+}
+
+func decodeGrokTurns(turns []grokTurn) ([]historyDatum, error) {
+	// Each turn counts once (CodexBar 7e51f6593, behaviour only): the turn's own totalTokens
+	// and endedAt are authoritative. Model subtotals are kept as the breakdown only while
+	// they add up to that total; otherwise the turn counts as one row. The session-level
+	// figures are never read, so nothing is added on top of the turns.
+	var out []historyDatum
+	for i, turn := range turns {
+		if len(turn.Models) > 256 {
+			return nil, fmt.Errorf("unsupported history")
+		}
+		at, _ := time.Parse(time.RFC3339Nano, turn.At)
+		key := strconv.Itoa(turn.Number)
+		if turn.Number <= 0 {
+			key = "index:" + strconv.Itoa(i)
+		}
+		matched := len(turn.Models) > 0
+		var sum int64
+		for _, u := range turn.Models {
+			if u.Total == nil || *u.Total < 0 || sum > 1<<62-*u.Total {
+				matched = false
+				break
 			}
-			at, _ := time.Parse(time.RFC3339Nano, turn.At)
-			key := strconv.Itoa(turn.Number)
-			if turn.Number <= 0 {
-				key = "index:" + strconv.Itoa(i)
-			}
-			matched := len(turn.Models) > 0
-			var sum int64
-			for _, u := range turn.Models {
-				if u.Total == nil || *u.Total < 0 || sum > 1<<62-*u.Total {
-					matched = false
-					break
-				}
-				sum += *u.Total
-			}
-			if turn.Total != nil && (!matched || sum != *turn.Total) {
-				model, incomplete := turn.Primary, turn.Incomplete
-				var only *usage
-				for id, u := range turn.Models {
-					if len(turn.Models) == 1 {
-						model, only = id, &u
-					}
-					incomplete = incomplete || u.Incomplete
-				}
-				counts := HistoryCounts{Total: turn.Total}
-				ticks := turn.Ticks.value()
-				if only != nil {
-					if ticks == nil {
-						ticks = only.Ticks.value()
-					}
-					counts = HistoryCounts{Input: only.Input, Output: only.Output, CacheRead: only.Read, CacheWrite: only.Write, Reasoning: only.Reasoning, Total: turn.Total}
-				}
-				d := historyDatum{ID: key + "/" + model, Model: historyGrokModel(model), At: at, Counts: counts, CostUSD: grokTicksUSD(ticks)}
-				if incomplete {
-					d.Unallocated = "provider_reports_incomplete_usage"
-				}
-				out = append(out, d)
-				continue
-			}
-			// The turn's own recorded cost is authoritative (Tokei 915e33b _read_grok_saved_usage). A
-			// model's cost is kept only when the model costs add up to it, or when the turn has none.
-			// A lone model takes the turn cost; several models that disagree with it are folded into
-			// one row so the full turn cost survives with no model-level attribution.
-			turnTicks := turn.Ticks.value()
-			ticks := make(map[string]*int64, len(turn.Models))
-			var ticksSum int64
+			sum += *u.Total
+		}
+		if turn.Total != nil && (!matched || sum != *turn.Total) {
+			model, incomplete := turn.Primary, turn.Incomplete
+			var only *grokUsage
 			for id, u := range turn.Models {
-				ticks[id] = u.Ticks.value()
-				if ticks[id] != nil && ticksSum <= 1<<62-*ticks[id] {
-					ticksSum += *ticks[id]
+				if len(turn.Models) == 1 {
+					model, only = id, &u
 				}
+				incomplete = incomplete || u.Incomplete
 			}
-			if turnTicks != nil && len(turn.Models) == 1 {
-				for id := range turn.Models {
-					ticks[id] = turnTicks
+			counts := HistoryCounts{Total: turn.Total}
+			ticks := turn.Ticks.value()
+			if only != nil {
+				if ticks == nil {
+					ticks = only.Ticks.value()
 				}
-			} else if turnTicks != nil && ticksSum != *turnTicks {
-				// A08: only the cost allocation is uncertain, so each model keeps its own tokens
-				// (no model-level cost) and the turn cost is recorded once on a row with no tokens.
-				for id, u := range turn.Models {
-					m := historyDatum{ID: key + "/" + id, Model: historyGrokModel(id), At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Reasoning, Total: u.Total}}
-					if turn.Incomplete || u.Incomplete {
-						m.Unallocated = "provider_reports_incomplete_usage"
-					}
-					out = append(out, m)
-				}
-				cost := historyDatum{ID: key + "/unknown", Model: historyGrokModel("unknown"), At: at, CostUSD: grokTicksUSD(turnTicks)}
-				if turn.Incomplete {
-					cost.Unallocated = "provider_reports_incomplete_usage"
-				}
-				out = append(out, cost)
-				continue
+				counts = HistoryCounts{Input: only.Input, Output: only.Output, CacheRead: only.Read, CacheWrite: only.Write, Reasoning: only.Reasoning, Total: turn.Total}
 			}
-			for id, u := range turn.Models {
-				d := historyDatum{ID: key + "/" + id, Model: historyGrokModel(id), At: at, CostUSD: grokTicksUSD(ticks[id]), Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Reasoning, Total: u.Total}}
-				if turn.Incomplete || u.Incomplete {
-					d.Unallocated = "provider_reports_incomplete_usage"
-				}
-				out = append(out, d)
+			d := historyDatum{ID: key + "/" + model, Model: historyGrokModel(model), At: at, Counts: counts, CostUSD: grokTicksUSD(ticks)}
+			if incomplete {
+				d.Unallocated = "provider_reports_incomplete_usage"
+			}
+			out = append(out, d)
+			continue
+		}
+		// The turn's own recorded cost is authoritative (Tokei 915e33b _read_grok_saved_usage). A
+		// model's cost is kept only when the model costs add up to it, or when the turn has none.
+		// A lone model takes the turn cost; several models that disagree with it are folded into
+		// one row so the full turn cost survives with no model-level attribution.
+		turnTicks := turn.Ticks.value()
+		ticks := make(map[string]*int64, len(turn.Models))
+		var ticksSum int64
+		for id, u := range turn.Models {
+			ticks[id] = u.Ticks.value()
+			if ticks[id] != nil && ticksSum <= 1<<62-*ticks[id] {
+				ticksSum += *ticks[id]
 			}
 		}
-		return out, nil
+		if turnTicks != nil && len(turn.Models) == 1 {
+			for id := range turn.Models {
+				ticks[id] = turnTicks
+			}
+		} else if turnTicks != nil && ticksSum != *turnTicks {
+			// A08: only the cost allocation is uncertain, so each model keeps its own tokens
+			// (no model-level cost) and the turn cost is recorded once on a row with no tokens.
+			for id, u := range turn.Models {
+				m := historyDatum{ID: key + "/" + id, Model: historyGrokModel(id), At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Reasoning, Total: u.Total}}
+				if turn.Incomplete || u.Incomplete {
+					m.Unallocated = "provider_reports_incomplete_usage"
+				}
+				out = append(out, m)
+			}
+			cost := historyDatum{ID: key + "/unknown", Model: historyGrokModel("unknown"), At: at, CostUSD: grokTicksUSD(turnTicks)}
+			if turn.Incomplete {
+				cost.Unallocated = "provider_reports_incomplete_usage"
+			}
+			out = append(out, cost)
+			continue
+		}
+		for id, u := range turn.Models {
+			d := historyDatum{ID: key + "/" + id, Model: historyGrokModel(id), At: at, CostUSD: grokTicksUSD(ticks[id]), Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Reasoning, Total: u.Total}}
+			if turn.Incomplete || u.Incomplete {
+				d.Unallocated = "provider_reports_incomplete_usage"
+			}
+			out = append(out, d)
+		}
 	}
-	return nil, fmt.Errorf("unsupported history")
+	return out, nil
 }
 
 // grokTicks is the optional costUsdTicks field. Tokei's integer reader takes a JSON integer or a
@@ -585,6 +592,9 @@ func grokTicksUSD(ticks *int64) *float64 {
 // Projection discovery visits only projects/<encoded-project>, never other
 // Claude stores. Existing count-reader path rules retain their own bounds.
 func historyDescend(tool, rel string, depth int) bool {
+	if tool == "grok-agent" {
+		return depth == 0
+	}
 	if tool == "copilot-otel" {
 		return depth < 4
 	}

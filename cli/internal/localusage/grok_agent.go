@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: MIT
+package localusage
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/toolid"
+)
+
+// TokenMonitor 6c2626c1 clientSourceRoots lists the agent-host store separately.
+// A fixed prefix preserves legacy file hashes and keeps the two layouts distinct.
+const grokAgentPrefix = "../agent-host/sessions/"
+
+func discoverGrokHistory(root string, valid func() bool) ([]string, bool, error) {
+	files, limited, err := historyDiscoverOne(root, toolid.Grok, valid)
+	if errors.Is(err, errHistoryDiscoveryRevoked) {
+		return nil, false, err
+	}
+	agents, agentLimited, agentErr := historyDiscoverOne(grokAgentRoot(root), "grok-agent", valid)
+	if errors.Is(agentErr, errHistoryDiscoveryRevoked) {
+		return nil, false, agentErr
+	}
+	if err != nil && agentErr != nil {
+		if os.IsNotExist(err) {
+			err = agentErr
+		}
+		return nil, false, err
+	}
+	for _, rel := range agents {
+		files = append(files, grokAgentPrefix+filepath.ToSlash(rel))
+	}
+	return files, limited || agentLimited || (err != nil && !os.IsNotExist(err)) ||
+		(agentErr != nil && !os.IsNotExist(agentErr)), nil
+}
+
+// Tokscale 6e969ad0 grok.rs tracks the two metadata sidecars and skips
+// companion snapshots beside updates.jsonl. Only keyed generations persist.
+func grokAgentChange(path, change string, a HistoryAccess) string {
+	for _, name := range []string{"meta.json", "grok-session-model", "updates.jsonl"} {
+		if !historyDiscoveryAllowed(a.StillValid) {
+			return ""
+		}
+		if info, err := os.Lstat(filepath.Join(filepath.Dir(path), name)); err == nil && info.Mode().IsRegular() {
+			id, generation := historyMetadata(info, a.Key)
+			change = historyHash(a.Key, "history/grok/"+name, change+id+generation)
+		}
+	}
+	return change
+}
+
+func decodeGrokAgent(data []byte, path string, a HistoryAccess, bytesRead *int64) ([]historyDatum, error) {
+	dir := filepath.Dir(path)
+	if !historyDiscoveryAllowed(a.StillValid) {
+		return nil, errHistoryDiscoveryRevoked
+	}
+	if info, err := os.Lstat(filepath.Join(dir, "updates.jsonl")); err == nil && info.Mode().IsRegular() {
+		return nil, nil
+	}
+	var snapshot struct {
+		Turns   []grokTurn `json:"turns"`
+		Session *grokTurn  `json:"session"`
+		Updated string     `json:"updatedAt"`
+	}
+	if json.Unmarshal(data, &snapshot) != nil || len(snapshot.Turns) > 20000 {
+		return nil, errUnsupportedHistory
+	}
+	turns := snapshot.Turns
+	if len(turns) == 0 && snapshot.Session != nil {
+		// A rollup is a fallback only. Never add it to the per-turn records.
+		turns = []grokTurn{*snapshot.Session}
+		turns[0].At = snapshot.Updated
+	}
+	if len(turns) == 0 {
+		return nil, errUnsupportedHistory
+	}
+	var fallback string
+	if snapshot.Session != nil {
+		fallback = snapshot.Session.Primary
+	}
+	var checkedModel, checkedMeta bool
+	for i := range turns {
+		turn := &turns[i]
+		if turn.Primary == "" && len(turn.Models) == 0 {
+			if fallback == "" && !checkedModel {
+				checkedModel = true
+				fallback = strings.TrimSpace(string(grokSidecar(dir, "grok-session-model", 256, a, bytesRead)))
+			}
+			turn.Primary = fallback
+		}
+		if turn.At == "" {
+			turn.At = snapshot.Updated
+		}
+		if turn.At == "" && !checkedMeta {
+			checkedMeta = true
+			var meta struct {
+				Updated int64 `json:"updatedAtMs"`
+			}
+			if json.Unmarshal(grokSidecar(dir, "meta.json", 64<<10, a, bytesRead), &meta) == nil && meta.Updated > 0 {
+				snapshot.Updated = time.UnixMilli(meta.Updated).UTC().Format(time.RFC3339Nano)
+				turn.At = snapshot.Updated
+			}
+		}
+		if len(turn.Models) == 0 && turn.Primary == "" {
+			turn.Primary = "unknown"
+		}
+		if len(turn.Models) == 0 {
+			turn.Models = map[string]grokUsage{turn.Primary: turn.grokUsage}
+		}
+	}
+	return decodeGrokTurns(turns)
+}
+
+func grokSidecar(dir, name string, limit int64, a HistoryAccess, bytesRead *int64) []byte {
+	if !historyDiscoveryAllowed(a.StillValid) || *bytesRead+limit > 32<<20 {
+		return nil
+	}
+	b, err := readRegular(filepath.Join(dir, name), limit)
+	if err != nil {
+		return nil
+	}
+	*bytesRead += int64(len(b))
+	return b
+}
