@@ -10,7 +10,7 @@ import {linkCompiledStudy} from '../compiled-study-link.mjs';
 
 linkCompiledStudy();
 const {providerCatalogue} = await import('../../../cockpit/.tmp/compiled/generated/providers.js');
-const {providerMarkFile, engineMarkFile} = await import('../../../cockpit/.tmp/compiled/src/provider-marks.js');
+const {providerMarkFile} = await import('../../../cockpit/.tmp/compiled/src/provider-marks.js');
 const {brand, brandLegend} = await import('../../../cockpit/.tmp/compiled/src/skins/te/brand.js');
 const {brandID} = await import('../../../cockpit/.tmp/compiled/src/skins/te/page.js');
 
@@ -40,7 +40,6 @@ test('every provider has its mark on the Deck keys, the Glance rows and time str
     const file = providerMarkFile(name);
     assert.ok(file, `${name}: no mark`);
     assertShipped(file, name);
-    assertShipped(engineMarkFile(name), name + ' (second skin)');
     // The web Deck key and every Glance row, time strip and page row.
     assert.ok(brand(name, provider.en).includes(`src="assets/brands/${file}"`), `${name}: the web shell prints letters`);
     const legend = brandLegend(name, provider.en);
@@ -56,13 +55,12 @@ test('every provider has its mark on the Deck keys, the Glance rows and time str
 test('only a name no provider declares prints letters', () => {
   for (const name of ['acme', 'declared:Work%20Bench', 'constructor', '']) {
     assert.equal(providerMarkFile(name), undefined, name);
-    assert.equal(engineMarkFile(name), undefined, name);
     assert.deepEqual(brandLegend(name, 'Work Bench'), {detail: 'Wo'});
     assert.ok(!brand(name, 'Work Bench').includes('<img'));
   }
 });
 
 test('no cockpit source keeps its own list of provider marks', () => {
-  for (const file of ['skins/te/brand.ts', 'skins/rocket/prototype-engine.ts', 'skins/rocket/prototype-deck.ts'])
+  for (const file of ['skins/te/brand.ts'])
     assert.doesNotMatch(read('cockpit/src/' + file), /(openai|claude|kimi|glm|cursor)\s*:\s*'[a-z-]+\.(svg|png)'/, file);
 });

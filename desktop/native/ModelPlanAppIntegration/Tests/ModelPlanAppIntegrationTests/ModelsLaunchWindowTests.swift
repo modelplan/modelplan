@@ -60,9 +60,9 @@ import XCTest
 
 // XCTest does not run NSApplication.run(). As in U6StatusItemFrameTests, deliver
 // AppKit's queued activation and window events while waiting for real state.
-@MainActor private func waitForAppKit(_ what: String, file: StaticString = #filePath, line: UInt = #line,
-                                      ready: () -> Bool) async throws {
-    try await g1Wait(what, file: file, line: line) {
+@MainActor private func waitForAppKit(_ what: String, seconds: Double = 5, file: StaticString = #filePath,
+                                      line: UInt = #line, ready: () -> Bool) async throws {
+    try await g1Wait(what, seconds: seconds, file: file, line: line) {
         // Give the deadline a chance to run even if new events keep arriving.
         for _ in 0..<32 {
             guard let event = NSApp.nextEvent(matching: .any, until: .distantPast, inMode: .default,
@@ -118,6 +118,37 @@ import XCTest
                 "level=\(window.level.rawValue) frame=\(window.frame)"
         }.joined(separator: "\n")
         return "\(detail)\nVisible windows:\n\(windows)"
+    }
+
+    // Activation, key focus and a Space change reach AppKit and the WindowServer late: a full-screen exit still
+    // switches after windowDidExitFullScreen (#4465). Wait for all of it together, and ask again while it is missing.
+    private func waitForHost(_ host: NSWindow, _ what: String, at points: [NSPoint]? = nil,
+                             file: StaticString = #filePath, line: UInt = #line) async throws {
+        var asked: ContinuousClock.Instant?
+        // With no point given, the host has to be in front at its own centre.
+        func spots() -> [NSPoint] { points ?? [NSPoint(x: host.frame.midX, y: host.frame.midY)] }
+        func state() -> String {
+            "active=\(NSApp.isActive) hostKey=\(NSApp.keyWindow === host) visible=\(host.isVisible) " +
+                "activeSpace=\(host.isOnActiveSpace) regular=\(NSApp.activationPolicy() == .regular) " +
+                "front=\(spots().map { describe(front(at: $0)) })"
+        }
+        do {
+            try await waitForAppKit("\(what): app active, host key, host in front on the active Space",
+                                    seconds: 10, file: file, line: line) {
+                if NSApp.isActive && NSApp.keyWindow === host && host.isOnActiveSpace
+                    && spots().allSatisfy({ front(at: $0) == host.windowNumber }) { return true }
+                if asked.map({ ContinuousClock.now - $0 >= .milliseconds(500) }) ?? true {
+                    if asked == nil { print("Models probe: \(what), not ready yet: \(state())") }
+                    asked = .now
+                    NSApp.activate(ignoringOtherApps: true)
+                    host.makeKeyAndOrderFront(nil)
+                }
+                return false
+            }
+        } catch {
+            print(windowFailure("Models probe: \(what) missing: \(state())"))
+            throw error
+        }
     }
 
     // Only post on an isolated hosted runner with existing consent and a verified destination.
@@ -220,13 +251,7 @@ import XCTest
         host.delegate = probe
         host.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        do {
-            try await waitForAppKit("Deck keyboard focus") { NSApp.keyWindow === host && NSApp.isActive }
-        } catch {
-            print("Models probe: active=\(NSApp.isActive) hostKey=\(host.isKeyWindow) visible=\(host.isVisible) " +
-                  "activeSpace=\(host.isOnActiveSpace) regular=\(NSApp.activationPolicy() == .regular)")
-            throw error
-        }
+        try await waitForHost(host, "Deck keyboard focus")
         if fullScreen {
             host.toggleFullScreen(nil)
             try await waitForAppKit("native full screen") { probe.inFullScreen && host.isOnActiveSpace }
@@ -246,12 +271,14 @@ import XCTest
             planted = panel
             try await waitForAppKit("floating panel over the usual point") { self.front(at: usual) == panel.windowNumber }
         }
+        try await waitForHost(host, "the Deck before the points are chosen")
         let center = try clearCenter(on: host, screen: screen, usual: usual, width: rect.width, planted: planted)
         if plantWindow { XCTAssertNotEqual(center, usual) }
         let outside = NSPoint(x: center.x + 40, y: center.y)
         deck.onInput = { probe.receive($0.event, from: host, at: center) }
         let before = try memoryKiB()
         for reason in ["Escape", "page", "lock notification"] {
+            try await waitForHost(host, "the Deck before \(reason)", at: [center, outside])
             XCTAssertTrue(host.makeFirstResponder(models))
             XCTAssertTrue(deck.input.activate(models))
             let overlay = try XCTUnwrap(probe.controller.overlay?.picture)
@@ -305,6 +332,16 @@ import XCTest
         if fullScreen {
             host.toggleFullScreen(nil)
             try await waitForAppKit("native full screen exit") { !probe.inFullScreen }
+            try await waitForHost(host, "the Deck after full screen")
+        }
+        // Leave no window behind for the next test.
+        let numbers = [host.windowNumber] + (planted.map { [$0.windowNumber] } ?? [])
+        deck.onInput = nil
+        planted?.close()
+        host.close()
+        try await waitForAppKit("WindowServer to drop the test windows") {
+            let listed = (NSWindow.windowNumbers(options: [.allSpaces]) ?? []).map(\.intValue)
+            return !numbers.contains(where: listed.contains)
         }
     }
 }

@@ -85,6 +85,8 @@ import ModelPlanDock
     var isCurrent: (@MainActor () -> Bool)?
     var onStale: (@MainActor () -> Void)?
     var fallbackText: (@MainActor () -> String?)?
+    /// The counting preference can change while the engine is disconnected.
+    var heldShowUsedPercent: (@MainActor () -> Bool)?
     func install(_ value: DockContent, evaluatedAt: Date) {
         self.value = value; self.evaluatedAt = evaluatedAt; heldSince = nil
     }
@@ -107,7 +109,7 @@ import ModelPlanDock
     /// clock cannot bring it back; a clock behind the start of the hold withdraws everything.
     private func held(at now: Date) -> DockContent? {
         guard let value, let heldSince, now.timeIntervalSinceReferenceDate.isFinite, now >= heldSince,
-              let next = HostHeldContent.make(value, now: now) else { clear(); return nil }
+              let next = HostHeldContent.make(value, now: now, showUsedPercent: heldShowUsedPercent?()) else { clear(); return nil }
         self.value = next
         return next
     }

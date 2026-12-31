@@ -9,7 +9,7 @@ import {dirname,resolve} from 'node:path';
 const here=dirname(fileURLToPath(import.meta.url));
 const desktop=resolve(here,'..');
 export const TOKENS=JSON.parse(readFileSync(resolve(desktop,'shared/ui-tokens.json'),'utf8'));
-export const CSS_OUT='cockpit/prototype/prototype-tokens.css';
+export const CSS_OUT='cockpit/web/tokens.css';
 export const TS_OUT='cockpit/src/ui-tokens.ts';
 export const SWIFT_OUT=[
  'native/ModelPlanInstruments/Sources/ModelPlanInstruments/UIToken.swift',
@@ -18,7 +18,7 @@ export const SWIFT_OUT=[
  'native/ModelPlanSettings/Sources/ModelPlanSettings/UIToken.swift',
  'native/Sources/ModelPlanPrimitives/UIToken.swift',
 ];
-const colours={...TOKENS.skins.rocket.colours,...TOKENS.colours};
+const colours={...TOKENS.status,...TOKENS.colours};
 const entries=Object.entries(colours);
 const teWordmark=Object.entries(TOKENS.skins.te).map(([finish,tokens])=>[finish,tokens.wordmark]);
 const rgb=hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));

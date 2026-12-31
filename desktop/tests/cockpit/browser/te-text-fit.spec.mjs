@@ -2,9 +2,10 @@
 // #2232: text that did not fit its key or field. Each test fails on the layout it replaced.
 // For your own page: add a test here with open() and whole(), then `npm run test:webkit --prefix desktop/cockpit -- te-text-fit`.
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
+import { readFileSync } from 'node:fs';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
 import { PROVIDER_SCENARIOS } from '../fidelity/fixtures.mjs';
-import { teEdgeFixture } from '../te-edge-fixture.mjs';
+import { teEdgeFixture, unpublishedNames } from '../te-edge-fixture.mjs';
 import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 
 test.use({ timezoneId: 'UTC' });
@@ -77,6 +78,55 @@ test('a long model name gives way in the compare head, not the plate or the hint
   }
 });
 
+for (const [locale, marker] of [['en', '· Unlisted'], ['zh-CN', '· 未收录']]) {
+  test(`#2490 Usage capture keeps the effort and marker together (${locale})`, async ({ page }) => {
+    await open(page, { data: teEdgeFixture('usage-unlisted-effort') }, { locale });
+    await page.locator('[data-role=te-subscription]').first().click();
+    await page.locator('[data-role=te-page-key][data-act=page1]').click();
+    const rows = page.locator('[data-role=te-usage-rows]');
+    for (const [index, name] of unpublishedNames.entries()) {
+      const row = rows.getByRole('row').filter({ hasText: name });
+      const detail = row.locator('.te-unlisted');
+      await expect(detail).toHaveText('H ' + marker);
+      expect(await whole(row.locator('.te-name'))).toBe(index === 0);
+      expect(await whole(detail)).toBe(true);
+      const label = await detail.boundingBox();
+      const tokens = await row.locator('.te-value').boundingBox();
+      expect(label.x + label.width).toBeLessThanOrEqual(tokens.x);
+    }
+  });
+
+  test(`#2490 Models captures show the intact versions and the unlisted dot caption (${locale})`, async ({ page }) => {
+    await open(page, { data: teEdgeFixture('models-key-break') }, { locale });
+    await page.locator('[data-role=te-page-key][data-act=page3]').click();
+    const keys = page.locator('[data-role=te-model-key]');
+    const { deckPrint } = JSON.parse(readFileSync(new URL('../../../shared/te/params/params.json', import.meta.url), 'utf8'));
+    for (const [index, lines] of [['GLM-5.3', 'Flash', ''], ['Nova', '4 Max', 'H']].entries()) {
+      const key = keys.nth(index);
+      const parts = key.locator('.te-model-window > span:first-child, .te-model-bottom > *');
+      await expect(parts).toHaveText(lines);
+      const widths = await parts.evaluateAll((nodes, tracking) => nodes.map(node => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const width = range.getBoundingClientRect().width;
+        return { width, box: node.getBoundingClientRect().width, tracked: width + node.textContent.length * tracking };
+      }), deckPrint.modelInheritedTracking);
+      for (const { width, box } of widths) expect(width).toBeLessThanOrEqual(box);
+      const available = deckPrint.modelRight - deckPrint.modelLeft;
+      expect(widths[0].tracked).toBeLessThanOrEqual(available);
+      expect(widths[1].tracked + deckPrint.modelGap + widths[2].tracked).toBeLessThanOrEqual(available);
+    }
+    await expect(keys.nth(2)).toHaveAttribute('title', unpublishedNames[1]);
+    await keys.nth(2).click();
+    const dot = page.locator('.te-dot');
+    const name = dot.locator('text.name').first();
+    await expect(name).toHaveText(/^.+…$/);
+    expect(await name.evaluate(node => node.getComputedTextLength())).toBeLessThanOrEqual(58);
+    await expect(dot.locator('text.note')).toHaveText(marker);
+    await expect(dot.locator('circle.on')).toHaveCount(0);
+  });
+}
+
 test('a model key breaks before a version such as M2.7', async ({ page }) => {
   await open(page, provider('provider-minimax-bound'));
   const window = page.locator('[data-role=te-model-key][data-act=model0] .te-model-window');
@@ -125,20 +175,3 @@ for (const [locale, name, time] of [['en', 'Other limit', 'Time unknown'], ['zh-
     expect(column.x + column.width).toBeLessThanOrEqual(usage.x);
   });
 }
-
-test('both ways of connecting fit on the Add card', async ({ page }) => {
-  await page.setViewportSize({ width: 536, height: 448 });
-  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
-  await page.waitForFunction(() => window.modelPlanTEPanel);
-  expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value), {
-    version: 1, locale: 'en', theme: 'day', reduceMotion: true, appearance: 'system', motion: 'system', contrast: false,
-    channel: 'stable', canUpdate: true, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3',
-    subscriptionTools: [{ id: 'zai', name: 'ZCode / GLM', plan: '', status: 'waiting', attached: false,
-      routes: ['local', 'key'], location: '~/.zcode/config.json', last: '', actions: ['allow', 'key'] }],
-  })).toBe(true);
-  await page.getByRole('button', { name: 'Add…' }).click();
-  await page.evaluate(() => document.fonts.ready);
-  const ways = page.locator('.te-sub-grid button small');
-  await expect(ways).toHaveText('Local sign-in / API key');
-  expect(await whole(ways)).toBe(true);
-});

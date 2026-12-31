@@ -181,22 +181,3 @@ export async function screenText(page) {
     return walk(screen);
   })).replace(/[ \t ]+/g, ' ').replace(/ ?\n[ \n]*/g, '\n').trim();
 }
-
-/** One row of the host's snapshot for the Subscriptions window. */
-export const panelTool = (id, extra = {}) => ({ id, name: NAMES[id], plan: '', status: 'reading', attached: true,
-  routes: ['local'], location: 'Local runtime interface', last: '', actions: ['dismiss'], ...extra });
-
-/** Opens the Subscriptions window, where a subscription is hidden and restored. */
-export async function openSubscriptions(page, tools, locale, { expect }) {
-  await page.setViewportSize({ width: 536, height: 448 });
-  await page.addInitScript(() => {
-    window.sent = [];
-    window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) },
-      tePanelReady: { postMessage() {} } } };
-  });
-  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
-  const snapshot = { version: 1, locale, theme: 'day', reduceMotion: true, appearance: 'system', motion: 'system',
-    contrast: false, channel: 'stable', canUpdate: false, keySounds: false, haptics: true, selfTest: true,
-    appVersion: '1.0.0', subscriptionTools: tools };
-  expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value), snapshot)).toBe(true);
-}
