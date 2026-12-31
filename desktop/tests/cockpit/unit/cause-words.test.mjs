@@ -149,7 +149,7 @@ test('a kept failure that asks nothing adds no availability line beside the MCP 
  assert.ok(selected.display.availabilityNotice);
  for(const [locale,language] of [['en','en'],['zh-CN','zh']]){
   const c={appearance:{locale},local:value=>value[language],text:key=>key,shortTime:()=>'09:20',since:()=>''};
-  const body=unread(c,selected,now);
+  const body=plain(unread(c,selected,now));
   assert.ok(body.includes(text[language]),body);
   assert.ok(!body.includes(language==='zh'?'暂不清楚':selected.display.availabilityNotice.heading.en),body);
  }
