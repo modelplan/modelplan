@@ -205,7 +205,10 @@ Hosted macOS runners have a real WindowServer session. `MAC_CI_GUI_POOL=hosted` 
 listed suite and verifies each, so together they are exactly the old GUI leg. The hosted leg has no off switch (#3053): it
 runs all of its classes, and its step `Hosted GUI leg: every mapped class ran and passed` succeeds only after the share check.
 When its test process ends by a signal, `gui-watchdog.pl` prints the frames of the crashed thread and puts the crash report of that
-process into the `gui-leg-log` artifact (#3033). On an owner Mac it keeps none.
+process into the `gui-leg-log` artifact (#3033). At the deadline it samples the live XCTest process in the test group
+before stopping it. If XCTest has already gone, it samples the command that started the group. The failed PR GUI step
+uploads its batch logs and diagnostics in `gui-classes-log-<sha>`. Both artifacts include the tested commit, runner image
+version when available, macOS build and Xcode version. On an owner Mac the watchdog keeps no raw crash report or sample.
 A class goes on `ownerGui` when it cannot pass on a hosted Mac, with one of the closed reasons in `ownerGuiReasons`: second
 display; real sleep and unlock; signature, Keychain or a system permission of the signed app; an installed vendor app; frame
 cost on a known GPU. The hosted leg's summary names each of them as NOT RUN. The list is empty since #4336:

@@ -308,7 +308,23 @@ jobs:
           export BASE SCRATCH="$HEADLESS_SCRATCH"
           [ "$LEFT_OUT_RULE" != true ] || export MODELPLAN_U11_TEST_CLI="$RUNNER_TEMP/u11-cli"
           unset GH_TOKEN
+          export GUI_COMMIT="$HEAD"
           bash desktop/native/tools/ci/pr-gui-classes.sh
+      - name: Keep failed GUI class evidence
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.gui.outcome == 'failure' }}
+        uses: actions/upload-artifact@v4
+        timeout-minutes: 4
+        with:
+          name: gui-classes-log-${{ inputs.sha }}
+          path: |
+            ${{ runner.temp }}/pr-gui/all.log
+            ${{ runner.temp }}/pr-gui/batch.log
+            ${{ runner.temp }}/app-integration-runner.log
+            ${{ runner.temp }}/app-integration-crash-*.log
+            ${{ runner.temp }}/app-integration-sample*.log
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
       - name: Field bridge protocol checks (synthetic page adapter)
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
         run: node --test desktop/native/ModelPlanField/WebTests/field-bridge.test.mjs

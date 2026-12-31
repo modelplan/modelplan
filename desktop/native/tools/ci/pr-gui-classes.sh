@@ -88,10 +88,11 @@ while IFS= read -r batch <&3; do
   selection=()
   while IFS= read -r argument; do selection+=("$argument"); done < "$dir/args.txt"
   log="$dir/batch.log"; status=0
-  capped swift test --package-path "$pkg" --scratch-path "$SCRATCH" --jobs 2 --skip-build "${selection[@]}" 2>&1 | tee "$log" || status=$?
+  GUI_TIMEOUT_FILE="$dir/deadline" capped swift test --package-path "$pkg" --scratch-path "$SCRATCH" --jobs 2 --skip-build "${selection[@]}" 2>&1 | tee "$log" || status=$?
   if [ "$status" = 142 ]; then
     stopped=1
-    idle=$(($(date +%s) - $(python3 -c 'import os, sys; print(int(os.stat(sys.argv[1]).st_mtime))' "$log")))
+    stopped_at=$(cat "$dir/deadline" || date +%s)
+    idle=$((stopped_at - $(python3 -c 'import os, sys; print(int(os.stat(sys.argv[1]).st_mtime))' "$log")))
     if [ "$idle" -ge "$idle_limit" ]; then
       echo "::error::the GUI classes hung: no output for ${idle} s before the time cap; last line: $(tail -n 1 "$log")"; failed=1
     fi
