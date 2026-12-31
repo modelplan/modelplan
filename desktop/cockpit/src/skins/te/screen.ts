@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { backLabel, paintNavigation } from './navigation.js';
 import { fitBrands } from './brand.js';
-import { historyConsentPending, pagesFor } from '../../display/pages.js';
+import { pagesFor } from '../../display/pages.js';
 import { nameHTML } from './label.js';
 import { teConsentWords } from '../../strings/te/consent.js';
 import { tePageNames } from '../../strings/te/common.js';
@@ -113,7 +113,7 @@ function openView(c: TE, choice: Choice, showingPreview: boolean) {
   const quotaView = c.pages.list[0].render(c, pageContext)!;
   const emptyQuota = !c.rows.length && !ownLine && !readersOff && !c.engineBusy && !c.alerts && !pageView && !firstRun && !focusedTool && !c.scope.startsWith('consent:');
   // A page that offers history permission leaves its upper half empty: the quota may well have been read.
-  const offersHistory = !!pageView && historyConsentPending(c.detected, selected?.row.id);
+  const offersHistory = !!pageView?.offersHistory;
   const paged = !selected && !firstRun && !focusedTool && !offersHistory && c.scope === 'all' &&
     !(pageView && openPage.unpaged) && c.rows.length > PAGE_SIZE;
   return { firstRun, openPage: pageView && openPage, pageView, quotaView, emptyQuota, bareTitle: emptyQuota || bare && open,
