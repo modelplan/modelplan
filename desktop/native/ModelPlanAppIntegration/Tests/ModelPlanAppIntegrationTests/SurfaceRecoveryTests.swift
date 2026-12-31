@@ -127,7 +127,7 @@ private actor RestartingEngine: EngineClient {
                 let value = RestartingEngine(store: store, rows: rows, stating: stating); client = value; return value
             },
             activateSettings: {})
-        addTeardownBlock { @MainActor in await app.stopLifecycle(); app.composition.dock.close() }
+        tearDownOnMain { await app.stopLifecycle(); app.composition.dock.close() }
         app.cockpitRecovery = { recoveries.value += 1 }
         await app.prepare()
         app.startLifecycle(workspace: workspace, local: NotificationCenter(), lockEvents: NotificationCenter(),
@@ -298,6 +298,80 @@ private actor RestartingEngine: EngineClient {
             view.performPointerUp(atLocal: CGPoint(x: local.x, y: local.y + 160), global: CGPoint(x: down.x, y: down.y - 160))
             assertEnded("after release")
         }
+    }
+
+    func testHeldTooltipFollowsCountingChangesUntilTheOriginalDeadline() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            try await checkHeldTooltipUntilDeadline(language)
+        }
+    }
+
+    private func checkHeldTooltipUntilDeadline(_ language: SettingsLanguage) async throws {
+        let r = try await start(try HostPairedProjectionTests.rows(weekly: 43,
+            weeklyDeadline: "2026-12-02T00:05:00Z", includeSession: false))
+        let composition = r.app.composition
+        let editor = r.app.settingsHost.application.editor
+        let usedLine = language == .english ? "Used 57%" : "已用 57%"
+        let remainingLine = language == .english ? "Remaining 43%" : "剩余 43%"
+        _ = try await editor.commit(SettingsB21Edit.language(language))
+        _ = try await editor.commit(SettingsB21Edit.menuDisplay(.tightest))
+        _ = try await editor.commit(SettingsB20Edit.percentageMode(.used))
+        await r.engine.lose()
+        XCTAssertTrue(composition.holdsReading)
+        XCTAssertEqual(composition.menuPresentation.title, "57%")
+        XCTAssertTrue(composition.menuPresentation.detail.contains(usedLine))
+
+        let start = r.clock.now
+        r.clock.now = start.addingTimeInterval(240)
+        _ = try await editor.commit(SettingsB20Edit.percentageMode(.remaining))
+        let remaining = composition.menuPresentation
+        XCTAssertEqual(remaining.title, "43%")
+        XCTAssertTrue(remaining.detail.contains(remainingLine), remaining.detail)
+        XCTAssertFalse(remaining.detail.contains(usedLine))
+        XCTAssertEqual(states(r.app), [.stale])
+        XCTAssertEqual(shown(r.app), [43])
+
+        r.clock.now = start.addingTimeInterval(300)
+        composition.refreshHeldReading()
+        XCTAssertFalse(composition.holdsReading)
+        XCTAssertTrue(shown(r.app).isEmpty)
+        XCTAssertFalse(composition.menuPresentation.detail.contains("43%"))
+    }
+
+    func testHeldTooltipRecountsBothAccountsOnEachSettingsChange() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            try await checkHeldTooltipForBothAccounts(language)
+        }
+    }
+
+    private func checkHeldTooltipForBothAccounts(_ language: SettingsLanguage) async throws {
+        let r = try await start(try HostPairedProjectionTests.rows(weekly: 43, fiveHour: 90, secondWeekly: 72))
+        let composition = r.app.composition
+        let editor = r.app.settingsHost.application.editor
+        let usedLabel = language == .english ? "Used" : "已用"
+        let remainingLabel = language == .english ? "Remaining" : "剩余"
+        _ = try await editor.commit(SettingsB21Edit.language(language))
+        _ = try await editor.commit(SettingsB21Edit.menuDisplay(.tightest))
+        _ = try await editor.commit(SettingsB20Edit.percentageMode(.used))
+        await r.engine.lose()
+        XCTAssertTrue(composition.holdsReading)
+        XCTAssertEqual(composition.menuPresentation.title, "57%")
+
+        _ = try await editor.commit(SettingsB20Edit.percentageMode(.remaining))
+        let remaining = composition.menuPresentation
+        XCTAssertEqual(remaining.title, "43%")
+        XCTAssertTrue(remaining.detail.contains(remainingLabel + " 43%"), remaining.detail)
+        XCTAssertTrue(remaining.detail.contains(remainingLabel + " 72%"), remaining.detail)
+        XCTAssertFalse(remaining.detail.contains(usedLabel))
+
+        _ = try await editor.commit(SettingsB20Edit.percentageMode(.used))
+        let used = composition.menuPresentation
+        XCTAssertEqual(used.title, "57%")
+        XCTAssertTrue(used.detail.contains(usedLabel + " 57%"), used.detail)
+        XCTAssertTrue(used.detail.contains(usedLabel + " 28%"), used.detail)
+        XCTAssertFalse(used.detail.contains(remainingLabel))
+        XCTAssertTrue(composition.holdsReading)
+        XCTAssertEqual(states(r.app), [.stale, .stale])
     }
 
     func testExpiredHeldWindowIsWithdrawn() async throws {

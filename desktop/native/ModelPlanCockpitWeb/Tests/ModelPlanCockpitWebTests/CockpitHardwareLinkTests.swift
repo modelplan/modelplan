@@ -77,7 +77,8 @@ import XCTest
        "sessionId": bridge.context.sessionID.uuidString, "storeEpoch": bridge.context.storeEpoch,
        "generation": String(bridge.context.generation), "viewRevision": String(bridge.viewRevision), "sequence": String(sequence)]
     }
-    func frameMessage(_ tier: HardwareTier, through: UInt64 = 0, focus: String? = nil) -> [String: Any] {
+    func frameMessage(_ tier: HardwareTier, through: UInt64 = 0, focus: String? = nil,
+                      preview: HardwareTier? = nil) -> [String: Any] {
       output += 1
       var frame: [String: Any] = [
         "context": bridge.hardwareView?.context ?? "", "viewRevision": Int(bridge.viewRevision),
@@ -86,6 +87,7 @@ import XCTest
         "currentTier": tier.rawValue, "a11ySummary": "Quota",
       ]
       if let focus { frame["focus"] = ["kind": "focusRequest", "partId": focus] }
+      if let preview { frame["previewTier"] = preview.rawValue }
       var message = header(sequence: output)
       message["type"] = "hardwareFrame"; message["through"] = String(through); message["frame"] = frame
       return message
@@ -95,7 +97,9 @@ import XCTest
       return link.receive(raw, source: source)
     }
     /// The page posts a frame. `tier` tells the pictures apart.
-    func frame(_ tier: HardwareTier, through: UInt64 = 0, focus: String? = nil) { post(frameMessage(tier, through: through, focus: focus)) }
+    func frame(_ tier: HardwareTier, through: UInt64 = 0, focus: String? = nil, preview: HardwareTier? = nil) {
+      post(frameMessage(tier, through: through, focus: focus, preview: preview))
+    }
 
     func sequence(_ call: Int) -> UInt64 { UInt64(calls[call].message["sequence"] as? String ?? "") ?? 0 }
     func event(_ call: Int) -> NSDictionary? {
@@ -632,6 +636,139 @@ import XCTest
     XCTAssertEqual(rig.calls.count, 3)
     XCTAssertEqual(rig.event(1), cancel(3), "numbered like the newest input sent, so press 4 still counts")
     XCTAssertEqual(rig.event(2)?["pointerGen"] as? Int, 4)
+  }
+
+  /// #4273: the small display is state. A value that found no room is told later; an older one is never told after a newer.
+  func testAFullQueueStillTellsThePageTheLastDisplayAndTheFrameKeepsItsFace() throws {
+    let rig = try Rig()
+    for gen in 1...32 { rig.shell.press(gen) }
+    for display in [HardwareLaunchDisplayState.preparing, .waiting, .normal] { rig.shell.make(.launchDisplay(.init(display: display))) }
+    rig.answerAll(from: 0)
+    XCTAssertEqual(rig.calls.count, 33)
+    XCTAssertEqual(rig.event(32), ["kind": "launchDisplay", "display": "normal"])
+    var message = rig.frameMessage(.h, through: rig.sequence(32))
+    var frame = try XCTUnwrap(message["frame"] as? [String: Any])
+    frame["knobFace"] = "button"
+    message["frame"] = frame
+    rig.post(message)
+    XCTAssertEqual(rig.shell.frames.last?.knobFace, .button)
+  }
+
+  func testOrdinaryDeliveryMakesRoomForTheLastLaunchDisplayWithoutAnotherHardwareMessage() throws {
+    let rig = try Rig()
+    for _ in 0..<32 { rig.delivery.send(#"{"type":"tick"}"#) }
+    XCTAssertEqual(rig.delivery.outstanding, 32)
+    rig.shell.make(.launchDisplay(.init(display: .preparing)))
+    rig.shell.make(.launchDisplay(.init(display: .waiting)))
+    // No hardware frame or input: the first ordinary completion must take the owed display.
+    rig.calls[0].complete(.accepted)
+    XCTAssertEqual(rig.delivery.outstanding, 32)
+    for index in 1..<32 { rig.calls[index].complete(.accepted) }
+    XCTAssertEqual(rig.calls.count, 33)
+    XCTAssertEqual(rig.event(rig.calls.count - 1), ["kind": "launchDisplay", "display": "waiting"])
+  }
+
+  /// An older value on its way to the page does not hide a newer one that found no room, and does not come back over it
+  /// when its call fails.
+  func testANewerSmallDisplayIsKeptWhileAnOlderOneIsStillOnItsWay() throws {
+    for olderFails in [false, true] {
+      let rig = try Rig()
+      if olderFails { rig.shell.make(.launchDisplay(.init(display: .preparing))) }
+      for gen in 1...31 { rig.shell.press(gen) }
+      if !olderFails { rig.shell.make(.launchDisplay(.init(display: .preparing))) }
+      for display in [HardwareLaunchDisplayState.waiting, .normal] { rig.shell.make(.launchDisplay(.init(display: display))) }
+      if olderFails { rig.calls[0].complete(.failed) }
+      rig.answerAll(from: olderFails ? 1 : 0)
+      let displays = rig.calls.indices.compactMap { rig.event($0)?["display"] as? String }
+      XCTAssertEqual(displays, ["preparing", "normal"], "the older call fails: \(olderFails)")
+    }
+  }
+
+  // MARK: the end of a knob preview (#4295)
+
+  private let previewExit = HardwareInputEvent.knobPreviewExit(.init(partId: "knob"))
+  private func kind(_ rig: Rig, _ call: Int) -> String? { rig.event(call)?["kind"] as? String }
+
+  /// Covering the Deck drops the queue right after the shell ended its preview there.
+  func testTheEndOfAPreviewSurvivesACoverAndHoldsTheShellBackUntilThePageShowsIt() throws {
+    let rig = try Rig()
+    rig.shell.press(1)
+    rig.shell.make(previewExit)
+    XCTAssertEqual(rig.calls.count, 1, "the exit waits behind the press")
+    rig.link.pauseInput()
+    rig.delivery.invalidate()
+    rig.calls[0].complete(.accepted)
+    rig.frame(.h, through: rig.sequence(0))
+    var resumed = 0
+    rig.link.resumeAfterTerminations { resumed += 1 }
+    XCTAssertEqual(rig.calls.count, 2)
+    XCTAssertEqual(kind(rig, 1), "knobPreviewExit")
+    XCTAssertEqual(resumed, 0, "the frame on show may still have the preview")
+    rig.answerAll(from: 1)
+    XCTAssertEqual(resumed, 1)
+    XCTAssertEqual(rig.calls.count, 2, "and it is sent once")
+  }
+
+  func testCoverDoesNotReplayAnAcceptedExitOverAnInFlightTurn() throws {
+    let rig = try Rig()
+    rig.shell.make(previewExit)
+    rig.calls[0].complete(.accepted) // The page's frame is still on its way.
+    rig.shell.make(.knobStep(.init(partId: "knob", tier: .xh)))
+    XCTAssertEqual(kind(rig, 1), "knobStep")
+    rig.link.pauseInput()
+    rig.delivery.invalidate()
+    rig.calls[1].complete(.accepted)
+    rig.frame(.h, through: rig.sequence(1), preview: .xh)
+    var resumed = false
+    rig.link.resumeAfterTerminations { resumed = true }
+    XCTAssertTrue(resumed)
+    XCTAssertEqual(rig.calls.count, 2)
+    XCTAssertEqual(rig.shell.frames.last?.previewTier, .xh)
+  }
+
+  func testCoverStillOwesAnExitWhenTheLaterTurnWasQueuedBehindIt() throws {
+    let rig = try Rig()
+    rig.shell.make(previewExit)
+    rig.shell.make(.knobStep(.init(partId: "knob", tier: .xh)))
+    rig.link.pauseInput()
+    rig.delivery.invalidate()
+    rig.calls[0].complete(.failed)
+    rig.link.resumeAfterTerminations {}
+    XCTAssertEqual(rig.calls.count, 2)
+    XCTAssertEqual(kind(rig, 1), "knobPreviewExit")
+  }
+
+  func testLateExitFrameDuringCoverCannotEndTheInFlightScrollPreview() throws {
+    let rig = try Rig()
+    rig.shell.make(previewExit)
+    rig.calls[0].complete(.accepted)
+    rig.shell.make(.knobScroll(.init(partId: "knob", source: .wheel, tier: .xh)))
+    XCTAssertEqual(kind(rig, 1), "knobScroll")
+    rig.link.pauseInput()
+    rig.delivery.invalidate()
+    rig.frame(.h, through: rig.sequence(0))
+    var resumed = false
+    rig.link.resumeAfterTerminations { resumed = true }
+    rig.calls[1].complete(.accepted)
+    rig.frame(.h, through: rig.sequence(1), preview: .xh)
+    XCTAssertTrue(resumed)
+    XCTAssertEqual(rig.calls.count, 2, "the accepted exit must not be sent again")
+    XCTAssertEqual(rig.shell.frames.last?.previewTier, .xh)
+  }
+
+  func testAFailedEndOfAPreviewNeverEndsTheNextOne() throws {
+    let rig = try Rig()
+    rig.shell.make(previewExit)
+    rig.calls[0].complete(.failed)
+    XCTAssertEqual(kind(rig, 1), "knobPreviewExit", "nobody knows how far it got")
+    rig.answerAll(from: 1)
+    // Here the next preview is already queued behind the call that dies.
+    rig.shell.make(previewExit)
+    rig.shell.make(.knobStep(.init(partId: "knob", tier: .max)))
+    rig.calls[2].complete(.failed)
+    rig.answerAll(from: 3)
+    XCTAssertEqual(rig.calls.count, 4)
+    XCTAssertEqual(kind(rig, 3), "knobStep")
   }
 
   // MARK: the end of a trackpad gesture on the tape (it has no pointer number)

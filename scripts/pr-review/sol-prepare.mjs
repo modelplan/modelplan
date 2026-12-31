@@ -7,16 +7,17 @@
 // added, and the packet goes into the bundle the model job runs from. Its refusals and errors are fixed codes; the output
 // code names the ones claude-post puts on the PR.
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { notesMarker } from "./brief.mjs";
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { activeCompileRuns, compileResult } from "../mac-compile/result.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { readDataSyncEvidence } from "../merge-gates/codex.mjs";
-import { connectorReviewScope, dataSyncProblem, dataSyncRunId, prRunScope, feed, parseGlmTiers, parseLocalScope } from "../merge-gates/rules.mjs";
+import { connectorReviewScope, dataSyncProblem, dataSyncRunId, prRunScope, feed, parseGlmTiers, releaseNotesKey } from "../merge-gates/rules.mjs";
 import { coordinatorRulings } from "./rulings.mjs";
 import { CLAUDE_ATTEMPTS, claudeAttempts, claudeRuns, decideClaude, modeOmitReason, parseTree, referencedFiles, referencedSection, writeBundle } from "./claude.mjs";
-import { OVERSIZE_EVENT, buildSolPrompt, decideSol, diffOmitReason, omitGeneratedDiffs, prDelta } from "./sol.mjs";
+import { OVERSIZE_EVENT, buildSolPrompt, decideSol, diffOmitReason, omitGeneratedDiffs, prDelta, workflowSolOptions } from "./sol.mjs";
 
 const env = process.env;
 const claude = env.REVIEWER === "claude";
@@ -46,8 +47,7 @@ const comments = await gh.all(`/issues/${n}/comments`);
 const items = feed(comments, await gh.all(`/pulls/${n}/reviews`));
 const rulings = claude ? [] : coordinatorRulings(items);   // Claude reviews in a fresh context: it sees no earlier review decision
 const head = String(pr.head?.sha ?? "");
-const codex = ["off", "minimal"].includes(env.LOCAL_REVIEW_SCOPE) || env.CODEX_REVIEW_MODE === "on";
-const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE, codex);
+const { lane, notesOnly, autoReviewProvider, codex, localScope } = workflowSolOptions(env, pr);
 const dispatched = env.EVENT === "workflow_dispatch";
 const fallbackHead = env.FALLBACK_HEAD ?? "";
 if (fallbackHead && (fallbackHead !== head || !["timeout", "quota"].includes(env.FALLBACK_REASON)))
@@ -68,7 +68,7 @@ if (/^[0-9a-f]{40}$/.test(head)) {
   checks.compile = compile?.state === "success";
 }
 if (claude && env.EVENT === "workflow_run") ciRun = await gh.get(`/actions/runs/${Number(env.RUN_ID)}`);
-let d = claude ? decideClaude({ pr, files, items, run: ciRun, repo, localScope, triggerSha: env.TRIGGER_SHA }) : decideSol({ pr, files, items, lane: env.LANE, triggerSha: env.TRIGGER_SHA ?? "", checks, force: env.FORCE === "true", glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), codex, localScope, dispatched, comments, fallbackHead, admittedDataSync });
+let d = claude ? decideClaude({ pr, files, items, run: ciRun, repo, localScope, triggerSha: env.TRIGGER_SHA }) : decideSol({ pr, files, items, lane, notesOnly, autoReviewProvider, triggerSha: env.TRIGGER_SHA ?? "", checks, force: env.FORCE === "true", glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), codex, localScope, dispatched, comments, fallbackHead, admittedDataSync });
 if (!d.review) stop(n, d.why);
 if (claude) {
   const attempts = await claudeRuns(gh, ciRuns);
@@ -103,7 +103,6 @@ const touched = git("diff", "--name-only", "--no-renames", "--diff-filter=AMRT",
 const changed = touched.filter((p) => !same.has(p) && !diffOmitReason(p));   // the omitted files stay out of the file texts too
 const deleted = git("diff", "--name-only", "--no-renames", "--diff-filter=D", "-z", mergeBase, d.head).split("\0").filter(Boolean);
 
-const lane = env.LANE;
 // The reviewer cannot run tests: it gets every check run and commit status at the head with its result.
 const ciLines = [];
 try {
@@ -157,12 +156,14 @@ if (claude) {
   const paths = [...changed, ...deleted, ...refs.files.map((f) => f.path)];
   output("bundle", writeBundle({ dir: join(dir, "claude"), scripts: dirname(fileURLToPath(import.meta.url)), request, meta: { pr: n, head: d.head, paths } }));
   output("pr", String(n));
+  output("notes_key", releaseNotesKey(pr, env.RELEASE_NOTES_MODE) ?? "");
   console.log(`pr-review-claude: packet of ${request.length} characters, ${refs.files.length} referenced files, ${refs.omitted.length} left out`);
 }
 
 console.log(`pr-review-sol: review #${n} @ ${d.head} tier ${d.tier} ${mode} from ${base} as (${lane}); ${contents.length} files inline, ${omitted.length} omitted`);
 summary(`Reviewing #${n} @ \`${d.head}\` — tier ${d.tier}, ${mode} review from \`${base.slice(0, 12)}\`, lane (${lane})${d.record ? `, carrying the record at \`${d.record.sha.slice(0, 12)}\`` : ""}`);
 writeFileSync(join(dir, "prior-blockers"), (d.replace?.ids ?? []).join("\n"));
+writeFileSync(join(dir, "reviewed-notes"), notesMarker(pr, d.connectorNotes));
 output("review", "true");
 output("head", d.head);
 output("tier", String(d.tier));

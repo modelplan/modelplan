@@ -8,5 +8,5 @@ public enum FirstRunCopy {
     /// Setup stopped before the page could be shown: the permission store was not confirmed, so no tool was read.
     public static let menuFailed = SettingsText("Setup did not finish \u{00B7} nothing was read", "设置没有完成 \u{00B7} 什么都没读")
     public static let menuRetry = SettingsText("Try Again\u{2026}", "重试\u{2026}")
-    public static let menuTip = SettingsText("ModelPlan is setting up · click to return to setup", "还没设置完 · 点按回到设置窗口")
+    public static let menuTip = SettingsText("ModelPlan is setting up · click to return to setup", "还没设置完 · 点按回到首次设置")
 }

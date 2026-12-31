@@ -58,6 +58,6 @@ public enum WidgetCardText {
     public static let noSubscriptions = SettingsText("No subscriptions yet", "还没有订阅")
     /// Master spec §3.4 (D474, D320): subscriptions exist but none has a good reading yet (first run, or every one failing).
     public static let noReadingYet = SettingsText("No quota read yet", "还没读到额度")
-    public static let noReadingYetHint = SettingsText("Sign in to a coding tool and it appears here", "登录编程工具后，这里会自动显示")
+    public static let noReadingYetHint = SettingsText("Check Subscriptions", "到订阅管理里查看")
     public static let openSubscriptions = SettingsText("Open Settings › Subscriptions", "打开设置 › 订阅")
 }

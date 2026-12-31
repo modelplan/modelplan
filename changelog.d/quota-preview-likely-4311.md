@@ -1,0 +1,1 @@
+At a moment chosen on the Quota page's time strip, a window that is only expected to be empty by then now reads "Likely out" instead of "Used", a return of quota names its window ("Week resets"), an English tentative peak in All takes fewer words, and a cut subscription name leaves no gap before its arrow.
