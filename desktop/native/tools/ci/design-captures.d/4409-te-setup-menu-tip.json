@@ -1,0 +1,13 @@
+{
+  "id": "4409-te-setup-menu-tip",
+  "surfaces": [],
+  "filter": "FirstRunLaunchJourneyTests/testHostedDesignCapture4409Tooltip",
+  "harnessFiles": [
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4409.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/FirstRunLaunchJourneyTests.swift"
+  ],
+  "swiftFlags": [],
+  "npmBuild": false,
+  "outputs": ["status-tooltip-zh-CN.png"],
+  "verifier": null
+}

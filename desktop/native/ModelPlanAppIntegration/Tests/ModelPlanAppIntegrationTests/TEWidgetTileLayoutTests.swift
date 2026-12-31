@@ -37,11 +37,12 @@ final class TEWidgetTileLayoutTests: XCTestCase {
     static func parts(_ list: String) -> [String] { list.split(separator: " ").map { $0 == "!" ? "badge" : String($0) } }
 
     /// A row with everything a tile can have, so that the state and the size alone decide what is left out.
-    static func row(_ state: WireSurfaceTile, twin: Bool, counted: Bool = false, mark: WireSurfaceMark = .inverted, unit: String = "%") throws -> WireSurfaceRow {
+    static func row(_ state: WireSurfaceTile, twin: Bool, counted: Bool = false, mark: WireSurfaceMark = .inverted, unit: String = "%",
+                    bar: Bool = true) throws -> WireSurfaceRow {
         func text(_ en: String, _ zh: String) throws -> RowsText { try RowsText(en: en, zh: zh) }
         return try WireSurfaceRow(kind: .subscription, memberId: "a", rowId: "a", markDimmed: false, name: text("A", "A"),
             plan: twin ? text("Max", "Max") : text("", ""), label: text("wk", "周"), labelLong: text("wk", "周"),
-            counted: counted ? text("used", "已用") : nil, value: text("34", "34"), unit: text(unit, unit), detail: text("Overage", "超额"), mark: mark, emphasis: .value, bar: WireSurfaceBar(lit: 5, needle: 0.5),
+            counted: counted ? text("used", "已用") : nil, value: text("34", "34"), unit: text(unit, unit), detail: text("Overage", "超额"), mark: mark, emphasis: .value, bar: bar ? WireSurfaceBar(lit: 5, needle: 0.5) : nil,
             tile: state, reset: text("in 4d", "4天后"), needsUser: nil, spokenPlain: nil, peak: false, spoken: text("A", "A"))
     }
 
@@ -75,6 +76,21 @@ final class TEWidgetTileLayoutTests: XCTestCase {
             }
             let offline = try XCTUnwrap(WireOfflineSurfaces.loading.widget.rows.first)
             XCTAssertEqual(Layout.parts(offline, size: size), [.dots, .under], "no subscription, so no mark")
+        }
+    }
+
+    /// #3744: a kept wallet has no bar, and the engine's word stands under its amount.
+    func testAKeptWalletHasTheWordUnderItsAmount() throws {
+        for size in Layout.Size.allCases {
+            for (twin, words) in [(false, "label"), (true, size == .small ? "plan" : "plan label")] {
+                for (mark, sign) in [(WireSurfaceMark.none, ""), (.question, "!")] {
+                    let row = try Self.row(.kept, twin: twin, mark: mark, unit: "", bar: false)
+                    XCTAssertEqual(Layout.parts(row, size: size).map(\.rawValue), Self.parts("mark \(words) number \(sign) under"),
+                                   "twin \(twin) \(mark) \(size)")
+                    XCTAssertEqual(Layout.parts(row, size: size, showsNumbers: false).map(\.rawValue),
+                                   Self.parts("mark \(words) \(sign) under"), "hidden, twin \(twin) \(mark) \(size)")
+                }
+            }
         }
     }
 

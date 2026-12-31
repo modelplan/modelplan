@@ -32,6 +32,12 @@ import ModelPlanWire
         Scene(name: "consent-sign-in", focus: "cursor", engine: .ready, tools: true, shows: "[data-first-consent=cursor]", signIn: "cursor"),
         Scene(name: "consent-grok-sign-in", focus: "grok", engine: .ready, tools: true, shows: "[data-first-consent=grok]", signIn: "grok"),
         Scene(name: "consent-kimi-sign-in", focus: "kimi", engine: .ready, tools: true, shows: "[data-first-consent=kimi]", signIn: "kimi"),
+        Scene(name: "looking", focus: nil, engine: .looking, tools: false, shows: ".te-first-note"),
+        Scene(name: "keychain", focus: "claude", engine: .ready, tools: true, shows: "[data-first-consent=claude]"),
+        Scene(name: "default", focus: nil, engine: .ready, tools: true, shows: "[data-first-row=codex] button"),
+        Scene(name: "not-saved", focus: nil, engine: .ready, tools: true, shows: "[data-first-row=codex] button:enabled"),
+        Scene(name: "allowed", focus: nil, engine: .ready, tools: true, shows: "[data-first-action=done]"),
+        Scene(name: "sources", focus: nil, engine: .ready, tools: true, shows: "[data-first-row=antigravity] small:last-child"),
     ]
 
     private func repository() -> URL {
@@ -43,7 +49,7 @@ import ModelPlanWire
         try Data(contentsOf: repository().appendingPathComponent("schema/app-cli/captures/" + name))
     }
 
-    private func facts(tools: Bool, only: [(String, String, String, String)]? = nil) throws -> WireConsentFacts {
+    private func facts(tools: Bool, only: [(String, String, String, String)]? = nil, defaultOn: Bool = false) throws -> WireConsentFacts {
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: capture("WireConsentFacts.json")) as? [String: Any])
         let base = try XCTUnwrap((object["scopes"] as? [[String: Any]])?.first)
         let paths = [("codex.runtime_usage", "codex", "runtime_rpc", "unset"), ("claude.account_usage.saved_login", "claude", "saved_login_api", "unset"),
@@ -51,7 +57,7 @@ import ModelPlanWire
         object["scopes"] = (only ?? (tools ? paths : [])).map { id, tool, route, state -> [String: Any] in
             var scope = base
             scope["scope"] = id; scope["tool"] = tool; scope["route"] = route; scope["state"] = state; scope["detected"] = true
-            scope["retired"] = false; scope["defaultCheck"] = false; scope["cleanupPending"] = false
+            scope["retired"] = false; scope["defaultCheck"] = defaultOn; scope["cleanupPending"] = false
             scope.removeValue(forKey: "disabledReason"); scope.removeValue(forKey: "keychain")
             return scope
         }
@@ -101,9 +107,9 @@ import ModelPlanWire
         return ["file": file, "windowSizePoints": ["width": Double(bounds.width), "height": Double(bounds.height)]]
     }
 
-    /// #4042: each line about a saved sign-in is whole and in sight, none is printed twice, and the file is named. The
-    /// host's sentence about the sign-in is not on the page.
-    private func checkSignIn(in web: WKWebView, tool: String, consent: Bool, file: String) async throws {
+    /// #4042: each line about a saved sign-in is whole and in sight and none is printed twice. The list names the source
+    /// by its short label (#3391), the consent names the file, and the row's sentence about the sign-in is not on the page.
+    private func checkSignIn(in web: WKWebView, tool: String, consent: Bool, english: Bool, file: String) async throws {
         let script = """
             return [...document.querySelectorAll(selector)].map(line => {
               const box = line.getBoundingClientRect();
@@ -118,9 +124,13 @@ import ModelPlanWire
         XCTAssertTrue(lines.allSatisfy { $0["whole"] as? Bool == true }, "a line is cut: \(file) \(lines)")
         XCTAssertEqual(Set(texts).count, texts.count, "a line is printed twice: " + file)
         let path = try XCTUnwrap(Self.signInFiles[tool], file)
-        // The list names the file on a line of its own; the consent names it under Reads and under Location.
-        XCTAssertTrue(consent ? texts.count > 1 && texts.prefix(2).allSatisfy { $0.contains(path) } : texts.contains(path),
-                      "the sign-in file is named: " + file)
+        if consent {
+            // The consent names the file under Reads and under Location.
+            XCTAssertTrue(texts.count > 1 && texts.prefix(2).allSatisfy { $0.contains(path) }, "the sign-in file is named: " + file)
+        } else {
+            XCTAssertTrue(texts.contains(english ? "Saved sign-in on this Mac" : "这台 Mac 上保存的登录信息"),
+                          "the source is named: " + file)
+        }
         let body = try await web.callAsyncJavaScript("return document.body.textContent", arguments: [:], in: nil,
                                                      contentWorld: .page) as? String
         let page = try XCTUnwrap(body, file)
@@ -204,13 +214,47 @@ import ModelPlanWire
                         $0.te.appearance = finish == .black ? .night : .day
                         $0.motion = .on
                     }
-                    let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true }, makeGrant: { intent in
+                    let failure: EngineClientError? = scene.name == "not-saved"
+                        ? .rpc(code: -32020, context: try WireErrorContext(sessionId: "synthetic")) : nil
+                    let client = SettingsJourneyClient(store: EngineStore(), rows: rows, grantError: failure)
+                    let entry = ScopeConsentEntry(client: client, ready: { true }, makeGrant: { intent in
                         try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic", expectGeneration: 1, consentTextVersion: 17,
                                   allow: intent.allowIDs, deny: intent.denyIDs, forget: intent.forgetIDs, keychain: nil)
                     })
-                    let signIn = scene.signIn.map { [($0 + ".account_usage.saved_login", $0, "saved_login_api", "unset")] }
-                    if scene.engine == .ready {
+                    if scene.name == "default" {
+                        entry.controller.receiveAcceptedFacts(try facts(tools: true, only: [
+                            ("codex.runtime_usage", "codex", "runtime_rpc", "unset")
+                        ], defaultOn: true))
+                        var snapshot = try XCTUnwrap(JSONSerialization.jsonObject(with: capture("WireRowsSnapshot.json")) as? [String: Any])
+                        var projection = try XCTUnwrap(snapshot["projection"] as? [String: Any])
+                        var projected = try XCTUnwrap(projection["rows"] as? [[String: Any]])
+                        let index = try XCTUnwrap(projected.firstIndex { $0["id"] as? String == "codex" })
+                        projected[index]["consent"] = "implicit"
+                        projection["rows"] = projected
+                        snapshot["projection"] = projection
+                        entry.controller.receiveAcceptedRows(try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: snapshot)))
+                    } else if scene.name == "allowed" {
+                        entry.controller.receiveAcceptedFacts(try facts(tools: true, only: [
+                            ("codex.runtime_usage", "codex", "runtime_rpc", "allowed"),
+                            ("kiro.runtime_usage", "kiro", "runtime_rpc", "allowed")
+                        ]))
+                    } else if scene.name == "sources" {
+                        entry.controller.receiveAcceptedFacts(try facts(tools: true, only: [
+                            ("antigravity.runtime_usage", "antigravity", "runtime_rpc", "unset"),
+                            ("cursor.account_usage.saved_login", "cursor", "saved_login_api", "unset")
+                        ]))
+                    } else if scene.engine == .ready {
+                        let signIn = scene.signIn.map { [($0 + ".account_usage.saved_login", $0, "saved_login_api", "unset")] }
                         entry.controller.receiveAcceptedFacts(try facts(tools: scene.tools, only: signIn))
+                    }
+                    if scene.name == "not-saved" {
+                        // The page ignores untrusted DOM clicks. Prepare the refused grant through the
+                        // controller before the host draws its list, using only the synthetic client.
+                        let attempt = await entry.controller.allowQuota(forTool: "codex")
+                        XCTAssertEqual(attempt, .rejected, file)
+                        let grants = await client.grantCount()
+                        XCTAssertEqual(grants, 1, file)
+                        XCTAssertTrue(entry.controller.isQuotaNotSaved("codex"), file)
                     }
                     let settings = SettingsApplicationCoordinator(store: store, apply: { _ in })
                     await settings.reload()
@@ -231,7 +275,7 @@ import ModelPlanWire
                     XCTAssertFalse(window.styleMask.contains(.fullSizeContentView), file)
                     XCTAssertFalse(window.titlebarAppearsTransparent, file)
                     XCTAssertEqual(window.titleVisibility, .visible, file)
-                    XCTAssertEqual(window.title, english ? "Set up ModelPlan" : "开始使用 ModelPlan", file)
+                    XCTAssertEqual(window.title, english ? "Set up ModelPlan" : "设置 ModelPlan", file)
                     XCTAssertTrue(window.isOpaque, file)
                     XCTAssertFalse(frame.subviews.contains { $0 is NSImageView }, file)
                     XCTAssertTrue(window.titlebarAccessoryViewControllers.isEmpty, file)
@@ -244,7 +288,26 @@ import ModelPlanWire
                     let needed = try XCTUnwrap(footer.cell, file).cellSize(forBounds: NSRect(x: 0, y: 0, width: footer.bounds.width, height: 10_000))
                     XCTAssertLessThanOrEqual(needed.height, footer.bounds.height, "the privacy sentence is cut: " + file)
                     try await wait(for: scene.shows, in: web, file)
-                    if let tool = scene.signIn { try await checkSignIn(in: web, tool: tool, consent: scene.focus != nil, file: file) }
+                    XCTAssertEqual(footer.stringValue.components(separatedBy: "\n").count, 2, file)
+                    XCTAssertEqual(footer.stringValue, english
+                        ? "Reads quota periods, remaining amounts and reset times. Keeps them on this Mac.\nNo quota history is uploaded. Tool settings stay as they are."
+                        : "读取额度周期、余量和重置时间，只在这台 Mac 上保存。\n不上传额度记录，不改任何工具的设置。", file)
+                    if scene.name == "sources" {
+                        let sources = try await web.callAsyncJavaScript("""
+                            return ['antigravity', 'cursor'].map(id =>
+                                document.querySelector('[data-first-row=' + id + '] small:last-child')?.textContent)
+                            """, arguments: [:], in: nil, contentWorld: .page) as? [String]
+                        XCTAssertEqual(sources, english ? ["Local service or command-line tool", "Saved sign-in on this Mac"]
+                            : ["本机服务或命令行工具", "这台 Mac 上保存的登录信息"], file)
+                    }
+                    if scene.name == "not-saved" || scene.name == "default" {
+                        let status = try await web.callAsyncJavaScript("return document.querySelector('[data-first-row=codex] small')?.textContent ?? null",
+                                                                       arguments: [:], in: nil, contentWorld: .page) as? String
+                        let expected = scene.name == "default" ? (english ? "Already read by default · you decide" : "默认已在读 · 由你决定")
+                            : (english ? "Not saved · try again" : "没能保存 · 请再试一次")
+                        XCTAssertEqual(status, expected, file)
+                    }
+                    if let tool = scene.signIn { try await checkSignIn(in: web, tool: tool, consent: scene.focus != nil, english: english, file: file) }
                     if let folder { images.append(try await picture(window, web: web, file: file, into: folder)) }
                     host.closeFirstRun()
                 }

@@ -57,7 +57,10 @@ export function firstRunPanel(post: (message: string) => void) {
     const keychain = named && !either;
     // Where the host names both places for the Claude sign-in, its words stay.
     const shown = either ? location : place(locale, tool);
-    return { keychain, either, shown, text: keychain ? words.keychainSource : shown };
+    // The first-run host supplies a short source label for a local sign-in. Keep the file
+    // disclosure in the consent details, even when the list uses that label.
+    const summary = tool.quotaConsent && tool.activeRoute === 'local' && location && !location.includes('/') ? location : shown;
+    return { keychain, either, shown, text: keychain ? words.keychainSource : summary };
   }
 
   /** Where the saved sign-in a quota read takes its token from: the host's own path, else the Deck consent's. A local
@@ -139,8 +142,7 @@ export function firstRunPanel(post: (message: string) => void) {
       <div class="te-first-detail">
       ${line(words.detailReads, reads)}
       ${keychain ? line(words.keychain, words.keychainNote) : shown ? line(words.detailWhere, shown) : ''}
-      ${line(words.detailKeeps, words.detailStorage)}
-      ${line(words.detailNever, fill(words.detailLimits, { name: tool.name }))}</div>
+      ${line(words.detailKeeps, words.detailStorage)}</div>
       <div class="te-first-withdraw"><p>${words.withdraw}</p>${link(words.withdrawKey, 'connect-key', '')}</div>
       <div class="te-first-actions">${link(words.allow, 'allow', tool.id, true, words.allow.replace(' ⏎', '') + ' ' + tool.name, askable(tool))}
       ${link(teCopy[locale].notNow + ' Esc', 'back', tool.id)}</div></div>`;

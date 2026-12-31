@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // #3081: the sentence about a saved sign-in says what is read and where its permission is. Only the native row text says
-// it: the app hands that text to the web panel as the row's location, and no web screen prints it (#4042).
+// it: the app hands that text to the web panel as the row's location, and no web screen prints it (#4042). First setup
+// is handed a short label instead (#3391).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -13,8 +14,8 @@ const {consentPanel}=await import(compiled+'src/skins/te/overlays/consent.js');
 const {providerCatalogue}=await import(compiled+'generated/providers.js');
 
 const swift=readFileSync(new URL('../../../native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEManagedSubscriptions.swift',import.meta.url),'utf8');
-const [,cases,en,zh]=swift.match(/case (\(SettingsConnectionTool\.cursor\.rawValue, \.savedLoginApi\)[^:]*):\s*return text\("([^"]*)",\s*"([^"]*)"\)/);
-const host={en,'zh-CN':zh};
+const [,cases,shortEn,shortZh,en,zh]=swift.match(/case (\(SettingsConnectionTool\.cursor\.rawValue, \.savedLoginApi\)[^:]*):\s*if firstRun \{ return text\("([^"]*)",\s*"([^"]*)"\) \}\s*return text\("([^"]*)",\s*"([^"]*)"\)/);
+const host={en,'zh-CN':zh},short={en:shortEn,'zh-CN':shortZh};
 
 test('the sign-in answer says what is read and where its permission is',()=>{
   assert.equal(en,'The sign-in on this Mac, to ask for the quota. Its permission is under Reading paths and saved permissions in Settings › Subscriptions.');
@@ -45,6 +46,18 @@ test('no web screen prints the sentence for a tool that is read with its saved s
   for(const [locale,sentence] of Object.entries(host))for(const tool of tools){
     for(const [screen,page] of Object.entries({...firstSetup(waiting(tool,sentence),locale),deck:deck(tool,locale)}))
       assert.ok(!page.includes(sentence),`${tool.id} ${locale} ${screen}`);
+  }
+});
+
+// What the app's first setup is handed for these tools (#3391).
+test('first setup lists the short label and its consent names the file',()=>{
+  const files={cursor:'state.vscdb',grok:'~/.grok/auth.json',kimi:'~/.kimi-code/credentials/kimi-code.json'};
+  for(const [locale,label] of Object.entries(short))for(const [id,file] of Object.entries(files)){
+    const tool=providerCatalogue.providers.find(provider=>provider.id===id);
+    const {list,consent}=firstSetup({...waiting(tool,label),activeRoute:'local'},locale);
+    assert.ok(list.includes(`<small>${label}</small>`),`${id} ${locale}: the list`);
+    assert.ok(consent.includes(file),`${id} ${locale}: the consent names the file`);
+    for(const page of [list,consent])assert.ok(!page.includes(host[locale]),`${id} ${locale}`);
   }
 });
 
