@@ -189,6 +189,10 @@ jobs:
           if [ -d "$TRUSTED/$list" ]; then main=("$TRUSTED/$list"); fi
           unset GH_TOKEN
           node "$TRUSTED/scripts/design-captures-plan.mjs" "$SCENES/$list" "${main[@]}"
+      # The jobs API keeps the request even when a scene fails and there is no complete artifact.
+      - name: "Requested scenes: ${{ steps.captures.outputs.plan && join(fromJSON(steps.captures.outputs.plan).scenarios.*.id, ',') }}"
+        if: ${{ steps.captures.outcome == 'success' }}
+        run: echo "Recorded the capture request"
       - name: Record OS and selected toolchain
         run: |
           export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
