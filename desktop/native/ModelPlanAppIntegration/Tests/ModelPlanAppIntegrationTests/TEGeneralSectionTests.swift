@@ -665,7 +665,7 @@ import ModelPlanWire
     func testDiagnosticsReadsHiddenAsNotReadAndFailureAsItsCause() {
         let hidden = SettingsSubscription(id: "kimi", name: .init("Kimi", "Kimi"), vendor: "kimi", source: .fresh, tool: "kimi")
         XCTAssertEqual(TEDiagnosticsSection.state(hidden, hidden: true, language: .chinese), "已隐藏 · 已停止读取额度")
-        XCTAssertEqual(TEDiagnosticsSection.state(hidden, hidden: true, language: .english), "Hidden · quota reading paused")
+        XCTAssertEqual(TEDiagnosticsSection.state(hidden, hidden: true, language: .english), "Hidden · quota paused")
         XCTAssertEqual(TEDiagnosticsSection.state(hidden, hidden: false, language: .chinese), "正常")
         XCTAssertEqual(TEDiagnosticsSection.state(hidden, hidden: false, language: .english), "OK")
         let signedOut = SettingsSubscription(id: "kimi", name: .init("Kimi", "Kimi"), vendor: "kimi",
@@ -712,8 +712,9 @@ import ModelPlanWire
 
     /// Every word the reader table can draw fits its own column in both languages, so no cell is cut with "…".
     func testDiagnosticsReaderWordsFitTheirColumns() {
-        func fits(_ row: TEWindowTable.Row, file: StaticString = #filePath, line: UInt = #line) {
-            let table = TEWindowTable(heading: "Readers", rows: [row], history: false, finish: .silver)
+        func fits(_ row: TEWindowTable.Row, finish: TEWindowFrame.Finish = .silver,
+                  file: StaticString = #filePath, line: UInt = #line) {
+            let table = TEWindowTable(heading: "Readers", rows: [row], history: false, finish: finish)
             table.frame = NSRect(x: 0, y: 0, width: 432, height: table.intrinsicContentSize.height)
             table.layoutSubtreeIfNeeded()
             let fields = table.subviews.flatMap { $0.subviews }.compactMap { $0 as? NSTextField }
@@ -734,7 +735,10 @@ import ModelPlanWire
             for tool in tools {
                 let name = TEDiagnosticsSection.readerName(tool).value(language)
                 let paused = SettingsSubscription(id: tool, name: .init(tool, tool), source: .fresh, tool: tool)
-                fits(.init(name: name, status: TEDiagnosticsSection.state(paused, hidden: true, language: language), time: "23:59"))
+                let status = TEDiagnosticsSection.state(paused, hidden: true, language: language)
+                for finish in TEWindowFrame.Finish.allCases {
+                    fits(.init(name: name, status: status, time: "—", muted: true), finish: finish)
+                }
                 for code in codes {
                     let reader = SettingsSubscription(id: tool, name: .init(tool, tool), source: .unavailable,
                                                       cause: .init(code: code, reason: .init("", "")), tool: tool)
