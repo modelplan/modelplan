@@ -48,6 +48,7 @@ import ModelPlanWire
         "tile-running": "lamp only",
         "tile-orange-line": "pixels only, with the Deck open",
         "key-unread": "lamp colour only",
+        "key-held-preview": "the time varies with the local clock; testD678TapePreviewChangesTilesAndRestoresLiveReadings checks the held instant and both readings",
         "card-peak": "peak facts come from a publication this fixture does not load",
         "card-permission-system": "the fixture has no file permission failure",
         "card-permission-keychain": "the fixture has no Keychain permission failure",

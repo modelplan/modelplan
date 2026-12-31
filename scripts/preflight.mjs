@@ -128,8 +128,23 @@ export function goAffectedDirs(changedDirs, goImporters = {}) {
 }
 
 // Per-package result lines of a go test run ("ok  pkg 12.3s", "FAIL pkg 600.0s", timeouts), for the preflight log.
-export function goPackageLines(output) {
-  return output.split("\n").filter((l) => /^(ok|FAIL|\?)\s/.test(l) || /^--- FAIL/.test(l) || /panic: test timed out after/.test(l)).map((l) => l.trimEnd());
+export function goPackageLines(output, json = false) {
+  const lines = [];
+  for (const line of output.split("\n")) {
+    if (json && line.startsWith("{")) {
+      // The quota run uses -json. Its failure can be far above the log tail.
+      try {
+        const event = JSON.parse(line);
+        if (event.Action === "fail" && event.Test) lines.push(`--- FAIL: ${event.Test}`);
+      } catch {
+        // A failed command can end with a partial event. Keep its diagnostic.
+        lines.push(line);
+      }
+    } else if (/^(ok|FAIL|\?)\s|^--- FAIL|panic: test timed out after/.test(line)) {
+      lines.push(line.trimEnd());
+    }
+  }
+  return lines;
 }
 
 // A file that selects every route contract is shared; any other selecting file is a route's own reader, fixture or test.
@@ -187,8 +202,8 @@ export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goA
   ];
   const changedSet = new Set(changed);
   // Match the hosted clock for time-of-day assertions. Individual tests can set their own zone.
-  const nodeTest = (name, files) => files.length && checks.push({
-    name, kind: "run", cmd: "node", args: ["--test", ...files], env: { TZ: "UTC" },
+  const nodeTest = (name, files, env = {}) => files.length && checks.push({
+    name, kind: "run", cmd: "node", args: ["--test", ...files], env: { TZ: "UTC", ...env },
   });
 
   if (changed.some((f) => COCKPIT_SUITE_INPUTS.test(f))) {
@@ -200,7 +215,9 @@ export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goA
     checks.push({ name: "cockpit livery check", kind: "run", cmd: "node", args: ["sync-livery.mjs", "--check"], cwd: cockpit });
     checks.push({ name: "cockpit compile", kind: "run", cmd: "node", args: ["node_modules/typescript/bin/tsc"], cwd: cockpit, clean: `${cockpit}/.tmp/compiled` });
     checks.push({ name: "cockpit language audit", kind: "run", cmd: "node", args: ["--test", LANGUAGE_AUDIT] });
-    nodeTest("cockpit unit tests (whole suite)", cockpitTests.filter((t) => t !== LANGUAGE_AUDIT).sort());
+    // The unit batch includes the same shrink-only check as the inventory step.
+    nodeTest("cockpit unit tests (whole suite)", cockpitTests.filter((t) => t !== LANGUAGE_AUDIT).sort(),
+      base ? { PROVIDER_LITERAL_BASE: base } : {});
   }
   if (changed.some((f) => f.startsWith("desktop/native/") || f.startsWith("desktop/cockpit/study/rocket-r1/strings/") || f.startsWith("desktop/cockpit/shared/runtime/strings/") || f.startsWith("scripts/check-i18n-pairs") || f === "scripts/i18n-pairs-allow.json")) {
     checks.push({ name: "i18n pairs", kind: "run", cmd: "node", args: ["scripts/check-i18n-pairs.mjs"] });
@@ -715,7 +732,7 @@ export async function runChecks({ root, snap, head, branch, base, bodyFile = nul
       }
     }
     const output = `${r.stdout}\n${r.stderr}`;
-    const perPackage = c.perPackage ? goPackageLines(output) : [];
+    const perPackage = c.perPackage ? goPackageLines(output, c.reader) : [];
     if (perPackage.length) console.log(perPackage.map((l) => `      ${l}`).join("\n"));
     if (r.timedOut) {
       failed++;

@@ -7,12 +7,16 @@
 // the anonymous limit (60/h per IP) is plenty for a CI check.
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-export async function releaseAssetText(repo, tag, name, { attempts = 3, fetchImpl = fetch, wait = sleep } = {}) {
+export async function releaseAssetText(repo, tag, name, options) {
+  return (await releaseAssetResponse(repo, tag, name, options)).text();
+}
+
+export async function releaseAssetResponse(repo, tag, name, { attempts = 3, fetchImpl = fetch, wait = sleep } = {}) {
   const direct = `https://github.com/${repo}/releases/download/${tag}/${name}`;
   let last = "";
   for (let i = 0; i < attempts; i++) {
     const res = await fetchImpl(direct);
-    if (res.ok) return await res.text();
+    if (res.ok) return res;
     last = `${res.status}`;
     if (res.status < 500 && res.status !== 429) throw Error(`${tag}: ${name} ${res.status}`);
     if (i < attempts - 1) await wait(1000 * 2 ** i);
@@ -25,5 +29,5 @@ export async function releaseAssetText(repo, tag, name, { attempts = 3, fetchImp
   if (!asset) throw Error(`${tag}: ${name} ${last} (download), not among the release assets (API)`);
   const res = await fetchImpl(asset.url, { headers: { accept: "application/octet-stream", ...auth } });
   if (!res.ok) throw Error(`${tag}: ${name} ${last} (download), ${res.status} (API)`);
-  return await res.text();
+  return res;
 }

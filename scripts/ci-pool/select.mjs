@@ -106,7 +106,7 @@ export async function mainSupportsDeferral(repo, token, signal) {
 
 // Whether native-owner-gui has work: gui-scope's class selection ("full", "none" or comma-separated class names)
 // against the ownerGui classes of native-test-partition.json (the classes that cannot finish on a hosted Mac). A full
-// selection (merge queue, main) always has; an unreadable manifest or selection counts as needed.
+// selection (merge queue, main) has when the manifest names one; an unreadable manifest or selection counts as needed.
 // hostedGuiLeg "disabled" stands only in manifests older than #3053, whose hosted leg ran nothing. A branch may still carry one.
 export function hostedGuiDisabled(manifest) { return manifest?.hostedGuiLeg === "disabled"; }
 export function ownerGuiNeeded(classes, manifest) {
@@ -116,6 +116,9 @@ export function ownerGuiNeeded(classes, manifest) {
   // Hosted GUI leg disabled (an older manifest): the owner leg carries every GUI class, so any selection needs it.
   if (hostedGuiDisabled(manifest)) return true;
   const owner = Object.values(manifest.packages).flatMap((p) => p?.ownerGui ?? []);
+  // Every package names its list and all are empty: no class is left for the owner leg, whose plan refuses an empty share (#4336).
+  const lists = Object.values(manifest.packages).map((p) => p?.ownerGui);
+  if (lists.length && lists.every((list) => Array.isArray(list) && !list.length)) return false;
   if (sel === "full" || !/^[A-Za-z_][A-Za-z0-9_]*(,[A-Za-z_][A-Za-z0-9_]*)*$/.test(sel)) return true;
   return sel.split(",").some((c) => owner.includes(c));
 }

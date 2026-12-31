@@ -88,6 +88,7 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture2487Deck() async throws { try await edgeCaptures("deck") }
     func testHostedDesignCapture4207Range() async throws { try await edgeCaptures("range") }
     func testHostedDesignCapture3857MonthStrip() async throws { try await edgeCaptures("month-strip") }
+    func testHostedDesignCapture4319ModelKeys() async throws { try await edgeCaptures("model-keys") }
     #if MODELPLAN_DATE_RESET_GLANCE
     func testHostedDesignCapture4196GlanceDateReset() throws {
         let capture = try XCTUnwrap(try HostedDesignCapture())
@@ -172,6 +173,10 @@ extension G1SettingsJourneys {
                     }
                 } else if area == "month-strip" {
                     for variant in ["30d-overage-paid", "30d-overage-off", "30d-hard-stop-then-paid", "30d-announced-monthly"] {
+                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                    }
+                } else if area == "model-keys" {
+                    for variant in ["keys-history", "keys-no-history-all", "keys-no-history-one"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
                 } else if area == "quota-status" {
@@ -699,7 +704,8 @@ extension G1SettingsJourneys {
         let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread", "deck-half-read": "alerts-half-read",
                      "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed",
                      "deck-light": "deck", "range": "deck",
-                     "unsubscribed-counts": "local-counts-unsubscribed"][area] ?? area
+                     "unsubscribed-counts": "local-counts-unsubscribed",
+                     "keys-no-history-all": "keys-no-history", "keys-no-history-one": "keys-no-history"][area] ?? area
         let quota = area.hasPrefix("kiro-") || area.hasPrefix("parse-") || area == "retired-kept" || area == "option-rejected-kept"
             || area.hasPrefix("mcp-") || area.hasPrefix("unread-")
             || area == "unconfirmed"
@@ -708,6 +714,10 @@ extension G1SettingsJourneys {
         var fixture: WireCockpitData
         if review { fixture = try reviewFixture(area, clock: clock) }
         else if quota { fixture = try quotaFixture(area, clock: clock, given: given) }
+        // These states carry no record of the shown range, which `edgeData` asks for.
+        else if first == "keys-no-history" {
+            fixture = try WireDecoder.decode(WireCockpitData.self, from: edgeOutput([first, clock]))
+        }
         else { fixture = try edgeData(dateReset ? "capture-" + first : first, clock: clock) }
         let rows = try WireRowsSnapshot(sequence: 1, projection: fixture.projection)
         let updater = ["kiro-format-update", "kiro-kept", "parse-kept"].contains(area) ? EdgeCaptureUpdater() : nil
@@ -752,7 +762,7 @@ extension G1SettingsJourneys {
         coordinator.updateAppearance(owner.appearance)
         if area == "range" {
             coordinator.rangeState = CockpitRangeState()
-        } else if area == "unsubscribed-counts" {
+        } else if area == "unsubscribed-counts" || area.hasPrefix("keys-") {
             coordinator.rangeState = CockpitRangeState()
             coordinator.rangeState?.select(.today)
         } else if dateReset {
@@ -913,6 +923,23 @@ extension G1SettingsJourneys {
                         ? [] : ['Alerts date \(date)'];
                     """)
                 images.append(try await image("alerts-date-reset-today"))
+            }
+        case "keys-history", "keys-no-history-all", "keys-no-history-one":
+            // #4078: the order of the model keys. The running model, Delta, ranks fourth in each state: "More" is lit.
+            let one = area == "keys-no-history-one"
+            if one { try await press("key-sub-2") }
+            let names = one ? "Bravo,Charlie,Alpha" : "Alpha,Bravo,Charlie"
+            let keys = "[...document.querySelectorAll('.te-models button')]"
+            let shown = "\(keys).slice(0, 3).map(key => key.textContent.trim().split(/\\s+/)[0]).join() === '\(names)' && "
+                + "\(keys)[3]?.getAttribute('aria-pressed') === 'true'"
+            for (index, page) in [(1, "usage"), (3, "models")] {
+                try await press("key-page-" + page)
+                try await waitDOM("document.querySelectorAll('.te-pages button')[\(index)]?.getAttribute('aria-pressed') === 'true' && \(shown)")
+                if page == "models" {
+                    // The chart's comparison starts from the lit model.
+                    try await waitDOM("!!document.querySelector('.te-lower')?.textContent.includes('Delta')")
+                }
+                images.append(try await image("\(area)-\(page)"))
             }
         case "quota-counted-used":
             try await waitDOM("document.querySelectorAll('.te-quota-home-row .te-used-percent').length === 7")
@@ -1941,11 +1968,11 @@ extension G1SettingsJourneys {
         while let last = await difference() {
             if ContinuousClock.now >= end {
                 // One redraw request, only to name the cause: the capture fails either way.
-                let draws = mount.metal.drawCount
+                let draws = mount.metal.drawCount, owed = mount.metal.redraw.isOwed
                 mount.metal.needsDisplay = true
                 try await Task.sleep(for: .seconds(1))
                 let after = await difference() == nil ? "agree" : "still differ"
-                XCTFail("\(scenario): lamps not settled after \(seconds) s: \(last). Hull draws: \(draws); after one more redraw request: \(mount.metal.drawCount), lamps \(after)")
+                XCTFail("\(scenario): lamps not settled after \(seconds) s: \(last). Hull draws: \(draws), isOwed: \(owed); after one more redraw request: \(mount.metal.drawCount), lamps \(after)")
                 if allowUnsettled { return }
                 throw HostedDesignCapture.CaptureError.invalidImage
             }
