@@ -8,8 +8,7 @@ import ModelPlanEngineStore
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
-/// D504 (2026-11-30): the "resets soon, plenty left" hint. The same boundary table runs in the cockpit cell's unit test
-/// (desktop/tests/cockpit/unit/master-cells.test.mjs, plentyHint): one definition, the same verdicts on both surfaces.
+/// D504 (2026-11-30) defines the boundaries for the Dock's "resets soon, plenty left" hint.
 final class D504PlentyHintTests: XCTestCase {
     func testRuleBoundariesMatchTheCockpitCell() {
         let cases: [(String, DockQuotaPeriod, Double?, Double?, Bool, Bool)] = [

@@ -3,11 +3,27 @@
 // and how to review one PR head, buildBrief() writes the reviewer's instructions, renderComment() turns the model's
 // structured answer into the PR comment, secretHits() is the last check before anything is posted.
 import { rulingsSection } from "./rulings.mjs";
-import { isTrusted, pathTier, prPaths, tierOverride, SOL_LANES, TERRA_LANES, REVIEW_LANES } from "../merge-gates/rules.mjs";
+import { isTrusted, pathTier, prPaths, tierOverride, SOL_LANES, TERRA_LANES, REVIEW_LANES, releaseNotes, releaseNotesKey, reviewedNotes } from "../merge-gates/rules.mjs";
 
-export function releaseNotesReview(mode = process.env.RELEASE_NOTES_MODE) {
+export function releaseNotesReview(pr, mode = process.env.RELEASE_NOTES_MODE) {
   if (mode !== "on") return [];
-  return ["Check any release notes declaration against the full diff. Treat a false no-visible-change claim or a materially misleading sentence in either language as a blocking finding (P1)."];
+  const notes = releaseNotes(pr);
+  const instruction = "Check any release notes declaration against the full diff. Treat a false no-visible-change claim or a materially misleading sentence in either language as a blocking finding (P1).";
+  if (notes.exempt || notes.problem) return [instruction];
+  // The ordinary description can be clipped before the declaration.
+  return [instruction, fence(notes.none ? "Release notes: no visible change" :
+    `Release notes (en): ${notes.en}\nRelease notes (zh): ${notes.zh}`)];
+}
+
+export function notesMarker(pr, connectorNotes = false) {
+  const key = releaseNotesKey(pr, process.env.RELEASE_NOTES_MODE);
+  const prefix = connectorNotes ? "REVIEWED-NOTES-ONLY" : "REVIEWED-NOTES";
+  return key ? `${prefix}: ${key}` : "";
+}
+
+export function currentVerdicts(verdicts, pr, head, connectorOnly = false) {
+  const key = releaseNotesKey(pr, process.env.RELEASE_NOTES_MODE);
+  return verdicts.filter(v => v.sha === head && (v.verdict === "block" || reviewedNotes(v.body, key, connectorOnly)));
 }
 
 export const COUNTING_LANE = "gh-terra";
@@ -49,7 +65,7 @@ export function decide({ pr, files, items, runHead = "", lane, force = false }) 
   const tier = tierOverride(items) ?? pathTier(prPaths(files));
   if (!PILOT_TIERS.includes(tier)) return skip(`tier ${tier} is outside the pilot`);
   const all = verdictLines(items);
-  const atHead = all.filter((v) => v.sha === head);
+  const atHead = currentVerdicts(all, pr, head);
   if (!force && atHead.some((v) => v.lane === `(${lane})`)) return skip("this lane already reviewed this head");
   // Counting mode keeps R14's one GPT verdict per head; shadow mode reviews anyway so the pilot can compare.
   // Tier 1 only, where Sol and Terra always count; (ghglm) counts only on REVIEW_GLM_TIERS, which this pilot does not
@@ -98,7 +114,7 @@ export function buildBrief({ pr, d, lane, paths, stat, referenceMap = false, rul
     "- Earlier GLMREV or other reviewer findings below: fold every one you agree with into your own findings.",
     "- Verdict: block if and only if at least one P1/P2 finding (new, or an earlier one still open) remains; otherwise merge with any P3 items as follow-ups.",
     "",
-    ...releaseNotesReview(),
+    ...releaseNotesReview(pr),
     "## Output",
     "Answer with the JSON object the output schema describes and nothing else. `file` is a repository path, `line` a line number at this head (0 if none). Keep each `detail` short and concrete: what is wrong, why it matters, and the fix. `earlier_findings` lists each earlier finding with its status, each with its severity (P1, P2 or P3, as the earlier review rated it unless you re-rate it by R8); empty on a complete review. `reference_check` and `requirements` are one or two sentences each, or \"not applicable\".",
     "`complete_review` is true only when you finished the whole review this brief asks for (every changed file, and on a delta review every earlier finding). If you could not, set it to false: then no verdict is posted for this head.",
@@ -149,6 +165,7 @@ export function renderComment({ result, head, lane, mode, tier, meta = {} }) {
   const verdict = result.verdict === "block" || open.length || stillOpen.length ? "block" : "merge";
   const kind = mode === "delta" ? "delta review" : "complete review";
   const out = [`VERDICT: ${verdict} @ ${head} (${lane}) — ${kind}${verdict !== result.verdict ? " (verdict follows the findings)" : ""}`, ""];
+  if (meta.notesMarker) out.push(meta.notesMarker, "");
   out.push(...quote(result.summary), "");
   const list = (title, fs) => {
     if (!fs.length) return;

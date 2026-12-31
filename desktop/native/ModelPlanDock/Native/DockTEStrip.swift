@@ -65,8 +65,8 @@ public struct DockTEStrip: Equatable, Sendable {
         let length = short ? 2 : CGFloat(cell.upperBound - cell.lowerBound) * total * 0.4
         return inSlot(from: middle - length / 2, length: length, in: bounds)
     }
-    /// 3 pt at the start of the slot (its top; on a horizontal edge its left end, where the widget's top key is).
-    public func unreadRect(in bounds: CGRect) -> CGRect { inSlot(from: 4, length: 3, in: bounds) }
+    /// Leave 2 pt of dark slot before the 3 pt mark, at the top or at the left end on a horizontal edge.
+    public func unreadRect(in bounds: CGRect) -> CGRect { inSlot(from: 6, length: 3, in: bounds) }
 
     /// 3 pt corners on the free side; square against the screen edge.
     public func bodyPath(in b: CGRect) -> CGPath {
@@ -107,9 +107,24 @@ public struct DockTEStrip: Equatable, Sendable {
         if focused { c.addPath(body); c.setStrokeColor(focusColor.cgColor); c.setLineWidth(2); c.strokePath() }
     }
 
+    /// Keyboard focus changes the state words, keeping the same unread count and cell marks.
+    func focusedLabel(chinese: Bool) -> String {
+        let state: String
+        switch chinese {
+        case true: state = "挂件（已收起）"
+        case false: state = "Widget (tucked away)"
+        }
+        return spokenLabel(state: state, chinese: chinese)
+    }
+
     /// The state table's words (#3020): the widget's state, the unread count, then the marks in cell order. The widget is
     /// named 额度条 / Quota Bar, the one user-visible name the label rules allow (LBL-2.2-21).
     public func spokenLabel(chinese: Bool) -> String {
+        let state = chinese ? "额度条（已收起）" : "Quota Bar (tucked away)"
+        return spokenLabel(state: state, chinese: chinese)
+    }
+
+    private func spokenLabel(state: String, chinese: Bool) -> String {
         var parts = unread > 0 ? [chinese ? "\(unread) 条未读" : "\(unread) unread"] : []
         parts += marks.map { mark in
             switch mark.kind {
@@ -118,7 +133,6 @@ public struct DockTEStrip: Equatable, Sendable {
             case .unreadable: return chinese ? "\(mark.name) 读不到" : "\(mark.name) unreadable"
             }
         }
-        let state = chinese ? "额度条（已收起）" : "Quota Bar (tucked away)"
         guard !parts.isEmpty else { return state }
         return state + (chinese ? "：" : ": ") + parts.joined(separator: chinese ? "；" : "; ")
     }
