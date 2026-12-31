@@ -123,6 +123,54 @@ func TestGrokAgentHostHistory(t *testing.T) {
 	check(360086)
 }
 
+func TestGrokAgentExclusionPreservesLegacyTurns(t *testing.T) {
+	a := historyTestAccess(t)
+	home, cache := t.TempDir(), t.TempDir()
+	root := filepath.Join(home, "sessions")
+	legacy := filepath.Join(root, "project", "session")
+	agent := filepath.Join(home, "agent-host", "sessions", "session")
+	const usage = `{"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","totalTokens":30,"primaryModelId":"grok-a"}]}`
+	fixtureFile(t, filepath.Join(legacy, "summary.json"), `{"info":{},"created_at":"2026-10-23T09:00:00Z","num_messages":1}`)
+	fixtureFile(t, filepath.Join(legacy, "usage.json"), usage)
+	fixtureFile(t, filepath.Join(agent, "usage.json"), usage)
+
+	refresh := func(step string, at time.Time) HistoryResult {
+		t.Helper()
+		r := RefreshHistory(context.Background(), "grok", root, cache, a, at)
+		if got := grokHistoryTotal(t, r); got != 30 || r.Availability != "ok" {
+			t.Errorf("%s: total %d, availability %s, want 30 and ok", step, got, r.Availability)
+		}
+		return r
+	}
+	refresh("both layouts", testNow)
+	// Seed a second cache with the old single-owner representation.
+	oldCache := t.TempDir()
+	old := historyReadProfile(cache, "grok", a)
+	old.GrokDecoder = 6
+	for id, entry := range old.Entries {
+		entry.GrokCopy = nil
+		old.Entries[id] = entry
+	}
+	if !historySave(historyPath(oldCache, "grok", a), old) {
+		t.Fatal("could not seed version 6 cache")
+	}
+	fixtureFile(t, filepath.Join(agent, "updates.jsonl"), "{}\n")
+	refresh("agent excluded", testNow.Add(time.Hour))
+	upgraded := RefreshHistory(context.Background(), "grok", root, oldCache, a, testNow.Add(time.Hour))
+	if got := grokHistoryTotal(t, upgraded); got != 30 || upgraded.Availability != "ok" {
+		t.Fatalf("version 6 upgrade: total %d, availability %s", got, upgraded.Availability)
+	}
+	if r := refresh("unchanged files", testNow.Add(2*time.Hour)); r.BytesRead != 0 {
+		t.Fatalf("unchanged files reread %d bytes", r.BytesRead)
+	}
+	// The restored row must still follow the legacy summary's scope.
+	fixtureFile(t, filepath.Join(legacy, "summary.json"), `{"info":{},"created_at":"2026-10-23T09:00:00Z","num_messages":1,"hidden":true}`)
+	r := RefreshHistory(context.Background(), "grok", root, cache, a, testNow.Add(3*time.Hour))
+	if got := grokHistoryTotal(t, r); got != 0 {
+		t.Fatalf("excluded legacy session retained %d tokens", got)
+	}
+}
+
 func grokHistoryTotal(t *testing.T, r HistoryResult) int64 {
 	t.Helper()
 	var total int64
