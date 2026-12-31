@@ -109,7 +109,7 @@ extension SubscriptionRowsView {
             let status = SettingsHostedLabel(wrappingLabelWithString: text(lineText))
             look.dress(status, capability?.hasProblem == true ? .name : .note)
             status.font = look.font(.note)
-            if row.needsAttention { status.textColor = UIToken.warn }
+            if row.needsAttention { status.textColor = look.color(.name) }
             status.setAccessibilityIdentifier("subscriptions.status." + row.id)
             var links: [NSButton] = []
             if item?.needsInspection == true {
@@ -161,7 +161,7 @@ extension SubscriptionRowsView {
         let answer = item?.notice.map { SettingsText($0, $0) } ?? configuration.notices[row.id]
         if let notice = answer, item?.needsInspection != true {
             let field = SettingsHostedLabel(wrappingLabelWithString: text(notice))
-            look.dress(field, .note); field.textColor = UIToken.warn
+            look.dress(field, .note); field.textColor = look.color(.name)
             field.setAccessibilityIdentifier("subscriptions.notice." + row.id)
             wrappingLabels.append(field)
             views.append(field)

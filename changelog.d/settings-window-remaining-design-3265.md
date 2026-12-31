@@ -1,0 +1,1 @@
+Settings now explains unavailable options, lets you ask macOS for notification permission when notifications are already on, and identifies failed history actions. Diagnostics explains why a Deck refresh started nothing.

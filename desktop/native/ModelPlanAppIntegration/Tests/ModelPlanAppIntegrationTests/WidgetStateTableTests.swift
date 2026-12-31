@@ -748,9 +748,22 @@ import ModelPlanWire
                 if id == "strip-used-up" { XCTAssertEqual(strip.teStrip?.marks.map(\.kind), [.usedUp, .usedUp, .usedUp]) }
                 let label = plain(strip.accessibilityLabel() ?? "")
                 XCTAssertFalse(label.isEmpty)
-                let holds = try contains(label, id, language)
-                // The strip is spoken as Quota Bar, the table says Widget (#3051). The unread count reaches the widget
-                // through the status item, which this setup does not install.
+                var holds = try contains(label, id, language)
+                if id == "strip-unread" {
+                    let face = try XCTUnwrap(strip.teStrip)
+                    let mark = face.unreadRect(in: strip.bounds)
+                    let above = try DockTEStripTests.pixel(strip, mark.midX, 5.5)
+                    let top = try DockTEStripTests.pixel(strip, mark.midX, 6.5)
+                    let bottom = try DockTEStripTests.pixel(strip, mark.midX, 8.5)
+                    let below = try DockTEStripTests.pixel(strip, mark.midX, 9.5)
+                    let white = [240, 240, 236, 255]
+                    let painted = [top, bottom].allSatisfy { pixel in
+                        zip(pixel, white).allSatisfy { abs($0 - $1) <= 4 }
+                    }
+                    holds = holds && mark == CGRect(x: 2, y: 6, width: 2, height: 3) && painted
+                        && above[0] < 30 && below[0] < 30
+                }
+                // The strip is spoken as Quota Bar, the table says Widget (#3051).
                 check(id, language, holds && (id != "strip-keyboard-focus" || strip.acceptsFirstResponder))
                 XCTAssertTrue(strip.accessibilityPerformPress(), id)
                 XCTAssertEqual(scene.app.composition.dock.edgePresentation?.state, .expanded, id)
@@ -759,6 +772,7 @@ import ModelPlanWire
             check("strip-old", language,
                   try sliver(old).quotaSegmentColorRolesForChecks.allSatisfy { $0.quotaRole == nil })
             XCTAssertEqual(try sliver(old).teStrip?.marks, [], "an old reading has no mark")
+            XCTAssertEqual(try sliver(old).teStrip?.unread, 0)
         }
     }
 
@@ -818,7 +832,7 @@ import ModelPlanWire
             return
         }
         if unmet[id] == nil {
-            addTeardownBlock { @MainActor [weak self] in
+            tearDownOnMain { [weak self] in
                 XCTAssertTrue(self?.unmet[id] == true,
                               "\(id): main meets the row: delete the mark ([differs: native] in its code_differs)\n\(painted)")
             }
@@ -1101,12 +1115,12 @@ import ModelPlanWire
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { clock.wall },
             deadlineElapsed: { clock.elapsed }, deadlineScheduling: timer,
             makeClient: { _, store in WP15Engine(store: store, rows: rows, finished: finished) }, activateSettings: {})
-        addTeardownBlock { @MainActor in app.composition.dock.close(); await app.composition.stop() }
+        tearDownOnMain { app.composition.dock.close(); await app.composition.stop() }
         if let seen {
             // As the live app installs the record of subscriptions read on this Mac.
             app.composition.contentProvider.seenSubscriptions = seen
             let binding = SeenSubscriptionsBinding(store: app.composition.store, seen: seen)
-            addTeardownBlock { @MainActor in binding.stop() }
+            tearDownOnMain { binding.stop() }
         }
         if finished != nil { app.composition.dock.teStatedRowsForChecks = nil }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()

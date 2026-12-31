@@ -321,19 +321,49 @@ extension G1SettingsJourneys {
             let scenario = "about-automatic-off-\(state.rawValue)-\(suffix)"
             images.append(try await capture.capture(window, scenario: scenario, locale: locale, scale: 2))
         }
+        // A restart retains the date and may also retain an offer, but has no result for that check.
+        for offered in [false, true] {
+            try await editor.store.update { $0.automaticUpdates = !offered }
+            await editor.reload()
+            var context = editor.context
+            context.updateState = .notChecked
+            context.lastUpdateCheckDate = today
+            context.availableUpdateVersion = offered ? "1.0.5" : nil
+            editor.update(context: context)
+            about.layoutSubtreeIfNeeded()
+            let attempt = language == .english ? "Update check tried today at 10:12" : "今天 10:12 试过检查更新"
+            let offer = language == .english ? "Version 1.0.5 is available" : "新版本 1.0.5 可安装"
+            let note = offered ? offer + " · " + attempt : attempt
+            XCTAssertTrue(flatten(about).compactMap { $0 as? NSTextField }.contains { $0.stringValue == note }, note)
+            let name = offered ? "about-automatic-off-offered" : "about-restart-tried"
+            images.append(try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale, scale: 2))
+        }
         await app.settingsHost.present(paneID: "diagnostics", origin: .userInitiated)
         let diagnostics = try XCTUnwrap(app.settingsHost.window)
         let frame = try XCTUnwrap(diagnostics.contentView as? TEWindowFrame)
         XCTAssertEqual(frame.selectedSection, "section-diag")
         diagnostics.center()
-        for (name, count) in [("diagnostics-deck-refresh-all", 3), ("diagnostics-single-refresh", 1)] {
-            let result = SettingsText("Refresh started: \(count)", "开始刷新 \(count) 项")
+        let skipped = EngineDockMenuApplication.MemberRefreshBatch()
+        skipped.skipped(.engineUnavailable)
+        skipped.skipped(.hiddenOrUnavailable)
+        skipped.skipped(.changed)
+        let results: [(String, SettingsText)] = [
+            ("diagnostics-deck-refresh-all", .init("Refresh started: 3", "开始刷新 3 项")),
+            ("diagnostics-single-refresh", .init("Refresh started: 1", "开始刷新 1 项")),
+            ("diagnostics-deck-refresh-skipped", skipped.result),
+        ]
+        for (name, result) in results {
             var context = editor.context
             context.refreshHistory = [.init(at: today, result: result)]
             editor.update(context: context)
             frame.layoutSubtreeIfNeeded()
             let labels = flatten(frame).compactMap { $0.accessibilityLabel() }
             XCTAssertEqual(labels.filter { $0.contains(result.value(language)) }.count, 1)
+            if name == "diagnostics-deck-refresh-skipped" {
+                let status = try XCTUnwrap(flatten(frame).compactMap { $0 as? NSTextField }
+                    .first { $0.stringValue == result.value(language) })
+                XCTAssertLessThanOrEqual(try XCTUnwrap(status.cell).cellSize.width, status.bounds.width)
+            }
             images.append(try await capture.capture(diagnostics, scenario: "\(name)-\(suffix)", locale: locale, scale: 2))
         }
         return images
@@ -693,7 +723,8 @@ extension G1SettingsJourneys {
             mcp["resetsAt"] = stamp(12 * 86400)
             mcp["current"] = !kept && !oldWindow
             if oldWindow { mcp["observedAt"] = stamp(-720) }
-            if let count { mcp["mcpRemaining"] = count }
+            // The shared window can already carry a count. nil removes it for the percentage-only scene.
+            mcp["mcpRemaining"] = count
             windows.append(mcp)
             account["windows"] = windows
             let windowStates = windows.map { window in
@@ -1159,6 +1190,14 @@ extension G1SettingsJourneys {
             if name.hasPrefix("mcp-single") {
                 try await press("key-sub-1")
                 try await waitDOM("[...document.querySelectorAll('.te-window-row [role=rowheader]')].some(el => el.textContent.includes('MCP'))")
+                if name == "mcp-single-percentage" {
+                    // A count inherited from the shared fixture also contains "MCP".
+                    try await waitDOM("""
+                    [...document.querySelectorAll('.te-window-row')].some(row =>
+                      row.querySelector('[role=rowheader] b')?.textContent.trim() === 'MCP' &&
+                      row.querySelector('[role=cell]')?.textContent.includes('%'))
+                    """)
+                }
             } else {
                 try await waitDOM("!!document.querySelector('[data-role=te-screen] [data-role=quota-value]')")
             }

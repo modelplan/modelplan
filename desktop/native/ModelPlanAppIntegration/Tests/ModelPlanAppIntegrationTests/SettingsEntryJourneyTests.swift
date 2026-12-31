@@ -30,7 +30,7 @@ import ModelPlanWire
             settingsStore: store, createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment,
             makeClient: makeClient, activateSettings: {})
         // Retire the app before a queued menu, Deck or Glance action can start a new request.
-        addTeardownBlock { @MainActor in await app.prepareForTermination() }
+        tearDownOnMain { await app.prepareForTermination() }
         await app.prepare()
         return app
     }

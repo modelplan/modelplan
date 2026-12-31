@@ -146,6 +146,9 @@ import AppKit
         let field = SettingsHostedLabel(wrappingLabelWithString: value)
         field.font = .systemFont(ofSize: 12); field.textColor = .secondaryLabelColor; field.setAccessibilityIdentifier(id)
         configuration.look?.dress(field, .note)
+        if id == "subscriptions.keyboardHint", let look = configuration.look {
+            field.textColor = look.color(.name)
+        }
         fullWidth(field); wrappingLabels.append(field)
     }
     func button(_ title: SettingsText, id: String, enabled: Bool, help: SettingsText? = nil,

@@ -26,6 +26,7 @@ public struct CapabilityCell: Equatable, Sendable {
     public let word: SettingsText
     /// The table names an unsupported reading separately from the usage page's missing store.
     var tableWord: SettingsText {
+        if capability == .quota && word == .init("Reading is old", "读数过期") { return .init("Stale", "读数过期") }
         if word == SubscriptionCapabilities.notProvided { return .init("Not offered", "不提供") }
         if word == .init("Unavailable for now", "暂时读不到") { return .init("Unavailable", "暂时读不到") }
         // #4291: the column cuts "Needs permission". The hover text and the line below the name have the whole words.

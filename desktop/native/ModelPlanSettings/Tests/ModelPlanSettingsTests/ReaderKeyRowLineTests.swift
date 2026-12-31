@@ -116,6 +116,9 @@ import ModelPlanWire
                 await entry.entry.load()
             } else {
                 try await Task.sleep(for: .milliseconds(50))
+                if present { // the saved key draws the row again from its own job (#4477)
+                    try await waitForState { views(view).contains { $0.accessibilityIdentifier() == "readerkey.opencodego.field" } }
+                }
             }
             let status = try XCTUnwrap(text(view, "subscriptions.status.opencodego"), "present=\(present)")
             XCTAssertTrue(status.contains("OPENCODE_API_KEY"), status)
