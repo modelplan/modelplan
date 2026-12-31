@@ -23,14 +23,13 @@ jobs:
   plan:
     if: >-
       github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' &&
-      github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'schedule' && vars.CLI_RELEASE_SCHEDULE == 'on'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
       actions: read
-      checks: read
       statuses: read
     outputs:
       sha: ${{ steps.plan.outputs.sha }}
@@ -39,6 +38,11 @@ jobs:
       base: ${{ steps.plan.outputs.base }}
       due: ${{ steps.plan.outputs.due }}
     steps:
+      - name: Refuse a retry with possibly stale evidence
+        if: github.run_attempt > 1
+        run: |
+          echo "::error::Dispatch release.yml anew with the version and full SHA after checking for an existing draft."
+          exit 1
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -50,6 +54,7 @@ jobs:
         id: plan
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          CLI_RELEASE_SCHEDULE: ${{ vars.CLI_RELEASE_SCHEDULE }}
           VERSION: ${{ inputs.version }}
           SHA: ${{ inputs.sha }}
         run: node scripts/cli-release.mjs plan
@@ -78,6 +83,11 @@ jobs:
       TAG: ${{ needs.plan.outputs.tag }}
       SHA: ${{ needs.plan.outputs.sha }}
     steps:
+      - name: Refuse a retry with possibly stale evidence
+        if: github.run_attempt > 1
+        run: |
+          echo "::error::Dispatch release.yml anew with the version and full SHA after checking for an existing draft."
+          exit 1
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -136,16 +146,20 @@ jobs:
     needs: [plan, build]
     if: >-
       github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' &&
-      github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'schedule' && vars.CLI_RELEASE_SCHEDULE == 'on'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: write
       actions: read
-      checks: read
       statuses: read
     steps:
+      - name: Refuse a retry with possibly stale evidence
+        if: github.run_attempt > 1
+        run: |
+          echo "::error::Dispatch release.yml anew with the version and full SHA after checking for an existing draft."
+          exit 1
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -160,6 +174,7 @@ jobs:
       - name: Recheck evidence, draft, verify and publish on schedule
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          CLI_RELEASE_SCHEDULE: ${{ vars.CLI_RELEASE_SCHEDULE }}
           INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }}
           SHA: ${{ needs.plan.outputs.sha }}
           TAG: ${{ needs.plan.outputs.tag }}
@@ -177,6 +192,11 @@ jobs:
       TAG: ${{ needs.plan.outputs.tag }}
       SHA: ${{ needs.plan.outputs.sha }}
     steps:
+      - name: Refuse a retry with possibly stale evidence
+        if: github.run_attempt > 1
+        run: |
+          echo "::error::Dispatch release.yml anew with the version and full SHA after checking for an existing draft."
+          exit 1
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0

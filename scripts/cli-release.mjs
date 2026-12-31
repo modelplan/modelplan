@@ -26,8 +26,10 @@ async function ref(gh, name) {
   return r.object.sha;
 }
 
-export async function baseline(gh) {
+export async function baseline(gh, auto = true) {
   const releases = (await list(gh, "/releases")).filter(r => version.test(r.tag_name));
+  // Manual drafts historically use the first non-draft CLI tag for generated notes.
+  if (!auto) return { tag: releases.find(r => r.draft === false)?.tag_name ?? "", sha: "", releases };
   const published = releases.filter(r => r.draft === false && r.prerelease === false);
   const parts = r => r.tag_name.slice(1).split(".").map(Number);
   for (const r of published) {
@@ -50,15 +52,31 @@ export async function baseline(gh) {
 
 export async function referenceWatch(gh, sha, now = Date.now) {
   assert(shaPattern.test(sha));
-  const result = await gh.get("/commits/" + sha + "/status");
+  const path = "/commits/" + sha;
+  const result = await gh.get(path + "/status");
   assert(result.sha === sha && Array.isArray(result.statuses), "wrong status subject");
   const matches = result.statuses.filter(s => s.context?.toLowerCase() === "reference-watch");
-  const s = matches[0];
-  const age = now() - Date.parse(s?.created_at);
-  assert(matches.length === 1 && s.context === "reference-watch" && s.state === "success" &&
-    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(s.created_at) &&
-    s.creator?.login === "guanbear" && s.creator.id === 11829005 && s.creator.type === "User" &&
-    age >= 0 && age <= day, "need a fresh reference-watch success from guanbear");
+  const current = matches[0];
+  const error = "need a fresh reference-watch success from guanbear";
+  assert(matches.length === 1 && current.context === "reference-watch" && current.state === "success" &&
+    Number.isSafeInteger(current.id) && current.id > 0, error);
+
+  // The combined response identifies the current status but omits its creator.
+  // Only the newest individual status for this context may supply the author.
+  for (let page = 1; ; page++) {
+    const statuses = await gh.get(path + "/statuses?per_page=100&page=" + page);
+    assert(Array.isArray(statuses), "individual statuses unreadable");
+    const s = statuses.find(item => item.context?.toLowerCase() === "reference-watch");
+    if (s) {
+      const age = now() - Date.parse(s.created_at);
+      assert(s.id === current.id && s.context === current.context && s.state === current.state &&
+        s.created_at === current.created_at && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(s.created_at) &&
+        s.creator?.login === "guanbear" && s.creator.id === 11829005 && s.creator.type === "User" &&
+        age >= 0 && age <= day, error);
+      return;
+    }
+    assert(statuses.length === 100, error);
+  }
 }
 
 // Only a completed observation from this workflow on main can start the clock.
@@ -81,8 +99,9 @@ function scheduled(run) {
     Number.isSafeInteger(run.id) && shaPattern.test(run.head_sha);
 }
 
-export async function observations(gh, now) {
-  const since = new Date(now - 3 * day).toISOString();
+export async function observations(gh, now, published) {
+  // Keep the first observation across failed runs until the baseline changes.
+  const since = new Date(published).toISOString();
   const runs = await list(gh, runsPath + "&created=" + encodeURIComponent(">=" + since), "workflow_runs");
   const result = [];
   for (const run of runs.filter(scheduled)) {
@@ -116,27 +135,26 @@ export async function heartbeat(gh, now) {
 
 async function eligible(gh, base, sha, tag) {
   assert(version.test(tag) && shaPattern.test(sha) && gitTools().isAncestor(sha, "HEAD") &&
-    gitTools().isAncestor(base.sha, sha), "release is outside main history");
+    (!base.sha || gitTools().isAncestor(base.sha, sha)), "release is outside main history");
   assert(!base.releases.some(r => r.tag_name === tag) && !git("tag", "-l", tag), "version already used");
   const refs = await list(gh, "/git/matching-refs/tags/" + tag);
   assert(refs.every(r => typeof r.ref === "string" && r.ref !== "refs/tags/" + tag), "tag already exists");
 }
 
 async function dueOnGreen(gh, base, sha, now) {
-  if (cliTree(sha) === cliTree(base.sha)) return false;
-  return elapsed({ base, sha, now, observations: await observations(gh, now),
+  return elapsed({ base, sha, now, observations: await observations(gh, now, base.published),
     history: head => git("rev-list", "--first-parent", base.sha + ".." + head).split("\n") });
 }
 
 export async function plan(gh, env, now = Date.now()) {
-  const base = await baseline(gh);
   const auto = env.GITHUB_EVENT_NAME === "schedule";
   assert(auto || env.GITHUB_EVENT_NAME === "workflow_dispatch", "unexpected release event");
+  const base = await baseline(gh, auto);
   const sha = auto ? await ref(gh, "heads/green") : env.SHA;
   const tag = auto ? base.next : "v" + env.VERSION;
   await eligible(gh, base, sha, tag);
   const due = !auto || await dueOnGreen(gh, base, sha, now);
-  if (due) await referenceWatch(gh, sha);
+  if (due && (auto || env.CLI_RELEASE_SCHEDULE === "on")) await referenceWatch(gh, sha);
   return { sha, tag, base: base.sha, previous: base.tag, due };
 }
 
@@ -170,8 +188,12 @@ export function readback(release, { id, tag, sha, body, assets, draft }) {
 
 export async function publish(gh, subject, assets, { upload, prove, auto }) {
   const { tag, sha, previous } = subject;
-  const body = "ModelPlan CLI " + tag + "\n\n[Changes since " + previous + "](https://github.com/" +
-    repository + "/compare/" + previous + "..." + sha + ")\n\nBuilt and tested at " + sha + ".";
+  const body = auto
+    ? "ModelPlan CLI " + tag + "\n\n[Changes since " + previous + "](https://github.com/" +
+      repository + "/compare/" + previous + "..." + sha + ")\n\nBuilt and tested at " + sha + "."
+    : (await gh.post("/releases/generate-notes", { tag_name: tag, target_commitish: sha,
+        ...(previous && { previous_tag_name: previous }) })).body;
+  assert(typeof body === "string" && body.trim(), "missing release notes");
   await prove();
   const { id } = await gh.post("/releases", { tag_name: tag, target_commitish: sha, name: tag, draft: true,
     prerelease: false, body }, { retry: false });
@@ -185,6 +207,27 @@ export async function publish(gh, subject, assets, { upload, prove, auto }) {
   await gh.patch(path, { tag_name: tag, target_commitish: sha, draft: false, make_latest: "true" });
   readback(await gh.get("/releases/tags/" + tag), { ...expected, draft: false });
   assert.equal(await ref(gh, "tags/" + tag), sha, "published tag points elsewhere");
+}
+
+export async function proveRelease(gh, subject, env, ownDraft, verifyTrain = verify) {
+  const auto = env.GITHUB_EVENT_NAME === "schedule";
+  assert(auto || env.GITHUB_EVENT_NAME === "workflow_dispatch", "unexpected release event");
+  const last = await baseline(gh, auto);
+  assert(last.tag === subject.previous && last.sha === subject.base, "baseline changed");
+  // The second check sees our own draft. Only that draft may occupy the version.
+  if (ownDraft) {
+    const matches = last.releases.filter(r => r.tag_name === subject.tag);
+    assert(matches.length === 1 && matches[0].id === ownDraft && matches[0].draft === true);
+    last.releases = last.releases.filter(r => r.id !== ownDraft);
+  }
+  await eligible(gh, last, subject.sha, subject.tag);
+  if (auto) {
+    assert(subject.tag === last.next && await dueOnGreen(gh, last, subject.sha, Date.now()), "release no longer due");
+  }
+  const train = await verifyTrain({ gh, git: gitTools(), sha: subject.sha, allowOwed: true });
+  assert(train.ok && (!auto || train.green === subject.sha), "train or green changed");
+  if (auto) assert.equal(await ref(gh, "heads/green"), subject.sha);
+  if (auto || env.CLI_RELEASE_SCHEDULE === "on") await referenceWatch(gh, subject.sha);
 }
 
 async function main(env) {
@@ -204,24 +247,7 @@ async function main(env) {
   const subject = { tag: env.TAG, sha: env.SHA, base: env.BASE, previous: env.PREVIOUS };
   const auto = env.GITHUB_EVENT_NAME === "schedule";
   assert(auto || env.GITHUB_EVENT_NAME === "workflow_dispatch", "unexpected release event");
-  const prove = async ownDraft => {
-    const last = await baseline(gh);
-    assert(last.tag === subject.previous && last.sha === subject.base, "baseline changed");
-    // The second check sees our own draft. Only that draft may occupy the version.
-    if (ownDraft) {
-      const matches = last.releases.filter(r => r.tag_name === subject.tag);
-      assert(matches.length === 1 && matches[0].id === ownDraft && matches[0].draft === true);
-      last.releases = last.releases.filter(r => r.id !== ownDraft);
-    }
-    await eligible(gh, last, subject.sha, subject.tag);
-    if (auto) {
-      assert(subject.tag === last.next && await dueOnGreen(gh, last, subject.sha, Date.now()), "release no longer due");
-    }
-    const train = await verify({ gh, git: gitTools(), sha: subject.sha, allowOwed: true });
-    assert(train.ok && (!auto || train.green === subject.sha), "train or green changed");
-    if (auto) assert.equal(await ref(gh, "heads/green"), subject.sha);
-    await referenceWatch(gh, subject.sha);
-  };
+  const prove = ownDraft => proveRelease(gh, subject, env, ownDraft);
   const upload = async (id, asset) => {
     const url = "https://uploads.github.com/repos/" + repository + "/releases/" + id + "/assets?name=" + asset.name;
     const response = await fetch(url, { method: "POST", redirect: "error", body: asset.bytes,

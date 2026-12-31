@@ -2470,7 +2470,20 @@ product.test("CLI schedules are opt-in, independent and isolate publication from
     assert.match(job.if, /github.event_name == 'schedule' && vars.CLI_RELEASE_SCHEDULE == 'on'|^github.repository .* && vars.CLI_RELEASE_SCHEDULE == 'on'$/);
   }
   assert.equal(plan.if, writer.if);
-  assert.deepEqual(plan.permissions, { contents: "read", checks: "read", actions: "read", statuses: "read" });
+  for (const job of [plan, build, writer, pin]) {
+    assert.doesNotMatch(job.if, /run_attempt/);
+    const retry = job.steps[0];
+    assert.equal(retry.if, "github.run_attempt > 1");
+    const result = spawnSync("bash", ["-e", "-c", retry.run], { encoding: "utf8" });
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /Dispatch release.yml anew/);
+  }
+  for (const job of [plan, writer]) {
+    assert.match(job.if, /github.event_name == 'workflow_dispatch' \|\|/);
+    const step = job.steps.find(s => s.run?.startsWith("node scripts/cli-release.mjs"));
+    assert.equal(step.env.CLI_RELEASE_SCHEDULE, "${{ vars.CLI_RELEASE_SCHEDULE }}");
+  }
+  assert.deepEqual(plan.permissions, { contents: "read", actions: "read", statuses: "read" });
   assert.deepEqual(writer.permissions, { ...plan.permissions, contents: "write" });
   assert.deepEqual(alarm.jobs.alarm.permissions, { actions: "read", contents: "read" });
   assert.equal(alarm.jobs.alarm.steps.at(-1).run, "node scripts/cli-release.mjs alarm");

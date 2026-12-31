@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { baseline, elapsed, heartbeat, manifest, observations, publish, referenceWatch } from "../cli-release.mjs";
+import { baseline, elapsed, heartbeat, manifest, observations, plan, proveRelease, publish, referenceWatch } from "../cli-release.mjs";
 
 const hour = 3600000, now = Date.parse("2026-12-31T12:00:00Z");
 const at = hours => new Date(now - hours * hour).toISOString();
@@ -42,17 +42,24 @@ test("only a successful first-attempt observation from the scheduled release can
   const tick = { ...run, created_at: at(26) };
   const job = { name: "Observe " + base.sha + " " + middle, run_id: tick.id, run_attempt: 1,
     head_sha: tick.head_sha, status: "completed", conclusion: "success", completed_at: at(25) };
-  const read = (record, result) => observations({
+  const read = (record, result, time = now) => observations({
     pages: async (path, key) => {
       if (key === "workflow_runs") {
         assert.match(path, /^\/actions\/workflows\/release.yml\/runs\?event=schedule&branch=main/);
+        assert.equal(new URL(path, "https://api.github.com").searchParams.get("created"), ">=" + at(48));
         return { complete: true, items: [record] };
       }
       assert.equal(path, "/actions/runs/44/attempts/1/jobs");
       return { complete: true, items: [result] };
     },
-  }, now);
-  assert.deepEqual(await read(tick, job), [{ base: base.sha, sha: middle, at: now - 25 * hour }]);
+  }, time, base.published);
+  const first = [{ base: base.sha, sha: middle, at: now - 25 * hour }];
+  assert.deepEqual(await read(tick, job), first);
+  // A week of failed releases leaves the original observation eligible.
+  const later = now + 7 * 24 * hour;
+  assert.deepEqual(await read(tick, job, later), first);
+  assert(elapsed({ base, sha, now: later, observations: first, history: () => [sha, middle],
+    tree: commit => commit === base.sha ? "old" : "new" }));
   for (const wrong of [{ run_attempt: 2 }, { conclusion: "failure" }, { event: "pull_request" },
     { head_branch: "other" }, { path: ".github/workflows/other.yml" }]) {
     assert.deepEqual(await read({ ...tick, ...wrong }, job), []);
@@ -90,21 +97,54 @@ test("published stable versions only, numeric ordering and exact tag proof", asy
   await assert.rejects(baseline({ ...gh, get: async () => ({ ref: "refs/tags/v0.5.99", object: { type: "commit", sha } }) }));
 });
 
-test("the current status belongs to the exact subject and owner and is at most 24 hours old", async () => {
-  const status = { state: "success", context: "reference-watch", created_at: at(24),
-    creator: { login: "guanbear", id: 11829005, type: "User" } };
-  const check = result => referenceWatch({ get: async path => {
-    assert.equal(path, "/commits/" + sha + "/status");
-    return result;
+test("the newest individual status supplies the current review's author on the exact SHA", async () => {
+  const current = { id: 27, state: "success", context: "reference-watch", created_at: at(24) };
+  const owner = { login: "guanbear", id: 11829005, type: "User" };
+  const individual = { ...current, creator: owner };
+  const combined = { sha, state: "pending", statuses: [current] };
+  const check = (result, ...pages) => referenceWatch({ get: async path => {
+    if (path === "/commits/" + sha + "/status") return result;
+    const index = pages.findIndex((_, i) => path === "/commits/" + sha + "/statuses?per_page=100&page=" + (i + 1));
+    assert(index >= 0, path);
+    return pages[index];
   } }, sha, () => now);
-  await check({ sha, statuses: [status] });
+  await check(combined, [individual]);
+  await check(combined, Array(100).fill({ context: "unrelated" }), [individual]);
   for (const wrong of [{ state: "pending" }, { state: "failure" }, { context: "other" },
-    { created_at: at(25) }, { created_at: at(-1) }, { created_at: "invalid" },
-    { creator: { ...status.creator, login: "other" } }, { creator: { ...status.creator, id: 123 } }]) {
-    await assert.rejects(check({ sha, statuses: [{ ...status, ...wrong }] }));
+    { created_at: at(25) }, { created_at: at(-1) }, { created_at: "invalid" }, { id: undefined }]) {
+    await assert.rejects(check({ ...combined, statuses: [{ ...current, ...wrong }] }, [{ ...individual, ...wrong }]));
   }
-  for (const result of [{ sha }, { sha, statuses: [] }, { sha: middle, statuses: [status] },
-    { sha, statuses: [{ ...status, state: "failure" }, status] }]) await assert.rejects(check(result));
+  for (const wrong of [{ state: "failure" }, { id: 28 }, { id: 26 }, { created_at: at(1) },
+    { creator: undefined }, { creator: { ...owner, login: "other" } }, { creator: { ...owner, id: 123 } }]) {
+    await assert.rejects(check(combined, [{ ...individual, ...wrong }, individual]));
+  }
+  for (const result of [{ sha }, { sha, statuses: [] }, { ...combined, sha: middle },
+    { sha, statuses: [{ ...current, state: "failure" }, current] }]) await assert.rejects(check(result, [individual]));
+  await assert.rejects(check(combined, []));
+  await assert.rejects(check(combined, [current]));
+});
+
+test("manual dispatch with the switch absent or off plans and verifies a draft without status or green reads", async () => {
+  const head = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  const gh = {
+    pages: async path => {
+      if (path === "/releases") return { complete: true, items: [{ tag_name: "v0.5.99", draft: false }] };
+      assert.equal(path, "/git/matching-refs/tags/v9.9.999");
+      return { complete: true, items: [] };
+    },
+    get: async path => assert.fail("unexpected read " + path),
+  };
+  for (const value of [undefined, "", "off"]) {
+    const env = { GITHUB_EVENT_NAME: "workflow_dispatch", SHA: head, VERSION: "9.9.999", CLI_RELEASE_SCHEDULE: value };
+    const result = await plan(gh, env);
+    assert.deepEqual(result, { sha: head, tag: "v9.9.999", previous: "v0.5.99", base: "", due: true });
+    await proveRelease(gh, result, env, undefined, async ({ sha, allowOwed }) => {
+      assert.equal(sha, head);
+      assert.equal(allowOwed, true);
+      return { ok: true };
+    });
+    await assert.rejects(proveRelease(gh, result, env, undefined, async () => ({ ok: false })), /train/);
+  }
 });
 
 function build(t) {
@@ -127,6 +167,13 @@ test("publication waits for the checked draft, rechecks proof and reads the publ
     let release;
     const gh = {
       post: async (path, request) => {
+        if (path === "/releases/generate-notes") {
+          calls.push("notes");
+          assert.deepEqual(request, { tag_name: subject.tag, target_commitish: sha, previous_tag_name: subject.previous });
+          return { body: "Generated notes" };
+        }
+        assert.equal(path, "/releases");
+        if (!auto) assert.equal(request.body, "Generated notes");
         calls.push("draft");
         assert.equal(request.draft, true);
         assert.equal(request.target_commitish, sha);
@@ -165,7 +212,7 @@ test("publication waits for the checked draft, rechecks proof and reads the publ
     return calls;
   }
   const draft = ["proof", "draft", "draft read"];
-  assert.deepEqual(await replay({ auto: false }), draft);
+  assert.deepEqual(await replay({ auto: false }), ["notes", ...draft]);
   assert.deepEqual(await replay(), [...draft, "proof", "publish", "public read", "tag"]);
   for (const badDraft of [{ assets: [] }, { target_commitish: middle }, { draft: false }, { id: 13 }]) {
     assert.deepEqual(await replay({ badDraft }), draft);
