@@ -288,3 +288,26 @@ func TestAKeptTileAsksExactlyWhereTheUserMustAct(t *testing.T) {
 		}
 	}
 }
+
+// #4159: a pay-as-you-go tool without a balance has no number on its tile, but no reading of it is missing. The whole
+// sentence VoiceOver reads says how it is paid; where a reading really is missing, it still says that.
+func TestATileWithoutABalanceSaysPayAsYouGo(t *testing.T) {
+	// A tool without any reading has no place of its own (D76), so another account of its tool stands beside it.
+	key := sub{tool: "deepseek", key: true}
+	past := now.Add(-time.Second)
+	for _, c := range []struct {
+		name   string
+		subs   []sub
+		zh, en string
+	}{
+		{"no balance", []sub{key, wallet}, "DeepSeek API，1，按量付费", "DeepSeek API, 1, pay as you go"},
+		{"a plan without a reading", []sub{{tool: "codex", plan: "prolite"}, codexOK}, "Codex，1，还没有读数", "Codex, 1, no reading yet"},
+		{"a balance that is out of date", []sub{{tool: "deepseek", balance: ptr(42.0), keepUntil: &past, before: true}},
+			"DeepSeek API，读数已过期", "DeepSeek API, reading is out of date"},
+	} {
+		row := at(project(c.subs...), now).Widget.Rows[0]
+		if row.Tile != wire.SurfaceTileNothing || row.Spoken != text(c.zh, c.en) || row.SpokenPlain != nil {
+			t.Errorf("%s: %s, spoken %+v, plain %+v", c.name, row.Tile, row.Spoken, row.SpokenPlain)
+		}
+	}
+}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/historysource"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
+	"github.com/modelplan/modelplan/cli/internal/zcodepath"
 )
 
 // ZCode (Z.ai's coding agent, github.com/zai-org/ZCode) records one row per model call in
@@ -28,12 +29,16 @@ const parserZCodeV1 = historysource.ZCodeDBV1
 
 var legacyZCodeSource = historysource.LegacySource(parserZCodeV1)
 
-// ZCodeDB: $MODELPLAN_ZCODE_DB, else ~/.zcode/cli/db/db.sqlite.
+// ZCodeDB: $MODELPLAN_ZCODE_DB, else the selected installation's CLI database.
 func ZCodeDB(home string) string {
 	if p := envPath("MODELPLAN_ZCODE_DB"); p != "" {
 		return p
 	}
-	return filepath.Join(home, ".zcode", "cli", "db", "db.sqlite")
+	return zcodeInstallationDB(home)
+}
+
+func zcodeInstallationDB(home string) string {
+	return filepath.Join(zcodepath.BaseDir(home), ".zcode", "cli", "db", "db.sqlite")
 }
 
 // zcodeFields: what a read of model_usage takes from the request's session. Each level adds to the one
@@ -240,6 +245,11 @@ func zcodeKinds(input, read, write *int64) TokenKinds {
 // ObserveZCode reads what is new in ZCode's database into the performance ledger.
 func ObserveZCode(cache, home string, in Ingest, now time.Time) error {
 	path := ZCodeDB(home)
+	if in.ZCodeAllows != nil && path != zcodeInstallationDB(home) {
+		// A database override identifies usage but cannot prove the selected account.
+		in.Subscription = ""
+		in.ZCodeAllows = func(time.Time, string) bool { return false }
+	}
 	if dbSig(path) == "" {
 		return nil
 	}

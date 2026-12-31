@@ -19,6 +19,7 @@ public struct StaticProviderDescriptor: Codable, Sendable {
     public let displayAliases: [String: String]?
     public let readDisclosure, firstRunDisclosure: StaticProviderText?
     public let id, en, zh, brandKey, logoKey: String
+    public let keyVariable: String?
     public let defaultMakers, aliases, historySources, countSources, consentScopes, routeIds, regions: [String]
     public let capabilities: [String: StaticProviderCapability]
 }
@@ -635,7 +636,8 @@ public enum GeneratedProviders {
         "titles": {
           "support": "unsupported"
         }
-      }
+      },
+      "keyVariable": "KIMI_CODE_API_KEY"
     },
     {
       "sessionDisplay": true,
@@ -737,7 +739,8 @@ public enum GeneratedProviders {
           "support": "partial",
           "limitation": "recorded_fields_only"
         }
-      }
+      },
+      "keyVariable": "Z_AI_API_KEY"
     },
     {
       "sessionDisplay": true,
@@ -904,7 +907,8 @@ public enum GeneratedProviders {
           "support": "partial",
           "limitation": "recorded_fields_only"
         }
-      }
+      },
+      "keyVariable": "OPENCODE_API_KEY"
     },
     {
       "sessionDisplay": false,
@@ -1283,7 +1287,8 @@ public enum GeneratedProviders {
         "titles": {
           "support": "unsupported"
         }
-      }
+      },
+      "keyVariable": "MINIMAX_CODING_API_KEY"
     },
     {
       "sessionDisplay": false,
@@ -1356,7 +1361,8 @@ public enum GeneratedProviders {
         "titles": {
           "support": "unsupported"
         }
-      }
+      },
+      "keyVariable": "DEEPSEEK_API_KEY"
     }
   ],
   "scopes": [

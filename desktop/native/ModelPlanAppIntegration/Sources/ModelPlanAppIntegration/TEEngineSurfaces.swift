@@ -17,12 +17,18 @@ import ModelPlanWire
     struct Display {
         let surfaces: WireSurfaces
         let unread: Bool
+        var countsUsed = false
     }
     /// What the rows depend on in the store. A new value asks again; a new delivery also drops the rows.
     private struct Basis: Equatable { let delivery: EngineDeliveryContext; let rows: UInt64? }
     private struct Arrival { let requestID: WireRequestID; let reply: EngineReply<WireSurfaces> }
     /// `hidden` is what the user had hidden when this was asked.
-    private struct Accepted { let surfaces: WireSurfaces; let delivery: EngineDeliveryContext; let hidden: Set<String> }
+    private struct Accepted {
+        let surfaces: WireSurfaces
+        let delivery: EngineDeliveryContext
+        let hidden: Set<String>
+        let countsUsed: Bool
+    }
 
     /// `display` may read differently now.
     var onChange: (() -> Void)?
@@ -87,7 +93,7 @@ import ModelPlanWire
         if !suspended, let delivery = liveDelivery {
             if let accepted, accepted.delivery == delivery {
                 let glance = accepted.surfaces.glanceExpiries?.prefix(appliedExpiries).last?.glance
-                return Display(surfaces: shown(accepted, glance: glance), unread: unread)
+                return Display(surfaces: shown(accepted, glance: glance), unread: unread, countsUsed: accepted.countsUsed)
             }
             return Display(surfaces: failed ? WireOfflineSurfaces.unreadable : WireOfflineSurfaces.loading, unread: unread)
         }
@@ -285,7 +291,8 @@ import ModelPlanWire
             glanceOpening = false
             let surfaces = reply.envelope.data
             clearAnswer()
-            accepted = Accepted(surfaces: surfaces, delivery: delivery, hidden: preferences.subscriptions.hiddenIDs)
+            accepted = Accepted(surfaces: surfaces, delivery: delivery, hidden: preferences.subscriptions.hiddenIDs,
+                                countsUsed: preferences.percentageMode == .used)
             failed = false
             wake(at: surfaces.nextChangeAt)
         } catch {
@@ -333,7 +340,7 @@ import ModelPlanWire
                     let reply = try await self.send(try self.query(preferences, at: instant))
                     guard !Task.isCancelled, self.previewed == at, reply.delivery == delivery, self.liveDelivery == delivery else { return }
                     self.previewedRows = Accepted(surfaces: reply.envelope.data, delivery: delivery,
-                                                  hidden: preferences.subscriptions.hiddenIDs)
+                                                  hidden: preferences.subscriptions.hiddenIDs, countsUsed: preferences.percentageMode == .used)
                     self.previewExpired = false
                     self.onChange?()
                     return

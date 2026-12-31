@@ -40,15 +40,17 @@ type PerfLedger struct {
 	// UsageSessions: the same responses by the log they came from (PerfSession.Key), each counted once.
 	UsageSessions map[string][]SessionResponse `json:"-"`
 	usageScans    *usageScans                  // what the response accounting has read (accounting.go)
-	SchemaVersion int                          `json:"schemaVersion"`
-	Since         time.Time                    `json:"since"` // UTC, when the file was created
-	Hourly        []Hourly                     `json:"hourly,omitempty"`
-	Live          []LiveRecord                 `json:"live,omitempty"`
-	Rows          []PerfRow                    `json:"rows"`
-	Shed          []ShedDay                    `json:"shed,omitempty"`
-	Sessions      []PerfSession                `json:"sessions,omitempty"`
-	Files         map[string]Cursor            `json:"files,omitempty"`
-	Counted       []CountedRequest             `json:"counted,omitempty"` // Claude requests already counted (speed.go)
+	// subagentImports: the imported rows of subagents' usage, apart from the timing rows (WithImported).
+	subagentImports []PerfRow
+	SchemaVersion   int               `json:"schemaVersion"`
+	Since           time.Time         `json:"since"` // UTC, when the file was created
+	Hourly          []Hourly          `json:"hourly,omitempty"`
+	Live            []LiveRecord      `json:"live,omitempty"`
+	Rows            []PerfRow         `json:"rows"`
+	Shed            []ShedDay         `json:"shed,omitempty"`
+	Sessions        []PerfSession     `json:"sessions,omitempty"`
+	Files           map[string]Cursor `json:"files,omitempty"`
+	Counted         []CountedRequest  `json:"counted,omitempty"` // Claude requests already counted (speed.go)
 	// Stores: how far each agent database was read (sqlite.go).
 	Stores map[string]DBCursor `json:"stores,omitempty"`
 

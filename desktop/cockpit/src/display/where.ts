@@ -11,7 +11,7 @@ import { teWhereWords, unconfirmedReason } from '../strings/te/where.js';
 import { PAGE_SIZE, type QuotaRow } from './quota.js';
 import { publishedModelLookup } from './models.js';
 import { sameLocalDay } from './usage.js';
-import { historyWaiting, localCountWindows, providerHistoryNotice, usageModelRows, usageSourceBindings } from './usage-data.js';
+import { historyWaiting, localCountWindows, providerHistoryNotice, usageModelRows, usageSourceBindings, usageSourceName } from './usage-data.js';
 
 const zcodeHistorySource = providerCatalogue.providers.find(provider =>
   provider.consentScopes.some(scope => scope === 'zai.local_history'))?.historySources[0];
@@ -41,7 +41,8 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
   // Q20: after local midnight today's lists are empty at once and say so, until a new delivery brings today's records.
   // Counts follow the same day rule as the records: none without a known day.
   const localCounts = dated && localCountWindows(data, rows, selected, range).length > 0;
-  const noRecords = historyNotice ?? (!currentDay ? words.noToday : localCounts ? words.localUnattributed : words.noSessions);
+  const emptyToday = range === 'today' && (!currentDay || !rows.length && !localCounts);
+  const noRecords = historyNotice ?? (emptyToday ? words.noToday : localCounts ? words.localUnattributed : words.noSessions);
   const usage = dated && history?.coverage === 'local-history' && history.usage?.measure === 'total-tokens' ?
     history.usage[windowKey[range]] : null;
   const admitted = new Set(data?.subscriptions.map(subscription => subscription.subscriptionRef));
@@ -118,7 +119,8 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
     if (row) listedBySubscription.set(row.id, (listedBySubscription.get(row.id) ?? 0) + 1);
     const toolRow = row ?? selected;
     const name = toolRow?.row.name ?? providerCatalogue.providers.find(provider => provider.id === sessionTool(session.source));
-    const tool = (appearance.locale === 'en' ? name?.en : name?.zh) ?? session.source;
+    const tool = toolRow || rows.length ? (appearance.locale === 'en' ? name?.en : name?.zh) ?? session.source :
+      usageSourceName(data, sessionTool(session.source) ?? session.source, appearance.locale);
     const title = appearance.showProjectNames && session.title ? session.title :
       projectName(session.projectKind, session.projectLabel, session.projectState === 'hidden');
     const elapsed = duration(running ? session.firstObservedAt : session.lastObservedAt, running);
@@ -212,8 +214,10 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
   const showsDate = retained && !!usage;
   const summaryCount = group && !sessionCount ? words.zeroConfirmed : otherSessions && !scopedRanking || showsDate && listedSubtotal ?
     words.listedSessionCount.replace('{count}', count(sessionCount)) : count(sessionCount);
+  // Without a subscription or a session there is only a notice: no columns to name and no count to state.
+  const noticeOnly = !rows.length && !listedRows.length;
   // A zero is a record too: none is claimed beside a history notice or a waiting tool, or when the day of the records is unknown.
-  const uncounted = !!historyNotice && !listedRows.length && !projectReadings.length || !usage && range !== 'today' && !counted ||
+  const uncounted = noticeOnly || !!historyNotice && !listedRows.length && !projectReadings.length || !usage && range !== 'today' && !counted ||
     !!waiting && !sessionCount;
   // The first line of the lower area states the page's answer; activity and provenance stand grey at the right edge.
   const conclusion = teRangeNames[appearance.locale][range] + (uncounted ? '' : words.countSeparator + summaryCount +
@@ -223,7 +227,7 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
     sessionList.length && !unconfirmed.some(isRunning) ? words.idle : '';
   const scrollScope = JSON.stringify([range, selected?.id ?? visible.map(row => row.id)]);
   return {
-    range, locale: appearance.locale, deliveredAt, selected, modelNames, listedRows, group, sessionNotice, listClause,
+    range, locale: appearance.locale, deliveredAt, selected, noticeOnly, modelNames, listedRows, group, sessionNotice, listClause,
     permission, projectReadings, otherProjects, partial, unlistedProjects, projectTotal, accountNotice, legacyCapped,
     localCounts, noRecords, historyNotice, activity, showsDate, conclusion, listedSubtotal, currentDay, scrollScope,
     sessionCount, unconfirmedCount, bindingBasis: usage?.bindings ? 'session' : 'current-source',

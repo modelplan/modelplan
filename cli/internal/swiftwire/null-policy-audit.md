@@ -67,6 +67,11 @@ containers and failure ID retain their required-key checks.
 | CockpitPublicationEffort.Cost | coalesced | Null is an unknown published cost, never zero. |
 | CockpitPublicationEffort.Time | coalesced | Null is an unknown published time, never zero. |
 | CockpitPublicationEffort.Provisional | forbidden | Omission means the publication did not mark the effort provisional; explicit null is rejected. |
+| CockpitPublicationModel.LineageID | forbidden | Omission means the publication gives the model no line; the producer never derives one. Explicit null is rejected. |
+| CockpitPublicationModel.LineageStatus | forbidden | Omission means no published status; the producer passes only `current`, `older`, `preview` or `retired`. Explicit null is rejected. |
+| CockpitPublicationModel.DefaultSelected | forbidden | Omission means not published, which is not `false`; explicit null is rejected. |
+| CockpitPublicationModel.EarlierScore | forbidden | Omission means the publication has no earlier score for the model; the producer never synthesizes one. Explicit null is rejected. |
+| CockpitEarlierScore.Effort | coalesced | Null or absent means the publication does not know the effort level; no level is assumed. |
 | CockpitData.Details | coalesced | The cockpit producer omits this field without `cockpitDetailsV1`; absence/null both mean unavailable, never an empty details projection. |
 | CockpitSubscriptionDetails.Credits | coalesced | The admitted producer uses null for unknown credits; generated decoding preserves that as no reading. |
 | CockpitResetCount.Count | coalesced | Null is an unknown count, distinct from zero; required-key validation is separate. |
@@ -186,6 +191,7 @@ containers and failure ID retain their required-key checks.
 | rows.Reason.Class | forbidden | [mapping.go](../rows/mapping.go), `outcomes` (#3313): what the cause asks of the user; absent without `causeFactsV1`. Null is refused. |
 | rows.Failure.Class | forbidden | [causes.go](../rows/causes.go), `explainFailures` (#3313): the class of the account's own cause; absent without `causeFactsV1`. Null is refused. |
 | rows.Failure.Text | forbidden | Same projection (#3313): the sentence of that cause for this tool; absent without `causeFactsV1`. Null is refused. |
+| rows.Failure.Action | forbidden | Same projection (#4196) with the recovery action of this failure. |
 | rows.Failure.NextStep | forbidden | Same projection (#3313): the one thing to do about it; absent without `causeFactsV1`. Null is refused. |
 | rows.Account.QuotaDisplay | forbidden | Same projection (Q2): the account's verdict timeline, never empty; absent only without `quotaDisplayV1`. Null is refused. |
 | rows.Account.WidgetRefill | forbidden | [widget_refill.go](../appserver/widget_refill.go), `widgetRefills.apply` (P2-48): one confirmed refill of the shown window, a one-shot cue keyed by its observation time; absent without `widgetRefillV1` and whenever nothing was confirmed. Null is refused; a malformed cue is dropped and the bar is updated directly. |
@@ -206,6 +212,7 @@ containers and failure ID retain their required-key checks.
 | rows.QuotaWindowDisplay.RunsOutAt | forbidden | Same projection (Q2): present only for a trusted early run-out. |
 | Surfaces.NextChangeAt | forbidden | [surfaces.go](../surfaces/surfaces.go), `Build` (P2-31): the first instant at which any drawn text, mark or lamp changes by the clock; absent when nothing is scheduled. |
 | SurfaceRow.VendorKey | forbidden | Same producer, `base`: absent for a tool without a vendor mark and on "+N" and "add". |
+| SurfaceRow.PlanIsAge | forbidden | Same producer, `glanceRow` (#3639): present when the dense Glance puts a kept reading's age in Plan. Absent on other rows and from older engines. |
 | Surface.RangeDays | forbidden | Same producer, `Build` (#2967): 7 or 30, always present on the Glance; absent on the widget, on the offline rows and from an engine before it, which means seven. |
 | Surface.Columns | forbidden | Same producer, `columns` (#2967): the two column titles of the Glance; absent on the widget, on the offline rows and from an engine before it. |
 | SurfaceRow.Bar | forbidden | Same producer: absent when the row has no percentage (consent, failed, wallet, "+N"). |
@@ -229,6 +236,7 @@ containers and failure ID retain their required-key checks.
 | CockpitUsageSession.TitleOrigin / TokenShares / LastModel / SameMinuteNumber | forbidden | [cockpit_usage.go](../../cmd/modelplan/cockpit_usage.go), engine to client only: omission means an older engine, or nothing to say (labels off, no known model, a session alone in its minute). The row is shown without them. |
 | CockpitTokenShare.Percent | forbidden | Omission means the share is not a stated percent; State says why. |
 | CockpitLastModel.Model / ModelDisplay / Approx / Effort / Fast | forbidden | Omission means not known, not a fallback, not reported and not in fast mode; at least one of Model and ModelDisplay is present. |
+| ReaderKeyResult.SavedGeneration | forbidden | [readerkey.go](../appserver/readerkey.go), engine to client only: omission means the record of the saved key cannot be read (or an engine that does not say), so the app keeps both keys of an unconfirmed save. |
 
 The output DTO implementations are generated together in
 [Generated.swift](../../../clients/swift/ModelPlanWire/Sources/ModelPlanWire/Generated.swift).

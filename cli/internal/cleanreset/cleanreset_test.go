@@ -736,6 +736,18 @@ func TestChosenDataFolderAcceptsItsOwnRecords(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
+		"acknowledged reminders": func(t *testing.T, cache string) {
+			store, err := consent.EnsureStore(consent.Path())
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = quota.UpdateReminderReads(cache, store.Fence(), func([]quota.ReminderRead) []quota.ReminderRead {
+				return []quota.ReminderRead{{Tool: "codex", Ref: "0123456789abcdef", Window: "weekly", Severity: "critical"}}
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		},
 		"the local history of Claude's sessions": func(t *testing.T, cache string) {
 			access := localusage.HistoryAccess{Allowed: true, ProfileRef: strings.Repeat("b", 64), Key: []byte(strings.Repeat("k", 32))}
 			keep := func(_ context.Context, s localusage.ProjectionState, _ localusage.ProjectionBatch) (localusage.ProjectionState, error) {
@@ -769,6 +781,7 @@ func TestChosenDataFolderAcceptsItsOwnRecords(t *testing.T) {
 			for _, other := range []string{
 				"codexbar/VERSION", "codexbar/0.83.0/VERSION.txt", "observed/manual-key-providers.json.bak",
 				"observed/history-claude-other.lock", "observed/history-v1-claude-projection-notes.json",
+				"observed/reminder-reads.json.bak", "observed/reminder-reads.json.flock.bak",
 			} {
 				path := put(t, cache, other)
 				if _, err := New(); !errors.Is(err, ErrForeign) || !exists(path) {

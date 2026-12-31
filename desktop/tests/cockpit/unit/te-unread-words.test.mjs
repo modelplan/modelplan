@@ -15,6 +15,7 @@ const {quotaRowsHTML,conclusions}=await import(compiled+'skins/te/pages/quota.js
 const {subscriptionPanel}=await import(compiled+'skins/te/subscriptions.js');
 const {teCopy,teCountdown}=await import(compiled+'strings/te/common.js');
 const {USER_MUST_ACT,causeWords}=await import('../quota-display-fixture.mjs');
+const {providerCatalogue}=await import('../../../cockpit/.tmp/compiled/generated/providers.js');
 
 const fixture=JSON.parse(readFileSync(new URL('../../shared/reading-places.json',import.meta.url),'utf8'));
 const now=Date.parse(fixture.now),old=Date.parse('2026-12-15T00:30:00Z');
@@ -39,9 +40,9 @@ function scene(...names){
  return {data,rows:quotaRows(data,now,true)};
 }
 const plain=html=>html.replaceAll('&#39;',"'").replaceAll('&amp;', '&');
-function page(seen,locale,{selected,glance=false}={}){
+function page(seen,locale,{selected,glance=false,teCanUpdate=false}={}){
  const local=value=>typeof value==='string'?value:value[locale==='zh-CN'?'zh':'en'];
- const c={model:{data:seen.data,now},appearance:{locale},glance,rows:seen.rows,range:'7d',models:[],tapeOffset:0,showUsed:false,page:0,local,
+ const c={model:{data:seen.data,now},appearance:{locale,teCanUpdate},glance,rows:seen.rows,range:'7d',models:[],tapeOffset:0,showUsed:false,page:0,local,
   text:key=>teCopy[locale][key],shortTime:clock,since:minutes=>teCountdown(locale,minutes),gap:null,note:'',preview:null,holdingDial:false,modelID:'',
   scope:selected?selected.id:'all',engineBusy:false,detected:[],managedSubscriptions:true,root:{dataset:{reduceMotion:'true'}}};
  return {upper:plain(quotaRowsHTML(c,selected,seen.rows,now,true)),lower:plain(conclusions(c,selected,seen.rows,now,false))};
@@ -134,6 +135,32 @@ test('failed-no-valid-reading-must-act: the date of the last good read, and no n
  assert.equal(flat(page({...seen,rows},'en',{selected:rows[0]}).lower),'?|Sign-in expired|The last numbers have expired; sign in to read again|Retry ⏎');
 });
 
+// #4290: the same 401 from a tool read with a key asks for no sign-in, in the hint over expired numbers too.
+test('a rejected key over expired numbers keeps the engine\'s step; only a saved sign-in asks to sign in',()=>{
+ const keyed=providerCatalogue.providers.filter(p=>p.consentScopes.some(scope=>scope.endsWith('.account_usage.api_key'))).map(p=>p.id);
+ assert.ok(keyed.length>=5,keyed.join());
+ const said={text:{en:'Key rejected',zh:'密钥被拒绝'},nextStep:{en:'Check the API key',zh:'请检查 API 密钥'},class:'user_must_act',action:'open_tool'};
+ for(const id of keyed)for(const locale of locales){
+  const seen=scene('read before, http_401'),row=seen.data.projection.rows[0],key=locale==='en'?'en':'zh';
+  Object.assign(row,{id,reason:{code:'http_401',text:said.text,class:said.class},nextStep:{text:said.nextStep,action:said.action}});
+  Object.assign(row.accounts[0].lastFailure,said);
+  const rows=quotaRows(seen.data,now,true),{lower}=page({...seen,rows},locale,{selected:rows[0]});
+  assert.equal(flat(lower),locale==='en'?`?|Key rejected|last ok ${day}|${said.nextStep[key]}|Retry ⏎`:`?|密钥被拒绝|上次成功 ${day}|${said.nextStep[key]}|重试 ⏎`,id);
+  assert.doesNotMatch(lower,/sign[ -]in|登录/i,id);
+  // Without the engine's sentence, the page's own label claims no sign-in either.
+  delete row.accounts[0].lastFailure.text;delete row.reason.text;delete row.reason.class;
+  const bare=quotaRows(seen.data,now,true);
+  assert.doesNotMatch(page({...seen,rows:bare},locale,{selected:bare[0]}).lower,/sign[ -]in|登录/i,id);
+ }
+ // Kimi also has a saved sign-in: the engine's own sentence for it still asks to sign in.
+ for(const locale of locales){
+  const seen=scene('read before, http_401'),row=seen.data.projection.rows[0];
+  row.id='kimi';Object.assign(row.accounts[0].lastFailure,causeWords('kimi','http_401'));
+  const rows=quotaRows(seen.data,now,true);
+  assert.match(page({...seen,rows},locale,{selected:rows[0]}).lower,locale==='en'?/sign in to read again/:/重新登录后会再读/);
+ }
+});
+
 test('failed-without-last-reading and failed-no-information-no-action have no row',()=>{
  for(const name of ['never read, login_expired','never read, network','read before, network','read before, schema_changed'])assert.deepEqual(scene(name).rows,[],name);
 });
@@ -191,11 +218,11 @@ test('a retained account keeps its own class and uses only the matching recovery
  assert.doesNotMatch(lower,/data-act="retry"|Refresh later/);
  row.reason={code:'schema_changed',class:'nothing_to_do',text:{en:'Format changed',zh:'格式变了'}};
  row.nextStep={action:'update_cli',text:{en:'Update ModelPlan',zh:'更新 ModelPlan'}};
- Object.assign(failure,{code:'schema_changed',...causeWords('kiro','schema_changed')});
+ Object.assign(failure,{code:'schema_changed',action:'update_cli',...causeWords('kiro','schema_changed')});
  const [changed]=quotaRows(seen.data,now,true);
  assert.equal(changed.row.nextStep.action,'update_cli');
  const body=page({...seen,rows:[changed]},'en',{selected:changed}).lower;
- assert.match(body,/te-badge">\?/);
+ assert.doesNotMatch(body,/te-badge|te-muted/);
  assert.match(body,/data-act="subscriptions"/);
  assert.doesNotMatch(body,/data-act="retry"/);
 });
@@ -248,5 +275,59 @@ test('every cause the user must act on has its own words, never those of a lost 
   assert.match(lower,/te-badge">\?/,code);
   assert.doesNotMatch(lower,network[locale],code+' '+locale);
   if(own[code])assert.match(lower,own[code][locale],code+' '+locale);
+ }
+});
+
+test('#4196 account recovery is the same with and without a kept reading',()=>{
+ for(const [id,code,action] of [['kiro','schema_changed','update_cli'],['codex','parse_error','update_cli'],['codex','network','refresh'],['gemini','unsupported_client','none']]){
+  for(const kept of [false,true])for(const teCanUpdate of [false,true]){
+   const seen=scene('old reading, network'),row=seen.data.projection.rows[0];
+   row.id=id;
+   const cause=causeWords(id,code);
+   Object.assign(row.accounts[0].lastFailure,{code,...cause});
+   assert.equal(row.accounts[0].lastFailure.action,action);
+   row.reason=kept?{code:'stale_reading',class:'reading'}:{code,class:cause.class,text:cause.text};
+   row.nextStep={action:kept?'refresh':action,text:cause.nextStep};
+   const rows=quotaRows(seen.data,now,true);
+   const selected=kept?rows[0]:{...rows[0],failed:true,stale:false,windows:[],account:undefined};
+   const {lower}=page({...seen,rows},'en',{selected,teCanUpdate});
+   const expected=action==='none'?undefined:action==='refresh'?'retry':teCanUpdate?'update':'subscriptions';
+   if(kept){
+    assert.doesNotMatch(lower,/te-badge|te-muted|te-outline/);
+    assert.equal((lower.match(/<button/g)??[]).length,expected?1:0);
+   }
+   assert.equal(lower.match(/data-primary data-act="([^"]+)"/)?.[1],expected,code+' kept='+kept+' updater='+teCanUpdate);
+  }
+ }
+});
+
+test('#4196 a kept reading from an outdated tool offers one retry after the tool update',()=>{
+ const seen=scene('old reading, network'),row=seen.data.projection.rows[0];
+ row.id='kiro';
+ row.reason={code:'stale_reading',class:'reading'};
+ const cause=causeWords(row.id,'option_rejected');
+ assert.equal(cause.action,'none');
+ Object.assign(row.accounts[0].lastFailure,{code:'option_rejected',...cause});
+ const rows=quotaRows(seen.data,now,true);
+ for(const locale of locales){
+  const {lower}=page({...seen,rows},locale,{selected:rows[0],teCanUpdate:true});
+  assert.ok(lower.includes(cause.nextStep[locale==='en'?'en':'zh']));
+  assert.doesNotMatch(lower,/te-badge|te-muted|te-outline/);
+  assert.equal((lower.match(/<button/g)??[]).length,1);
+  assert.ok(lower.includes('data-act="retry">'+teCopy[locale].retry+'</button>'));
+ }
+});
+
+test('#4196 an older failure uses only its matching row recovery',()=>{
+ const seen=scene('old reading, network'),row=seen.data.projection.rows[0];
+ row.id='kiro';
+ const {class:kind,text,nextStep}=causeWords(row.id,'schema_changed');
+ row.accounts[0].lastFailure={code:'schema_changed',at:row.accounts[0].lastFailure.at,class:kind,text,nextStep};
+ row.nextStep={action:'update_cli',text:nextStep};
+ for(const [code,expected] of [['schema_changed','update'],['stale_reading','retry']]){
+  row.reason={code,class:kind,text};
+  const rows=quotaRows(seen.data,now,true);
+  const {lower}=page({...seen,rows},'en',{selected:rows[0],teCanUpdate:true});
+  assert.match(lower,new RegExp('data-primary data-act="'+expected+'"'));
  }
 });

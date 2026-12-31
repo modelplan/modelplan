@@ -2,6 +2,7 @@
 """Fetch/verify ordinary public release artifacts; never build or patch a subject."""
 import argparse
 import hashlib
+import http.client
 import importlib.util
 import io
 import json
@@ -11,6 +12,7 @@ import platform
 import re
 import shutil
 import tarfile
+import time
 import urllib.error
 import urllib.request
 
@@ -27,6 +29,41 @@ CHECKSUMS_PINS = {
     ('v0.5.47', 'f830589cc613daf16267c692b735c3a240ec4d2e'):
         'd683ae60a7f3030e0f1c34cb1853d2e99420abdec39bfe757e125921dc429591',
 }
+
+
+# Waits before the second and third try (#4275). Only a broken connection or one of these statuses is asked
+# again; a refusal, a size bound or wrong content never is. Tests replace `pause`.
+RETRY_WAITS = (2, 6)
+RETRY_STATUS = frozenset({500, 502, 503, 504})
+BROKEN = (urllib.error.URLError, http.client.IncompleteRead, ConnectionError, TimeoutError)
+pause = time.sleep
+
+
+def times(asked):
+    return f' (asked {asked} time{"" if asked == 1 else "s"})'
+
+
+def ask(request, timeout, size, failure):
+    """Read at most size bytes. An HTTPError leaves with `.asked` set; a broken connection ends as ValueError."""
+    for asked in range(1, len(RETRY_WAITS) + 2):
+        last = asked > len(RETRY_WAITS)
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                data = response.read(size)
+                # A bounded read returns short without an error when the peer closes before Content-Length.
+                unread = getattr(response, 'length', None)
+                if len(data) < size and unread:
+                    raise http.client.IncompleteRead(data, unread)
+                return data
+        except urllib.error.HTTPError as error:  # before BROKEN: it is a URLError too
+            if last or error.code not in RETRY_STATUS:
+                error.asked = asked
+                raise
+            error.close()
+        except BROKEN as error:
+            if last:
+                raise ValueError(f'{failure}: {type(error).__name__}: {error}{times(asked)}') from error
+        pause(RETRY_WAITS[asked - 1])
 
 
 def sha(data):
@@ -100,12 +137,12 @@ def api_json(url):
     if os.environ.get('GITHUB_TOKEN'):
         headers['Authorization'] = 'Bearer ' + os.environ['GITHUB_TOKEN']
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as response:
-            return json.loads(response.read(65536))
+        return json.loads(ask(urllib.request.Request(url, headers=headers), 30, 65536, 'github-api-connection-error'))
     except urllib.error.HTTPError as error:
         # WP2: say whether this was primary exhaustion, a secondary limit or a permission refusal.
         body = error.read(4096) if hasattr(error, 'read') else b''
-        raise ValueError('github-api-http-error: ' + diag.note(error.headers, diag.message_of(body), error.code)) from None
+        raise ValueError('github-api-http-error: ' + diag.note(error.headers, diag.message_of(body), error.code)
+                         + times(error.asked)) from None
 
 
 def resolve_commit(tag):
@@ -123,10 +160,10 @@ def resolve_commit(tag):
 
 def download(tag, name, limit):
     try:
-        with urllib.request.urlopen(BASE + tag + '/' + name, timeout=60) as response:
-            data = response.read(limit + 1)
+        data = ask(BASE + tag + '/' + name, 60, limit + 1, 'release-download-connection-error')
     except urllib.error.HTTPError as error:
-        raise ValueError('release-download-http-error: ' + diag.note(error.headers, '', error.code)) from None
+        raise ValueError('release-download-http-error: ' + diag.note(error.headers, '', error.code)
+                         + times(error.asked)) from None
     if len(data) > limit:
         raise ValueError('release-download-bound')
     return data

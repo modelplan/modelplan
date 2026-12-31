@@ -313,6 +313,14 @@
           "nullPolicy": "forbidden"
         },
         {
+          "field": "action",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "nextStep",
           "omission": true,
           "null": false,
@@ -1417,6 +1425,25 @@
       ]
     },
     {
+      "file": "WireCockpitEarlierScore.json",
+      "type": "WireCockpitEarlierScore",
+      "optional": [
+        {
+          "field": "effort",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        }
+      ],
+      "required": [
+        "version",
+        "asOf",
+        "ability"
+      ]
+    },
+    {
       "file": "WireCockpitEffortComparison.json",
       "type": "WireCockpitEffortComparison",
       "optional": [
@@ -2053,7 +2080,40 @@
     {
       "file": "WireCockpitPublicationModel.json",
       "type": "WireCockpitPublicationModel",
-      "optional": [],
+      "optional": [
+        {
+          "field": "lineageId",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "lineageStatus",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "defaultSelected",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "earlierScore",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "id",
         "name",
@@ -3826,6 +3886,14 @@
           "wrongType": true,
           "strict": false,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "savedGeneration",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -4374,6 +4442,14 @@
         },
         {
           "field": "vendorKey",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "planIsAge",
           "omission": true,
           "null": false,
           "wrongType": false,

@@ -11,7 +11,9 @@ import type { CockpitRange } from '../range.js';
 import { localCountWindows, subscriptionUsageModelRows, usageSourceBindings } from './usage-data.js';
 
 export interface ModelKey {
-  model: Pick<WireCockpitPublicationModel, 'id' | 'name' | 'efforts' | 'recommended'>;
+  // The line and the earlier score are the publication's optional metadata about the model, never part of its ladder.
+  model: Pick<WireCockpitPublicationModel, 'id' | 'name' | 'efforts' | 'recommended' |
+    'lineageId' | 'lineageStatus' | 'defaultSelected' | 'earlierScore'>;
   /** The effort the model ran at last; null when nothing dates one. Only this is ever marked as current. */
   current: string | null;
   /** The comparison baseline, if available. A ladder can have detents without a baseline. */
@@ -166,7 +168,13 @@ export function unusedEffort(key: ModelKey | undefined): string | null {
 export function publishedModelLookup(details: WireCockpitData['details']) {
   const publication = [...details?.publishedModels ?? [], ...details?.publication?.models ?? []];
   // A model with only ranking metadata has no published effort levels.
-  return new Map(publication.map(model => [model.id, model.efforts == null ? { ...model, efforts: [] } : model]));
+  return new Map(publication.map(model => {
+    const efforts = model.efforts ?? [];
+    // A stale recommendation must never reach the keys, dial, native frame or small display.
+    if (efforts.every(level => level.ability === null) && model.recommended)
+      return [model.id, { ...model, efforts, recommended: '' }];
+    return [model.id, model.efforts == null ? { ...model, efforts } : model];
+  }));
 }
 
 export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number, all: boolean, currentDay = true, includeUnused = false, showAllModels = false, compareAll = false): ModelKey[] {
@@ -337,10 +345,10 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
       const position = positions.get(scope.subscriptionRef);
       if (position !== undefined && scope.models) addScope(position, scope.models);
     }
-    const sessions = new Map<string, { model: string; at: number; tokens: number;
-      rangeTokens?: number; position: number }>();
     const observations = [...usage?.sessions ?? [], ...data.details?.recentSessions ?? [], ...data.details?.sessions ?? []];
-    const boundThreads = new Set(observations.filter(session => session.subscriptionRef !== null).map(thread));
+    // Only a history session states the tokens of its range, once per thread. A live or recent session states its total
+    // over all its recorded days (#4078): it lists its model and adds nothing.
+    const boundCounts = new Set(observations.filter(session => session.subscriptionRef !== null && 'tokens' in session).map(thread));
     for (const session of observations) {
       if (!admitted(session)) continue;
       const position = session.subscriptionRef === null ? Infinity : positions.get(session.subscriptionRef);
@@ -349,30 +357,14 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
       // An unbound history total cannot cover a new live model from a ticked tool.
       const liveOnly = position === Infinity && scopedPositions.has(position) && !('tokens' in session);
       if (scopedPositions.has(position) && !liveOnly) continue;
-      const threadID = thread(session);
-      const duplicateBinding = position === Infinity && boundThreads.has(threadID);
-      const { lastObservedAt } = session;
       const model = observedID(session.model, session.modelDisplay);
       if (!model) continue;
-      const at = Date.parse(lastObservedAt);
+      const at = Date.parse(session.lastObservedAt);
       if (!(at >= since && at <= now)) continue;
-      // Older deliveries can name a different model in Where and in live details for the same
-      // thread. Remember both published observations, while the session join below assigns tokens once.
-      addUsage(model, 0, position);
-      if (liveOnly) continue;
-      if (duplicateBinding) continue;
-      const tokens = 'observedTotalTokens' in session ? session.observedTotalTokens : 'totalTokens' in session ? session.totalTokens : undefined;
-      const id = position + ':' + threadID;
-      const previous = sessions.get(id);
-      if (!previous || previous.at <= at) {
-        const same = previous?.model === model ? previous : undefined;
-        // A history session carries range tokens. Prefer that count when the same session also has a live observation.
-        const rangeTokens = 'tokens' in session ? session.tokens.total : same?.rangeTokens;
-        sessions.set(id, { model, at, rangeTokens,
-          tokens: rangeTokens ?? tokens ?? same?.tokens ?? 0, position });
-      }
+      // An unbound history record can name a thread that a bound one already counts.
+      const tokens = 'tokens' in session && !(position === Infinity && boundCounts.has(thread(session))) ? session.tokens.total : 0;
+      addUsage(model, tokens, position);
     }
-    for (const session of sessions.values()) addUsage(session.model, session.tokens, session.position);
     return [...usages].map(([id, use]) => ({ ...fallbackKey(catalog.get(id)!), unlisted: !byID.has(id), ...use })).sort((a, b) =>
       b.tokens - a.tokens || a.position - b.position);
   };

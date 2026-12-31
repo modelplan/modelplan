@@ -329,10 +329,10 @@ import ModelPlanTEWindowLayout
         }
         owner.retryReadings = { [weak application] in application?.refreshRows() }
         owner.feedback = { [weak application, weak owner] in application?.openFeedback(from: owner?.currentPage?.window) }
+        owner.isQuitting = { [weak application] in application?.terminating == true }
         owner.refreshMember = { [weak application] key in application?.refreshFromCockpit(key) }
-        owner.currentSize = { [weak application] in application?.composition.latestSettings?.snapshot.preferences.size }
-        owner.setSize = { [weak application] size in Task { await application?.setWidgetSize(size) } }
-        application.resetCockpitPosition = { [weak owner] in owner?.currentPage?.resetPosition() }
+        owner.canOpenGlance = { [weak application] in application?.canOpenGlanceFromDeck == true }
+        owner.openGlance = { [weak application] in application?.openGlanceFromDeck() }
         // Only an entry with a resource surface opts in. The packaged entry has neither a ring nor a column.
         #if MODELPLAN_TEST_ONLY_SPI
         let installsResources = installsResourcePlugin || verificationResourcePlugin
@@ -448,27 +448,40 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     /// #2624: the app's entry decision for a close the Deck's page asks for (`teDeckAsksToClose`).
     var closesDeck: (() -> Bool)?
     var feedback: (() -> Void)?
+    /// The app began to quit: an answer given after that opens nothing.
+    var isQuitting: () -> Bool = { false }
     var deckTape: ((Date?) -> Void)?
     /// Right-click menu hooks, set by the factory beside `settings`.
-    var setSize: ((SettingsSize) -> Void)?
-    var currentSize: (() -> SettingsSize?)?
+    var canOpenGlance: () -> Bool = { false }
+    var openGlance: (() -> Void)?
     weak var currentPage: CockpitWindowController?
-    private var contextMenu: CockpitContextMenu?
     /// Spec item 2: the app's single system-signal source, read when a page is made (nil keeps the page's own).
     var systemSignals: (() -> CockpitSystemSignalSource?)?
     /// Spec item 4: the app's one Dock/Cmd-Tab presence, shared with Settings.
     weak var presence: PulseDockPresence?
     /// The presence tracks windows weakly; the owner keeps the current page's adapter alive.
     private var presenceWindow: DetachedCockpitPresence?
-    /// The cockpit's own right-click menu: Settings…, Reset Position, Quota Gauges Size, Help.
-    func makeContextMenu(page: CockpitWindowController?) -> NSMenu {
-        let menu = CockpitContextMenu(language: appearance.locale == .en ? .english : .chinese, size: currentSize?(),
-            actions: .init(settings: { [weak self, weak page] in if page?.deckInputOwned != true { self?.settings?() } },
-                           resetPosition: { [weak page] in page?.resetPosition() },
-                           help: { [weak page] in page?.showHelpMap() },
-                           setSize: { [weak self, weak page] in if page?.deckInputOwned != true { self?.setSize?($0) } }))
-        contextMenu = menu
-        return menu.menu
+    func makeContextMenu(page: CockpitWindowController?) -> NSMenu? {
+        guard let page else { return nil }
+        let component = DockSliverMenu(labels: [:], handlers: [:])
+        let menu = component.menu
+        component.retainWithMenu()
+        let surface = SurfaceMenu.deck(moved: page.isAwayFromMark)
+        var actions: [SurfaceMenu.Key: () -> Void] = [
+            .putBack: { [weak page] in page?.resetPosition() },
+            .close: { [weak page] in page?.requestClose() },
+            .settings: { [weak self, weak page] in
+                if page?.deckInputOwned == false { self?.settings?() }
+            },
+            .help: { [weak page] in page?.showHelpMap() }
+        ]
+        if canOpenGlance() {
+            actions[.openGlance] = { [weak self, weak page] in
+                if page?.deckInputOwned == false { self?.openGlance?() }
+            }
+        }
+        component.replace(with: surface.items(language: appearance.locale == .en ? .english : .chinese, actions: actions))
+        return menu
     }
     /// The one way a cockpit website link leaves the app; tests read the URL instead of a browser.
     var openWebsite: @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }
@@ -812,7 +825,9 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             engineState: { [weak self] in self?.owner.coordinator?.diagnosticState ?? "no-coordinator" },
             reopen: { [weak self] in self?.owner.coordinator?.open() },
             invalidateBundle: { [weak self] in self?.owner.verifiedBundle = nil },
-            presentNotice: { [weak self] notice, foreground in self?.presentNotice(notice, initiatedInForeground: foreground) }
+            presentNotice: { [weak self] notice, foreground in self?.presentNotice(notice, initiatedInForeground: foreground) },
+            isClosing: { [weak self] in self?.owner.coordinator?.isClosing == true },
+            userClosed: { [weak self] in self?.attempt += 1 }
         ), noticeGrace: noticeGrace, slowDeadline: slowDeadline, now: now, schedule: schedule)
     var budget: CockpitRebuildBudget { recovery.budget }
 
@@ -833,11 +848,13 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         owner.coordinator?.onOpened = { [weak self] in
             self?.pageOpened = true
             self?.recovery.didOpenPage()
+            self?.deckWasShown()
             onOpened?()
         }
         let onRenderVerified = owner.coordinator?.onRenderVerified
         owner.coordinator?.onRenderVerified = { [weak self] in
             self?.recovery.didVerifyRender()
+            if self?.pageOpened == true { self?.deckWasShown() }
             onRenderVerified?()
         }
         owner.coordinator?.onNothingAllowed = { [weak self] in self?.recovery.didAnswerNothingAllowed() }
@@ -938,6 +955,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     func show() { show(fromStatusItem: false) }
     func show(fromStatusItem: Bool) {
         wantsVisible=true
+        attempt += 1
         recovery.beginOpen()
         DiagnosticsLog.shared.info("cockpit", "open requested source=\(fromStatusItem ? "status-item" : "other") pending=\(showTask != nil)")
         // D695: the click that asks for the Deck may have started its close as an outside press. Take that close back in
@@ -981,6 +999,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     /// The page closes through its normal transition; an open still waiting for its page is just cancelled.
     func requestClose() {
         DiagnosticsLog.shared.info("cockpit", "close requested pageOpened=\(pageOpened)")
+        attempt += 1
         recovery.cancelPresentation()
         showTask?.cancel(); showTask = nil; glanceEntry = nil
         if pageOpened { owner.coordinator?.requestClose() } else { hide() }
@@ -989,6 +1008,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     func hide() {
         if wantsVisible || pageOpened { DiagnosticsLog.shared.info("cockpit", "closed pageOpened=\(pageOpened) rebuilding=\(recovery.rebuilding)") }
         wantsVisible = false; glanceEntry = nil
+        attempt += 1
         owner.deckTape?(nil)
         recovery.cancelPresentation()
         onShowingChanged?()
@@ -998,26 +1018,52 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         pageOpened = false
         fallback?.hide()
     }
+    /// A notice with the moment it was raised in. It is dropped only when the Deck was closed or opened anew after that
+    /// (the user, sleep, lock, quitting), or, for one about the Deck, when a page opened or was drawn after that. Not by
+    /// `wantsVisible`: the close that a failure makes clears that too, and its notice is still to come.
+    private struct RaisedNotice: Equatable {
+        let notice: CockpitUnavailableNotice
+        let attempt: Int
+        let page: Int
+    }
+    private var attempt = 0, pagesShown = 0
+    /// One notice at a time: the recovery timers go on while it is open. The same one again says nothing new; another
+    /// one, such as a bundle that needs repair, follows the answer.
+    private var openNotice: RaisedNotice?
+    private var nextNotice: RaisedNotice?
+    private var openAlert: NSAlert?
+    /// A page opened or was drawn: a notice that says the Deck can't open is no longer true, on screen or still to come.
+    /// The History notice is about something else and stays.
+    private func deckWasShown() {
+        pagesShown += 1
+        if nextNotice?.notice.history == false { nextNotice = nil }
+        if openNotice?.notice.history == false, let openAlert { AppDialog.withdraw(openAlert) }
+    }
     private func presentNotice(_ notice: CockpitUnavailableNotice, initiatedInForeground: Bool) {
+        guard initiatedInForeground else { return }
         // An injected notice sink (tests, verification) gets it at once, so its order against the recovery timers is exact.
-        if let requestNotice { if initiatedInForeground { requestNotice(notice) }; return }
+        if let requestNotice { requestNotice(notice); return }
+        present(RaisedNotice(notice: notice, attempt: attempt, page: notice.history ? 0 : pagesShown))
+    }
+    private func stillTrue(_ raised: RaisedNotice) -> Bool {
+        !owner.isQuitting() && raised.attempt == attempt && (raised.notice.history || raised.page == pagesShown)
+    }
+    private func present(_ raised: RaisedNotice) {
+        if let openNotice { if raised != openNotice { nextNotice = raised }; return }
+        openNotice = raised
         Task { @MainActor [weak self] in
-            guard let self,initiatedInForeground else { return }
-            let english=await owner.settingsStore.snapshot().preferences.language == .english
-            let alert = NSAlert()
-            alert.icon = NSApplication.shared.applicationIconImage
-            if !notice.history {
-                alert.messageText = english ? "The Deck can’t open right now" : "完整面板暂时打不开"
-                alert.informativeText = notice.fullPanelMessage(english: english)
-                alert.addButton(withTitle: english ? "OK" : "好")
-                if let feedback = owner.feedback {
-                    alert.addButton(withTitle: FeedbackCopy.menuItem.value(english ? .english : .chinese))
-                    if AppDialog.run(alert) == .alertSecondButtonReturn { feedback() }
-                } else {
-                    AppDialog.run(alert)
-                }
-                return
-            }
+            guard let self else { return }
+            await ask(raised)
+            openNotice = nil
+            if let next = nextNotice { nextNotice = nil; present(next) }
+        }
+    }
+    private func ask(_ raised: RaisedNotice) async {
+        let notice = raised.notice
+        let english=await owner.settingsStore.snapshot().preferences.language == .english
+        let alert = NSAlert()
+        alert.icon = NSApplication.shared.applicationIconImage
+        if notice.history {
             alert.messageText = english ? "History unavailable" : "历史暂不可用"
             alert.informativeText = english
                 ? "History is unavailable in this candidate. Open Settings to check connected tools."
@@ -1029,14 +1075,25 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
                 case .cancel:alert.addButton(withTitle:english ? "Cancel" : "取消")
                 }
             }
-            switch AppDialog.run(alert) {
-            case .alertFirstButtonReturn:owner.settings?()
-            case .alertSecondButtonReturn:
-                if fallback == nil { fallback=EngineRowsConsole(composition:composition) };fallback?.show()
-            default:
-                // Cancel also cancels the open still waiting for the engine context, so the cockpit cannot appear uninvited later.
-                hide()
-            }
+        } else {
+            alert.messageText = english ? "The Deck can’t open right now" : "完整面板暂时打不开"
+            alert.informativeText = notice.fullPanelMessage(english: english)
+            alert.addButton(withTitle: english ? "OK" : "好")
+            if owner.feedback != nil { alert.addButton(withTitle: FeedbackCopy.menuItem.value(english ? .english : .chinese)) }
+        }
+        openAlert = alert
+        let answer = await AppDialog.response(to: alert, for: nil, ifStill: { [weak self] in self?.stillTrue(raised) == true })
+        openAlert = nil
+        // The app began to quit while the question was open: no answer opens anything now.
+        guard !owner.isQuitting() else { return }
+        switch (notice.history, answer) {
+        case (false, .alertSecondButtonReturn): owner.feedback?()
+        case (true, .alertFirstButtonReturn): owner.settings?()
+        case (true, .alertSecondButtonReturn):
+            if fallback == nil { fallback=EngineRowsConsole(composition:composition) };fallback?.show()
+        // Cancel also cancels the open still waiting for the engine context, so the cockpit cannot appear uninvited later.
+        case (true, .alertThirdButtonReturn): hide()
+        default: break // OK, or a notice that was dropped or withdrawn: nobody pressed Cancel, so the Deck stays as it is
         }
     }
 }

@@ -76,6 +76,11 @@ func TaskStart(a *quota.Account, r quota.Report, d *digest.Digest, now time.Time
 	}
 	eff, plan := Link(a, r, d)
 	a = &eff
+	// Spend needs a fresh reading of the window that decides it too (#4078). With an old or kept
+	// account reading the verdict stays as the windows give it.
+	if w := deciding(a); a.Headroom == "spend" && a.ReadingFreshAt(now) && (w == nil || !freshForSurplus(a, w, now)) {
+		a.Headroom = "unknown"
+	}
 	b := &Brief{Harness: hn, Headroom: a.Headroom, Publication: d.PublicationID, PublishedAt: d.PublishedAt, Plan: plan}
 	if plan != nil {
 		b.PlanRates = plan.Rates(hn, now)

@@ -129,14 +129,8 @@
         "WP15WidgetCardStateTests",
         "WidgetStateTableTests"
       ],
-      "ownerGui": [
-        "D41KeychainJourneyTests",
-        "DockAccessibilityFrameTests"
-      ],
-      "ownerGuiReasons": {
-        "D41KeychainJourneyTests": "signature, Keychain or a system permission of the signed app",
-        "DockAccessibilityFrameTests": "signature, Keychain or a system permission of the signed app"
-      },
+      "ownerGui": [],
+      "ownerGuiReasons": {},
       "allowedSkips": {
         "DesignCapture3048/testHostedDesignCapture3048CardSlide": {
           "leg": "gui",

@@ -38,9 +38,18 @@ test("only shipped Swift is scanned", () => {
   assert.ok(!modalScanned("scripts/dialog-policy.mjs"));
 });
 
+const shipped = () => execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 64 << 20 })
+  .split("\0").filter(modalScanned);
+
+// #4053: AppDialog.run inside a main-actor job stops the app's other work until the answer. Only the question before the
+// run loop has no other way; a question the app opens by itself awaits AppDialog.response.
+test("a question the app opens by itself does not stop the app", () => {
+  const blocking = shipped().filter((p) => /\bAppDialog\.run\b/.test(readFileSync(root + p, "utf8")));
+  assert.deepEqual(blocking, [APP + "PreferencesBootstrap.swift"]);
+});
+
 test("the tree has no bare runModal()", () => {
-  const paths = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 64 << 20 })
-    .split("\0").filter(modalScanned);
+  const paths = shipped();
   assert.ok(paths.length > 100, "the Swift sources are found");
   for (const path of MODAL_FILES) assert.ok(paths.includes(path), `${path} is listed but gone: take it off the list`);
   assert.deepEqual(bareModalCalls(paths.map((p) => [p, readFileSync(root + p, "utf8")])), []);

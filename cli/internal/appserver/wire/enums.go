@@ -41,6 +41,9 @@ const (
 	// OutcomeTemporarilyUnavailable: macOS named a passing state of the credential store itself, not a
 	// refusal, a missing item or an unknown failure. Sent only after credentialRecoveryV1 is negotiated.
 	OutcomeTemporarilyUnavailable CredentialOutcome = "temporarily_unavailable"
+	// OutcomeSaveUnconfirmed: the app holds two pasted keys of one provider and cannot tell which of them the
+	// engine recorded, so it gives neither. Sent only for a pasted key, after keySaveUnconfirmedV1 is negotiated.
+	OutcomeSaveUnconfirmed CredentialOutcome = "save_unconfirmed"
 )
 
 type HealthState string
