@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import ModelPlanShellInterface
+import ModelPlanTEShell
 import QuartzCore
 import ScreenCaptureKit
+import WebKit
 import XCTest
 @testable import ModelPlanAppIntegration
 @testable import ModelPlanCockpitWeb
@@ -97,7 +99,43 @@ import XCTest
                 for sample in samples { frames.append(await sample.value) }
             }
         }
+        frames += try await capturesBeforeThePage(output)
         let data = try JSONSerialization.data(withJSONObject: frames, options: [.prettyPrinted, .sortedKeys])
         try data.write(to: output.appendingPathComponent("frames.json"), options: .atomic)
+    }
+    /// #4268: the Deck as it stands until the page's first frame. The app keeps the page's view hidden that long, so an
+    /// empty hidden one takes its place here and no page can answer before the picture.
+    private func capturesBeforeThePage(_ output: URL) async throws -> [[String: Any]] {
+        var pictures: [[String: Any]] = []
+        for dark in [false, true] {
+            for locale in [CockpitAppearance.Locale.en, .zhCN] {
+                let deck = try NativeDeckMount(appearance: .init(theme: dark ? .night : .day, locale: locale, profile: .full,
+                    reduceMotion: true, size: .percent100, skin: dark ? .teBlack : .teSilver))
+                let window = NSWindow(contentRect: deck.surfaceBounds, styleMask: [.borderless], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.isOpaque = false
+                window.backgroundColor = .clear
+                defer { window.close() }
+                let web = WKWebView()
+                web.isHidden = true
+                deck.install(web, in: try XCTUnwrap(window.contentView))
+                window.center()
+                window.makeKeyAndOrderFront(nil)
+                deck.place(in: deck.surfaceBounds, scale: 1)
+                let end = ContinuousClock.now.advanced(by: .seconds(5))
+                while deck.metal.drawCount == 0 || !window.occlusionState.contains(.visible), ContinuousClock.now < end {
+                    try await Task.sleep(for: .milliseconds(30))
+                }
+                XCTAssertGreaterThan(deck.metal.drawCount, 0)
+                try await Task.sleep(for: .milliseconds(300))
+                let image = try await captureSingleWindow(window, scale: 2)
+                XCTAssertNil(deck.lastFrame)
+                let file = "names-\(dark ? "black" : "silver")-\(locale.rawValue).png"
+                let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+                try png.write(to: output.appendingPathComponent(file), options: .atomic)
+                pictures.append(["file": file, "beforeFirstFrame": true, "saved": true])
+            }
+        }
+        return pictures
     }
 }

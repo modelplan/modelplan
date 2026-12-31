@@ -385,7 +385,7 @@ func TestAccountingImportMigrationAndRemoval(t *testing.T) {
 		t.Fatalf("usage import missing: %+v", windows)
 	}
 	imp, _ := LoadImported(f.cache)
-	if imp.Coverage["codex"].AccountingVersion != 1 {
+	if imp.Coverage["codex"].AccountingVersion != importAccounting {
 		t.Fatal("old imports will not be migrated once")
 	}
 	if err := RemoveImportedUnder(f.cache, *a); err != nil {

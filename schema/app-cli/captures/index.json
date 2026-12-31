@@ -313,6 +313,14 @@
           "nullPolicy": "forbidden"
         },
         {
+          "field": "action",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "nextStep",
           "omission": true,
           "null": false,
@@ -4277,6 +4285,14 @@
         },
         {
           "field": "vendorKey",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "planIsAge",
           "omission": true,
           "null": false,
           "wrongType": false,

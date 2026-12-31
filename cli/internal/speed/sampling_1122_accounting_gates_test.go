@@ -17,7 +17,7 @@ func TestAuditStoppedToolPreserved(t *testing.T) {
 	seedPerf(t, cache, t0.Add(-time.Hour))
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	writeLines(t, path, sampling1122Line(t0.Format(time.RFC3339), "kept", 100))
-	if err := observeAccounting(cache, "claude-code", []string{path}, t0); err != nil {
+	if err := observeAccounting(cache, "claude-code", "", []string{path}, t0); err != nil {
 		t.Fatal(err)
 	}
 	grant := consent.Grant{RequestID: "stop-claude", ExpectStoreEpoch: consent.Capture().State().StoreEpoch,
@@ -30,7 +30,7 @@ func TestAuditStoppedToolPreserved(t *testing.T) {
 	}
 	rollout := filepath.Join(t.TempDir(), "rollout-a.jsonl")
 	writeLines(t, rollout, cxTurnLines(0, high, 90, req{600, 10, 2})...)
-	if err := observeAccounting(cache, "codex", []string{rollout}, t0.Add(time.Hour)); err != nil {
+	if err := observeAccounting(cache, "codex", "", []string{rollout}, t0.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	l, _ := loadAccounting(cache)
@@ -56,7 +56,7 @@ func TestAuditAccountingRetry(t *testing.T) {
 	}
 	t.Cleanup(func() { importOpen = os.Open })
 	importOpen = func(string) (*os.File, error) { return nil, os.ErrPermission }
-	if err := observeAccounting(cache, "claude-code", []string{path}, t0); err == nil {
+	if err := observeAccounting(cache, "claude-code", "", []string{path}, t0); err == nil {
 		t.Error("failed log read reported success to the memo")
 	}
 	importOpen = os.Open

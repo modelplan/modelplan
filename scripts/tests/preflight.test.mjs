@@ -218,7 +218,7 @@ test("#4011: each copy root selects the test in preflight and in the PR checks s
   for (const [file, expected] of [
     ["cli/internal/surfaces/surfaces.go", [copyTest]],
     ["desktop/tests/shared/states/glance.json", [copyTest]],
-    ["cli/internal/surfaces-old/words.go", []],
+    ["cli-old/internal/surfaces/words.go", []],
   ]) {
     assert.deepEqual(scriptRuns([file], scripts, workflow), expected, file);
     // Supply a single-path Git diff to the shipped shell step and trace its test command.

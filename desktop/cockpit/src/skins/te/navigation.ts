@@ -4,6 +4,9 @@ import { keepTape, resetTape } from './tape-input.js';
 import type { TEKey } from './input.js';
 import { tePageNames } from '../../strings/te/common.js';
 
+/** What of the chart takes the keys: a model's point, or a level of the lit model that the knob can choose. */
+export const chartControl = ':is([data-role=te-model-point], [data-level][data-act])';
+
 const scrollingList = (c: TE) => c.top.querySelector<HTMLElement>('.te-where-sessions, [data-role=quota-home-window-scroll]');
 const rowID = (row: HTMLElement) => row.dataset.lead ?? row.dataset.session ?? row.dataset.readingRow;
 const rows = (c: TE) => [...c.screen.querySelectorAll<HTMLElement>('[data-lead], .te-where-session[data-session], [data-reading-row]')]
@@ -28,15 +31,14 @@ function focusPick(c: TE, list: HTMLButtonElement[], next: HTMLButtonElement) {
   next.scrollIntoView({ block: 'nearest' });
 }
 
-/** The key that leads to a permission in Settings: the history permission beside the chart, or the one a managed consent names. */
+/** Page actions that need a Tab stop of their own mark it in the glass markup. */
 const settingsOffer = (c: TE) => c.alerts ? null :
-  c.top.querySelector<HTMLButtonElement>('.te-focused-consent [data-act=subscriptions]:not(:disabled)') ??
-  (c.managedSubscriptions ? c.lower.querySelector<HTMLButtonElement>('[data-role=consent-title] ~ [data-act=subscriptions]:not(:disabled)') : null);
+  c.screen.querySelector<HTMLButtonElement>('button[data-glass-stop]:not(:disabled)');
 
 /** Inside the native shell Tab steps through the chart, the permission key and the open "More models" list before it leaves the glass. */
 export function glassTab(c: TE, target: Element | null, reverse: boolean) {
   const list = picks(c), pick = list.find(item => item === target) ?? list.find(item => item.tabIndex === 0) ?? list[0];
-  const point = c.top.querySelector<SVGElement>('[data-role=te-model-point][tabindex="0"]');
+  const point = c.top.querySelector<SVGElement>(`${chartControl}[tabindex="0"]`);
   const offer = settingsOffer(c);
   const stops = [point, offer, pick].filter(stop => !!stop);
   const at = stops.findIndex(stop => stop === target);
@@ -106,7 +108,7 @@ export function rowKey(c: TE, event: TEKey, target: Element) {
     if (!event.repeat) back(c);
     return true;
   }
-  if (target.closest('[data-role=te-dial],[data-role=te-detent-key], [data-role=te-model-point]')) return false;
+  if (target.closest(`[data-role=te-dial],[data-role=te-detent-key], ${chartControl}`)) return false;
   const models = picks(c), at = models.findIndex(item => item === target);
   if (at >= 0 || models.length && target === c.screen) {
     const move: Record<string, number> = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1, Home: -Infinity, End: Infinity };
@@ -116,7 +118,7 @@ export function rowKey(c: TE, event: TEKey, target: Element) {
     }
   }
   if (target === c.screen && !c.alerts && c.screenPage === 3 && ['ArrowDown', 'Home'].includes(event.key)) {
-    const point = c.top.querySelector<SVGElement>('[data-role=te-model-point][tabindex="0"]');
+    const point = c.top.querySelector<SVGElement>(`${chartControl}[tabindex="0"]`);
     if (point) {
       c.root.dataset.kbdNav = '';
       point.focus();
@@ -205,7 +207,9 @@ function nameActions(c: TE) {
 export function paintNavigation(c: TE, focused: boolean) {
   nameActions(c);
   // Alerts takes the chart's Tab stop and leaves a mark on it, for the drawing may still stand when Alerts closes.
-  const point = c.top.querySelector<SVGElement>('[data-role=te-model-point][tabindex="0"], [data-role=te-model-point][data-stop]');
+  // A chart of one model's levels draws no point of another model: its stop is on the first level.
+  const point = c.top.querySelector<SVGElement>(`${chartControl}[tabindex="0"], ${chartControl}[data-stop]`) ??
+    c.top.querySelector<SVGElement>('[data-level][data-act]');
   point?.toggleAttribute('data-stop', c.alerts);
   const chart = c.alerts ? null : point;
   chart?.setAttribute('tabindex', '0');
