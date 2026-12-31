@@ -96,7 +96,8 @@ public final class TEShellAnimator {
     return 1 - 0.65 * breathCurve.value(progress)
   }
 
-  private let clock: TEControlClock
+  // The live-window capture steps the same animator with a manual clock.
+  var clock: TEControlClock
   /// Unix time, so the Deck, Glance and widget lamps share one phase.
   private let wallSeconds: () -> Double
   private var breathing: Set<String> = []
@@ -257,7 +258,7 @@ public final class TEShellAnimator {
     var depth = pressed.mapValues { _ in 1.0 }
     for (id, stroke) in strokes {
       let value = stroke.depth(at: nowMs)
-      if id != TEKeyTravel.pilot || value > 0 { depth[id] = value }
+      depth[id] = id == TEKeyTravel.pilot && value == 0 ? nil : value
     }
     let frame = Frame(lamps: sampleLamps(at: nowMs), pressDepth: depth,
                       knobAngle: knobAngle, leverPosition: leverPosition, focus: focus,

@@ -21,6 +21,8 @@ final class TEShellDynamicRenderTests: XCTestCase {
       for scale in [1.0, 2.0] {
         let before = prints
         let rest = try renderer.render(scene, dpr: scale, layout: layout)
+        _ = try renderer.render(scene, dpr: scale, layout: layout, lamp: .init(left: 440, up: 560))
+        XCTAssertEqual(prints, before, "even a moving lamp needs no cap at rest")
         let clock = TEManualClock()
         let animator = TEShellAnimator(clock: clock)
         animator.setControls(pressed: [TEKeyTravel.pilot: .light], knobAngle: nil, leverPosition: nil, focus: nil)
@@ -38,6 +40,39 @@ final class TEShellDynamicRenderTests: XCTestCase {
         let released = try renderer.render(scene, dpr: scale, frame: XCTUnwrap(animator.nextFrame()), layout: layout)
         XCTAssertTrue(rest.rgba == released.rgba)
         XCTAssertEqual(prints, before + 1)
+      }
+    }
+  }
+
+  func testUsageSeamMatchesRestAtTheStartOfTravel() throws {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device on this runner") }
+    let renderer = try TEShellRenderer(device: device)
+    let layout = try deck()
+    for theme in TEShellScene.themes {
+      let scene = try TEShellScene.bundled(theme)
+      for scale in [1.0, 2.0] {
+        let clock = TEManualClock()
+        let animator = TEShellAnimator(clock: clock)
+        let rest = try renderer.render(scene, dpr: scale, layout: layout)
+        animator.setControls(pressed: [TEKeyTravel.pilot: .light], knobAngle: nil, leverPosition: nil, focus: nil)
+        clock.advance(0.001)
+        let frame = try XCTUnwrap(animator.nextFrame())
+        XCTAssertGreaterThan(try XCTUnwrap(frame.pressDepth[TEKeyTravel.pilot]), 0)
+        let moving = try renderer.render(scene, dpr: scale, frame: frame, layout: layout)
+        let key = try XCTUnwrap(layout.parts.first { $0.id == TEKeyTravel.pilot }).rect
+        let origin = try XCTUnwrap(scene.uniforms["uOrigin"])
+        let left = Int((origin[0] + key.x) * scale), top = Int((origin[1] + key.y) * scale)
+        let width = Int(key.w * scale), height = Int(key.h * scale), margin = Int(6 * scale)
+        var largest = 0
+        for y in -margin..<(height + margin) {
+          for x in -margin..<(width + margin) where x < 0 || x >= width || y < 0 || y >= height {
+            let offset = ((top + y) * rest.width + left + x) * 4
+            for channel in offset..<(offset + 3) {
+              largest = max(largest, abs(Int(rest.rgba[channel]) - Int(moving.rgba[channel])))
+            }
+          }
+        }
+        XCTAssertLessThanOrEqual(largest, 1, "\(theme) at \(scale)x, including the lip and seam")
       }
     }
   }

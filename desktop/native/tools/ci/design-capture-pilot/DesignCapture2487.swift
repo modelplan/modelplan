@@ -86,6 +86,7 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture2487Alerts() async throws { try await edgeCaptures("alerts") }
     func testHostedDesignCapture4210Alerts() async throws { try await edgeCaptures("half-read") }
     func testHostedDesignCapture2487Deck() async throws { try await edgeCaptures("deck") }
+    func testHostedDesignCaptureDeckKeyPress() async throws { try await edgeCaptures("key-press") }
     func testHostedDesignCapture4207Range() async throws { try await edgeCaptures("range") }
     func testHostedDesignCapture3857MonthStrip() async throws { try await edgeCaptures("month-strip") }
     func testHostedDesignCapture4319ModelKeys() async throws { try await edgeCaptures("model-keys") }
@@ -703,7 +704,7 @@ extension G1SettingsJourneys {
         let clock = ISO8601DateFormatter().string(from: area == "unsubscribed-counts" ? localNoon : now)
         let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread", "deck-half-read": "alerts-half-read",
                      "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed",
-                     "deck-light": "deck", "range": "deck",
+                     "deck-light": "deck", "range": "deck", "key-press": "deck",
                      "unsubscribed-counts": "local-counts-unsubscribed",
                      "keys-no-history-all": "keys-no-history", "keys-no-history-one": "keys-no-history"][area] ?? area
         let quota = area.hasPrefix("kiro-") || area.hasPrefix("parse-") || area == "retired-kept" || area == "option-rejected-kept"
@@ -728,7 +729,7 @@ extension G1SettingsJourneys {
         let owner = CockpitConsoleOwner(bundle: root, settingsStore: app.settingsHost.application.editor.store)
         owner.verifiedBundle = bundle
         owner.appearance = .init(theme: dark ? .night : .day, locale: locale == "en-US" ? .en : .zhCN,
-                                 profile: .full, reduceMotion: true, showUsedPercent: area == "quota-counted-used",
+                                 profile: .full, reduceMotion: area != "key-press", showUsedPercent: area == "quota-counted-used",
                                  size: .percent100, skin: dark ? .teBlack : .teSilver,
                                  teCanUpdate: app.updateService != nil)
         owner.hasSubscriptions = { true }
@@ -1199,6 +1200,70 @@ extension G1SettingsJourneys {
                 reduceMotion: true, size: .percent100, skin: appearance.skin, teContrast: true))
             XCTAssertTrue(mount.metal.increaseContrast)
             try await photograph("contrast")
+        case "key-press":
+            let key = try XCTUnwrap(mount.input.parts[TEKeyTravel.pilot])
+            let point = CGPoint(x: key.bounds.midX, y: key.bounds.midY)
+            let shell = mount.metal
+            let send = try XCTUnwrap(mount.onInput)
+            let systemClock = shell.animator.clock
+            defer {
+                mount.onInput = send
+                shell.animator.clock = systemClock
+            }
+            try await waitDOM("!!document.querySelector('[data-role=te-screen] [data-role=quota-value]')")
+            for page in ["quota", "usage"] {
+                try await g1Wait("Usage ready on \(page)") { mount.input.canUse(key) && !deck.engineBusy }
+                let lamp = page == "quota" ? "off" : "orange"
+                let label = locale == "en-US" ? "Usage" : "用量"
+                let legend = try XCTUnwrap(mount.controls.legends.first { $0.partId == key.id })
+                XCTAssertEqual(legend.text, label)
+                XCTAssertEqual(legend.icon, "usage")
+                var rest = try await image("usage-rest-\(page)", scale: 2)
+                rest["usageLamp"] = mount.lastFrame?.lamps.first { $0.partId == key.id + "-lamp" }?.state.rawValue
+                rest["keyDepth"] = shell.presentation?.keyDepth
+                images.append(rest)
+                let clock = TEManualClock(startMs: systemClock.nowMs)
+                shell.animator.clock = clock
+                // The page key commits on down. Hold delivery to the page for this
+                // sequence so its lamp cannot change before the window is photographed.
+                var commit: (() -> Void)?
+                mount.onInput = { event in
+                    if case .commit = event.event { commit = { send(event) } }
+                    else { send(event) }
+                }
+                func photograph(_ state: String, after ms: Double, depth: Double) async throws {
+                    let before = shell.presentation?.time ?? 0
+                    clock.advance(ms)
+                    shell.sampleFrame()
+                    try await g1Wait("Usage \(state) presented on \(page)") {
+                        guard let shown = shell.presentation else { return false }
+                        return shown.time > before && abs(shown.keyDepth - depth) < 0.000001
+                    }
+                    let current = mount.lastFrame?.lamps.first { $0.partId == key.id + "-lamp" }
+                    XCTAssertEqual(current?.state.rawValue, lamp)
+                    var shot = try await capture.capture(window, scenario: "usage-\(state)-\(page)-\(suffix)",
+                                                         locale: locale, scale: 2, activate: false)
+                    shot["teFinish"] = rest["teFinish"]
+                    shot["keyDepth"] = shell.presentation?.keyDepth
+                    shot["usageLamp"] = current?.state.rawValue
+                    images.append(shot)
+                }
+                mount.input.begin(key, at: point)
+                XCTAssertEqual(mount.input.keys.heldControl, key.id)
+                try await photograph("half-down", after: 29, depth: 0.5)
+                try await photograph("held", after: 29, depth: 1)
+                mount.input.end(key, at: point)
+                try await photograph("half-up", after: 25, depth: 0.3247183)
+                try await photograph("released", after: 21, depth: 0)
+                shell.animator.clock = systemClock
+                mount.onInput = send
+                let deliver = try XCTUnwrap(commit)
+                deliver()
+                try await waitDOM("!!document.querySelector('[data-role=te-usage-rows]')")
+                try await g1Wait("Usage lit") {
+                    mount.lastFrame?.lamps.first { $0.partId == key.id + "-lamp" }?.state == .orange
+                }
+            }
         case "deck":
             let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))
             let screen = "document.querySelector('[data-role=te-screen]')"

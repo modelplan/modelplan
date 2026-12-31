@@ -362,7 +362,7 @@ private final class KeyRecording: NSObject, SCStreamOutput {
     func timestamps() -> [Double] { queue.sync { times } }
 }
 
-private func cpuTicks(_ pid: pid_t) -> UInt64 {
+private func cpuNanoseconds(_ pid: pid_t) -> UInt64 {
     var usage = rusage_info_v4()
     let status = withUnsafeMutablePointer(to: &usage) {
         $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
@@ -423,11 +423,9 @@ private func cpuTicks(_ pid: pid_t) -> UInt64 {
     }
     try await stream.stopCapture()
     try await Task.sleep(for: .seconds(1))
-    let start = now(), cpu = cpuTicks(pid)
+    let start = now(), cpu = cpuNanoseconds(pid)
     try await Task.sleep(for: .seconds(5))
-    var timebase = mach_timebase_info_data_t()
-    mach_timebase_info(&timebase)
-    let cpuSeconds = Double(cpuTicks(pid) - cpu) * Double(timebase.numer) / Double(timebase.denom) / 1e9
+    let cpuSeconds = Double(cpuNanoseconds(pid) - cpu) / 1e9
     emit(["clicks": clicks, "frames": recording.timestamps(), "idleCPUSeconds": cpuSeconds,
           "idleSeconds": now() - start, "playback": 0.125] as [String: Any])
 }

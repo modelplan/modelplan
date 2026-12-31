@@ -1,1 +1,1 @@
-The Deck’s Usage key now carries its word and icon down with the cap when pressed and brings them back on release.
+When you press the Deck’s Usage key, its shadow recedes and the upper-left edge of the well shades the key. The shadow returns on release.

@@ -102,7 +102,7 @@ public final class TEShellRenderer {
     var travel = SIMD4<Float>(-1, 1, 1, 0)
     var texture = transparent
     let depth = frame.pressDepth[TEKeyTravel.pilot] ?? 0
-    if (depth > 0 || printKey != nil),
+    if depth > 0,
        let part = layout?.parts.first(where: { $0.id == TEKeyTravel.pilot }),
        let boxes = scene.uniforms["uB"],
        let index = stride(from: 0, to: boxes.count - 3, by: 4).first(where: {
@@ -111,12 +111,10 @@ public final class TEShellRenderer {
       let rect = CGRect(x: part.rect.x, y: part.rect.y, width: part.rect.w, height: part.rect.h)
       let key = try keyTile(rect: rect, index: index / 4, theme: scene.theme, dpr: dpr, lamp: lamp,
                             uniforms: u, params: k, commandBuffer: commandBuffer)
-      if depth > 0 {
-        let pose = TEKeyTravel.pose(depth)
-        bounds = key.bounds
-        travel = SIMD4(Float(index / 4), pose.scale, pose.cast, pose.wall)
-        texture = key.texture
-      }
+      let pose = TEKeyTravel.pose(depth)
+      bounds = key.bounds
+      travel = SIMD4(Float(index / 4), pose.scale, pose.cast, pose.wall)
+      texture = key.texture
     }
     guard let enc = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { throw TEShellError.encode("render encoder") }
     enc.setRenderPipelineState(pipeline)
@@ -145,7 +143,8 @@ public final class TEShellRenderer {
   private func keyTile(rect: CGRect, index: Int, theme: String, dpr: Double, lamp: TEDeckLight.Lamp,
                        uniforms: [Float], params: [Float], commandBuffer: MTLCommandBuffer) throws -> KeyTile {
     if let tile, tile.rect == rect, tile.dpr == dpr, tile.theme == theme, tile.lamp == lamp { return tile }
-    let area = rect.insetBy(dx: -6, dy: -6)
+    // Include the full cast cutoff (lip plus four sigmas) within the gap to the next key.
+    let area = rect.insetBy(dx: -7, dy: -7)
     let width = Int((area.width * dpr).rounded()), height = Int((area.height * dpr).rounded())
     var bounds = SIMD4(Float(area.minX), Float(area.minY), Float(width) / Float(dpr), Float(height) / Float(dpr))
     if tile?.rect != rect || tile?.dpr != dpr { printTexture = nil }
@@ -164,7 +163,7 @@ public final class TEShellRenderer {
       ink.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: pixels, bytesPerRow: width * 4)
       printTexture = ink
     }
-    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: width * 2, height: height, mipmapped: false)
+    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: width * 3, height: height, mipmapped: false)
     descriptor.usage = [.renderTarget, .shaderRead]
     descriptor.storageMode = .private
     guard let texture = device.makeTexture(descriptor: descriptor) else { throw TEShellError.encode("key tile") }

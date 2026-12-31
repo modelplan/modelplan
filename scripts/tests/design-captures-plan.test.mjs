@@ -1382,6 +1382,27 @@ test("#3720 captures Usage All without a total in three ranges, both finishes an
     ["ModelPlanTEShell", "ModelPlanCockpitShell", "ModelPlanCockpitWeb"]);
 });
 
+test("the live Usage press covers every stage with the lamp off and on (#4342)", () => {
+  const id = "te-deck-key-press";
+  const result = plan("Design-captures: 2487-te-deck, " + id, registry);
+  assert.equal(result.error, undefined);
+  const scene = result.scenarios.find(s => s.id === id);
+  assert.equal(scene.filter, "G1SettingsJourneys/testHostedDesignCaptureDeckKeyPress");
+  const states = ["rest", "half-down", "held", "half-up", "released"];
+  const pictures = states.flatMap(state => ["quota", "usage"].flatMap(page =>
+    ["silver", "black"].flatMap(finish => ["en-US", "zh-CN"].map(locale =>
+      `usage-${state}-${page}-${finish}-${locale}.png`))));
+  assert.deepEqual(scene.outputs, ["manifest.json", ...pictures]);
+  const harness = fs.readFileSync(new URL("../../" + scene.harnessFiles.find(f => f.endsWith("DesignCapture2487.swift")), import.meta.url), "utf8");
+  assert.match(harness, /func testHostedDesignCaptureDeckKeyPress\(\).*edgeCaptures\("key-press"\)/);
+  const press = harness.split('case "key-press":')[1].split('case "deck":')[0];
+  assert.match(press, /image\("usage-rest-.*scale: 2\)/);
+  assert.match(press, /capture\.capture\(window, scenario: "usage-/);
+  assert.match(press, /locale: locale, scale: 2, activate: false/);
+  assert.deepEqual([...press.matchAll(/photograph\("([\w-]+)", after: (\d+)/g)].map(m => [m[1], Number(m[2])]),
+    [["half-down", 29], ["held", 29], ["half-up", 25], ["released", 21]]);
+});
+
 test("the edge-case verifier takes the records-without-an-account pictures at 2x and every other at 1x (#3293)", (t) => {
   const id = "2487-te-usage";
   const names = registry.scenarios[id].outputs.filter((name) => name.endsWith(".png"));

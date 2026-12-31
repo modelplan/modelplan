@@ -13,6 +13,8 @@ final class TEShellAnimatorTests: XCTestCase {
       animator.setControls(pressed: down ? [id: .light] : [:], knobAngle: nil, leverPosition: nil, focus: nil)
     }
     press(true)
+    XCTAssertNil(animator.nextFrame(), "the initial sample is still at rest")
+    XCTAssertTrue(animator.isAnimating)
     clock.advance(29)
     let half = try XCTUnwrap(animator.nextFrame()?.pressDepth[id])
     XCTAssertEqual(half, 0.5)

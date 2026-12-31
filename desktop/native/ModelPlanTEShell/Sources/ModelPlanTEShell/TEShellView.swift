@@ -18,7 +18,7 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     }
   }
   private let surface: TELayout.Surface?
-  private let animator: TEShellAnimator
+  let animator: TEShellAnimator
   /// The native print hands off to the cached cap only at the ends of a stroke.
   public var drawKeyPrint: ((CGRect, CGContext) -> Void)? {
     didSet { renderer.printKey = drawKeyPrint; invalidateKeyPrint() }
@@ -170,7 +170,7 @@ public final class TEShellView: MTKView, MTKViewDelegate {
   var seenForTests: Bool?
   var isTickingForTests: Bool { ticker != nil }
 
-  private func sampleFrame() {
+  func sampleFrame() {
     if let next = animator.nextFrame() {
       frameState = next
       requestDraw()
@@ -269,7 +269,7 @@ public final class TEShellView: MTKView, MTKViewDelegate {
   }
 
   /// Re-grab from the last presentation. A detached view has only its sampled frame.
-  private var presentation: (time: Double, angle: Double)?
+  private(set) var presentation: (time: Double, angle: Double, keyDepth: Double)?
   public var displayedKnobAngle: Double? { presentation?.angle ?? frameState.knobAngle }
   public private(set) var drawCount = 0
   public func draw(in view: MTKView) {
@@ -285,6 +285,7 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     scheduleRetry(after: nil)
     let number = redraw.submitted()
     let angle = frameState.knobAngle ?? 0
+    let keyDepth = frameState.pressDepth[TEKeyTravel.pilot] ?? 0
     drawable.addPresentedHandler { [weak self] shown in
       let time = shown.presentedTime
       guard time > 0 else {
@@ -296,10 +297,10 @@ public final class TEShellView: MTKView, MTKViewDelegate {
       }
       Task { @MainActor [weak self] in
         guard let self, time > (self.presentation?.time ?? 0) else { return }
-        self.presentation = (time, angle)
+        self.presentation = (time, angle, keyDepth)
       }
     }
-    let moving = (frameState.pressDepth[TEKeyTravel.pilot] ?? 0) > 0
+    let moving = keyDepth > 0
     if moving != movingPrint, let onKeyPrintMoved, let metalLayer = layer as? CAMetalLayer {
       // Commit the change of ownership in the same transaction as the drawable.
       metalLayer.presentsWithTransaction = true
