@@ -365,6 +365,7 @@ test("the strip and face scenarios name tests of their harness, and every pictur
   const same = (a, b) => assert.deepEqual([...a].sort(), [...b].sort());
   same(strip.outputs, of("strip", ["rest", "focus", "hover", "open"], ["silver", "black"], ["display", "2x"]));
   same(face.outputs, [...of("widget-face", ["1", "3", "8"], ["silver", "black"], ["small", "medium", "large"], ["en-US", "zh-CN"]),
+    ...of("widget-face-3-horizontal", ["silver", "black"], ["medium"], ["en-US"]),
     // The used-up tile with the engine's return time and in a time-strip preview (#2850).
     ...of("widget-face", ["engine140h", "preview"], ["black"], ["small", "medium", "large"], ["en-US", "zh-CN"])]);
 });

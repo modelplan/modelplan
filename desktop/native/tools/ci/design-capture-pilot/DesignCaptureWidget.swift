@@ -180,6 +180,15 @@ import ModelPlanWire
             let (rows, finished) = try WidgetTableRow.live(WidgetTableRow.scene(id), at: wall)
             XCTAssertEqual(finished.widget.rows.count, count, id)
             for finish in Self.finishes {
+                if id == "tile-used-up" {
+                    try await withRows(rows, count: count, wall: wall, appearance: finish.appearance,
+                                       finished: { finished }, edge: .top, desk: Desk()) { dock, _ in
+                        let view = dock.dockView
+                        XCTAssertGreaterThan(view.bounds.width, view.bounds.height)
+                        try write(try draw(view, scale: 2), to: out.appendingPathComponent(
+                            "widget-face-3-horizontal-\(finish.name)-medium-en-US.png"))
+                    }
+                }
                 for (sizeName, size) in Self.sizes {
                     for (locale, language) in Self.locales {
                         try await withRows(rows, count: count, wall: wall, appearance: finish.appearance, size: size,
@@ -359,19 +368,19 @@ import ModelPlanWire
         if let failure { throw failure }
     }
 
-    /// The app with these rows on the right edge, through its normal entry. `body` runs once the widget holds `count`
+    /// The app with these rows on the chosen edge, through its normal entry. `body` runs once the widget holds `count`
     /// readings. `finished` are the engine's tiles, `previewed` those of a time-strip preview; without them plain tiles
     /// stand for the readings.
     private func withRows(_ rows: WireRowsSnapshot, count: Int, wall: Date, appearance: SettingsTheme,
                           size: SettingsSize = .medium, language: SettingsLanguage = .english, autoHide: Bool = false,
                           clock: StripClock? = nil, finished: (() throws -> WireSurfaces)? = nil,
-                          previewed: (() throws -> WireSurfaces)? = nil, desk: Desk,
+                          previewed: (() throws -> WireSurfaces)? = nil, edge: SettingsDockEdge = .right, desk: Desk,
                           _ body: @MainActor (StaticDockPreviewHost, EngineDockMenuApplication) async throws -> Void) async throws {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("design-widget-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: profile) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
         _ = try await settings.update { p in
-            p.showDock = true; p.dockEdge = .right; p.size = size; p.language = language; p.autoHide = autoHide
+            p.showDock = true; p.dockEdge = edge; p.size = size; p.language = language; p.autoHide = autoHide
             p.te.appearance = appearance; p.showPercentages = true
             for _ in 0..<16 { p.onboarding.next() }
         }
