@@ -157,8 +157,11 @@ public struct ReaderKeyReply: Equatable, Sendable {
         case notSaved(earlierKeyKept: Bool), unconfirmed
         /// An earlier Save is still unconfirmed, so this one was not started.
         case earlierUnconfirmed
+        /// #4269: the answer was lost and no record names a key, but the pasted key is in its item. The standing line
+        /// says that it is not in use and offers it, so the result adds nothing.
+        case storedNotInUse
 
-        var message: SettingsText {
+        var message: SettingsText? {
             switch self {
             case .notSaved(let earlierKeyKept):
                 return earlierKeyKept
@@ -168,6 +171,7 @@ public struct ReaderKeyReply: Equatable, Sendable {
             case .earlierUnconfirmed:
                 return .init("This key was not saved. An earlier save is still unconfirmed; remove the saved keys first.",
                              "这次的密钥没有保存。之前的一次保存仍未确认，请先移除已存的密钥。")
+            case .storedNotInUse: return nil
             }
         }
     }
@@ -335,7 +339,7 @@ public extension ReaderKeyBackend {
         isBusy = false
         // Keep the last known status when the engine could not confirm the record.
         if saveFailure != .unconfirmed || reply.status.hasKey { status = reply.status }
-        message = saveFailure?.message ?? reply.outcome.message(for: provider)
+        if let saveFailure { message = saveFailure.message } else { message = reply.outcome.message(for: provider) }
         onChange?()
     }
     /// A Test found an unconfirmed pair, so no key was tested: nothing is wrong with the Keychain or the check, and the

@@ -11,13 +11,16 @@ private let fakeKey = "fake-test-key-0001"
     private(set) var calls: [Call] = []
     private(set) var allowed: [ReaderKeyProvider] = []
     var stored: ReaderKeyStatus
+    var saveReply: ReaderKeyReply?
     var testOutcome: ReaderKeyOutcome = .ok
     var allowResult = true
     init(stored: ReaderKeyStatus = .init(present: false, region: nil)) { self.stored = stored }
     func setTestOutcome(_ outcome: ReaderKeyOutcome) { testOutcome = outcome }
     func status(_ provider: ReaderKeyProvider) async -> ReaderKeyStatus { stored }
     func set(_ provider: ReaderKeyProvider, key: String, region: ReaderKeyRegion?) async -> ReaderKeyReply {
-        calls.append(.init(verb: "set", key: key, region: region)); stored = .init(present: true, region: region)
+        calls.append(.init(verb: "set", key: key, region: region))
+        if let saveReply { stored = saveReply.status; return saveReply }
+        stored = .init(present: true, region: region)
         return .init(outcome: .saved, status: stored)
     }
     func test(_ provider: ReaderKeyProvider, key: String?, region: ReaderKeyRegion?) async -> ReaderKeyReply {
@@ -400,6 +403,45 @@ private let fakeKey = "fake-test-key-0001"
         await view.entry.save()
         XCTAssertEqual(backend.calls.map(\.verb), ["test", "set"])
     }
+    /// #4269: the standing line first appears after Save, at the width the open row already has.
+    func testLostFirstSaveWrapsTheFoundLineAboveTheSitePicker() async throws {
+        let backend = FakeKeyBackend()
+        backend.saveReply = .init(outcome: .failed, status: .init(present: false, region: nil, foundInKeychain: true),
+                                  saveFailure: .storedNotInUse)
+        let view = ReaderKeyEntryView(entry: .init(provider: .zai, backend: backend), language: .english, inline: true)
+        view.look = PlainHostedLook()
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 334, height: 600))
+        view.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(view)
+        NSLayoutConstraint.activate([view.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+                                     view.topAnchor.constraint(equalTo: host.topAnchor),
+                                     view.widthAnchor.constraint(equalTo: host.widthAnchor)])
+        await view.entry.load()
+        type(view, fakeKey)
+        host.layoutSubtreeIfNeeded()
+        let picker = try XCTUnwrap(find(view, "readerkey.zai.region", as: NSPopUpButton.self))
+        XCTAssertTrue(find(view, "readerkey.zai.keychain", as: NSTextField.self)?.isHidden ?? true)
+        let before = picker.convert(picker.bounds, to: host).maxY
+
+        await view.entry.save()
+        for _ in 0..<3 { host.layoutSubtreeIfNeeded() }
+        XCTAssertNil(view.entry.message)
+        let line = try XCTUnwrap(find(view, "readerkey.zai.keychain", as: NSTextField.self))
+        XCTAssertEqual(line.stringValue, ReaderKeyStatus.foundLine.english)
+        XCTAssertFalse(line.isHidden)
+        XCTAssertEqual(line.preferredMaxLayoutWidth, line.bounds.width, accuracy: 0.5)
+        let cell = try XCTUnwrap(line.cell)
+        let needed = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: line.bounds.width, height: 10_000))
+        let single = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: 10_000, height: 10_000))
+        let text = line.attributedStringValue.boundingRect(with: NSSize(width: line.bounds.width, height: 10_000),
+                                                          options: [.usesLineFragmentOrigin, .usesFontLeading])
+        XCTAssertGreaterThan(text.height, single.height)
+        XCTAssertGreaterThanOrEqual(line.bounds.height + 0.5, text.height)
+        XCTAssertGreaterThanOrEqual(line.bounds.height + 0.5, needed.height)
+        XCTAssertGreaterThanOrEqual(before - picker.convert(picker.bounds, to: host).maxY, line.bounds.height - 0.5)
+        XCTAssertFalse(line.frame.intersects(picker.frame))
+    }
+
     /// P2-54: a save ended before the engine recorded its key. The entry says so and offers use and removal.
     func testAKeyFoundInTheKeychainCanBeUsedOrRemoved() async {
         for language in [SettingsLanguage.english, .chinese] {

@@ -267,7 +267,7 @@ struct WidgetTableRow: Decodable {
         // The lamp, the strip and the held time (te-widget-held-preview) have their own capture runs. A picture of a tile is
         // not a picture of its spoken label.
         pictured.formUnion(["widget-one", "key-unread", "key-held-preview", "strip-rest", "strip-hover", "strip-keyboard-focus",
-                            "strip-label"])
+                            "strip-unread", "strip-label"])
         let withoutPicture: Set<String> = [
             "tile-current-l", "tile-run-out", "tile-failed-nothing-to-show", "tile-prepaid",
             // wallet_kept is test-only. The separate kept-balance capture uses a synthetic USD wallet.
@@ -277,7 +277,7 @@ struct WidgetTableRow: Decodable {
             "card-announced-reset", "card-confirmed-reset", "card-suppressed",
             // The shared engine scenes lack both account arrivals. Capture #3515 pictures them with synthetic events.
             "card-arrived-reset",
-            "strip-run-out", "strip-used-up", "strip-failed", "strip-old", "strip-unread",
+            "strip-run-out", "strip-used-up", "strip-failed", "strip-old",
             "a11y-cell", "a11y-cell-states", "a11y-key-and-add",
             // No scene shows these states yet (#4257).
             "card-reset-within-a-day", "card-cannot-tell", "card-model-used-up", "card-speed",
@@ -788,16 +788,21 @@ struct WidgetTableRow: Decodable {
     }
 
     /// A row that cannot be read or may not be read yet: it has no account, so the widget has nothing to draw for it.
-    private func unreadSnapshot(consent: String, code: String) throws -> WireRowsSnapshot {
+    func unreadSnapshot(consent: String, code: String, provider: ReaderKeyProvider? = nil) throws -> WireRowsSnapshot {
         let (root, projection, template) = try captured()
         var row = template
         row.removeValue(forKey: "quotaDisplay"); row.removeValue(forKey: "refreshNotBefore")
-        row["id"] = "gemini"; row["vendorKey"] = "google"; row["name"] = ["en": "Gemini CLI", "zh": "Gemini CLI"]
+        let tool = provider?.rawValue ?? "gemini"
+        row["id"] = tool
+        row["vendorKey"] = provider?.rawValue ?? "google"
+        let name = provider?.title ?? SettingsText("Gemini CLI", "Gemini CLI")
+        row["name"] = ["en": name.english, "zh": name.chinese]
         row["consent"] = consent; row["surfaces"] = ["menu", "settings"]; row["accounts"] = [[String: Any]]()
         row["state"] = consent == "unset" ? "needs_consent" : code == "no_usage_windows" ? "empty" : "needs_action"
-        let words = try engineWords(code, tool: "gemini")
+        let words = try engineWords(code, tool: tool)
         row["reason"] = ["code": code, "class": try XCTUnwrap(words["class"]), "text": try XCTUnwrap(words["text"])]
-        row["nextStep"] = ["action": "none", "text": try XCTUnwrap(words["nextStep"])]
+        let action = provider == nil ? "none" : try XCTUnwrap(words["action"] as? String)
+        row["nextStep"] = ["action": action, "text": try XCTUnwrap(words["nextStep"])]
         row["expiresAt"] = "2099-01-01T00:00:00Z"
         row.removeValue(forKey: "stateAfterExpiry")
         return try decoded(root, projection, rows: [row])
