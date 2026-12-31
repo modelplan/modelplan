@@ -1220,12 +1220,18 @@ extension G1SettingsJourneys {
                     mount.lastFrame?.currentTier == .h && mount.lastFrame?.previewTier == nil &&
                     mount.input.canUse(knob) && mount.input.knob.shown == .high && !deck.engineBusy
                 }
+                // Direct input bypasses the window's mouse dispatch. Move focus before holding
+                // the cap so the first preview's focus request cannot cancel the drag.
+                XCTAssertTrue(window.makeFirstResponder(knob))
                 mount.input.begin(knob, at: center)
                 mount.input.move(knob, to: higher)
                 try await g1Wait("Extra high comparison") { mount.lastFrame?.previewTier == .xh }
+                XCTAssertTrue(mount.input.knob.dragging, "The XH frame must leave the drag held")
                 if back { mount.input.move(knob, to: center) }
+                XCTAssertEqual(mount.input.knob.shown, back ? .high : .xhigh, "Tier before release")
                 mount.input.end(knob, at: back ? center : higher)
-                try await g1Wait("released comparison") {
+                XCTAssertTrue(mount.input.knob.previewActive, "The knob must keep the preview on release")
+                try await g1Wait("released comparison on \(back ? "H" : "XH") for \(suffix)") {
                     mount.lastFrame?.previewTier == (back ? .h : .xh) && mount.input.knob.previewActive
                 }
             }
