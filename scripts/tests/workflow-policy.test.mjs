@@ -2064,6 +2064,8 @@ test("D587 WP2: the train clause admits only main's train.yml, and every train l
   const runGuard = (over) => spawnSync("bash", ["-c", script], { env: { PATH: process.env.PATH, ...exact, ...over } }).status;
   assert.equal(runGuard({}), 0, "main's own train on an owner Mac");
   assert.equal(runGuard({ RUNNER_ENVIRONMENT: "github-hosted", OS: "macos-15", TASK: "u11-native" }), 0, "a called hosted workflow's macos-15 leg stays hosted");
+  assert.equal(runGuard({ RUNNER_ENVIRONMENT: "github-hosted", OS: "macos-15", TASK: "perf" }), 0, "the train's measurement runs on a hosted Mac");
+  assert.equal(runGuard({ RUNNER_ENVIRONMENT: "github-hosted", TASK: "perf" }), 1, "the owner Mac's route never measures on a hosted one");
   for (const over of [{ GITHUB_REF: "refs/heads/MAIN" }, { GITHUB_REF: "refs/heads/Main" }, { GITHUB_WORKFLOW_REF: "modelplan/modelplan/.github/workflows/Train.yml@refs/heads/main" },
     { GITHUB_WORKFLOW_REF: "modelplan/modelplan/.github/workflows/train.yml@refs/heads/MAIN" }, { GITHUB_WORKFLOW_REF: "Modelplan/modelplan/.github/workflows/train.yml@refs/heads/main" },
     { GITHUB_REPOSITORY: "ModelPlan/modelplan" }, { RUNNER_ENVIRONMENT: "github-hosted" }])
@@ -2076,7 +2078,7 @@ test("D587 WP2: the train clause admits only main's train.yml, and every train l
   const runHeadlessGuard = (over) => spawnSync("bash", ["-c", headlessScript], { env: { PATH: process.env.PATH, ...exact, ...over } }).status;
   assert.equal(runHeadlessGuard({ RUNNER_ENVIRONMENT: "github-hosted" }), 0);
   assert.equal(runHeadlessGuard({ GITHUB_REF: "refs/heads/MAIN" }), 1);
-  // The measurement job is the desktop.yml perf commands, from main's own commit, on an owner GUI Mac only.
+  // The measurement job is the desktop.yml perf commands, from main's own commit.
   const perf = reusable.split("\n  perf:\n")[1].split("\n  probe:\n")[0];
   assert.match(perf, /if: \$\{\{ inputs\.task == 'perf' && github\.event_name != 'pull_request' && github\.event_name != 'merge_group' \}\}/);
   assert.match(perf, /--filter 'CommunityCockpitEntryTests\/testWP17CockpitMeasurement'/);

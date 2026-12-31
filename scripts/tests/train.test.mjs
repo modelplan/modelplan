@@ -700,10 +700,10 @@ test("policy legs are exactly train.yml's trusted-mac calls, by the job names Gi
   const text = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
   const plan = parseWorkflowYaml(text).doc.jobs;
   const calls = Object.entries(plan).filter(([id, job]) => id !== "fallback" && job.uses?.includes("/trusted-mac.yml@"));
-  const named = { native: "native (macos-latest)", "native-headless": "native-headless (macos-latest)", perf: "perf (macos-latest)", transport: "transport", sequences: "sequences" };
+  const named = { "native-headless": "native-headless (macos-latest)", perf: "perf (macos-15)", transport: "transport", sequences: "sequences" };
   const owner = calls.filter(([id]) => id !== "native");
-  assert.deepEqual(owner.map(([, job]) => job.name + " / " + named[job.with.task]).sort(), POLICY.legs.filter((l) => !SHARED_MAC_LEGS[l.key]).map((l) => l.job).sort());
-  for (const [id, job] of owner) assert.equal(job.with.os, "macos-latest", id);
+  assert.deepEqual(owner.map(([, job]) => job.name + " / " + named[job.with.task]).sort(), POLICY.legs.filter((l) => l.key !== "native" && !SHARED_MAC_LEGS[l.key]).map((l) => l.key === "perf" ? l.hostedFallback.job : l.job).sort());
+  for (const [id, job] of owner) assert.equal(job.with.os, id === "perf" ? "macos-15" : "macos-latest", id);
   assert.equal(plan.native.name + " / " + plan.native.with.task + " (" + plan.native.with.os + ")",
     POLICY.legs.find((l) => l.key === "native").hostedFallback.job);
   for (const [, job] of calls) assert.match(job.uses, /^modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@[0-9a-f]{40}$/);
@@ -721,7 +721,7 @@ test("policy legs are exactly train.yml's trusted-mac calls, by the job names Gi
   assert.deepEqual(live.match(/^.*secrets\..*$/gm), ["      RUNNER_INVENTORY_TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN }}"]);
   assert.match(text, /\npermissions:\n  contents: read\n/);
   // GUI share is never narrowed for the train.
-  for (const id of ["native", "native-owner"]) assert.equal(plan[id].with.gui_classes, "full");
+  assert.equal(plan.native.with.gui_classes, "full");
 });
 
 test("train-ok.yml listens to the train and to every hosted-leg workflow, and runs main's script with only what it writes", () => {
