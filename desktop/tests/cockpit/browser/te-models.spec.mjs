@@ -1286,10 +1286,12 @@ test('b14-owner-28 / D771: Where and Models retain published 30-day observations
     ranked(astra.id, 0, '2026-10-20T12:00:00Z', 'medium', 90_400_000),
     ranked(oldSol.id, 2, '2026-10-21T12:00:00Z', 'high', 185_300),
     ranked(luna.id, 3, '2026-10-24T12:00:00Z', 'medium', 247_500),
+    ranked(sol.id, 1, '2026-11-04T12:19:00Z', 'high', independentCost.requests.outputOnly.totalTokens),
   ];
   const seed = data.history.usage.today;
   const empty = { ...seed, sessions: [], projects: [], sessionCount: 0, projectCount: 0, tokens: sums(0) };
-  const thirty = { ...empty, sessions, sessionCount: sessions.length, tokens: sums(90_832_800) };
+  const thirty = { ...empty, sessions, sessionCount: sessions.length,
+    tokens: sums(sessions.reduce((sum, item) => sum + item.tokens.total, 0)) };
   delete thirty.subscriptionProjects;
   data.history = { ...data.history, coverage: 'local-history', usage: {
     measure: 'total-tokens', today: empty, recent7d: empty, recent30d: thirty,
@@ -1312,14 +1314,17 @@ test('b14-owner-28 / D771: Where and Models retain published 30-day observations
   await expect(chart.locator('title').filter({ hasText: astra.name }).first()).toBeAttached({ timeout: 1500 });
   await expect(chart.locator('title').filter({ hasText: oldSol.name }).first()).toBeAttached();
   const keys = page.locator('[data-role=te-model-key]');
-  await expect(keys.nth(0)).toHaveAttribute('title', luna.name);
-  await expect(keys.nth(1)).toHaveAttribute('title', oldSol.name);
-  await expect(keys.nth(2)).toHaveAttribute('title', sol.name);
+  // #4078: the keys rank by the tokens of the range. The thread's history count stays Astra's: its newer live reading
+  // names Luna but states a total over all its days.
+  await expect(keys.nth(0)).toHaveAttribute('title', astra.name);
+  await expect(keys.nth(1)).toHaveAttribute('title', luna.name);
+  await expect(keys.nth(2)).toHaveAttribute('title', oldSol.name);
   expect(independentCost.requests.outputOnly.totalTokens).toBeLessThan(sessions[1].tokens.total);
   assertChartOrder(await keys.evaluateAll(nodes => nodes.slice(0, 3).map(node =>
-    ({ id: node.title, pos: node.getBoundingClientRect().left }))), [luna.name, oldSol.name, sol.name], 'Model key order');
+    ({ id: node.title, pos: node.getBoundingClientRect().left }))), [astra.name, luna.name, oldSol.name], 'Model key order');
   await page.getByRole('button', { name: 'More +1' }).click();
-  await page.locator('.te-lower').getByRole('button', { name: astra.name, exact: true }).click();
+  await expect(page.locator('.te-lower').getByRole('button', { name: sol.name, exact: true })).toBeVisible();
+  await keys.nth(0).click();
   await expect(chart.locator('g.lit .model-name')).toHaveAttribute('aria-label', astra.name);
   // This history carries no comparisons to turn to, so the page rests on the comparison of models.
   await expect(chart.locator('g.lit .model-name')).toContainText('Astra 6.2');

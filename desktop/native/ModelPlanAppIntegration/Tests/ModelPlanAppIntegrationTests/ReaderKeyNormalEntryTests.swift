@@ -453,10 +453,13 @@ private actor KeyEngine: EngineClient {
             let rows = try XCTUnwrap(manager.snapshot()["subscriptionTools"] as? [[String: Any]])
             XCTAssertEqual(rows.first?["notice"] as? String, message)
             XCTAssertTrue(try page.words(id).contains(message))
-            XCTAssertEqual(rows.first?["attached"] as? Bool, true)
+            // #4078: a grant that was not sent leaves the removed mark as it was. A failed removal keeps the
+            // subscription listed; adding a removed one again keeps it removed.
+            let listed = action == "remove"
+            XCTAssertEqual(rows.first?["attached"] as? Bool, listed)
             let (restarted, _, _) = try await TEManagedSubscriptionsTests.manager(state, directory: root)
-            XCTAssertEqual(try TEManagedSubscriptionsTests.row(restarted)["attached"] as? Bool, true)
-            XCTAssertNil(restarted.editor.snapshot?.preferences.te.removedSubscriptions)
+            XCTAssertEqual(try TEManagedSubscriptionsTests.row(restarted)["attached"] as? Bool, listed)
+            XCTAssertEqual(restarted.editor.snapshot?.preferences.te.removedSubscriptions, listed ? nil : ["codex"])
             XCTAssertEqual(entry.controller.isReading("codex.runtime_usage"), state == .allowed)
             let calls = await client.grantCount()
             XCTAssertEqual(calls, 1)
