@@ -17,8 +17,6 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/store"
 )
 
-const browserExplanation = "Advanced browser-session access is separate from standard consent. CodexBar reads this provider's browser sign-in. On macOS it may ask for the browser's Safe Storage key, which unlocks that browser's saved sign-ins. CodexBar keeps the session cookie in its own Keychain item. Forget readings revokes access, deletes ModelPlan readings and runs CodexBar's cookie-cache clear for this provider. No token refresh is allowed."
-
 func consentHosts(provider, region string) []string {
 	// Native destinations are compiled reader capabilities. Helper destinations
 	// follow the pinned CodexBar provider docs at ee890b5, not remote URLs to run.
@@ -107,9 +105,9 @@ func setChoiceRegion(row *consentChoice, region, keyEnv string) {
 	row.Access += " Destinations / 凭据接收主机: " + strings.Join(row.Hosts, ", ")
 }
 
-func connectProvider(args []string, stdin io.Reader, stdout, stderr io.Writer, st *store.Store, c common, backend, region, keyEnv, privacy, profile string, browser bool) int {
+func connectProvider(args []string, stdin io.Reader, stdout, stderr io.Writer, st *store.Store, c common, backend, region, keyEnv, privacy, profile string) int {
 	if len(args) != 1 || !consent.ValidTool(strings.ToLower(args[0])) {
-		fmt.Fprintln(stderr, "usage: modelplan connect <tool> [--browser-session] [--json]")
+		fmt.Fprintln(stderr, "usage: modelplan connect <tool> [--json]")
 		return exitUsage
 	}
 	id := strings.ToLower(args[0])
@@ -134,46 +132,26 @@ func connectProvider(args []string, stdin io.Reader, stdout, stderr io.Writer, s
 		fmt.Fprintln(stderr, "connect: provider is disabled by the catalogue")
 		return exitUsage
 	}
-	if browser || backend == "codexbar" || backend == quota.BackendCodexBar {
-		if !known || e.Preferred != "codexbar" || e.HelperStatus() != "" {
-			fmt.Fprintln(stderr, "connect: no audited, supported CodexBar route for this provider")
-			return exitUsage
-		}
-		if (e.CodexBar.AccessClass == "browser-session") != browser {
-			fmt.Fprintln(stderr, "connect: browser-session providers require --browser-session explicitly")
-			return exitUsage
-		}
-		if !detect.Compatible(version, e.MinCLI) {
-			fmt.Fprintln(stderr, "update to read", e.DisplayName)
-			return exitUsage
-		}
-		backend = "codexbar"
-		if region != "" || keyEnv != "" {
-			fmt.Fprintln(stderr, "connect: region/key-env select native readers only")
-			return exitUsage
-		}
-	} else {
-		if backend != "native" {
-			fmt.Fprintln(stderr, "connect: --backend is native or codexbar")
-			return exitUsage
-		}
-		if _, _, ok := quota.NativeReader(id); !ok && (!known || e.Preferred != "native") {
-			fmt.Fprintln(stderr, "connect: unsupported provider")
-			return exitUsage
-		}
-		e.ProviderID = id
-		e.ReaderID = "native:" + id
-		e.Preferred = "native"
-		if e.DisplayName == "" {
-			e.DisplayName = quota.ProviderName(id)
-		}
+	if backend != quota.BackendNative {
+		fmt.Fprintln(stderr, "connect: --backend must be native")
+		return exitUsage
 	}
-	if profile != "" && (id != "zai" || profile != "claude-code" || backend != "native" || keyEnv != "") {
+	if _, _, ok := quota.NativeReader(id); !ok && (!known || e.Preferred != quota.BackendNative) {
+		fmt.Fprintln(stderr, "connect: unsupported provider")
+		return exitUsage
+	}
+	e.ProviderID = id
+	e.ReaderID = "native:" + id
+	e.Preferred = quota.BackendNative
+	if e.DisplayName == "" {
+		e.DisplayName = quota.ProviderName(id)
+	}
+	if profile != "" && (id != "zai" || profile != "claude-code" || keyEnv != "") {
 		fmt.Fprintln(stderr, "connect: --profile claude-code is only for native zai without --key-env")
 		return exitUsage
 	}
 	source := quota.QuotaSource{Provider: id, Backend: quota.BackendNative, Enabled: true, Region: region, KeyEnv: keyEnv}
-	if backend == "native" && quota.ProviderName(id) != "" {
+	if quota.ProviderName(id) != "" {
 		if err := quota.ValidateSource(source); err != nil {
 			fmt.Fprintln(stderr, err)
 			return exitUsage
@@ -205,20 +183,15 @@ func connectProvider(args []string, stdin io.Reader, stdout, stderr io.Writer, s
 		row.Access += " " + quota.MiniMaxEndpointNotice + " Missing keys remain no-key; no key was read."
 	}
 	row.Access += " Selected destinations / 本次主机: " + strings.Join(row.Hosts, ", ")
-	if browser {
-		row.Access = browserExplanation + " Destinations / 主机: " + strings.Join(row.Hosts, ", ")
-		row.Group = "advanced"
-		row.Status = "available"
-	}
 	if len(row.Hosts) == 0 {
 		row.Status = "provider-hosts-unknown"
 	}
-	if mode == consent.Off || (backend == "codexbar" && mode != consent.Automatic) {
+	if mode == consent.Off {
 		row.Status = "privacy-blocked"
 	}
 	row.Selected = row.Status == "available"
 	if c.json {
-		return printJSON(stdout, map[string]any{"schemaVersion": 1, "dryRun": true, "consentTextVersion": consent.TextVersion, "consentText": consent.Text, "privacy": state.Privacy, "effectivePrivacy": mode, "tools": []consentChoice{row}, "browserSession": browser})
+		return printJSON(stdout, map[string]any{"schemaVersion": 1, "dryRun": true, "consentTextVersion": consent.TextVersion, "consentText": consent.Text, "privacy": state.Privacy, "effectivePrivacy": mode, "tools": []consentChoice{row}})
 	}
 	if !row.Selected {
 		fmt.Fprintln(stderr, "connect:", row.Status)
@@ -226,9 +199,6 @@ func connectProvider(args []string, stdin io.Reader, stdout, stderr io.Writer, s
 	}
 	fmt.Fprintln(stdout, consent.Text)
 	fmt.Fprintln(stdout, row.Name, "·", row.Access)
-	if browser {
-		fmt.Fprintln(stdout, "高级浏览器会话：macOS 可能请求浏览器 Safe Storage 密钥，可解锁该浏览器保存的登录；CodexBar 会把会话 cookie 保存在自己的钥匙串项目中。忘记读数时会清除此提供商的 cookie 缓存。")
-	}
 	fmt.Fprint(stdout, "Allow this provider? / 允许此提供商？ [y/N]: ")
 	if stdin == nil {
 		fmt.Fprintln(stdout, "Not now; no permissions changed.")
@@ -255,20 +225,18 @@ func connectProvider(args []string, stdin io.Reader, stdout, stderr io.Writer, s
 		} else if keyEnv != "" {
 			record.Profiles = nil
 		}
-		record.BrowserSession = browser
-		record.BrowserCookieCache = record.BrowserCookieCache || browser
 		current.Tools[id] = record
 		if err := consent.Set(current, id, true, e.ReaderID, backend, time.Now()); err != nil {
 			return err
 		}
-		consent.SetBrowserSession(current, id, browser)
+		consent.SetBrowserSession(current, id, false)
 		return nil
 	})
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return exitErr
 	}
-	if backend == "native" && (id == "gemini" || id == "qwen") {
+	if id == "gemini" || id == "qwen" {
 		home, _ := os.UserHomeDir()
 		var err error
 		if id == "gemini" {
@@ -281,7 +249,7 @@ func connectProvider(args []string, stdin io.Reader, stdout, stderr io.Writer, s
 			return exitErr
 		}
 	}
-	if backend == "native" && quota.ProviderName(id) != "" {
+	if quota.ProviderName(id) != "" {
 		if err := quota.SetConnection(quotaPaths(st).ConnectionsFile, source); err != nil {
 			fmt.Fprintln(stderr, err)
 			return exitErr

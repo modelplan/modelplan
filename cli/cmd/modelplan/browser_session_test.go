@@ -81,17 +81,17 @@ func TestAdvancedBrowserNeverIncludedInStandardConfirmation(t *testing.T) {
 	}
 }
 
-func TestBrowserExplicitPreviewConsentAndPrivacy(t *testing.T) {
+func TestRemovedBrowserSessionCannotGrantConsent(t *testing.T) {
 	home := consentFixtureHome(t)
 	accessCatalogue(t, "browser-session")
 	before := tree(t, home)
-	code, out, errOut := consentRun([]string{"connect", "windsurf", "--browser-session", "--json"}, "yes\n")
-	if code != 0 {
-		t.Fatal(code, errOut)
-	}
-	for _, want := range []string{"Safe Storage", "saved sign-ins", "own Keychain", "https://windsurf.com", `"dryRun": true`} {
-		if !strings.Contains(out, want) {
-			t.Fatal("missing", want, out)
+	for _, args := range [][]string{
+		{"connect", "windsurf", "--browser-session", "--json"},
+		{"connect", "windsurf", "--backend", "codexbar"},
+		{"connect", "windsurf", "--browser-session"},
+	} {
+		if code, _, _ := consentRun(args, "yes\n"); code != exitUsage {
+			t.Fatal("removed route accepted", args)
 		}
 	}
 	after := tree(t, home)
@@ -103,23 +103,10 @@ func TestBrowserExplicitPreviewConsentAndPrivacy(t *testing.T) {
 			t.Fatal("preview changed", path)
 		}
 	}
-	code, _, _ = consentRun([]string{"connect", "windsurf", "--backend", "codexbar"}, "yes\n")
-	if code != exitUsage {
-		t.Fatal("browser flag was optional")
-	}
-	code, out, errOut = consentRun([]string{"connect", "windsurf", "--browser-session"}, "yes\n")
-	if code != 0 {
-		t.Fatal(code, out, errOut)
-	}
 	s, _ := consent.Load(consent.Path())
 	r := s.Tools["windsurf"]
-	if !r.Allowed || !r.BrowserSession || !r.BrowserCookieCache || r.ConsentTextVersion != consent.TextVersion {
+	if r.Allowed || r.BrowserSession || r.BrowserCookieCache {
 		t.Fatal(s)
-	}
-	t.Setenv("MODELPLAN_READERS", "passive")
-	code, _, _ = consentRun([]string{"connect", "windsurf", "--browser-session"}, "yes\n")
-	if code != exitUsage {
-		t.Fatal("passive browser grant accepted")
 	}
 }
 
@@ -133,7 +120,7 @@ func TestNotReadNeverOffered(t *testing.T) {
 	if strings.Contains(out, "windsurf") {
 		t.Fatal("not-read platform offered", out)
 	}
-	code, _, _ = consentRun([]string{"connect", "windsurf", "--browser-session"}, "yes\n")
+	code, _, _ = consentRun([]string{"connect", "windsurf"}, "yes\n")
 	if code != exitUsage {
 		t.Fatal("not-read accepted")
 	}
@@ -190,10 +177,17 @@ func TestConsentDestinationsFollowSelectedRegion(t *testing.T) {
 func TestForgetClearsOnlyProviderCookieCacheAndRetainsFailedMarker(t *testing.T) {
 	home := consentFixtureHome(t)
 	t.Setenv("CODEXBAR_DISABLE_KEYCHAIN_ACCESS", "0")
-	accessCatalogue(t, "browser-session")
-	code, _, errOut := consentRun([]string{"connect", "windsurf", "--browser-session"}, "yes\n")
-	if code != 0 {
-		t.Fatal(code, errOut)
+	if err := consent.Change(consent.Path(), func(s *consent.State) error {
+		if err := consent.Set(s, "windsurf", true, "codexbar:windsurf", "codexbar", time.Now()); err != nil {
+			return err
+		}
+		consent.SetBrowserSession(s, "windsurf", true)
+		record := s.Tools["windsurf"]
+		record.BrowserCookieCache = true
+		s.Tools["windsurf"] = record
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 	log, failed, cookie, other := filepath.Join(home, "calls"), filepath.Join(home, "fail"), filepath.Join(home, "windsurf.cookie"), filepath.Join(home, "devin.cookie")
 	for _, p := range []string{failed, cookie, other} {
@@ -212,7 +206,7 @@ printf '%s|%s\n' "$*" "$CODEXBAR_DISABLE_KEYCHAIN_ACCESS" >> "$MODELPLAN_TEST_CO
 `
 	os.WriteFile(bin, []byte(script), 0700)
 	t.Setenv("MODELPLAN_CODEXBAR", bin)
-	code, _, errOut = consentRun([]string{"disconnect", "windsurf", "--json"}, "")
+	code, _, errOut := consentRun([]string{"disconnect", "windsurf", "--json"}, "")
 	if code == 0 || !strings.Contains(errOut, "cookie-cache cleanup failed") {
 		t.Fatal(code, errOut)
 	}
