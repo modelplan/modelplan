@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
-// #3052: the one check of a pull request's standing. It asks two things:
+// #3052: the one check of a pull request's standing. It asks three things:
 //   1. the approved target does not change together with the product code that is measured against it;
 //   2. the pull request names its issues, and each of them is open, in an open milestone, with a done-when and without a
 //      blocker that is open or was closed as not planned.
+//   3. #4329: required reader proofs stay in scope unless main records the exact change.
 // The `checks` job of repo-checks.yml runs main's copy (a pull request: the base branch's) on every pull request event, from
 // the first draft push, and again on a merge group for each pull request it adds to its base. Issues change while a head
 // does not, so nothing about them is kept from an earlier run. The repository variable ISSUE_CHECK=off switches the second
@@ -19,6 +20,8 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
 const STATE_TABLE = /^desktop\/tests\/shared\/states\/[^/]+\.json$/;
+const REGISTRY = "cli/internal/quota/routes.registry.json";
+const ROUTE_DECISIONS = "scripts/required-route-decisions.json";
 
 // The approved target, in one place (docs/design-reference.md).
 export const TARGET_FILES = Object.freeze([
@@ -26,6 +29,7 @@ export const TARGET_FILES = Object.freeze([
   /^desktop\/official-visuals\/cockpit-baselines\/.+\.png$/, // approved pictures of the pages that are switched
   /^docs\/adr\//, // architecture
   /^docs\/design-reference\.md$/, // where each fact lives
+  /^scripts\/required-route-decisions\.json$/, // separate from the registry it authorises
 ]);
 // Product code is what ships or drives the build of the app in cli/, clients/ and desktop/. What only tests, lists or
 // describes is not product code, so it may travel with a target.
@@ -107,9 +111,106 @@ export function judgeCommits(base, head, cwd = process.cwd()) {
   return judge(changes, (side, path) => git("cat-file", "blob", `${commit[side]}:${path}`));
 }
 
+// #4329: compare the native journey cases, including nested expectations. New fields and
+// inserted steps are fine, but one step cannot stand in for two or change their order.
+function retains(before, after) {
+  if (Array.isArray(before)) {
+    if (!Array.isArray(after)) return false;
+    let next = 0;
+    for (const item of after) {
+      if (next < before.length && retains(before[next], item)) next++;
+    }
+    return next === before.length;
+  }
+  if (before && typeof before === "object") {
+    return after && typeof after === "object" && !Array.isArray(after) &&
+      Object.keys(before).every((key) => Object.hasOwn(after, key) && retains(before[key], after[key]));
+  }
+  return isDeepStrictEqual(before, after);
+}
+
+function missingProof(before, after) {
+  if (!after) return "required route removed or renamed";
+  if (!after.required) return "candidate.required is no longer true";
+  for (const { fixture, steps, ...expected } of before.cases) {
+    const current = after.cases?.find((c) => c.fixture === fixture);
+    if (!current) return `case ${fixture} missing`;
+    if (!retains(expected, current)) return `case ${fixture} lost or changed an expected value`;
+    if (!retains(steps, current.steps)) return `case ${fixture} lost a step or changed its expected values`;
+  }
+  return null;
+}
+
+function readRoutes(commit) {
+  const { routes } = JSON.parse(execFileSync("git", ["cat-file", "blob", `${commit}:${REGISTRY}`], { encoding: "utf8" }));
+  if (!Array.isArray(routes)) throw new Error("missing routes");
+  const proofs = new Map();
+  for (const route of routes) {
+    const { id, candidate, journey } = route;
+    const cases = journey?.cases;
+    if (typeof id !== "string" || !id.trim() || proofs.has(id) || typeof candidate?.required !== "boolean" ||
+        (cases !== undefined && !Array.isArray(cases))) throw new Error("invalid route");
+    const fixtures = new Set();
+    for (const { fixture, steps } of cases ?? []) {
+      if (typeof fixture !== "string" || !fixture.trim() || fixtures.has(fixture) ||
+          (steps !== undefined && !Array.isArray(steps))) throw new Error("invalid journey case");
+      fixtures.add(fixture);
+    }
+    proofs.set(id, { required: candidate.required, cases: cases ?? [] });
+  }
+  return proofs;
+}
+
+// A separate target PR on main records "#123": {id, before, after}, with both proofs
+// shaped as {required, cases} and null for a removed route. Each line in the body
+// names one decision. The group may include earlier PRs that have yet to land on main.
+async function judgeRoutes({ number, base, head }, pull, main, env) {
+  let before, after;
+  try {
+    before = readRoutes(base);
+    after = readRoutes(head);
+  } catch {
+    return annotate("required reader routes", `Pull request #${number}: cannot read ${REGISTRY} at ${before ? head : base}.`);
+  }
+  const losses = [];
+  for (const [id, proof] of before) {
+    if (!proof.required) continue;
+    const proposed = after.get(id) ?? null;
+    const loss = missingProof(proof, proposed);
+    if (loss) losses.push({ loss, change: { id, before: proof, after: proposed } });
+  }
+  if (!losses.length) return;
+  const refuse = (message) => annotate("required reader routes", `Pull request #${number}: ${losses[0].change.id}: ${losses[0].loss}. ${message}`);
+  // Issue checks may be off or exempt. Only a loss needs a body in that case.
+  if (!pull) {
+    try {
+      pull = (await readBatch({ pulls: [number] }, env)).pulls.get(number);
+    } catch (error) {
+      if (!(error instanceof ReadError)) throw error;
+      return refuse("Cannot read the current pull request body.");
+    }
+  }
+  const named = [...visible(pull.body).matchAll(/^Route decision: (#[1-9]\d*)[ \t]*$/gm)].map((m) => m[1]);
+  let decisions;
+  if (named.length) {
+    const sha = execFileSync("git", ["rev-parse", `${head}^2`], { encoding: "utf8" }).trim();
+    if (pull.headRefOid !== sha) return refuse("The decision must name the checked pull request head.");
+    try {
+      decisions = JSON.parse(execFileSync("git", ["cat-file", "blob", `${main}:${ROUTE_DECISIONS}`], { encoding: "utf8" }));
+    } catch {
+      return refuse(`Cannot read ${ROUTE_DECISIONS} on main.`);
+    }
+  }
+  for (const { loss, change } of losses) {
+    if (!named.some((key) => isDeepStrictEqual(decisions?.[key], change))) {
+      annotate("required reader routes", `Pull request #${number}: ${change.id}: ${loss}. Record this exact change in ${ROUTE_DECISIONS} on main first and name it with "Route decision: #<issue>".`);
+    }
+  }
+}
+
 // ---- pull requests this repository's own workflows open ----
 
-// They carry no issue and are asked neither question. pr: {ref, own, bot}: the head branch, whether it is in this
+// They carry no issue and skip the first two questions. pr: {ref, own, bot}: the head branch, whether it is in this
 // repository, and whether the workflow bot opened the pull request (unknown is not the bot).
 export function isExempt({ ref, own, bot }) {
   return own === true && bot === true && /^(train-revert\/pr-|data\/sync-|deps\/codexbar-v)/.test(ref);
@@ -408,6 +509,8 @@ async function judgeEvent(env, repo) {
   for (const member of members) {
     const verdict = verdicts.get(member.number);
     judgeTarget(verdict?.pull ? { ...member, pr: headOf(verdict.pull) } : member, verdict?.exempt);
+    const main = group || (own.base && own.base.ref !== "main") ? "refs/remotes/origin/main" : member.base;
+    await judgeRoutes(member, verdict?.pull, main, env);
   }
   if (off) return;
   if (failure) unreadable(failure, group);
