@@ -354,7 +354,7 @@ import XCTest
         let menu = try XCTUnwrap(close.menu)
         XCTAssertNil(close.target)
         let count = routed.count
-        menu.performActionForItem(at: menu.index(of: close))
+        try chooseClose(close, in: menu, front: panel)
         XCTAssertEqual(Array(routed.dropFirst(count)), [.glanceDismiss])
         glance.close()
         let closeDeadline = Date().addingTimeInterval(2)

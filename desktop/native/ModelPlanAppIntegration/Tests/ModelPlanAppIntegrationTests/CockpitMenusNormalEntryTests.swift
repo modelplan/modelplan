@@ -7,6 +7,22 @@ import ModelPlanSettings
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
+/// AppKit sends a targetless Close up the key window's responder chain. When the hosted test process has
+/// no key window, start the same walk at the window the test put in front.
+@MainActor func chooseClose(_ close: NSMenuItem, in menu: NSMenu, front: NSWindow, line: UInt = #line) throws {
+    XCTAssertNil(close.target, line: line)
+    let action = try XCTUnwrap(close.action, line: line)
+    if NSApp.isActive, NSApp.keyWindow === front {
+        menu.performActionForItem(at: menu.index(of: close))
+        return
+    }
+    var responder: NSResponder? = front.firstResponder ?? front
+    while let current = responder, !current.responds(to: action) { responder = current.nextResponder }
+    let receiver = try XCTUnwrap(responder, "nothing in the front window takes Close", line: line)
+    XCTAssertTrue(receiver === front, "Close reaches the front window itself", line: line)
+    XCTAssertTrue(NSApp.sendAction(action, to: receiver, from: close), line: line)
+}
+
 #if MODELPLAN_TEST_ONLY_SPI
 /// CKP-SHELL-28..31 at the normal entry: `EngineRowsEntry.make` with `cockpitEntryEnabled: true`, the production
 /// factory, the real CLI on synthetic data and the real cockpit page and window. They need the same canonical
@@ -335,22 +351,6 @@ extension CommunityCockpitEntryTests {
         NSApp.windows.filter { $0.isVisible && $0 !== window && !before.contains($0.windowNumber) }
     }
 
-    /// Chooses the application menu's Close with `front` as the front window. AppKit sends an item without a target up
-    /// the key window's responder chain. The hosted test process is never active and has no key window, so there the
-    /// same walk starts at the window the test put in front.
-    @MainActor private func chooseClose(_ close: NSMenuItem, in menu: NSMenu, front: NSWindow, line: UInt = #line) throws {
-        XCTAssertNil(close.target, line: line)
-        let action = try XCTUnwrap(close.action, line: line)
-        if NSApp.isActive, NSApp.keyWindow === front {
-            menu.performActionForItem(at: menu.index(of: close))
-            return
-        }
-        var responder: NSResponder? = front.firstResponder ?? front
-        while let current = responder, !current.responds(to: action) { responder = current.nextResponder }
-        let receiver = try XCTUnwrap(responder, "nothing in the front window takes Close", line: line)
-        XCTAssertTrue(receiver === front, "Close reaches the front window itself", line: line)
-        XCTAssertTrue(NSApp.sendAction(action, to: receiver, from: close), line: line)
-    }
     @MainActor private func press(_ key: String, code: UInt16, in page: CockpitWindowController, line: UInt = #line) throws {
         let deck = try XCTUnwrap(page.deck as? NativeDeckMount, line: line)
         let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],

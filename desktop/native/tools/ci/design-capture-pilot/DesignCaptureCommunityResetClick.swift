@@ -7,6 +7,15 @@ import ModelPlanTEShell
 
 /// #4054: photograph the window the default action opened, with the same account in both reading states.
 @MainActor final class DesignCaptureCommunityResetClick: XCTestCase, NoticeClickJourney {
+    private func visibleControl(_ id: String, in view: NSView) -> NSView? {
+        if view.isHidden { return nil }
+        if view.accessibilityIdentifier() == id { return view }
+        for child in view.subviews {
+            if let found = visibleControl(id, in: child) { return found }
+        }
+        return nil
+    }
+
     func testHostedDesignCaptureCommunityResetClick() async throws {
         let capture = try XCTUnwrap(HostedDesignCapture())
         let application = NSApplication.shared
@@ -31,6 +40,12 @@ import ModelPlanTEShell
                     XCTAssertEqual(frame.finish, dark ? .black : .silver, name)
                     XCTAssertEqual(app.settingsHost.application.editor.snapshot?.preferences.language, language, name)
                     _ = try await capture.capture(window, scenario: name, locale: locale, scale: 2, activate: false)
+                    // The sender named this account. Check the actual row after saving the picture so a missing
+                    // account still leaves evidence for review. A stopped engine can withdraw account details.
+                    if ready {
+                        let account = visibleControl("subscriptions.name.0123456789abcdef", in: frame)
+                        XCTAssertNotNil(account, "\(name): the reset account is visible")
+                    }
                 }
             }
         }

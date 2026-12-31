@@ -198,7 +198,7 @@ struct StatusNoticePresentation {
         return root
     }()
     private lazy var applicationCommands: NSMenu = {
-        let menu = ApplicationCommandsMenu(title: "")
+        let menu = NSMenu()
         menu.autoenablesItems = false
         let surface = SurfaceMenu.application
         let language = composition.latestSettings?.effective.language ?? .fallback
