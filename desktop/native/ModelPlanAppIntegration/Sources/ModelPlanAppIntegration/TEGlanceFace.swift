@@ -219,8 +219,9 @@ import ModelPlanWire
         }
         ink.text(chinese ? "提醒" : "Alerts", x: alerts.minX, baseline: alerts.midY + 3.75, width: alerts.width, size: 11,
                  color: legend, align: .center)
+        let hasUnread = self.alerts.map { $0.count > 0 } ?? unread
         TECompactPlate.drawLamp(at: CGPoint(x: alerts.maxX - 7.5, y: alerts.minY + 7.5),
-                                color: on ? .orange : unread ? .white : nil, dark: dark, greyKey: true)
+                                color: hasUnread ? (on ? .orange : .white) : nil, dark: dark, greyKey: true)
         // D935: keep the mark and four points of space before the whole word.
         let gap: CGFloat = 4, mark: CGFloat = 12
         let available = panel.width - mark - gap - 4
@@ -276,7 +277,19 @@ import ModelPlanWire
         let rect = element.frame.offsetBy(dx: -Self.screen.minX, dy: -Self.screen.minY)
         NSColor(white: 1, alpha: element.target == pressed ? 0.17 : 0.075).setFill()
         NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3).fill()
-        if element.target == focused { drawFocus(rect, radius: 3) }
+        guard element.target == focused else { return }
+        var ring = rect
+        switch element.target {
+        case .row:
+            // Leave the running lamp outside the ring, just before the subscription mark.
+            ring.origin.x += 4
+            ring.size.width -= 4
+        case .conclusion:
+            // End just beyond the chevron, with room before the next word.
+            ring.size.width -= 3
+        default: break
+        }
+        drawFocus(ring, radius: 3)
     }
 
     private func rule(_ y: CGFloat, _ ink: TEQuotaInk) {
@@ -603,6 +616,8 @@ import ModelPlanWire
     }
 
     private func drawConclusion(_ ink: TEQuotaInk) {
+        guard surface.subject != nil || !local(surface.sentence).isEmpty || !local(surface.note).isEmpty
+            || surface.lanes?.isEmpty == false else { return }
         rule(Self.lower, ink)
         let line = conclusion(ink)
         if let subject = surface.subject {
@@ -678,6 +693,16 @@ import ModelPlanWire
         ink.fill(CGRect(x: Self.laneLeft, y: top - 1, width: 1, height: bottom - top + 1), TEQuotaInk.accent)
     }
 
+    /// The engine supplies a single weekday character on the strip. Keep clocks and calendar dates as given.
+    static func stripTime(_ time: RowsText, chinese: Bool) -> String {
+        guard chinese else { return time.en }
+        let label = time.zh
+        if let first = label.first, "日一二三四五六".contains(first), label.dropFirst().first == " " {
+            return "周" + label
+        }
+        return label
+    }
+
     /// Solid while the subscription can be used, dots while it cannot. The dots carry the two times around them: when it
     /// ran out at their left, when it is back at their right.
     private func draw(_ bands: [WireSurfaceBand], middle: CGFloat, height: CGFloat, _ ink: TEQuotaInk) {
@@ -698,12 +723,19 @@ import ModelPlanWire
             var room = end - start - 8
             /// A time is never cut: its shorter form, else nothing.
             func write(_ band: WireSurfaceBand?, atEnd: Bool, _ color: NSColor) {
-                let forms = [band?.time, band?.timeShort].compactMap { $0.map(local) }.filter { !$0.isEmpty }
-                guard let time = forms.first(where: { ink.width($0, size: 11) <= room }) else { return }
-                let width = ink.width(time, size: 11), x = atEnd ? end - 4 - width : start + 4
-                ink.fill(CGRect(x: x - 2, y: middle - 5.5, width: width + 4, height: 11), .black)
-                ink.text(time, x: x, baseline: middle + 3.75, width: width + 0.1, size: 11, color: color)
-                room -= width + 8
+                // Reserve the wider label in both languages so they show the same endpoints.
+                for form in [band?.time, band?.timeShort].compactMap({ $0 }) {
+                    let time = Self.stripTime(form, chinese: chinese)
+                    guard !time.isEmpty else { continue }
+                    let width = ink.width(time, size: 11)
+                    let reserved = max(ink.width(form.en, size: 11), ink.width(Self.stripTime(form, chinese: true), size: 11))
+                    guard reserved <= room else { continue }
+                    let x = atEnd ? end - 4 - width : start + 4
+                    ink.fill(CGRect(x: x - 2, y: middle - 5.5, width: width + 4, height: 11), .black)
+                    ink.text(time, x: x, baseline: middle + 3.75, width: width + 0.1, size: 11, color: color)
+                    room -= reserved + 8
+                    return
+                }
             }
             write(band, atEnd: true, before == nil ? TEQuotaInk.light : TEQuotaInk.muted)
             write(before, atEnd: false, TEQuotaInk.muted)

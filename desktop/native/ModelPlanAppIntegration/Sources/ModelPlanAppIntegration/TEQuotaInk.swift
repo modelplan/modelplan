@@ -181,7 +181,11 @@ import ModelPlanWire
         path.close()
         NSColor.black.setFill()
         path.fill()
-        path.lineWidth = 1
+        // Leave a dark gap between the light outline and a usable lane.
+        NSColor.black.setStroke()
+        path.lineWidth = 3
+        path.stroke()
+        path.lineWidth = 1.25
         Self.light.setStroke()
         path.stroke()
     }

@@ -307,6 +307,12 @@ import XCTest
                 $0.alerts = usedAlerts[$0.chinese ? 1 : 0]
             }),
             ("alerts", panel, { $0.unread = count > 0; $0.alerts = alerts(key, count: count, chinese: $0.chinese) }),
+            ("alerts-newer", panel, {
+                $0.unread = true
+                var list = alerts(key, count: count, chinese: $0.chinese)
+                list.hasNewerAlerts = true
+                $0.alerts = list
+            }),
             ("alerts-seven", panel, { $0.unread = true; $0.alerts = alerts(dense, count: 7, chinese: $0.chinese) }),
             ("alerts-unreadable", unread, { $0.unread = true; $0.alerts = unreadableAlert(unread.rows[0], chinese: $0.chinese) }),
             ("conclusion-focus", four, { $0.focused = .conclusion }),
@@ -453,7 +459,13 @@ import XCTest
         all += [surface.columns?.short, surface.columns?.long].compactMap { $0 }
         all += surface.days.map(\.label)
         all += [surface.lanesRest, surface.peakLegend, surface.subject?.name].compactMap { $0 }
-        for lane in surface.lanes ?? [] { all += [lane.name] + lane.lane.bands.flatMap { [$0.time, $0.timeShort].compactMap { $0 } } }
+        var times: [String] = []
+        for lane in surface.lanes ?? [] {
+            all.append(lane.name)
+            for band in lane.lane.bands {
+                times += [band.time, band.timeShort].compactMap { $0 }.map { TEGlanceFace.stripTime($0, chinese: chinese) }
+            }
+        }
         if let single = surface.single {
             all.append(single.plan)
             for window in single.windows { all += [window.name, window.value, window.unit, window.detail, window.period, window.pace, window.paceBasis] }
@@ -465,7 +477,7 @@ import XCTest
         }
         // #3192: what a forecast assumes stands before the name where the line has room for it.
         let said = surface.subject.map { [Self.said($0, chinese), chinese ? "按当前速度，" : "At this pace, "] } ?? []
-        return Set(all.map { chinese ? $0.zh : $0.en } + said)
+        return Set(all.map { chinese ? $0.zh : $0.en } + said + times)
     }
 
     /// What is said of a subscription stands behind its name and arrow, without the space of the sentence.
@@ -1070,6 +1082,7 @@ import XCTest
                 chinese ? "这台 Mac 上没有找到能读的工具" : "No tool that can be read was found on this Mac",
             ]
             XCTAssertEqual(texts(drawn), words)
+            XCTAssertLessThan(red(drawn, 200, 232.5), 60, "no divider above an empty conclusion")
         }
     }
 
@@ -1147,13 +1160,16 @@ import XCTest
     func testTheAlertsLampIsLitOnlyWithUnreadAlerts() throws {
         let (surface, now) = try Self.shows("top-key-alerts")
         let center = (x: Int((TEGlanceFace.keys[0].maxX - 7.5) * 2), y: Int((TEGlanceFace.keys[0].minY + 7.5) * 2))
-        func lamp(_ unread: Bool) throws -> CGFloat {
-            let drawn = try Self.picture(surface, now: now, chinese: true, unread: unread, file: unread ? "unread" : "read")
+        func lamp(_ unread: Bool, open: Bool = false) throws -> CGFloat {
+            let drawn = try Self.picture(surface, now: now, chinese: true, unread: unread, file: unread ? "unread" : "read") {
+                if open { $0.alerts = TEGlanceAlerts(rows: [], ids: [], update: nil, chinese: true) }
+            }
             return try XCTUnwrap(drawn.bitmap.colorAt(x: center.x, y: center.y)?.usingColorSpace(.sRGB)).redComponent
         }
         let count = try XCTUnwrap(Self.alertScene().unread)
         XCTAssertGreaterThan(try lamp(count > 0), 0.85)
         XCTAssertLessThan(try lamp(false), 0.6)
+        XCTAssertLessThan(try lamp(false, open: true), 0.6)
     }
 
     func testFullPanelWordAndScreenFitInBothFinishes() throws {
@@ -1258,7 +1274,7 @@ import XCTest
             // The second one is used up now: its return is what the reader waits for.
             for (index, white) in [(0, false), (1, true)] {
                 let band = try XCTUnwrap(lanes[index].lane.bands.first { !$0.usable })
-                let forms = [band.time, band.timeShort].compactMap { $0 }.map { chinese ? $0.zh : $0.en }
+                let forms = [band.time, band.timeShort].compactMap { $0 }.map { TEGlanceFace.stripTime($0, chinese: chinese) }
                 let time = try XCTUnwrap(drawn.lines.first { forms.contains($0.text) && abs($0.frame.midY - (292.5 + CGFloat(index) * 16)) < 8 })
                 XCTAssertFalse(time.cut)
                 XCTAssertEqual(time.white, white)
@@ -1273,6 +1289,7 @@ import XCTest
         let drawn = try Self.picture(surface, now: now, chinese: false, file: "announced")
         let x = 104 + CGFloat(at.timeIntervalSince(now) / (7 * 86_400)) * 234, y = 292.5 + CGFloat(index) * 16
         XCTAssertLessThan(red(drawn, x, y), 60, "hollow while it is not confirmed")
+        XCTAssertLessThan(red(drawn, x + 4.5, y), 120, "a dark gap outside the outline")
         XCTAssertGreaterThan(red(drawn, x - 8, y), 200, "the lane goes on beside it")
     }
 
@@ -1356,6 +1373,7 @@ import XCTest
         // The ring of the keyboard runs along the edge of the row.
         let focus = try Self.picture(surface, now: now, chinese: false, file: "focus") { $0.focused = target }
         XCTAssertGreaterThan(red(focus, 200, 89.5), 180)
+        XCTAssertGreaterThan(red(focus, 8.5, 104), 180)
         let without = try Self.picture(surface, now: now, chinese: false, file: "no-focus")
         XCTAssertLessThan(red(without, 200, 89.5), 60)
     }
@@ -1569,7 +1587,14 @@ import XCTest
         let (surface, now) = try Self.glance("normal")
         let drawn = try Self.picture(surface, now: now, chinese: false, file: "strip-days")
         XCTAssertTrue(texts(drawn).contains("Sun 15:30"))
+        XCTAssertFalse(texts(drawn).contains("Thu 15:30"))
         XCTAssertFalse(texts(drawn).contains("15:30"))
+        let chinese = try Self.picture(surface, now: now, chinese: true, file: "strip-days")
+        XCTAssertTrue(texts(chinese).contains("周日 15:30"))
+        XCTAssertFalse(texts(chinese).contains("周四 15:30"))
+        let used = try Self.glance("used_up")
+        let monday = try Self.picture(used.0, now: used.1, chinese: true, file: "strip-monday")
+        XCTAssertTrue(texts(monday).contains("周一 06:30"))
     }
 
     func testMoreSubscriptionsThanLanesHaveALineThatAddsUp() throws {
