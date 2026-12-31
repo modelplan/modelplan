@@ -37,10 +37,22 @@ function measure(mark: HTMLImageElement | HTMLCanvasElement) {
   return { scale, x, y };
 }
 
+const pendingDisclosures = new WeakSet<HTMLDetailsElement>();
+
 export function fitBrands(root: Element) {
   for (const mark of root.querySelectorAll<HTMLImageElement | HTMLCanvasElement>('.te-vendor > img, .te-vendor > canvas')) {
     if (mark.style.left) continue;
-    if (!mark.parentElement!.offsetWidth) continue;
+    if (!mark.parentElement!.offsetWidth) {
+      const disclosure = mark.closest<HTMLDetailsElement>('details:not([open])');
+      if (disclosure && !pendingDisclosures.has(disclosure)) {
+        pendingDisclosures.add(disclosure);
+        disclosure.addEventListener('toggle', () => {
+          pendingDisclosures.delete(disclosure);
+          if (disclosure.open) fitBrands(disclosure);
+        }, { once: true });
+      }
+      continue;
+    }
     const fit = () => {
       const pixels = mark.parentElement!.offsetWidth * window.devicePixelRatio;
       if (!pixels) return;

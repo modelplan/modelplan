@@ -6,7 +6,6 @@ import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanWire
 import ModelPlanSettings
-import ModelPlanTEWindowLayout
 @testable import ModelPlanTEShell
 import WebKit
 import XCTest
@@ -214,7 +213,6 @@ extension G1SettingsJourneys {
                     try await SettingsWindowCaptureTests(selector: NSSelectorFromString("testCaptureSettingsWindowWhenRequested"))
                         .drawKiroSettings(states, tool: try DesignCapture3051.providerID(for: "schema_changed"),
                                           into: capture.output, dark: dark, locale: locale)
-                    try await captureManager(capture: capture, suffix: suffix, locale: locale, dark: dark)
                     for variant in ["kiro-format-update", "kiro-format-no-updater"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
@@ -275,12 +273,6 @@ extension G1SettingsJourneys {
             "harnessSHA": try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA"]),
             "runAttempt": capture.attempt, "area": area, "captures": images
         ])
-    }
-
-    /// The Subscriptions window over the first row of `rows`, for a scenario with a file of its own.
-    func captureManagerRow(_ capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool,
-                           rows: WireRowsSnapshot, named name: String) async throws {
-        try await captureManager(capture: capture, suffix: suffix, locale: locale, dark: dark, state: (rows, name))
     }
 
     private func manualSettings(_ capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
@@ -1212,6 +1204,24 @@ extension G1SettingsJourneys {
             try await press("key-page-usage")
             try await waitDOM("document.querySelector('[data-role=te-usage-rows]')?.textContent.includes('Aurora Frontier Research Preview Extended 2026')")
             images.append(try await image(first))
+            fixture = try edgeData("usage-unlisted-effort", clock: clock)
+            coordinator.refresh()
+            let detail = locale == "en-US" ? "H · Unlisted" : "H · 未收录"
+            try await waitDOM("""
+            (() => {
+              const rows = Array.from(document.querySelectorAll('[data-role=te-usage-rows] .te-usage-row'));
+              return ['Nova', 'Aurora Frontier Research Preview Extended 2026'].every((title, index) => {
+                const row = rows.find(row => row.querySelector('.te-name')?.textContent === title);
+                const name = row?.querySelector('.te-name');
+                const marker = row?.querySelector('.te-unlisted');
+                const tokens = row?.querySelector('.te-value');
+                return marker?.textContent === '\(detail)' && tokens &&
+                  (name.scrollWidth > name.clientWidth) === (index === 1) &&
+                  marker.scrollWidth <= marker.clientWidth && marker.getBoundingClientRect().right <= tokens.getBoundingClientRect().left;
+              });
+            })()
+            """)
+            images.append(try await image("usage-unlisted-effort"))
         case "refill", "refill-long-name":
             try await press("key-sub-1")
             try await waitDOM("document.querySelector('[data-remaining=\"7\"] .te-bar .lit') !== null")
@@ -1455,6 +1465,34 @@ extension G1SettingsJourneys {
             try await waitDOM("Array.from(document.querySelectorAll('[data-act^=\"extra:\"] .te-unlisted')).length === 1")
             images.append(try await image("deck-models-unlisted-more"))
             try await press("key-model-more")
+            fixture = try edgeData("models-key-break", clock: clock)
+            coordinator.refresh()
+            try await waitDOM("document.querySelector('[data-role=te-model-key][data-act=model2]')?.title === 'Aurora Frontier Research Preview Extended 2026'")
+            try await press("key-model-3")
+            let unlistedMarker = locale == "en-US" ? "· Unlisted" : "· 未收录"
+            try await waitDOM("""
+            (() => {
+              const dot = document.querySelector('.te-dot');
+              const caption = dot?.querySelector('text.name');
+              return caption?.textContent.endsWith('…') && caption.getComputedTextLength() <= 58 &&
+                dot.querySelector('text.note')?.textContent === '\(unlistedMarker)' && !dot.querySelector('circle.on');
+            })()
+            """)
+            images.append(try await image("deck-models-unlisted-long"))
+            try await press("key-model-2")
+            try await waitDOM("""
+            (() => {
+              const keys = document.querySelectorAll('[data-role=te-model-key]');
+              return keys[1]?.getAttribute('aria-pressed') === 'true' &&
+                [['GLM-5.3-Flash', 'GLM-5.3', 'Flash', ''], ['Nova 4 Max', 'Nova', '4 Max', 'H']].every(([title, ...words], index) => {
+                  const parts = keys[index].querySelectorAll('.te-model-window > span:first-child, .te-model-bottom > *');
+                  return keys[index].title === title && parts.length === 3 && words.every((word, i) =>
+                    parts[i].textContent === word && parts[i].scrollWidth <= parts[i].clientWidth) &&
+                    parts[1].getBoundingClientRect().right <= parts[2].getBoundingClientRect().left;
+                });
+            })()
+            """)
+            images.append(try await image("deck-models-key-break"))
             fixture = try edgeData("models-provisional", clock: clock)
             coordinator.refresh()
             try await waitDOM("document.querySelector('[data-role=te-model-key][title=\"Model 1\"]') !== null")
@@ -1915,96 +1953,6 @@ extension G1SettingsJourneys {
             images.append(try await edgeMenuBar(capture, app, scenario: "menu-acknowledged-\(suffix)", locale: locale, dark: dark))
         }
         return images
-    }
-
-    /// The Subscriptions window over a kept reading, with the row the focus opens: its status, button and whole sentence.
-    /// The Kiro row of an outdated reading format, or with `state` the first row of the given snapshot under that name.
-    private func captureManager(capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool,
-                                state other: (rows: WireRowsSnapshot, name: String)? = nil) async throws {
-        let rows = try other?.rows ?? causeRows("schema_changed", kept: true)
-        let shown = try XCTUnwrap(rows.projection.rows.first)
-        let code = other == nil ? "schema_changed" : shown.accounts.first?.lastFailure?.code.rawValue ?? ""
-        let app = try await entry(locale: locale, updateService: EdgeCaptureUpdater(), captureSkin: dark ? .teBlack : .teSilver,
-                                  captureRows: rows)
-        defer { app.removeStatusItem() }
-        let root = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
-        let manifest = try Data(contentsOf: root.appendingPathComponent("bundle-manifest.json"))
-        let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
-        let url = try XCTUnwrap(TEWindowLayoutResource.url)
-        let layout = try TELayout.decode(Data(contentsOf: url))
-        let surface = try XCTUnwrap(layout.surfaces.first { $0.id == "subscriptions" })
-        let panel = try XCTUnwrap(TEAuxiliaryPanel(bundle: bundle, surface: surface))
-        defer { panel.close() }
-        let editor = app.settingsHost.application.editor
-        try await g1Wait("the kept rows reach the app") { app.composition.store.snapshot.rows != nil }
-        // The capture runs without native Dock panels. Project the delivered accounts through the host
-        // so the manager gets the member ID, provider and retained failure even before a Dock refresh.
-        let provider = EngineDockContentProvider(source: app.composition.provider)
-        let content = provider.makeContent(.init(snapshot: nil, diagnostics: .init(), now: Date()))
-        var context = editor.context
-        context.subscriptions = content.snapshot.subscriptions
-        context.capabilities.updateServiceAvailable = true
-        editor.update(context: context)
-        await editor.reload()
-        let tool = other == nil ? try DesignCapture3051.providerID(for: "schema_changed") : shown.id
-        let manager = TEManagedSubscriptions(entry: app.scopeConsentEntry, editor: editor, focus: tool)
-        var state = manager.snapshot()
-        let tools = try XCTUnwrap(state["subscriptionTools"] as? [[String: Any]])
-        let row = try XCTUnwrap(tools.first { $0["tool"] as? String == tool })
-        let member = try XCTUnwrap(row["id"] as? String)
-        XCTAssertEqual(state["subscriptionFocus"] as? String, member)
-        XCTAssertEqual(row["status"] as? String, "failed")
-        XCTAssertEqual(row["reason"] as? String, code)
-        XCTAssertEqual(row["attached"] as? Bool, true)
-        // An outdated format offers the update; a refused key is a failed read that offers "Try again".
-        let action = other == nil ? "update" : "retry"
-        XCTAssertTrue((row["actions"] as? [String])?.contains(action) == true)
-        let reason = try XCTUnwrap(row["reasonLabel"] as? String)
-        let step = try XCTUnwrap(row["reasonStep"] as? String)
-        XCTAssertFalse(reason.isEmpty)
-        XCTAssertFalse(step.isEmpty)
-        // The picture uses en-US, but the panel takes the same language code as SettingsWindowHost.
-        state.merge(["version": 1, "locale": SettingsLanguage.resolve(preferredLanguages: [locale]).rawValue,
-                     "theme": dark ? "night" : "day", "appearance": dark ? "night" : "day",
-                     "reduceMotion": true, "motion": "on", "contrast": false, "channel": "stable", "canUpdate": true,
-                     "keySounds": false, "haptics": false, "selfTest": false, "appVersion": "1.0.0"]) { _, new in new }
-        XCTAssertTrue(panel.show(state: state))
-        let window = try XCTUnwrap(panel.window)
-        let browser = try XCTUnwrap(flatten(try XCTUnwrap(window.contentView)).compactMap { $0 as? WKWebView }.first)
-        // The panel draws an empty list before the ready message. Check this member, not just a button
-        // elsewhere in the list, and wait for the web view to paint the populated page before WindowServer.
-        let drawn = """
-        const manager = document.querySelector('[data-role=te-sub-manager]');
-        const row = [...(manager?.querySelectorAll('[data-sub-row]') ?? [])].find(node => node.dataset.subRow === member);
-        if (!row || row.dataset.expanded !== 'true' || !row.querySelector(`[data-sub-action=${action}]`)) return false;
-        const status = row.querySelector('.te-sub-status[data-state=failed] > span');
-        const details = row.nextElementSibling;
-        const instruction = details?.querySelector('.te-sub-step');
-        if (!status || !details?.matches('.te-sub-disclosure') || !instruction || document.fonts.status !== 'loaded') return false;
-        const reads = details.querySelector('dl > div');
-        if (!reads || status.textContent.trim() !== reason || instruction.textContent.trim() !== step ||
-            details.textContent.includes(reason)) return false;
-        const gap = reads.getBoundingClientRect().top - instruction.getBoundingClientRect().bottom;
-        return Math.abs(gap - 6) <= 1 && [row, instruction, reads].every(node => {
-          const box = node.getBoundingClientRect();
-          return box.width > 0 && box.height > 0 && box.top >= 0 && box.bottom <= innerHeight;
-        });
-        """
-        let arguments: [String: Any] = ["member": member, "reason": reason, "step": step, "action": action]
-        try await g1Wait("the opened row, its recovery step and Reads field") {
-            (try? await browser.callAsyncJavaScript(drawn, arguments: arguments, in: nil, contentWorld: .page)) as? Bool == true
-        }
-        _ = try await browser.takeSnapshot(configuration: WKSnapshotConfiguration())
-        let ready = try await browser.callAsyncJavaScript(drawn, arguments: arguments, in: nil, contentWorld: .page)
-        guard ready as? Bool == true else {
-            XCTFail("The opened row disappeared before its capture")
-            throw CocoaError(.fileReadUnknown)
-        }
-        if let other {
-            _ = try await capture.capture(window, scenario: other.name + suffix, locale: locale, scale: 1)
-        } else {
-            _ = try await capture.capture(window, scenario: "subscriptions-manager-kiro-format-" + suffix, locale: locale, scale: 1)
-        }
     }
 
     private func edgeWaitCounts(_ state: String, in web: WKWebView) async throws {

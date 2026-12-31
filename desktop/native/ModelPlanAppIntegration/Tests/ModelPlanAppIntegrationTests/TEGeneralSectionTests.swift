@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import XCTest
+import ModelPlanEngineStore
 @testable import ModelPlanSettings
 import ModelPlanShell
 import ModelPlanCockpitWeb
@@ -882,6 +883,97 @@ import ModelPlanWire
         XCTAssertEqual(opened, [nil])
     }
 
+    func testZCodeConnectionHeadingsAndChoicesFitInBothLanguages() async throws {
+        for language in SettingsLanguage.allCases {
+            try await checkZCodeConnection(language, finish: .silver, out: nil)
+        }
+    }
+
+    // #4027: Add opens the detected list. The two ways to connect are on ZCode's own row.
+    private func checkZCodeConnection(_ language: SettingsLanguage, finish: TEWindowFrame.Finish, out: URL?) async throws {
+        let dark = finish == .black
+        let (manager, entry, client) = try await TEManagedSubscriptionsTests.manager(.unset, language: language, dark: dark)
+        entry.readerKeys = AppServerReaderKeyBackend(client: client, store: EngineStore()) { _ in
+            XCTFail("Opening the row must not ask for a key")
+            return false
+        }
+        // The QR sign-in waiting for permission from B8Owner36ZCodeScanLoginTests.
+        let history = try WireConsentScope(scope: "zai.local_history", tool: "zai", route: .localLog,
+            detected: true, retired: false, state: .unset, defaultCheck: true, cleanupPending: false)
+        let key = try WireConsentScope(scope: "zai.account_usage.api_key", tool: "zai", route: .apiKeyApi,
+            detected: true, retired: false, state: .unset, defaultCheck: true, cleanupPending: false)
+        let login = try WireConsentScope(scope: "zai.account_usage.saved_login", tool: "zai", route: .savedLoginApi,
+            detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+        let detected = try XCTUnwrap(entry.controller.facts)
+        entry.acceptedFacts(try WireConsentFacts(consentTextVersion: 17, scopes: [history, key, login] + detected.scopes))
+        entry.controller.setRowForTesting("zai", state: .needsConsent, cause: .words("consent_required", tool: "zai"))
+        let page = try SubscriptionPage(manager, entry: entry)
+        defer { page.close() }
+        page.window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let frame = try XCTUnwrap(page.window.contentView as? TEWindowFrame)
+        let english = language == .english
+        let suffix = "\(english ? "en" : "zh")-\(finish.rawValue)"
+        try page.press("connect")
+        for _ in 0..<10 { await Task.yield(); frame.layoutSubtreeIfNeeded() }
+        frame.scrollBodyToTop()
+        frame.layoutSubtreeIfNeeded()
+        let add = try page.button("connect")
+        XCTAssertEqual(add.title, english ? "Add…" : "接入…")
+        let title = try XCTUnwrap(page.views(frame).compactMap { $0 as? NSTextField }
+            .first { $0.stringValue == (english ? "MY SUBSCRIPTIONS" : "我的订阅") })
+        let heading = try XCTUnwrap(page.find("subscriptions.detected.heading") as? NSTextField)
+        XCTAssertEqual(heading.stringValue, english ? "DETECTED, NOT ADDED YET" : "已检测到，尚未添加")
+        try checkLabelFits(heading)
+        try checkHeading(title, beside: add)
+        let row = try XCTUnwrap(page.find("subscriptions.name.zai") as? NSTextField)
+        XCTAssertEqual(row.stringValue, SettingsScopeConsentView.toolName("zai").value(language))
+        let disclosure = try page.button("details.zai")
+        try checkHeading(row, beside: disclosure)
+        XCTAssertNil(page.find("subscriptions.management.zai"))
+        if let out { try writePicture(page.window, to: out, name: "subscriptions-add-" + suffix) }
+
+        XCTAssertTrue(page.window.makeFirstResponder(disclosure))
+        // The native disclosure is a focused button, so Space opens it.
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            let space = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: page.window.windowNumber, context: nil,
+                characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49))
+            page.window.sendEvent(space)
+        }
+        for _ in 0..<10 { await Task.yield(); frame.layoutSubtreeIfNeeded() }
+        XCTAssertNotNil(page.find("subscriptions.management.zai"))
+        let signIn = try page.button("fix.zai")
+        let apiKey = try page.button("fix.key.zai")
+        XCTAssertEqual(signIn.title, english ? "Allow reading" : "允许读取")
+        XCTAssertEqual(apiKey.title, english ? "or add a key" : "或添加密钥")
+        for button in [signIn, apiKey] {
+            XCTAssertTrue(button.isEnabled)
+            XCTAssertGreaterThanOrEqual(button.bounds.width + 0.5, button.intrinsicContentSize.width)
+            XCTAssertTrue(button.visibleRect.contains(button.bounds))
+        }
+        XCTAssertNil(page.window.attachedSheet)
+        let grants = await client.grantRequests
+        XCTAssertTrue(grants.isEmpty)
+        if let out { try writePicture(page.window, to: out, name: "subscriptions-connect-" + suffix) }
+    }
+
+    private func checkHeading(_ label: NSTextField, beside key: NSButton) throws {
+        let parent = try XCTUnwrap(label.superview)
+        let title = label.alignmentRect(forFrame: label.frame)
+        let button = parent.convert(key.alignmentRect(forFrame: key.frame), from: key.superview)
+        XCTAssertEqual(title.midY, button.midY, accuracy: 1.5, label.stringValue)
+        XCTAssertFalse(title.intersects(button), label.stringValue)
+        try checkLabelFits(label)
+        XCTAssertGreaterThanOrEqual(key.bounds.width + 0.5, key.intrinsicContentSize.width)
+        XCTAssertGreaterThanOrEqual(key.bounds.height + 0.5, key.intrinsicContentSize.height)
+    }
+
+    private func checkLabelFits(_ label: NSTextField) throws {
+        let size = try XCTUnwrap(label.cell).cellSize
+        XCTAssertGreaterThanOrEqual(label.bounds.width + 0.5, size.width, label.stringValue)
+        XCTAssertGreaterThanOrEqual(label.bounds.height + 0.5, size.height, label.stringValue)
+    }
+
     func testDiagnosticsPageListsTheAppsOwnRefreshEntries() async throws {
         let editor = try await editor()
         try await editor.commit(SettingsB21Edit.language(.english))
@@ -1221,10 +1313,15 @@ import ModelPlanWire
             }
         }
         try capturePausedRows(to: out, surface: surface, panes: panes)
+        for finish in TEWindowFrame.Finish.allCases {
+            app.appearance = NSAppearance(named: finish == .black ? .darkAqua : .aqua)
+            for language in SettingsLanguage.allCases {
+                try await checkZCodeConnection(language, finish: finish, out: out)
+            }
+        }
         try captureRetryAnswers(to: out, surface: surface, panes: panes)
         // #3291: the Deck, Glance and floating widget with their shadow panels, which no other hosted picture holds.
         try await TEBodyShadowPictures.write(to: out)
-        try await TERetryAnswerPictures.write(to: out)
         try await TERetryAnswerNativePictures.write(to: out)
     }
 
@@ -1240,6 +1337,16 @@ import ModelPlanWire
                         surface: surface, panes: panes)
     }
 
+    /// The stale subscription of the retry rows. Its last successful read predates the admitted retry.
+    private func retryingReading() throws -> (subscription: SettingsSubscription, notice: RetryNotice) {
+        let observed = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-25T13:05:07Z"))
+        let subscription = SettingsSubscription(id: "codex", name: .init("Codex", "Codex"), vendor: "openai",
+                                                source: .stale, cause: .words("timeout"), tool: "codex",
+                                                readRoute: .runtimeRpc, observedAt: observed)
+        let admitted = try WireRefreshScheduled(scope: "codex.runtime_usage", at: .init("2026-12-25T14:05:07Z"))
+        return (subscription, try XCTUnwrap(RetryNotice.reply([admitted], tool: subscription.tool)))
+    }
+
     /// #3344 and #3410: a scheduled read, no reply, and a retry in progress on a stale subscription.
     private func captureRetryAnswers(to out: URL, surface: TELayout.Surface, panes: [String: String]) throws {
         var subscriptions = [("kiro", "Kiro"), ("cursor", "Cursor")].map { item in
@@ -1247,7 +1354,7 @@ import ModelPlanWire
         }
         let waiting = try WireRefreshScheduled(scope: "kiro.runtime_usage", at: .init("2026-12-25T14:05:07Z"), disabledReason: .cooldown)
         let answer = try XCTUnwrap(RetryNotice.reply([waiting], tool: "kiro", timeZone: try XCTUnwrap(TimeZone(identifier: "UTC"))))
-        let reading = try TERetryAnswerPictures.reading()
+        let reading = try retryingReading()
         subscriptions.append(reading.subscription)
         try captureRows(subscriptions, notices: ["kiro": answer.text, "cursor": RetryNotice.unanswered.text,
                                                  reading.subscription.id: reading.notice.text], name: "subscriptions-retry",
@@ -1337,17 +1444,22 @@ import ModelPlanWire
                     XCTAssertFalse(box.insetBy(dx: 0.5, dy: 0.5).intersects(other), "covers a control: \(field.stringValue)")
                 }
             }
-            let chrome = try XCTUnwrap(window.contentView?.superview)
-            let bounds = chrome.bounds
-            let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * 2),
-                pixelsHigh: Int(bounds.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-            bitmap.size = bounds.size
-            chrome.cacheDisplay(in: bounds, to: bitmap)
             let locale = language == .english ? "en" : "zh"
             let suffix = notices.isEmpty ? "\(locale)-\(finish.rawValue)" : "\(finish.rawValue)-\(locale)"
-            try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-                .write(to: out.appendingPathComponent("\(name)-\(suffix).png"))
+            try writePicture(window, to: out, name: "\(name)-\(suffix)")
         }
+    }
+
+    private func writePicture(_ window: NSWindow, to out: URL, name: String) throws {
+        window.displayIfNeeded()
+        let chrome = try XCTUnwrap(window.contentView?.superview)
+        let bounds = chrome.bounds
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * 2),
+            pixelsHigh: Int(bounds.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        bitmap.size = bounds.size
+        chrome.cacheDisplay(in: bounds, to: bitmap)
+        try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            .write(to: out.appendingPathComponent("\(name).png"))
     }
 }

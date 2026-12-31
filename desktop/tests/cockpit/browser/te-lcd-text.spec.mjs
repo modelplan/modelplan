@@ -165,6 +165,36 @@ for (const theme of ['day', 'night']) {
   });
 }
 
+test('a closed disclosure fits its mark on opening and after a refresh', async ({ page }) => {
+  await open(page);
+  await page.evaluate(async () => {
+    const { brand, fitBrands } = await import('/src/skins/te/brand.js');
+    const panel = document.createElement('section');
+    panel.className = 'te-deck';
+    document.body.replaceChildren(panel);
+    const render = async () => {
+      const open = panel.querySelector('details')?.open;
+      panel.innerHTML = `<details><summary>Show</summary><div class="te-sub-mark">${brand('codex', 'Codex')}</div></details>`;
+      panel.querySelector('details').open = !!open;
+      await panel.querySelector('img').decode();
+      fitBrands(panel);
+    };
+    await render();
+    panel.addEventListener('refresh', render);
+  });
+  const disclosure = page.locator('details');
+  const mark = disclosure.locator('.te-vendor');
+  await expect(disclosure).not.toHaveAttribute('open');
+  await disclosure.locator('summary').click();
+  await expect(mark).toHaveCSS('width', '16px');
+  await expect(mark).toHaveCSS('height', '16px');
+  const span = () => mark.locator('img').evaluate(image => image.getBoundingClientRect().width / 2);
+  await expect.poll(span).toBeCloseTo(14.8, 0);
+  await page.locator('.te-deck').dispatchEvent('refresh');
+  await expect(disclosure).toHaveAttribute('open', '');
+  await expect.poll(span).toBeCloseTo(14.8, 0);
+});
+
 // #2588. Use the real markup and styles, with clear space around each slot so the measurement
 // includes any spill. One sheet shows the same catalogue at both backing scales and finishes.
 test('provider marks centre their ink and balance coverage on every Deck slot', async ({ browser, baseURL }, info) => {

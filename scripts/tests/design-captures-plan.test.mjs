@@ -203,19 +203,17 @@ test("the 2404 Settings pages run from the head's harness and require their pict
   }
   const states = ["general", "appearance", "quotabar", "models", "privacy", "general-en", "pressed-language", "pressed-rocker",
     "other-detent", "pressed-key", "focus-language", "focus-rocker", "focus-key", "disabled"];
-  const permissionPictures = ["stopped", "allow-failed", "allow-unknown", "removed"].flatMap(state =>
-    ["en", "zh"].flatMap(language => ["silver", "black"].map(finish => `subscriptions-${state}-${language}-${finish}.png`)));
   const connectionPictures = ["add", "connect"].flatMap(state =>
     ["en", "zh"].flatMap(language => ["silver", "black"].map(finish => `subscriptions-${state}-${language}-${finish}.png`)));
   const settings = ["silver", "black"].flatMap((finish) => states.map((state) => `${state}-${finish}.png`));
-  const retry = ["subscriptions-retry", "subscriptions-manager-retry", "subscriptions-retry-held", "subscriptions-manager-retry-held"].flatMap((surface) =>
+  const retry = ["subscriptions-retry", "subscriptions-retry-held"].flatMap((surface) =>
     ["silver", "black"].flatMap((finish) => ["en", "zh"].map((language) => `${surface}-${finish}-${language}.png`)));
   // #3313, #3496: what a press of Retry, Read again or Refresh that started no read shows, in both languages.
   const answers = ["card-retry", "status-menu-retry", "status-menu-retry-problem", "status-menu-retry-problem-several",
     "status-menu-retry-general", "status-menu-retry-general-te"];
   const nativeAnswers = ["silver", "black"].flatMap((finish) =>
     ["en", "zh"].flatMap((lang) => answers.map((name) => `${name}-${lang}-${finish}.png`)));
-  assert.deepEqual(pages.outputs, [...settings, ...permissionPictures, ...connectionPictures, ...retry, ...nativeAnswers]);
+  assert.deepEqual(pages.outputs, [...settings, ...connectionPictures, ...retry, ...nativeAnswers]);
 });
 
 test("Where captures unassigned rows in both finishes and languages", () => {
@@ -306,14 +304,6 @@ test("the Deck light scenario takes both finishes at the three far places, in on
   assert.match(app, /deckLightFollowsKey = "experimentalDeckLightFollows"/);
   assert.ok(harness.includes("set(true, forKey: CockpitConsoleOwner.deckLightFollowsKey)"));
   assert.ok(harness.includes("removeObject(forKey: CockpitConsoleOwner.deckLightFollowsKey)"));
-});
-
-test("a harness that reads the window layout imports its package (#3796)", () => {
-  const pilot = new URL("../../desktop/native/tools/ci/design-capture-pilot/", import.meta.url);
-  const users = fs.readdirSync(pilot).filter((name) => name.endsWith(".swift")).map((name) => [name, fs.readFileSync(new URL(name, pilot), "utf8")])
-    .filter(([, text]) => text.includes("TEWindowLayoutResource"));
-  assert.ok(users.length, "no harness reads the layout: delete this test");
-  for (const [name, text] of users) assert.match(text, /^import ModelPlanTEWindowLayout$/m, name);
 });
 
 test("the Where notices wait accepts the account line a full list states below the projects", () => {
@@ -746,7 +736,7 @@ for (const empty of [false, true]) {
   test(`the models verifier rejects ${empty ? "an empty" : "a missing"} manifest and all pictures reach the partial upload`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
     const id = "2525-te-models";
     const pictures = registry.scenarios[id].outputs.filter((name) => name.endsWith(".png"));
-    assert.equal(pictures.length, 176);
+    assert.equal(pictures.length, 184);
     for (const locale of ["en-US", "zh-CN"]) {
       for (const state of ["pending", "successor", "earlier-score", "earlier-score-successor", "undrawn-3d"])
         assert.ok(pictures.includes(`deck-models-${state}-silver-${locale}.png`));
@@ -1064,7 +1054,7 @@ test("the first-run scenario runs the pull request's capture from its harness an
 
 test("the review scenarios require every finish, language and widget size (#3660)", () => {
   const states = {
-    "3593-te-kiro-format": ["deck-kiro-format-update", "deck-kiro-format-no-updater", "subscriptions-manager-kiro-format",
+    "3593-te-kiro-format": ["deck-kiro-format-update", "deck-kiro-format-no-updater",
       "settings-subs-kiro-format-none", "settings-subs-kiro-format-old"],
     "3593-te-kiro-kept": ["deck-kiro-kept", "deck-kiro-kept-no-updater", "deck-parse-kept", "deck-parse-kept-no-updater", "deck-retired-kept", "deck-option-rejected-kept"],
     "3028-te-mcp-allowance": ["all-fresh-3", "all-fresh-1000", "all-kept-3", "all-kept-1000", "single-3", "single-0",
@@ -1112,13 +1102,6 @@ test("the review scenarios require every finish, language and widget size (#3660
       assert.equal(surface.scenarios.includes(id), !widget && (!surface.path.includes("ModelPlanSettings/") || id.startsWith("3593-te-kiro-")));
     }
   }
-});
-
-test("the Kiro manager sends a Settings language and keeps the capture locale for the picture (#3593)", () => {
-  const harness = fs.readFileSync(new URL("../../desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift", import.meta.url), "utf8");
-  const manager = harness.slice(harness.indexOf("private func captureManager("), harness.indexOf("private func edgeLampsSettled("));
-  assert.match(manager, /"locale": SettingsLanguage\.resolve\(preferredLanguages: \[locale\]\)\.rawValue/);
-  assert.match(manager, /scenario: "subscriptions-manager-kiro-format-" \+ suffix, locale: locale/);
 });
 
 test("both counted-used Glance captures use the engine's warning, spent and kept readings (#3229)", () => {
@@ -1344,8 +1327,7 @@ test("the unconfirmed key scenario presents the app's own sheet, dialog and entr
   assert.equal(p.npm, true, "the Deck page is the official bundle");
   const [scenario] = p.scenarios;
   const names = ["sheet-unconfirmed", "dialog-paste-refused", "subs-row-unconfirmed", "entry-unconfirmed", "entry-test-unconfirmed",
-    "entry-test-typed-unconfirmed", "entry-paste-refused", "entry-reply-lost", "subs-manager-row-unconfirmed",
-    "subs-manager-open-unconfirmed", "deck-unconfirmed"];
+    "entry-test-typed-unconfirmed", "entry-paste-refused", "entry-reply-lost", "deck-unconfirmed"];
   const pictures = names.flatMap(name => ["silver", "black"].flatMap(finish => ["en-US", "zh-CN"].map(locale => `${name}-${finish}-${locale}.png`)));
   assert.deepEqual(scenario.outputs, ["manifest.json", ...pictures]);
   assert.equal(scenario.verifier, "desktop/native/tools/ci/design-capture-pilot/verify_reader_key_unconfirmed.py");
@@ -1360,11 +1342,9 @@ test("the unconfirmed key scenario presents the app's own sheet, dialog and entr
   const entries = ["subs-row-unconfirmed", "entry-unconfirmed", "entry-test-unconfirmed", "entry-test-typed-unconfirmed",
     "entry-paste-refused", "entry-reply-lost"];
   for (const name of entries) assert.ok(settings.includes(`("${name}", [`), name);
-  const managers = ["subs-manager-row-unconfirmed", "subs-manager-open-unconfirmed"];
-  for (const name of managers) assert.ok(harness.includes(`("${name}", `), name);
   assert.match(harness, /losesReply: true\) \{ await lostReplyBackend\(\) \}/);
   // The verifier counts every measured picture, so a family that is dropped or not measured fails the job.
-  const count = (entries.length + managers.length) * 4;
+  const count = entries.length * 4;
   assert.match(read(scenario.verifier), new RegExp(`len\\(measured\\) != ${count}:`));
 });
 
@@ -1440,13 +1420,18 @@ test("#3720 captures Usage All without a total in three ranges, both finishes an
 test("the edge-case verifier takes the records-without-an-account pictures at 2x and every other at 1x (#3293)", (t) => {
   const id = "2487-te-usage";
   const names = registry.scenarios[id].outputs.filter((name) => name.endsWith(".png"));
-  const verify = (scaleOf) => {
+  for (const finish of ["silver", "black"]) {
+    for (const locale of ["en-US", "zh-CN"]) {
+      assert.ok(names.includes(`usage-unlisted-effort-${finish}-${locale}.png`));
+    }
+  }
+  const verify = (scaleOf, missing) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "verify2487-"));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     const output = path.join(root, id);
     fs.mkdirSync(output);
     const captures = names.map((name) => {
-      fs.writeFileSync(path.join(output, name), name);
+      if (name !== missing) fs.writeFileSync(path.join(output, name), name);
       const scale = scaleOf(name);
       return { scenarioID: name.slice(0, -4), headSHA: "head", runAttempt: 1, locale: name.endsWith("zh-CN.png") ? "zh-CN" : "en-US",
         displayScale: scale, teFinish: name.includes("-black-") ? "black" : "silver", windowSizePoints: { width: 580, height: 528 },
@@ -1461,6 +1446,7 @@ test("the edge-case verifier takes the records-without-an-account pictures at 2x
   const asked = (name) => name.includes("-unconfirmed-") ? 2 : 1;
   const passed = verify(asked);
   assert.equal(passed.status, 0, passed.stderr);
+  assert.match(verify(asked, "usage-unlisted-effort-black-zh-CN.png").stderr, /directory does not match the registered inventory/);
   for (const wrong of [() => 1, () => 2]) assert.match(verify(wrong).stderr, /capture metadata does not match/);
 });
 
