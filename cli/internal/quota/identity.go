@@ -363,14 +363,21 @@ func CodexSessionBinding(cache string, now time.Time) (string, time.Time) {
 
 // CodexSessionIngest keeps renewal evidence separate from the account exposed to readers.
 func CodexSessionIngest(cache string, now time.Time) speed.Ingest {
+	if IdentityOff() {
+		return speed.Ingest{}
+	}
 	s, ok := codexAccountBinding(cache)
-	if !ok || s.evidence.Ref == "" || IdentityOff() {
+	if !ok || s.evidence.Ref == "" {
 		return speed.Ingest{}
 	}
 	admission := consent.Capture()
-	if allowed, _, _, _ := admission.ScopeGrant(consent.ScopeCodexRuntimeUsage); !allowed ||
-		!codexCaptureAllowed(admission, &accountSnap{Route: s.route, Admission: s.admission}) ||
-		!codexCaptureAllowed(admission, &accountSnap{Admission: s.evidence.Admission}) {
+	if allowed, _, _, _ := admission.ScopeGrant(consent.ScopeCodexRuntimeUsage); !allowed {
+		return speed.Ingest{}
+	}
+	// Legacy runtime snapshots have no stamp. current checks their original
+	// grant separately. Only a stamped, present file can support a hold.
+	if s.generation != "" && (!codexCaptureAllowed(admission, &accountSnap{Route: s.route, Admission: s.admission}) ||
+		!codexCaptureAllowed(admission, &accountSnap{Admission: s.evidence.Admission})) {
 		return speed.Ingest{}
 	}
 	generation, seen := codexLoginFile(CodexHome())

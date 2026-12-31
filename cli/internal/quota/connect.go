@@ -620,7 +620,9 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 			return err
 		}
 	}
-	if tool == toolid.Codex && (scope == "" || scope == consent.ScopeCodexRuntimeUsage) {
+	// A full disconnect removes the sessions themselves below, including holds.
+	// Only a withdrawal that keeps local history must rewrite the bindings.
+	if !history && tool == toolid.Codex && (scope == "" || scope == consent.ScopeCodexRuntimeUsage) {
 		if err := speed.EraseCodexHoldsLocked(p.Cache); err != nil {
 			return err
 		}

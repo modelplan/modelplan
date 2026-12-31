@@ -17,31 +17,21 @@ const page = (data, selected, locale) =>
   usageHTML(data, rows, rows, selected, [], now, now, '30d', locale, () => '', () => '', () => '').top;
 const notice = html => /<p class="te-muted" data-role="te-usage-unbound">(.*?)<\/p>/.exec(html)?.[1].replace(/<b(?: class="te-usage-grey-key")?>/, "").replace(/ · 8 (?:tokens|token)<\/b><br>/, " · ") ?? null;
 
-// Usage state table for #4325. Each row is exercised in both locales below.
-const states = {
-  'excluded-session': {
-    en: 'Excluded from this account: 1 session could not be verified.',
-    'zh-CN': '未计入此账号：有 1 个会话无法确认归属。',
-  },
-  'zcode-pasted-key': {
-    en: 'ZCode uses its own sign-in for these sessions.',
-    'zh-CN': '这些会话使用 ZCode 自己的登录账号。',
-  },
-};
 for (const [locale, line] of [
   ['en', 'Records without an account'],
   ['zh-CN', '没对上账号的记录'],
 ]) {
-  const excluded = states['excluded-session'][locale];
+  const excluded = locale === 'en' ? 'Excluded from this account: 1 session could not be verified.' : '未计入此账号：有 1 个会话无法确认归属。';
   test(`#4325 Usage explains the pasted key and counts only the selected tool's sessions (${locale})`, () => {
+    const signIn = locale === 'en' ? 'ZCode uses its own sign-in for these sessions.' : '这些会话使用 ZCode 自己的登录账号。';
     const key = { ...zcode, account: { ...zcode.account, route: 'api_key_api' } };
     const data = fixture([unbound('zcode', 'signed_out_at_read'), unbound('claude-code', 'before_cutoff')]);
-    assert.equal(notice(page(data, key, locale)), `${line} · ${states['zcode-pasted-key'][locale]}`);
+    assert.equal(notice(page(data, key, locale)), `${line} · ${signIn}`);
     assert.equal(notice(page(data, claude, locale)), `${line} · ${excluded}`);
     data.history.usage.recent30d.bindings.push(unbound('claude-code', 'two_accounts'));
     const plural = locale === 'en' ? 'Excluded from this account: 2 sessions could not be verified.' : '未计入此账号：有 2 个会话无法确认归属。';
     assert.ok(page(data, claude, locale).includes(plural));
-    assert.equal(notice(page(data, key, locale)), `${line} · ${states['zcode-pasted-key'][locale]}`);
+    assert.equal(notice(page(data, key, locale)), `${line} · ${signIn}`);
   });
 
   test(`#2668 Usage: the unassigned-history line follows the selected subscription's tool (${locale})`, () => {
