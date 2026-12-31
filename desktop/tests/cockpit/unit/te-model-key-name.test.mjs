@@ -54,6 +54,14 @@ for (const [locale, { tiers, star, unlisted }] of Object.entries(words)) {
     assert.equal(names()[0], `Alpha · ${tiers[4]}`);
   });
 
+  test(`#3581 the key names a published tier without a detent (${locale})`, () => {
+    const entry = key('Alpha', 'extra');
+    entry.model.efforts.push({ effort: 'extra' });
+    const { names, prints } = deck(locale, [entry]);
+    assert.match(prints()[0], /<b>EXTR<\/b>/);
+    assert.equal(names()[0], 'Alpha · EXTR');
+  });
+
   test(`#2505 keys that show no effort gain nothing (${locale})`, () => {
     // No current and no published recommendation; an effort the key prints as —; an unlisted model, whose key prints the marker.
     const { names } = deck(locale, [key('Alpha', null, ''), key('Beta', 'minimal'), key('Aurora', 'high', '', true)]);

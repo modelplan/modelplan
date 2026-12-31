@@ -1,0 +1,75 @@
+{
+  "note": "#4306: one engine reading per case, and the facts every surface has to print from it. The Go test (cli/internal/surfaces/surface_figures_test.go) prints the CLI, the status line, the Glance and the widget and writes surface-figures.generated.json; the Deck test (desktop/tests/cockpit/unit/surface-figures.test.mjs) and the native test (SurfaceFiguresTests.swift) print the rest from that file. All three hold their surfaces to the facts here. left and used are the figures of the window of the case. All values are synthetic.",
+  "now": "2026-12-23T10:40:00Z",
+  "cases": [
+    {
+      "id": "whole",
+      "account": {"source": "native:cursor", "plan": "pro", "subscription": {"subscriptionRef": "0000000000000001", "status": "verified"}, "observedAt": "2026-12-23T10:39:00Z", "windows": [
+        {"kind": "weekly", "windowMinutes": 10080, "usedPercent": 57, "resetsAt": "2026-12-26T10:40:00Z", "resetMode": "fixed", "observedAt": "2026-12-23T10:39:00Z"}
+      ]},
+      "expect": {"state": "current", "left": "43", "used": "57"}
+    },
+    {
+      "id": "half-left",
+      "account": {"source": "native:cursor", "plan": "pro", "subscription": {"subscriptionRef": "0000000000000002", "status": "verified"}, "observedAt": "2026-12-23T10:39:00Z", "windows": [
+        {"kind": "weekly", "windowMinutes": 10080, "usedPercent": 57.5, "resetsAt": "2026-12-26T10:40:00Z", "resetMode": "fixed", "observedAt": "2026-12-23T10:39:00Z"}
+      ]},
+      "expect": {"state": "current", "left": "43", "used": "58"}
+    },
+    {
+      "id": "half-used",
+      "account": {"source": "native:cursor", "plan": "pro", "subscription": {"subscriptionRef": "0000000000000003", "status": "verified"}, "observedAt": "2026-12-23T10:39:00Z", "windows": [
+        {"kind": "weekly", "windowMinutes": 10080, "usedPercent": 58.5, "resetsAt": "2026-12-26T10:40:00Z", "resetMode": "fixed", "observedAt": "2026-12-23T10:39:00Z"}
+      ]},
+      "expect": {"state": "current", "left": "42", "used": "59"}
+    },
+    {
+      "id": "used-up",
+      "account": {"source": "native:cursor", "plan": "pro", "subscription": {"subscriptionRef": "0000000000000004", "status": "verified"}, "observedAt": "2026-12-23T10:39:00Z", "windows": [
+        {"kind": "weekly", "windowMinutes": 10080, "usedPercent": 100, "resetsAt": "2026-12-26T10:40:00Z", "resetMode": "fixed", "observedAt": "2026-12-23T10:39:00Z"}
+      ]},
+      "expect": {"state": "used_up", "left": "0", "used": "100"}
+    },
+    {
+      "id": "overage",
+      "account": {"source": "native:copilot", "plan": "pro", "subscription": {"subscriptionRef": "0000000000000005", "status": "verified"}, "observedAt": "2026-12-23T10:39:00Z", "windows": [
+        {"kind": "monthly", "windowMinutes": 43200, "usedPercent": 100, "overageAllowed": true, "resetsAt": "2026-12-26T10:40:00Z", "resetMode": "fixed", "observedAt": "2026-12-23T10:39:00Z"}
+      ]},
+      "expect": {"state": "overage", "left": "0", "used": "100"}
+    },
+    {
+      "id": "old",
+      "account": {"source": "native:cursor", "plan": "pro", "subscription": {"subscriptionRef": "0000000000000006", "status": "verified"}, "observedAt": "2026-12-23T08:40:00Z", "windows": [
+        {"kind": "weekly", "windowMinutes": 10080, "usedPercent": 30, "resetsAt": "2026-12-26T10:40:00Z", "resetMode": "fixed", "observedAt": "2026-12-23T08:40:00Z"}
+      ]},
+      "expect": {"state": "old", "left": "70", "used": "30"}
+    },
+    {
+      "id": "reset-passed",
+      "account": {"source": "native:cursor", "plan": "pro", "subscription": {"subscriptionRef": "0000000000000007", "status": "verified"}, "observedAt": "2026-12-23T08:40:00Z", "windows": [
+        {"kind": "weekly", "windowMinutes": 10080, "usedPercent": 30, "resetsAt": "2026-12-23T09:40:00Z", "resetMode": "fixed", "observedAt": "2026-12-23T08:40:00Z"}
+      ]},
+      "expect": {"state": "reset_passed"}
+    },
+    {
+      "id": "window-without-a-figure",
+      "account": {"source": "native:cursor", "plan": "pro", "subscription": {"subscriptionRef": "0000000000000008", "status": "verified"}, "observedAt": "2026-12-23T10:39:00Z", "windows": [
+        {"kind": "five_hour", "windowMinutes": 300, "usedPercent": null, "resetsAt": "2026-12-23T12:40:00Z", "resetMode": "fixed", "observedAt": "2026-12-23T10:39:00Z"},
+        {"kind": "weekly", "windowMinutes": 10080, "usedPercent": 20, "resetsAt": "2026-12-26T10:40:00Z", "resetMode": "fixed", "observedAt": "2026-12-23T10:39:00Z"}
+      ]},
+      "expect": {"state": "current", "left": "80", "used": "20", "missing": "five_hour"}
+    },
+    {
+      "id": "wallet-usd",
+      "account": {"source": "native:deepseek", "subscription": {"subscriptionRef": "0000000000000009", "status": "verified"}, "observedAt": "2026-12-23T10:39:00Z", "windows": [],
+        "credits": {"balance": 12.34, "unit": "money", "currency": "USD", "observedAt": "2026-12-23T10:39:00Z"}},
+      "expect": {"state": "current", "money": "$12.34", "moneyShort": "$12.34"}
+    },
+    {
+      "id": "wallet-cny",
+      "account": {"source": "native:deepseek", "subscription": {"subscriptionRef": "000000000000000a", "status": "verified"}, "observedAt": "2026-12-23T10:39:00Z", "windows": [],
+        "credits": {"balance": 1234.5, "unit": "money", "currency": "CNY", "observedAt": "2026-12-23T10:39:00Z"}},
+      "expect": {"state": "current", "money": "¥1234.50", "moneyShort": "¥1k"}
+    }
+  ]
+}
