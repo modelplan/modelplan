@@ -1537,7 +1537,7 @@ async function evaluatePrHeads(record, { pr: number, head: prHead, lifecycle, op
   }
   const policy = revision
     ? JSON.stringify([repo, revision, env.GATE_TOKEN_SOURCE, env.CODEX_AUTO_REVIEW, env.CODEX_REVIEW_MODE,
-      env.LOCAL_REVIEW_SCOPE, env.CODEX_LOOP_MODE, env.REVIEW_GLM_TIERS, env.AUTO_REVIEW_PROVIDER, designMode]) : null;
+      env.LOCAL_REVIEW_SCOPE, env.CODEX_LOOP_MODE, env.REVIEW_GLM_TIERS, env.AUTO_REVIEW_PROVIDER, designMode, env.RELEASE_NOTES_MODE]) : null;
   const candidates = [];
   const withdrawals = !number && !prHead && pulls.some((pr) => !ready(pr)) ? await withdrawalState(snapshot) : undefined;
   let invalidated = false;

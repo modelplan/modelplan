@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
 import * as B from "../pr-review/brief.mjs";
+import { buildSolPrompt } from "../pr-review/sol.mjs";
 import { PR_REVIEW_PATH, PR_REVIEW_ROUTE, prReviewProblems, workflowProblems } from "../workflow-policy.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -23,6 +24,27 @@ const pr = (over = {}) => ({
 });
 const files = [{ filename: "cli/main.go" }];
 const decide = (over = {}, comments = []) => B.decide({ pr: pr(over), files, items: R.feed(comments), runHead: H, lane: B.COUNTING_LANE, ...(over.args ?? {}) });
+
+test("both review prompts check release notes only when the switch is on", t => {
+  const original = process.env.RELEASE_NOTES_MODE;
+  t.after(() => {
+    if (original === undefined) delete process.env.RELEASE_NOTES_MODE;
+    else process.env.RELEASE_NOTES_MODE = original;
+  });
+  for (const mode of [undefined, "off", "on"]) {
+    if (mode === undefined) delete process.env.RELEASE_NOTES_MODE;
+    else process.env.RELEASE_NOTES_MODE = mode;
+    const input = { pr: pr(), d: decide(), stat: "" };
+    const prompts = [
+      B.buildBrief({ ...input, lane: "gh-terra", paths: { diff: "/d", files: "/f" } }),
+      buildSolPrompt({ ...input, lane: "ghsol", diff: "" }),
+    ];
+    for (const prompt of prompts) {
+      if (mode === "on") assert.match(prompt, /false no-visible-change claim.*blocking finding/);
+      else assert.doesNotMatch(prompt, /no-visible-change|release notes declaration/i);
+    }
+  }
+});
 
 test("decide: only open, ready, trusted same-repository tier-1 heads that ci passed", () => {
   assert.deepEqual(decide(), { review: true, head: H, tier: 1, mode: "full", since: null, earlier: [] });

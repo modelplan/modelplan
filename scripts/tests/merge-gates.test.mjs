@@ -2098,8 +2098,8 @@ test("2338: five-minute event reuse yields to changed evidence and deferred work
       if (path.endsWith("/check-runs")) return { check_runs: checkRuns };
       if (path.endsWith("/status")) return { statuses: statuses.has(pulls[0].head.sha) ? [statuses.get(pulls[0].head.sha)] : [] };
     });
-    const batch = async (name = "workflow_run", wr = workflowRun) => {
-      const result = await replay(wr, name, undefined, evaluationFile);
+    const batch = async (name = "workflow_run", wr = workflowRun, env) => {
+      const result = await replay(wr, name, undefined, evaluationFile, env);
       assert.equal(result.code, 0, result.out);
       const { apiBudget, apiRequests } = apiReport(result.out);
       assert.equal(apiBudget.remaining, 5000);
@@ -2118,6 +2118,10 @@ test("2338: five-minute event reuse yields to changed evidence and deferred work
       assert.doesNotMatch(output, /"sha":.*"state":/, "no real evaluation or publication");
     }
     assert.ok(conditional.some((r) => r.path === "/issues/7/comments" && r.matched));
+    const armed = await batch(undefined, undefined, { RELEASE_NOTES_MODE: "on" });
+    assert.doesNotMatch(armed, skipped, "enabling release notes invalidates the cached verdict");
+    assert.match(armed, /Release notes declaration missing or invalid/);
+    assert.doesNotMatch(await batch(), skipped, "disabling release notes also invalidates the verdict");
     setReleases(() => releasedBy("REL_CACHE"));
     assert.doesNotMatch(await batch(), skipped, "a release with identical PR metadata invalidates cached evidence");
     assert.match(statuses.get(first).target_url, /#release-REL_CACHE$/);
