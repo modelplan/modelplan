@@ -41,6 +41,10 @@ The merge gate lands only pull requests that the maintainer account opens from a
 
 **Agree on the issue first.** Find or [open](https://github.com/modelplan/modelplan/issues/new/choose) an issue and agree there on what will change and how one sees that it is finished. The issue your pull request names must be open, have a "Done when" section, sit in an open milestone other than "Later" (a maintainer sets it) and have no open blocker; the `repo checks` workflow reports what is missing.
 
+**Issue labels.** For open issues marked `priority:P0`, `priority:P1` or `priority:P2` in an open milestone other than Later, GitHub adds `needs-order` until the issue has both a nonempty `## Done when` section and exactly one of `cloud:auto` or `cloud:codex`. A line beginning with `No order:` followed by a reason also clears the label. Holds and blockers can stay in place.
+
+Use `node scripts/issue-order.mjs 4437` to check one issue or `node scripts/issue-order.mjs --milestone 4` to list the open issues that need the label. Both commands read through `gh` and leave GitHub unchanged.
+
 **Put into the pull request:**
 
 - `Closes #<n>` when it finishes the issue, or `Part of #<n>, left: ...` when it does not.

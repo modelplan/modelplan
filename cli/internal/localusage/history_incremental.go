@@ -135,8 +135,9 @@ type historyState struct {
 	// KimiDecoder: 0 for legacy session/message keys, 1 for a key shared by both stores.
 	KimiDecoder          int      `json:"kimiDecoder,omitempty"`
 	KimiImportedProfiles []string `json:"kimiImportedProfiles,omitempty"`
-	CopilotReceipts      bool     `json:"copilotReceipts,omitempty"`
-	CopilotStartTimes    bool     `json:"copilotStartTimes,omitempty"`
+	// CopilotCallIDs: the stored rows carry receipts, full session start
+	// times and the call ID a receipt leaves in accounting.usageId.
+	CopilotCallIDs bool `json:"copilotCallIds,omitempty"`
 }
 
 // Version 4 replays files that could have stopped at an invalid count.
@@ -1031,12 +1032,11 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 	if tool == "kimi" {
 		upgradeKimiHistoryDecoder(&s)
 	}
-	if tool == "copilot" && (!s.CopilotReceipts || !s.CopilotStartTimes) {
-		// Revisit unchanged files once to recover receipts and full session
-		// start times. Keep unavailable files' rows.
+	if tool == "copilot" && !s.CopilotCallIDs {
+		// Revisit unchanged files once to recover receipts, full session
+		// start times and receipt call IDs. Keep unavailable files' rows.
 		clear(s.Files)
-		s.CopilotReceipts = true
-		s.CopilotStartTimes = true
+		s.CopilotCallIDs = true
 	}
 	if tool == "grok" && s.GrokDecoder < grokDecoderVersion {
 		// Unchanged files would otherwise keep rows decoded by the older rules. Re-reading a
