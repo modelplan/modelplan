@@ -19,6 +19,8 @@
  "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/LegacyAppNotice.swift|旧版 ModelPlan 应用": "English pair: the .english case of the same switch, checked 2026-12-01",
  "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/LegacyAppNotice.swift|旧版应用“\\($0)”": "English pair: the .english case of the same switch, checked 2026-12-01",
  "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/LegacyAppNotice.swift|请退出并删除旧版应用": "English pair: the .english case of the same switch, checked 2026-12-01",
+ "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEGlanceFace.swift|日一二三四五六": "Glance stripTime recognizes the weekday in RowsText.zh. RowsText.en supplies the English weekday from the same band.",
+ "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEGlanceFace.swift|周": "Glance stripTime prefixes a Chinese weekday. The English counterpart is time.en, which already contains the weekday abbreviation.",
  "desktop/native/ModelPlanInstruments/Sources/ModelPlanInstruments/ComparisonPresentation.swift|能力": "English pair: the (metric, .english) cases of the same switch, checked 2026-12-01",
  "desktop/native/ModelPlanInstruments/Sources/ModelPlanInstruments/Formatting.swift|5小时": "English pair: the (row, .english) cases of the same switch, checked 2026-12-01"
 }
