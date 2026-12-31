@@ -445,6 +445,10 @@ private actor SettingsSceneEngine: EngineClient {
         try await Task.sleep(for: .milliseconds(100))
         frame.layoutSubtreeIfNeeded(); frame.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
+        // A picture of a displaced page is not blank when its lower rows are still in sight, so its place is checked too.
+        let room = window.contentRect(forFrameRect: window.frame).size
+        XCTAssertTrue(abs(frame.frame.minX) <= 0.5 && abs(frame.frame.minY) <= 0.5 && abs(frame.frame.height - room.height) <= 0.5,
+                      "\(file): the page lies at \(frame.frame) in a window with room for \(room)")
         let chrome = try XCTUnwrap(frame.superview, file)
         let bounds = chrome.bounds
         let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * 2),

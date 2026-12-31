@@ -392,6 +392,12 @@ import ModelPlanWire
             let lostView = try render(lost)
             XCTAssertTrue(lost.rows.first?.value.hasPrefix("? ") == true, lostView.paintedLinesForChecks)
             XCTAssertFalse(lost.rows.contains { $0.kind == .quota || $0.kind == .extraQuota }, lostView.paintedLinesForChecks)
+            // The date is the last good read, not the failed attempt after it. The test's clock gives the table's own day.
+            let account = try XCTUnwrap(gone.rows.projection.rows.first?.accounts.first, lostView.paintedLinesForChecks)
+            let read = try XCTUnwrap(EngineResetTimestampContract.date(account.observedAt), lostView.paintedLinesForChecks)
+            let english = language == .english
+            XCTAssertEqual(lost.teLastOK, (english ? "last ok " : "上次成功 ") + TEWidgetTime.lastRead(read, now: now, chinese: !english),
+                           lostView.paintedLinesForChecks)
             check(gone.id, language, try contains(text(lost), gone.id, language), card: lostView)
         }
     }
