@@ -16,6 +16,7 @@
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostCardHoverTestSupport.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/WP15WidgetCardStateTests.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/WidgetStateTableTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DockTEStripTests.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/TEWidgetMarkTestSupport.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/IgnitionEntryTests.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/CauseWordsTable.swift",
