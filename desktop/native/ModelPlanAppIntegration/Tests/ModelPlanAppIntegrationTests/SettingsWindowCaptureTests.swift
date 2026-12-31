@@ -510,7 +510,16 @@ private actor SettingsSceneEngine: EngineClient {
             XCTAssertTrue(self.control(id + "result", in: frame)?.isHidden ?? true)
         }, file: file, into: folder)
         let frame = try XCTUnwrap(app.settingsHost.window?.contentView, file)
-        XCTAssertEqual(entryGeometry(frame, tool: "zai", label: "keychain"), [], file)
+        var errors = entryGeometry(frame, tool: "zai", label: "keychain")
+        let line = try XCTUnwrap(control("readerkey.zai.keychain", in: frame) as? NSTextField)
+        let picker = try XCTUnwrap(control("readerkey.zai.region", in: frame) as? NSPopUpButton)
+        let text = line.attributedStringValue.boundingRect(with: NSSize(width: line.bounds.width, height: 10_000),
+                                                          options: [.usesLineFragmentOrigin, .usesFontLeading])
+        if text.height > line.bounds.height + 0.5 { errors.append("Found key text \(text) exceeds \(line.bounds)") }
+        if line.convert(line.bounds, to: frame).intersects(picker.convert(picker.bounds, to: frame)) {
+            errors.append("Found key text overlaps the site picker")
+        }
+        XCTAssertEqual(errors, [], file)
         return image
     }
 
