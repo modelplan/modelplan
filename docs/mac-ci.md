@@ -550,7 +550,7 @@ data and uploads screenshots and a manifest (45-minute cap). See
 ## Daily tested candidate
 
 Set `DAILY_CANDIDATE_VERSION` to the intended beta version with committed English and Chinese notes.
-Set `DAILY_CANDIDATE=enabled` to enable both schedules on protected main. At 10:17 UTC the daily
+Set `DAILY_CANDIDATE=enabled` to enable the candidate, alarm and watchdog on protected main. At 10:17 UTC the daily
 workflow checks the first-parent green commit. It waits for another day while a main train is active.
 It dispatches only after an app change since the last complete owner build or published Mac release.
 App paths are desktop, CLI, Swift clients, app CLI schema and the Codex CLI pin. The native CLI pin must
@@ -568,8 +568,15 @@ the range starts at the root. The record uses the last 1,000 release workflow ru
 
 Every three hours the alarm checks the daily artifacts separately, even if the daily workflow never
 started. It reuses one bot issue for a candidate older than 48 hours or a record gap of 30 hours.
-The clock starts with the first monitor run if there is no record. At 72 hours it adds `maintainer`.
+The clock starts with the first enabled monitor run if there is no record. At 72 hours it adds `maintainer`.
 Recovery closes the issue and removes that label.
+
+The separate read-only `candidate-watchdog.yml` runs at minute 53 every three hours. It fails its own
+Actions run if the last completed alarm failed, including an issue write refusal, or six hours pass
+without a successful alarm. Its first enabled run starts that clock if the alarm never starts.
+GitHub sends scheduled workflow failure notifications to the schedule actor. The maintainer needs to
+own that schedule and enable GitHub Actions failure notifications. This channel works independently
+of issue permissions.
 
 ## Cockpit perf measurement
 

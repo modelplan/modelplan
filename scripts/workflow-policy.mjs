@@ -1567,10 +1567,11 @@ export function runnerInventoryProblems(text, path) {
   return problems;
 }
 
-// The dispatch steps are the only Actions writers. Pin the whole job, including its inputs and dependencies.
+// Pin the dispatch, monitor and notification jobs, including their inputs and dependencies.
 const DAILY_WRITERS = {
   ".github/workflows/daily-candidate.yml": { dispatch: "0a5f13dcfa98f1ad", owner: "16b6cd5bced545b2" },
   ".github/workflows/candidate-alarm.yml": { monitor: "6fa2d3d776bb5d59" },
+  ".github/workflows/candidate-watchdog.yml": { watchdog: "58555e53206d7cba" },
 };
 function dailyProblems(text, path) {
   const { doc } = parseWorkflowYaml(text);
@@ -1580,6 +1581,8 @@ function dailyProblems(text, path) {
     secretUses(doc).length || (writers.owner && doc.jobs?.plan?.if !== gate))
     return ["daily candidate workflows require a gated schedule, empty default permissions and no secrets"];
   const problems = [];
+  if (!writers.owner && doc["run-name"] !== doc.name + " ${{ vars.DAILY_CANDIDATE == 'enabled' && 'enabled' || 'disabled' }}")
+    problems.push(path + ": record whether the alarm was enabled");
   for (const [id, job] of Object.entries(doc.jobs ?? {})) {
     if (job.environment || job.uses || job["runs-on"] !== "ubuntu-latest" ||
       (!Object.hasOwn(writers, id) && Object.values(job.permissions ?? {}).some(v => v !== "read")))

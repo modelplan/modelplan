@@ -29,6 +29,28 @@ async function runs(gh, name) {
     run.path?.split("@")[0] === ".github/workflows/" + name + ".yml" && run.run_attempt === 1);
 }
 
+// Scheduled runs exist even when the job was switched off. Only the current enabled
+// interval starts the clock. The watchdog has its own clock if the alarm never starts.
+function enabledRuns(runs, title) {
+  const enabled = [];
+  for (const run of runs.sort((a, b) => b.id - a.id)) {
+    if (run.display_title !== title + " enabled") break;
+    enabled.push(run);
+  }
+  return enabled;
+}
+
+export async function watchdog(gh, now) {
+  const [alarms, checks] = await Promise.all([runs(gh, "candidate-alarm"), runs(gh, "candidate-watchdog")]);
+  const active = enabledRuns(checks, "Candidate alarm watchdog");
+  const since = Date.parse(active.at(-1)?.created_at);
+  if (!Number.isFinite(since)) throw Error("Cannot establish the watchdog start");
+  const latest = enabledRuns(alarms, "Candidate alarm").find(run => run.status === "completed");
+  if (latest && latest.conclusion !== "success") throw Error("Candidate alarm failed. Check its API reads and issue writes.");
+  const last = latest ? Date.parse(latest.created_at) : since;
+  if (!Number.isFinite(last) || now - last >= 6 * hour) throw Error("No successful candidate alarm in six hours.");
+}
+
 export async function recordsFor(gh, now) {
   const daily = await runs(gh, "daily-candidate");
   const records = [];
@@ -49,7 +71,8 @@ export async function recordsFor(gh, now) {
 
 export async function monitor(gh, now, repo) {
   const [records, checks] = await Promise.all([recordsFor(gh, now), runs(gh, "candidate-alarm")]);
-  const start = Math.min(now, ...checks.map(run => Date.parse(run.created_at)));
+  const enabled = enabledRuns(checks, "Candidate alarm");
+  const start = Math.min(now, ...enabled.map(run => Date.parse(run.created_at)));
   if (!Number.isFinite(start)) throw Error("Unreadable monitor start");
   const { reasons, escalate } = alarm(records, start, now);
   const issues = await gh.all("/issues?state=all&creator=github-actions%5Bbot%5D", null, 3000);
@@ -72,8 +95,12 @@ export async function monitor(gh, now, repo) {
 
 if (import.meta.url === "file://" + process.argv[1]) {
   const repo = process.env.GITHUB_REPOSITORY;
-  monitor(client({ repo, token: process.env.GITHUB_TOKEN }), Date.now(), repo).catch(() => {
-    console.error("Candidate alarm could not verify or update readiness");
+  const gh = client({ repo, token: process.env.GITHUB_TOKEN });
+  const watching = process.argv[2] === "watchdog";
+  const task = watching ? watchdog(gh, Date.now()) : monitor(gh, Date.now(), repo);
+  task.catch(() => {
+    console.error(watching ? "::error::Candidate alarm unavailable or failed. Review the alarm workflow." :
+      "::error::Candidate alarm could not verify or update readiness");
     process.exitCode = 1;
   });
 }

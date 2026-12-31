@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { alarm, monitor } from "../train/candidate-alarm.mjs";
+import { alarm, monitor, watchdog } from "../train/candidate-alarm.mjs";
 import { record } from "../train/daily-candidate.mjs";
 import { parseWorkflowYaml, workflowProblems } from "../workflow-policy.mjs";
 
@@ -12,6 +12,7 @@ const start = Date.UTC(2026, 0, 1);
 const sha = "a".repeat(40);
 const at = hours => start + hours * hour;
 const run = (id, workflow, time) => ({
+  display_title: workflow === "candidate-watchdog" ? "Candidate alarm watchdog enabled" : "Candidate alarm enabled",
   id, path: ".github/workflows/" + workflow + ".yml", event: "schedule", head_branch: "main",
   run_attempt: 1, head_sha: sha, status: "completed", created_at: new Date(time).toISOString(),
 });
@@ -86,7 +87,8 @@ test("B2: a daily dispatch behind an approval and a pending manual release prese
 });
 
 test("the independent monitor sees a missed start, escalates once, recovers and reopens the same issue", async () => {
-  const checks = [run(1, "candidate-alarm", start)];
+  const checks = [run(1, "candidate-alarm", start),
+    { ...run(0, "candidate-alarm", at(-100)), display_title: "Candidate alarm disabled" }];
   const daily = [];
   const artifacts = new Map();
   const issues = [], labels = [];
@@ -132,6 +134,34 @@ test("the independent monitor sees a missed start, escalates once, recovers and 
   assert.match(issues[0].body, /30 hours/);
 });
 
+test("B4: the independent Actions notification fires on a missed alarm and refused issue writes", async () => {
+  const watch = workflow("candidate-watchdog");
+  assert.deepEqual(watch.jobs.watchdog.permissions, { actions: "read", contents: "read" });
+  assert.notDeepEqual(watch.on.schedule, workflow("candidate-alarm").on.schedule);
+  assert.equal(watch.jobs.watchdog.steps.at(-1).run, "node scripts/train/candidate-alarm.mjs watchdog");
+  const checks = [run(2, "candidate-watchdog", start),
+    { ...run(1, "candidate-watchdog", at(-100)), display_title: "Candidate alarm watchdog disabled" }];
+  const alarms = [];
+  const gh = {
+    async get(path) {
+      if (path.includes("candidate-watchdog.yml")) return { workflow_runs: checks };
+      if (path.includes("candidate-alarm.yml")) return { workflow_runs: alarms };
+      return { workflow_runs: [] };
+    },
+    async all() { return []; },
+    async post() { throw Error("HTTP 403"); },
+  };
+  await watchdog(gh, at(5));
+  await assert.rejects(watchdog(gh, at(6)), /No successful candidate alarm/);
+  alarms.push({ ...run(3, "candidate-alarm", at(7)), conclusion: "success" });
+  await watchdog(gh, at(8));
+  await assert.rejects(monitor(gh, at(40), "example/app"), /HTTP 403/);
+  alarms.unshift({ ...run(4, "candidate-alarm", at(40)), conclusion: "failure" });
+  await assert.rejects(watchdog(gh, at(41)), /issue writes/);
+  alarms.unshift({ ...run(5, "candidate-alarm", at(42)), conclusion: "success" });
+  await watchdog(gh, at(43));
+});
+
 test("fresh records cannot reset the age of an old or absent candidate", () => {
   const fresh = { sha, time: start, at: at(47) };
   assert.deepEqual(alarm([fresh], start, at(47)).reasons, []);
@@ -145,7 +175,7 @@ test("fresh records cannot reset the age of an old or absent candidate", () => {
 });
 
 test("the scheduled writers reject PR triggers, missing switches and changes to their authority", () => {
-  for (const id of ["daily-candidate", "candidate-alarm"]) {
+  for (const id of ["daily-candidate", "candidate-alarm", "candidate-watchdog"]) {
     const path = ".github/workflows/" + id + ".yml";
     const text = readFileSync(path, "utf8");
     assert.deepEqual(workflowProblems(text, path), []);
