@@ -408,7 +408,7 @@ test("the widget state scenario names a test of its harness, and every picture t
   const dated = [...harness.matchAll(/LostCard\(name: "([a-z-]+)"/g)].map((m) => m[1]);
   // The card of an empty widget is named after its scene, like every other card.
   assert.equal(harness.split('"card-states-\\(scene.name)-\\(finish.name)-\\(locale).png"').length - 1, 3);
-  assert.deepEqual([widgets.length, cards.length, dated.length, emptyCards.length], [11, 23, 2, 6]);
+  assert.deepEqual([widgets.length, cards.length, dated.length, emptyCards.length], [11, 26, 2, 6]);
   const of = (first, ...lists) => lists.reduce((names, list) => names.flatMap((name) => list.map((part) => `${name}-${part}`)), [first]).map((name) => `${name}.png`);
   const finishes = ["silver", "black"], locales = ["en-US", "zh-CN"];
   assert.deepEqual([...s.outputs].sort(), [
