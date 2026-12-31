@@ -980,7 +980,7 @@ extension NativeDeckMountTests {
                 XCTAssertEqual(Set(start.hidden).subtracting(cut).sorted(), [], "\(scene.id): clickable but out of reach")
 
                 var untouched = true
-                for row in rows where offered.contains(row.element) && row.expect?["host"] != "close" {
+                for row in rows where offered.contains(row.element) && row.target != "key-close" {
                     let index = try XCTUnwrap(list.rows.firstIndex { $0.element == row.element && $0.scenes == row.scenes })
                     guard pressed.insert(index).inserted else { continue }
                     let name = "\(scene.id), \(row.element): \(row.visibleChange)"
@@ -1010,14 +1010,17 @@ extension NativeDeckMountTests {
                     } else if row.target == "lcd" { XCTAssertEqual(sent, [], name) }
                 }
             }
-            if stateIndex == states.count - 1 {
-                let close = try XCTUnwrap(list.rows.firstIndex { $0.expect?["host"] == "close" })
-                let scene = try XCTUnwrap(list.scenes.first { $0.state == state && $0.page != "alerts" })
+            // Close last on this page, after the other clicks have been checked.
+            if state == "update" || stateIndex == states.count - 1 {
+                let scene = try XCTUnwrap(list.scenes.first { $0.state == state && ($0.page == "alerts") == (state == "update") })
+                let row = try XCTUnwrap(list.matching(scene.id).first { $0.target == "key-close" })
+                let close = try XCTUnwrap(list.rows.firstIndex { $0.target == row.target && $0.scenes == row.scenes })
+                let expected = try XCTUnwrap(row.expect?["host"])
                 try await enter(scene)
-                try await pressPart(list.rows[close].element)
+                try await pressPart(row.element)
                 let end = ContinuousClock.now.advanced(by: .seconds(10))
-                while actions.isEmpty, ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(10)) }
-                XCTAssertEqual(actions, ["close"], list.rows[close].visibleChange)
+                while !actions.contains("close"), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(10)) }
+                XCTAssertEqual(actions.joined(separator: ", "), expected, row.visibleChange)
                 pressed.insert(close)
             }
         }

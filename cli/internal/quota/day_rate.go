@@ -39,7 +39,7 @@ func (w Window) sampledRise(now time.Time, lookback time.Duration) float64 {
 	var before, after, previous *Sample
 	for i := range samples {
 		sample := &samples[i]
-		if !sameCycle(sample.ResetsAt, w.ResetsAt) || sample.At.After(w.ObservedAt) {
+		if !SameCycle(sample.ResetsAt, w.ResetsAt) || sample.At.After(w.ObservedAt) {
 			continue
 		}
 		if math.IsNaN(sample.Used) || math.IsInf(sample.Used, 0) || sample.Used < 0 {

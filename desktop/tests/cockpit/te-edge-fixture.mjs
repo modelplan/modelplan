@@ -272,6 +272,19 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     data.details.resetEvents = resetEvents;
     data.details.subscriptions = [];
     withoutLedger(data);
+  } else if (scenario === 'alerts-half-read') {
+    const account = row.accounts[0];
+    const weekly = account.windows.find(window => window.role === 'weekly');
+    weekly.remainingPercent = 50;
+    delete weekly.expiresAt;
+    account.windows = [weekly];
+    data.projection.rows = [row];
+    data.subscriptions = [{ subscriptionRef: ref, accounts: [{ tool: row.id, account: structuredClone(account) }] }];
+    data.details.subscriptions = [];
+    data.details.forecasts = [];
+    data.details.resetEvents = [];
+    data.details.alerts = [];
+    withoutLedger(data);
   } else if (scenario === 'alerts-keychain-busy') {
     const code = 'keychain_temporarily_unavailable';
     const account = row.accounts[0];

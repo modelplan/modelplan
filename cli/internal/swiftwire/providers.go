@@ -59,8 +59,8 @@ func ProviderOutputs(root string) (map[string][]byte, error) {
 				return nil, fmt.Errorf("unknown logo %s: %w", p.LogoKey, err)
 			}
 		}
-		regions, _, _ := quota.NativeReader(p.ID)
-		p.Regions = append([]string{}, regions...)
+		regions, keyVariable, _ := quota.NativeReader(p.ID)
+		p.Regions, p.KeyVariable = append([]string{}, regions...), keyVariable
 		p.Aliases = toolid.Aliases(p.ID)
 		p.HistorySources = []string{}
 		p.CountSources = []string{}
@@ -206,6 +206,7 @@ public struct StaticProviderDescriptor: Codable, Sendable {
     public let displayAliases: [String: String]?
     public let readDisclosure, firstRunDisclosure: StaticProviderText?
     public let id, en, zh, brandKey, logoKey: String
+    public let keyVariable: String?
     public let defaultMakers, aliases, historySources, countSources, consentScopes, routeIds, regions: [String]
     public let capabilities: [String: StaticProviderCapability]
 }

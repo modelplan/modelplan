@@ -288,6 +288,28 @@ final class RowFixTableTests: XCTestCase {
         XCTAssertNil(ReaderRowFix.entry(code: "surprise"))
     }
 
+    /// #4290: a refused key never gets a sign-in button, whatever tool it is of; a refused saved sign-in still does.
+    func testARejectedKeyGetsNoSignInButton() {
+        let signIn = SettingsText("Check the sign-in", "检查登录状态")
+        let keyed = GeneratedProviders.catalogue.providers.filter { $0.consentScopes.contains { $0.hasSuffix(".account_usage.api_key") } }.map(\.id)
+        XCTAssertGreaterThanOrEqual(keyed.count, 5)
+        let said = [SettingsText("Key rejected", "密钥被拒绝"), SettingsText("Last try: key rejected.", "上次尝试：密钥被拒绝。"), nil]
+        for tool in keyed {
+            for reason in said {
+                let fix = ReaderRowFix.entry(code: "http_401", tool: tool, keyEntryAvailable: true, reason: reason)
+                XCTAssertNotEqual(fix?.action, signIn, tool)
+                XCTAssertNotEqual(fix?.target, .openTool, tool)
+            }
+        }
+        // A key pasted here has its field; a key set outside the app has none to open.
+        XCTAssertEqual(ReaderRowFix.entry(code: "http_401", tool: "deepseek", keyEntryAvailable: true)?.target, .addKey)
+        XCTAssertEqual(ReaderRowFix.entry(code: "http_401", tool: "minimax", keyEntryAvailable: true)?.target, .showKeyPlace)
+        for reason in [SettingsText("Sign-in expired", "登录过期"), SettingsText("Last try: sign-in expired.", "上次尝试：登录过期。")] {
+            XCTAssertEqual(ReaderRowFix.entry(code: "http_401", tool: "kimi", reason: reason)?.action, signIn)
+        }
+        XCTAssertEqual(ReaderRowFix.entry(code: "http_401", tool: "codex")?.action, signIn)
+    }
+
     func testEveryFixedReaderFailureHasAButton() throws {
         let codes = ["file_missing", "file_unreadable", "parse_error", "schema_changed", "http_401", "saved_key_refused", "http_403",
                      "http_429", "http_5xx", "network", "timeout", "runtime_missing", "unsupported_login",
