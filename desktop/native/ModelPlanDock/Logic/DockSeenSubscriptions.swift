@@ -6,8 +6,8 @@ import Foundation
 /// (`seen-subscriptions.json`, contract `desktop/tests/shared/seen-subscriptions.json`).
 ///
 /// Privacy: only member keys (a verified subscription reference, 16 lowercase hex, or a session fallback key
-/// `<row>#<route>[#<n>]`) are stored; never an account name, an email or a token. Cleared on Forget and on a privacy
-/// clear.
+/// `<row>#<route>[#<n>]`) and, by the same key, the date of its last successful read are stored; never an account name,
+/// an email or a token. Cleared on Forget and on a privacy clear.
 public struct DockSeenSubscriptions: Codable, Equatable, Sendable {
     /// The bridge message carries at most this many keys (`seen {ids:[≤64]}`); the store keeps the same bound.
     public static let maxIDs = 64
@@ -59,7 +59,7 @@ public struct DockSeenScope: Codable, Equatable, Sendable {
 /// names the current scope (`adopt`), the saved keys qualify nothing and are not sent; a different scope, or a file
 /// without one, drops them from memory and disk. The same scope keeps them across a restart.
 public final class DockSeenSubscriptionsStore: @unchecked Sendable {
-    private struct File: Codable { var scope: DockSeenScope?; var ids: [String] }
+    private struct File: Codable { var scope: DockSeenScope?; var ids: [String]; var lastReads: [String: Date]? }
     /// The saved keys (only usable once `scope` is adopted and matches).
     public private(set) var value: DockSeenSubscriptions
     /// G3-135: a numbered fallback member (two unbound accounts on one route) names a list position, not an account, so it
@@ -70,6 +70,9 @@ public final class DockSeenSubscriptionsStore: @unchecked Sendable {
     private var savedScope: DockSeenScope?
     /// Durable keys recorded before the scope was known; kept after adoption.
     private var early = DockSeenSubscriptions()
+    /// #3820: when each subscription was last read successfully, the date a failed card says. The date and nothing else;
+    /// written under the same consent scope as the keys and cleared with them.
+    private var lastReads: [String: Date] = [:]
     private let url: URL?
     /// Called after the set changed (a first good reading, or a clear), so the cockpit page gets a fresh `seen`.
     public var onChange: (() -> Void)?
@@ -80,6 +83,7 @@ public final class DockSeenSubscriptionsStore: @unchecked Sendable {
         self.url = url
         if let url, let data = try? Data(contentsOf: url), let decoded = try? JSONDecoder().decode(File.self, from: data) {
             value = DockSeenSubscriptions(ids: decoded.ids); savedScope = decoded.scope
+            lastReads = decoded.lastReads ?? [:]
         } else { value = DockSeenSubscriptions() }
         // A store without a file (previews, tests) has nothing to protect: it is in scope at once.
         if url == nil { scope = DockSeenScope(storeEpoch: "", generation: 0); savedScope = scope }
@@ -91,14 +95,16 @@ public final class DockSeenSubscriptionsStore: @unchecked Sendable {
         let before = ids
         scope = next
         if savedScope != next {
-            value = DockSeenSubscriptions(); session = DockSeenSubscriptions()
+            value = DockSeenSubscriptions(); session = DockSeenSubscriptions(); lastReads = [:]
             if let url { try? FileManager.default.removeItem(at: url) }
         }
         savedScope = next
         for key in early.ids { _ = value.insert(key) }
         early = DockSeenSubscriptions()
-        if !value.ids.isEmpty { save() }
-        if ids != before { onChange?(); onScopeChange?() }
+        if !value.ids.isEmpty || !lastReads.isEmpty { save() }
+        if ids != before { onChange?() }
+        // A saved date can change a card without changing a key.
+        if ids != before || !lastReads.isEmpty { onScopeChange?() }
     }
     /// What the cockpit page is told (`seen {ids}`): the saved keys, then this session's, at most 64. Nothing before the
     /// scope is known.
@@ -126,15 +132,29 @@ public final class DockSeenSubscriptionsStore: @unchecked Sendable {
         if saved { save() }
         if changed { onChange?() }
     }
+    /// #3820: the saved date of a subscription's last successful read. Nothing before the scope is known.
+    public func lastRead(_ key: String) -> Date? { adopted ? lastReads[key] : nil }
+    /// #3820: replaces the dates with those of the subscriptions still delivered, so a removed one loses its date; saves
+    /// only on a change. Before the scope is known the saved dates stay as they are.
+    public func keepLastReads(_ next: [String: Date]) {
+        guard adopted else { return }
+        let valid = next.filter { DockSeenSubscriptions.isValidKey($0.key) }.sorted { $0.key < $1.key }
+        let kept = Dictionary(uniqueKeysWithValues: valid.prefix(DockSeenSubscriptions.maxIDs).map { ($0.key, $0.value) })
+        guard kept != lastReads else { return }
+        lastReads = kept
+        save()
+    }
     /// Forget / privacy clear: the memory goes with the readings.
     public func clear() {
         let had = !value.ids.isEmpty || !session.ids.isEmpty
         value = DockSeenSubscriptions(); session = DockSeenSubscriptions(); early = DockSeenSubscriptions()
+        lastReads = [:]
         if let url { try? FileManager.default.removeItem(at: url) }
         if had { onChange?() }
     }
     private func save() {
-        guard let url, let data = try? JSONEncoder().encode(File(scope: savedScope, ids: value.ids)) else { return }
+        let file = File(scope: savedScope, ids: value.ids, lastReads: lastReads.isEmpty ? nil : lastReads)
+        guard let url, let data = try? JSONEncoder().encode(file) else { return }
         let directory = url.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         guard (try? data.write(to: url, options: .atomic)) != nil else { return }

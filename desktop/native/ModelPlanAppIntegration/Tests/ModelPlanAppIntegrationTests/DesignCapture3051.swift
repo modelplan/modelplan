@@ -229,7 +229,7 @@ struct WidgetTableRow: Decodable {
         let withoutPicture: Set<String> = [
             "tile-current-l", "tile-run-out", "tile-failed-nothing-to-show", "tile-prepaid",
             "tile-announced-reset", "tile-refill", "tile-running", "tile-orange-line",
-            "card-failed-must-act-no-reading", "card-permission-system", "card-permission-keychain",
+            "card-permission-system", "card-permission-keychain",
             "card-announced-reset", "card-confirmed-reset", "card-suppressed",
             // The shared engine scenes lack both account arrivals. Capture #3515 pictures them with synthetic events.
             "card-arrived-reset",
@@ -320,6 +320,15 @@ struct WidgetTableRow: Decodable {
                                 XCTAssertTrue(fields.contains { $0.stringValue == (language == .english ? "quota left \(quota)%" : "额度剩 \(quota)%") })
                             }
                             let english = language == .english
+                            if scene.name == "failed-must-act-no-reading" {
+                                let painted = host.card.subviews.flatMap { [$0] + $0.subviews }
+                                    .compactMap { $0 as? NSTextField }.filter { !$0.isHidden }
+                                    .map(\.stringValue).joined(separator: "\n")
+                                let words = english ? ["?", "Sign-in expired", "last ok 12/18", "Sign in to Gemini again"]
+                                    : ["?", "登录过期", "上次成功 12/18", "重新登录 Gemini 后再读"]
+                                for word in words { XCTAssertTrue(painted.contains(word), word + "\n" + painted) }
+                                XCTAssertFalse(painted.contains("%"), "no quota value without a reading\n" + painted)
+                            }
                             if scene.name == "lasts" || scene.name == "monthly-only" {
                                 let monthly = scene.name == "monthly-only"
                                 let expected = english ? (monthly ? "Monthly" : "Weekly") + " lasts to its reset"
@@ -479,6 +488,7 @@ struct WidgetTableRow: Decodable {
                                          age: 1_500), Sub(provider: "codex", windows: [week(62)])])),
             ("failed-kept", .table("card-failed-no-action-kept")),
             ("failed-must-act-kept", .table("card-failed-must-act-kept")),
+            ("failed-must-act-no-reading", .table("card-failed-must-act-no-reading")),
             ("reserve", .table("card-reserve")),
             ("overage", .table("card-overage")),
             ("prepaid", .table("card-prepaid")),
@@ -507,10 +517,18 @@ struct WidgetTableRow: Decodable {
             p.te.appearance = appearance; p.showPercentages = true
             for _ in 0..<16 { p.onboarding.next() }
         }
-        // Put the kept wallet's 80-minute-old observation at 01:17 local time.
-        let wall = scene.name == "kept-balance"
-            ? try XCTUnwrap(Calendar.current.date(bySettingHour: 2, minute: 37, second: 0, of: self.wall))
-            : self.wall
+        // Put the kept wallet's 80-minute-old observation at 01:17 local time. The lost sign-in last succeeded three
+        // days before the scene's instant: a fixed day makes its card say 12/18.
+        let wall: Date
+        switch scene.name {
+        case "kept-balance":
+            wall = try XCTUnwrap(Calendar.current.date(bySettingHour: 2, minute: 37, second: 0, of: self.wall))
+        case "failed-must-act-no-reading":
+            wall = try XCTUnwrap(Calendar(identifier: .gregorian).date(from: DateComponents(
+                year: 2039, month: 12, day: 21, hour: 10, minute: 40)))
+        default:
+            wall = self.wall
+        }
         var subs: [Sub] = []
         let rows: WireRowsSnapshot
         let finished: WireSurfaces?

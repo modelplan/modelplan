@@ -218,9 +218,10 @@ public enum EngineDeadlineFacts {
     /// only when a count read at or after the confirmation exceeds the latest count read before it (never from the
     /// confirmation alone, never without a baseline). Independent of the direct-reset dot-retirement predicate.
     private var reserveReadings: [String: [(count: Int, at: Date)]] = [:]
-    // A failed read can drop the entire observation. Keep only the date for the card,
-    // scoped to the same subscription and tool for as long as the member is present.
-    private var lastSuccessfulReads: [String: (rowID: String, at: Date)] = [:]
+    // #3820: a failed or waiting read can drop the entire observation. The card's date is kept with the record of
+    // subscriptions read on this Mac; without that record (previews, tests) only for as long as the app runs.
+    private let unsavedReadDates = DockSeenSubscriptionsStore()
+    private var readDates: DockSeenSubscriptionsStore { seenSubscriptions ?? unsavedReadDates }
     nonisolated static func reserveRose(_ readings: [(count: Int, at: Date)], confirmedAt: Date) -> Bool {
         guard let baseline = readings.last(where: { $0.at < confirmedAt }),
               let latest = readings.last(where: { $0.at >= confirmedAt }) else { return false }
@@ -310,7 +311,8 @@ public enum EngineDeadlineFacts {
     func bindDockMenuTracking(_ host: StaticDockPreviewHost) { liveMenus.watch(host) }
     func scrubInvalidatedMenus() {
         guard source.dockContent.status == .cleared else { return }
-        lastSuccessfulReads.removeAll()
+        // The saved dates go with their record (Forget, privacy clear); a quit or a lost engine clears the views only.
+        unsavedReadDates.clear()
         liveMenus.scrubAll()
     }
     public let source: EngineDockMenuProvider
@@ -354,7 +356,7 @@ public enum EngineDeadlineFacts {
         var passSignals:[DockSubscriptionSignal] = []
         var passNewsKeys:[String] = []
         var passSeen:[(key:String,durable:Bool)] = []
-        var successfulReads: [String: (rowID: String, at: Date)] = [:]
+        var successfulReads: [String: Date] = [:]
         let wirePeaks=value.peaks
         for member in members {
             let row=member.row
@@ -380,14 +382,14 @@ public enum EngineDeadlineFacts {
             let failureCode = member.account.lastFailure?.code.rawValue
             let readFailed = row.state == .failed || row.state == .needsAction ||
                 (failureCode != nil && failureCode != "ok")
-            if value.status == .ready, member.isStable, member.subscriptionRef == member.id,
+            if member.isStable, member.subscriptionRef == member.id,
                row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired {
+                // Carried until a newer successful read: a waiting or failed read may have no time of its own.
+                var latest = readDates.lastRead(member.id).flatMap { $0 <= context.now ? $0 : nil }
                 if hasReading || readFailed, let observed = date(member.account.observedAt), observed <= context.now {
-                    successfulReads[member.id] = (row.id, observed)
-                } else if readFailed, let previous = lastSuccessfulReads[member.id],
-                          previous.rowID == row.id, previous.at <= context.now {
-                    successfulReads[member.id] = previous
+                    latest = max(observed, latest ?? observed)
                 }
+                successfulReads[member.id] = latest
             }
             // A last successful date supplies card copy only. It cannot grant a widget slot.
             // D943: the engine's placeholder of a subscription that was read before on this Mac and needs the user now. The
@@ -618,7 +620,7 @@ public enum EngineDeadlineFacts {
                 fullWindowIDs: fullWindowIDs(member, forecasts: value.forecasts))
             presentation.expiryTimes=expiries
             if readFailed && !hasReading {
-                presentation.cardFailure = DockCardFailure(lastSuccessfulReadAt: successfulReads[member.id]?.at)
+                presentation.cardFailure = DockCardFailure(lastSuccessfulReadAt: successfulReads[member.id])
             }
             presentation.mayRunOverWindowIDs = Set(account.windows.filter { $0.full == true }.map(\.id))
             presentation.lastingWindowIDs = lastingWindowIDs(member, forecasts: value.forecasts, now: context.now)
@@ -744,7 +746,8 @@ public enum EngineDeadlineFacts {
         let content = DockContent(snapshot: .init(inputs: inputs, subscriptions: subscriptions + accountless,presentationRows: reasons),
                      menuStatusLines: lines.isEmpty ? [status] : lines, emptyText: status, signals:passSignals)
         seenSubscriptions?.record(passSeen)
-        lastSuccessfulReads = successfulReads
+        // Only a ready pass knows which subscriptions are still there; any other one keeps what is saved.
+        if value.status == .ready { readDates.keepLastReads(successfulReads) }
         newsClock.tick(shown:passNewsKeys,present:isPresent(),at:context.now)
         onNewsTick?()
         verifiedWindows = passWindows; retainedWindows = passRetained; recomputeDeadline = passDeadline
