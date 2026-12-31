@@ -244,29 +244,37 @@ import ModelPlanWire
               let pixels = bitmap.data?.assumingMemoryBound(to: UInt8.self) else { return nominal }
         bitmap.interpolationQuality = .high
         let middle = CGFloat(edge) / 2
-        func span(_ scale: CGFloat) -> CGFloat {
+        func sample(_ scale: CGFloat) -> (span: CGFloat, coverage: CGFloat) {
             let w = image.size.width * scale, h = image.size.height * scale
             bitmap.clear(CGRect(x: 0, y: 0, width: edge, height: edge))
             bitmap.draw(raw, in: CGRect(x: middle - w / 2, y: middle - h / 2, width: w, height: h))
             var left = edge, right = 0, top = edge, bottom = 0
+            var ink = 0
             for y in 0..<edge {
-                for x in 0..<edge where pixels[(y * edge + x) * 4 + 3] >= 64 {
+                for x in 0..<edge {
+                    let alpha = pixels[(y * edge + x) * 4 + 3]
+                    ink += Int(alpha)
+                    guard alpha >= 64 else { continue }
                     left = min(left, x); right = max(right, x + 1)
                     top = min(top, y); bottom = max(bottom, y + 1)
                 }
             }
-            return CGFloat(max(right - left, bottom - top))
+            return (CGFloat(max(right - left, bottom - top)), CGFloat(ink) / (255 * side * side))
         }
         let minimum = side * CGFloat(TEDesignParams.ProviderOptics.minimumSpan)
-        let visible = span(nominal)
+        let measured = sample(nominal)
+        let visible = measured.span
         // At the minimum size, rounding both edges out can add nearly two pixels
         // of solid ink. Fit the nearest centred whole-pixel span instead, provided
         // its visible edges still reach the minimum to within one backing pixel.
         let longest = max(image.size.width, image.size.height)
         let intended = longest * nominal
-        if intended <= minimum, visible > intended + 1 {
+        // A dense outline can exceed half the slot even when rounding added less
+        // than one pixel to its span. Use the actual alpha sum to catch that case.
+        if measured.coverage > 0.5 || (intended <= minimum && visible > intended + 1) {
             let snapped = (intended / 2).rounded() * 2 / longest
-            if span(snapped) >= minimum - 1 { return snapped }
+            let fitted = sample(snapped)
+            if fitted.span >= minimum - 1, fitted.coverage <= 0.5 { return snapped }
         }
         guard visible > 0, visible < minimum else { return nominal }
         // The raster grows in whole pixels. Find the smallest enlargement that
@@ -274,7 +282,7 @@ import ModelPlanWire
         var low = nominal, high = nominal * side / visible, best = nominal
         for _ in 0..<6 {
             let candidate = (low + high) / 2
-            let drawn = span(candidate)
+            let drawn = sample(candidate).span
             if drawn < minimum {
                 low = candidate
             } else {

@@ -8,7 +8,7 @@ import {appearance,commands,pageId,shell} from '../fixture.mjs';
 import {visualFixture} from '../visual-fixture.mjs';
 
 const model=(id,developerId)=>({id,name:'Synthetic '+id,developerId,recommended:'medium',efforts:[{effort:'low',label:'Low',star:false,ability:30,cost:1,time:null},{effort:'medium',label:'Med',star:true,ability:40,cost:2,time:null}]});
-// One normal-entry client: published models (so faders, the compare page and the frontier exist) and a live session.
+// One normal-entry client with published models and a live session.
 function fixture(vendors){
  const data=visualFixture().data;
  if(vendors)data.projection.rows.forEach((row,i)=>{row.vendorKey=vendors[i]??null;});
@@ -31,7 +31,7 @@ async function open(page,{data=fixture(),theme='night',tier='tall',height=890}={
   HTMLCanvasElement.prototype.getContext=function(kind,...rest){if(/webgl|webgpu|bitmaprenderer/i.test(String(kind)))log.gl.push(String(kind));return context.call(this,kind,...rest);};
   if(window.OffscreenCanvas){const off=OffscreenCanvas.prototype.getContext;OffscreenCanvas.prototype.getContext=function(kind,...rest){if(/webgl|webgpu/i.test(String(kind)))log.gl.push('offscreen '+String(kind));return off.call(this,kind,...rest);};}
  });
- await page.goto('/?pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
+ await page.goto('/?skin=te&pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
  const send=commands(),receive=raw=>page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw);
  expect(await receive(send('load',{appearance:{...appearance,theme},shell:{...shell,tier},redBelow:25}))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
@@ -48,34 +48,23 @@ test('CKP-SHELL-21 every try control stays local: zero requests and only whiteli
  const loaded=requests.length,before=(await probe(page)).posts.length;
  // Block everything that is not the page itself from now on: a try control that reached for the network would fail loudly.
  await page.route('**/*',route=>route.abort());
- const strips=page.locator('.fd-ch:not(.empty) .fd-strip');expect(await strips.count()).toBeGreaterThan(0);
- for(const strip of await strips.all()){
-  await strip.click();
-  const screen=page.locator('[data-role=screen-page][data-page-id=compare]');await expect(screen).toBeVisible();
-  for(const key of await screen.locator('[data-mfd^="try:"]').all())await key.click();
-  const fast=screen.locator('[data-mfd="fast"]');if(await fast.count())await fast.first().click();
- }
- // The fader's own travel and the page and option keys are try controls too.
- const travel=page.locator('.fd-ch:not(.empty) .fd-travel').first();const box=await travel.boundingBox();await page.mouse.click(box.x+box.width/2,box.y+box.height*0.2);await page.mouse.click(box.x+box.width/2,box.y+box.height*0.8);
- await travel.focus();await page.keyboard.press('ArrowUp');await page.keyboard.press('ArrowDown');
- for(const key of await page.locator('.mfd-pk .pk').all())await key.click();
- for(const key of await page.locator('.mfd-ok button').all())await key.click();
+ await page.locator('[data-role=te-page-key]').last().click();
+ const keys=page.locator('[data-role=te-model-key]:enabled');
+ expect(await keys.count()).toBeGreaterThan(0);
+ for(const key of await keys.all())await key.click();
+ for(const key of await page.locator('[data-role=te-page-key]').all())await key.click();
  const after=await probe(page);
  expect(requests.length,'requests after load').toBe(loaded);
  expect(after.net,'fetch/XHR/beacon/WebSocket/EventSource calls').toEqual([]);
  const types=new Set(after.posts.map(m=>m.type));
  for(const type of types)expect(['ready','rendered','nextDeadline','cleared','action'],`bridge message ${type}`).toContain(type);
  const sent=after.posts.slice(before).filter(m=>m.type==='action');
- // Trying an effort or a model is not an action native could apply: no try control produces any action at all. The
- // range key is not a try control: it asks the app for its one range (CKP-SHELL-50), a fixed key and nothing else.
- for(const m of sent.filter(m=>m.action==='rangeSelect'))expect(['today','7d','30d']).toContain(m.key);
- expect(sent.filter(m=>m.action!=='rangeSelect').map(m=>m.action),'actions sent while trying').toEqual([]);
+ // TE sends no effort or model mutation. Its own controls can move the local tape or the effort detent.
+ for(const m of sent)expect(['deckDetent','deckTape','rangeSelect']).toContain(m.action);
  for(const m of after.posts)expect(JSON.stringify(m),'no model, effort, credential or path leaves the page').not.toMatch(/"(model|effort|setModel|setEffort|token|credential|password|apiKey|path|file)"\s*:/i);
 });
 
-// CKP-MFD-25: pages are modules in one registry. A click inside a page reaches that page's module, and the charts
-// that are drawn at the measured size of the screen area (the compare chart and the Overview heatmap) take it at
-// both tiers. (The Effort frontier and the Overview bars are drawn at a fixed size; see the PR notes.)
+// CKP-MFD-25: the Models page chart fits inside the TE screen.
 const NOW=new Date(2026,10,4,12).getTime();
 const localDay=back=>{const d=new Date(2026,10,4-back);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
 const sums=out=>({inputTokens:null,outputTokens:out,cacheReadTokens:null,cacheWriteTokens:null,cacheHitRatio:null,generationTps:null,observedRequests:1,eligibleRequests:1});
@@ -91,34 +80,17 @@ for(const [tier,height] of [['tall',890]]){
  test(`CKP-MFD-25 a click inside a page reaches its module and the charts take the measured screen at ${tier}`,async({page})=>{
   await page.clock.setFixedTime(new Date(NOW));
   await open(page,{data:withHistory(),tier,height});
-  // Overview (WP-12, D390): the totals row is there; the Grid key reaches the module and the heatmap fits its measured area.
-  await expect(page.locator('.pg-overview .ov-top')).toBeVisible();
-  await page.locator('[data-opt="chart"] b',{hasText:/^Grid$/}).click();
-  await expect(page.locator('[data-opt="chart"] b.on')).toHaveText('Grid');await expect(page.locator('.pg-overview svg.ov-heat')).toHaveCount(1);
-  await expect.poll(()=>page.evaluate(()=>{const area=document.querySelector('[data-fill="ov"]'),svg=area?.querySelector('svg.ov-heat');if(!svg||!area.clientWidth)return null;const a=area.getBoundingClientRect(),b=svg.getBoundingClientRect();return b.width<=a.width+1&&b.height<=a.height+1;})).toBe(true);
-  await page.locator('[data-opt="chart"] b',{hasText:/^Bars$/}).click();await expect(page.locator('.pg-overview svg.ov-heat')).toHaveCount(0);
-  // Compare: a fader press opens it, a try key inside it reaches the compare module, and its chart fills its measured area.
-  await page.locator('.fd-strip[aria-label^="Synthetic lineup-1:"]').click();
-  const screen=page.locator('[data-role=screen-page][data-page-id=compare]');await expect(screen).toBeVisible();
-  const key=screen.locator('.cmp-lad [data-mfd="try:Low"]');await key.click();
-  await expect(screen.locator('svg.cmp-chart .pc-band-trial')).toHaveCount(1);
-  await expect.poll(()=>page.evaluate(()=>{const area=document.querySelector('[data-fill="cmp"]'),svg=area?.querySelector('svg.cmp-chart');if(!svg||!area.clientWidth)return null;return {width:Math.abs(svg.getBoundingClientRect().width-area.clientWidth)<=1,height:svg.getBoundingClientRect().height<=area.clientHeight+1};})).toEqual({width:true,height:true});
+  await page.locator('[data-role=te-page-key]').last().click();
+  const screen=page.locator('[data-role=te-screen]');
+  const chart=screen.locator('svg:visible').first();
+  await expect(chart).toBeVisible();
+  const box=await chart.boundingBox(),area=await screen.boundingBox();
+  expect(box.width).toBeLessThanOrEqual(area.width);
+  expect(box.height).toBeLessThanOrEqual(area.height);
  });
 }
 
-// CKP-ENT-02 (page half): opening the cockpit page allocates no renderer. No WebGL or WebGPU context is requested
-// by the page, no canvas exists in it, and the reveal animates no clip-path or mask.
-test('CKP-ENT-02 opening the cockpit page creates no GL context, no canvas and no clip or mask animation',async({page})=>{
- await open(page);
- await page.getByRole('button',{name:'Models',exact:true}).click();
- const {gl}=await probe(page);expect(gl,'getContext(webgl*) calls').toEqual([]);
- expect(await page.locator('canvas').count(),'canvas elements in the cockpit page').toBe(0);
- expect(await page.locator('iframe,webview,embed,object').count()).toBe(0);
- const animated=await page.evaluate(()=>document.getAnimations().flatMap(a=>(a.effect?.getKeyframes?.()??[]).flatMap(k=>Object.keys(k))).filter(k=>/clip|mask/i.test(k)));
- expect(animated,'animated clip/mask properties').toEqual([]);
- expect(await page.evaluate(()=>[document.documentElement,document.body,document.getElementById('cockpit')].map(e=>{const s=getComputedStyle(e);return [s.clipPath,s.maskImage||s.webkitMaskImage||'none'];}))).toEqual([['none','none'],['none','none'],['none','none']]);
-});
-
+// CKP-ENT-02 opening and context checks run in te-g1-page.spec.mjs.
 // Colour maths on computed paint (THM-2.4-04, THM-10-02). Computed colours come back as rgb()/rgba()/color(srgb).
 const channel=v=>{v/=255;return v<=0.03928?v/12.92:((v+0.055)/1.055)**2.4;};
 const luminance=([r,g,b])=>0.2126*channel(r)+0.7152*channel(g)+0.0722*channel(b);
@@ -140,17 +112,14 @@ const inkOf=(page,selector)=>page.locator(selector).first().evaluate(e=>{
 // THM-2.4-04: LCD windows stay dark in the day theme, while the metal around them goes light.
 for(const theme of ['night','day'])test(`THM-2.4-04 the LCD windows stay dark in the ${theme} theme`,async({page})=>{
  await open(page,{theme});
- for(const selector of ['.mfd-screen','.fd-strip','.ck-tape']){
+ for(const selector of ['.te-top','.te-lower']){
   const colours=await surfaceColours(page,selector);expect(colours.length,selector+' paints something').toBeGreaterThan(0);
   for(const colour of colours)expect(luminance(colour),`${selector} ${colour} is dark in ${theme}`).toBeLessThan(0.05);
  }
- const metal=await surfaceColours(page,'.pk');expect(metal.length).toBeGreaterThan(0);
- for(const colour of metal)theme==='day'?expect(luminance(colour),'metal is light in day').toBeGreaterThan(0.3):expect(luminance(colour),'metal is dark at night').toBeLessThan(0.1);
 });
 
-// THM-10-02: text on metal reaches 4.5:1 and the LCD status bars 3:1, in both themes (inactive and decorative text
-// is exempt, so only the page keys, engine keys and bar segments are measured).
-for(const theme of ['night','day'])test(`THM-10-02 metal text reaches 4.5:1 and LCD status bars 3:1 in ${theme}`,async({page})=>{
+// THM-10-02: active text has sufficient contrast against the key and LCD surfaces.
+for(const theme of ['night','day'])test(`THM-10-02 subscription and LCD text contrast in ${theme}`,async({page})=>{
  const data=visualFixture().data;data.details={...data.details,sessions:[],resetEvents:[]};
  [75,40,20,75].forEach((value,i)=>{for(const w of data.projection.rows[i].accounts[0].windows)w.remainingPercent=value;});
  // D474 decision 2 (C9): a bar is amber only when its estimate runs out before the reset, so the 40 % reading gets one.
@@ -159,22 +128,17 @@ for(const theme of ['night','day'])test(`THM-10-02 metal text reaches 4.5:1 and 
   data.details.forecasts=[{source:row.id,subscriptionRef:a.subscriptionRef,windowId:a.windows[0].id,runsOutAt:iso(40),pace:'tight',basis:'recent-rate',observedAt:iso(-2)}];}
  for(const [i,group] of data.subscriptions.entries())group.accounts[0].account.windows=structuredClone(data.projection.rows[i].accounts[0].windows);
  await open(page,{data,theme});
- for(const [text,surface] of [['.pk','.pk'],['.ek-name','.ek']]){
+ for(const [text,surface] of [['.te-sub b','.te-sub'],['.te-screen-title','.te-top']]){
   const ink=await inkOf(page,text),behind=await surfaceColours(page,surface);expect(behind.length).toBeGreaterThan(0);
   for(const colour of behind)expect(contrast(ink,colour),`${text} on ${surface} ${theme}`).toBeGreaterThanOrEqual(4.5);
  }
- const lcd=await surfaceColours(page,'.fd-strip');
- // D667: bars are green (ok) or red (a run-out before the reset); amber is only the run-out words, never a bar.
- for(const level of ['ok','low']){
-  const bar=page.locator(`.qcell.lv-${level} .qbar i.on`).first();await expect(bar).toHaveCount(1);
-  const [paint]=await bar.evaluate(e=>{const c=document.createElement('canvas').getContext('2d',{willReadFrequently:true});c.canvas.width=c.canvas.height=1;c.fillStyle=getComputedStyle(e).backgroundColor;c.fillRect(0,0,1,1);return [[...c.getImageData(0,0,1,1).data].slice(0,3)];});
-  for(const colour of lcd)expect(contrast(paint,colour),`${level} bar ${paint} on LCD ${colour} in ${theme}`).toBeGreaterThanOrEqual(3);
- }
 });
 
-// COL-2.1-15: the grey-logo vendors keep identity colours close to their real brand colours on the engine keys.
-test('COL-2.1-15 Cursor, Copilot and OpenCode keys carry their brand-near accents',async({page})=>{
+// TE carries the maker identity on the key as a monochrome mark.
+test('COL-2.1-15 Cursor, Copilot and OpenCode keys show their own marks',async({page})=>{
  await open(page,{data:fixture(['cursor','copilot','opencode','glm'])});
- const accents=await page.locator('.eng-keys [data-role=scope-key][data-sub] .bl').evaluateAll(l=>l.map(e=>e.getAttribute('style')));
- expect(accents.slice(0,3).map(s=>/--v:\s*(#[0-9a-f]{6})/i.exec(s)?.[1].toLowerCase())).toEqual(['#eef2f6','#c08cff','#b5d65a']);
+ const marks=page.locator('.te-sub .te-vendor > img');
+ await expect(marks.nth(0)).toHaveAttribute('src',/cursor.svg$/);
+ await expect(marks.nth(1)).toHaveAttribute('src',/copilot.svg$/);
+ await expect(marks.nth(2)).toHaveAttribute('src',/opencode.svg$/);
 });

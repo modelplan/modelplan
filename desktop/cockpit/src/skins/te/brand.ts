@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: MIT
 import { providerMarkFile, providerMarkInk } from '../../provider-marks.js';
 import { teParams } from '../../../generated/te-params.js';
-import { keyMonogram } from '../../key-monogram.js';
 import { escapeHTML as html } from './tape.js';
 
-const initials = (name: string) => name ? keyMonogram(name) : '';
+// Match DockVendorFallback.mark, ignoring the duplicate-account suffix.
+function initials(name: string) {
+  if (!name) return '';
+  const letters = [...(name.split(' · ')[0] ?? name)].filter(c => /[\p{L}\p{N}]/u.test(c)).slice(0, 2);
+  return letters.length ? letters[0]!.toUpperCase() + (letters[1] ?? '') : '?';
+}
 
 // Measure the actual drawing in a square, including the transparent margins of object-fit:contain.
 // The same ink-area rule and limits apply to the native marks. A wide wordmark can use the gaps
@@ -42,20 +46,20 @@ const pendingDisclosures = new WeakSet<HTMLDetailsElement>();
 export function fitBrands(root: Element) {
   for (const mark of root.querySelectorAll<HTMLImageElement | HTMLCanvasElement>('.te-vendor > img, .te-vendor > canvas')) {
     if (mark.style.left) continue;
-    if (!mark.parentElement!.offsetWidth) {
-      const disclosure = mark.closest<HTMLDetailsElement>('details:not([open])');
-      if (disclosure && !pendingDisclosures.has(disclosure)) {
-        pendingDisclosures.add(disclosure);
-        disclosure.addEventListener('toggle', () => {
-          pendingDisclosures.delete(disclosure);
-          if (disclosure.open) fitBrands(disclosure);
-        }, { once: true });
-      }
-      continue;
-    }
     const fit = () => {
-      const pixels = mark.parentElement!.offsetWidth * window.devicePixelRatio;
-      if (!pixels) return;
+      const pixels = (mark.parentElement?.offsetWidth ?? 0) * window.devicePixelRatio;
+      // The disclosure can close between requesting the image and its load event.
+      if (!pixels) {
+        const disclosure = mark.closest<HTMLDetailsElement>('details:not([open])');
+        if (disclosure && !pendingDisclosures.has(disclosure)) {
+          pendingDisclosures.add(disclosure);
+          disclosure.addEventListener('toggle', () => {
+            pendingDisclosures.delete(disclosure);
+            if (disclosure.open) fitBrands(disclosure);
+          }, { once: true });
+        }
+        return;
+      }
       const key = mark instanceof HTMLImageElement ? mark.src : '';
       const placement = placements.get(key) ?? measure(mark);
       if (key) placements.set(key, placement);

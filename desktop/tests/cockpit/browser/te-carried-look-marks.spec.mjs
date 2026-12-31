@@ -22,7 +22,7 @@ test('D525 the OpenCode key shows a white square outline with a transparent cent
   expect(await receive('load', { appearance: { ...appearance, reduceMotion: true }, shell })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await receive('display', { data: data() })).toBe(true);
-  const mark = page.getByRole('button', { name: /OpenCode Go$/ }).locator('img.te-vendor');
+  const mark = page.getByRole('button', { name: /OpenCode Go$/ }).locator('.te-vendor > img');
   await expect(mark).toBeVisible();
   await expect.poll(() => mark.evaluate(img => img.complete && img.naturalWidth > 0)).toBe(true);
 

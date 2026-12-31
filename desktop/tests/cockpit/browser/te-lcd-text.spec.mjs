@@ -181,6 +181,19 @@ test('a closed disclosure fits its mark on opening and after a refresh', async (
     };
     await render();
     panel.addEventListener('refresh', render);
+    panel.addEventListener('late-load', async () => {
+      const details = panel.querySelector('details');
+      const image = details.querySelector('img');
+      const src = image.src;
+      image.removeAttribute('src');
+      image.removeAttribute('style');
+      fitBrands(panel);
+      details.open = false;
+      await new Promise(resolve => details.addEventListener('toggle', resolve, { once: true }));
+      image.src = src;
+      await image.decode();
+      details.dataset.loaded = 'true';
+    });
   });
   const disclosure = page.locator('details');
   const mark = disclosure.locator('.te-vendor');
@@ -192,6 +205,11 @@ test('a closed disclosure fits its mark on opening and after a refresh', async (
   await expect.poll(span).toBeCloseTo(14.8, 0);
   await page.locator('.te-deck').dispatchEvent('refresh');
   await expect(disclosure).toHaveAttribute('open', '');
+  await expect.poll(span).toBeCloseTo(14.8, 0);
+  await page.locator('.te-deck').dispatchEvent('late-load');
+  await expect(disclosure).toHaveAttribute('data-loaded', 'true');
+  await expect(disclosure).not.toHaveAttribute('open');
+  await disclosure.locator('summary').click();
   await expect.poll(span).toBeCloseTo(14.8, 0);
 });
 
