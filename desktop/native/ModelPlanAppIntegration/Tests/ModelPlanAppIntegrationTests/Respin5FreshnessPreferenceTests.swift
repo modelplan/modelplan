@@ -52,7 +52,6 @@ import ModelPlanWire
         CommunityPlacementBinding.install(on:dock,application:value)
         return value
     }
-    private func descendants(_ root: NSView) -> [NSView] { [root]+root.subviews.flatMap(descendants) }
     private func ageCard(source: String, bound: Bool, observed: Bool) async throws -> DockCardContent {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("respin5-age-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }

@@ -399,6 +399,7 @@
           "FixedCalendarTests",
           "G1CardThemeAndGlowTests",
           "H33DockPresenterTests",
+          "HostVerifiedWindowAdapterTests",
           "IgnitionEntryTests",
           "NativeDeckMountTests",
           "NormalEntryActivityTests",

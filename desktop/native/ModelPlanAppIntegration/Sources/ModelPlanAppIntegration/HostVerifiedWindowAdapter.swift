@@ -175,9 +175,9 @@ enum HostVerifiedWindowError: Error, Equatable {
                 fullWindowIDs: row.fullWindowIDs.intersection(provenIDs))
             // A finished line is indivisible. Reject the whole card if any value in it has
             // lost its proof. Matching the member alone would allow a previous account's text.
-            let unstable = subscriptions[input.id].map { $0.isUnstable && ($0.source == .fresh || $0.source == .stale) } ?? false
-            if let card = row.surfaceCard, !unproved || unstable,
-               (admitted || card.windows.isEmpty && card.balance.en.isEmpty && card.balance.zh.isEmpty &&
+            // A missing timestamp can still have an engine explanation without a figure.
+            if let card = row.surfaceCard,
+               ((admitted && !unproved) || card.windows.isEmpty && card.balance.en.isEmpty && card.balance.zh.isEmpty &&
                 card.hoverReserve == nil && card.reserve == nil && card.today.en.isEmpty && card.today.zh.isEmpty &&
                 card.sevenDays.en.isEmpty && card.sevenDays.zh.isEmpty),
                card.windows.allSatisfy({ window in
@@ -193,7 +193,7 @@ enum HostVerifiedWindowError: Error, Equatable {
                 }
                 // The preview may change a number, but cannot introduce a window that this
                 // same subscription's live answer did not prove.
-                if admitted, let preview = row.previewCard,
+                if admitted, !unproved, let preview = row.previewCard,
                    preview.windows.allSatisfy({ $0.hover != nil && $0.windowId.map(shownIDs.contains) == true }),
                    preview.mainWindowId.map({ main in preview.windows.contains { $0.windowId == main } }) ?? true {
                     rows[input.id]?.previewCard = preview
