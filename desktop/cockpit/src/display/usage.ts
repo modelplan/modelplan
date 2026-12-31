@@ -396,7 +396,7 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
   let reason = unboundBySource.size ? unconfirmedReason(locale, excluded) : '';
   if (selected?.account && excludedSessions) {
     reason = selected.row.id === glmKeyRowID && selected.account.route === 'api_key_api'
-      ? words.zcodeSignIn : words.excludedSessions(excludedSessions);
+      ? words.excludedKeySessions(excludedSessions) : words.excludedSessions(excludedSessions);
   }
   const chartTools = new Set(rows
     .filter(row => !row.consent && row.account).map(row => row.row.id));

@@ -23,15 +23,20 @@ for (const [locale, line] of [
 ]) {
   const excluded = locale === 'en' ? 'Excluded from this account: 1 session could not be verified.' : '未计入此账号：有 1 个会话无法确认归属。';
   test(`#4325 Usage explains the pasted key and counts only the selected tool's sessions (${locale})`, () => {
-    const signIn = locale === 'en' ? 'ZCode uses its own sign-in for these sessions.' : '这些会话使用 ZCode 自己的登录账号。';
     const key = { ...zcode, account: { ...zcode.account, route: 'api_key_api' } };
-    const data = fixture([unbound('zcode', 'signed_out_at_read'), unbound('claude-code', 'before_cutoff')]);
-    assert.equal(notice(page(data, key, locale)), `${line} · ${signIn}`);
+    const reasons = ['two_accounts', 'before_cutoff', 'signed_out_at_read'];
+    const one = locale === 'en' ? 'Not counted under this API key: 1 ZCode session.' : '未计入这个 API 密钥：1 个 ZCode 会话。';
+    for (const reason of reasons) {
+      const data = fixture([unbound('zcode', reason), unbound('claude-code', 'before_cutoff')]);
+      assert.equal(notice(page(data, key, locale)), `${line} · ${one}`, reason);
+    }
+    const data = fixture([...reasons.map(reason => unbound('zcode', reason)), unbound('claude-code', 'before_cutoff')]);
     assert.equal(notice(page(data, claude, locale)), `${line} · ${excluded}`);
     data.history.usage.recent30d.bindings.push(unbound('claude-code', 'two_accounts'));
     const plural = locale === 'en' ? 'Excluded from this account: 2 sessions could not be verified.' : '未计入此账号：有 2 个会话无法确认归属。';
     assert.ok(page(data, claude, locale).includes(plural));
-    assert.equal(notice(page(data, key, locale)), `${line} · ${signIn}`);
+    const three = locale === 'en' ? 'Not counted under this API key: 3 ZCode sessions.' : '未计入这个 API 密钥：3 个 ZCode 会话。';
+    assert.ok(page(data, key, locale).includes(three));
   });
 
   test(`#2668 Usage: the unassigned-history line follows the selected subscription's tool (${locale})`, () => {

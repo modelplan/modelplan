@@ -1,1 +1,1 @@
-Codex sessions observed during a sign-in renewal now count toward the account once the same account is verified again within ten and a half minutes. Usage explains how many sessions could not be verified, or why ZCode sessions use their own sign-in beside a pasted key.
+Codex sessions observed during a sign-in renewal now count toward the account once the same account is verified again within ten and a half minutes. Usage shows how many sessions could not be verified and how many ZCode sessions were excluded from an API key’s total.
