@@ -455,7 +455,7 @@ the incident opens at once (#2555).
 
 Owner-approved train rule (2026-12-21), `scripts/train/busy.mjs`. If the API cannot be read, the job or the train runs as before.
 
-- **Scheduled macOS jobs.** `reader-perf-macos` and the scheduled `test-build-walkthrough` skip a day while a main train
+- **Scheduled macOS jobs.** The scheduled `test-build-walkthrough` skips a day while a main train
   is queued or running. The log says why. A dispatched walkthrough is release evidence and always
   runs. A scheduled walkthrough also runs one leg at a time, `notch-geometry` beside it (#3091); a dispatched one
   is not limited. The pull request Mac job does not wait: the merge gate needs its verdict.
@@ -600,7 +600,7 @@ the exact backend view count for the day. Latency uses generous p90 ceilings to 
 
 ### Packaged Mac reader and engine budgets
 
-The nightly `reader-perf-macos.yml` workflow (also manually dispatchable) on hosted macOS 15 runs the same scheduler fixture and offline
+The manually dispatched `reader-perf-macos.yml` workflow on hosted macOS 15 runs the same scheduler fixture and offline
 app-server probe with a 30-minute idle window. Its 50-minute job timeout includes building and measuring.
 It checks the existing exact scheduler counts, 500 ms manual fixture refresh p90, 2,000 ms engine
 startup p90, 96 MiB engine peak RSS, and 45,000 ms accumulated engine CPU over 1,800 seconds
@@ -609,14 +609,11 @@ tested commit. The engine measurement excludes native shell and WebKit usage.
 
 The `packaged-app` job of the same workflow packages one commit with `package-neutral.sh --owner-test`, runs that
 app on throwaway profiles and measures the values below. The `packaged-table` job prints them as one table.
-The nightly run measures the commit it was started on. A manual run takes two full commit SHAs: `sha` (empty is the
-commit it was started on) and `before_sha`, which is packaged and measured the same way for the Before column. Its default is
-`49e0083a918425575379e0bf71e7e2e0985a8765`, the last commit before the common reader scheduler (#1721); an empty value skips it.
-The measuring script always comes from the ref the run is started on, not from `sha`. To measure a branch with its own
-script, start the run on that branch and leave `sha` empty; the job says so when the two commits differ.
+Leave `sha` empty to measure the commit that started the run, or enter one full commit SHA for the package.
+The measuring script comes from the ref that started the run. To measure a branch with its own script,
+start the run on that branch and leave `sha` empty.
 
-The app contains the engine built from the same commit, not the released engine that the commit pins: the commits before
-and after the scheduler pin the same release, so packages built the usual way would compare one engine with itself.
+The app contains the engine built from the same commit.
 The job uses no account, token or stable signing identity. Stand-ins for the vendors' own command-line programs
 (`packaged_fixtures.py`) answer the readers with invented quota and note the time of each quota request.
 
@@ -629,10 +626,9 @@ The job uses no account, token or stable signing identity. Stand-ins for the ven
 | Manual Codex refresh p90 (ms) | ≤ 5,000 | Ten presses of the failed Codex row's Retry button until the app logs the row as current |
 | Engine start to current Codex quota p90 (ms) | ≤ 2,000 | Ten relaunches, engine process start to the first current Codex row, from the app's launch log |
 
-Before and after values are both **open** until the first run. Until then the budgets in `PACKAGE_LIMITS` are
-printed and not enforced (`--packaged-collect`). They are prospective, taken from the scheduler cadence, the cockpit CPU
-ceiling and the latency limits with headroom for the process tree. `packaged-app` does fail when a value it should deliver could not be
-measured; the table then gives the reason. The other values are kept.
+The table checks the measured package against `PACKAGE_LIMITS`. The hosted report (`--packaged-hosted`) fails
+on an over-budget value or a missing measurement, except for the two documented fixture gaps below.
+The table shows those counts as missing with their reasons.
 
 What the numbers leave out:
 
@@ -646,10 +642,10 @@ What the numbers leave out:
 - **WebKit helpers** are started by launchd, so they are recognised as WebKit processes that appeared after the app was launched.
 
 For a value that hosted CI cannot measure, use one Mac with consented accounts and the same account scopes, app settings and
-workload on both packages. Record the source commit, package hash, macOS version and architecture for each, and only counts and
+workload as the package under test. Record the source commit, package hash, macOS version and architecture, and only counts and
 durations, never credentials or payloads. Count automatic requests during 24 complete one-hour intervals with no manual
 refresh and record the maximum hourly count. Use redacted dispatch counters or request metadata from the reader routes, including
-retries, with the same counting method on each revision. A tool without a working consented route stays open.
+retries. A tool without a working consented route stays open.
 
 Record values as a JSON object using these keys (all values are numbers; omit unknowns, and give a reason under
 `notMeasured` if there is one): `requestsPerHour.antigravity`, `requestsPerHour.claude`, `requestsPerHour.codex`,
@@ -658,13 +654,11 @@ Record values as a JSON object using these keys (all values are numbers; omit un
 
 ```sh
 python3 -B desktop/native/tools/perf/reader_perf.py --dir results \
-  --packaged after.json --baseline-packaged before.json \
-  --meta "sha=AFTER_COMMIT" "baselineSha=BEFORE_COMMIT"
+  --packaged current.json \
+  --meta "sha=COMMIT"
 ```
 
-The package report has a row for every budget, including missing values. Without `--packaged-collect`, missing current values and
-missing values in a supplied baseline fail even with `--report-only`. A supplied baseline file that does not contain a JSON object,
-`null` included, is rejected.
+The manual report requires every value, including the account-only counts. Missing values fail even with `--report-only`.
 
 ## Nightly GUI run (D169, D193)
 
