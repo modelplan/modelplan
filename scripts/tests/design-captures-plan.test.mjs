@@ -205,6 +205,8 @@ test("the 2404 Settings pages run from the head's harness and require their pict
     "other-detent", "pressed-key", "focus-language", "focus-rocker", "focus-key", "disabled"];
   const permissionPictures = ["stopped", "allow-failed", "allow-unknown", "removed"].flatMap(state =>
     ["en", "zh"].flatMap(language => ["silver", "black"].map(finish => `subscriptions-${state}-${language}-${finish}.png`)));
+  const connectionPictures = ["add", "connect"].flatMap(state =>
+    ["en", "zh"].flatMap(language => ["silver", "black"].map(finish => `subscriptions-${state}-${language}-${finish}.png`)));
   const settings = ["silver", "black"].flatMap((finish) => states.map((state) => `${state}-${finish}.png`));
   const retry = ["subscriptions-retry", "subscriptions-manager-retry", "subscriptions-retry-held", "subscriptions-manager-retry-held"].flatMap((surface) =>
     ["silver", "black"].flatMap((finish) => ["en", "zh"].map((language) => `${surface}-${finish}-${language}.png`)));
@@ -213,7 +215,7 @@ test("the 2404 Settings pages run from the head's harness and require their pict
     "status-menu-retry-general", "status-menu-retry-general-te"];
   const nativeAnswers = ["silver", "black"].flatMap((finish) =>
     ["en", "zh"].flatMap((lang) => answers.map((name) => `${name}-${lang}-${finish}.png`)));
-  assert.deepEqual(pages.outputs, [...settings, ...permissionPictures, ...retry, ...nativeAnswers]);
+  assert.deepEqual(pages.outputs, [...settings, ...permissionPictures, ...connectionPictures, ...retry, ...nativeAnswers]);
 });
 
 test("Where captures unassigned rows in both finishes and languages", () => {
