@@ -1238,11 +1238,15 @@ actor WP15Engine: EngineClient {
             let controller = try XCTUnwrap(host.interactionControllerForChecks)
             let openCard = try XCTUnwrap(controller.presentation)
             XCTAssertEqual(openCard.card.subscriptionID, first)
+            // The controller coalesces identical presentations, so replay its callback. While the card is allowed the
+            // replay keeps it: the dismissal below comes from eligibility alone.
+            let present = try XCTUnwrap(controller.onPresent)
+            present(openCard)
+            XCTAssertFalse(host.card.isHidden)
             console.behindOtherWindows = false
             XCTAssertFalse(allowed(first))
-            // The controller coalesces identical presentations. Replay its callback before the Deck sends any update.
+            // Replay it before the Deck sends any update.
             XCTAssertFalse(host.card.isHidden)
-            let present = try XCTUnwrap(controller.onPresent)
             present(openCard)
             XCTAssertTrue(host.card.isHidden)
             app.refreshTEDeckMarks()
