@@ -609,6 +609,8 @@ app on throwaway profiles and measures the values below. The `packaged-table` jo
 The nightly run measures the commit it was started on. A manual run takes two full commit SHAs: `sha` (empty is the
 commit it was started on) and `before_sha`, which is packaged and measured the same way for the Before column. Its default is
 `49e0083a918425575379e0bf71e7e2e0985a8765`, the last commit before the common reader scheduler (#1721); an empty value skips it.
+The measuring script always comes from the ref the run is started on, not from `sha`. To measure a branch with its own
+script, start the run on that branch and leave `sha` empty; the job says so when the two commits differ.
 
 The app contains the engine built from the same commit, not the released engine that the commit pins: the commits before
 and after the scheduler pin the same release, so packages built the usual way would compare one engine with itself.
@@ -945,6 +947,12 @@ runs the pull request's own definition, with no secret and no self-hosted runner
 2. **`mac / build`** (`macos-15` with the image's default Xcode, Swift 6.1, named in the run summary; only the main train, after
    the merge, judges the newest Xcode) checks again that the head is
    current and the pull request is open, and not back in draft unless the label `pictures` or a hand start asks for it.
+   The head is asked again before the captures and before the tests (#4330). Only another head stops the job there, red
+   and "superseded"; without an answer it goes on. A job stopped that way counts as no result, like one refused at the
+   start. `scripts/mac-compile/head.mjs` holds the comparison of these two checks and of `plan`. By then the head's code
+   has run and can change what a later step runs, so the two checks get no token and read the public repository with git.
+   The start check holds the token and runs no file; its comparison is its own line in the job. The steps behind a check
+   ask for its step outcome, never for a variable a script could set.
    It builds and tests the exact pull request head merged into the base at job start, either `main` or the parent branch of a stack layer.
    It plans requested captures before the build. It builds once, makes and uploads the [design captures](design-captures.md)
    when the pull request needs them, and then runs the headless leg, the GUI classes that name a changed type (below), the
@@ -964,7 +972,7 @@ their upload, the job ends any process that still runs from a scratch, moves the
 left. This also happens after a capture that failed or was stopped. When the copy cannot be made, no pictures are made;
 when it cannot be put back, no test runs and the job is red.
 
-The order is: build, pictures and their upload, put back, tests. So the [design look](design-captures.md#design-review) can
+The order is: build, head check, pictures and their upload, put back, head check, tests. So the [design look](design-captures.md#design-review) can
 start while the tests run. Files under the runner's home (the SwiftPM and npm caches) are not copied.
 
 Picture code is pull request code, so putting back trusts nothing it could write. Before it runs, the job records in step
@@ -977,18 +985,6 @@ code ran, still holds.
 This is a check, not a second machine. It does not see a process that outlives the pictures outside the scratches, a tool
 or a setting it changes under the runner's home or in a writable tool directory, or what it does as administrator, which
 hosted runners allow. Only a runner of its own would, and [one Mac job per head](#pull-request-mac-job-3032) excludes it.
-
-### A replaced head stops (#4098)
-
-Before the build, the pictures, the headless leg, the GUI classes and the package tests, the job reads the pull request's
-branch with `git ls-remote`. When it is no longer the commit this run builds, the step `Stop a replaced head before ...`
-fails: the error and the summary say **superseded, not passed**, no later test runs, and the lane is free again. The later
-steps ask for the outcome of each stop before them, never for a variable a script could set. A stop
-before the build posts no `mac-compile` status. The gate and the planner read such a job as one that says nothing about its
-head, unless another step of it failed: a real failure still counts.
-
-The run stops only itself. It first notes that it saw the branch at its own commit, so another run of that commit never
-stops it, and a branch that cannot be read stops nothing. A step that is already running ends first.
 
 **GUI classes in this job (#3053).** Directly after the headless leg, on the same build,
 `desktop/native/tools/ci/pr-gui-classes.sh` runs the window-server classes of the app integration tests that name a type the

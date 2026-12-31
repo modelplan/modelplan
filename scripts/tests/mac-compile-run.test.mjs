@@ -116,6 +116,11 @@ test("#4129: the hosted test step uses the original selection and requires every
   fi
 fi`);
   t.after(() => fs.rmSync(d, { recursive: true, force: true }));
+  // #4098: the step runs main's scripts only while their digest, taken when the job took them, still holds.
+  const trusted = path.join(d, "trusted");
+  fs.cpSync(new URL("..", import.meta.url), path.join(trusted, "scripts"), { recursive: true });
+  const SEAL = /<<'SEAL'\n([\s\S]*?)\nSEAL\n/.exec(steps.find(s => s.id === "trusted").run)[1];
+  const TAKEN = execFileSync("/usr/bin/python3", ["-I", "-c", SEAL, trusted], { encoding: "utf8" }).trim();
   const git = (...args) => execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.org", ...args],
     { cwd: d, encoding: "utf8" }).trim();
   git("init", "-q");
@@ -139,7 +144,7 @@ fi`);
     else fs.writeFileSync(path.join(d, "mac-pr-plan.tsv"), intermediate);
     fs.writeFileSync(path.join(d, "results"), lines.join("\n") + "\n");
     const result = spawnSync("bash", ["-eo", "pipefail", "-c", step.run], {
-      cwd: d, encoding: "utf8", env: env(d, { TRUSTED: path.resolve(path.dirname(runSh), "../.."), SHA: inputs.sha, ...values }),
+      cwd: d, encoding: "utf8", env: env(d, { SHA: inputs.sha, ...values, SEAL, TAKEN }),
     });
     assert.equal(result.status === 0, expected, result.stdout + result.stderr || result.error?.message);
     return result.stdout;

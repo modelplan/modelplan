@@ -73,42 +73,6 @@ jobs:
             { echo "::error::nothing built: PR #$PR is back in draft"; exit 1; }
           git check-ref-format "refs/heads/$ref" || { echo "::error::cannot read the current base"; exit 1; }
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
-      # #4098: a newer head makes the rest of this run useless. Before any pull request code runs, note the branch this run
-      # saw at its own commit, and the check that each long step asks first. The checks need no token.
-      - name: Note the branch this run builds
-        id: branch
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          {
-            echo 'check<<END_OF_CHECK'
-            cat <<'CHECK'
-          # $1: what would start next. Only a branch that this run saw at its own commit and now finds elsewhere stops it:
-          # this step fails, and every later test step asks for its outcome.
-          [ -n "$REF" ] || exit 0
-          # Earlier pull request code leaves git settings and a PATH behind; neither decides this.
-          PATH=/usr/bin:/bin
-          unset ${!GIT_@}
-          export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-          export GIT_TERMINAL_PROMPT=0 GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=30
-          tip=$(git ls-remote "$URL" "refs/heads/$REF" | awk -v ref="refs/heads/$REF" '$2 == ref { print $1 }')
-          [[ $tip =~ ^[0-9a-f]{40}$ ]] || { echo "::warning::the branch of PR #$PR could not be read before $1; this run goes on"; exit 0; }
-          [ "$tip" != "$SHA" ] || exit 0
-          echo "Superseded, not passed: stopped before $1. PR #$PR is at $tip, this run is for $SHA." >> "$GITHUB_STEP_SUMMARY"
-          echo "::error title=superseded::superseded, stopped before $1 and not passed: PR #$PR is at $tip, this run is for $SHA"
-          exit 1
-          CHECK
-            echo END_OF_CHECK
-          } >> "$GITHUB_OUTPUT"
-          read -r repo ref < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '"\(.head.repo.full_name) \(.head.ref)"') || true
-          url="$GITHUB_SERVER_URL/$repo.git"
-          seen=$(git ls-remote "$url" "refs/heads/$ref" | awk -v ref="refs/heads/$ref" '$2 == ref { print $1 }') || seen=
-          if [ "$seen" != "$SHA" ]; then
-            echo "::warning::the branch of PR #$PR was not seen at $SHA; a later push does not stop this run"
-            exit 0
-          fi
-          echo "url=$url" >> "$GITHUB_OUTPUT"
-          echo "ref=$ref" >> "$GITHUB_OUTPUT"
       # A rerun keeps its run ID. Record the comparison and the actual merge inputs on this attempt.
       - name: Mac comparison base ${{ inputs.base }}
         # Older planners emit no base. Their builds carry no comparison proof.
@@ -181,6 +145,9 @@ jobs:
           echo "partition=$partition" >> "$GITHUB_OUTPUT"
           # Bootstrap only: until the change that adds this job is on main, the scripts come from the head.
           [ -f "$trusted/scripts/mac-compile/pr.mjs" ] || git archive "$SHA" -- scripts | tar -x -C "$trusted"
+          # Until main has the head check of #4330, the head's. Only steps that hold no token run it.
+          check=scripts/mac-compile/head.mjs
+          if [ ! -f "$trusted/$check" ] && git cat-file -e "$SHA:$check"; then git archive "$SHA" -- "$check" | tar -x -C "$trusted"; fi
           # Until #3787 lands, only the head has a planner that reads scene files.
           list=desktop/native/tools/ci/design-captures.d
           if git cat-file -e "$MAIN:$list"; then
@@ -302,15 +269,6 @@ jobs:
         if: ${{ env.LEFT_OUT_RULE == 'true' }}
         timeout-minutes: 5
         run: go -C cli build -tags modelplan_reader_journey -o "$RUNNER_TEMP/modelplan-reader-journey" ./cmd/modelplan
-      # #4098: like the four checks after the build. A stopped build posts no compile verdict.
-      - name: Stop a replaced head before the build
-        id: stop_build
-        env:
-          CHECK: ${{ steps.branch.outputs.check }}
-          URL: ${{ steps.branch.outputs.url }}
-          REF: ${{ steps.branch.outputs.ref }}
-        shell: /bin/bash --noprofile --norc -p -eo pipefail {0}
-        run: /bin/bash -p -c "$CHECK" check 'the build'
       # One build: every package the change reaches, its test targets and the test-only-SPI configurations.
       - name: Build
         id: build
@@ -324,22 +282,13 @@ jobs:
         run: |
           printf '%s\n' "$PLAN" > "$RUNNER_TEMP/mac-pr-plan.tsv"
           bash "$TRUSTED/scripts/mac-compile/run.sh" "$RUNNER_TEMP/mac-pr-plan.tsv" "$RUNNER_TEMP/mac-pr" "$SHA"
-      - name: Stop a replaced head before the pictures
-        id: stop_pictures
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.captures.outcome == 'success' }}
-        env:
-          CHECK: ${{ steps.branch.outputs.check }}
-          URL: ${{ steps.branch.outputs.url }}
-          REF: ${{ steps.branch.outputs.ref }}
-        shell: /bin/bash --noprofile --norc -p -eo pipefail {0}
-        run: /bin/bash -p -c "$CHECK" check 'the pictures'
       # Design captures are a report with their own time limits (docs/design-captures.md).
       # #4098: they are made and uploaded before the tests, so the design look can start while the tests run. Making them
       # changes test sources, the cockpit build and the test scratch: copy what the tests build and run aside first (APFS
       # clones, with the times SwiftPM compares); "Put the build back" restores it before any test.
       - name: Set the build aside for the pictures
         id: aside
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.captures.outcome == 'success' && steps.stop_pictures.outcome != 'failure' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.captures.outcome == 'success' }}
         continue-on-error: true
         timeout-minutes: 5
         env:
@@ -369,9 +318,13 @@ jobs:
             echo 'environment<<END_OF_ENVIRONMENT'
             echo "$environment"
             echo END_OF_ENVIRONMENT; } >> "$GITHUB_OUTPUT"
+      - name: Check that this is still the pull request's head
+        id: captures_head
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.captures.outcome == 'success' && steps.aside.outcome == 'success' }}
+        run: node "$TRUSTED/scripts/mac-compile/head.mjs" captures
       - name: Capture the declared scenarios
         id: capture
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.captures.outcome == 'success' && steps.aside.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.captures.outcome == 'success' && steps.aside.outcome == 'success' && steps.captures_head.outcome != 'failure' }}
         continue-on-error: true
         timeout-minutes: 23
         env:
@@ -589,9 +542,18 @@ jobs:
             defaults import "$domain" "$aside/defaults/$domain.plist"
           done
           rm -rf "$aside"
-      # Every step below runs after a good build even when an earlier one failed, so one run reports every part.
+      # #4330: the build can take an hour, so the head is asked again before the captures and before the tests. Only another
+      # head stops the job: red, "superseded". The same step name as at the start: the gate and doneBy count no such job
+      # as a result (macBuildJob). Every step that tests or captures waits for the checks before it, by their step outcomes.
+      # Neither gets a token: the head's code has run by now and can rewrite the script, PATH and BASH_ENV. The head is read
+      # from the public repository without one.
+      - name: Check that this is still the pull request's head
+        id: tests_head
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.captures_head.outcome != 'failure' }}
+        run: node "$TRUSTED/scripts/mac-compile/head.mjs" tests
+      # Every test step below runs after a good build even when an earlier one failed, so one run reports every part.
       - name: The integrated Community entry is built and linked (no launching or packaging)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.stop_pictures.outcome != 'failure' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.captures_head.outcome != 'failure' && steps.tests_head.outcome != 'failure' }}
         run: |
           set -euo pipefail
           bin="$HEADLESS_SCRATCH/debug"
@@ -599,21 +561,12 @@ jobs:
           test -x "$bin/ModelPlanCommunityApp" || { echo "::error::ModelPlanCommunityApp was not linked in $bin"; exit 1; }
           ls -l "$bin/ModelPlanCommunityApp"
       - name: Native test partition rules
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.stop_pictures.outcome != 'failure' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.captures_head.outcome != 'failure' && steps.tests_head.outcome != 'failure' }}
         env:
           ROCKET_FROZEN_BASE_REF: ${{ steps.merge.outputs.main }}
         run: python3 desktop/native/tools/ci/native_test_partition.py check
-      - name: Stop a replaced head before the headless tests
-        id: stop_headless
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.stop_pictures.outcome != 'failure' }}
-        env:
-          CHECK: ${{ steps.branch.outputs.check }}
-          URL: ${{ steps.branch.outputs.url }}
-          REF: ${{ steps.branch.outputs.ref }}
-        shell: /bin/bash --noprofile --norc -p -eo pipefail {0}
-        run: /bin/bash -p -c "$CHECK" check 'the headless tests'
       - name: App integration tests, headless leg (classes in native-test-partition.json; no window server)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.stop_pictures.outcome != 'failure' && steps.stop_headless.outcome != 'failure' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.captures_head.outcome != 'failure' && steps.tests_head.outcome != 'failure' }}
         timeout-minutes: 30
         env:
           ROCKET_FROZEN_BASE_REF: ${{ steps.merge.outputs.main }}
@@ -633,20 +586,11 @@ jobs:
           swift test --package-path "$pkg" --scratch-path "$HEADLESS_SCRATCH" --jobs 2 --skip-build "${selection[@]}" 2>&1 | tee "$RUNNER_TEMP/app-integration-headless.log"
           # Exactly this leg's share ran, nothing else, and every skip is one that gui-left-out.json on main allows (#3053).
           python3 "$partition" verify ${rule[@]+"${rule[@]}"} --static --package app-integration --leg headless --list "$RUNNER_TEMP/app-integration-list.txt" --log "$RUNNER_TEMP/app-integration-headless.log"
-      - name: Stop a replaced head before the GUI classes
-        id: stop_gui
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.stop_pictures.outcome != 'failure' && steps.stop_headless.outcome != 'failure' }}
-        env:
-          CHECK: ${{ steps.branch.outputs.check }}
-          URL: ${{ steps.branch.outputs.url }}
-          REF: ${{ steps.branch.outputs.ref }}
-        shell: /bin/bash --noprofile --norc -p -eo pipefail {0}
-        run: /bin/bash -p -c "$CHECK" check 'the GUI classes'
       # #3053: directly after the headless leg, on the same products. A failed one is red like every step above. The script
       # ends by itself within 5 minutes and names what did not fit; the limit here is only for a script that does not.
       - name: App integration tests, GUI classes that name a changed type
         id: gui
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.stop_pictures.outcome != 'failure' && steps.stop_headless.outcome != 'failure' && steps.stop_gui.outcome != 'failure' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.captures_head.outcome != 'failure' && steps.tests_head.outcome != 'failure' }}
         timeout-minutes: 7
         env:
           BASE: ${{ steps.base.outputs.base }}
@@ -660,34 +604,25 @@ jobs:
           unset GH_TOKEN
           bash desktop/native/tools/ci/pr-gui-classes.sh
       - name: Field bridge protocol checks (synthetic page adapter)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.stop_pictures.outcome != 'failure' && steps.stop_headless.outcome != 'failure' && steps.stop_gui.outcome != 'failure' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.captures_head.outcome != 'failure' && steps.tests_head.outcome != 'failure' }}
         run: node --test desktop/native/ModelPlanField/WebTests/field-bridge.test.mjs
       - name: Dock logic unit checks
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.stop_pictures.outcome != 'failure' && steps.stop_headless.outcome != 'failure' && steps.stop_gui.outcome != 'failure' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.captures_head.outcome != 'failure' && steps.tests_head.outcome != 'failure' }}
         run: swift run --package-path desktop/native --scratch-path "$HEADLESS_SCRATCH" --skip-build ModelPlanDockLogicChecks
       - name: Native contract suite
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.stop_pictures.outcome != 'failure' && steps.stop_headless.outcome != 'failure' && steps.stop_gui.outcome != 'failure' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.captures_head.outcome != 'failure' && steps.tests_head.outcome != 'failure' }}
         run: swift run --package-path desktop/native --scratch-path "$HEADLESS_SCRATCH" --skip-build ModelPlanContractChecks
       - name: Frozen CLI desktop contract v1 goldens
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.stop_pictures.outcome != 'failure' && steps.stop_headless.outcome != 'failure' && steps.stop_gui.outcome != 'failure' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.captures_head.outcome != 'failure' && steps.tests_head.outcome != 'failure' }}
         run: swift run --package-path desktop/native --scratch-path "$HEADLESS_SCRATCH" --skip-build ModelPlanContractV1Checks "$GITHUB_WORKSPACE/testdata/contract-v1"
       - name: Common-run-loop deadline check
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.stop_pictures.outcome != 'failure' && steps.stop_headless.outcome != 'failure' && steps.stop_gui.outcome != 'failure' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.captures_head.outcome != 'failure' && steps.tests_head.outcome != 'failure' }}
         run: swift run --package-path desktop/native --scratch-path "$HEADLESS_SCRATCH" --skip-build ModelPlanRunLoopChecks
       - name: Synthetic fixture integrity
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.stop_pictures.outcome != 'failure' && steps.stop_headless.outcome != 'failure' && steps.stop_gui.outcome != 'failure' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.captures_head.outcome != 'failure' && steps.tests_head.outcome != 'failure' }}
         run: python3 desktop/native/tools/check-fixture-manifests.py
-      - name: Stop a replaced head before the package tests
-        id: stop_package
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.stop_pictures.outcome != 'failure' && steps.stop_headless.outcome != 'failure' && steps.stop_gui.outcome != 'failure' }}
-        env:
-          CHECK: ${{ steps.branch.outputs.check }}
-          URL: ${{ steps.branch.outputs.url }}
-          REF: ${{ steps.branch.outputs.ref }}
-        shell: /bin/bash --noprofile --norc -p -eo pipefail {0}
-        run: /bin/bash -p -c "$CHECK" check 'the package tests'
       - name: Tests of the touched packages (Deck light v1)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.stop_pictures.outcome != 'failure' && steps.stop_headless.outcome != 'failure' && steps.stop_gui.outcome != 'failure' && steps.stop_package.outcome != 'failure' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.captures_head.outcome != 'failure' && steps.tests_head.outcome != 'failure' }}
         timeout-minutes: 45
         env:
           PHASE: test

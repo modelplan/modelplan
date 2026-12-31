@@ -264,16 +264,10 @@ export function appApprovedImportant(reviews, head) {
 // ---- The pull request Mac job's build-and-test job (#3032 review point 7) ----
 export const MAC_BUILD_JOB = /(^|\/ )build$/;
 export const MAC_HEAD_CHECK_STEP = "Check that this is still the pull request's head";
-// #4098: the names of the steps that stop a run whose head was replaced start with these words.
-export const MAC_REPLACED_STEP = "Stop a replaced head before ";
-// The job of the latest attempt that did something. One that was skipped, refused by the head check, stopped for a replaced
-// head with nothing else failed, or cancelled before any step ran says nothing about the head.
+// The job of the latest attempt that did something. One that was skipped, refused by the head check, or cancelled before
+// any step ran says nothing about the head.
 export function macBuildJob(jobs) {
-  const replaced = (j) => {
-    const failed = (j.steps ?? []).filter((s) => s.conclusion === "failure");
-    return failed.length > 0 && failed.every((s) => s.name?.startsWith(MAC_REPLACED_STEP));
-  };
-  const did = (j) => j.conclusion !== "skipped" && !replaced(j)
+  const did = (j) => j.conclusion !== "skipped"
     && !(j.steps ?? []).some((s) => s.name === MAC_HEAD_CHECK_STEP && s.conclusion === "failure")
     && !(j.conclusion === "cancelled" && !(j.steps ?? []).some((s) => s.conclusion && s.conclusion !== "skipped"));
   return (jobs ?? []).filter((j) => MAC_BUILD_JOB.test(j.name) && did(j)).sort((a, b) => (b.run_attempt ?? 1) - (a.run_attempt ?? 1))[0] ?? null;
