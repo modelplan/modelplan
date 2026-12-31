@@ -350,7 +350,8 @@ import ModelPlanWire
 
     /// What the engine sends for a profile with an older key file (desktop/tests/shared/saved-key-scenes.json, written by its
     /// own test), as the Settings page shows it.
-    private func savedKeyPage(_ name: String, language: SettingsLanguage, rowsMode: Bool = true) throws
+    private func savedKeyPage(_ name: String, language: SettingsLanguage, rowsMode: Bool = true,
+                              subscriptions: [SettingsSubscription] = []) throws
         -> (view: SettingsScopeConsentView, controller: ScopeConsentController, rows: WireRowsSnapshot) {
         let file = try captures("WireRowsSnapshot.json").deletingLastPathComponent()
             .appendingPathComponent("../../../desktop/tests/shared/saved-key-scenes.json").standardizedFileURL
@@ -367,8 +368,11 @@ import ModelPlanWire
         controller.receiveAcceptedRows(rows)
         let view = SettingsScopeConsentView(controller: controller, language: language, compactTools: true)
         let keys = try XCTUnwrap(scene["keys"] as? [String: [String: Bool]], name)
-        view.readerKeys = SceneKeyBackend(keys.mapValues { .init(present: $0["present"] == true, region: nil, refused: $0["refused"] == true) })
-        if rowsMode { view.setSubscriptionRows(.init(subscriptions: [], orderedIDs: [], hiddenIDs: [], canSave: true)) }
+        view.readerKeys = SceneKeyBackend(keys.mapValues { .init(present: $0["present"] == true, region: nil, refused: $0["refused"] == true,
+                                                                              unusable: $0["unusable"] == true) })
+        if rowsMode {
+            view.setSubscriptionRows(.init(subscriptions: subscriptions, orderedIDs: subscriptions.map(\.id), hiddenIDs: [], canSave: true))
+        }
         return (view, controller, rows)
     }
 
@@ -416,6 +420,8 @@ import ModelPlanWire
             let (view, controller, _) = try savedKeyPage(scene, language: .english)
             view.setPathDetailsExpanded(true)
             let line = SettingsScopeConsentView.savedKeyPathLine.english
+            // The engine may have looked into the file for GLM, so the line promises no more than that no quota is read.
+            XCTAssertEqual(line, "An older saved key may be here. No quota is read with it until you allow this path.")
             XCTAssertEqual(views(view).filter { ($0 as? NSTextField)?.stringValue == line }.count, ReaderKeyProvider.allCases.count)
             for provider in ReaderKeyProvider.allCases {
                 let path = provider.rawValue + ".account_usage.api_key"
@@ -451,6 +457,37 @@ import ModelPlanWire
             XCTAssertEqual(text(view, "subscriptions.status." + tool), reason.text.en, tool)
             XCTAssertEqual((element(view, entryID + ".save") as? NSButton)?.title, "Replace", tool)
             XCTAssertEqual((element(view, entryID + ".remove") as? NSButton)?.isEnabled, true, tool)
+            // It was never sent, so the form does not say what a provider would have answered.
+            XCTAssertEqual(text(view, entryID + ".refused"), "The saved entry can't be used", tool)
+        }
+    }
+
+    /// The window's closed row of an unusable entry has the button to its key form for every provider, and the open row the
+    /// form with its line, Replace and Remove. An API account's open form stands for the button (#3404).
+    func testEveryClosedRowOfAnUnusableEntryOffersToReplaceIt() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            let english = language == .english
+            let subscriptions = ReaderKeyProvider.allCases.map(\.rawValue).map { tool in
+                SettingsSubscription(id: tool, name: SettingsScopeConsentView.toolName(tool), source: .unavailable,
+                                     cause: .words("saved_key_refused", tool: tool), tool: tool)
+            }
+            let (view, _, _) = try savedKeyPage("unusable-entry", language: language, subscriptions: subscriptions)
+            view.look = PlainHostedLook()
+            for provider in ReaderKeyProvider.allCases {
+                let tool = provider.rawValue, entryID = "readerkey." + tool
+                try press(view, "subscriptions.details." + tool)
+                for _ in 0..<200 where (element(view, entryID + ".remove") as? NSButton)?.isEnabled != true { try await Task.sleep(for: .milliseconds(10)) }
+                XCTAssertEqual((element(view, entryID + ".remove") as? NSButton)?.isEnabled, true, tool)
+                XCTAssertEqual((element(view, entryID + ".save") as? NSButton)?.title, english ? "Replace" : "更换", tool)
+                XCTAssertEqual(text(view, entryID + ".refused"), english ? "The saved entry can't be used" : "已保存的条目无法使用", tool)
+                XCTAssertEqual(element(view, "subscriptions.fix." + tool) == nil, provider.isAPIAccount, tool)
+                // The state of the saved entry is known now, so the closed row is the one a user sees.
+                try press(view, "subscriptions.details." + tool)
+                XCTAssertNil(element(view, entryID), tool)
+                let fix = try XCTUnwrap(element(view, "subscriptions.fix." + tool) as? NSButton, tool)
+                XCTAssertEqual(fix.title, english ? "Replace key" : "更换密钥", tool)
+                XCTAssertTrue(fix.isEnabled, tool)
+            }
         }
     }
 

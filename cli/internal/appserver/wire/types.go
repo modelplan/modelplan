@@ -491,8 +491,11 @@ type ReaderKeyResult struct {
 	OtherKeyFound bool `json:"otherKeyFound"`
 	// Refused (#2986): the provider refused the key saved now. It stays saved until it is replaced or removed, also
 	// while another source supplies the reading. Absent: not refused, or an engine that does not say.
-	Refused bool             `json:"refused,omitempty" null:"forbidden"`
-	Outcome ReaderKeyOutcome `json:"outcome"`
+	Refused bool `json:"refused,omitempty" null:"forbidden"`
+	// Unusable (#4291): the saved entry holds no key that can be sent, so no provider refused it. Refused is set too, for
+	// the same way out. Absent: the entry holds a key, or an engine that does not say.
+	Unusable bool             `json:"unusable,omitempty" null:"forbidden"`
+	Outcome  ReaderKeyOutcome `json:"outcome"`
 }
 
 // HistoryImportStartParams starts the local usage-history import (metadata only, from the

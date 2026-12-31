@@ -196,6 +196,10 @@ extension G1SettingsJourneys {
                     #if MODELPLAN_SAVED_KEY_PICTURES
                     images += try await SettingsWindowCaptureTests(selector: NSSelectorFromString("testCaptureSettingsWindowWhenRequested"))
                         .drawSavedKeyWaits(into: capture.output, dark: dark, locale: locale)
+                    images += try await savedKeyPages(capture, suffix: suffix, locale: locale, dark: dark)
+                    try TEGlanceFaceTests.drawSavedKeyWaits(into: capture.output, dark: dark, locale: locale)
+                    try await DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates"))
+                        .drawSavedKeyWaits(into: capture.output, dark: dark, locale: locale)
                     #endif
                     images += try await edgeDeck(capture, area: area, suffix: suffix, locale: locale, dark: dark)
                 } else if area == "mcp" {
@@ -1771,18 +1775,104 @@ extension G1SettingsJourneys {
         return images
     }
 
-    /// The Subscriptions window over a kept reading, with the row the focus opens: its status, button and whole sentence.
-    private func captureManager(capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool) async throws {
-        let app = try await entry(locale: locale, updateService: EdgeCaptureUpdater(), captureSkin: dark ? .teBlack : .teSilver,
-                                  captureRows: try causeRows("schema_changed", kept: true))
-        defer { app.removeStatusItem() }
+    private func subscriptionsPanel(_ kind: TEAuxiliaryPanel.Kind = .subscriptions) throws -> TEAuxiliaryPanel {
         let root = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
         let manifest = try Data(contentsOf: root.appendingPathComponent("bundle-manifest.json"))
         let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
         let url = try XCTUnwrap(TEWindowLayoutResource.url)
         let layout = try TELayout.decode(Data(contentsOf: url))
         let surface = try XCTUnwrap(layout.surfaces.first { $0.id == "subscriptions" })
-        let panel = try XCTUnwrap(TEAuxiliaryPanel(bundle: bundle, surface: surface))
+        return try XCTUnwrap(TEAuxiliaryPanel(bundle: bundle, surface: surface, kind: kind))
+    }
+
+    #if MODELPLAN_SAVED_KEY_PICTURES
+    /// #4291: a possible older saved key of OpenCode Go on the first run's consent page, with and without its environment
+    /// variable, and on its row in the Deck's subscription manager, before and after the key that asks is pressed.
+    private func savedKeyPages(_ capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
+        let tool = ReaderKeyProvider.opencodego.rawValue
+        let settingsPictures = SettingsWindowCaptureTests(selector: NSSelectorFromString("testCaptureSettingsWindowWhenRequested"))
+        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("saved-key-pages-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: profile) }
+        let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: [locale])
+        _ = try await store.update {
+            $0.te.appearance = dark ? .night : .day
+            $0.motion = .on
+        }
+        let settings = SettingsApplicationCoordinator(store: store, apply: { _ in })
+        await settings.reload()
+        var images: [[String: Any]] = []
+
+        /// Waits until the page shows these words in full: no element of `scope` cuts its text.
+        func shows(_ words: [String], in scope: String, of window: NSWindow, _ what: String) async throws {
+            let web = try XCTUnwrap(flatten(try XCTUnwrap(window.contentView)).compactMap { $0 as? WKWebView }.first)
+            let script = """
+            const part = document.querySelector(scope);
+            if (!part || document.fonts.status !== 'loaded' || !words.every(word => part.textContent.includes(word))) return false;
+            part.scrollIntoView({ block: 'nearest' });
+            return [part, ...part.querySelectorAll('*')].every(node => {
+              const box = node.getBoundingClientRect();
+              return !node.textContent || box.top >= 0 && box.bottom <= innerHeight && node.scrollWidth <= node.clientWidth + 1;
+            });
+            """
+            try await g1Wait(what, seconds: 20) {
+                (try? await web.callAsyncJavaScript(script, arguments: ["scope": scope, "words": words], in: nil,
+                                                    contentWorld: .page)) as? Bool == true
+            }
+            _ = try await web.takeSnapshot(configuration: WKSnapshotConfiguration())
+        }
+
+        for name in ["no-variable", "variable-set"] {
+            let host = SettingsWindowHost(application: settings, canPresent: { true }, activate: {},
+                                          scopeConsentEntry: try settingsPictures.savedKeyEntry("waits-" + name))
+            let panel = try subscriptionsPanel(.firstRun)
+            host.makeFirstRunWindow = { panel }
+            host.firstRunEngine = { .ready }
+            await host.prepareFirstRun()
+            XCTAssertTrue(host.showFirstRun(focus: tool))
+            let window = try XCTUnwrap(host.firstRunWindow)
+            let place = locale == "en-US" ? "A key saved earlier in ModelPlan, if there is one" : "以前在 ModelPlan 里保存的密钥（如有）"
+            try await shows([place] + (name == "variable-set" ? ["OPENCODE_API_KEY"] : []), in: "[data-first-consent=\(tool)]",
+                            of: window, "the consent page of \(tool), \(name)")
+            images.append(try await capture.capture(window, scenario: "first-run-consent-\(name)-\(suffix)", locale: locale, scale: 1))
+            host.closeFirstRun()
+            // Closing the last window makes the app an accessory again; the next pictures need the regular one.
+            _ = NSApplication.shared.setActivationPolicy(.regular)
+        }
+
+        let manager = TEManagedSubscriptions(entry: try settingsPictures.savedKeyEntry("waits-no-variable"),
+                                             editor: settings.editor, focus: tool)
+        let panel = try subscriptionsPanel()
+        defer { panel.close() }
+        func state() -> [String: Any] {
+            var state = manager.snapshot()
+            state.merge(["version": 1, "locale": SettingsLanguage.resolve(preferredLanguages: [locale]).rawValue,
+                         "theme": dark ? "night" : "day", "appearance": dark ? "night" : "day",
+                         "reduceMotion": true, "motion": "on", "contrast": false, "channel": "stable", "canUpdate": false,
+                         "keySounds": false, "haptics": false, "selfTest": false, "appVersion": "1.0.0"]) { _, new in new }
+            return state
+        }
+        XCTAssertTrue(panel.show(state: state()))
+        let window = try XCTUnwrap(panel.window)
+        let row = "[data-role=te-sub-manager] [data-sub-row=\(tool)]"
+        try await shows([locale == "en-US" ? "Saved key needs permission" : "保存的密钥需要授权",
+                         locale == "en-US" ? "Allow API key reading…" : "允许读取 API 密钥…"], in: row, of: window, "the row that waits")
+        images.append(try await capture.capture(window, scenario: "subscriptions-manager-\(suffix)", locale: locale, scale: 1))
+        manager.perform(tool: tool, action: "key-consent", window: window)
+        XCTAssertNotNil(manager.snapshot()["subscriptionPending"])
+        XCTAssertTrue(panel.show(state: state()))
+        try await shows([locale == "en-US" ? "Confirm API key access" : "确认读取 API 密钥"], in: row + " + .te-sub-disclosure [data-sub-action=confirm-key-consent]",
+                        of: window, "the question of the opened row")
+        images.append(try await capture.capture(window, scenario: "subscriptions-manager-asked-\(suffix)", locale: locale, scale: 1))
+        return images
+    }
+    #endif
+
+    /// The Subscriptions window over a kept reading, with the row the focus opens: its status, button and whole sentence.
+    private func captureManager(capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool) async throws {
+        let app = try await entry(locale: locale, updateService: EdgeCaptureUpdater(), captureSkin: dark ? .teBlack : .teSilver,
+                                  captureRows: try causeRows("schema_changed", kept: true))
+        defer { app.removeStatusItem() }
+        let panel = try subscriptionsPanel()
         defer { panel.close() }
         let editor = app.settingsHost.application.editor
         try await g1Wait("the kept rows reach the app") { app.composition.store.snapshot.rows != nil }

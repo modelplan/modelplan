@@ -6013,6 +6013,9 @@
           "maximum": 1,
           "minimum": 1,
           "type": "integer"
+        },
+        "unusable": {
+          "type": "boolean"
         }
       },
       "required": [

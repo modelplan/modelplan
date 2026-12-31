@@ -24,6 +24,8 @@ import ModelPlanWire
     private var signedAppKeys: Set<ReaderKeyProvider> = []
     /// Saved keys the engine last reported as refused by their provider (#2986).
     private var refused: Set<ReaderKeyProvider> = []
+    /// Those of them whose entry holds no usable key (#4291).
+    private var unusable: Set<ReaderKeyProvider> = []
     /// Filled only while `takeFileKey` waits for its own answer.
     private var handoffs: [String: (WireReaderKeyHandoff, EngineDeliveryContext)]?
     /// Filled only while `liveConsent` waits for an answer of its own.
@@ -61,12 +63,13 @@ import ModelPlanWire
             guard let (reply, delivery) = replies[id], client.isCurrent(delivery) else { return nil }
             savedLocations[provider] = reply.present ? reply.inKeychain : nil
             if reply.present && reply.refused == true { refused.insert(provider) } else { refused.remove(provider) }
+            if reply.present && reply.unusable == true { unusable.insert(provider) } else { unusable.remove(provider) }
             return reply
         } catch { return nil }
     }
     private func reply(_ result: WireReaderKeyResult?, fallback: ReaderKeyOutcome = .failed) -> ReaderKeyReply {
         guard let result else { return .init(outcome: fallback, status: .init(present: false, region: nil)) }
-        return .init(outcome: outcome(result.outcome), status: .init(present: result.present, region: region(result.region), otherKeyFound: result.otherKeyFound, inKeychain: result.inKeychain, refused: result.present && result.refused == true))
+        return .init(outcome: outcome(result.outcome), status: .init(present: result.present, region: region(result.region), otherKeyFound: result.otherKeyFound, inKeychain: result.inKeychain, refused: result.present && result.refused == true, unusable: result.present && result.unusable == true))
     }
 
     /// The engine's record compared with the app's own item. An item without a record is what a save leaves that
@@ -87,7 +90,7 @@ import ModelPlanWire
         if unrecorded { found.insert(provider) } else { found.remove(provider) }
         if recorded.inKeychain && !holdsItem {
             savedLocations.removeValue(forKey: provider)
-            refused.remove(provider)
+            refused.remove(provider); unusable.remove(provider)
             return .init(present: false, region: nil)
         }
         return unrecorded ? .init(present: false, region: nil, foundInKeychain: true) : recorded
@@ -104,6 +107,7 @@ import ModelPlanWire
     func offersFoundKey(_ provider: ReaderKeyProvider) -> Bool { found.contains(provider) }
     func leavesKeyToSignedApp(_ provider: ReaderKeyProvider) -> Bool { signedAppKeys.contains(provider) }
     func savedKeyRefused(_ provider: ReaderKeyProvider) -> Bool { refused.contains(provider) }
+    func savedKeyUnusable(_ provider: ReaderKeyProvider) -> Bool { unusable.contains(provider) }
     func set(_ provider: ReaderKeyProvider, key: String, region: ReaderKeyRegion?) async -> ReaderKeyReply {
         guard let vault, savesInKeychain else {
             let result = await call(.set, provider, key: key, region: region)

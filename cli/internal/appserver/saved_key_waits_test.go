@@ -163,10 +163,10 @@ func TestUnusableSavedEntryCanBeReplacedOrRemoved(t *testing.T) {
 				}
 				h := ReaderKeyHandlers(ReaderKeyConfig{Dir: cache})
 				body := `{"provider":"` + c.tool + `","region":"none","key":""}`
-				if r, _, err := callReaderKey(t, h, "readerkey/status", body); err != nil || !r.Present || !r.Refused {
+				if r, _, err := callReaderKey(t, h, "readerkey/status", body); err != nil || !r.Present || !r.Refused || !r.Unusable {
 					t.Errorf("status = %+v, %v", r, err)
 				}
-				if r, _, err := callReaderKey(t, h, "readerkey/remove", body); err != nil || r.Outcome != wire.ReaderKeyRemoved || r.Present || r.Refused {
+				if r, _, err := callReaderKey(t, h, "readerkey/remove", body); err != nil || r.Outcome != wire.ReaderKeyRemoved || r.Present || r.Refused || r.Unusable {
 					t.Errorf("remove = %+v, %v", r, err)
 				}
 				if row, _ := savedKeyRow(t, b, c.tool); row.Reason.Code == rows.CodeSavedKeyRefused {

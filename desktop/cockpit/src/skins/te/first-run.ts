@@ -77,6 +77,8 @@ export function firstRunPanel(post: (message: string) => void) {
   };
 
   function state(words: Words, locale: Locale, tool: Tool) {
+    // #4291: nobody has looked yet whether an older saved key is there, so the row does not say that one was found.
+    if (waiting(tool) && !tool.notSaved && tool.reason === 'saved_key_waits') return teSubscriptionWords[locale].waiting;
     if (waiting(tool)) return tool.notSaved ? words.notSaved : tool.quotaConsent === 'default' ? words.readByDefault : teConsentWords[locale].signInFound;
     if (tool.status === 'waiting') return words.noQuota;
     // The host cannot say whether a read runs right now, so an allowed tool without a reading does not claim one. The name

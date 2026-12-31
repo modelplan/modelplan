@@ -115,13 +115,16 @@ public struct ReaderKeyStatus: Equatable, Sendable {
     public let keptBySignedApp: Bool
     /// #2986: the provider refused the key saved now. It stays saved until the user replaces or removes it.
     public let refused: Bool
+    /// #4291: the saved entry holds no key that can be sent, so no provider refused it. `refused` is set too: the user
+    /// replaces or removes it the same way.
+    public let unusable: Bool
     public init(present: Bool, region: ReaderKeyRegion?, otherKeyFound: Bool = false, inKeychain: Bool = false,
-                foundInKeychain: Bool = false, keptBySignedApp: Bool = false, refused: Bool = false) {
+                foundInKeychain: Bool = false, keptBySignedApp: Bool = false, refused: Bool = false, unusable: Bool = false) {
         self.present = present; self.region = region; self.otherKeyFound = otherKeyFound; self.inKeychain = inKeychain
-        self.foundInKeychain = foundInKeychain; self.keptBySignedApp = keptBySignedApp; self.refused = refused
+        self.foundInKeychain = foundInKeychain; self.keptBySignedApp = keptBySignedApp; self.refused = refused; self.unusable = unusable
     }
     public func keptBySignedBuild() -> ReaderKeyStatus {
-        .init(present: present, region: region, otherKeyFound: otherKeyFound, inKeychain: inKeychain, keptBySignedApp: true, refused: refused)
+        .init(present: present, region: region, otherKeyFound: otherKeyFound, inKeychain: inKeychain, keptBySignedApp: true, refused: refused, unusable: unusable)
     }
     public static let foundLine = SettingsText("The Keychain holds a ModelPlan key that is not in use. Use it or remove it.",
                                                "钥匙串里有一个 ModelPlan 保存但未启用的密钥。可以使用它，也可以移除它。")
@@ -129,6 +132,10 @@ public struct ReaderKeyStatus: Equatable, Sendable {
                                                          "这个密钥由已签名的 ModelPlan 应用保管在钥匙串中，当前版本不会读取或移除它。")
     /// #2986: what the key field says about the key itself, also while another allowed source supplies the reading.
     public static let refusedLine = SettingsText("Key no longer works", "密钥已失效")
+    /// #4291: the same place for an entry that was never sent to a provider.
+    public static let unusableLine = SettingsText("The saved entry can't be used", "已保存的条目无法使用")
+    /// Why the saved key has to be replaced or removed.
+    public static func problemLine(unusable: Bool) -> SettingsText { unusable ? unusableLine : refusedLine }
     /// The standing line about where the key is, when the user has something to know or decide.
     public var keychainLine: SettingsText? { foundInKeychain ? Self.foundLine : keptBySignedApp ? Self.keptBySignedAppLine : nil }
     /// There is a key to test, remove or use, so the entry stays reachable.
@@ -182,6 +189,8 @@ public struct ReaderKeyReply: Equatable, Sendable {
     func leavesKeyToSignedApp(_ provider: ReaderKeyProvider) -> Bool
     /// Whether the engine last said that the provider refused the saved key (`ReaderKeyStatus.refused`).
     func savedKeyRefused(_ provider: ReaderKeyProvider) -> Bool
+    /// Whether the engine last said that the saved entry holds no usable key (`ReaderKeyStatus.unusable`).
+    func savedKeyUnusable(_ provider: ReaderKeyProvider) -> Bool
     /// Saving a key is the user's explicit choice to have this provider read: grant its consent
     /// through the existing grant path. Returns false when the grant could not be requested.
     func allowReading(_ provider: ReaderKeyProvider) async -> Bool
@@ -191,6 +200,7 @@ public extension ReaderKeyBackend {
     var savesInKeychain: Bool { false }
     func savedInKeychain(_ provider: ReaderKeyProvider) -> Bool? { nil }
     func savedKeyRefused(_ provider: ReaderKeyProvider) -> Bool { false }
+    func savedKeyUnusable(_ provider: ReaderKeyProvider) -> Bool { false }
 }
 
 /// State of one key entry. The typed text lives only here, and is cleared after a successful save,

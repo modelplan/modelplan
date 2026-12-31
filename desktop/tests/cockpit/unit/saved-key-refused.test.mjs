@@ -11,6 +11,7 @@ linkCompiledStudy();
 globalThis.document ??= { createElement: () => ({ getContext: () => null }), documentElement: {} };
 const { unread } = await import('../../../cockpit/.tmp/compiled/src/skins/te/overlays/empty.js');
 const { subscriptionPanel, validSubscriptions } = await import('../../../cockpit/.tmp/compiled/src/skins/te/subscriptions.js');
+const { firstRunPanel } = await import('../../../cockpit/.tmp/compiled/src/skins/te/first-run.js');
 const fixture = JSON.parse(readFileSync(new URL('../../shared/reader-causes.json', import.meta.url), 'utf8'));
 const cases = fixture.cases.filter(entry => entry.provider.credential === 'pasted_key');
 const locales = [['en', 'en'], ['zh', 'zh-CN']];
@@ -116,6 +117,23 @@ for (const [key, locale] of locales) {
       const open = panel.render({ subscriptionTools: [tool], subscriptionFocus: entry.id }, locale).body;
       assert.ok(open.includes(entry.nextStep.text[key]), open);
       assert.equal(open.match(/data-sub-action="key-consent"/g)?.length, 1, 'the opened row does not repeat the key');
+      const asked = panel.render({ subscriptionTools: [tool], subscriptionPending: { id: entry.id, action: 'key-consent' } }, locale).body;
+      assert.doesNotMatch(asked, /data-sub-action="key-consent"/, 'the question replaces the key that asked');
+      assert.equal(asked.match(/data-sub-action="confirm-key-consent"/g)?.length, 1, asked);
     }
+  });
+}
+
+for (const [key, locale] of locales) {
+  test(`a waiting saved key on the first run: its row does not say that a sign-in was found (${locale})`, () => {
+    const place = key === 'en' ? 'A key saved earlier in ModelPlan, if there is one' : '以前在 ModelPlan 里保存的密钥（如有）';
+    const tool = { id: 'opencodego', tool: 'opencodego', name: 'OpenCode Go', plan: '', last: '', location: '', localLocation: place,
+      attached: true, status: 'waiting', quotaConsent: 'ask', routes: ['local', 'key'], actions: ['allow'], reason: 'saved_key_waits' };
+    const list = firstRunPanel(() => {}).render({ subscriptionTools: [tool], firstRunEngine: 'ready' }, locale);
+    assert.ok(list.includes(place), list);
+    assert.ok(list.includes(key === 'en' ? 'Waiting for consent' : '等你同意'), list);
+    assert.doesNotMatch(list, /Sign-in found|找到登录/);
+    const { reason, ...found } = tool;
+    assert.match(firstRunPanel(() => {}).render({ subscriptionTools: [found], firstRunEngine: 'ready' }, locale), /Sign-in found|找到登录/);
   });
 }

@@ -85,10 +85,12 @@ extension SubscriptionRowsView {
     private func hostedBelow(_ row: SubscriptionRow, look: any SettingsHostedLook, fix: ConnectionButton?) -> [NSView] {
         var views: [NSView] = []
         let capability = row.position == nil ? nil : row.capability
-        let (entry, removalNote) = configuration.keyEntry(row)
-        let offered = keyFieldStandsIn(for: row, entry: entry) ? nil : fix
+        let (keyEntry, removalNote) = configuration.keyEntry(row)
         let item = configuration.management[row.id]
         let open = configuration.expandedDetails.contains(row.id)
+        // #4291: a closed row does not show the key field of its saved key, so the field cannot stand in for the button.
+        let entry = item?.needsInspection != true && (open || row.section != .added || row.isPending) ? keyEntry : nil
+        let offered = keyFieldStandsIn(for: row, entry: entry) ? nil : fix
         // The app is closed, not a failed read. Keep management actions in the details.
         let firstReading = row.isPending && row.showsStatus && row.fix?.isInformational == true
         let primary = firstReading ? nil : item?.actions.first { ["permissions", "update", "retry", "restore"].contains($0) }
@@ -154,9 +156,7 @@ extension SubscriptionRowsView {
                 views.append(key)
             }
         }
-        if let entry, item?.needsInspection != true, open || row.section != .added || row.isPending {
-            views.append(entry)
-        }
+        if let entry { views.append(entry) }
         if let removalNote { views.append(removalNote) }
         let answer = item?.notice.map { SettingsText($0, $0) } ?? configuration.notices[row.id]
         if let notice = answer, item?.needsInspection != true {

@@ -170,7 +170,7 @@ import ModelPlanWire
             let location = row.activeRoute == "key" ? text("API key", "API 密钥") : row.location
             let storage = row.routes.contains("key") ? storageDescription(row.savedInKeychain ?? (entry.readerKeys?.savesInKeychain == true)) : nil
             // A second route can still supply a reading while the saved key needs replacing.
-            let refused = row.keyRefused && row.reason != "saved_key_refused" ? ReaderKeyStatus.refusedLine.value(language) : nil
+            let refused = row.keyRefused && row.reason != "saved_key_refused" ? keyProblem(row.tool) : nil
             let history = scopes(row.tool).contains(where: { $0.scope == "zai.local_history" }) ? "~/.zcode/cli/db/db.sqlite" : nil
             let lastRead = row.last.isEmpty || row.dismissed ? nil : text("Last read ", "上次读到 ") + row.last
             var details = row.keptForPress ? [] : [account, location, row.localLocation, storage, refused, row.reasonLabel, lastRead, history]
@@ -294,9 +294,28 @@ import ModelPlanWire
     private func askedLocation(_ scope: WireConsentScope?, tool: String) -> String? {
         guard let scope, scope.route != .savedLoginApi else { return nil }
         if entry.controller.savedKeyWaits(forTool: tool) {
-            return text("The API key saved in ModelPlan earlier", "以前保存在 ModelPlan 里的 API 密钥")
+            return waitingKeyLocation(scope, tool: tool)
         }
         return localSource(tool, route: scope.route)
+    }
+
+    /// #4291: nobody has looked yet whether the older file holds this tool's key, and allowing the path also allows the key
+    /// that is used without it. Only for OpenCode Go does the engine say now whether its variable is set.
+    private func waitingKeyLocation(_ scope: WireConsentScope, tool: String) -> String {
+        let saved = text("A key saved earlier in ModelPlan, if there is one", "以前在 ModelPlan 里保存的密钥（如有）")
+        switch ReaderKeyProvider(rawValue: tool) {
+        case .opencodego:
+            let route = entry.controller.facts?.readerRoutes?.first { $0.scope == scope.scope }
+            guard route?.presence == "present" else { return saved }
+            return saved + text("; otherwise the key in OPENCODE_API_KEY", "；没有时用 OPENCODE_API_KEY 里的密钥")
+        case .deepseek:
+            return saved + text("; otherwise the key in DEEPSEEK_API_KEY, if it is set",
+                                "；没有时用 DEEPSEEK_API_KEY 里的密钥（如已设置）")
+        case .zai:
+            return saved + text("; otherwise the key in Z_AI_API_KEY or in the settings of ZCode or Claude Code, if one is set",
+                                "；没有时用 Z_AI_API_KEY，或 ZCode、Claude Code 设置里的密钥（如已设置）")
+        case nil: return saved
+        }
     }
 
     /// #2976: what a tool's quota consent stands at on the first-run page. Only a decision counts as allowed.
@@ -859,11 +878,17 @@ import ModelPlanWire
             : text("The API key is kept in a restricted local file and used only for quota", "密钥存于本机受限文件，只用来问额度")
     }
 
-    /// `refused` (#2986): the provider refused the saved key, so the sheet says so and offers Replace and Remove.
+    /// What is wrong with the saved key: the provider refused it, or the entry holds no usable key (#4291).
+    private func keyProblem(_ tool: String) -> String {
+        let unusable = ReaderKeyProvider(rawValue: tool).map { entry.readerKeys?.savedKeyUnusable($0) == true } ?? false
+        return ReaderKeyStatus.problemLine(unusable: unusable).value(language)
+    }
+
+    /// `refused` (#2986): the saved key does not work, so the sheet says so and offers Replace and Remove.
     private func showKeyEntry(_ provider: ReaderKeyProvider, backend: any ReaderKeyBackend, refused: Bool, window: NSWindow) {
         let alert = NSAlert()
         alert.messageText = provider.title.value(language)
-        let reason = refused ? ReaderKeyStatus.refusedLine.value(language) : provider.help.value(language)
+        let reason = refused ? keyProblem(provider.rawValue) : provider.help.value(language)
         alert.informativeText = reason + "\n\n" + storageDescription(backend.savesInKeychain)
         let stack = NSStackView()
         stack.orientation = .vertical

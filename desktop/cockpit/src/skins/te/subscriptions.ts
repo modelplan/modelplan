@@ -208,6 +208,8 @@ export function subscriptionPanel(post: (message: string) => void) {
       heading((attached.length === 1 ? words.countOne : words.countMany).replace('{n}', String(attached.length)), attached.length ? words.details : '')) +
       (attached.length ? attached.map(tool => {
         const primary = tool.dismissed ? undefined : actionFor(tool);
+        // #4291: the opened row asks to confirm this action, so the key that asked does not stand beside the question.
+        const asked = pending?.id === tool.id && pending.action === primary;
         const replaces = !!tool.keyRefused;
         const selected = !tool.held && (expanded === tool.id || pending?.id === tool.id);
         const signIn = tool.status === 'signed-out';
@@ -243,7 +245,7 @@ export function subscriptionPanel(post: (message: string) => void) {
           ${handle}${visible}${summary}
           <span class="te-sub-status" data-state="${tool.status}"${wrapCause ? ' data-wrap-cause' : ''}>${plate}<span>${html(status)}
             ${signIn && !hidden ? `<small>${html(signInLine)}</small>` : ''}${lastRead}${tool.notice && !hidden && !tool.permissionNotice ? `<small role="status">${html(tool.notice)}</small>` : ''}</span></span>
-          <div class="te-sub-row-action">${hidden ? button(words.show, 'restore', tool.id, 'te-sub-outline', words.showRow.replace('{name}', () => tool.name)) : primary ? button(signIn ? words.retryLogin : primary === 'key' && replaces ? words.replaceKey : shortActions[primary],
+          <div class="te-sub-row-action">${hidden ? button(words.show, 'restore', tool.id, 'te-sub-outline', words.showRow.replace('{name}', () => tool.name)) : primary && !asked ? button(signIn ? words.retryLogin : primary === 'key' && replaces ? words.replaceKey : shortActions[primary],
             primary === 'allow' || primary === 'key' && !replaces ? 'pick' : primary, tool.id, 'te-sub-primary',
             signIn ? words.retryLogin : primary === 'key' && replaces ? words.replaceKey : words[primary]) : ''}</div>${permission(tool)}</div>${selected ? opened(tool, currentRoute, primary) : ''}`;
       }).join('') : detected.length ? '' : empty(words.empty, words.emptyHint)) +

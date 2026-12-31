@@ -83,6 +83,17 @@ private let fakeKey = "fake-test-key-0001"
             XCTAssertTrue(refused.isHidden); XCTAssertNotEqual(button(view, "save").title, replace)
         }
     }
+    /// #4291: an entry without a usable key was never sent, so its line does not speak of a refusal.
+    func testAnUnusableSavedEntrySaysOnlyThatItCannotBeUsed() async {
+        for (language, line) in [(SettingsLanguage.english, "The saved entry can't be used"), (.chinese, "已保存的条目无法使用")] {
+            let view = made(.deepseek, FakeKeyBackend(stored: .init(present: true, region: nil, refused: true, unusable: true)), language: language)
+            await view.entry.load()
+            let field = find(view, "readerkey.deepseek.refused", as: NSTextField.self)!
+            XCTAssertEqual(field.stringValue, line); XCTAssertFalse(field.isHidden)
+            XCTAssertEqual(button(view, "save").title, language == .english ? "Replace" : "更换")
+            XCTAssertTrue(button(view, "remove").isEnabled)
+        }
+    }
     func testOpenCodeGoHasNoRegionPicker() {
         let view = made(.opencodego, FakeKeyBackend())
         XCTAssertNil(find(view, "readerkey.opencodego.region", as: NSPopUpButton.self))

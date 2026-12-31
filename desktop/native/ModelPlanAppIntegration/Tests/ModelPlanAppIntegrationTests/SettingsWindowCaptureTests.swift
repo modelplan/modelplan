@@ -76,6 +76,7 @@ private actor SettingsSceneEngine: EngineClient {
     func offersFoundKey(_ provider: ReaderKeyProvider) -> Bool { false }
     func leavesKeyToSignedApp(_ provider: ReaderKeyProvider) -> Bool { false }
     func savedKeyRefused(_ provider: ReaderKeyProvider) -> Bool { now(provider).refused }
+    func savedKeyUnusable(_ provider: ReaderKeyProvider) -> Bool { now(provider).unusable }
     func allowReading(_ provider: ReaderKeyProvider) async -> Bool { false }
 }
 #endif
@@ -522,18 +523,43 @@ private actor SettingsSceneEngine: EngineClient {
         XCTAssertEqual(rows.projection.invalidRowCount, 0, name)
         let facts = try WireDecoder.decode(WireConsentFacts.self, from: JSONSerialization.data(withJSONObject: XCTUnwrap(scene["consent"])))
         let keys = try XCTUnwrap(scene["keys"] as? [String: [String: Bool]], name).mapValues {
-            ReaderKeyStatus(present: $0["present"] == true, region: nil, refused: $0["refused"] == true)
+            ReaderKeyStatus(present: $0["present"] == true, region: nil, refused: $0["refused"] == true, unusable: $0["unusable"] == true)
         }
         XCTAssertEqual(rows.projection.rows.count, ReaderKeyProvider.allCases.count, name)
         return (Scenes(now: Date(), rows: rows, tools: rows.projection.rows.map(\.id), notices: []), facts, SavedKeySceneKeys(keys))
+    }
+
+    /// The same scene for a page that takes its permissions from an entry of its own.
+    func savedKeyEntry(_ name: String) throws -> ScopeConsentEntry {
+        let (scenes, facts, keys) = try savedKeyScene(name)
+        let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: scenes.rows), ready: { true }, makeGrant: { intent in
+            try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic", expectGeneration: 1, consentTextVersion: 17,
+                      allow: intent.allowIDs, deny: intent.denyIDs, forget: intent.forgetIDs)
+        })
+        entry.readerKeys = keys
+        entry.acceptedFacts(facts)
+        entry.acceptedRows(scenes.rows)
+        return entry
     }
 
     private func words(in view: NSView) -> [String] {
         ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap { words(in: $0) }
     }
 
+    /// A control that a reader sees: hidden parts of the page repeat some identifiers.
+    private func seen(_ id: String, in view: NSView) -> [NSView] {
+        view.isHidden ? [] : (view.accessibilityIdentifier() == id ? [view] : []) + view.subviews.flatMap { seen(id, in: $0) }
+    }
+
+    /// The texts and button titles that a reader sees.
+    private func seenWords(in view: NSView) -> [String] {
+        guard !view.isHidden else { return [] }
+        return [(view as? NSTextField)?.stringValue, (view as? NSButton)?.title].compactMap { $0 } + view.subviews.flatMap { seenWords(in: $0) }
+    }
+
     /// #4291: a possible older saved key of all three providers, with and without their environment variables, the
-    /// reading paths beside it, and an entry that holds no usable key. The waits hold the words and controls that each
+    /// reading paths beside it, the question after the row's button is pressed, and an entry that holds no usable key,
+    /// closed and opened. The waits hold the words and controls that each
     /// picture has to show, so a missing one stops the capture.
     func drawSavedKeyWaits(into folder: URL, dark: Bool, locale: String) async throws -> [[String: Any]] {
         let finish: TEWindowFrame.Finish = dark ? .black : .silver
@@ -555,6 +581,8 @@ private actor SettingsSceneEngine: EngineClient {
                             (self.control("subscriptions.status." + tool, in: frame) as? NSTextField)?.stringValue == sentence
                                 && (self.control("subscriptions.fix." + tool, in: frame) as? NSButton)?.isEnabled == true
                         }
+                        let cell = try XCTUnwrap(self.control("subscriptions.cap.quota." + tool, in: frame), tool)
+                        XCTAssertTrue(self.seenWords(in: cell).contains(english ? "Needs OK" : "需要授权"), tool)
                     }
                 }, file: "subscriptions-\(name)-\(suffix)", into: folder))
             images.append(try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes, namesTools: false,
@@ -572,6 +600,38 @@ private actor SettingsSceneEngine: EngineClient {
                     }
                 }, file: "reading-paths-\(name)-\(suffix)", into: folder))
         }
+        do {
+            let (scenes, facts, keys) = try savedKeyScene("waits-no-variable")
+            let app = try await launch(scenes, finish: finish, english: english, engineFacts: facts)
+            defer { app.settingsHost.suspend() }
+            app.scopeConsentEntry.readerKeys = keys
+            let tool = ReaderKeyProvider.opencodego.rawValue
+            images.append(try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes, namesTools: false,
+                prepare: { frame in
+                    try await self.wait("\(tool) offers the permission") {
+                        (self.seen("subscriptions.fix." + tool, in: frame).first as? NSButton)?.isEnabled == true
+                    }
+                    try XCTUnwrap(self.seen("subscriptions.fix." + tool, in: frame).first as? NSButton).performClick(nil)
+                    try await self.wait("the row asks to confirm") { !self.seen("subscriptions.confirm." + tool, in: frame).isEmpty }
+                    frame.layoutSubtreeIfNeeded()
+                    for id in ["confirm.", "cancel."] {
+                        XCTAssertEqual(self.seen("subscriptions." + id + tool, in: frame).count, 1, id)
+                    }
+                    for id in ["fix.", "key-consent."] {
+                        XCTAssertTrue(self.seen("subscriptions." + id + tool, in: frame).isEmpty, id)
+                    }
+                    let shown = self.seenWords(in: frame)
+                    for word in english ? ["Read the quota with your API key", "Confirm this change to reading permissions?", "Confirm", "Cancel"]
+                        : ["用你的 API 密钥读取额度", "确认这次读取权限变更？", "确认", "取消"] {
+                        XCTAssertEqual(shown.filter { $0 == word }.count, 1, word)
+                    }
+                    let routes = (facts.readerRoutes ?? []).filter { $0.scope.hasPrefix(tool + ".") }
+                    XCTAssertFalse(routes.isEmpty)
+                    for line in routes.map(SettingsScopeConsentView.routeDiagnosticLine) {
+                        XCTAssertTrue(shown.contains(english ? line.english : line.chinese), line.english)
+                    }
+                }, file: "consent-question-\(suffix)", into: folder))
+        }
         let (scenes, facts, keys) = try savedKeyScene("unusable-entry")
         let app = try await launch(scenes, finish: finish, english: english, engineFacts: facts)
         defer { app.settingsHost.suspend() }
@@ -579,13 +639,30 @@ private actor SettingsSceneEngine: EngineClient {
         images.append(try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes, namesTools: false,
             prepare: { frame in
                 for tool in tools {
-                    try await self.wait("\(tool) offers to replace or remove the entry") {
-                        (self.control("readerkey.\(tool).remove", in: frame) as? NSButton)?.isEnabled == true
-                            && (self.control("readerkey.\(tool).save", in: frame) as? NSButton)?.title == (english ? "Replace" : "更换")
-                            && (self.control("readerkey.\(tool).refused", in: frame) as? NSTextField)?.isHidden == false
+                    try await self.wait("the closed row of \(tool) offers to replace the entry") {
+                        (self.seen("subscriptions.fix." + tool, in: frame).first as? NSButton)?.title == (english ? "Replace key" : "更换密钥")
                     }
                 }
             }, file: "unusable-entry-rows-\(suffix)", into: folder))
+        images.append(try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes, namesTools: false,
+            prepare: { frame in
+                let line = ReaderKeyStatus.unusableLine
+                for tool in tools {
+                    try XCTUnwrap(self.seen("subscriptions.details." + tool, in: frame).first as? NSButton, tool).performClick(nil)
+                    frame.layoutSubtreeIfNeeded()
+                }
+                for tool in tools {
+                    try await self.wait("the opened row of \(tool) offers to replace or remove the entry") {
+                        (self.seen("readerkey.\(tool).remove", in: frame).first as? NSButton)?.isEnabled == true
+                            && (self.seen("readerkey.\(tool).save", in: frame).first as? NSButton)?.title == (english ? "Replace" : "更换")
+                            && (self.seen("readerkey.\(tool).refused", in: frame).first as? NSTextField)?.stringValue
+                                == (english ? line.english : line.chinese)
+                    }
+                }
+                // GLM's key path has no verdict yet; the opened row says so.
+                let shown = self.seenWords(in: frame)
+                XCTAssertTrue(shown.contains { $0.contains(english ? "Not verified" : "尚未核实") }, "\(shown)")
+            }, file: "unusable-entry-opened-\(suffix)", into: folder))
         return images
     }
     #endif

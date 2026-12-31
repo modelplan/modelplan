@@ -353,15 +353,18 @@
    "keys": {
     "deepseek": {
      "present": false,
-     "refused": false
+     "refused": false,
+     "unusable": false
     },
     "opencodego": {
      "present": false,
-     "refused": false
+     "refused": false,
+     "unusable": false
     },
     "zai": {
      "present": false,
-     "refused": false
+     "refused": false,
+     "unusable": false
     }
    }
   },
@@ -696,15 +699,18 @@
    "keys": {
     "deepseek": {
      "present": true,
-     "refused": true
+     "refused": true,
+     "unusable": true
     },
     "opencodego": {
      "present": true,
-     "refused": true
+     "refused": true,
+     "unusable": true
     },
     "zai": {
      "present": true,
-     "refused": true
+     "refused": true,
+     "unusable": true
     }
    }
   },
@@ -1021,15 +1027,18 @@
    "keys": {
     "deepseek": {
      "present": false,
-     "refused": false
+     "refused": false,
+     "unusable": false
     },
     "opencodego": {
      "present": false,
-     "refused": false
+     "refused": false,
+     "unusable": false
     },
     "zai": {
      "present": false,
-     "refused": false
+     "refused": false,
+     "unusable": false
     }
    }
   },
@@ -1346,15 +1355,18 @@
    "keys": {
     "deepseek": {
      "present": false,
-     "refused": false
+     "refused": false,
+     "unusable": false
     },
     "opencodego": {
      "present": false,
-     "refused": false
+     "refused": false,
+     "unusable": false
     },
     "zai": {
      "present": false,
-     "refused": false
+     "refused": false,
+     "unusable": false
     }
    }
   }

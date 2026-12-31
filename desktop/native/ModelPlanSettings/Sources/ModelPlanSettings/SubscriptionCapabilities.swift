@@ -28,6 +28,8 @@ public struct CapabilityCell: Equatable, Sendable {
     var tableWord: SettingsText {
         if word == SubscriptionCapabilities.notProvided { return .init("Not offered", "不提供") }
         if word == .init("Unavailable for now", "暂时读不到") { return .init("Unavailable", "暂时读不到") }
+        // #4291: the column cuts "Needs permission". The hover text and the line below the name have the whole words.
+        if word == .init("Needs permission", "需要授权") { return .init("Needs OK", "需要授权") }
         return word
     }
     /// A cell that names a problem is drawn a little brighter (never red or amber in Settings, D516).

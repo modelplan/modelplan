@@ -337,7 +337,8 @@ import AppKit
 
     func capabilityWidth(_ part: ReaderCapability) -> CGFloat {
         guard configuration.look != nil else { return SettingsGrid.capability }
-        // The first column holds "Unavailable", the other two "Not offered", each whole in the row's 11 points.
+        // The first column holds "Unavailable", the other two "Not offered", each whole in the row's 11 points; "Needs OK" is
+        // shorter than both.
         switch part {
         case .quota: return 75
         case .history: return 71

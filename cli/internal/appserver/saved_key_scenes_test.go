@@ -32,8 +32,9 @@ type savedKeyScene struct {
 }
 
 type savedKeyOnRow struct {
-	Present bool `json:"present"`
-	Refused bool `json:"refused"`
+	Present  bool `json:"present"`
+	Refused  bool `json:"refused"`
+	Unusable bool `json:"unusable"`
 }
 
 // savedKeySceneBackend has one older key file with an entry per tool, and a connection per tool from before the
@@ -90,7 +91,7 @@ func savedKeySceneOf(t *testing.T, b *SharedBackend, cache string) savedKeyScene
 		if err != nil {
 			t.Fatal(err)
 		}
-		scene.Keys[c.tool] = savedKeyOnRow{Present: r.Present, Refused: r.Refused}
+		scene.Keys[c.tool] = savedKeyOnRow{Present: r.Present, Refused: r.Refused, Unusable: r.Unusable}
 	}
 	for _, row := range view.Projection.Rows {
 		if shown[row.ID] {

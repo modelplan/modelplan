@@ -335,22 +335,55 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         }
     }
 
+    /// The engine's own rows and permissions of a profile with an older key file (`saved-key-scenes.json`).
+    private static func savedKeyScene(_ name: String) throws -> (WireRowsSnapshot, WireConsentFacts) {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../..")
+        func object(_ path: String) throws -> [String: Any] {
+            let data = try Data(contentsOf: root.appendingPathComponent(path).standardizedFileURL)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any], path)
+        }
+        let scenes = try XCTUnwrap(object("desktop/tests/shared/saved-key-scenes.json")["scenes"] as? [String: Any])
+        let scene = try XCTUnwrap(scenes[name] as? [String: Any], name)
+        var snapshot = try object("schema/app-cli/captures/WireRowsSnapshot.json")
+        var projection = try XCTUnwrap(snapshot["projection"] as? [String: Any])
+        projection["rows"] = try XCTUnwrap(scene["rows"]); snapshot["projection"] = projection
+        return (try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: snapshot)),
+                try WireDecoder.decode(WireConsentFacts.self, from: JSONSerialization.data(withJSONObject: XCTUnwrap(scene["consent"]))))
+    }
+
+    /// #4291: the first run asks for the older key before anyone looked for it. Its place says "if there is one", and
+    /// names what is read otherwise. OpenCode Go's variable is named only when the engine found it set.
+    @MainActor func testTheFirstRunDoesNotSayThatAKeyWasSaved() async throws {
+        let saved = (en: "A key saved earlier in ModelPlan, if there is one", zh: "以前在 ModelPlan 里保存的密钥（如有）")
+        for (name, isSet) in [("waits-no-variable", false), ("waits-variable-set", true)] {
+            let (rows, facts) = try Self.savedKeyScene(name)
+            for language in [SettingsLanguage.english, .chinese] {
+                let english = language == .english
+                let (settings, entry, _) = try await Self.manager(.unset, language: language)
+                entry.acceptedFacts(facts)
+                entry.acceptedRows(rows)
+                let page = TEManagedSubscriptions(entry: entry, editor: settings.editor, focus: "opencodego", firstRun: true)
+                let listed = try XCTUnwrap(page.snapshot()["subscriptionTools"] as? [[String: Any]])
+                let variables: [(ReaderKeyProvider, String?)] = [(.opencodego, isSet ? "OPENCODE_API_KEY" : nil),
+                                                                 (.deepseek, "DEEPSEEK_API_KEY"), (.zai, "Z_AI_API_KEY")]
+                for (provider, variable) in variables {
+                    let row = try XCTUnwrap(listed.first { $0["id"] as? String == provider.rawValue }, provider.rawValue)
+                    XCTAssertEqual(row["status"] as? String, "waiting", provider.rawValue)
+                    XCTAssertTrue((row["actions"] as? [String])?.contains("allow") == true, provider.rawValue)
+                    let place = try XCTUnwrap(row["localLocation"] as? String, provider.rawValue)
+                    XCTAssertTrue(place.hasPrefix(english ? saved.en : saved.zh), place)
+                    if let variable { XCTAssertTrue(place.contains(variable), place) }
+                    else { XCTAssertEqual(place, english ? saved.en : saved.zh) }
+                }
+            }
+        }
+    }
+
     /// #4291: a possible older saved key of each provider is listed with its own reason and one control, which asks
     /// before anything is allowed. Another try would change nothing, so none is offered.
     @MainActor func testAWaitingSavedKeyIsDecidedOnItsRow() async throws {
-        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../../../tests/shared/saved-key-scenes.json").standardizedFileURL
-        let all = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as? [String: Any])
-        let scenes = try XCTUnwrap(all["scenes"] as? [String: Any])
         for name in ["waits-no-variable", "waits-variable-set"] {
-            let scene = try XCTUnwrap(scenes[name] as? [String: Any])
-            let capture = fixture.deletingLastPathComponent().appendingPathComponent("../../../schema/app-cli/captures/WireRowsSnapshot.json")
-            var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture.standardizedFileURL)) as? [String: Any])
-            var projection = try XCTUnwrap(json["projection"] as? [String: Any])
-            projection["rows"] = try XCTUnwrap(scene["rows"]); json["projection"] = projection
-            let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: json))
-            let facts = try WireDecoder.decode(WireConsentFacts.self,
-                from: JSONSerialization.data(withJSONObject: XCTUnwrap(scene["consent"])))
+            let (rows, facts) = try Self.savedKeyScene(name)
             for provider in ReaderKeyProvider.allCases {
                 let tool = provider.rawValue
                 let (manager, entry, client) = try await Self.manager(.unset)

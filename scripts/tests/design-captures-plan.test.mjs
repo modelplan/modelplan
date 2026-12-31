@@ -400,7 +400,9 @@ test("the widget state scenario names a test of its harness, and every picture t
   const [type, method] = s.filter.split("/");
   assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);
   // The scene names are read from the harness, so a scene added there without its pictures listed fails here.
-  const widgets = [...harness.matchAll(/WidgetScene\(name: "([a-z-]+)"([^\n]*(?:\n {24}[^\n]*)?)/g)];
+  const widgets = [...harness.matchAll(/WidgetScene\(name: "([a-z-]+)"([^\n]*(?:\n {24}[^\n]*)?)/g)]
+    // The scenario te-saved-key-waits draws this one, and lists its pictures (#4291).
+    .filter((m) => m[1] !== "saved-key-waits");
   const cards = [...harness.matchAll(/^ {12}\("([a-z-]+)", \.(?:table|subs)\(/gm), ...harness.matchAll(/SuppliedScene\(name: "([a-z-]+)"/g)].map((m) => m[1]);
   const emptyCards = widgets.filter((m) => m[2].includes("emptyCard: true")).map((m) => m[1]);
   // The card of an empty widget is named after its scene, like every other card.
@@ -1023,7 +1025,9 @@ test("the review scenarios require every finish, language and widget size (#3660
       "card-permission-system", "card-failed-signed-out", "glance-cause-saved-key-kept", "glance-cause-saved-key-no-reading"],
     "te-saved-key-waits": ["subscriptions-no-variable", "subscriptions-variable-set",
       "reading-paths-no-variable", "reading-paths-variable-set",
-      "deck-quota-all", "deck-quota-opencode-go", "unusable-entry-rows"],
+      "deck-quota-all", "deck-quota-opencode-go", "unusable-entry-rows", "consent-question", "unusable-entry-opened",
+      "first-run-consent-no-variable", "first-run-consent-variable-set", "subscriptions-manager", "subscriptions-manager-asked",
+      "glance", "widget-tile", "widget-card", "widget-strip"],
     "3229-te-deck-counted-used": ["quota-counted-used-all", "quota-counted-used-single",
       "quota-counted-used-glance-four", "quota-counted-used-glance-eight"],
     "3576-te-quota-status": ["quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets"],

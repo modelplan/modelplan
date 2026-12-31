@@ -252,9 +252,10 @@ import ModelPlanWire
         if denied { return .init("Off. Turn it on to read this path.", "已关闭；打开后才会读取此路径。") }
         return .init("Not granted. Select this path and confirm to allow it.", "尚未授权；选择该读取路径并确认后才会授权。")
     }
-    /// #4291: beside a box that can be ticked.
-    public static let savedKeyPathLine = SettingsText("An older saved key may be here. Nothing is read until you allow this path.",
-                                               "可能有以前保存的密钥。授权此读取路径后才会读取。")
+    /// #4291: beside a box that can be ticked. The engine may already have looked whether the file holds a key of this tool,
+    /// so the line says what is withheld: the quota.
+    public static let savedKeyPathLine = SettingsText("An older saved key may be here. No quota is read with it until you allow this path.",
+                                               "可能有以前保存的密钥。授权此读取路径前，不会用它读取额度。")
     public static func routeDiagnosticLine(_ fact: WireReaderRouteFact) -> SettingsText {
         let title: SettingsText
         switch fact.route {
