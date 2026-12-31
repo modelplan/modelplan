@@ -177,13 +177,13 @@ private actor SettingsSceneEngine: EngineClient {
     }
 
     /// The key provider has an allowed scope while listed and an undetected, undecided one after removal.
-    private func facts(tools: [String], keyProvider: ReaderKeyProvider? = nil) throws -> WireConsentFacts {
+    private func facts(tools: [String], keyProvider: ReaderKeyProvider? = nil, keyRead: Bool = false) throws -> WireConsentFacts {
         var object = try schema("captures/WireConsentFacts.json")
         let base = try XCTUnwrap((object["scopes"] as? [[String: Any]])?.first)
         var scopes = tools.map { tool -> [String: Any] in
             var scope = base
             scope["scope"] = tool + ".local_history"; scope["tool"] = tool; scope["route"] = "local_log"
-            if tool == keyProvider?.rawValue || tool == ReaderKeyProvider.deepseek.rawValue {
+            if keyRead || tool == keyProvider?.rawValue || tool == ReaderKeyProvider.deepseek.rawValue {
                 scope["scope"] = tool + ".account_usage.api_key"; scope["route"] = "api_key_api"
             }
             scope["state"] = "allowed"; scope["detected"] = true; scope["retired"] = false
@@ -213,7 +213,7 @@ private actor SettingsSceneEngine: EngineClient {
 
     /// The app on an invented profile, as its own launch builds it.
     private func launch(_ scenes: Scenes, finish: TEWindowFrame.Finish, english: Bool,
-                        keyProvider: ReaderKeyProvider? = nil) async throws -> EngineDockMenuApplication {
+                        keyProvider: ReaderKeyProvider? = nil, keyRead: Bool = false) async throws -> EngineDockMenuApplication {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("settings-capture-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile,
@@ -226,7 +226,7 @@ private actor SettingsSceneEngine: EngineClient {
             $0.motion = .on
             $0.notifications.optedIn = true
         }
-        let consent = try facts(tools: scenes.tools, keyProvider: keyProvider)
+        let consent = try facts(tools: scenes.tools, keyProvider: keyProvider, keyRead: keyRead)
         let rows = scenes.rows, now = scenes.now
         let app = EngineRowsEntry.make(configuration: .init(
                 executableURL: URL(fileURLWithPath: "/Applications/ModelPlan.app/Contents/Helpers/modelplan"),
@@ -595,6 +595,42 @@ private actor SettingsSceneEngine: EngineClient {
             images.append(image)
         }
         return images
+    }
+
+    /// #4290: rows whose keys were refused, and what "Check the key" shows: the key field where the key is pasted in the app,
+    /// and where the key is set for one that is not. The rows are a DeepSeek, a MiniMax and a paused Kimi Code key.
+    func drawRejectedKeySettings(_ rows: WireRowsSnapshot, into folder: URL, dark: Bool, locale: String) async throws {
+        let finish: TEWindowFrame.Finish = dark ? .black : .silver
+        let english = locale == "en-US"
+        let suffix = "\(finish.rawValue)-\(locale).png"
+        let scenes = Scenes(now: Date(), rows: rows, tools: rows.projection.rows.map(\.id), notices: [])
+        let pasted = ReaderKeyProvider.deepseek.rawValue
+        for press in [nil, pasted, "minimax"] {
+            let app = try await launch(scenes, finish: finish, english: english, keyRead: true)
+            defer { app.settingsHost.suspend() }
+            app.scopeConsentEntry.readerKeys = SceneKeys()
+            let file = press.map { "settings-subs-check-key-press-\($0)-\(suffix)" } ?? "settings-subs-key-rejected-\(suffix)"
+            _ = try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes, prepare: { frame in
+                try await self.wait("the refused rows and the paused one are drawn") {
+                    self.control("subscriptions.fix.minimax", in: frame) != nil && self.control("subscriptions.causeFix.kimi", in: frame) != nil &&
+                        self.control("subscriptions.fix.kimi", in: frame) != nil && self.control("subscriptions.fix." + pasted, in: frame) != nil
+                }
+                guard let press else { return }
+                let id = "subscriptions.fix." + press
+                try XCTUnwrap(self.control(id, in: frame) as? NSButton, id).performClick(nil)
+                frame.layoutSubtreeIfNeeded()
+                if press == pasted {
+                    try await self.wait("the DeepSeek key field is open") { self.control("readerkey.deepseek.field", in: frame) != nil }
+                    try await Task.sleep(for: .milliseconds(200))
+                } else {
+                    try await self.wait("the row says where the MiniMax key is set") { self.says("MINIMAX_CODING_API_KEY", in: frame) }
+                }
+            }, file: file, into: folder)
+        }
+    }
+
+    private func says(_ text: String, in view: NSView) -> Bool {
+        (view as? NSTextField)?.stringValue.contains(text) == true || view.subviews.contains { says(text, in: $0) }
     }
 
     /// The caller supplies the rows, so that a scenario can stage this file without another capture harness.

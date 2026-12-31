@@ -215,6 +215,9 @@ func project(value rows.Projection, expose, members, today, api, deadlines, disp
 	if expose && members && today && api && deadlines && display && refill && expiry && localUsage && lastCause && causes {
 		return result
 	}
+	if !causes {
+		result.RowsSummary.Reason.Class = ""
+	}
 	for i := range result.Rows {
 		if !members {
 			result.Rows[i].RefreshNotBefore = nil

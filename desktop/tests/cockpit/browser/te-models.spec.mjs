@@ -2938,6 +2938,45 @@ test('#4059 in 3D name and point presses win over empty space, and a drag keeps 
   await expect(chart.locator('[aria-pressed=true]')).toHaveCount(0);
 });
 
+// #4159: a drag of the 3D chart let go below it gets no click, so no click ends its record.
+test('#4159 a drag of the 3D chart let go over the lower display leaves the next press on Subscriptions to work', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+    addEventListener('pointerdown', event => { window.pressedPointer = event.pointerId; }, { capture: true });
+  });
+  await openOwnerModels(page, historyConsentFixture());
+  const chart = page.locator('svg[data-role=te-effort-map]');
+  const settings = page.locator('[data-role=te-screen] [data-act=subscriptions]');
+  await page.locator('[data-act=page3]').press('Enter');
+  await page.locator('[data-act="0"]').press('Enter');
+  await page.locator('[data-act=page3]').press('Enter');
+  await expect(chart).toHaveAttribute('data-view', 'wireframe');
+  await still(page);
+  const opened = () => page.evaluate(() => window.sent.filter(message => String(message.action).startsWith('openSettings')).length);
+  const box = await chart.boundingBox(), lower = await page.locator('.te-lower').boundingBox();
+  const drag = async () => {
+    await page.mouse.move(box.x + 5, box.y + 5);
+    await page.mouse.down();
+    await page.mouse.move(lower.x + lower.width / 2, lower.y + lower.height / 2, { steps: 4 });
+  };
+  await drag();
+  await page.mouse.up();
+  expect(await opened()).toBe(0);
+  await settings.click();
+  await expect.poll(opened).toBe(1);
+  // A drag the system takes over has no click either: its cancel ends the record, before any new press.
+  await drag();
+  await chart.evaluate(svg => svg.dispatchEvent(new PointerEvent('pointercancel', { pointerId: window.pressedPointer, bubbles: true })));
+  await page.mouse.up();
+  expect(await settings.evaluate(button => {
+    let passed = false;
+    button.closest('.te-screen').addEventListener('click', () => { passed = true; }, { once: true });
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    return passed;
+  })).toBe(true);
+});
+
 test('#3217: in All, a tool whose history is not read has no model called unused', async ({ page }) => {
   // One used model, of the tool whose history was read; every other model of the second tool is of unknown use.
   const data = comparisonFixture(1);
@@ -3150,15 +3189,31 @@ async function advanceComparisonDelay(page, duration, elapsed = duration) {
 }
 
 test('#4062 the count and overflow open Models from Alerts', async ({ page }) => {
-  await openOwnerModels(page, teEdgeFixture('models-undrawn-overflow'));
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+  });
+  const data = teEdgeFixture('models-undrawn-overflow');
+  const row = data.projection.rows[0], account = row.accounts[0], id = 'a'.repeat(32);
+  const weekly = account.windows.find(window => window.role === 'weekly');
+  weekly.remainingPercent = 8;
+  data.subscriptions[0].accounts[0].account = structuredClone(account);
+  data.projection.unread.records.push({ id, source: row.id, subscriptionRef: account.subscriptionRef, windowId: weekly.id,
+    severity: 'critical', expiresAt: weekly.validUntil });
+  await openOwnerModels(page, data);
   await page.locator('[data-act=page3]').press('Enter');
   const alerts = page.locator('[data-role=te-reminder-list]');
   const list = page.locator('.te-lower');
+  const read = () => page.evaluate(() => globalThis.sent.filter(message => message.action === 'unreadAck').map(message => message.ids));
+  let presses = 0;
   for (const link of [page.locator('[data-role=te-model-count]'), page.locator('[data-role=te-undrawn] [data-act=chart-more]')]) {
     await page.keyboard.press('l');
     await expect(alerts).toHaveCount(1);
     await link.click();
     await expect(alerts).toHaveCount(0);
+    // #4206: this press ends the list like every other, so what it showed is read.
+    presses += 1;
+    await expect.poll(read).toEqual(Array(presses).fill([id]));
     await expect(list.locator('h2')).toHaveText('Models');
     await expect(list.locator('[data-act^="extra:"]')).toHaveCount(9);
     await page.keyboard.press('Escape');
@@ -4277,6 +4332,28 @@ for (const locale of ['en', 'zh-CN']) {
     expect(bars).toHaveLength(6);
     expect(Math.min(...bars)).toBeGreaterThanOrEqual(2);
     expect(Math.max(...bars)).toBeCloseTo(80, 0);
+  });
+
+  test(`#4159: each column heading shares one left edge with its figures and bars, with two models and with more (${locale})`, async ({ page }) => {
+    const lefts = selector => page.locator(selector).evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().left));
+    const untimed = entryNamed('subscription-two').data();
+    for (const model of untimed.details.publishedModels) for (const effort of model.efforts) effort.time = null;
+    delete untimed.details.effortComparisons;
+    for (const [name, data, columns] of [['all-subscriptions', undefined, 3], ['three-answers', undefined, 3],
+      ['subscription-two', undefined, 3], ['subscription-two', withEffortComparisons(untimed), 2]]) {
+      const entry = entryNamed(name);
+      await openEntry(page, entry, locale, data ?? entry.data());
+      const headings = await lefts('.te-entry-columns > span');
+      expect(headings, name).toHaveLength(columns);
+      for (const [column, heading] of headings.entries()) {
+        // With two models and no more, a column is the pair's figure, its two bars and its caption; else one figure a row.
+        const under = await lefts(name === 'subscription-two' ?
+          `[data-role=te-pair-figure]:nth-of-type(${column + 2}) > :is(b, i, small)` :
+          `.te-entry-figure:nth-of-type(${column + 1}) strong`);
+        expect(under.length, `${name} column ${column}`).toBeGreaterThanOrEqual(name === 'subscription-two' ? 4 : 1);
+        for (const left of under) expect(Math.abs(left - heading), `${name} column ${column}: heading ${heading}, under it ${left}`).toBeLessThanOrEqual(.5);
+      }
+    }
   });
 
   test(`#2855 2: the compared model stands on a plate, and the hint never crowds the verdict (${locale})`, async ({ page }) => {
