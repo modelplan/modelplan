@@ -158,6 +158,20 @@ struct WidgetTableRow: Decodable {
         try writeStates(to: out.appendingPathComponent("states.json"))
     }
 
+    /// The four cards of an MCP count, in a scene of their own: #3051's pictures fill the whole capture step. Without an
+    /// output directory it checks the list and does not skip, because the Mac job takes its allowed skips from main.
+    func testHostedDesignCapture4164CountCards() async throws {
+        let shots = try cardShots(countCardScenes())
+        let scenario = try XCTUnwrap(json("desktop/native/tools/ci/design-captures.d/4164-te-count-cards.json") as? [String: Any])
+        let outputs = try XCTUnwrap(scenario["outputs"] as? [String])
+        XCTAssertEqual(shots.map(\.file).sorted(), outputs.sorted())
+        guard let path = ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_OUT"] else { return }
+        let out = URL(fileURLWithPath: path, isDirectory: true)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+
+        for shot in shots { try await shot.take(out) }
+    }
+
     // MARK: - The checks that run in every test run
 
     /// The peak card's row comes from the cockpit's reply, which only the app can be given; no output directory is needed.
@@ -200,7 +214,7 @@ struct WidgetTableRow: Decodable {
             XCTAssertTrue(pictures.contains { $0.hasPrefix(scene + "-silver-") }, "states.json names no picture: \(scene)")
         }
 
-        let captures = try widgetScenes() + cardScenes()
+        let captures = try widgetScenes() + cardScenes() + countCardScenes()
         var pictured = Set(WidgetTableRow.captureRows.filter { !$0.isEmpty })
         for scene in captures {
             switch scene.rows {
@@ -291,8 +305,41 @@ struct WidgetTableRow: Decodable {
             }
         }
 
-        let cards = try cardScenes()
-        for scene in cards {
+        shots += try cardShots(cardScenes())
+
+        // Cards no engine row reaches, and the empty widget's card: each is what the host builds, drawn by the card view.
+        for finish in Self.finishes {
+            for (locale, language) in Self.locales {
+                for scene in try suppliedScenes() {
+                    let name = "card-states-\(scene.name)-\(finish.name)-\(locale).png"
+                    shots.append(Shot(file: name, take: { out in
+                        try await self.withSuppliedCard(scene, appearance: finish.appearance, language: language) { card in
+                            if scene.name == "reading" { XCTAssertEqual(card.bounds.height, 60) }
+                            if scene.name == "paid-spend" { try self.assertPaidSpend(card, language: language) }
+                            try self.write(try self.draw(card: card), to: out.appendingPathComponent(name))
+                        }
+                    }))
+                }
+                for scene in widgets where scene.emptyCard {
+                    let name = "card-states-\(scene.name)-\(finish.name)-\(locale).png"
+                    shots.append(Shot(file: name, take: { out in
+                        try await self.withApp(scene, appearance: finish.appearance, size: .medium, language: language) { app in
+                            let card = try self.emptyCard(app.composition.dock)
+                            let image = try self.draw(card: card)
+                            try Self.checkGlass(image, dark: finish.appearance == .night)
+                            try self.write(image, to: out.appendingPathComponent(name))
+                        }
+                    }))
+                }
+            }
+        }
+        return shots
+    }
+
+    /// The pictures of cards that an engine row reaches.
+    private func cardShots(_ scenes: [WidgetScene]) throws -> [Shot] {
+        var shots: [Shot] = []
+        for scene in scenes {
             for finish in Self.finishes {
                 for (locale, language) in Self.locales {
                     let name = "card-states-\(scene.name)-\(finish.name)-\(locale).png"
@@ -387,33 +434,6 @@ struct WidgetTableRow: Decodable {
                                 XCTAssertEqual(parts.compactMap { $0.components(separatedBy: ".").last }, ["label", "pill", "value", "detail"])
                             }
                             let image = try self.draw(card: host.card)
-                            try Self.checkGlass(image, dark: finish.appearance == .night)
-                            try self.write(image, to: out.appendingPathComponent(name))
-                        }
-                    }))
-                }
-            }
-        }
-
-        // Cards no engine row reaches, and the empty widget's card: each is what the host builds, drawn by the card view.
-        for finish in Self.finishes {
-            for (locale, language) in Self.locales {
-                for scene in try suppliedScenes() {
-                    let name = "card-states-\(scene.name)-\(finish.name)-\(locale).png"
-                    shots.append(Shot(file: name, take: { out in
-                        try await self.withSuppliedCard(scene, appearance: finish.appearance, language: language) { card in
-                            if scene.name == "reading" { XCTAssertEqual(card.bounds.height, 60) }
-                            if scene.name == "paid-spend" { try self.assertPaidSpend(card, language: language) }
-                            try self.write(try self.draw(card: card), to: out.appendingPathComponent(name))
-                        }
-                    }))
-                }
-                for scene in widgets where scene.emptyCard {
-                    let name = "card-states-\(scene.name)-\(finish.name)-\(locale).png"
-                    shots.append(Shot(file: name, take: { out in
-                        try await self.withApp(scene, appearance: finish.appearance, size: .medium, language: language) { app in
-                            let card = try self.emptyCard(app.composition.dock)
-                            let image = try self.draw(card: card)
                             try Self.checkGlass(image, dark: finish.appearance == .night)
                             try self.write(image, to: out.appendingPathComponent(name))
                         }
@@ -517,13 +537,19 @@ struct WidgetTableRow: Decodable {
 
     // MARK: - Card scenes
 
-    /// Each card is the first subscription of its rows.
-    private func cardScenes() throws -> [WidgetScene] {
+    private func countCardScenes() -> [WidgetScene] {
         let cards: [(String, Rows)] = [
             ("count-only", .engine("count-only")),
             ("count-only-failed", .engine("count-only-failed")),
             ("count-tightest", .engine("mcp")),
             ("count-used-up", .engine("count-used-up")),
+        ]
+        return cards.map { WidgetScene(name: $0.0, rows: $0.1) }
+    }
+
+    /// Each card is the first subscription of its rows.
+    private func cardScenes() throws -> [WidgetScene] {
+        let cards: [(String, Rows)] = [
             ("current", .table("card-current")),
             ("lasts", .table("card-current")),
             ("all-windows", .table("card-all-windows")),

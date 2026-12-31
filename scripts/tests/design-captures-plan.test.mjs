@@ -411,6 +411,20 @@ test("the Deck MCP pictures use the engine scenes on both finishes and in both l
   assert.deepEqual([...scenario.outputs].sort(), ["manifest.json", "contact-sheet.html", ...files].sort());
 });
 
+test("the count card scenario names its own test, and every picture that test writes", () => {
+  const p = plan("Design-captures: 4164-te-count-cards", registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, false);
+  const [s] = p.scenarios;
+  const harness = fs.readFileSync(new URL(`../../${s.harnessFiles[0]}`, import.meta.url), "utf8");
+  const [type, method] = s.filter.split("/");
+  assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);
+  const cards = [...harness.matchAll(/^ {12}\("([a-z-]+)", \.engine\(/gm)].map((m) => m[1]);
+  assert.deepEqual(cards, ["count-only", "count-only-failed", "count-tightest", "count-used-up"]);
+  assert.deepEqual([...s.outputs].sort(), cards.flatMap((card) => ["silver", "black"].flatMap((finish) =>
+    ["en-US", "zh-CN"].map((locale) => `card-states-${card}-${finish}-${locale}.png`))).sort());
+});
+
 test("the widget state scenario names a test of its harness, and every picture that test writes", () => {
   const p = plan("Design-captures: 3051-te-widget-states", registry);
   assert.equal(p.error, undefined);
@@ -424,11 +438,11 @@ test("the widget state scenario names a test of its harness, and every picture t
   assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);
   // The scene names are read from the harness, so a scene added there without its pictures listed fails here.
   const widgets = [...harness.matchAll(/WidgetScene\(name: "([a-z-]+)"([^\n]*(?:\n {24}[^\n]*)?)/g)];
-  const cards = [...harness.matchAll(/^ {12}\("([a-z-]+)", \.(?:table|subs|engine)\(/gm), ...harness.matchAll(/SuppliedScene\(name: "([a-z-]+)"/g)].map((m) => m[1]);
+  const cards = [...harness.matchAll(/^ {12}\("([a-z-]+)", \.(?:table|subs)\(/gm), ...harness.matchAll(/SuppliedScene\(name: "([a-z-]+)"/g)].map((m) => m[1]);
   const emptyCards = widgets.filter((m) => m[2].includes("emptyCard: true")).map((m) => m[1]);
   // The card of an empty widget is named after its scene, like every other card.
   assert.equal(harness.split('"card-states-\\(scene.name)-\\(finish.name)-\\(locale).png"').length - 1, 3);
-  assert.deepEqual([widgets.length, cards.length, emptyCards.length], [11, 26, 6]);
+  assert.deepEqual([widgets.length, cards.length, emptyCards.length], [11, 22, 6]);
   const of = (first, ...lists) => lists.reduce((names, list) => names.flatMap((name) => list.map((part) => `${name}-${part}`)), [first]).map((name) => `${name}.png`);
   const finishes = ["silver", "black"], locales = ["en-US", "zh-CN"];
   assert.deepEqual([...s.outputs].sort(), [
