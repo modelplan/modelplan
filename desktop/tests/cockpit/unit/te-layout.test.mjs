@@ -34,6 +34,19 @@ test("D833 Deck and Glance expose the outer LCD cutouts as their canonical recta
   }
 });
 
+test("each Deck tier star clears the small display by at least 1.5 pt", () => {
+  const { deckPrint: { tierStarX, tierStarRadius, starEdge } } = readJSON(new URL("params/params.json", shared));
+  // The left tip is 72 degrees from vertical, with a round join extending half the stroke width.
+  const reach = tierStarRadius * Math.sin(2 * Math.PI / 5) + starEdge / 2;
+  for (const surface of decodeTELayout(document("deck")).surfaces) {
+    const opening = surface.parts.find(({ id }) => id === "lcd-model").rect;
+    for (const center of tierStarX) {
+      const gap = center - reach - (opening.x + opening.w);
+      assert.ok(gap >= 1.5, `${surface.id}: star at ${center} clears the opening by ${gap} pt`);
+    }
+  }
+});
+
 test("both Deck range layouts match the frozen measurements for all mapped hardware", () => {
   const { themes } = readJSON(new URL("params/params.json", shared));
   for (const [finish, parts] of Object.entries(themes)) {

@@ -127,7 +127,10 @@ extension G1SettingsJourneys {
         clock.advance(2_000) // the lamps of the keys have settled
         XCTAssertFalse(mount.metal.showsLaunchButton)
         var images: [[String: Any]] = []
-        if !reduced { images.append(try await picture("knob")) }
+        if !reduced {
+            XCTAssertEqual(mount.controls.recommendedTier, .m, "The resting knob must show a starred M in \(suffix)")
+            images.append(try await picture("knob"))
+        }
         try await press(models)
         try await chart("wireframe")
         try await g1Wait("the change to begin") { mount.metal.showsLaunchButton }
