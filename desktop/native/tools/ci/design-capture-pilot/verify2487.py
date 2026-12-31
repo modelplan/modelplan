@@ -64,12 +64,3 @@ if output.name == "2083-te-deck-light":
         places = {(output / f"deck-light-{place}-{finish}-en-US.png").read_bytes() for place in ("far-left", "far-right", "low")}
         if len(places) != 3:
             raise SystemExit(f"{finish}: the light did not move with the Deck")
-
-tiles = "\n".join(f'<figure><a href="{name}"><img src="{name}" alt="{name}"></a><figcaption>{name}</figcaption></figure>'
-                  for name in sorted(expected))
-(output / "contact-sheet.html").write_text(f"""<!doctype html>
-<html lang="en"><meta charset="utf-8"><title>TE edge cases for PR #{pr}</title>
-<style>body {{ margin: 2rem; font: 16px system-ui; color: #eee; background: #222; }}
-main {{ display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; }}
-figure {{ margin: 0; }} img {{ display: block; max-width: 100%; }} figcaption {{ padding: .5rem 0; }}</style>
-<h1>TE edge cases for PR #{pr}</h1><main>{tiles}</main></html>""", encoding="utf-8")
