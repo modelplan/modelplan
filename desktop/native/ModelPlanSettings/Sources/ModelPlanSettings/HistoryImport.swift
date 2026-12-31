@@ -56,7 +56,12 @@ import ModelPlanWire
 
     /// Only call from the owner's accepted-event fanout, on the main actor.
     public func receive(_ value: WireHistoryImportStatus) {
-        status = value; failed = false; actionFailure = nil
+        // A running poll cannot acknowledge a failed cancellation.
+        if value.phase != .running || actionFailure != HistoryImportText.cancelFailed {
+            actionFailure = nil
+        }
+        status = value
+        failed = actionFailed
         if value.phase == .running { schedulePoll() } else { poll?.cancel(); poll = nil }
         changed()
     }
@@ -99,7 +104,14 @@ import ModelPlanWire
     }
     public func cancel() async {
         guard isRunning else { return }
-        do { try await commands.cancel() } catch { actionDidFail(.init("Could not cancel the import.", "无法取消导入。")) }
+        if actionFailure == HistoryImportText.cancelFailed {
+            actionFailure = nil
+            failed = false
+            changed()
+        }
+        do { try await commands.cancel() } catch {
+            if isRunning { actionDidFail(HistoryImportText.cancelFailed) }
+        }
     }
     public func remove() async {
         guard canRemove else { return }
@@ -128,6 +140,7 @@ public enum HistoryImportText {
                                               "读取本机较早的 Claude Code 和 Codex 会话：只取时间、模型、档位和令牌数；显示项目名称时，另按天记下项目的文件夹名（不含完整路径）。不读提示词或回复，数据只留在本机。")
     public static let importButton = SettingsText("Import now", "立即导入")
     public static let cancelButton = SettingsText("Cancel", "取消")
+    public static let cancelFailed = SettingsText("Could not cancel the import.", "无法取消导入。")
     public static let removeButton = SettingsText("Remove imported history", "删除已导入的记录")
     public static let daysLabel = SettingsText("Days back", "往回导入几天")
     public static func dayChoice(_ days: Int) -> SettingsText { .init("\(days) days", "\(days) 天") }

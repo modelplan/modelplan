@@ -115,7 +115,7 @@ import ModelPlanTEShell
             updateNote = t("此版本不能自动更新", "This build cannot update itself")
             updateKeys = [key(t("检查更新", "Check for Updates"), label: t("检查更新", "Check for Updates"), enabled: false, action: #selector(checkForUpdates))]
         case .latest, .notChecked:
-            // Every start reports "not checked"; a saved check date still says that a check happened.
+            // On restart the updater retains the time of the attempt alone.
             updateNote = update == .latest ? t("已是最新", "Up to date") : checked.isEmpty ? t("尚未检查", "Not checked") : checked
             updateKeys = [key(t("检查更新", "Check for Updates"), label: t("检查更新", "Check for Updates"), action: #selector(checkForUpdates))]
         }

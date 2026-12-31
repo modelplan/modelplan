@@ -160,7 +160,15 @@ import ModelPlanWire
         model.receive(try status("running"))
         await model.cancel()
         XCTAssertEqual(HistoryImportText.line(model).english, "Could not cancel the import.")
+        model.receive(try status("running", done: 1, total: 2))
+        XCTAssertEqual(HistoryImportText.line(model), SettingsText("Could not cancel the import.", "无法取消导入。"))
+        commands.failStart = false
+        await model.cancel()
+        XCTAssertEqual(HistoryImportText.line(model), HistoryImportText.running(days: 30))
+        commands.failStart = true
+        await model.cancel()
         model.receive(try status("done", rows: 1))
+        XCTAssertFalse(model.actionFailed)
         await model.remove()
         XCTAssertEqual(HistoryImportText.line(model).english, "Could not remove imported history.")
     }

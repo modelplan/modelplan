@@ -51,6 +51,21 @@ private actor MemberRefreshTestClient: EngineClient {
 }
 
 @MainActor final class MemberRefreshProductionTests: XCTestCase {
+    func testDeckRefreshSummarizesDistinctSkipReasonsInBothLanguages() {
+        let batch = EngineDockMenuApplication.MemberRefreshBatch()
+        XCTAssertEqual(batch.result, SettingsText("No confirmed subscriptions to refresh", "没有可刷新的已确认订阅"))
+        batch.skipped(.hiddenOrUnavailable)
+        batch.skipped(.engineUnavailable)
+        batch.skipped(.deferred)
+        batch.skipped(.deferred)
+        XCTAssertEqual(batch.result, SettingsText("Hidden or unavailable · 2 more", "已隐藏或暂不可用 · 另有 2 个原因"))
+        let longest = EngineDockMenuApplication.MemberRefreshBatch()
+        longest.skipped(.engineUnavailable)
+        longest.skipped(.hiddenOrUnavailable)
+        longest.skipped(.changed)
+        XCTAssertEqual(longest.result, SettingsText("Subscription or engine unavailable · 2 more", "订阅或引擎暂不可用 · 另有 2 个原因"))
+    }
+
     func testNormalEntryLeavesAdapterUnavailableWithoutCapability() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("member-unsupported-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

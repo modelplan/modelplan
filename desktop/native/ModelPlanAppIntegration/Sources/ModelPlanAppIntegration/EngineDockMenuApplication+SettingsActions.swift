@@ -19,9 +19,7 @@ extension EngineDockMenuApplication {
         }
 
         var result: SettingsText {
-            if reasons.isEmpty { return TEDiagnosticsSection.DeckRefreshSkip.noMembers.message }
-            let messages = reasons.map(\.message)
-            return .init(messages.map(\.english).joined(separator: " · "), messages.map(\.chinese).joined(separator: " · "))
+            TEDiagnosticsSection.DeckRefreshSkip.summary(reasons)
         }
     }
 

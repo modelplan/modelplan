@@ -559,8 +559,8 @@ import ModelPlanWire
         await editor.reload()
         let today = try XCTUnwrap(Calendar.current.date(bySettingHour: 10, minute: 12, second: 0, of: Date()))
         let older = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -6, to: today))
-        for (language, todayNote, olderStart, never) in [(SettingsLanguage.chinese, "今天 10:12 试过", "上次尝试 ", "尚未检查"),
-                                                         (.english, "Tried today at 10:12", "Last tried ", "Not checked")] {
+        for (language, todayNote, olderStart, never) in [(SettingsLanguage.chinese, "今天 10:12 试过检查更新", "上次尝试检查更新 ", "尚未检查"),
+                                                         (.english, "Update check tried today at 10:12", "Update check last tried ", "Not checked")] {
             try await speak(editor, language)
             let day = DateFormatter()
             day.locale = Locale(identifier: language == .english ? "en_US_POSIX" : "zh_CN")

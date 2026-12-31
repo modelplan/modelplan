@@ -145,9 +145,17 @@ import ModelPlanWire
     enum DeckRefreshSkip {
         case noMembers, paused, hiddenOrUnavailable, inFlight, engineUnavailable, unavailable, deferred, changed, failed
 
+        static func summary(_ reasons: [Self]) -> SettingsText {
+            guard let first = reasons.first else { return noMembers.message }
+            let message = first.message
+            let others = reasons.count - 1
+            guard others > 0 else { return message }
+            return .init("\(message.english) · \(others) more", "\(message.chinese) · 另有 \(others) 个原因")
+        }
+
         var message: SettingsText {
             switch self {
-            case .noMembers: return .init("No stable subscriptions", "没有可刷新的已确认订阅")
+            case .noMembers: return .init("No confirmed subscriptions to refresh", "没有可刷新的已确认订阅")
             case .paused: return .init("Refresh paused", "刷新已暂停")
             case .hiddenOrUnavailable: return .init("Hidden or unavailable", "已隐藏或暂不可用")
             case .inFlight: return .init("Already refreshing", "正在刷新")
