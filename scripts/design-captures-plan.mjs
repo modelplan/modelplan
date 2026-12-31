@@ -23,11 +23,22 @@ export function readCaptures(input = fileURLToPath(new URL("../" + SCENE_DIR, im
   const root = fromFile ? join(dirname(input), basename(SCENE_DIR)) : input;
   const legacy = fromFile ? input : join(dirname(input), "design-capture-registry.json");
   const files = fs.existsSync(root) ? fs.readdirSync(root).filter(file => file.endsWith(".json")) : [];
+  if (!files.length) {
+    const registry = JSON.parse(fs.readFileSync(legacy, "utf8"));
+    const problems = registryProblems(registry);
+    if (problems.length) throw new Error(problems.join("; "));
+    return registry;
+  }
+  return captureRegistry(files, file => fs.readFileSync(join(root, file), "utf8"));
+}
+
+// The gate can read the same registry from a commit without checking out PR code.
+export function captureRegistry(files, read) {
   const scenarios = Object.create(null);
   const surfaces = SURFACES.map(path => ({ path, scenarios: [] }));
   let primary;
   for (const file of files.sort()) {
-    const { id, surfaces: paths, default: isDefault = false, ...scene } = JSON.parse(fs.readFileSync(join(root, file), "utf8"));
+    const { id, surfaces: paths, default: isDefault = false, ...scene } = JSON.parse(read(file));
     if (typeof id !== "string" || !ID.test(id)) throw new Error(`${file}: invalid scene id`);
     if (Object.hasOwn(scenarios, id)) throw new Error(`${file}: duplicate scene ${id}`);
     if (file !== id + ".json") throw new Error(`${file}: expected ${id}.json`);
@@ -42,8 +53,7 @@ export function readCaptures(input = fileURLToPath(new URL("../" + SCENE_DIR, im
     }
     scenarios[id] = scene;
   }
-  const registry = files.length ? { default: primary, scenarios, surfaces: surfaces.filter(s => s.scenarios.length) }
-    : JSON.parse(fs.readFileSync(legacy, "utf8"));
+  const registry = { default: primary, scenarios, surfaces: surfaces.filter(s => s.scenarios.length) };
   const problems = registryProblems(registry);
   if (problems.length) throw new Error(problems.join("; "));
   return registry;
