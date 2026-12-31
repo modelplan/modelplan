@@ -554,6 +554,36 @@ import ModelPlanWire
         }
     }
 
+    /// #3820: the saved record keeps the tool that listed each subscription, so a list without one removes its date right
+    /// after a reopen too: a saved date, a reopen, a list without the subscription, then the subscription back and failed.
+    /// A list that only leaves it unnamed keeps the date.
+    func testASubscriptionRemovedWhileTheAppWasClosedComesBackWithoutItsDate() async throws {
+        let id = "card-failed-must-act-no-reading"
+        for language in languages {
+            for removed in [false, true] {
+                let file = savedRecord()
+                let first = try await launch(id, language: language, seen: DockSeenSubscriptionsStore(url: file))
+                let read = try XCTUnwrap(cardDate(first.app))
+                let context = try XCTUnwrap(first.app.composition.store.snapshot.delivery)
+                await first.app.composition.store.consume(.clearPrivateViews(.init(revision: 2, reason: .stopped,
+                    previous: context, nextFloor: context.floor)))
+
+                let listed = try edited(first.rows, sequence: first.rows.sequence + 1) { _, account in
+                    if removed { account["subscriptionRef"] = "0000000000000002" }
+                    else { account.removeValue(forKey: "subscriptionRef") }
+                }
+                let reopened = try await launch(id, rows: listed, finished: nil, language: language, autoHide: false,
+                                                seen: DockSeenSubscriptionsStore(url: file))
+                _ = cardDate(reopened.app)
+                try await deliver(edited(first.rows, sequence: first.rows.sequence + 2) { _, account in
+                    account.removeValue(forKey: "observedAt")
+                }, to: reopened.app)
+                XCTAssertEqual(cardDate(reopened.app), removed ? nil : read,
+                               removed ? "removed while the app was closed" : "an unnamed account proves nothing")
+            }
+        }
+    }
+
     private func savedRecord() -> URL {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("last-read-" + UUID().uuidString + ".json")
         addTeardownBlock { try? FileManager.default.removeItem(at: file) }

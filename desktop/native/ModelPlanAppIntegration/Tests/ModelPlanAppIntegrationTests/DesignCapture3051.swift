@@ -1308,7 +1308,7 @@ extension DesignCapture3051 {
                 let cause = english ? lost.cause.en : lost.cause.zh
                 let date = english ? "last ok 12/18" : "上次成功 12/18"
                 try await withLostCard(lost, appearance: .day, language: language) { card, step in
-                    func drawn(_ id: String) -> String {
+                    @MainActor func drawn(_ id: String) -> String {
                         card.teLinesForChecks(id).map(\.text).joined().trimmingCharacters(in: .whitespaces)
                     }
                     let message = "\(lost.name) [\(language.rawValue)]\n\(drawn("te.conclusion"))\n\(drawn("lastOK"))\n\(drawn("te.basis"))"

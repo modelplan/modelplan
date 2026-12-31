@@ -222,8 +222,6 @@ public enum EngineDeadlineFacts {
     // subscriptions read on this Mac; without that record (previews, tests) only for as long as the app runs.
     private let unsavedReadDates = DockSeenSubscriptionsStore()
     private var readDates: DockSeenSubscriptionsStore { seenSubscriptions ?? unsavedReadDates }
-    /// The tool that last listed each subscription, in memory only: it is what shows that a subscription is gone.
-    private var readDateTools: [String: String] = [:]
     nonisolated static func reserveRose(_ readings: [(count: Int, at: Date)], confirmedAt: Date) -> Bool {
         guard let baseline = readings.last(where: { $0.at < confirmedAt }),
               let latest = readings.last(where: { $0.at >= confirmedAt }) else { return false }
@@ -315,7 +313,6 @@ public enum EngineDeadlineFacts {
         guard source.dockContent.status == .cleared else { return }
         // The saved dates go with their record (Forget, privacy clear); a quit or a lost engine clears the views only.
         unsavedReadDates.clear()
-        readDateTools = [:]
         liveMenus.scrubAll()
     }
     public let source: EngineDockMenuProvider
@@ -326,22 +323,24 @@ public enum EngineDeadlineFacts {
     /// engine takes a subscription it cannot read off the widget (G3-38), and lists one without a reading without naming
     /// it, so a subscription that is not named keeps its date. It loses it only when the rows show it is gone: its tool
     /// names a subscription for every account it lists and not this one, or the tool's consent is withdrawn. A new date
-    /// comes from a row on the widget only.
-    private func lastReadDates(_ value: DockContentSnapshot, now: Date) -> [String: Date] {
+    /// comes from a row on the widget only. The tool is saved with the date, so a list without the subscription removes it
+    /// right after a reopen too.
+    private func lastReadDates(_ value: DockContentSnapshot, now: Date) -> (dates: [String: Date], tools: [String: String]) {
         var dates = readDates.savedReads.filter { $0.value <= now }
-        var tools = Set<String>()
-        for row in value.dockRows + value.menuRows + value.settingsRows where tools.insert(row.id).inserted {
+        var tools = readDates.savedReadTools
+        var passed = Set<String>()
+        for row in value.dockRows + value.menuRows + value.settingsRows where passed.insert(row.id).inserted {
             let consented = row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired
             let named = row.accounts.compactMap(\.subscriptionRef)
             let allNamed = !named.isEmpty && named.count == row.accounts.count
-            for (ref, tool) in readDateTools where tool == row.id && (!consented || (allNamed && !named.contains(ref))) {
+            for (ref, tool) in tools where tool == row.id && (!consented || (allNamed && !named.contains(ref))) {
                 dates[ref] = nil
             }
             guard consented else { continue }
             let failedRow = row.state == .failed || row.state == .needsAction
             for account in row.accounts {
                 guard let ref = account.subscriptionRef else { continue }
-                readDateTools[ref] = row.id
+                tools[ref] = row.id
                 let hasReading = account.valueState == .current || account.valueState == .retained
                 let failureCode = account.lastFailure?.code.rawValue
                 if row.surfaces.contains(.dock), hasReading || failedRow || (failureCode != nil && failureCode != "ok"),
@@ -350,7 +349,7 @@ public enum EngineDeadlineFacts {
                 }
             }
         }
-        return dates
+        return (dates, tools)
     }
     public func makeContentAndDeadline(_ context: DockContentContext) -> EngineContentAndDeadline {
         project(context)
@@ -389,7 +388,7 @@ public enum EngineDeadlineFacts {
         var passSignals:[DockSubscriptionSignal] = []
         var passNewsKeys:[String] = []
         var passSeen:[(key:String,durable:Bool)] = []
-        let successfulReads = lastReadDates(value, now: context.now)
+        let (successfulReads, readTools) = lastReadDates(value, now: context.now)
         let wirePeaks=value.peaks
         for member in members {
             let row=member.row
@@ -771,7 +770,7 @@ public enum EngineDeadlineFacts {
                      menuStatusLines: lines.isEmpty ? [status] : lines, emptyText: status, signals:passSignals)
         seenSubscriptions?.record(passSeen)
         // Only a ready pass knows which subscriptions are still there; any other one keeps what is saved.
-        if value.status == .ready { readDates.keepLastReads(successfulReads) }
+        if value.status == .ready { readDates.keepLastReads(successfulReads, tools: readTools) }
         newsClock.tick(shown:passNewsKeys,present:isPresent(),at:context.now)
         onNewsTick?()
         verifiedWindows = passWindows; retainedWindows = passRetained; recomputeDeadline = passDeadline

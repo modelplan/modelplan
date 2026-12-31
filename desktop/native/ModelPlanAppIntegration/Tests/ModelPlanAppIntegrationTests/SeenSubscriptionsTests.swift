@@ -131,7 +131,7 @@ final class SeenSubscriptionsTests: XCTestCase {
         XCTAssertTrue(DockSeenSubscriptionsStore(url: url).ids.isEmpty)
     }
 
-    /// #3820: the record also keeps when a subscription was last read successfully, a date and nothing else, in the same
+    /// #3820: the record also keeps when a subscription was last read successfully and which tool listed it, in the same
     /// consent scope: it survives a restart, a subscription no longer delivered loses it, and Forget or another scope
     /// erases it.
     func testLastReadDatesLiveAndDieWithTheRecord() throws {
@@ -148,16 +148,20 @@ final class SeenSubscriptionsTests: XCTestCase {
         }
         let first = DockSeenSubscriptionsStore(url: url)
         first.adopt(scope)
-        first.keepLastReads([one: read, "alice@example.com": read])
+        first.keepLastReads([one: read, "alice@example.com": read],
+                            tools: [one: "codex", two: "codex", "alice@example.com": "codex"])
         XCTAssertNil(first.savedReads["alice@example.com"], "member keys only")
         let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         XCTAssertEqual((saved["lastReads"] as? [String: Any])?.keys.sorted(), [one])
         XCTAssertTrue((saved["lastReads"] as? [String: Any])?[one] is NSNumber, "the date and nothing else")
+        XCTAssertEqual(saved["lastReadTools"] as? [String: String], [one: "codex"], "the tool of each saved date only")
 
         let second = relaunched(scope)
         XCTAssertEqual(second.savedReads[one], read)
-        second.keepLastReads([two: read])
+        XCTAssertEqual(second.savedReadTools, [one: "codex"], "the tool is known right after a reopen")
+        second.keepLastReads([two: read], tools: [two: "cursor"])
         XCTAssertNil(relaunched(scope).savedReads[one], "removed: gone from disk")
+        XCTAssertEqual(relaunched(scope).savedReadTools, [two: "cursor"])
         XCTAssertEqual(relaunched(scope).savedReads[two], read)
 
         XCTAssertNil(relaunched(DockSeenScope(storeEpoch: "epoch-a", generation: 4)).savedReads[two], "Forget while closed")
