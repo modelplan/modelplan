@@ -20,7 +20,7 @@ export function createUsagePage(): TEPage {
     id: 'usage',
     drawsHistory: true,
     render(c, v) {
-      const usage = pagesFor(v.model).usage(v, c.detected);
+      const usage = pagesFor(v.model).usage(v, c.detected, { shortTime: c.shortTime, since: c.since });
       if (usage.offerHistory) return { top: '', lower: historyConsentHTML(usage.locale), labels: '',
         heading: pageHeading(c, v), showsFailed: true, offersHistory: true };
       const view = renderUsage(usage, row => rowBrand(c, row), bar,

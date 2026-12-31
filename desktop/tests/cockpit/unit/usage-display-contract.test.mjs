@@ -10,6 +10,8 @@ import { renderWhere } from '../../../cockpit/.tmp/compiled/src/skins/te/where.j
 import { deckModel } from '../../../cockpit/.tmp/compiled/src/deck-model.js';
 import { createUsagePage } from '../../../cockpit/.tmp/compiled/src/skins/te/pages/usage.js';
 import { createWherePage } from '../../../cockpit/.tmp/compiled/src/skins/te/pages/where.js';
+import { observe } from '../../../cockpit/.tmp/compiled/src/skins/te/page.js';
+import { escapeHTML } from '../../../cockpit/.tmp/compiled/src/skins/te/label.js';
 
 function sample() {
   const data = capture();
@@ -34,6 +36,31 @@ function sample() {
 }
 
 const blank = () => '';
+
+test('Usage All uses the same clock and elapsed text as Quota for stale and failed readings', () => {
+  const { data, member, day } = sample();
+  const now = new Date(day).setHours(12, 0, 0, 0);
+  const appearance = { locale: 'en', showProjectNames: false };
+  const c = { appearance, screenPage: 1, detected: [], local: name => name.en,
+    shortTime: () => 'clock-07:15', since: minutes => 'elapsed-' + minutes };
+  for (const [minutes, failed] of [[23, false], [285, false], [15, true]]) {
+    const row = { ...member, stale: true, failed, observed: now - minutes * 60_000 };
+    const v = { model: deckModel(data, now), now, range: 'today', rows: [row], visible: [row], models: [], appearance };
+    const expected = observe(c, row, now, true);
+    const { top } = createUsagePage().render(c, v);
+    assert.ok(top.includes(escapeHTML(expected)), expected);
+  }
+});
+
+test('Usage All names an unassigned record by source ID beside a tool-wide count of the same source', () => {
+  const { data, member, day } = sample();
+  const source = member.row.id;
+  data.history.localCounts = [{ source, subscriptionRef: null, availability: 'ok',
+    today: { measure: 'reader-total', tokens: 850, models: [] } }];
+  const view = projectUsage(data, [member], [member], undefined, [], day, day, 'today', 'en');
+  assert.equal(view.entries.find(entry => entry.kind === 'local').name, member.row.name.en);
+  assert.equal(view.unboundRows[0].name, source);
+});
 
 test('Usage separates visible, hidden and unbound history and carries the pre-cap counts into the page', () => {
   const { data, member, day } = sample();

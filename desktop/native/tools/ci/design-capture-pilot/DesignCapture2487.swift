@@ -81,6 +81,7 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture2487Where() async throws { try await edgeCaptures("where") }
     func testHostedDesignCaptureWhereUnassigned() async throws { try await edgeCaptures("where-unassigned") }
     func testHostedDesignCapture2487Usage() async throws { try await edgeCaptures("usage") }
+    func testHostedDesignCaptureUsageKeptReadings() async throws { try await edgeCaptures("te-usage-kept-readings") }
     func testHostedDesignCapture3720UsageAll() async throws { try await edgeCaptures("usage-all-no-total") }
     func testHostedDesignCapture2487Settings() async throws { try await edgeCaptures("settings") }
     func testHostedDesignCapture2487Alerts() async throws { try await edgeCaptures("alerts") }
@@ -163,6 +164,10 @@ extension G1SettingsJourneys {
                         } catch {
                             XCTFail("\(name)-\(suffix).png: \(error)")
                         }
+                    }
+                } else if area == "te-usage-kept-readings" {
+                    for variant in ["usage-kept", "usage-unbound-name"] {
+                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
                 } else if area == "usage-all-no-total" {
                     for variant in ["usage-all-today", "usage-all-7d-record-inside-range", "usage-all-30d-record-before-range"] {
@@ -742,7 +747,8 @@ extension G1SettingsJourneys {
     func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool,
                   given: WireRowsSnapshot? = nil) async throws -> [[String: Any]] {
         let dateReset = area.hasPrefix("date-reset-")
-        let now = dateReset ? try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 10))) : Date()
+        let fixedClock = dateReset || area == "usage-kept" || area == "usage-unbound-name"
+        let now = fixedClock ? try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 10))) : Date()
         // The fixture uses the ISO date. Local noon keeps its counted day stable across midnight.
         let localNoon = Calendar.current.startOfDay(for: now).addingTimeInterval(43200)
         let clock = ISO8601DateFormatter().string(from: area == "unsubscribed-counts" ? localNoon : now)
@@ -794,7 +800,7 @@ extension G1SettingsJourneys {
             page.verificationIgnoreDesktopOcclusion = true
             page.verificationApplicationActive = { true }
             #if MODELPLAN_TEST_ONLY_SPI
-            if dateReset {
+            if fixedClock {
                 // The Deck allows one navigation. Install the clock before the first document loads.
                 let milliseconds = UInt64(now.timeIntervalSince1970 * 1000)
                 page.verificationNoWindowClock = { milliseconds }
@@ -1157,6 +1163,14 @@ extension G1SettingsJourneys {
             if name.hasPrefix("mcp-single") {
                 try await press("key-sub-1")
                 try await waitDOM("[...document.querySelectorAll('.te-window-row [role=rowheader]')].some(el => el.textContent.includes('MCP'))")
+                if name == "mcp-single-percentage" {
+                    // A count inherited from the shared fixture also contains "MCP".
+                    try await waitDOM("""
+                    [...document.querySelectorAll('.te-window-row')].some(row =>
+                      row.querySelector('[role=rowheader] b')?.textContent.trim() === 'MCP' &&
+                      row.querySelector('[role=cell]')?.textContent.includes('%'))
+                    """)
+                }
             } else {
                 try await waitDOM("!!document.querySelector('[data-role=te-screen] [data-role=quota-value]')")
             }
@@ -1181,6 +1195,19 @@ extension G1SettingsJourneys {
             let omittedNotice = locale == "en-US" ? "More not listed" : "还有会话未列出"
             try await waitDOM("document.querySelector('[data-role=te-where-sessions] .te-muted')?.textContent.includes('\(omittedNotice)')")
             images.append(try await image("where-other-sessions"))
+        case "usage-kept", "usage-unbound-name":
+            if area == "usage-kept" {
+                try await waitDOM("document.querySelectorAll('.te-quota-home-row').length === 4")
+                images.append(try await image("quota-kept", scale: 2))
+            }
+            try await press("key-page-usage")
+            try await waitDOM("document.querySelectorAll('.te-local-caption').length === 1")
+            if area == "usage-kept" {
+                try await waitDOM("document.querySelectorAll('.te-usage-row.stale').length === 3")
+            } else {
+                try await waitDOM("!!document.querySelector('[data-role=te-usage-unbound]')")
+            }
+            images.append(try await image(area, scale: 2))
         case "usage-all-today", "usage-all-7d-record-inside-range", "usage-all-30d-record-before-range":
             let range: CockpitRange = area == "usage-all-today" ? .today : area == "usage-all-7d-record-inside-range" ? .sevenDays : .thirtyDays
             try await press("key-page-usage")
@@ -1196,6 +1223,24 @@ extension G1SettingsJourneys {
             try await press("key-page-usage")
             try await waitDOM("document.querySelector('[data-role=te-usage-rows]')?.textContent.includes('Aurora Frontier Research Preview Extended 2026')")
             images.append(try await image(first))
+            fixture = try edgeData("usage-unlisted-effort", clock: clock)
+            coordinator.refresh()
+            let detail = locale == "en-US" ? "H · Unlisted" : "H · 未收录"
+            try await waitDOM("""
+            (() => {
+              const rows = Array.from(document.querySelectorAll('[data-role=te-usage-rows] .te-usage-row'));
+              return ['Nova', 'Aurora Frontier Research Preview Extended 2026'].every((title, index) => {
+                const row = rows.find(row => row.querySelector('.te-name')?.textContent === title);
+                const name = row?.querySelector('.te-name');
+                const marker = row?.querySelector('.te-unlisted');
+                const tokens = row?.querySelector('.te-value');
+                return marker?.textContent === '\(detail)' && tokens &&
+                  (name.scrollWidth > name.clientWidth) === (index === 1) &&
+                  marker.scrollWidth <= marker.clientWidth && marker.getBoundingClientRect().right <= tokens.getBoundingClientRect().left;
+              });
+            })()
+            """)
+            images.append(try await image("usage-unlisted-effort"))
         case "refill", "refill-long-name":
             try await press("key-sub-1")
             try await waitDOM("document.querySelector('[data-remaining=\"7\"] .te-bar .lit') !== null")
@@ -1439,6 +1484,34 @@ extension G1SettingsJourneys {
             try await waitDOM("Array.from(document.querySelectorAll('[data-act^=\"extra:\"] .te-unlisted')).length === 1")
             images.append(try await image("deck-models-unlisted-more"))
             try await press("key-model-more")
+            fixture = try edgeData("models-key-break", clock: clock)
+            coordinator.refresh()
+            try await waitDOM("document.querySelector('[data-role=te-model-key][data-act=model2]')?.title === 'Aurora Frontier Research Preview Extended 2026'")
+            try await press("key-model-3")
+            let unlistedMarker = locale == "en-US" ? "· Unlisted" : "· 未收录"
+            try await waitDOM("""
+            (() => {
+              const dot = document.querySelector('.te-dot');
+              const caption = dot?.querySelector('text.name');
+              return caption?.textContent.endsWith('…') && caption.getComputedTextLength() <= 58 &&
+                dot.querySelector('text.note')?.textContent === '\(unlistedMarker)' && !dot.querySelector('circle.on');
+            })()
+            """)
+            images.append(try await image("deck-models-unlisted-long"))
+            try await press("key-model-2")
+            try await waitDOM("""
+            (() => {
+              const keys = document.querySelectorAll('[data-role=te-model-key]');
+              return keys[1]?.getAttribute('aria-pressed') === 'true' &&
+                [['GLM-5.3-Flash', 'GLM-5.3', 'Flash', ''], ['Nova 4 Max', 'Nova', '4 Max', 'H']].every(([title, ...words], index) => {
+                  const parts = keys[index].querySelectorAll('.te-model-window > span:first-child, .te-model-bottom > *');
+                  return keys[index].title === title && parts.length === 3 && words.every((word, i) =>
+                    parts[i].textContent === word && parts[i].scrollWidth <= parts[i].clientWidth) &&
+                    parts[1].getBoundingClientRect().right <= parts[2].getBoundingClientRect().left;
+                });
+            })()
+            """)
+            images.append(try await image("deck-models-key-break"))
             fixture = try edgeData("models-provisional", clock: clock)
             coordinator.refresh()
             try await waitDOM("document.querySelector('[data-role=te-model-key][title=\"Model 1\"]') !== null")

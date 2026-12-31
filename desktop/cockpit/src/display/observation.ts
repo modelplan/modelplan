@@ -4,6 +4,7 @@ import { keptAfterFailure } from './events.js';
 import type { QuotaRow } from './quota.js';
 
 type Locale = keyof typeof teCopy;
+export type ObservationFormat = { shortTime: (at: number) => string; since: (minutes: number) => string };
 
 /** Calendar days, not 24 hours. */
 function daysBefore(observed: number, now: number): number {
@@ -24,7 +25,7 @@ export function readTime(locale: Locale, observed: number, now: number, shortTim
 }
 
 export function observation(locale: Locale, row: QuotaRow, now: number, narrow = false,
-    format?: { shortTime: (at: number) => string; since: (minutes: number) => string }): string {
+    format?: ObservationFormat): string {
   const words = teCopy[locale];
   const time = () => readTime(locale, row.observed, now, format?.shortTime);
   if (!Number.isFinite(row.observed)) return row.failed ? words.cannotRead : '';

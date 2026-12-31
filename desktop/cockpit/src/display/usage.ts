@@ -29,6 +29,7 @@ type UsageLine = {
   stale: boolean;
   published: boolean;
   unlisted: boolean;
+  observedEffort?: string | null;
   effort?: { current: string | null; recommended: boolean };
   value?: UsageCount;
   unit: string;
@@ -311,7 +312,7 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
     if (entry.trend?.length === trendSize) entry.trend.forEach((tokens, index) => recordTrend(entry.model, index, tokens));
   }
   const names = publishedModelLookup(data?.details);
-  const unlisted = new Map<string, string>();
+  const unlisted = new Map<string, { name: string; effort?: string | null }>();
   const ranking = selected && bindings.members.has(selected.id) ?
     usage?.subscriptionProjects?.find(scope => scope.subscriptionRef === selected.id) : undefined;
   if (selected && usage?.bindings) for (const entry of ranking?.models ?? []) {
@@ -319,7 +320,7 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
     const observed = names.has(entry.model) ? undefined : observedModelName(null, entry.modelDisplay);
     if (observed?.kind === 'unlisted') {
       const id = 'unlisted:' + observed.name;
-      unlisted.set(id, observed.name);
+      unlisted.set(id, { name: observed.name, effort: entry.effort ?? unlisted.get(id)?.effort });
       models.set(id, { ...zero(), tokens: entry.tokens + (models.get(id)?.tokens ?? 0) });
       continue;
     }
@@ -474,6 +475,7 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
       stale: row.stale, current: currentReading(row, retained), value, share,
       unit: bindingRows && model ? 'total' : usageUnit, trend: complete ? trend : undefined,
       published: !!model && names.has(model), unlisted: !!model && unlisted.has(model),
+      observedEffort: model ? unlisted.get(model)?.effort : undefined,
       effort: model ? efforts.get(model) : undefined,
       missing: value ? undefined : { text: blocked ? words.waiting : missing?.short ?? words.noRecord, title: missing?.title, sourceTitle },
     });
@@ -490,7 +492,7 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
   if (selected) {
     for (const [id, value] of single) {
       const share = !listsLocal && !bindingOutput && total.tokens > 0 ? Math.min(100, 100 * value.tokens / total.tokens) : null;
-      reading(selected, selected.id + ':' + id, names.get(id)?.name ?? unlisted.get(id) ?? id, value, share, id);
+      reading(selected, selected.id + ':' + id, names.get(id)?.name ?? unlisted.get(id)?.name ?? id, value, share, id);
     }
     for (const entry of localEntries) {
       const { source, window } = entry;
@@ -522,7 +524,7 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
   const emptyPage = unsubscribed && !entries.length && !unboundBySource.size ?
     (range === 'today' ? words.noToday : words.noFigures) : undefined;
   const unboundRows = selected ? [] : [...unboundBySource].map(([source, value]) => ({
-    source, value, name: sourceNames.get(source) ?? source, current: !retained,
+    source, value, name: unsubscribed ? sourceNames.get(source) ?? source : source, current: !retained,
   }));
   const showChart = hasTotals || split;
   const emptyChart = single.length ? words.noTimeBreakdown : uncounted.notice ? words.historyNotCounted :

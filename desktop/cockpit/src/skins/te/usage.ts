@@ -56,7 +56,8 @@ export function renderUsage(view: UsagePageModel, brand: RowLabel, shareBar: (va
     const marker = entry.unlisted ? teWhereWords[locale].unlistedModel : '';
     const title = marker ? unlistedNameHTML(name, marker, 'b') :
       entry.published ? modelNameHTML(name, modelNames, 'b') : nameHTML(name, 'b');
-    const detail = marker ? unlistedHTML(marker, effort && effort.current ? effortMark(effort.current) : '') : selected ? effort && effort.current ?
+    const observedEffort = entry.observedEffort;
+    const detail = marker ? unlistedHTML(marker, observedEffort ? effortMark(observedEffort) : '') : selected ? effort && effort.current ?
       `<small data-role="te-usage-effort">${effort.recommended ? '<i class="star">★</i>' : ''}${html(effortMark(effort.current))}</small>` : '' :
       nameHTML(entry.detail ?? '', 'small');
     const link = leadRow(key, member, modelID);

@@ -11,6 +11,7 @@ import { projectModelsPage, type ChartOptions } from './models-page.js';
 import type { ModelKey } from './models.js';
 import type { QuotaRow } from './quota.js';
 import { countedDay, projectUsage, sameLocalDay } from './usage.js';
+import { observation, type ObservationFormat } from './observation.js';
 import { historyConsentPending, historyWaiting, localCountUnit, localCountWindows, providerHistoryNotice, usageNumber } from './usage-data.js';
 import { teUsageWords } from '../strings/te/usage.js';
 import { projectWhere } from './where.js';
@@ -55,8 +56,10 @@ export function displayPages(data?: WireCockpitData) {
     }),
     homeUsage: (rows: readonly QuotaRow[], range: CockpitRange, now: number, locale: Appearance['locale'],
       currentDay: boolean, countedAt: number) => projectHomeUsage(data, rows, range, now, locale, currentDay, countedAt),
-    usage: (v: DisplayContext, detected: Detection) => projectUsage(data, v.selected ? [v.selected] : v.rows, v.visible,
-      v.selected, v.models, v.now, deliveredAt, v.range, v.appearance.locale, detected),
+    usage: (v: DisplayContext, detected: Detection, format?: ObservationFormat) =>
+      projectUsage(data, v.selected ? [v.selected] : v.rows, v.visible,
+        v.selected, v.models, v.now, deliveredAt, v.range, v.appearance.locale, detected,
+        row => observation(v.appearance.locale, row, v.now, true, format)),
     where: (v: DisplayContext, detected: Detection) => projectWhere(data, v.rows, v.visible, v.selected, v.range,
       v.appearance, v.now, deliveredAt, detected, new Set(v.models.map(entry => entry.model.id))),
     chart(v: DisplayContext, range: CockpitRange, detected: Detection, options: ChartOptions = {}) {

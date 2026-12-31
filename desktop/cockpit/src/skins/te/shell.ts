@@ -3,16 +3,14 @@ import type { CockpitView, ShellState } from '../../bridge.js';
 import type { CockpitActions, DeckModel } from '../../deck-model.js';
 import { forgetSeenSubscriptions, setHiddenMembers, setMemberOrder, setSeenSubscriptions } from '../../members.js';
 import { newsClock, newsMark, renderedMarks } from '../../news-clock.js';
-import { INITIAL_RANGE } from '../../range.js';
 import { buildControls } from './controls.js';
 import { mountHardware, type HardwarePort } from './hardware.js';
-import { act, closeAlerts, dropAlerts, inputOwner, releaseKey, reportAlerts, wireInput, wireKeyPress } from './input.js';
+import { act, applyShellSelection, closeAlerts, dropAlerts, inputOwner, openHostDisclosure, releaseKey, reportAlerts, wireInput, wireKeyPress } from './input.js';
 import { createPages } from './pages/registry.js';
 import { moveForm, refresh } from './screen.js';
 import { after, createTE, focusElement } from './state.js';
-import { endFailedPreview, keepTape, pickRange, resetTape, restoreTapeReading, wireTape } from './tape-input.js';
+import { endFailedPreview, keepTape, resetTape, restoreTapeReading, wireTape } from './tape-input.js';
 import { mountTETour } from './tour.js';
-import { pendingTools } from './overlays/consent.js';
 
 /** #2119: how long after an open the readings still decide an automatic model choice. */
 const ENTRY_MS = 3000;
@@ -140,33 +138,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
       configure(value, threshold, used, all, order, hidden, caution);
     },
     shell(value: ShellState) {
-      const nextRange = value.range ?? INITIAL_RANGE;
-      const revision = value.scopeRevision ?? 0;
-      if (revision !== c.hostScopeRevision || value.scope !== c.hostScope) c.glanceOffset = value.glanceOffset;
-      const reviewsConsent = c.scope.startsWith('consent:');
-      const nextScope = (!reviewsConsent || value.scope !== c.hostScope || revision !== c.hostScopeRevision) ? value.scope : c.scope;
-      if (c.root.dataset.tourStep === undefined) {
-        if (nextScope !== c.scope) c.gap = null;
-        // A range the tape widened for its preview is not the host's: only a new choice there replaces it (D875).
-        // Nor is the 30 days a page of monthly quotas stands on (#2607).
-        const chosen = nextRange !== (c.monthRange?.home ?? c.tapeHome ?? c.range);
-        // #4225: a press on a quota opens Quota, whatever page was open last. The press is a new selection that names a
-        // subscription, or Glance's "+N" with the first one it left out; the other opens keep the page.
-        const toQuota = revision !== c.hostScopeRevision && (value.scope !== 'all' || value.glanceOffset !== undefined) &&
-          (c.screenPage !== 0 || c.alerts);
-        if (nextScope !== c.scope || chosen || toQuota) {
-          c.navigation = undefined;
-          resetDial();
-          c.preview = null;
-        }
-        if (toQuota) {
-          c.pages.models.onLeave(); c.screenPage = 0; closeAlerts(c); c.more = false;
-          resetTape(c); c.clearModelComparison?.();
-        }
-        if (chosen) pickRange(c, nextRange);
-        c.scope = nextScope;
-      }
-      c.hostScope = value.scope; c.hostScopeRevision = revision;
+      applyShellSelection(c, value, resetDial);
       c.engineBusy = value.busy === true;
       c.userRead = value.refreshing === true;
       updateReadingIndicator();
@@ -225,14 +197,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
     endFailedPreview(at) { endFailedPreview(c, at); },
     // #1756: a consent disclosure the host hands to the Deck opens this tool's disclosure here, over whatever page or subscription was shown.
     consentReview(tool: string) {
-      const currentOwner = inputOwner(c);
-      if (currentOwner === 'help' || currentOwner === 'tour' || !pendingTools(c).some(entry => entry.id === tool)) return;
-      if (c.screenPage !== 0) { c.pages.models.onLeave(); c.screenPage = 0; }
-      c.scope = 'consent:' + tool;
-      c.navigation = undefined;
-      resetDial();
-      resetTape(c); c.preview = null; c.more = false; closeAlerts(c); c.modelID = ''; c.clearModelComparison?.(); c.gap = null;
-      c.refresh();
+      openHostDisclosure(c, tool, resetDial);
     },
     tick(now, reason) {
       if (reason === 'wake') c.wokeAt = performance.now();
