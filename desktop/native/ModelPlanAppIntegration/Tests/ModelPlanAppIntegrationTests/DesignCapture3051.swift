@@ -225,7 +225,7 @@ struct WidgetTableRow: Decodable {
             }
         }
         // The lamp and the strip have their own capture runs. A picture of a tile is not a picture of its spoken label.
-        pictured.formUnion(["widget-one", "key-unread", "strip-rest", "strip-hover", "strip-keyboard-focus", "strip-label", "strip-refill"])
+        pictured.formUnion(["widget-one", "key-unread", "strip-rest", "strip-hover", "strip-keyboard-focus", "strip-label"])
         let withoutPicture: Set<String> = [
             "tile-current-l", "tile-run-out", "tile-failed-nothing-to-show", "tile-prepaid",
             "tile-announced-reset", "tile-refill", "tile-running", "tile-orange-line",
@@ -236,6 +236,7 @@ struct WidgetTableRow: Decodable {
             "strip-run-out", "strip-used-up", "strip-failed", "strip-old", "strip-unread",
             "a11y-cell", "a11y-cell-states", "a11y-key-and-add",
         ]
+        pictured.insert("strip-refill")
         XCTAssertEqual(Set(try WidgetTableRow.table().map(\.id)).subtracting(pictured), withoutPicture)
     }
 
