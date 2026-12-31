@@ -475,7 +475,7 @@ test('#4122 Shanghai: the local day stays on a cached strip until the exclusive 
   assert.ok(mark.at>=now);
   const next=quotaEvents({model:{tape}},[lane],now).ordered.find(x=>x.kind==='announced');
   assert.equal(next.at,mark.at);
-  assert.equal(tapeEventTime('en',next.at,now,false,next.dateOnly).text,'Wed');
+  assert.equal(tapeEventTime('en',next.at,now,false,next.dateOnly).text,startOfDay(now)===day?'today':'Wed');
  };
  const tape=tapeInputs(data);
  for(const now of [local(2026,12,29,12),day,day+HOUR,end-1])check(now,null,tape);

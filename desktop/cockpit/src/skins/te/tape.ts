@@ -27,7 +27,8 @@ export function tapeEventTime(locale: 'en' | 'zh-CN', at: number, now: number, e
   const clock = date.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const days = dayOffset(now, at);
   if (days === 0 && !dateOnly) return { text: clock, dated: false };
-  const day = Math.abs(days) <= 6 ? date.toLocaleDateString(locale, { weekday }) :
+  // #4288: a date of today is not named by its weekday, which the seventh day ahead bears too.
+  const day = days === 0 ? teCopy[locale].today : Math.abs(days) <= 6 ? date.toLocaleDateString(locale, { weekday }) :
     teEventMonthDay[locale](date);
   // #2702: a date-only announcement has a day and no clock (its midnight is only a place on the band).
   if (dateOnly) return { text: day, dated: true };

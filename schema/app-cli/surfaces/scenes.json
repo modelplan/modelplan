@@ -39739,8 +39739,8 @@
             }
           },
           "sentence": {
-            "en": "Codex announced reset Tue",
-            "zh": "Codex 官方公告 周二 重置"
+            "en": "Codex announced reset today",
+            "zh": "Codex 官方公告 今天 重置"
           },
           "note": {
             "en": "(unconfirmed)",
@@ -39753,8 +39753,8 @@
               "zh": "Codex"
             },
             "rest": {
-              "en": " announced reset Tue",
-              "zh": " 官方公告 周二 重置"
+              "en": " announced reset today",
+              "zh": " 官方公告 今天 重置"
             },
             "mark": "none",
             "spoken": {
@@ -40227,8 +40227,8 @@
                   "zh": ""
                 },
                 "resetEvent": {
-                  "en": "announced reset Tue (unconfirmed)",
-                  "zh": "官宣 二 重置（待确认）"
+                  "en": "announced reset today (unconfirmed)",
+                  "zh": "官宣 今天 重置（待确认）"
                 }
               },
               "speech": {

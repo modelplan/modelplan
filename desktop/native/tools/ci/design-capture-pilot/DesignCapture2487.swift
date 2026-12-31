@@ -895,7 +895,7 @@ extension G1SettingsJourneys {
                 check('mark lane', lane);
                 const heading = document.querySelector('.te-quota-conclusion');
                 const announced = heading?.querySelector('[data-announced]');
-                const expected = '\(locale == "en-US" ? "announced reset Wed (unconfirmed)" : "官方公告 周三 重置（待确认）")';
+                const expected = '\(locale == "en-US" ? "announced reset today (unconfirmed)" : "官方公告 今天 重置（待确认）")';
                 check('announced text: ' + announced?.textContent, announced?.textContent === expected);
                 check('lane name in heading', label && heading?.textContent.includes(label.textContent.trim()));
                 check('heading width ' + heading?.scrollWidth + '/' + heading?.clientWidth,
@@ -1074,10 +1074,12 @@ extension G1SettingsJourneys {
             case "option-rejected-kept": action = "retry"
             default: action = area.hasSuffix("-no-updater") ? "subscriptions" : "update"
             }
+            // #4288: without an updater the step that names it is not drawn.
+            let stepShown = !area.hasSuffix("-no-updater")
             try await waitDOM("""
                 (() => {
                     const panel = document.querySelector('.te-lower');
-                    if (!panel?.querySelector('h2') || !panel.querySelector('p') || panel.querySelector('.te-badge, .te-muted')) return false;
+                    if (!panel?.querySelector('h2') || !!panel.querySelector('p') !== \(stepShown) || panel.querySelector('.te-badge, .te-muted')) return false;
                     const buttons = panel.querySelectorAll('button');
                     if ('\(action)' === 'retry' && buttons[0]?.textContent !== '\(locale == "en-US" ? "Retry now" : "现在重试")') return false;
                     return '\(action)' ? buttons.length === 1 && buttons[0].dataset.act === '\(action)' : buttons.length === 0;

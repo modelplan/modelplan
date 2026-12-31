@@ -18,7 +18,8 @@ function failureControls(selected: QuotaRow, code: string, kind: QuotaRow['row']
   const update = recovery === 'update_cli' || (!recovery && code === 'update_required');
   const asks = kind === 'user_must_act' || (!kind && selected.failed) ||
     (!kept && (update || (kind === 'not_applicable' && (selected.row.state === 'needs_action' || recovery === 'none'))));
-  if (update) return { asks, action: canUpdate ? 'update' : 'subscriptions' };
+  // #4288: without an updater no button on screen does what an update step says, so the step goes with the button.
+  if (update) return canUpdate ? { asks, action: 'update' } : { asks, action: 'subscriptions', stepOff: true };
   // A local tool update still needs a refresh to replace the kept reading.
   if (kept && code === 'option_rejected') return { asks, action: 'retry' };
   if (recovery === 'none' || kind === 'reading') return { asks, action: undefined };
@@ -67,7 +68,7 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
   const recovery = failure?.action ?? (sameCause ? selected.row.nextStep?.action : undefined);
   // #2592: only where the page draws kept numbers: a window's, or the wallet balance (#3289).
   const kept = !!selected.display.balance || selected.windows.some(window => window.remaining !== null);
-  const { asks, action } = failureControls(selected, code, kind, recovery, !!c.appearance.teCanUpdate, kept);
+  const { asks, action, stepOff } = failureControls(selected, code, kind, recovery, !!c.appearance.teCanUpdate, kept);
   const heading = format && reason ? '<h2 class="te-update-cause">' : '<h2>';
   const step = failure?.nextStep ?? (sameCause ? selected.row.nextStep?.text : undefined);
   const guidance = step ? html(c.local(step)) : '';
@@ -78,7 +79,7 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
   const note = kept && !quiet ? words.greyedUntilRead : '';
   // D943 specifies the explanation for expired numbers even when the engine supplies a provider step.
   const expired = !kept && signIn;
-  const hint = expired ? words.expiredUntilSignIn : stepHint;
+  const hint = expired ? words.expiredUntilSignIn : stepOff ? '' : stepHint;
   const mark = asks ? '<span class="te-badge">?</span> ' : '';
   const title = asks || format || code === 'unsupported_client' ? `<span class="te-cause-text">${label}</span>` : label;
   const button = action === 'subscriptions' ? subscriptions : action === 'permission' ? words.openSystemSettings :

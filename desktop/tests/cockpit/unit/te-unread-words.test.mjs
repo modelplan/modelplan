@@ -227,6 +227,24 @@ test('a retained account keeps its own class and uses only the matching recovery
  assert.doesNotMatch(body,/data-act="retry"/);
 });
 
+test('#4288 the step under a cause names the updater only beside its button',()=>{
+ for(const [id,code] of [['codex','parse_error'],['kiro','schema_changed']])for(const locale of locales){
+  const seen=scene('old reading, network'),row=seen.data.projection.rows[0],cause=causeWords(id,code);
+  row.id=id;
+  row.reason={code:'stale_reading',class:'reading'};
+  Object.assign(row.accounts[0].lastFailure,{code,...cause});
+  const rows=quotaRows(seen.data,now,true),step=cause.nextStep[locale==='en'?'en':'zh'];
+  const withUpdater=page({...seen,rows},locale,{selected:rows[0],teCanUpdate:true}).lower;
+  assert.ok(withUpdater.includes('<p>'+step+'</p>'),withUpdater);
+  assert.match(withUpdater,/data-act="update"/);
+  const without=page({...seen,rows},locale,{selected:rows[0]}).lower;
+  assert.ok(!without.includes(step),without);
+  assert.doesNotMatch(without,/<p[ >]/);
+  assert.match(without,/data-act="subscriptions"/);
+  assert.equal((without.match(/<button/g)??[]).length,1);
+ }
+});
+
 test('a code-only retained failure keeps Retry and never borrows the stale row’s step',()=>{
  const seen=scene('old reading, timeout'),row=seen.data.projection.rows[0];
  row.reason={code:'stale_reading',text:{en:'Stale row',zh:'旧数据'}};

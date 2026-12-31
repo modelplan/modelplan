@@ -353,24 +353,31 @@ for (const locale of ['en', 'zh-CN']) {
     row.accounts[0].lastFailure.action = 'update_cli';
     row.nextStep = { action: 'update_cli', text: { en: 'Update ModelPlan', zh: '更新 ModelPlan' } };
     await page.setViewportSize({ width: 580, height: 528 });
-    await openDeck(page, what, locale, { expect });
+    const { receive, settings } = await openDeck(page, what, locale, { expect });
     const deck = page.locator('[data-role=te-deck]');
     await deck.locator('.te-quota-home-row').filter({ hasText: 'Kiro' }).click();
     const lower = deck.locator('.te-lower');
     await expect(lower.locator('h2')).toContainText(reason);
     await expect(lower.locator('h2 small')).toContainText(locale === 'en' ? 'last ok yesterday' : '上次成功 昨天');
-    await expect(lower.locator('p').last()).toHaveText(step);
     await expect(lower.locator('.te-badge, .te-muted')).toHaveCount(0);
-    await expect(lower.locator('button')).toHaveCount(1);
-    await expect(lower.locator('[data-act=subscriptions]')).toBeVisible();
-    await page.evaluate(() => document.fonts.ready);
-    expect(await lower.evaluate(node => {
-      const box = node.getBoundingClientRect();
-      return [...node.querySelectorAll('h2, h2 small, p, button')].every(part => {
-        const own = part.getBoundingClientRect();
-        return own.right <= box.right && own.bottom <= box.bottom;
-      }) && node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight;
-    })).toBe(true);
+    // #4288: the step is drawn only when the updater's button stands under it.
+    for (const theme of ['day', 'night']) for (const teCanUpdate of [true, false]) {
+      await receive('appearance', { ...settings, theme, teCanUpdate });
+      await expect(deck).toHaveAttribute('data-finish', theme === 'day' ? 'silver' : 'black');
+      await expect(lower.locator('p')).toHaveText(teCanUpdate ? [step] : []);
+      await expect(lower.locator('button')).toHaveCount(1);
+      await expect(lower.locator(`[data-act=${teCanUpdate ? 'update' : 'subscriptions'}]`)).toBeVisible();
+      await page.evaluate(() => document.fonts.ready);
+      expect(await lower.evaluate(node => {
+        const box = node.getBoundingClientRect();
+        return [...node.querySelectorAll('h2, h2 small, p, button')].every(part => {
+          const own = part.getBoundingClientRect();
+          return own.right <= box.right && own.bottom <= box.bottom;
+        }) && node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight;
+      })).toBe(true);
+      await deck.screenshot({ path: test.info().outputPath(
+        `kept-step-${teCanUpdate ? 'updater' : 'no-updater'}-${theme === 'day' ? 'silver' : 'black'}-${locale}.png`) });
+    }
   });
 
   test('#2883 Kiro in Subscriptions wraps the engine cause and shows its step in the opened row, ' + locale, async ({ page }) => {
@@ -401,6 +408,24 @@ for (const locale of ['en', 'zh-CN']) {
       await expect(disclosure.locator('dl > div').first()).toBeVisible();
       if (reasonStep) await expect(instruction).toHaveText(step);
       else await expect(disclosure.locator('p')).toHaveCount(0);
+    }
+  });
+
+  test('#4288 Subscriptions without an updater leaves out the step that names it, ' + locale, async ({ page }) => {
+    const kiro = panelTool('kiro', { tool: 'kiro', name: 'Kiro', status: 'failed', reason: 'schema_changed',
+      reasonLabel: reason, reasonStep: step, reasonClass: 'nothing_to_do', last: '09:20', actions: ['dismiss'] });
+    const checked = causeWords('codex', 'parse_error');
+    const codex = panelTool('codex', { tool: 'codex', name: 'Codex', status: 'failed', reason: 'parse_error',
+      reasonLabel: checked.text[language], reasonStep: checked.nextStep[language], reasonClass: checked.class,
+      last: '09:20', actions: ['dismiss'] });
+    await openSubscriptions(page, [kiro, codex], locale, { expect });
+    for (const tool of [kiro, codex]) {
+      await page.locator(`[data-sub-row="${tool.id}"] [data-sub-action=expand]`).click();
+      const disclosure = page.locator('.te-sub-disclosure');
+      await expect(disclosure.locator('dl > div').first()).toBeVisible();
+      await expect(disclosure.locator('.te-sub-step')).toHaveCount(0);
+      await expect(disclosure).not.toContainText(tool.reasonStep);
+      await expect(page.locator(`[data-sub-row="${tool.id}"] [data-sub-action=update]`)).toHaveCount(0);
     }
   });
 
@@ -444,6 +469,7 @@ for (const [id, failure, action] of [
       await expect(lower.locator('button')).toHaveText(action === 'none' ? [] : [
         action === 'refresh' ? 'Retry now' : teCanUpdate ? 'Check for updates' : 'Subscriptions',
       ]);
+      await expect(lower.locator('p')).toHaveText(action === 'update_cli' && !teCanUpdate ? [] : [cause.nextStep.en]);
     }
     if (action === 'update_cli') {
       await lower.locator('[data-act=update]').click();

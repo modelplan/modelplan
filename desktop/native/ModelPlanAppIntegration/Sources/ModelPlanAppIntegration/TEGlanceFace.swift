@@ -672,7 +672,10 @@ import ModelPlanWire
                 ink.fill(CGRect(x: x - 0.5, y: middle - mark / 2, width: 1, height: mark), old ? TEQuotaInk.muted : TEQuotaInk.light)
             }
             for reset in (lane.lane.announced ?? []).compactMap({ EngineResetTimestampContract.date($0) }) {
-                ink.diamond(center: CGPoint(x: position(reset), y: middle))
+                // #4288: only a day-only reset of today lies behind now. Its mark stands 8 pt in, as on the Deck
+                // (#4142): whole and clear of the now line.
+                let x = reset <= now ? Self.laneLeft + 8 : position(reset)
+                ink.diamond(center: CGPoint(x: x, y: middle))
             }
         }
         ink.fill(CGRect(x: Self.laneLeft, y: top - 1, width: 1, height: bottom - top + 1), TEQuotaInk.accent)

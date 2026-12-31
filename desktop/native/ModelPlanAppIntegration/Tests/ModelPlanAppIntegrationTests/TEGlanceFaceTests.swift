@@ -1276,6 +1276,19 @@ import XCTest
         XCTAssertGreaterThan(red(drawn, x - 8, y), 200, "the lane goes on beside it")
     }
 
+    /// #4288: a day-only reset of today began before now. Its mark stands whole beside the now line, not half under it.
+    func testTodaysResetMarkStandsWholeBesideTheNowLine() throws {
+        let (surface, now) = try Self.glance("glance_date_reset_today")
+        let lanes = try XCTUnwrap(surface.lanes)
+        XCTAssertEqual(lanes.first?.lane.announced?.count, 1)
+        let at = try XCTUnwrap(EngineResetTimestampContract.date(lanes.first?.lane.announced?.first))
+        XCTAssertLessThan(at, now, "the mark is the day, which has begun")
+        let drawn = try Self.picture(surface, now: now, chinese: false, file: "announced-today")
+        // The first lane. The mark's centre is 8 pt in from the now line at 104, where the Deck has it.
+        for x: CGFloat in [109.5, 112, 114] { XCTAssertLessThan(red(drawn, x, 292.5), 60, "inside the diamond at \(x)") }
+        for x: CGFloat in [106.5, 118] { XCTAssertGreaterThan(red(drawn, x, 292.5), 200, "the lane beside it at \(x)") }
+    }
+
     func testTheNeedleOfADenseRowStaysClearOfTheTime() throws {
         for (name, pitch, needle) in [("prepaid-balance", CGFloat(24), CGFloat(17)), ("rows-5-8", 32, 23)] {
             let (surface, now) = try Self.shows(name)
