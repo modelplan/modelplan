@@ -1,1 +1,27 @@
-null
+{
+  "pin_commit": "061189640d38a3f85d7196dcf9c9fbfd91e87b80",
+  "candidate_cli_tree": "f9085d9b8f77e2d5ecdf52be5184675c54c653d2",
+  "changed_paths": [
+    "cli/cmd/modelplan/advice_state.go",
+    "cli/cmd/modelplan/cockpit_publication_source.go",
+    "cli/cmd/modelplan/cockpit_recent_sessions.go",
+    "cli/cmd/modelplan/main.go",
+    "cli/internal/appserver/README.md",
+    "cli/internal/appserver/unread.go",
+    "cli/internal/localusage/antigravity_usage.go",
+    "cli/internal/localusage/history_copilot.go",
+    "cli/internal/localusage/history_incremental.go",
+    "cli/internal/modelid/toolalias.go",
+    "cli/internal/publication/sync.go",
+    "cli/internal/quota/codexaccount.go",
+    "cli/internal/quota/routes.registry.json"
+  ],
+  "reason": "1.0.0-beta.7 ships the engine v0.5.101 that its walkthroughs and trains used. The app on this commit needs nothing newer: none of the later engine changes adds a field or a method that the app reads. The later repairs go out with the next version.",
+  "missing_claimed_fixes": [
+    "None of the fixes that the release notes name is missing; the three the reader would notice are named there under known limits.",
+    "#4184: a saved Codex login whose only limit is monthly is not read",
+    "#4361: Copilot calls without a request ID count twice when an OpenTelemetry export holds them too",
+    "#4359: six logged Antigravity model names show as Antigravity without a cost",
+    "#4410: one failed read puts out an unread quota reminder until the next good read"
+  ]
+}
