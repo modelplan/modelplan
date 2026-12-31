@@ -448,7 +448,6 @@ struct StatusNoticePresentation {
     var teUpdateReminder: UUID? { updateReminder.unreadID }
     var teUpdateAlert: TEUpdateAlert? { updateReminder.alert }
     var onTEReminderChange: (() -> Void)?
-
     func acknowledgeTEUpdate(_ id: UUID) {
         guard updateReminder.acknowledge(id) else { return }
         if let build = updateReminder.acknowledgedBuild { updateReadMemory?.save(build) }
@@ -528,6 +527,7 @@ struct StatusNoticePresentation {
         var environment = SettingsEnvironment(); environment.v1NormalEntry = true
         settings = SettingsApplicationCoordinator(store: settingsStore, context: contextSource.make(engineReady: false), environment: environment) { composition.applySettings($0) }
         super.init()
+        scopeConsentEntry.view.showsDeckColumns = editionHasDeck
         let readMemory = AppUpdateReadMemory(url: settingsStore.directory.appendingPathComponent("app-update-read.json"))
         updateReadMemory = readMemory
         updateReminder.acknowledgedBuild = readMemory.load()

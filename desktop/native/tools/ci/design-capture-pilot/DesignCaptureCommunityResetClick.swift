@@ -40,6 +40,11 @@ import ModelPlanTEShell
                     XCTAssertEqual(frame.finish, dark ? .black : .silver, name)
                     XCTAssertEqual(app.settingsHost.application.editor.snapshot?.preferences.language, language, name)
                     _ = try await capture.capture(window, scenario: name, locale: locale, scale: 2, activate: false)
+                    let note = try XCTUnwrap(visibleControl("subscriptions.added.note", in: frame) as? NSTextField, name)
+                    let expected = language == .english
+                        ? "The order sets the Quota Bar rings. An alias changes only the displayed name."
+                        : "顺序决定额度条的圈。别名只改显示名。"
+                    XCTAssertEqual(note.stringValue, expected, name)
                     // The sender named this account. Check the actual row after saving the picture so a missing
                     // account still leaves evidence for review. A stopped engine can withdraw account details.
                     if ready {
