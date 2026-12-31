@@ -150,20 +150,36 @@ func TestClaudeExpiredFileWithPermissionReadsKeychain(t *testing.T) {
 }
 
 func TestClaudeExpiredFileWithoutPermissionNeverTouchesKeychain(t *testing.T) {
-	for _, state := range []string{"unset", "denied", "custom profile", "revoked before the read"} {
+	old := claudeKeychainPlatform
+	t.Cleanup(func() { claudeKeychainPlatform = old })
+	for _, state := range []string{"unset", "denied", "custom profile", "no Keychain", "revoked before the read"} {
 		t.Run(state, func(t *testing.T) {
+			claudeKeychainPlatform = func() bool { return state != "no Keychain" }
 			f := newExpiredFileFixture(t, claudeTestNow.Add(-time.Minute))
 			g := f.paths.ReaderAccess.Grants["claude"]
 			switch state {
 			case "unset", "denied":
 				g.Keychain, g.KeychainPriorGrant, g.KeychainConsent = false, false, state
+			case "no Keychain":
+				g.Keychain, g.KeychainPriorGrant, g.KeychainConsent = false, false, "unset"
 			case "custom profile":
 				t.Setenv("CLAUDE_CONFIG_DIR", f.root)
+				g.Keychain, g.KeychainPriorGrant, g.KeychainConsent = false, false, "unset"
 			case "revoked before the read":
 				g.StillValid = func() bool { return false }
 			}
 			out := collectClaudeAccount(context.Background(), nativeClient, readerContext{Paths: f.paths, Grant: g, Profile: g.Profiles[0], Now: claudeTestNow})
-			requireRefreshHint(t, out.Entry)
+			if state == "custom profile" || state == "no Keychain" {
+				requireRefreshHint(t, out.Entry)
+			} else {
+				want := rows.CodeKeychainDenied
+				if state == "unset" {
+					want = rows.CodeKeychainUnset
+				}
+				if out.Entry.Notice != rows.ClaudeKeychainStep.EN || readerAttemptCode(out.Entry) != string(want) {
+					t.Fatalf("expected the shared Keychain step for %s: %+v", want, out.Entry)
+				}
+			}
 			if f.reads != 0 || len(f.sent) != 0 {
 				t.Fatal("Keychain or provider reached without a live permission", f.reads, f.sent)
 			}

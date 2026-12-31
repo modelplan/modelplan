@@ -263,7 +263,18 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 	credentialKey := readerHash(r.Paths.Cache, "claude:credential", oauth.AccessToken)
 	changed = differs(credentialKey)
 	expiredFileKey := ""
-	if fromFile && oauth.wellFormed() && oauth.expired(r.Now) && claudeKeychainReadable(r) {
+	if fromFile && oauth.wellFormed() && oauth.expired(r.Now) && claudeKeychainProfile(r) {
+		if !r.Grant.Keychain || !claudeGrantLive(r) {
+			if !claudeKeychainPlatform() {
+				return fail("expired", "Open Claude Code to refresh")
+			}
+			out := fail("expired", rows.ClaudeKeychainStep.EN)
+			out.Entry.CredentialReadState = "unset"
+			if r.Grant.KeychainConsent == "denied" || r.Grant.Keychain {
+				out.Entry.CredentialReadState = "denied"
+			}
+			return out
+		}
 		// #2706: the file's login has expired and the user already allowed the Keychain, so the
 		// current login may be there. Any result but a usable login or a temporary failure of the
 		// Keychain itself leaves the file's own hint.
@@ -465,12 +476,10 @@ func claudeGrantLive(r readerContext) bool {
 	return r.Grant.StillValid == nil || r.Grant.StillValid()
 }
 
-// claudeKeychainReadable: the Keychain item belongs to the default profile only, and reading it for
-// an expired file needs the permission the user already gave, still in force now.
-func claudeKeychainReadable(r readerContext) bool {
+// The Keychain item belongs to the default profile only.
+func claudeKeychainProfile(r readerContext) bool {
 	profiles := claudeProfiles()
-	return r.Grant.Keychain && claudeGrantLive(r) &&
-		os.Getenv("CLAUDE_CONFIG_DIR") == "" && len(profiles) == 1 && profiles[0].Root == r.Profile.Root
+	return os.Getenv("CLAUDE_CONFIG_DIR") == "" && len(profiles) == 1 && profiles[0].Root == r.Profile.Root
 }
 
 // claudeKeychainLogin is the Keychain item's login, or nil and the closed state of the failed read.

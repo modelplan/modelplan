@@ -14,6 +14,13 @@ import (
 // that title.
 type causeWords map[Code]struct{ Text, Step Text }
 
+var ClaudeKeychainStep = Text{EN: "Allow Keychain access for Claude Code in Settings under Subscriptions.", ZH: "在设置的订阅管理中允许 Claude Code 访问钥匙串。"}
+
+var claudeCauses = causeWords{
+	CodeKeychainUnset:  {Step: ClaudeKeychainStep},
+	CodeKeychainDenied: {Step: ClaudeKeychainStep},
+}
+
 var codexCauses = causeWords{
 	// Codex could not decode the usage answer, so its CLI is older than the plan.
 	CodeSchemaChanged: {Text{EN: "The Codex CLI is too old; please update it", ZH: "Codex 命令行过旧，请更新"},

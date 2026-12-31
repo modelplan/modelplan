@@ -24,7 +24,7 @@ type title struct {
 const kiroTool = "kiro"
 
 var titles = []title{
-	{"claude", "Claude Code", "Claude Code", "claude", false, false, nil, nil}, {"codex", "Codex", "Codex", "openai", false, false, codexCauses, nil},
+	{"claude", "Claude Code", "Claude Code", "claude", false, false, claudeCauses, nil}, {"codex", "Codex", "Codex", "openai", false, false, codexCauses, nil},
 	{"cursor", "Cursor", "Cursor", "cursor", false, false, cursorCauses, nil}, {"copilot", "GitHub Copilot", "GitHub Copilot", "copilot", false, false, copilotCauses, nil},
 	{"gemini", "Gemini CLI", "Gemini CLI", "", false, false, geminiCauses, nil}, {"grok", "Grok Build", "Grok Build", "", false, false, grokCauses, nil},
 	{"kimi", "Kimi Code", "Kimi Code", "kimi", false, false, nil, kimiKeyCauses}, {"zai", "ZCode / GLM", "ZCode / GLM", "glm", true, false, glmCauses, nil},

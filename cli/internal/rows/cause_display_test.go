@@ -27,6 +27,7 @@ func TestEveryCauseNamesItsReasonAndNextStep(t *testing.T) {
 	refresh := Text{"Refresh later", "稍后再刷新"}
 	consent := Text{"Review reader consent in Settings", "在设置中检查读取授权"}
 	keychain := Text{"Review this tool’s Keychain access in Subscriptions.", "在订阅管理中查看该工具的钥匙串访问权限"}
+	allowKeychain := Text{"Allow Keychain access for Claude Code in Settings under Subscriptions.", "在设置的订阅管理中允许 Claude Code 访问钥匙串。"}
 	access := Text{"Keychain access needed", "需要钥匙串访问权限"}
 	retry := Text{"No action needed; it retries on its own", "会自动重试，不用处理"}
 	reopen := Text{"It retries on its own; reopen the tool if it keeps failing", "会自动重试；一直失败就重新打开这个工具"}
@@ -66,8 +67,8 @@ func TestEveryCauseNamesItsReasonAndNextStep(t *testing.T) {
 		CodeNoReader:                       {Text{"ModelPlan cannot read usage for this tool yet", "还读不了这个工具的用量"}, Text{"ModelPlan cannot read this tool yet", "还读不了这个工具"}},
 		CodeCleanupPending:                 {Text{"Consent was revoked; cleanup is pending", "授权已撤销，等待清理"}, consent},
 		CodeOther:                          {Text{"The reading could not be completed", "这次没读到"}, refresh},
-		CodeKeychainUnset:                  {access, keychain},
-		CodeKeychainDenied:                 {access, keychain},
+		CodeKeychainUnset:                  {access, allowKeychain},
+		CodeKeychainDenied:                 {access, allowKeychain},
 		CodeKeychainCanceled:               {access, keychain},
 		CodeKeychainNotFound:               {access, keychain},
 		CodeKeychainUnavailable:            {access, keychain},
