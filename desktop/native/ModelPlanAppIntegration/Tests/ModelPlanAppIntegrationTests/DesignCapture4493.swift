@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// #4458: measure the real close on the normal entry. Draw the two windows at 2x using their
-// presentation opacities, with the same crop and widget throughout the sequence.
+// #4458: sample the normal entry's close animations at fixed times. Draw both windows at 2x
+// with the same crop and widget throughout the sequence.
 import AppKit
 import QuartzCore
 import XCTest
@@ -45,10 +45,23 @@ extension DesignCapture3048 {
         XCTAssertEqual((Array(frames.keys) + ["frames.json"]).sorted(), outputs.sorted())
     }
 
+    /// Evaluate the installed opacity animation at a fraction of its duration. The drawer
+    /// applies the timing function to its group, while the shadow applies it to the fade.
+    private func opacity(_ fade: CABasicAnimation, timing: CAMediaTimingFunction?, fraction: Double) throws -> Float {
+        XCTAssertEqual(fade.keyPath, "opacity")
+        let from = try XCTUnwrap(fade.fromValue as? NSNumber).doubleValue
+        let to = try XCTUnwrap(fade.toValue as? NSNumber).doubleValue
+        let curve = try XCTUnwrap(timing)
+        var first: [Float] = [0, 0], second: [Float] = [0, 0]
+        curve.getControlPoint(at: 1, values: &first)
+        curve.getControlPoint(at: 2, values: &second)
+        let progress = TEGlanceMotion.bezier((Double(first[0]), Double(first[1]), Double(second[0]), Double(second[1])), fraction)
+        return Float(from + (to - from) * progress)
+    }
+
     private func captureClose(_ dock: StaticDockPreviewHost, _ view: DockInstrumentView, _ pointer: CardSlidePointer,
                               _ clock: CardSlideClock, _ finish: String, _ out: URL) async throws -> [String: CardCloseFrame] {
-        // Finish opening and draw the unattenuated content before starting the short, timed part.
-        try await Task.sleep(for: .milliseconds(200))
+        // Wait for the opening animations to finish before drawing the unattenuated content.
         let window = try XCTUnwrap(view.window)
         let widget = window.convertToScreen(view.convert(view.bounds, to: nil))
         let panel = try XCTUnwrap(dock.cardPanelForChecks)
@@ -56,6 +69,10 @@ extension DesignCapture3048 {
         let face = try XCTUnwrap(dock.card.layer)
         let shade = try XCTUnwrap(shadow.contentView?.layer)
         let composite = try XCTUnwrap(shadow.casts.first?.superlayer)
+        for _ in 0..<200 {
+            if face.animation(forKey: "te.drawer.opacity") == nil && shade.animation(forKey: "te.shadow.fade") == nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
         XCTAssertLessThan(panel.frame.maxX, widget.maxX)
         XCTAssertTrue(shadow.parent === panel)
         let widgetImage = try draw(view)
@@ -64,17 +81,17 @@ extension DesignCapture3048 {
         let cardFrame = panel.frame, shadowFrame = shadow.frame
         let area = widget.union(shadowFrame).insetBy(dx: -24, dy: -24).integral
 
-        func sample(_ elapsed: Double) throws -> CardCloseFrame {
+        func sample(_ elapsed: Double, cardOpacity: Float, shadowOpacity: Float) throws -> CardCloseFrame {
             let body = try XCTUnwrap(face.presentation())
-            let under = try XCTUnwrap(shade.presentation())
             let cast = try XCTUnwrap(composite.presentation())
             XCTAssertTrue(panel.isVisible && shadow.isVisible && shadow.parent === panel)
             return CardCloseFrame(elapsedMs: elapsed, card: panel.frame, shadow: shadow.frame,
                                   cardOffsetX: panel.frame.minX - cardFrame.minX + body.transform.m41,
                                   shadowOffsetX: shadow.frame.minX - shadowFrame.minX + cast.transform.m41,
-                                  cardOpacity: body.opacity, shadowOpacity: under.opacity)
+                                  cardOpacity: cardOpacity, shadowOpacity: shadowOpacity)
         }
-        let open = try sample(0)
+        let open = try sample(0, cardOpacity: XCTUnwrap(face.presentation()).opacity,
+                              shadowOpacity: XCTUnwrap(shade.presentation()).opacity)
         XCTAssertEqual(open.cardOpacity, 1)
         XCTAssertEqual(open.shadowOpacity, 1)
 
@@ -89,17 +106,21 @@ extension DesignCapture3048 {
         XCTAssertNil(dock.cardDrawerClose, "The leave grace is still running")
         clock.elapsed += 0.002
         clock.wall.addTimeInterval(0.002)
-        let start = CACurrentMediaTime()
         controller.refresh()
         let close = try XCTUnwrap(dock.cardDrawerClose)
-        let animation = try XCTUnwrap(face.animation(forKey: "te.drawer.close"))
+        let animation = try XCTUnwrap(face.animation(forKey: "te.drawer.close") as? CAAnimationGroup)
+        let parts = try XCTUnwrap(animation.animations)
+        XCTAssertEqual(parts.count, 1)
+        let cardFade = try XCTUnwrap(parts.first as? CABasicAnimation)
+        let shadowFade = try XCTUnwrap(shade.animation(forKey: "te.shadow.fade") as? CABasicAnimation)
         XCTAssertEqual(animation.duration, 0.15, accuracy: 1e-9)
+        XCTAssertEqual(cardFade.duration, animation.duration)
         XCTAssertEqual(shade.animation(forKey: "te.shadow.fade")?.duration, animation.duration)
         XCTAssertNil(composite.animation(forKey: "te.shadow.slide"))
-        CATransaction.flush()
-        let remaining = 0.075 - (CACurrentMediaTime() - start)
-        if remaining > 0 { try await Task.sleep(for: .seconds(remaining)) }
-        let halfway = try sample((CACurrentMediaTime() - start) * 1000)
+        let durationMs = animation.duration * 1000
+        let halfway = try sample(durationMs / 2,
+                                 cardOpacity: opacity(cardFade, timing: animation.timingFunction, fraction: 0.5),
+                                 shadowOpacity: opacity(shadowFade, timing: shadowFade.timingFunction, fraction: 0.5))
         XCTAssertEqual(halfway.cardOpacity, 2.0 / 3.0, accuracy: 0.15)
         XCTAssertEqual(halfway.shadowOpacity, halfway.cardOpacity, accuracy: 0.05)
         XCTAssertEqual(halfway.elapsedMs, 75, accuracy: 20)
@@ -109,7 +130,7 @@ extension DesignCapture3048 {
         XCTAssertFalse(shadow.isVisible)
         XCTAssertNil(shadow.parent)
         XCTAssertNil(dock.cardPlateForChecks)
-        let gone = CardCloseFrame(elapsedMs: (CACurrentMediaTime() - start) * 1000, card: panel.frame,
+        let gone = CardCloseFrame(elapsedMs: durationMs, card: panel.frame,
                                   shadow: shadow.frame, cardOffsetX: panel.frame.minX - cardFrame.minX,
                                   shadowOffsetX: shadow.frame.minX - shadowFrame.minX, cardOpacity: 0, shadowOpacity: 0)
         XCTAssertGreaterThanOrEqual(gone.elapsedMs, 150)
