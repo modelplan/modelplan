@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -314,6 +315,64 @@ func TestCodexHeldSessionsSettleWithoutAnotherTurn(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCodexHeldSessionsBusyLedgerCannotPublishEarly(t *testing.T) {
+	j := newBindingJourney(t)
+	ref := j.holdTwo()
+	cache := j.st.Dir
+	path := filepath.Join(cache, "observed", "codex-account.json")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An independent writer owns the ledger while the account answers.
+	unlock, ok := speed.LockLedgersForCleanup(cache)
+	if !ok {
+		t.Fatal("could not hold the ledger lock")
+	}
+	err = quota.RefreshCodexAccount(context.Background(), cache, j.bin, j.at(5))
+	unlock()
+	if err == nil || !strings.Contains(err.Error(), "performance ledger busy") {
+		t.Fatalf("expected ledger contention, got %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("the busy ledger left a new account snapshot on disk")
+	}
+	j.turn("first", 6)
+	j.observe(7)
+	if got := j.usage(ref); len(got.accounts) != 0 {
+		t.Fatal("work reached the account before publication")
+	}
+	if j.verify(10, accountA) != ref {
+		t.Fatal("the retry changed the reference")
+	}
+	if got := j.usage(ref); got.accounts[ref] != got.total {
+		t.Fatalf("the retry assigned %d of %d tokens", got.accounts[ref], got.total)
+	}
+}
+
+func TestDesktopReadOnlyIdentityOffKeepsCodexHolds(t *testing.T) {
+	j := newBindingJourney(t)
+	ref := j.holdTwo()
+	// Keep a verified session beside the holds to check the returned rankings too.
+	j.verify(5, accountA)
+	j.rewriteLogin(7)
+	j.turn("third", 8)
+	j.observe(9)
+	t.Setenv("MODELPLAN_IDENTITY", "off")
+	before := tree(t, j.st.Dir)
+	var out, stderr bytes.Buffer
+	if code := run([]string{"desktop", "--json", "--read-only"}, nil, &out, &stderr); code != 0 {
+		t.Fatalf("read-only exit %d: %s", code, stderr.String())
+	}
+	if !json.Valid(out.Bytes()) || strings.Contains(out.String(), ref) {
+		t.Fatal("invalid snapshot or account reference exposed while identity is off")
+	}
+	if !maps.Equal(before, tree(t, j.st.Dir)) {
+		t.Fatal("read-only snapshot changed the cache")
 	}
 }
 

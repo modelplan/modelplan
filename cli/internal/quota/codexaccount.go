@@ -1089,17 +1089,22 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 				bb.Discard("route_moved")
 				return errCodexAccountChanged
 			}
-			if err := save(cache, s); err != nil {
-				return err
+			publish := func() error {
+				if err := save(cache, s); err != nil {
+					return err
+				}
+				published = true
+				return nil
 			}
-			published = true
 			// A transient failure keeps its original evidence. A definitive break
 			// ends every hold, even for sessions outside the observer's recent logs.
 			if s.Status == "ok" || s.FailedReadBinding == nil {
 				e := s.binding().current(current, loginGeneration, now)
-				if err := speed.SettleCodexHolds(cache, e.Ref, e.Since, e.Observed, codexRenewalGap); err != nil {
+				if err := speed.PublishCodexBinding(cache, e.Ref, e.Since, e.Observed, codexRenewalGap, publish); err != nil {
 					return err
 				}
+			} else if err := publish(); err != nil {
+				return err
 			}
 			noteFirstRead(cache, toolid.Codex, firstReadCode(s.Status, s.ErrorCode)) // #3001: under the fence
 			if bb != nil {

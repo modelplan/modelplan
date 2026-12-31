@@ -450,7 +450,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "cache:", err)
 		return exitErr
 	}
-	if quota.IdentityOff() {
+	if !*readOnly && quota.IdentityOff() {
 		if err := speed.EraseCodexHolds(st.Dir); err != nil {
 			fmt.Fprintln(stderr, err)
 			return exitErr
@@ -1576,6 +1576,17 @@ func desktopCmd(stdout io.Writer, st *store.Store, c common, readOnly, withHisto
 		perf, ok := speed.LoadPerf(st.Dir)
 		long, longOK := speed.LoadLong(st.Dir)
 		ledger, perf, long = speed.LegacyAdmitted(ledger, perf, long, admission)
+		if quota.IdentityOff() {
+			// Rankings and live sessions also carry references from earlier runs.
+			// Suppress them in this snapshot without changing the saved ledger.
+			for i := range perf.Sessions {
+				perf.Sessions[i].SubscriptionRef = ""
+				perf.Sessions[i].Held = nil
+			}
+			for i := range perf.Live {
+				perf.Live[i].SubscriptionRef = ""
+			}
+		}
 		pace, paceOK := history.LoadPace(st.Dir)
 		home, _ := os.UserHomeDir()
 		localUsageFor := func(tool string) localusage.Report {

@@ -162,25 +162,29 @@ func (l *PerfLedger) setLiveSubscription(s *PerfSession) {
 	}
 }
 
-// SettleCodexHolds runs under the account publication or cleanup fence.
+// PublishCodexBinding takes the ledger lock before exposing the new account.
+// A busy writer must leave the previous snapshot and its holds together.
 // An empty reference makes every hold final without consulting the login.
-func SettleCodexHolds(cache, ref string, since, observed time.Time, limit time.Duration) error {
+func PublishCodexBinding(cache, ref string, since, observed time.Time, limit time.Duration, publish func() error) error {
 	if _, err := os.Stat(PerfPath(cache)); os.IsNotExist(err) {
-		return nil
+		return publish()
 	}
 	unlock, ok := lock(cache, "perf.lock")
 	if !ok {
 		return errors.New("performance ledger busy")
 	}
 	defer unlock()
-	return settleCodexHoldsLocked(cache, ref, since, observed, limit)
-}
-
-func settleCodexHoldsLocked(cache, ref string, since, observed time.Time, limit time.Duration) error {
 	l, ok := loadPerfUpTo(cache, recoverMax)
 	if !ok {
 		return errors.New("performance ledger unreadable")
 	}
+	if err := publish(); err != nil {
+		return err
+	}
+	return l.settleCodexHolds(cache, ref, since, observed, limit)
+}
+
+func (l *PerfLedger) settleCodexHolds(cache, ref string, since, observed time.Time, limit time.Duration) error {
 	changed := false
 	for i := range l.Sessions {
 		s := &l.Sessions[i]
@@ -200,14 +204,18 @@ func settleCodexHoldsLocked(cache, ref string, since, observed time.Time, limit 
 	if !changed {
 		return nil
 	}
-	return writeLedger(PerfPath(cache), &l, recoverMax)
+	return writeLedger(PerfPath(cache), l, recoverMax)
 }
 
 func EraseCodexHolds(cache string) error {
-	return SettleCodexHolds(cache, "", time.Time{}, time.Time{}, 0)
+	return PublishCodexBinding(cache, "", time.Time{}, time.Time{}, 0, func() error { return nil })
 }
 
 // EraseCodexHoldsLocked is for cleanup that already holds the ledger locks.
 func EraseCodexHoldsLocked(cache string) error {
-	return settleCodexHoldsLocked(cache, "", time.Time{}, time.Time{}, 0)
+	l, ok := loadPerfUpTo(cache, recoverMax)
+	if !ok {
+		return errors.New("performance ledger unreadable")
+	}
+	return l.settleCodexHolds(cache, "", time.Time{}, time.Time{}, 0)
 }
