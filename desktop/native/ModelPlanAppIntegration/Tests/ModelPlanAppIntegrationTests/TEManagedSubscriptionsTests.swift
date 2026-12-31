@@ -517,6 +517,19 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             XCTAssertEqual(calls, error == nil ? 0 : 1)
             XCTAssertEqual(panel.editor.snapshot?.preferences.te.removedSubscriptions, ["codex"])
             XCTAssertEqual(try Self.row(panel)["attached"] as? Bool, false)
+            // The row keeps the answer and Allow, and offers nothing of a listed subscription.
+            let actions = try XCTUnwrap(Self.row(panel)["actions"] as? [String])
+            XCTAssertTrue(actions.contains("allow"))
+            for listed in ["dismiss", "move", "alias"] { XCTAssertFalse(actions.contains(listed), listed) }
+            let notice = try XCTUnwrap(Self.row(panel)["notice"] as? String)
+            XCTAssertEqual(notice, "Reading was not allowed. Try again.")
+            // The Settings pane shows the same, with nothing opened or revealed by hand.
+            let page = try SubscriptionPage(panel, entry: entry)
+            defer { page.close() }
+            let id = "0000000000000011"
+            XCTAssertTrue(try page.words(id).contains(notice))
+            XCTAssertNotNil(page.find("subscriptions.allow." + id))
+            for listed in ["visible.", "drag.", "dismiss."] { XCTAssertNil(page.find("subscriptions." + listed + id), listed) }
             let (restarted, _, _) = try await Self.manager(.denied, directory: root)
             XCTAssertEqual(try Self.row(restarted)["attached"] as? Bool, false)
         }

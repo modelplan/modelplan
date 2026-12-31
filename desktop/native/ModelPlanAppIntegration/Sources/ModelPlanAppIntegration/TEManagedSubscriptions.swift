@@ -162,7 +162,7 @@ import ModelPlanWire
             let removal = removal(for: row.tool)
             let checking = notices.values.contains { $0.tool == row.tool && $0.state != .failed }
             let blocked = checking || scopes(row.tool).contains(where: \.cleanupPending)
-            let removed = removal == .removed && !notices.values.contains { $0.tool == row.tool }
+            let removed = removal == .removed && !notices.values.contains { $0.tool == row.tool && $0.removing }
             var actions = row.actions
             if blocked { actions.removeAll { $0 != "paths" } }
             if checkForUpdates == nil { actions.removeAll { $0 == "update" } }
@@ -407,9 +407,8 @@ import ModelPlanWire
                 let isHidden = canChangeVisibility && hidden.contains(rowID)
                 let isDismissed = !declared && (isHidden || dismissed.contains(dismissalKey))
                 if declared || keptForPress { actions = [] }
-                else if removed && !notices.values.contains(where: { $0.tool == toolID }) {
-                    actions = actions.filter { ["allow", "key", "paths"].contains($0) }
-                }
+                // A refused re-add files a notice and the row stays removed: the notice adds no action of a listed one.
+                else if removed { actions = actions.filter { ["allow", "key", "paths"].contains($0) } }
                 else if isDismissed { actions = actions.filter { $0 == "move" || $0 == "alias" } + ["restore"] }
                 else if canChangeVisibility || ((attached || tool?.detected == true) && status != "reading") { actions.append("dismiss") }
                 let observed = found?.observedAt

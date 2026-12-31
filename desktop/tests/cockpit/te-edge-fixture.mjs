@@ -326,6 +326,47 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
           state: 'unbound', reason, sessions: 1, tokens: tokens((5 - index) * 1000), pricedTokens: 0, costUsd: null })),
       ];
     }
+  } else if (['keys-history', 'keys-no-history'].includes(scenario)) {
+    // #4078: the order of the model keys. Two subscriptions and four published models. The running session is the second
+    // subscription's; its model, Delta, has by far the largest total over all days and the smallest count for today.
+    data.projection.rows = data.projection.rows.slice(0, 2);
+    data.subscriptions = data.subscriptions.slice(0, 2);
+    const [own, other] = data.projection.rows.map(tool => ({ source: tool.id, subscriptionRef: tool.accounts[0].subscriptionRef }));
+    const [alpha, bravo] = data.details.publication.models;
+    data.details.publishedModels = [alpha, bravo, { ...structuredClone(bravo), id: 'model-c', name: 'Charlie' },
+      { ...structuredClone(alpha), id: 'model-d', name: 'Delta' }];
+    // Tool, model, tokens of today, total over all days. The last one is the running session.
+    const used = [[own, 'model-a', 42_000, 60_000], [other, 'model-a', 6_000, 20_000], [other, 'model-b', 18_000, 30_000],
+      [other, 'model-c', 9_000, 25_000], [other, 'model-d', 2_000, 3_000_000]];
+    const effort = model => data.details.publishedModels.find(entry => entry.id === model).recommended;
+    const ref = index => (200 + index).toString(16).padStart(16, '0');
+    const age = index => used.length - index;
+    data.details.recentSessions = used.map(([tool, model, , total], index) => ({ sessionRef: ref(index), ...tool, model,
+      effort: effort(model), projectLabel: null, lastObservedAt: at(-age(index)), totalTokens: total }));
+    data.details.sessions = [{ sessionRef: ref(used.length - 1), ...other, model: 'model-d', effort: effort('model-d'),
+      projectLabel: null, lastObservedAt: at(-1), state: 'running', rate: null, observedTotalTokens: used.at(-1)[3] }];
+    const total = used.reduce((sum, [, , count]) => sum + count, 0);
+    today.sessions = used.map(([tool, model, count], index) => ({ ...makeSession(index), ...tool, sessionRef: ref(index), model,
+      effort: effort(model), title: null, running: index === used.length - 1, lastObservedAt: at(-age(index)),
+      tokens: tokens(count), share: count / total }));
+    Object.assign(today, { sessionCount: used.length, tokens: tokens(total),
+      projects: [{ ...today.projects[0], tokens: tokens(total), sessions: used.length, sources: [own.source, other.source],
+        subscriptionRefs: [own.subscriptionRef, other.subscriptionRef], firstObservedAt: at(-59), lastObservedAt: at(-1) }] });
+    const { history } = data;
+    history.sources = [own.source, other.source];
+    const spent = used.map(([{ source }, model, count]) => ({ model, source, pricedTokens: count, unpricedTokens: 0,
+      estimatedUsd: count / 1_000_000 }));
+    history.cost.models = { today: spent, recent7d: spent, recent30d: spent };
+    history.cost.hourly = [own, other].map(({ source }) => {
+      const count = used.filter(([tool]) => tool.source === source).reduce((sum, [, , tokens]) => sum + tokens, 0);
+      return { at: at(-10), source, pricedTokens: count, unpricedTokens: 0, estimatedUsd: count / 1_000_000 };
+    });
+    history.cost.daily = history.cost.hourly.map(entry => ({ ...entry, at: entry.at.slice(0, 10) }));
+    history.subscriptions = history.subscriptions.slice(0, 2).map(entry => {
+      const mine = used.filter(([tool]) => tool.subscriptionRef === entry.subscriptionRef).reduce((sum, [, , count]) => sum + count, 0);
+      const measured = { state: 'measured', tokens: mine, unit: 'total' };
+      return { ...entry, usage: { today: measured, recent7d: measured, recent30d: measured } };
+    });
   } else if (scenario.startsWith('usage-all-')) {
     const hoursBack = {
       'usage-all-today': 1,
@@ -724,6 +765,11 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     }
   } else throw new Error(`Unknown TE edge fixture: ${scenario}`);
   data.history.usage.recent7d = data.history.usage.recent30d = today;
+  // The same data with no record of the shown range: the source-wide cost list and the sessions remain.
+  if (scenario === 'keys-no-history') {
+    delete data.history.usage;
+    data.history.subscriptions = data.history.subscriptions.map(({ usage, ...entry }) => entry);
+  }
   const display = withQuotaDisplay(data);
   if (captureDate) {
     // Reuse the engine's candidate and move its local midnight to the capture clock.
