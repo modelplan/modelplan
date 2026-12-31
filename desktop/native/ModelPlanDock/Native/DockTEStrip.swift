@@ -65,8 +65,8 @@ public struct DockTEStrip: Equatable, Sendable {
         let length = short ? 2 : CGFloat(cell.upperBound - cell.lowerBound) * total * 0.4
         return inSlot(from: middle - length / 2, length: length, in: bounds)
     }
-    /// 3 pt at the start of the slot (its top; on a horizontal edge its left end, where the widget's top key is).
-    public func unreadRect(in bounds: CGRect) -> CGRect { inSlot(from: 4, length: 3, in: bounds) }
+    /// Leave 2 pt of dark slot before the 3 pt mark, at the top or at the left end on a horizontal edge.
+    public func unreadRect(in bounds: CGRect) -> CGRect { inSlot(from: 6, length: 3, in: bounds) }
 
     /// 3 pt corners on the free side; square against the screen edge.
     public func bodyPath(in b: CGRect) -> CGPath {

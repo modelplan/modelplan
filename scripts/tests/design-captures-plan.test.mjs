@@ -367,6 +367,7 @@ test("the strip and face scenarios name tests of their harness, and every pictur
   const same = (a, b) => assert.deepEqual([...a].sort(), [...b].sort());
   same(strip.outputs, [
     ...of("strip", ["rest", "focus", "hover", "open"], ["silver", "black"], ["display", "2x"]),
+    ...of("strip", ["rest"], ["silver", "black"], ["bottom-2x"]),
     ...of("strip", ["refill"], ["silver", "black"], ["2x"]),
   ]);
   same(face.outputs, [...of("widget-face", ["1", "3", "8"], ["silver", "black"], ["small", "medium", "large"], ["en-US", "zh-CN"]),

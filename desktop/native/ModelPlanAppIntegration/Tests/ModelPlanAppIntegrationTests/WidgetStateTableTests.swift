@@ -780,8 +780,8 @@ import ModelPlanWire
             defer { host.close() }
             let panel = try XCTUnwrap(host.nativePanel)
             let strip = try XCTUnwrap(panel.contentView as? DockSliverView)
-            // Supply the scene's count at the same input as the status item.
-            host.teUnreadCount = try XCTUnwrap(scene.surface.unread)
+            // The widget response supplies the count through the normal entry.
+            XCTAssertEqual(scene.surface.unread, 2)
             XCTAssertEqual(strip.teStrip?.unread, 2)
             XCTAssertEqual(strip.teStrip?.marks.map(\.kind), [.runsOut, .usedUp])
             strip.setAccessibilityFocused(true)
@@ -827,9 +827,22 @@ import ModelPlanWire
                 if id == "strip-used-up" { XCTAssertEqual(strip.teStrip?.marks.map(\.kind), [.usedUp, .usedUp, .usedUp]) }
                 let label = plain(strip.accessibilityLabel() ?? "")
                 XCTAssertFalse(label.isEmpty)
-                let holds = try contains(label, id, language)
-                // The strip is spoken as Quota Bar, the table says Widget (#3051). The unread count reaches the widget
-                // through the status item, which this setup does not install.
+                var holds = try contains(label, id, language)
+                if id == "strip-unread" {
+                    let face = try XCTUnwrap(strip.teStrip)
+                    let mark = face.unreadRect(in: strip.bounds)
+                    let above = try DockTEStripTests.pixel(strip, mark.midX, 5.5)
+                    let top = try DockTEStripTests.pixel(strip, mark.midX, 6.5)
+                    let bottom = try DockTEStripTests.pixel(strip, mark.midX, 8.5)
+                    let below = try DockTEStripTests.pixel(strip, mark.midX, 9.5)
+                    let white = [240, 240, 236, 255]
+                    let painted = [top, bottom].allSatisfy { pixel in
+                        zip(pixel, white).allSatisfy { abs($0 - $1) <= 4 }
+                    }
+                    holds = holds && mark == CGRect(x: 2, y: 6, width: 2, height: 3) && painted
+                        && above[0] < 30 && below[0] < 30
+                }
+                // The strip is spoken as Quota Bar, the table says Widget (#3051).
                 check(id, language, holds)
                 XCTAssertTrue(strip.accessibilityPerformPress(), id)
                 XCTAssertEqual(scene.app.composition.dock.edgePresentation?.state, .expanded, id)
@@ -838,6 +851,7 @@ import ModelPlanWire
             check("strip-old", language,
                   try sliver(old).quotaSegmentColorRolesForChecks.allSatisfy { $0.quotaRole == nil })
             XCTAssertEqual(try sliver(old).teStrip?.marks, [], "an old reading has no mark")
+            XCTAssertEqual(try sliver(old).teStrip?.unread, 0)
         }
     }
 

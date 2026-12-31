@@ -521,6 +521,52 @@ private actor SettingsSceneEngine: EngineClient {
         app.scopeConsentEntry.readerKeys = readerKeys
         return app
     }
+    /// #4269: press Save on the first paste and wait for the standing line and both actions.
+    func drawLostFirstSave(_ rows: WireRowsSnapshot, into folder: URL, dark: Bool, locale: String,
+                           backend: any ReaderKeyBackend) async throws -> [String: Any] {
+        let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
+        let finish: TEWindowFrame.Finish = dark ? .black : .silver
+        let scenes = Scenes(now: Date(), rows: rows, tools: ["zai"], notices: [])
+        let app = try await launchWithGLMKeys(rows, dark: dark, english: language == .english, readerKeys: backend)
+        defer { app.settingsHost.suspend() }
+        let file = "entry-found-after-save-\(finish.rawValue)-\(locale).png"
+        let image = try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes, prepare: { frame in
+            let add = "subscriptions.fix.zai"
+            try await self.wait(add) { (self.control(add, in: frame) as? NSButton)?.isEnabled == true }
+            try XCTUnwrap(self.control(add, in: frame) as? NSButton).performClick(nil)
+            frame.layoutSubtreeIfNeeded()
+            let id = "readerkey.zai."
+            try await self.wait("the GLM key field") { self.control(id + "field", in: frame) != nil }
+            let field = try XCTUnwrap(self.control(id + "field", in: frame) as? NSSecureTextField)
+            field.stringValue = "synthetic"
+            field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
+            let save = try XCTUnwrap(self.control(id + "save", in: frame) as? NSButton)
+            XCTAssertTrue(save.isEnabled)
+            save.performClick(nil)
+            try await self.wait("the key left by the first Save") {
+                let line = self.control(id + "keychain", in: frame) as? NSTextField
+                let use = self.control(id + "usefound", in: frame) as? NSButton
+                let remove = self.control(id + "remove", in: frame) as? NSButton
+                return line?.stringValue == ReaderKeyStatus.foundLine.value(language)
+                    && use?.isHidden == false && use?.isEnabled == true && remove?.isEnabled == true
+            }
+            XCTAssertEqual((self.control(id + "field", in: frame) as? NSSecureTextField)?.stringValue, "synthetic")
+            XCTAssertTrue(self.control(id + "result", in: frame)?.isHidden ?? true)
+        }, file: file, into: folder)
+        let frame = try XCTUnwrap(app.settingsHost.window?.contentView, file)
+        var errors = entryGeometry(frame, tool: "zai", label: "keychain")
+        let line = try XCTUnwrap(control("readerkey.zai.keychain", in: frame) as? NSTextField)
+        let picker = try XCTUnwrap(control("readerkey.zai.region", in: frame) as? NSPopUpButton)
+        let text = line.attributedStringValue.boundingRect(with: NSSize(width: line.bounds.width, height: 10_000),
+                                                          options: [.usesLineFragmentOrigin, .usesFontLeading])
+        if text.height > line.bounds.height + 0.5 { errors.append("Found key text \(text) exceeds \(line.bounds)") }
+        if line.convert(line.bounds, to: frame).intersects(picker.convert(picker.bounds, to: frame)) {
+            errors.append("Found key text overlaps the site picker")
+        }
+        XCTAssertEqual(errors, [], file)
+        return image
+    }
+
     /// #4292: the GLM row while a save is unconfirmed, then its open key entry, the entry after a press of Test with an
     /// empty field and with a typed key, and after a refused paste. The caller supplies the rows and the keys.
     /// With `losesReply` the backend holds one saved key, and the Save pressed here is the one that is never answered.

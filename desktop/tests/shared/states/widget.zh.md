@@ -772,7 +772,6 @@
 - 放不下时：3 pt high.
 - 出处：design v5
 - 引擎场景：unread_alerts
-- 代码与设计不同处：main: no unread mark on the strip. [differs: native]
 
 ## 64. strip-refill
 

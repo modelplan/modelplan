@@ -22,10 +22,6 @@ import XCTest
 
     /// The view's own drawing at four pixels a point: the sRGB context's own RGBA bytes. They are not read through
     /// `NSBitmapImageRep.colorAt`, which on hosted macOS took them for gamma 1.8 RGB and so lightened every value.
-    private func pixel(_ view: NSView, _ x: CGFloat, _ y: CGFloat) throws -> [Int] {
-        try Self.pixel(view, x, y)
-    }
-
     static func pixel(_ view: NSView, _ x: CGFloat, _ y: CGFloat) throws -> [Int] {
         let width = Int(view.bounds.width * 4), height = Int(view.bounds.height * 4)
         let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
@@ -40,6 +36,10 @@ import XCTest
         let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
         let start = Int(y * 4) * context.bytesPerRow + Int(x * 4) * 4
         return (0..<4).map { Int(bytes[start + $0]) }
+    }
+
+    private func pixel(_ view: NSView, _ x: CGFloat, _ y: CGFloat) throws -> [Int] {
+        try Self.pixel(view, x, y)
     }
 
     private func assertColour(_ actual: [Int], _ expected: [Int], _ message: String, file: StaticString = #filePath, line: UInt = #line) {
@@ -81,15 +81,33 @@ import XCTest
             XCTAssertEqual(place.minX, expected.minX, accuracy: 0.001); XCTAssertEqual(place.minY, expected.minY, accuracy: 0.001)
             XCTAssertEqual(place.width, expected.width, accuracy: 0.001); XCTAssertEqual(place.height, expected.height, accuracy: 0.001)
         }
-        XCTAssertEqual(drawn.unreadRect(in: view.bounds), CGRect(x: 2, y: 4, width: 2, height: 3))
+        XCTAssertEqual(drawn.unreadRect(in: view.bounds), CGRect(x: 2, y: 6, width: 2, height: 3))
         assertColour(try pixel(view, 3, 36), [240, 240, 236], "runs out early: white")
         assertColour(try pixel(view, 3, 60), [90, 90, 87], "used up: #5a5a57")
         assertColour(try pixel(view, 3, 84), [149, 149, 146], "could not be read: #959592")
-        assertColour(try pixel(view, 3, 5.5), [240, 240, 236], "unread: white at the top")
+        assertColour(try pixel(view, 3, 7.5), [240, 240, 236], "unread: white at the top")
         XCTAssertLessThan(try pixel(view, 3, 20)[0], 30, "nothing else in the slot")
         // On a horizontal edge the same marks run along x.
         let bottom = try self.strip(dark: false, edge: .bottom, marked: true)
         assertColour(try pixel(bottom, 36, 3), [240, 240, 236], "horizontal")
+    }
+
+    func testUnreadMarkHasDarkSlotOnBothSides() throws {
+        for dark in [false, true] {
+            for edge in [DockEdge.left, .right, .top, .bottom] {
+                let view = try strip(dark: dark, edge: edge, unread: 2)
+                let face = try XCTUnwrap(view.teStrip)
+                let expected = edge.isHorizontal ? CGRect(x: 6, y: 2, width: 3, height: 2)
+                                                 : CGRect(x: 2, y: 6, width: 2, height: 3)
+                XCTAssertEqual(face.unreadRect(in: view.bounds), expected)
+                func sample(_ distance: CGFloat) throws -> [Int] {
+                    try pixel(view, edge.isHorizontal ? distance : 3, edge.isHorizontal ? 3 : distance)
+                }
+                XCTAssertLessThan(try sample(5.5)[0], 30, "dark slot before the mark")
+                assertColour(try sample(7.5), [240, 240, 236], "white unread mark")
+                XCTAssertLessThan(try sample(9.5)[0], 30, "dark slot after the mark")
+            }
+        }
     }
 
     func testTuckedRefillLightsOnlyItsCellForOneSecondOnceInBothFinishes() throws {

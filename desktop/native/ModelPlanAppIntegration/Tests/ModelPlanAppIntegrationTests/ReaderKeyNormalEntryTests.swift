@@ -298,6 +298,54 @@ private actor KeyEngine: EngineClient {
         XCTAssertTrue(signedAppLines.contains(try XCTUnwrap(try zcodeRow(manager)["reasonLabel"] as? String)))
     }
 
+    /// #4269: "Test and add" of a first key whose answer is lost goes on to the step that says the key is there, with
+    /// Use and Remove, and not to a result that says it was not saved. The site chosen for the paste stays chosen.
+    func testTESubscriptionsOffersTheKeyThatALostFirstSaveLeft() async throws {
+        try await withLostFirstSaveSheet()
+    }
+
+    func withLostFirstSaveSheet(language requestedLanguage: SettingsLanguage? = nil,
+                                capture: ((NSWindow) async throws -> Void)? = nil) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-lost-first-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (manager, entry, _) = try teSubscriptions(facts: zcodeFacts(key: .unset, history: .allowed), root: root)
+        entry.readerKeys = await lostFirstSaveBackend()
+        if let language = requestedLanguage {
+            try await manager.editor.store.update {
+                $0.language = language
+                $0.followsSystemLanguage = false
+            }
+        }
+        await manager.editor.reload()
+        let page = try SubscriptionPage(manager, entry: entry)
+        defer { page.close() }
+        page.preview.reveal("zai")
+        try page.press("key.zai")
+        let paste = try XCTUnwrap(page.window.attachedSheet)
+        let inputs = descendants(try XCTUnwrap(paste.contentView))
+        let field = try XCTUnwrap(inputs.compactMap { $0 as? NSSecureTextField }.first)
+        let site = try XCTUnwrap(inputs.compactMap { $0 as? NSPopUpButton }.first)
+        field.stringValue = fakeKey
+        site.selectItem(at: 1)
+        page.window.endSheet(paste, returnCode: .alertFirstButtonReturn)
+        try await page.wait { page.window.attachedSheet != nil && page.window.attachedSheet !== paste }
+        let offer = descendants(try XCTUnwrap(page.window.attachedSheet?.contentView))
+        let language = manager.editor.snapshot?.preferences.language ?? .fallback
+        XCTAssertTrue(offer.contains { ($0 as? NSTextField)?.stringValue == ReaderKeyStatus.foundLine.value(language) })
+        let titles = offer.filter { !($0 is NSPopUpButton) }.compactMap { ($0 as? NSButton)?.title }
+        for title in [SettingsText("Use this key", "使用这个密钥"), SettingsText("Remove", "移除")] {
+            XCTAssertTrue(titles.contains(title.value(language)), title.english)
+        }
+        XCTAssertEqual(offer.compactMap { $0 as? NSPopUpButton }.first?.indexOfSelectedItem, 1)
+        if let capture {
+            XCTAssertEqual(language, requestedLanguage)
+            XCTAssertTrue(titles.contains(SettingsText("Cancel", "取消").value(language)))
+            XCTAssertEqual(offer.compactMap { $0 as? NSPopUpButton }.first?.titleOfSelectedItem,
+                           ReaderKeyRegion.china.title.value(language))
+            try await capture(XCTUnwrap(page.window.attachedSheet))
+        }
+    }
+
     /// #4292: two keys wait. The sheet asks for no third one, only for their removal, and Return presses nothing.
     func testTheUnconfirmedKeySheetOffersOnlyRemoveAndCancel() throws {
         _ = NSApplication.shared
