@@ -1016,6 +1016,7 @@ test("the Settings window scenario runs the pull request's capture from its harn
   const source = fs.readFileSync(new URL("../../" + drawing, import.meta.url), "utf8");
   assert.ok(source.includes("settings-subs-wallet-"));
   assert.ok(source.includes("settings-subs-wallet-kept-"));
+  assert.ok(source.includes("settings-subs-hidden-"));
   assert.ok(source.includes("settings-subs-deepseek-removed-"));
   assert.ok(source.includes("settings-subs-zai-removed-"));
   const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
@@ -1026,7 +1027,7 @@ test("the Settings window scenario runs the pull request's capture from its harn
   const scenes = JSON.parse(fs.readFileSync(new URL("../../schema/app-cli/surfaces/scenes.json", import.meta.url), "utf8"));
   if (scenes.noticeScenes) assert.deepEqual(scenes.noticeScenes.map((s) => s.name), notices);
   const names = ["general", "appearance", "widget", "subs", "subs-wallet", "subs-wallet-kept", "subs-causes", "models", "privacy", "diag", "diag-unconfirmed", "about",
-    "subs-deepseek-key", "subs-deepseek-paths", "subs-deepseek-removed", "subs-zai-removed",
+    "subs-hidden", "subs-deepseek-key", "subs-deepseek-paths", "subs-deepseek-removed", "subs-zai-removed",
     ...notices.map((name) => `notify-${name}`)];
   const pictures = names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `settings-${name}-${finish}-${locale}.png`)));

@@ -739,6 +739,19 @@ private actor SettingsSceneEngine: EngineClient {
                         nineSubscriptions: true, file: "settings-subs-nine-\(suffix)", into: folder))
                 }
                 app.settingsHost.suspend()
+                let hidden = try await launch(scenes, finish: finish, english: english)
+                images.append(try await picture(hidden, pane: "subscriptions", key: "section-subs", scenes: scenes,
+                    prepare: { frame in
+                        let editor = hidden.settingsHost.application.editor
+                        let id = try XCTUnwrap(editor.context.subscriptions.first { $0.source == .fresh && !$0.isUnstable }?.id)
+                        try await editor.commit(SettingsB21Edit.visible(id, false))
+                        try await self.wait("the hidden subscription shows its status and Restore") {
+                            let label = self.control("subscriptions.status." + id, in: frame) as? NSTextField
+                            return label?.stringValue == (english ? "Hidden · reading paused" : "已隐藏 · 已停止读取")
+                                && self.control("subscriptions.restore." + id, in: frame) != nil
+                        }
+                    }, file: "settings-subs-hidden-" + suffix, into: folder))
+                hidden.settingsHost.suspend()
                 let broken = try await launch(causes, finish: finish, english: english)
                 images.append(try await picture(broken, pane: "subscriptions", key: "section-subs", scenes: causes,
                     file: "settings-subs-causes-\(suffix)", into: folder))

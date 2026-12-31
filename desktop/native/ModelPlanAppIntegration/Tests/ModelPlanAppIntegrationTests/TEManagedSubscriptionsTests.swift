@@ -433,6 +433,10 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             XCTAssertNil(page.find("subscriptions.notice." + id))
             XCTAssertNil(page.find("subscriptions.retry." + id))
             page.window.contentView?.layoutSubtreeIfNeeded()
+            let paused = try XCTUnwrap(page.find("subscriptions.status." + id) as? NSTextField)
+            XCTAssertEqual(paused.stringValue, language == .english ? "Hidden · reading paused" : "已隐藏 · 已停止读取")
+            let size = try XCTUnwrap(paused.cell).cellSize(forBounds: NSRect(x: 0, y: 0, width: paused.bounds.width, height: 10_000))
+            XCTAssertGreaterThanOrEqual(paused.bounds.height + 0.5, size.height)
             let hidden = try XCTUnwrap(page.find("subscriptions.row." + id))
             let neighbour = try XCTUnwrap(page.find("subscriptions.row.claude"))
             XCTAssertEqual(hidden.convert(hidden.bounds, to: page.window.contentView).midY <
@@ -440,6 +444,8 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             try page.press("restore." + id)
             try await page.wait { manager.editor.snapshot?.preferences.subscriptions.hiddenIDs.isEmpty == true }
             XCTAssertEqual((page.find("subscriptions.visible." + id) as? NSSwitch)?.state, .on)
+            XCTAssertNil(page.find("subscriptions.restore." + id))
+            XCTAssertEqual((page.find("subscriptions.status." + id) as? NSTextField)?.stringValue, reason)
         }
     }
 

@@ -95,7 +95,9 @@ extension SubscriptionRowsView {
         // An API account awaiting a key has a neutral status, but its Add key button still needs a line.
         let showStatus = row.needsAttention || row.isNeverRead || firstReading
             || (row.section == .notInstalled && offered != nil)
-        let line = capability?.line ?? (showStatus ? row.status : nil)
+        // Only added subscriptions have a visibility switch. Dismissing a tool alone need not pause reading.
+        let hidden = row.position != nil && !row.visible
+        let line = hidden ? SettingsText.hiddenReadingPaused : capability?.line ?? (showStatus ? row.status : nil)
         let reason = item?.needsInspection == true ? item?.notice.map { SettingsText($0, $0) } : line
         // A paused row says what stopped its last try, so that step stands first on the closed row, before the retry.
         var causeFix: ConnectionButton?
@@ -107,7 +109,7 @@ extension SubscriptionRowsView {
             let status = SettingsHostedLabel(wrappingLabelWithString: text(lineText))
             look.dress(status, capability?.hasProblem == true ? .name : .note)
             status.font = look.font(.note)
-            if row.needsAttention { status.textColor = UIToken.warn }
+            if row.needsAttention && !hidden { status.textColor = UIToken.warn }
             status.setAccessibilityIdentifier("subscriptions.status." + row.id)
             var links: [NSButton] = []
             if item?.needsInspection == true {
