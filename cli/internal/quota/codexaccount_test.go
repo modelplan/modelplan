@@ -1287,6 +1287,40 @@ func TestCodexSavedLoginMonthlyOnly(t *testing.T) {
 	}
 }
 
+func TestCodexUncappedMonthlyCredits(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		want       float64
+	}{
+		{"saved login", `{"spend_control":{"individual_limit":{"used":"12.5"}}}`, 12.5},
+		{"runtime", `{"rateLimits":{"individualLimit":{"limit":null,"used":0}}}`, 0},
+		{"zero limit", `{"individual_limit":{"limit":0,"used":8}}`, 8},
+		{"inactive", `{"rateLimits":{"individualLimit":{"enforcementMode":"disabled","limit":0,"used":3}}}`, 3},
+		{"inactive with configured limit", `{"individual_limit":{"enforcement_mode":"off","limit":100,"used":4}}`, 4},
+		{"unreadable", `{"individual_limit":{"used":"NaN"}}`, -1},
+		{"bad limit", `{"individual_limit":{"limit":"unknown","used":5}}`, -1},
+		{"bad enforcement", `{"individual_limit":{"enforcement_mode":false,"used":5}}`, -1},
+		{"wrong unit", `{"individual_limit":{"balance_unit":"usd","used":5}}`, -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := (codexAdapter{}).ParseWindows(json.RawMessage(tc.body), acctNow)
+			if tc.want < 0 && len(e.Windows) == 0 {
+				return
+			}
+			if e.Status != "ok" || len(e.Windows) != 1 {
+				t.Fatalf("unexpected reading: %+v", e)
+			}
+			a := Account{Windows: e.Windows, ObservedAt: acctNow}
+			Evaluate(&a, acctNow)
+			w := a.Windows[0]
+			if w.Kind != "monthly" || w.Limit != "credits" || w.UsedUSD == nil || *w.UsedUSD != tc.want ||
+				w.LimitUSD != nil || w.UsedPercent != nil || w.RemainingPercent != nil {
+				t.Fatalf("unexpected monthly credits: %+v", w)
+			}
+		})
+	}
+}
+
 func TestCodexSavedLoginMonthlyOnlyRejectsInvalidResponses(t *testing.T) {
 	for _, body := range []string{
 		`{"individual_limit":{"limit":0,"used":0}}`,
