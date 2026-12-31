@@ -211,6 +211,8 @@ struct WidgetTableRow: Decodable {
                 XCTAssertFalse(finished.widget.rows.isEmpty, id)
                 if id.hasPrefix("card-") { _ = try WidgetTableRow.cardRow(id, in: finished.widget) }
             case .subs(let subs):
+                // widget-medium-face pictures the kept wallet's tile (drawKeptBalance).
+                if scene.name == "kept-balance" { pictured.insert("tile-prepaid-old") }
                 if scene.name == "reset-on-account" {
                     let id = "card-reset-on-account"
                     XCTAssertEqual(try WidgetTableRow.scene(id), scene.name)
@@ -250,6 +252,7 @@ struct WidgetTableRow: Decodable {
                         let words = try XCTUnwrap(view.teTileWordsForChecks(Self.ref(0)))
                         XCTAssertTrue(words.contains("$18.46"))
                         XCTAssertTrue(words.contains(language == .english ? "old" : "旧"))
+                        XCTAssertTrue(words.contains(language == .english ? "Balance" : "余额"))
                         let file = "widget-\(sizeName)-kept-balance-\(finish.name)-\(locale.prefix(2)).png"
                         try write(try draw(view), to: folder.appendingPathComponent(file))
                     }
@@ -642,7 +645,7 @@ struct WidgetTableRow: Decodable {
                 let kept = sub.value == "retained"
                 return try engineTile(Self.ref(index), kept ? .kept : .amount, vendor: vendor, plan: plan,
                                       label: kept ? ("旧", "old") : ("余额", "Balance"),
-                                      value: (amount, amount), under: kept ? ("", "") : ("余额", "Balance"), spoken: (name, name))
+                                      value: (amount, amount), under: ("余额", "Balance"), spoken: (name, name))
             }
             if window?.full == true, let back = sub.back {
                 return try engineTile(Self.ref(index), .paidUse, vendor: vendor, plan: plan, label: ("恢复", "back"),

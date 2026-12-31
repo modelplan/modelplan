@@ -452,11 +452,7 @@ import XCTest
     func testAKeptReadingIsGreyBesideItsWord() throws {
         let kept = try Self.widget("tile-failed-must-act-kept-reading").0
         let current = try Self.widget("tile-prepaid").0
-        let wallet = try editedTEWidget(current) { rows in
-            let index = try XCTUnwrap(rows.firstIndex { ($0["label"] as? [String: String])?["en"] == "Balance" })
-            rows = [rows[index].merging(["tile": "kept", "emphasis": "none", "label": ["en": "old", "zh": "旧"],
-                                         "detail": ["en": "", "zh": ""]]) { _, new in new }]
-        }
+        let wallet = try Self.widget("tile-prepaid-old").0
         for surface in [current, wallet] {
             let row = try XCTUnwrap(surface.rows.first { $0.rowId == "deepseek" })
             for chinese in [true, false] {
@@ -477,6 +473,39 @@ import XCTest
                     XCTAssertEqual(picture.texts.contains("?"), row.mark == .question, place)
                     XCTAssertFalse(picture.texts.contains("!"), place)
                     if side == 56 { XCTAssertGreaterThan(brightestMark(picture), 230, "\(place): the mark stays white") }
+                }
+            }
+        }
+    }
+
+    /// `tile-prepaid-old` (#3744): a kept wallet keeps the word under its amount, whole and where the current tile has it.
+    func testAKeptWalletKeepsItsWordWhereTheCurrentOneHasIt() throws {
+        let current = try Self.widget("tile-prepaid").0, now = try XCTUnwrap(current.rows.first { $0.tile == .amount })
+        let wallet = try Self.widget("tile-prepaid-old").0
+        XCTAssertEqual(wallet.rows.map(\.tile), [.kept])
+        // As after a failure that the user must act on, and as one of two of its provider.
+        let asks = try editedTEWidget(wallet) { rows in rows[0]["mark"] = "question"; rows[0]["needsUser"] = true }
+        let twin = try editedTEWidget(wallet) { rows in rows[0]["plan"] = ["en": "Pro", "zh": "Pro"] }
+        for chinese in [true, false] {
+            let word = chinese ? "余额" : "Balance", old = chinese ? "旧" : "old"
+            for side in Self.sides {
+                let there = try XCTUnwrap(try picture(face(current, chinese: chinese), now, side: side).lines.first { $0.text == word },
+                                          "\(side) zh \(chinese)")
+                // At small the twin's plan word takes the place of "old".
+                for (surface, saysOld) in [(wallet, true), (asks, true), (twin, side > 48)] {
+                    let row = surface.rows[0], place = "\(side) zh \(chinese) \(row.plan.en) \(row.mark)"
+                    let drawn = try picture(face(surface, chinese: chinese), row, side: side)
+                    let here = try XCTUnwrap(drawn.lines.first { $0.text == word }, "\(place): \(drawn.texts)")
+                    XCTAssertFalse(here.cut, place)
+                    XCTAssertEqual(here.frame, there.frame, place)
+                    XCTAssertEqual(drawn.texts.contains(old), saysOld, "\(place): \(drawn.texts)")
+                    // "?" takes room from the amount, which this check is not about: the word clears it.
+                    if let badge = drawn.lines.first(where: { $0.text == "?" }) {
+                        XCTAssertFalse(badge.frame.intersects(here.frame), place)
+                    } else {
+                        assertLaidOut(drawn, side, place)
+                    }
+                    XCTAssertEqual(drawn.texts.contains("?"), row.mark == .question, place)
                 }
             }
         }
