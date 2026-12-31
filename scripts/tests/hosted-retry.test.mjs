@@ -668,6 +668,9 @@ test("#3032 F3: a mac pr run that got no hosted Mac is retried although its repo
   };
   assert.match(jobs[0].workflow_name, /^mac pr #3107 @ [0-9a-f]{40}$/);
   assert.equal(await retried(".github/workflows/mac-compile-pr.yml", jobs), true);
+  const missing = jobs.map((job) => job.name === "design captures (report only)"
+    ? { ...job, name: "design captures (report only) - no Design-captures line" } : job);
+  assert.equal(await retried(".github/workflows/mac-compile-pr.yml", missing), true, "the missing declaration report is also advisory");
   const failedPlan = jobs.map((job) => (job.name === "plan" ? { ...job, conclusion: "failure" } : job));
   assert.equal(await retried(".github/workflows/mac-compile-pr.yml", failedPlan), false, "a failed plan is a failure of its own");
   assert.equal(await retried(".github/workflows/macos-updater-compile.yml", jobs), false, "the same names in another workflow");
