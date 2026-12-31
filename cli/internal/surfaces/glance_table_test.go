@@ -119,13 +119,14 @@ func TestGlanceTableReading(t *testing.T) {
 
 func TestGlanceTableRunOut(t *testing.T) {
 	want := tableFacts(t, "conclusion-run-out", "", "{名称}", "Codex", "{name}", "Codex")[0]
-	got := at(project(sub{tool: "codex", windows: []rows.WindowInput{runsOut(week(20, 4*day), friday1530+7*time.Minute)}}), now).Glance
+	// The week runs out two days before its reset, the lead the row's words give.
+	got := at(project(sub{tool: "codex", windows: []rows.WindowInput{runsOut(week(20, 4*day), 2*day)}}), now).Glance
 	glanceRow(t, "conclusion-run-out").holds(line(got) == want, "run-out: %+v, want %+v", line(got), want)
 }
 
 func TestGlanceTableUsedUp(t *testing.T) {
 	spent := sub{tool: "codex", windows: []rows.WindowInput{five(0, thursday1242), week(40, 4*day)}}
-	want := tableFacts(t, "used-up", "", "{t}后恢复", "2天2时后恢复", "back in {t}", "back in 2d 2h", "{名称}", "Codex", "{name}", "Codex")
+	want := tableFacts(t, "used-up", "", "{t}后恢复", "2天2时后恢复", "resets in {t}", "resets in 2d 2h", "{名称}", "Codex", "{name}", "Codex")
 	glance := at(project(spent, lasting("claude")), now).Glance
 	cell := drawnRow(t, glance, "codex").Short
 	row := glanceRow(t, "used-up")
@@ -168,7 +169,7 @@ func TestGlanceUsedUpWhenCountingUsed(t *testing.T) {
 			t.Errorf("%s: %+v", name, row)
 		}
 		if name == "glance_used_eight" {
-			back := tableFacts(t, "used-up", "", "{t}后恢复", "2天后恢复", "back in {t}", "back in 2d")[1]
+			back := tableFacts(t, "used-up", "", "{t}后恢复", "2天后恢复", "resets in {t}", "back in 2d")[1]
 			brief := text("2天", "2d")
 			if cell.Detail != back || cell.DetailShort != brief {
 				t.Errorf("%s: %+v, want full %+v and compact %+v", name, cell, back, brief)

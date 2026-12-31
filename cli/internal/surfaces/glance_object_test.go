@@ -116,7 +116,7 @@ func TestGlanceTableOneSubscription(t *testing.T) {
 		spent := five(0, hour)
 		spent.ResetsAt = c.reset
 		got := at(project(sub{tool: "codex", windows: []rows.WindowInput{spent, week(40, 4*day)}}), now).Glance.Single.Windows[1]
-		words := tableFacts(t, c.id, "", "{t}后恢复", "2天2时后恢复", "back in {t}", "back in 2d 2h")
+		words := tableFacts(t, c.id, "", "{t}后恢复", "2天2时后恢复", "resets in {t}", "resets in 2d 2h")
 		glanceRowElsewhere(t, c.id).holds(got.Value == words[0] && got.Detail == words[1], "%s: %+v / %+v", c.id, got.Value, got.Detail)
 		if got.Pace != (rows.Text{}) {
 			t.Errorf("%s: a pace %+v", c.id, got.Pace)

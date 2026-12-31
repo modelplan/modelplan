@@ -85,9 +85,10 @@ struct TEGlanceAlerts: Equatable {
               let remaining = DockInstrumentProjection.admittedRemaining(window, in: input, now: now) else {
             return (unreadable(chinese: chinese), "")
         }
-        func ahead(_ date: Date?) -> Double? {
+        func ahead(_ date: Date?) -> String? {
+            if chinese { return TEWidgetTime.duration(until: date, now: now, chinese: true) }
             guard let minutes = date.map({ $0.timeIntervalSince(now) / 60 }), minutes.isFinite, minutes > 0 else { return nil }
-            return minutes.rounded(.up)
+            return AlertSentence.duration(minutes: minutes.rounded(.up))
         }
         let language: SettingsLanguage = chinese ? .chinese : .english
         // The sentence begins with the subscription, which has a column of its own here.
@@ -95,11 +96,10 @@ struct TEGlanceAlerts: Equatable {
                                            remaining: remaining, runOutMinutes: nil, resetMinutes: nil,
                                            countsUsed: countsUsed).short.value(language)
         let message = String(sentence.dropFirst(input.name.count + 1))
-        if remaining > 0, let minutes = ahead(runOut ?? window.runOutAt) {
-            return (message, RunOutWording.narrow(AlertSentence.duration(minutes: minutes), english: !chinese))
+        if remaining > 0, let time = ahead(runOut ?? window.runOutAt) {
+            return (message, RunOutWording.narrow(time, english: !chinese))
         }
-        guard let minutes = ahead(window.resetsAt) else { return (message, "") }
-        let time = AlertSentence.duration(minutes: minutes)
-        return (message, chinese ? "\(time) 后重置" : "resets in \(time)")
+        guard let time = ahead(window.resetsAt) else { return (message, "") }
+        return (message, chinese ? "\(time)后重置" : "resets in \(time)")
     }
 }

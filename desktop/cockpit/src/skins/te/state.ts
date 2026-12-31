@@ -46,7 +46,8 @@ export interface TE extends TapeState {
     };
   };
   readonly reduced: MediaQueryList;
-  readonly numbers: Map<string, { text: string; value: number; unit?: string; remaining: number; reset: number }>;
+  readonly numbers: Map<string, { text: string; value: number; unit?: string; remaining: number; reset: number; lit: number }>;
+  refill?: { scope: string; timer: Animation };
   readingContext?: string;
   /** What controls.ts printed on each key; the native shell prints the same (te-hardware v1 `legends`). */
   readonly legends: Map<HTMLButtonElement, TELegend>;

@@ -17,7 +17,6 @@
   "npmBuild": true,
   "outputs": [
     "manifest.json",
-    "contact-sheet.html",
     "quota-all-named-countdown-silver-en-US.png",
     "quota-all-named-countdown-silver-zh-CN.png",
     "quota-all-named-countdown-black-en-US.png",
