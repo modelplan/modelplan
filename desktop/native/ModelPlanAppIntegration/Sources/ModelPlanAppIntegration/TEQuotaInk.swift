@@ -275,6 +275,17 @@ import ModelPlanWire
             let snapped = (intended / 2).rounded() * 2 / longest
             let fitted = sample(snapped)
             if fitted.span >= minimum - 1, fitted.coverage <= 0.5 { return snapped }
+            // The painted ink of a dense outline can still exceed half the slot at the
+            // whole-pixel span. Step inward by an eighth of a pixel and keep the largest
+            // fit within the limit whose visible edges still reach the minimum.
+            if measured.coverage > 0.5 {
+                let step = 0.125 / longest
+                for candidate in stride(from: min(snapped, nominal) - step, to: 0, by: -step) {
+                    let drawn = sample(candidate)
+                    if drawn.span < minimum - 1 { break }
+                    if drawn.coverage <= 0.5 { return candidate }
+                }
+            }
         }
         guard visible > 0, visible < minimum else { return nominal }
         // The raster grows in whole pixels. Find the smallest enlargement that
