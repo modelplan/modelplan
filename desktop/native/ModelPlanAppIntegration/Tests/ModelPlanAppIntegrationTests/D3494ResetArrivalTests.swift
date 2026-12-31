@@ -2,7 +2,7 @@
 import AppKit
 import Foundation
 import XCTest
-import ModelPlanDock
+@_spi(DockResourceChecks) import ModelPlanDock
 import ModelPlanWire
 import ModelPlanSettings
 import ModelPlanEngineClient
@@ -157,7 +157,7 @@ import ModelPlanEngineStore
             app.composition.setResetNotificationDelivery { [weak self] episode, title in self?.sent.append(episode + "|" + title) }
         }
         await app.prepare(); await app.composition.start()
-        addTeardownBlock { @MainActor in app.composition.dock.close(); await app.composition.stop() }
+        tearDownOnMain { app.composition.dock.close(); await app.composition.stop() }
         return app
     }
 
@@ -222,7 +222,19 @@ import ModelPlanEngineStore
         let prefix = "dock.card.text.row." + notice.id + "."
         let fields: [NSTextField] = view.subviews.compactMap { $0 as? NSTextField }
         let lines: [NSTextField] = fields.filter { ($0.accessibilityIdentifier() ?? "").hasPrefix(prefix) }
-        let ordered: [NSTextField] = lines.sorted { $0.frame.minY < $1.frame.minY }
+        func baseline(_ field: NSTextField) -> CGFloat { field.frame.minY + field.firstBaselineOffsetFromTop }
+        let ordered = lines.sorted {
+            if baseline($0) == baseline($1) { return $0.frame.minX < $1.frame.minX }
+            return baseline($0) < baseline($1)
+        }
+        let title = try XCTUnwrap(ordered.first)
+        let status = try XCTUnwrap(ordered.dropFirst().first)
+        XCTAssertEqual(baseline(title), baseline(status))
+        XCTAssertEqual(view.teLinesForChecks("row." + notice.id + ".label").map(\.text), [notice.label])
+        XCTAssertEqual(view.teLinesForChecks("row." + notice.id + ".pill").map(\.text), [notice.pill])
+        XCTAssertEqual(title.textColor, host.teGlassCardStyle.ink)
+        XCTAssertGreaterThan(try XCTUnwrap(title.font).pointSize, try XCTUnwrap(status.font).pointSize)
+        XCTAssertLessThanOrEqual(title.frame.maxX, status.frame.minX)
         let shown: [String] = ordered.map { $0.stringValue }
         let parts: [String] = [notice.label, notice.pill, notice.value, notice.detail]
         XCTAssertEqual(shown, parts.filter { !$0.isEmpty })

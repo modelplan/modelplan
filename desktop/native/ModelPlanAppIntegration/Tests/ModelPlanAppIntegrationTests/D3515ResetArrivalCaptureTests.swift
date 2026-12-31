@@ -252,7 +252,7 @@ import ModelPlanWire
         func answer(_ owner: AnyClass, _ getter: Selector, with block: Any) throws {
             let method = try XCTUnwrap(class_getInstanceMethod(owner, getter))
             let original = method_setImplementation(method, imp_implementationWithBlock(block))
-            addTeardownBlock { @MainActor in _ = method_setImplementation(method, original) }
+            tearDownOnMain { _ = method_setImplementation(method, original) }
         }
         let yes: @convention(block) (AnyObject) -> Bool = { _ in true }
         let visible: @convention(block) (AnyObject) -> UInt = { _ in NSWindow.OcclusionState.visible.rawValue }

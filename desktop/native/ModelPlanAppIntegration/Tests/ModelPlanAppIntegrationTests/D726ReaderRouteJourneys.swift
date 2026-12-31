@@ -393,7 +393,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
         for surface in wanted {
             let end = ContinuousClock.now + .seconds(20)
             var problem: String?, drawn: JourneyDrawing?
-            repeat {
+            while true {
                 drawn = try await surfaces.drawing(on: surface, tool: route.tool)
                 if let drawing = drawn {
                     problem = expected.problem(on: surface, with: drawing)
@@ -401,8 +401,9 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 } else {
                     problem = "has drawn nothing"
                 }
+                guard ContinuousClock.now < end else { break }
                 try await Task.sleep(for: .milliseconds(50))
-            } while ContinuousClock.now < end
+            }
             if let problem {
                 if answer == 0, !route.requiredSurfaces.contains(surface), drawn == JourneyDrawing() { continue }
                 XCTFail("\(route.id), \(surface.rawValue), \(stage): \(problem). Last seen: \(lastSeen(route, in: application, after: nil))")
@@ -568,7 +569,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
             (leastName, leastLeft, leastID) = (least.0, Int(least.1.rounded()), least.2)
         }
         if step.lastFailure == nil {
-            // A current reading says whether the quota lasts, runs out early, or cannot yet be estimated.
+            // A current reading says whether quota will last, or when it is expected to run out.
             let pattern = NSRegularExpression.escapedPattern(for: leastName)
             let current = perModelOnly
                 ? "^(\(pattern) (lasts to its reset|\(leastLeft)% left)|! \(pattern) out ~.+ early)$"

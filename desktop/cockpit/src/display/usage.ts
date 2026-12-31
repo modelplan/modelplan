@@ -283,7 +283,7 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
     if (entry.trend?.length === trendSize) entry.trend.forEach((tokens, index) => recordTrend(entry.model, index, tokens));
   }
   const names = publishedModelLookup(data?.details);
-  const unlisted = new Map<string, string>();
+  const unlisted = new Map<string, { name: string; effort?: string | null }>();
   const ranking = selected && bindings.members.has(selected.id) ?
     usage?.subscriptionProjects?.find(scope => scope.subscriptionRef === selected.id) : undefined;
   if (selected && usage?.bindings) for (const entry of ranking?.models ?? []) {
@@ -291,7 +291,7 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
     const observed = names.has(entry.model) ? undefined : observedModelName(null, entry.modelDisplay);
     if (observed?.kind === 'unlisted') {
       const id = 'unlisted:' + observed.name;
-      unlisted.set(id, observed.name);
+      unlisted.set(id, { name: observed.name, effort: entry.effort ?? unlisted.get(id)?.effort });
       models.set(id, { ...zero(), tokens: entry.tokens + (models.get(id)?.tokens ?? 0) });
       continue;
     }

@@ -137,12 +137,13 @@ extension CommunityCockpitEntryTests {
             page.open()
             var state = "none"
             let deadline = ContinuousClock.now + .seconds(30)
-            while ContinuousClock.now < deadline {
+            while true {
                 if let web = page.verificationWebView {
                     let result: Any? = try? await web.evaluateJavaScript(
                         "document.querySelector('#cockpit[data-role=te-deck]')&&window.modelPlanCockpit?window.modelPlanCockpit.state():'none'")
                     if let value = result as? String, value != "none" { state = value; break }
                 }
+                guard ContinuousClock.now < deadline else { break }
                 try await Task.sleep(for: .milliseconds(50))
             }
             XCTAssertNotEqual(state, "none", "the official page must load from Resources/Cockpit and mount the cockpit")

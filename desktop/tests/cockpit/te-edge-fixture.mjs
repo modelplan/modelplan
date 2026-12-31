@@ -201,7 +201,49 @@ function outsideTier(clock, tier) {
   return withEffortComparisons(data);
 }
 
-export function teEdgeFixture(scenario, clock = edgeClock) {
+/** #3798: one subscription whose five-hour window stands at 7% ('refill…') or has restarted at 100% ('refilled…').
+ *  The Mac capture and the browser spec play this same data; `tool` names the subscription for the long-name picture. */
+function refill(restarted, clock, tool) {
+  const data = teEdgeFixture('deck', clock);
+  const now = Date.parse(clock);
+  const at = minutes => new Date(now + minutes * 60_000).toISOString();
+  const rows = data.projection.rows;
+  rows.length = 1;
+  data.details.subscriptions = [];
+  data.details.forecasts = [];
+  data.projection.forecasts = [];
+  data.projection.resetEvents = [];
+  data.details.resetEvents = [];
+  data.history.subscriptions = data.history.subscriptions.slice(0, 1);
+  const [row] = rows;
+  const account = row.accounts[0];
+  Object.assign(row, { state: 'fresh', reason: { code: 'ok', text: { en: 'Reading available', zh: '已有读数' } },
+    nextStep: null, expiresAt: null, stateAfterExpiry: null }, tool && { id: tool.id, vendorKey: tool.id, name: tool.name });
+  delete row.refreshNotBefore;
+  for (const key of ['activity', 'today', 'widgetRefill', 'refreshNotBefore', 'resetCards']) delete account[key];
+  account.credits = null;
+  account.plan = { id: 'plan-0', name: { en: 'Pro 200', zh: 'Pro 200' } };
+  const observed = at(-1);
+  Object.assign(account, { observedAt: observed, freshUntil: at(60), valueState: 'current', lastFailure: null });
+  account.windows = account.windows.slice(0, 2);
+  for (const [position, window] of account.windows.entries()) {
+    const reset = at(position === 1 ? 7 * 1440 : restarted ? 300 : 120);
+    Object.assign(window, { remainingPercent: position === 1 ? 60 : restarted ? 100 : 7,
+      observedAt: observed, current: true, resetsAt: reset, validUntil: reset, displayUntil: reset });
+    delete window.expiresAt;
+  }
+  const [first, second] = account.windows;
+  const display = account.quotaDisplay[0];
+  Object.assign(display, { state: 'normal', limitingWindowId: second.id, tightestWindowId: second.id,
+    cells: [{ windowId: first.id }, { windowId: second.id }],
+    windows: account.windows.map(window => ({ id: window.id, state: 'normal' })) });
+  account.quotaDisplay = [display];
+  data.subscriptions = [{ subscriptionRef: account.subscriptionRef, accounts: [{ tool: row.id, account }] }];
+  return data;
+}
+
+export function teEdgeFixture(scenario, clock = edgeClock, tool = null) {
+  if (scenario.startsWith('refill')) return refill(scenario.startsWith('refilled'), clock, tool);
   const captureDate = scenario.startsWith('capture-date-reset-');
   const confirmed = scenario === 'capture-date-reset-confirmed-today';
   if (captureDate) scenario = 'date-reset-today-quiet';
@@ -408,9 +450,11 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
   } else if (Object.hasOwn(unconfirmedScenes, scenario)) {
     unconfirmedRecords(data, scenario, at, makeSession(0));
     return withQuotaDisplay(data);
-  } else if (scenario === 'usage-unpublished') {
+  } else if (scenario === 'usage-unpublished' || scenario === 'usage-unlisted-effort') {
     // As the engine reports it: an unpublished model has the id "unknown" and its readable name in modelDisplay.
-    const used = [{ model: 'model-a' }, ...unpublishedNames.map(modelDisplay => ({ model: 'unknown', modelDisplay }))];
+    const used = [{ model: 'model-a' }, ...unpublishedNames.map(modelDisplay => ({
+      model: 'unknown', modelDisplay, ...(scenario === 'usage-unlisted-effort' && { effort: 'high' }),
+    }))];
     today.sessions = used.map((model, index) => ({ ...makeSession(index), ...model, tokens: tokens((3 - index) * 1000), share: (3 - index) / 6 }));
     today.sessionCount = 3;
     today.tokens = tokens(6000);
@@ -418,7 +462,8 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     today.bindings = [{ source: 'codex', subscriptionRef: ref, state: 'bound', sessions: 3, tokens: today.tokens, pricedTokens: 3000, costUsd: 0.003 }];
     today.subscriptionProjects = [{ subscriptionRef: ref, sessionCount: 3, projects: [], otherProjects: 0,
       models: today.sessions.map(({ model, modelDisplay, lastObservedAt, tokens: { total } }) =>
-        ({ model, ...modelDisplay && { modelDisplay }, effort: null, lastObservedAt, tokens: total })) }];
+        ({ model, ...modelDisplay && { modelDisplay }, effort: modelDisplay && scenario === 'usage-unlisted-effort' ? 'high' : null,
+          lastObservedAt, tokens: total })) }];
     // The price list knows no unpublished name: their tokens share one unpriced entry.
     const models = [{ model: 'model-a', source: 'codex', pricedTokens: 3000, unpricedTokens: 0, estimatedUsd: 0.003 },
       { model: 'unknown', source: 'codex', pricedTokens: 0, unpricedTokens: 3000, estimatedUsd: null }];
@@ -499,7 +544,7 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
   } else if (['models-nine', 'models-five', 'models-current-high', 'models-close', 'models-unlisted', 'models-capped', 'models-provisional', 'models-recommended',
     'models-empty-range', 'models-unscored-range', 'models-no-chart', 'models-combined-reasons', 'models-wide-gain', 'models-no-speed',
     'models-pending', 'models-unscored-levels', 'models-undrawn-overflow', 'models-earlier-scores-many', 'models-no-speed-unscored',
-    'models-level-focus', 'models-knob-hint'].includes(scenario)) {
+    'models-level-focus', 'models-knob-hint', 'models-key-break'].includes(scenario)) {
     const crowded = ['models-undrawn-overflow', 'models-earlier-scores-many', 'models-no-speed-unscored'].includes(scenario);
     const used = scenario === 'models-no-speed-unscored' ? 18 : scenario === 'models-nine' || crowded ? 9 : 5;
     const catalog = Array.from({ length: used + 6 }, (_, index) => {
@@ -526,6 +571,10 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
       catalog[0].name = 'Experimental Deep Reasoning 6.2';
       catalog[1].name = 'GLM-5.3-Flash';
       catalog[2].name = 'GPT-6.2 Sol';
+    }
+    if (scenario === 'models-key-break') {
+      Object.assign(catalog[0], { name: 'GLM-5.3-Flash', efforts: [], recommended: '' });
+      catalog[1].name = 'Nova 4 Max';
     }
     if (scenario === 'models-pending') {
       Object.assign(catalog[0], { name: 'Astra 6.2', efforts: [], recommended: '' });
@@ -567,11 +616,16 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
       reportedModels: catalog.filter((_, modelIndex) => modelIndex % data.subscriptions.length === index &&
         (scenario !== 'models-nine' || modelIndex !== catalog.length - 1)).map(model => model.id),
     }));
+    const observedEffort = index => {
+      if (scenario === 'models-key-break' && index === 0) return null;
+      if (scenario === 'models-key-break' && index === 1) return 'high';
+      return scenario === 'models-current-high' && index === 0 ? 'high' : 'medium';
+    };
     data.details.recentSessions = catalog.slice(0, used).map((model, index) => ({
       sessionRef: (200 + index).toString(16).padStart(16, '0'),
       subscriptionRef: data.subscriptions[index % data.subscriptions.length].subscriptionRef,
       source: data.projection.rows[index % data.subscriptions.length].id,
-      model: model.id, effort: scenario === 'models-current-high' && index === 0 ? 'high' : 'medium',
+      model: model.id, effort: observedEffort(index),
       projectLabel: null, lastObservedAt: at(-10), totalTokens: (used - index) * 1000,
     }));
     if (scenario === 'models-empty-range' || scenario === 'models-unscored-range') {
@@ -603,6 +657,9 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     if (scenario === 'models-unscored-range') {
       data.details.effortComparisons.today.find(scope => scope.scope === 'all').models.push(
         { model: 'unknown', modelDisplay: 'Aurora', tokens: 500, current: null });
+    } else if (scenario === 'models-key-break') {
+      const all = data.details.effortComparisons.today.find(scope => scope.scope === 'all');
+      all.models.splice(2, 0, { model: 'unknown', modelDisplay: unpublishedNames[1], tokens: 3500, current: null });
     } else if (scenario === 'models-unlisted') {
       // Rank one unpublished name on a physical key and another in More, as the engine does.
       // withEffortComparisons shares its scopes across ranges.
