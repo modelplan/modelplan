@@ -204,12 +204,11 @@ import ModelPlanWire
 
     func testCardsOfCurrentReadings() async throws {
         for language in languages {
-            let current = try await launch("card-current", language: language)
+            let current = try await launch("card-cannot-tell", language: language)
             let currentCard = try card(current)
             let value = try WidgetTableRow.cardRow(current.id, in: current.surface).card?.windows.first?.value.en
             XCTAssertTrue(currentCard.rows.contains { $0.value == (value ?? "") + "%" })
-            check("card-current", language,
-                  try contains(text(currentCard), "card-current", language))
+            check(current.id, language, try contains(text(currentCard), current.id, language), card: try render(currentCard))
 
             let several = try await launch("card-all-windows", language: language)
             let severalCard = try card(several)
@@ -245,7 +244,7 @@ import ModelPlanWire
 
             let monthly = try await launch("card-monthly-only", language: language)
             let monthlyCard = try card(monthly)
-            XCTAssertEqual(monthlyCard.rows.first?.value, language == .english ? "Monthly quota available" : "月额度可用")
+            XCTAssertEqual(monthlyCard.rows.first?.value, language == .english ? "Can't tell yet if it will last" : "暂时无法估算")
             check("card-monthly-only", language,
                   try contains(text(monthlyCard), "card-monthly-only", language))
         }
@@ -350,9 +349,9 @@ import ModelPlanWire
         }
     }
 
-    // No engine scene shows these rows yet, so each has an example near its situation. The example of the model quota has
-    // no window of one model and the one of the speed no figure: the change that builds the row adds them.
-    func testCardsOfTheRowsNoSceneShowsYet() async throws {
+    // The synthetic examples isolate the forecast states. The model quota and speed examples
+    // still lack a window of one model and a speed figure respectively.
+    func testCardExamplesForForecastsModelQuotaAndSpeed() async throws {
         for language in languages {
             let soon = Sub(name: "Codex", windows: [.init(.week, left: 34, resetIn: 7_800)], lasting: true)
             let unsure = Sub(name: "Codex", windows: [.init(.week, left: 34, resetIn: 367_200)])
@@ -363,7 +362,14 @@ import ModelPlanWire
                               ("card-model-used-up", spent), ("card-speed", running)] {
                 let scene = try await launch([sub], language: language)
                 let content = try XCTUnwrap(scene.app.composition.dock.cardContent(for: ref(0), at: now))
-                check(id, language, try contains(text(content), id, language), card: try render(content))
+                let view = try render(content)
+                check(id, language, try contains(text(content), id, language), card: view)
+                if id == "card-cannot-tell" {
+                    let row = try WidgetTableRow.row(id)
+                    let headline = view.teLinesForChecks("te.conclusion")
+                    XCTAssertEqual(headline.map(\.text).joined(), language == .english ? row.en : row.zh)
+                    XCTAssertTrue(headline.allSatisfy { $0.width <= 212 })
+                }
             }
         }
     }

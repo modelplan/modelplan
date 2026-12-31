@@ -201,10 +201,9 @@ extension StaticDockPreviewHost {
             }
             if lasts {
                 conclusion = english ? "\(openingName(window)) lasts to its reset" : "\(quotaName(window))够用到下次重置"
-            } else if let window, !window.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                conclusion = english ? "\(openingName(window)) quota available" : "\(quotaName(window))可用"
             } else {
-                conclusion = english ? "Quota available" : "现在有额度可用"
+                conclusion = english ? "Can't tell yet if it will last" : "暂时无法估算"
+                wrapBasis = true
             }
             reason = TEWidgetCardWords.reset(reset, now: at, chinese: !english)
         } else if let headline {

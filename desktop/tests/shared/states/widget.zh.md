@@ -386,7 +386,7 @@
 - 操作：none
 - 不能出现："!", the statement that it lasts
 - 出处：#4257
-- 代码与设计不同处：no scene yet; #4257: the card says "Quota available". The #4195 wording, which names the window instead ("Weekly quota available"), gives way to this row. [differs: native]
+- 引擎场景：normal
 
 ## 33. card-model-used-up
 

@@ -162,7 +162,7 @@ import ModelPlanWire
             } else {
                 XCTAssertEqual(week.remainingFraction, 0.8, state.name)
                 let headline = try XCTUnwrap(content.rows.first { $0.id == "te.conclusion" })
-                XCTAssertEqual(headline.value, language == .english ? "Weekly quota available" : "周额度可用", state.name)
+                XCTAssertEqual(headline.value, language == .english ? "Can't tell yet if it will last" : "暂时无法估算", state.name)
                 if state.name != "confirmed-cannot-tell" {
                     XCTAssertEqual(said.detail, language == .english ? "This Mac now reads the new weekly period"
                                                                     : "本机已读到新的每周周期", state.name)

@@ -280,7 +280,7 @@ struct WidgetTableRow: Decodable {
             "strip-run-out", "strip-used-up", "strip-failed", "strip-old", "strip-unread",
             "a11y-cell", "a11y-cell-states", "a11y-key-and-add",
             // No scene shows these states yet (#4257).
-            "card-reset-within-a-day", "card-cannot-tell", "card-model-used-up", "card-speed",
+            "card-reset-within-a-day", "card-model-used-up", "card-speed",
         ]
         pictured.insert("strip-refill")
         XCTAssertEqual(Set(try WidgetTableRow.table().map(\.id)).subtracting(pictured), withoutPicture)
@@ -376,7 +376,9 @@ struct WidgetTableRow: Decodable {
                                 for word in words { XCTAssertTrue(painted.contains(word), word + "\n" + painted) }
                                 XCTAssertFalse(painted.contains("%"), "no quota value without a reading\n" + painted)
                             }
-                            if scene.name == "lasts" || scene.name == "monthly-only" {
+                            if scene.name == "current" || scene.name == "deck-overlap" {
+                                try self.assertCannotTell(host.card, language: language)
+                            } else if scene.name == "lasts" || scene.name == "monthly-only" {
                                 let monthly = scene.name == "monthly-only"
                                 let expected = english ? (monthly ? "Monthly" : "Weekly") + " lasts to its reset"
                                     : (monthly ? "月额度" : "周额度") + "够用到下次重置"
@@ -446,11 +448,8 @@ struct WidgetTableRow: Decodable {
                             if scene.name == "paid-spend" { try self.assertPaidSpend(card, language: language) }
                             if scene.name == "daily-only" || scene.name == "named-window" {
                                 let english = language == .english
-                                let title = scene.name == "daily-only"
-                                    ? (english ? "Daily quota available" : "日额度可用")
-                                    : (english ? "MCP quota available" : "MCP可用")
+                                try self.assertCannotTell(card, language: language)
                                 try self.assertOneLineEach(card, [
-                                    ("te.conclusion", title),
                                     ("legend.quota", english ? "quota left 34%" : "额度剩 34%"),
                                 ])
                             }
@@ -569,8 +568,8 @@ struct WidgetTableRow: Decodable {
                 value: "retained", age: age, failure: "network", balance: 18.46, currency: "USD")
         }
         let cards: [(String, Rows)] = [
-            ("current", .table("card-current")),
-            ("deck-overlap", .table("card-current")),
+            ("current", .table("card-cannot-tell")),
+            ("deck-overlap", .table("card-cannot-tell")),
             ("lasts", .table("card-current")),
             ("all-windows", .table("card-all-windows")),
             ("run-out", .table("card-run-out")),
@@ -1121,6 +1120,20 @@ struct WidgetTableRow: Decodable {
                           to: folder.appendingPathComponent("card-\(name)-\(dark ? "black" : "silver")-\(locale).png"))
             }
         }
+    }
+
+    private func assertCannotTell(_ card: DockCardView, language: SettingsLanguage) throws {
+        let row = try WidgetTableRow.row("card-cannot-tell")
+        let expected = language == .english ? row.en : row.zh
+        let lines = card.teLinesForChecks("te.conclusion")
+        XCTAssertEqual(lines.map(\.text).joined(), expected)
+        for line in lines {
+            XCTAssertLessThanOrEqual(line.width, 212, line.text)
+        }
+        let field = try XCTUnwrap(card.subviews.compactMap { $0 as? NSTextField }
+            .first { $0.accessibilityIdentifier() == "dock.card.text.te.conclusion" })
+        XCTAssertFalse(field.usesSingleLineMode)
+        XCTAssertTrue(card.bounds.contains(field.frame))
     }
 
     /// Each of these texts is one field of the card, on one line that fits it.
