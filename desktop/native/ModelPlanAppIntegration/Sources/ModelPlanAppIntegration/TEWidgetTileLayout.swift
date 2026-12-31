@@ -117,6 +117,7 @@ struct TEWidgetTileLayout: Equatable {
     let number: Text, numberOverLine: Text
     /// An amount of money, which has no unit.
     let amount: Text
+    private let amountWithQuestion: Text
     let unitSize: CGFloat, unitGap: CGFloat
     /// The badge follows the number at `badgeGap`; the number leaves `badgeRoom` for it.
     let badge: CGSize, badgeSize: CGFloat, badgeDrop: CGFloat, badgeGap: CGFloat, badgeRoom: CGFloat
@@ -160,6 +161,11 @@ struct TEWidgetTileLayout: Equatable {
         unitSize = by(9, 11, 12); unitGap = 1
         badge = CGSize(width: by(8, 10, 10), height: by(10, 12, 14)); badgeSize = by(9, 11, 12)
         badgeDrop = 2; badgeGap = 2; badgeRoom = badge.width + badgeGap
+        // Only a kept wallet with a question needs smaller sizes to leave room for the badge.
+        let minimum = amount.sizes.last ?? Self.smallestText
+        let smaller = stride(from: minimum - 1, through: Self.smallestText, by: -1)
+        amountWithQuestion = Text(x: left, baseline: amount.baseline, width: amount.width - badgeRoom,
+                                  sizes: amount.sizes + Array(smaller))
         dots = (0..<3).map { CGRect(x: m(6) + CGFloat($0) * m(5), y: m(32), width: 3, height: 3) }
         // Exception: the cells of small and large stand on whole points, 3 and 4 apart, so that they are sharp at 1x and
         // 2x. Medium keeps the 44 points of the approved tile.
@@ -184,7 +190,9 @@ struct TEWidgetTileLayout: Equatable {
         case .paidUse, .unreadable, .nothing: place = numberOverLine
         case .amount: place = amount
         // A wallet's amount that a failed read left has no unit either.
-        case .kept: place = row.unit.en.isEmpty ? amount : number
+        case .kept:
+            if row.unit.en.isEmpty && row.bar == nil && row.mark == .question { return amountWithQuestion }
+            place = row.unit.en.isEmpty ? amount : number
         default: place = number
         }
         guard Self.sign(row) != nil else { return place }

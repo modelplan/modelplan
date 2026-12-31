@@ -484,7 +484,13 @@ import XCTest
         let wallet = try teWidgetScene("wallet_kept")
         XCTAssertEqual(wallet.rows.map(\.tile), [.kept])
         // As after a failure that the user must act on, and as one of two of its provider.
-        let asks = try editedTEWidget(wallet) { rows in rows[0]["mark"] = "question"; rows[0]["needsUser"] = true }
+        let asks = try ["$18.46", "$88.88", "$40.00"].map { amount in
+            try editedTEWidget(wallet) { rows in
+                rows[0]["mark"] = "question"
+                rows[0]["needsUser"] = true
+                rows[0]["value"] = ["en": amount, "zh": amount]
+            }
+        }
         let twin = try editedTEWidget(wallet) { rows in rows[0]["plan"] = ["en": "Pro", "zh": "Pro"] }
         for chinese in [true, false] {
             let word = chinese ? "余额" : "Balance", old = chinese ? "旧" : "old"
@@ -492,19 +498,20 @@ import XCTest
                 let there = try XCTUnwrap(try picture(face(current, chinese: chinese), now, side: side).lines.first { $0.text == word },
                                           "\(side) zh \(chinese)")
                 // At small the twin's plan word takes the place of "old".
-                for (surface, saysOld) in [(wallet, true), (asks, true), (twin, side > 48)] {
-                    let row = surface.rows[0], place = "\(side) zh \(chinese) \(row.plan.en) \(row.mark)"
+                let cases = [(wallet, true), (twin, side > 48)] + asks.map { ($0, true) }
+                for (surface, saysOld) in cases {
+                    let row = surface.rows[0], place = "\(side) zh \(chinese) \(row.plan.en) \(row.mark) \(row.value.en)"
                     let drawn = try picture(face(surface, chinese: chinese), row, side: side)
                     let here = try XCTUnwrap(drawn.lines.first { $0.text == word }, "\(place): \(drawn.texts)")
                     XCTAssertFalse(here.cut, place)
                     XCTAssertEqual(here.frame, there.frame, place)
                     XCTAssertEqual(drawn.texts.contains(old), saysOld, "\(place): \(drawn.texts)")
-                    // "?" takes room from the amount, which this check is not about: the word clears it.
+                    let amount = try XCTUnwrap(drawn.lines.first { $0.text == row.value.en }, place)
                     if let badge = drawn.lines.first(where: { $0.text == "?" }) {
+                        XCTAssertLessThanOrEqual(amount.frame.maxX, badge.frame.minX, place)
                         XCTAssertFalse(badge.frame.intersects(here.frame), place)
-                    } else {
-                        assertLaidOut(drawn, side, place)
                     }
+                    assertLaidOut(drawn, side, place)
                     XCTAssertEqual(drawn.texts.contains("?"), row.mark == .question, place)
                 }
             }
