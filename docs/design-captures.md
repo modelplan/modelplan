@@ -45,7 +45,8 @@ successful capture, these are missing:
 ## Choosing scenarios
 
 A change of a surface that no scenario shows brings its own scenario in the same pull request and declares it.
-The job always takes the registry, harness and verifiers from the pull request's head.
+The job takes the registry and verifiers from the pull request's head. Each declared harness file must exist
+at the head. The job compiles its merged contents, including changes from the base and the pull request.
 
 Add one line to the PR body:
 
@@ -117,8 +118,10 @@ capture plan reports `merge main: scene <name> came after this branch`. The comp
 
 `lamps not settled after 10.0 s` comes from a `2487-*`, `2525-*` or `2400-*` Deck scenario. Before each image the harness compares the
 lamps of the page, of the native frame and of the hull on screen, and it saves no image while they differ. The message
-names each lamp that differs, the hull's draw count, and whether one more redraw request brought the hull up to date. If
-it did, the app lost or did not present its last hull drawing: that is a fault to fix in the app, not a reason to re-run.
+names each lamp that differs, the hull's draw count, `isOwed`, and whether one more redraw request brought the hull up to
+date. If it did, the app lost or did not present its last hull drawing: that is a fault to fix in the app, not a reason to
+re-run. `isOwed: true` means no picture of the newest state was handed over, or the system reported it as dropped;
+`isOwed: false` means one was handed over and not reported as dropped.
 
 ## Trust boundary
 
@@ -129,7 +132,7 @@ it did, the app lost or did not present its last hull drawing: that is a fault t
   body takes effect on the next run (re-run the failed jobs, or dispatch the workflow with `pr` and `sha`).
 - The parser (`scripts/design-captures-plan.mjs`) is taken from `main` and checks every value of the registry; no shell text
   comes from it. The parser consults the registry on `main` only to diagnose a missing scene. The design reviewer reads
-  the head's harness with the pictures. The harness SHA recorded with the pictures is the head SHA.
+  the declared harness with the pictures. The harness SHA recorded with the pictures is the head SHA.
 - The subject is the verified full head SHA of the PR (the job fails if it is no longer the head when it starts). Each scenario writes
   to `design-captures/<id>/` in the artifact.
 

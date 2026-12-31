@@ -2087,11 +2087,11 @@ extension G1SettingsJourneys {
         while let last = await difference() {
             if ContinuousClock.now >= end {
                 // One redraw request, only to name the cause: the capture fails either way.
-                let draws = mount.metal.drawCount
+                let draws = mount.metal.drawCount, owed = mount.metal.redraw.isOwed
                 mount.metal.needsDisplay = true
                 try await Task.sleep(for: .seconds(1))
                 let after = await difference() == nil ? "agree" : "still differ"
-                XCTFail("\(scenario): lamps not settled after \(seconds) s: \(last). Hull draws: \(draws); after one more redraw request: \(mount.metal.drawCount), lamps \(after)")
+                XCTFail("\(scenario): lamps not settled after \(seconds) s: \(last). Hull draws: \(draws), isOwed: \(owed); after one more redraw request: \(mount.metal.drawCount), lamps \(after)")
                 if allowUnsettled { return }
                 throw HostedDesignCapture.CaptureError.invalidImage
             }
