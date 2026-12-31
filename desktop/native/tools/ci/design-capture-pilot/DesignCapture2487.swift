@@ -13,6 +13,12 @@ import XCTest
 @testable import ModelPlanAppIntegration
 @testable import ModelPlanCockpitWeb
 
+/// Like the widget strip capture, supply key status to the view even when the test process is in the background.
+@MainActor
+private final class TourCaptureWindow: NSWindow {
+    override var isKeyWindow: Bool { true }
+}
+
 @MainActor
 private final class EdgeCaptureUpdater: AppUpdateServing {
     var onStateChange: ((SettingsUpdateState, AppUpdateOffer?) -> Void)?
@@ -807,8 +813,7 @@ extension G1SettingsJourneys {
             guard let owner else { throw CockpitBridgeError.unavailable }
             let page = owner.makePage(context: context, verified: bundle)
             page.verificationIgnoreDesktopOcclusion = true
-            // The tour needs WebKit's real window focus. The test override only changes the bridge's key flag.
-            if area != "tour-step4" { page.verificationApplicationActive = { true } }
+            page.verificationApplicationActive = { true }
             #if MODELPLAN_TEST_ONLY_SPI
             if dateReset {
                 // The Deck allows one navigation. Install the clock before the first document loads.
@@ -881,17 +886,18 @@ extension G1SettingsJourneys {
             }
         }
         func image(_ name: String, hullCovered: Bool = false, scale: CGFloat = 1,
-                   holdingComparison: Bool = false) async throws -> [String: Any] {
+                   holdingComparison: Bool = false, in captureWindow: NSWindow? = nil) async throws -> [String: Any] {
             try await waitDOM("document.querySelector('[data-role=te-deck]')?.dataset.finish === '\(dark ? "black" : "silver")'")
             if dateReset {
                 try await waitDOM("document.documentElement.lang === '\(locale == "en-US" ? "en" : "zh-CN")'")
             }
             let held = area.hasPrefix("refill") ? "a.playState === 'paused' && a.effect?.target?.matches('.te-dot')" : "false"
             _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => !(\(held)) && Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
-            try await edgeLampsSettled(window, mount, web, scenario: "\(name)-\(suffix)", hullCovered: hullCovered,
+            let subject = captureWindow ?? window
+            try await edgeLampsSettled(subject, mount, web, scenario: "\(name)-\(suffix)", hullCovered: hullCovered,
                                        holdingComparison: holdingComparison, allowUnsettled: dateReset)
             let captureScale: CGFloat = area == "no-usage-source" || area == "unsubscribed-counts" ? 2 : scale
-            var result = try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale,
+            var result = try await capture.capture(subject, scenario: "\(name)-\(suffix)", locale: locale,
                                                    scale: captureScale)
             let renderedFinish = try await web.evaluateJavaScript("document.querySelector('[data-role=te-deck]').dataset.finish") as? String
             result["teFinish"] = try XCTUnwrap(renderedFinish)
@@ -1286,37 +1292,20 @@ extension G1SettingsJourneys {
             XCTAssertTrue(mount.metal.increaseContrast)
             try await photograph("contrast")
         case "tour-step4":
-            // Let AppKit route the keys to the LCD's first responder as it does for a user.
+            // As in the Models scenes, send trusted keys to the WebKit view on the glass.
             func glassKey(_ code: UInt16, _ characters: String, modifiers: NSEvent.ModifierFlags = []) throws {
+                let host = try XCTUnwrap(web.window)
                 for type in [NSEvent.EventType.keyDown, .keyUp] {
                     let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers,
-                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: host.windowNumber, context: nil,
                         characters: characters, charactersIgnoringModifiers: code == 48 ? "\t" : characters,
                         isARepeat: false, keyCode: code))
-                    window.sendEvent(event)
-                }
-            }
-
-            func focusGlass() async throws {
-                NSApplication.shared.activate(ignoringOtherApps: true)
-                window.makeKeyAndOrderFront(nil)
-                XCTAssertTrue(window.makeFirstResponder(web))
-                do {
-                    try await g1Wait("key Deck window and focused WebKit page (\(suffix))", seconds: 20) {
-                        guard NSApp.isActive, window.isKeyWindow,
-                              (window.firstResponder as? NSView)?.isDescendant(of: web) == true else { return false }
-                        return (try? await web.evaluateJavaScript("document.hasFocus()")) as? Bool == true
-                    }
-                } catch {
-                    let focused = (try? await web.evaluateJavaScript("document.hasFocus()")) as? Bool
-                    XCTFail("Tour \(suffix), app active \(NSApp.isActive), window key \(window.isKeyWindow), "
-                        + "responder \(String(describing: window.firstResponder)), page focused \(focused == true)")
-                    throw error
+                    if type == .keyDown { web.keyDown(with: event) } else { web.keyUp(with: event) }
                 }
             }
 
             let guide = "document.querySelector('.te-tour')"
-            try await focusGlass()
+            XCTAssertTrue(window.makeFirstResponder(web))
             try await waitDOM("\(guide)?.dataset.step === '1'")
             for step in 2...4 {
                 try glassKey(124, "\u{F703}")
@@ -1329,8 +1318,29 @@ extension G1SettingsJourneys {
             images.append(try await image("tour-step4-2x", hullCovered: true, scale: 2))
 
             if locale == "zh-CN" {
-                // The first picture orders the window front again. Recheck the responder after that activation.
-                try await focusGlass()
+                // The bridge's key flag alone cannot make WebKit match :focus. Keep the original Deck
+                // visible to the bridge and host its intact view hierarchy in a key window for this picture.
+                let content = try XCTUnwrap(window.contentView)
+                let keyWindow = TourCaptureWindow(contentRect: window.frame, styleMask: .borderless,
+                                                  backing: .buffered, defer: false)
+                keyWindow.isReleasedWhenClosed = false
+                keyWindow.appearance = window.appearance
+                keyWindow.isOpaque = false
+                keyWindow.backgroundColor = .clear
+                keyWindow.hasShadow = false
+                keyWindow.level = window.level
+                window.makeFirstResponder(nil)
+                window.contentView = nil
+                keyWindow.contentView = content
+                defer {
+                    keyWindow.makeFirstResponder(nil)
+                    keyWindow.contentView = nil
+                    window.contentView = content
+                    keyWindow.close()
+                }
+                keyWindow.orderFrontRegardless()
+                XCTAssertTrue(keyWindow.makeFirstResponder(web))
+                XCTAssertTrue(web.window === keyWindow)
                 let next = "document.querySelector('.te-tour [data-tour=next]')"
                 // Back immediately follows Next. A single back-tab avoids a round trip through the live tape.
                 let back = "document.querySelector('.te-tour [data-tour=back]')"
@@ -1370,10 +1380,10 @@ extension G1SettingsJourneys {
                             });
                         })()
                         """) as? String
-                    XCTFail("Tour step 4 Next focus (\(suffix)), app active \(NSApp.isActive), window key \(window.isKeyWindow): \(state ?? "unavailable")")
+                    XCTFail("Tour step 4 Next focus (\(suffix)), app active \(NSApp.isActive), window key \(keyWindow.isKeyWindow): \(state ?? "unavailable")")
                     throw error
                 }
-                images.append(try await image("tour-step4-next-focus-2x", hullCovered: true, scale: 2))
+                images.append(try await image("tour-step4-next-focus-2x", hullCovered: true, scale: 2, in: keyWindow))
             }
         case "deck":
             let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))
