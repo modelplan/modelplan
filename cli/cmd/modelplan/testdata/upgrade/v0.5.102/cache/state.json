@@ -1,0 +1,11 @@
+{
+  "base": "http://127.0.0.1:1",
+  "checkedAt": "0001-01-01T00:00:00Z",
+  "nextCheckAt": "2026-12-31T20:22:00.411097746Z",
+  "verifiedAt": "0001-01-01T00:00:00Z",
+  "lastAttemptAt": "2026-12-31T20:19:52.175524921Z",
+  "lastError": "network-unreachable",
+  "failures": 1,
+  "otherAttemptAt": "0001-01-01T00:00:00Z",
+  "otherNextCheckAt": "0001-01-01T00:00:00Z"
+}

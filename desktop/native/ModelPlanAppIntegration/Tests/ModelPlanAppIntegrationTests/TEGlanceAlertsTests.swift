@@ -62,7 +62,7 @@ final class TEGlanceAlertsTests: XCTestCase {
         XCTAssertEqual(english.rows.map(\.time), ["resets in 3h18", "out 2d16h"])
         XCTAssertEqual(english.rows.map(\.memberID), [b, a])
         let chinese = list(records, inputs: inputs, runOuts: runOuts, chinese: true)
-        XCTAssertEqual(chinese.rows.map(\.time), ["3h18 后重置", "2d16h用完"])
+        XCTAssertEqual(chinese.rows.map(\.time), ["3时18分后重置", "2天16时用完"])
         XCTAssertEqual(chinese.heading, "2 条未读提醒")
         XCTAssertEqual(chinese.hint, "再按「提醒」= 全部已读")
     }

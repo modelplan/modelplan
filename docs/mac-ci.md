@@ -204,6 +204,8 @@ Hosted macOS runners have a real WindowServer session. `MAC_CI_GUI_POOL=hosted` 
 `native-test-partition.json` on the owner's GUI Mac. `native_test_partition.py` derives both from the same
 listed suite and verifies each, so together they are exactly the old GUI leg. The hosted leg has no off switch (#3053): it
 runs all of its classes, and its step `Hosted GUI leg: every mapped class ran and passed` succeeds only after the share check.
+When its test process ends by a signal, `gui-watchdog.pl` prints the frames of the crashed thread and puts the crash report of that
+process into the `gui-leg-log` artifact (#3033). On an owner Mac it keeps none.
 A class goes on `ownerGui` when it cannot pass on a hosted Mac, with one of the closed reasons in `ownerGuiReasons`: second
 display; real sleep and unlock; signature, Keychain or a system permission of the signed app; an installed vendor app; frame
 cost on a known GPU. The hosted leg's summary names each of them as NOT RUN. The list is empty since #4336:
@@ -588,8 +590,7 @@ prints one `PERF OVER BUDGET` line per metric and fails the step. Detached timin
 a warm-up excluded from each batch. The summary shows each batch's animation samples and computes one median and nearest-rank
 p90 across all 40. Any incomplete detached batch fails the measurement, as do fewer than ten required samples elsewhere or
 fewer than 60 idle seconds. `--report-only` skips budget enforcement while still failing incomplete measurements.
-The 3D porthole metrics (D644: 12 fps cap when open, 0 frames when closed or hidden, idle CPU)
-are not measured by this harness (no timing or CPU file exists for them) and are listed as such in the summary. A run on the GUI Mac needs a new `trusted-mac.yml`
+A run on the GUI Mac needs a new `trusted-mac.yml`
 task (its GUI leg compiles without the test SPI) and so a new pin and runner-group entry, as above.
 
 ### Linux reader and engine budgets (WP-17, Stability step S2)
@@ -723,12 +724,6 @@ that `gui-defer` covered skips it; the gate then also requires the verified cove
 queue whenever the group changes a desktop path, even when its tree equals the PR head (D169,
 below); the five Linux workflows have no Mac job.
 
-`u11-cockpit`'s `visual` job (D489, [cockpit-visual-diff.md](cockpit-visual-diff.md)) renders the four full-cockpit
-scenes for the base and the subject on one runner and diffs them; there are no committed full-* baselines. On a PR the
-base is the merge ref's first parent, in the queue `merge_group.base_sha`. `modelplan-gates` fails a head whose changed
-pixels fall outside the areas on the PR body's `Visual-change:` line (in a group: the union over its PRs), unless a
-trusted `VISUAL-ACCEPT @ <head sha>` comment accepts that head.
-
 ### Every entry's own legs gate the head (gate-hole-1203)
 
 The ruleset's grouping is ALLGREEN: the required `modelplan-gates` status must be green on every entry's queue commit.
@@ -738,9 +733,7 @@ entry (`merge_group.base_sha`), so the head's own runs only cover its own PR. On
 below #1414 and #1430 with `cockpit-spi-tests` and `gui-defer` failed and `native-headless` cancelled, the head was green,
 and the batch merged. `evaluateGroup` now also judges every earlier entry's queue commit (`members`: its runs, jobs and GUI
 leg, same rules as the head, `queueCommitState`), so a failed, cancelled, unfinished or timed-out required leg in any entry
-fails or holds the head's status; a `gui-defer` deferral counts only with its verified covering run. Each entry's own D489
-visual comparison counts too: its report must be bound to that entry's commit and its own `merge_group.base_sha`, and its
-pixels must lie in the areas declared by the PRs up to that entry (a later PR's declaration or accept does not cover it).
+fails or holds the head's status; a `gui-defer` deferral counts only with its verified covering run.
 `evaluate.mjs` re-evaluates the queue commits stacked on an entry when that entry's run finishes. Those evaluations run
 under different concurrency keys and can overlap, so a group status write is followed by a fresh read and rewritten while
 the state changed (`postSettled`): a stale pending that lands after a fresher success is corrected by its own writer.
