@@ -40,7 +40,7 @@ func TestCockpitRecentSessionsKeepsSevenBoundedDaysOfLastSightings(t *testing.T)
 	scopes := map[string]string{"codex": consent.ScopeCodexLocalHistory, "claude-code": consent.ScopeClaudeLocalHistory}
 	verified := map[string]*wire.CockpitSubscriptionDetails{"aaaaaaaaaaaaaaaa": {}}
 	models := []digest.Model{{ID: "public-model", HarnessIDs: map[string][]string{"codex": {"synthetic-alias"}}}}
-	got := cockpitRecentSessions(sessions, allowed, scopes, verified, true, models, now)
+	got := cockpitWindowSessions(sessions, allowed, scopes, verified, true, models, now)
 	if len(got) != 3 || got[0].SessionRef != "6666666666666666" || got[1].SessionRef != "1111111111111111" || got[2].SessionRef != "2222222222222222" {
 		t.Fatalf("seven admitted days, newest first, references only: %+v", got)
 	}
@@ -55,17 +55,18 @@ func TestCockpitRecentSessionsKeepsSevenBoundedDaysOfLastSightings(t *testing.T)
 	if got[0].Effort != nil {
 		t.Fatalf("an unreported effort stays unknown: %+v", got[0])
 	}
-	if hidden := cockpitRecentSessions(sessions, allowed, scopes, verified, false, models, now); hidden[1].ProjectLabel != nil {
+	hidden := cockpitWindowSessions(sessions, allowed, scopes, verified, false, models, now)
+	if hidden[1].ProjectLabel != nil {
 		t.Fatalf("project labels off: %+v", hidden[1])
 	}
 	// glm-909-1: the wire row says whether a session has a project, so a hidden name never reads "No project".
 	if first.ProjectState != wire.ProjectNamed || got[2].ProjectState != wire.ProjectNone {
 		t.Fatalf("project state with labels on: %q / %q", first.ProjectState, got[2].ProjectState)
 	}
-	if hidden := cockpitRecentSessions(sessions, allowed, scopes, verified, false, models, now); hidden[1].ProjectState != wire.ProjectHidden || hidden[2].ProjectState != wire.ProjectNone {
+	if hidden[1].ProjectState != wire.ProjectHidden || hidden[2].ProjectState != wire.ProjectNone {
 		t.Fatalf("project state with labels off: %q / %q", hidden[1].ProjectState, hidden[2].ProjectState)
 	}
-	unnamed := cockpitRecentSessions([]speed.PerfSession{{Ref: "8888888888888888", Source: "codex", ProjectRef: "p2", LastAt: now.Add(-time.Hour)}}, allowed, scopes, verified, true, models, now)
+	unnamed := cockpitWindowSessions([]speed.PerfSession{{Ref: "8888888888888888", Source: "codex", ProjectRef: "p2", LastAt: now.Add(-time.Hour)}}, allowed, scopes, verified, true, models, now)
 	if len(unnamed) != 1 || unnamed[0].ProjectState != wire.ProjectUnnamed || unnamed[0].ProjectLabel == nil || *unnamed[0].ProjectLabel != "Unnamed project" {
 		t.Fatalf("a project with no stored name: %+v", unnamed)
 	}
@@ -73,8 +74,8 @@ func TestCockpitRecentSessionsKeepsSevenBoundedDaysOfLastSightings(t *testing.T)
 	for i := 0; i < 260; i++ {
 		many = append(many, speed.PerfSession{Ref: "7777777777777" + string(rune('a'+i%6)) + string(rune('a'+(i/6)%6)) + string(rune('a'+(i/36)%6)), Source: "codex", LastAt: now.Add(-time.Duration(i) * time.Minute)})
 	}
-	if capped := cockpitRecentSessions(many, allowed, scopes, verified, true, models, now); len(capped) != 200 || !capped[0].LastObservedAt.Equal(now) {
-		t.Fatalf("capped at 200 newest: %d", len(capped))
+	if window := cockpitWindowSessions(many, allowed, scopes, verified, true, models, now); len(window) != len(many) || !window[0].LastObservedAt.Equal(now) {
+		t.Fatalf("full window before the tape limit: %d", len(window))
 	}
 }
 
@@ -89,7 +90,7 @@ func TestCockpitRecentSessionsTakeTheNewestDayByDate(t *testing.T) {
 			{Model: "other", Effort: "low", At: time.Date(2026, 11, 2, 12, 0, 0, 0, time.Local), Exact: true},
 		}}}
 	models := []digest.Model{{ID: "public-model", HarnessIDs: map[string][]string{"codex": {"synthetic-alias"}}}}
-	got := cockpitRecentSessions(sessions, map[string]bool{consent.ScopeCodexLocalHistory: true}, map[string]string{"codex": consent.ScopeCodexLocalHistory}, nil, true, models, now)
+	got := cockpitWindowSessions(sessions, map[string]bool{consent.ScopeCodexLocalHistory: true}, map[string]string{"codex": consent.ScopeCodexLocalHistory}, nil, true, models, now)
 	if len(got) != 1 || got[0].Model != "public-model" || got[0].Effort == nil || *got[0].Effort != "high" {
 		t.Fatalf("newest day by date: %+v", got)
 	}
@@ -125,7 +126,7 @@ func TestCockpitRecentSessionsLastRequestEffort(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			session.LastRequests = tc.requests
 			verified := map[string]*wire.CockpitSubscriptionDetails{ref: {}}
-			got := cockpitRecentSessions([]speed.PerfSession{session}, map[string]bool{consent.ScopeCodexLocalHistory: true},
+			got := cockpitWindowSessions([]speed.PerfSession{session}, map[string]bool{consent.ScopeCodexLocalHistory: true},
 				map[string]string{"codex": consent.ScopeCodexLocalHistory}, verified, false, models, now)
 			if len(got) != 1 || got[0].Model != models[0].ID {
 				t.Fatalf("recent sessions: %+v", got)
@@ -202,7 +203,7 @@ func TestCockpitRecentSessionsMarkTheDatedFallbackModel(t *testing.T) {
 	}
 	allowed := map[string]bool{consent.ScopeCodexLocalHistory: true}
 	scopes := map[string]string{"codex": consent.ScopeCodexLocalHistory}
-	got := cockpitRecentSessions(sessions, allowed, scopes, nil, true, models, now)
+	got := cockpitWindowSessions(sessions, allowed, scopes, nil, true, models, now)
 	if len(got) != 3 {
 		t.Fatalf("%+v", got)
 	}
@@ -215,7 +216,7 @@ func TestCockpitRecentSessionsMarkTheDatedFallbackModel(t *testing.T) {
 		}
 	}
 	// A fallback the publication does not list stays unknown, never flagged.
-	if got := cockpitRecentSessions(sessions[1:2], allowed, scopes, nil, true, models[:1], now); got[0].Model != "unknown" || got[0].ModelApprox {
+	if got := cockpitWindowSessions(sessions[1:2], allowed, scopes, nil, true, models[:1], now); got[0].Model != "unknown" || got[0].ModelApprox {
 		t.Fatalf("an unlisted fallback: %+v", got[0])
 	}
 }
@@ -289,8 +290,9 @@ func TestCockpitMainModelRanksBeyondRecentSessionLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.RecentSessions) != 200 {
-		t.Fatalf("recent tape count = %d", len(got.RecentSessions))
+	if len(got.RecentSessions) != 200 || !got.RecentSessions[0].LastObservedAt.Equal(ledger.Sessions[0].LastAt) ||
+		!got.RecentSessions[199].LastObservedAt.Equal(ledger.Sessions[199].LastAt) {
+		t.Fatalf("recent tape should contain the newest 200 sessions, got %d", len(got.RecentSessions))
 	}
 	for i, sub := range got.Subscriptions {
 		raw, err := json.Marshal(sub)

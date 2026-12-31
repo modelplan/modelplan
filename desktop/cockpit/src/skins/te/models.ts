@@ -74,7 +74,8 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   const words = teModelWords[locale];
   const peerNames = models.map(key => key.model.name);
   const comparison = comparisonPoints(models, chosen, showAll, facts, projected);
-  const { ladders, available, focused } = ladderPlan(models, chosen, comparison);
+  const unfolded = !wantWireframe && (facts?.unfolded ?? preview !== null);
+  const { ladders, available, focused } = ladderPlan(models, chosen, comparison, unfolded);
   const wireframe = wantWireframe && available.length > 0;
   const threeD = !wantWireframe && !emptyNotice && available.length > 0;
   const view = wireframe ? 'wireframe' : 'ladder';
@@ -96,7 +97,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
 
   // #2098: on entry the page compares models, so no line is drawn and the lit one is a point like the others, only larger.
   // The knob unfolds its levels.
-  const entry = !wireframe && !(facts?.unfolded ?? preview !== null);
+  const entry = !wireframe && !unfolded;
   // Unfolded, the lit model's line draws its levels, so no ring or name of a level stays under it (#2887: one mark each).
   const flatPoints = [...comparison.rings.filter(({ key }) => entry || comparison.mode !== 'levels' || key !== chosen),
     ...comparison.used.filter(({ key }) => entry || key !== chosen)]

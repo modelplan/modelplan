@@ -25,8 +25,7 @@ import AppKit
 
     public static func show(_ panel: NSSavePanel, for window: NSWindow?, reply: @escaping Reply) {
         guard let parent = sheetParent(window) else {
-            bringForward(panel)
-            reply(panel.runModal())
+            reply(bringForward(panel) { panel.runModal() })
             return
         }
         panel.beginSheetModal(for: parent) { response in
@@ -54,8 +53,7 @@ import AppKit
     /// Inside a main-actor job it stops the app's other work, so the app never opens one by itself this way.
     @discardableResult public static func run(_ alert: NSAlert) -> NSApplication.ModalResponse {
         alert.layout()
-        bringForward(alert.window)
-        return alert.runModal()
+        return bringForward(alert.window) { alert.runModal() }
     }
 
     /// Ends an open question that is no longer true, without a button: its answer is `.abort`. Only the innermost modal
@@ -81,16 +79,31 @@ import AppKit
     /// the widget's spotlight, one above that. A modal question takes all input, so one that is covered locks the app.
     public static let level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
 
-    private static func bringForward(_ window: NSWindow) {
+    private static func bringForward(_ window: NSWindow, run: () -> NSApplication.ModalResponse) -> NSApplication.ModalResponse {
         NSApplication.shared.activate()
         place(window)
-        // AppKit centres a modal window as its session starts, on a display of its own choosing, and sets its level; place
-        // it again inside it.
-        RunLoop.main.perform(inModes: [.modalPanel]) {
+        // AppKit can centre the window and set its own level on entry. A single callback can run before the
+        // window becomes modal. Check after modal events, including activation changes, until the session ends.
+        let loop = CFRunLoopGetMain()
+        let mode = CFRunLoopMode(rawValue: RunLoop.Mode.modalPanel.rawValue as CFString)
+        let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+        var placed = false
+        let observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 0) { _, _ in
             MainActor.assumeIsolated {
-                if NSApplication.shared.modalWindow === window { place(window) }
+                guard NSApplication.shared.modalWindow === window, window.isVisible else { return }
+                if !placed {
+                    placed = true
+                    place(window)
+                } else if window.level != level {
+                    // Keep a question the user moved where they left it.
+                    window.level = level
+                    if NSApplication.shared.isActive { window.orderFrontRegardless() }
+                }
             }
         }
+        CFRunLoopAddObserver(loop, observer, mode)
+        defer { CFRunLoopRemoveObserver(loop, observer, mode) }
+        return run()
     }
 
     private static func place(_ window: NSWindow) {

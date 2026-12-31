@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { comparisonOf, plottable, pointEffort, tiers, type ModelFacts, type projectModelChart } from './model-facts.js';
+import { comparisonOf, hasPlotValues, plottable, pointEffort, tiers, type ModelFacts, type projectModelChart } from './model-facts.js';
 import { unusedEffort, type ModelKey } from './models.js';
 import type { historyWaiting } from './usage-data.js';
 
@@ -12,11 +12,21 @@ export interface ChartOptions {
 
 export type Point = { effort: string; label: string; ability: number; cost: number; speed: number | null; provisional?: boolean };
 
-export function modelPoints(key: ModelKey): Point[] {
-  return key.model.efforts.filter(plottable).map(effort => {
+export function modelPoints(key: ModelKey, compared?: string | null): Point[] {
+  const levels = key.model.efforts.filter(plottable);
+  let order: readonly string[] = tiers;
+  // Extend only an existing flat ladder. The folded comparison and 3D use the five chart tiers.
+  if (levels.length && compared && !tiers.includes(compared)) {
+    const baseline = key.model.efforts.find(level => level.effort === compared);
+    if (baseline && hasPlotValues(baseline)) {
+      levels.push(baseline);
+      order = key.ladder?.efforts ?? key.model.efforts.map(level => level.effort);
+    }
+  }
+  return levels.map(effort => {
     const speed = effort.time !== null && effort.time > 0 ? 1 / effort.time : null;
     return { effort: effort.effort, label: effort.label, ability: effort.ability, cost: effort.cost, speed, provisional: effort.provisional };
-  }).sort((a, b) => tiers.indexOf(a.effort) - tiers.indexOf(b.effort));
+  }).sort((a, b) => order.indexOf(a.effort) - order.indexOf(b.effort));
 }
 
 /** The entry view's points (#2098), including the eight names and the rings. */
@@ -38,10 +48,10 @@ export function comparisonPoints(models: ModelKey[], chosen?: ModelKey, showAll 
 export const referenceEffort = (key: ModelKey | undefined) => key && unusedEffort(key) ? pointEffort(key) ?? null : null;
 
 /** Both views start with the comparison's models. A single model can contribute several levels. */
-export function ladderPlan(models: ModelKey[], chosen: ModelKey | undefined, comparison: ReturnType<typeof comparisonPoints>) {
+export function ladderPlan(models: ModelKey[], chosen: ModelKey | undefined, comparison: ReturnType<typeof comparisonPoints>, unfolded: boolean) {
   const drawn = new Set([...comparison.used, ...comparison.rings].map(entry => entry.key));
   const ladders = models.filter(key => drawn.has(key) || key === chosen && !key.chartExcluded).map(key => {
-    const points = modelPoints(key);
+    const points = modelPoints(key, unfolded && key === chosen ? key.base : null);
     const reference = points.find(point => point.effort === pointEffort(key));
     const current = points.find(point => point.effort === (key.current ?? referenceEffort(key)));
     // An unlit catalogue model stands at its published reference tier, without a current-use pole.
