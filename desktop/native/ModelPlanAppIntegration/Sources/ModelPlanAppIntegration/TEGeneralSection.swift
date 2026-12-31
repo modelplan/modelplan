@@ -201,7 +201,7 @@ import ModelPlanTEShell
             let record = TEWindowFrame.makeKey(t("录制", "Record"), style: .grey, finish: finish)
             record.target = self
             record.action = action == .openCockpit ? #selector(recordOpen) : #selector(recordFind)
-            record.setAccessibilityLabel(title)
+            record.setAccessibilityLabel(t("录制\(title)的快捷键", "Record shortcut for \(title)"))
             recordKeys[action] = record
             controls.append(record)
         } else {

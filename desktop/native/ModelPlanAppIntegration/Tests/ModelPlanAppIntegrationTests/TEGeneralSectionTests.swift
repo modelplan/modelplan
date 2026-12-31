@@ -142,7 +142,7 @@ import ModelPlanWire
         try XCTUnwrap(window.contentView).addSubview(section.page)
         section.page.layoutSubtreeIfNeeded()
         let record = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSButton }.first {
-            ["打开完整面板", "Open the Deck"].contains($0.accessibilityLabel() ?? "")
+            ["录制打开完整面板的快捷键", "Record shortcut for Open the Deck"].contains($0.accessibilityLabel() ?? "")
         })
         _ = record.sendAction(record.action, to: record.target)
         XCTAssertEqual(section.recording, .openCockpit)
@@ -158,8 +158,9 @@ import ModelPlanWire
 
     func testAssignedShortcutCanBeReplacedThroughTheKeyLoop() async throws {
         for (language, clearOpen, clearFind, recordOpen) in [
-            (SettingsLanguage.english, "Clear shortcut for Open the Deck", "Clear shortcut for Find the Quota Bar", "Open the Deck"),
-            (.chinese, "清除打开完整面板的快捷键", "清除找到额度条的快捷键", "打开完整面板")
+            (SettingsLanguage.english, "Clear shortcut for Open the Deck", "Clear shortcut for Find the Quota Bar",
+             "Record shortcut for Open the Deck"),
+            (.chinese, "清除打开完整面板的快捷键", "清除找到额度条的快捷键", "录制打开完整面板的快捷键")
         ] {
             let editor = try await editor()
             try await speak(editor, language)
@@ -1157,6 +1158,20 @@ import ModelPlanWire
                     XCTAssertEqual(frame.bounds.height, max(window.contentMinSize.height, section.page.contentHeight), accuracy: 0.5)
                 }
                 try capture(name)
+                if name == "general" {
+                    let chord = try XCTUnwrap(editor.snapshot?.preferences.openShortcut)
+                    var refused = context
+                    refused.shortcutObservations = [.init(action: .openCockpit, chord: chord, registration: .denied)]
+                    editor.update(context: refused)
+                    section.page.layoutSubtreeIfNeeded()
+                    frame.setBodyHeight(section.page.contentHeight, reduceMotion: true)
+                    frame.layoutSubtreeIfNeeded()
+                    try capture("general-refused")
+                    editor.update(context: context)
+                    section.page.layoutSubtreeIfNeeded()
+                    frame.setBodyHeight(section.page.contentHeight, reduceMotion: true)
+                    frame.layoutSubtreeIfNeeded()
+                }
                 if name == "general", !english {
                     let popup = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSPopUpButton }.first)
                     let rocker = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSSegmentedControl }.first)
