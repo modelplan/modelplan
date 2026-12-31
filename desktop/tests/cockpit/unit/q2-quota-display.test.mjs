@@ -12,6 +12,7 @@ const {definitions}=await import('../../../cockpit/.tmp/compiled/generated/wire.
 const {displayedWindow,quotaCells,quotaDeadline,quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
 const {availableRows,quotaPace,quotaRowsHTML,value}=await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
 const {firstRunHTML,pendingTools}=await import('../../../cockpit/.tmp/compiled/src/skins/te/overlays/consent.js');
+const {deckModel}=await import('../../../cockpit/.tmp/compiled/src/deck-model.js');
 const {teConsentWords}=await import('../../../cockpit/.tmp/compiled/src/strings/te/consent.js');
 const {teCopy}=await import('../../../cockpit/.tmp/compiled/src/strings/te/common.js');
 const {quotaEvents}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-events.js');
@@ -116,23 +117,39 @@ const surface = rows => ({
 test('#4486: the consent banner uses the location or consent evidence for each tool', () => {
  const base = table.cases[0].row;
  const pending = {...base,state:'needs_consent',consent:'unset',surfaces:[],accounts:[]};
- const rows = quotaRows({projection:{rows:[pending]},subscriptions:[]},now);
+ const delivery = {projection:{rows:[pending]},subscriptions:[]};
+ const rows = quotaRows(delivery,now);
  const tool = {id:pending.id,name:pending.name.en,detected:true};
  for (const locale of ['en','zh-CN']) {
   const words = teConsentWords[locale], common = teCopy[locale];
   const c = {...surface([]),appearance:{locale},local:text=>text[locale],text:key=>common[key],detected:[tool]};
   const first = () => firstRunHTML(c,true,pendingTools(c));
-  assert.ok(first().includes(words.unknownSourceShort));
-  assert.ok(!first().toLowerCase().includes(common.waiting.toLowerCase()));
+  // CR-4503a: one phrase fills the row's text. Neither stands in the small secondary style.
+  const alone = `<span>${common.waiting}</span></div>`;
+  const unknown = `<span><span title="${words.unknownSource}">${words.unknownSourceShort}</span></span></div>`;
+  const check = expected => {
+   for (const teTour of [false,true]) {
+    c.appearance = {locale,teTour};
+    assert.ok(first().includes(expected), `${locale} tour=${teTour}: ${first()}`);
+   }
+   c.appearance = {locale};
+  };
+  check(unknown);
+  assert.ok(!first().includes(common.waiting));
   c.rows = rows;
-  assert.ok(first().includes(common.waiting));
+  check(alone);
   assert.ok(!first().includes(words.unknownSourceShort));
   const banner = () => quotaRowsHTML(c,undefined,rows,now,true);
   assert.ok(banner().includes(common.consentHint));
   assert.ok(!banner().includes(words.unknownSourceShort));
+  // The app's Deck manages its subscriptions, which keeps the consent row out of its list. The engine still reports it.
+  c.model = deckModel(delivery,now);
+  c.rows = c.model.quota(true,'all').rows;
+  assert.equal(c.rows.length,0);
+  check(alone);
   c.detected = [{...tool,quotaLocations:['runtime']}];
   assert.ok(first().includes(words.runtimeSource));
-  assert.ok(banner().includes(words.runtimeSource));
+  assert.ok(quotaRowsHTML(c,undefined,rows,now,true).includes(words.runtimeSource));
  }
 });
 

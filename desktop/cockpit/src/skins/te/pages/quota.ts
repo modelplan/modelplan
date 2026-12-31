@@ -453,7 +453,7 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     return `<div role="row" class="${readingClass}${usage ? ' te-quota-home-row' : ''}"${key}>${key ? '<i class="te-home-tick" data-role="quota-home-tick" aria-hidden="true"></i>' : ''}${summary}
         ${row.consent ? `<button type="button" class="te-consent-link"
           data-act="consent-review:${html(row.row.id)}">${c.text('consentHint')}
-          ${consentLocationsHTML(c, row.row.id, false)}</button>` :
+          ${consentLocationsHTML(c, row.row.id)}</button>` :
         payg ? (usage ? payg.map((cell, index) => `<div class="${index === 2 ? 'te-home-usage-value' : 'te-home-quota-cell'}" role="cell"${index === 2 ? ' data-role="quota-home-usage"' : ''}>${cell}</div>`).join('') : payg.join('')) :
         slots.map((window, index) => `<div class="te-home-quota-cell" role="cell">${index === 0 && lostReading(row) ? neverReadMark() : value(c, window, row, now, cellLabel(window, index), window === tightest, '', index === 1 || (!!slots[1] && slots[1].remaining !== null))}</div>`).join('') +
           (extra ? `<div class="te-home-usage-value" role="cell">${value(c, extra, row, now, true, !tightest || !slots.includes(tightest), '', true)}</div>` :

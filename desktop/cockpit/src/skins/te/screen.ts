@@ -17,7 +17,7 @@ import { animateReadings, changeReadingContext } from './readings.js';
 import { fitRowPosition, rail } from './row-range.js';
 import { fitModelsHeader } from './models-entry.js';
 import { moreModelsHTML } from './overlays/comparison.js';
-import { firstRunHTML, focusedConsentHTML, pendingTools } from './overlays/consent.js';
+import { firstRunHTML, focusedConsentHTML, pendingTools, rowWaits } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
 import type { PageContext } from './page.js';
 import type { ModelKey } from '../../display/models.js';
@@ -126,7 +126,8 @@ function titleOf(c: TE, { selected, focusedTool, visible, maxPage }: Choice, vie
   const { firstRun, pageView, quotaView, emptyQuota, paged } = view;
   const pageName = tePageNames[c.appearance.locale][c.screenPage];
   const waitingHeading = c.screenPage !== 0 && (firstRun || focusedTool) ?
-    pageName + ' · ' + (focusedTool ? teConsentWords[c.appearance.locale].waitingTitle(focusedTool.name) : c.text('all')) : '';
+    pageName + ' · ' + (!focusedTool ? c.text('all') : rowWaits(c, focusedTool.id) ?
+      teConsentWords[c.appearance.locale].waitingTitle(focusedTool.name) : focusedTool.name) : '';
   // Usage and Where keep their own title over an alert, a busy reader or readers off, as over the empty state.
   const heading = view.bareTitle ? pageName : waitingHeading || (firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun :
     pageView ? pageView.heading! : focusedTool ? pageName + ' · ' + focusedTool.name : quotaView.heading!);

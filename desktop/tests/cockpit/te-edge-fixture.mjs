@@ -12,6 +12,10 @@ export const unpublishedNames = ['Nova', 'Aurora Frontier Research Preview Exten
 // What the native capture needs beside the display data. Its Swift file names no provider itself.
 export const deckTools = { second: 'Claude Code',
   waiting: [{ id: 'codex', name: 'Codex', detected: true, quotaSources: ['runtime'] }] };
+// CR-4503a (#4486): a tool that waits for consent with no reading place, one that was only detected, and one whose saved
+// sign-in is known. The detected-only tool has no engine row.
+export const consentTools = [{ id: 'zai', name: 'ZCode', detected: true }, { id: 'gemini', name: 'Gemini CLI', detected: true },
+  { id: 'codex', name: 'Codex', detected: true, quotaLocations: ['saved-login'] }];
 // Count-only readers: daily token counts per model, but no session, price or speed (#2400). In the order of the Deck's keys.
 const countOnlyTools = [
   { id: 'kimi', name: 'Kimi Code', measure: 'input-output', availability: 'ok', models: [['kimi-k2.6', 412_600]] },
@@ -810,6 +814,20 @@ export function teEdgeFixture(scenario, clock = edgeClock, tool = null) {
     data.projection.rows = [];
     data.subscriptions = [];
     withoutLedger(data);
+  } else if (scenario === 'consent-first-run' || scenario === 'consent-quota') {
+    const [, reading] = data.projection.rows;
+    const waiting = consentTools.filter(tool => tool.id !== 'gemini').map(({ id, name }, index) => ({ id, kind: 'tool',
+      order: index + 3, name: { en: name, zh: name }, vendorKey: id, surfaces: ['dock', 'menu', 'settings'],
+      consent: 'unset', state: 'needs_consent',
+      reason: { code: 'consent_required', text: { en: 'Reader consent is needed', zh: '需要读取授权' } },
+      nextStep: { action: 'open_settings_consent', text: { en: 'Open reading settings', zh: '打开读取设置' } },
+      expiresAt: null, stateAfterExpiry: null, accounts: [] }));
+    const read = scenario === 'consent-quota' ? [reading] : [];
+    data.projection.rows = [...read, ...waiting];
+    data.projection.forecasts = data.projection.resetEvents = [];
+    data.details.forecasts = data.details.resetEvents = data.details.subscriptions = [];
+    data.subscriptions = data.subscriptions.filter(member => read.some(row => row.id === member.accounts[0].tool));
+    withoutLedger(data);
   } else if (scenario === 'local-counts' || scenario === 'local-counts-mixed') {
     // Four subscriptions with quota, whose tools give local counts only. The counts name their subscription.
     const ledgerRow = structuredClone(data.projection.rows[0]), ledgerHistory = structuredClone(data.history.subscriptions[0]);
@@ -1021,6 +1039,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.stdout.write('(' + verifyQuotaComparison + ')()');
   } else {
     process.stdout.write(JSON.stringify(process.argv[2] === 'deck-tools' ? deckTools : process.argv[2] === 'count-tools' ? countTools :
+      process.argv[2] === 'consent-tools' ? consentTools :
       process.argv[2] === 'unconfirmed-scenes' ? unconfirmedScenes : teEdgeFixture(process.argv[2], process.argv[3])));
   }
 }

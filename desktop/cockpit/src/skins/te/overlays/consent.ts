@@ -54,20 +54,22 @@ function sourceLabel(c: TE, tool: string, source: QuotaLocation, compact: boolea
   return compact && login?.short ? login.short : login?.file;
 }
 
-export function consentLocationsHTML(c: TE, tool: string, showUnknown = true) {
-  const labels = detectedLocations(c, tool).map(location => {
+export function consentLocationsHTML(c: TE, tool: string) {
+  return detectedLocations(c, tool).map(location => {
     const label = sourceLabel(c, tool, location, true);
     return label ? `<small title="${html(sourceLabel(c, tool, location, false) ?? label)}">${html(label)}</small>` : '';
-  });
-  const locations = labels.join('');
-  return locations || (showUnknown ? unknownLocation(c) : '');
+  }).join('');
 }
 
-function unknownLocation(c: TE) {
-  const words = teConsentWords[c.appearance.locale];
-  // The short form fits a row (one 11 pt line, no ellipsis); the full sentence stays in the tooltip and the consent panel.
-  return `<small title="${html(words.unknownSource)}">${words.unknownSourceShort}</small>`;
+/** The engine reports this tool's consent as pending. A Deck that manages its subscriptions keeps that row out of its list,
+ *  so the delivery is asked too. */
+function consentPending(c: TE, tool: string) {
+  const waits = (row: TE['rows'][number]) => row.consent && row.row.id === tool;
+  return c.rows.some(waits) || !!c.model?.quota(false, 'all').rows.some(waits);
 }
+
+/** Whether this tool's row says that it waits for consent: it names a reading place, or the engine reports it (CR-4503a). */
+export const rowWaits = (c: TE, tool: string) => !!consentLocationsHTML(c, tool) || consentPending(c, tool);
 
 export function focusedConsentHTML(c: TE) {
   const words = teConsentWords[c.appearance.locale];
@@ -107,14 +109,13 @@ export function consentPanel(c: TE) {
       </dl>${actions}`;
 }
 
-/** A detection alone can lack a location. An engine consent row already tells us what is pending. */
+/** Without a reading place the row holds one phrase alone, in the row's own text, also during the tour (CR-4503a). */
 function firstRunBanner(c: TE, tool: string) {
-  const locations = consentLocationsHTML(c, tool, false);
-  if (!locations) {
-    return c.rows.some(row => row.consent && row.row.id === tool) ? c.text('waiting') : unknownLocation(c);
-  }
   const words = teConsentWords[c.appearance.locale];
-  return words.signInFound + (c.appearance.teTour ? '' : ' · ' + words.planUnread) + locations;
+  const locations = consentLocationsHTML(c, tool);
+  if (locations) return words.signInFound + (c.appearance.teTour ? '' : ' · ' + words.planUnread) + locations;
+  // The short form fits a row; the full sentence stays in the tooltip and the consent panel.
+  return rowWaits(c, tool) ? c.text('waiting') : `<span title="${html(words.unknownSource)}">${words.unknownSourceShort}</span>`;
 }
 
 /** First run: the detected tools that still wait for consent. */

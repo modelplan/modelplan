@@ -36,6 +36,9 @@ private struct EdgeDeckTools: Decodable {
     let waiting: [Tool]
 }
 
+/// A detected tool of the consent scene (`consentTools` in te-edge-fixture.mjs).
+private struct EdgeConsentTool: Decodable { let id: String, name: String, detected: Bool, quotaLocations: [String]? }
+
 /// One state of records that match no account (`unconfirmedScenes` in te-edge-fixture.mjs): the keys to press, then
 /// what the page must show.
 private struct EdgeUnconfirmedScene: Decodable { let keys: [String], shown: String }
@@ -86,6 +89,7 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture2487Alerts() async throws { try await edgeCaptures("alerts") }
     func testHostedDesignCapture4210Alerts() async throws { try await edgeCaptures("half-read") }
     func testHostedDesignCapture2487Deck() async throws { try await edgeCaptures("deck") }
+    func testHostedDesignCaptureConsentLocation() async throws { try await edgeCaptures("te-consent-location") }
     func testHostedDesignCapture4207Range() async throws { try await edgeCaptures("range") }
     func testHostedDesignCaptureComparisonEnd() async throws { try await edgeCaptures("comparison-end") }
     func testHostedDesignCapture3857MonthStrip() async throws { try await edgeCaptures("month-strip") }
@@ -163,6 +167,15 @@ extension G1SettingsJourneys {
                             images += try await edgeDeck(capture, area: name, suffix: suffix, locale: locale, dark: dark)
                         } catch {
                             XCTFail("\(name)-\(suffix).png: \(error)")
+                        }
+                    }
+                } else if area == "te-consent-location" {
+                    // One picture that fails must not lose the others.
+                    for variant in ["first-run-mixed", "first-run-tour", "quota-consent"] {
+                        do {
+                            images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                        } catch {
+                            XCTFail("\(variant)-\(suffix).png: \(error)")
                         }
                     }
                 } else if area == "te-usage-kept-readings" {
@@ -749,6 +762,7 @@ extension G1SettingsJourneys {
                      "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed",
                      "deck-light": "deck", "range": "deck", "comparison-end": "models-current-high",
                      "unsubscribed-counts": "local-counts-unsubscribed",
+                     "first-run-mixed": "consent-first-run", "first-run-tour": "consent-first-run", "quota-consent": "consent-quota",
                      "keys-no-history-all": "keys-no-history", "keys-no-history-one": "keys-no-history"][area] ?? area
         let quota = area.hasPrefix("kiro-") || area.hasPrefix("parse-") || area == "retired-kept" || area == "option-rejected-kept"
             || area.hasPrefix("mcp-") || area.hasPrefix("unread-")
@@ -776,7 +790,7 @@ extension G1SettingsJourneys {
                                  size: .percent100, skin: dark ? .teBlack : .teSilver,
                                  // A hosted Mac has Reduce Motion on, which the page follows: the refill is motion, so
                                  // its scene says what Settings says when a person chose motion (#2608).
-                                 teMotionOff: area.hasPrefix("refill"),
+                                 teMotionOff: area.hasPrefix("refill"), teTour: area == "first-run-tour",
                                  teCanUpdate: app.updateService != nil)
         owner.hasSubscriptions = { true }
         /// Where the menu-bar icon stands, and with it the opening place under it (`deck-light` alone).
@@ -806,7 +820,14 @@ extension G1SettingsJourneys {
             return page
         }
         owner.coordinator = coordinator
-        coordinator.updateAppearance(owner.appearance)
+        // The app's Deck takes `seen`, which keeps consent rows off Quota (D943). CR-4503a asks for them beside a reading,
+        // so this one Deck gets no appearance through the coordinator before it opens, and with it no `seen`.
+        if area != "quota-consent" { coordinator.updateAppearance(owner.appearance) }
+        if area.hasPrefix("first-run-") || area == "quota-consent" {
+            coordinator.detectedTools = try JSONDecoder().decode([EdgeConsentTool].self, from: edgeOutput(["consent-tools"])).map {
+                .init(id: $0.id, name: $0.name, detected: $0.detected, quotaLocations: $0.quotaLocations ?? [])
+            }
+        }
         if area == "range" {
             coordinator.rangeState = CockpitRangeState()
         } else if area == "unsubscribed-counts" || area.hasPrefix("keys-") {
@@ -1893,6 +1914,23 @@ extension G1SettingsJourneys {
             try await holdComparison("Model B", tier: "H")
             images.append(try await image("deck-models-off-dock-session-level", holdingComparison: true))
             try space(.keyUp)
+        case "first-run-mixed", "first-run-tour":
+            // A pending consent with no reading place, a detected-only tool and a named place, in that order.
+            let waiting = locale == "en-US" ? "Waiting for consent" : "等你同意"
+            let unknown = locale == "en-US" ? "Source not identified" : "尚未识别本机额度读取位置"
+            let lines = "[...document.querySelectorAll('.te-first-row > span')]"
+            try await waitDOM("\(lines).length === 3 && \(lines)[0].textContent === '\(waiting)' && "
+                + "\(lines)[1].textContent === '\(unknown)' && \(lines)[2].querySelectorAll('small').length === 1 && "
+                + "document.querySelectorAll('.te-first-row small').length === 1")
+            let tour = "document.querySelector('.te-tour[data-step=\"1\"]')"
+            try await waitDOM(area == "first-run-tour" ? "!!\(tour)" : "!\(tour)")
+            images.append(try await image(area))
+        case "quota-consent":
+            try await waitDOM("document.querySelectorAll('.te-top .te-reading').length === 3 && "
+                + "document.querySelectorAll('.te-consent-link').length === 2 && "
+                + "document.querySelectorAll('.te-consent-link small').length === 1 && "
+                + "!!document.querySelector('.te-top [data-role=quota-value]')")
+            images.append(try await image(area))
         case "deck-waiting":
             // The Deck of the app always manages its subscriptions. Its keys open a disclosure there only since #2416.
             let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))
