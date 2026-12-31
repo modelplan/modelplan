@@ -16,6 +16,21 @@ import type { TapeNote } from './tape.js';
 import type { ModelKey, QuotaRow } from './quota.js';
 import { mountTETour } from './tour.js';
 
+export interface RowOrigin {
+  row: string;
+  screenPage: number;
+  page: number;
+  scope: string;
+  range: CockpitRange;
+  alerts: boolean;
+  openedAlertIDs: string[] | null;
+  modelID: string;
+  pickedModelID: string;
+  top: number;
+  lower: number;
+  listOffset: number;
+}
+
 /** Everything one mounted TE skin shares between its modules; one object per mount, so decks never see each other. */
 export interface TE extends TapeState {
   readonly root: HTMLElement;
@@ -30,23 +45,11 @@ export interface TE extends TapeState {
   alertsLeaving: boolean;
   navigation?: {
     row?: string;
-    back?: {
-      row: string;
-      screenPage: number;
-      page: number;
-      scope: string;
-      range: CockpitRange;
-      alerts: boolean;
-      openedAlertIDs: string[] | null;
-      modelID: string;
-      pickedModelID: string;
-      top: number;
-      lower: number;
-      listOffset: number;
-    };
+    back?: RowOrigin;
   };
   readonly reduced: MediaQueryList;
-  readonly numbers: Map<string, { text: string; value: number; unit?: string; remaining: number; reset: number }>;
+  readonly numbers: Map<string, { text: string; value: number; unit?: string; remaining: number; reset: number; lit: number }>;
+  refill?: { scope: string; timer: Animation };
   readingContext?: string;
   /** What controls.ts printed on each key; the native shell prints the same (te-hardware v1 `legends`). */
   readonly legends: Map<HTMLButtonElement, TELegend>;

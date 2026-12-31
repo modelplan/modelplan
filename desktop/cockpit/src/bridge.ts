@@ -5,7 +5,6 @@ import { definitions as hardwareDefinitions, type HardwareFrame, type HardwareIn
 import {websiteFields} from './website-link.js';
 import { conforms, exact, parseMessage, record } from './schema.js';
 import { cockpitMembers } from './members.js';
-import {forgetReserveReadings} from './reset-evidence.js';
 import {effectiveRedBelow,effectiveYellowBelow,type RedBelow} from './threshold.js';
 import {isCockpitRange,type CockpitRange} from './range.js';
 import {parsePluginState,pluginStateFault,type PluginState} from './plugin-state.js';
@@ -156,7 +155,7 @@ function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:
   const validScope=(v:unknown):boolean=>{if(typeof v!=='string')return false;if(v==='all'||/^[a-f0-9]{16}$/.test(v))return true;const parts=v.split('#');let last=parts.pop()??'';if(/^\d+$/.test(last)){if(!/^[1-9]\d*$/.test(last)||Number(last)>1024)return false;last=parts.pop()??'';}return identity(parts.join('#'))&&['saved_login_api','runtime_rpc','local_log','api_key_api','local_sqlite','status_line','browser_session','manual','unknown'].includes(last);};
   // D244: the saved member order is member keys only, at most 256, no repeats.
   const validOrder=(v:unknown):boolean=>Array.isArray(v)&&v.length>0&&v.length<=256&&v.every(k=>k!=='all'&&validScope(k))&&new Set(v).size===v.length;
-  // The hidden list also names a tool by its id: the Subscriptions window's Hide for an entry with no member key.
+  // The hidden list also names a tool by its id: Hide in Settings for an entry with no member key.
   const validHidden=(v:unknown):boolean=>Array.isArray(v)&&v.length>0&&v.length<=256&&v.every(k=>k!=='all'&&(validScope(k)||typeof k==='string'&&/^[a-z0-9][a-z0-9_.-]{0,127}$/.test(k)))&&new Set(v).size===v.length;
   const shellFields = ['profile','attached','forcedClosed','tier','scope'];
   const optionalShellFields = ['range','refreshing','busy','updateAvailable','scopeRevision','glanceOffset','readersOff'];
@@ -295,7 +294,7 @@ export class CockpitBridge {
     if(m.type==='load') {
       if(this.loaded) return this.no('load.again');
       // First load is also an explicit privacy barrier.
-      forgetReserveReadings();this.view.clear(); this.historyTools.clear();this.scopeMembers.clear();this.allScopeMembers.clear();this.hasDisplay=false;this.quarantine=null;
+      this.view.clear(); this.historyTools.clear();this.scopeMembers.clear();this.allScopeMembers.clear();this.hasDisplay=false;this.quarantine=null;
       this.context={sessionId:m.sessionId,storeEpoch:m.storeEpoch,generation:m.generation,viewRevision:m.viewRevision};
       this.sequence=BigInt(m.sequence); this.loaded=true;this.cleared=false;this.loadRequestId=m.requestId;
       this.hiddenMembers=new Set(m.hiddenMembers??[]);
@@ -316,7 +315,7 @@ export class CockpitBridge {
       if(m.storeEpoch!==old.storeEpoch||m.generation!==old.generation){this.view.forgetAcked?.();this.pendingAck=null;}
       this.dismissing=m.dismissed===true && this.hasDisplay && !this.cleared;
       try {this.view.clear(this.dismissing);} finally {this.dismissing=false;}
-      forgetReserveReadings();this.historyTools.clear();this.scopeMembers.clear();this.allScopeMembers.clear();this.hasDisplay=false;this.quarantine=null;if(this.shellState)this.shellState={...this.shellState,scope:'all'};this.cleared=true;
+      this.historyTools.clear();this.scopeMembers.clear();this.allScopeMembers.clear();this.hasDisplay=false;this.quarantine=null;if(this.shellState)this.shellState={...this.shellState,scope:'all'};this.cleared=true;
       if(m.sessionId!==old.sessionId) this.retiredSessions.add(old.sessionId);
       if(m.storeEpoch!==old.storeEpoch) this.retiredEpochs.add(old.storeEpoch);
       this.context={sessionId:m.sessionId,storeEpoch:m.storeEpoch,generation:m.generation,viewRevision:m.viewRevision};

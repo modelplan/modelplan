@@ -10,7 +10,8 @@
 // description's "info:" part); device evidence moved to the build gate. There is no stale-base check (owner 2026-11-07): a PR need not contain the latest main, because the queue's own CI on
 // the group commit (QUEUE_WORKFLOWS) tests "PR + latest main".
 
-import { isTarget } from "../approved-target.mjs";
+import { createHash } from "node:crypto";
+import { isTarget, visible } from "../approved-target.mjs";
 import { declares } from "../design-captures-plan.mjs";
 import { distributionTest } from "../ci-ok/mac-inputs.mjs";
 import { bindGroup, bindPr, VISUAL_WORKFLOW, parseVisualChange, pictureChanged, reportOnlyVisual, skinSplit, visualAccepted, visualState } from "./visual.mjs";
@@ -102,7 +103,8 @@ export function appReviewVerdict(r) {
   if (!want || !SHA.test(String(r.commit_id ?? ""))) return null;
   const m = APP_REVIEW_RE.exec(String(r.body ?? "").split("\n")[0].replace(/\r$/, ""));
   if (!m || m[1] !== want || m[2] !== r.commit_id || !APP_REVIEW_LANES.includes(`(${m[3]})`)) return null;
-  return { verdict: want, sha: r.commit_id, lane: `(${m[3]})` };
+  const notesKey = /^REVIEWED-NOTES: ([0-9a-f]{64})$/.exec(lines(r.body)[1])?.[1];
+  return { verdict: want, sha: r.commit_id, lane: `(${m[3]})`, ...(notesKey && { notesKey }) };
 }
 
 // #2791: the accounts whose native "changes requested" review stands: the trusted account and the reviewer App, nobody else
@@ -122,14 +124,15 @@ export function changesRequestedBy(reviews = [], head) {
 // submission time (a pending draft review) is not visible to anyone and never counts.
 // A counting native review from the reviewer App (appReviewVerdict) enters as an item whose body is exactly the equivalent
 // VERDICT line, so every rule that reads VERDICT lines (verdicts, carry, blocks) treats it as that lane's verdict; the
-// App's own text is never read. Its other reviews are dropped like any untrusted author's.
+// Only the fixed second-line notes digest may accompany that verdict.
 export function feed(comments = [], reviews = []) {
   const items = [
     ...comments.map((c, i) => ({ kind: "comment", user: c.user, body: c.body ?? "", at: c.created_at ?? "", i })),
     ...reviews.filter((r) => r.submitted_at).map((r, i) => {
       const app = isReviewerApp(r.user) ? appReviewVerdict(r) : null;
       return app
-        ? { kind: "review", user: r.user, app: true, body: `VERDICT: ${app.verdict} @ ${app.sha} ${app.lane}`, at: r.submitted_at, i: comments.length + i }
+        ? { kind: "review", user: r.user, app: true, body: `VERDICT: ${app.verdict} @ ${app.sha} ${app.lane}` +
+            (app.notesKey ? `\nREVIEWED-NOTES: ${app.notesKey}` : ""), at: r.submitted_at, i: comments.length + i }
         : { kind: "review", user: r.user, body: r.body ?? "", at: r.submitted_at, i: comments.length + i };
     }),
   ];
@@ -233,6 +236,7 @@ export const MAC_READS = Object.freeze([
   "desktop/tests/shared/seen-subscriptions.json",
   "desktop/tests/shared/states/glance.json",
   "desktop/tests/shared/states/movements.json",
+  "desktop/tests/shared/states/presses.json",
   "desktop/tests/shared/states/quota.json",
   "desktop/tests/shared/states/widget.json",
   "desktop/tests/shared/surface-figures.generated.json",
@@ -747,7 +751,7 @@ export const REVIEW_LANES = Object.freeze([...SOL_LANES, ...TERRA_LANES, GLM_LAN
 // "VERDICT: merge|block @ <40 hex> (<lane>)" on its own line, case-insensitive, in trusted comments and
 // reviews. Counts for the head or a carried head; per lane the latest wins. A lane name is lower-case letters,
 // digits and inner hyphens; any other parenthesised suffix leaves the verdict unnamed.
-export function verdicts(items, head, carried) {
+export function verdicts(items, head, carried, notesKey = null, connectorOnly = false) {
   // A verdict on the current head always beats a carried one from the same lane, whatever the posting order: a
   // delayed review of an older head must not override an explicit block of this head (macrevc-946-1).
   const at = new Set([head, ...carried]);
@@ -758,6 +762,7 @@ export function verdicts(items, head, carried) {
       if (!m) continue;
       const sha = m[2].toLowerCase();
       if (!at.has(sha)) continue;
+      if (m[1].toLowerCase() === "merge" && !reviewedNotes(x.body, notesKey, connectorOnly)) continue;
       const lane = m[3] ? `(${m[3].toLowerCase()})` : "(unnamed)";
       if (lane === CLAUDE_LANE && (x.app !== true || sha !== head)) continue;   // never from a comment, never carried
       (sha === head ? own : lanes).set(lane, m[1].toLowerCase());
@@ -1280,12 +1285,56 @@ function macPinPending(pr, files, items) {
   return `Ask the coordinator for mac-pin-allowed: ${refs}`;
 }
 
+// Every human author makes a claim. The reviewer judges its truth against the diff.
+export const releaseNotesFix = "Write 'Release notes: no visible change' or two standalone lines 'Release notes (en): <English sentence>.' and 'Release notes (zh): <Chinese sentence>。'.";
+
+function sentence(text, language) {
+  if (!text || /[<>\x00-\x1f\u2028\u2029]/u.test(text) || /^(?:[-+#]|\*\s|\d+[.)]\s)/.test(text)) return false;
+  if (language === "en") return /[a-z]/i.test(text) && !/\p{Script=Han}/u.test(text)
+    && /[.!?]$/.test(text) && !/[.!?]\s|[。！？]|[!?].|\.(?![0-9])(?=[A-Z])/u.test(text);
+  return /\p{Script=Han}/u.test(text) && /[。！？]$/.test(text) && !/[。！？].|[.!?]\s/u.test(text);
+}
+
+export function releaseNotes(pr, { generated = false } = {}) {
+  if (generated || pr.user?.type === "Bot") return { exempt: true };
+  const declarations = lines(visible(pr.body)).filter(line => /^\s*Release notes\b/i.test(line));
+  if (declarations.length === 1 && declarations[0].trimEnd() === "Release notes: no visible change") return { none: true };
+  if (declarations.length === 2) {
+    const pair = {};
+    for (const line of declarations) {
+      const match = /^Release notes \((en|zh)\): (.+)$/.exec(line.trimEnd());
+      if (match) pair[match[1]] = match[2].trim();
+    }
+    if (sentence(pair.en, "en") && sentence(pair.zh, "zh")) return { en: pair.en, zh: pair.zh };
+  }
+  return { problem: "Release notes declaration missing or invalid" };
+}
+
+// Hash the same trimmed sentences the release draft uses, in language order.
+export function releaseNotesKey(pr, mode, options) {
+  if (mode !== "on") return null;
+  const notes = releaseNotes(pr, options);
+  if (notes.exempt || notes.problem) return null;
+  return createHash("sha256").update(JSON.stringify(notes)).digest("hex");
+}
+
+export function reviewedNotes(body, key, connectorOnly = false) {
+  const review = lines(body);
+  const markers = review.filter(line => /^REVIEWED-NOTES(?:-ONLY)?:/.test(line));
+  const scoped = markers.some(line => line.startsWith("REVIEWED-NOTES-ONLY:"));
+  if (scoped && !connectorOnly) return false;
+  if (!key) return !scoped;
+  const prefix = scoped ? "REVIEWED-NOTES-ONLY" : "REVIEWED-NOTES";
+  return markers.length === 1 && markers[0] === `${prefix}: ${key}`
+    && review.filter(line => /^VERDICT: (merge|block) @ /i.test(line)).length === 1;
+}
+
 // The part of the gate that reads the PR body, labels and pin approvals against the changed files. evaluatePr and scripts/check-pr-body.mjs both call
 // it, so the local check and modelplan-gates cannot disagree. Returns {fail, fails, pending, advisory}: fail (the first of the port
 // gate, then D493) is what the gate stops on; fails lists every independent failure so the local checker can print them all; and
 // pending (unverified citations or Mac pin approval) is what the gate acts on; advisory lists what it only reports in "info:" (Reference outside the
 // port gate, a Scenarios line it cannot read). files: the PR files with their patch; dataSync as evaluatePr.
-export function bodyVerdict(pr, files, { portRefs = null, dataSync = false, items = [] } = {}) {
+export function bodyVerdict(pr, files, { portRefs = null, dataSync = false, items = [], notesMode, generated = false } = {}) {
   const paths = prPaths(files);
   const port = portProblem(pr, paths, portRefs);
   const decision = dataSync ? null : decisionTestProblem(pr, files);
@@ -1294,7 +1343,8 @@ export function bodyVerdict(pr, files, { portRefs = null, dataSync = false, item
   if (refNote) advisory.push(refNote);
   const scen = parseScenarios(pr.body ?? "");
   if (scen.malformed) advisory.push(scen.malformed);
-  const fails = [port?.fail, decision].filter(Boolean);
+  const notes = notesMode === "on" ? releaseNotes(pr, { generated: generated || dataSync }) : null;
+  const fails = [port?.fail, decision, notes?.problem].filter(Boolean);
   return { fail: fails[0] ?? null, fails, pending: macPinPending(pr, files, items) ?? port?.pending ?? null, advisory };
 }
 
@@ -1567,7 +1617,7 @@ export function prPolicyRuns(runs, paths, { dataSync = false, base = "main", str
     || (strictVisual && run.path === VISUAL_WORKFLOW) || !Object.hasOwn(resultNames, run.path));
 }
 
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null, designMode = "shadow", filesComplete = true, claudeWait = null, reviews = [], macBuild = null, macBase }) {
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null, designMode = "shadow", filesComplete = true, claudeWait = null, reviews = [], macBuild = null, macBase, notesMode, generated = false }) {
   const head = pr.head.sha;
   const labelled = codexAutoReview && highRiskLabel(pr.labels);
   // A labelled mirror needs both reviews even where the connector would decide alone.
@@ -1612,6 +1662,8 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   const tier = rv.tier, route = { cls: rv.cls, why: rv.why };
   const lo = !!rv.localOnly, only = rv.connectorOnly ? "connector" : lo ? "local" : false;
   const claudeHead = claudeReviews({ pr, files, items, localScope });   // #2802, read before the fallback filters drop older items
+  const notesKey = releaseNotesKey(pr, notesMode, { generated: generated || dataSync });
+  const claudeNotes = claudeHead && notesKey && verdicts(items, head, [], notesKey).get(CLAUDE_LANE) === "merge";
   const claude = claudeHead ? verdicts(items, head, []).get(CLAUDE_LANE) : undefined;
   const exact = lo || rv.connectorOnly || rv.connectorFallback;   // D870: the local Sol verdict (and a clean connector result) are required at THIS head: nothing carries
   if (rv.connectorFallback) items = withoutPreFallbackVerdicts(items, head);
@@ -1629,7 +1681,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // (macrev2, macrevb or macrevd); tier 1 a Terra (macrevc, legacy macrev) or Sol one (owner D149). Owner 2026-11-04
   // tier split: on tier 2 a macrev (Terra) verdict is advice. A block from a counting GPT lane, or an unnamed one, at the
   // head (or a verified carried head) stops every tier, tier 0 included. GLM, (sonnet) and other lanes are input.
-  const allLanes = verdicts(items, head, carried);
+  const allLanes = verdicts(items, head, carried, notesKey);
   if (fbGlm) allLanes.set(GLM_LANE, fbGlm);
   // WP4b: the Codex review is read from Codex's own records at THIS head (never carried, never from a comment line).
   allLanes.delete(CODEX_LANE);
@@ -1667,7 +1719,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (evidence.state !== SUCCESS) notes.push(evidence.why);
   const gap = trainScenarioGap(pr, members);
   if (gap) notes.push(gap);
-  const body = bodyVerdict(pr, files, { portRefs, dataSync, items });
+  const body = bodyVerdict(pr, files, { portRefs, dataSync, items, notesMode, generated });
   for (const a of body.advisory) if (!notes.includes(a)) notes.push(a);   // the shared advisory output; the unreadable-Scenarios text may already be there
   const extra = { designMode, designDecision, picture: pictureChanged(visual, head), tier, review: route.cls, design: design.touching ? design.surfaces : [], carried, ...(auto ? { autoCarried: auto.from } : {}), glmFallback: fb.used, notes };
   const say = (why) => [why, ...(auto ? [auto.why] : []), ...(notes.length ? [`info: ${notes.join("; ")}`] : [])].join("; ");
@@ -1696,13 +1748,24 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
     if (!merged(local)) missing.push(`VERDICT ${local.join(" or ")} merge at the exact head`);
     if (!rv.connectorWaived && lanes.get(CODEX_LANE) !== "merge") missing.push(cleanCodex ?? "clean Codex review at the exact head");
   } else if (highRisk) {
-    if (verdicts(items, head, []).get("(macrevb)") !== "merge") missing.push("macrevb VERDICT merge at the exact head");
+    if (verdicts(items, head, [], notesKey).get("(macrevb)") !== "merge") missing.push("macrevb VERDICT merge at the exact head");
     if (codex?.state !== "pass") missing.push(cleanCodex ?? "clean Codex review at the exact head");
   } else if ((tier === 2 || tier === 1 && (!dataSync || connectorScope)) && !merged(eligible) && !claudeAdmits) {
     const choices = tier === 1 ? [...eligible.filter((l) => !SOL_LANES.includes(l)), ...SOL_LANES] : eligible;
     missing.push(`VERDICT ${choices.join(" or ")} merge`);
   }
   if (independent === "missing") missing.push("an independent review merge at the exact head");
+  if (notesKey && tier !== 0) {
+    // A connector result alone carries no statement. A trusted reviewer can
+    // attest to the notes alongside it without changing the connector gate.
+    const reviewers = rv.connectorOnly ? eligibleLanes(tier, glmTiers, route.cls) : eligible;
+    // A scoped attestation can settle the declaration at this head only.
+    // It never supplies a code verdict or substitutes for a local review.
+    const solNotes = !lo && verdicts(items, head, [], notesKey, true).get("(ghsol)") === "merge";
+    if (!claudeNotes && !solNotes && !merged(reviewers.filter(l => l !== CODEX_LANE))) {
+      missing.push(`review of release notes (REVIEWED-NOTES: ${notesKey})`);
+    }
+  }
   if (independent === "fenced") missing.push("an independent review merge (the review contains a code block; post it again without one)");
   // A PR opened with the workflow token starts no pull_request run, so data-sync.yml dispatches ci.yml and
   // repo-checks.yml on the branch; prRunScope accepts those same-repository runs on the PR's branch. Both are
@@ -1913,9 +1976,6 @@ export function guiLegState(jobs, { cover = null, groupSha = null, runId = null,
 // green (coverGuiState); a main without this line makes gui-defer answer own=true, so no group skips native-headless
 // before main can verify its cover.
 export const GUI_COVER_MARKER = "D547-v1";
-// D489 rollout: the visual job (desktop/tests/cockpit/visual-diff.mjs) stays strict, failing on any changed pixel like the
-// retired baselines, until main's rules.mjs carries this exact line, i.e. until this evaluator judges its reports.
-export const VISUAL_DIFF_MARKER = "D489-v1";
 export const GUI_DEFER_JOB = "gui-defer";
 // Owner 2026-12-02 (gui-pool): in the merge queue native-owner-gui may be deferred when the owner
 // GUI Macs started no GUI job for 30 minutes. desktop.yml's gui-owner-deferral job (and its recording step) then runs in place
@@ -2248,7 +2308,7 @@ export function queueNativeSmoke({ queueRuns, queueStatuses, groupSha, repo = RE
   return status;
 }
 
-export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), visual = null, visualRequired = false, members = [], queueMac = "legacy", mac = null, producer = null }) {
+export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), visual = null, members = [], queueMac = "legacy", mac = null, producer = null }) {
   if (!steps.length) return { state: FAILURE, why: "no PR found in the merge group" };
   const macExempt = steps.every((s) => s.prResult?.hostedExempt === true);
   let pendingPr;
@@ -2273,7 +2333,7 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
   const memberState = (m, i) => {
     const at = steps.findIndex((s) => s.sha && s.sha === m.sha);
     const upto = decls(at >= 0 ? at : i);
-    const judged = visualState(m.visual ?? null, bindGroup(m.sha ?? null, upto), { required: !!m.visualRequired });
+    const judged = visualState(m.visual ?? null, bindGroup(m.sha ?? null, upto));
     const vis = upto.some((d) => d.decl?.strict) ? judged : reportOnlyVisual(judged);
     return vis?.state === FAILURE ? { state: FAILURE, why: vis.why } : { state: SUCCESS };
   };
@@ -2290,9 +2350,8 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
   // D489: the group commit's visual diff against the queue base may change only the areas its PRs declare (union), unless
   // one of them carries a trusted VISUAL-ACCEPT at its head.
   // The report must name this group commit and the run's merge_group.base_sha (visual.mjs bindGroup).
-  // visualRequired: the group changes a watched path against merge_group.base_sha (evaluate.mjs), so it needs that report.
   // D681: report-only unless a PR of the group is a content/skin split (its decl.strict).
-  const judged = visualState(visual, bindGroup(groupSha, steps.map((s) => ({ decl: s.prResult.visual }))), { required: visualRequired });
+  const judged = visualState(visual, bindGroup(groupSha, steps.map((s) => ({ decl: s.prResult.visual }))));
   const vis = steps.some((s) => s.prResult.visual?.strict) ? judged : reportOnlyVisual(judged);
   if (vis?.state === FAILURE) return { state: FAILURE, why: `group ${vis.why}` };
   return pendingPr ?? { state: SUCCESS, why: `group of ${steps.length}: gates pass` };

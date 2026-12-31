@@ -75,7 +75,7 @@ func (l *unreadLedger) update(now time.Time, observations []unreadObservation) {
 		record := observation.record
 		key := unreadKey{record.Source, record.SubscriptionRef, record.WindowID, wire.UnreadCritical}
 		if observation.retained {
-			// A failed refresh can only carry the exact reading that lit the lamp.
+			// A pending or failed refresh can only carry the exact reading that lit the lamp.
 			if observation.remaining > 25 {
 				key.severity = wire.UnreadWarning
 			}
@@ -243,8 +243,9 @@ func projectUnread(projection rows.Projection, now time.Time) []unreadObservatio
 			continue
 		}
 		for _, account := range row.Accounts {
-			retained := account.ValueState == rows.ValueStateRetained && account.LastFailure != nil &&
-				rows.Describe(account.LastFailure.Code).State == rows.StateFailed && row.Reason.Code != rows.CodeNotSignedIn
+			// Starting a retry clears LastFailure while the previous reading stays on display.
+			retained := account.ValueState == rows.ValueStateRetained && row.Reason.Code != rows.CodeNotSignedIn &&
+				(account.LastFailure == nil || rows.Describe(account.LastFailure.Code).State == rows.StateFailed)
 			if (account.ValueState != rows.ValueStateCurrent && !retained) || account.SubscriptionRef == nil ||
 				!verifiedUnreadSubscription.MatchString(*account.SubscriptionRef) {
 				continue

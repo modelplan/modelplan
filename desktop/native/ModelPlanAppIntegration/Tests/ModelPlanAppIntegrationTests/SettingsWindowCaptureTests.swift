@@ -72,6 +72,43 @@ private actor SettingsSceneEngine: EngineClient {
     private struct NoticeScene { let name, permission: String; let on: Bool }
     private struct Scenes { let now: Date; let rows: WireRowsSnapshot; let tools: [String]; let notices: [NoticeScene] }
 
+    private func press(_ title: String, in frame: NSView) throws {
+        let page = try XCTUnwrap((frame as? TEWindowFrame)?.bodyView.subviews.first as? TESettingsPage)
+        let button = try XCTUnwrap(page.controls.compactMap { $0 as? NSButton }.first { $0.title == title }, title)
+        XCTAssertTrue(button.isEnabled, title)
+        button.performClick(nil)
+    }
+
+    private func importState(running: Bool) throws -> WireHistoryImportStatus {
+        try WireHistoryImportStatus(schemaVersion: 1, phase: running ? .running : .done, days: 30,
+            filesDone: running ? 3 : 10, filesTotal: 10, firstRunDone: false,
+            importedRows: running ? 0 : 30, coverage: [], sources: [])
+    }
+
+    private func captureImportFailures(_ app: EngineDockMenuApplication, scenes: Scenes, suffix: String,
+                                       folder: URL) async throws -> [[String: Any]] {
+        let model = try XCTUnwrap(app.scopeConsentEntry.historyImport)
+        var images: [[String: Any]] = []
+        for running in [true, false] {
+            model.receive(try importState(running: running))
+            let action = running ? "cancel" : "remove"
+            let file = "settings-privacy-\(action)-failed-\(suffix)"
+            images.append(try await picture(app, pane: "privacy", key: "section-privacy", scenes: scenes, prepare: { frame in
+                let button = try XCTUnwrap(self.control("settings.historyImport." + action, in: frame) as? NSButton)
+                XCTAssertTrue(button.isEnabled)
+                button.performClick(nil)
+                try await self.wait("the import action failed") { model.actionFailed }
+                if running { model.receive(try self.importState(running: true)) }
+                let language = try XCTUnwrap(app.settingsHost.application.editor.snapshot?.preferences.language)
+                let expected = HistoryImportText.line(model).value(language)
+                frame.layoutSubtreeIfNeeded()
+                XCTAssertTrue(self.says(expected, in: frame), expected)
+            }, file: file, into: folder))
+        }
+        model.stop()
+        return images
+    }
+
     /// The sections other than notifications, by pane and by the key the window selects.
     private static let sections = [("general", "section-general"), ("appearance", "section-appearance"),
                                    ("dock", "section-widget"), ("subscriptions", "section-subs"), ("models", "section-models"),
@@ -234,7 +271,7 @@ private actor SettingsSceneEngine: EngineClient {
             settingsStore: store, createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment,
             deadlineNow: { now }, makeClient: { _, target in SettingsSceneEngine(store: target, facts: consent, rows: rows) },
             activateSettings: {})
-        addTeardownBlock { @MainActor in
+        tearDownOnMain {
             app.settingsHost.suspend()
             await app.composition.stop()
             app.composition.dock.close()
@@ -285,6 +322,88 @@ private actor SettingsSceneEngine: EngineClient {
         if view.accessibilityIdentifier() == id { return view }
         for child in view.subviews { if let found = control(id, in: child) { return found } }
         return nil
+    }
+
+    // AppKit supplies both colours at draw time. Resolve them in the actual window's appearance,
+    // composite translucent ink over the window, then linearize the sRGB channels for WCAG contrast.
+    private func contrast(_ label: NSTextField, file: String) throws -> Double {
+        let window = try XCTUnwrap(label.window)
+        var colors: (NSColor, NSColor)?
+        label.effectiveAppearance.performAsCurrentDrawingAppearance {
+            if let ink = label.textColor?.usingColorSpace(.sRGB),
+               let paper = window.backgroundColor.usingColorSpace(.sRGB) {
+                colors = (ink, paper)
+            }
+        }
+        let (ink, paper) = try XCTUnwrap(colors, file)
+        func channel(_ value: CGFloat) -> Double {
+            let c = Double(value)
+            return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        func luminance(_ color: NSColor, alpha: CGFloat) -> Double {
+            func blend(_ value: CGFloat, _ background: CGFloat) -> Double {
+                channel(alpha * value + (1 - alpha) * background)
+            }
+            return 0.2126 * blend(color.redComponent, paper.redComponent)
+                + 0.7152 * blend(color.greenComponent, paper.greenComponent)
+                + 0.0722 * blend(color.blueComponent, paper.blueComponent)
+        }
+        let foreground = luminance(ink, alpha: ink.alphaComponent)
+        let background = luminance(paper, alpha: 1)
+        let ratio = (max(foreground, background) + 0.05) / (min(foreground, background) + 0.05)
+        print("\(file): \(ratio):1")
+        XCTAssertGreaterThanOrEqual(ratio, 4.5, file)
+        return ratio
+    }
+
+    private func credits(in view: NSView) -> NSTextField? {
+        if view is TEWindowFooter { return view.subviews.first as? NSTextField }
+        for child in view.subviews { if let field = credits(in: child) { return field } }
+        return nil
+    }
+
+    private func captureRefusedSaves(_ scenes: Scenes, finish: TEWindowFrame.Finish, english: Bool,
+                                     suffix: String, folder: URL) async throws -> [[String: Any]] {
+        var images: [[String: Any]] = []
+        for subscriptions in [true, false] {
+            // Each launch owns a disposable profile. Move its settings file aside only once the page is open.
+            let app = try await launch(scenes, finish: finish, english: english)
+            defer { app.settingsHost.suspend() }
+            let editor = app.settingsHost.application.editor
+            let key = subscriptions ? "section-subs" : "section-notify"
+            let file = "settings-\(subscriptions ? "subs" : "notify")-save-failed-\(suffix)"
+            images.append(try await picture(app, pane: subscriptions ? "subscriptions" : "notifications",
+                key: key, scenes: scenes, permission: subscriptions ? nil : "authorized",
+                nineSubscriptions: subscriptions, prepare: { view in
+                    let frame = try XCTUnwrap(view as? TEWindowFrame)
+                    let status = await editor.store.foundationStatus()
+                    let path = try XCTUnwrap(status?.path)
+                    try FileManager.default.moveItem(at: path, to: path.appendingPathExtension("saved"))
+                    if subscriptions {
+                        let id = try XCTUnwrap(self.nine(scenes).last?.id)
+                        let toggleID = "subscriptions.visible." + id
+                        let toggle = try XCTUnwrap(self.control(toggleID, in: frame) as? NSSwitch)
+                        toggle.scrollToVisible(toggle.bounds)
+                        XCTAssertTrue(toggle.sendAction(toggle.action, to: toggle.target))
+                        try await self.wait("the last row's saved visibility") {
+                            frame.statusText != nil && (self.control(toggleID, in: frame) as? NSSwitch)?.state == .on
+                        }
+                    } else {
+                        let page = try XCTUnwrap(frame.bodyView.subviews.first as? TESettingsPage)
+                        let switcher = try XCTUnwrap(page.controls.compactMap { $0 as? NSSegmentedControl }.first)
+                        XCTAssertEqual(switcher.selectedSegment, 1)
+                        switcher.selectedSegment = 0
+                        XCTAssertTrue(switcher.sendAction(switcher.action, to: switcher.target))
+                        try await self.wait("the saved notification opt-in") {
+                            frame.statusText != nil && switcher.selectedSegment == 1
+                        }
+                    }
+                    let expected = english ? "Could not save this change. The saved settings are retained."
+                        : "无法保存此次更改，已保留原设置。"
+                    XCTAssertEqual(frame.statusText, expected)
+                }, file: file, into: folder))
+        }
+        return images
     }
 
     /// Presses Add, which opens the supported tools, and then opens the DeepSeek key field.
@@ -407,6 +526,14 @@ private actor SettingsSceneEngine: EngineClient {
                          prepare: (@MainActor (NSView) async throws -> Void)? = nil, file: String, into folder: URL) async throws -> [String: Any] {
         await app.settingsHost.present(paneID: pane, origin: .userInitiated)
         try await invent(app, scenes, permission: permission, nineSubscriptions: nineSubscriptions)
+        return try await Self.captureWindow(app, key: key, prepare: prepare, file: file, into: folder)
+    }
+
+    /// Draw the open window using its current editor state, including the system title bar.
+    static func captureWindow(_ app: EngineDockMenuApplication, key: String,
+                              prepare: (@MainActor (NSView) async throws -> Void)? = nil,
+                              notice: NSTextField? = nil,
+                              file: String, into folder: URL) async throws -> [String: Any] {
         let window = try XCTUnwrap(app.settingsHost.window, file)
         let frame = try XCTUnwrap(window.contentView as? TEWindowFrame, "\(file): the new window")
         XCTAssertEqual(frame.selectedSection, key, file)
@@ -419,6 +546,11 @@ private actor SettingsSceneEngine: EngineClient {
         frame.maximumContentHeight = 4000
         frame.layoutSubtreeIfNeeded()
         if let page = frame.bodyView.subviews.first as? TESettingsPage {
+            // The hosted stack has now laid out the wrapping label at the column width.
+            if notice != nil {
+                page.invalidateRowSizes()
+                page.layoutSubtreeIfNeeded()
+            }
             frame.setBodyHeight(page.contentHeight, reduceMotion: true)
         }
         try await Task.sleep(for: .milliseconds(100))
@@ -437,8 +569,45 @@ private actor SettingsSceneEngine: EngineClient {
             }
         }
         XCTAssertTrue(samples.contains { $0 != samples.first }, "\(file) is blank")
+        if let notice {
+            try checkNotice(notice, in: chrome, bitmap: bitmap, file: file)
+        }
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent(file))
         return ["file": file, "section": key, "windowSizePoints": ["width": Double(bounds.width), "height": Double(bounds.height)]]
+    }
+
+    private static func checkNotice(_ field: NSTextField, in chrome: NSView, bitmap: NSBitmapImageRep,
+                                    file: String) throws {
+        XCTAssertFalse(field.isHiddenOrHasHiddenAncestor, file)
+        XCTAssertFalse(field.stringValue.isEmpty, file)
+        let visible = field.visibleRect
+        XCTAssertFalse(visible.isEmpty, file)
+        let cell = try XCTUnwrap(field.cell, file)
+        let needed = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: field.bounds.width, height: 10_000))
+        XCTAssertGreaterThanOrEqual(visible.height + 1, needed.height, "\(file): clipped notice")
+        XCTAssertGreaterThanOrEqual(visible.width + 1, field.bounds.width, "\(file): clipped notice")
+
+        // Bitmap rows start at the top. Stay inside the field so a rule at its edge cannot count as text.
+        let box = chrome.convert(visible, from: field).intersection(chrome.bounds).insetBy(dx: 0.5, dy: 0.5)
+        guard box.width >= 1, box.height >= 1 else {
+            XCTFail("\(file): notice outside the bitmap")
+            return
+        }
+        let top = chrome.isFlipped ? box.minY - chrome.bounds.minY : chrome.bounds.maxY - box.maxY
+        let left = box.minX - chrome.bounds.minX
+        let x = Int(ceil(left * 2))..<Int(floor((left + box.width) * 2))
+        let y = Int(ceil(top * 2))..<Int(floor((top + box.height) * 2))
+        var darkest: CGFloat = 1
+        var lightest: CGFloat = 0
+        for row in y {
+            for column in x {
+                guard let pixel = bitmap.colorAt(x: column, y: row) else { continue }
+                let brightness = (pixel.redComponent + pixel.greenComponent + pixel.blueComponent) / 3
+                darkest = min(darkest, brightness)
+                lightest = max(lightest, brightness)
+            }
+        }
+        XCTAssertGreaterThan(lightest - darkest, 0.2, "\(file): no ink inside the visible notice")
     }
 
     func drawRefusedReplacement(into folder: URL, makeBackend: @escaping @MainActor () async -> any ReaderKeyBackend) async throws {
@@ -477,6 +646,52 @@ private actor SettingsSceneEngine: EngineClient {
         app.scopeConsentEntry.readerKeys = readerKeys
         return app
     }
+    /// #4269: press Save on the first paste and wait for the standing line and both actions.
+    func drawLostFirstSave(_ rows: WireRowsSnapshot, into folder: URL, dark: Bool, locale: String,
+                           backend: any ReaderKeyBackend) async throws -> [String: Any] {
+        let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
+        let finish: TEWindowFrame.Finish = dark ? .black : .silver
+        let scenes = Scenes(now: Date(), rows: rows, tools: ["zai"], notices: [])
+        let app = try await launchWithGLMKeys(rows, dark: dark, english: language == .english, readerKeys: backend)
+        defer { app.settingsHost.suspend() }
+        let file = "entry-found-after-save-\(finish.rawValue)-\(locale).png"
+        let image = try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes, prepare: { frame in
+            let add = "subscriptions.fix.zai"
+            try await self.wait(add) { (self.control(add, in: frame) as? NSButton)?.isEnabled == true }
+            try XCTUnwrap(self.control(add, in: frame) as? NSButton).performClick(nil)
+            frame.layoutSubtreeIfNeeded()
+            let id = "readerkey.zai."
+            try await self.wait("the GLM key field") { self.control(id + "field", in: frame) != nil }
+            let field = try XCTUnwrap(self.control(id + "field", in: frame) as? NSSecureTextField)
+            field.stringValue = "synthetic"
+            field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
+            let save = try XCTUnwrap(self.control(id + "save", in: frame) as? NSButton)
+            XCTAssertTrue(save.isEnabled)
+            save.performClick(nil)
+            try await self.wait("the key left by the first Save") {
+                let line = self.control(id + "keychain", in: frame) as? NSTextField
+                let use = self.control(id + "usefound", in: frame) as? NSButton
+                let remove = self.control(id + "remove", in: frame) as? NSButton
+                return line?.stringValue == ReaderKeyStatus.foundLine.value(language)
+                    && use?.isHidden == false && use?.isEnabled == true && remove?.isEnabled == true
+            }
+            XCTAssertEqual((self.control(id + "field", in: frame) as? NSSecureTextField)?.stringValue, "synthetic")
+            XCTAssertTrue(self.control(id + "result", in: frame)?.isHidden ?? true)
+        }, file: file, into: folder)
+        let frame = try XCTUnwrap(app.settingsHost.window?.contentView, file)
+        var errors = entryGeometry(frame, tool: "zai", label: "keychain")
+        let line = try XCTUnwrap(control("readerkey.zai.keychain", in: frame) as? NSTextField)
+        let picker = try XCTUnwrap(control("readerkey.zai.region", in: frame) as? NSPopUpButton)
+        let text = line.attributedStringValue.boundingRect(with: NSSize(width: line.bounds.width, height: 10_000),
+                                                          options: [.usesLineFragmentOrigin, .usesFontLeading])
+        if text.height > line.bounds.height + 0.5 { errors.append("Found key text \(text) exceeds \(line.bounds)") }
+        if line.convert(line.bounds, to: frame).intersects(picker.convert(picker.bounds, to: frame)) {
+            errors.append("Found key text overlaps the site picker")
+        }
+        XCTAssertEqual(errors, [], file)
+        return image
+    }
+
     /// #4292: the GLM row while a save is unconfirmed, then its open key entry, the entry after a press of Test with an
     /// empty field and with a typed key, and after a refused paste. The caller supplies the rows and the keys.
     /// With `losesReply` the backend holds one saved key, and the Save pressed here is the one that is never answered.
@@ -731,6 +946,27 @@ private actor SettingsSceneEngine: EngineClient {
             for english in [true, false] {
                 let suffix = "\(finish.rawValue)-\(english ? "en-US" : "zh-CN").png"
                 let app = try await launch(scenes, finish: finish, english: english)
+                let editor = app.settingsHost.application.editor
+                let original = editor.context
+                var unavailable = original
+                unavailable.capabilities.firstRunPreviewAvailable = false
+                editor.update(context: unavailable)
+                images.append(try await picture(app, pane: "general", key: "section-general", scenes: scenes, prepare: { frame in
+                    let reason = english ? "First run is unavailable in this build" : "此版本无法打开首次设置"
+                    XCTAssertTrue(self.says(reason, in: frame))
+                }, file: "settings-general-firstrun-unavailable-\(suffix)", into: folder))
+                var outside = original
+                outside.capabilities.login = .unavailable
+                outside.capabilities.loginFailureReason = nil
+                outside.capabilities.loginNotInApplications = true
+                editor.update(context: outside)
+                images.append(try await picture(app, pane: "general", key: "section-general", scenes: scenes, prepare: { frame in
+                    try self.press(english ? "Show how" : "显示操作步骤", in: frame)
+                    frame.layoutSubtreeIfNeeded()
+                    let steps = SettingsLoginGuidance.howTo.value(english ? .english : .chinese)
+                    XCTAssertTrue(self.says(steps, in: frame))
+                }, file: "settings-general-login-steps-\(suffix)", into: folder))
+                editor.update(context: original)
                 for (pane, key) in Self.sections {
                     if pane == "subscriptions" {
                         for (scene, kept) in [(wallet, false), (keptBalance, true)] {
@@ -749,14 +985,31 @@ private actor SettingsSceneEngine: EngineClient {
                             balance.settingsHost.suspend()
                         }
                     }
+                    if pane == "privacy", finish == .black {
+                        app.scopeConsentEntry.acceptedHistoryImport(try importState(running: true))
+                    }
                     if pane == "privacy", finish == .silver {
                         let source = try WireHistoryImportSource(source: "codex", status: .incomplete, reason: "listing", turns: 0)
                         let status = try WireHistoryImportStatus(schemaVersion: 1, phase: .done, days: 30, filesDone: 0,
                             filesTotal: 0, firstRunDone: false, importedRows: 0, coverage: [], sources: [source])
                         app.scopeConsentEntry.acceptedHistoryImport(status)
                     }
-                    images.append(try await picture(app, pane: pane, key: key, scenes: scenes,
-                        file: "settings-\(key.dropFirst("section-".count))-\(suffix)", into: folder))
+                    let file = "settings-\(key.dropFirst("section-".count))-\(suffix)"
+                    var image = try await picture(app, pane: pane, key: key, scenes: scenes, file: file, into: folder)
+                    if pane == "subscriptions" || pane == "about" {
+                        let frame = try XCTUnwrap(app.settingsHost.window?.contentView)
+                        let field = pane == "about" ? credits(in: frame)
+                            : control("subscriptions.keyboardHint", in: frame) as? NSTextField
+                        let label = try XCTUnwrap(field, file)
+                        if pane == "about" {
+                            XCTAssertEqual(label.textColor, NSColor.labelColor, file)
+                        }
+                        image["contrastRatio"] = try contrast(label, file: file)
+                    }
+                    images.append(image)
+                    if pane == "privacy" {
+                        images += try await captureImportFailures(app, scenes: scenes, suffix: suffix, folder: folder)
+                    }
                 }
                 for notice in scenes.notices {
                     _ = try await app.settingsHost.application.editor.store.update { $0.notifications.optedIn = notice.on }
@@ -767,10 +1020,61 @@ private actor SettingsSceneEngine: EngineClient {
                     images.append(try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes,
                         nineSubscriptions: true, file: "settings-subs-nine-\(suffix)", into: folder))
                 }
+                try await editor.store.update { $0.notifications.optedIn = true }
+                images.append(try await picture(app, pane: "notifications", key: "section-notify", scenes: scenes,
+                    permission: "notDetermined", prepare: { frame in
+                        // Simulate a lost host before the user presses the permission key.
+                        let host = editor.onHostRequest
+                        defer { editor.onHostRequest = host }
+                        editor.onHostRequest = nil
+                        try self.press(english ? "Ask for permission" : "请求权限", in: frame)
+                        let expected = english ? "Could not ask for notification permission." : "无法请求通知权限。"
+                        XCTAssertEqual((frame as? TEWindowFrame)?.statusText, expected)
+                    }, file: "settings-notify-ask-failed-\(suffix)", into: folder))
                 app.settingsHost.suspend()
+                let hidden = try await launch(scenes, finish: finish, english: english)
+                images.append(try await picture(hidden, pane: "subscriptions", key: "section-subs", scenes: scenes,
+                    prepare: { frame in
+                        let editor = hidden.settingsHost.application.editor
+                        let id = try XCTUnwrap(editor.context.subscriptions.first { $0.source == .fresh && !$0.isUnstable }?.id)
+                        try await editor.commit(SettingsB21Edit.visible(id, false))
+                        try await self.wait("the hidden subscription shows its status and Restore") {
+                            let label = self.control("subscriptions.status." + id, in: frame) as? NSTextField
+                            return label?.stringValue == (english ? "Hidden · quota reading paused" : "已隐藏 · 已停止读取额度")
+                                && self.control("subscriptions.restore." + id, in: frame) != nil
+                        }
+                    }, file: "settings-subs-hidden-" + suffix, into: folder))
+                images.append(try await picture(hidden, pane: "diagnostics", key: "section-diag", scenes: scenes,
+                    prepare: { frame in
+                        let editor = hidden.settingsHost.application.editor
+                        let ids = try XCTUnwrap(editor.snapshot?.preferences.subscriptions.hiddenIDs)
+                        let sub = try XCTUnwrap(editor.context.subscriptions.first { ids.contains($0.id) })
+                        let status = TEDiagnosticsSection.state(sub, hidden: true, language: english ? .english : .chinese)
+                        try await self.wait("Diagnostics shows the hidden reader") {
+                            var views = [frame]
+                            while let view = views.popLast() {
+                                if (view as? NSTextField)?.stringValue == status { return true }
+                                views.append(contentsOf: view.subviews)
+                            }
+                            return false
+                        }
+                    }, file: "settings-diag-hidden-" + suffix, into: folder))
+                hidden.settingsHost.suspend()
+                images += try await captureRefusedSaves(scenes, finish: finish, english: english, suffix: suffix, folder: folder)
                 let broken = try await launch(causes, finish: finish, english: english)
                 images.append(try await picture(broken, pane: "subscriptions", key: "section-subs", scenes: causes,
                     file: "settings-subs-causes-\(suffix)", into: folder))
+                let frame = try XCTUnwrap(broken.settingsHost.window?.contentView)
+                let row = try XCTUnwrap(broken.settingsHost.application.editor.context.subscriptions.first)
+                let id = "subscriptions.notice." + row.id
+                broken.scopeConsentEntry.controller.setRetryNotice(.waiting(.readings), tool: row.tool)
+                try await wait("the notice appears under the row") {
+                    self.control(id, in: frame) != nil
+                }
+                let notice = try XCTUnwrap(control(id, in: frame) as? NSTextField)
+                let file = "settings-subs-row-notice-\(suffix)"
+                images.append(try await Self.captureWindow(broken, key: "section-subs", notice: notice, file: file, into: folder))
+                _ = try contrast(notice, file: file)
                 broken.settingsHost.suspend()
                 // Its own launch, so the other Diagnostics picture keeps the page without the table.
                 let unmatched = try await launch(scenes, finish: finish, english: english)

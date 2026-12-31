@@ -7,7 +7,7 @@
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, posix } from "node:path";
-import { CLAUDE_LANE, claudeHeadline, claudeReviews, prRunScope, verdicts } from "../merge-gates/rules.mjs";
+import { CLAUDE_LANE, claudeHeadline, claudeReviews, prRunScope, releaseNotesKey, verdicts } from "../merge-gates/rules.mjs";
 import { ACTIONS_BOT, outsidePr, prRoute } from "./sol.mjs";
 import { CLAUDE_CODES, CLAUDE_EFFORT } from "./providers.mjs";
 
@@ -38,17 +38,17 @@ export function claudePrProblem(pr, { repo, head = "" }) {
   if (head && pr.head.sha !== head) return "HEAD_STALE";
   return null;
 }
-export const claudeReviewed = (items, head) => verdicts(items, head, []).has(CLAUDE_LANE);
+export const claudeReviewed = (items, head, notesKey) => verdicts(items, head, [], notesKey).has(CLAUDE_LANE);
 // The one comment of a head: a later attempt replaces its text.
 export const claudeComment = (comments, head) => comments.findLast((c) => c.user?.id === ACTIONS_BOT.id && String(c.body).startsWith(claudeHeadline(head))) ?? null;
 
 // The shape of decideSol()'s result, so sol-prepare.mjs builds the same packet. Fresh context: no earlier verdict, record or delta.
-export function decideClaude({ pr, files, items, run, repo, localScope, triggerSha = "" }) {
+export function decideClaude({ pr, files, items, run, repo, localScope, triggerSha = "", notesMode = process.env.RELEASE_NOTES_MODE }) {
   const skip = (why) => ({ review: false, why });
   const why = claudePrProblem(pr, { repo, head: triggerSha }) ?? claudeRunProblem(run, { repo, pr });
   if (why) return skip(why);
   if (!claudeReviews({ pr, files, items, localScope })) return skip("NOT_ELIGIBLE");
-  if (claudeReviewed(items, pr.head.sha)) return skip("ALREADY_REVIEWED");
+  if (claudeReviewed(items, pr.head.sha, releaseNotesKey(pr, notesMode))) return skip("ALREADY_REVIEWED");
   const { tier, cls } = prRoute(pr, files, items, true, localScope);
   return { review: true, head: pr.head.sha, tier, cls, since: null, replace: null, earlier: [], record: null, providers: ["claude"], gpt: false, gptFirst: false };
 }
@@ -72,11 +72,11 @@ export function claudeAttempts(runs, n, head, own = null) {
   return others.reduce((sum, r) => sum + (r.run_attempt ?? 1) - (own && r.status !== "completed" && r.id > own.id ? 1 : 0), own?.attempt ?? 0);
 }
 // Whether the sweep starts the review of a green head again. runs: claudeRuns().
-export function claudeNext({ pr, repo, items, ciSucceededAt, runs, now }) {
+export function claudeNext({ pr, repo, items, ciSucceededAt, runs, now, notesMode = process.env.RELEASE_NOTES_MODE }) {
   const none = (reason) => ({ action: "none", reason });
   const head = pr.head.sha, why = claudePrProblem(pr, { repo });
   if (why) return none(why);
-  if (claudeReviewed(items, head)) return none("this head has its review");
+  if (claudeReviewed(items, head, releaseNotesKey(pr, notesMode))) return none("this head has its review");
   if (!(now - Date.parse(ciSucceededAt) >= CLAUDE_START_MS)) return none("the ci completion starts the first attempt");
   if (!runs) return none("the reviewer runs could not all be read");
   if (runs.some((r) => r.display_title === claudeRunTitle(pr.number, head) && r.status !== "completed")) return none("an attempt is active");
