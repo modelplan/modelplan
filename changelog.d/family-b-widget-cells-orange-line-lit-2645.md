@@ -1,1 +1,1 @@
-The widget card names monthly quotas in English and Chinese and shows the local reset date for a monthly-only plan. The card checks whether the Deck already shows the subscription each time it appears.
+An open widget card is checked again each time it is refreshed, and closes when the Deck, no longer covered by another window, already shows its subscription.

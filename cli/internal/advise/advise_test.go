@@ -2,12 +2,16 @@ package advise
 
 import (
 	"encoding/json"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/lineup"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/resetevents"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
 var now = time.Date(2026, 10, 14, 10, 0, 0, 0, time.UTC)
@@ -54,7 +58,8 @@ func fixtureDigest() *digest.Digest {
 
 func claude(effort string, used float64, resetIn time.Duration, windowMin int) quota.Account {
 	a := quota.Account{Source: "claude-code", ObservedAt: now.Add(-time.Minute), Harness: &quota.Harness{Model: "claude-opus-5-5", Effort: effort},
-		Windows: []quota.Window{{Kind: "five_hour", UsedPercent: f(used), ResetsAt: at(resetIn), WindowMinutes: windowMin, ResetMode: "fixed", ObservedAt: now.Add(-time.Minute)}}}
+		Subscription: &quota.Binding{Status: "verified", Ref: "account-a"},
+		Windows:      []quota.Window{{Kind: "five_hour", UsedPercent: f(used), ResetsAt: at(resetIn), WindowMinutes: windowMin, ResetMode: "fixed", ObservedAt: now.Add(-time.Minute)}}}
 	quota.Evaluate(&a, now)
 	return a
 }
@@ -118,7 +123,8 @@ func TestSurplusSoonStepsUpAndArmsSwitchBack(t *testing.T) {
 func claudeAt(effort string, t time.Time) quota.Account {
 	r := t.Add(280 * time.Minute)
 	a := quota.Account{Source: "claude-code", ObservedAt: t, Harness: &quota.Harness{Model: "claude-opus-5-5", Effort: effort},
-		Windows: []quota.Window{{Kind: "five_hour", UsedPercent: f(3), ResetsAt: &r, WindowMinutes: 300, ResetMode: "fixed", ObservedAt: t}}}
+		Subscription: &quota.Binding{Status: "verified", Ref: "account-a"},
+		Windows:      []quota.Window{{Kind: "five_hour", UsedPercent: f(3), ResetsAt: &r, WindowMinutes: 300, ResetMode: "fixed", ObservedAt: t}}}
 	quota.Evaluate(&a, t)
 	return a
 }
@@ -162,11 +168,73 @@ func TestTightStepsDown(t *testing.T) {
 	}
 }
 
+func TestClaudeResetAdviceFreshness(t *testing.T) {
+	a := claude("medium", 100, 3*time.Hour, 300)
+	a.Via = "native"
+	a.ObservedAt = now
+	a.Cards = []quota.Card{{Kind: "full", Count: n(1), ExpiresAt: at(48 * time.Hour)}}
+	a.ResetCards = &rows.ResetCards{
+		State: rows.ResetCardComplete, Count: a.Cards[0].Count,
+		Items:   []rows.ResetCardItem{{ID: strings.Repeat("a", 64), ExpiresAt: a.Cards[0].ExpiresAt}},
+		Sources: []rows.ResetCardSource{{Source: rows.ResetCardClaudeAccount, ObservedAt: now}},
+	}
+	report := quota.Report{Accounts: []quota.Account{a}}
+	check := func(attempt time.Time, wantCards bool) {
+		t.Helper()
+		report.EvaluatedAt = attempt
+		in := rows.Input{
+			Now:       attempt,
+			Catalogue: []rows.CatalogueEntry{{ToolID: "claude", Detected: true, ReaderExists: true}},
+			Consents:  []rows.ConsentRecord{{ToolID: "claude", State: rows.ConsentAllowed}},
+		}
+		quota.AppendReportRows(&in, report, false)
+		row := rows.Build(in).Rows[0].Accounts[0]
+		wantState := rows.ResetCardUnknown
+		if wantCards {
+			wantState = rows.ResetCardComplete
+		}
+		if row.ResetCards.State != wantState {
+			t.Fatalf("%s: row reset state %s", attempt, row.ResetCards.State)
+		}
+		es := Derive(Input{Report: report, Now: attempt})
+		if len(es) == 0 || es[0].Type != WindowExhausted || es[0].Stale != report.Accounts[0].Stale {
+			t.Fatalf("%s: lost exhausted window or stale marker: %+v", attempt, es)
+		}
+		var expiring, useCard bool
+		for _, e := range es {
+			expiring = expiring || e.Type == CardsExpiring
+			useCard = useCard || e.Suggest != nil && e.Suggest.Action == "use_card"
+		}
+		if expiring != wantCards || useCard != wantCards {
+			t.Errorf("%s: cards_expiring=%v use_card=%v, want both %v", attempt, expiring, useCard, wantCards)
+		}
+	}
+	check(now, true)
+	// The failed attempt retains the original inventory and observation.
+	report.Sources = []quota.SourceStatus{{Source: "native:claude", ErrorCode: "http_5xx"}}
+	report.Accounts[0].Stale = true
+	check(now.Add(5*time.Minute), false)
+	// A successful retry confirms the same grant.
+	recovered := now.Add(20 * time.Minute)
+	report.Sources = nil
+	report.Accounts[0].ObservedAt = recovered
+	report.Accounts[0].ResetCards.Sources[0].ObservedAt = recovered
+	quota.Evaluate(&report.Accounts[0], recovered)
+	check(recovered, true)
+	deadline := recovered.Add(quota.ObservationFreshness)
+	boundaries := Boundaries(Input{Report: report, Now: recovered})
+	if len(boundaries) == 0 || !boundaries[0].Equal(deadline) {
+		t.Fatalf("missing reset freshness deadline %s in %v", deadline, boundaries)
+	}
+	check(deadline, false)
+}
+
 func TestExhaustedSuggestsCardThenAllowanceBack(t *testing.T) {
 	s := Load(t.TempDir())
 	a := quota.Account{Source: "user", Plan: "zhipu-cn-pro", ObservedAt: now.Add(-time.Minute),
-		Windows: []quota.Window{{Kind: "five_hour", UsedPercent: f(100), ResetsAt: at(time.Hour), ResetMode: "fixed", ObservedAt: now.Add(-time.Minute)}},
-		Cards:   []quota.Card{{Kind: "five_hour", Count: n(2), ExpiresAt: at(30 * time.Hour)}}}
+		Subscription: &quota.Binding{Status: "verified", Ref: "account-a"},
+		Windows:      []quota.Window{{Kind: "five_hour", UsedPercent: f(100), ResetsAt: at(time.Hour), ResetMode: "fixed", ObservedAt: now.Add(-time.Minute)}},
+		Cards:        []quota.Card{{Kind: "five_hour", Count: n(2), ExpiresAt: at(30 * time.Hour)}}}
 	quota.Evaluate(&a, now)
 	es := derive(t, s, nil, a)
 	if types(es)[0] != WindowExhausted || es[0].Suggest.Action != "use_card" || es[1].Type != CardsExpiring {
@@ -243,7 +311,7 @@ func TestStateSeenAndMerge(t *testing.T) {
 	a.MarkSeen(es, now)
 	// Another process armed a window meanwhile; saving must keep both.
 	b := Load(dir)
-	b.arm([]Event{{Type: WindowTight, Key: "other", Source: "codex", Window: "weekly", At: at(time.Hour)}})
+	b.arm([]Event{{Type: WindowTight, Key: "other", Source: "codex", Window: "weekly", At: at(time.Hour), subscriptionRef: "account-a"}})
 	if err := b.Save(dir, now); err != nil {
 		t.Fatal(err)
 	}
@@ -303,9 +371,9 @@ func TestSwitchBackOncePerWindow(t *testing.T) {
 	s := Load(t.TempDir())
 	r1, r2 := now.Add(-30*time.Minute), now.Add(-10*time.Minute)
 	s.arm([]Event{
-		{Type: ResetSoonSurplus, Key: "a", Source: "claude-code", Window: "five_hour", At: &r1},
-		{Type: WindowTight, Key: "b", Source: "claude-code", Window: "five_hour", At: &r2},
-		{Type: ResetSoonSurplus, Key: "c", Source: "claude-code", Window: "five_hour", At: &r2},
+		{Type: ResetSoonSurplus, Key: "a", Source: "claude-code", Window: "five_hour", At: &r1, subscriptionRef: "account-a"},
+		{Type: WindowTight, Key: "b", Source: "claude-code", Window: "five_hour", At: &r2, subscriptionRef: "account-a"},
+		{Type: ResetSoonSurplus, Key: "c", Source: "claude-code", Window: "five_hour", At: &r2, subscriptionRef: "account-a"},
 	})
 	es := s.switchBack(quota.Report{Accounts: []quota.Account{claudeAt("high", now)}}, fixtureDigest(), now, nil)
 	if len(es) != 1 || !es[0].At.Equal(r2) || es[0].Suggest.Effort != "medium" {
@@ -333,6 +401,70 @@ func announcedAccount(effort string, observed time.Time, weekUsed float64, weekR
 	}
 	quota.Evaluate(&a, observed)
 	return a
+}
+
+func TestTightAnnouncedReset(t *testing.T) {
+	d := announcedDigest(json.RawMessage(`{"id":"reset","provider":"openai","eventType":"direct_reset_announced","status":"upstream-announced","publishedAt":"2026-10-14T09:00:00Z","schedule":{"precision":"window","from":"2026-10-14T22:00:00Z","through":"2026-10-15T06:00:00Z"}}`))
+	for _, tc := range []struct {
+		name        string
+		left        float64
+		runout      *int
+		outlook     resetevents.Outlook
+		typ, action string
+	}{
+		{"lasts", 47, n(20 * 60), resetevents.Lasts, AnnouncedSurplus, "step_up"},
+		{"three hours early", 47, n(17 * 60), resetevents.Usual, WindowTight, ""},
+		{"quarter early", 47, n(15 * 60), resetevents.Usual, WindowTight, ""},
+		{"more than a quarter early", 47, n(15*60 - 1), resetevents.HoldHeavy, WindowTight, ""},
+		{"much earlier", 47, n(9 * 60), resetevents.HoldHeavy, WindowTight, ""},
+		{"unknown rate", 47, nil, resetevents.UnknownRate, WindowTight, "step_down"},
+		{"used up", 0, nil, "", WindowExhausted, "wait"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := announcedAccount("medium", now, 100-tc.left, now.Add(6*24*time.Hour))
+			a.Windows[1].RunsOutInMinutes = tc.runout
+			es := derive(t, nil, d, a)
+			if len(es) != 1 || es[0].Type != tc.typ || es[0].Public == nil || es[0].Public.ID != "reset" {
+				t.Fatalf("events = %+v", es)
+			}
+			e := es[0]
+			if e.Outlook != tc.outlook || e.AnnouncedAt == nil || !e.AnnouncedAt.Equal(now.Add(20*time.Hour)) {
+				t.Fatalf("deadline or outlook: %+v", e)
+			}
+			if e.Alternative != nil || (tc.action == "" && e.Suggest != nil) || (tc.action != "" && (e.Suggest == nil || e.Suggest.Action != tc.action)) {
+				t.Fatalf("suggestion = %+v, alternative = %+v", e.Suggest, e.Alternative)
+			}
+			if e.Type == AnnouncedSurplus && (e.Suggest.Effort != "high" || !e.At.Equal(now.Add(20*time.Hour))) {
+				t.Fatalf("surplus = %+v", e)
+			}
+			if e.Type != AnnouncedSurplus && !e.At.Equal(*a.Windows[1].ResetsAt) {
+				t.Fatalf("times = %+v", e)
+			}
+		})
+	}
+	a := announcedAccount("medium", now, 53, now.Add(6*24*time.Hour))
+	a.Windows[1].RunsOutInMinutes = n(17 * 60)
+	for name, raw := range map[string]json.RawMessage{
+		"missing":   nil,
+		"expired":   json.RawMessage(`{"id":"past","provider":"openai","eventType":"direct_reset_announced","status":"upstream-announced","publishedAt":"2026-10-14T08:00:00Z","schedule":{"precision":"deadline","through":"2026-10-14T09:00:00Z"}}`),
+		"withdrawn": json.RawMessage(`{"id":"gone","provider":"openai","eventType":"direct_reset_announced","status":"withdrawn","publishedAt":"2026-10-14T09:00:00Z","schedule":{"precision":"deadline","through":"2026-10-15T06:00:00Z"}}`),
+		"arrived":   json.RawMessage(`{"id":"reset","provider":"openai","eventType":"direct_reset_announced","status":"upstream-announced","publishedAt":"2026-10-14T09:00:00Z","schedule":{"precision":"deadline","through":"2026-10-15T06:00:00Z"}}`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			account := a
+			if name == "arrived" {
+				account = announcedAccount("medium", now, 53, now.Add(7*24*time.Hour-30*time.Minute))
+				account.Windows[1].RunsOutInMinutes = n(17 * 60)
+				if resetevents.Assess([]json.RawMessage{raw}, &account, now)["reset"].State != resetevents.Arrived {
+					t.Fatal("fixture must show the reset arrived")
+				}
+			}
+			want := derive(t, nil, announcedDigest(), account)
+			if got := derive(t, nil, announcedDigest(raw), account); !reflect.DeepEqual(got, want) {
+				t.Fatalf("got %+v, want %+v", got, want)
+			}
+		})
+	}
 }
 
 func TestAnnouncedResetSpendsAheadAndSwitchesBackOnlyOnProof(t *testing.T) {
@@ -722,12 +854,13 @@ func TestAnnouncedResetTwoPostsOneRestart(t *testing.T) {
 		quota.Evaluate(&input.Report.Accounts[0], base)
 		found := false
 		for _, e := range Derive(input) {
-			if e.Type == PublicReset && e.Public.ID == "second" {
+			if e.Type == WindowTight && e.Public != nil && e.Public.ID == "second" &&
+				e.Outlook == resetevents.UnknownRate && e.AnnouncedAt != nil && e.AnnouncedAt.Equal(base.Add(12*time.Hour)) {
 				found = true
 			}
 		}
 		if !found {
-			t.Fatal("second post missing from news")
+			t.Fatal("second post missing from the tight hint")
 		}
 	}
 }
@@ -765,6 +898,36 @@ func announcedReport(ref, effort string, restarted bool) Input {
 	a.Plan = "pro"
 	a.Subscription.Ref = ref
 	return Input{Digest: d, Report: quota.Report{Accounts: []quota.Account{a}}, Now: now}
+}
+
+func TestTightAnnouncedSwitchBackWaitsForArrival(t *testing.T) {
+	first := announcedReport("account-a", "medium", false)
+	first.State = Load(t.TempDir())
+	a := &first.Report.Accounts[0]
+	a.Windows[1].UsedPercent = f(53)
+	quota.Evaluate(a, now)
+	a.Windows[1].RunsOutInMinutes = n(6 * 60)
+	if es := Derive(first); len(es) != 1 || es[0].Type != AnnouncedSurplus {
+		t.Fatalf("initial advice: %+v", es)
+	}
+	first.Now = now.Add(6 * time.Hour)
+	for _, e := range Derive(first) {
+		if e.Type == SwitchBack {
+			t.Fatal("the deadline alone cannot prove arrival")
+		}
+	}
+	next := announcedReport("account-a", "high", true)
+	next.Now, next.State = first.Now, first.State
+	restarted := &next.Report.Accounts[0]
+	restarted.ObservedAt = next.Now
+	restarted.Windows[1].ObservedAt = next.Now
+	restarted.Windows[1].ResetsAt = at(7*24*time.Hour + 5*time.Hour)
+	restarted.ResetReadings[1].At = next.Now
+	restarted.ResetReadings[1].Reset = *restarted.Windows[1].ResetsAt
+	quota.Evaluate(restarted, next.Now)
+	if es := Derive(next); len(es) != 1 || es[0].Type != SwitchBack || es[0].Suggest.Effort != "medium" {
+		t.Fatalf("after arrival: %+v", es)
+	}
 }
 
 func TestAnnouncedSwitchBackStaysWithItsAccount(t *testing.T) {

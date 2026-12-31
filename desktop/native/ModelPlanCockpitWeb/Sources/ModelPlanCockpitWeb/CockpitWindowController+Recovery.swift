@@ -124,7 +124,7 @@ extension CockpitWindowController {
     return true
   }
   func sendFreshnessTick(_ reason: CockpitDeadlineReason) {
-    guard !ending, closeTask == nil else { return }
+    guard !ending, !closing else { return }
     // A newly opened page has no admitted data to re-evaluate yet. Do not send
     // a tick the page cannot consume; deliver the latest prompt after rendering.
     guard freshnessHasRendered else { pendingFreshnessReason = reason; return }

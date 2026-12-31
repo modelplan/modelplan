@@ -1,5 +1,6 @@
 [
 {"id":"top-key-full-panel","scene":"normal"},
+{"id":"glance-counted-used","scene":"counted_used"},
 {"id":"top-key-alerts","scene":"normal","gaps":{"the alerts and their count":2972}},
 {"id":"rows-1","scene":"one"},
 {"id":"rows-2-4","scene":"calm"},
@@ -31,7 +32,7 @@
 {"id":"paid-use-api","scene":"spent_today"},
 {"id":"paid-use-overage","scene":"overage"},
 {"id":"prepaid-balance","scene":"eight"},
-{"id":"tight-announced-reset","scene":"announced","gaps":{"the conclusion":3793}},
+{"id":"tight-announced-reset","scene":"tight_announced"},
 {"id":"announced-reset","scene":"announced"},
 {"id":"confirmed-reset","scene":"confirmed_reset"},
 {"id":"strip","scene":"normal"},

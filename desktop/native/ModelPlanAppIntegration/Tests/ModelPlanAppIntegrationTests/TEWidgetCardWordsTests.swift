@@ -87,11 +87,11 @@ import ModelPlanSettings
         calendar.timeZone = utc
         let reset = try XCTUnwrap(calendar.date(from: DateComponents(year: 2037, month: 12, day: 28, hour: 10)))
         let start = reset.addingTimeInterval(-12 * 86_400)
-        XCTAssertEqual(TEWidgetCardWords.monthlyReset(reset, now: start, chinese: false, timeZone: utc),
+        XCTAssertEqual(TEWidgetCardWords.reset(reset, now: start, chinese: false, calendar: calendar),
                        "resets in 12d · Dec 28 10:00")
-        XCTAssertEqual(TEWidgetCardWords.monthlyReset(reset, now: start, chinese: true, timeZone: utc),
+        XCTAssertEqual(TEWidgetCardWords.reset(reset, now: start, chinese: true, calendar: calendar),
                        "12天后恢复 · 12/28 10:00")
-        XCTAssertNil(TEWidgetCardWords.monthlyReset(reset, now: reset, chinese: false, timeZone: utc))
+        XCTAssertEqual(TEWidgetCardWords.reset(reset, now: reset, chinese: false, calendar: calendar), "")
     }
 
     /// The card's lines that are built from readings.

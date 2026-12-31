@@ -5,9 +5,67 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
+import { linkCompiledStudy } from '../compiled-study-link.mjs';
+import { edgeClock, teEdgeFixture } from '../te-edge-fixture.mjs';
 import { acceptanceSeedHash, deckClickFixtureHashes, edgeCountsShown, edgePageLamps, retryAnswers } from '../native-values.mjs';
 
 const native = path => readFileSync(new URL('../../../native/' + path, import.meta.url), 'utf8');
+
+test('the native USD balance uses the engine dollar sign in both languages (#3271)', () => {
+  const swift = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/M5CreditsDisplayFormat.swift');
+  const currency = swift.slice(swift.indexOf('static func currencyText('), swift.indexOf('static func moneyText('));
+  // Foundation's zh_CN default adds US to the engine's $18.46.
+  assert.match(currency, /formatter\.currencyCode = code\s+if code == "USD" \{ formatter\.currencySymbol = "\$" \}/);
+});
+
+test('the outside-tier capture waits for the lit High point and its equal-cost peer in both languages', async t => {
+  linkCompiledStudy();
+  const src = '../../../cockpit/.tmp/compiled/src/';
+  const { modelMap } = await import(src + 'skins/te/models.js');
+  const { modelKeys, quotaRows } = await import(src + 'skins/te/quota.js');
+  const harness = native('tools/ci/design-capture-pilot/DesignCapture2487.swift');
+  const script = harness.split('private static let reviewScenes = """')[1].split('"""')[0];
+  const reviewScene = Function(script + '\nreturn reviewScene')();
+  const wait = harness.split('let mark = below ? "NONE" : "EXTR"')[1].split('XCTAssertEqual')[0];
+  assert.ok(wait.includes('[data-role=te-lit-model]'));
+  assert.ok(wait.includes('[data-model-id=comparison-2]'));
+  assert.doesNotMatch(wait, /data-model-id=comparison-0/);
+  assert.match(wait, /Model 1 ★H.*!document\.querySelector\('\[data-role=te-preview-point\]'\)/);
+  assert.match(wait, /equalCost\)\?\.dataset\.cost === '3'/);
+  const now = Date.parse(edgeClock);
+  globalThis.document = { createElement: () => ({ getContext: () => null }) };
+  t.after(() => { delete globalThis.document; });
+  for (const tier of ['extreme', 'none']) {
+    const data = reviewScene(teEdgeFixture, tier, edgeClock);
+    const keys = modelKeys(data, quotaRows(data, now), '7d', now, true, true, true);
+    assert.equal(keys[0].current, tier);
+    assert.equal(keys[0].model.efforts.find(level => level.effort === 'high').cost, 3);
+    for (const locale of ['en', 'zh-CN']) {
+      const chart = modelMap(keys, keys[0], null, false, locale).html;
+      assert.match(chart, /data-role="te-lit-model"[^>]*aria-label="Model 1 · [^"]*×1\.0/);
+      assert.match(chart, /data-model-id="comparison-2"[^>]*data-cost="3"[^>]*aria-label="Model 3 · [^"]*×1\.0/);
+      assert.doesNotMatch(chart, /data-role="te-preview-point"/);
+    }
+  }
+});
+
+test('the Models capture waits for the page’s empty and unscored messages in both languages', async () => {
+  const { teModelWords } = await import('../../../cockpit/.tmp/compiled/src/strings/te/models.js');
+  const harness = native('tools/ci/design-capture-pilot/DesignCapture2487.swift');
+  for (const [variable, key] of [['empty', 'noModels'], ['unscored', 'empty']]) {
+    const line = harness.split('let ' + variable + ' = locale == "en-US" ? ')[1].split('\n')[0];
+    assert.equal(line, '"' + teModelWords.en[key] + '" : "' + teModelWords['zh-CN'][key] + '"');
+  }
+});
+
+test('the replacement handshake preserves located reset readings only at the disconnected floor (#3950)', () => {
+  const notifier = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineResetNotifier.swift');
+  const clear = notifier.slice(notifier.indexOf('func clearPrivateViews'), notifier.indexOf('func apply('));
+  assert.match(clear, /invalidation.reason == .connectionLost/);
+  assert.match(clear, /disconnectedFloor = invalidation.previous\?\.floor/);
+  assert.match(clear, /invalidation.reason == \.generationAdvanced, let disconnectedFloor,\s*invalidation.nextFloor == disconnectedFloor/);
+  assert.match(clear, /readings = readings.filter \{ \$0.value.locator != nil \}/);
+});
 
 test('the copied design-capture lamp script matches the Swift source (#2487)', () => {
   const harness = native('tools/ci/design-capture-pilot/DesignCapture2487.swift');
@@ -26,6 +84,14 @@ test('the copied short answers to Retry match the Swift source (#3344)', () => {
   assert.deepEqual(answers, retryAnswers, 'copy the words to native-values.mjs, so that te-subscriptions.spec.mjs measures them');
 });
 
+test('#3831: the subscription permission cases use the manager’s exact bilingual notices', () => {
+  const swift = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEManagedSubscriptions.swift');
+  const cases = JSON.parse(readFileSync(new URL('../subscription-permission-cases.json', import.meta.url), 'utf8'));
+  for (const row of cases.filter(row => !['removed', 'stopped'].includes(row.id))) {
+    assert.ok(swift.includes(`.init("${row.en}", "${row.zh}")`), row.id);
+  }
+});
+
 test('a changed Deck click fixture reaches the browser spec through its hash', () => {
   for (const [name, hash] of Object.entries(deckClickFixtureHashes)) {
     const text = native('ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/Fixtures/' + name);
@@ -33,14 +99,72 @@ test('a changed Deck click fixture reaches the browser spec through its hash', (
   }
 });
 
-test('no native Deck or Glance source asks for a hand pointer (#3302)', () => {
-  // The desktop widget (ModelPlanDock) joins with #3303.
+test('only the Quota Bar drag states use hand pointers (#3302, #4084)', () => {
   const root = new URL('../../../native/', import.meta.url);
-  for (const folder of ['ModelPlanCockpitWeb/Sources/', 'ModelPlanTEShell/Sources/', 'ModelPlanAppIntegration/Sources/']) {
+  for (const folder of ['ModelPlanCockpitWeb/Sources/', 'ModelPlanTEShell/Sources/', 'ModelPlanAppIntegration/Sources/', 'ModelPlanDock/Native/']) {
     const files = readdirSync(new URL(folder, root), { recursive: true }).filter(name => name.endsWith('.swift'));
     assert.ok(files.length > 5, folder);
-    for (const name of files) assert.doesNotMatch(native(folder + name), /\b(?:openHand|closedHand|pointingHand)\b/, folder + name);
+    for (const name of files) {
+      const source = native(folder + name);
+      if (folder + name === 'ModelPlanDock/Native/DockInstrumentView.swift') {
+        assert.deepEqual(source.split('\n').filter(line => /\b(?:openHand|closedHand|pointingHand)\b/.test(line)).map(line => line.trim()), [
+          'if backgroundDragDelegate?.isBackgroundMoving == true{NSCursor.closedHand.set()}',
+          'else if isPainted(atLocal: point), backgroundDragDelegate?.backgroundCanDrag(local: point) == true{NSCursor.openHand.set()}',
+          'if handler.isBackgroundMoving{NSCursor.closedHand.set()}',
+          'if handler.isBackgroundMoving{NSCursor.closedHand.set()}'
+        ]);
+      } else assert.doesNotMatch(source, /\b(?:openHand|closedHand|pointingHand)\b/, folder + name);
+    }
   }
+});
+
+test('the five surfaces use one menu definition and the former lists and labels are gone (#3303)', () => {
+  const app = 'ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/';
+  const web = 'ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/';
+  const root = new URL('../../../native/', import.meta.url);
+  for (const folder of [app, web]) {
+    for (const file of readdirSync(new URL(folder, root)).filter(name => name.endsWith('.swift'))) {
+      const source = native(folder + file);
+      assert.doesNotMatch(source, /\b(?:CockpitContextMenu|CockpitMenuTarget|StatusMenuRangeSelector|MenuRangeSummary|teStatusMenu|cockpitPlacementMenuItems|rangeTotalLine)\b/, file);
+      assert.doesNotMatch(source, /Attach to menu bar|Float as window|Reset Position|Quota Bar Size|Find Quota Bar|Bring Deck Back|"(?:贴在菜单栏|独立窗口|重置位置|额度条大小|找回完整面板)"/, file);
+      assert.doesNotMatch(source, /SettingsText\("Find Quota Bar"|EngineRowsText\.(?:findQuotaWidget|attachToMenuBar|resetPosition|widgetSize|rangeSelector|cockpitMenu)/, file);
+      assert.doesNotMatch(source, /status\.(?:range|attachToMenuBar|findQuotaWidget|resetPosition)|deck\.menu\.size|dock\.menu\.quit/, file);
+    }
+  }
+  assert.match(native(app + 'CommunityCockpitApplicationFactory.swift'), /SurfaceMenu\.deck\(moved: page\.isAwayFromMark\)/);
+  assert.match(native(app + 'StaticDockPreviewHost.swift'), /SurfaceMenu\.widget\.items/);
+  assert.match(native(app + 'EngineDockMenuApplication.swift'), /SurfaceMenu\.status\(hasUpdate: update != nil, recovery: lifecyclePaused \? recovery : nil,\s*problem: problem\)/);
+  const host = native(app + 'EngineDockMenuApplication.swift');
+  assert.match(host, /let surface = SurfaceMenu\.application/);
+  assert.match(host, /windowMinimizeItem = NSMenuItem\(.*keyEquivalent: "m"\)/);
+  assert.doesNotMatch(host + native(app + 'EngineRowsText.swift'), /Close Window|关闭窗口|applicationMinimizeItem|closeCockpit|closeWindow/);
+  assert.doesNotMatch(host, /Close Deck|收起大面板/);
+  assert.match(native(app + 'EngineRowsText.swift'), /static let closeDeck = SettingsText\("Close Deck", "收起大面板"\)/);
+  assert.match(native(app + 'SurfaceMenu.swift'), /case \.dockIcon\(let deckOpen\):\s*return deckOpen \? \[\.closeDeck\] : \[\]/);
+  assert.match(host, /func applicationDockMenu\([\s\S]*?SurfaceMenu\.dockIcon\(deckOpen: canCloseDeckFromDock\)/);
+  assert.match(host, /private func closeDeckFromDock\(\) \{\s*guard canCloseDeckFromDock else \{ return \}[\s\S]*?owner\.closeThroughInputOwner\(\)[\s\S]*?console\?\.requestClose\(\)/);
+  assert.match(native(web + 'CockpitWindowController+Input.swift'), /guard window != nil, !ending, !closing, !deckInputOwned else \{ return nil \}/);
+  assert.match(native(app + 'SurfaceMenu.swift'), /case \.application:\s*return \[\.about, \.settings, \.close, \.separator, \.quit\]/);
+  assert.match(native(web + 'CockpitWindowInput.swift'), /override func performClose[\s\S]*?onOwnedClose\?\(\)[\s\S]*?else if let onHideRequest \{ onHideRequest\(\) \}/);
+  assert.match(native(app + 'SurfaceMenu.swift'), /keyEquivalent: "w", selector: #selector\(NSWindow\.performClose\(_:\)\)/);
+  assert.match(native(app + 'TEGlanceWindow.swift'), /override func performClose\(_ sender: Any\?\) \{ onDismiss\?\(\) \}/);
+  assert.doesNotMatch(native(app + 'TEEntryRouter.swift'), /\bmenuClose\b/);
+  assert.doesNotMatch(native(app + 'SurfaceMenu.swift'), /SettingsText\(/);
+});
+
+test('the Deck only supplies an Open Glance action while the host is available (#3303)', () => {
+  const app = 'ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/';
+  const factory = native(app + 'CommunityCockpitApplicationFactory.swift');
+  const host = native(app + 'EngineDockMenuApplication.swift');
+  assert.match(factory, /owner\.canOpenGlance = .*application\?\.canOpenGlanceFromDeck/);
+  const start = factory.indexOf('func makeContextMenu(');
+  const deck = factory.slice(start, factory.indexOf('return menu', start));
+  assert.match(deck, /var actions: \[SurfaceMenu\.Key: \(\) -> Void\] = \[/);
+  assert.doesNotMatch(deck, /\.openGlance\s*:/);
+  assert.match(deck, /if canOpenGlance\(\) \{\s*actions\[\.openGlance\] = \{ \[weak self, weak page\] in\s*if page\?\.deckInputOwned == false \{ self\?\.openGlance\?\(\) \}\s*\}\s*\}/);
+  assert.match(deck, /surface\.items\(language: .*actions: actions\)/);
+  assert.match(host, /var canOpenGlanceFromDeck: Bool \{\s*[^}]*teGlance != nil/);
+  assert.match(host, /func openGlanceFromDeck\(\) \{\s*guard canOpenGlanceFromDeck else/);
 });
 
 test('a changed acceptance seed reaches the browser specs through its hash', () => {
@@ -86,7 +210,24 @@ test('#2014 the slow factor for review recordings is off by default and applied 
   const geometry = using(/\bslow\b/, glance + 'Geometry.swift');
   assert.equal(geometry.length, 4);
   assert.match(geometry[0], /^static func duration\(.*slow: Double = 1\) -> Double \{$/);
-  assert.equal(geometry[1], 'return full * (opening ? 1 - p : p) * slow');
+  assert.equal(geometry[1], 'return remaining == 0 ? 0 : full * max(0.4, remaining) * slow');
   assert.match(geometry[2], /^static func progress\(.*slow: Double = 1\) -> CGFloat \{$/);
   assert.equal(geometry[3], 'let length = duration(opening: opening, from: from, reduceMotion: reduceMotion, slow: slow)');
+});
+
+test('#4268 the native Deck holds the fixed key names of the page’s first frame, and no other word', () => {
+  // browser/te-fixed-keys.spec.mjs holds this record to the page.
+  const recorded = JSON.parse(readFileSync(new URL('../deck-first-frame-legends.json', import.meta.url), 'utf8'));
+  const swift = native('ModelPlanTEShell/Sources/ModelPlanShellInterface/HardwareFixedLegends.generated.swift');
+  for (const [locale, name] of [['en', 'en'], ['zh-CN', 'zhCN']]) {
+    const rows = swift.split(`let ${name}: [HardwareLegend] = [\n`)[1].split('\n  ]')[0].split('\n').map(line => {
+      const [, partId, text, icon] = line.match(/^    \.init\(partId: "([^"]*)", text: "([^"]*)"(?:, icon: "([^"]*)")?\),$/);
+      return { partId, text, ...(icon ? { icon } : {}) };
+    });
+    // Every other print comes from an account, a reading or its order.
+    const fixed = recorded[locale].filter(({ partId }) => !/^key-(sub|model)-/.test(partId));
+    const byPart = (a, b) => a.partId.localeCompare(b.partId);
+    assert.equal(fixed.length, 11);
+    assert.deepEqual(rows.sort(byPart), fixed.sort(byPart), locale);
+  }
 });

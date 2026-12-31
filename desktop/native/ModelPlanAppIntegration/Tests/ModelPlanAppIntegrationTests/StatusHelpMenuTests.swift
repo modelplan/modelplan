@@ -3,6 +3,7 @@ import AppKit
 import XCTest
 import ModelPlanSettings
 import ModelPlanEngineClient
+import ModelPlanInstruments
 @_spi(DockResourceChecks) import ModelPlanDock
 @testable import ModelPlanAppIntegration
 
@@ -34,10 +35,11 @@ import ModelPlanEngineClient
         try invoke("Show Quota Bar", on: app)
         let feedback = "Could not change Show Quota Bar. Check Settings and try again."
         for _ in 0..<250 {
-            if app.liveStatusMenu?.items.contains(where: { $0.title == feedback }) == true { break }
+            if app.showFeedbackText(.english) == feedback { break }
             try await Task.sleep(for: .milliseconds(20))
         }
-        XCTAssertTrue(app.liveStatusMenu?.items.contains(where: { $0.title == feedback }) == true)
+        XCTAssertEqual(app.showFeedbackText(.english), feedback)
+        XCTAssertFalse(app.liveStatusMenu?.items.contains(where: { $0.title == feedback }) == true)
         let button = NSButton(), icon = NSImage(size: .init(width: 16, height: 16))
         button.image = icon
         app.applyStatusContent(to: button, detail: feedback)
@@ -120,6 +122,95 @@ import ModelPlanEngineClient
         XCTAssertFalse(drag.backgroundCanDrag(local: CGPoint(x: -1, y: gap.y)))
     }
 
+    func testHelpMapBesideTheMenuBarWithTheQuotaBarShown() async throws {
+        try await Self.checkMenuBarCaptions()
+    }
+
+    func testHelpMapOmitsTheParkedStatusButton() async throws {
+        try await Self.checkMenuBarCaptions(parkedFrame: CGRect(x: 8, y: -23, width: 22, height: 22))
+    }
+
+    static func menuBarFrame(on screen: NSScreen) -> CGRect {
+        CGRect(x: screen.frame.maxX - 200, y: screen.frame.maxY - 24, width: 22, height: 24)
+    }
+
+    private static func checkMenuBarCaptions(parkedFrame: CGRect? = nil) async throws {
+        _ = NSApplication.shared
+        for (locale, caption) in [
+            ("en", "Right-click the menu bar icon to show or hide the Quota Bar."),
+            ("zh-CN", "右键点菜单栏图标，可显示或隐藏额度条。")
+        ] {
+            try await checkMenuBarCaption(locale: locale, caption: caption, parkedFrame: parkedFrame)
+        }
+    }
+
+    private static func checkMenuBarCaption(locale: String, caption: String, parkedFrame: CGRect?) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: [locale])
+        // The app shows the Quota Bar only after the first run, and the Help map is admitted only then.
+        _ = try await store.update { $0.showDock = true; $0.dockEdge = .left; $0.onboarding.next(in: .task65) }
+        let app = EngineRowsEntry.make(
+            configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
+                applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
+            settingsStore: store, createsNativePanels: true, cockpitEntryEnabled: false, activateSettings: {})
+        await app.prepare()
+        app.installStatusItem()
+        app.allowDockPresentation()
+        app.renderMenu()
+        do {
+            let dock = app.composition.dock
+            try await g1Wait("the expanded Quota Bar") {
+                dock.currentDockHelpSurface?.visible == true
+            }
+            let target = try XCTUnwrap(dock.currentDockHelpSurface?.mapAnchors.first)
+            let screen = try XCTUnwrap(NSScreen.screens.first { $0.visibleFrame.intersects(target.rect) })
+            let frame = parkedFrame ?? menuBarFrame(on: screen)
+            app.statusButtonFrameForTesting = frame
+            let diagnostic = "locale=\(locale) frame=\(frame) screens=\(NSScreen.screens.map(\.frame))"
+            let status = try XCTUnwrap(app.liveStatusMenu)
+            XCTAssertEqual(status.item(withTitle: locale == "en" ? "Show Quota Bar" : "显示额度条")?.state, .on)
+            let menu = dock.menu()
+            let help = try XCTUnwrap(menu.item(withTitle: locale == "en" ? "Help…" : "帮助…"))
+            XCTAssertTrue(help.isEnabled)
+            menu.performActionForItem(at: menu.index(of: help))
+            try await g1Wait("the requested Help map") { dock.helpMapHold }
+            let panel = try XCTUnwrap(app.helpPanelForChecks, "Missing Help panel for \(locale)")
+            XCTAssertTrue(panel.isVisible)
+            let layer = try XCTUnwrap(panel.contentView as? HelpUILayerView)
+            let input = try XCTUnwrap(layer.input, diagnostic)
+            let presentation = try XCTUnwrap(layer.presentation, diagnostic)
+            let bounds = CGRect(origin: .zero, size: screen.frame.size)
+            XCTAssertEqual(panel.frame, screen.frame, diagnostic)
+            XCTAssertEqual(input.viewport, bounds.size, diagnostic)
+            XCTAssertTrue(bounds.contains(try XCTUnwrap(presentation.mapHeader)), diagnostic)
+            XCTAssertTrue(presentation.unresolvedMapIDs.isEmpty, diagnostic)
+            XCTAssertFalse(presentation.mapLabels.isEmpty, diagnostic)
+            XCTAssertEqual(Set(presentation.mapLabels.map(\.anchorID)), Set(input.anchors.map(\.id)), diagnostic)
+            for label in presentation.mapLabels {
+                XCTAssertTrue(bounds.contains(label.frame), diagnostic)
+                XCTAssertTrue(label.leader.allSatisfy { bounds.contains($0) }, diagnostic)
+            }
+            let anchor = input.anchors.first { $0.id == "status.menu" }
+            let label = presentation.mapLabels.first { $0.anchorID == "status.menu" }
+            if parkedFrame == nil {
+                let local = CGRect(x: frame.minX - screen.frame.minX, y: screen.frame.maxY - frame.maxY,
+                                   width: frame.width, height: frame.height)
+                XCTAssertEqual(try XCTUnwrap(anchor, diagnostic).rect, local)
+                XCTAssertEqual(try XCTUnwrap(label, diagnostic).text, caption)
+            } else {
+                XCTAssertNil(anchor, diagnostic)
+                XCTAssertNil(label, diagnostic)
+            }
+        } catch {
+            app.removeStatusItem()
+            await app.prepareForTermination()
+            throw error
+        }
+        app.removeStatusItem()
+        await app.prepareForTermination()
+    }
+
     /// G3-12 (owner: Help missing or inactive). Help is chosen from the menu bar while the
     /// widget is turned off from the status menu. Help must show the widget again and then present
     /// the map over it, instead of reporting "Help unavailable".
@@ -168,10 +259,12 @@ import ModelPlanEngineClient
             succeeds = false
             try invoke(title, on: app)
             XCTAssertEqual(requests, 2)
-            XCTAssertTrue(app.liveStatusMenu?.items.contains(where: { $0.title == failure }) == true)
+            XCTAssertTrue(app.helpMapUnavailable)
+            XCTAssertFalse(app.liveStatusMenu?.items.contains(where: { $0.title == failure }) == true)
             succeeds = true
             try invoke(title, on: app)
             XCTAssertEqual(requests, 3)
+            XCTAssertFalse(app.helpMapUnavailable)
             XCTAssertFalse(app.liveStatusMenu?.items.contains(where: { $0.title == failure }) == true)
         }
     }

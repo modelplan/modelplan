@@ -31,6 +31,43 @@ async function open(page, scenario, theme, locale, edit, form = 'deck') {
 
 test.use({ timezoneId: 'UTC' });
 
+for (const locale of ['en', 'zh-CN']) {
+  test(`#2712 the single Quota range takes priority over the plan in ${locale}`, async ({ page }) => {
+    const { receive, data } = await open(page, 'normal', 'day', locale, data => {
+      const account = data.projection.rows[0].accounts[0];
+      account.plan.name = { en: 'Long subscription plan '.repeat(5), zh: '很长的订阅计划名称'.repeat(8) };
+      account.windows = account.windows.slice(0, 2);
+    });
+    await page.keyboard.press('1');
+    const list = page.locator(role('quota-home-window-scroll'));
+    const position = page.locator('.te-screen-title ' + role('quota-home-position'));
+    const rail = page.locator(role('quota-home-rail'));
+    await expect(list.getByRole('row')).toHaveCount(4);
+    await expect(position).toHaveCount(0);
+    await expect(rail).toHaveCount(0);
+    const windows = data.projection.rows[0].accounts[0].windows;
+    windows.push({ ...windows[0], id: 'extra', poolKey: 'extra' });
+    await receive('display', { data });
+    await expect(list.getByRole('row')).toHaveCount(5);
+    await expect(position).toHaveText('1–4 / 5');
+    await expect(rail.locator('i')).toHaveCount(5);
+    expect(await position.evaluate(node => node.getBoundingClientRect().right <= node.parentElement.getBoundingClientRect().right)).toBe(true);
+    await list.focus();
+    await page.keyboard.press('End');
+    await expect(position).toHaveText('2–5 / 5');
+    await expect(rail.locator('i').first()).not.toHaveAttribute('data-visible');
+    await list.getByRole('row').last().hover();
+    await page.mouse.wheel(0, -200);
+    await expect(position).toHaveText('1–4 / 5');
+    await list.getByRole('row').first().hover();
+    await page.mouse.wheel(0, 8);
+    await expect(position).toHaveText('2–5 / 5');
+    expect(await list.evaluate(node => node.scrollTop)).toBe(48);
+    await receive('display', { data });
+    await expect(position).toHaveText('2–5 / 5');
+  });
+}
+
 test('#3165 Quota All highlights the dash for the focused numbered key', async ({ page }) => {
   await open(page, 'normal', 'day', 'en');
   const rows = page.locator('.te-quota-home-row[data-lcd-key]');
@@ -192,7 +229,7 @@ test('Q-01 Q-04 Q-05 plan quota stays visible beside an exhausted specialty', as
     }
   }
   await page.keyboard.press('1');
-  await expect(page.locator(role('quota-home-window-scroll'))).toContainText('专项型号');
+  await expect(page.locator(role('quota-home-window-scroll'))).toContainText('专项模型');
 });
 
 // #3113: the picture of the plan's daily window kept in its column, with the model's daily window under Usage.
@@ -240,7 +277,7 @@ test('Q-25 retained numbers acquire the stale hint at ten minutes', async ({ pag
 // P2-46 design review: one blank model key, one reason, on the screen and in its title.
 for (const [locale, locked, slot, more] of [
   ['en', 'Shown after you allow reading', 'No model in this slot yet', 'No more models'],
-  ['zh-CN', '同意读取后才显示', '这个位置还没有型号', '没有更多型号'],
+  ['zh-CN', '同意读取后才显示', '这个位置还没有模型', '没有更多模型'],
 ]) {
   for (const [scenario, edit, reasons] of [
     ['consent', undefined, [locked, locked, locked, locked]],

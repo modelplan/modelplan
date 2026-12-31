@@ -13,7 +13,9 @@ const matches = (row, scene) => new RegExp('^(?:' + row.scenes + ')$').test(scen
 /** Actions a part of the hull has in the native Deck, and the list's name for that part. */
 const hull = { close: 'key-close', all: 'key-all', next: 'key-next', alerts: 'key-alert', model3: 'key-model-more', page3: 'key-page-models', dial: 'knob-cap', effort: 'tier-L-lamp' };
 /** Actions the native Deck never shows. */
-const exempt = {};
+const exempt = {
+  previous: 'The wheel moves back one subscription page. There is no Previous button on the Deck.',
+};
 
 test('every action of the TE page has a click-list row or a stated exemption', () => {
   const source = readdirSync(skin, { recursive: true }).filter(name => name.endsWith('.ts'))
@@ -24,6 +26,14 @@ test('every action of the TE page has a click-list row or a stated exemption', (
     ...input.matchAll(/\baction\.startsWith\('([^':]+):'\)/g)].map(match => match[1]));
   assert.ok(actions.size > 20, 'the source still names its actions this way');
   const listed = new Set(list.rows.map(row => row.element.replace(/[:#].*/, '')));
+  // A numbered row keeps its physical name in the probe and names its shared action separately.
+  for (const row of list.rows.filter(row => row.action)) {
+    assert.match(row.element, /^row-\d+$/);
+    assert.equal(row.target, 'lcd');
+    assert.ok(actions.has(row.action), 'a row names an action that is gone');
+    assert.ok(row.expect?.tool, 'a member row selects its subscription');
+    listed.add(row.action);
+  }
   const missing = [...actions].filter(action => !listed.has(action) && !listed.has(hull[action]) && !exempt[action]);
   assert.deepEqual(missing, [], 'add a row (and a scene that shows it) to deck-click-list.json');
   assert.deepEqual(Object.keys(exempt).filter(action => !actions.has(action)), [], 'an exemption for an action that is gone');

@@ -421,6 +421,7 @@ button.wd.wu:hover,.wd.wu:hover{background-color:var(--lcd-ghost)}
 .pill{display:inline-flex;align-items:center;gap:0;height:16px;padding:0 6px;border-radius:8px;font:10px/16px var(--f-lcd);color:var(--lcd-muted);white-space:nowrap;background:color-mix(in srgb,var(--lcd-ink) 6%,transparent);box-shadow:inset 0 0 0 1px var(--lcd-rule);cursor:default}
 .pill b,.pill em{color:var(--lcd-ink);font-weight:400}.pill em.crit{color:var(--st-crit-text)}
 .pill.rc em{color:var(--lcd-muted)}.pill.rc.near em{color:var(--trial)}.pill.rc.near{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--trial) 45%,transparent)}
+.pill.rc:focus-visible{outline:2px solid var(--trial);outline-offset:-1px}
 .pk-l em{color:var(--lcd-muted);font-size:10px}.pk-l em.live{color:var(--lcd-ink)}.pk-l em.near{color:var(--trial)}
 .pk-strip .tr{fill:var(--lcd-ghost)}.pk-strip .band{fill:var(--acc);fill-opacity:.7}.pk-strip .now{fill:var(--lcd-ink)}
 .cr-l.sub{margin-top:2px}.cr-30 rect{fill:var(--acc);fill-opacity:.6}

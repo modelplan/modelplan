@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanShellInterface
 import XCTest
 @testable import ModelPlanTEShell
 
@@ -81,6 +82,35 @@ final class TEKnobMachineTests: XCTestCase {
   }
 
   // MARK: rim drag
+
+  func testUnmarkedLastTierDragsBackToXHighAndReturns() {
+    let extra = TEEffortLevel.unmarked(index: 4, label: "EXTR", angle: 120)
+    let k = knob()
+    k.resetSubject(real: extra, enabled: true, offered: [.low, .medium, .high, .xhigh, extra])
+    XCTAssertEqual(k.needleAngle, 120)
+    k.pointerDown(at: TEPoint(0, 0), button: .primary, pointerId: 1)
+    XCTAssertEqual(shownEvents(k.pointerMove(to: TEPoint(0, 26), pointerId: 1)), [.xhigh])
+    XCTAssertEqual(k.needleAngle, 60, accuracy: 1e-9)
+    let back = k.pointerMove(to: TEPoint(0, 0), pointerId: 1)
+    XCTAssertEqual(shownEvents(back), [extra])
+    XCTAssertEqual(TEKnobInputs.events(for: back, cause: .drag(pointerGen: 1, mode: .capCentre)),
+                   [.knobDrag(.init(partId: "knob", pointerGen: 1, mode: .capCentre, phase: .changed,
+                                    ladderIndex: 4, tier: .unmarked))])
+    k.pointerUp(pointerId: 1)
+    XCTAssertEqual(k.shown, extra)
+    XCTAssertEqual(k.needleAngle, 120)
+  }
+
+  func testUnmarkedStepBeyondMaxKeepsTheNeedleAtTheStop() {
+    let extra = TEEffortLevel.unmarked(index: 5, label: "EXTR", angle: 180)
+    let k = knob()
+    k.resetSubject(real: extra, enabled: true, offered: TEEffortLevel.allCases + [extra])
+    k.pointerDown(at: .zero, button: .primary, pointerId: 1)
+    XCTAssertEqual(shownEvents(k.pointerMove(to: TEPoint(0, 26), pointerId: 1)), [.max])
+    XCTAssertEqual(k.needleAngle, 120)
+    XCTAssertEqual(shownEvents(k.pointerMove(to: .zero, pointerId: 1)), [extra])
+    XCTAssertEqual(k.needleAngle, 120)
+  }
 
   func testRimDragFollowsThePointerAngleFromAnyGrip() {
     let k = knob()
@@ -403,6 +433,106 @@ final class TEKnobMachineTests: XCTestCase {
     XCTAssertTrue(k.previewActive)
     clock.advance(1)
     XCTAssertEqual(k.poll(), [.previewEnded])
+  }
+
+  func testPageArrowReturnArmsTheCurrentPreviewDeadlineOnce() {
+    let k = knob()
+    k.reconcile(preview: .xhigh)
+    XCTAssertEqual(k.shown, .xhigh)
+    XCTAssertTrue(k.previewActive)
+    advance(k, 200)
+    XCTAssertNil(k.nextDeadlineMs)
+
+    k.reconcile(preview: .high)
+    let expiry = clock.nowMs + 4000
+    XCTAssertEqual(k.shown, .high)
+    XCTAssertTrue(k.previewActive)
+    advance(k, 3999)
+    k.reconcile(preview: .high)
+    XCTAssertTrue(k.previewActive)
+    XCTAssertEqual(k.nextDeadlineMs, expiry)
+    clock.advance(1)
+    XCTAssertEqual(k.poll(), [.previewEnded])
+    XCTAssertFalse(k.previewActive)
+    XCTAssertNil(k.nextDeadlineMs)
+  }
+
+  func testCurrentPreviewEchoAndRefreshKeepTheReleaseDeadline() {
+    let k = knob()
+    k.pointerDown(at: .zero, button: .primary, pointerId: 1)
+    k.pointerMove(to: TEPoint(0, 30), pointerId: 1)
+    XCTAssertEqual(k.shown, .medium)
+    k.pointerMove(to: .zero, pointerId: 1)
+    XCTAssertEqual(k.shown, .high)
+    clock.advance(500)
+    k.pointerUp(pointerId: 1)
+    let expiry = clock.nowMs + 4000
+    k.reconcile(preview: .high)
+    XCTAssertTrue(k.previewActive)
+    advance(k, 3999)
+    k.reconcile(preview: .high)
+    XCTAssertTrue(k.previewActive)
+    XCTAssertEqual(k.nextDeadlineMs, expiry)
+    clock.advance(1)
+    k.reconcile(preview: .high)
+    let events = k.poll()
+    XCTAssertEqual(events, [.previewEnded])
+    XCTAssertEqual(TEKnobInputs.events(for: events, cause: .step), [.knobPreviewExit(.init(partId: "knob"))])
+    XCTAssertFalse(k.previewActive)
+    k.reconcile(preview: .high)
+    XCTAssertFalse(k.previewActive)
+    XCTAssertEqual(k.poll(), [])
+  }
+
+  func testTurningThroughCurrentAndContinuingCancelsTheOldExpiry() {
+    let k = knob()
+    k.scrollNotches(-1)
+    k.scrollNotches(1)
+    k.reconcile(preview: .high)
+    advance(k, 3999)
+    k.keyDown(.right, isRepeat: false)
+    k.keyUp(.right)
+    k.reconcile(preview: .xhigh)
+    clock.advance(1)
+    XCTAssertEqual(k.poll(), [])
+    XCTAssertEqual(k.shown, .xhigh)
+    XCTAssertTrue(k.previewActive)
+    advance(k, 200)
+    XCTAssertNil(k.nextDeadlineMs)
+  }
+
+  func testCurrentPreviewEndsOnOmissionSubjectResetAndShortPress() {
+    let k = knob()
+    k.scrollNotches(1)
+    k.scrollNotches(-1)
+    k.reconcile(preview: nil)
+    XCTAssertFalse(k.previewActive)
+    k.scrollNotches(1)
+    k.scrollNotches(-1)
+    k.reconcile(preview: .high)
+    k.resetSubject(real: .high, enabled: true)
+    XCTAssertFalse(k.previewActive)
+    k.scrollNotches(1)
+    k.scrollNotches(-1)
+    k.reconcile(preview: .high)
+    k.pointerDown(at: .zero, button: .primary, pointerId: 1, displayedTier: .high)
+    XCTAssertEqual(k.pointerUp(pointerId: 1), [.previewEnded])
+    XCTAssertFalse(k.previewActive)
+    advance(k, 4000)
+    XCTAssertNil(k.nextDeadlineMs)
+  }
+
+  func testCancellingAReturnToCurrentRestoresTheStartingState() {
+    let k = knob()
+    k.pointerDown(at: .zero, button: .primary, pointerId: 1)
+    k.pointerMove(to: TEPoint(0, 30), pointerId: 1)
+    k.pointerMove(to: .zero, pointerId: 1)
+    XCTAssertTrue(k.previewActive)
+    XCTAssertEqual(k.cancel(.pointerCancel, pointerId: 1), [.previewEnded])
+    k.reconcile(preview: nil)
+    XCTAssertFalse(k.previewActive)
+    advance(k, 4000)
+    XCTAssertNil(k.nextDeadlineMs)
   }
 
   // MARK: labels

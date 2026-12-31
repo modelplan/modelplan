@@ -16,6 +16,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/providerdesc"
 	"github.com/modelplan/modelplan/cli/internal/readers"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // Manual key (owner decision D90, 2026-11-09). A key the user pastes for a key-only provider is
@@ -101,9 +102,9 @@ func normalizeManualKey(provider, key, region string) (ManualKey, bool) {
 // Tests can observe every attempt to open the credential file, even when the OS denies it.
 var readManualKeyFile = readBounded
 
-// loadManualKeys reads the file. A missing file is no keys. A file that other users can read or
+// A missing file is no keys. A file that other users can read or
 // write, or one that is not a plain file, is refused (fail closed) and reported as unreadable.
-func loadManualKeys(dir string) (map[string]ManualKey, error) {
+func manualKeyData(dir string) ([]byte, error) {
 	if dir == "" {
 		return nil, nil
 	}
@@ -119,31 +120,39 @@ func loadManualKeys(dir string) (map[string]ManualKey, error) {
 	if status != "" {
 		return nil, errors.New("manual key file unreadable")
 	}
+	return b, nil
+}
+
+// Only explicit edits need the full set of credentials to preserve other entries.
+func loadManualKeys(dir string) (map[string]ManualKey, error) {
+	b, err := manualKeyData(dir)
+	if b == nil || err != nil {
+		return nil, err
+	}
 	var f manualKeyFile
 	if json.Unmarshal(b, &f) != nil || f.SchemaVersion != 1 {
 		return nil, errors.New("manual key file unreadable")
 	}
 	out := map[string]ManualKey{}
 	for provider, entry := range f.Providers {
-		k, ok := normalizeManualKey(provider, entry.Key, entry.Region)
-		if entry.Keychain && entry.Key == "" {
-			k, ok = keychainEntry(provider, entry.Region)
-		}
-		if ok {
+		if k, ok := storedManualKey(provider, entry); ok {
 			out[provider] = k
 		}
 	}
 	return out, nil
 }
 
+func storedManualKey(provider string, entry ManualKey) (ManualKey, bool) {
+	if entry.Keychain && entry.Key == "" {
+		return keychainEntry(provider, entry.Region)
+	}
+	return normalizeManualKey(provider, entry.Key, entry.Region)
+}
+
 // loadManualKey: the stored key for provider, if there is a usable one.
 func loadManualKey(dir, provider string) (ManualKey, bool) {
-	keys, err := loadManualKeys(dir)
-	if err != nil {
-		return ManualKey{}, false
-	}
-	k, ok := keys[provider]
-	return k, ok
+	key, ok, _ := loadManualKeyChecked(dir, provider)
+	return key, ok
 }
 
 // loadManualKeyChecked is loadManualKey that keeps the difference between "no saved key" and "a saved
@@ -153,11 +162,27 @@ func loadManualKeyChecked(dir, provider string) (ManualKey, bool, error) {
 		// Providers without a manual key file never look at it: a bad file must not affect them.
 		return ManualKey{}, false, nil
 	}
-	keys, err := loadManualKeys(dir)
-	if err != nil {
+	b, err := manualKeyData(dir)
+	if b == nil || err != nil {
 		return ManualKey{}, false, err
 	}
-	k, ok := keys[provider]
+	// Decode only the requested provider's credential from the shared file.
+	var f struct {
+		SchemaVersion int                        `json:"schemaVersion"`
+		Providers     map[string]json.RawMessage `json:"providers"`
+	}
+	if json.Unmarshal(b, &f) != nil || f.SchemaVersion != 1 {
+		return ManualKey{}, false, errors.New("manual key file unreadable")
+	}
+	raw, ok := f.Providers[provider]
+	if !ok {
+		return ManualKey{}, false, nil
+	}
+	var entry ManualKey
+	if json.Unmarshal(raw, &entry) != nil {
+		return ManualKey{}, false, errors.New("manual key file unreadable")
+	}
+	k, ok := storedManualKey(provider, entry)
 	return k, ok, nil
 }
 
@@ -213,6 +238,57 @@ func savedManualKeyProviders(dir string) map[string]string {
 	return presence
 }
 
+// Only an admitted inspection can confirm a removal. Keep the file revision
+// alone so a later store-only read can use that fact without opening the file.
+var openCodeGoAbsentRevisions sync.Map // cache directory -> file revision
+
+func (p Paths) openCodeGoManualPresence(admission consent.Admission, status string) string {
+	dir := p.Cache
+	if dir == "" || status == manualKeySaved {
+		return status
+	}
+	if _, err := os.Lstat(manualKeyProvidersPath(dir)); !errors.Is(err, os.ErrNotExist) {
+		return status
+	}
+	path := ManualKeyPath(dir)
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+		return ManualKeyMigrationNeeded
+	}
+	revision := readerFileRevision(path)
+	if absent, ok := openCodeGoAbsentRevisions.Load(dir); ok && revision != "" && absent == revision {
+		return ""
+	}
+	state, mode := consent.Current()
+	const scope = consent.ScopeOpenCodeGoAccountUsageAPIKey
+	if p.diagnosticsOnly || state.Fence() != admission.Fence() || !admission.State().AllowsScope(scope, admission.Mode()) ||
+		!state.AllowsScope(scope, mode) {
+		// A store grant cannot establish absence from ambiguous counters.
+		if state.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode) {
+			return ManualKeyMigrationNeeded
+		}
+		return status
+	}
+	var index struct {
+		SchemaVersion int                 `json:"schemaVersion"`
+		Providers     map[string]struct{} `json:"providers"`
+	}
+	data, problem := readBounded(path, 64<<10)
+	if problem != "" || json.Unmarshal(data, &index) != nil || index.SchemaVersion != 1 || index.Providers == nil {
+		return ManualKeyMigrationNeeded
+	}
+	if _, ok := index.Providers[toolid.OpenCodeGo]; ok {
+		return manualKeySaved
+	}
+	if revision != "" && readerFileRevision(path) == revision {
+		openCodeGoAbsentRevisions.Store(dir, revision)
+	}
+	return ""
+}
+
 // ManualKeyPresence returns the provider's metadata-only status. An empty
 // status means absent. A pending migration is evidence of a possible key.
 func ManualKeyPresence(dir, provider string) string {
@@ -234,19 +310,35 @@ type zaiManualKeyVerdict struct {
 
 var zaiManualKeyVerdicts sync.Map // cache directory -> zaiManualKeyVerdict
 
-// projectZaiManualKeyPresent records only the presence verdict for the exact file revision
-// inspected by quota selection. Activity observers can use it without reading any key.
-func projectZaiManualKeyPresent(dir string) bool {
+// Keep only the presence verdict for the exact file revision. Activity observers
+// and doctor can reuse the verdict without opening the shared credential file.
+func (p Paths) projectZaiManualKeyPresent() bool {
+	dir := p.Cache
 	path := ManualKeyPath(dir)
 	revision := readerFileRevision(path)
 	present := ManualKeyPresent(dir, zaiVendor)
-	// Older profiles without a record can still be classified by the quota
-	// reader when it inspects the old file.
-	var err error
-	if _, statErr := os.Lstat(manualKeyProvidersPath(dir)); errors.Is(statErr, os.ErrNotExist) && len(manualKeyGenerations(dir)) == 0 {
-		_, present, err = loadManualKeyChecked(dir, "zai")
+	// An unclassified file cannot prove that the pasted key is absent.
+	if _, err := os.Lstat(manualKeyProvidersPath(dir)); errors.Is(err, os.ErrNotExist) &&
+		len(manualKeyGenerations(dir)) == 0 {
+		if p.diagnosticsOnly || revision == "" {
+			return zaiManualKeyMayBePresent(dir)
+		}
+		admission := admissionFor(p)
+		const scope = consent.ScopeZaiAccountUsageAPIKey
+		live := func() bool {
+			state, mode := consent.Current()
+			return state.Fence() == admission.Fence() && state.AllowsScope(scope, mode)
+		}
+		if !admission.State().AllowsScope(scope, admission.Mode()) || !live() {
+			return true
+		}
+		_, found, err := loadManualKeyChecked(dir, zaiVendor)
+		if err != nil || !live() || readerFileRevision(path) != revision {
+			return true
+		}
+		present = found
 	}
-	if err == nil && revision != "" && readerFileRevision(path) == revision {
+	if revision != "" && readerFileRevision(path) == revision {
 		zaiManualKeyVerdicts.Store(dir, zaiManualKeyVerdict{revision: revision, present: present})
 	}
 	return present
@@ -657,15 +749,31 @@ func manualKeyGenerationCurrent(dir, provider string, generation uint64) bool {
 	return manualKeyGenerations(dir)[provider] == generation
 }
 
+// A legacy file without a provider index may contain only another provider's key.
+// The old connection fallback cannot authorize opening it to find out.
+func manualKeyReadAllowed(dir, provider string, state consent.State, mode string) bool {
+	if !pastedKeyScopeAllowed(provider, state, mode) {
+		return false
+	}
+	if state.ScopeDecided(provider, consent.ExplicitKey) {
+		return true
+	}
+	_, err := os.Lstat(manualKeyProvidersPath(dir))
+	return err == nil
+}
+
 // TestStoredManualKey tests the key already saved for provider, in the file or in the app's Keychain item
 // (askApp, nil when no app is there). It is a use of a saved key, so the key's own scope decides: it is
 // asked live before the key is read, again after it was read, and at the dispatch.
 func TestStoredManualKey(ctx context.Context, c *http.Client, dir, provider string, now time.Time, askApp func(context.Context, string) (key, status string)) string {
 	allowed := func() bool {
 		state, mode := consent.Current()
-		return pastedKeyScopeAllowed(provider, state, mode)
+		return manualKeyReadAllowed(dir, provider, state, mode)
 	}
 	if !allowed() {
+		if _, err := os.Lstat(ManualKeyPath(dir)); errors.Is(err, os.ErrNotExist) {
+			return ManualKeyNoKey
+		}
 		return ManualKeyNotAllowed
 	}
 	unlock, err := lockManualKeys(dir)

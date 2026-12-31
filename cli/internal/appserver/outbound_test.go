@@ -389,7 +389,7 @@ func (w *gateWriter) snapshot() string {
 }
 
 // A consumer stalls mid-frame past commitTimeout; the lock is released and the body finishes
-// outside it. A revoke committed meanwhile means the frame's newline is never written: the
+// outside it. A revoke committed meanwhile withholds the final JSON byte and newline: the
 // session ends and the partial line is discarded (review 11-24 #1). Without a revoke the frame
 // completes under a second commit and the session continues.
 func TestPrivateFrameStalledPastBoundTerminatesOnlyUnderFence(t *testing.T) {
@@ -427,7 +427,7 @@ func TestPrivateFrameStalledPastBoundTerminatesOnlyUnderFence(t *testing.T) {
 				case <-time.After(3 * time.Second):
 					t.Fatal("session did not end after the frame lost its fence")
 				}
-				if got := w.snapshot(); got != "\"private row\"" || ctx.Err() == nil {
+				if got := w.snapshot(); got != "\"private row" || ctx.Err() == nil {
 					t.Fatalf("written %q after a revoke, session ended %v", got, ctx.Err() != nil)
 				}
 				return
@@ -453,14 +453,14 @@ func TestPrivateFrameStalledPastBoundTerminatesOnlyUnderFence(t *testing.T) {
 	}
 }
 
-// newlineStall takes everything but a lone newline, which blocks until the pipe is closed.
+// newlineStall blocks the write containing the newline until the pipe is closed.
 type newlineStall struct {
 	gateWriter
 	delay time.Duration
 }
 
 func (w *newlineStall) Write(p []byte) (int, error) {
-	if string(p) == "\n" {
+	if string(p) == "\"\n" {
 		<-w.closed
 		return 0, io.ErrClosedPipe
 	}
@@ -509,7 +509,7 @@ func TestStalledNewlineEndsSessionOnlyAfterReleasingFence(t *testing.T) {
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			if stoppedInside || ctx.Err() == nil || strings.Contains(w.snapshot(), "\n") {
+			if stoppedInside || ctx.Err() == nil || w.snapshot() != "\"private row" {
 				t.Fatalf("stopped under the fence %v, ended %v, written %q", stoppedInside, ctx.Err() != nil, w.snapshot())
 			}
 		})

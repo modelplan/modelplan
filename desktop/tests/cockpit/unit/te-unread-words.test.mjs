@@ -14,7 +14,7 @@ const {paintReminderKey,remindersHTML}=await import(compiled+'skins/te/overlays/
 const {quotaRowsHTML,conclusions}=await import(compiled+'skins/te/pages/quota.js');
 const {subscriptionPanel}=await import(compiled+'skins/te/subscriptions.js');
 const {teCopy,teCountdown}=await import(compiled+'strings/te/common.js');
-const {USER_MUST_ACT}=await import('../quota-display-fixture.mjs');
+const {USER_MUST_ACT,causeWords}=await import('../quota-display-fixture.mjs');
 
 const fixture=JSON.parse(readFileSync(new URL('../../shared/reading-places.json',import.meta.url),'utf8'));
 const now=Date.parse(fixture.now),old=Date.parse('2026-12-15T00:30:00Z');
@@ -27,17 +27,21 @@ function scene(...names){
  const data=capture(),seed=data.projection.rows[0];
  data.projection.rows=names.map((name,i)=>{
   const c=fixture.cases.find(entry=>entry.name===name);assert.ok(c,name);
-  return {...structuredClone(seed),id:['codex','claude','cursor'][i],state:c.state,reason:{...seed.reason,code:c.code},
-   surfaces:c.dock?['dock','settings']:['settings'],accounts:structuredClone(c.accounts??[]).map(a=>({...a,subscriptionRef:a.subscriptionRef&&`${a.subscriptionRef.slice(0,-1)}${i+1}`}))};
+  const id=['codex','claude','cursor'][i],cause=causeWords(id,c.code);
+  return {...structuredClone(seed),id,state:c.state,reason:{code:c.code,text:cause.text,class:cause.class},
+   nextStep:cause.nextStep?{text:cause.nextStep}:null,surfaces:c.dock?['dock','settings']:['settings'],
+   accounts:structuredClone(c.accounts??[]).map(a=>({...a,
+    lastFailure:a.lastFailure&&{...a.lastFailure,...causeWords(id,a.lastFailure.code)},
+    subscriptionRef:a.subscriptionRef&&`${a.subscriptionRef.slice(0,-1)}${i+1}`}))};
  });
  data.subscriptions=[];
  if(data.details)Object.assign(data.details,{resetEvents:[],sessions:[],subscriptions:[]});
  return {data,rows:quotaRows(data,now,true)};
 }
-const plain=html=>html.replaceAll('&#39;',"'");
-function page(seen,locale,{selected,glance=false}={}){
+const plain=html=>html.replaceAll('&#39;',"'").replaceAll('&amp;', '&');
+function page(seen,locale,{selected,glance=false,teCanUpdate=false}={}){
  const local=value=>typeof value==='string'?value:value[locale==='zh-CN'?'zh':'en'];
- const c={model:{data:seen.data,now},appearance:{locale},glance,rows:seen.rows,range:'7d',models:[],tapeOffset:0,showUsed:false,page:0,local,
+ const c={model:{data:seen.data,now},appearance:{locale,teCanUpdate},glance,rows:seen.rows,range:'7d',models:[],tapeOffset:0,showUsed:false,page:0,local,
   text:key=>teCopy[locale][key],shortTime:clock,since:minutes=>teCountdown(locale,minutes),gap:null,note:'',preview:null,holdingDial:false,modelID:'',
   scope:selected?selected.id:'all',engineBusy:false,detected:[],managedSubscriptions:true,root:{dataset:{reduceMotion:'true'}}};
  return {upper:plain(quotaRowsHTML(c,selected,seen.rows,now,true)),lower:plain(conclusions(c,selected,seen.rows,now,false))};
@@ -45,8 +49,8 @@ function page(seen,locale,{selected,glance=false}={}){
 const flat=html=>html.replace(/<[^>]+>/g,'|').replace(/\s*\|[\s|]*/g,'|').replace(/^\||\|$/g,'');
 
 test('failed-reading-user-must-act: "?", the cause, the last good read, grey numbers and what they are',()=>{
- const words={en:`?|Sign-in expired|last ok ${clock(old)}|Greyed numbers are from then; a new read replaces them|Retry ⏎|Subscriptions`,
-  'zh-CN':`?|登录过期|上次成功 ${clock(old)}|灰色数字是上次读到的，读到新数会自动更新|重试 ⏎|订阅管理`};
+ const words={en:`?|Sign-in expired|last ok ${clock(old)}|Greyed numbers are from then; a new read replaces them|Sign in to Codex again|Retry ⏎|Subscriptions`,
+  'zh-CN':`?|登录过期|上次成功 ${clock(old)}|灰色数字是上次读到的，读到新数会自动更新|重新登录 Codex 后再读|重试 ⏎|订阅管理`};
  for(const locale of locales){
   const seen=scene('old reading, login_expired'),{upper,lower}=page(seen,locale,{selected:seen.rows[0]});
   assert.equal(flat(lower),words[locale]);
@@ -57,23 +61,26 @@ test('failed-reading-user-must-act: "?", the cause, the last good read, grey num
 });
 
 test('failed-reading-no-action: the cause, the last good read and a retry, without "?"',()=>{
- for(const locale of locales)for(const [code,en,zh] of [['network',"Can't reach the service",'连不上服务'],['timeout',"Can't reach the service",'连不上服务'],
-  ['schema_changed','The vendor changed its format','这家的接口变了']]){
+ for(const locale of locales)for(const [code,en,zh] of [
+  ['network',"Can't reach the service|last ok "+clock(old)+'|Check the connection; it retries on its own','连不上服务|上次成功 '+clock(old)+'|请检查网络，会自动重试'],
+  ['timeout',"Can't reach the service|last ok "+clock(old)+'|No action needed; it retries on its own','连不上服务|上次成功 '+clock(old)+'|会自动重试，不用处理'],
+  ['schema_changed','The Codex CLI is too old; please update it|last ok '+clock(old)+'|Update the Codex CLI','Codex 命令行过旧，请更新|上次成功 '+clock(old)+'|更新 Codex 命令行']]){
   const seen=scene('old reading, '+code),{upper,lower}=page(seen,locale,{selected:seen.rows[0]});
-  assert.equal(flat(lower),locale==='en'?`${en}|last ok ${clock(old)}|Retry now`:`${zh}|上次成功 ${clock(old)}|现在重试`);
+  assert.equal(flat(lower),locale==='en'?`${en}|Retry now`:`${zh}|现在重试`);
   assert.match(upper,/data-remaining="40"/);
   assert.doesNotMatch(upper+lower,/te-badge|te-warning|data-reading-value=/);
  }
 });
 
 test('a Keychain that is only busy for now asks for no access: the engine\'s words over the kept number',()=>{
- const words={en:`The Keychain is temporarily unavailable; it will retry on its own|last ok ${clock(old)}|Retry now`,
-  'zh-CN':`钥匙串暂时不可用，稍后自动重试|上次成功 ${clock(old)}|现在重试`};
+ const words={en:`The Keychain is temporarily unavailable; it will retry on its own|last ok ${clock(old)}|No action needed; it retries on its own|Retry now`,
+  'zh-CN':`钥匙串暂时不可用，稍后自动重试|上次成功 ${clock(old)}|会自动重试，不用处理|现在重试`};
  const denied={en:/Keychain access needed/,'zh-CN':/需要钥匙串访问权限/};
  for(const locale of locales){
   const read=(name,code)=>{
    const seen=scene(name),row=seen.data.projection.rows[0];
-   row.reason.code=row.accounts[0].lastFailure.code=code;
+   row.reason.code=code;
+   Object.assign(row.accounts[0].lastFailure,{code,...causeWords(row.id,code)});
    const rows=quotaRows(seen.data,now,true);
    return {rows,...page({...seen,rows},locale,{selected:rows[0]})};
   };
@@ -93,14 +100,16 @@ test('a Keychain that is only busy for now asks for no access: the engine\'s wor
 for(const locale of locales)test('Alerts lists a retained reading after a temporary Keychain failure: '+locale,()=>{
  const seen=scene('old reading, network'),row=seen.data.projection.rows[0];
  row.reason.code=row.accounts[0].lastFailure.code='keychain_temporarily_unavailable';
+ Object.assign(row.accounts[0].lastFailure,causeWords(row.id,row.reason.code));
  const key={dataset:{},setAttribute(){}};
  const c={model:{data:seen.data},rows:quotaRows(seen.data,now,true),managedSubscriptions:true,redBelow:15,
-  appearance:{locale},text:name=>teCopy[locale][name],shortTime:clock,legends:new Map(),get:()=>key};
+  appearance:{locale},text:name=>teCopy[locale][name],local:value=>value[locale==='en'?'en':'zh'],shortTime:clock,legends:new Map(),get:()=>key};
  const list=remindersHTML(c,paintReminderKey(c,now),now,[]);
  assert.match(list,/<li /);
  const line=locale==='en'?row.name.en+': The Keychain is temporarily unavailable; it will retry on its own':
   row.name.zh+'：钥匙串暂时不可用，稍后自动重试';
- assert.ok(list.includes('<span>'+line+'<small>'),list);
+ assert.match(list,/data-lead=/);
+ assert.ok(list.replace('<span class="te-lead-mark" aria-hidden="true"></span>','').includes('<span>'+line+'<small>'),list);
  assert.match(list,/data-act="reminder-retry"/);
  assert.doesNotMatch(list,/access needed|permission|访问权限|reminder-settings/i);
 });
@@ -108,9 +117,9 @@ for(const locale of locales)test('Alerts lists a retained reading after a tempor
 test('failed-no-valid-reading-must-act: the date of the last good read, and no number, bar or time',()=>{
  const words={en:`?|Sign-in expired|last ok ${day}|The last numbers have expired; sign in to read again|Retry ⏎`,
   'zh-CN':`?|登录过期|上次成功 ${day}|那次读到的数已经过期，重新登录后会再读|重试 ⏎`};
- const permission={en:`?|No permission to read|last ok ${day}|System Settings › Privacy & Security › Full Disk Access › Enable ModelPlan|Open System Settings ⏎`,
+ const permission={en:`?|No permission to read|last ok ${day}|System Settings › Privacy & Security › Full Disk Access › ModelPlan|Open System Settings ⏎`,
   'zh-CN':`?|没有读取权限|上次成功 ${day}|系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan|打开系统设置 ⏎`};
- for(const locale of locales)for(const [code,expected] of [['login_expired',words],['file_unreadable',permission]]){
+ for(const locale of locales)for(const [code,expected] of [['login_expired',words],['http_401',words],['file_unreadable',permission]]){
   const seen=scene('read before, '+code),{upper,lower}=page(seen,locale,{selected:seen.rows[0]});
   assert.equal(flat(lower),expected[locale]);
   assert.doesNotMatch(upper,/data-remaining|data-reading|te-bar|\d:\d\d|%/);
@@ -151,6 +160,82 @@ test('the Subscriptions window: signed out and an ended sign-in are two texts, a
  assert.equal(status('zh-CN',failed('schema_changed')),'·|接口变了');
  assert.equal(status('en',failed('file_unreadable')),'?|No permission to read');
  assert.equal(status('en',failed('network','')),'?|Can’t reach the service');
+ const legacy={...failed('network'),reasonLabel:'Old host label'};
+ assert.equal(status('en',legacy),'·|Can’t reach the service');
+ assert.equal(status('en',{...legacy,reasonLabel:'Engine reason',reasonClass:'user_must_act'}),'?|Engine reason');
+});
+
+test('the manager omits retry for a retired service even if an older host offers it',()=>{
+ const cause=causeWords('gemini','unsupported_client');
+ const tool={id:'gemini',name:'Gemini CLI',plan:'',last:'09:20',location:'',attached:true,routes:['local'],
+  status:'failed',reason:'unsupported_client',reasonClass:cause.class,reasonLabel:cause.text.en,
+  reasonStep:cause.nextStep.en,actions:['retry','paths']};
+ const body=subscriptionPanel(()=>{}).render({subscriptionTools:[tool],subscriptionFocus:tool.id},'en').body;
+ assert.match(body,/data-sub-action="paths"/);
+ assert.doesNotMatch(body,/data-sub-action="retry"/);
+ assert.ok(body.includes(cause.text.en));
+ assert.ok(body.includes(cause.nextStep.en));
+});
+
+test('a retained account keeps its own class and uses only the matching recovery',()=>{
+ const seen=scene('old reading, network'),row=seen.data.projection.rows[0];
+ row.reason={code:'stale_reading',class:'nothing_to_do',text:{en:'Stale row',zh:'旧数据'}};
+ row.nextStep={action:'refresh',text:{en:'Refresh later',zh:'稍后刷新'}};
+ const failure=row.accounts[0].lastFailure;
+ Object.assign(failure,{code:'unsupported_client',...causeWords('gemini','unsupported_client')});
+ const [retired]=quotaRows(seen.data,now,true);
+ assert.equal(retired.account.lastFailure.class,'not_applicable');
+ assert.equal(retired.row.reason.class,'nothing_to_do');
+ const {lower}=page({...seen,rows:[retired]},'en',{selected:retired});
+ assert.match(lower,/Google ended Gemini CLI/);
+ assert.doesNotMatch(lower,/data-act="retry"|Refresh later/);
+ row.reason={code:'schema_changed',class:'nothing_to_do',text:{en:'Format changed',zh:'格式变了'}};
+ row.nextStep={action:'update_cli',text:{en:'Update ModelPlan',zh:'更新 ModelPlan'}};
+ Object.assign(failure,{code:'schema_changed',action:'update_cli',...causeWords('kiro','schema_changed')});
+ const [changed]=quotaRows(seen.data,now,true);
+ assert.equal(changed.row.nextStep.action,'update_cli');
+ const body=page({...seen,rows:[changed]},'en',{selected:changed}).lower;
+ assert.doesNotMatch(body,/te-badge|te-muted/);
+ assert.match(body,/data-act="subscriptions"/);
+ assert.doesNotMatch(body,/data-act="retry"/);
+});
+
+test('a code-only retained failure keeps Retry and never borrows the stale row’s step',()=>{
+ const seen=scene('old reading, timeout'),row=seen.data.projection.rows[0];
+ row.reason={code:'stale_reading',text:{en:'Stale row',zh:'旧数据'}};
+ row.nextStep={action:'update_cli',text:{en:'Unrelated step',zh:'无关步骤'}};
+ row.accounts[0].lastFailure={code:'timeout',at:row.accounts[0].lastFailure.at};
+ const rows=quotaRows(seen.data,now,true);
+ for(const [locale,label,retry] of [['en','Can’t reach the service','Retry now'],['zh-CN','连不上服务','现在重试']]){
+  const {lower}=page({...seen,rows},locale,{selected:rows[0]});
+  assert.ok(flat(lower).startsWith(label+'|'),lower);
+  assert.ok(flat(lower).endsWith('|'+retry),lower);
+  assert.doesNotMatch(lower,/te-badge|Stale row|Unrelated step|旧数据|无关步骤/);
+ }
+});
+
+test('#3831: a stopped account stays in the count with Allow and Remove',()=>{
+ const states=JSON.parse(readFileSync(new URL('../subscription-permission-cases.json',import.meta.url),'utf8'));
+ const stopped=states.find(row=>row.id==='stopped');
+ for(const locale of locales){
+  const tool={id:'a',name:'A',plan:'',last:'',location:'',attached:true,status:'stopped',routes:['local'],actions:['allow','remove']};
+  const panel=subscriptionPanel(()=>{});
+  const body=panel.render({subscriptionTools:[tool],subscriptionFocus:tool.id},locale).body;
+  assert.ok(body.includes(stopped[locale==='en'?'en':'zh']));
+  assert.match(body,/data-sub-action="pick"/);
+  assert.match(body,/data-sub-action="remove"/);
+ }
+});
+
+test('#3831: a found account keeps its permission notice even while consent actions are unavailable',()=>{
+ const states=JSON.parse(readFileSync(new URL('../subscription-permission-cases.json',import.meta.url),'utf8'));
+ for(const locale of locales)for(const state of states.filter(row=>row.id.startsWith('allow-'))){
+  const notice=state[locale==='en'?'en':'zh'];
+  const tool={id:'a',name:'A',plan:'',last:'',location:'',attached:false,detected:true,status:'waiting',routes:['local'],
+   actions:state.id==='allow-failed'?['allow']:[],notice,permissionNotice:true};
+  const body=subscriptionPanel(()=>{}).render({subscriptionTools:[tool]},locale).body;
+  assert.ok(body.includes('<small role="status">'+notice+'</small>'),state.id+' '+locale);
+ }
 });
 
 test('every cause the user must act on has its own words, never those of a lost network',()=>{
@@ -158,10 +243,64 @@ test('every cause the user must act on has its own words, never those of a lost 
  const own={http_403:{en:/The provider denied the request/,'zh-CN':/服务商拒绝了请求/},file_linked:{en:/behind a link/,'zh-CN':/位置是链接/}};
  for(const locale of locales)for(const code of USER_MUST_ACT){
   const seen=scene('read before, login_expired');
-  seen.data.projection.rows[0].accounts[0].lastFailure.code=code;
+  Object.assign(seen.data.projection.rows[0].accounts[0].lastFailure,{code,...causeWords('codex',code)});
   const rows=quotaRows(seen.data,now,true),lower=page({...seen,rows},locale,{selected:rows[0]}).lower;
   assert.match(lower,/te-badge">\?/,code);
   assert.doesNotMatch(lower,network[locale],code+' '+locale);
   if(own[code])assert.match(lower,own[code][locale],code+' '+locale);
+ }
+});
+
+test('#4196 account recovery is the same with and without a kept reading',()=>{
+ for(const [id,code,action] of [['kiro','schema_changed','update_cli'],['codex','parse_error','update_cli'],['codex','network','refresh'],['gemini','unsupported_client','none']]){
+  for(const kept of [false,true])for(const teCanUpdate of [false,true]){
+   const seen=scene('old reading, network'),row=seen.data.projection.rows[0];
+   row.id=id;
+   const cause=causeWords(id,code);
+   Object.assign(row.accounts[0].lastFailure,{code,...cause});
+   assert.equal(row.accounts[0].lastFailure.action,action);
+   row.reason=kept?{code:'stale_reading',class:'reading'}:{code,class:cause.class,text:cause.text};
+   row.nextStep={action:kept?'refresh':action,text:cause.nextStep};
+   const rows=quotaRows(seen.data,now,true);
+   const selected=kept?rows[0]:{...rows[0],failed:true,stale:false,windows:[],account:undefined};
+   const {lower}=page({...seen,rows},'en',{selected,teCanUpdate});
+   const expected=action==='none'?undefined:action==='refresh'?'retry':teCanUpdate?'update':'subscriptions';
+   if(kept){
+    assert.doesNotMatch(lower,/te-badge|te-muted|te-outline/);
+    assert.equal((lower.match(/<button/g)??[]).length,expected?1:0);
+   }
+   assert.equal(lower.match(/data-primary data-act="([^"]+)"/)?.[1],expected,code+' kept='+kept+' updater='+teCanUpdate);
+  }
+ }
+});
+
+test('#4196 a kept reading from an outdated tool offers one retry after the tool update',()=>{
+ const seen=scene('old reading, network'),row=seen.data.projection.rows[0];
+ row.id='kiro';
+ row.reason={code:'stale_reading',class:'reading'};
+ const cause=causeWords(row.id,'option_rejected');
+ assert.equal(cause.action,'none');
+ Object.assign(row.accounts[0].lastFailure,{code:'option_rejected',...cause});
+ const rows=quotaRows(seen.data,now,true);
+ for(const locale of locales){
+  const {lower}=page({...seen,rows},locale,{selected:rows[0],teCanUpdate:true});
+  assert.ok(lower.includes(cause.nextStep[locale==='en'?'en':'zh']));
+  assert.doesNotMatch(lower,/te-badge|te-muted|te-outline/);
+  assert.equal((lower.match(/<button/g)??[]).length,1);
+  assert.ok(lower.includes('data-act="retry">'+teCopy[locale].retry+'</button>'));
+ }
+});
+
+test('#4196 an older failure uses only its matching row recovery',()=>{
+ const seen=scene('old reading, network'),row=seen.data.projection.rows[0];
+ row.id='kiro';
+ const {class:kind,text,nextStep}=causeWords(row.id,'schema_changed');
+ row.accounts[0].lastFailure={code:'schema_changed',at:row.accounts[0].lastFailure.at,class:kind,text,nextStep};
+ row.nextStep={action:'update_cli',text:nextStep};
+ for(const [code,expected] of [['schema_changed','update'],['stale_reading','retry']]){
+  row.reason={code,class:kind,text};
+  const rows=quotaRows(seen.data,now,true);
+  const {lower}=page({...seen,rows},'en',{selected:rows[0],teCanUpdate:true});
+  assert.match(lower,new RegExp('data-primary data-act="'+expected+'"'));
  }
 });

@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 spec = importlib.util.spec_from_file_location('update_publish', Path(__file__).with_name('update_publish.py'))
@@ -584,7 +585,8 @@ class Publication(unittest.TestCase):
         self.assertIn('run 10: the signed artifact expired or was deleted', text)
         self.assertNotIn('run 11', text)
 
-    def test_the_live_archive_digest_reads_the_whole_file_or_refuses(self):
+    @patch('time.sleep', return_value=None)
+    def test_the_live_archive_digest_reads_the_whole_file_or_refuses(self, sleep):
         from http.client import IncompleteRead
         from urllib.error import HTTPError
         original = publish.urlopen; self.addCleanup(setattr, publish, 'urlopen', original)
@@ -601,6 +603,18 @@ class Publication(unittest.TestCase):
             publish.urlopen = failing(error)
             with self.assertRaises(publish.PublishError):
                 publish.live_archive_digest(url)
+
+    @patch('time.sleep', return_value=None)
+    def test_interrupted_archive_restarts_the_digest(self, sleep):
+        class Interrupted(io.BytesIO):
+            def read(self, size):
+                if self.tell():
+                    raise ConnectionResetError
+                return super().read(size)
+
+        with patch.object(publish, 'urlopen', side_effect=[Interrupted(b'partial'), io.BytesIO(b'complete')]) as open_url:
+            self.assertEqual(publish.live_archive_digest(f'{BASE}/a.zip'), sha(b'complete'))
+        self.assertEqual(open_url.call_count, 2)
 
     def test_the_command_fails_when_a_step_is_overdue(self):
         import contextlib
@@ -624,7 +638,8 @@ class Publication(unittest.TestCase):
 
 class FetchPublic(unittest.TestCase):
     """P2-1/P2-3: a live-feed read bypasses the CDN cache; only a 404 means 'not published'."""
-    def test_404_is_absent_other_errors_refuse_and_the_cache_is_bypassed(self):
+    @patch('time.sleep', return_value=None)
+    def test_404_is_absent_other_errors_refuse_and_the_cache_is_bypassed(self, sleep):
         from urllib.error import HTTPError
         seen = []
         def answer(code):
@@ -636,8 +651,10 @@ class FetchPublic(unittest.TestCase):
         publish.urlopen = answer(404)
         self.assertIsNone(publish.fetch_public(FEED))
         publish.urlopen = answer(503)
-        with self.assertRaises(publish.PublishError):
+        with self.assertRaises(publish.PublishError) as failure:
             publish.fetch_public(FEED)
+        self.assertEqual(str(failure.exception), 'updates.modelplan.ai/macos/appcast.xml: HTTP 503')
+        self.assertEqual(len(seen), 6)
         self.assertTrue(all(url.startswith(FEED + '?') for url in seen), seen)
 
 

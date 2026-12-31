@@ -1,0 +1,1 @@
+Usage and Models show local token counts for a tool with one account even when the records identify no account. The counts are labelled “all use on this Mac” and stay outside subscription totals, shares and costs.

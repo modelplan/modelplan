@@ -12,7 +12,7 @@ import { decide, main as selectPool } from "../ci-pool/select.mjs";
 import { candidateShas, covers, HOLD_MS, LABEL, MAX_JUDGED, REPORT_LABEL, runOwnerEvidence, tellReports } from "../train/owner-evidence.mjs";
 import { admissionRefused, retryTrainAcquisition } from "../merge-gates/hosted-retry.mjs";
 import { classifyOutcome, dailyRates } from "../train/outcomes.mjs";
-import { runRed } from "../train/red.mjs";
+import { plan as redPlan, runRed } from "../train/red.mjs";
 import { SHARED_MAC_LEGS, sharedMacJobs } from "../train/shared-mac.mjs";
 import { WINDOW_MS } from "../train/cadence.mjs";
 import { reservationPlan, reserveCandidate } from "../train/requeue.mjs";
@@ -74,26 +74,64 @@ test("#2507: a required owner GUI leg never queues on Macs that the inventory sh
   const dir = fs.mkdtempSync(join(tmpdir(), "owner-gone-")), out = join(dir, "out");
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   t.mock.method(globalThis, "fetch", async () => ({ ok: true, json: async () => ({ workflow_runs: [], total_count: 0 }) }));
-  const nightly = async (inventory, over = {}) => {
+  const dispatch = async (inventory, over = {}) => {
     fs.writeFileSync(out, "");
-    await selectPool({ LABEL: GUI, OWNER_VALUE: "owner-mac", OWNER_GUI_ELIGIBLE: "true", OWNER_GUI_RUNNER_MODE: "self-hosted", GUI_CLASSES: "full", EVENT_NAME: "schedule", INVENTORY_SWITCH: "on", GITHUB_REPOSITORY: "o/r", GITHUB_OUTPUT: out, RUNNER_INVENTORY: inventory && JSON.stringify(inventory), ...over });
+    await selectPool({ LABEL: GUI, OWNER_VALUE: "owner-mac", OWNER_GUI_ELIGIBLE: "true", OWNER_GUI_RUNNER_MODE: "self-hosted", GUI_CLASSES: "full", EVENT_NAME: "workflow_dispatch", GITHUB_REPOSITORY: "o/r", GITHUB_OUTPUT: out, RUNNER_INVENTORY: inventory && JSON.stringify(inventory), ...over });
     const text = fs.readFileSync(out, "utf8"), value = (key) => new RegExp(`^${key}=(.*)$`, "m").exec(text)?.[1];
     return [value("pool"), value("owner_gui"), value("owner_gone")];
   };
-  assert.deepEqual(await nightly(stock(0, 0, Date.now())), ["hosted", "true", "true"], "every owner GUI Mac is offline");
-  assert.deepEqual(await nightly({ at: Date.now(), error: "runner group 3: HTTP 401" }), ["hosted", "true", "true"], "the read failed: not known to be online");
-  assert.deepEqual(await nightly(stock(1, 0, Date.now())), ["hosted", "true", "false"], "online but busy: the leg waits for its turn");
-  assert.deepEqual(await nightly(stock(1, 1, Date.now())), ["owner-mac", "true", "false"]);
-  for (const nothing of [null, undefined]) assert.deepEqual(await nightly(nothing), ["hosted", "true", "true"], "switch on, but the read gave nothing");
-  for (const INVENTORY_SWITCH of ["", "off", undefined]) assert.deepEqual(await nightly(null, { INVENTORY_SWITCH }), ["hosted", "true", "false"], "switch off: the owner leg is queued as today");
-  assert.deepEqual(await nightly(null, { EVENT_NAME: "merge_group", RUNNER_INVENTORY: "" }), ["hosted", "true", "false"], "the merge queue never reads one: as before");
-  assert.deepEqual(await nightly(stock(0, 0, Date.now()), { GUI_CLASSES: "none" }), ["hosted", "false", "false"], "nothing required");
+  assert.deepEqual(await dispatch(stock(0, 0, Date.now())), ["hosted", "true", "true"], "every owner GUI Mac is offline");
+  assert.deepEqual(await dispatch({ at: Date.now(), error: "runner group 3: HTTP 401" }), ["hosted", "true", "true"], "the read failed: not known to be online");
+  assert.deepEqual(await dispatch(stock(1, 0, Date.now())), ["hosted", "true", "false"], "online but busy: the leg waits for its turn");
+  assert.deepEqual(await dispatch(stock(1, 1, Date.now())), ["owner-mac", "true", "false"]);
+  assert.deepEqual(await dispatch(null), ["hosted", "true", "false"], "no inventory: the owner leg waits");
+  assert.deepEqual(await dispatch(null, { EVENT_NAME: "merge_group", RUNNER_INVENTORY: "" }), ["hosted", "true", "false"], "the merge queue never reads one: as before");
+  assert.deepEqual(await dispatch(stock(0, 0, Date.now()), { GUI_CLASSES: "none" }), ["hosted", "false", "false"], "nothing required");
   const { jobs } = parseWorkflowYaml(read(".github/workflows/desktop.yml")).doc;
-  assert.equal(jobs["gui-pool"].steps.at(-1).env.INVENTORY_SWITCH, "${{ vars.MAC_POOL_INVENTORY }}");
   assert.equal(jobs["gui-pool"].outputs.owner_gone, "${{ steps.pick.outputs.owner_gone }}");
   assert.match(jobs["native-owner-gui"].if, /&& needs\.gui-pool\.outputs\.owner_gone != 'true' &&/);
-  assert.match(jobs["gui-owner-unavailable"].if, /&& \(needs\.gui-pool\.outputs\.owner_gone == 'true' \|\| /);
-  assert.match(jobs["gui-deferral-alert"].if, /needs\.gui-owner-unavailable\.result == 'failure'/, "the nightly alert names the outage");
+  assert.match(jobs["gui-pool"].steps.at(-1).if, /&& \(steps\.pick\.outputs\.owner_gone == 'true' \|\| /);
+});
+
+test("#3382: the nightly runs only hosted GUI classes and a public release still requires the owner classes", async (t) => {
+  const dir = fs.mkdtempSync(join(tmpdir(), "nightly-gui-")), out = join(dir, "out");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const fetch = t.mock.method(globalThis, "fetch", async () => { throw new Error("no owner discovery on a nightly"); });
+  const { jobs } = parseWorkflowYaml(read(".github/workflows/desktop.yml")).doc;
+  const event = { event_name: "schedule" };
+  const needs = { "gui-scope": { result: "success", outputs: { run: "true", classes: "full" } } };
+  const runs = (job) => new Function("github", "needs", "steps", "cancelled",
+    "return " + job.if.slice(3, -2).replaceAll(/needs\.([a-z-]+)/g, 'needs["$1"]'))(event, needs, { pick: needs["gui-pool"] }, () => false);
+  assert.equal(runs(jobs["gui-inventory"]), false);
+  assert.equal(runs(jobs["gui-pool"]), true);
+  assert.equal(jobs["gui-owner-unavailable"], undefined);
+  for (const inventory of [null, stock(0, 0, Date.now()), stock(1, 1, Date.now())]) {
+    fs.writeFileSync(out, "");
+    await selectPool({ LABEL: GUI, OWNER_VALUE: "owner-mac", OWNER_GUI_ELIGIBLE: "true", OWNER_GUI_RUNNER_MODE: "self-hosted",
+      GUI_CLASSES: "full", EVENT_NAME: "schedule", GITHUB_OUTPUT: out, RUNNER_INVENTORY: JSON.stringify(inventory) });
+    const outputs = Object.fromEntries(fs.readFileSync(out, "utf8").trim().split("\n").map((line) => line.split("=")));
+    needs["gui-pool"] = { result: "success", outputs };
+    assert.deepEqual([outputs.pool, outputs.owner_gui, outputs.owner_gone, outputs.owner_admitted], ["hosted", "false", "false", "false"]);
+    assert.equal(runs(jobs["native-hosted"]), true);
+    assert.equal(runs(jobs.native), false);
+    assert.equal(runs(jobs["native-owner-gui"]), false);
+    assert.equal(runs(jobs["gui-pool"].steps.at(-1)), false);
+  }
+  const alert = jobs["gui-deferral-alert"];
+  assert.equal(alert.needs, "native-hosted");
+  assert.match(alert.if, /needs\.native-hosted\.result == 'failure'/);
+  assert.equal(fetch.mock.callCount(), 0);
+  const r = trainRun(A);
+  const hosted = jobsOf(r, "hosted", { proven: true });
+  const owner = jobsOf(r, "owner");
+  const native = hosted.find((job) => job.name === POLICY.legs[0].hostedFallback.job);
+  const mixed = owner.map((job) => job.name === POLICY.legs[0].job ? native : job);
+  const release = await verify({ gh: github({ trains: [r], jobs: { [r.id]: mixed }, green: A }), git: line(A, G), sha: A });
+  assert.equal(release.train.state, "pass");
+  assert.equal(release.ok, false);
+  const { ownerGui } = JSON.parse(read("desktop/native/tools/ci/native-test-partition.json")).packages["app-integration"];
+  assert.equal(release.owed.length, ownerGui.length);
+  for (const name of ownerGui) assert.ok(release.owed.some((item) => item.includes(name)), name);
 });
 
 // --- proof -------------------------------------------------------------------------------------------------------------
@@ -106,7 +144,7 @@ const PROOF = { name: POLICY.legs[0].hostedFallback.proof, status: "completed", 
 // mode: owner | hosted. over: leg key -> job fields; proven: the hosted GUI leg ran and passed every mapped class (#3053).
 function jobsOf(r, mode, over = {}) {
   const base = { run_id: r.id, head_sha: r.head_sha, run_attempt: r.run_attempt, status: "completed", conclusion: "success" };
-  const out = [{ ...base, id: id++, name: "plan", labels: ["ubuntu-latest"], runner_name: "x" }];
+  const out = [{ ...base, id: id++, name: "plan", labels: ["ubuntu-latest"], runner_name: "x", ...over.plan }];
   for (const leg of POLICY.legs) {
     const swap = leg.hostedFallback && mode === "hosted";
     out.push({ ...base, id: id++, name: swap ? leg.hostedFallback.job : leg.job, ...(swap && over.proven && leg.hostedFallback.proof ? { steps: [PROOF] } : {}), ...(swap ? HOSTED : leg.runner === "owner-gui" ? OWNER : leg.runner === "any" ? HOSTED : NONGUI), ...over[leg.key] });
@@ -305,7 +343,7 @@ test("#3053, #3250: the measurement never passes or fails a train, on either poo
   assert.equal(judge(r, jobsOf(r, "hosted", { proven: true, perf: { conclusion: "skipped" } })).state, "fail", "no measurement job at all");
   const owner = judge(r, jobsOf(r, "owner", { perf: { conclusion: "failure" } }));
   assert.deepEqual([owner.state, owner.failed, owner.deferred], ["pass", [], ["perf"]], "a failure on the known GPU fails no train and stays owed");
-  assert.equal(parseWorkflowYaml(read(".github/workflows/train.yml")).doc.jobs["perf-hosted"]["continue-on-error"], true);
+  assert.equal(parseWorkflowYaml(read(".github/workflows/train.yml")).doc.jobs["perf-hosted"], undefined);
   const jobs = jobsOf(r, "hosted", { proven: true, perf: { conclusion: "failure" } });
   const outcome = classifyOutcome({ run: { ...r, created_at: "2026-12-21T10:00:00Z" }, verdict: judge(r, jobs), jobs, notes: new Map() });
   assert.deepEqual([outcome.outcome, outcome.deferred, outcome.failures], ["success", true, []]);
@@ -889,6 +927,47 @@ test("#2751: a refused headless leg is retried as well", async () => {
   assert.equal(judge({ ...t.run, run_attempt: 2 }, [hosted], t.jobs[0]).state, "pass", "this leg accepts a hosted Mac as full proof, as without a refusal");
 });
 
+test("#4149: a lost headless runner gets one hosted retry before publication", async () => {
+  const key = "native-headless";
+  const input = parseWorkflowYaml(read(".github/workflows/train.yml")).doc.jobs[key].with.fallback_attempt;
+  const selection = new Function("github", "needs", "return " + input.slice(3, -2).replaceAll("needs.nongui-pool", 'needs["nongui-pool"]'));
+  const route = (run_attempt) => selection({ run_attempt }, {
+    "nongui-pool": { result: "success", outputs: { pool: "owner", attempt: String(run_attempt) } },
+  });
+  assert.equal(route(1), "1");
+  assert.equal(route(2), "", "even a refreshed selection cannot send the retry to the owner");
+  const lost = firstAttempt({ [key]: { conclusion: "cancelled", steps: steps([["Set up runner", "success"], ["Run actions/checkout@v4", "skipped"]]) } });
+  const plan = (train) => redPlan({ green: G, records: [{ sha: A, train }], open: [] });
+  const first = judge(lost.run, lost.jobs[0]);
+  for (const conclusion of ["failure", "cancelled"]) {
+    const interrupted = firstAttempt({ [key]: { conclusion, steps: steps([["Tests", "cancelled"]]) } });
+    assert.equal(judge(interrupted.run, interrupted.jobs[0]).failed[0].cls, "infrastructure");
+    const gh = github({ trains: [interrupted.run], jobs: { [interrupted.run.id]: interrupted.jobs[0] } });
+    await publish({ gh, app: null, git: line(A, G), now: NOW });
+    assert.equal(gh.writes.find(([, body]) => body.name === "train-ok")[1].conclusion, "neutral");
+    assert.deepEqual(await retryAfter(interrupted), ["all"], conclusion);
+    assert.deepEqual(await retryAfter({ run: interrupted.run, jobs: [interrupted.jobs[0], jobsOf({ ...interrupted.run, run_attempt: 2 }, "owner", {
+      [key]: { ...HOSTED, labels: ["macos-latest"], conclusion: "failure", steps: [] },
+    })] }), [], "acquisition recovery ends here, leaving the ordinary retry to runRed");
+  }
+  assert.equal(plan(first).rerun, lost.run.id);
+  const second = { ...lost.run, run_attempt: 2, conclusion: "success" };
+  const hosted = { ...HOSTED, labels: ["macos-latest"] };
+  const retried = jobsOf(second, "owner", { [key]: hosted }).filter((j) => j.name === POLICY.legs.find((l) => l.key === key).job);
+  const verdict = judge(second, retried, lost.jobs[0]);
+  assert.equal(verdict.state, "pass");
+  assert.equal(plan(verdict).rerun, null);
+  const failed = judge({ ...second, conclusion: "failure" }, [{ ...retried[0], ...TESTED }], lost.jobs[0]);
+  assert.equal(failed.state, "fail");
+  assert.equal(failed.failed[0].cls, "product");
+  const tested = firstAttempt({ [key]: TESTED });
+  assert.equal(judge(tested.run, tested.jobs[0]).failed[0].cls, "product");
+  assert.deepEqual(await retryAfter(tested), []);
+  const cancelled = firstAttempt({ [key]: { ...TESTED, conclusion: "cancelled" } });
+  assert.equal(judge(cancelled.run, cancelled.jobs[0]).failed[0].cls, "product");
+  assert.deepEqual(await retryAfter(cancelled), []);
+});
+
 test("#3646: a failed owner step survives interruption and a proven hosted retry until an owner pass", () => {
   for (const conclusion of ["timed_out", "cancelled"]) {
     const t = firstAttempt({ native: { ...TESTED, conclusion } });
@@ -1038,8 +1117,8 @@ test("#3250: an owner failure of an owner_gui train gets the usual rerun, which 
 
 // --- workflow wiring ---------------------------------------------------------------------------------------------------
 // Evaluates a workflow expression for one set of inputs and every former answer of the pool choice.
-function evaluate(expression, { MAC_POOL_INVENTORY, pool, result, attempt, owner_gui }) {
-  const needs = { plan: { result: "success", outputs: {} }, "gui-pool": { result, outputs: { pool, attempt } } };
+function evaluate(expression, { MAC_POOL_INVENTORY, pool, result, attempt, owner_gui, u11 }) {
+  const needs = { plan: { result: "success", outputs: {} }, "gui-pool": { result, outputs: { pool, attempt } }, "hosted-u11-native": { result: u11 } };
   const js = String(expression).replace(/^\$\{\{|\}\}$/g, "").replace(/needs\.([a-z-]+)/g, 'needs["$1"]');
   return new Function("needs", "vars", "github", "inputs", "cancelled", "return " + js)(needs, { MAC_POOL_INVENTORY }, { run_attempt: "2" }, { owner_gui }, () => false);
 }
@@ -1048,33 +1127,100 @@ test("#3250: only owner_gui takes the owner GUI Mac; no train waits for an inven
   const { jobs } = parseWorkflowYaml(read(".github/workflows/train.yml")).doc;
   assert.equal(jobs["gui-inventory"], undefined);
   assert.equal(jobs["gui-pool"], undefined);
-  assert.deepEqual([jobs.native.needs, jobs.perf.needs, jobs["perf-hosted"].needs], ["plan", "plan", ["plan", "perf"]], "start-train-ok waits for perf through perf-hosted");
-  for (const name of ["native", "perf", "perf-hosted"]) {
+  assert.deepEqual(jobs.native.needs, ["plan", "hosted-u11-native"]);
+  assert.equal(jobs["native-owner"].needs, "plan");
+  assert.equal(jobs.perf.needs, "plan");
+  for (const name of ["native", "native-owner", "perf"]) {
+    assert.ok(jobs["start-train-ok"].needs.includes(name));
     assert.ok(jobs[name].if.startsWith("${{ !cancelled() && needs.plan.result == 'success'"), name);
     assert.doesNotMatch(JSON.stringify([jobs[name].if, jobs[name].with]), /gui-pool|gui-inventory|MAC_POOL_INVENTORY/, name);
   }
-  assert.equal(jobs["perf-hosted"].name, POLICY.legs.find((l) => l.key === "perf").hostedFallback.job);
-  assert.equal(jobs["perf-hosted"]["runs-on"], "macos-15");
-  const route = (state) => ({ task: evaluate(jobs.native.with.task, state), os: evaluate(jobs.native.with.os, state), native: !!evaluate(jobs.native.if, state),
-    perf: !!evaluate(jobs.perf.if, state), hostedPerf: !!evaluate(jobs["perf-hosted"].if, state) });
-  const hosted = { task: "native-hosted-gui", os: "macos-15", native: true, perf: false, hostedPerf: true };
-  const owner = { task: "native", os: "macos-latest", native: true, perf: true, hostedPerf: false };
+  const marker = jobs.plan.steps.find((s) => s.name === POLICY.legs.find((l) => l.key === "perf").ordinaryPlanStep);
+  const route = (state) => {
+    const calls = [jobs.native, jobs["native-owner"]].filter((job) => evaluate(job.if, state));
+    assert.equal(calls.length, 1);
+    const [native] = calls;
+    assert.equal(native.name, "train-native");
+    assert.equal(native.uses, jobs.perf.uses);
+    assert.equal(native.with.gui_classes, "full");
+    return { task: native.with.task, os: native.with.os, perf: !!evaluate(jobs.perf.if, state), ordinary: !!evaluate(marker.if, state) };
+  };
+  const hosted = { task: "native-hosted-gui", os: "macos-15", perf: false, ordinary: true };
+  const owner = { task: "native", os: "macos-latest", perf: true, ordinary: false };
   // Every former answer: owner, hosted, empty and failed, with the switch off and on, in a first attempt and a rerun.
   for (const MAC_POOL_INVENTORY of [undefined, "", "off", "on"]) for (const [pool, result] of [["owner", "success"], ["hosted", "success"], ["", "success"], ["", "failure"], ["", "skipped"]])
     for (const attempt of ["1", "2"]) {
-      const state = { MAC_POOL_INVENTORY, pool, result, attempt };
-      assert.deepEqual(route({ ...state, owner_gui: false }), hosted, JSON.stringify(state));
-      assert.deepEqual(route({ ...state, owner_gui: true }), owner, JSON.stringify(state));
+      for (const u11 of ["success", "failure", "cancelled", "skipped"]) {
+        const state = { MAC_POOL_INVENTORY, pool, result, attempt, u11 };
+        assert.deepEqual(route({ ...state, owner_gui: false }), hosted, JSON.stringify(state));
+        assert.deepEqual(route({ ...state, owner_gui: true }), owner, JSON.stringify(state));
+      }
     }
   const r = trainRun(A);
   assert.equal(judge(r, jobsOf(r, "owner")).state, "pass", "the owner jobs of an owner_gui train are full proof");
   assert.equal(judge(r, jobsOf(r, "hosted", { proven: true })).state, "pass", "a proven hosted train passes and keeps the owner evidence owed");
 });
 
-test("#2507: the hosted measurement is desktop.yml's harness with report-only budgets", () => {
-  const steps = (file, job) => parseWorkflowYaml(read(".github/workflows/" + file)).doc.jobs[job].steps.filter((s) => s.run && !/^Free disk at (?:start|end)$/.test(s.name)).map((s) => [s.name, s.run.replace(" --report-only", "")]);
-  assert.deepEqual(steps("train.yml", "perf-hosted"), steps("desktop.yml", "perf"));
-  assert.match(read(".github/workflows/train.yml"), /perf_report\.py --report-only --dir/);
+test("#3757: only the ordinary plan excuses the absent report and the release still needs owner proof", async () => {
+  const r = trainRun(A, { event: "workflow_dispatch" });
+  const marker = { name: "Ordinary train skips hosted performance", conclusion: "success" };
+  const records = (mode, step) => jobsOf(r, mode, { proven: true, plan: { steps: [step] } })
+    .filter((j) => !j.name.startsWith("train-perf") || j.conclusion === "skipped");
+  const ordinary = records("hosted", marker);
+  for (const steps of [[], [marker, marker], null]) {
+    const invalid = ordinary.map((j) => j.name === "plan" ? { ...j, steps } : j);
+    assert.equal(judge(r, invalid).state, "fail");
+  }
+  const verdict = judge(r, ordinary);
+  assert.deepEqual([verdict.state, verdict.deferred, verdict.reports], ["pass", ["native", "perf"], []]);
+  const gh = github({ trains: [r], jobs: { [r.id]: ordinary } });
+  const release = await verify({ gh, git: line(A, G), sha: A });
+  assert.equal(release.ok, false);
+  assert.match(owedText(release, { sha: A }), /- NOT RUN perf: .*performance budgets/);
+  const retry = { ...r, run_attempt: 2 };
+  const u11 = ordinary.find((j) => j.name === U11);
+  assert.equal(judge(retry, [{ ...u11, run_attempt: 2 }], ordinary).state, "pass");
+  for (const step of [{ ...marker, conclusion: "skipped" }, { name: "Record the train commit", conclusion: "success" }]) {
+    for (const mode of ["hosted", "owner"]) {
+      assert.deepEqual(judge(r, records(mode, step)).failed.map((f) => [f.key, f.cls]), [["perf", "missing"]]);
+    }
+  }
+  assert.equal(judge(r, records("owner", marker)).state, "fail", "owner native cannot excuse missing perf");
+  const owner = jobsOf(r, "owner", { plan: { steps: [{ ...marker, conclusion: "skipped" }] } });
+  assert.deepEqual([judge(r, owner).state, judge(r, owner).deferred], ["pass", []]);
+  const skipped = owner.map((j) => j.name === "train-perf / perf (macos-latest)" ? { ...j, conclusion: "skipped" } : j);
+  assert.equal(judge(r, skipped).state, "fail");
+  const replaceU11 = (job) => ordinary.map((j) => j === u11 ? job : j);
+  const failed = judge({ ...r, conclusion: "failure" }, replaceU11({ ...u11, ...FAILED_TEST }));
+  assert.deepEqual([failed.state, failed.failed.map((f) => f.cls)], ["fail", ["product"]]);
+  const miss = trainVerdict({ run: { ...r, conclusion: "failure" }, jobs: replaceU11(missed(u11)), sha: A,
+    capacity: { notes: new Set([u11.id]), tasks: new Set() } });
+  assert.deepEqual([miss.state, miss.failed.map((f) => f.cls)], ["unverified", ["not-acquired"]]);
+});
+
+test("#3757: the daily dispatch uses the desktop measurement on green", () => {
+  const daily = parseWorkflowYaml(read(".github/workflows/desktop-perf-daily.yml")).doc;
+  assert.deepEqual(daily.on, { schedule: [{ cron: "41 4 * * *" }] });
+  const job = daily.jobs.dispatch;
+  assert.deepEqual(job.permissions, { contents: "read", actions: "write" });
+  const desktop = parseWorkflowYaml(read(".github/workflows/desktop.yml")).doc;
+  assert.equal(desktop.on.workflow_dispatch.inputs.perf.type, "boolean");
+  assert.equal(desktop.jobs.perf.if, "${{ github.event_name == 'workflow_dispatch' && inputs.perf }}");
+  assert.equal(desktop.jobs.perf["runs-on"], "macos-15");
+  const harness = desktop.jobs.perf.steps.map((s) => s.run).join("\n");
+  assert.match(harness, /testWP17CockpitMeasurement.*passed/);
+  assert.match(harness, /perf_report\.py --dir/);
+  const script = `gh() {
+    if [[ "$2" = repos/modelplan/modelplan/git/ref/heads/green ]]; then echo "$GREEN"; else echo "$@"; fi
+  }
+  ${job.steps[0].run}`;
+  const dispatch = (GREEN) => spawnSync("bash", ["-e", "-c", script], {
+    encoding: "utf8", env: { GREEN, GITHUB_REF: "refs/heads/main", GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_SHA: B },
+  });
+  const result = dispatch(A);
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout.trim().split("\n").at(-1), "api --method POST repos/modelplan/modelplan/actions/workflows/desktop.yml/dispatches -f ref=green -F inputs[perf]=true");
+  assert.equal(dispatch("").status, 1);
 });
 
 test("#2507: the sweep runs the obligation check with the workflow token only", () => {

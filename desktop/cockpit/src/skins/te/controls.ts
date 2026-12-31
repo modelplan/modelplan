@@ -3,7 +3,7 @@ import { teWhereWords } from '../../strings/te/where.js';
 import { keyEffort, shortModelName } from '../../../shared/runtime/model-display.js';
 import { teParams } from '../../../generated/te-params.js';
 import { COCKPIT_RANGES } from '../../range.js';
-import { teCommonWords, tePageNames, teRangeNames, teShellKeyWords } from '../../strings/te/common.js';
+import { teCommonWords, teFixedKeys, tePageNames, teRangeNames } from '../../strings/te/common.js';
 import { lockedKeyReason } from './input.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { brand, brandLegend } from './brand.js';
@@ -124,7 +124,8 @@ export function paintDial(c: TE, key: ModelKey | undefined) {
   c.root.querySelectorAll<SVGTextElement>('[data-role=te-detent]').forEach((label, index) => {
     label.classList.toggle('current', index === detent);
     label.classList.toggle('observed', detents[index][2] === key?.current);
-    label.classList.toggle('recommended', detents[index][2] === key?.model.recommended);
+    label.classList.toggle('recommended', detents[index][2] === key?.model.recommended &&
+      key.model.efforts.some(level => level.effort === key.model.recommended && level.ability !== null));
   });
   face.querySelectorAll<HTMLElement>('.te-dial-lamp').forEach(lamp => {
     lamp.classList.toggle('observed', detents.some(([label, , tier]) => label === lamp.dataset.level && tier === key?.current));
@@ -180,13 +181,14 @@ export function print<T extends TELegend>(c: TE, button: HTMLButtonElement, lege
 
 export function paintNav(c: TE, selected: QuotaRow | undefined, maxPage: number) {
   const close = c.get<HTMLButtonElement>('te-close'), all = c.get<HTMLButtonElement>('te-all');
-  writeKey(close, icon(4) + print(c, close, { text: c.text('close'), icon: 'close' }).text);
-  writeKey(all, print(c, all, { text: c.text('all') }).text, true);
+  const fixed = teFixedKeys[c.appearance.locale];
+  writeKey(close, icon(4) + print(c, close, fixed['key-close']).text);
+  writeKey(all, print(c, all, fixed['key-all']).text, true);
   // #2501: a managed subscription waiting for consent has no row, and its open review is not All.
   all.setAttribute('aria-pressed', String(!selected && !pendingTools(c).some(tool => c.scope === 'consent:' + tool.id)));
   const pageKey = c.get<HTMLButtonElement>('te-next');
   pageKey.disabled = maxPage === 0;
-  writeKey(pageKey, icon(5) + print(c, pageKey, { text: teShellKeyWords[c.appearance.locale].next, icon: 'next' }).text);
+  writeKey(pageKey, icon(5) + print(c, pageKey, fixed['key-next']).text);
 }
 
 export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: boolean, visible: QuotaRow[], visiblePending: ReturnType<typeof pendingTools>) {
@@ -196,7 +198,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
   c.buttons('te-range-key').forEach((button, index) => {
     const value = COCKPIT_RANGES[index];
     const label = teRangeNames[c.appearance.locale][value];
-    writeKey(button, print(c, button, { text: c.appearance.locale === 'en' && value !== 'today' ? value : label }).text, true);
+    writeKey(button, print(c, button, teFixedKeys[c.appearance.locale][`key-range-${value}`]).text, true);
     button.setAttribute('aria-label', label);
     button.setAttribute('aria-pressed', String(value === c.range));
     for (const ink of c.root.querySelectorAll('.te-range-ink')) ink.children[index].textContent = button.textContent;
@@ -215,8 +217,9 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
       ...(mark === undefined || button.dataset.exhausted === 'true' ? { dimmed: true } : {}) });
     writeKey(button, `<b>${text}</b>${mark === undefined ? '' : brand(mark, name)}${button.disabled ? '' : '<i class="te-running-lamp" aria-hidden="true"></i>'}`);
   });
+  const pageKeys = (['key-page-quota', 'key-page-usage', 'key-page-where', 'key-page-models'] as const).map(id => teFixedKeys[c.appearance.locale][id]);
   c.buttons('te-page-key').forEach((button, index) => {
-    const { text } = print(c, button, { text: index === 2 ? teShellKeyWords[c.appearance.locale].where : tePageNames[c.appearance.locale][index], icon: ['quota', 'usage', 'where', 'models'][index] });
+    const { text } = print(c, button, pageKeys[index]);
     writeKey(button, icon(index) + text);
     button.setAttribute('aria-pressed', String(index === c.screenPage));
   });
@@ -227,7 +230,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
   c.modelButtons.forEach((button, index) => {
     const entry = c.models[index];
     button.disabled = index === 3 ? c.models.length <= 3 : !entry;
-    button.setAttribute('aria-pressed', String(index === 3 ? c.more || inMore : !!entry && entry.model.id === c.modelID));
+    button.setAttribute('aria-pressed', String(index === 3 ? !!c.more || inMore : !!entry && entry.model.id === c.modelID));
     if (index === 3) {
       if (button.disabled) {
         c.legends.delete(button);

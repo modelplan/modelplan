@@ -7,7 +7,7 @@ import ModelPlanWire
 /// consent, dedupe and writes; this layer only asks and shows.
 @MainActor public protocol HistoryImportCommands: AnyObject {
     var ready: Bool { get }
-    func start(days: Int, firstRun: Bool) async throws
+    func start(days: Int) async throws
     func status() async throws
     func cancel() async throws
     func remove() async throws
@@ -94,7 +94,7 @@ import ModelPlanWire
     }
     public func start() async {
         guard canStart else { return }
-        do { try await commands.start(days: days, firstRun: false) } catch { actionDidFail() }
+        do { try await commands.start(days: days) } catch { actionDidFail() }
     }
     public func cancel() async {
         guard isRunning else { return }
@@ -103,12 +103,6 @@ import ModelPlanWire
     public func remove() async {
         guard canRemove else { return }
         do { try await commands.remove() } catch { actionDidFail() }
-    }
-    /// HIST-IMP-03: after the first-run consent is committed, the import runs once without another
-    /// dialog. The engine answers a repeat with nothing to do, so asking again is harmless.
-    public func runAfterFirstRunConsent() async {
-        guard commands.ready, !isRunning else { return }
-        do { try await commands.start(days: Self.defaultDays, firstRun: true) } catch { actionDidFail() }
     }
     private func actionDidFail() { failed = true; actionFailed = true; changed() }
     private func schedulePoll() {
@@ -148,13 +142,29 @@ public enum HistoryImportText {
         case .failed: return failed
         case .unknown: return .init("", "")
         case .idle, .done:
-            if s.coverage.isEmpty {
+            if let source = s.sources.first(where: { $0.status == .incomplete }) {
+                switch source.reason {
+                case "listing":
+                    return .init("Some session folders could not be opened. Press Import now to try again.", "有些会话文件夹打不开。请点“立即导入”再试。")
+                case "read":
+                    return .init("Some sessions could not be read. Press Import now to try again.", "有些会话读不出来。请点“立即导入”再试。")
+                case "migration":
+                    return .init("Older days without sessions keep their old numbers. Nothing to do.", "找不到会话的旧日期保留原数字，无需操作。")
+                default:
+                    return .init("Import incomplete.", "导入未完成。")
+                }
+            }
+            let dates = s.coverage.filter { !$0.from.isEmpty && !$0.through.isEmpty && $0.from != "0001-01-01" }
+            if dates.isEmpty {
+                if s.importedRows > 0 {
+                    return .init("Imported \(s.importedRows) daily rows.", "已导入 \(s.importedRows) 条每日记录。")
+                }
                 let skipped = s.sources.contains { $0.status == .skippedNoConsent }
                 return skipped ? .init("Skipped tools without history access. Allow them in Settings › Subscriptions.", "未授权读取历史的工具已跳过。可在 设置 › 订阅 中允许。")
                     : .init("Nothing imported yet.", "还没导入过。")
             }
             let rows = s.importedRows
-            let span = s.coverage.map(\.from).min()! + " – " + s.coverage.map(\.through).max()!
+            let span = dates.map(\.from).min()! + " – " + dates.map(\.through).max()!
             return .init("Imported \(rows) daily rows, \(span).", "已导入 \(rows) 条每日记录，\(span)。")
         }
     }

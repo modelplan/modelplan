@@ -104,10 +104,8 @@ private enum CardSlidePlace: String, CaseIterable { case right, left, floating }
     /// Needs no output directory: the capture's files are exactly the registry's outputs.
     func testCaptureListMatchesTheRegistry() throws {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../../../../desktop/native/tools/ci/design-capture-registry.json").standardizedFileURL
-        let registry = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-        let scenarios = try XCTUnwrap(registry["scenarios"] as? [String: Any])
-        let scenario = try XCTUnwrap(scenarios["3048-te-card-slide"] as? [String: Any])
+            .appendingPathComponent("../../../../../desktop/native/tools/ci/design-captures.d/3048-te-card-slide.json").standardizedFileURL
+        let scenario = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
         let outputs = try XCTUnwrap(scenario["outputs"] as? [String])
         var written = ["frames.json"]
         for place in CardSlidePlace.allCases {
@@ -217,7 +215,6 @@ private enum CardSlidePlace: String, CaseIterable { case right, left, floating }
             makeSettingsSurface: { _ in CardSlideNoWindowSurface() },
             isolatedResetNotificationLedger: profile.appendingPathComponent("reset-notifications.json"), activateSettings: {})
         app.makeFirstRunSurface = { _ in CardSlideNoWindowSurface() }
-        app.makeFirstRunSurfaceWithConsent = { _, _ in CardSlideNoWindowSurface() }
         await app.prepare()
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
         app.allowDockPresentation()
@@ -249,6 +246,19 @@ private enum CardSlidePlace: String, CaseIterable { case right, left, floating }
             dock.stepCardMove()
             XCTAssertNil(dock.cardMoveForChecks, "the card has arrived")
             taken.append(try picture(Self.states[3], dock, view))
+            // This capture stages its own harness. At 2x the pixel centred at
+            // (2.25, 2.25) in each corner must be glass even during the slide.
+            let blue: CGFloat = appearance == .night ? 7 : 11
+            for shot in taken {
+                let pixels = NSBitmapImageRep(cgImage: shot.cardImage)
+                for x in [4, pixels.pixelsWide - 5] {
+                    for y in [4, pixels.pixelsHigh - 5] {
+                        let glass = try XCTUnwrap(pixels.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+                        XCTAssertEqual(glass.blueComponent * 255, blue, accuracy: 1, shot.state)
+                        XCTAssertEqual(glass.alphaComponent, 1, accuracy: 1 / 255, shot.state)
+                    }
+                }
+            }
             let widget = taken[0].widget
             XCTAssertEqual(taken[0].card.midX > widget.midX, place == .left, "the card is on the widget's open side")
             if place == .floating {
@@ -334,7 +344,7 @@ private enum CardSlidePlace: String, CaseIterable { case right, left, floating }
 
     /// The card with its subviews. Its rules and time-left markers are plain views whose colour sits on a layer, which
     /// caching a view leaves out, so those are filled in on top (as DesignCapture3051 does).
-    private func draw(card: NSView) throws -> CGImage {
+    private func draw(card: DockCardView) throws -> CGImage {
         card.layoutSubtreeIfNeeded()
         let size = card.bounds.size
         XCTAssertGreaterThan(size.height, 1, "The card was not laid out")
@@ -343,6 +353,7 @@ private enum CardSlidePlace: String, CaseIterable { case right, left, floating }
             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         pixels.size = size
         card.cacheDisplay(in: card.bounds, to: pixels)
+        XCTAssertNil(card.cardCornersForChecks, "The moving content card has no inset metal frame")
         let context = try bitmap(size)
         context.draw(try XCTUnwrap(pixels.cgImage), in: CGRect(x: 0, y: 0, width: size.width * 2, height: size.height * 2))
         context.scaleBy(x: 2, y: 2)

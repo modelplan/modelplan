@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanDock
 
 /// D166: the words for a public Codex reset event on the Quota Gauges card and in its one notification.
 /// Banked resets issued (a reset credit) and a direct limit reset are named apart; a forecast shows its
@@ -8,11 +9,18 @@ import Foundation
 public struct EngineResetEventWording: Sendable {
     public let english: Bool
     public var calendar: Calendar
-    public init(english: Bool, calendar: Calendar = .current) { self.english = english; self.calendar = calendar }
+    public init(english: Bool, calendar: Calendar = .modelPlan) { self.english = english; self.calendar = .modelPlan(of: calendar) }
 
     public func label(_ event: EngineResetEvent) -> String {
         // D519 §2: the official wording, no glyph; the state (announced / confirmed) sits on the right of the same line.
         event.isResetCredit ? (english ? "Official extra reset" : "官方额外重置") : (english ? "Official limit reset" : "官方额度重置")
+    }
+
+    /// Keep the date and clock together on the wrapping card. Notifications use ordinary spaces.
+    func cardTitle(_ event: EngineResetEvent, arrivedAt: Date?, now: Date) -> String {
+        guard english, let since = arrivedAt else { return title(event, arrivedAt: arrivedAt, now: now) }
+        let at = time(since, now: now).replacingOccurrences(of: " ", with: "\u{00A0}")
+        return "Reset on this account since " + at
     }
 
     public func title(_ event: EngineResetEvent, arrivedAt: Date? = nil, now: Date) -> String {
@@ -56,7 +64,7 @@ public struct EngineResetEventWording: Sendable {
 
     /// Reset lifecycle: a banked confirmation first seen late, before this Mac's inventory shows a new count.
     public func bankedUnverifiedDetail() -> String {
-        english ? "Confirmed publicly · this Mac has not read the new count yet" : "官方已确认 · 本机尚未读到新增次数"
+        ""
     }
 
     /// b8-owner-73: the card's second line, said once. An announcement counts down to its deadline; a confirmation says what
@@ -146,7 +154,7 @@ public struct EngineResetEventWording: Sendable {
         calendar.isDate(date, inSameDayAs: now) ? clock(date) : day(date) + " " + clock(date)
     }
     /// "今天 16:00" / "明天 16:00" / "12月5日 16:00" (English: Today / Tomorrow / Dec 5).
-    private func dayClock(_ date: Date, now: Date) -> String {
+    func dayClock(_ date: Date, now: Date) -> String {
         if calendar.isDate(date, inSameDayAs: now) { return (english ? "Today " : "今天 ") + clock(date) }
         if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(date, inSameDayAs: tomorrow) {
             return (english ? "Tomorrow " : "明天 ") + clock(date)

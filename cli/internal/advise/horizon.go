@@ -5,6 +5,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/resetevents/deadline"
 )
 
 // Boundaries: the coming instants at which Derive may give other events from the same input,
@@ -38,6 +41,9 @@ func Boundaries(in Input) []time.Time {
 				add(w.ResetsAt.Add(-time.Duration(float64(w.WindowMinutes) * soonShare * float64(time.Minute))))
 			}
 		}
+		if len(a.Cards) != 0 && a.ReadingFreshAt(now) {
+			add(a.ObservedAt.Add(quota.ObservationFreshness))
+		}
 		for _, c := range a.Cards {
 			if c.ExpiresAt != nil {
 				add(c.ExpiresAt.Add(-cardLead), *c.ExpiresAt)
@@ -55,7 +61,7 @@ func Boundaries(in Input) []time.Time {
 			}
 			if r.Schedule != nil {
 				if t, err := time.Parse(time.RFC3339, r.Schedule.Through); err == nil {
-					add(t.Add(-announcedLead), t)
+					add(t.Add(-deadline.Lead), t)
 				}
 			}
 		}

@@ -87,6 +87,33 @@ func TestIdleSessionNeverLowersTheClaudeReadingOnAnySurface(t *testing.T) {
 	}
 }
 
+func TestStatuslinePaceDaysSeparateClaudeSubscriptions(t *testing.T) {
+	at := time.Now()
+	st, _ := paceWarningFixture(t, at, "codex", false)
+	t.Setenv("MODELPLAN_IDENTITY", "")
+	t.Setenv("MODELPLAN_HISTORY", "")
+	file := quota.ClaudeConfigFile(os.Getenv("HOME"))
+	for i, account := range []string{"synthetic-one", "synthetic-number-two"} {
+		if err := os.WriteFile(file, []byte(fmt.Sprintf(`{"oauthAccount":{"accountUuid":%q}}`, account)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		in := fmt.Sprintf(`{"session_id":%q,"model":{"id":"native-z"},"rate_limits":{"five_hour":{"used_percentage":%d,"resets_at":%d}}}`,
+			account, 80-70*i, at.Add(2*time.Hour).Unix())
+		if code := statusline(strings.NewReader(in), &strings.Builder{}, render.Style{T: render.EN}, st, common{offline: true}, "claude-code", "", "", false); code != 0 {
+			t.Fatal(code)
+		}
+	}
+	l, ok := history.LoadPace(st.Dir)
+	if !ok || len(l.Days) != 2 || len(l.Cycles) != 2 {
+		t.Fatalf("pace ledger: %+v", l)
+	}
+	a, b := l.Days[0], l.Days[1]
+	if a.SubscriptionRef == "" || b.SubscriptionRef == "" || a.SubscriptionRef == b.SubscriptionRef ||
+		a.FirstUsed != 80 || b.FirstUsed != 10 || a.Drop || b.Drop || l.Cycles[0].Drops != 0 || l.Cycles[1].Drops != 0 {
+		t.Fatalf("account switch: %+v", l)
+	}
+}
+
 // An idle session that no longer reports its lapsed five-hour window still sees the shared one: an
 // exhausted limit must not vanish from its status line while hooks and `quota` show it.
 func TestStatuslineShowsEverySharedWindowToASessionThatReportsSome(t *testing.T) {

@@ -76,7 +76,9 @@ test('#2095 Destination explains imported and unbound ZCode history without list
   assert.match(where(data, null).top, /1 session without an account/);
   assert.doesNotMatch(where(data).top, /role="row"/);
   usage.otherSessions.count = 1;
-  assert.match(where(data).top, /At least 1 sessions without an account/);
+  assert.match(where(data).top, /At least 1 session without an account/);
+  usage.sessions.push({ source: 'zcode', subscriptionRef: null, tokens: { total: 8 } });
+  assert.match(where(data).top, /At least 2 sessions without an account/);
   usage.subscriptionProjects.push({ subscriptionRef: row.id, sessionCount: 1 });
   assert.doesNotMatch(where(data).top, /without an account/, 'a known bound session may have been capped');
   usage.subscriptionProjects.pop();
@@ -362,12 +364,28 @@ test('#2590 Usage All leaves a missing row with bound observations out of its to
     assert.doesNotMatch(view.top, /Share /);
     assert.doesNotMatch(view.lower, noRecorded);
   }
-  // With no reading at all, and nothing unbound, the page has no usage to total.
-  const none = allUsage(allData([reading(0, 'not-reported'), reading(0, 'not-reported')],
-    [binding('account-0', 5000, 'source-0')]), '7d');
-  assert.equal(heading(none), '7 days');
-  assert.match(none.lower, noRecorded);
 });
+
+for (const [scenario, tokens, recordingSince] of [
+  ['no known start', 5000, undefined],
+  ['history starting 90 days earlier', 5000, new Date(2026, 11, 17 - 90, 12).toISOString()],
+  ['one session with zero tokens', 0, undefined],
+]) {
+  test(`#3642 Usage All with ${scenario} and no total reports missing figures`, () => {
+    const data = allData([reading(0, 'not-reported'), reading(0, 'not-reported')],
+      [binding('account-0', tokens, 'source-0')]);
+    data.history.recordingSince = recordingSince;
+    for (const range of ['today', '7d', '30d']) {
+      for (const [locale, message] of [['en', /No figures to total yet/], ['zh-CN', /还没有能加总的数据/]]) {
+        const view = allUsage(data, range, locale);
+        assert.equal(heading(view), rangeName(range, locale));
+        assert.equal(rowSum(view), 0);
+        assert.doesNotMatch(view.top + view.lower, noRecorded);
+        assert.match(view.lower, message);
+      }
+    }
+  });
+}
 
 test('#2590 retained Usage figures carry their delivery date', () => {
   const delivered = new Date(2026, 10, 4, 12).getTime(), nextDay = new Date(2026, 10, 5, 12).getTime();

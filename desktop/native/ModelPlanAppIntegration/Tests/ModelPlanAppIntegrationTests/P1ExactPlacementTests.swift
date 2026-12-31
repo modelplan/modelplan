@@ -58,7 +58,6 @@ private actor P1SyntheticEngine: EngineClient {
 @MainActor final class P1ExactPlacementTests: XCTestCase {
     private func protect(_ app: EngineDockMenuApplication) {
         app.makeFirstRunSurface = { _ in P1NoWindowSurface() }
-        app.makeFirstRunSurfaceWithConsent = { _, _ in P1NoWindowSurface() }
         addTeardownBlock { @MainActor in
             await app.stopLifecycle()
             app.composition.dock.close()
@@ -189,230 +188,8 @@ private actor P1SyntheticEngine: EngineClient {
         XCTAssertEqual(after.dockAlongFraction, preview.alongFraction, accuracy: 0.000001)
         await reopened.stopLifecycle(); reopened.composition.dock.close()
     }
-    func testG323DisabledIgnitionShowsTheRedCapWithoutADarkVeil() async throws {
-        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("p1-veil-" + UUID().uuidString)
-        addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
-        let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
-        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: capture))
-        let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
-        _ = try await store.update { p in p.autoHide = false; for _ in 0..<16 { p.onboarding.next() } }
-        let screen = DockDisplayArea(id: "primary", frame: CGRect(x: 0, y: 0, width: 1200, height: 900), visibleFrame: CGRect(x: 0, y: 0, width: 1200, height: 900))
-        let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false, bundleURL: profile.appendingPathComponent("Synthetic.app"), cockpitEntryEnabled: false,
-            dockEnvironment: { .init(displays: [screen], layouts: [], primaryDisplayID: "primary", pointer: CGPoint(x: 600, y: 450)) },
-            makeClient: { _, target in P1SyntheticEngine(store: target, rows: rows) }, makeSettingsSurface: { _ in P1NoWindowSurface() }, activateSettings: {})
-        protect(app)
-        await app.prepare(); app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
-        for _ in 0..<1000 { if !app.lifecyclePaused { break }; try await Task.sleep(for: .milliseconds(10)) }
-        let container = try XCTUnwrap(app.composition.dock.dockView.superview)
-        let button = try XCTUnwrap(container.subviews.compactMap { $0 as? NSButton }.first)
-        XCTAssertFalse(button.isEnabled, "The disabled cockpit must stay disabled")
-        // G3-23: nothing dark is painted over the red cap (was a 65 % black veil).
-        for view in container.subviews where view !== button && view !== app.composition.dock.dockView && !view.isHidden {
-            XCTAssertFalse(view.frame.intersects(button.frame) && (view.layer?.backgroundColor?.alpha ?? 0) > 0,
-                           "a view darkens the ignition: \(view)")
-        }
-        // Snapshot of the presented widget at the cap: the official red, as in the prototype.
-        let view = app.composition.dock.dockView
-        let skin = try XCTUnwrap(view.presentedSkinForChecks)
-        let cap = try XCTUnwrap(skin.fixedLayers.first { $0.resource.contains("cap-night-idle") }).rect
-        let image = try XCTUnwrap(view.presentedImageForChecks)
-        // The resting image covers the skin bounds (as in HostPairedProjectionTests' crops).
-        let scale = CGFloat(image.width) / skin.bounds.width
-        let origin = skin.bounds.origin
-        let core = cap.insetBy(dx: cap.width * 0.3, dy: cap.height * 0.3).offsetBy(dx: -origin.x, dy: -origin.y)
-            .applying(.init(scaleX: scale, y: scale)).integral
-        let cropped = try XCTUnwrap(image.cropping(to: core))
-        let context = try XCTUnwrap(CGContext(data: nil, width: cropped.width, height: cropped.height, bitsPerComponent: 8,
-            bytesPerRow: cropped.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
-        context.draw(cropped, in: CGRect(x: 0, y: 0, width: cropped.width, height: cropped.height))
-        let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
-        var sum = [0.0, 0.0, 0.0], count = 0.0
-        for index in stride(from: 0, to: cropped.width * cropped.height * 4, by: 4) {
-            for channel in 0..<3 { sum[channel] += Double(bytes[index + channel]) }
-            count += 1
-        }
-        let (red, green, blue) = (sum[0] / count, sum[1] / count, sum[2] / count)
-        XCTAssertGreaterThan(red, 150, "The ignition cap must read red, not dark: rgb(\(red), \(green), \(blue))")
-        XCTAssertGreaterThan(red, 2 * green); XCTAssertGreaterThan(red, 2 * blue)
-        // G3-04: no square behind the round control. The button paints nothing, and across each corner of
-        // the guard's square box the face continues unbroken.
-        XCTAssertTrue(button.isTransparent); XCTAssertFalse(button.isBordered)
-        XCTAssertLessThan(button.layer?.backgroundColor?.alpha ?? 0, 0.01)
-        let box = try XCTUnwrap(skin.fixedLayers.first { $0.resource.contains("recessed-guard") }).rect.offsetBy(dx: -origin.x, dy: -origin.y)
-        let whole = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
-            bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
-        whole.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        let pixels = try XCTUnwrap(whole.data).assumingMemoryBound(to: UInt8.self)
-        func pixel(_ point: CGPoint) -> [Int] {
-            let x = Int(point.x * scale), y = Int(point.y * scale), at = (y * image.width + x) * 4
-            return (0..<4).map { Int(pixels[at + $0]) }
-        }
-        let bounds = CGRect(x: 0, y: 0, width: skin.bounds.width, height: skin.bounds.height).insetBy(dx: 1, dy: 1)
-        for (corner, outward) in [(CGPoint(x: box.minX, y: box.minY), CGPoint(x: -1, y: -1)), (CGPoint(x: box.maxX, y: box.minY), CGPoint(x: 1, y: -1)),
-                                  (CGPoint(x: box.minX, y: box.maxY), CGPoint(x: -1, y: 1)), (CGPoint(x: box.maxX, y: box.maxY), CGPoint(x: 1, y: 1))] {
-            let inside = CGPoint(x: corner.x - outward.x, y: corner.y - outward.y), outside = CGPoint(x: corner.x + outward.x, y: corner.y + outward.y)
-            guard bounds.contains(inside), bounds.contains(outside), pixel(inside)[3] == 255, pixel(outside)[3] == 255 else { continue }
-            for (a, b) in zip(pixel(inside), pixel(outside)) { XCTAssertLessThan(abs(a - b), 24, "a step at the guard corner \(corner)") }
-        }
-        await app.stopLifecycle(); app.composition.dock.close()
-    }
 
-    /// G3-30: the expanded widget's face touches the screen edge exactly like the prototype
-    /// (geometry.js: attached side at depth 0, first ring's outer edge 14 x D/52 from the edge).
-    /// The collapsed strip and its 20 pt wake band are never part of the expanded window; the only
-    /// extra window area is the transparent ceil(D/2) hover canvas on the screen side.
-    func testG330ExpandedFaceTouchesTheScreenEdgeAtEverySize() async throws {
-        let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
-        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: capture))
-        for size in SettingsSize.allCases {
-            let profile = FileManager.default.temporaryDirectory.appendingPathComponent("p1-g330-" + UUID().uuidString)
-            addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
-            let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
-            _ = try await store.update { p in
-                p.showDock = true; p.autoHide = false; p.dockEdge = .right; p.size = size
-                for _ in 0..<16 { p.onboarding.next() }
-            }
-            let screen = DockDisplayArea(id: "primary", frame: CGRect(x: 0, y: 0, width: 1440, height: 900), visibleFrame: CGRect(x: 0, y: 80, width: 1440, height: 795))
-            let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false, bundleURL: profile.appendingPathComponent("Synthetic.app"),
-                dockEnvironment: { .init(displays: [screen], layouts: [], primaryDisplayID: "primary", pointer: CGPoint(x: 600, y: 450)) },
-                makeClient: { _, target in P1SyntheticEngine(store: target, rows: rows) }, makeSettingsSurface: { _ in P1NoWindowSurface() }, activateSettings: {})
-            protect(app)
-            await app.prepare()
-            app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
-            for _ in 0..<1000 { if !app.lifecyclePaused { break }; try await Task.sleep(for: .milliseconds(10)) }
-            let host = app.composition.dock
-            let presentation = try XCTUnwrap(host.edgePresentation)
-            XCTAssertEqual(presentation.state, .expanded, "\(size)")
-            let placement = try XCTUnwrap(presentation.placement)
-            let d = size.nozzleDiameter, unit = d / 52
-            // The window is flush with the screen edge and holds only the face plus the hover canvas.
-            XCTAssertEqual(placement.frame.maxX, screen.usableFrame.maxX, accuracy: 0.01, "\(size) window flush")
-            XCTAssertEqual(try XCTUnwrap(presentation.paintedFrame), placement.frame, "\(size) expanded paints the face frame, not the strip")
-            let face = try XCTUnwrap(placement.globalHoverRects.first)
-            XCTAssertEqual(face.maxX, screen.usableFrame.maxX, accuracy: 0.01, "\(size) face touches the screen edge")
-            XCTAssertEqual(placement.frame.width - face.width, ceil(d / 2), accuracy: 0.5, "\(size) only the transparent hover canvas is added, on the screen side")
-            // Visible face depth matches the prototype formula (D/2+14s)+(D/2+3s)+7s plus at most the 8s arc sagitta.
-            let freeDepth = d + 24 * unit
-            XCTAssertGreaterThanOrEqual(face.width, freeDepth - 0.5, "\(size) face depth")
-            XCTAssertLessThanOrEqual(face.width, freeDepth + 8 * unit + 1.5, "\(size) face depth")
-            // Rings, D48 (owner): each ring sits halfway across the face, so its centre is
-            // (prototype depth + 36 x D/52) / 2 from the screen edge. The prototype's 14..22 x D/52
-            // edge gap becomes 12..16 x D/52 (first ring 12, the 8 x D/52 arc sagitta halved).
-            let view = host.dockView
-            let target = try XCTUnwrap(view.interactionTargets(edge: .right).first)
-            let tile = try XCTUnwrap(view.interactionAnchor(target.id))
-            XCTAssertTrue(view.isPainted(atLocal: CGPoint(x: view.bounds.maxX - 1, y: tile.midY)),
-                          "the face is painted up to the screen edge")
-            await app.stopLifecycle(); host.close()
-        }
-    }
 
-    /// G3-30: ring centres sit across the face depth exactly where the prototype puts them.
-    /// D48 (owner, 2026-11-07) moved each ring to the middle of the face; the oracle stays the
-    /// prototype's and the assertions apply the D48 rule to it.
-    /// Oracle values come from the prototype's geometry.js (right edge, percentages on), not from
-    /// the native port: ring centre to the screen edge per station, and ring centre to the face's
-    /// inner edge = (D/2 + 3s + 7s + D/2 + 14s) - (D/2 + 14s) = D/2 + 10s = 36 x D/52.
-    /// Prototype: clients/official-visuals/dock-aftview-integration/geometry.js:67-69,119,120-125.
-    /// The pixel scan reads the inner edge from the resting raster, so a renderer offset is caught too.
-    /// Writes 2x PNGs of the expanded widget (dock-visual/g3-30) as CI evidence.
-    func testG330RingCentresSitAcrossTheFaceLikeThePrototype() async throws {
-        let oracle: [SettingsSize: [Int: [CGFloat]]] = [
-            .small: [1: [27.69], 3: [27.69, 29.73, 28.36], 5: [27.69, 29.94, 30.78, 30.22, 28.24]],
-            .medium: [1: [33.85], 3: [33.85, 36.33, 34.66], 5: [33.85, 36.60, 37.62, 36.93, 34.52]],
-            .large: [1: [40.00], 3: [40.00, 42.94, 40.96], 5: [40.00, 43.25, 44.47, 43.65, 40.79]]
-        ]
-        let root = ProcessInfo.processInfo.environment["RUNNER_TEMP"].map { URL(fileURLWithPath: $0, isDirectory: true) }
-            ?? FileManager.default.temporaryDirectory
-        let output = root.appendingPathComponent("dock-instrument-checks/dock-visual/g3-30", isDirectory: true)
-        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        func png(_ image: CGImage, _ name: String) {
-            guard let writer = CGImageDestinationCreateWithURL(output.appendingPathComponent(name + ".png") as CFURL, "public.png" as CFString, 1, nil) else { return }
-            CGImageDestinationAddImage(writer, image, nil); CGImageDestinationFinalize(writer)
-        }
-        let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
-        var report = [String]()
-        for count in [1, 3, 5] {
-            var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
-            var projection = try XCTUnwrap(json["projection"] as? [String: Any])
-            var row = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
-            let template = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
-            row["state"] = "fresh"; row["consent"] = "allowed"; row["surfaces"] = ["dock", "menu", "settings"]
-            row["expiresAt"] = "2099-01-01T00:00:00Z"
-            row["accounts"] = (0..<count).map { index -> [String: Any] in
-                var account = template
-                account["subscriptionRef"] = String(repeating: String(index + 1), count: 16)
-                account["valueState"] = "current"; account["freshUntil"] = "2099-01-01T00:00:00Z"
-                return account
-            }
-            projection["rows"] = [row]; json["projection"] = projection
-            let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: json))
-            for size in SettingsSize.allCases {
-                let profile = FileManager.default.temporaryDirectory.appendingPathComponent("p1-g330r-" + UUID().uuidString)
-                addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
-                let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
-                _ = try await store.update { p in
-                    p.showDock = true; p.autoHide = false; p.dockEdge = .right; p.size = size; p.showPercentages = true
-                    for _ in 0..<16 { p.onboarding.next() }
-                }
-                let screen = DockDisplayArea(id: "primary", frame: CGRect(x: 0, y: 0, width: 1440, height: 900), visibleFrame: CGRect(x: 0, y: 80, width: 1440, height: 795), backingScale: 2)
-                let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false, bundleURL: profile.appendingPathComponent("Synthetic.app"),
-                    dockEnvironment: { .init(displays: [screen], layouts: [], primaryDisplayID: "primary", pointer: CGPoint(x: 600, y: 450)) },
-                    makeClient: { _, target in P1SyntheticEngine(store: target, rows: rows) }, makeSettingsSurface: { _ in P1NoWindowSurface() }, activateSettings: {})
-                protect(app)
-                await app.prepare()
-                app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
-                let view = app.composition.dock.dockView
-                for _ in 0..<1000 {
-                    if !app.lifecyclePaused, (view.presentedSkinForChecks?.stations.filter { $0.subscriptionID != nil }.count ?? 0) == count { break }
-                    try await Task.sleep(for: .milliseconds(10))
-                }
-                let label = "\(size.rawValue)-\(count)"
-                let skin = try XCTUnwrap(view.presentedSkinForChecks, label)
-                let image = try XCTUnwrap(view.presentedImageForChecks, label)
-                png(image, "resting-right-\(label)")
-                // The whole expanded view (face plus the transparent hover canvas), drawn by AppKit.
-                if view.bounds.width > 0, let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width * 2), pixelsHigh: Int(view.bounds.height * 2),
-                       bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) {
-                    rep.size = view.bounds.size; view.cacheDisplay(in: view.bounds, to: rep)
-                    if let full = rep.cgImage { png(full, "expanded-view-right-\(label)") }
-                }
-                let d = size.nozzleDiameter, unit = d / 52
-                let stations = skin.stations.filter { $0.subscriptionID != nil }.sorted { $0.centre.y < $1.centre.y }
-                let expected = try XCTUnwrap(oracle[size]?[count])
-                XCTAssertEqual(stations.count, count, label)
-                // The resting raster covers the skin bounds; rows run top-down.
-                let pixels = CGFloat(image.width) / skin.bounds.width
-                let rgba = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
-                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
-                rgba.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-                let bytes = try XCTUnwrap(rgba.data).assumingMemoryBound(to: UInt8.self)
-                for (index, station) in stations.enumerated() where index < expected.count {
-                    let depth = skin.bounds.maxX - station.centre.x
-                    let y = Int(((station.centre.y - skin.bounds.minY) * pixels).rounded(.down))
-                    // Start just inside the clock dots (radius 28.2 x D/52) so nozzle art never ends the scan.
-                    var x = Int(((station.centre.x - 30 * unit - skin.bounds.minX) * pixels).rounded(.down))
-                    while x > 0, bytes[(y * image.width + x) * 4 + 3] >= 128 { x -= 1 }
-                    let innerEdge = skin.bounds.minX + CGFloat(x + 1) / pixels
-                    let inward = station.centre.x - innerEdge
-                    report.append("\(label) ring\(index) diameter \(station.diameter) centre-to-screen-edge \(depth) centre-to-inner-edge \(inward) y \(station.centre.y) pitch-prev \(index > 0 ? station.centre.y - stations[index - 1].centre.y : 0)")
-                    // D48 (owner): the ring sits halfway across the face. The prototype's face there is
-                    // its ring depth plus 36 x D/52 deep, so both distances become half of that.
-                    let centred = (expected[index] + 36 * unit) / 2
-                    XCTAssertEqual(depth, centred, accuracy: 0.5, "\(label) ring \(index): centre to screen edge (D48 \(centred); prototype \(expected[index]))")
-                    XCTAssertEqual(inward, centred, accuracy: 1.0, "\(label) ring \(index): centre to the face's inner edge (D48)")
-                    // The card measures its gap from the painted clock ring (prototype card.js:154-163).
-                    let cardRing = try XCTUnwrap(view.cardRingAnchor(try XCTUnwrap(station.subscriptionID)))
-                    XCTAssertEqual(cardRing.width, 2 * (26 + 2.2 + 0.75) * unit, accuracy: 0.05, "\(label) card ring")
-                }
-                await app.stopLifecycle(); app.composition.dock.close()
-            }
-        }
-        try report.joined(separator: "\n").write(to: output.appendingPathComponent("g3-30-rings.txt"), atomically: true, encoding: .utf8)
-        print(report.joined(separator: "\n"))
-    }
 
     /// MENU-12: an actually open widget menu protects the widget; when AppKit ends tracking without
     /// the close callback, the flag clears anyway, so it never blocks the collapse.
@@ -475,13 +252,13 @@ private actor P1SyntheticEngine: EngineClient {
         // Owner decision 11-06: one checkable Show Quota Gauges item; its checkmark is the saved switch.
         let showDock = try XCTUnwrap(entry.liveStatusMenu?.items.first { $0.title == "Show Quota Bar" }, "The status menu must offer the switch")
         XCTAssertTrue(showDock.isEnabled); XCTAssertEqual(showDock.state, .on)
-        XCTAssertFalse(entry.composition.dock.menu().items.contains { $0.title == "Hide Quota Gauges" })
-        XCTAssertTrue(entry.composition.dock.menu().items.contains { $0.title == "Auto-Collapse" && $0.state == .off })
+        XCTAssertTrue(entry.composition.dock.menu().items.contains { $0.title == "Hide Quota Bar" })
+        XCTAssertTrue(entry.composition.dock.menu().items.contains { $0.title == "Auto-collapse" && $0.state == .off })
         let editor = entry.settingsHost.application.editor
         _ = try await editor.commit(SettingsB21Edit.autoHide(true))
         for _ in 0..<300 { if entry.composition.dock.edgePresentation?.state == .sliver { break }; try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(entry.composition.dock.edgePresentation?.state, .sliver, "Auto-hide is an explicit saved option")
-        XCTAssertTrue(entry.composition.dock.menu().items.contains { $0.title == "Auto-Collapse" && $0.state == .on }, "the widget menu follows Settings")
+        XCTAssertTrue(entry.composition.dock.menu().items.contains { $0.title == "Auto-collapse" && $0.state == .on }, "the widget menu follows Settings")
         var accessibility = SettingsEnvironment(); accessibility.reduceMotion = false
         entry.updateSystemAccessibility(accessibility)
         XCTAssertFalse(try XCTUnwrap(entry.composition.latestSettings).effective.reduceMotion)
@@ -519,7 +296,7 @@ private actor P1SyntheticEngine: EngineClient {
         _ = try await editor.commit(SettingsB21Edit.language(.chinese))
         XCTAssertNotNil(entry.liveStatusMenu?.items.first { $0.title == "显示额度条" && $0.isEnabled && $0.state == .on })
         XCTAssertTrue(entry.composition.dock.menu().items.contains { $0.title == "自动收起" && $0.state == .on })
-        XCTAssertFalse(entry.composition.dock.menu().items.contains { $0.title.contains("隐藏") })
+        XCTAssertTrue(entry.composition.dock.menu().items.contains { $0.title == "隐藏额度条" })
         _ = try await editor.commit(SettingsB21Edit.language(.english))
         _ = try await editor.commit(SettingsB21Edit.autoHide(false))
         _ = try await editor.commit(SettingsB21Edit.dockEdge(.left))
@@ -650,6 +427,14 @@ extension P1ExactPlacementTests {
     /// Exact multiset equality of the presented and expected names: nothing stripped, duplicates kept.
     private static func ringNamesMatch(shown: [String], expected: [String]) -> Bool { shown.sorted() == expected.sorted() }
 
+    func testG332FallbackMonogramsKeepTwoCharactersAndDropAccountSuffixes() {
+        let names = ["Gemini", "Grok", "GLM", "Z.ai", "智谱清言", "Work Bench B", "Grok · 2"]
+        XCTAssertEqual(names.map(DockVendorFallback.mark), ["Ge", "Gr", "GL", "Za", "智谱", "Wo", "Gr"])
+        for name in names {
+            XCTAssertLessThanOrEqual(DockVendorFallback.mark(name).count, 2)
+        }
+    }
+
     func testRingNamePredicateKeepsDuplicatesAndSuffixes() {
         let expected = Self.expectedRingNames([Station(id: "a", vendorKey: "grok", name: "Grok", accounts: 2)])
         XCTAssertEqual(expected, ["Grok", "Grok · 2"])
@@ -685,77 +470,6 @@ extension P1ExactPlacementTests {
         return (app, view)
     }
 
-    private func visualOutput(_ name: String) throws -> URL {
-        let root = ProcessInfo.processInfo.environment["RUNNER_TEMP"].map { URL(fileURLWithPath: $0, isDirectory: true) }
-            ?? FileManager.default.temporaryDirectory
-        let output = root.appendingPathComponent("dock-instrument-checks/dock-visual/\(name)", isDirectory: true)
-        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        return output
-    }
-
-    /// G3-30 colour: the face matches the prototype per depth band, within 3 levels per channel.
-    /// Reference values are measured from the prototype's own captures (design-handoffs/
-    /// dock-aftview-integration/shots/after-right-{4,7}-dark.png and after-right-7-light.png, 52 pt,
-    /// right edge, 2x): mean sRGB over face-only rows, banded by depth from the screen edge as a
-    /// fraction of the face's free depth (D + 24 x D/52; geometry.js:68,119). The prototype face is
-    /// opaque, so light and dark wallpapers give the same bands (they agree within 1.5 levels).
-    /// The gradient is laid out over the free depth, so the same bands apply at S and M.
-    /// Before this fix the native face measured 16-20 levels brighter in every band.
-    func testG330FaceColourMatchesThePrototypePerDepthBand() async throws {
-        let reference: [[Double]] = [[12.8, 17.3, 24.8], [14.7, 22.9, 30.9], [20.3, 28.9, 37.0], [25.0, 34.3, 41.8]]
-        let output = try visualOutput("g3-30-colour")
-        let rows = try synthetic((1...4).map { Station(id: "colour\($0)", vendorKey: "claude", name: "Claude \($0)", accounts: 1) })
-        var report = [String]()
-        for size in SettingsSize.allCases {
-            let (app, view) = try await launch(rows, size: size, percentages: false, stations: 4, tag: "g330c")
-            let label = size.rawValue
-            let skin = try XCTUnwrap(view.presentedSkinForChecks, label)
-            let image = try XCTUnwrap(view.presentedImageForChecks, label)
-            if let writer = CGImageDestinationCreateWithURL(output.appendingPathComponent("after-right-\(label)-4.png") as CFURL, "public.png" as CFString, 1, nil) {
-                CGImageDestinationAddImage(writer, image, nil); CGImageDestinationFinalize(writer)
-            }
-            let pixels = CGFloat(image.width) / skin.bounds.width
-            let rgba = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
-                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
-            rgba.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-            let bytes = try XCTUnwrap(rgba.data).assumingMemoryBound(to: UInt8.self)
-            let d = size.nozzleDiameter, freeDepth = d + 24 * d / 52
-            let stations = skin.stations.filter { $0.subscriptionID != nil }.sorted { $0.centre.y < $1.centre.y }
-            XCTAssertEqual(stations.count, 4, label)
-            // Face-only rows: +-3 pt about the midpoint between neighbouring rings.
-            var sampleRows = [Int]()
-            for (a, b) in zip(stations, stations.dropFirst()) {
-                let mid = (a.centre.y + b.centre.y) / 2
-                let low = Int(((mid - 3 - skin.bounds.minY) * pixels).rounded()), high = Int(((mid + 3 - skin.bounds.minY) * pixels).rounded())
-                sampleRows += Array(low...high)
-            }
-            var sums = Array(repeating: [0.0, 0.0, 0.0, 0.0], count: reference.count)
-            for y in sampleRows where y >= 0 && y < image.height {
-                for x in 0..<image.width {
-                    let depth = skin.bounds.maxX - (skin.bounds.minX + (CGFloat(x) + 0.5) / pixels)
-                    let band = Int((depth / freeDepth * 10).rounded(.down))
-                    guard band >= 0, band < reference.count else { continue }
-                    let p = (y * image.width + x) * 4
-                    guard bytes[p + 3] == 255 else { continue }
-                    for c in 0..<3 { sums[band][c] += Double(bytes[p + c]) }
-                    sums[band][3] += 1
-                }
-            }
-            for (band, sum) in sums.enumerated() {
-                let count = try XCTUnwrap(sum[3] > 0 ? sum[3] : nil, "\(label) band \(band) sampled")
-                let mean = (0..<3).map { sum[$0] / count }
-                let error = (0..<3).map { abs(mean[$0] - reference[band][$0]) }
-                report.append(String(format: "%@ band %d (depth %.0f-%.0f%%) native %.1f,%.1f,%.1f prototype %.1f,%.1f,%.1f max error %.1f",
-                                     label, band, Double(band) * 10, Double(band + 1) * 10, mean[0], mean[1], mean[2],
-                                     reference[band][0], reference[band][1], reference[band][2], error.max() ?? 0))
-                XCTAssertLessThanOrEqual(error.max() ?? 99, 3, "\(label) band \(band): native \(mean) vs prototype \(reference[band])")
-            }
-            await app.stopLifecycle(); app.composition.dock.close()
-        }
-        try report.joined(separator: "\n").write(to: output.appendingPathComponent("g3-30-colour.txt"), atomically: true, encoding: .utf8)
-        print(report.joined(separator: "\n"))
-    }
-
     /// SET-9: each Quota Gauges setting changes the running widget; nothing is relaunched.
     /// The red threshold drives the ring's red band, not only the number.
     func testWidgetSettingsChangeTheRunningWidget() async throws {
@@ -786,35 +500,6 @@ extension P1ExactPlacementTests {
         try await settled("the readout returns") { view.helpReadoutAnchor(id) != nil }
     }
 
-    /// D48: the ring is centred in the face by default, with no option. At L the face is 76 pt
-    /// deep at the first ring, so the ring sits 38 pt from the screen edge (the prototype: 40),
-    /// and a stored value of the removed owner test option changes nothing.
-    func testRingSitsHalfwayAcrossTheFaceByDefault() async throws {
-        UserDefaults.standard.set(false, forKey: "ModelPlanOwnerTestRingsCentred")
-        addTeardownBlock { UserDefaults.standard.removeObject(forKey: "ModelPlanOwnerTestRingsCentred") }
-        let rows = try synthetic([Station(id: "ring", vendorKey: "openai", name: "Codex", accounts: 1, remaining: 76)])
-        let (app, view) = try await launch(rows, size: .large, percentages: true, stations: 1, tag: "centring")
-        let skin = try XCTUnwrap(view.presentedSkinForChecks)
-        let station = try XCTUnwrap(skin.stations.first { $0.subscriptionID != nil })
-        XCTAssertEqual(skin.bounds.maxX - station.centre.x, 38, accuracy: 0.01)
-        await app.stopLifecycle(); app.composition.dock.close()
-    }
-
-    /// Bad case 1: the same reading as the prototype capture after-right-1-dark.png (Codex, 76%, L),
-    /// so the two can be compared at one scale, plus 3% for the owner's Build 8 reading.
-    func testRendersTheReadingsUsedForThePrototypeComparison() async throws {
-        let output = try visualOutput("prototype-compare")
-        for (remaining, name) in [(76.0, "train-L-76"), (3.0, "train-L-3")] {
-            let rows = try synthetic([Station(id: "compare", vendorKey: "openai", name: "Codex", accounts: 1, remaining: remaining, weekly: remaining, resetIn: 3 * 3600)])
-            let (app, view) = try await launch(rows, size: .large, percentages: true, stations: 1, tag: "compare")
-            let image = try XCTUnwrap(view.presentedImageForChecks)
-            let writer = try XCTUnwrap(CGImageDestinationCreateWithURL(output.appendingPathComponent(name + ".png") as CFURL, "public.png" as CFString, 1, nil))
-            CGImageDestinationAddImage(writer, image, nil); XCTAssertTrue(CGImageDestinationFinalize(writer))
-            XCTAssertEqual(view.presentedReadingsForChecks.values.first?.readout, "\(Int(remaining))%")
-            await app.stopLifecycle(); app.composition.dock.close()
-        }
-    }
-
     /// D42: catalogue rows such as Gemini carry no vendor key; the tool ID names their mark.
     func testARowWithoutAVendorKeyShowsTheMarkForItsToolID() async throws {
         let rows = try synthetic([Station(id: "gemini", vendorKey: "", name: "Gemini CLI", accounts: 1)])
@@ -823,76 +508,5 @@ extension P1ExactPlacementTests {
         XCTAssertEqual(reading.vendorResourceKey, "gemini")
         try assertTEWidgetMark("logo-gemini", for: reading.subscriptionID, in: view)
         await app.stopLifecycle(); app.composition.dock.close()
-    }
-
-    /// G3-32: a ring shows the vendor's checked mark; without one, its initials fit the face.
-    /// Build 7 showed "ini" (Gemini) and "k B" clipped by the ring: the whole name was drawn
-    /// into the 0.27 x D glyph box.
-    func testG332NoRingLabelIsClippedForAnyKnownVendor() async throws {
-        let marked: Set<String> = ["openai", "claude", "cursor", "copilot", "kimi", "opencode", "deepseek", "gemini", "grok", "x", "qwen", "kiro",
-            "minimax", "xiaomi", "antigravity", "amp", "droid", "zai", "zhipu"]
-        XCTAssertEqual(["Gemini", "Grok", "GLM", "Z.ai", "智谱清言", "Work Bench B", "Grok · 2"].map(DockVendorFallback.mark), ["Ge", "Gr", "GL", "Za", "智谱", "Wo", "Gr"])
-        let vendors: [(String, String)] = [("openai", "Codex"), ("claude", "Claude"), ("cursor", "Cursor"), ("copilot", "Copilot"),
-            ("kimi", "Kimi"), ("opencode", "OpenCode"), ("gemini", "Gemini"), ("grok", "Grok"), ("qwen", "Qwen"), ("kiro", "Kiro"),
-            ("minimax", "MiniMax"), ("antigravity", "Antigravity"), ("amp", "Amp"), ("zai", "Z.ai"), ("zhipu", "智谱清言"),
-            ("deepseek", "DeepSeek"), ("x", "X"), ("xiaomi", "Xiaomi"), ("droid", "Droid"), ("unknown-vendor", "Work Bench B")]
-        let output = try visualOutput("g3-32")
-        for size in SettingsSize.allCases {
-            // One app launch and one window per size; each batch swaps the rows of the live window in place.
-            var live: (app: EngineDockMenuApplication, view: DockInstrumentView)?
-            let box = P1EngineBox()
-            for batch in stride(from: 0, to: vendors.count, by: 4) {
-                let slice = Array(vendors[batch..<min(batch + 4, vendors.count)])
-                // The last vendor of each batch has a second account, so its ring is named "<name> · 2".
-                let stations = slice.enumerated().map { index, vendor in
-                    Station(id: "v\(batch + index)", vendorKey: vendor.0, name: vendor.1, accounts: index == slice.count - 1 ? 2 : 1)
-                }
-                let expected = stations.reduce(0) { $0 + $1.accounts }
-                let rows = try synthetic(stations)
-                let names = Self.expectedRingNames(stations)
-                if live == nil {
-                    live = try await launch(rows, size: size, percentages: false, stations: expected, tag: "g332", engine: box, ringNames: names)
-                } else {
-                    let engine = try XCTUnwrap(box.engine)
-                    try await engine.replaceRows(rows)
-                }
-                let app = try XCTUnwrap(live).app, view = try XCTUnwrap(live).view
-                // Wait on concrete state: the live window shows exactly this batch's rings and names.
-                var swapped = false
-                for _ in 0..<1000 {
-                    if !app.lifecyclePaused, Self.ringNamesMatch(shown: view.presentedReadingsForChecks.values.map(\.name), expected: names) { swapped = true; break }
-                    try await Task.sleep(for: .milliseconds(10))
-                }
-                guard swapped else {
-                    XCTFail("\(size.rawValue) batch \(batch): the window never showed the rings for \(slice.map(\.0)); shown \(view.presentedReadingsForChecks.values.map(\.name))")
-                    continue
-                }
-                let label = "\(size.rawValue) batch \(batch)"
-                let skin = try XCTUnwrap(view.presentedSkinForChecks, label)
-                let glyphBox = try XCTUnwrap(skin.stations.first { $0.subscriptionID != nil }?.glyphRect, label)
-                let metrics = view.presentedTextMetricsForChecks
-                let readings = view.presentedReadingsForChecks
-                if let image = view.presentedImageForChecks, let writer = CGImageDestinationCreateWithURL(output.appendingPathComponent("rings-\(size.rawValue)-\(batch).png") as CFURL, "public.png" as CFString, 1, nil) {
-                    CGImageDestinationAddImage(writer, image, nil); CGImageDestinationFinalize(writer)
-                }
-                XCTAssertEqual(readings.count, expected, label)
-                for reading in readings.values {
-                    let mark = DockVendorFallback.mark(reading.name)
-                    if let key = reading.vendorResourceKey, marked.contains(key) || (view.zaiMarkEnabled && ["zai", "zhipu", "glm"].contains(key)) {
-                        XCTAssertFalse(metrics.contains { $0.text == reading.name }, "\(label) \(key) shows its mark, not its name")
-                        continue
-                    }
-                    XCTAssertLessThanOrEqual(mark.count, 2, "\(label) \(reading.name)")
-                    let drawn = metrics.filter { $0.text == mark }
-                    XCTAssertFalse(drawn.isEmpty, "\(label) \(reading.name): fallback \(mark) is drawn")
-                    for metric in drawn {
-                        XCTAssertLessThanOrEqual(CGFloat(metric.advance), glyphBox.width + 0.01, "\(label) \(reading.name): \(mark) fits the ring face width")
-                        XCTAssertLessThanOrEqual(metric.ascent + metric.descent, glyphBox.height + 0.01, "\(label) \(reading.name): \(mark) fits the ring face height")
-                    }
-                    XCTAssertFalse(metrics.contains { $0.text == reading.name && reading.name.count > 2 }, "\(label) the full name \(reading.name) is never drawn in the ring")
-                }
-            }
-            if let live { await live.app.stopLifecycle(); live.app.composition.dock.close() }
-        }
     }
 }

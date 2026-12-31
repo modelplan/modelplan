@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
-import { keepWhereScroll, updateWhereIndicator } from './where.js';
+import { keepWhereScroll } from './where.js';
+import { backLabel, paintNavigation } from './navigation.js';
 import { teParams } from '../../../generated/te-params.js';
-import { hasConnected, hiddenState } from '../../members.js';
+import { pagesFor } from '../../display/pages.js';
 import { nameHTML } from './label.js';
 import { teConsentWords } from '../../strings/te/consent.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
@@ -10,29 +11,87 @@ import { teTourWords } from '../../strings/te/tour.js';
 import { paintDial, paintDot, paintFinish, paintKeys, paintNav, synchronizeActivityLamps } from './controls.js';
 import { emptyState } from './overlays/empty.js';
 import { readersOffMessage } from './pages/quota.js';
-import { fitEntry } from './models-entry.js';
-import { comparisonOf, historyRead, modelUsage } from './models-entry.js';
+import { fitEntry, fitModelsHeader } from './models-entry.js';
 import { moreModelsHTML } from './overlays/comparison.js';
 import { firstRunHTML, focusedConsentHTML, historyConsentOffer, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
 import type { PageContext } from './page.js';
-import { PAGE_SIZE, modelKeys, quotaRows, selectedModelID } from './quota.js';
+import type { ModelKey } from '../../display/models.js';
+import { PAGE_SIZE, quotaPage } from '../../display/quota.js';
 import { after } from './state.js';
 import type { TE } from './state.js';
 import { fitHistoryNotices } from './usage-data.js';
-import { followMonth, paintTapeCursor, resetTape } from './tape-input.js';
+import { followMonth, followVoice, paintTapeCursor, previewStamp, resetTape } from './tape-input.js';
 import { teHardwareWords } from '../../strings/te/hardware.js';
 import { follow } from './tape-push.js';
 import { escapeHTML as html, tapeHTML } from './tape.js';
 import { sameLocalDay } from './usage.js';
 
+const rowTurn = 120;
+
+// The native knob ends a return to the real tier with knobPreviewExit. The web body
+// keeps the comparison through the drag and folds it on release.
+export function keepsCurrentPreview(c: TE, key: ModelKey) {
+  return c.screenPage === 0 && (c.hardware || c.draggingDial) &&
+    !!key.current && key.current === key.base && key.ladder?.current === key.current;
+}
+
+function rail(role: string, total: number, start = 0, end = 0) {
+  const segments = Array.from({ length: total }, (_, index) =>
+    index >= start && index < end ? '<i data-visible></i>' : '<i></i>');
+  return `<span class="te-row-rail" data-role="${role}" aria-hidden="true">${segments.join('')}</span>`;
+}
+
+/** Count the rendered rows, including usage and reserve, but excluding Where's group heading. */
+function bindRowRange(top: HTMLElement, list: HTMLElement, prefix: string) {
+  const rows = [...list.querySelectorAll<HTMLElement>(':scope > [role=row]')];
+  // A divider can add a pixel to scrollHeight. Count slots, including the unconfirmed heading.
+  if (rows.length + Number(!!list.querySelector('.te-where-unconfirmed')) <= PAGE_SIZE) return;
+  const title = top.querySelector('.te-screen-title')!;
+  const position = document.createElement('small');
+  position.dataset.role = prefix + '-position';
+  position.className = 'te-row-position';
+  title.append(position);
+  top.insertAdjacentHTML('beforeend', rail(prefix + '-rail', rows.length));
+  const segments = top.lastElementChild!.children;
+  let previous = list.scrollTop;
+  const update = () => {
+    const box = list.getBoundingClientRect();
+    const shown = rows.flatMap((row, index) => {
+      const { top, bottom } = row.getBoundingClientRect();
+      const visible = top >= box.top - 1 && bottom <= box.bottom + 1;
+      segments[index].toggleAttribute('data-visible', visible);
+      return visible ? [index + 1] : [];
+    });
+    if (shown.length) position.textContent = `${shown[0]}–${shown.at(-1)} / ${rows.length}`;
+    if (previous !== list.scrollTop && !top.closest('[data-reduce-motion=true]')) {
+      list.animate([{ opacity: 0.65 }, { opacity: 1 }], { duration: rowTurn, easing: 'ease-out' });
+    }
+    previous = list.scrollTop;
+  };
+  // Move in whole slots even for a wheel event smaller than one row. Large deltas still reach the end.
+  list.addEventListener('wheel', event => {
+    if (!event.deltaY || event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+    event.preventDefault();
+    const height = rows[0].offsetHeight;
+    const distance = event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? PAGE_SIZE :
+      Math.max(1, Math.round(Math.abs(event.deltaY) / height));
+    list.scrollTop += Math.sign(event.deltaY) * distance * height;
+  }, { passive: false });
+  list.addEventListener('scroll', update);
+  update();
+}
+
 export function refresh(c: TE, deliveredAt: number) {
   if (!c.appearance) return;
+  const focusedRow = c.screen.contains(document.activeElement) && document.activeElement?.matches('[data-lead], .te-where-session, [data-reading-row]');
   const now = c.model?.now ?? Date.now();
   if (c.tapeOffset && now !== c.tapeNow) { follow(c, now - c.tapeNow); if (!c.tapeOffset) resetTape(c); }
   c.tapeNow = now;
-  c.rows = c.model ? quotaRows(c.model.data, now, c.managedSubscriptions) : [];
-  const selected = c.rows.find(row => row.id === c.scope);
+  const quota = c.model?.quota(c.managedSubscriptions, c.scope);
+  c.rows = quota?.rows ?? [];
+  const selected = quota?.selected;
+  if (c.scope !== 'all') c.glanceOffset = undefined;
   const pending = pendingTools(c);
   const focusedTool = pending.find(tool => c.scope === 'consent:' + tool.id);
   if (c.managedSubscriptions && c.model && !selected && !focusedTool) {
@@ -41,53 +100,40 @@ export function refresh(c: TE, deliveredAt: number) {
     c.scope = 'all'; c.gap = null;
   }
   followMonth(c);
-  const managedWaiting = !c.engineBusy && !c.readersOffText && c.model?.data.projection.rowsSummary?.state !== 'readers_off';
+  const pages = pagesFor(c.model);
+  const managedWaiting = !c.engineBusy && !c.readersOffText && pages.summary?.state !== 'readers_off';
   // Hidden subscriptions are connected, so a page they leave without a column is not a first run.
   const detectionList = (!c.managedSubscriptions || managedWaiting) && pending.length > 0 && c.rows.every(row => row.consent) &&
-    !(!c.rows.length && c.model && hiddenState(c.model.data, c.detected));
+    !(!c.rows.length && pages.hidden(c.detected));
   const allQuotaTitle = !c.rows.length ? tePageNames[c.appearance.locale][0] : !detectionList && c.rows.length > PAGE_SIZE ?
     c.text('quotaAllCount').replace('{n}', String(c.rows.length)) : c.text('quotaAll');
-  const maxPage = Math.max(0, Math.ceil((detectionList ? pending.length : c.rows.length) / PAGE_SIZE) - 1);
-  c.page = Math.min(maxPage, c.page);
-  if (selected && !detectionList) c.page = Math.floor(c.rows.indexOf(selected) / PAGE_SIZE);
-  const visible = c.rows.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
+  // Cached rows can arrive before the requested subscription page exists. Apply the selection once it does.
+  if (!detectionList && c.glanceOffset !== undefined && c.glanceOffset < Math.max(PAGE_SIZE, Math.ceil(c.rows.length / PAGE_SIZE) * PAGE_SIZE)) {
+    c.page = Math.floor(c.glanceOffset / PAGE_SIZE);
+    c.glanceOffset = undefined;
+  }
+  const { page, visible, maxPage } = quotaPage(c.rows, selected, c.page, detectionList ? pending.length : undefined);
+  c.page = page;
   const visiblePending = pending.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
   const all = c.scope === 'all';
   const scopedRows = all ? c.rows : selected ? [selected] : [];
   const currentDay = sameLocalDay(new Date(now), new Date(deliveredAt));
   const previousKey = c.models.find(entry => entry.model.id === c.modelID);
-  const includeUnused = c.screenPage === 3 || previousKey?.unused === true || !!c.pickedModelID;
-  c.chartModels = c.model ? modelKeys(c.model.data, scopedRows, c.tapeHome ?? c.range, now, all, currentDay, includeUnused, c.showAllModels, true) : [];
-  c.models = c.chartModels.filter(entry => !entry.unused || entry.model.id === (c.pickedModelID || c.modelID));
-  // A pressed model is given up only when readings for this scope no longer list it.
-  if (c.pickedModelID && c.model && scopedRows.length && !c.models.some(entry => entry.model.id === c.pickedModelID)) c.pickedModelID = '';
-  // With nothing used in the range, the entry view lights the most recently used model, else the strongest. It fills
-  // only an unlit view, or follows the readings of a just opened Deck: a lit model stays lit across a range change, also
-  // into a range that did not use it (#2119). "Nothing used" is a reading: with no local history bound to the scope
-  // (quota only), no key lights and the chart alone marks the strongest.
   const lit = c.modelID;
   const entering = !c.tapeOffset && performance.now() < c.entryUntil;
-  if (c.screenPage === 3 && !c.pickedModelID) {
-    const nothingUsed = !c.chartModels.some(entry => !entry.unused && !entry.chartExcluded);
-    if (nothingUsed && (entering || !c.chartModels.some(entry => entry.model.id === c.modelID))) {
-      const usage = modelUsage(c.model?.data, scopedRows, !all, c.tapeHome ?? c.range, now);
-      const read = historyRead(c.model?.data, scopedRows);
-      const base = comparisonOf(c.chartModels, undefined, c.showAllModels, usage).base?.modelId;
-      // A capped ranking's left-out models are not put on the keys unasked.
-      const listed = c.chartModels.some(entry => entry.model.id === base && !entry.useUnknown);
-      c.modelID = base && listed && (read || usage.lastUsedAt.has(base)) ? base : '';
-      c.models = c.chartModels.filter(entry => !entry.unused || entry.model.id === c.modelID);
-    }
-  }
-  const wanted = c.pickedModelID || (entering ? '' : c.modelID);
-  if (wanted !== c.modelID || !c.models.some(entry => entry.model.id === c.modelID)) {
-    const chosen = c.model ? selectedModelID(wanted, c.models, c.model.data, scopedRows, all, now) : '';
-    if (chosen !== c.modelID) { c.modelID = chosen; c.preview = null; }
-  }
+  if (c.screenPage !== 3 || !c.pages.models.wireframe || c.pickedModelID) c.allModels3D = false;
+  Object.assign(c, pages.models({
+    rows: scopedRows, range: c.tapeHome ?? c.range, now, all, currentDay, entering, onModels: c.screenPage === 3,
+    allModels3D: c.allModels3D, showAll: c.showAllModels, previousUnused: !!previousKey?.unused, modelID: lit, pickedModelID: c.pickedModelID,
+  }));
   if (c.modelID !== lit) c.preview = null;
   const key = c.models.find(entry => entry.model.id === c.modelID);
   if (c.holdingDial && previousKey?.current !== key?.current) c.preview = null;
-  if (c.preview && (c.preview === key?.base || !key?.ladder?.efforts.includes(c.preview))) c.preview = null;
+  // A change of real tier invalidates a self-comparison on either side of the refresh.
+  if (c.preview && previousKey?.current !== key?.current &&
+      (c.preview === previousKey?.current || c.preview === key?.current)) c.preview = null;
+  if (c.preview && (!key?.ladder?.efforts.includes(c.preview) ||
+      (c.preview === key.base && !keepsCurrentPreview(c, key)))) c.preview = null;
   const displayedEffort = paintDial(c, key);
   paintFinish(c);
   paintNav(c, selected, maxPage);
@@ -101,21 +147,28 @@ export function refresh(c: TE, deliveredAt: number) {
   };
   const open = !firstRun && !focusedTool;
   const openPage = c.pages.list[c.screenPage];
-  // P2-44: without subscriptions Usage and Where have no columns to name, so they draw the Quota page's empty state.
-  const bare = !c.rows.length && (openPage.id === 'usage' || openPage.id === 'where');
+  // Hidden and connected subscriptions have their own lines below ("all hidden", "no quota to show", ADR 0002).
+  const hidden = !!pages.hidden(c.detected);
+  const ownLine = hidden || pages.connected();
+  const readersOff = readersOffMessage(c);
+  // P2-44: without subscriptions or local history Usage and Where have no columns to name, so they draw the Quota
+  // page's empty state.
+  const bare = !c.rows.length && (openPage.id === 'usage' || openPage.id === 'where') &&
+    (hidden || !!readersOff || !pages.historyOnly(c.rows));
   const pageView = c.screenPage !== 0 && open && !bare ? openPage.render(c, pageContext) : undefined;
   const pageId = pageView ? openPage.id : undefined;
   const quotaView = c.pages.list[0].render(c, pageContext)!;
-  // Hidden and connected subscriptions have their own lines below ("all hidden", "no quota to show"), not this state (ADR 0002).
-  const ownLine = !!c.model && (!!hiddenState(c.model.data, c.detected) || hasConnected(c.model.data));
-  const emptyQuota = !c.rows.length && !ownLine && !readersOffMessage(c) && !c.engineBusy && !c.alerts && !pageView && !firstRun && !focusedTool && !c.scope.startsWith('consent:');
+  const emptyQuota = !c.rows.length && !ownLine && !readersOff && !c.engineBusy && !c.alerts && !pageView && !firstRun && !focusedTool && !c.scope.startsWith('consent:');
   const pageName = tePageNames[c.appearance.locale][c.screenPage];
   const waitingHeading = c.screenPage !== 0 && (firstRun || focusedTool) ?
     pageName + ' · ' + (focusedTool ? teConsentWords[c.appearance.locale].waitingTitle(focusedTool.name) : c.text('all')) : '';
   // Usage and Where keep their own title over an alert, a busy reader or readers off, as over the empty state.
-  const heading = emptyQuota || bare && open ? pageName : waitingHeading || (firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun :
+  const title = emptyQuota || bare && open ? pageName : waitingHeading || (firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun :
     pageView ? pageView.heading! : focusedTool ? pageName + ' · ' + focusedTool.name :
     selected ? c.text('quotaPrefix') + c.local(selected.row.name) : allQuotaTitle);
+  // #4237: the rows above belong to the chosen moment, and their title says which one.
+  const stamp = c.screenPage === 0 && open && !emptyQuota && c.rows.length ? previewStamp(c, now) : '';
+  const heading = stamp ? title + ' · ' + stamp : title;
   const rowsHTML = focusedTool ? focusedConsentHTML(c) : pageView?.top ?? quotaView.top;
   const detectedHTML = firstRunHTML(c, firstRun, visiblePending);
   const showingEffortPreview = c.preview && key && !c.holdingDial;
@@ -143,9 +196,24 @@ export function refresh(c: TE, deliveredAt: number) {
   const pageMarker = emptyQuota || !bank ? '' : `<small data-role="page-index">${bank}</small>`;
   // A page that offers history permission leaves its upper half empty: the quota may well have been read.
   const offersHistory = !!pageView && !!historyConsentOffer(c, selected?.row.id);
-  const topHTML = `<header class="te-screen-title">${nameHTML(heading, 'b')}${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
+  const origin = html(backLabel(c));
+  const back = origin && `<button type="button" data-back title="${origin}" aria-label="${origin}">‹</button>`;
+  const paged = !selected && !firstRun && !focusedTool && !offersHistory && c.scope === 'all' &&
+    pageId !== 'models' && c.rows.length > PAGE_SIZE;
+  const start = c.page * PAGE_SIZE;
+  const end = start + visible.length;
+  const position = paged ? `<small class="te-row-position" data-role="te-subscription-position">${start + 1}–${end} / ${c.rows.length}</small>` : '';
+  // #4237: a title too long for its room never loses the chosen time. All gives up its count, then "All", then the page's
+  // name; one subscription's page gives up "Quota", then the end of the name (fitMomentTitle).
+  const named = selected ? c.local(selected.row.name) : '';
+  const forms = !stamp ? '' : JSON.stringify([heading, ...(named ? [named + ' · ' + stamp] :
+    [...(paged ? [c.text('quotaAll') + ' · ' + stamp] : []), pageName + ' · ' + stamp, stamp])]);
+  const titleHTML = nameHTML(heading, 'b').replace('<b ', () =>
+    forms ? `<b data-forms="${html(forms)}"${named ? ` data-name="${html(named)}"` : ''} ` : '<b ');
+  const topHTML = `<header class="te-screen-title">${back}${titleHTML}${position}${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
       ${pageView?.labels ?? quotaView.labels}
-      ${emptyQuota ? emptyState(c) : detectedHTML || rowsHTML || (c.rows.length && !offersHistory && !focusedTool ? `<p>${c.text('noReadings')}</p>` : '')}`;
+      ${emptyQuota ? emptyState(c) : detectedHTML || rowsHTML || (c.rows.length && !offersHistory && !focusedTool ? `<p>${c.text('noReadings')}</p>` : '')}
+      ${paged ? rail('te-subscription-rail', c.rows.length, start, end) : ''}`;
   // Which button of the screen holds the focus: what it does and for what, and its place among any that do the same.
   const buttonKey = ({ dataset }: HTMLButtonElement) =>
     JSON.stringify([dataset.role, dataset.act, dataset.member, dataset.window, dataset.gapRow, dataset.gapWindow]);
@@ -164,6 +232,8 @@ export function refresh(c: TE, deliveredAt: number) {
     }
   }
   const repaintTop = c.top.dataset.html !== topHTML;
+  const focusedLevel = repaintTop && document.activeElement instanceof SVGElement && c.top.contains(document.activeElement)
+    ? document.activeElement.dataset.level : undefined;
   const focusedChartModel = repaintTop && document.activeElement instanceof SVGElement &&
     c.top.contains(document.activeElement) && document.activeElement.dataset.role === 'te-model-point' ?
     document.activeElement.dataset.modelId : undefined;
@@ -175,17 +245,31 @@ export function refresh(c: TE, deliveredAt: number) {
     const restoreWhereScroll = keepWhereScroll(c.top);
     c.top.innerHTML = topHTML;
     restoreWhereScroll();
-    updateWhereIndicator(c.top);
+    const sessions = c.top.querySelector<HTMLElement>('.te-where-sessions');
+    if (sessions) bindRowRange(c.top, sessions, 'te-where');
     const nextWindowScroll = c.top.querySelector<HTMLElement>('[data-role=quota-home-window-scroll]');
     if (nextWindowScroll && nextWindowScroll.dataset.scope === scrollScope) {
       nextWindowScroll.scrollTop = scrollTop;
       if (scrollFocused) nextWindowScroll.focus({ preventScroll: true });
     }
+    if (nextWindowScroll) bindRowRange(c.top, nextWindowScroll, 'quota-home');
     c.top.dataset.html = topHTML;
     if (focusedTop) alike(focusedTop.key)[focusedTop.index]?.focus({ preventScroll: true });
+    if (focusedLevel) {
+      c.top.querySelector<SVGElement>(`[data-level="${CSS.escape(focusedLevel)}"]`)?.focus({ preventScroll: true });
+    }
+  }
+  if (repaintTop) {
+    const fitTop = () => {
+      fitQuotaLines(c.top);
+      fitMomentTitle(c);
+      fitModelsHeader(c.top);
+    };
+    fitTop();
+    if (document.fonts.status === 'loading') void document.fonts.ready.then(fitTop);
   }
   if (!c.tapeOffset && (repaintTop || readingContextChanged)) animateReadings(c);
-  const touringTape = c.root.dataset.tourStep === '4' ? c.model?.data : undefined;
+  const touringTape = c.root.dataset.tourStep === '4' ? c.model?.tape : undefined;
   const shownLower = touringTape ? tapeHTML(touringTape, visible, selected, now, c.range, c.appearance.locale, c.local) : lowerHTML;
   if (c.lower.dataset.html !== shownLower) {
     const active = document.activeElement as HTMLElement | null;
@@ -233,12 +317,120 @@ export function refresh(c: TE, deliveredAt: number) {
       c.lower.querySelector<HTMLElement>('[data-role="' + focusedRole + '"]')?.focus({ preventScroll: true });
     }
   }
+  paintNavigation(c, !!focusedRow && !c.screen.contains(document.activeElement));
   fitHistoryNotices(c.screen);
   synchronizeActivityLamps(c);
   paintTapeCursor(c);
+  followVoice(c);
   c.tour.show(c.active && !!c.model && !c.alerts && !c.root.hasAttribute('data-keyboard-help-open'), c.appearance.teTour === true, c.appearance.locale);
   c.syncKnobHint?.();
   if (repaintTop) c.modelChartRepainted?.(focusedChartModel);
+}
+
+/** Whether a line's text is wider than its box. scrollWidth and clientWidth are whole pixels: less than a pixel of overflow
+ *  passes them and is still drawn with an ellipsis. Both widths are read in fractions and as drawn, so a scaled Deck compares
+ *  like with like. The measured lines have no padding or border: the box is the room for the text. */
+function cut(line: Element) {
+  const text = document.createRange();
+  text.selectNodeContents(line);
+  // A thousandth of a pixel is arithmetic noise; a line exactly as wide as its box fits.
+  return text.getBoundingClientRect().width - line.getBoundingClientRect().width > 0.001;
+}
+
+function fitQuotaLines(top: HTMLElement) {
+  // The first column starts at x 150. Keep the range inside the title's 120 points, even after fonts load.
+  const position = top.querySelector<HTMLElement>('[data-role=te-subscription-position]');
+  if (position) {
+    const title = position.parentElement!;
+    title.classList.remove('te-stacked-range');
+    const label = top.querySelector('.te-column-labels, .te-usage-labels, .te-where-labels');
+    if (label && position.getBoundingClientRect().right + 4 > label.children[1].getBoundingClientRect().left) {
+      title.classList.add('te-stacked-range');
+    }
+  }
+  // The time has a fixed place. Shorten it only if the name would be cut, including after the fonts load.
+  for (const time of top.querySelectorAll<HTMLElement>('.te-label-time[data-spelled]')) {
+    const name = time.previousElementSibling!;
+    time.textContent = ' · ' + time.dataset.spelled;
+    if (cut(name)) time.textContent = ' · ' + time.dataset.compact;
+  }
+  for (const line of top.querySelectorAll<HTMLElement>('small[data-bare]')) {
+    // The next column starts where this one ends: the verb stays only with 4 pt to spare.
+    line.style.marginInlineEnd = '4px';
+    line.textContent = line.dataset.whole!;
+    if (cut(line)) line.textContent = line.dataset.bare!;
+  }
+  // Keep the date beside a failure. Shorten the reserve wording before giving up the plan name.
+  for (const status of top.querySelectorAll<HTMLElement>('.te-reading strong small[data-compact]')) {
+    status.textContent = status.title;
+    if (cut(status)) status.textContent = status.dataset.compact!;
+    if (status.dataset.spare && cut(status)) status.textContent = status.dataset.spare;
+  }
+}
+
+/** The first form of a chosen moment's title that fits whole, else one subscription's name cut with "…" before the whole
+ *  time; the hover title and the spoken label keep the first form. */
+export function fitMomentTitle(c: TE) {
+  for (const title of c.top.querySelectorAll<HTMLElement>('.te-screen-title > [data-forms]')) {
+    const forms = JSON.parse(title.dataset.forms!) as string[], name = title.dataset.name;
+    const fits = (text: string) => { title.textContent = text; return title.scrollWidth <= title.clientWidth; };
+    // A cut name ends the title at its full width: the time keeps clear of the plan beside it.
+    if (name && title.parentElement!.querySelector('.te-home-plan')) title.style.marginInlineEnd = '8px';
+    if (forms.some(fits) || !name) continue;
+    const time = forms[forms.length - 1].slice(name.length), letters = Array.from(name);
+    do letters.pop(); while (!fits(letters.join('').trimEnd() + '…' + time) && letters.length > 1);
+  }
+}
+
+/** #4237: a line at a chosen moment with a fact says who it is about and until when; every other part gives way first, in
+ *  this order: the word "Preview", the tight wording, the plate's day, the plate with its separator, the subscription's
+ *  name (never below three letters and "…"), then a model's name. A peak's hours go only when all of that is not enough. */
+function fitMoment(heading: HTMLElement, state: HTMLElement, name: HTMLElement | null) {
+  const preview = heading.querySelector<HTMLElement>('.te-tape-preview')!;
+  const word = preview.querySelector<HTMLElement>('[data-role=tape-preview-word]')!;
+  const plate = preview.querySelector<HTMLElement>('.te-tape-plate')!;
+  const separator = heading.querySelector<HTMLElement>('[data-role=tape-separator]')!;
+  const over = () => heading.scrollWidth > heading.clientWidth;
+  const cut = (text: string, letters: number) => Array.from(text).slice(0, letters).join('').trimEnd() + '…';
+  let floor = 0;
+  if (name) {
+    const whole = name.textContent!, width = name.offsetWidth;
+    name.textContent = cut(whole, 3);
+    // One point to spare: a width is a whole number, the text is not.
+    floor = Math.min(width, name.offsetWidth + 1);
+    name.textContent = whole;
+  }
+  const fit = (full: string, compact: string, tight: string) => {
+    word.hidden = false;
+    plate.textContent = plate.dataset.whole!;
+    preview.style.display = '';
+    separator.hidden = false;
+    if (name) name.style.maxWidth = 'none';
+    state.textContent = full;
+    for (const giveUp of [
+      () => { state.textContent = compact; },
+      () => { word.hidden = true; },
+      () => { if (tight) state.textContent = tight; },
+      () => { plate.textContent = plate.dataset.clock!; },
+      () => { preview.style.display = 'none'; separator.hidden = true; },
+      () => {
+        // One point more than measured, for the same reason.
+        if (name) name.style.maxWidth = `${Math.max(floor, name.offsetWidth - (heading.scrollWidth - heading.clientWidth) - 1)}px`;
+      },
+      () => {
+        const model = state.dataset.model;
+        if (!model) return;
+        const rest = state.textContent!.slice(model.length);
+        for (let letters = Array.from(model).length - 1; letters >= 3 && over(); letters--) state.textContent = cut(model, letters) + rest;
+      },
+    ]) {
+      if (!over()) return;
+      giveUp();
+    }
+  };
+  fit(state.title, state.dataset.compact!, state.dataset.tight!);
+  const hourless = state.dataset.hourless;
+  if (hourless && over()) fit(hourless, hourless, '');
 }
 
 export function fitQuotaConclusion(c: TE) {
@@ -251,33 +443,38 @@ export function fitQuotaConclusion(c: TE) {
   // the verb and the time stay whole.
   const detail = heading.querySelector<HTMLElement>('[data-compact]');
   const name = heading.querySelector<HTMLElement>('.te-tape-event-name');
+  const link = name?.parentElement;
+  if (link?.classList.contains('te-lead-name')) link.style.maxWidth = 'none';
   if (name) name.style.maxWidth = 'none';
   // Text that only runs on after the fact is cut at the end of the line; it takes no room from the name or the window.
   const more = heading.querySelector<HTMLElement>('.te-conclusion-more');
   if (more) more.style.display = 'none';
-  const previewWord = heading.querySelector<HTMLElement>('[data-role=tape-preview-word]');
-  if (previewWord) previewWord.hidden = false;
-  // #3192: what a forecast assumes opens its line and goes with the window name when the line overflows.
-  const pace = heading.querySelector<HTMLElement>('[data-role=pace-lead]');
-  if (pace) pace.hidden = false;
-  if (detail) {
-    const cut = () => heading.scrollWidth > heading.clientWidth || !!name && name.scrollWidth > name.clientWidth;
-    detail.textContent = detail.title;
-    if (cut()) {
-      if (pace) pace.hidden = true;
-      detail.textContent = detail.dataset.compact!;
-      if (detail.dataset.tight && cut()) detail.textContent = detail.dataset.tight;
-      // #2919: beside the plate and the arrows the subscription's name keeps its room: "(page 2)" goes first, then "reset".
-      // The plate and "Back to now" already say this is a preview, so the word "Preview" goes last.
-      if (previewWord && detail.hasAttribute('data-announced')) {
-        for (const shorter of [detail.dataset.unpaged!, detail.dataset.brief!]) if (cut()) detail.textContent = shorter;
-        if (cut()) previewWord.hidden = true;
+  if (detail?.dataset.role === 'tape-state') fitMoment(heading, detail, name);
+  else {
+    const previewWord = heading.querySelector<HTMLElement>('[data-role=tape-preview-word]');
+    if (previewWord) previewWord.hidden = false;
+    // #3192: what a forecast assumes opens its line and goes with the window name when the line overflows.
+    const pace = heading.querySelector<HTMLElement>('[data-role=pace-lead]');
+    if (pace) pace.hidden = false;
+    if (detail) {
+      const cut = () => heading.scrollWidth > heading.clientWidth || !!name && name.scrollWidth > name.clientWidth;
+      detail.textContent = detail.title;
+      if (cut()) {
+        if (pace) pace.hidden = true;
+        detail.textContent = detail.dataset.compact!;
+        if (detail.dataset.tight && cut()) detail.textContent = detail.dataset.tight;
+        // #2919: beside the plate and the arrows the subscription's name keeps its room: "(page 2)" goes first, then "reset".
+        // The plate and "Back to now" already say this is a preview, so the word "Preview" goes last.
+        if (previewWord && detail.hasAttribute('data-announced')) {
+          for (const shorter of [detail.dataset.unpaged!, detail.dataset.brief!]) if (cut()) detail.textContent = shorter;
+          if (cut()) previewWord.hidden = true;
+        }
       }
     }
+    const excess = heading.scrollWidth - heading.clientWidth;
+    // One point more than measured: both widths are whole numbers, the text is not.
+    if (name && excess > 0) name.style.maxWidth = `${Math.max(0, name.offsetWidth - excess - 1)}px`;
   }
-  const excess = heading.scrollWidth - heading.clientWidth;
-  // One point more than measured: both widths are whole numbers, the text is not.
-  if (name && excess > 0) name.style.maxWidth = `${Math.max(0, name.offsetWidth - excess - 1)}px`;
   if (!more) return;
   more.style.display = '';
   if (!more.querySelector('.te-tape-note')) {
@@ -333,14 +530,16 @@ export function snapshotGlass(c: TE, keepTitle = false): HTMLElement[] {
   const snapshot = [c.top, c.lower].map(part => part.cloneNode(true) as HTMLElement);
   if (keepTitle) snapshot[0].querySelector<HTMLElement>('.te-screen-title')?.style.setProperty('visibility', 'hidden');
   // A clone starts at the top of its list; wipePage puts it back where the reader had scrolled (#2044).
-  const offset = c.top.querySelector?.('.te-where-sessions')?.scrollTop;
-  if (offset) snapshot[0].querySelector<HTMLElement>('.te-where-sessions')!.dataset.whereOffset = String(offset);
+  const list = '.te-where-sessions, .te-home-window-scroll';
+  const offset = c.top.querySelector?.(list)?.scrollTop;
+  if (offset) snapshot[0].querySelector<HTMLElement>(list)!.dataset.listOffset = String(offset);
   return snapshot;
 }
 
 export function wipePage(c: TE, before: HTMLElement[] = [], keepTitle = false) {
   c.screenMotion?.cancel();
   const fixedTitle = keepTitle ? c.top.querySelector('.te-screen-title') : null;
+  const turningRows = keepTitle && !!c.top.querySelector('[data-role=te-subscription-rail]');
   const fade0 = c.root.dataset.reduceMotion === 'true';
   const ghosts = fade0 ? [] : [c.top, c.lower].flatMap((part, index) => {
     const old = before[index];
@@ -348,8 +547,8 @@ export function wipePage(c: TE, before: HTMLElement[] = [], keepTitle = false) {
     // The old page sits under the new content (z-index -1 above the glass colour) and is removed when the wipe is done.
     old.querySelector('[data-role=te-knob-hint]')?.remove();
     // A role also selects paint (chart bars, trend, page index), so it stays under a name that no live query reads.
-    const liveAttributes = ['id', 'data-role', 'data-act'];
-    for (const node of [old, ...old.querySelectorAll<HTMLElement>('[id], [data-role], [data-act]')]) {
+    const liveAttributes = ['id', 'data-role', 'data-act', 'data-lead', 'data-back'];
+    for (const node of [old, ...old.querySelectorAll<HTMLElement>('[id], [data-role], [data-act], [data-lead], [data-back]')]) {
       if (node.dataset.role) node.dataset.snapshotRole = node.dataset.role;
       liveAttributes.forEach(name => node.removeAttribute(name));
     }
@@ -377,8 +576,8 @@ export function wipePage(c: TE, before: HTMLElement[] = [], keepTitle = false) {
     part.style.background = 'transparent';
     c.screen.style.isolation = 'isolate';
     c.screen.append(wrapper);
-    const scrolled = old.querySelector<HTMLElement>('[data-where-offset]');
-    if (scrolled) scrolled.scrollTop = Number(scrolled.dataset.whereOffset);
+    const scrolled = old.querySelector<HTMLElement>('[data-list-offset]');
+    if (scrolled) scrolled.scrollTop = Number(scrolled.dataset.listOffset);
     return [{ part, wrapper, old }];
   });
   const clear = () => {
@@ -398,7 +597,8 @@ export function wipePage(c: TE, before: HTMLElement[] = [], keepTitle = false) {
   };
   const animations = [...c.top.children, ...c.lower.children].flatMap(element => {
     const box = element.getBoundingClientRect();
-    if (!box.height || element === fixedTitle) return [];
+    if (!box.height || element === fixedTitle || turningRows && element.matches('.te-row-rail, .te-column-labels, .te-usage-labels, .te-where-labels')) return [];
+    if (turningRows) return [element.animate([{ opacity: 0 }, { opacity: 1 }], { duration: rowTurn, easing: 'ease-out' })];
     // Each piece uncovers while the wipe line crosses it, so together they read as one sweep over the screen.
     const { from, to, first, last } = crossing(box);
     return [element.animate(fade ? [{ opacity: 0 }, { opacity: 1 }] : [
@@ -410,6 +610,11 @@ export function wipePage(c: TE, before: HTMLElement[] = [], keepTitle = false) {
   });
   // The glass is clear during the wipe, so the old page must leave above the same line: the two pages never show at one place.
   for (const { old } of ghosts) {
+    if (turningRows) {
+      old.querySelectorAll('.te-row-rail, .te-column-labels, .te-snapshot-usage-labels, .te-where-labels').forEach(node => node.remove());
+      animations.push(old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: rowTurn, easing: 'ease-out', fill: 'forwards' }));
+      continue;
+    }
     const { from, to, first, last } = crossing(old.getBoundingClientRect());
     animations.push(old.animate([[0, first], [from, first], [to, last], [1, last]].map(([offset, gone]) =>
       ({ clipPath: `inset(${gone}% -30px 0 -30px)`, offset })),
