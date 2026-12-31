@@ -855,8 +855,7 @@ const fallbackCounts = (fb, x) => !!fb && fb.until != null && fb.now < fb.until 
 // explicit lift) clears an ISSUES. GLM-only sequences keep "latest wins".
 
 // Only the configured trusted account's issue comments can supply design evidence.
-export function designVerdict(items, head) {
-  let pass = false;
+export function* designReviews(items) {
   for (const x of items) {
     if (x.kind !== "comment" || !isTrusted(x.user)) continue;
     const body = lines(x.body);
@@ -865,10 +864,16 @@ export function designVerdict(items, head) {
     const markers = body.filter((line) => line.trimStart().startsWith("DESIGN:"));
     const evidence = body.filter((line) => line.trimStart().startsWith("EVIDENCE:"));
     const verdict = markers.length === 1 && /^DESIGN: (pass|fail) @ ([0-9a-f]{40})$/.exec(markers[0]);
-    // A verdict that clearly names another head says nothing about this one, however it is filled in.
-    if (verdict && verdict[2] !== head) continue;
-    if (!verdict || evidence.length !== 1 || !/^EVIDENCE: \S.*$/.test(evidence[0])) return "ambiguous";
-    if (verdict[1] === "fail") return "fail";
+    const valid = verdict && evidence.length === 1 && /^EVIDENCE: \S.*$/.test(evidence[0]);
+    yield { head: verdict?.[2], decision: valid ? verdict[1] : "ambiguous", body, at: x.at };
+  }
+}
+
+export function designVerdict(items, head) {
+  let pass = false;
+  for (const review of designReviews(items)) {
+    if (review.head && review.head !== head) continue;
+    if (review.decision !== "pass") return review.decision;
     pass = true;
   }
   return pass ? "pass" : "missing";
