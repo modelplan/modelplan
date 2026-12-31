@@ -216,6 +216,24 @@ test("the 2404 Settings pages run from the head's harness and require their pict
   assert.deepEqual(pages.outputs, [...settings, ...connectionPictures, ...retry, ...nativeAnswers]);
 });
 
+test("#4409 registers the empty Deck, Where and the setup tooltip", () => {
+  const scenes = [
+    ["4409-te-deck-no-tool", ["deck-no-tool"]],
+    ["4409-te-where-no-project", ["where-no-project"]],
+    ["4409-te-setup-menu-tip", []],
+  ];
+  for (const [id, stems] of scenes) {
+    const result = plan("Design-captures: " + id, registry);
+    assert.equal(result.error, undefined);
+    const [scene] = result.scenarios;
+    const source = scene.harnessFiles.map(file => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")).join("\n");
+    assert.ok(source.includes(`func ${scene.filter.split("/")[1]}()`), id);
+    const pictures = stems.flatMap(stem => ["silver", "black"].flatMap(finish =>
+      ["en-US", "zh-CN"].map(locale => `${stem}-${finish}-${locale}.png`)));
+    assert.deepEqual(scene.outputs, stems.length ? ["manifest.json", ...pictures] : ["status-tooltip-zh-CN.png"]);
+  }
+});
+
 test("Where captures unassigned rows in both finishes and languages", () => {
   const p = plan("Design-captures: te-where-unassigned", registry);
   assert.equal(p.error, undefined);
@@ -1056,7 +1074,7 @@ test("the first-run scenario runs the pull request's capture from its harness an
   assert.deepEqual(scenario.harnessFiles, [file]);
   const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
   assert.ok(harness.includes(`func ${scenario.filter.split("/")[1]}()`));
-  const pictures = ["list", "consent", "none", "failed"].flatMap((state) => ["silver", "black"].flatMap((finish) =>
+  const pictures = ["list", "consent", "none", "failed", "looking", "keychain", "default", "not-saved", "allowed", "sources"].flatMap((state) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `first-run-${state}-${finish}-${locale}.png`)));
   assert.deepEqual([...scenario.outputs].sort(), [...pictures, "manifest.json"].sort());
 });
