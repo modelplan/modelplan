@@ -14,7 +14,7 @@ import XCTest
 @testable import ModelPlanCockpitWeb
 
 @MainActor
-private final class EdgeCaptureUpdater: AppUpdateServing {
+final class EdgeCaptureUpdater: AppUpdateServing {
     var onStateChange: ((SettingsUpdateState, AppUpdateOffer?) -> Void)?
     var lastUpdateCheckDate: Date?
     func start(automaticChecks: Bool, channel: UpdateChannel) {}
@@ -22,13 +22,24 @@ private final class EdgeCaptureUpdater: AppUpdateServing {
     func checkNow() {}
 }
 
-/// Pictures and Deck states that another scenario's file adds to a run of `edgeCaptures`.
-@MainActor struct EdgeAddedScenario {
-    /// Deck states by area name, each over the engine rows given for it.
-    let states: [(area: String, rows: WireRowsSnapshot)]
-    /// The pictures that are no Deck page, drawn once per finish and language: capture, suffix, locale, dark.
-    let windows: @MainActor (HostedDesignCapture, String, String, Bool) async throws -> Void
+/// What a scene that only names Deck states says in its file in design-captures.d/.
+private struct EdgeStateList: Decodable {
+    let states: [String]
+    /// Both languages when the file says nothing.
+    let locales: [String]?
 }
+
+/// What the steps of a Deck state in a file of its own work with: the engine rows that the Deck shows, a press of a
+/// hull part, a wait on the page and a picture of the Deck.
+@MainActor struct EdgeDeckPage {
+    let rows: WireRowsSnapshot
+    let press: @MainActor (String) async throws -> Void
+    let waitDOM: @MainActor (String) async throws -> Void
+    let image: @MainActor (String) async throws -> [String: Any]
+}
+
+/// The steps of one Deck state that a file of its own brings to `edgeDeck`: the pictures it returns.
+typealias EdgeDeckSteps = @MainActor (EdgeDeckPage) async throws -> [[String: Any]]
 
 /// The tool names of the Deck fixture (`deckTools` in te-edge-fixture.mjs).
 private struct EdgeDeckTools: Decodable {
@@ -78,69 +89,28 @@ switch (state) {
 """
 
 extension G1SettingsJourneys {
-    func testHostedDesignCapture2487Where() async throws { try await edgeCaptures("where") }
-    func testHostedDesignCaptureWhereUnassigned() async throws { try await edgeCaptures("where-unassigned") }
-    func testHostedDesignCapture2487Usage() async throws { try await edgeCaptures("usage") }
-    func testHostedDesignCapture3720UsageAll() async throws { try await edgeCaptures("usage-all-no-total") }
-    func testHostedDesignCapture2487Settings() async throws { try await edgeCaptures("settings") }
-    func testHostedDesignCapture2487Alerts() async throws { try await edgeCaptures("alerts") }
-    func testHostedDesignCapture4210Alerts() async throws { try await edgeCaptures("half-read") }
-    func testHostedDesignCapture2487Deck() async throws { try await edgeCaptures("deck") }
-    func testHostedDesignCapture4207Range() async throws { try await edgeCaptures("range") }
-    func testHostedDesignCapture3857MonthStrip() async throws { try await edgeCaptures("month-strip") }
-    func testHostedDesignCapture4319ModelKeys() async throws { try await edgeCaptures("model-keys") }
-    #if MODELPLAN_DATE_RESET_GLANCE
-    func testHostedDesignCapture4196GlanceDateReset() throws {
-        let capture = try XCTUnwrap(try HostedDesignCapture())
-        var images: [[String: Any]] = []
-        for (finish, dark) in [("silver", false), ("black", true)] {
-            for locale in ["en-US", "zh-CN"] {
-                let name = "glance-date-reset-today-\(finish)-\(locale)"
-                let png = try TEGlanceFaceTests.capturePNG("glance_date_reset_today", chinese: locale == "zh-CN", dark: dark)
-                let file = name + ".png"
-                try png.write(to: capture.output.appendingPathComponent(file), options: .atomic)
-                images.append(["scenarioID": name, "headSHA": capture.headSHA, "locale": locale,
-                    "teFinish": finish, "displayScale": 2, "runAttempt": capture.attempt,
-                    "sha256": [file: SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()]])
+    /// The scenes that only name Deck states. The output directory has the scene's id, and the scene's file in
+    /// design-captures.d/ lists the states, so a new scene of known states needs no Swift. A scene with steps of its
+    /// own has its test in a file of its own (docs/design-captures.md, "Adding a scenario").
+    func testHostedDesignCaptureStates() async throws {
+        let scene = try XCTUnwrap(try HostedDesignCapture()).output.lastPathComponent
+        let file = CommunityCockpitEntryTests.repoRoot()
+            .appendingPathComponent("desktop/native/tools/ci/design-captures.d/\(scene).json")
+        let list = try JSONDecoder().decode(EdgeStateList.self, from: Data(contentsOf: file))
+        XCTAssertFalse(list.states.isEmpty, "\(scene) names no Deck state")
+        try await edgeCaptures(scene, locales: list.locales ?? ["en-US", "zh-CN"]) { capture, suffix, locale, dark in
+            var images: [[String: Any]] = []
+            for state in list.states {
+                images += try await edgeDeck(capture, area: state, suffix: suffix, locale: locale, dark: dark)
             }
+            return images
         }
-        try capture.writeManifest([
-            "subjectPR": try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_PR"].flatMap(Int.init)),
-            "headSHA": capture.headSHA,
-            "harnessSHA": try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA"]),
-            "runAttempt": capture.attempt, "area": "glance-date-reset", "captures": images
-        ])
     }
-    #endif
 
-    func testHostedDesignCapture4142DateReset() async throws {
-        continueAfterFailure = true
-        try await edgeCaptures("date-reset")
-    }
-    func testHostedDesignCapture2487DeckWaiting() async throws { try await edgeCaptures("deck-waiting") }
-    /// #2083: the light of the Deck away from its opening place. English only: the words are not the subject.
-    func testHostedDesignCapture2083DeckLight() async throws { try await edgeCaptures("deck-light") }
-
-    func testHostedDesignCapture2400QuotaCounts() async throws { try await edgeCaptures("quota-counts") }
-    func testHostedDesignCapture2400LocalCounts() async throws { try await edgeCaptures("local-counts") }
-    func testHostedDesignCapture2400MixedCounts() async throws { try await edgeCaptures("mixed-counts") }
-    func testHostedDesignCapture3635UnsubscribedCounts() async throws { try await edgeCaptures("unsubscribed-counts") }
-
-    func testHostedDesignCapture3576() async throws { try await edgeCaptures("quota-status") }
-    func testHostedDesignCapture3229() async throws { try await edgeCaptures("quota-counted-used") }
-    func testHostedDesignCapture3582() async throws { try await edgeCaptures("quota-rows") }
-    func testHostedDesignCaptureQuotaPaygSpend() async throws { try await edgeCaptures("quota-payg") }
-    func testHostedDesignCapture3691() async throws { try await edgeCaptures("no-usage-source") }
-    func testHostedDesignCapture3775UsageShare() async throws { try await edgeCaptures("usage-share") }
-    func testHostedDesignCapture3593() async throws { try await edgeCaptures("kiro-format") }
-    func testHostedDesignCapture3593Kept() async throws { try await edgeCaptures("kiro-kept") }
-    func testHostedDesignCapture3028() async throws { try await edgeCaptures("mcp") }
-    func testHostedDesignCapture3313() async throws { try await edgeCaptures("cause-words") }
-    func testHostedDesignCaptureModels2525() async throws { try await edgeCaptures("models-nine") }
-    func testHostedDesignCaptureModels3987() async throws { try await edgeCaptures("models-off-dock") }
-
-    /// `added` is what a scenario with a file of its own brings, so that this file names none of its helpers.
-    func edgeCaptures(_ area: String, added: EdgeAddedScenario? = nil) async throws {
+    /// Both finishes and each language, then one manifest over the pictures. `pictures` draws one finish and language,
+    /// from the capture, suffix, locale and dark, and returns what the manifest holds about them.
+    func edgeCaptures(_ area: String, locales: [String] = ["en-US", "zh-CN"],
+                      pictures: @MainActor (HostedDesignCapture, String, String, Bool) async throws -> [[String: Any]]) async throws {
         let capture = try XCTUnwrap(try HostedDesignCapture())
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
@@ -149,111 +119,8 @@ extension G1SettingsJourneys {
         var images: [[String: Any]] = []
         for (finish, dark) in [("silver", false), ("black", true)] {
             app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-            let locales = area == "no-usage-source" ? ["zh-CN"] : area == "deck-light" ? ["en-US"] : ["en-US", "zh-CN"]
             for locale in locales {
-                let suffix = "\(finish)-\(locale)"
-                if area == "half-read" {
-                    // Give each picture its own Deck. A missing detail in one must not
-                    // prevent the other finishes, languages or the closed list from being saved.
-                    let pictures = locale == "en-US" ? ["alerts-half-read", "deck-half-read"] : ["alerts-half-read"]
-                    for name in pictures {
-                        do {
-                            images += try await edgeDeck(capture, area: name, suffix: suffix, locale: locale, dark: dark)
-                        } catch {
-                            XCTFail("\(name)-\(suffix).png: \(error)")
-                        }
-                    }
-                } else if area == "usage-all-no-total" {
-                    for variant in ["usage-all-today", "usage-all-7d-record-inside-range", "usage-all-30d-record-before-range"] {
-                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
-                    }
-                } else if area == "date-reset" {
-                    for variant in ["date-reset-today", "date-reset-today-30d", "date-reset-confirmed-today"] {
-                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
-                    }
-                } else if area == "month-strip" {
-                    for variant in ["30d-overage-paid", "30d-overage-off", "30d-hard-stop-then-paid", "30d-announced-monthly"] {
-                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
-                    }
-                } else if area == "model-keys" {
-                    for variant in ["keys-history", "keys-no-history-all", "keys-no-history-one"] {
-                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
-                    }
-                } else if area == "quota-status" {
-                    for variant in ["quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets"] {
-                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
-                    }
-                } else if area == "quota-payg" {
-                    for variant in ["quota-payg-alone", "quota-payg-shared"] {
-                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
-                    }
-                } else if area == "quota-rows" {
-                    for variant in ["rows-top", "rows-long-plan", "rows-old", "rows-failed", "rows-reading"] {
-                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
-                    }
-                } else if area == "usage-share" {
-                    for variant in ["share-no-record", "share-local-count", "share-unassigned"] {
-                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
-                    }
-                } else if area == "kiro-format" {
-                    let states = try [("none", causeRows("schema_changed", kept: false)),
-                                      ("old", causeRows("schema_changed", kept: true))]
-                    try await SettingsWindowCaptureTests(selector: NSSelectorFromString("testCaptureSettingsWindowWhenRequested"))
-                        .drawKiroSettings(states, tool: try DesignCapture3051.providerID(for: "schema_changed"),
-                                          into: capture.output, dark: dark, locale: locale)
-                    try await captureManager(capture: capture, suffix: suffix, locale: locale, dark: dark)
-                    for variant in ["kiro-format-update", "kiro-format-no-updater"] {
-                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
-                    }
-                } else if area == "kiro-kept" {
-                    for variant in ["kiro-kept", "kiro-kept-no-updater", "parse-kept", "parse-kept-no-updater", "retired-kept", "option-rejected-kept"] {
-                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
-                    }
-                } else if area == "cause-words" {
-                    try await DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates")).drawCauseCards(into: capture.output, dark: dark, locale: locale)
-                    #if MODELPLAN_CAUSE_GLANCE
-                    try TEGlanceFaceTests.drawSavedKeyScenes(into: capture.output, dark: dark, locale: locale)
-                    #endif
-                    for variant in ["unread-retired", "unread-retired-kept", "unread-keychain", "unread-network"] {
-                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
-                    }
-                } else if let added {
-                    try await added.windows(capture, suffix, locale, dark)
-                    for state in added.states {
-                        images += try await edgeDeck(capture, area: state.area, suffix: suffix, locale: locale, dark: dark, given: state.rows)
-                    }
-                } else if area == "mcp" {
-                    for variant in ["all-fresh-3", "all-fresh-1000", "all-kept-3", "all-kept-1000",
-                                    "single-3", "single-0", "single-1000", "single-percentage", "single-window-kept"] {
-                        images += try await edgeDeck(capture, area: "mcp-" + variant, suffix: suffix, locale: locale, dark: dark)
-                    }
-                } else if area == "settings" {
-                    images += try await manualSettings(capture, suffix: suffix, locale: locale, dark: dark)
-                } else {
-                    images += try await edgeDeck(capture, area: area, suffix: suffix, locale: locale, dark: dark)
-                    #if MODELPLAN_COUNTED_USED_GLANCE
-                    if area == "quota-counted-used" {
-                        for size in ["four", "eight"] {
-                            let name = "quota-counted-used-glance-\(size)-\(suffix)"
-                            let png = try TEGlanceFaceTests.countedUsedPNG(size, chinese: locale == "zh-CN", dark: dark)
-                            let file = name + ".png"
-                            try png.write(to: capture.output.appendingPathComponent(file), options: .atomic)
-                            images.append([
-                                "scenarioID": name, "headSHA": capture.headSHA, "locale": locale,
-                                "teFinish": finish, "displayScale": 2, "runAttempt": capture.attempt,
-                                "sha256": [file: SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()]
-                            ])
-                        }
-                    }
-                    #endif
-                }
-                // #3293: each state of records that match no account has its own app, so that the Deck's keys match its rows.
-                let unconfirmed = ["usage": ["usage-unconfirmed-mixed", "usage-unconfirmed-only", "usage-unconfirmed-all"],
-                                   "where": ["where-unconfirmed-only", "where-unconfirmed-mixed",
-                                             "where-unconfirmed-full-sessions", "where-unconfirmed-full-records"]]
-                for variant in unconfirmed[area] ?? [] {
-                    images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
-                }
+                images += try await pictures(capture, "\(finish)-\(locale)", locale, dark)
             }
         }
         try capture.writeManifest([
@@ -262,60 +129,6 @@ extension G1SettingsJourneys {
             "harnessSHA": try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA"]),
             "runAttempt": capture.attempt, "area": area, "captures": images
         ])
-    }
-
-    /// The Subscriptions window over the first row of `rows`, for a scenario with a file of its own.
-    func captureManagerRow(_ capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool,
-                           rows: WireRowsSnapshot, named name: String) async throws {
-        try await captureManager(capture: capture, suffix: suffix, locale: locale, dark: dark, state: (rows, name))
-    }
-
-    private func manualSettings(_ capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
-        let updater = EdgeCaptureUpdater()
-        let app = try await entry(locale: locale, discoveredMembers: 3, updateService: updater,
-                                  automaticUpdates: false, captureSkin: dark ? .teBlack : .teSilver)
-        let editor = app.settingsHost.application.editor
-        let language: SettingsLanguage = locale == "zh-CN" ? .chinese : .english
-        try await editor.commit(SettingsB21Edit.language(language))
-        try await editor.commit(TESurfaceEdit.appearance(dark ? .night : .day))
-        app.settingsHost.opensNewWindow = true
-        defer { app.settingsHost.suspend() }
-        await app.settingsHost.present(paneID: "about", origin: .userInitiated)
-        let window = try XCTUnwrap(app.settingsHost.window)
-        let about = try XCTUnwrap(window.contentView as? TEWindowFrame)
-        XCTAssertEqual(about.selectedSection, "section-about")
-        XCTAssertEqual(about.finish, dark ? .black : .silver)
-        window.center()
-        let today = try XCTUnwrap(Calendar.current.date(bySettingHour: 10, minute: 12, second: 0, of: Date()))
-        var images: [[String: Any]] = []
-        let states: [SettingsUpdateState] = [.current, .failed]
-        for state in states {
-            updater.lastUpdateCheckDate = today
-            updater.onStateChange?(state, nil)
-            let result = state == .current ? SettingsText("Up to date", "已是最新") : SettingsText("Could not check for updates", "没能检查更新")
-            let note = result.value(language) + " · " + editor.context.updateCheckDateText(language: language, automatic: false)
-            let content = try XCTUnwrap(window.contentView)
-            content.layoutSubtreeIfNeeded()
-            XCTAssertTrue(flatten(content).compactMap { $0 as? NSTextField }.contains { $0.stringValue == note }, note)
-            let scenario = "about-automatic-off-\(state.rawValue)-\(suffix)"
-            images.append(try await capture.capture(window, scenario: scenario, locale: locale, scale: 2))
-        }
-        await app.settingsHost.present(paneID: "diagnostics", origin: .userInitiated)
-        let diagnostics = try XCTUnwrap(app.settingsHost.window)
-        let frame = try XCTUnwrap(diagnostics.contentView as? TEWindowFrame)
-        XCTAssertEqual(frame.selectedSection, "section-diag")
-        diagnostics.center()
-        for (name, count) in [("diagnostics-deck-refresh-all", 3), ("diagnostics-single-refresh", 1)] {
-            let result = SettingsText("Refresh started: \(count)", "开始刷新 \(count) 项")
-            var context = editor.context
-            context.refreshHistory = [.init(at: today, result: result)]
-            editor.update(context: context)
-            frame.layoutSubtreeIfNeeded()
-            let labels = flatten(frame).compactMap { $0.accessibilityLabel() }
-            XCTAssertEqual(labels.filter { $0.contains(result.value(language)) }.count, 1)
-            images.append(try await capture.capture(diagnostics, scenario: "\(name)-\(suffix)", locale: locale, scale: 2))
-        }
-        return images
     }
 
     private func edgeOutput(_ arguments: [String]) throws -> Data {
@@ -528,7 +341,7 @@ extension G1SettingsJourneys {
         return result
     }
 
-    private func causeRows(_ code: String, kept: Bool) throws -> WireRowsSnapshot {
+    func causeRows(_ code: String, kept: Bool) throws -> WireRowsSnapshot {
         let snapshot = try DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates"))
             .failureRows(code, kept: kept)
         let row = try XCTUnwrap(snapshot.projection.rows.first)
@@ -693,9 +506,10 @@ extension G1SettingsJourneys {
         return result
     }
 
-    /// Also the Deck pictures of DesignCapture3621.swift, which stages this file beside its own.
+    /// The Deck of one state, also for a scene with a file of its own, which stages this file beside it. `given` are
+    /// the engine rows of the state, and `steps` what such a file does on the Deck in place of a case below.
     func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool,
-                  given: WireRowsSnapshot? = nil) async throws -> [[String: Any]] {
+                  given: WireRowsSnapshot? = nil, steps: EdgeDeckSteps? = nil) async throws -> [[String: Any]] {
         let dateReset = area.hasPrefix("date-reset-")
         let now = dateReset ? try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 10))) : Date()
         // The fixture uses the ISO date. Local noon keeps its counted day stable across midnight.
@@ -834,6 +648,10 @@ extension G1SettingsJourneys {
         }
         /// Waits for one state of the count-only fixtures (`edgeCountsShown`).
         func waitCounts(_ state: String) async throws { try await edgeWaitCounts(state, in: web) }
+        if let steps {
+            return try await steps(EdgeDeckPage(rows: rows, press: { try await press($0) },
+                                                waitDOM: { try await waitDOM($0) }, image: { try await image($0) }))
+        }
         var images: [[String: Any]] = []
         switch area {
         case "alerts-half-read", "deck-half-read":
@@ -1093,16 +911,6 @@ extension G1SettingsJourneys {
                 ? "!!document.querySelector('.te-lower p') && !document.querySelector('.te-lower [data-act=retry]')"
                 : "!!document.querySelector('[data-primary]')"
             try await waitDOM("!!document.querySelector('[data-role=te-screen] \(heading)') && \(control)")
-            images.append(try await image("deck-" + area))
-        case "unread-saved-key-kept", "unread-saved-key-no-reading", "unread-key-rejected-kimi-kept",
-             "unread-key-rejected-minimax-no-reading":
-            try await press("key-sub-1")
-            // The picture is of the engine's step for the refused key, so it waits for those words on the glass. A kept
-            // reading has its cause on the account.
-            let shown = try XCTUnwrap(rows.projection.rows.first)
-            let said = try XCTUnwrap(shown.accounts.first?.lastFailure?.nextStep ?? shown.nextStep?.text)
-            let step = String(decoding: try JSONEncoder().encode(locale == "en-US" ? said.en : said.zh), as: UTF8.self)
-            try await waitDOM("document.querySelector('[data-role=te-screen]')?.textContent.includes(\(step)) === true")
             images.append(try await image("deck-" + area))
         case let name where name.hasPrefix("mcp-"):
             if name.hasPrefix("mcp-single") {
@@ -1832,8 +1640,8 @@ extension G1SettingsJourneys {
 
     /// The Subscriptions window over a kept reading, with the row the focus opens: its status, button and whole sentence.
     /// The Kiro row of an outdated reading format, or with `state` the first row of the given snapshot under that name.
-    private func captureManager(capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool,
-                                state other: (rows: WireRowsSnapshot, name: String)? = nil) async throws {
+    func captureManager(capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool,
+                        state other: (rows: WireRowsSnapshot, name: String)? = nil) async throws {
         let rows = try other?.rows ?? causeRows("schema_changed", kept: true)
         let shown = try XCTUnwrap(rows.projection.rows.first)
         let code = other == nil ? "schema_changed" : shown.accounts.first?.lastFailure?.code.rawValue ?? ""

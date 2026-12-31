@@ -3,7 +3,10 @@
   "surfaces": [
     "desktop/native/ModelPlanCockpitWeb/Sources/"
   ],
-  "filter": "G1SettingsJourneys/testHostedDesignCaptureModels2525",
+  "filter": "G1SettingsJourneys/testHostedDesignCaptureStates",
+  "states": [
+    "models-nine"
+  ],
   "harnessFiles": [
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",

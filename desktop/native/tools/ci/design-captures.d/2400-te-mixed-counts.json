@@ -1,7 +1,10 @@
 {
   "id": "2400-te-mixed-counts",
   "surfaces": [],
-  "filter": "G1SettingsJourneys/testHostedDesignCapture2400MixedCounts",
+  "filter": "G1SettingsJourneys/testHostedDesignCaptureStates",
+  "states": [
+    "mixed-counts"
+  ],
   "harnessFiles": [
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",

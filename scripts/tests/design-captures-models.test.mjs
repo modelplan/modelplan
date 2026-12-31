@@ -41,8 +41,10 @@ test('Models capture registration covers both locales and the specified finishes
   const result = plan('Design-captures: 2525-te-models, 2487-te-deck-waiting, 3987-te-models-off-dock', registry);
   assert.equal(result.npm, true);
   const [models, waiting, hidden] = result.scenarios;
-  assert.equal(models.filter, 'G1SettingsJourneys/testHostedDesignCaptureModels2525');
-  assert.equal(hidden.filter, 'G1SettingsJourneys/testHostedDesignCaptureModels3987');
+  for (const [scene, state] of [[models, 'models-nine'], [hidden, 'models-off-dock']]) {
+    assert.equal(scene.filter, 'G1SettingsJourneys/testHostedDesignCaptureStates');
+    assert.deepEqual(scene.states, [state]);
+  }
   checkImages(models, states);
   checkImages(hidden, offDock);
   assert.equal(waiting.outputs.filter(name => name.startsWith('deck-waiting-models-')).length, 4);
@@ -50,8 +52,7 @@ test('Models capture registration covers both locales and the specified finishes
   // The Swift harness and registry come from the same head. Their image IDs must match.
   const harness = models.harnessFiles.map(file => readFileSync(new URL(file, root), 'utf8')).join('\n');
   assert.deepEqual(hidden.harnessFiles, models.harnessFiles);
-  assert.match(harness, /func testHostedDesignCaptureModels2525\(\)/);
-  assert.match(harness, /func testHostedDesignCaptureModels3987\(\).*edgeCaptures\("models-off-dock"\)/);
+  assert.match(harness, /func testHostedDesignCaptureStates\(\)/);
   const captured = [...harness.matchAll(/image\("deck-models-([\w-]+)"(?:, holdingComparison: true)?\)/g)].map(match => match[1]);
   assert.deepEqual(captured, [...states, ...offDock]);
 });

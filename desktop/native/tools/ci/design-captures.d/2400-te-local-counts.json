@@ -1,7 +1,10 @@
 {
   "id": "2400-te-local-counts",
   "surfaces": [],
-  "filter": "G1SettingsJourneys/testHostedDesignCapture2400LocalCounts",
+  "filter": "G1SettingsJourneys/testHostedDesignCaptureStates",
+  "states": [
+    "local-counts"
+  ],
   "harnessFiles": [
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",

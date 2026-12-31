@@ -1,7 +1,13 @@
 {
   "id": "2083-te-deck-light",
   "surfaces": [],
-  "filter": "G1SettingsJourneys/testHostedDesignCapture2083DeckLight",
+  "filter": "G1SettingsJourneys/testHostedDesignCaptureStates",
+  "states": [
+    "deck-light"
+  ],
+  "locales": [
+    "en-US"
+  ],
   "harnessFiles": [
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",

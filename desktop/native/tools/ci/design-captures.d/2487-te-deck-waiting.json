@@ -1,7 +1,10 @@
 {
   "id": "2487-te-deck-waiting",
   "surfaces": [],
-  "filter": "G1SettingsJourneys/testHostedDesignCapture2487DeckWaiting",
+  "filter": "G1SettingsJourneys/testHostedDesignCaptureStates",
+  "states": [
+    "deck-waiting"
+  ],
   "harnessFiles": [
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",

@@ -3,7 +3,14 @@
   "surfaces": [
     "desktop/native/ModelPlanCockpitWeb/Sources/"
   ],
-  "filter": "G1SettingsJourneys/testHostedDesignCapture2487Where",
+  "filter": "G1SettingsJourneys/testHostedDesignCaptureStates",
+  "states": [
+    "where",
+    "where-unconfirmed-only",
+    "where-unconfirmed-mixed",
+    "where-unconfirmed-full-sessions",
+    "where-unconfirmed-full-records"
+  ],
   "harnessFiles": [
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",

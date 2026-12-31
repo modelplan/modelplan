@@ -1,7 +1,10 @@
 {
   "id": "2400-te-quota-counts",
   "surfaces": [],
-  "filter": "G1SettingsJourneys/testHostedDesignCapture2400QuotaCounts",
+  "filter": "G1SettingsJourneys/testHostedDesignCaptureStates",
+  "states": [
+    "quota-counts"
+  ],
   "harnessFiles": [
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",

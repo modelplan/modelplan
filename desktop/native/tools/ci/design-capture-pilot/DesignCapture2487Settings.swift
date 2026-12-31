@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: MIT
+// #3687: the manual update results and the refresh counts of the TE Settings pages. Staged by the 2487-te-settings
+// scenario beside DesignCapture2487.swift, whose capture loop it uses.
+import AppKit
+import ModelPlanSettings
+import ModelPlanTEShell
+import XCTest
+@testable import ModelPlanAppIntegration
+
+extension G1SettingsJourneys {
+    func testHostedDesignCapture2487Settings() async throws {
+        try await edgeCaptures("settings") { capture, suffix, locale, dark in
+            try await manualSettings(capture, suffix: suffix, locale: locale, dark: dark)
+        }
+    }
+
+    private func manualSettings(_ capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
+        let updater = EdgeCaptureUpdater()
+        let app = try await entry(locale: locale, discoveredMembers: 3, updateService: updater,
+                                  automaticUpdates: false, captureSkin: dark ? .teBlack : .teSilver)
+        let editor = app.settingsHost.application.editor
+        let language: SettingsLanguage = locale == "zh-CN" ? .chinese : .english
+        try await editor.commit(SettingsB21Edit.language(language))
+        try await editor.commit(TESurfaceEdit.appearance(dark ? .night : .day))
+        app.settingsHost.opensNewWindow = true
+        defer { app.settingsHost.suspend() }
+        await app.settingsHost.present(paneID: "about", origin: .userInitiated)
+        let window = try XCTUnwrap(app.settingsHost.window)
+        let about = try XCTUnwrap(window.contentView as? TEWindowFrame)
+        XCTAssertEqual(about.selectedSection, "section-about")
+        XCTAssertEqual(about.finish, dark ? .black : .silver)
+        window.center()
+        let today = try XCTUnwrap(Calendar.current.date(bySettingHour: 10, minute: 12, second: 0, of: Date()))
+        var images: [[String: Any]] = []
+        let states: [SettingsUpdateState] = [.current, .failed]
+        for state in states {
+            updater.lastUpdateCheckDate = today
+            updater.onStateChange?(state, nil)
+            let result = state == .current ? SettingsText("Up to date", "已是最新") : SettingsText("Could not check for updates", "没能检查更新")
+            let note = result.value(language) + " · " + editor.context.updateCheckDateText(language: language, automatic: false)
+            let content = try XCTUnwrap(window.contentView)
+            content.layoutSubtreeIfNeeded()
+            XCTAssertTrue(flatten(content).compactMap { $0 as? NSTextField }.contains { $0.stringValue == note }, note)
+            let scenario = "about-automatic-off-\(state.rawValue)-\(suffix)"
+            images.append(try await capture.capture(window, scenario: scenario, locale: locale, scale: 2))
+        }
+        await app.settingsHost.present(paneID: "diagnostics", origin: .userInitiated)
+        let diagnostics = try XCTUnwrap(app.settingsHost.window)
+        let frame = try XCTUnwrap(diagnostics.contentView as? TEWindowFrame)
+        XCTAssertEqual(frame.selectedSection, "section-diag")
+        diagnostics.center()
+        for (name, count) in [("diagnostics-deck-refresh-all", 3), ("diagnostics-single-refresh", 1)] {
+            let result = SettingsText("Refresh started: \(count)", "开始刷新 \(count) 项")
+            var context = editor.context
+            context.refreshHistory = [.init(at: today, result: result)]
+            editor.update(context: context)
+            frame.layoutSubtreeIfNeeded()
+            let labels = flatten(frame).compactMap { $0.accessibilityLabel() }
+            XCTAssertEqual(labels.filter { $0.contains(result.value(language)) }.count, 1)
+            images.append(try await capture.capture(diagnostics, scenario: "\(name)-\(suffix)", locale: locale, scale: 2))
+        }
+        return images
+    }
+}

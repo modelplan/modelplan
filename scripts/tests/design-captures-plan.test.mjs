@@ -8,6 +8,15 @@ import { missingDeclaration, parseDeclaration, plan, readCaptures, registryProbl
 
 const registry = readCaptures();
 const sceneFiles = new URL("../../" + SCENE_DIR + "/", import.meta.url);
+// #4286: an area that only names Deck states lists them in its scene file, and this one test draws them.
+const LIST_FILTER = "G1SettingsJourneys/testHostedDesignCaptureStates";
+const sharedHarness = "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift";
+const harnessText = scenario => scenario.harnessFiles.map(file => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")).join("\n");
+
+function assertListed(scenario, states) {
+  assert.equal(scenario.filter, LIST_FILTER);
+  assert.deepEqual(scenario.states, states);
+}
 
 function scratchScenes(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "design-scenes-"));
@@ -60,12 +69,20 @@ test("two branches adding scenes for the same surface merge without conflict", t
   git("add", ".");
   git("commit", "-qm", "base");
   const base = git("rev-parse", "HEAD");
-  const surface = registry.surfaces.find(s => s.scenarios.includes(registry.default)).path;
-  for (const id of ["new-left", "new-right"]) {
+  const template = registry.scenarios["2487-te-deck"];
+  const surface = registry.surfaces.find(s => s.scenarios.includes("2487-te-deck")).path;
+  // One area of each kind (docs/design-captures.md): a list of Deck states, and steps in a file of its own.
+  const own = "DesignCaptureNewRight.swift";
+  const added = {
+    "new-left": { scene: { states: ["deck"] } },
+    "new-right": { file: own, scene: { filter: "G1SettingsJourneys/testHostedDesignCaptureNewRight", states: undefined,
+      harnessFiles: [...template.harnessFiles, path.posix.join(path.posix.dirname(sharedHarness), own)] } },
+  };
+  for (const [id, { scene, file }] of Object.entries(added)) {
     git("switch", "-qc", id, base);
-    const scene = { ...registry.scenarios[registry.default], id, surfaces: [surface] };
-    fs.writeFileSync(path.join(dir, id + ".json"), JSON.stringify(scene));
-    git("add", id + ".json");
+    fs.writeFileSync(path.join(dir, id + ".json"), JSON.stringify({ ...template, ...scene, id, surfaces: [surface] }));
+    if (file) fs.writeFileSync(path.join(dir, file), "extension G1SettingsJourneys {}\n");
+    git("add", ".");
     git("commit", "-qm", id);
   }
   const tree = git("merge-tree", "--write-tree", "new-left", "new-right");
@@ -74,6 +91,69 @@ test("two branches adding scenes for the same surface merge without conflict", t
   const offered = merged.surfaces.find(s => s.path === surface).scenarios;
   assert.ok(offered.includes("new-left") && offered.includes("new-right"));
   assert.deepEqual(plan("Design-captures: new-left, new-right", merged).scenarios.map(s => s.id), ["new-left", "new-right"]);
+  assert.deepEqual(merged.scenarios["new-left"].states, ["deck"]);
+  assert.ok(fs.existsSync(path.join(dir, own)));
+});
+
+// What the shared capture file branches on: the names in its `case` labels and its comparisons of an area, and its tests.
+function sharedBranches(text) {
+  const found = new Set();
+  const strings = clause => (clause.match(/"[^"\n]*"/g) ?? []).forEach(name => found.add(name.slice(1, -1)));
+  for (const [, labels] of text.matchAll(/\bcase\s+((?:"[^"\n]*"\s*,\s*)*"[^"\n]*")\s*:/g)) strings(labels);
+  for (const [clause] of text.matchAll(/\bcase let [^\n]*?where [^\n]*?:\s*$/gm)) strings(clause);
+  for (const [clause] of text.matchAll(/\b(?:area|name)(?:\s*[!=]=\s*|\.(?:hasPrefix|hasSuffix|contains)\()"[^"\n]*"/g)) strings(clause);
+  for (const [clause] of text.matchAll(/\[[^\]\n]*\]\.contains\(area\)/g)) strings(clause);
+  for (const [, test] of text.matchAll(/func (testHostedDesignCapture\w*)/g)) found.add(test);
+  return [...found];
+}
+
+// The names the file branched on when the lists moved out (#4286). A name may leave this list; none joins it.
+const BRANCHES = new Set(`-kept -no-updater -unconfirmed- 30d- 30d-announced-monthly 30d-hard-stop-then-paid 30d-overage-off 30d-overage-paid
+  after-remove alerts-half-read all-kept date-reset- date-reset-confirmed-today date-reset-today date-reset-today-30d
+  deck deck-half-read deck-light deck-waiting keys- keys-history keys-no-history-all keys-no-history-one kiro-
+  kiro-format-no-updater kiro-format-update kiro-kept kiro-kept-no-updater local-counts mcp- mcp-single mixed-counts
+  models-nine models-off-dock no-usage-source option-rejected-kept parse- parse-kept parse-kept-no-updater quota-all-
+  quota-all-failed quota-all-named-countdown quota-all-spare-resets quota-counted-used quota-counts quota-payg-
+  quota-payg-alone quota-payg-shared range retired-kept rows- rows-failed rows-long-plan rows-old rows-reading
+  rows-top share-local-count share-no-record share-unassigned testHostedDesignCaptureStates unconfirmed unread-
+  unread-keychain unread-network unread-retired unread-retired-kept unsubscribed-counts usage
+  usage-all-30d-record-before-range usage-all-7d-record-inside-range usage-all-today where where-unassigned
+  window-kept`.split(/\s+/));
+
+test("a new capture area adds no branch to the shared capture file (#4286)", () => {
+  const text = fs.readFileSync(new URL("../../" + sharedHarness, import.meta.url), "utf8");
+  const added = source => sharedBranches(source).filter(name => !BRANCHES.has(name));
+  assert.deepEqual(added(text), [], "a new area lists its states in its scene file, or has a test in a file of its own: docs/design-captures.md");
+  // The ways a branch was added before, each of which this finds.
+  for (const branch of ['} else if area == "new-area" {', 'if area.hasPrefix("new-area") {', 'if ["new-area"].contains(area) {',
+    'case "new-area", "new-area":', 'case let name where name.hasPrefix("new-area"):']) {
+    assert.deepEqual(added(`${text}\n        ${branch}\n`), ["new-area"], branch);
+  }
+  assert.deepEqual(added(`${text}\n    func testHostedDesignCaptureNewArea() {}\n`), ["testHostedDesignCaptureNewArea"]);
+});
+
+test("a scene that only names Deck states names states the capture file draws, and every language of its pictures (#4286)", () => {
+  const text = fs.readFileSync(new URL("../../" + sharedHarness, import.meta.url), "utf8");
+  // "alerts" is what the switch draws by default; a state of records that match no account has one case for all.
+  const drawn = state => state === "alerts" || state.startsWith("mcp-") && text.includes('name.hasPrefix("mcp-")')
+    || state.includes("-unconfirmed-") && text.includes('name.contains("-unconfirmed-")')
+    || new RegExp(`\\bcase\\s+(?:"[^"\\n]*"\\s*,\\s*)*"${state}"\\s*[,:]`).test(text);
+  let listed = 0;
+  for (const [id, scene] of Object.entries(registry.scenarios)) {
+    if (scene.filter !== LIST_FILTER) {
+      assert.equal(scene.states, undefined, `${id}: only ${LIST_FILTER} reads states`);
+      continue;
+    }
+    listed++;
+    assert.ok(scene.harnessFiles.includes(sharedHarness), id);
+    assert.ok(scene.states?.length, id);
+    for (const state of scene.states) assert.ok(drawn(state), `${id}: no case draws ${state}`);
+    const locales = scene.locales ?? ["en-US", "zh-CN"];
+    assert.deepEqual([...new Set(scene.outputs.filter(name => name.endsWith(".png"))
+      .map(name => /-(silver|black)-(en-US|zh-CN)\.png$/.exec(name).slice(1).join("-")))].sort(),
+    ["silver", "black"].flatMap(finish => locales.map(locale => `${finish}-${locale}`)).sort(), id);
+  }
+  assert.ok(listed, "no scene names its states: delete this test with the generic one");
 });
 
 test("the checked-in registry is well formed and names the existing harness files", () => {
@@ -82,6 +162,14 @@ test("the checked-in registry is well formed and names the existing harness file
   const root = new URL("../../", import.meta.url);
   for (const s of Object.values(registry.scenarios)) {
     for (const p of [...s.harnessFiles, ...(s.verifier ? [s.verifier] : [])]) assert.ok(fs.existsSync(new URL(p, root)), p);
+  }
+});
+
+test("every scene copies a file that declares the test its filter names (#4286)", () => {
+  for (const [id, scene] of Object.entries(registry.scenarios)) {
+    const [type, method] = scene.filter.split("/"), text = harnessText(scene);
+    assert.match(text, new RegExp(`func ${method}\\(`), id);
+    assert.match(text, new RegExp(`\\b(?:class|extension|struct) ${type}\\b`), id);
   }
 });
 
@@ -219,9 +307,8 @@ test("Where captures unassigned rows in both finishes and languages", () => {
   const p = plan("Design-captures: te-where-unassigned", registry);
   assert.equal(p.error, undefined);
   const [s] = p.scenarios;
-  assert.equal(s.filter, "G1SettingsJourneys/testHostedDesignCaptureWhereUnassigned");
-  const harness = s.harnessFiles.map(file => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")).join("\n");
-  assert.match(harness, /func testHostedDesignCaptureWhereUnassigned\(\).*edgeCaptures\("where-unassigned"\)/);
+  assertListed(s, ["where-unassigned"]);
+  const harness = harnessText(s);
   const body = harness.split('case "where-unassigned":')[1].split(/\n        (?:case|default)/)[0];
   assert.match(body, /press\("key-page-where"\)/);
   assert.match(body, /waitDOM\(.*length === 4/);
@@ -238,9 +325,11 @@ test("the count-only scenarios cover TE Quota, Usage, Where and Models, in both 
   const pages = [["deck-counts-quota-all", "deck-counts-quota-single"],
     ["deck-counts-usage", "deck-counts-where", "deck-counts-models-unsubscribed"]];
   p.scenarios.forEach((s, i) => {
-    const harness = s.harnessFiles.map((file) => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")).join("\n");
-    // The test runs one area, and that area's images are the registered ones.
-    const area = new RegExp(`func ${s.filter.split("/")[1]}\\(\\).*edgeCaptures\\("([\\w-]+)"\\)`).exec(harness)?.[1];
+    const harness = harnessText(s);
+    // The scene names one state, and that state's images are the registered ones.
+    assert.equal(s.filter, LIST_FILTER);
+    assert.equal(s.states.length, 1);
+    const [area] = s.states;
     const body = harness.split(`case "${area}":`)[1].split(/\n        (?:case|default)/)[0];
     const images = [...body.matchAll(/image\("([\w-]+)"\)/g)].map((m) => m[1]);
     assert.deepEqual(images, pages[i]);
@@ -255,8 +344,8 @@ test("the unsubscribed counts scenario captures exactly the fourteen Deck states
   assert.equal(p.error, undefined);
   assert.equal(p.npm, true);
   const [scenario] = p.scenarios;
-  const harness = scenario.harnessFiles.map(file => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")).join("\n");
-  assert.match(harness, new RegExp(`func ${scenario.filter.split("/")[1]}\\(\\).*edgeCaptures\\("unsubscribed-counts"\\)`));
+  const harness = harnessText(scenario);
+  assertListed(scenario, ["unsubscribed-counts"]);
   const body = harness.split('case "unsubscribed-counts":')[1].split("\n        default:")[0];
   const names = [
     "deck-unsubscribed-usage-today", "deck-unsubscribed-usage-stale-7d", "deck-unsubscribed-usage-stale-7d-alerts",
@@ -280,8 +369,8 @@ test("the mixed count scenario pictures Quota, Usage and Where from the mixed fi
   const p = plan("Design-captures: 2400-te-mixed-counts", registry);
   assert.equal(p.error, undefined);
   const [s] = p.scenarios;
-  const harness = s.harnessFiles.map((file) => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")).join("\n");
-  assert.match(harness, new RegExp(`func ${s.filter.split("/")[1]}\\(\\).*edgeCaptures\\("mixed-counts"\\)`));
+  const harness = harnessText(s);
+  assertListed(s, ["mixed-counts"]);
   assert.match(harness, /"mixed-counts": "local-counts-mixed"/);
   const body = harness.split('case "mixed-counts":')[1].split(/\n        (?:case|default)/)[0];
   const images = [...body.matchAll(/image\("([\w-]+)"\)/g)].map((m) => m[1]);
@@ -295,7 +384,8 @@ test("the Deck light scenario takes both finishes at the three far places, in on
   assert.equal(p.error, undefined);
   const [s] = p.scenarios;
   const harness = fs.readFileSync(new URL("../../desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift", import.meta.url), "utf8");
-  assert.match(harness, new RegExp(`func ${s.filter.split("/")[1]}\\(\\).*edgeCaptures\\("deck-light"\\)`));
+  assertListed(s, ["deck-light"]);
+  assert.deepEqual(s.locales, ["en-US"]);
   const places = [...harness.matchAll(/\("(deck-light-[\w-]+)", /g)].map((m) => m[1]);
   assert.deepEqual(places, ["deck-light-far-left", "deck-light-far-right", "deck-light-low"]);
   assert.deepEqual(s.outputs, ["manifest.json", "contact-sheet.html", ...["silver", "black"].flatMap((finish) => places.map((place) => `${place}-${finish}-en-US.png`))]);
@@ -606,7 +696,7 @@ function runStep(t, ids, override = {}, options = {}) {
 
 // swift test --filter is a regular expression: run 50859940687 (and 50851137178) also ran ...2487DeckWaiting for ...2487Deck.
 test("each scenario's filter selects its own test only", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
-  const names = Object.values(registry.scenarios).map((s) => `ModelPlanAppIntegrationTests.${s.filter}`);
+  const names = [...new Set(Object.values(registry.scenarios).map((s) => `ModelPlanAppIntegrationTests.${s.filter}`))];
   const { log } = runStep(t, "2487-te-deck", { swift: 'echo "ARGS $*" >> "$LOG"; exit 1' });
   const filter = / --filter (\S+)/.exec(log)[1];
   assert.deepEqual(names.filter((n) => new RegExp(filter).test(n)), [`ModelPlanAppIntegrationTests.${registry.scenarios["2487-te-deck"].filter}`]);
@@ -1065,7 +1155,7 @@ test("the review scenarios require every finish, language and widget size (#3660
 
 test("the Kiro manager sends a Settings language and keeps the capture locale for the picture (#3593)", () => {
   const harness = fs.readFileSync(new URL("../../desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift", import.meta.url), "utf8");
-  const manager = harness.slice(harness.indexOf("private func captureManager("), harness.indexOf("private func edgeLampsSettled("));
+  const manager = harness.slice(harness.indexOf("func captureManager("), harness.indexOf("private func edgeLampsSettled("));
   assert.match(manager, /"locale": SettingsLanguage\.resolve\(preferredLanguages: \[locale\]\)\.rawValue/);
   assert.match(manager, /scenario: "subscriptions-manager-kiro-format-" \+ suffix, locale: locale/);
 });
@@ -1247,10 +1337,7 @@ test("manual update results and refresh counts cover both finishes and languages
     ...pictures([...about, "diagnostics-deck-refresh-all", "diagnostics-single-refresh"])]);
   assert.ok(registry.surfaces.find((s) => s.path === "desktop/native/ModelPlanSettings/Sources/")
     .scenarios.includes("2487-te-settings"));
-  const harness = te.harnessFiles.find((file) => file.endsWith("/DesignCapture2487.swift"));
-  assert.ok(harness);
-  const source = fs.readFileSync(new URL("../../" + harness, import.meta.url), "utf8");
-  assert.ok(source.includes("func " + te.filter.split("/")[1] + "()"));
+  assert.ok(harnessText(te).includes("func " + te.filter.split("/")[1] + "()"));
   assert.equal(te.verifier, "desktop/native/tools/ci/design-capture-pilot/verify2487.py");
 });
 
@@ -1332,8 +1419,8 @@ test("#3720 captures Usage All without a total in three ranges, both finishes an
   assert.equal(p.npm, true);
   const [scenario] = p.scenarios;
   const harness = scenario.harnessFiles.map(file => fs.readFileSync(new URL("../../" + file, import.meta.url), "utf8")).join("\n");
-  assert.ok(harness.includes(`func ${scenario.filter.split("/")[1]}()`));
   const states = ["usage-all-today", "usage-all-7d-record-inside-range", "usage-all-30d-record-before-range"];
+  assertListed(scenario, states);
   for (const state of states) assert.ok(harness.includes(`"${state}"`));
   const pictures = states.flatMap(state => ["silver", "black"].flatMap(finish =>
     ["en-US", "zh-CN"].map(locale => `deck-${state}-${finish}-${locale}.png`)));
