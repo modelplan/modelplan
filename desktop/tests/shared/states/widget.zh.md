@@ -351,7 +351,7 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…". Card header: name up to 120 pt, "运行中" keeps its place at the right, the plan gets the rest and is cut first.
 - 出处：design v5; #4195
 - 引擎场景：normal
-- 代码与设计不同处：#3779 (#3816): The native card uses the shorter quota and time labels. [differs: native]
+- 代码与设计不同处：#3779 (#3816): The native card uses the shorter quota and time labels. #4195: the fallback omits the window. [differs: native]
 
 ## 30. card-all-windows
 
@@ -533,7 +533,7 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：design v5; #4195
 - 引擎场景：monthly_only
-- 代码与设计不同处：#3779 (#3816): The monthly headline uses the shorter reset wording. [differs: native]
+- 代码与设计不同处：#3779 (#3816): The monthly headline uses the shorter reset wording. #4195: the fallback omits the month. [differs: native]
 
 ## 45. card-announced-reset
 
