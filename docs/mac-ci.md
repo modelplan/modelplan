@@ -915,7 +915,7 @@ queue. The queue's full GUI leg and the nightly stay as they are.
 ## Pull request Mac job (#3032)
 
 A pull request head gets one hosted Mac job per comparison base, `mac-compile-pr.yml` (run title `mac pr #N @ <sha>`), with one checkout
-and one build. Branches of this repository only; a fork never reaches it. It runs on the `pull_request` event, so it
+and one build. A pull request that lands in `main` and that the head contains usually needs no second one (#4305, below). Branches of this repository only; a fork never reaches it. It runs on the `pull_request` event, so it
 runs the pull request's own definition, with no secret and no self-hosted runner. The scripts come from
 `main`. The capture registry, harness and verifier always come from the pull request's head (docs/design-captures.md).
 
@@ -1009,7 +1009,14 @@ pull request changes. A red one fails the job, and so blocks the merge. A hosted
 because that status comes right after the build, the success of the newest `mac / build` job of this pull request and
 head that did something. The build attempt records `main:<sha>` or `parent:<sha>` with the full comparison SHA in its
 `Mac comparison base` step. The adjacent merge step names the full head and live base SHAs. Both the planner and the gate require the comparison step to have succeeded for the current
-comparison. A missing or different record requires a new build. A later run that built nothing does not replace a failed one. A `mac-compile` success that the
+comparison. A missing or different record requires a new build, with one exception (#4305): when a pull request that the head
+contains lands, the merge base with `main` moves although the head does not. `macBaseCovers` in `scripts/mac-compile/base.mjs`,
+which the planner and the gate both ask, then still accepts a build recorded as `main:<sha>` if that commit is an ancestor
+of today's merge base, every file changed against today's base was also changed against the recorded one, and the package
+plan of the recorded base builds and tests at least what today's would. The last two are checked because the head can undo a
+change that landed, and because more than eight touched app integration test classes are only built. A `parent:` record, a base
+that is no ancestor and a comparison that Git cannot read are refused. The GUI classes and the captures are not compared: the
+classes are chosen against the live base and capped in time, and the main train runs all of them. A later run that built nothing does not replace a failed one. A `mac-compile` success that the
 owner compile Mac posted (`mac-compile.yml`) counts where no `mac / build` job exists for the head; it never clears a
 failed one.
 

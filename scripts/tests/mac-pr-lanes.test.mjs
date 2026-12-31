@@ -293,6 +293,7 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
       upper.body = labels.includes("pictures") ? "Design-captures: settings-general" : "Visual-change: none";
     }
     const sha = upper.head.sha;
+    if (stack?.landed) upper.base = main;
     if (stack && !stack.undeclared) {
       parent.stack = upper.stack = { number: 1 };
       membership = { id: 10, number: 1, open: true, base: main, pull_requests: [parent, upper] };
@@ -325,7 +326,7 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
         summary: error ? "" : readFileSync(summary, "utf8") };
     }
     const initial = await plan();
-    if (stack?.retarget || stack?.rewind || duplicate || ready) {
+    if (stack?.retarget || stack?.rewind || stack?.landed || duplicate || ready) {
       previous = { id: 10, path: ".github/workflows/mac-compile-pr.yml", head_sha: sha,
         head_repository: repo, display_title: `mac pr #3037 @ ${sha}`, base: /^base=(.*)$/m.exec(initial)[1],
         captures: /^captures=true$/m.test(initial),
@@ -335,6 +336,9 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
         env.EVENT = duplicate ? "workflow_dispatch" : "pull_request";
         upper.draft = Boolean(duplicate);
         asked.length = 0;
+      } else if (stack.landed) {
+        parent.merged_at = "2026-12-30T01:30:00Z";
+        git("update-ref", "refs/remotes/origin/main", parent.head.sha);
       } else if (stack.retarget) {
         parent.state = "closed";
         delete upper.stack;
@@ -421,6 +425,16 @@ test("#4215: a duplicate draft dispatch takes no Mac lane after a capture attemp
   assert.deepEqual(asked, []);
   assert.match(summary, /run 10 already did this job/);
   assert.doesNotMatch(summary, /made and kept/);
+});
+
+test("#4305: the plan starts no second Mac job when a pull request that the head contains lands", async () => {
+  const { initial, output, summary, asked } = await runPlan({ stack: { landed: true, undeclared: true }, lanes: [0, 0, 0, 0] });
+  const [first, now] = [initial, output].map((text) => /^base=main:(.*)$/m.exec(text)[1]);
+  assert.notEqual(first, now, "the merge base moved");
+  assert.match(initial, /^mac=true$/m);
+  assert.match(output, /^mac=false$/m);
+  assert.match(summary, /run 10 already did this job/);
+  assert.equal(asked.length, MAC_PR_LANES.length, "only the first plan read the lanes");
 });
 
 for (const change of ["retarget", "rewind"]) {

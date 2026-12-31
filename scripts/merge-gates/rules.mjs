@@ -279,10 +279,15 @@ export function macComparison(pr, base) {
 }
 // A workflow run can be retried after a retarget. Only the build attempt's own steps
 // identify which comparison it used. A missing, ambiguous or failed record proves nothing.
-export function macBuildMatchesBase(job, base) {
-  const records = (job.steps ?? []).filter((s) => s.name?.startsWith("Mac comparison base "));
-  return /^(main|parent):[0-9a-f]{40}$/.test(base) && records.length === 1 && records[0].conclusion === "success"
-    && records[0].name === `Mac comparison base ${base}`;
+// #4305: main's merge base also moves when a pull request that this head contains lands. covers(recorded, current) then
+// says whether the build still proves the head (macBaseCovers, mac-compile/base.mjs); only two bases on main are asked about.
+export function macBuildMatchesBase(job, base, covers = () => false) {
+  const step = "Mac comparison base ";
+  const records = (job.steps ?? []).filter((s) => s.name?.startsWith(step));
+  if (!/^(main|parent):[0-9a-f]{40}$/.test(base) || records.length !== 1 || records[0].conclusion !== "success") return false;
+  const recorded = records[0].name.slice(step.length);
+  if (recorded === base) return true;
+  return [recorded, base].every((b) => /^main:[0-9a-f]{40}$/.test(b)) && covers(recorded.slice(5), base.slice(5)) === true;
 }
 
 export const DECK_LIGHT_TESTS = "desktop/native/ModelPlanTEShell/Tests/ModelPlanTEShellTests/TEDeckLightTests.swift";
@@ -291,10 +296,10 @@ export const deckLightChanged = paths => paths.includes(DECK_LIGHT_TESTS)
 
 // #4129: the selected build must itself carry the hosted package result. A queued
 // job's labels alone can identify a hosted leg but cannot prove where it ran.
-export function deckLightProof({ run, job } = {}, { number, head, repo }, comparison) {
+export function deckLightProof({ run, job } = {}, { number, head, repo }, comparison, covers) {
   if (!run || !job || !macPrRunsOf([run], { number, head, repo }).length ||
       job.run_id !== run.id || job.head_sha !== head || !MAC_BUILD_JOB.test(job.name) ||
-      job.status !== "completed" || job.conclusion !== "success" || !macBuildMatchesBase(job, comparison)) return false;
+      job.status !== "completed" || job.conclusion !== "success" || !macBuildMatchesBase(job, comparison, covers)) return false;
   if (job.runner_group_name !== HOSTED_RUNNER_GROUP || !Array.isArray(job.labels) || !onHostedMac(job) ||
       !job.labels.every(label => /^macos-/i.test(label))) return false;
   if (job.runner_group_id != null && (!Number.isSafeInteger(job.runner_group_id) || job.runner_group_id < 0)) return false;
@@ -1558,7 +1563,7 @@ export function prPolicyRuns(runs, paths, { dataSync = false, base = "main", str
     || (strictVisual && run.path === VISUAL_WORKFLOW) || !Object.hasOwn(resultNames, run.path));
 }
 
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null, designMode = "shadow", filesComplete = true, claudeWait = null, reviews = [], macBuild = null, macBase }) {
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null, designMode = "shadow", filesComplete = true, claudeWait = null, reviews = [], macBuild = null, macBase, macBaseCovers }) {
   const head = pr.head.sha;
   const labelled = codexAutoReview && highRiskLabel(pr.labels);
   // A labelled mirror needs both reviews even where the connector would decide alone.
@@ -1746,10 +1751,10 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
     return res(PENDING, say(`waiting for mac-compile at this head${needsCompile(paths) || files.length >= FILE_LIST_LIMIT ? "" : " (Design-captures asks: re-run mac pr)"}`), extra);
   if (!dataSync && macBuild?.unreadable) return res(PENDING, say("the mac pr jobs cannot be read"), extra);
   if (built && built.status !== "completed") return res(PENDING, say("waiting for the mac build and tests at this head"), { ...extra, checksInProgress: true });
-  if (mac && built && !macBuildMatchesBase(built, macComparison(pr, macBase)))
+  if (mac && built && !macBuildMatchesBase(built, macComparison(pr, macBase), macBaseCovers))
     return res(PENDING, say("waiting for a mac pr build against the current comparison base; re-run mac pr"), extra);
   if (deckLightChanged(paths) && !deckLightProof(macBuild ?? {}, { number: pr.number, head, repo: pr.head.repo?.full_name },
-      macComparison(pr, macBase)))
+      macComparison(pr, macBase), macBaseCovers))
     return res(PENDING, say("waiting for hosted Deck light v1 package tests at this head and comparison; re-run mac pr"), extra);
   // A success posted by a "mac pr" run is its early one: without that run's build-and-test job it proves nothing yet.
   const early = (s) => s.context === COMPILE_CONTEXT && (s.macPr || runs.some((r) =>

@@ -9,6 +9,7 @@
 // Needs GITHUB_TOKEN (statuses: write to post) and GITHUB_REPOSITORY; the working directory is a clone
 // of the repository (blobless is enough; objects are fetched on demand).
 import { readFileSync, appendFileSync, writeFileSync, renameSync } from "node:fs";
+import { macBaseCovers } from "../mac-compile/base.mjs";
 import { activeCompileRuns, effectiveCompileStatuses } from "../mac-compile/result.mjs";
 import { client } from "./github.mjs";
 import { batchEvidence, canSkipPr } from "./pr-evidence-cache.mjs";
@@ -587,6 +588,13 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
     return proof;
   };
   const explicitCarry = trackProof(proveCarry);
+  // #4305: said in the log, because the status only says that a build is missing. An answer Git could not give is no evidence to keep.
+  const olderBase = (recorded, current) => {
+    const proof = macBaseCovers(cwd, recorded, current, head);
+    log({ pr: number, head, macBase: { recorded, current, ...proof } });
+    if (proof.unreadable) invalidateEvidence?.();
+    return proof.ok;
+  };
   // #3183: an admitted data mirror is compared with the published release at this exact head. Until it is proven, no evidence is
   // kept: the release is not among the recorded reads, so the next sweep has to look again.
   const sync = await readDataSyncEvidence(gh, pr);
@@ -595,7 +603,7 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
     log({ pr: number, head, mirror: sync.mirror });
     if (sync.mirror.state !== SUCCESS) invalidateEvidence?.();
   }
-  let result = evaluatePr({ designMode, codex, claudeWait: claudeSelected(env.AUTO_REVIEW_PROVIDER) ? claudeWait(comments, head) : null, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, reviews, macBuild, macBase, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync, glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null, admission });
+  let result = evaluatePr({ designMode, codex, claudeWait: claudeSelected(env.AUTO_REVIEW_PROVIDER) ? claudeWait(comments, head) : null, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, reviews, macBuild, macBase, macBaseCovers: olderBase, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync, glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null, admission });
   if (carryUnreadable) {
     invalidateEvidence?.();
     if (result.state !== FAILURE) result = { ...result, state: PENDING, why: "carry proof temporarily unavailable", carryUnreadable };

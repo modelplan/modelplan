@@ -3,13 +3,14 @@
 // Counterexamples against the merge gate's evaluatePr and the planner's doneBy.
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { macBaseCovers, planRows, rowsCover } from "../mac-compile/base.mjs";
 import { CAPTURES_DONE_STEP, CAPTURES_TRIED_STEP, comparisonBase, decide, doneBy, reused } from "../mac-compile/pr.mjs";
 import * as R from "../merge-gates/rules.mjs";
 
@@ -31,8 +32,8 @@ const build = (conclusion = "success", { base = mainBase, steps = [], ...over } 
   steps: [{ name: R.MAC_HEAD_CHECK_STEP, conclusion: "success" }, { name: `Mac comparison base ${base}`, conclusion: "success" },
     { name: "Build", conclusion: "success" }, verdictStep, ...steps], ...over,
 });
-const evaluate = ({ files = ["desktop/native/Package.swift"], runs = [ci, macRun(10)], statuses = [status(10)], reviews = [], macBuild = { job: build() }, body = "", listed, macBase = OLD, base = pr().base, head = H } = {}) =>
-  R.evaluatePr({ pr: pr({ body, base, head: { ...pr().head, sha: head } }), conf, runs, statuses, reviews, macBuild, macBase, verifiedEdge: () => false,
+const evaluate = ({ files = ["desktop/native/Package.swift"], runs = [ci, macRun(10)], statuses = [status(10)], reviews = [], macBuild = { job: build() }, body = "", listed, macBase = OLD, macBaseCovers: covers, base = pr().base, head = H } = {}) =>
+  R.evaluatePr({ pr: pr({ body, base, head: { ...pr().head, sha: head } }), conf, runs, statuses, reviews, macBuild, macBase, macBaseCovers: covers, verifiedEdge: () => false,
     admission: base.ref === "main" ? null : { state: R.SUCCESS, stack: { trunk: "main", members: [
       { number: 6, sha: OLD, base: "main" }, { number: 7, sha: H, base: base.ref, baseSha: base.sha },
     ] } },
@@ -516,4 +517,85 @@ test("B2: the action a refused run names turns the gate green", async () => {
   assert.equal((await gate("failure")).state, R.FAILURE);
   assert.equal(await start(11, "2"), 10, "B takes over the green build, no third Mac job");
   assert.equal((await gate("success")).state, R.SUCCESS);
+});
+
+// #4305: the planner and the gate, asked about one green build of `sha` recorded against `recorded`.
+async function bothAccept(cwd, recorded, current, sha) {
+  const covers = (was, now) => macBaseCovers(cwd, was, now, sha).ok;
+  const job = build("success", { base: recorded });
+  const run = macRun(10, { head_sha: sha, display_title: `mac pr #7 @ ${sha}` });
+  const gh = { get: async () => ({ workflow_runs: [run] }), all: async () => [job] };
+  const planner = await reused(gh, REPO, 7, sha, "99", false, "pull_request", "1", `main:${current}`, [], covers) === 10;
+  const gate = evaluate({ head: sha, runs: [{ ...ci, head_sha: sha }, run], macBuild: { run, job }, macBase: current, macBaseCovers: covers });
+  if (gate.state !== R.SUCCESS) assert.match(gate.why, /current comparison base/);
+  assert.equal(gate.state === R.SUCCESS, planner, "the planner and the gate agree");
+  return planner;
+}
+
+test("#4305: the build of #3891 still proves its head after #4266 landed", async () => {
+  const cwd = fileURLToPath(new URL("../..", import.meta.url));
+  const built = "765aee0eeedb6608d97023d4bcd854b10dd45d1c", landed = "4f0759ce23c0aec004f6a55cd09443a8b7084fe5";
+  const head = "6e64375f271887002e0150b0812695ec2cf1b9b3";
+  assert.equal(await bothAccept(cwd, `main:${built}`, landed, head), true);
+  assert.equal(await bothAccept(cwd, `parent:${built}`, landed, head), false, "a parent record");
+  assert.equal(await bothAccept(cwd, `main:${landed}`, built, head), false, "a base that is no ancestor");
+});
+
+test("#4305: a parent record, a base that is no ancestor and an unreadable comparison stay refused, and so does a build that left something out", async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "mac-base-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", ["-c", "user.name=test", "-c", "user.email=t@example.invalid",
+    "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" }).trim();
+  const commit = (files) => {
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(cwd, name)), { recursive: true });
+      writeFileSync(join(cwd, name), text);
+      git("add", name);
+    }
+    git("commit", "--allow-empty", "-qm", "step");
+    return git("rev-parse", "HEAD");
+  };
+  const app = "desktop/native/ModelPlanAppIntegration";
+  const suites = (name, count) => ({ [`${app}/Tests/T/${name}.swift`]: Array.from({ length: count }, (_, i) => `final class ${name}${i}Tests: XCTestCase {}\n`).join("") });
+  git("init", "-q");
+  const base = commit({ [`${app}/Package.swift`]: "", [`${app}/Sources/A.swift`]: "// a\n" });
+  git("update-ref", "refs/remotes/origin/main", base);
+  const landed = commit({ ...suites("Parent", 5), [`${app}/Sources/A.swift`]: "// b\n" });
+  const head = commit(suites("Own", 3));
+  assert.equal(await bothAccept(cwd, `main:${base}`, landed, head), true);
+  assert.equal(await bothAccept(cwd, `parent:${base}`, landed, head), false, "a parent record");
+  git("checkout", "-q", "--detach", base);
+  const beside = commit({ "docs/a.md": "" });
+  assert.equal(await bothAccept(cwd, `main:${beside}`, landed, head), false, "no ancestor");
+  assert.equal(await bothAccept(cwd, `main:${OLD}`, landed, head), false, "a commit Git cannot read");
+  assert.equal(macBaseCovers(cwd, OLD, landed, head).unreadable, true);
+  assert.equal(macBaseCovers(join(cwd, "missing"), base, landed, head).ok, false);
+
+  // The head puts a file back to what it was before the landed pull request: only today's list has it.
+  git("checkout", "-q", "--detach", landed);
+  const undone = commit({ [`${app}/Sources/A.swift`]: "// a\n" });
+  assert.match(macBaseCovers(cwd, base, landed, undone).why, /did not count .*A\.swift as changed/);
+  assert.equal(await bothAccept(cwd, `main:${base}`, landed, undone), false);
+
+  // Nine touched classes were only built; today's four are few enough to run.
+  git("checkout", "-q", "--detach", landed);
+  const many = commit(suites("Own", 4));
+  assert.match(macBaseCovers(cwd, base, landed, many).why, /left out a test/);
+  assert.equal(await bothAccept(cwd, `main:${base}`, landed, many), false);
+});
+
+test("#4305: a plan covers another only when it builds and tests at least as much", () => {
+  const row = (mode, filter = "", dir = "a", flags) => ({ dir, mode, filter, skip: "", ...(flags && { flags }) });
+  const covers = (older, today) => rowsCover([older], [today]);
+  assert.equal(covers(row("filter", "A|B"), row("filter", "B")), true);
+  assert.equal(covers(row("filter", "A"), row("filter", "A|B")), false);
+  assert.equal(covers(row("skip"), row("filter", "A")), true);
+  assert.equal(covers(row("filter", "A"), row("skip")), false);
+  assert.equal(covers(row("build-tests"), row("filter", "A")), false);
+  assert.equal(covers(row("filter", "A"), row("build-tests")), true);
+  assert.equal(covers(row("skip"), row("build-tests", "", "b")), false, "another package");
+  assert.equal(covers(row("skip"), row("build-tests", "", "a", "-DX")), false, "another configuration");
+  const files = ["desktop/native/P/Package.swift", "desktop/native/P/Tests/T/A.swift"];
+  assert.deepEqual(planRows({ changed: [files[1]], files, read: (f) => f.endsWith("A.swift") ? "class ATests: XCTestCase {}" : "", rocket: {} })
+    .map((r) => [r.dir, r.mode, r.filter]), [["desktop/native/P", "filter", "ATests"]]);
 });
