@@ -252,7 +252,7 @@ jobs:
           python-version: "3.12"
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.24"
+          go-version: "1.24.13"
       - name: Pin Xcode 26.6 (17F113)
         run: |
           python3 - <<'PY'
@@ -277,30 +277,19 @@ jobs:
           PY
       - name: Test release gates with synthetic values only
         run: python3 -m unittest discover -s desktop/native/tools/distribution -p 'test_*.py' -v
-      - name: Require the release candidate CLI tree to match its reviewed pin
-        if: ${{ !inputs.owner_test }}
-        run: python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --release-candidate
       - name: Fetch the approved prebuilt credential helper
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 desktop/native/tools/distribution/fetch_credential_artifact.py --output "$RUNNER_TEMP/credential-agent-input" --github-env "$GITHUB_ENV"
-      - name: Fetch CLI archives from the reviewed native consent pin
-        if: ${{ !inputs.owner_test }}
-        run: python3 desktop/native/tools/distribution/release.py fetch-cli --pin desktop/native/consent-cli-pin.json --output "$RUNNER_TEMP/cli-archives"
-      # The tools here are the accepted commit's own, and it may predate the owner source build (#3541): such a commit
-      # has no source_cli.py and is packaged with the reviewed consent pin release, as before.
-      - name: Build owner CLI archives from the accepted commit
-        if: ${{ inputs.owner_test }}
+      - name: Build CLI archives from the accepted commit
         env:
           SOURCE_COMMIT: ${{ needs.candidate.outputs.sha }}
+          OWNER_TEST: ${{ inputs.owner_test }}
         run: |
           set -euo pipefail
-          if [ -f desktop/native/tools/distribution/source_cli.py ]; then
-            python3 desktop/native/tools/distribution/source_cli.py --subject . --sha "$SOURCE_COMMIT" --out "$RUNNER_TEMP/cli-archives"
-          else
-            echo "::warning::$SOURCE_COMMIT predates the source CLI build: packaging the consent pin release"
-            python3 desktop/native/tools/distribution/release.py fetch-cli --pin desktop/native/consent-cli-pin.json --output "$RUNNER_TEMP/cli-archives"
-          fi
+          mode=--app
+          if [ "$OWNER_TEST" = true ]; then mode=; fi
+          python3 desktop/native/tools/distribution/source_cli.py --subject . --sha "$SOURCE_COMMIT" --out "$RUNNER_TEMP/cli-archives" ${mode:+"$mode"}
       - name: Build the Apple silicon release app (ad-hoc, signed later)
         env:
           MODELPLAN_EDITION: official
@@ -325,7 +314,7 @@ jobs:
           fi
       - name: Require the one-app name, identifier and official edition
         run: python3 desktop/native/tools/distribution/check_release_names.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --edition official
-      - name: Verify the bundled helper against the accepted source or release pin
+      - name: Verify the bundled helper against the accepted source
         env:
           SOURCE_COMMIT: ${{ needs.candidate.outputs.sha }}
           OWNER_TEST: ${{ inputs.owner_test }}
@@ -333,13 +322,9 @@ jobs:
           set -euo pipefail
           # The owner test parts carry the unverified consent identity (package-neutral.sh --owner-test-parts, as
           # desktop.yml's owner test build); the release package must carry the release identity.
-          if [ "$OWNER_TEST" = true ] && [ -f desktop/native/tools/distribution/source_cli.py ]; then
-            python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --source-sha "$SOURCE_COMMIT"
-          elif [ "$OWNER_TEST" = true ]; then
-            python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --pin desktop/native/consent-cli-pin.json
-          else
-            python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --pin desktop/native/consent-cli-pin.json --require-release-identity
-          fi
+          mode=--require-release-identity
+          if [ "$OWNER_TEST" = true ]; then mode=; fi
+          python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --source-sha "$SOURCE_COMMIT" ${mode:+"$mode"}
       - name: Reject known private SPI in the built release binary
         working-directory: cli
         run: go run ./internal/releaseguard/cmd --binary "$RUNNER_TEMP/release-build/ModelPlan.app/Contents/MacOS/ModelPlan"

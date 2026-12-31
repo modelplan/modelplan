@@ -184,9 +184,10 @@ def make_app(directory):
     manifest = {'schemaVersion': 1, 'sha256': sha(helper), 'bytes': helper.stat().st_size,
                 'inputSHA256': 'c' * 64, 'bundleIdentifier': 'ai.modelplan.credential-agent'}
     (contents / 'Resources/credential-agent.json').write_text(json.dumps(manifest, sort_keys=True) + '\n')
-    cli_version = json.loads((ROOT / devid.cli_pin.PIN).read_text())['version']
+    cli_version = devid.cli_pin.app_version(SOURCE)
     (contents / 'Info.plist').write_bytes(plistlib.dumps({
         'ModelPlanPublicSource': SOURCE, 'ModelPlanHelperVersion': cli_version,
+        'ModelPlanSourceHelperSHA256ByArchitecture': {'arm64': 'a' * 64, 'x86_64': 'b' * 64},
         'CFBundleIdentifier': 'ai.modelplan.app', 'CFBundleExecutable': 'ModelPlan', 'ModelPlanEdition': 'official',
         'CFBundleShortVersionString': '0.1.0', 'CFBundleVersion': '1', 'ModelPlanBundledHelperSHA256': sha(cli),
         'ModelPlanCockpitEntryEnabled': False}))
@@ -597,10 +598,10 @@ class Notarization(unittest.TestCase):
         self.assertEqual(receipt['bundleIdentifier'], 'ai.modelplan.app')
         self.assertEqual(receipt['architectures'], ['arm64'])
         self.assertEqual(receipt['sourceCommit'], SOURCE)
-        version = json.loads((ROOT / devid.cli_pin.PIN).read_text())['version']
-        self.assertEqual((receipt['cliOrigin'], receipt['cliVersion'], receipt['cliReleaseTag']),
-                         ('release', version, 'v' + version))
-        self.assertNotIn('cliSourceCommit', receipt)
+        self.assertEqual((receipt['cliOrigin'], receipt['cliVersion'], receipt['cliSourceCommit']),
+                         ('source', devid.cli_pin.app_version(SOURCE), SOURCE))
+        self.assertNotIn('cliReleaseTag', receipt)
+        self.assertEqual(receipt['cliSourceSHA256ByArchitecture'], {'arm64': 'a' * 64, 'x86_64': 'b' * 64})
         sums = (self.output / 'SHA256SUMS').read_text()
         self.assertIn('  ModelPlan-arm64.zip\n', sums)
         self.assertIn(sha(self.output / 'ModelPlan-arm64.zip'), sums)
@@ -872,6 +873,7 @@ class OwnerTestPackage(unittest.TestCase):
         info_path = self.app / 'Contents/Info.plist'
         info = plistlib.loads(info_path.read_bytes())
         del info['ModelPlanHelperVersion']
+        del info['ModelPlanSourceHelperSHA256ByArchitecture']
         info.update(ModelPlanOwnerTestBuild=True, ModelPlanCockpitEntryEnabled=True)
         info_path.write_bytes(plistlib.dumps(info))
         self.output = self.root / 'signed-artifact'
@@ -927,6 +929,7 @@ class OwnerTestPackage(unittest.TestCase):
         self.assertEqual((receipt['cliOrigin'], receipt['cliVersion'], receipt['cliSourceCommit']),
                          ('source', version + '+owner.' + SOURCE[:12], SOURCE))
         self.assertNotIn('cliReleaseTag', receipt)
+        self.assertNotIn('cliSourceSHA256ByArchitecture', receipt)
         publish = devid._load('publish', Path(__file__).with_name('update_publish.py'))
         # Even a receipt mistakenly marked as a candidate with the public archive name must be refused.
         receipt.update(updateCandidate=True, archive='ModelPlan-arm64.zip')
@@ -1148,7 +1151,7 @@ class WorkflowShape(unittest.TestCase):
                     continue
                 bodies.append((head, body))
         self.assertEqual(excluded, validation_steps)
-        self.assertEqual(len(bodies), 4, [b[0] for b in bodies])
+        self.assertEqual(len(bodies), 5, [b[0] for b in bodies])
         for owner, updater, channel in [(o, u, c) for o in ('true', 'false') for u in ('true', 'false') for c in ('beta', 'stable')]:
             for head, body in bodies:
                 script = '\n'.join(line[10:] for line in body.splitlines())
@@ -1164,8 +1167,10 @@ class WorkflowShape(unittest.TestCase):
                 self.assertEqual(len(calls), 1, (head, owner, calls))
                 call = calls[0]
                 if 'check_cli_pin_consistency' in call:
-                    self.assertEqual(f'--source-sha {SOURCE}' in call, owner == 'true', (head, owner, call))
+                    self.assertIn(f'--source-sha {SOURCE}', call)
                     self.assertEqual('--require-release-identity' in call, owner == 'false', (head, owner, call))
+                elif 'source_cli.py' in call:
+                    self.assertEqual('--app' in call, owner == 'false')
                 else:
                     self.assertEqual('--owner-test' in call, owner == 'true', (head, owner, call))
                     # D770: the beta channel release package (and only it) opens the cockpit entry, in packaging and signing.

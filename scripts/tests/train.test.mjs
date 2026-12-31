@@ -207,6 +207,31 @@ test("#1952: both shared Mac jobs report the first failed check and run all late
   }
 });
 
+test("#4449: a failed release input check stops every train leg", () => {
+  const { doc, error } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8"));
+  assert.ok(doc, error);
+  const plan = doc.jobs.plan;
+  const check = plan.steps.find(s => s.name === "Check release inputs before starting train legs");
+  assert.equal(check.if, undefined);
+  assert.equal(check["continue-on-error"], undefined);
+  assert.match(check.run, /source_cli.py --app --subject . --sha "\$GITHUB_SHA"/);
+  const result = spawnSync("bash", ["-c", 'python3() { echo "$1"; return 17; }\n' + check.run], {
+    env: { GITHUB_SHA: A, RUNNER_TEMP: "/tmp" }, encoding: "utf8",
+  });
+  assert.equal(result.status, 17, result.stderr);
+  assert.equal(result.stdout.trim(), "desktop/native/tools/distribution/source_cli.py");
+  for (const [name, job] of Object.entries(doc.jobs)) {
+    if (name === "plan" || name === "start-train-ok") continue;
+    if (name === "fallback") {
+      assert.equal(job.needs, "select-fallback");
+      assert.match(job.if, /needs\.select-fallback\.result == 'success'/);
+      continue;
+    }
+    assert.ok([job.needs].flat().includes("plan"), name);
+    if (job.if) assert.match(job.if, /needs\.plan\.result == 'success'/, name);
+  }
+});
+
 test("#2955: after train 51501671534 recorded the readings for #2540, the Mac jobs omit disk telemetry", () => {
   const { doc, error } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8"));
   assert.ok(doc, error);
@@ -265,25 +290,11 @@ test("#1952: shared Mac checks preserve the original workloads, evidence and exp
         .split("${{ github.run_attempt != 1")[0],
     },
   }));
-  // #3541: an owner test run builds its engine from the checkout. The shared action never serves an owner run, so these
-  // two commands are checked here by their exact text and condition; every other command is compared.
-  const cli = "python3 desktop/native/tools/distribution/";
-  const ownerOnly = new Map([
-    ["Build owner CLI archives from this commit",
-      cli + 'source_cli.py --subject . --sha "$GITHUB_SHA" --out "$RUNNER_TEMP/smoke-cli-archives"'],
-    ["Verify the owner helper against this commit",
-      cli + 'check_cli_pin_consistency.py --app "$RUNNER_TEMP/smoke-neutral-build/ModelPlan.app" --source-sha "$GITHUB_SHA"'],
-  ]);
   const smoke = yaml(".github/workflows/desktop.yml").jobs["app-smoke"].steps;
   assert.deepEqual(smoke.filter((s) => s.run && s.if?.includes("owner_test")).map((s) => [s.name, s.if]), [
     ["Require full train proof for an owner test build", "${{ inputs.owner_test }}"],
-    ["Build owner CLI archives from this commit", "${{ inputs.owner_test }}"],
-    ["Fetch the current plugin CLI pin for the unverified smoke build", "${{ !inputs.owner_test }}"],
-    ["Verify the owner helper against this commit", "${{ inputs.owner_test }}"],
-    ["Require the bundled helper to be the plugin pin it was packaged from", "${{ !inputs.owner_test }}"],
     ["Zip the packaged native app for on-device checks", "${{ always() && !inputs.owner_test }}"],
   ]);
-  for (const [name, run] of ownerOnly) assert.equal(smoke.find((s) => s.name === name).run, run, name);
   for (const [key, { job, step }] of Object.entries(SHARED_MAC_LEGS)) {
     const [workflow, id] = key.includes(":") ? key.split(":") : ["trusted-mac", key];
     const original = yaml(".github/workflows/" + workflow + ".yml").jobs[id];
@@ -291,8 +302,7 @@ test("#1952: shared Mac checks preserve the original workloads, evidence and exp
     const action = yaml(stepConfig.uses.slice(2) + "/action.yml").runs.steps;
     assert.equal(action[0].uses, "./.github/actions/train-mac/reset-checkout", key);
     assert.equal(stepConfig["timeout-minutes"], original["timeout-minutes"] ?? 15, key);
-    assert.deepEqual(scripts(withoutReporting(action, step), true), scripts(original.steps.filter((s) => s.name !== "Require full train proof for an owner test build"
-      && !(key === "desktop:app-smoke" && ownerOnly.has(s.name)))), key);
+    assert.deepEqual(scripts(withoutReporting(action, step), true), scripts(original.steps.filter((s) => s.name !== "Require full train proof for an owner test build")), key);
     assert.deepEqual(artifacts(action), artifacts(original.steps), key);
   }
 });
@@ -471,15 +481,15 @@ const macExceptions = new Map([
   ["Summarize the unapproved candidate identity", "Main-only candidate evidence."],
   ["Check smoke assertions and release identity negative controls", "The app-smoke negative controls are paired with the packaged app."],
   ["Fetch the approved prebuilt credential helper", "Packaging needs the approved binary from the producer."],
-  ["Fetch the current plugin CLI pin for the unverified smoke build", "Smoke packaging uses the published CLI."],
-  ["Fetch CLI archives from the reviewed native consent pin", "Release packaging uses the reviewed consent pin."],
+  ["Build smoke CLI archives from this commit", "Smoke packaging builds the source CLI."],
+  ["Build the app engine from this commit", "Release packaging builds the source CLI."],
   ["Package the actual Apple silicon app with unverified consent identity", "Smoke packaging requires a native Apple silicon app."],
-  ["Require the bundled helper to be the plugin pin it was packaged from", "Check the packaged smoke binary against the plugin pin."],
+  ["Verify the smoke helper against this commit", "Check the packaged smoke binary against its source."],
   ["Assert packaged production wiring (known baseline failures remain red)", "Requires the packaged app and its unverified consent identity."],
   ["Zip the packaged native app for on-device checks", "Train artifact for on-device verification."],
   ["Build the Apple silicon release app (ad-hoc only)", "Release packaging requires the official edition and pinned archives."],
   ["Require the one-app name, identifier and official edition", "Inspect the packaged official release."],
-  ["Require the bundled helper to be the pinned CLI release", "Inspect the release bundle against the consent pin."],
+  ["Require the bundled helper to match this commit", "Inspect the release bundle against the verified build."],
   ["Reject known private SPI in the built release binary", "The release guard inspects the built binary."],
   ["Archive checked Apple silicon neutral app", "Archive the checked release for downstream evidence."],
   ["Assemble and seal candidate, archive, and generate U14 manifest", "Candidate identity and manifest require the assembled app."],

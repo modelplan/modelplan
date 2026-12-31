@@ -2423,8 +2423,8 @@ test("owner builds and walkthroughs verify the engine built from the selected co
     const steps = read(name);
     const source = steps.find(step => step.run?.includes("source_cli.py"));
     const release = steps.find(step => step.run?.includes("release.py fetch-cli"));
-    assert.equal(source.if, "${{ inputs.owner_test }}");
-    assert.equal(release.if, "${{ !inputs.owner_test }}");
+    assert.equal(source.if, undefined);
+    assert.equal(release, undefined);
     const pack = steps.find(step => step.run?.includes("package-neutral.sh"));
     const check = steps.find(step => step.run?.includes("check_cli_pin_consistency.py --app") && step.run.includes("--source-sha"));
     assert.ok(steps.indexOf(source) < steps.indexOf(pack) && steps.indexOf(pack) < steps.indexOf(check));
@@ -2432,11 +2432,11 @@ test("owner builds and walkthroughs verify the engine built from the selected co
     if (name === "macos-release") {
       assert.equal(source.env.SOURCE_COMMIT, "${{ needs.candidate.outputs.sha }}");
       assert.equal(check.env.SOURCE_COMMIT, source.env.SOURCE_COMMIT);
-      assert.match(check.run, /--source-sha "\$SOURCE_COMMIT"[\s\S]*--require-release-identity/);
+      assert.match(check.run, /--require-release-identity[\s\S]*--source-sha "\$SOURCE_COMMIT"/);
     } else {
       assert.equal(check.if, source.if);
       assert.match(check.run, /--source-sha "\$GITHUB_SHA"/);
-      assert.equal(steps.find(s => s.run?.includes("--pin codex/cli-pin.json") && s.run.includes("--app")).if, release.if);
+      assert.ok(!steps.some(s => s.run?.includes("--pin codex/cli-pin.json")));
     }
   }
   const steps = read("test-build-walkthrough");
@@ -2496,22 +2496,19 @@ product.test("CLI release records the upgrade check before building", { skip: !H
   assert.notEqual(run(1, cases).status, 0);
 });
 
-// #3541: the release workflow comes from main and its tools from the accepted commit, which may be older. Run the
-// workflow's own scripts in both kinds of checkout; the stand-in python3 refuses a script or flag the checkout lacks.
-test("macos-release packages a commit from before the source CLI build and one with it (#3541)", { skip: !HAVE_YAML && "PyYAML unavailable" }, () => {
+// The accepted checkout must support the requested build mode.
+test("macos-release requires source tools for both package modes (#4449)", { skip: !HAVE_YAML && "PyYAML unavailable" }, () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/macos-release.yml", import.meta.url), "utf8");
   const steps = parseWorkflowYaml(text).doc.jobs.build.steps;
   const at = name => steps.findIndex(step => step.name === name);
-  const fetch = at("Fetch CLI archives from the reviewed native consent pin");
-  const source = at("Build owner CLI archives from the accepted commit");
+  const source = at("Build CLI archives from the accepted commit");
   const pack = at("Build the Apple silicon release app (ad-hoc, signed later)");
-  const verify = at("Verify the bundled helper against the accepted source or release pin");
-  assert.ok(fetch >= 0 && source >= 0 && fetch < pack && source < pack && pack < verify);
-  assert.equal(steps[fetch].if, "${{ !inputs.owner_test }}");
-  assert.equal(steps[source].if, "${{ inputs.owner_test }}");
-  assert.deepEqual(steps[source].env, { SOURCE_COMMIT: "${{ needs.candidate.outputs.sha }}" });
+  const verify = at("Verify the bundled helper against the accepted source");
+  assert.ok(source >= 0 && source < pack && pack < verify);
+  assert.equal(steps[source].if, undefined);
+  assert.deepEqual(steps[source].env, { SOURCE_COMMIT: "${{ needs.candidate.outputs.sha }}", OWNER_TEST: "${{ inputs.owner_test }}" });
   assert.deepEqual(steps[verify].env, { SOURCE_COMMIT: "${{ needs.candidate.outputs.sha }}", OWNER_TEST: "${{ inputs.owner_test }}" });
-  for (const step of [steps[fetch], steps[source], steps[verify]]) assert.equal(step["continue-on-error"], undefined);
+  for (const step of [steps[source], steps[verify]]) assert.equal(step["continue-on-error"], undefined);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "release-cli-"));
   const bin = path.join(root, "bin"), log = path.join(root, "calls"), sha = "a".repeat(40);
   fs.mkdirSync(bin);
@@ -2522,28 +2519,29 @@ test("macos-release packages a commit from before the source CLI build and one w
   const checkout = (name, source) => {
     const dir = path.join(root, name);
     fs.mkdirSync(path.join(dir, tools), { recursive: true });
-    fs.writeFileSync(path.join(dir, tools, "release.py"), "fetch-cli --pin --output\n");
     fs.writeFileSync(path.join(dir, tools, "check_cli_pin_consistency.py"),
-      "--app --pin --release-candidate --require-release-identity" + (source ? " --source-sha" : "") + "\n");
-    if (source) fs.writeFileSync(path.join(dir, tools, "source_cli.py"), "--subject --sha --out\n");
+      "--app --require-release-identity" + (source ? " --source-sha" : "") + "\n");
+    if (source) fs.writeFileSync(path.join(dir, tools, "source_cli.py"), "--subject --sha --out --app\n");
     return dir;
   };
   const before = checkout("before", false), after = checkout("after", true);
   const built = `${tools}source_cli.py --subject . --sha ${sha} --out /tmp/r/cli-archives`;
-  const fetched = `${tools}release.py fetch-cli --pin desktop/native/consent-cli-pin.json --output /tmp/r/cli-archives`;
-  const app = `${tools}check_cli_pin_consistency.py --app /tmp/r/release-build/ModelPlan.app `;
-  const pinned = app + "--pin desktop/native/consent-cli-pin.json";
+  const app = `${tools}check_cli_pin_consistency.py --app /tmp/r/release-build/ModelPlan.app --source-sha ${sha}`;
   for (const [cwd, owner, expected] of [
-    [before, "true", [fetched, pinned]], [before, "false", [fetched, pinned + " --require-release-identity"]],
-    [after, "true", [built, app + "--source-sha " + sha]], [after, "false", [fetched, pinned + " --require-release-identity"]],
+    [before, "true", []], [before, "false", []],
+    [after, "true", [built, app]], [after, "false", [built + " --app", app + " --require-release-identity"]],
   ]) {
     fs.writeFileSync(log, "");
-    for (const step of [steps[owner === "true" ? source : fetch], steps[verify]]) {
+    for (const step of [steps[source], steps[verify]]) {
       const run = spawnSync("bash", ["-e", "-c", step.run], { cwd, encoding: "utf8",
         env: { PATH: bin + ":" + process.env.PATH, CALLS: log, RUNNER_TEMP: "/tmp/r", OWNER_TEST: owner, SOURCE_COMMIT: sha } });
+      if (cwd === before) {
+        assert.equal(run.status, 2);
+        break;
+      }
       assert.equal(run.status, 0, `${cwd} owner=${owner}: ${run.stderr}`);
     }
-    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"), expected, `${cwd} owner=${owner}`);
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean), expected, `${cwd} owner=${owner}`);
   }
   fs.rmSync(root, { recursive: true, force: true });
 });
