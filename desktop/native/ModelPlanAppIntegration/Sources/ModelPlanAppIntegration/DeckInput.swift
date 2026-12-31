@@ -352,6 +352,7 @@ private extension HardwareKnobStop {
     }
     /// A press or a turn belongs to the face it began on.
     func knobFaceChanges() {
+        hoverTier(at: nil)
         if held?.part.kind == .knob || knob.holdingSpace { cancel(.controlDisabled) }
     }
     func describeLaunch() {
@@ -630,7 +631,8 @@ private extension HardwareKnobStop {
             guard kind(view) == .knob else { return }
             let printed = tierPoint(p, in: view)
             guard let level = tier(at: printed) else {
-                tierHintTimer?.invalidate()
+                // The press ends this hover. A later hover on the same tier needs a fresh timer.
+                hoverTier(at: nil)
                 if let missing = missingTier(at: printed) { showLockHint(missing: missing) }
                 return
             }

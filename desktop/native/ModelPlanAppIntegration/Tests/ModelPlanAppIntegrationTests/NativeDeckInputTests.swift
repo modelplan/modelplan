@@ -667,6 +667,8 @@ extension NativeDeckInputTests {
         let press = CGPoint(x: knob.bounds.midX + printed.x - (rect.x + rect.w / 2),
                             y: knob.bounds.midY + printed.y - (rect.y + rect.h / 2))
         events.removeAll()
+        // A press can interrupt the hover delay before the pointer moves again on the same tier.
+        deck.input.hoverTier(at: printed)
         deck.input.begin(knob, at: press)
         deck.input.end(knob, at: press)
         XCTAssertEqual(events, [.lockedKeyHint(.init(partId: "knob-tier-max"))])

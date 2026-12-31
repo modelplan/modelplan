@@ -650,6 +650,20 @@ import XCTest
     XCTAssertEqual(rig.shell.frames.last?.knobFace, .button)
   }
 
+  func testOrdinaryDeliveryMakesRoomForTheLastLaunchDisplayWithoutAnotherHardwareMessage() throws {
+    let rig = try Rig()
+    for _ in 0..<32 { rig.delivery.send(#"{"type":"tick"}"#) }
+    XCTAssertEqual(rig.delivery.outstanding, 32)
+    rig.shell.make(.launchDisplay(.init(display: .preparing)))
+    rig.shell.make(.launchDisplay(.init(display: .waiting)))
+    // No hardware frame or input: the first ordinary completion must take the owed display.
+    rig.calls[0].complete(.accepted)
+    XCTAssertEqual(rig.delivery.outstanding, 32)
+    for index in 1..<32 { rig.calls[index].complete(.accepted) }
+    XCTAssertEqual(rig.calls.count, 33)
+    XCTAssertEqual(rig.event(rig.calls.count - 1), ["kind": "launchDisplay", "display": "waiting"])
+  }
+
   /// An older value on its way to the page does not hide a newer one that found no room, and does not come back over it
   /// when its call fails.
   func testANewerSmallDisplayIsKeptWhileAnOlderOneIsStillOnItsWay() throws {

@@ -53,7 +53,7 @@ import ModelPlanShellInterface
   }
 
   func deliveryAdvanced() {
-    guard resumeInput != nil || owed.contains(where: { $0.event.terminatesGesture }) else { return }
+    guard resumeInput != nil || owed.contains(where: { $0.event.terminatesGesture || $0.event.isLaunchDisplay }) else { return }
     sync()
     flush()
     guard !owed.contains(where: { $0.event.terminatesGesture }),
