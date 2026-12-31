@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
-import { bodyVerdict, feed, portCitations, portTouch, prPaths } from "./merge-gates/rules.mjs";
+import { releaseNotesFix, bodyVerdict, feed, portCitations, portTouch, prPaths } from "./merge-gates/rules.mjs";
 import { touchesWorkflows } from "./merge-gates/hosted.mjs";
 import { isTestFile } from "./merge-gates/decision-tests.mjs";
 import { resolveCitations } from "./merge-gates/port-refs.mjs";
@@ -23,6 +23,7 @@ const ISSUE_FORM = "'Supersedes: D<n> by #<issue>' is the whole line. '#<issue>'
 
 // [pattern on the gate's message, exact fix]. First match wins; the gate's message stays the headline.
 export const FIXES = [
+  [/^Release notes declaration/, releaseNotesFix],
   [/no Reference: line/, `Add one line to the body: ${REF_FORM}. Or, if no reference app covers it: Reference: none (<reason of 20+ characters>); in a reader PR that also needs the coordinator's reference-none-ok label.`],
   [/Reference: line malformed entry/, `One entry per app, separated by ';': no parenthesised notes, no trailing words, a path that contains '.' or '/'. Form: ${REF_FORM}. Move prose to its own line.`],
   [/Reference: line none needs a reason in brackets/, "Write Reference: none (<reason>) with the reason inside one pair of brackets."],
@@ -65,8 +66,8 @@ export function changedFiles(base, git = (args) => execFileSync("git", args, { e
 
 // {errors, pending, advisory: [{problem, fix}], paths}. portRefs: citation key -> ok|missing|error, as resolveCitations returns;
 // null leaves every citation unverified (pending), as in the gate.
-export function checkBody(body, files, { labels = [], portRefs = null, dataSync = false, items = [] } = {}) {
-  const v = bodyVerdict({ body, labels }, files, { portRefs, dataSync, items });
+export function checkBody(body, files, { labels = [], portRefs = null, dataSync = false, items = [], notesMode } = {}) {
+  const v = bodyVerdict({ body, labels }, files, { portRefs, dataSync, items, notesMode });
   const item = (problem) => ({ problem, fix: fixFor(problem) });
   return { errors: v.fails.map(item), pending: v.pending ? [item(v.pending)] : [], advisory: v.advisory.map(item), paths: prPaths(files) };
 }
@@ -110,7 +111,7 @@ async function main(argv) {
     };
     portRefs = await resolveCitations(portCitations(body), get, process.env.MODELPLAN_CHECK_API ? { api: process.env.MODELPLAN_CHECK_API } : {});
   }
-  const options = { labels, portRefs };
+  const options = { labels, portRefs, notesMode: process.env.RELEASE_NOTES_MODE };
   let r = checkBody(body, files, options);
   if (!argv.includes("--offline") && labels.includes("mac-pin-allowed") && r.pending.some(({ problem }) => /mac-pin-allowed/.test(problem))) {
     r = checkBody(body, files, { ...options, items: pinApprovalItems() });

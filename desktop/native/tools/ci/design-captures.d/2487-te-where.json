@@ -15,7 +15,6 @@
   "npmBuild": true,
   "outputs": [
     "manifest.json",
-    "contact-sheet.html",
     "where-eight-silver-en-US.png",
     "where-eight-silver-zh-CN.png",
     "where-eight-black-en-US.png",

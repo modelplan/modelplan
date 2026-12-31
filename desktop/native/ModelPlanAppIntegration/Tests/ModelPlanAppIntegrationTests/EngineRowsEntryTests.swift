@@ -111,6 +111,7 @@ private actor RowsEntryClient: EngineClient {
         var client: RowsEntryClient?
         let app = EngineRowsEntry.make(configuration: config, settingsStore: store, createsNativePanels: false,
             makeClient: { _, engine in let value = RowsEntryClient(store: engine, rows: rows); client = value; return value }, activateSettings: {})
+        addTeardownBlock { @MainActor in app.settingsHost.suspend() }
         return (app, try XCTUnwrap(client))
     }
 
@@ -223,6 +224,46 @@ private actor RowsEntryClient: EngineClient {
         XCTAssertFalse(entry.controller.canMutate)
         XCTAssertTrue(entry.controller.canInspect, "An online engine must allow consent recovery after clear")
     }
+    func testEntryMigratesSettingsForRunningEditionAndKeepsSharedChoice() async throws {
+        let left = Data(#"{"schemaVersion":1,"preferences":{"dockEdge":"left","language":"zh-CN"}}"#.utf8)
+        let right = Data(#"{"schemaVersion":1,"preferences":{"dockEdge":"right","language":"en"}}"#.utf8)
+        let core = Data(#"{"schemaVersion":1,"localeIdentifier":"en","favouriteModelIDs":["legacy-model"]}"#.utf8)
+        let damaged = Data("invalid JSON".utf8)
+        let cases: [(ProductionEdition, Data?, Data?, SettingsDockEdge, SettingsLanguage)] = [
+            (.official, left, right, .left, .chinese),
+            (.neutral, left, right, .right, .english),
+            (.official, nil, right, .right, .english),
+            (.neutral, left, nil, .left, .chinese),
+            (.official, damaged, right, .right, .english),
+            (.neutral, left, damaged, .left, .chinese)
+        ]
+        for (edition, official, community, edge, language) in cases {
+            let support = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: support) }
+            for (group, bytes) in [("Beta07", official), ("Native", community)] {
+                guard let bytes else { continue }
+                let directory = support.appendingPathComponent("ModelPlan").appendingPathComponent(group)
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                try bytes.write(to: directory.appendingPathComponent("settings-v1.json"))
+            }
+            let native = support.appendingPathComponent("ModelPlan/Native")
+            try FileManager.default.createDirectory(at: native, withIntermediateDirectories: true)
+            try core.write(to: native.appendingPathComponent("community-v1.json"))
+            let first = try EngineRowsEntry.makeSettingsStore(applicationSupport: support, edition: edition)
+            let initial = await first.snapshot()
+            let initialCore = await first.coreSnapshot()
+            XCTAssertEqual(initial.preferences.dockEdge, edge)
+            XCTAssertEqual(initial.preferences.language, language)
+            XCTAssertEqual(initialCore?.favouriteModelIDs, ["legacy-model"])
+            let restarted = try EngineRowsEntry.makeSettingsStore(applicationSupport: support, edition: edition)
+            let saved = await restarted.snapshot()
+            let savedCore = await restarted.coreSnapshot()
+            XCTAssertEqual(saved.preferences.dockEdge, edge)
+            XCTAssertEqual(saved.preferences.language, language)
+            XCTAssertEqual(savedCore?.favouriteModelIDs, ["legacy-model"])
+        }
+    }
+
     func testNormalEntryStoreReadsMigratedSettingsAndCoreAfterRestart() async throws {
         let support = FileManager.default.temporaryDirectory.appendingPathComponent("u6-migration-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: support) }
@@ -280,6 +321,7 @@ private actor RowsEntryClient: EngineClient {
             makeSettingsSurface: { _ in settingsSurface },
             makeConsole: { let surface = EntryConsoleSurface($0); consoleSurface = surface; return surface },
             activateSettings: { settingsEvents.append("activate"); pressEnded.fulfill() })
+        addTeardownBlock { @MainActor in app.settingsHost.suspend() }
         XCTAssertNotNil(app.composition.dock.showSettings, "Normal Dock Settings must not be a nil action")
         XCTAssertNotNil(app.composition.dock.showConsole, "Normal Dock Console must not be a nil action")
         await app.prepare()
@@ -554,7 +596,6 @@ private actor RowsEntryClient: EngineClient {
         let fresh = try HostPairedProjectionTests.rows(weekly: 75, sequence: 5, weeklyObservedAt: "2026-12-25T17:55:32Z")
         await client.recoverOnRefresh(fresh)
         addTeardownBlock { @MainActor in
-            app.settingsHost.suspend()
             await app.stopLifecycle()
             await app.composition.stop()
         }
