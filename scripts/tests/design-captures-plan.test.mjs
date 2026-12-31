@@ -1079,10 +1079,28 @@ test("both counted-used Glance captures use the engine's warning, spent and kept
     assert.equal(rows.length, count);
     const cells = rows.flatMap(row => [row.short, row.long].filter(Boolean));
     assert.ok(cells.some(cell => cell.mark === "warning" && cell.emphasis === "value"));
-    assert.ok(cells.some(cell => cell.value.en === "100" && cell.bar.lit === 0));
+    assert.ok(cells.some(cell => cell.value.en === "Used" && cell.bar.lit === 0));
     assert.ok(rows.some(row => row.emphasis === "none" && row.short?.bar.lit > 0));
     for (const cell of cells) {
-      assert.equal(cell.bar.lit, Math.ceil((100 - Number(cell.value.en)) * 12 / 100));
+      if (cell.value.en === "Used") {
+        assert.deepEqual(cell.value, { en: "Used", zh: "用完" });
+        assert.deepEqual(cell.unit, { en: "", zh: "" });
+        assert.equal(cell.bar.lit, 0);
+      } else {
+        assert.equal(cell.bar.lit, Math.ceil((100 - Number(cell.value.en)) * 12 / 100));
+      }
+    }
+  }
+});
+
+test("the Glance review includes all four new scenes in both finishes and languages (#4296)", () => {
+  const { outputs } = plan("Design-captures: glance-face", registry).scenarios[0];
+  for (const scene of ["dense-used-up-month", "dense-used-up-unknown", "counted-used-one", "dense-kept-twin"]) {
+    for (const finish of ["silver", "black"]) {
+      for (const language of ["en", "zh"]) {
+        const file = `glance-face-${scene}-${finish}-${language}.png`;
+        assert.ok(outputs.includes(file), file);
+      }
     }
   }
 });

@@ -289,6 +289,9 @@ import XCTest
             ("kept-keychain-overage", try glance("kept_keychain_overage").0),
             ("kept-keychain-day-window", try glance("kept_keychain_day_window").0),
             ("dense-kept-week", try glance("dense_kept_week").0),
+            ("dense-kept-twin", try denseKeptTwin()),
+            ("dense-used-up-month", try glance("dense_used_up_month").0),
+            ("dense-used-up-unknown", try glance("dense_used_up_unknown").0),
             ("kept-week-three", try glance("kept_week_three").0),
             ("announced-longer", try glance("announced_claude").0),
             ("run-out-long-name", try glance("run_out_long_name").0),
@@ -320,7 +323,7 @@ import XCTest
         var pictures: [(String, WireSurface, CGPoint, (inout TEGlanceFace) -> Void)] = []
         let home = try deckPlace()
         for (state, surface) in states { pictures.append((state, surface, home, { _ in })) }
-        for size in ["four", "eight"] {
+        for size in ["one", "four", "eight"] {
             let surface = try glance("glance_used_" + size).0
             pictures.append(("counted-used-" + size, surface, home, { $0.countsUsed = true }))
         }
@@ -1006,9 +1009,9 @@ import XCTest
         }
     }
 
-    func testEightRowsKeepTheNumberAgeAndArrowBesideAShortenedTwin() throws {
-        let (scene, now) = try Self.glance("eight")
-        let surface = try Self.edited(scene) { rows in
+    private static func denseKeptTwin() throws -> WireSurface {
+        let scene = try glance("eight").0
+        return try edited(scene) { rows in
             rows[1]["rowId"] = rows[0]["rowId"]
             rows[1]["vendorKey"] = rows[0]["vendorKey"]
             rows[1]["name"] = Self.text("A very long subscription name · 2", "很长的订阅名称需要缩短 · 2")
@@ -1019,6 +1022,11 @@ import XCTest
             week["emphasis"] = "none"
             rows[1]["long"] = week
         }
+    }
+
+    func testEightRowsKeepTheNumberAgeAndArrowBesideAShortenedTwin() throws {
+        let surface = try Self.denseKeptTwin()
+        let now = try Self.fixture().now
         for chinese in [true, false] {
             let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "eight-kept-twin")
             let lines = drawn.lines.filter { $0.frame.midY > 64 && $0.frame.midY < 88 && $0.frame.minX < 148 }
@@ -1035,6 +1043,27 @@ import XCTest
                 red(drawn, x, 76.5 - 4.8)
             }
             XCTAssertGreaterThan(tip.max() ?? 0, 90)
+        }
+    }
+
+    func testDenseUsedUpCellsKeepTheWindowAndReturnTime() throws {
+        for (scene, tool, x, en, zh) in [
+            ("dense_used_up_month", "grok", CGFloat(246), "mo 13d", "月 13天"),
+            ("dense_used_up_unknown", "codex", CGFloat(150), "unknown", "未知"),
+            ("dense_used_up_unknown", "grok", CGFloat(246), "mo ?", "月 ?"),
+        ] {
+            let (surface, now) = try Self.glance(scene)
+            XCTAssertEqual(surface.rows.count, 6)
+            let index = try XCTUnwrap(surface.rows.firstIndex { $0.rowId == tool })
+            let top = 40 + CGFloat(index) * 32
+            for chinese in [false, true] {
+                let drawn = try Self.picture(surface, now: now, chinese: chinese, file: scene)
+                let lines = drawn.lines.filter {
+                    $0.frame.midY >= top && $0.frame.midY < top + 32 && $0.frame.minX >= x && $0.frame.minX < x + 80
+                }
+                XCTAssertEqual(lines.map(\.text), chinese ? ["用完", zh] : ["Used", en])
+                XCTAssertTrue(lines.allSatisfy { !$0.cut && $0.frame.maxX <= x + 80 })
+            }
         }
     }
 

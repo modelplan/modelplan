@@ -346,12 +346,9 @@ func (b *builder) cell(m member, w *rows.Window) *wire.SurfaceCell {
 		out.Detail = wait
 	}
 	out.DetailShort = joined(" ", name, metered, brief)
-	if b.dense && spent && !w.Full && !w.OneTime {
-		// In an 80-point cell the return phrase can exceed the space after Used. Keep the whole rounded time.
-		out.DetailShort = out.Detail
-		if ahead {
-			out.DetailShort = brief
-		}
+	if b.dense && spent && !w.Full && !w.OneTime && !ahead && name == (rows.Text{}) {
+		// A named window keeps its name and "?". Without a name there is room to say what is unknown.
+		out.DetailShort = text("未知", "unknown")
 	}
 	out.Detail = joined(" · ", name, out.Detail)
 	if w.OneTime {

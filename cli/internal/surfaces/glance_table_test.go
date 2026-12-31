@@ -147,12 +147,20 @@ func TestGlanceTableUsedUpUnknownReturn(t *testing.T) {
 	for name, subs := range map[string][]sub{"two rows": {spent, lasting("claude")}, "six rows": sixWith(spent)} {
 		cell := drawnRow(t, at(project(subs...), now).Glance, "codex").Short
 		row.holds(cell.Value == want[0] && cell.Detail == want[1], "%s: %+v, %+v; want %+v", name, cell.Value, cell.Detail, want)
+		if len(subs) == 6 && cell.DetailShort != text("未知", "unknown") {
+			t.Errorf("%s: compact return %+v", name, cell.DetailShort)
+		}
+	}
+	dense := sceneNamed(t, "dense_used_up_unknown").Surfaces.Glance
+	month := drawnRow(t, dense, "grok").Long
+	if month.Value != want[0] || month.DetailShort != text("月 ?", "mo ?") {
+		t.Errorf("unknown monthly return: %+v", month)
 	}
 }
 
 func TestGlanceUsedUpWhenCountingUsed(t *testing.T) {
 	used := tableFacts(t, "used-up", "", "{t}", "2天")[0]
-	for _, name := range []string{"glance_used_four", "glance_used_eight"} {
+	for _, name := range []string{"glance_used_one", "glance_used_four", "glance_used_eight"} {
 		row := drawnRow(t, sceneNamed(t, name).Surfaces.Glance, "codex")
 		cell := row.Long
 		if row.Value != used || cell.Value != used || row.Unit != (rows.Text{}) || cell.Unit != (rows.Text{}) ||
