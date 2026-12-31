@@ -155,6 +155,45 @@ func TestKeptKeyIsRecordedWithoutTheKey(t *testing.T) {
 	}
 }
 
+// The status answer tells a recorded save from one that was not, also with the same region (#4292).
+func TestStatusTellsWhetherASaveWasRecorded(t *testing.T) {
+	testenv.IsolateHome(t)
+	dir := t.TempDir()
+	h := ReaderKeyHandlers(ReaderKeyConfig{Dir: dir})
+	status := func() uint64 {
+		t.Helper()
+		r, text, err := callReaderKey(t, h, "readerkey/status", `{"provider":"zai","region":"none","key":""}`)
+		if err != nil || r.SavedGeneration == nil || !strings.Contains(text, `"savedGeneration":`) {
+			t.Fatalf("status = %s, %v", text, err)
+		}
+		return *r.SavedGeneration
+	}
+	last := status()
+	if last != 0 {
+		t.Fatalf("no entry has the count %d", last)
+	}
+	for _, region := range []string{"global", "global", "china"} {
+		if r, _, err := callReaderKey(t, h, "readerkey/kept", `{"provider":"zai","region":"`+region+`","key":""}`); err != nil || r.Outcome != wire.ReaderKeySaved {
+			t.Fatalf("kept = %+v, %v", r, err)
+		}
+		now := status()
+		if now == last || now != status() {
+			t.Fatalf("count %d after %d", now, last)
+		}
+		last = now
+	}
+	refused := ReaderKeyHandlers(ReaderKeyConfig{Dir: dir, ReadOnly: true})
+	if r, _, err := callReaderKey(t, refused, "readerkey/kept", `{"provider":"zai","region":"china","key":""}`); err != nil || r.Outcome != wire.ReaderKeyFailed || status() != last {
+		t.Fatalf("a refused save = %+v, %v", r, err)
+	}
+	if err := os.Chmod(quota.ManualKeyPath(dir), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, text, err := callReaderKey(t, h, "readerkey/status", `{"provider":"zai","region":"none","key":""}`); err != nil || strings.Contains(text, "savedGeneration") {
+		t.Fatalf("an unreadable record states a count: %s, %v", text, err)
+	}
+}
+
 func TestHandoffFormatsWithoutTheKey(t *testing.T) {
 	h := wire.ReaderKeyHandoff{Key: readerKeyFake}
 	for _, text := range []string{fmt.Sprint(h), fmt.Sprintf("%+v %#v %s", h, h, h), h.LogValue().String()} {
@@ -219,6 +258,38 @@ func TestOwnKeyCredentialAdmission(t *testing.T) {
 		if refused() == nil {
 			t.Fatal("admitted: " + name)
 		}
+	}
+}
+
+// #4292: save_unconfirmed is an answer for a pasted key alone, from a client that declared it.
+func TestUnconfirmedSaveOutcomeNeedsItsCapabilityAndAPastedKey(t *testing.T) {
+	login := CredentialNeed{Provider: "claude", Scope: testScope}
+	pasted := CredentialNeed{Provider: "zai", Scope: consent.ScopeZaiAccountUsageAPIKey}
+	for name, c := range map[string]struct {
+		need     CredentialNeed
+		declared bool
+		accepted bool
+	}{
+		"a pasted key":                     {pasted, true, true},
+		"a client that did not declare it": {pasted, false, false},
+		"another tool's sign-in":           {login, true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			capabilities := []string{"rows", "consent", "credentials", CapabilityReaderKeyVault}
+			if c.declared {
+				capabilities = append(capabilities, CapabilityKeySaveUnconfirmedV1)
+			}
+			client := ownKeyServer(t, capabilities, wire.ConsentAllowed)
+			op, err := client.server.RequestCredential(c.need)
+			if err != nil {
+				t.Fatal(err)
+			}
+			credentialRequestOf(t, client)
+			client.send(t, 2, "credentials/result", wire.CredentialResult{OperationID: op, Outcome: wire.OutcomeSaveUnconfirmed})
+			if accepted := client.response(t, 2)["error"] == nil; accepted != c.accepted {
+				t.Fatalf("accepted = %v", accepted)
+			}
+		})
 	}
 }
 

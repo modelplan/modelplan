@@ -415,6 +415,11 @@ const CapabilityMemberRefresh = "memberRefreshV1"
 // engine that advertises it accepts that outcome and the unlock system signal.
 const CapabilityCredentialRecoveryV1 = "credentialRecoveryV1"
 
+// CapabilityKeySaveUnconfirmedV1 covers a pasted key whose save the app could not confirm (issue #4292):
+// a client that declares it may answer a request for that key with save_unconfirmed, and an engine that
+// advertises it accepts that outcome and gives the row its own cause.
+const CapabilityKeySaveUnconfirmedV1 = "keySaveUnconfirmedV1"
+
 // CapabilityPartialGrantV1 says that consent/grant takes `partial` (issue #2984): the choices that can be
 // admitted are saved and the receipt names each refused tool with its reason.
 const CapabilityPartialGrantV1 = "partialGrantV1"
