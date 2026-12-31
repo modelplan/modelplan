@@ -21,8 +21,10 @@ public struct DockTEStrip: Equatable, Sendable {
     public let marks: [Mark]
     /// Unread alerts.
     public let unread: Int
-    public init(dark: Bool, edge: DockEdge, marks: [Mark], unread: Int) {
+    let cells: [String: ClosedRange<Double>]
+    public init(dark: Bool, edge: DockEdge, marks: [Mark], unread: Int, cells: [String: ClosedRange<Double>] = [:]) {
         self.dark = dark; self.edge = edge; self.marks = marks; self.unread = unread
+        self.cells = cells
     }
 
     private static func srgb(_ red: Int, _ green: Int, _ blue: Int) -> NSColor {
@@ -55,9 +57,12 @@ public struct DockTEStrip: Equatable, Sendable {
     }
     /// The middle 40 % of the mark's cell; "could not be read" is a short 2 x 2 pt mark at the cell's middle.
     public func rect(of mark: Mark, in bounds: CGRect) -> CGRect {
+        rect(for: mark.cell, short: mark.kind == .unreadable, in: bounds)
+    }
+    private func rect(for cell: ClosedRange<Double>, short: Bool = false, in bounds: CGRect) -> CGRect {
         let total = edge.isHorizontal ? bounds.width : bounds.height
-        let middle = CGFloat(mark.cell.lowerBound + mark.cell.upperBound) / 2 * total
-        let length = mark.kind == .unreadable ? 2 : CGFloat(mark.cell.upperBound - mark.cell.lowerBound) * total * 0.4
+        let middle = CGFloat(cell.lowerBound + cell.upperBound) / 2 * total
+        let length = short ? 2 : CGFloat(cell.upperBound - cell.lowerBound) * total * 0.4
         return inSlot(from: middle - length / 2, length: length, in: bounds)
     }
     /// Leave 2 pt of dark slot before the 3 pt mark, at the top or at the left end on a horizontal edge.
@@ -82,7 +87,7 @@ public struct DockTEStrip: Equatable, Sendable {
     }
 
     /// Into a flipped view's context. The strip fills its window, so the focus line is inside it too.
-    @MainActor func draw(in bounds: CGRect, focused: Bool, context c: CGContext) {
+    @MainActor func draw(in bounds: CGRect, focused: Bool, refills: [String] = [], context c: CGContext) {
         let body = bodyPath(in: bounds)
         c.saveGState()
         defer { c.restoreGState() }
@@ -93,6 +98,11 @@ public struct DockTEStrip: Equatable, Sendable {
         c.addPath(body); c.setStrokeColor(edgeColor.cgColor); c.setLineWidth(1); c.strokePath()
         c.setFillColor(slotColor.cgColor); c.fill(slot(in: bounds))
         for mark in marks { c.setFillColor(Self.markColor(mark.kind).cgColor); c.fill(rect(of: mark, in: bounds)) }
+        for id in refills {
+            guard let cell = cells[id] else { continue }
+            c.setFillColor(Self.markColor(nil).cgColor)
+            c.fill(rect(for: cell, in: bounds))
+        }
         if unread > 0 { c.setFillColor(Self.markColor(nil).cgColor); c.fill(unreadRect(in: bounds)) }
         if focused { c.addPath(body); c.setStrokeColor(focusColor.cgColor); c.setLineWidth(2); c.strokePath() }
     }
