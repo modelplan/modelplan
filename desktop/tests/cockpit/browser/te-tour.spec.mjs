@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
-import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
+import { appearance, commands, pageId, sampleWithDetails, sessionId, shell } from '../fixture.mjs';
 import { decodePng } from '../png-pixel.mjs';
 
 test('Q22: TE tour shows five accessible steps, no n / 5 in the title, finishes once, and can replay after the host resets it', async ({ page }) => {
@@ -127,7 +127,7 @@ test('D712: tour copy belongs to the lower display and the dial demonstration re
   await expect(page.getByText(/^点菜单栏图标打开速览/)).toBeVisible();
 });
 
-async function openTour(page, locale = 'en', theme = 'day', native = false) {
+async function openTour(page, locale = 'en', theme = 'day', native = false, send = commands()) {
   await page.setViewportSize({ width: 580, height: 528 });
   if (native) {
     await page.addInitScript(() => {
@@ -135,7 +135,6 @@ async function openTour(page, locale = 'en', theme = 'day', native = false) {
     });
   }
   await page.goto('/?skin=te&pageId=' + pageId + (native ? '&hardware=native' : ''));
-  const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
   expect(await receive('load', { appearance: { ...appearance, locale, theme, reduceMotion: true }, shell })).toBe(true);
   expect(await receive('display', { data: sampleWithDetails() })).toBe(true);
@@ -268,12 +267,19 @@ test('P2-60: the keyboard focus line of a tour control stays clear of its letter
 test.describe('at 2x', () => {
   test.use({ deviceScaleFactor: 2 });
 
-  async function stepFour(page, locale, theme, native = false) {
-    const guide = await openTour(page, locale, theme, native);
+  async function stepFour(page, locale, theme, native = false, send = commands()) {
+    const guide = await openTour(page, locale, theme, native, send);
     for (let step = 1; step < 4; step++) await page.keyboard.press('ArrowRight');
     await expect(guide).toHaveAttribute('data-step', '4');
     await page.evaluate(() => document.fonts.ready);
     return guide;
+  }
+
+  async function expectChineseNext(next) {
+    await expect(next).toBeFocused();
+    await expect(next).toContainText('下一步');
+    await expect(next).toHaveCSS('outline-style', 'solid');
+    expect(await next.evaluate(node => parseFloat(getComputedStyle(node).outlineWidth))).toBeGreaterThan(0);
   }
 
   test('Native Deck step 4 shows keyboard focus on Chinese Next', async ({ page }) => {
@@ -285,10 +291,26 @@ test.describe('at 2x', () => {
       await back.focus();
       await expect(back).toBeFocused();
       await page.keyboard.press('Shift+Tab');
-      await expect(next).toBeFocused();
-      await expect(next).toContainText('下一步');
-      await expect(next).toHaveCSS('outline-style', 'solid');
-      expect(await next.evaluate(node => parseFloat(getComputedStyle(node).outlineWidth))).toBeGreaterThan(0);
+      await expectChineseNext(next);
+    }
+  });
+
+  test('Native Deck step 4 handles Shift+Tab from the hardware bridge', async ({ page }) => {
+    for (const theme of ['day', 'night']) {
+      const send = commands();
+      const guide = await stepFour(page, 'zh-CN', theme, true, send);
+      const back = guide.locator('[data-tour=back]');
+      await back.focus();
+      await expect(back).toBeFocused();
+      const raw = send('hardware', {
+        visible: true, occluded: false, key: true,
+        input: {
+          context: [pageId, sessionId, '41', 'epoch-z'].join('/'), viewRevision: 3,
+          event: { kind: 'key', key: 'Tab', code: 'Tab', modifiers: ['shift'], isRepeat: false },
+        },
+      });
+      expect(await page.evaluate(message => window.modelPlanCockpit.receive(message), raw)).toBe(true);
+      await expectChineseNext(guide.locator('[data-tour=next]'));
     }
   });
 

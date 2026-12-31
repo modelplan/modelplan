@@ -1293,12 +1293,12 @@ extension G1SettingsJourneys {
             try await photograph("contrast")
         case "tour-step4":
             // As in the Models scenes, send trusted keys to the WebKit view on the glass.
-            func glassKey(_ code: UInt16, _ characters: String, modifiers: NSEvent.ModifierFlags = []) throws {
+            func glassKey(_ code: UInt16, _ characters: String) throws {
                 let host = try XCTUnwrap(web.window)
                 for type in [NSEvent.EventType.keyDown, .keyUp] {
-                    let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers,
+                    let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
                         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: host.windowNumber, context: nil,
-                        characters: characters, charactersIgnoringModifiers: code == 48 ? "\t" : characters,
+                        characters: characters, charactersIgnoringModifiers: characters,
                         isARepeat: false, keyCode: code))
                     if type == .keyDown { web.keyDown(with: event) } else { web.keyUp(with: event) }
                 }
@@ -1344,17 +1344,18 @@ extension G1SettingsJourneys {
                 let next = "document.querySelector('.te-tour [data-tour=next]')"
                 // Back immediately follows Next. A single back-tab avoids a round trip through the live tape.
                 let back = "document.querySelector('.te-tour [data-tour=back]')"
-                _ = try await web.evaluateJavaScript("""
-                    \(back).focus({ preventScroll: true });
-                    window.addEventListener('keydown', event => {
-                        window.captureTourKey = { key: event.key, shift: event.shiftKey, trusted: event.isTrusted };
-                    }, { capture: true, once: true });
-                    """)
+                _ = try await web.evaluateJavaScript("\(back).focus({ preventScroll: true })")
                 try await waitDOM("document.activeElement === \(back) && document.activeElement !== \(next)")
-                try glassKey(48, "\u{19}", modifiers: .shift)
+                // A trusted back-tab reached the window on the runner but left the heading focused.
+                // The Deck's hardware bridge calls the same tour key handler without WebKit's native Tab traversal.
+                let frame = try XCTUnwrap(mount.lastFrame)
+                let send = try XCTUnwrap(mount.onInput)
+                send(.init(context: frame.context, viewRevision: frame.viewRevision,
+                           event: .key(.init(key: "Tab", code: "Tab", modifiers: [.shift], isRepeat: false))))
                 do {
                     try await waitDOM("""
                         document.activeElement === \(next) &&
+                        document.querySelector('.te-deck').hasAttribute('data-kbd-nav') &&
                         \(next).textContent.includes('下一步') &&
                         getComputedStyle(\(next)).outlineStyle === 'solid' &&
                         parseFloat(getComputedStyle(\(next)).outlineWidth) > 0
@@ -1376,11 +1377,11 @@ extension G1SettingsJourneys {
                                 pageFocused: document.hasFocus(), matchesFocus: next?.matches(':focus'),
                                 matchesRule: next?.matches('#cockpit.te-deck[data-kbd-nav] .te-tour-controls button:focus'),
                                 focusInk: style?.getPropertyValue('--te-focus-light'),
-                                key: window.captureTourKey ?? null
+                                step: \(guide)?.dataset.step, deckActive: document.querySelector('.te-deck').dataset.active
                             });
                         })()
                         """) as? String
-                    XCTFail("Tour step 4 Next focus (\(suffix)), app active \(NSApp.isActive), window key \(keyWindow.isKeyWindow): \(state ?? "unavailable")")
+                    XCTFail("Tour step 4 after hardware Shift+Tab (\(suffix)), app active \(NSApp.isActive), window key \(keyWindow.isKeyWindow): \(state ?? "unavailable")")
                     throw error
                 }
                 images.append(try await image("tour-step4-next-focus-2x", hullCovered: true, scale: 2, in: keyWindow))
