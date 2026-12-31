@@ -533,6 +533,9 @@
             "en": "in 3h",
             "zh": "3时后"
           },
+          "tileResetAt": "2026-12-15T04:40:00Z",
+          "tileObservedAt": "2026-12-15T02:29:00Z",
+          "tileValidUntil": "2026-12-15T02:59:00Z",
           "spokenPlain": {
             "en": "Claude Code, 5-hour quota, resets in 2h 10m",
             "zh": "Claude Code，5时额度，2时10分后重置"
@@ -706,6 +709,9 @@
             "en": "in 1m",
             "zh": "1分后"
           },
+          "tileResetAt": "2026-12-15T02:31:00Z",
+          "tileObservedAt": "2026-12-15T02:29:00Z",
+          "tileValidUntil": "2026-12-15T02:31:00Z",
           "spokenPlain": {
             "en": "Codex, 5-hour quota, resets in 1m",
             "zh": "Codex，5时额度，1分后重置"
@@ -5494,6 +5500,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T04:40:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 2h 10m",
                 "zh": "Claude Code，5时额度，2时10分后重置"
@@ -5721,6 +5730,9 @@
                 "en": "in 5d",
                 "zh": "5天后"
               },
+              "tileResetAt": "2026-12-19T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, weekly quota, resets in 4d 3h, running",
                 "zh": "Codex，周额度，4天3时后重置，运行中"
@@ -5895,6 +5907,9 @@
                 "en": "in 6d",
                 "zh": "6天后"
               },
+              "tileResetAt": "2026-12-20T07:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "ZCode / GLM, weekly quota, at this pace runs out in 2d 5h",
                 "zh": "ZCode / GLM，周额度，按当前速度约 2天5时后用完"
@@ -6067,6 +6082,9 @@
                 "en": "in 6d",
                 "zh": "6天后"
               },
+              "tileResetAt": "2026-12-20T22:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Antigravity, weekly quota, resets in 5d 20h",
                 "zh": "Antigravity，周额度，5天20时后重置"
@@ -7142,6 +7160,9 @@
                 "en": "in 10d",
                 "zh": "10天后"
               },
+              "tileResetAt": "2026-12-24T03:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, monthly quota, resets in 9d 1h, running",
                 "zh": "Codex，月额度，9天1时后重置，运行中"
@@ -8656,6 +8677,9 @@
                 "needle": 0.8333
               },
               "tile": "used_up",
+              "tileResetAt": "2026-12-20T22:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, weekly quota used up",
                 "zh": "Claude Code，周额度用完"
@@ -8879,6 +8903,9 @@
                 "needle": 0.1548
               },
               "tile": "used_up",
+              "tileResetAt": "2026-12-16T04:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, weekly quota used up",
                 "zh": "Codex，周额度用完"
@@ -9047,6 +9074,9 @@
                 "needle": 0.0005
               },
               "tile": "used_up",
+              "tileResetAt": "2026-12-15T02:35:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:35:00Z",
               "spokenPlain": {
                 "en": "Antigravity, weekly quota used up",
                 "zh": "Antigravity，周额度用完"
@@ -10063,6 +10093,8 @@
                 "needle": 0.4333
               },
               "tile": "kept",
+              "tileObservedAt": "2026-12-14T15:30:00Z",
+              "tileValidUntil": "2026-12-14T16:00:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 2h 10m. can't read, last read yesterday 23:30",
                 "zh": "Claude Code，5时额度，2时10分后重置。读不到，上次成功 昨天 23:30"
@@ -10269,6 +10301,8 @@
                 "lit": 8
               },
               "tile": "kept",
+              "tileObservedAt": "2026-12-15T01:20:00Z",
+              "tileValidUntil": "2026-12-15T01:50:00Z",
               "needsUser": true,
               "spokenPlain": {
                 "en": "Codex, weekly quota, resets in 4d 3h. can't read, last read 09:20",
@@ -12266,6 +12300,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T04:40:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 2h 10m",
                 "zh": "Claude Code，5时额度，2时10分后重置"
@@ -12487,6 +12524,8 @@
                 "needle": 0.5893
               },
               "tile": "kept",
+              "tileObservedAt": "2026-12-15T02:18:00Z",
+              "tileValidUntil": "2026-12-15T02:48:00Z",
               "spokenPlain": {
                 "en": "Codex, weekly quota, resets in 4d 3h. read 12 min ago",
                 "zh": "Codex，周额度，4天3时后重置。12 分钟前读到"
@@ -15389,6 +15428,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T04:40:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 2h 10m",
                 "zh": "Claude Code，5时额度，2时10分后重置"
@@ -15616,6 +15658,9 @@
                 "en": "in 5d",
                 "zh": "5天后"
               },
+              "tileResetAt": "2026-12-19T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, weekly quota, resets in 4d 3h, running",
                 "zh": "Codex，周额度，4天3时后重置，运行中"
@@ -15789,6 +15834,9 @@
                 "en": "in 4d",
                 "zh": "4天后"
               },
+              "tileResetAt": "2026-12-18T18:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Gemini CLI, weekly quota, resets in 3d 16h",
                 "zh": "Gemini CLI，周额度，3天16时后重置"
@@ -15962,6 +16010,9 @@
                 "en": "in 2d",
                 "zh": "2天后"
               },
+              "tileResetAt": "2026-12-16T18:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Kimi Code, weekly quota, resets in 1d 16h",
                 "zh": "Kimi Code，周额度，1天16时后重置"
@@ -16135,6 +16186,9 @@
                 "en": "in 6d",
                 "zh": "6天后"
               },
+              "tileResetAt": "2026-12-20T07:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "ZCode / GLM, weekly quota, at this pace runs out in 2d 5h",
                 "zh": "ZCode / GLM，周额度，按当前速度约 2天5时后用完"
@@ -16307,6 +16361,9 @@
                 "en": "in 6d",
                 "zh": "6天后"
               },
+              "tileResetAt": "2026-12-20T22:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Antigravity, weekly quota, resets in 5d 20h",
                 "zh": "Antigravity，周额度，5天20时后重置"
@@ -16479,6 +16536,9 @@
                 "en": "in 4h",
                 "zh": "4时后"
               },
+              "tileResetAt": "2026-12-15T05:54:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "MiniMax, 5-hour quota, resets in 3h 24m",
                 "zh": "MiniMax，5时额度，3时24分后重置"
@@ -16602,6 +16662,8 @@
               "mark": "none",
               "emphasis": "value",
               "tile": "amount",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "DeepSeek API, pay as you go",
                 "zh": "DeepSeek API，按量付费"
@@ -19709,6 +19771,9 @@
                 "en": "in 5d",
                 "zh": "5天后"
               },
+              "tileResetAt": "2026-12-19T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, weekly quota, resets in 4d 3h, running",
                 "zh": "Codex，周额度，4天3时后重置，运行中"
@@ -19883,6 +19948,9 @@
                 "en": "in 6d",
                 "zh": "6天后"
               },
+              "tileResetAt": "2026-12-20T07:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "ZCode / GLM, weekly quota, at this pace runs out in 2d 5h",
                 "zh": "ZCode / GLM，周额度，按当前速度约 2天5时后用完"
@@ -20055,6 +20123,9 @@
                 "en": "in 6d",
                 "zh": "6天后"
               },
+              "tileResetAt": "2026-12-20T22:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Antigravity, weekly quota, resets in 5d 20h",
                 "zh": "Antigravity，周额度，5天20时后重置"
@@ -20268,6 +20339,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T04:40:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 2h 10m",
                 "zh": "Claude Code，5时额度，2时10分后重置"
@@ -20440,6 +20514,9 @@
                 "en": "in 4d",
                 "zh": "4天后"
               },
+              "tileResetAt": "2026-12-18T18:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Gemini CLI, weekly quota, resets in 3d 16h",
                 "zh": "Gemini CLI，周额度，3天16时后重置"
@@ -20613,6 +20690,9 @@
                 "en": "in 2d",
                 "zh": "2天后"
               },
+              "tileResetAt": "2026-12-16T18:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Kimi Code, weekly quota, resets in 1d 16h",
                 "zh": "Kimi Code，周额度，1天16时后重置"
@@ -20736,6 +20816,8 @@
               "mark": "none",
               "emphasis": "value",
               "tile": "amount",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "DeepSeek API, pay as you go",
                 "zh": "DeepSeek API，按量付费"
@@ -21779,6 +21861,9 @@
                 "en": "in 13d",
                 "zh": "13天后"
               },
+              "tileResetAt": "2026-12-28T00:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Cursor, monthly quota, at this pace runs out in 3d 18h",
                 "zh": "Cursor，月额度，按当前速度约 3天18时后用完"
@@ -21947,6 +22032,9 @@
                 "needle": 0.4
               },
               "tile": "used_up",
+              "tileResetAt": "2026-12-27T02:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Grok Build, monthly quota used up",
                 "zh": "Grok Build，月额度用完"
@@ -23519,6 +23607,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T04:40:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 2h 10m",
                 "zh": "Claude Code，5时额度，2时10分后重置"
@@ -23692,6 +23783,9 @@
                 "en": "in 13d",
                 "zh": "13天后"
               },
+              "tileResetAt": "2026-12-28T00:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Cursor, monthly quota, at this pace runs out in 3d 18h",
                 "zh": "Cursor，月额度，按当前速度约 3天18时后用完"
@@ -23945,6 +24039,9 @@
                 "en": "in 10d",
                 "zh": "10天后"
               },
+              "tileResetAt": "2026-12-24T03:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Kimi Code, monthly quota, resets in 9d 1h",
                 "zh": "Kimi Code，月额度，9天1时后重置"
@@ -24988,6 +25085,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T04:40:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 2h 10m",
                 "zh": "Claude Code，5时额度，2时10分后重置"
@@ -25157,6 +25257,9 @@
                 "needle": 0.8333
               },
               "tile": "paid_use",
+              "tileResetAt": "2026-12-20T22:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Cursor, weekly quota used up, pay as you go now, back in 5d 20h",
                 "zh": "Cursor，周额度用完，超额按量，5天20时后恢复"
@@ -27026,6 +27129,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T04:40:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 2h 10m, running",
                 "zh": "Claude Code，5时额度，2时10分后重置，运行中"
@@ -27250,6 +27356,9 @@
                 "needle": 0.1548
               },
               "tile": "used_up",
+              "tileResetAt": "2026-12-16T04:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, weekly quota used up",
                 "zh": "Codex，周额度用完"
@@ -27427,6 +27536,9 @@
                 "en": "in 6d",
                 "zh": "6天后"
               },
+              "tileResetAt": "2026-12-20T07:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "ZCode / GLM, weekly quota, at this pace runs out in 2d 5h",
                 "zh": "ZCode / GLM，周额度，按当前速度约 2天5时后用完"
@@ -27603,6 +27715,9 @@
                 "en": "in 6d",
                 "zh": "6天后"
               },
+              "tileResetAt": "2026-12-20T22:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Antigravity, weekly quota, resets in 5d 20h",
                 "zh": "Antigravity，周额度，5天20时后重置"
@@ -29428,6 +29543,8 @@
                 "needle": 0.4333
               },
               "tile": "kept",
+              "tileObservedAt": "2026-12-15T02:18:00Z",
+              "tileValidUntil": "2026-12-15T02:48:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 2h 10m. read 12 min ago",
                 "zh": "Claude Code，5时额度，2时10分后重置。12 分钟前读到"
@@ -29651,6 +29768,9 @@
                 "needle": 0.1548
               },
               "tile": "used_up",
+              "tileResetAt": "2026-12-16T04:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, weekly quota used up",
                 "zh": "Codex，周额度用完"
@@ -29828,6 +29948,9 @@
                 "en": "in 6d",
                 "zh": "6天后"
               },
+              "tileResetAt": "2026-12-20T07:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "ZCode / GLM, weekly quota, at this pace runs out in 2d 5h",
                 "zh": "ZCode / GLM，周额度，按当前速度约 2天5时后用完"
@@ -30004,6 +30127,9 @@
                 "en": "in 6d",
                 "zh": "6天后"
               },
+              "tileResetAt": "2026-12-20T22:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Antigravity, weekly quota, resets in 5d 20h",
                 "zh": "Antigravity，周额度，5天20时后重置"
@@ -32940,6 +33066,8 @@
                 "needle": 0.4333
               },
               "tile": "kept",
+              "tileObservedAt": "2026-12-15T02:18:00Z",
+              "tileValidUntil": "2026-12-15T02:48:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 2h 10m. read 12 min ago",
                 "zh": "Claude Code，5时额度，2时10分后重置。12 分钟前读到"
@@ -33163,6 +33291,9 @@
                 "needle": 0.1548
               },
               "tile": "used_up",
+              "tileResetAt": "2026-12-16T04:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, weekly quota used up",
                 "zh": "Codex，周额度用完"
@@ -33340,6 +33471,9 @@
                 "en": "in 2d",
                 "zh": "2天后"
               },
+              "tileResetAt": "2026-12-17T02:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Cursor, monthly quota, resets in 2d",
                 "zh": "Cursor，月额度，2天后重置"
@@ -33516,6 +33650,9 @@
                 "en": "in 4d",
                 "zh": "4天后"
               },
+              "tileResetAt": "2026-12-18T18:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Gemini CLI, weekly quota, resets in 3d 16h",
                 "zh": "Gemini CLI，周额度，3天16时后重置"
@@ -33693,6 +33830,9 @@
                 "en": "in 2d",
                 "zh": "2天后"
               },
+              "tileResetAt": "2026-12-16T18:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Kimi Code, weekly quota, resets in 1d 16h",
                 "zh": "Kimi Code，周额度，1天16时后重置"
@@ -33870,6 +34010,9 @@
                 "en": "in 6d",
                 "zh": "6天后"
               },
+              "tileResetAt": "2026-12-20T07:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "ZCode / GLM, weekly quota, at this pace runs out in 2d 5h",
                 "zh": "ZCode / GLM，周额度，按当前速度约 2天5时后用完"
@@ -34046,6 +34189,9 @@
                 "en": "in 6d",
                 "zh": "6天后"
               },
+              "tileResetAt": "2026-12-20T22:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Antigravity, weekly quota, resets in 5d 20h",
                 "zh": "Antigravity，周额度，5天20时后重置"
@@ -34222,6 +34368,9 @@
                 "en": "in 4h",
                 "zh": "4时后"
               },
+              "tileResetAt": "2026-12-15T05:54:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "MiniMax, 5-hour quota, resets in 3h 24m",
                 "zh": "MiniMax，5时额度，3时24分后重置"
@@ -35284,6 +35433,8 @@
                 "needle": 0.4333
               },
               "tile": "kept",
+              "tileObservedAt": "2026-12-15T02:18:00Z",
+              "tileValidUntil": "2026-12-15T02:48:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 2h 10m. read 12 min ago",
                 "zh": "Claude Code，5时额度，2时10分后重置。12 分钟前读到"
@@ -35494,6 +35645,8 @@
                 "lit": 8
               },
               "tile": "kept",
+              "tileObservedAt": "2026-12-15T01:20:00Z",
+              "tileValidUntil": "2026-12-15T01:50:00Z",
               "needsUser": true,
               "spokenPlain": {
                 "en": "Codex, weekly quota, resets in 4d 3h. can't read, last read 09:20",
@@ -36572,6 +36725,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T04:40:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 2h 10m",
                 "zh": "Claude Code，5时额度，2时10分后重置"
@@ -36695,6 +36851,7 @@
               "mark": "none",
               "emphasis": "none",
               "tile": "nothing",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
               "peak": false,
               "spoken": {
                 "en": "DeepSeek API, 1, pay as you go",
@@ -36814,6 +36971,8 @@
               "mark": "none",
               "emphasis": "value",
               "tile": "amount",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "DeepSeek API · 2, 2, pay as you go",
                 "zh": "DeepSeek API · 2，2，按量付费"
@@ -37706,6 +37865,9 @@
                 "en": "in 2d",
                 "zh": "2天后"
               },
+              "tileResetAt": "2026-12-16T18:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Kimi Code, 1, weekly quota, resets in 1d 16h",
                 "zh": "Kimi Code，1，周额度，1天16时后重置"
@@ -37880,6 +38042,9 @@
                 "en": "in 2d",
                 "zh": "2天后"
               },
+              "tileResetAt": "2026-12-16T18:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Kimi Code · 2, 2, weekly quota, resets in 1d 16h",
                 "zh": "Kimi Code · 2，2，周额度，1天16时后重置"
@@ -39136,6 +39301,9 @@
                 "en": "in 5d",
                 "zh": "5天后"
               },
+              "tileResetAt": "2026-12-19T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, weekly quota, resets in 4d 3h, running",
                 "zh": "Codex，周额度，4天3时后重置，运行中"
@@ -39350,6 +39518,9 @@
                 "en": "in 3d",
                 "zh": "3天后"
               },
+              "tileResetAt": "2026-12-18T02:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "ZCode / GLM, weekly quota, resets in 3d",
                 "zh": "ZCode / GLM，周额度，3天后重置"
@@ -40313,6 +40484,9 @@
                 "en": "in 5d",
                 "zh": "5天后"
               },
+              "tileResetAt": "2026-12-19T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, weekly quota, resets in 4d 3h, running",
                 "zh": "Codex，周额度，4天3时后重置，运行中"
@@ -41419,6 +41593,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 3h",
                 "zh": "Claude Code，5时额度，3时后重置"
@@ -41592,6 +41769,9 @@
                 "en": "in 4d",
                 "zh": "4天后"
               },
+              "tileResetAt": "2026-12-19T02:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, weekly quota, at this pace runs out in 3d 5h",
                 "zh": "Codex，周额度，按当前速度约 3天5时后用完"
@@ -42582,6 +42762,9 @@
                 "needle": 0.4286
               },
               "tile": "used_up",
+              "tileResetAt": "2026-12-18T02:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, weekly quota used up",
                 "zh": "Claude Code，周额度用完"
@@ -42751,6 +42934,9 @@
                 "needle": 0.2976
               },
               "tile": "used_up",
+              "tileResetAt": "2026-12-17T04:42:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, weekly quota used up",
                 "zh": "Codex，周额度用完"
@@ -43140,6 +43326,7 @@
               "mark": "question",
               "emphasis": "none",
               "tile": "unreadable",
+              "tileObservedAt": "2026-12-12T02:30:00Z",
               "needsUser": true,
               "peak": false,
               "spoken": {
@@ -43801,6 +43988,9 @@
                 "en": "in 7d",
                 "zh": "7天后"
               },
+              "tileResetAt": "2026-12-22T02:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, weekly quota, resets in 7d",
                 "zh": "Codex，周额度，7天后重置"
@@ -44701,6 +44891,9 @@
                 "en": "in 5d",
                 "zh": "5天后"
               },
+              "tileResetAt": "2026-12-19T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, weekly quota, resets in 4d 3h, running",
                 "zh": "Codex，周额度，4天3时后重置，运行中"
@@ -45712,6 +45905,9 @@
                 "en": "in 4d",
                 "zh": "4天后"
               },
+              "tileResetAt": "2026-12-19T02:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, weekly quota, at this pace runs out in 1d 2h",
                 "zh": "Codex，周额度，按当前速度约 1天2时后用完"
@@ -45881,6 +46077,9 @@
                 "needle": 0.1548
               },
               "tile": "used_up",
+              "tileResetAt": "2026-12-16T04:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, weekly quota used up",
                 "zh": "Claude Code，周额度用完"
@@ -46546,6 +46745,9 @@
                 "en": "in 5d",
                 "zh": "5天后"
               },
+              "tileResetAt": "2026-12-19T16:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, weekly quota, resets in 4d 14h, running",
                 "zh": "Codex，周额度，4天14时后重置，运行中"
@@ -47093,6 +47295,8 @@
                 "lit": 5
               },
               "tile": "kept",
+              "tileObservedAt": "2026-12-15T01:20:00Z",
+              "tileValidUntil": "2026-12-15T01:50:00Z",
               "needsUser": true,
               "spokenPlain": {
                 "en": "Gemini CLI, weekly quota, resets in 4d. can't read, last read 09:20",
@@ -47488,6 +47692,7 @@
               "mark": "question",
               "emphasis": "none",
               "tile": "unreadable",
+              "tileObservedAt": "2026-12-12T02:30:00Z",
               "needsUser": true,
               "peak": false,
               "spoken": {
@@ -48033,6 +48238,8 @@
                 "needle": 0.5714
               },
               "tile": "kept",
+              "tileObservedAt": "2026-12-15T01:20:00Z",
+              "tileValidUntil": "2026-12-15T01:50:00Z",
               "spokenPlain": {
                 "en": "Codex, weekly quota, resets in 4d. can't read, last read 09:20",
                 "zh": "Codex，周额度，4天后重置。读不到，上次成功 09:20"
@@ -48660,6 +48867,8 @@
                 "needle": 0.5714
               },
               "tile": "kept",
+              "tileObservedAt": "2026-12-15T02:05:00Z",
+              "tileValidUntil": "2026-12-15T02:35:00Z",
               "spokenPlain": {
                 "en": "Codex, weekly quota, resets in 4d. read 25 min ago",
                 "zh": "Codex，周额度，4天后重置。25 分钟前读到"
@@ -49298,6 +49507,9 @@
                 "en": "in 12d",
                 "zh": "12天后"
               },
+              "tileResetAt": "2026-12-27T02:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Grok Build, monthly quota, resets in 12d",
                 "zh": "Grok Build，月额度，12天后重置"
@@ -49802,6 +50014,8 @@
               "mark": "none",
               "emphasis": "value",
               "tile": "amount",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "DeepSeek API, pay as you go",
                 "zh": "DeepSeek API，按量付费"
@@ -50457,6 +50671,9 @@
                 "en": "in 4d",
                 "zh": "4天后"
               },
+              "tileResetAt": "2026-12-19T02:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, weekly quota, resets in 4d",
                 "zh": "Codex，周额度，4天后重置"
@@ -51489,6 +51706,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Kimi Code, 5-hour quota, resets in 3h",
                 "zh": "Kimi Code，5时额度，3时后重置"
@@ -52642,6 +52862,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 3h",
                 "zh": "Claude Code，5时额度，3时后重置"
@@ -52856,6 +53079,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, 5-hour quota, resets in 3h",
                 "zh": "Codex，5时额度，3时后重置"
@@ -54008,6 +54234,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 3h",
                 "zh": "Claude Code，5时额度，3时后重置"
@@ -54235,6 +54464,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, 5-hour quota, resets in 3h",
                 "zh": "Codex，5时额度，3时后重置"
@@ -56898,6 +57130,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 3h",
                 "zh": "Claude Code，5时额度，3时后重置"
@@ -57111,6 +57346,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, 5-hour quota, resets in 3h",
                 "zh": "Codex，5时额度，3时后重置"
@@ -57323,6 +57561,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Gemini CLI, 5-hour quota, resets in 3h",
                 "zh": "Gemini CLI，5时额度，3时后重置"
@@ -57536,6 +57777,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Kimi Code, 5-hour quota, resets in 3h",
                 "zh": "Kimi Code，5时额度，3时后重置"
@@ -57749,6 +57993,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "ZCode / GLM, 5-hour quota, resets in 3h",
                 "zh": "ZCode / GLM，5时额度，3时后重置"
@@ -57961,6 +58208,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Antigravity, 5-hour quota, resets in 3h",
                 "zh": "Antigravity，5时额度，3时后重置"
@@ -60525,6 +60775,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 3h",
                 "zh": "Claude Code，5时额度，3时后重置"
@@ -60738,6 +60991,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, 5-hour quota, resets in 3h",
                 "zh": "Codex，5时额度，3时后重置"
@@ -60950,6 +61206,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Gemini CLI, 5-hour quota, resets in 3h",
                 "zh": "Gemini CLI，5时额度，3时后重置"
@@ -61163,6 +61422,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Kimi Code, 5-hour quota, resets in 3h",
                 "zh": "Kimi Code，5时额度，3时后重置"
@@ -61336,6 +61598,9 @@
                 "en": "in 4d",
                 "zh": "4天后"
               },
+              "tileResetAt": "2026-12-19T02:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "ZCode / GLM, weekly quota, resets in 4d",
                 "zh": "ZCode / GLM，周额度，4天后重置"
@@ -61548,6 +61813,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Antigravity, 5-hour quota, resets in 3h",
                 "zh": "Antigravity，5时额度，3时后重置"
@@ -64144,6 +64412,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 3h",
                 "zh": "Claude Code，5时额度，3时后重置"
@@ -64351,6 +64622,8 @@
                 "needle": 0.6
               },
               "tile": "kept",
+              "tileObservedAt": "2026-12-15T01:20:00Z",
+              "tileValidUntil": "2026-12-15T01:50:00Z",
               "spokenPlain": {
                 "en": "Codex, 5-hour quota, resets in 3h. last read 09:20",
                 "zh": "Codex，5时额度，3时后重置。上次成功 09:20"
@@ -64563,6 +64836,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Gemini CLI, 5-hour quota, resets in 3h",
                 "zh": "Gemini CLI，5时额度，3时后重置"
@@ -64776,6 +65052,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Kimi Code, 5-hour quota, resets in 3h",
                 "zh": "Kimi Code，5时额度，3时后重置"
@@ -64989,6 +65268,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "ZCode / GLM, 5-hour quota, resets in 3h",
                 "zh": "ZCode / GLM，5时额度，3时后重置"
@@ -65201,6 +65483,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Antigravity, 5-hour quota, resets in 3h",
                 "zh": "Antigravity，5时额度，3时后重置"
@@ -67792,6 +68077,8 @@
                 "needle": 0.6
               },
               "tile": "kept",
+              "tileObservedAt": "2026-12-15T01:20:00Z",
+              "tileValidUntil": "2026-12-15T01:50:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 3h. last read 09:20",
                 "zh": "Claude Code，5时额度，3时后重置。上次成功 09:20"
@@ -68005,6 +68292,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, 5-hour quota, resets in 3h",
                 "zh": "Codex，5时额度，3时后重置"
@@ -68217,6 +68507,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Gemini CLI, 5-hour quota, resets in 3h",
                 "zh": "Gemini CLI，5时额度，3时后重置"
@@ -68430,6 +68723,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Kimi Code, 5-hour quota, resets in 3h",
                 "zh": "Kimi Code，5时额度，3时后重置"
@@ -68643,6 +68939,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "ZCode / GLM, 5-hour quota, resets in 3h",
                 "zh": "ZCode / GLM，5时额度，3时后重置"
@@ -68850,6 +69149,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Antigravity, 5-hour quota, resets in 3h",
                 "zh": "Antigravity，5时额度，3时后重置"
@@ -70389,6 +70691,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 3h",
                 "zh": "Claude Code，5时额度，3时后重置"
@@ -70602,6 +70907,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, 5-hour quota, resets in 3h",
                 "zh": "Codex，5时额度，3时后重置"
@@ -70814,6 +71122,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Gemini CLI, 5-hour quota, resets in 3h",
                 "zh": "Gemini CLI，5时额度，3时后重置"
@@ -71898,6 +72209,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 3h",
                 "zh": "Claude Code，5时额度，3时后重置"
@@ -72105,6 +72419,8 @@
                 "needle": 0.6
               },
               "tile": "kept",
+              "tileObservedAt": "2026-12-15T01:20:00Z",
+              "tileValidUntil": "2026-12-15T01:50:00Z",
               "spokenPlain": {
                 "en": "Codex, 5-hour quota, resets in 3h. can't read, last read 09:20",
                 "zh": "Codex，5时额度，3时后重置。读不到，上次成功 09:20"
@@ -74810,6 +75126,8 @@
                 "lit": 9
               },
               "tile": "kept",
+              "tileObservedAt": "2026-12-14T15:30:00Z",
+              "tileValidUntil": "2026-12-14T16:00:00Z",
               "needsUser": true,
               "spokenPlain": {
                 "en": "Claude Code, weekly quota, resets in 4d. can't read, last read yesterday 23:30",
@@ -75024,6 +75342,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, 5-hour quota, resets in 3h",
                 "zh": "Codex，5时额度，3时后重置"
@@ -75191,6 +75512,8 @@
                 "lit": 5
               },
               "tile": "kept",
+              "tileObservedAt": "2026-12-05T02:30:00Z",
+              "tileValidUntil": "2026-12-05T03:00:00Z",
               "needsUser": true,
               "spokenPlain": {
                 "en": "Cursor, monthly quota, resets in 12d. can't read, last read 10d ago 10:30",
@@ -75404,6 +75727,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Gemini CLI, 5-hour quota, resets in 3h",
                 "zh": "Gemini CLI，5时额度，3时后重置"
@@ -75617,6 +75943,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Kimi Code, 5-hour quota, resets in 3h",
                 "zh": "Kimi Code，5时额度，3时后重置"
@@ -75830,6 +76159,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "ZCode / GLM, 5-hour quota, resets in 3h",
                 "zh": "ZCode / GLM，5时额度，3时后重置"
@@ -76042,6 +76374,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Antigravity, 5-hour quota, resets in 3h",
                 "zh": "Antigravity，5时额度，3时后重置"
@@ -77116,6 +77451,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 3h",
                 "zh": "Claude Code，5时额度，3时后重置"
@@ -77322,6 +77660,8 @@
                 "lit": 8
               },
               "tile": "kept",
+              "tileObservedAt": "2026-12-15T01:20:00Z",
+              "tileValidUntil": "2026-12-15T01:50:00Z",
               "needsUser": true,
               "spokenPlain": {
                 "en": "Codex, 5-hour quota, resets in 3h. can't read, last read 09:20",
@@ -78397,6 +78737,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 3h",
                 "zh": "Claude Code，5时额度，3时后重置"
@@ -78603,6 +78946,8 @@
                 "lit": 0
               },
               "tile": "kept",
+              "tileObservedAt": "2026-12-15T01:20:00Z",
+              "tileValidUntil": "2026-12-15T01:50:00Z",
               "needsUser": true,
               "spokenPlain": {
                 "en": "Codex, 5-hour quota used up. can't read, last read 09:20",
@@ -79679,6 +80024,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 3h",
                 "zh": "Claude Code，5时额度，3时后重置"
@@ -79885,6 +80233,8 @@
                 "lit": 9
               },
               "tile": "kept",
+              "tileObservedAt": "2026-12-15T01:20:00Z",
+              "tileValidUntil": "2026-12-15T01:50:00Z",
               "needsUser": true,
               "spokenPlain": {
                 "en": "Codex, weekly quota, resets in 4d. can't read, last read 09:20",
@@ -80960,6 +81310,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 3h",
                 "zh": "Claude Code，5时额度，3时后重置"
@@ -81166,6 +81519,8 @@
                 "lit": 5
               },
               "tile": "kept",
+              "tileObservedAt": "2026-12-15T01:20:00Z",
+              "tileValidUntil": "2026-12-15T01:50:00Z",
               "needsUser": true,
               "spokenPlain": {
                 "en": "Codex, 24-hour quota, resets in 5h. can't read, last read 09:20",
@@ -82161,6 +82516,8 @@
                 "needle": 0.6
               },
               "tile": "kept",
+              "tileObservedAt": "2026-12-15T01:20:00Z",
+              "tileValidUntil": "2026-12-15T01:50:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 3h. can't read, last read 09:20",
                 "zh": "Claude Code，5时额度，3时后重置。读不到，上次成功 09:20"
@@ -82368,6 +82725,8 @@
                 "needle": 0.6
               },
               "tile": "kept",
+              "tileObservedAt": "2026-12-15T01:20:00Z",
+              "tileValidUntil": "2026-12-15T01:50:00Z",
               "spokenPlain": {
                 "en": "Codex, 5-hour quota, resets in 3h. can't read, last read 09:20",
                 "zh": "Codex，5时额度，3时后重置。读不到，上次成功 09:20"
@@ -83250,6 +83609,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 3h",
                 "zh": "Claude Code，5时额度，3时后重置"
@@ -83374,6 +83736,7 @@
               "mark": "question",
               "emphasis": "none",
               "tile": "unreadable",
+              "tileObservedAt": "2026-12-12T02:30:00Z",
               "needsUser": true,
               "peak": false,
               "spoken": {
@@ -84250,6 +84613,7 @@
               "mark": "question",
               "emphasis": "none",
               "tile": "unreadable",
+              "tileObservedAt": "2026-12-11T02:30:00Z",
               "needsUser": true,
               "peak": false,
               "spoken": {
@@ -84371,6 +84735,7 @@
               "mark": "question",
               "emphasis": "none",
               "tile": "unreadable",
+              "tileObservedAt": "2026-12-12T02:30:00Z",
               "needsUser": true,
               "peak": false,
               "spoken": {
@@ -84492,6 +84857,7 @@
               "mark": "question",
               "emphasis": "none",
               "tile": "unreadable",
+              "tileObservedAt": "2026-12-10T02:30:00Z",
               "needsUser": true,
               "peak": false,
               "spoken": {
@@ -84613,6 +84979,7 @@
               "mark": "question",
               "emphasis": "none",
               "tile": "unreadable",
+              "tileObservedAt": "2026-12-12T02:30:00Z",
               "needsUser": true,
               "peak": false,
               "spoken": {
@@ -85605,6 +85972,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 3h",
                 "zh": "Claude Code，5时额度，3时后重置"
@@ -85772,6 +86142,8 @@
                 "lit": 5
               },
               "tile": "kept",
+              "tileObservedAt": "2026-12-15T01:20:00Z",
+              "tileValidUntil": "2026-12-15T01:50:00Z",
               "needsUser": true,
               "spokenPlain": {
                 "en": "ZCode / GLM, weekly quota, resets in 4d. can't read, last read 09:20",
@@ -86648,6 +87020,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 3h",
                 "zh": "Claude Code，5时额度，3时后重置"
@@ -86772,6 +87147,7 @@
               "mark": "question",
               "emphasis": "none",
               "tile": "unreadable",
+              "tileObservedAt": "2026-12-12T02:30:00Z",
               "needsUser": true,
               "peak": false,
               "spoken": {
@@ -87711,6 +88087,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 3h",
                 "zh": "Claude Code，5时额度，3时后重置"
@@ -88653,6 +89032,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 3h",
                 "zh": "Claude Code，5时额度，3时后重置"
@@ -90398,6 +90780,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 3h",
                 "zh": "Claude Code，5时额度，3时后重置"
@@ -90611,6 +90996,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, 5-hour quota, resets in 3h",
                 "zh": "Codex，5时额度，3时后重置"
@@ -90817,6 +91205,8 @@
                 "needle": 0.6
               },
               "tile": "kept",
+              "tileObservedAt": "2026-12-15T01:45:00Z",
+              "tileValidUntil": "2026-12-15T02:15:00Z",
               "spokenPlain": {
                 "en": "Gemini CLI, 5-hour quota, resets in 3h. read 45 min ago",
                 "zh": "Gemini CLI，5时额度，3时后重置。45 分钟前读到"
@@ -91940,6 +92330,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 3h",
                 "zh": "Claude Code，5时额度，3时后重置"
@@ -92147,6 +92540,8 @@
                 "lit": 0
               },
               "tile": "used_up",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, 5-hour quota used up",
                 "zh": "Codex，5时额度用完"
@@ -93005,6 +93400,8 @@
                 "lit": 0
               },
               "tile": "used_up",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, weekly quota used up",
                 "zh": "Claude Code，周额度用完"
@@ -93172,6 +93569,8 @@
                 "lit": 0
               },
               "tile": "used_up",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, weekly quota used up",
                 "zh": "Codex，周额度用完"
@@ -94203,6 +94602,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 3h",
                 "zh": "Claude Code，5时额度，3时后重置"
@@ -94372,6 +94774,9 @@
                 "needle": 0.4
               },
               "tile": "paid_use",
+              "tileResetAt": "2026-12-15T04:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Cursor, 5-hour quota used up, pay as you go now, back in 2h",
                 "zh": "Cursor，5时额度用完，超额按量，2时后恢复"
@@ -95510,6 +95915,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 3h",
                 "zh": "Claude Code，5时额度，3时后重置"
@@ -95683,6 +96091,9 @@
                 "en": "in 6d",
                 "zh": "6天后"
               },
+              "tileResetAt": "2026-12-21T02:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, weekly quota, at this pace runs out in 17h",
                 "zh": "Codex，周额度，按当前速度约 17时后用完"
@@ -96863,6 +97274,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 3h",
                 "zh": "Claude Code，5时额度，3时后重置"
@@ -97076,6 +97490,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, 5-hour quota, resets in 3h",
                 "zh": "Codex，5时额度，3时后重置"
@@ -98256,6 +98673,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 3h",
                 "zh": "Claude Code，5时额度，3时后重置"
@@ -98469,6 +98889,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, 5-hour quota, resets in 3h",
                 "zh": "Codex，5时额度，3时后重置"
@@ -99682,6 +100105,9 @@
                 "en": "in 4d",
                 "zh": "4天后"
               },
+              "tileResetAt": "2026-12-19T02:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code of the research group, weekly quota, at this pace runs out in 2d 5h",
                 "zh": "Claude Code of the research group，周额度，按当前速度约 2天5时后用完"
@@ -99895,6 +100321,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, 5-hour quota, resets in 3h",
                 "zh": "Codex，5时额度，3时后重置"
@@ -100625,6 +101054,9 @@
                 "en": "in 5d",
                 "zh": "5天后"
               },
+              "tileResetAt": "2026-12-19T09:40:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, weekly quota, at this pace runs out in 2d 4h",
                 "zh": "Codex，周额度，按当前速度约 2天4时后用完"
@@ -101821,6 +102253,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 3h",
                 "zh": "Claude Code，5时额度，3时后重置"
@@ -102034,6 +102469,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, 5-hour quota, resets in 3h",
                 "zh": "Codex，5时额度，3时后重置"
@@ -103529,6 +103967,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 3h",
                 "zh": "Claude Code，5时额度，3时后重置"
@@ -103742,6 +104183,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, 200, 5-hour quota, resets in 3h",
                 "zh": "Codex，200，5时额度，3时后重置"
@@ -103955,6 +104399,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex · 2, 100, 5-hour quota, resets in 3h",
                 "zh": "Codex · 2，100，5时额度，3时后重置"
@@ -105078,6 +105525,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, 5-hour quota, resets in 3h",
                 "zh": "Codex，5时额度，3时后重置"
@@ -107362,6 +107812,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, 5-hour quota, resets in 3h",
                 "zh": "Codex，5时额度，3时后重置"
@@ -108515,6 +108968,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Claude Code, 5-hour quota, resets in 3h",
                 "zh": "Claude Code，5时额度，3时后重置"
@@ -108729,6 +109185,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, 5-hour quota, resets in 3h",
                 "zh": "Codex，5时额度，3时后重置"
@@ -109682,6 +110141,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "Codex, 5-hour quota, resets in 3h",
                 "zh": "Codex，5时额度，3时后重置"
@@ -110634,6 +111096,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "ZCode / GLM, 5-hour quota, resets in 3h",
                 "zh": "ZCode / GLM，5时额度，3时后重置"
@@ -111490,6 +111955,9 @@
                 "en": "in 3h",
                 "zh": "3时后"
               },
+              "tileResetAt": "2026-12-15T05:30:00Z",
+              "tileObservedAt": "2026-12-15T02:29:00Z",
+              "tileValidUntil": "2026-12-15T02:59:00Z",
               "spokenPlain": {
                 "en": "ZCode / GLM, 5-hour quota, resets in 3h",
                 "zh": "ZCode / GLM，5时额度，3时后重置"
@@ -111772,6 +112240,8 @@
           "mark": "none",
           "emphasis": "none",
           "tile": "kept",
+          "tileObservedAt": "2026-12-14T03:30:00Z",
+          "tileValidUntil": "2026-12-14T04:00:00Z",
           "spokenPlain": {
             "en": "DeepSeek API, pay as you go. last read yesterday 03:30",
             "zh": "DeepSeek API，按量付费。上次成功 昨天 03:30"

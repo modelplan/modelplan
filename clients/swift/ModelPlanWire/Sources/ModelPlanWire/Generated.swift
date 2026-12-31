@@ -9907,6 +9907,9 @@ public struct WireSurfaceRow: Codable, Sendable {
     public let `long`: WireSurfaceCell?
     public let `tile`: WireSurfaceTile?
     public let `reset`: RowsText?
+    public let `tileResetAt`: WireTimestamp?
+    public let `tileObservedAt`: WireTimestamp?
+    public let `tileValidUntil`: WireTimestamp?
     public let `needsUser`: Bool?
     public let `spokenPlain`: RowsText?
     public let `runningUntil`: WireTimestamp?
@@ -9939,6 +9942,9 @@ public struct WireSurfaceRow: Codable, Sendable {
         case `long`
         case `tile`
         case `reset`
+        case `tileResetAt`
+        case `tileObservedAt`
+        case `tileValidUntil`
         case `needsUser`
         case `spokenPlain`
         case `runningUntil`
@@ -9947,7 +9953,7 @@ public struct WireSurfaceRow: Codable, Sendable {
         case `lane`
         case `tooltip`
     }
-    public init(`card`: WireSurfaceCard? = nil, `speech`: WireSurfaceSpeech? = nil, `refill`: RowsWidgetRefill? = nil, `kind`: WireSurfaceRowKind, `memberId`: String, `rowId`: String, `vendorKey`: String? = nil, `markDimmed`: Bool, `name`: RowsText, `plan`: RowsText, `planIsAge`: Bool? = nil, `label`: RowsText, `labelLong`: RowsText, `counted`: RowsText? = nil, `value`: RowsText, `unit`: RowsText, `detail`: RowsText, `mark`: WireSurfaceMark, `emphasis`: WireSurfaceEmphasis, `bar`: WireSurfaceBar? = nil, `short`: WireSurfaceCell? = nil, `long`: WireSurfaceCell? = nil, `tile`: WireSurfaceTile? = nil, `reset`: RowsText? = nil, `needsUser`: Bool? = nil, `spokenPlain`: RowsText? = nil, `runningUntil`: WireTimestamp? = nil, `peak`: Bool, `spoken`: RowsText, `lane`: WireSurfaceLane? = nil, `tooltip`: RowsText? = nil) throws {
+    public init(`card`: WireSurfaceCard? = nil, `speech`: WireSurfaceSpeech? = nil, `refill`: RowsWidgetRefill? = nil, `kind`: WireSurfaceRowKind, `memberId`: String, `rowId`: String, `vendorKey`: String? = nil, `markDimmed`: Bool, `name`: RowsText, `plan`: RowsText, `planIsAge`: Bool? = nil, `label`: RowsText, `labelLong`: RowsText, `counted`: RowsText? = nil, `value`: RowsText, `unit`: RowsText, `detail`: RowsText, `mark`: WireSurfaceMark, `emphasis`: WireSurfaceEmphasis, `bar`: WireSurfaceBar? = nil, `short`: WireSurfaceCell? = nil, `long`: WireSurfaceCell? = nil, `tile`: WireSurfaceTile? = nil, `reset`: RowsText? = nil, `tileResetAt`: WireTimestamp? = nil, `tileObservedAt`: WireTimestamp? = nil, `tileValidUntil`: WireTimestamp? = nil, `needsUser`: Bool? = nil, `spokenPlain`: RowsText? = nil, `runningUntil`: WireTimestamp? = nil, `peak`: Bool, `spoken`: RowsText, `lane`: WireSurfaceLane? = nil, `tooltip`: RowsText? = nil) throws {
         self.`card` = `card`
         self.`speech` = `speech`
         self.`refill` = `refill`
@@ -9972,6 +9978,9 @@ public struct WireSurfaceRow: Codable, Sendable {
         self.`long` = `long`
         self.`tile` = `tile`
         self.`reset` = `reset`
+        self.`tileResetAt` = `tileResetAt`
+        self.`tileObservedAt` = `tileObservedAt`
+        self.`tileValidUntil` = `tileValidUntil`
         self.`needsUser` = `needsUser`
         self.`spokenPlain` = `spokenPlain`
         self.`runningUntil` = `runningUntil`
@@ -10018,6 +10027,12 @@ public struct WireSurfaceRow: Codable, Sendable {
         self.`tile` = try c.decodeIfPresent(WireSurfaceTile.self, forKey: .`tile`)
         if c.contains(.`reset`), try c.decodeNil(forKey: .`reset`) { throw WireDecodeError.invalidIdentity }
         self.`reset` = try c.decodeIfPresent(RowsText.self, forKey: .`reset`)
+        if c.contains(.`tileResetAt`), try c.decodeNil(forKey: .`tileResetAt`) { throw WireDecodeError.invalidIdentity }
+        self.`tileResetAt` = try c.decodeIfPresent(WireTimestamp.self, forKey: .`tileResetAt`)
+        if c.contains(.`tileObservedAt`), try c.decodeNil(forKey: .`tileObservedAt`) { throw WireDecodeError.invalidIdentity }
+        self.`tileObservedAt` = try c.decodeIfPresent(WireTimestamp.self, forKey: .`tileObservedAt`)
+        if c.contains(.`tileValidUntil`), try c.decodeNil(forKey: .`tileValidUntil`) { throw WireDecodeError.invalidIdentity }
+        self.`tileValidUntil` = try c.decodeIfPresent(WireTimestamp.self, forKey: .`tileValidUntil`)
         if c.contains(.`needsUser`), try c.decodeNil(forKey: .`needsUser`) { throw WireDecodeError.invalidIdentity }
         self.`needsUser` = try c.decodeIfPresent(Bool.self, forKey: .`needsUser`)
         if c.contains(.`spokenPlain`), try c.decodeNil(forKey: .`spokenPlain`) { throw WireDecodeError.invalidIdentity }
@@ -10059,6 +10074,9 @@ public struct WireSurfaceRow: Codable, Sendable {
         try c.encodeIfPresent(`long`, forKey: .`long`)
         try c.encodeIfPresent(`tile`, forKey: .`tile`)
         try c.encodeIfPresent(`reset`, forKey: .`reset`)
+        try c.encodeIfPresent(`tileResetAt`, forKey: .`tileResetAt`)
+        try c.encodeIfPresent(`tileObservedAt`, forKey: .`tileObservedAt`)
+        try c.encodeIfPresent(`tileValidUntil`, forKey: .`tileValidUntil`)
         try c.encodeIfPresent(`needsUser`, forKey: .`needsUser`)
         try c.encodeIfPresent(`spokenPlain`, forKey: .`spokenPlain`)
         try c.encodeIfPresent(`runningUntil`, forKey: .`runningUntil`)

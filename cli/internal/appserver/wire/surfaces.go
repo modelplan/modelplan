@@ -228,6 +228,11 @@ type SurfaceRow struct {
 	// Reset is when the window of a tile starts again, in finished words ("4天后" / "in 4d"). Absent when that
 	// is unknown, on every other tile and on the Glance.
 	Reset *rows.Text `json:"reset,omitempty" null:"forbidden"`
+	// Absolute clocks for the tile. An exhausted plan recovers at the last
+	// blocker's reset (absent if unknown), even while a different window is held.
+	TileResetAt    *time.Time `json:"tileResetAt,omitempty" null:"forbidden"`
+	TileObservedAt *time.Time `json:"tileObservedAt,omitempty" null:"forbidden"`
+	TileValidUntil *time.Time `json:"tileValidUntil,omitempty" null:"forbidden"`
 	// NeedsUser: the last read of this tile's subscription failed for a cause the user has to act on. Absent means no.
 	NeedsUser bool `json:"needsUser,omitempty" null:"forbidden"`
 	// SpokenPlain is Spoken without the tile's number, for a client that hides percentages. Absent when the tile has none.

@@ -278,6 +278,9 @@
           "en": "Weekly",
           "zh": "周"
         },
+        "tileResetAt": "2026-10-29T12:00:00Z",
+        "tileObservedAt": "2026-10-29T12:00:00Z",
+        "tileValidUntil": "2026-10-29T12:00:00Z",
         "needsUser": true,
         "spokenPlain": {
           "en": "Weekly",
@@ -735,6 +738,9 @@
           "en": "Weekly",
           "zh": "周"
         },
+        "tileResetAt": "2026-10-29T12:00:00Z",
+        "tileObservedAt": "2026-10-29T12:00:00Z",
+        "tileValidUntil": "2026-10-29T12:00:00Z",
         "needsUser": true,
         "spokenPlain": {
           "en": "Weekly",
@@ -1196,6 +1202,9 @@
               "en": "Weekly",
               "zh": "周"
             },
+            "tileResetAt": "2026-10-29T12:00:00Z",
+            "tileObservedAt": "2026-10-29T12:00:00Z",
+            "tileValidUntil": "2026-10-29T12:00:00Z",
             "needsUser": true,
             "spokenPlain": {
               "en": "Weekly",

@@ -42,7 +42,7 @@ struct StatusNoticePresentation {
         in: appBundleURL.appendingPathComponent("Contents/Resources/TE", isDirectory: true))
     /// The package selects the Deck. A saved finish only controls appearance.
     var usesPackagedTEDeck = false
-    private var usesTEMenuBar: Bool { edition == .official && usesPackagedTEDeck }
+    var usesTEMenuBar: Bool { edition == .official && usesPackagedTEDeck }
     /// D695: the one TE entry state machine. The mark's click and menu, the widget's tiles and top key and the Deck and
     /// Glance keys all go through it, so a press made while a surface still animates sees where it is going.
     private(set) lazy var teEntry: TEEntryCoordinator = makeTEEntry()
@@ -542,6 +542,9 @@ struct StatusNoticePresentation {
             self?.recordRefresh(Self.refreshResult(scheduled))
         }
         CommunityPlacementBinding.install(on: composition.dock, application: settings)
+        if SystemWidgetStore.enabled {
+            composition.teSurfaces.systemWidgetDidChange = { [weak self] in self?.revealSystemWidgetIfReady() }
+        }
         // M0's host opts in only when the native interaction port exists.
         if let host = (composition.dock as AnyObject) as? any DockInteractionHostPort {
             let clock = deadlineElapsed ?? { ProcessInfo.processInfo.systemUptime }
@@ -758,6 +761,7 @@ struct StatusNoticePresentation {
     }
 
     var settingsCoordinatorForChecks: SettingsApplicationCoordinator { settings }
+    var pendingSystemWidgetURL: URL?
     private var pendingDesktopNotice: (WireDesktopNoticeForm, String, String?)?
 
     func openDesktopNotice(_ form: WireDesktopNoticeForm, subscription: String, locator: String? = nil) {
@@ -813,20 +817,6 @@ struct StatusNoticePresentation {
         }
     }
 
-    public func presentSettings(paneID: String? = nil) async { await settingsHost.present(paneID: paneID) }
-    /// b8-owner-55 (D549): the cockpit's empty state: Settings › Subscriptions, then the row or section the page named
-    /// (`supported`, `detected` or a detected tool's id), highlighted.
-    /// A management link keeps the selected account, including a tool with a pending consent request.
-    public func presentSettingsRow(_ key: String) async {
-        await settingsHost.present(paneID: "subscriptions", origin: .userInitiated,
-                                   subscriptionFocus: key)
-    }
-    func openEmptyWidgetTarget() {
-        Task { await settingsHost.present(paneID: "subscriptions", origin: .userInitiated) }
-    }
-    func openEmptyGlanceTarget() {
-        Task { await settingsHost.present(paneID: "subscriptions", origin: .userInitiated) }
-    }
     /// G3-46: a squeezed status item has no visible icon anchor. The cockpit uses the notch edge
     /// on the status item's display for that fallback (D378).
     /// Build 5 (owner 11-25): resolved by `StatusItemAnchor` from the button window's rect, accepted only once the menu
@@ -1379,6 +1369,7 @@ struct StatusNoticePresentation {
             revealPendingWidgetIfReadable()
             renderMenu()
             revealDesktopNoticeIfReady()
+            revealSystemWidgetIfReady()
             if let open = launchOpen {
                 launchOpen = nil
                 let kept = launchActed; launchActed = nil
@@ -1436,6 +1427,7 @@ struct StatusNoticePresentation {
         if !composition.holdsReading { composition.dock.pauseForLifecycle() }
         // Store sinks clear cockpit data at the delivery barrier. Keep the window through engine recovery.
         if !dockPresentationGateOpen {
+            pendingSystemWidgetURL = nil
             console?.hide()
             settingsHost.suspend()
             firstRunFlow?.suspend()
@@ -1665,6 +1657,7 @@ struct StatusNoticePresentation {
             await beginSetupAtLaunch()
             guard !terminating else { return }
             startLifecycle(); renderMenu(); revealDesktopNoticeIfReady()
+            revealSystemWidgetIfReady()
             LaunchTimingLog.shared.mark("lifecycle-started")
         }
     }

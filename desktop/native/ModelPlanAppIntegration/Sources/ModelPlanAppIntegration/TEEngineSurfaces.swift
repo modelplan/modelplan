@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 import CoreGraphics
 import Foundation
+import ModelPlanDock
 import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanSettings
 import ModelPlanWire
+import WidgetKit
 
 /// The engine's finished rows for the native Glance and widget (`surfaces/query`), kept only while they may be shown.
 ///
@@ -32,6 +34,9 @@ import ModelPlanWire
 
     /// `display` may read differently now.
     var onChange: (() -> Void)?
+    var systemWidgetDidChange: (() -> Void)?
+    private(set) var systemWidgetRows: [SystemWidgetProjection.Item] = []
+    var systemWidgetReady: Bool { !suspended && accepted != nil && accepted?.delivery == liveDelivery }
     /// Return the Deck and widget to now when a held instant cannot be refreshed.
     var onPreviewFailure: ((Date) -> Void)?
 
@@ -154,7 +159,18 @@ import ModelPlanWire
         return Int(min(max(room, CGFloat(minimumSlots)), CGFloat(maximumSlots)))
     }
 
-    private var wanted: Bool { widgetWanted || glanceWanted }
+    private var wanted: Bool { widgetWanted || glanceWanted || SystemWidgetStore.enabled }
+
+    /// Use only the live, consent-checked response. A Deck preview must never reach the desktop.
+    private func publishSystemWidget() {
+        guard SystemWidgetStore.enabled else { return }
+        systemWidgetRows = SystemWidgetProjection.items(display.surfaces.widget.rows,
+            rows: store.snapshot.rows?.projection.rows ?? [], english: preferences?.language != .chinese)
+        if (try? SystemWidgetStore.publish(systemWidgetRows.map { $0.row })) == true {
+            WidgetCenter.shared.reloadTimelines(ofKind: SystemWidgetStore.kind)
+        }
+        if systemWidgetReady { systemWidgetDidChange?() }
+    }
 
     private func demand(_ change: () -> Void) {
         let before = (wanted, slots, glanceOpening)
@@ -170,6 +186,9 @@ import ModelPlanWire
     func configure(_ next: SettingsPreferences) {
         let old = preferences
         preferences = next
+        if old?.subscriptions.hiddenIDs != next.subscriptions.hiddenIDs || old?.language != next.language {
+            publishSystemWidget()
+        }
         guard old?.subscriptions != next.subscriptions || old?.subscriptionSettings != next.subscriptionSettings ||
                 old?.percentageMode != next.percentageMode else { return }
         ask()
@@ -254,6 +273,7 @@ import ModelPlanWire
 
     private func forget() {
         clearAnswer()
+        if !closed { publishSystemWidget() }
         failed = false
         previewTask?.cancel()
         previewTask = nil
@@ -308,6 +328,7 @@ import ModelPlanWire
             clearAnswer()
             failed = true
         }
+        publishSystemWidget()
         onChange?()
     }
 

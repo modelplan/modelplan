@@ -68,7 +68,7 @@ class OneAppTests(unittest.TestCase):
         # The selected ref signs and verifies the bundle before the packaging command returns.
         self.assert_in_order(PACKAGER.read_text().splitlines(), [
             'set -euo pipefail',
-            'codesign --force --sign - --options runtime "$app"',
+            'codesign --force --sign - --options runtime ${app_entitlements[@]+"${app_entitlements[@]}"} "$app"',
             'codesign --verify --deep --strict "$app"',
             "printf '%s\\n' \"$app\"",
         ])

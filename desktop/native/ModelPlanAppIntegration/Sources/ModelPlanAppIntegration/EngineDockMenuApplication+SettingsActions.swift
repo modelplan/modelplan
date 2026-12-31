@@ -9,6 +9,21 @@ import ModelPlanSettings
 import ModelPlanWire
 
 extension EngineDockMenuApplication {
+    public func presentSettings(paneID: String? = nil) async { await settingsHost.present(paneID: paneID) }
+    /// b8-owner-55 (D549): the cockpit's empty state: Settings › Subscriptions, then the row or section the page named
+    /// (`supported`, `detected` or a detected tool's id), highlighted.
+    /// A management link keeps the selected account, including a tool with a pending consent request.
+    public func presentSettingsRow(_ key: String) async {
+        await settingsHost.present(paneID: "subscriptions", origin: .userInitiated,
+                                   subscriptionFocus: key)
+    }
+    func openEmptyWidgetTarget() {
+        Task { await settingsHost.present(paneID: "subscriptions", origin: .userInitiated) }
+    }
+    func openEmptyGlanceTarget() {
+        Task { await settingsHost.present(paneID: "subscriptions", origin: .userInitiated) }
+    }
+
     final class MemberRefreshBatch {
         var pending = 0
         var started = 0
