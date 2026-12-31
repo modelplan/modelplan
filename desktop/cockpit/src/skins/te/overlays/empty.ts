@@ -73,6 +73,10 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
   const last = Number.isFinite(selected.observed) ? `<small>${html(words.lastOk + readAt(c, selected.observed, now))}</small>` : '';
   const quiet = keptAfterFailure(selected) && !asks;
   const note = kept && !quiet ? words.greyedUntilRead : '';
+  // A kept MCP count says nothing about the plan. Keep the engine's notice beside the recovery instructions.
+  const notice = selected.display.availabilityNotice;
+  const showNotice = notice && kept && !selected.display.balance &&
+    selected.windows.every(window => window.remaining === null || window.wire.limitKey === 'mcp');
   // D943 specifies the explanation for expired numbers even when the engine supplies a provider step.
   const expired = !kept && (code === 'login_expired' || code === 'http_401');
   const hint = expired ? words.expiredUntilSignIn : stepHint;
@@ -83,7 +87,7 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
   const primary = action ? `<button type="button" data-primary data-act="${action}">${button}${quiet || action === 'subscriptions' ? '' : ' ⏎'}</button>` : '';
   const details = !quiet && kept && action && action !== 'subscriptions'
     ? `<button type="button" class="te-outline" data-glass-stop data-act="subscriptions">${subscriptions}</button>` : '';
-  return `${heading}${mark}${title}${last}</h2>${note ? `<p class="te-muted">${note}</p>` : ''}${hint ? `<p>${hint}</p>` : ''}${primary}${details}`;
+  return `${heading}${mark}${title}${last}</h2>${showNotice ? `<p>${html(c.local(notice.heading))}</p>` : ''}${note ? `<p class="te-muted">${note}</p>` : ''}${hint ? `<p>${hint}</p>` : ''}${primary}${details}`;
 }
 
 /** #2030: the approved block for a Mac with no supported tool. The quota pages and the first-run page draw the same one. */

@@ -10,6 +10,7 @@ import {USER_MUST_ACT} from '../quota-display-fixture.mjs';
 import {scene,sub} from '../quota-states-fixture.mjs';
 
 linkCompiledStudy();
+const {quotaRows}=await import('../../../cockpit/.tmp/compiled/src/display/quota.js');
 const {unread}=await import('../../../cockpit/.tmp/compiled/src/skins/te/overlays/empty.js');
 const {causes}=JSON.parse(readFileSync(new URL('../../shared/cause-words.json',import.meta.url),'utf8'));
 const quotaStates=JSON.parse(readFileSync(new URL('../../shared/states/quota.json',import.meta.url),'utf8'));
@@ -111,5 +112,21 @@ test('the rows of the quota states fixture say their cause in the words of the e
  for(const cause of causes)for(const id of ['codex','claude','zai'].filter(tool=>cause.tools.includes(tool))){
   const row=scene([sub(id,{failure:cause.code})]).data.projection.rows[0];
   assert.deepEqual(row.reason,{code:cause.code,text:cause.text},id+' '+cause.code);
+ }
+});
+
+test('a failed sign-in with only the MCP count keeps its notice, cause and action together',()=>{
+ const golden=JSON.parse(readFileSync(new URL('../../../../schema/app-cli/surfaces/scenes.json',import.meta.url)));
+ const now=Date.parse(golden.now);
+ const {projection}=golden.scenes.find(scene=>scene.name==='count-only-failed');
+ const [selected]=quotaRows({projection,subscriptions:[]},now);
+ for(const locale of ['en','zh-CN']){
+  const language=locale==='en'?'en':'zh';
+  const c={appearance:{locale},local:text=>text[language],text:key=>key,shortTime:()=>'09:20',since:()=>''};
+  const body=unread(c,selected,now);
+  assert.ok(body.includes(selected.display.availabilityNotice.heading[language]));
+  assert.ok(body.includes(selected.account.lastFailure.text[language]));
+  assert.ok(body.includes(selected.account.lastFailure.nextStep[language]));
+  assert.match(body,/data-primary data-act="retry"/);
  }
 });
