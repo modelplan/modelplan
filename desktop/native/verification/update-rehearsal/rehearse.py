@@ -460,7 +460,12 @@ class Rehearsal:
         if not self.press("Settings…"):
             self.shot("no-settings-item")
             raise Stop(self.case + ": the menu has no Settings… item")
-        self.click("ax:settings.pane.about", 30)
+        about, side = self.find("ax:settings.pane.about", 30), self.find("ax:settings.sidebar", 5)
+        if not (about and side):
+            self.shot("no-about")
+            raise Stop(self.case + ": Settings has no About page")
+        # The widget rests on the left edge and may lie over the word, so press the free right part of the row.
+        self.host.helper("click", side["frame"][0] + side["frame"][2] * 0.8, walkthrough.centre(about["frame"])[1])
         if not self.until(lambda: self.press("Check for updates"), 20):
             self.shot("no-check-button")
             raise Stop(self.case + ": Check for updates cannot be pressed")
