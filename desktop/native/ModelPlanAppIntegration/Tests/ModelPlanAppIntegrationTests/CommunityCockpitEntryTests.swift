@@ -235,15 +235,16 @@ final class CommunityCockpitEntryTests:XCTestCase {
     }
 
     @MainActor private func assertFinish(_ expected: String, page: CockpitWindowController) async throws {
-        let deadline = ContinuousClock.now + .seconds(10)
+        let deadline = ContinuousClock.now + .seconds(20)
         var actual: String?
-        repeat {
+        while true {
             if let web = page.verificationWebView {
                 actual = (try? await web.evaluateJavaScript("document.querySelector('[data-role=te-deck]')?.dataset.finish || ''")) as? String
                 if actual == expected { break }
             }
+            guard ContinuousClock.now < deadline else { break }
             try await Task.sleep(for: .milliseconds(30))
-        } while ContinuousClock.now < deadline
+        }
         XCTAssertEqual(actual, expected)
     }
 

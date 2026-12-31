@@ -434,7 +434,11 @@ private extension HardwareKnobStop {
             cancel(.controlDisabled)
         }
         let preview = frame.previewLevel
-        if !sameSubject || real != knob.real || enabled != knob.enabled || offered != knob.offered {
+        let sameKnob = sameSubject && real == knob.real && offered == knob.offered
+        if sameKnob, enabled, previous?.inputLock != nil, lock == nil {
+            knob.unlockPreview(ifShowing: preview)
+        }
+        if !sameKnob || enabled != knob.enabled {
             // A frame rebuild suppresses the machine's previewEnded. Only a resting comparison
             // still on this tier needs an exit, even if the overlay has locked the knob.
             let endsRest = sameView && preview == real && real == knob.real && knob.previewActive

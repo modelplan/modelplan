@@ -673,7 +673,11 @@ extension NativeDeckInputTests {
         events.removeAll()
         deck.input.hoverTier(at: printed)
         XCTAssertTrue(events.isEmpty)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        // The hint comes from a 0.35 s timer; a busy Mac runs it late (#4477).
+        let hinted = Date().addingTimeInterval(10)
+        while events.isEmpty, Date() < hinted {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
         XCTAssertEqual(events, [.lockedKeyHint(.init(partId: "knob-tier-max"))])
     }
 
@@ -941,6 +945,11 @@ extension NativeDeckInputTests {
                     let expected = deck.input.knob.params.knob.angle(of: resting ? .high : .xhigh)
                     XCTAssertEqual(deck.input.knob.needleAngle, expected, accuracy: 0.01, change)
                     deck.apply(changed(remaining, open: false))
+                    if lock != nil && !resting {
+                        XCTAssertFalse(deck.input.knob.reduceMotion, change)
+                        XCTAssertEqual(deck.input.knob.needleAngle, expected, accuracy: 0.01, change)
+                        XCTAssertNil(deck.input.knob.nextDeadlineMs, "No sweep after closing " + change)
+                    }
                     XCTAssertTrue(deck.input.knob.enabled, change)
                     XCTAssertEqual(deck.input.knob.previewActive, !resting, change)
                     XCTAssertEqual(deck.input.knob.shown, resting ? .high : .xhigh, change)

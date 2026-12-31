@@ -318,6 +318,13 @@ public final class TEKnobMachine {
     return finish()
   }
 
+  /// An overlay has closed on the same subject. Re-enable input in place when the
+  /// page still shows the locked comparison, keeping the needle on its detent.
+  public func unlockPreview(ifShowing preview: TEEffortLevel?) {
+    guard !enabled, previewActive, shown != real, shown == preview else { return }
+    enabled = true
+  }
+
   /// An accepted page frame supersedes local previews, except during a live gesture.
   /// The page deliberately omits B while comparing A.
   /// An overlay can lock input while the page still shows a comparison. Only another tier
