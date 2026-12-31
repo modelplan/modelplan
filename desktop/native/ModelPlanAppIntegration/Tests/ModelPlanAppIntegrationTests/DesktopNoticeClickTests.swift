@@ -12,14 +12,16 @@ import ModelPlanWire
 private actor NoticeClickEngine: EngineClient {
     let store: EngineStore, rows: WireRowsSnapshot
     let holdRows: Bool
+    let scopes: [WireConsentScope]
     let context = EngineDeliveryContext(sessionID: "notice-click", floor: .init(storeEpoch: "notice-click", generation: 1), revision: 1)
-    init(store: EngineStore, rows: WireRowsSnapshot, holdRows: Bool = false) {
+    init(store: EngineStore, rows: WireRowsSnapshot, holdRows: Bool = false, scopes: [WireConsentScope] = []) {
         self.store = store; self.rows = rows; self.holdRows = holdRows
+        self.scopes = scopes
     }
     nonisolated func isCurrent(_ value: EngineDeliveryContext) -> Bool { value.sessionID == "notice-click" }
     func start() async throws -> EngineDeliveryContext {
         await store.consume(.connection(.ready(context))); await store.consume(.context(context))
-        try await publishLifecycleConsent(store, for: context)
+        try await publishLifecycleConsent(store, for: context, scopes: scopes)
         if !holdRows { try await replaceRows(rows) }
         return context
     }
@@ -81,7 +83,7 @@ private let shownSubscription = "aaaaaaaaaaaaaaaa"
 
 /// #3145: a click on a desktop notification opens the surface its form names. The delegate method only passes the
 /// response's action identifier and `userInfo` to `receive`, which these checks call.
-@MainActor final class DesktopNoticeClickTests: XCTestCase {
+@MainActor final class DesktopNoticeClickTests: XCTestCase, NoticeClickJourney {
     /// The payload the app puts on the notification it delivers for a notice of this form.
     private func delivered(_ form: String, subscription: String = shownSubscription) throws -> [AnyHashable: Any] {
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -128,9 +130,13 @@ private let shownSubscription = "aaaaaaaaaaaaaaaa"
         }
     }
 
-    // The app's own wiring: the notifier `EngineRowsEntry.make` installs, its open action and the surfaces behind it.
+}
 
-    private struct Running {
+/// Shared notification fixture for the headless checks and the hosted window capture.
+@MainActor protocol NoticeClickJourney where Self: XCTestCase {}
+
+extension NoticeClickJourney {
+    fileprivate struct Running {
         let app: EngineDockMenuApplication
         let notifier: EngineDesktopNotifier
         let deck: NoticeClickDeck, glance: NoticeClickGlance, settings: NoticeClickSettings
@@ -143,25 +149,38 @@ private let shownSubscription = "aaaaaaaaaaaaaaaa"
     }
 
     /// The official edition with its TE surfaces, the one that has a Glance; `.neutral` is the Community build.
-    private func startedApp(rows initial: WireRowsSnapshot? = nil, holdRows: Bool = false,
-                            edition: ProductionEdition = .official) async throws -> Running {
+    fileprivate func startedApp(rows initial: WireRowsSnapshot? = nil, holdRows: Bool = false,
+                                edition: ProductionEdition = .official,
+                                picture: (language: SettingsLanguage, dark: Bool, activate: @MainActor () -> Void)? = nil) async throws -> Running {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("notice-click-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-        let store = try await completedOnboarding(expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"]))
+        let locale = picture?.language == .chinese ? "zh-CN" : "en"
+        let store = try await completedOnboarding(expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: [locale]))
         let rows = try initial ?? HostPairedProjectionTests.rows(weekly: 75)
         if initial != nil {
             _ = try await store.update {
                 $0.notifications.optedIn = true
                 $0.notifications.kinds = [.reset, .official]
+                if let picture {
+                    $0.language = picture.language
+                    $0.followsSystemLanguage = false
+                    $0.te.appearance = picture.dark ? .night : .day
+                }
             }
         }
+        // The pictured profile has one active Codex subscription, including when its engine stops.
+        let permissions: [WireConsentScope] = picture == nil ? [] : [
+            try WireConsentScope(scope: "codex.runtime_usage", tool: "codex", route: .runtimeRpc,
+                                 detected: true, retired: false, state: .allowed, defaultCheck: true, cleanupPending: false)
+        ]
         let wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
         let deck = NoticeClickDeck(), glance = NoticeClickGlance(), settings = NoticeClickSettings()
         let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false,
             cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment, edition: edition, deadlineNow: { wall },
-            makeClient: { _, store in NoticeClickEngine(store: store, rows: rows, holdRows: holdRows) },
-            makeSettingsSurface: { _ in settings }, makeConsole: { _ in deck }, activateSettings: {})
+            makeClient: { _, store in NoticeClickEngine(store: store, rows: rows, holdRows: holdRows, scopes: permissions) },
+            makeSettingsSurface: picture == nil ? { _ in settings } : nil, makeConsole: { _ in deck },
+            activateSettings: picture?.activate ?? {})
         addTeardownBlock { @MainActor in await app.stopLifecycle(); await app.composition.stop(); app.composition.dock.close() }
         if edition == .official {
             app.usesPackagedTEDeck = true
@@ -190,14 +209,14 @@ private let shownSubscription = "aaaaaaaaaaaaaaaa"
                        deck: deck, glance: glance, settings: settings, scopes: { scopes })
     }
 
-    private func assertOpened(_ running: Running, deck: Int = 0, glance: Int = 0, panes: [String?] = [],
+    fileprivate func assertOpened(_ running: Running, deck: Int = 0, glance: Int = 0, panes: [String?] = [],
                               _ message: String = "", file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(running.deck.shows, deck, "full panel " + message, file: file, line: line)
         XCTAssertEqual(running.glance.shows, glance, "Glance " + message, file: file, line: line)
         XCTAssertEqual(running.settings.panes, panes, "Settings " + message, file: file, line: line)
     }
 
-    private func resetContent(_ running: Running, after rows: WireRowsSnapshot) async throws -> UNNotificationContent {
+    fileprivate func resetContent(_ running: Running, after rows: WireRowsSnapshot) async throws -> UNNotificationContent {
         let composition = running.app.composition
         let notifier = try XCTUnwrap(composition.resetNotifier)
         var delivered: UNNotificationContent?
@@ -211,8 +230,29 @@ private let shownSubscription = "aaaaaaaaaaaaaaaa"
         return content
     }
 
-    private var scene: D3494Scene { .init(now: ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z")!) }
+    fileprivate var scene: D3494Scene { .init(now: ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z")!) }
 
+    func clickCommunityReset(language: SettingsLanguage, dark: Bool, ready: Bool,
+                             activate: @escaping @MainActor () -> Void) async throws -> EngineDockMenuApplication {
+        let other = "fedcba9876543210"
+        let before = try scene.rows([], week: (-120, -180), without: other)
+        let running = try await startedApp(rows: before, edition: .neutral, picture: (language, dark, activate))
+        let app = running.app
+        addTeardownBlock { @MainActor in app.settingsHost.suspend() }
+        XCTAssertFalse(app.cockpitEntryEnabled)
+        let content = try await resetContent(running, after: scene.rows([], without: other))
+        XCTAssertEqual(content.userInfo["subscription"] as? String, "0123456789abcdef")
+        if !ready {
+            await app.composition.store.consume(.connection(.stopped(.crashLimit)))
+            XCTAssertEqual(app.lifecycleState?.reason, .engineUnavailable)
+        }
+        XCTAssertNil(app.settingsHost.window)
+        try await running.click(content.userInfo)
+        return app
+    }
+}
+
+extension DesktopNoticeClickTests {
     func testQuotaResetOpensItsSubscriptionThenOverviewAfterAccountChange() async throws {
         let other = "fedcba9876543210"
         let running = try await startedApp(rows: scene.rows([], week: (-120, -180), without: other))
