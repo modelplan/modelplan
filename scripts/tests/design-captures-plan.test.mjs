@@ -157,6 +157,7 @@ test("the plan carries the registry entry and whether npm is needed", () => {
   const p = plan("Design-captures: 2417-settings-alerts", registry);
   assert.equal(p.npm, true);
   assert.equal(p.scenarios[0].filter, "G1SettingsJourneys/testHostedDesignCapture2417");
+  assert.deepEqual(p.scenarios[0].outputs, ["manifest.json"]);
   assert.equal(plan("", registry).npm, false);
 });
 
@@ -226,7 +227,7 @@ test("Where captures unassigned rows in both finishes and languages", () => {
   assert.match(body, /press\("key-page-where"\)/);
   assert.match(body, /waitDOM\(.*length === 4/);
   assert.match(body, /image\("where-unassigned"\)/);
-  assert.deepEqual(s.outputs, ["manifest.json", "contact-sheet.html",
+  assert.deepEqual(s.outputs, ["manifest.json",
     "where-unassigned-silver-en-US.png", "where-unassigned-silver-zh-CN.png",
     "where-unassigned-black-en-US.png", "where-unassigned-black-zh-CN.png"]);
 });
@@ -244,7 +245,7 @@ test("the count-only scenarios cover TE Quota, Usage, Where and Models, in both 
     const body = harness.split(`case "${area}":`)[1].split(/\n        (?:case|default)/)[0];
     const images = [...body.matchAll(/image\("([\w-]+)"\)/g)].map((m) => m[1]);
     assert.deepEqual(images, pages[i]);
-    assert.deepEqual(s.outputs, ["manifest.json", "contact-sheet.html", ...images.flatMap((name) => ["silver", "black"].flatMap((finish) =>
+    assert.deepEqual(s.outputs, ["manifest.json", ...images.flatMap((name) => ["silver", "black"].flatMap((finish) =>
       ["en-US", "zh-CN"].map((locale) => `${name}-${finish}-${locale}.png`)))]);
   });
 });
@@ -286,7 +287,7 @@ test("the mixed count scenario pictures Quota, Usage and Where from the mixed fi
   const body = harness.split('case "mixed-counts":')[1].split(/\n        (?:case|default)/)[0];
   const images = [...body.matchAll(/image\("([\w-]+)"\)/g)].map((m) => m[1]);
   assert.deepEqual(images, ["deck-mixed-quota", "deck-mixed-usage", "deck-mixed-where"]);
-  assert.deepEqual(s.outputs, ["manifest.json", "contact-sheet.html", ...images.flatMap((name) => ["silver", "black"].flatMap((finish) =>
+  assert.deepEqual(s.outputs, ["manifest.json", ...images.flatMap((name) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `${name}-${finish}-${locale}.png`)))]);
 });
 
@@ -298,7 +299,7 @@ test("the Deck light scenario takes both finishes at the three far places, in on
   assert.match(harness, new RegExp(`func ${s.filter.split("/")[1]}\\(\\).*edgeCaptures\\("deck-light"\\)`));
   const places = [...harness.matchAll(/\("(deck-light-[\w-]+)", /g)].map((m) => m[1]);
   assert.deepEqual(places, ["deck-light-far-left", "deck-light-far-right", "deck-light-low"]);
-  assert.deepEqual(s.outputs, ["manifest.json", "contact-sheet.html", ...["silver", "black"].flatMap((finish) => places.map((place) => `${place}-${finish}-en-US.png`))]);
+  assert.deepEqual(s.outputs, ["manifest.json", ...["silver", "black"].flatMap((finish) => places.map((place) => `${place}-${finish}-en-US.png`))]);
   const app = fs.readFileSync(new URL("../../desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityCockpitApplicationFactory.swift", import.meta.url), "utf8");
   assert.match(app, /deckLightFollowsKey = "experimentalDeckLightFollows"/);
   assert.ok(harness.includes("set(true, forKey: CockpitConsoleOwner.deckLightFollowsKey)"));
@@ -532,7 +533,7 @@ function stagedRun(t, { realVerifier = false, basePilot = false } = {}) {
     stub("swift", String.raw`
 d=${tests}
 { echo "ARGS $*"; for f in $(ls $d); do echo "FILE $f=$(cat $d/$f)"; done; } >> "$LOG"
-for f in settings-general.png manifest.json contact-sheet.html; do echo x > "$MODELPLAN_DESIGN_CAPTURE_OUT/$f"; done`.replace("${tests}", tests));
+for f in settings-general.png manifest.json; do echo x > "$MODELPLAN_DESIGN_CAPTURE_OUT/$f"; done`.replace("${tests}", tests));
     if (realVerifier) {
       const ci = "desktop/native/tools/ci";
       const planner = "scripts/design-captures-plan.mjs";
@@ -692,7 +693,8 @@ for (const empty of [false, true]) {
 test("a missing side file before the registered pictures keeps the full set", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
   const id = "2487-te-deck";
   const outputs = registry.scenarios[id].outputs;
-  const side = outputs.find((name) => name.endsWith(".html"));
+  const side = "manifest.json";
+  assert.equal(outputs[0], side);
   const made = outputs.filter((name) => name !== side);
   const swift = `cd "$MODELPLAN_DESIGN_CAPTURE_OUT"
     for file in ${made.join(" ")}; do echo x > "$file"; done`;
@@ -787,11 +789,19 @@ for (const basePilot of [true, false]) {
     assert.match(out, /Design capture settings-general::.*settings failed/);
     assert.doesNotMatch(out, /::error title=Design capture 2417-settings-alerts/);
     const scene = path.join(dir, "design-captures-passed", id);
-    assert.deepEqual(fs.readdirSync(scene).sort(), [...pictures, "manifest.json", "contact-sheet.html"].sort());
+    const expected = [...pictures, "manifest.json"];
+    if (basePilot) {
+      // The historical verifier also writes a supporting file. Check that it reaches the upload.
+      const source = path.join(dir, "design-captures", id);
+      const extra = fs.readdirSync(source).filter(name => !expected.includes(name));
+      assert.equal(extra.length, 1);
+      assert.deepEqual(fs.readFileSync(path.join(scene, extra[0])), fs.readFileSync(path.join(source, extra[0])));
+      expected.push(extra[0]);
+    }
+    assert.deepEqual(fs.readdirSync(scene).sort(), expected.sort());
     for (const name of pictures) assert.equal(fs.readFileSync(path.join(scene, name), "utf8"), name);
     const manifest = JSON.parse(fs.readFileSync(path.join(scene, "manifest.json"), "utf8"));
     assert.equal(manifest.captures.length, 52);
-    assert.match(fs.readFileSync(path.join(scene, "contact-sheet.html"), "utf8"), /Design captures for PR #4242/);
     assert.match(fs.readFileSync(stepEnv(dir).GITHUB_STEP_SUMMARY, "utf8"), /2417-settings-alerts: complete\n/);
   });
 
@@ -833,7 +843,7 @@ test("a failed verifier names the scenario and what it said", { skip: !HAVE_YAML
 
 test("the images of scenarios that passed survive a later failure with no finished pictures", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
   const swift = 'case "$*" in *SettingsGeneral*) touch "$MODELPLAN_DESIGN_CAPTURE_OUT/settings-general.png"; exit 1;; esac\n'
-    + 'for f in manifest.json contact-sheet.html; do echo x > "$MODELPLAN_DESIGN_CAPTURE_OUT/$f"; done';
+    + 'echo x > "$MODELPLAN_DESIGN_CAPTURE_OUT/manifest.json"';
   const { result, out, dir } = runStep(t, "2417-settings-alerts, settings-general", { swift });
   assert.notEqual(result.status, 0, out);
   assert.deepEqual(fs.readdirSync(path.join(dir, "design-captures-passed")), ["2417-settings-alerts"]);
@@ -870,7 +880,7 @@ test("#4228: a failed Swift scene keeps its finished pictures and the next scene
         echo "error: timed out"
         exit 1;;
       *SettingsGeneral*) echo first > settings-general.png;;
-      *) echo last > contact-sheet.html; echo last > pilot.png;;
+      *) echo last > pilot.png;;
     esac`;
   const ids = ["settings-general", middle, "2417-settings-alerts"];
   const { result, out, dir, log } = runStep(t, ids.join(", "), { swift });
@@ -1077,7 +1087,6 @@ test("the review scenarios require every finish, language and widget size (#3660
     const expected = widget ? [] : ["manifest.json"];
     if (id === "3576-te-quota-status" || id === "3582-te-quota-rows" || id === "te-quota-payg-spend") {
       assert.equal(scenario.verifier, "desktop/native/tools/ci/design-capture-pilot/verify2487.py");
-      expected.push("contact-sheet.html");
     }
     for (const name of names) {
       for (const finish of ["silver", "black"]) {
@@ -1273,7 +1282,7 @@ test("manual update results and refresh counts cover both finishes and languages
   const pictures = (names) => names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `${name}-${finish}-${locale}.png`)));
   const te = registry.scenarios["2487-te-settings"];
-  assert.deepEqual(te.outputs, ["manifest.json", "contact-sheet.html",
+  assert.deepEqual(te.outputs, ["manifest.json",
     ...pictures([...about, "diagnostics-deck-refresh-all", "diagnostics-single-refresh"])]);
   assert.ok(registry.surfaces.find((s) => s.path === "desktop/native/ModelPlanSettings/Sources/")
     .scenarios.includes("2487-te-settings"));
