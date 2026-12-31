@@ -98,7 +98,10 @@ type accountSnap struct {
 	// ScopedWindows means these windows were reconciled only within one grant.
 	ScopedWindows bool `json:"scopedWindows,omitempty"`
 	// LoginChangedAt fences unbound session-log windows as well as the snapshot.
-	LoginGeneration      string     `json:"loginGeneration,omitempty"`
+	LoginGeneration string `json:"loginGeneration,omitempty"`
+	// LoginFileSeen: LoginGeneration is the verified revision of a present sign-in file. False when
+	// the file was absent, could not be inspected, or the snapshot is older than this field.
+	LoginFileSeen        bool       `json:"loginFileSeen,omitempty"`
 	LoginChangedAt       *time.Time `json:"loginChangedAt,omitempty"`
 	AwaitingLoginWindows bool       `json:"awaitingLoginWindows,omitempty"`
 	// Credits: available reset credits; Expiries has one entry per credit whose details were
@@ -158,11 +161,13 @@ const (
 // codexSessionEvidence is the verification that survived a failed attempt.
 // Its observation time and grant belong to the original successful read.
 type codexSessionEvidence struct {
-	Ref        string                `json:"subscriptionRef"`
-	Generation string                `json:"loginGeneration"`
-	Observed   time.Time             `json:"observedAt"`
-	Since      time.Time             `json:"since"`
-	Admission  *consent.CaptureStamp `json:"admission,omitempty"`
+	Ref        string `json:"subscriptionRef"`
+	Generation string `json:"loginGeneration"`
+	// FileSeen is accountSnap.LoginFileSeen of that read.
+	FileSeen  bool                  `json:"loginFileSeen,omitempty"`
+	Observed  time.Time             `json:"observedAt"`
+	Since     time.Time             `json:"since"`
+	Admission *consent.CaptureStamp `json:"admission,omitempty"`
 }
 
 // codexCaptureAllowed (macrev2-1493-6): a Codex account capture is shown only while the grant
@@ -356,14 +361,20 @@ const codexLoginAbsent = "absent"
 // CodexLoginGeneration identifies the revision of Codex's local login state
 // using metadata alone. It works with identity disabled and never opens auth.json.
 func CodexLoginGeneration(home string) string {
+	generation, _ := codexLoginFile(home)
+	return generation
+}
+
+// codexLoginFile is CodexLoginGeneration and whether it is the verified revision of a present file.
+func codexLoginFile(home string) (generation string, seen bool) {
 	path := filepath.Join(home, "auth.json")
 	if revision := readerFileRevision(path); revision != "" {
-		return readerGenerationID(path + ":" + revision)
+		return readerGenerationID(path + ":" + revision), true
 	}
 	if _, err := os.Lstat(path); os.IsNotExist(err) {
-		return codexLoginAbsent
+		return codexLoginAbsent, false
 	}
-	return readerGenerationID(path + ":" + fileStamp(path))
+	return readerGenerationID(path + ":" + fileStamp(path)), false
 }
 
 // codexSignedInAgain: Codex's sign-in file is there and changed since the newest recorded read.
@@ -489,6 +500,9 @@ func accountFailureWait(s *accountSnap) time.Duration {
 // soon and then less often, ending at the ordinary wait. CodexBar retries every failure on its
 // normal timer (Sources/CodexBar/Settings/SettingsStore.swift:9-34, five minutes by default).
 var transientRetries = []time.Duration{5 * time.Minute, 10 * time.Minute, 20 * time.Minute, accountRetryAfter}
+
+// RetrySpread is the most the scheduler adds to a retry's wait, to spread the requests.
+func RetrySpread(wait time.Duration) time.Duration { return min(wait/20, 30*time.Second) }
 
 // transientFailure: the cause clears without the user (an outage, a lost pipe, a timeout). A
 // sign-in problem, a missing or outdated CLI keep the ordinary wait.
@@ -929,11 +943,12 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	previous := (*accountSnap)(nil)
 	loginHome := CodexHome()
 	var loginGeneration string
+	var loginFileSeen bool
 	var lease *readingLease
 	published := false
 	commit := func(s *accountSnap) error {
 		s.CLI = codexCLIInfo(ctx, cache, codex)
-		s.LoginGeneration = loginGeneration
+		s.LoginGeneration, s.LoginFileSeen = loginGeneration, loginFileSeen
 		// macrev2-1493-6: a saved-sign-in reading belongs to its own scope, so revoking or
 		// forgetting that scope withdraws it; a runtime reading keeps the runtime scope.
 		scope := consent.ScopeCodexRuntimeUsage
@@ -1134,7 +1149,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	if !consent.CurrentFence(state.Fence()) {
 		return errCodexLaunchRevoked
 	}
-	loginGeneration = CodexLoginGeneration(loginHome)
+	loginGeneration, loginFileSeen = codexLoginFile(loginHome)
 	// Review macrevb-1316-3: discovery, the app-server and a fallback each start a program, and
 	// the consent writer does not wait for the reader lock. Every start re-checks the admission
 	// (the consent store's fence) first, so nothing starts after a revocation is saved.
