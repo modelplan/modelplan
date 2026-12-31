@@ -66,7 +66,7 @@ export function createModelsPage(): ModelsPage {
       const height = 192 - (line ? 24 : 0) - (settingsOffer ? 28 : 0) - (marks ? 24 : 0);
       const map = modelMap(keys, key, v.preview, wireframe, v.appearance.locale, chart.emptyNotice, c.showAllModels,
         facts, height, chart.comparison);
-      if (offer && !map.legend) return { top: '', lower: offer, labels: '', heading: pageHeading(c, v), showsFailed: true };
+      if (offer && !map.legend) return { top: '', lower: offer, labels: '', heading: pageHeading(c, v), showsFailed: true, offersHistory: true };
       const comparison = key && chart.other && !map.wireframe && !unscored ? compareModels(c, key, chart.other, facts.read) : undefined;
       const entry = key && !map.wireframe && !facts.unfolded ?
         entryLower(keys, key, c.showAllModels, { ...facts, threeD: map.threeD }, v.appearance.locale, chart.comparison) : undefined;
@@ -86,6 +86,7 @@ export function createModelsPage(): ModelsPage {
         `<button type="button" data-act="chart-more"><small data-role="te-model-count">${html(counted)}</small></button>` :
         map.legend && count > 8 ? `<small data-role="te-model-count">${html(counted)}</small>` : '';
       return {
+        offersHistory: chart.offerHistory,
         top: settingsNotice && !map.legend ? historySettingsHTML(settingsNotice, v.appearance.locale, ' data-role="te-effort-map" data-view="ladder"') :
           line + map.html + settingsOffer + marks + beside + (history && map.speedless && !beside ?
           `<p class="te-muted te-map-waiting" data-role="te-history-note">${html(history)}</p>` : ''),

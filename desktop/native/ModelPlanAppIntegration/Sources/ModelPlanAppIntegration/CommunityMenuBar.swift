@@ -31,9 +31,7 @@ struct CommunityMenuBarProjector: CommunityMenuBarProviding {
         }
         guard let lowest else { return .emptyReading(chinese: preferences.language == .chinese) }
         let shown = lowest.used ? 100 - lowest.remaining : lowest.remaining
-        let basis = lowest.used
-            ? (preferences.language == .english ? "Used" : "已用")
-            : (preferences.language == .english ? "Remaining" : "剩余")
+        let basis = EngineMenuBarTitle.menuBasis(used: lowest.used, english: preferences.language == .english)
         return .init(title: "\(Int(shown.rounded()))%", detail: (lowest.reading.alias ?? lowest.reading.name) + " · " + basis + " " + lowest.reading.readout)
     }
 }

@@ -77,35 +77,33 @@
   "#da66c2",
   "#b5d65a"
  ],
- "skins": {
-  "rocket": {
-   "colours": {
-    "status.ok": {
-     "dark": "#5ad9ba",
-     "day": "#0e7a64",
-     "css": "--st-ok",
-     "swift": "ok"
-    },
-    "status.warn": {
-     "dark": "#eac17b",
-     "day": "#8a5a00",
-     "css": "--st-mid",
-     "swift": "warn"
-    },
-    "status.crit": {
-     "dark": "#ef4444",
-     "day": "#c0262d",
-     "css": "--st-low",
-     "swift": "crit"
-    },
-    "status.crit.text": {
-     "dark": "#ff5f5f",
-     "day": "#c0262d",
-     "css": "--st-crit-text",
-     "swift": "critText"
-    }
-   }
+ "status": {
+  "status.ok": {
+   "dark": "#5ad9ba",
+   "day": "#0e7a64",
+   "css": "--st-ok",
+   "swift": "ok"
   },
+  "status.warn": {
+   "dark": "#eac17b",
+   "day": "#8a5a00",
+   "css": "--st-mid",
+   "swift": "warn"
+  },
+  "status.crit": {
+   "dark": "#ef4444",
+   "day": "#c0262d",
+   "css": "--st-low",
+   "swift": "crit"
+  },
+  "status.crit.text": {
+   "dark": "#ff5f5f",
+   "day": "#c0262d",
+   "css": "--st-crit-text",
+   "swift": "critText"
+  }
+ },
+ "skins": {
   "te": {
    "silver": {
     "wordmark": "#414244",

@@ -805,7 +805,7 @@ import XCTest
             applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true), settingsStore: settings,
             createsNativePanels: false, dockEnvironment: { desk.read() },
             makeClient: { _, store in WP15Engine(store: store, rows: rows, finished: finished) }, activateSettings: {})
-        addTeardownBlock { @MainActor in app.composition.dock.close(); await app.composition.stop() }
+        tearDownOnMain { app.composition.dock.close(); await app.composition.stop() }
         await app.prepare()
         let dock = app.composition.dock, view = dock.dockView
         dock.teStatedRowsForChecks = nil

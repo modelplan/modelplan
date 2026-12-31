@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // P2-44: the first-run page. It lists the sign-ins found on this Mac, then asks for consent one tool at a time: nothing is
 // read before that tool's own consent, one press changes that one provider, and there is no "allow all". The host draws the
-// window body; this page is the inside of the black glass only. The allow key sends the same per-tool request the
-// Subscriptions window sends.
+// window body; this page is the inside of the black glass only. The allow key asks for that one tool's consent and names
+// no other.
 import { providerCatalogue } from '../../../generated/providers.js';
 import { teCommonWords, teCopy } from '../../strings/te/common.js';
 import { teConsentWords } from '../../strings/te/consent.js';
