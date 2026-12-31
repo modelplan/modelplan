@@ -14,7 +14,7 @@ import ModelPlanWire
 
 @MainActor final class DesignCaptureWidget: XCTestCase {
     /// What the widget's host reads about the display and the mouse; a drag moves it.
-    @MainActor private final class Desk {
+    @MainActor final class Desk {
         let display = DockDisplayArea(id: "primary", frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
             visibleFrame: CGRect(x: 0, y: 80, width: 1440, height: 795), backingScale: 2)
         var pointer = CGPoint(x: 600, y: 450), presence = DockPresence()
@@ -313,7 +313,7 @@ import ModelPlanWire
         })
     }
 
-    private func output() throws -> URL {
+    func output() throws -> URL {
         let out = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_OUT"]),
                       isDirectory: true)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
@@ -331,13 +331,18 @@ import ModelPlanWire
             p.te.appearance = appearance; p.showPercentages = true
             for _ in 0..<16 { p.onboarding.next() }
         }
+        try await withWidget(settings: settings, edition: .current, body)
+    }
+
+    func withWidget(settings: SettingsStore, edition: ProductionEdition,
+                    _ body: @MainActor (EngineDockMenuApplication, Desk) async throws -> Void) async throws {
         let wall = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
         let (rows, finished) = try WidgetTableRow.live(WidgetTableRow.scene("widget-one"), at: wall)
         let member = try XCTUnwrap(finished.widget.rows.first?.memberId)
         let desk = Desk()
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
-            dockEnvironment: { desk.environment }, deadlineNow: { wall },
+            dockEnvironment: { desk.environment }, edition: edition, deadlineNow: { wall },
             makeClient: { _, store in WP15Engine(store: store, rows: rows, finished: finished) }, activateSettings: {})
         app.composition.dock.teStatedRowsForChecks = nil
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
@@ -540,8 +545,8 @@ import ModelPlanWire
         return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
     }
 
-    private func capture(_ dock: StaticDockPreviewHost, _ desk: Desk, _ state: String, _ finish: String, to out: URL,
-                         view: NSView? = nil, prefix: String = "widget") throws {
+    func capture(_ dock: StaticDockPreviewHost, _ desk: Desk, _ state: String, _ finish: String, to out: URL,
+                 view: NSView? = nil, prefix: String = "widget") throws {
         let view = view ?? dock.dockView
         let frame = try XCTUnwrap(dock.edgePresentation?.paintedFrame), image = try draw(view, scale: 2)
         XCTAssertEqual(view.bounds.size.width, frame.width, accuracy: 1, "The view and its place differ in size")

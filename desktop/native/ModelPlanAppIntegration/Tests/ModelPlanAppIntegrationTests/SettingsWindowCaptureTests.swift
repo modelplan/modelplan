@@ -407,6 +407,13 @@ private actor SettingsSceneEngine: EngineClient {
                          prepare: (@MainActor (NSView) async throws -> Void)? = nil, file: String, into folder: URL) async throws -> [String: Any] {
         await app.settingsHost.present(paneID: pane, origin: .userInitiated)
         try await invent(app, scenes, permission: permission, nineSubscriptions: nineSubscriptions)
+        return try await Self.captureWindow(app, key: key, prepare: prepare, file: file, into: folder)
+    }
+
+    /// Draw the open window using its current editor state, including the system title bar.
+    static func captureWindow(_ app: EngineDockMenuApplication, key: String,
+                              prepare: (@MainActor (NSView) async throws -> Void)? = nil,
+                              file: String, into folder: URL) async throws -> [String: Any] {
         let window = try XCTUnwrap(app.settingsHost.window, file)
         let frame = try XCTUnwrap(window.contentView as? TEWindowFrame, "\(file): the new window")
         XCTAssertEqual(frame.selectedSection, key, file)

@@ -224,18 +224,19 @@ private actor RowsEntryClient: EngineClient {
         XCTAssertTrue(entry.controller.canInspect, "An online engine must allow consent recovery after clear")
     }
     func testEntryMigratesSettingsForRunningEditionAndKeepsSharedChoice() async throws {
-        let left = Data(#"{"schemaVersion":1,"preferences":{"dockEdge":"left"}}"#.utf8)
-        let right = Data(#"{"schemaVersion":1,"preferences":{"dockEdge":"right"}}"#.utf8)
+        let left = Data(#"{"schemaVersion":1,"preferences":{"dockEdge":"left","language":"zh-CN"}}"#.utf8)
+        let right = Data(#"{"schemaVersion":1,"preferences":{"dockEdge":"right","language":"en"}}"#.utf8)
+        let core = Data(#"{"schemaVersion":1,"localeIdentifier":"en","favouriteModelIDs":["legacy-model"]}"#.utf8)
         let damaged = Data("invalid JSON".utf8)
-        let cases: [(ProductionEdition, Data?, Data?, SettingsDockEdge)] = [
-            (.official, left, right, .left),
-            (.neutral, left, right, .right),
-            (.official, nil, right, .right),
-            (.neutral, left, nil, .left),
-            (.official, damaged, right, .right),
-            (.neutral, left, damaged, .left)
+        let cases: [(ProductionEdition, Data?, Data?, SettingsDockEdge, SettingsLanguage)] = [
+            (.official, left, right, .left, .chinese),
+            (.neutral, left, right, .right, .english),
+            (.official, nil, right, .right, .english),
+            (.neutral, left, nil, .left, .chinese),
+            (.official, damaged, right, .right, .english),
+            (.neutral, left, damaged, .left, .chinese)
         ]
-        for (edition, official, community, expected) in cases {
+        for (edition, official, community, edge, language) in cases {
             let support = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             defer { try? FileManager.default.removeItem(at: support) }
             for (group, bytes) in [("Beta07", official), ("Native", community)] {
@@ -244,12 +245,21 @@ private actor RowsEntryClient: EngineClient {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 try bytes.write(to: directory.appendingPathComponent("settings-v1.json"))
             }
+            let native = support.appendingPathComponent("ModelPlan/Native")
+            try FileManager.default.createDirectory(at: native, withIntermediateDirectories: true)
+            try core.write(to: native.appendingPathComponent("community-v1.json"))
             let first = try EngineRowsEntry.makeSettingsStore(applicationSupport: support, edition: edition)
             let initial = await first.snapshot()
-            XCTAssertEqual(initial.preferences.dockEdge, expected)
+            let initialCore = await first.coreSnapshot()
+            XCTAssertEqual(initial.preferences.dockEdge, edge)
+            XCTAssertEqual(initial.preferences.language, language)
+            XCTAssertEqual(initialCore?.favouriteModelIDs, ["legacy-model"])
             let restarted = try EngineRowsEntry.makeSettingsStore(applicationSupport: support, edition: edition)
             let saved = await restarted.snapshot()
-            XCTAssertEqual(saved.preferences.dockEdge, expected)
+            let savedCore = await restarted.coreSnapshot()
+            XCTAssertEqual(saved.preferences.dockEdge, edge)
+            XCTAssertEqual(saved.preferences.language, language)
+            XCTAssertEqual(savedCore?.favouriteModelIDs, ["legacy-model"])
         }
     }
 
