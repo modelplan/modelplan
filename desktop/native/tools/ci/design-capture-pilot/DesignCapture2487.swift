@@ -193,9 +193,13 @@ extension G1SettingsJourneys {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
                 } else if area == "refill" {
-                    // The long name is pictured in English only.
+                    // The long name is pictured in English only. One picture that fails must not lose the others.
                     for variant in locale == "en-US" ? ["refill", "refill-long-name"] : ["refill"] {
-                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                        do {
+                            images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                        } catch {
+                            XCTFail("deck-\(variant)-\(suffix).png: \(error)")
+                        }
                     }
                 } else if area == "usage-share" {
                     for variant in ["share-no-record", "share-local-count", "share-unassigned"] {
@@ -357,6 +361,8 @@ extension G1SettingsJourneys {
       const now = Date.parse(clock);
       const at = minutes => new Date(now + minutes * 60000).toISOString();
       if (scene === 'extreme' || scene === 'none') return teEdgeFixture('models-' + scene, clock);
+      // The refill's data lives in the fixture module, so that the browser spec plays the same (#3798).
+      if (scene.startsWith('refill')) return teEdgeFixture(scene, clock, scene.endsWith('-long-name') ? { id: vendor, name: title } : null);
 
       const data = teEdgeFixture('deck', clock);
       const rows = data.projection.rows;
@@ -397,13 +403,12 @@ extension G1SettingsJourneys {
         return data;
       }
       const countedUsed = scene === 'quota-counted-used';
-      const refill = scene.startsWith('refill');
-      const single = scene.startsWith('rows-') || refill;
+      const single = scene.startsWith('rows-');
       const noUsage = scene === 'no-usage-source';
       rows.length = single ? 1 : noUsage || scene === 'quota-all-named-countdown' ? 2 :
         countedUsed || scene === 'quota-all-spare-resets' ? 3 : 4;
       const plans = ['Pro', 'Pro 200', 'Pro 200 Extended Research and Development Subscription'];
-      const reserve = !refill && (single || scene === 'quota-all-spare-resets');
+      const reserve = single || scene === 'quota-all-spare-resets';
       data.details.subscriptions = [];
       data.details.forecasts = [];
       data.projection.forecasts = [];
@@ -439,7 +444,7 @@ extension G1SettingsJourneys {
           }
         }
         const windows = account.windows.slice(0, 2);
-        if (!refill && (single || scene === 'quota-all-named-countdown' || countedUsed && index === 0)) {
+        if (single || scene === 'quota-all-named-countdown' || countedUsed && index === 0) {
           const third = { ...windows[0], id: 'extra', poolKey: 'models', label: { en: 'Extra model', zh: '专项模型' } };
           if (index === 1) {
             Object.assign(row, { id: vendor, vendorKey: vendor, name: title });
@@ -462,15 +467,6 @@ extension G1SettingsJourneys {
           windows[0].resetsAt = windows[0].validUntil = windows[0].displayUntil = at(60);
         }
         account.windows = windows;
-        if (refill) {
-          // 'refill…' is before the restart, 'refilled…' after it.
-          const restarted = scene.startsWith('refilled');
-          // The caller names the tool whose long name is pictured.
-          if (scene.endsWith('-long-name')) Object.assign(row, { id: vendor, vendorKey: vendor, name: title });
-          const first = windows[0];
-          first.remainingPercent = restarted ? 100 : 7;
-          if (restarted) first.resetsAt = first.validUntil = first.displayUntil = at(300);
-        }
         const limiting = windows.at(-1).id;
         const display = account.quotaDisplay[0];
         Object.assign(display, { state: kept ? 'stale' : single || windows.length === 2 ? 'normal' : 'used_up',
@@ -748,6 +744,9 @@ extension G1SettingsJourneys {
         owner.appearance = .init(theme: dark ? .night : .day, locale: locale == "en-US" ? .en : .zhCN,
                                  profile: .full, reduceMotion: !area.hasPrefix("refill"), showUsedPercent: area == "quota-counted-used",
                                  size: .percent100, skin: dark ? .teBlack : .teSilver,
+                                 // A hosted Mac has Reduce Motion on, which the page follows: the refill is motion, so
+                                 // its scene says what Settings says when a person chose motion (#2608).
+                                 teMotionOff: area.hasPrefix("refill"),
                                  teCanUpdate: app.updateService != nil)
         owner.hasSubscriptions = { true }
         /// Where the menu-bar icon stands, and with it the opening place under it (`deck-light` alone).

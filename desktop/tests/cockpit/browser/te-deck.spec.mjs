@@ -4,6 +4,7 @@ import { test, expect } from '../../../cockpit/node_modules/@playwright/test/ind
 import { assertChartOrder } from '../chart-order.mjs';
 import { appearance, commands, historyOfSessions, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 import { withEffortComparisons } from '../te-comparison-fixture.mjs';
+import { teEdgeFixture } from '../te-edge-fixture.mjs';
 import { cutLines } from '../text-fit.mjs';
 
 test.use({ timezoneId: 'UTC' });
@@ -3171,6 +3172,36 @@ test('#3798 a model window that restarts lights its cells and leaves the effort 
   await expect(dot).toHaveAccessibleName(/Alpha M$/);
   expect(await dot.innerHTML()).toBe(effort);
 });
+
+// The Mac capture of the refill, played here: its data, motion settings, waits and the step before the picture. A hosted
+// Mac runs with Reduce Motion on, which the page follows unless the settings say that motion was chosen (teMotionOff).
+// scripts/tests/design-captures-plan.test.mjs holds the capture harness to the same settings and expressions.
+for (const [theme, locale, scene] of ['day', 'night'].flatMap(theme =>
+  [[theme, 'en', 'refill'], [theme, 'zh-CN', 'refill'], [theme, 'en', 'refill-long-name']])) {
+  test(`#3798 the capture scene ${scene} shows FULL on a Mac with Reduce Motion, ${theme} ${locale}`, async ({ page }) => {
+    const tool = scene === 'refill' ? null : { id: 'copilot', name: { en: 'GitHub Copilot', zh: 'GitHub Copilot' } };
+    const shown = expression => expect.poll(() => page.evaluate(expression), { message: expression }).toBe(true);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const { receive } = await open(page, theme, { appearance: { ...appearance, theme, locale, reduceMotion: false, teMotionOff: true } });
+    const show = async name => expect(await receive('display', { data: teEdgeFixture(name, now.toISOString(), tool) })).toBe(true);
+    expect(await receive('seen', { ids: [] })).toBe(true);
+    await show(scene);
+    await page.locator('[data-role=te-subscription]').first().press('Enter');
+    await shown(`document.querySelector('[data-remaining="7"] .te-bar .lit') !== null`);
+    await holdRefill(page);
+    await show(scene.replace('refill', 'refilled'));
+    const full = `document.querySelector('.te-dot svg text[y="56"]')?.textContent === 'FULL'`;
+    await shown(full);
+    if (tool) await shown(`document.querySelector('.te-dot svg text.name')?.textContent === 'GitHub Copilot'`);
+    // Before the picture every other finite animation ends; the held display and cells stay.
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await Promise.allSettled(document.getAnimations().filter(animation => animation.playState !== 'paused' &&
+        Number.isFinite(animation.effect?.getComputedTiming().endTime)).map(animation => animation.finished));
+    });
+    await shown(full);
+  });
+}
 
 test('TE-INT-018 rolls in both directions and replaces on context changes', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: false } });

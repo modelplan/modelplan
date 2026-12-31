@@ -1386,6 +1386,13 @@ test("the refill scene restarts the same window from 7% and captures both Deck f
   assert.ok(harness.includes('let locales = area == "no-usage-source" ? ["zh-CN"] : area == "deck-light" ? ["en-US"] : ["en-US", "zh-CN"]'));
   assert.ok(harness.includes('for variant in locale == "en-US" ? ["refill", "refill-long-name"] : ["refill"]'));
   assert.ok(harness.includes('images.append(try await image("deck-" + area, scale: 2))'));
+  // One picture that fails leaves the others.
+  assert.ok(harness.includes('XCTFail("deck-\\(variant)-\\(suffix).png: \\(error)")'));
+  // A hosted Mac has Reduce Motion on: the scene says that motion was chosen, or no FULL display is drawn.
+  assert.ok(harness.includes('teMotionOff: area.hasPrefix("refill"),'));
+  // What the Mac waits for is what te-deck.spec.mjs checks on this data.
+  assert.ok(harness.includes('try await waitDOM("document.querySelector(\'.te-dot svg text[y=\\"56\\"]\')?.textContent === \'FULL\'")'));
+  assert.ok(harness.includes('try await waitDOM("document.querySelector(\'.te-dot svg text.name\')?.textContent === \'GitHub Copilot\'")'));
   // The harness takes the long name from the app's own title of the tool.
   assert.ok(harness.includes('let longName: SettingsConnectionTool? = name.hasSuffix("-long-name") ? .copilot : nil'));
   assert.ok(harness.includes("longName.map { SettingsText($0.title, $0.title) }"));
