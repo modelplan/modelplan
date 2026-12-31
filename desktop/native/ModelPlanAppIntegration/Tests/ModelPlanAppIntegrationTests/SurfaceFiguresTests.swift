@@ -1,0 +1,302 @@
+// SPDX-License-Identifier: MIT
+import AppKit
+import Foundation
+import XCTest
+@_spi(DockResourceChecks) import ModelPlanDock
+import ModelPlanWire
+import ModelPlanTEShell
+@testable import ModelPlanSettings
+@testable import ModelPlanAppIntegration
+
+/// #4306: the native half of the one test over every surface's figures. The engine's half (the text command, the status
+/// line, the Glance and the widget) is cli/internal/surfaces/surface_figures_test.go and the Deck's half is
+/// surface-figures.test.mjs; all three hold their surfaces to the facts of desktop/tests/shared/surface-figures.json.
+/// Here the rows and surfaces the Go test wrote from those readings go through the normal entry (real store, real
+/// provider, real host), and what is compared is the text the widget, the Glance and the hover card draw and the menu-bar
+/// item's title and tooltip. Headless: no window.
+@MainActor final class SurfaceFiguresTests: XCTestCase {
+    func testTheNativeSurfacesPrintTheFiguresOfEveryCase() async throws {
+        let list = try Self.list()
+        XCTAssertGreaterThan(list.cases.count, 0)
+        for entry in list.cases {
+            for language in [SettingsLanguage.english, .chinese] {
+                for basis in [PercentageMode.remaining, .used] {
+                    let shown = try await launch(entry, now: list.now, language: language, basis: basis)
+                    let place = "\(entry.id), \(language == .english ? "en" : "zh"), \(basis == .used ? "used" : "left")"
+                    try checkWidget(entry, shown, language, basis, place)
+                    try checkGlance(entry, shown.surfaces.glance, list.now, language, basis, place)
+                    try checkCard(entry, shown, list.now, language, place)
+                    let menu = shown.app.composition.menuPresentation
+                    checkMenu(entry, title: menu.title, tooltip: menu.detail, language, basis, place)
+                    shown.app.composition.dock.close()
+                    await shown.app.composition.stop()
+                }
+            }
+        }
+    }
+
+    // MARK: - Surfaces
+
+    private func checkWidget(_ entry: Case, _ shown: Shown, _ language: SettingsLanguage, _ basis: PercentageMode,
+                             _ place: String) throws {
+        let chinese = language == .chinese
+        let words = try XCTUnwrap(shown.app.composition.dock.dockView.teTileWordsForChecks(Self.ref(entry)), "widget: \(place)")
+        let figures = Self.percentages(words)
+        if entry.money != nil {
+            XCTAssertTrue(words.contains(try XCTUnwrap(entry.moneyShort)), "widget: \(place): \(words)")
+            XCTAssertEqual(figures, [], "widget: \(place)")
+            return
+        }
+        switch entry.state {
+        case "used_up", "overage":
+            // The tile counts down to the reset instead of writing the quota.
+            XCTAssertTrue(words.contains(chinese ? "72时" : "72h"), "widget: \(place): \(words)")
+            XCTAssertEqual(figures, [], "widget: \(place)")
+        case "reset_passed":
+            XCTAssertEqual(figures, [], "widget: \(place): \(words)")
+            XCTAssertTrue(words.contains("—"), "widget: \(place): \(words)")
+        default:
+            XCTAssertEqual(figures, [try XCTUnwrap(entry.figure(basis))], "widget: \(place): \(words)")
+            XCTAssertEqual(words.contains(chinese ? "旧" : "old"), entry.state == "old", "widget: \(place): \(words)")
+        }
+    }
+
+    private func checkGlance(_ entry: Case, _ surface: WireSurface, _ now: Date, _ language: SettingsLanguage,
+                             _ basis: PercentageMode, _ place: String) throws {
+        let chinese = language == .chinese
+        var face = TEGlanceFace(surface: surface, now: now, chinese: chinese, dark: true, zaiMarkEnabled: true,
+                                panelWord: TEGlanceNativeContent.panelWord(chinese: chinese))
+        face.countsUsed = basis == .used
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        face.calendar = calendar
+        let lines = try draw(face)
+        // A figure and its unit are two strings, one after the other.
+        let figures = lines.indices.dropLast().filter { lines[$0].allSatisfy(\.isNumber) && lines[$0 + 1] == "%" }
+            .map { lines[$0] + "%" }
+        let all = lines.joined(separator: "\n")
+        if let money = entry.money {
+            XCTAssertTrue(lines.contains(money), "Glance: \(place): \(all)")
+            XCTAssertEqual(figures, [], "Glance: \(place)")
+            return
+        }
+        if entry.state == "reset_passed" {
+            XCTAssertEqual(figures, [], "Glance: \(place): \(all)")
+            XCTAssertTrue(lines.contains("—"), "Glance: \(place): \(all)")
+        } else if entry.state == "used_up", basis == .remaining {
+            // Nothing left is written as a word.
+            XCTAssertEqual(figures, [], "Glance: \(place): \(all)")
+            XCTAssertTrue(lines.contains(chinese ? "用完" : "Used"), "Glance: \(place): \(all)")
+        } else {
+            XCTAssertEqual(figures, [try XCTUnwrap(entry.figure(basis))], "Glance: \(place): \(all)")
+        }
+        XCTAssertEqual(all.contains(chinese ? "超额" : "Overage"), entry.state == "overage", "Glance: \(place): \(all)")
+        if entry.state == "old" { XCTAssertTrue(all.contains("08:40"), "Glance: \(place): \(all)") }
+    }
+
+    /// The card writes what is left under either counting, and its legend says so.
+    private func checkCard(_ entry: Case, _ shown: Shown, _ now: Date, _ language: SettingsLanguage, _ place: String) throws {
+        let chinese = language == .chinese
+        let content = try shown.app.composition.dock.cardContent(for: Self.ref(entry), at: now)
+        // A reading whose window has passed may have no card at all; it then prints no figure.
+        if content == nil, entry.state == "reset_passed" { return }
+        let view = DockCardView(frame: .zero)
+        var style = DockCardStyle()
+        style.width = 240
+        style.teFont = StaticDockPreviewHost.teWidgetFont
+        try view.apply(try XCTUnwrap(content, "card: \(place)"), style: style)
+        let fields = view.subviews.flatMap { [$0] + $0.subviews }.compactMap { $0 as? NSTextField }
+            .filter { !$0.isHidden && !$0.stringValue.isEmpty }
+        func field(_ id: String) -> String? {
+            fields.first { $0.accessibilityIdentifier() == "dock.card.text." + id }?.stringValue
+        }
+        let all = view.paintedLinesForChecks
+        // Every percentage of the quota: the time left of the window is not one.
+        let quota = Self.percentages(fields.filter { $0.accessibilityIdentifier() != "dock.card.text.legend.time" }
+            .map(\.stringValue))
+        let sentence = field("te.conclusion") ?? ""
+        if let money = entry.money {
+            let printed = String(sentence.prefix { $0 != " " })
+            held(entry, "hover-card", chinese ? "zh" : "en", money, printed, "card: \(place): \(all)")
+            XCTAssertEqual(quota, [], "card: \(place)")
+            return
+        }
+        if entry.state == "reset_passed" {
+            XCTAssertEqual(quota, [], "card: \(place): \(all)")
+            return
+        }
+        let left = (entry.left ?? "") + "%"
+        XCTAssertTrue(quota.allSatisfy { $0 == left }, "card: \(place): \(all)")
+        if entry.state == "overage" {
+            XCTAssertNil(field("legend.quota"), "card: \(place): \(all)")
+            XCTAssertTrue(sentence.contains(chinese ? "超额按量" : "Overage"), "card: \(place): \(all)")
+        } else {
+            XCTAssertEqual(field("legend.quota"), chinese ? "额度剩 \(left)" : "quota left \(left)", "card: \(place): \(all)")
+        }
+        if entry.state == "used_up" {
+            XCTAssertTrue(sentence.contains(chinese ? "用完" : "used up"), "card: \(place): \(all)")
+        }
+        if entry.state == "old" { XCTAssertTrue(sentence.contains(left), "card: \(place): \(all)") }
+        if entry.missing != nil { XCTAssertTrue(fields.contains { $0.stringValue == "--" }, "card: \(place): \(all)") }
+    }
+
+    private func checkMenu(_ entry: Case, title: String, tooltip: String, _ language: SettingsLanguage,
+                           _ basis: PercentageMode, _ place: String) {
+        let number = Self.percentages([title]), lines = Self.percentages([tooltip])
+        guard entry.money == nil, entry.state != "reset_passed" else {
+            XCTAssertEqual(number, [], "menu-bar title: \(place): \(title)")
+            XCTAssertEqual(lines, [], "tooltip: \(place): \(tooltip)")
+            return
+        }
+        let want = [entry.figure(basis) ?? ""]
+        let left: [String]
+        switch entry.id {
+        case "half-left": left = ["42.5%"]
+        case "half-used": left = ["41.5%"]
+        default: left = [(entry.left ?? "") + "%"]
+        }
+        XCTAssertEqual(number, want, "menu-bar title: \(place): \(title)")
+        if basis == .used {
+            // #4375: the lines print what is left under either counting. Strict, as the marks of the list are: once the
+            // tooltip follows the setting, the expected failure finds none and the test fails until both lines go.
+            XCTExpectFailure("#4375: the tooltip prints what is left while percentages are counted as used") {
+                XCTAssertEqual(lines, want, "tooltip: \(place): \(tooltip)")
+            }
+        } else if left != want {
+            XCTExpectFailure("#4375: the tooltip prints the fractional share left instead of the rounded figure") {
+                XCTAssertEqual(lines, want, "tooltip: \(place): \(tooltip)")
+            }
+        }
+        XCTAssertEqual(lines, left, "tooltip: \(place): \(tooltip)")
+        if entry.state == "old" {
+            XCTAssertTrue(tooltip.contains(language == .chinese ? entry.reason.zh : entry.reason.en),
+                          "tooltip: \(place): \(tooltip)")
+        }
+    }
+
+    /// Compares one printed string with the case, honouring a marked difference of this surface. It is strict, as in the
+    /// other two tests: the surface must print exactly what the mark says, and once it is right the mark must be deleted.
+    private func held(_ entry: Case, _ surface: String, _ language: String, _ want: String, _ printed: String, _ place: String) {
+        guard let mark = entry.marks.first(where: { $0.surface == surface && $0.money[language] != nil }) else {
+            return XCTAssertEqual(printed, want, place)
+        }
+        XCTAssertNotEqual(printed, want, "\(mark.issue) is repaired, delete its differs entry. \(place)")
+        XCTAssertEqual(printed, mark.money[language], "marked by \(mark.issue). \(place)")
+    }
+
+    // MARK: - Reading the list
+
+    private struct Case {
+        let id: String, state: String, left: String?, used: String?, money: String?, moneyShort: String?, missing: String?
+        let marks: [(surface: String, issue: String, money: [String: String])]
+        /// The engine's reason words of the row.
+        let reason: (en: String, zh: String)
+        let projection: [String: Any]
+        let surfaces: [String: Any]
+
+        func figure(_ basis: PercentageMode) -> String? { (basis == .used ? used : left).map { $0 + "%" } }
+    }
+
+    private static func object(_ path: String) throws -> [String: Any] {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent(path).standardizedFileURL
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any], path)
+    }
+
+    private static func list() throws -> (now: Date, cases: [Case]) {
+        let input = try object("../../../../tests/shared/surface-figures.json")
+        let written = try object("../../../../tests/shared/surface-figures.generated.json")
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: try XCTUnwrap(input["now"] as? String)))
+        let entries = try XCTUnwrap(input["cases"] as? [[String: Any]])
+        let drawn = try XCTUnwrap(written["cases"] as? [[String: Any]])
+        XCTAssertEqual(drawn.compactMap { $0["id"] as? String }, entries.compactMap { $0["id"] as? String },
+                       "run go test ./internal/surfaces -run TestEverySurface -update-surface-figures in cli/")
+        let cases = try zip(entries, drawn).map { entry, made -> Case in
+            let expect = try XCTUnwrap(entry["expect"] as? [String: Any])
+            let marks = (entry["differs"] as? [[String: Any]] ?? []).map { mark in
+                (surface: mark["surface"] as? String ?? "", issue: mark["issue"] as? String ?? "",
+                 money: mark["money"] as? [String: String] ?? [:])
+            }
+            let projection = try XCTUnwrap(made["projection"] as? [String: Any])
+            let row = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
+            let text = try XCTUnwrap((row["reason"] as? [String: Any])?["text"] as? [String: String])
+            return Case(id: try XCTUnwrap(entry["id"] as? String), state: try XCTUnwrap(expect["state"] as? String),
+                        left: expect["left"] as? String, used: expect["used"] as? String,
+                        money: expect["money"] as? String, moneyShort: expect["moneyShort"] as? String,
+                        missing: expect["missing"] as? String, marks: marks,
+                        reason: (try XCTUnwrap(text["en"]), try XCTUnwrap(text["zh"])), projection: projection,
+                        surfaces: try XCTUnwrap(made["surfaces"] as? [String: Any]))
+        }
+        return (now, cases)
+    }
+
+    /// The subscription reference of the case's one account.
+    private static func ref(_ entry: Case) -> String {
+        let row = (entry.projection["rows"] as? [[String: Any]])?.first
+        return (row?["accounts"] as? [[String: Any]])?.first?["subscriptionRef"] as? String ?? ""
+    }
+
+    // MARK: - The app
+
+    private struct Shown {
+        let app: EngineDockMenuApplication
+        let surfaces: WireSurfaces
+    }
+
+    /// The normal entry, with the engine's rows and surfaces of the case and the clock at its instant.
+    private func launch(_ entry: Case, now: Date, language: SettingsLanguage, basis: PercentageMode) async throws -> Shown {
+        var root = try Self.object("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
+        var projection = entry.projection
+        projection["resetEvents"] = [Any](); projection["forecasts"] = [Any]()
+        root["projection"] = projection
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
+        XCTAssertEqual(rows.projection.invalidRowCount, 0, entry.id)
+        let surfaces = try WireDecoder.decode(WireSurfaces.self, from: JSONSerialization.data(withJSONObject:
+            try XCTUnwrap(entry.surfaces[basis == .used ? "used" : "remaining"])))
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("surface-figures-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let settings = try EngineRowsEntry.makeSettingsStore(applicationSupport: folder, preferredLanguages: ["en"])
+        _ = try await settings.update { preferences in
+            preferences.showDock = true; preferences.language = language; preferences.size = .medium
+            preferences.percentageMode = basis; preferences.menuDisplay = .tightest
+            for _ in 0..<16 { preferences.onboarding.next() }
+        }
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: folder.appendingPathComponent("not-launched"),
+            applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
+            settingsStore: settings, createsNativePanels: false, cockpitEntryEnabled: false,
+            dockEnvironment: normalEntryTestEnvironment, deadlineNow: { now },
+            makeClient: { _, store in WP15Engine(store: store, rows: rows, finished: surfaces) }, activateSettings: {})
+        app.composition.dock.teStatedRowsForChecks = nil
+        await app.prepare(); app.allowDockPresentation(); await app.composition.start()
+        let expected = surfaces.widget.rows.map { language == .english ? $0.spoken.en : $0.spoken.zh }
+        for _ in 0..<500 where app.composition.dock.dockView.teTilesForChecks.map(\.spoken) != expected {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(app.composition.dock.dockView.teTilesForChecks.map(\.spoken), expected, entry.id)
+        return Shown(app: app, surfaces: surfaces)
+    }
+
+    // MARK: - What is drawn
+
+    private static func percentages(_ strings: [String]) -> [String] {
+        strings.flatMap { string -> [String] in
+            var found: [String] = [], rest = string[...]
+            while let range = rest.range(of: "[0-9]+(\\.[0-9]+)?%", options: .regularExpression) {
+                found.append(String(rest[range])); rest = rest[range.upperBound...]
+            }
+            return found
+        }
+    }
+
+    private func draw(_ face: TEGlanceFace) throws -> [String] {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 736, height: 848, bitsPerComponent: 8, bytesPerRow: 0,
+            space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.translateBy(x: 0, y: 848)
+        context.scaleBy(x: 2, y: -2)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        return face.draw(plate: TECompactPlate(), scale: 2).map(\.text)
+    }
+}

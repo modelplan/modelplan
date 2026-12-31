@@ -272,6 +272,22 @@ function recordedRevert(pull, incident, head) {
     pull.headRefName === `train-revert/pr-${culprit.pr}-${culprit.sha.slice(0, 12)}`;
 }
 
+// Adapt the REST evidence used by merge-gates to the same exact-head proof as the issue check.
+export async function generatedRevert(pr, readIssue) {
+  const repo = pr.base?.repo?.full_name;
+  const pull = {
+    number: pr.number, body: pr.body ?? "", author: pr.user,
+    headRefName: pr.head?.ref, headRefOid: pr.head?.sha,
+    isCrossRepository: !repo || pr.head?.repo?.full_name !== repo,
+  };
+  const number = revertIncident(pull, repo);
+  if (!number) return false;
+  const issue = await readIssue(number);
+  const author = issue?.user?.type === "Bot" && issue.user.login === "github-actions[bot]"
+    ? { __typename: "Bot", login: "github-actions" } : null;
+  return recordedRevert(pull, { author, body: issue?.body ?? "" }, pr.head.sha);
+}
+
 // ---- the issues a pull request belongs to ----
 
 const CANDIDATES = 100;
