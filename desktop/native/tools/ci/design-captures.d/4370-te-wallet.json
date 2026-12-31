@@ -1,0 +1,56 @@
+{
+  "id": "4370-te-wallet",
+  "surfaces": [
+    "desktop/native/ModelPlanTEShell/Sources/",
+    "desktop/native/ModelPlanCockpitShell/Sources/",
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture4370",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4370.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SurfaceFiguresTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostCardHoverTestSupport.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/WP15WidgetCardStateTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/WidgetStateTableTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/TEWidgetMarkTestSupport.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/IgnitionEntryTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/CauseWordsTable.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/NormalEntryTestSupport.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "deck-wallet-usd-list-silver-en-US.png",
+    "deck-wallet-usd-list-silver-zh-CN.png",
+    "deck-wallet-usd-list-black-en-US.png",
+    "deck-wallet-usd-list-black-zh-CN.png",
+    "deck-wallet-usd-opened-silver-en-US.png",
+    "deck-wallet-usd-opened-silver-zh-CN.png",
+    "deck-wallet-usd-opened-black-en-US.png",
+    "deck-wallet-usd-opened-black-zh-CN.png",
+    "card-wallet-usd-silver-en-US.png",
+    "card-wallet-usd-silver-zh-CN.png",
+    "card-wallet-usd-black-en-US.png",
+    "card-wallet-usd-black-zh-CN.png",
+    "deck-wallet-cny-list-silver-en-US.png",
+    "deck-wallet-cny-list-silver-zh-CN.png",
+    "deck-wallet-cny-list-black-en-US.png",
+    "deck-wallet-cny-list-black-zh-CN.png",
+    "deck-wallet-cny-opened-silver-en-US.png",
+    "deck-wallet-cny-opened-silver-zh-CN.png",
+    "deck-wallet-cny-opened-black-en-US.png",
+    "deck-wallet-cny-opened-black-zh-CN.png",
+    "card-wallet-cny-silver-en-US.png",
+    "card-wallet-cny-silver-zh-CN.png",
+    "card-wallet-cny-black-en-US.png",
+    "card-wallet-cny-black-zh-CN.png"
+  ],
+  "verifier": null
+}

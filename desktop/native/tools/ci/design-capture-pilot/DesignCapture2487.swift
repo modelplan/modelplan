@@ -26,6 +26,8 @@ private final class EdgeCaptureUpdater: AppUpdateServing {
 @MainActor struct EdgeAddedScenario {
     /// Deck states by area name, each over the engine rows given for it.
     let states: [(area: String, rows: WireRowsSnapshot)]
+    /// A recorded reading and its quota timeline must be pictured at the fixture's instant.
+    var fixedNow: Date? = nil
     /// The pictures that are no Deck page, drawn once per finish and language: capture, suffix, locale, dark.
     let windows: @MainActor (HostedDesignCapture, String, String, Bool) async throws -> Void
 }
@@ -220,7 +222,8 @@ extension G1SettingsJourneys {
                 } else if let added {
                     try await added.windows(capture, suffix, locale, dark)
                     for state in added.states {
-                        images += try await edgeDeck(capture, area: state.area, suffix: suffix, locale: locale, dark: dark, given: state.rows)
+                        images += try await edgeDeck(capture, area: state.area, suffix: suffix, locale: locale, dark: dark,
+                                                     given: state.rows, fixedNow: added.fixedNow)
                     }
                 } else if area == "mcp" {
                     for variant in ["all-fresh-3", "all-fresh-1000", "all-kept-3", "all-kept-1000",
@@ -559,7 +562,11 @@ extension G1SettingsJourneys {
                      "unread-keychain": "keychain_denied", "unread-network": "network",
                      "unconfirmed": "key_save_unconfirmed"]
         var rows: [[String: Any]]
-        if given != nil || codes[area] != nil {
+        if area.hasPrefix("wallet-") {
+            let snapshot = try XCTUnwrap(given)
+            let encoded = try JSONEncoder().encode(snapshot.projection.rows)
+            rows = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [[String: Any]])
+        } else if given != nil || codes[area] != nil {
             let kept = area.contains("-kept") || ["network", "key_save_unconfirmed"].contains(codes[area] ?? "")
             let snapshot = try given ?? causeRows(XCTUnwrap(codes[area]), kept: kept)
             let encoded = try JSONEncoder().encode(snapshot.projection.rows)
@@ -695,9 +702,9 @@ extension G1SettingsJourneys {
 
     /// Also the Deck pictures of DesignCapture3621.swift, which stages this file beside its own.
     func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool,
-                  given: WireRowsSnapshot? = nil) async throws -> [[String: Any]] {
+                  given: WireRowsSnapshot? = nil, fixedNow: Date? = nil) async throws -> [[String: Any]] {
         let dateReset = area.hasPrefix("date-reset-")
-        let now = dateReset ? try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 10))) : Date()
+        let now = try fixedNow ?? (dateReset ? XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 10))) : Date())
         // The fixture uses the ISO date. Local noon keeps its counted day stable across midnight.
         let localNoon = Calendar.current.startOfDay(for: now).addingTimeInterval(43200)
         let clock = ISO8601DateFormatter().string(from: area == "unsubscribed-counts" ? localNoon : now)
@@ -708,7 +715,7 @@ extension G1SettingsJourneys {
                      "keys-no-history-all": "keys-no-history", "keys-no-history-one": "keys-no-history"][area] ?? area
         let quota = area.hasPrefix("kiro-") || area.hasPrefix("parse-") || area == "retired-kept" || area == "option-rejected-kept"
             || area.hasPrefix("mcp-") || area.hasPrefix("unread-")
-            || area == "unconfirmed"
+            || area == "unconfirmed" || area.hasPrefix("wallet-")
         let review = area.hasPrefix("quota-all-") || area.hasPrefix("quota-payg-") || area.hasPrefix("rows-")
             || area == "no-usage-source" || area == "quota-counted-used"
         var fixture: WireCockpitData
@@ -746,7 +753,7 @@ extension G1SettingsJourneys {
             page.verificationIgnoreDesktopOcclusion = true
             page.verificationApplicationActive = { true }
             #if MODELPLAN_TEST_ONLY_SPI
-            if dateReset {
+            if dateReset || fixedNow != nil {
                 // The Deck allows one navigation. Install the clock before the first document loads.
                 let milliseconds = UInt64(now.timeIntervalSince1970 * 1000)
                 page.verificationNoWindowClock = { milliseconds }
@@ -1016,6 +1023,13 @@ extension G1SettingsJourneys {
                 }
                 images.append(try await image("deck-" + area))
             }
+        case "wallet-usd", "wallet-cny":
+            let amount = area == "wallet-usd" ? "$12.34" : "¥1234.50"
+            try await waitDOM("document.querySelector('.te-quota-home-row .te-payg-value b')?.textContent === '\(amount)'")
+            images.append(try await image("deck-\(area)-list"))
+            try await press("key-sub-1")
+            try await waitDOM("document.querySelector('[data-role=quota-home-balance] .te-payg-value b')?.textContent === '\(amount)'")
+            images.append(try await image("deck-\(area)-opened"))
         case "quota-payg-alone", "quota-payg-shared":
             let shared = area == "quota-payg-shared"
             let slot = shared ? 4 : 1

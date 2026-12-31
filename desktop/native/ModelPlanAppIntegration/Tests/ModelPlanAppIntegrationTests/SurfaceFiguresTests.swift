@@ -243,13 +243,19 @@ import ModelPlanTEShell
     }
 
     /// The normal entry, with the engine's rows and surfaces of the case and the clock at its instant.
-    private func launch(_ entry: Case, now: Date, language: SettingsLanguage, basis: PercentageMode) async throws -> Shown {
+    private static func snapshot(_ entry: Case) throws -> WireRowsSnapshot {
         var root = try Self.object("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
         var projection = entry.projection
         projection["resetEvents"] = [Any](); projection["forecasts"] = [Any]()
         root["projection"] = projection
         let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
         XCTAssertEqual(rows.projection.invalidRowCount, 0, entry.id)
+        return rows
+    }
+
+    private func launch(_ entry: Case, now: Date, language: SettingsLanguage, basis: PercentageMode,
+                        theme: SettingsTheme? = nil) async throws -> Shown {
+        let rows = try Self.snapshot(entry)
         let surfaces = try WireDecoder.decode(WireSurfaces.self, from: JSONSerialization.data(withJSONObject:
             try XCTUnwrap(entry.surfaces[basis == .used ? "used" : "remaining"])))
 
@@ -258,6 +264,7 @@ import ModelPlanTEShell
         let settings = try EngineRowsEntry.makeSettingsStore(applicationSupport: folder, preferredLanguages: ["en"])
         _ = try await settings.update { preferences in
             preferences.showDock = true; preferences.language = language; preferences.size = .medium
+            if let theme { preferences.te.appearance = theme }
             preferences.percentageMode = basis; preferences.menuDisplay = .tightest
             for _ in 0..<16 { preferences.onboarding.next() }
         }
@@ -274,6 +281,35 @@ import ModelPlanTEShell
         }
         XCTAssertEqual(app.composition.dock.dockView.teTilesForChecks.map(\.spoken), expected, entry.id)
         return Shown(app: app, surfaces: surfaces)
+    }
+
+    // MARK: - Synthetic wallet readings for the hosted design capture
+
+    static func walletSnapshots() throws -> (now: Date, states: [(area: String, rows: WireRowsSnapshot)]) {
+        let list = try list()
+        let states = try list.cases.filter { $0.money != nil }.map { (area: $0.id, rows: try snapshot($0)) }
+        return (list.now, states)
+    }
+
+    func drawWalletCards(theme: SettingsTheme, language: SettingsLanguage,
+                         save: @MainActor (String, NSView) throws -> Void) async throws {
+        let list = try Self.list()
+        for entry in list.cases where entry.money != nil {
+            let shown = try await launch(entry, now: list.now, language: language, basis: .remaining, theme: theme)
+            let host = shown.app.composition.dock
+            do {
+                try presentSyntheticHostCard(host, id: Self.ref(entry))
+                let text = try XCTUnwrap(dockCardText("te.conclusion", in: host.card))
+                XCTAssertEqual(String(text.prefix { $0 != " " }), entry.money, entry.id)
+                try save(entry.id, host.card)
+            } catch {
+                host.close()
+                await shown.app.composition.stop()
+                throw error
+            }
+            host.close()
+            await shown.app.composition.stop()
+        }
     }
 
     // MARK: - What is drawn
