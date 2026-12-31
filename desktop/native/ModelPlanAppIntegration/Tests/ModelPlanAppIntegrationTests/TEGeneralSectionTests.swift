@@ -156,6 +156,50 @@ import ModelPlanWire
             isARepeat: false, keyCode: 40))
     }
 
+    func testAssignedShortcutCanBeReplacedThroughTheKeyLoop() async throws {
+        for (language, clearOpen, clearFind, recordOpen) in [
+            (SettingsLanguage.english, "Clear shortcut for Open the Deck", "Clear shortcut for Find the Quota Bar", "Open the Deck"),
+            (.chinese, "清除打开完整面板的快捷键", "清除找到额度条的快捷键", "打开完整面板")
+        ] {
+            let editor = try await editor()
+            try await speak(editor, language)
+            let original = ShortcutChord("M", modifiers: [.control, .option])
+            let other = ShortcutChord("J", modifiers: [.control, .option])
+            try await editor.commit(SettingsB21Edit.shortcut(.openCockpit, original))
+            try await editor.commit(SettingsB21Edit.shortcut(.toggleDock, other))
+            let section = TEGeneralSection(editor: editor, finish: .silver)
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 456, height: 400), styleMask: [.titled],
+                                  backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            let page = section.page
+            page.frame = try XCTUnwrap(window.contentView).bounds
+            window.contentView?.addSubview(page)
+            page.layoutSubtreeIfNeeded()
+            page.linkKeyViews(after: nil, before: nil)
+
+            let popup = try XCTUnwrap(page.controls.first { $0 is NSPopUpButton })
+            let clear = try XCTUnwrap(popup.nextKeyView as? NSButton)
+            XCTAssertEqual(clear.accessibilityLabel(), clearOpen)
+            XCTAssertEqual(clear.nextKeyView?.accessibilityLabel(), clearFind)
+            XCTAssertTrue(window.makeFirstResponder(clear))
+            clear.performClick(nil)
+            try await waitUntil { editor.snapshot?.preferences.openShortcut.isUnassigned == true }
+
+            page.layoutSubtreeIfNeeded()
+            let newPopup = try XCTUnwrap(page.controls.first { $0 is NSPopUpButton })
+            let record = try XCTUnwrap(newPopup.nextKeyView as? NSButton)
+            XCTAssertEqual(record.accessibilityLabel(), recordOpen)
+            XCTAssertTrue(window.firstResponder === record)
+            record.performClick(nil)
+            XCTAssertEqual(section.recording, .openCockpit)
+            XCTAssertNil(section.capture(try chord(in: window)))
+            let replacement = ShortcutChord("K", modifiers: [.control, .option])
+            try await waitUntil { editor.snapshot?.preferences.openShortcut == replacement }
+            XCTAssertEqual(editor.snapshot?.preferences.dockShortcut, other)
+        }
+    }
+
     func testShortcutRecordingTakesKeysOfItsOwnWindowOnly() async throws {
         let (editor, section, window) = try await recordingSection()
         defer { window.close() }

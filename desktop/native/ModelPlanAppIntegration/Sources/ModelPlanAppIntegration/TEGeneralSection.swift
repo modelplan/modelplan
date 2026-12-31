@@ -195,7 +195,6 @@ import ModelPlanTEShell
                              title: String, note: String) -> TESettingsRow {
         let t = text
         let readout = TEWindowFrame.makeReadout(Self.label(chord, english: t.english), empty: chord.isUnassigned, finish: finish)
-        readout.onClear = chord.isUnassigned ? nil : { [weak self] in self?.commit(.shortcut(action, .unassigned)) }
         readouts[action] = readout
         var controls: [NSView] = [readout]
         if chord.isUnassigned {
@@ -205,6 +204,12 @@ import ModelPlanTEShell
             record.setAccessibilityLabel(title)
             recordKeys[action] = record
             controls.append(record)
+        } else {
+            let clear = TEWindowFrame.makeKey(t("清除", "Clear"), style: .grey, finish: finish)
+            clear.target = self
+            clear.action = action == .openCockpit ? #selector(clearOpen) : #selector(clearFind)
+            clear.setAccessibilityLabel(t("清除\(title)的快捷键", "Clear shortcut for \(title)"))
+            controls.append(clear)
         }
         let detail: String
         switch registration {
@@ -237,11 +242,14 @@ import ModelPlanTEShell
     }
 
     /// Saves one edit. The page re-reads the saved snapshot afterwards, so a refused edit puts the control back.
-    private func commit(_ edit: SettingsB21Edit) {
+    private func commit(_ edit: SettingsB21Edit, focusRecorder: ShortcutAction? = nil) {
         Task { @MainActor [weak self] in
             guard let self else { return }
             await status.save { _ = try await self.editor.commit(edit) }
             refresh()
+            if let focusRecorder, let record = recordKeys[focusRecorder] {
+                page.window?.makeFirstResponder(record)
+            }
         }
     }
 
@@ -260,6 +268,8 @@ import ModelPlanTEShell
     @objc private func toggleLoginHow() { loginHowShown.toggle(); refresh() }
     @objc private func recordOpen() { beginRecording(.openCockpit) }
     @objc private func recordFind() { beginRecording(.toggleDock) }
+    @objc private func clearOpen() { commit(.shortcut(.openCockpit, .unassigned), focusRecorder: .openCockpit) }
+    @objc private func clearFind() { commit(.shortcut(.toggleDock, .unassigned), focusRecorder: .toggleDock) }
 
     private func beginRecording(_ action: ShortcutAction) {
         cancelRecording()
