@@ -4,7 +4,8 @@ package detect
 import (
 	"os"
 	"path/filepath"
-	"strings"
+
+	"github.com/modelplan/modelplan/cli/internal/zcodepath"
 )
 
 // ZaiSavedLoginScope is the account-usage path only ZCode's own sign-in (QR code / OAuth) can serve
@@ -15,10 +16,7 @@ const ZaiSavedLoginScope = "zai.account_usage.saved_login"
 // home directory (Token Monitor zcodeDiscovery.js:218-231); a relative value is ignored, as for
 // ModelPlan's other path overrides.
 func ZCodeDataBaseDir(home string) string {
-	if d := strings.TrimSpace(os.Getenv("ZCODE_DATA_BASE_DIR")); d != "" && filepath.IsAbs(d) {
-		return filepath.Clean(d)
-	}
-	return home
+	return zcodepath.BaseDir(home)
 }
 
 // ZCodeLoginDir: the folder ZCode keeps its sign-in in: <data base>/.zcode/v2.

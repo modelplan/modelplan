@@ -150,7 +150,7 @@ public struct DockContentRow: Sendable {
     }
     /// D466 section 5: the card's "接下来" block, the same lines as the cockpit strip hover. It replaces the footer alert
     /// sentence, which repeated the quota row above it.
-    func cardNextRows(at now: Date, english: Bool, inAlert: Bool = false, calendar: Calendar = .current) -> [DockCardRow] {
+    func cardNextRows(at now: Date, english: Bool, inAlert: Bool = false, calendar: Calendar = .modelPlan) -> [DockCardRow] {
         var facts = [DockNextFact]()
         for window in input.windows where window.isGeneral {
             guard let reset = resetTimes[window.id] ?? window.resetsAt, reset > now else { continue }

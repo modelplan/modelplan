@@ -15,6 +15,8 @@ const waiting = [
 export function deckClickFixture(state, clock = edgeClock) {
   if (state === 'empty' || state === 'update') return { data: teEdgeFixture('deck-waiting', clock), detected: [] };
   if (state === 'waiting') return { data: teEdgeFixture('deck-waiting', clock), detected: waiting };
+  const undrawn = state === 'undrawn';
+  if (undrawn) state = 'ready';
   if (!['ready', 'stale', 'failed', 'format'].includes(state)) throw new Error('Unknown Deck click state: ' + state);
   const now = Date.parse(clock);
   const at = minutes => new Date(now + minutes * 60_000).toISOString();
@@ -28,6 +30,7 @@ export function deckClickFixture(state, clock = edgeClock) {
   data.projection.rows.push(extra);
   data.subscriptions.push({ subscriptionRef, accounts: [{ tool: extra.id, account: structuredClone(extra.accounts[0]) }] });
   const models = teEdgeFixture('models-five', clock).details;
+  if (undrawn) Object.assign(models.publishedModels[3], { efforts: [], recommended: '' });
   Object.assign(data.details, { publication: models.publication, publishedModels: models.publishedModels,
     recentSessions: models.recentSessions, subscriptions: models.subscriptions });
   withEffortComparisons(data);

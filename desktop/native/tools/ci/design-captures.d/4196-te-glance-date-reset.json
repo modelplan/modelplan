@@ -1,0 +1,25 @@
+{
+  "id": "4196-te-glance-date-reset",
+  "surfaces": [],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture4196GlanceDateReset",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/TEGlanceFaceTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI",
+    "-DMODELPLAN_DATE_RESET_GLANCE"
+  ],
+  "npmBuild": false,
+  "outputs": [
+    "manifest.json",
+    "glance-date-reset-today-silver-en-US.png",
+    "glance-date-reset-today-silver-zh-CN.png",
+    "glance-date-reset-today-black-en-US.png",
+    "glance-date-reset-today-black-zh-CN.png"
+  ],
+  "verifier": null
+}

@@ -32,8 +32,9 @@ public enum AlertSentence {
 
     /// A quota window: red (at the red line or used up) or amber (forecast to run out). `remaining` is the percent left.
     public static func quota(subscription: SettingsText, window: SettingsText, remaining: Double,
-                             runOutMinutes: Double?, resetMinutes: Double?) -> AlertSentenceText {
-        let usedUp = remaining <= 0, r = Int(remaining.rounded())
+                             runOutMinutes: Double?, resetMinutes: Double?, countsUsed: Bool = false) -> AlertSentenceText {
+        let usedUp = remaining <= 0
+        let r = countsUsed ? Int(floor((100 - remaining) + 0.5)) : Int(remaining.rounded())
         let head = usedUp
             ? SettingsText("\(subscription.english) \(window.english) used up", "\(subscription.chinese) \(window.chinese) 已用完")
             : SettingsText("\(subscription.english) \(window.english) \(r)%", "\(subscription.chinese) \(window.chinese) \(r)%")

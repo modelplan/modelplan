@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -65,6 +66,14 @@ func ZCodeActivityAttribution(cache string, admission consent.Admission, now tim
 		zcodeForgetCutoffs(cache, home)
 		return ZCodeAttribution{}
 	}
+	// The account files, CLI configuration and logs must belong to the same installation.
+	dir := detect.ZCodeLoginDir(home)
+	if len(binding.files) == 0 || slices.ContainsFunc(binding.files, func(file string) bool {
+		return filepath.Dir(file) != dir
+	}) {
+		zcodeForgetCutoffs(cache, home)
+		return ZCodeAttribution{}
+	}
 	storefront, glmSince := zcodeStorefrontSince(home, func() bool { return consent.CurrentFence(admission.Fence()) })
 	if storefront != binding.storefront {
 		return ZCodeAttribution{}
@@ -74,7 +83,7 @@ func ZCodeActivityAttribution(cache string, admission consent.Admission, now tim
 	if accountSince.After(since) {
 		since = accountSince
 	}
-	return ZCodeAttribution{Root: filepath.Join(home, ".zcode"), Ref: binding.ref, Since: since,
+	return ZCodeAttribution{Root: filepath.Dir(dir), Ref: binding.ref, Since: since,
 		storefront: storefront, accountSince: accountSince}
 }
 
@@ -130,7 +139,9 @@ func sameZCodeConfig(a, b os.FileInfo) bool {
 var zcodeStorefrontSeen sync.Map // path -> zcodeStorefrontMemo
 
 // ZCodeCLIConfig is ZCode's CLI settings file, the one Pulse reads the main model's endpoint from.
-func ZCodeCLIConfig(home string) string { return filepath.Join(home, ".zcode", "cli", "config.json") }
+func ZCodeCLIConfig(home string) string {
+	return filepath.Join(detect.ZCodeDataBaseDir(home), ".zcode", "cli", "config.json")
+}
 
 // ZCodeStorefront names the GLM storefront ZCode's main model is configured against: "global"
 // (api.z.ai or a *.z.ai host), "bigmodel-cn" (open.bigmodel.cn or a *.bigmodel.cn host), or ""

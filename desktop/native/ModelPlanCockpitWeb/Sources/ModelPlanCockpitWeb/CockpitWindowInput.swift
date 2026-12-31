@@ -41,15 +41,6 @@ import ModelPlanTEShell
   }
 }
 
-/// D88: the cockpit's own right-click menu target. WebKit's menu (Reload and the rest) is never shown.
-@MainActor final class CockpitMenuTarget: NSObject {
-  var fire: (() -> Void)?
-  /// Never named `perform(_:)`: NSObject's `performSelector:` is also `perform(_:)` in Swift, `#selector` resolved to
-  /// it, and AppKit then sent the menu item itself as the selector (unrecognized-selector crash on Detach / Put back).
-  @objc(cockpitAttachmentItemChosen:) func attachmentItemChosen(_ sender: Any?) { fire?() }
-  static let action = #selector(CockpitMenuTarget.attachmentItemChosen(_:))
-}
-
 @MainActor final class CockpitPanel: NSPanel {
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { true }
@@ -103,6 +94,7 @@ import ModelPlanTEShell
   var onOwnedClose: (() -> Void)?
   override func performClose(_ sender: Any?) {
     if deckInputOwned?() == true { onOwnedClose?() }
+    else if let onHideRequest { onHideRequest() }
     else { super.performClose(sender) }
   }
   override func sendEvent(_ event: NSEvent) {

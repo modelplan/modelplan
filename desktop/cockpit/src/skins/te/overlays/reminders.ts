@@ -7,7 +7,7 @@ import { reminderUnreadIDs } from '../../../caution-ack.js';
 import { unreadableCause, unreadableCauseKey } from '../../../../shared/runtime/alert-sentence.js';
 import { tables } from '../../../../shared/runtime/i18n.js';
 import { relativeMoment } from '../../../../shared/runtime/mfd-pages/fmt.js';
-import { teCommonWords, teDuration } from '../../../strings/te/common.js';
+import { teCommonWords, teDuration, teFixedKeys } from '../../../strings/te/common.js';
 import { teEventMonthDay, teQuotaNoun, teQuotaWords } from '../../../strings/te/quota.js';
 import { teReminderWords } from '../../../strings/te/reminders.js';
 import { icon, print } from '../controls.js';
@@ -23,7 +23,7 @@ export function paintReminderKey(c: TE, now: number) {
   const unreadCount = unreadIDs.length, reminderKey = c.get<HTMLButtonElement>('te-alert');
   const reminderWords = teReminderWords[c.appearance.locale];
   const unreadLabel = unreadCount ? reminderWords.unread.replace('{n}', String(unreadCount)) : reminderWords.none;
-  const alertsLabel = print(c, reminderKey, { text: c.text('alerts'), icon: 'alert' }).text;
+  const alertsLabel = print(c, reminderKey, teFixedKeys[c.appearance.locale]['key-alert']).text;
   if (reminderKey.dataset.locale !== c.appearance.locale) {
     reminderKey.innerHTML = icon(6) + alertsLabel + '<i class="te-reminder-lamp" aria-hidden="true"></i>';
     reminderKey.dataset.locale = c.appearance.locale;
