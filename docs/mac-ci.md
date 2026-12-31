@@ -545,6 +545,28 @@ It walks a packaged owner test app with synthetic
 data and uploads screenshots and a manifest (45-minute cap). See
 [WALKTHROUGH.md](../desktop/native/verification/walkthrough/WALKTHROUGH.md).
 
+## Daily tested candidate
+
+Set `DAILY_CANDIDATE_VERSION` to the intended beta version with committed English and Chinese notes.
+Set `DAILY_CANDIDATE=enabled` to enable both schedules on protected main. At 10:17 UTC the daily
+workflow checks the first-parent green commit. It waits for another day while a main train is active.
+It dispatches only after an app change since the last complete owner build or published Mac release.
+App paths are desktop, CLI, Swift clients, app CLI schema and the Codex CLI pin. The native CLI pin must
+match the tagged tree exactly. The daily workflow measures on green unless the accepted train already
+has the hosted measurement. A move of green during dispatch cannot substitute another measurement.
+
+The owner dispatch names the SHA, version and train, walkthrough and performance run attempts.
+The release job checks the evidence again before signing. Existing environment approvals apply.
+Only a successful private owner delivery counts. A daily summary and 14-day readiness artifact report
+the newest complete candidate, missing evidence at green and the oldest first-parent app change
+since the highest published Mac build receipt. Ages use commit times. Without a published Mac release
+the range starts at the root. The record uses the last 1,000 release workflow runs.
+
+Every three hours the alarm checks the daily artifacts separately, even if the daily workflow never
+started. It reuses one bot issue for a candidate older than 48 hours or a record gap of 30 hours.
+The clock starts with the first monitor run if there is no record. At 72 hours it adds `maintainer`.
+Recovery closes the issue and removes that label.
+
 ## Cockpit perf measurement
 
 The `perf` job of `desktop.yml` (WP-17, CKP-SHELL-19/53/54, G3-123) runs on a hosted `macos-15` when the workflow is dispatched

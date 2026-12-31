@@ -348,7 +348,7 @@ jobs:
         run: node --test scripts/tests/pool-select.test.mjs
       - name: "source-policy: main train evidence and green ref (D587 WP2)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
-        run: node --test scripts/tests/train.test.mjs
+        run: node --test scripts/tests/train.test.mjs scripts/tests/daily-candidate.test.mjs
       - name: "source-policy: main train GUI fallback (#2507)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/train-gui-fallback.test.mjs
