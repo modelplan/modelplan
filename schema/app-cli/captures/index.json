@@ -1269,7 +1269,16 @@
     {
       "file": "WireCockpitCycleGroup.json",
       "type": "WireCockpitCycleGroup",
-      "optional": [],
+      "optional": [
+        {
+          "field": "pastQuotaWeeks",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "subscriptionRef",
         "kind",
@@ -1891,6 +1900,26 @@
         "source",
         "pricedTokens",
         "unpricedTokens"
+      ]
+    },
+    {
+      "file": "WireCockpitPastQuotaWeeks.json",
+      "type": "WireCockpitPastQuotaWeeks",
+      "optional": [
+        {
+          "field": "averageLeft",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "state",
+        "counted",
+        "ranOut",
+        "lasted"
       ]
     },
     {
