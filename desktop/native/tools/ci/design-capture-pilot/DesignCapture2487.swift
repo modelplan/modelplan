@@ -76,6 +76,7 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture3720UsageAll() async throws { try await edgeCaptures("usage-all-no-total") }
     func testHostedDesignCapture2487Settings() async throws { try await edgeCaptures("settings") }
     func testHostedDesignCapture2487Alerts() async throws { try await edgeCaptures("alerts") }
+    func testHostedDesignCapture4210Alerts() async throws { try await edgeCaptures("half-read") }
     func testHostedDesignCapture2487Deck() async throws { try await edgeCaptures("deck") }
     func testHostedDesignCapture4207Range() async throws { try await edgeCaptures("range") }
     func testHostedDesignCapture3857MonthStrip() async throws { try await edgeCaptures("month-strip") }
@@ -141,7 +142,18 @@ extension G1SettingsJourneys {
             let locales = area == "no-usage-source" ? ["zh-CN"] : area == "deck-light" ? ["en-US"] : ["en-US", "zh-CN"]
             for locale in locales {
                 let suffix = "\(finish)-\(locale)"
-                if area == "usage-all-no-total" {
+                if area == "half-read" {
+                    // Give each picture its own Deck. A missing detail in one must not
+                    // prevent the other finishes, languages or the closed list from being saved.
+                    let pictures = locale == "en-US" ? ["alerts-half-read", "deck-half-read"] : ["alerts-half-read"]
+                    for name in pictures {
+                        do {
+                            images += try await edgeDeck(capture, area: name, suffix: suffix, locale: locale, dark: dark)
+                        } catch {
+                            XCTFail("\(name)-\(suffix).png: \(error)")
+                        }
+                    }
+                } else if area == "usage-all-no-total" {
                     for variant in ["usage-all-today", "usage-all-7d-record-inside-range", "usage-all-30d-record-before-range"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
@@ -662,7 +674,7 @@ extension G1SettingsJourneys {
         // The fixture uses the ISO date. Local noon keeps its counted day stable across midnight.
         let localNoon = Calendar.current.startOfDay(for: now).addingTimeInterval(43200)
         let clock = ISO8601DateFormatter().string(from: area == "unsubscribed-counts" ? localNoon : now)
-        let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread",
+        let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread", "deck-half-read": "alerts-half-read",
                      "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed",
                      "deck-light": "deck", "range": "deck",
                      "unsubscribed-counts": "local-counts-unsubscribed"][area] ?? area
@@ -791,6 +803,21 @@ extension G1SettingsJourneys {
         func waitCounts(_ state: String) async throws { try await edgeWaitCounts(state, in: web) }
         var images: [[String: Any]] = []
         switch area {
+        case "alerts-half-read", "deck-half-read":
+            let key = "document.querySelector('[data-role=te-alert]')"
+            let list = "document.querySelector('[data-role=te-reminder-list]')"
+            try await waitDOM("\(key)?.dataset.unread === '0' && \(key)?.getAttribute('aria-pressed') === 'false'")
+            try await waitDOM("!!document.querySelector('[data-role=quota-value][data-remaining=\"50\"]')")
+            if area == "alerts-half-read" {
+                try await press("key-alert")
+                let count = locale == "en-US" ? "All read" : "全部已读"
+                try await waitDOM("\(list)?.querySelector('.te-unread-count')?.textContent === '\(count)'")
+                try await waitDOM("\(list)?.querySelectorAll('li').length === 1 && " +
+                    "\(list)?.querySelector('li[data-unread=false][data-forecast=false]')?.textContent.includes('50%')")
+            } else {
+                try await waitDOM("!\(list)")
+            }
+            images.append(try await image(area))
         case "date-reset-confirmed-today", "date-reset-today", "date-reset-today-30d":
             // Check all details together so one missing element costs at most one timeout per picture.
             func checkDetails(_ picture: String, _ script: String) async throws {

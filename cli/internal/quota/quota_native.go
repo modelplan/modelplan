@@ -1407,6 +1407,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 		r.Sources = append(r.Sources, st)
 		if len(r.Accounts) > accountCount {
 			r.Accounts[accountCount].expiredQuotaReading = expired
+			r.Accounts[accountCount].readScope = e.Admission.ScopeID()
 		} else if ok && x.Blocked == "" && (st.Status == "empty" || st.Status == "stale") &&
 			e.Status == "ok" && !e.ObservedAt.After(now) {
 			account := Account{Source: st.Source, Plan: e.Plan, Pool: e.PoolKey, ObservedAt: e.ObservedAt,
