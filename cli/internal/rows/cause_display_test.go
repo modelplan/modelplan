@@ -11,13 +11,13 @@ func TestUnnamedCauseTemplates(t *testing.T) {
 		if outcome.State == StateFresh {
 			continue
 		}
-		for _, words := range []Text{causeText("", code), causeStep("", code)} {
+		for _, words := range []Text{causeText("", code, false), causeStep("", code, false)} {
 			if words.EN == "" || words.ZH == "" || strings.Contains(words.EN+words.ZH, "{tool}") {
 				t.Errorf("%s: incomplete unnamed wording %+v", code, words)
 			}
 		}
 	}
-	if got := causeStep("", CodeLoginExpired); got != (Text{"Sign in to the tool again", "重新登录 这个工具 后再读"}) {
+	if got := causeStep("", CodeLoginExpired, false); got != (Text{"Sign in to the tool again", "重新登录 这个工具 后再读"}) {
 		t.Errorf("unnamed login: %+v", got)
 	}
 }
@@ -79,6 +79,7 @@ func TestEveryCauseNamesItsReasonAndNextStep(t *testing.T) {
 		CodeParseError:                     {Text{"The reader could not parse the response", "返回的数据读不懂"}, Text{"Check for updates", "检查更新"}},
 		CodeSchemaChanged:                  {Text{"The vendor changed its format", "这家的接口变了"}, refresh},
 		CodeSavedKeyRefused:                {Text{"Key no longer works", "密钥已失效"}, Text{"Replace or remove the key in Settings", "在设置中更换或移除密钥"}},
+		CodeKeySaveUnconfirmed:             {Text{"Key save not confirmed", "密钥保存未确认"}, Text{"Remove both keys in Settings, then paste your key again", "在设置中移除两个密钥，再重新粘贴"}},
 		CodeHTTP403:                        {Text{"No permission to read", "没有读取权限"}, Text{"The provider denied the request; check the account's access there", "服务商拒绝了请求，请到服务商处确认账号权限"}},
 		CodeHTTP429:                        {Text{"The provider is limiting requests", "服务商正在限制请求"}, retry},
 		CodeHTTP5xx:                        {Text{"The provider is temporarily unavailable", "服务商暂时不可用"}, retry},
@@ -134,7 +135,10 @@ func TestEveryCauseNamesItsReasonAndNextStep(t *testing.T) {
 			Text{"Update the Codex CLI", "更新 Codex 命令行"}},
 		{"zai", CodeSavedKeyRefused,
 			Text{"Key no longer works", "密钥已失效"},
-			Text{"Replace or remove the key in Settings", "在设置中更换或移除密钥"}},
+			Text{"Replace the key or region in Settings", "在设置中更换密钥或区域"}},
+		{"deepseek", CodeHTTP401,
+			Text{"Key rejected", "密钥被拒绝"},
+			Text{"Check the DeepSeek API key", "请检查 DeepSeek 的 API 密钥"}},
 	} {
 		t.Run(tc.tool+"/"+string(tc.code), func(t *testing.T) {
 			var row Row
@@ -142,7 +146,7 @@ func TestEveryCauseNamesItsReasonAndNextStep(t *testing.T) {
 			if row.Reason.Text != tc.reason || row.NextStep == nil || row.NextStep.Text != tc.step {
 				t.Fatalf("reason %+v and step %+v", row.Reason, row.NextStep)
 			}
-			failure := failureFor(tc.tool, tc.code, nil)
+			failure := failureFor(tc.tool, tc.code, nil, false)
 			if *failure.Text != tc.reason || *failure.NextStep != tc.step {
 				t.Fatalf("retained failure %+v", failure)
 			}
@@ -164,7 +168,7 @@ func TestAccountFailureRecovery(t *testing.T) {
 		t.Run(tc.tool+"/"+string(tc.code), func(t *testing.T) {
 			var row Row
 			applyOutcome(&row, Input{}, &candidate{id: tc.tool}, Describe(tc.code))
-			failure := failureFor(tc.tool, tc.code, nil)
+			failure := failureFor(tc.tool, tc.code, nil, false)
 			if failure.Action != tc.want || failure.Action != row.NextStep.Action {
 				t.Fatalf("account %q, row %q, want %q", failure.Action, row.NextStep.Action, tc.want)
 			}

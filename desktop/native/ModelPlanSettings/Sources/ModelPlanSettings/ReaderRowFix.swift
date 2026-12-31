@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanWire
 
 /// D87 slice 6: where one fix button on a Subscriptions row leads.
 public enum RowFixTarget: String, Sendable, Equatable {
@@ -10,6 +11,8 @@ public enum RowFixTarget: String, Sendable, Equatable {
     case restartTool
     /// b8-owner-56: a changed reading format is fixed by a newer ModelPlan, so the button checks for updates (D531).
     case checkUpdate
+    /// #4290: say under the row where a key that ModelPlan does not hold is set.
+    case showKeyPlace
 }
 
 /// The button of one row, in both languages. Why there is one is the engine's sentence (`ReaderCause`), never a word here.
@@ -48,9 +51,29 @@ public enum ReaderRowFix {
     private static func isDeepSeek(_ tool: String?) -> Bool { ReaderKeyProvider(rawValue: (tool ?? "").lowercased()) == .deepseek }
     static func isKeyProvider(_ tool: String?) -> Bool { isGLM(tool) || isDeepSeek(tool) || ["opencodego", "opencode"].contains((tool ?? "").lowercased()) }
 
+    /// #4290: whether a 401 refused a saved sign-in. The engine words it by the route it read, also inside a paused row's
+    /// line. Without its sentence, only a tool that takes no key was refused one.
+    public static func refusedSignIn(_ tool: String?, reason: SettingsText? = nil) -> Bool {
+        if let said = reason?.english, !said.isEmpty { return said.lowercased().contains("sign-in expired") }
+        let id = (tool ?? "").lowercased()
+        let scopes = GeneratedProviders.catalogue.providers.first { $0.id == id || $0.aliases.contains(id) }?.consentScopes ?? []
+        return !scopes.contains { $0.hasSuffix(".account_usage.api_key") }
+    }
+
+    /// #4290: where a key set outside the app is: the variable the provider's reader takes it from.
+    public static func keyPlace(tool: String) -> SettingsText {
+        let id = tool.lowercased()
+        guard let name = GeneratedProviders.catalogue.providers.first(where: { $0.id == id || $0.aliases.contains(id) })?.keyVariable else {
+            return .init("Change the key where it is set.", "请在设置该密钥的地方修改。")
+        }
+        return .init("Change the key in \(name), or in the variable you chose instead.",
+                     "请在环境变量 \(name)（或你另行指定的变量）中更换密钥。")
+    }
+
     /// `keyEntryAvailable`: the app can show the manual key entry (D90). A missing key then offers "Add key"
     /// for the key-based providers, after auto-detect found nothing.
-    public static func entry(code rawCode: String, tool: String? = nil, toolName: String? = nil, keyEntryAvailable: Bool = false) -> RowFixEntry? {
+    public static func entry(code rawCode: String, tool: String? = nil, toolName: String? = nil, keyEntryAvailable: Bool = false,
+                             reason: SettingsText? = nil) -> RowFixEntry? {
         let name = toolName.flatMap { $0.isEmpty ? nil : $0 }
         let canon = canonical(rawCode)
         if isKiro(tool) {
@@ -115,8 +138,14 @@ public enum ReaderRowFix {
         case "saved_key_refused":
             // #2986: the button opens this row's key field, which replaces or removes the saved key.
             return .init(action: .init("Replace key", "更换密钥"), target: keyEntryAvailable ? .addKey : .openSettings)
+        case "key_save_unconfirmed":
+            // #4292: the button opens this row's key field, whose Remove takes both keys away. There is nothing to retry.
+            return .init(action: .init("Remove saved keys…", "移除已存密钥…"), target: keyEntryAvailable ? .addKey : .openSettings)
         case "http_401":
-            return .init(action: .init("Check the sign-in", "检查登录状态"), target: .openTool)
+            if refusedSignIn(tool, reason: reason) { return .init(action: .init("Check the sign-in", "检查登录状态"), target: .openTool) }
+            // A tool whose key is pasted here gets its key field; a key set outside the app is checked where it is set.
+            let field = keyEntryAvailable && ReaderKeyProvider(rawValue: (tool ?? "").lowercased()) != nil
+            return .init(action: .init("Check the key", "检查密钥"), target: field ? .addKey : .showKeyPlace)
         case "http_403":
             return .init(action: .init("Review access with the provider", "问一下服务商这个账号的访问权限"), target: .explain)
         case "http_429":

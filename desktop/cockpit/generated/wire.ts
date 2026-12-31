@@ -166,6 +166,13 @@ export type WireCockpitDetails = {
   readonly "version": number;
 };
 
+export type WireCockpitEarlierScore = {
+  readonly "ability": number;
+  readonly "asOf": string;
+  readonly "effort": string | null;
+  readonly "version": string;
+};
+
 export type WireCockpitEffortComparison = {
   readonly "abilityBaseline": number | null;
   readonly "abilityDelta": number | null;
@@ -352,9 +359,13 @@ export type WireCockpitPublicationEffort = {
 };
 
 export type WireCockpitPublicationModel = {
+  readonly "defaultSelected"?: boolean;
   readonly "developerId": string;
+  readonly "earlierScore"?: WireCockpitEarlierScore;
   readonly "efforts": ReadonlyArray<WireCockpitPublicationEffort>;
   readonly "id": string;
+  readonly "lineageId"?: string;
+  readonly "lineageStatus"?: string;
   readonly "name": string;
   readonly "recommended": string;
 };
@@ -691,7 +702,7 @@ export type WireFailure = {
   readonly "action"?: "open_settings_consent" | "open_settings_keychain" | "open_tool" | "install_runtime" | "refresh" | "update_cli" | "none";
   readonly "at": string;
   readonly "class"?: "reading" | "user_must_act" | "nothing_to_do" | "not_applicable";
-  readonly "code": "ok" | "estimated" | "usage_not_reported" | "stale_reading" | "observation_time_unknown" | "not_read_yet" | "reader_busy" | "consent_changed" | "no_manual_reading" | "no_usage_windows" | "never_read" | "consent_required" | "consent_denied" | "consent_outdated" | "keychain_unset" | "keychain_denied" | "keychain_canceled" | "keychain_not_found" | "keychain_unavailable" | "keychain_temporarily_unavailable" | "keychain_confirmation_needed" | "login_expired" | "runtime_missing" | "update_required" | "key_missing" | "tool_not_found" | "catalogue_retired" | "http_401" | "saved_key_refused" | "unsupported_login" | "not_signed_in" | "privacy_blocked" | "catalogue_off" | "not_admitted" | "policy_pending" | "codexbar_not_audited" | "codexbar_not_read" | "codexbar_access_unknown" | "browser_session_consent_required" | "no_reader" | "cleanup_pending" | "file_missing" | "file_unreadable" | "file_linked" | "parse_error" | "schema_changed" | "http_403" | "http_429" | "http_5xx" | "network" | "timeout" | "not_found" | "rpc_error" | "closed" | "region_refused" | "codex_custom_provider" | "team_unsupported" | "no_plan" | "unsupported_client" | "option_rejected" | "other" | "readers_off" | "no_consent" | "no_dock_rows";
+  readonly "code": "ok" | "estimated" | "usage_not_reported" | "stale_reading" | "observation_time_unknown" | "not_read_yet" | "reader_busy" | "consent_changed" | "no_manual_reading" | "no_usage_windows" | "never_read" | "consent_required" | "consent_denied" | "consent_outdated" | "keychain_unset" | "keychain_denied" | "keychain_canceled" | "keychain_not_found" | "keychain_unavailable" | "keychain_temporarily_unavailable" | "keychain_confirmation_needed" | "login_expired" | "runtime_missing" | "update_required" | "key_missing" | "tool_not_found" | "catalogue_retired" | "http_401" | "saved_key_refused" | "key_save_unconfirmed" | "unsupported_login" | "not_signed_in" | "privacy_blocked" | "catalogue_off" | "not_admitted" | "policy_pending" | "codexbar_not_audited" | "codexbar_not_read" | "codexbar_access_unknown" | "browser_session_consent_required" | "no_reader" | "cleanup_pending" | "file_missing" | "file_unreadable" | "file_linked" | "parse_error" | "schema_changed" | "http_403" | "http_429" | "http_5xx" | "network" | "timeout" | "not_found" | "rpc_error" | "closed" | "region_refused" | "codex_custom_provider" | "team_unsupported" | "no_plan" | "unsupported_client" | "option_rejected" | "other" | "readers_off" | "no_consent" | "no_dock_rows";
   readonly "nextStep"?: WireText;
   readonly "text"?: WireText;
 };
@@ -793,8 +804,8 @@ export type WireQuotaWindowDisplay = {
 
 export type WireReason = {
   readonly "class"?: "reading" | "user_must_act" | "nothing_to_do" | "not_applicable";
-  readonly "code": "ok" | "estimated" | "usage_not_reported" | "stale_reading" | "observation_time_unknown" | "not_read_yet" | "reader_busy" | "consent_changed" | "no_manual_reading" | "no_usage_windows" | "never_read" | "consent_required" | "consent_denied" | "consent_outdated" | "keychain_unset" | "keychain_denied" | "keychain_canceled" | "keychain_not_found" | "keychain_unavailable" | "keychain_temporarily_unavailable" | "keychain_confirmation_needed" | "login_expired" | "runtime_missing" | "update_required" | "key_missing" | "tool_not_found" | "catalogue_retired" | "http_401" | "saved_key_refused" | "unsupported_login" | "not_signed_in" | "privacy_blocked" | "catalogue_off" | "not_admitted" | "policy_pending" | "codexbar_not_audited" | "codexbar_not_read" | "codexbar_access_unknown" | "browser_session_consent_required" | "no_reader" | "cleanup_pending" | "file_missing" | "file_unreadable" | "file_linked" | "parse_error" | "schema_changed" | "http_403" | "http_429" | "http_5xx" | "network" | "timeout" | "not_found" | "rpc_error" | "closed" | "region_refused" | "codex_custom_provider" | "team_unsupported" | "no_plan" | "unsupported_client" | "option_rejected" | "other" | "readers_off" | "no_consent" | "no_dock_rows";
-  readonly "lastCause"?: "ok" | "estimated" | "usage_not_reported" | "stale_reading" | "observation_time_unknown" | "not_read_yet" | "reader_busy" | "consent_changed" | "no_manual_reading" | "no_usage_windows" | "never_read" | "consent_required" | "consent_denied" | "consent_outdated" | "keychain_unset" | "keychain_denied" | "keychain_canceled" | "keychain_not_found" | "keychain_unavailable" | "keychain_temporarily_unavailable" | "keychain_confirmation_needed" | "login_expired" | "runtime_missing" | "update_required" | "key_missing" | "tool_not_found" | "catalogue_retired" | "http_401" | "saved_key_refused" | "unsupported_login" | "not_signed_in" | "privacy_blocked" | "catalogue_off" | "not_admitted" | "policy_pending" | "codexbar_not_audited" | "codexbar_not_read" | "codexbar_access_unknown" | "browser_session_consent_required" | "no_reader" | "cleanup_pending" | "file_missing" | "file_unreadable" | "file_linked" | "parse_error" | "schema_changed" | "http_403" | "http_429" | "http_5xx" | "network" | "timeout" | "not_found" | "rpc_error" | "closed" | "region_refused" | "codex_custom_provider" | "team_unsupported" | "no_plan" | "unsupported_client" | "option_rejected" | "other" | "readers_off" | "no_consent" | "no_dock_rows";
+  readonly "code": "ok" | "estimated" | "usage_not_reported" | "stale_reading" | "observation_time_unknown" | "not_read_yet" | "reader_busy" | "consent_changed" | "no_manual_reading" | "no_usage_windows" | "never_read" | "consent_required" | "consent_denied" | "consent_outdated" | "keychain_unset" | "keychain_denied" | "keychain_canceled" | "keychain_not_found" | "keychain_unavailable" | "keychain_temporarily_unavailable" | "keychain_confirmation_needed" | "login_expired" | "runtime_missing" | "update_required" | "key_missing" | "tool_not_found" | "catalogue_retired" | "http_401" | "saved_key_refused" | "key_save_unconfirmed" | "unsupported_login" | "not_signed_in" | "privacy_blocked" | "catalogue_off" | "not_admitted" | "policy_pending" | "codexbar_not_audited" | "codexbar_not_read" | "codexbar_access_unknown" | "browser_session_consent_required" | "no_reader" | "cleanup_pending" | "file_missing" | "file_unreadable" | "file_linked" | "parse_error" | "schema_changed" | "http_403" | "http_429" | "http_5xx" | "network" | "timeout" | "not_found" | "rpc_error" | "closed" | "region_refused" | "codex_custom_provider" | "team_unsupported" | "no_plan" | "unsupported_client" | "option_rejected" | "other" | "readers_off" | "no_consent" | "no_dock_rows";
+  readonly "lastCause"?: "ok" | "estimated" | "usage_not_reported" | "stale_reading" | "observation_time_unknown" | "not_read_yet" | "reader_busy" | "consent_changed" | "no_manual_reading" | "no_usage_windows" | "never_read" | "consent_required" | "consent_denied" | "consent_outdated" | "keychain_unset" | "keychain_denied" | "keychain_canceled" | "keychain_not_found" | "keychain_unavailable" | "keychain_temporarily_unavailable" | "keychain_confirmation_needed" | "login_expired" | "runtime_missing" | "update_required" | "key_missing" | "tool_not_found" | "catalogue_retired" | "http_401" | "saved_key_refused" | "key_save_unconfirmed" | "unsupported_login" | "not_signed_in" | "privacy_blocked" | "catalogue_off" | "not_admitted" | "policy_pending" | "codexbar_not_audited" | "codexbar_not_read" | "codexbar_access_unknown" | "browser_session_consent_required" | "no_reader" | "cleanup_pending" | "file_missing" | "file_unreadable" | "file_linked" | "parse_error" | "schema_changed" | "http_403" | "http_429" | "http_5xx" | "network" | "timeout" | "not_found" | "rpc_error" | "closed" | "region_refused" | "codex_custom_provider" | "team_unsupported" | "no_plan" | "unsupported_client" | "option_rejected" | "other" | "readers_off" | "no_consent" | "no_dock_rows";
   readonly "text": WireText;
 };
 
@@ -1806,6 +1817,42 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "CockpitEarlierScore": {
+    "additionalProperties": false,
+    "properties": {
+      "ability": {
+        "type": "number"
+      },
+      "asOf": {
+        "maxLength": 10,
+        "minLength": 10,
+        "type": "string"
+      },
+      "effort": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "maxLength": 64
+      },
+      "version": {
+        "maxLength": 64,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [
+      "version",
+      "asOf",
+      "ability",
+      "effort"
+    ],
+    "type": "object"
+  },
   "CockpitEffortComparison": {
     "additionalProperties": false,
     "properties": {
@@ -2800,10 +2847,16 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "CockpitPublicationModel": {
     "additionalProperties": false,
     "properties": {
+      "defaultSelected": {
+        "type": "boolean"
+      },
       "developerId": {
         "maxLength": 128,
         "minLength": 1,
         "type": "string"
+      },
+      "earlierScore": {
+        "$ref": "#/$defs/CockpitEarlierScore"
       },
       "efforts": {
         "items": {
@@ -2815,6 +2868,15 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "id": {
         "maxLength": 128,
         "minLength": 1,
+        "type": "string"
+      },
+      "lineageId": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "lineageStatus": {
+        "maxLength": 16,
         "type": "string"
       },
       "name": {
@@ -4602,6 +4664,7 @@ export const definitions: Readonly<Record<string, Schema>> = {
           "catalogue_retired",
           "http_401",
           "saved_key_refused",
+          "key_save_unconfirmed",
           "unsupported_login",
           "not_signed_in",
           "privacy_blocked",
@@ -5121,6 +5184,7 @@ export const definitions: Readonly<Record<string, Schema>> = {
           "catalogue_retired",
           "http_401",
           "saved_key_refused",
+          "key_save_unconfirmed",
           "unsupported_login",
           "not_signed_in",
           "privacy_blocked",
@@ -5190,6 +5254,7 @@ export const definitions: Readonly<Record<string, Schema>> = {
           "catalogue_retired",
           "http_401",
           "saved_key_refused",
+          "key_save_unconfirmed",
           "unsupported_login",
           "not_signed_in",
           "privacy_blocked",

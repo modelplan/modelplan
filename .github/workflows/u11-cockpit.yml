@@ -134,9 +134,9 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      # A pull request runs half of the shards at a time: ready ones held 34 of 58 Linux places on 2026-12-26, and gate jobs
-      # of seconds waited ten minutes behind them. The merge group (inputs.queue_run) runs all eight at once.
-      max-parallel: ${{ github.event_name == 'pull_request' && 4 || 8 }}
+      # All eight at once. WEBKIT_PR_LIMIT=4 brings back half of them on a pull request, as from 2026-12-26 to 12-31, when gate
+      # jobs of seconds waited ten minutes behind the shards.
+      max-parallel: ${{ github.event_name == 'pull_request' && vars.WEBKIT_PR_LIMIT == '4' && 4 || 8 }}
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:

@@ -63,7 +63,6 @@
         "state": "empty",
         "reason": {
           "code": "login_expired",
-          "class": "user_must_act",
           "text": {
             "en": "Sign-in expired",
             "zh": "登录过期"

@@ -79,3 +79,21 @@ export function sampleWithDetails(){
  ]}};
  return data;
 }
+
+/** This device's recorded history of the given sessions, with their totals as the tokens of every range. Only a history
+ * session states the tokens of the shown range (#4078); a live or recent session's total spans all its recorded days. */
+export function historyOfSessions(recent){
+ const sums=total=>({total,input:total,output:0,cacheRead:0,cacheWrite:0,complete:true});
+ const none={tokens:sums(0),costUsd:null,costState:'unpriced',count:0,share:0};
+ const sessions=recent.map(({sessionRef,source,subscriptionRef,model,effort,lastObservedAt,totalTokens})=>({
+  sessionRef,source,subscriptionRef,model,effort,lastObservedAt,firstObservedAt:lastObservedAt,tokens:sums(totalTokens),
+  projectRef:null,projectKind:'none',projectState:'none',projectLabel:null,title:model,modelApprox:false,
+  costUsd:null,costState:'unpriced',running:false,share:0.25}));
+ const usage={tokens:sums(recent.reduce((sum,session)=>sum+session.totalTokens,0)),costUsd:null,costState:'unpriced',
+  projectCount:0,sessionCount:sessions.length,projects:[],sessions,otherProjects:none,otherSessions:none,backgroundReview:null};
+ const entity={entities:0,top:[],totalObservedOutputTokens:0};
+ const ranking={attribution:'source',measure:'observed-output-tokens',recent7d:entity,recent30d:entity};
+ return {version:1,coverage:'local-history',dailyFrom:null,recordingSince:null,cycles:[],daily:[],hourly:[],
+  sources:['codex'],tools:ranking,models:ranking,projects:{recent7d:[],recent30d:[]},subscriptions:[],
+  usage:{measure:'total-tokens',today:usage,recent7d:usage,recent30d:usage}};
+}

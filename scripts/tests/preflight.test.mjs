@@ -128,6 +128,19 @@ test("goPackageLines keeps per-package results and timeouts only", () => {
   assert.deepEqual(goPackageLines(out).map((l) => l.split(/\s/)[0]), ["ok", "panic:", "FAIL", "---", "?"]);
 });
 
+test("the quota package reports named failures even before the JSON log tail", () => {
+  const out = [
+    { Action: "fail", Test: "TestReadAgainKimiKey/the_network_returns" },
+    { Action: "fail", Test: "TestReadAgainKimiKey" },
+    ...Array(45).fill({ Action: "pass", Test: "TestOther" }),
+    { Action: "fail", Package: "quota" },
+  ].map((event) => JSON.stringify(event)).join("\n");
+  assert.deepEqual(goPackageLines(out, true), [
+    "--- FAIL: TestReadAgainKimiKey/the_network_returns",
+    "--- FAIL: TestReadAgainKimiKey",
+  ]);
+});
+
 test("skill source or packaged copy changes run the skill copy check; other changes do not", () => {
   for (const f of ["skills/model-plan/SKILL.md", "claude-code/skills/model-plan/reference.md", "codex/skills/setup/SKILL.md", "scripts/package-skill.mjs"]) {
     const c = selectChecks({ changed: [f] }).find((x) => x.name === "skill copies");
@@ -345,10 +358,11 @@ test("#2933: repo checks runs the whole cockpit unit suite, once, and preflight 
   assert.doesNotMatch(workflowText("u11-cockpit.yml"), /npm test --prefix desktop\/cockpit/);
   const cockpitTests = [A, "desktop/tests/cockpit/unit/d516-glossary.test.mjs", "desktop/tests/cockpit/unit/calendar.test.mjs"];
   for (const f of ["desktop/native/Sources/A/b.swift", "desktop/shared/te/params/params.json", "schema/app-cli/x.json", "testdata/x/y.json"]) {
-    const c = selectChecks({ changed: [f], cockpitTests, cockpitDepsInstalled: false });
+    const c = selectChecks({ changed: [f], cockpitTests, cockpitDepsInstalled: false, base: "abc123" });
     assert.deepEqual(names(c).filter((n) => n.startsWith("cockpit")),
       ["cockpit dependencies", "cockpit wire check", "cockpit livery check", "cockpit compile", "cockpit language audit", "cockpit unit tests (whole suite)"], f);
     assert.deepEqual(c.find((x) => x.name === "cockpit unit tests (whole suite)").args, ["--test", cockpitTests[2], cockpitTests[1]], f);
+    assert.equal(c.find((x) => x.name === "cockpit unit tests (whole suite)").env.PROVIDER_LITERAL_BASE, "abc123");
   }
   for (const f of ["cli/cmd/modelplan/main.go", "cli/internal/rows/testdata/x.json", "docs/desktop/x.md"]) {
     assert.ok(!names(selectChecks({ changed: [f], cockpitTests })).includes("cockpit compile"), f);

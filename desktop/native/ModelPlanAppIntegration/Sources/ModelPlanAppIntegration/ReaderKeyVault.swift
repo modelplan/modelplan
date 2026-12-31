@@ -21,10 +21,65 @@ enum ReaderKeyItem: Sendable, Equatable, CustomStringConvertible {
     }
 }
 
-/// A nonsecret Keychain comment, written with a replacement. Only the previous record's
-/// region is needed to distinguish an interrupted paste from a change of region.
+/// The engine's record of a saved key, as one of its answers gives it. No key text.
+struct ReaderKeyRecord: Sendable, Equatable {
+    let inKeychain: Bool, region: String
+    /// How often the engine recorded a save of this entry: 0 without an entry or a count, nil when it does not say.
+    let generation: UInt64?
+}
+/// What the engine's record was before a replacement. The record now, compared with it, tells whether the engine
+/// took the replacement (#4292). No key text.
+enum ReaderKeyEarlierRecord: Sendable, Equatable {
+    case generation(UInt64)
+    /// Written by an app of before #4292. Only another region shows that the engine took the replacement.
+    case region(String)
+    case unknown
+
+    init(_ record: ReaderKeyRecord) { self = record.generation.map(Self.generation) ?? .unknown }
+    /// nil: the two records do not tell. Nothing may be deleted then.
+    func replaced(by record: ReaderKeyRecord) -> Bool? {
+        // The engine has no record of a key held here, so it has none of the replacement either.
+        guard record.inKeychain else { return record.generation == nil ? nil : false }
+        switch self {
+        case .generation(let before):
+            guard let now = record.generation else { return nil }
+            if now == before { return false }
+            // An older command line rewrites the file without the count, for a save or another provider's.
+            return now == 0 ? nil : true
+        case .region(let before): return record.region != before ? true : nil
+        case .unknown: return nil
+        }
+    }
+}
+
+/// A nonsecret Keychain comment, written with a replacement: the engine's record before it, never anything of a key.
 enum ReaderKeyMarker: Sendable, Equatable {
-    case plain, pending(String), accepted, unavailable
+    case plain, pending(ReaderKeyEarlierRecord), accepted, unavailable
+
+    /// An app of before #4292 knows "pending:" with a region and would take a count for one. It reads this prefix as
+    /// no marker and leaves both keys until the next paste.
+    private static let counted = "pending-save:", byRegion = "pending:"
+    init(comment: String?) {
+        guard let comment else { self = .plain; return }
+        if comment == "accepted" {
+            self = .accepted
+        } else if comment.hasPrefix(Self.counted) {
+            self = .pending(UInt64(comment.dropFirst(Self.counted.count)).map(ReaderKeyEarlierRecord.generation) ?? .unknown)
+        } else if comment.hasPrefix(Self.byRegion) {
+            self = .pending(.region(String(comment.dropFirst(Self.byRegion.count))))
+        } else {
+            self = .plain
+        }
+    }
+    var comment: String {
+        switch self {
+        case .plain, .unavailable: return ""
+        case .accepted: return "accepted"
+        case .pending(.generation(let value)): return Self.counted + String(value)
+        case .pending(.region(let value)): return Self.byRegion + value
+        case .pending(.unknown): return Self.counted
+        }
+    }
 }
 
 /// The Keychain seam. No call may show a Keychain prompt. Tests use an in-memory store.
@@ -33,7 +88,7 @@ protocol ReaderKeyItems: Sendable {
     func write(_ key: String, for provider: String) -> OSStatus
     func delete(_ provider: String) -> OSStatus
     func marker(_ account: String) -> ReaderKeyMarker
-    func stage(_ key: String, for account: String, previousRegion: String) -> OSStatus
+    func stage(_ key: String, for account: String, over earlier: ReaderKeyEarlierRecord) -> OSStatus
     func mark(_ account: String, accepted: Bool) -> OSStatus
     /// Whether an item is there, without asking for its key.
     func exists(_ provider: String) -> Bool
@@ -72,10 +127,12 @@ protocol ReaderKeyItems: Sendable {
         return await task.value
     }
 
-    nonisolated func read(_ provider: String) async -> ReaderKeyItem { await run { Self.current(provider, in: $0)?.item ?? .unreadable(.interactionRequired) } }
+    nonisolated func read(_ provider: String) async -> ReaderKeyItem { await run { Self.current(provider, in: $0)?.item ?? Self.withheld(provider, in: $0) } }
 
     /// Whether the provider has an item under either name. No key is read.
     nonisolated func holdsItem(_ provider: String) async -> Bool { await run { $0.exists(provider) || $0.exists(Self.spare(provider)) } }
+    /// Whether exactly one of the two names has an item, as after a removal that took only one of two keys.
+    nonisolated func holdsOneItem(_ provider: String) async -> Bool { await run { $0.exists(provider) != $0.exists(Self.spare(provider)) } }
 
     /// The second item name of a provider. A replacement is written under the free name, so the old item
     /// stays until the new one was read back.
@@ -98,20 +155,39 @@ protocol ReaderKeyItems: Sendable {
         return replacement == .absent ? (provider, item) : (spare(provider), replacement)
     }
 
-    /// A pending item was written under the free name. Until the engine changes the
-    /// record the other name counts, including when it is the spare. A lost reply can
-    /// leave a new region on disk. In that case finish the switch before serving reads.
-    /// With the same region there is no evidence of acceptance, so keep the earlier item.
-    nonisolated func recover(_ provider: String, recordedRegion: String?) async {
+    /// Why `current` gives no item: a paste is not confirmed yet (#4292), or the Keychain did not tell. Markers only.
+    private nonisolated static func withheld(_ provider: String, in items: any ReaderKeyItems) -> ReaderKeyItem {
+        for account in [provider, spare(provider)] {
+            if case .pending = items.marker(account) { return .unreadable(.saveUnconfirmed) }
+        }
+        return .unreadable(.interactionRequired)
+    }
+
+    /// A pending item was written under the free name. The engine's record decides which of the two counts: the
+    /// pending one when a save was recorded since, else the other, including when that is the spare. While the
+    /// record does not tell, or the Keychain refuses to end the pair, both stay and block reads. Returns whether that is so.
+    nonisolated func recover(_ provider: String, record: ReaderKeyRecord) async -> Bool {
         await run { items in
+            var undecided = false
             for account in [provider, Self.spare(provider)] {
-                guard case .pending(let previous) = items.marker(account) else { continue }
+                guard case .pending(let earlier) = items.marker(account) else { continue }
                 let old = Self.other(account, of: provider)
-                if !items.exists(old) || (recordedRegion != nil && recordedRegion != previous) {
-                    _ = Self.accept(account, replacing: old, in: items)
-                } else {
-                    _ = items.delete(account)
+                let taken: Bool? = items.exists(old) ? earlier.replaced(by: record) : true
+                switch taken {
+                case .some(true): if !Self.accept(account, replacing: old, in: items), items.exists(old) { undecided = true }
+                case .some(false): if !Self.gone(items.delete(account)) { undecided = true }
+                case .none: undecided = true
                 }
+            }
+            return undecided
+        }
+    }
+    /// Whether a pending item stands beside another one, so neither is read. Decides nothing and reads no key.
+    nonisolated func holdsUnconfirmedPair(_ provider: String) async -> Bool {
+        await run { items in
+            [provider, Self.spare(provider)].contains { account in
+                guard case .pending = items.marker(account) else { return false }
+                return items.exists(Self.other(account, of: provider))
             }
         }
     }
@@ -126,7 +202,7 @@ protocol ReaderKeyItems: Sendable {
     /// Neither sees a scope the command line withdrew before its notification arrived, so `confirmConsent` asks the
     /// engine itself, in the queue right before a read: for a paste (no `stopped`) before an earlier item, else before any.
     nonisolated func keep(_ key: String, for provider: String, replacesUnreadable: Bool,
-                          previousRegion: String = "",
+                          over earlier: ReaderKeyEarlierRecord = .unknown,
                           mayReadEarlier: @escaping @Sendable () -> Bool = { true },
                           stopped: (@Sendable () -> WireCredentialOutcome?)? = nil,
                           confirmConsent: (@Sendable () async -> Bool)? = nil) async -> Kept? {
@@ -152,7 +228,7 @@ protocol ReaderKeyItems: Sendable {
                 if !replacesUnreadable, case .unreadable = before { return nil }
                 let free = Self.other(account, of: provider)
                 guard Self.replace(account, with: key, for: provider, in: items,
-                                   previousRegion: replacesUnreadable ? previousRegion : nil) else { return nil }
+                                   over: replacesUnreadable ? earlier : nil) else { return nil }
                 return Kept(before: before, written: free)
             case .absent:
                 if items.write(key, for: account) == errSecSuccess, items.read(account) == .key(key) {
@@ -168,9 +244,9 @@ protocol ReaderKeyItems: Sendable {
     /// A paste stages the new item until the engine replies. A file move can finish
     /// immediately because the file still holds its key until the engine drops it.
     private nonisolated static func replace(_ old: String, with key: String, for provider: String, in items: any ReaderKeyItems,
-                                            previousRegion: String?) -> Bool {
+                                            over earlier: ReaderKeyEarlierRecord?) -> Bool {
         let free = other(old, of: provider)
-        if let previousRegion {
+        if let earlier {
             if items.exists(free), !gone(items.delete(free)) { return false }
             // With only one name occupied its marker is redundant. Clear it before a
             // second replacement so two accepted markers can never compete.
@@ -180,14 +256,14 @@ protocol ReaderKeyItems: Sendable {
             case .plain: break
             case .pending, .unavailable: return false
             }
-            guard items.stage(key, for: free, previousRegion: previousRegion) == errSecSuccess else { return false }
+            guard items.stage(key, for: free, over: earlier) == errSecSuccess else { return false }
         } else {
             if items.read(free) != .absent {
                 guard case .key = items.read(old), gone(items.delete(free)) else { return false }
             }
             guard items.write(key, for: free) == errSecSuccess else { return false }
         }
-        if items.read(free) == .key(key), previousRegion != nil || gone(items.delete(old)) { return true }
+        if items.read(free) == .key(key), earlier != nil || gone(items.delete(old)) { return true }
         _ = items.delete(free)
         return false
     }
@@ -273,7 +349,7 @@ protocol ReaderKeyItems: Sendable {
                 await run { stored -> ReaderKeyItem in
                     let check = ReaderKeyConsentCheck(confirm: operation.confirmConsent, limit: nil, stopped: stopped)
                     let items = AuthorizedReaderKeyItems(items: stored, stopped: stopped, authorize: { check.refusal() })
-                    return Self.current(request.provider, in: items)?.item ?? .unreadable(.interactionRequired)
+                    return Self.current(request.provider, in: items)?.item ?? Self.withheld(request.provider, in: stored)
                 }
             } onCancel: { cancellation.cancel() }
             switch item {
@@ -357,8 +433,8 @@ private struct AuthorizedReaderKeyItems: ReaderKeyItems {
     }
     func write(_ key: String, for provider: String) -> OSStatus { stopped() == nil ? items.write(key, for: provider) : errSecUserCanceled }
     func marker(_ account: String) -> ReaderKeyMarker { items.marker(account) }
-    func stage(_ key: String, for account: String, previousRegion: String) -> OSStatus {
-        stopped() == nil ? items.stage(key, for: account, previousRegion: previousRegion) : errSecUserCanceled
+    func stage(_ key: String, for account: String, over earlier: ReaderKeyEarlierRecord) -> OSStatus {
+        stopped() == nil ? items.stage(key, for: account, over: earlier) : errSecUserCanceled
     }
     func mark(_ account: String, accepted: Bool) -> OSStatus { items.mark(account, accepted: accepted) }
     func delete(_ provider: String) -> OSStatus { items.delete(provider) }
@@ -384,9 +460,9 @@ private final class OwnReaderKeyItems: ReaderKeyItems, @unchecked Sendable {
     }
     func write(_ key: String, for provider: String) -> OSStatus { own.insert(provider); return items.write(key, for: provider) }
     func marker(_ account: String) -> ReaderKeyMarker { items.marker(account) }
-    func stage(_ key: String, for account: String, previousRegion: String) -> OSStatus {
+    func stage(_ key: String, for account: String, over earlier: ReaderKeyEarlierRecord) -> OSStatus {
         own.insert(account)
-        return items.stage(key, for: account, previousRegion: previousRegion)
+        return items.stage(key, for: account, over: earlier)
     }
     func mark(_ account: String, accepted: Bool) -> OSStatus { items.mark(account, accepted: accepted) }
     func delete(_ provider: String) -> OSStatus { items.delete(provider) }
@@ -397,7 +473,7 @@ private struct NoReaderKeyItems: ReaderKeyItems {
     func read(_ provider: String) -> ReaderKeyItem { .unreadable(.interactionRequired) }
     func write(_ key: String, for provider: String) -> OSStatus { errSecInteractionNotAllowed }
     func marker(_ account: String) -> ReaderKeyMarker { .plain }
-    func stage(_ key: String, for account: String, previousRegion: String) -> OSStatus { errSecInteractionNotAllowed }
+    func stage(_ key: String, for account: String, over earlier: ReaderKeyEarlierRecord) -> OSStatus { errSecInteractionNotAllowed }
     func mark(_ account: String, accepted: Bool) -> OSStatus { errSecInteractionNotAllowed }
     func delete(_ provider: String) -> OSStatus { errSecInteractionNotAllowed }
     func exists(_ provider: String) -> Bool { false }
@@ -447,25 +523,22 @@ struct SystemReaderKeyItems: ReaderKeyItems {
         let status = SecItemCopyMatching(query as CFDictionary, &value)
         if status == errSecItemNotFound { return .plain }
         guard status == errSecSuccess, let attributes = value as? [String: Any] else { return .unavailable }
-        let comment = attributes[kSecAttrComment as String] as? String
-        if comment == "accepted" { return .accepted }
-        if let comment, comment.hasPrefix("pending:") { return .pending(String(comment.dropFirst("pending:".count))) }
-        return .plain
+        return ReaderKeyMarker(comment: attributes[kSecAttrComment as String] as? String)
     }
 
     /// Add the marker and key together. Even a crash immediately after the add leaves
     /// a distinguishable pair. An occupied name must never be updated here.
-    func stage(_ key: String, for account: String, previousRegion: String) -> OSStatus {
+    func stage(_ key: String, for account: String, over earlier: ReaderKeyEarlierRecord) -> OSStatus {
         guard isUnlocked else { return errSecInteractionNotAllowed }
         let new = item(account).merging([kSecValueData as String: Data(key.utf8),
-            kSecAttrComment as String: "pending:" + previousRegion,
+            kSecAttrComment as String: ReaderKeyMarker.pending(earlier).comment,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]) { $1 }
         return SecItemAdd(new as CFDictionary, nil)
     }
 
     func mark(_ account: String, accepted: Bool) -> OSStatus {
         guard isUnlocked else { return errSecInteractionNotAllowed }
-        let attributes = [kSecAttrComment as String: accepted ? "accepted" : ""]
+        let attributes = [kSecAttrComment as String: (accepted ? ReaderKeyMarker.accepted : .plain).comment]
         return SecItemUpdate(quiet(account) as CFDictionary, attributes as CFDictionary)
     }
 

@@ -227,11 +227,11 @@ struct StatusNoticePresentation {
     private(set) var terminating = false
     /// D534: set on a real launch; removed on a normal quit so the next launch can tell an unexpected one.
     private var uncleanQuitMarker: UncleanQuitMarker?
-    private var lifecycleCoordinator: AppLifecycleCoordinator?
+    private(set) var lifecycleCoordinator: AppLifecycleCoordinator?
     // One foreground request covers all the rows pressed while this delivery is becoming ready.
-    private var waitingRetries: Set<String> = []
-    /// Times the OS gate has closed: a press sent before one of them is dropped.
-    private var gateClosures = 0
+    var waitingRetries: Set<String> = []
+    /// Times the OS gate has closed: each one stops the reader, so a press that it has not answered waits for the next.
+    private(set) var gateClosures = 0
     /// Recovery step 6: the engine stopped on its own and the supervisor has not brought it back yet.
     var lifecycleEngineStopped: Bool {
         guard case .stopped(let reason) = lifecycleState?.connection else { return false }
@@ -2646,10 +2646,11 @@ struct StatusNoticePresentation {
             if confirmed { self?.openPublicURL(draft.url) }
         }
     }
-    /// D534: after an unexpected quit, ask once. Real app launches only; tests never show the alert.
-    public var crashPrompt: @MainActor (SettingsLanguage) -> CrashPromptChoice = { FeedbackCopy.presentCrashPrompt(language: $0) }
-    /// What one launch's restart check reads. The shipped value needs a packaged app outside XCTest; startup tests
-    /// supply a synthetic marker, boot time and delay and still go through applicationDidFinishLaunching.
+    /// D534: after an unexpected quit, ask once. The question opens by itself, so it is awaited and the app works on (#4053).
+    public lazy var crashPrompt: @MainActor (SettingsLanguage) async -> CrashPromptChoice = { [weak self] language in
+        await FeedbackCopy.presentCrashPrompt(language: language) { [weak self] in self?.terminating == false }
+    }
+    /// What one launch's restart check reads: nil outside a packaged app and in XCTest, where startup tests supply their own.
     struct CrashCheckLaunch { var marker: UncleanQuitMarker; var bootTime: Date?; var delay: Duration }
     var crashCheckLaunch: @MainActor () -> CrashCheckLaunch? = {
         guard Bundle.main.bundleURL.pathExtension == "app", NSClassFromString("XCTestCase") == nil else { return nil }
@@ -2658,9 +2659,8 @@ struct StatusNoticePresentation {
     }
     func startCrashFeedbackCheck() {
         guard let launch = crashCheckLaunch() else { return }
-        let marker = launch.marker, bootTime = launch.bootTime, delay = launch.delay
-        uncleanQuitMarker = marker
-        Task { @MainActor [weak self] in await self?.runCrashFeedbackCheck(marker: marker, bootTime: bootTime, delay: delay) }
+        uncleanQuitMarker = launch.marker
+        Task { @MainActor [weak self] in await self?.runCrashFeedbackCheck(marker: launch.marker, bootTime: launch.bootTime, delay: launch.delay) }
     }
     /// One launch's check; separate from the real-launch guard so tests drive it with a synthetic marker.
     func runCrashFeedbackCheck(marker: UncleanQuitMarker, bootTime: Date?, delay: Duration) async {
@@ -2669,80 +2669,14 @@ struct StatusNoticePresentation {
         try? await Task.sleep(for: delay)
         guard !terminating else { return }
         let language = settings.editor.snapshot?.preferences.language ?? .english
-        switch crashPrompt(language) {
+        switch await crashPrompt(language) {
+        case _ where terminating: break // the app began to quit while the question was open
         case .send: openFeedback(afterUnexpectedQuit: true)
-        case .exportDiagnostics:
-            if let exportDiagnostics { exportDiagnostics(language, settings.editor.context.about, nil) }
+        case .exportDiagnostics: exportDiagnostics?(language, settings.editor.context.about, nil)
         case .dismiss: break
         }
     }
     @objc private func showAbout() { Task { await settingsHost.present(paneID:"about",origin:.userInitiated) } }
-    /// #3344: "Retry" on one tool's row. It starts a read, or the row says at once why not and when the engine asks again.
-    func retryReading(_ tool: String) {
-        let reason = lifecycleState?.reason.rawValue ?? "unmanaged"
-        DiagnosticsLog.shared.info("retry", "pressed reason=\(reason)")
-        sendOrHoldRetries([tool])
-        // No reader, or nothing from it: start it again. The held press goes out when it is back.
-        if let state = lifecycleState, state.osGateOpen, case .unavailable = state.presentation { lifecycleCoordinator?.retryPending() }
-    }
-
-    private func sendOrHoldRetries(_ tools: Set<String>) {
-        if let state = lifecycleState, state.presentation != .ready { holdRetries(tools, state) }
-        else { refreshRetries(tools) }
-    }
-
-    /// Keeps the presses until the app is ready and says on each row what that waits for. A closed OS gate (sleep, lock,
-    /// no display) ends the wait instead: nothing is sent later, so no row still says so.
-    private func holdRetries(_ tools: Set<String>, _ state: AppLifecycleState) {
-        let note = state.osGateOpen ? RetryNotice.waiting(Self.retryWait(state.reason)) : nil
-        if note == nil { waitingRetries.subtract(tools) } else { waitingRetries.formUnion(tools) }
-        for tool in tools { scopeConsentEntry.controller.setRetryNotice(note, tool: tool) }
-    }
-
-    private static func retryWait(_ reason: AppLifecycleState.Reason) -> RetryNotice.Wait {
-        switch reason {
-        case .preparing, .engineStarting, .ready, .paused, .terminating: return .readerStart
-        case .awaitingRows: return .readings
-        case .awaitingConsent: return .permissionCheck
-        case .engineUnavailable: return .reader
-        case .consentUnavailable: return .failedPermissionCheck
-        case .rowsUnavailable: return .failedReadings
-        }
-    }
-
-    private func refreshRetries(_ tools: Set<String>) {
-        let controller = scopeConsentEntry.controller
-        let delivery = lifecycleState?.delivery, closures = gateClosures
-        var running: [String: RetryNotice] = [:]
-        for tool in tools { running[tool] = controller.beginRetry(tool: tool) }
-        // Asked right before the request leaves: the hidden list goes out first, and the app can move on meanwhile.
-        let proceed: @MainActor () -> Bool = { [weak self] in
-            // A gate that closed since then dropped the press, also when it is open again by now.
-            guard let self, !self.terminating, self.gateClosures == closures else { return false }
-            // The app moved on before the request: the press waits again, or goes to the reader that is there now.
-            guard !self.lifecyclePaused, self.lifecycleState?.delivery == delivery else { self.sendOrHoldRetries(tools); return false }
-            DiagnosticsLog.shared.info("retry", "request")
-            return true
-        }
-        Task { [weak self] in
-            guard let self else { return }
-            await self.composition.refresh(proceed: proceed, onResult: { result in
-                guard !self.terminating, self.gateClosures == closures else { return }
-                // The reader was replaced while it had the request, so the one that is there now has not been asked.
-                guard self.lifecycleState?.delivery == delivery else { return self.sendOrHoldRetries(tools) }
-                switch result {
-                case .success(let reply):
-                    DiagnosticsLog.shared.info("retry", "reply")
-                    for tool in tools { controller.setRetryNotice(RetryNotice.reply(reply.scheduled, tool: tool), tool: tool, continuing: running[tool]) }
-                case .failure:
-                    DiagnosticsLog.shared.info("retry", "failed")
-                    // The reader went down with the request: the press waits for it, and no row says it did not answer.
-                    if self.lifecyclePaused { return self.sendOrHoldRetries(tools) }
-                    for tool in tools { controller.setRetryNotice(.unanswered, tool: tool) }
-                }
-            })
-        }
-    }
     @objc func refreshRows() {
         if lifecyclePaused || lifecycleEngineStopped { lifecycleCoordinator?.retryPending(); return }
         let answer = beginMenuRefreshAnswers()
