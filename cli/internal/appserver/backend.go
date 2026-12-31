@@ -41,6 +41,7 @@ type View struct {
 	Diagnostics               []wire.ScopeDiag
 	Health                    wire.Health
 	accountTodayDeadline      time.Time // server scheduling only, outside the wire snapshot
+	liveSpeedDeadline         time.Time // the same, for the accounts' live speed
 	quotaProjectedAt          time.Time
 }
 
@@ -201,6 +202,17 @@ func ResetEventLinksEnabled(ctx context.Context) bool {
 const CapabilityCockpitDetailsV1 = "cockpitDetailsV1"
 
 const CapabilityAccountTodayV1 = "accountTodayV1"
+
+// CapabilityLiveSpeedV1 (#4254) opts in to the measured output speed: rows.Account.LiveSpeed and
+// wire.CockpitSession.LiveSpeed.
+const CapabilityLiveSpeedV1 = "liveSpeedV1"
+
+type liveSpeedContextKey struct{}
+
+func LiveSpeedEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(liveSpeedContextKey{}).(bool)
+	return enabled
+}
 
 // CapabilityAPIAccountsV1 (D544) opts in to rows.Account.Kind "api" and rows.Credits.Baseline.
 const CapabilityAPIAccountsV1 = "apiAccountsV1"

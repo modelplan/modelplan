@@ -385,6 +385,8 @@ type CockpitSession struct {
 	LastObservedAt time.Time           `json:"lastObservedAt"`
 	State          string              `json:"state"`
 	Rate           *float64            `json:"rate" null:"coalesced"`
+	// LiveSpeed (liveSpeedV1, #4254) is Rate with its usual value, state and words.
+	LiveSpeed *rows.LiveSpeed `json:"liveSpeed,omitempty" null:"forbidden"`
 	// Fast is present (true) only for a session whose recorded speed mode is the harness's fast
 	// mode. Absent means the mode was not reported or was standard; the ledger cannot tell those apart.
 	Fast *bool `json:"fast,omitempty" null:"forbidden"`

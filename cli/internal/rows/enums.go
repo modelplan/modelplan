@@ -8,6 +8,16 @@ const (
 	TodaySessionBinding           TodayBindingBasis = "session-binding"
 )
 
+// LiveSpeedState says whether there is a live output speed: idle has no value, missing is a running
+// session or account without a figure (too few tokens or no timing).
+type LiveSpeedState string
+
+const (
+	LiveSpeedIdle     LiveSpeedState = "idle"
+	LiveSpeedMissing  LiveSpeedState = "missing"
+	LiveSpeedMeasured LiveSpeedState = "measured"
+)
+
 type ActivityPhase string
 
 const (

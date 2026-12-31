@@ -14,7 +14,7 @@ import (
 )
 
 // #4254: how often a running session has a live figure, on recorded sessions, under the engine's
-// rule and under candidate rules. It only reads the logs and prints shares: no counts, names, paths
+// rule and under the candidate rules it was chosen from. It only reads the logs and prints shares: no counts, names, paths
 // or content. It is skipped unless a log directory is named:
 //
 //	MODELPLAN_LIVE_SHARE_CLAUDE="$HOME/.claude/projects" MODELPLAN_LIVE_SHARE_CODEX="$HOME/.codex/sessions" \
@@ -22,7 +22,8 @@ import (
 //
 // A reading is one moment, every shareStep, inside a turn of a recorded session. A moment more than
 // LiveWithin after the turn last logged anything is not one: the session no longer reads as running.
-// Each log is read whole, so the engine row is an upper bound: the engine tails only a log's end.
+// Each log is read whole. The engine reads a log's end and keeps the requests of the last LiveWithin
+// across its passes, so for a session it first reads late the engine row is an upper bound.
 const (
 	shareStep   = 5 * time.Second
 	shareTokens = 100 // the candidates' floor on the pooled output tokens
@@ -37,7 +38,7 @@ var shareRules = []struct {
 	{"1 request in 60 s", 1, time.Minute},
 	{"1 request in 5 min", 1, LiveWithin},
 	{"100 output tokens in 2 min", shareTokens, 2 * time.Minute},
-	{"100 output tokens in 5 min (proposed)", shareTokens, LiveWithin},
+	{"100 output tokens in 5 min", shareTokens, LiveWithin},
 	{name: "ceiling: any eligible request of this configuration so far"},
 }
 
@@ -256,7 +257,7 @@ func Test4254LiveShareOfKnownLogs(t *testing.T) {
 		return cx(s, "event_msg", fmt.Sprintf(`{"type":"item_completed","item":{"type":"Reasoning"},"started_at_ms":%d}`, t0.UnixMilli()+int64(s*1000)))
 	}
 	usage := func(s float64) string { return cx(s, "token_usage_record", `{"usage":{"output_tokens":3600}}`) }
-	// Five short answers in one minute-long turn: the engine's rule has its figure from the fifth on.
+	// Five short answers in one minute-long turn: one of them already holds more than the token floor.
 	short := []string{cx(0, "event_msg", `{"type":"task_started"}`), cx(0, "turn_context", `{"model":"m","effort":"high"}`)}
 	for _, s := range []float64{0, 10, 20, 30, 40} {
 		short = append(short, cx(s, "response_item", `{"type":"function_call_output"}`), firstToken(s+2), usage(s+4))
@@ -268,15 +269,15 @@ func Test4254LiveShareOfKnownLogs(t *testing.T) {
 		readings, late int
 		has            []int
 	}{
-		// Two long answers in one three-minute turn: never five within a minute.
+		// Two long answers in one three-minute turn: the last minute alone rarely holds one.
 		{"codex", []string{
 			cx(0, "event_msg", `{"type":"task_started"}`), cx(0, "turn_context", `{"model":"m","effort":"high"}`),
 			firstToken(1), usage(90),
 			cx(91, "response_item", `{"type":"function_call_output"}`), firstToken(92), usage(180),
 			cx(180, "event_msg", `{"type":"task_complete"}`),
-		}, 36, 25, []int{0, 13, 19, 19, 19, 19}},
-		{"codex", short, 12, 1, []int{4, 12, 12, 12, 12, 12}},
-		{"claude-code", []string{ccPrompt(0), ccReply(10, "r", "m", "high", "", 200, 8000, "end_turn", false)}, 2, 0, []int{0, 1, 1, 1, 1, 1}},
+		}, 36, 25, []int{19, 13, 19, 19, 19, 19}},
+		{"codex", short, 12, 1, []int{12, 12, 12, 12, 12, 12}},
+		{"claude-code", []string{ccPrompt(0), ccReply(10, "r", "m", "high", "", 200, 8000, "end_turn", false)}, 2, 0, []int{1, 1, 1, 1, 1, 1}},
 	} {
 		dir := t.TempDir()
 		writeLines(t, filepath.Join(dir, "a.jsonl"), c.lines...)

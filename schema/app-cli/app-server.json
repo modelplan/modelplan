@@ -61,6 +61,9 @@
             }
           ]
         },
+        "liveSpeed": {
+          "$ref": "#/$defs/LiveSpeed"
+        },
         "nextChangeAt": {
           "format": "date-time",
           "type": "string"
@@ -2208,6 +2211,9 @@
         "lastObservedAt": {
           "format": "date-time",
           "type": "string"
+        },
+        "liveSpeed": {
+          "$ref": "#/$defs/LiveSpeed"
         },
         "model": {
           "type": "string"
@@ -4851,6 +4857,44 @@
         "storeEpoch",
         "consentGeneration",
         "data"
+      ],
+      "type": "object"
+    },
+    "LiveSpeed": {
+      "additionalProperties": false,
+      "properties": {
+        "measuredAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "short": {
+          "$ref": "#/$defs/Text"
+        },
+        "spoken": {
+          "$ref": "#/$defs/Text"
+        },
+        "state": {
+          "enum": [
+            "idle",
+            "missing",
+            "measured"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "$ref": "#/$defs/Text"
+        },
+        "tokensPerSecond": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "usualTokensPerSecond": {
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "state"
       ],
       "type": "object"
     },
