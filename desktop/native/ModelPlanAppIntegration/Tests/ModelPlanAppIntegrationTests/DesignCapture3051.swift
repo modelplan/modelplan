@@ -621,6 +621,7 @@ struct WidgetTableRow: Decodable {
         var paused = false
         /// A kept reading as the engine sends it: a stale row, with `failure` on its account.
         var staleRow = false
+        var displayName: [String: String]? = nil
     }
 
     private enum Rows {
@@ -987,6 +988,67 @@ struct WidgetTableRow: Decodable {
                                  value: kept ? "retained" : "none", age: 4_800, failure: code)])
     }
 
+    func testStatusTooltipAndSpokenHelpFollowCountingInBothLanguages() async throws {
+        let now = wall
+        let rows = try snapshot([
+            Sub(provider: "cursor", windows: [week(43)]),
+            Sub(provider: "codex", windows: [week(72)], displayName: [
+                "en": "North Atlantic Research and Engineering Team",
+                "zh": "北大西洋研究与工程团队的共享订阅"
+            ]),
+            Sub(provider: "claude", windows: [week(64)], state: "stale", value: "retained",
+                age: 4_800, failure: "timeout", staleRow: true),
+            Sub(provider: ReaderKeyProvider.deepseek.rawValue, windows: [], balance: 18.46, currency: "USD")
+        ])
+        let profile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
+        let store = try await expandedWidgetSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
+        _ = try await store.update { preferences in
+            preferences.menuDisplay = .tightest
+            preferences.showDock = false
+            for _ in 0..<16 { preferences.onboarding.next() }
+        }
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: profile.appendingPathComponent("not-launched"),
+            applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
+            settingsStore: store, createsNativePanels: false, cockpitEntryEnabled: false,
+            dockEnvironment: normalEntryTestEnvironment, deadlineNow: { now },
+            makeClient: { _, engine in WP15Engine(store: engine, rows: rows) }, activateSettings: {})
+        tearDownOnMain { await app.prepareForTermination() }
+        await app.prepare()
+        app.allowDockPresentation()
+        await app.composition.start()
+        let button = NSButton()
+        let editor = app.settingsHost.application.editor
+        for language in [SettingsLanguage.english, .chinese] {
+            _ = try await editor.commit(SettingsB21Edit.language(language))
+            for mode in [PercentageMode.used, .remaining] {
+                _ = try await editor.commit(SettingsB20Edit.percentageMode(mode))
+                let presentation = app.composition.menuPresentation
+                app.applyStatusContent(to: button, detail: presentation.detail)
+                let title = mode == .used ? "57%" : "43%"
+                let basis = language == .english
+                    ? (mode == .used ? "Used" : "Remaining")
+                    : (mode == .used ? "已用" : "剩余")
+                let lines = try XCTUnwrap(app.composition.presentedContent.menuStatusLines)
+                XCTAssertEqual(lines.count, 4)
+                XCTAssertEqual(button.title, title)
+                XCTAssertEqual(button.toolTip, lines.joined(separator: " · "))
+                XCTAssertEqual(button.accessibilityHelp(), button.toolTip)
+                XCTAssertTrue(lines.contains { $0.contains(basis + " " + title) })
+                XCTAssertTrue(lines.contains { $0.contains(language == .english ? "North Atlantic" : "北大西洋") })
+                let balance = try XCTUnwrap(lines.first { $0.contains("18.46") })
+                XCTAssertFalse(balance.contains("%"))
+                for label in ["Used", "Remaining", "已用", "剩余"] {
+                    XCTAssertFalse(balance.contains(label), balance)
+                }
+                let kept = try XCTUnwrap(lines.first { $0.contains(language == .english ? "Can't reach the service" : "连不上服务") })
+                XCTAssertTrue(kept.contains(basis + (mode == .used ? " 36%" : " 64%")))
+                XCTAssertTrue(kept.contains(language == .english ? "1h ago" : "1 小时前"))
+                XCTAssertTrue(kept.contains(language == .english ? "retries on its own" : "会自动重试"))
+            }
+        }
+    }
+
     private func snapshot(_ subs: [Sub], at date: Date? = nil) throws -> WireRowsSnapshot {
         let wall = date ?? self.wall
         let (root, projection, template) = try captured()
@@ -1056,7 +1118,7 @@ struct WidgetTableRow: Decodable {
             row.removeValue(forKey: "quotaDisplay"); row.removeValue(forKey: "refreshNotBefore")
             row["id"] = rowID; row["order"] = index + 1
             row["vendorKey"] = try XCTUnwrap(provider["vendorKey"] as? String)
-            row["name"] = ["en": name, "zh": name]; row["consent"] = "allowed"
+            row["name"] = sub.displayName ?? ["en": name, "zh": name]; row["consent"] = "allowed"
             row["surfaces"] = ["dock", "menu", "settings"]; row["state"] = sub.state
             if sub.state == "fresh" {
                 let code = sub.balance == nil ? "ok" : "usage_not_reported"
