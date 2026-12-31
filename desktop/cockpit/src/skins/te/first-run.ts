@@ -138,7 +138,7 @@ export function firstRunPanel(post: (message: string) => void) {
     return `<div class="te-first-consent" data-first-consent="${html(tool.id)}"><h2>${html(fill(tool.quotaConsent === 'default' ? words.consentTitleReading : words.consentTitle, { name: tool.name }))}</h2>
       <div class="te-first-detail">
       ${line(words.detailReads, reads)}
-      ${line(keychain ? words.keychain : words.detailWhere, keychain ? words.keychainNote : shown || subscription.signIn)}
+      ${keychain ? line(words.keychain, words.keychainNote) : shown ? line(words.detailWhere, shown) : ''}
       ${line(words.detailKeeps, words.detailStorage)}
       ${line(words.detailNever, fill(words.detailLimits, { name: tool.name }))}</div>
       <div class="te-first-withdraw"><p>${words.withdraw}</p>${link(words.withdrawKey, 'connect-key', '')}</div>

@@ -1,13 +1,60 @@
 // SPDX-License-Identifier: MIT
-// #3081: the first-run consent answers "Reads" with what is read, in both languages.
+// #3081: the sentence about a saved sign-in says what is read and where its permission is. Only the native row text says
+// it: the app hands that text to the web panel as the row's location, and no web screen prints it (#4042).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {linkCompiledStudy} from '../compiled-study-link.mjs';
 
 linkCompiledStudy();
-const {teSubscriptionWords}=await import('../../../cockpit/.tmp/compiled/src/strings/te/subscriptions.js');
+const compiled='../../../cockpit/.tmp/compiled/';
+const {firstRunPanel}=await import(compiled+'src/skins/te/first-run.js');
+const {consentPanel}=await import(compiled+'src/skins/te/overlays/consent.js');
+const {providerCatalogue}=await import(compiled+'generated/providers.js');
+
+const swift=readFileSync(new URL('../../../native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEManagedSubscriptions.swift',import.meta.url),'utf8');
+const [,cases,en,zh]=swift.match(/case (\(SettingsConnectionTool\.cursor\.rawValue, \.savedLoginApi\)[^:]*):\s*return text\("([^"]*)",\s*"([^"]*)"\)/);
+const host={en,'zh-CN':zh};
 
 test('the sign-in answer says what is read and where its permission is',()=>{
-  assert.equal(teSubscriptionWords.en.signIn,'The sign-in on this Mac, to ask for the quota. Its permission is under Reading paths and saved permissions in Settings › Subscriptions.');
-  assert.equal(teSubscriptionWords['zh-CN'].signIn,'本机的登录信息，用来查额度；权限见设置 › 订阅中的「读取路径与已保存权限」。');
+  assert.equal(en,'The sign-in on this Mac, to ask for the quota. Its permission is under Reading paths and saved permissions in Settings › Subscriptions.');
+  assert.equal(zh,'本机的登录信息，用来查额度；权限见设置 › 订阅中的「读取路径与已保存权限」。');
+  assert.deepEqual([...cases.matchAll(/SettingsConnectionTool\.(\w+)\.rawValue/g)].map(match=>match[1]),['cursor','grok','kimi']);
+});
+
+const scoped=provider=>provider.consentScopes.some(scope=>scope.endsWith('.account_usage.saved_login'));
+const waiting=({id,en:name},location)=>({id,tool:id,name,plan:'',status:'waiting',location,last:'',attached:true,dismissed:false,
+  routes:['local'],actions:['allow','paths','dismiss'],quotaConsent:'ask',detected:true});
+/** The first-setup list and the consent it opens for one tool, as the page draws them. */
+function firstSetup(tool,locale){
+  const panel=firstRunPanel(()=>{}),state={subscriptionTools:[tool],firstRunEngine:'ready'};
+  const list=panel.render(state,locale);
+  const consent=panel.render({...state,subscriptionFocus:tool.id,subscriptionFocusRequest:'1'},locale);
+  assert.ok(consent.includes(`data-first-consent="${tool.id}"`),`${tool.id}: the consent is open`);
+  return {list,consent};
+}
+/** The Deck's consent for one tool read with its saved sign-in, as the app's Deck asks for it. */
+function deck({id,en:name},locale){
+  return consentPanel({scope:'consent:'+id,rows:[],page:0,managedSubscriptions:true,appearance:{locale},local:value=>value,text:key=>key,
+    detected:[{id,name,detected:true,quotaSources:[],quotaLocations:['saved-login']}]});
+}
+
+test('no web screen prints the sentence for a tool that is read with its saved sign-in',()=>{
+  const tools=providerCatalogue.providers.filter(scoped);
+  for(const id of ['cursor','grok','kimi'])assert.ok(tools.some(tool=>tool.id===id),id);
+  for(const [locale,sentence] of Object.entries(host))for(const tool of tools){
+    for(const [screen,page] of Object.entries({...firstSetup(waiting(tool,sentence),locale),deck:deck(tool,locale)}))
+      assert.ok(!page.includes(sentence),`${tool.id} ${locale} ${screen}`);
+  }
+});
+
+// The host sends no place where it has none to name, as while a tool's cleanup is pending.
+test('first setup says nothing about a saved sign-in where the host names no place',()=>{
+  const none=providerCatalogue.providers.filter(provider=>!scoped(provider));
+  assert.ok(none.some(provider=>provider.id==='kiro'));
+  for(const [locale,term] of [['en','Location'],['zh-CN','位置']])for(const tool of none){
+    const {consent}=firstSetup(waiting(tool,''),locale);
+    assert.ok(!consent.includes(`<i>${term}</i>`),`${tool.id} ${locale}: no empty or made-up place`);
+    assert.ok(!consent.includes(host[locale].slice(0,8)),`${tool.id} ${locale}`);
+  }
 });

@@ -31,9 +31,11 @@ private final class EdgeCaptureUpdater: AppUpdateServing {
 
 /// The tool names of the Deck fixture (`deckTools` in te-edge-fixture.mjs).
 private struct EdgeDeckTools: Decodable {
-    struct Tool: Decodable { let id: String, name: String, detected: Bool, quotaSources: [String] }
+    struct Tool: Decodable { let id: String, name: String, detected: Bool, quotaSources: [String], quotaLocations: [String]? }
     let second: String
     let waiting: [Tool]
+    let signIn: Tool
+    let signInFile: String
 }
 
 /// One state of records that match no account (`unconfirmedScenes` in te-edge-fixture.mjs): the keys to press, then
@@ -267,6 +269,10 @@ extension G1SettingsJourneys {
                                              "where-unconfirmed-full-sessions", "where-unconfirmed-full-records"]]
                 for variant in unconfirmed[area] ?? [] {
                     images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                }
+                // #4042: this consent needs a Deck without subscriptions, so it has an app of its own.
+                if area == "deck" {
+                    images += try await edgeDeck(capture, area: "consent-sign-in", suffix: suffix, locale: locale, dark: dark)
                 }
             }
         }
@@ -747,7 +753,7 @@ extension G1SettingsJourneys {
         let clock = ISO8601DateFormatter().string(from: area == "unsubscribed-counts" ? localNoon : now)
         let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread", "deck-half-read": "alerts-half-read",
                      "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed",
-                     "deck-light": "deck", "range": "deck", "comparison-end": "models-current-high",
+                     "deck-light": "deck", "consent-sign-in": "deck-waiting", "range": "deck", "comparison-end": "models-current-high",
                      "unsubscribed-counts": "local-counts-unsubscribed",
                      "keys-no-history-all": "keys-no-history", "keys-no-history-one": "keys-no-history"][area] ?? area
         let quota = area.hasPrefix("kiro-") || area.hasPrefix("parse-") || area == "retired-kept" || area == "option-rejected-kept"
@@ -1893,6 +1899,30 @@ extension G1SettingsJourneys {
             try await holdComparison("Model B", tier: "H")
             images.append(try await image("deck-models-off-dock-session-level", holdingComparison: true))
             try space(.keyUp)
+        case "consent-sign-in":
+            // #4042: the Deck's consent for a tool read with its saved sign-in, before reading is allowed.
+            let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))
+            let tool = tools.signIn
+            coordinator.detectedTools = [.init(id: tool.id, name: tool.name, detected: tool.detected,
+                                               quotaSources: tool.quotaSources, quotaLocations: tool.quotaLocations ?? [])]
+            try await press("key-page-usage")
+            try await press("key-sub-1")
+            try await waitDOM("document.querySelector('[data-role=consent-title]')?.textContent.includes('\(tool.name)')")
+            images.append(try await image("deck-consent-sign-in"))
+            // Every line is whole and on the glass, and the file is named once.
+            try await waitDOM("""
+                (() => {
+                  const glass = document.querySelector('[data-role=te-screen]').getBoundingClientRect();
+                  const lines = Array.from(document.querySelectorAll(
+                    '.te-screen-title, .te-focused-consent, [data-role=consent-title], .te-consent dt, .te-consent dd, .te-lower button'));
+                  // One pixel of height is the rounding of a line box; a cut line differs by much more.
+                  const whole = line => { const box = line.getBoundingClientRect();
+                    return line.scrollWidth <= line.clientWidth && line.scrollHeight <= line.clientHeight + 1 && box.height > 0 &&
+                      box.left >= glass.left && box.top >= glass.top && box.right <= glass.right && box.bottom <= glass.bottom; };
+                  return lines.length === 13 && lines.every(whole) &&
+                    document.querySelector('[data-role=te-screen]').textContent.split('\(tools.signInFile)').length === 2;
+                })()
+                """)
         case "deck-waiting":
             // The Deck of the app always manages its subscriptions. Its keys open a disclosure there only since #2416.
             let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))
