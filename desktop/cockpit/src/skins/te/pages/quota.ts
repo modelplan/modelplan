@@ -444,7 +444,11 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
         ${scrolls ? ' tabindex="0"' : ''}>${windows.join('')}${usageRows.join('')}</div>`;
     }
     const api = row.account?.kind === 'api' && !!row.account.credits;
-    const payg = api ? [paygValue(moneyText(row.account?.credits ?? null, c.appearance.locale), c.text('walletBalance')),
+    const wallet = row.display.balance;
+    // Only older engines lack the timeline. A current verdict can deliberately omit an expired balance.
+    const amount = wallet ? c.local(wallet.amount) : row.account?.quotaDisplay?.length ? null :
+      moneyText(row.account?.credits ?? null, c.appearance.locale);
+    const payg = api ? [paygValue(amount, c.text('walletBalance')),
       '<span class="te-missing"></span>',
       `<span class="te-value te-payg-value te-payg-copy"><span class="te-reading-clip"><b>${c.text('payAsYouGo')}</b></span><small>${c.text('noReset')}</small></span>`] : null;
     const { slots, extra, tightest } = overviewSlots(row, now, now + readingOffset(c, now), !!usage && !api);

@@ -1,0 +1,1 @@
+The CLI and status line now round half percentages up. The Deck Quota list and Mac hover card show wallet balances with the same dollar and yuan symbols as the engine and without thousands separators.

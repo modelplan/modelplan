@@ -2,6 +2,7 @@ package render
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -28,6 +29,33 @@ func TestQuotaSaysWhatARefreshDidAndWhenAReadingIsOld(t *testing.T) {
 		{Source: "codex", Stale: true}, {Source: "claude-code", Windows: []quota.Window{{Kind: "weekly", Stale: true}}}}})
 	if s := out.String(); !strings.Contains(s, "--refresh-account refreshes it") || strings.Count(s, "old reading") != 2 || strings.Contains(s, "asked") {
 		t.Fatalf("stale lines: %q", s)
+	}
+}
+
+func TestQuotaRoundsHalfPercentUp(t *testing.T) {
+	for _, tc := range []struct {
+		used     float64
+		usedText string
+		leftText string
+	}{
+		{57.5, "58%", "43%"},
+		{58.5, "59%", "42%"},
+	} {
+		left := 100 - tc.used
+		account := quota.Account{Source: "codex", Windows: []quota.Window{{
+			Kind: "weekly", UsedPercent: &tc.used, RemainingPercent: &left,
+		}}}
+		for _, style := range []Style{{T: EN}, {T: ZH}} {
+			var out bytes.Buffer
+			style.Quota(&out, quota.Report{Accounts: []quota.Account{account}})
+			want := tc.usedText + "    " + style.qt().Remaining + " " + tc.leftText
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("used %.1f: want %q in %q", tc.used, want, out.String())
+			}
+			if got, want := style.QuotaSegment(&account, ""), fmt.Sprintf(style.qt().Left, tc.leftText); !strings.Contains(got, want) {
+				t.Errorf("used %.1f: want %q in %q", tc.used, want, got)
+			}
+		}
 	}
 }
 

@@ -17,8 +17,25 @@ const account={kind:'api',route:'api_key_api',subscriptionRef:'sub-deepseek',pla
 const row={id:'deepseek',row:{id:'deepseek',name:{en:'DeepSeek',zh:'DeepSeek'},vendorKey:'deepseek'},account,windows:[],
  observed:Date.parse('2026-12-01T00:00:00Z'),stale:false,failed:false,consent:false,display:{state:'normal',available:true,payAsYouGo:true,cells:[{},{}],windows:[]}};
 const now=Date.parse('2026-12-01T00:01:00Z');
-const context=data=>({model:{data},appearance:{locale},glance:false,rows:[row],range:'7d',models:[],tapeOffset:0,showUsed:false,
+const context=(data,locale='zh-CN')=>({model:{data},appearance:{locale},glance:false,rows:[row],range:'7d',models:[],tapeOffset:0,showUsed:false,
  local:v=>typeof v==='string'?v:v[locale==='zh-CN'?'zh':'en'],text:key=>words[key]??key,shortTime:()=>'',since:()=>''});
+
+test('#4370: the Quota list prints the engine wallet amount in both languages',()=>{
+ for(const [currency,balance,amount] of [['USD',12.34,'$12.34'],['CNY',1234.5,'¥1234.50']]){
+  const display={...row.display,balance:{amount:{en:amount,zh:amount}}};
+  const wallet={...row,account:{...account,credits:{unit:'money',currency,balance},quotaDisplay:[display]},display};
+  for(const locale of ['en','zh-CN']){
+   const html=quotaRowsHTML(context({projection:{rows:[]},subscriptions:[]},locale),undefined,[wallet],now,true);
+   assert.ok(html.includes(`<b>${amount}</b>`),`${locale}: ${html}`);
+  }
+ }
+});
+
+test('#4370: a verdict without a wallet does not revive an expired amount from credits',()=>{
+ const expired={...row,account:{...account,quotaDisplay:[row.display]}};
+ const html=quotaRowsHTML(context({projection:{rows:[]},subscriptions:[]}),undefined,[expired],now,true);
+ assert.doesNotMatch(html,/\$10\.00/);
+});
 
 test('F05: a production-shaped reply (no DeepSeek cost bucket) shows the wallet and no spend labels',()=>{
  const html=quotaRowsHTML(context({projection:{rows:[]},subscriptions:[]}),undefined,[row],now,true);

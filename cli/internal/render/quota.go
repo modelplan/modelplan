@@ -360,11 +360,11 @@ func (s Style) Quota(w io.Writer, r quota.Report) {
 			used, left, reset := "—", "", ""
 			frac := 0.0
 			if x.UsedPercent != nil {
-				used = fmt.Sprintf("%.0f%%", *x.UsedPercent)
+				used = fmt.Sprintf("%.0f%%", math.Round(*x.UsedPercent))
 				frac = *x.UsedPercent / 100
 			}
 			if remaining := x.RemainingForDisplay(); remaining != nil {
-				left = fmt.Sprintf("%s %.0f%%", q.Remaining, *remaining)
+				left = fmt.Sprintf("%s %.0f%%", q.Remaining, math.Round(*remaining))
 			}
 			if x.ResetsInMinutes != nil {
 				reset = fmt.Sprintf("↻ %s", q.Dur(*x.ResetsInMinutes))
@@ -536,7 +536,7 @@ func (s Style) QuotaSegment(a *quota.Account, hint string) string {
 		if x.Pace == "full" { // D507: may run over, so 0% left is not an alarm
 			tone = okc
 		}
-		pct := fmt.Sprintf("%.0f%%", left)
+		pct := fmt.Sprintf("%.0f%%", math.Round(left))
 		reset := ""
 		if x.ResetsInMinutes != nil && (x.Kind == "five_hour" || *x.ResetsInMinutes < 24*60) {
 			reset = "↻" + q.Dur(*x.ResetsInMinutes)

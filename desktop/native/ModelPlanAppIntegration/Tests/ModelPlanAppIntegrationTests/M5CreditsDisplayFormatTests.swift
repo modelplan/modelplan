@@ -4,6 +4,13 @@ import XCTest
 @testable import ModelPlanAppIntegration
 
 final class M5CreditsDisplayFormatTests: XCTestCase {
+    func testWalletCurrencyMatchesEngineInBothLanguages() {
+        for english in [true, false] {
+            XCTAssertEqual(M5CreditsDisplayFormat.currencyText(12.34, code: "USD", english: english), "$12.34")
+            XCTAssertEqual(M5CreditsDisplayFormat.currencyText(1234.5, code: "CNY", english: english), "¥1234.50")
+        }
+    }
+
     func testOnlyAbsentValuesAreMissing() {
         for unit in [M5CreditsDisplayFormat.Unit.credits, .init(identifier: "money", currencyIdentifier: "USD"), .init(identifier: nil)] {
             XCTAssertEqual(M5CreditsDisplayFormat.text(nil, unit: unit), .missing)
