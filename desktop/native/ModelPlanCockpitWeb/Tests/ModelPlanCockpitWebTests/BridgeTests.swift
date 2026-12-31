@@ -480,7 +480,7 @@ final class BridgeTests: XCTestCase {
     let reset = try state.setAppearance(.init(theme: .night, locale: .en, profile: .full))
     XCTAssertNil(try object(reset)["hiddenMembers"], "absence clears the visibility override")
   }
-  /// #2693: the Subscriptions window's Hide names an entry with no member key by its tool id.
+  /// #2693: Hide in Settings names an entry with no member key by its tool id.
   func testHiddenToolIdsReachThePage() throws {
     let state = CockpitBridgeState(context: try context())
     let load = try state.load(.init(theme: .night, locale: .en, profile: .full,

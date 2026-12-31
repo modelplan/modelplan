@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { edgeClock, teEdgeFixture } from '../te-edge-fixture.mjs';
-import { after, FRI_1530, FRI_2042, HOURS_2, openDeck, openSubscriptions, panelTool, resetEvent, scene, screenText,
+import { after, FRI_1530, FRI_2042, HOURS_2, openDeck, resetEvent, scene, screenText,
   SEEN_0920, SEEN_1218, sub, THU_1242, weekdayPeaks, win } from '../quota-states-fixture.mjs';
 import { cutLines } from '../text-fit.mjs';
 
@@ -676,15 +676,6 @@ const STATES = {
       expect(await d.texts(NAMES)).toEqual(['Codex']);
       await d.absent('Claude Code');
     }),
-    check('the Subscriptions window says it is hidden', async d => {
-      const row = await hiddenInWindow(d);
-      expect(flat(await row.innerText())).toMatch(pattern(words('hidden-one', d.locale)[0]));
-    }),
-    check('it can be restored in the Subscriptions window', async d => {
-      const row = await hiddenInWindow(d);
-      await row.locator('.te-sub-row-action button').click();
-      expect(await d.page.evaluate(() => window.sent)).toContainEqual({ action: 'manage', key: 'claude', value: 'restore' });
-    }),
   ],
   'all-hidden': [
     check('says all are hidden', async d => {
@@ -1095,13 +1086,6 @@ function someHidden() { return scene([sub('codex'), sub('claude', { never: true 
 function noneRead() { return scene([sub('codex', { never: true }), sub('claude', { never: true })]); }
 function unknownReturn() { return scene([sub('codex', { windows: [win('five', { left: 0, reset: null }), win('week')] })]); }
 function overage() { return sub('codex', { windows: [win('five', { left: 0, full: true }), win('week')] }); }
-/** The Subscriptions window with one hidden subscription: #2413 keeps its row in the list, marked hidden. */
-async function hiddenInWindow(d) {
-  await openSubscriptions(d.page, [panelTool('codex'), panelTool('claude', { dismissed: true, actions: ['restore'] })],
-    d.locale, { expect });
-  return d.page.locator('.te-sub-manage-row[data-hidden="true"]').filter({ hasText: 'Claude Code' });
-}
-
 /* ---------- the table's rows ---------- */
 
 test('every state of the table has its checks, and every expected failure its note', () => {
@@ -1355,13 +1339,6 @@ for (const locale of LOCALES) for (const [where, hide] of Object.entries(HIDING)
     for (const sentence of words('all-hidden', locale)) await d.says(sentence);
   });
 }
-
-for (const locale of LOCALES) test(`transition: the last visible subscription is hidden from the Subscriptions window (${locale})`, async ({ page }) => {
-  await openSubscriptions(page, [panelTool('codex')], locale, { expect });
-  await page.locator('.te-sub-manage-row .te-sub-summary').first().click();
-  await page.getByRole('button', { name: { en: 'Hide', 'zh-CN': '隐藏' }[locale], exact: true }).click();
-  expect(await page.evaluate(() => window.sent)).toContainEqual({ action: 'manage', key: 'codex', value: 'dismiss' });
-});
 
 for (const locale of LOCALES) test(`transition: a read fails and returns (${locale})`, async ({ page }) => {
   const d = deck(page, locale);
