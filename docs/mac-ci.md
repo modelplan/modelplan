@@ -467,7 +467,7 @@ always `main`'s copy. Merge groups, the train and `main` runs ask nothing.
 |---|---|
 | 1 | a main repair or candidate (`priority:P0`, `queue-unblock`, also as a draft; `main` and release refs) and merge groups |
 | 2 | ready pull requests |
-| 3 | drafts, and work for a later version: label `later`, `parked` or `v1.1`, or all its milestones come after the first open `beta.N` with open issues |
+| 3 | drafts, and work for a later version: label `later`, `parked` or `v1.1`, or all its milestones come after the first open `beta.N` with open issues (at most 10 issues are read for one pull request, 100 in one reading; one that is not read makes no work later) |
 
 **A class waits while a job of a higher class waits for a hosted Mac.** Only queued jobs without a runner of the current
 attempt count. Own runners, running jobs, jobs behind an approval or a lane, scheduled runs and replaced heads do not.
@@ -478,18 +478,22 @@ time once it has its lane. A Mac job that GitHub already has is not taken back.
 starts, a lane is given back, and `merge-gates` still misses the verdict.
 
 **Starting again.** The job `admission` of `mac-compile-sweep.yml` starts deferred runs again: a higher class first, then the
-oldest, one run per current head and workflow. Classes 2 and 3 need two complete clear readings five minutes
+oldest, one run per current head and workflow: the one that `merge-gates` judges, so a cancelled newer run does not hide it. Classes 2 and 3 need two complete clear readings five minutes
 apart; a bad one starts the count again. It reads the head and the run once more directly before the start.
-The end of a red run of the three workflows starts this job, because GitHub runs its ten-minute schedule only every few
+The end of a red or cancelled run of the three workflows starts this job, because GitHub runs its ten-minute schedule only every few
 hours. It then looks every five minutes and, after 25 minutes, starts a successor. After ten attempts of a run it stops
-and reports it.
+and reports it. A run that asked for a Mac in the same attempt was not deferred, whatever its jobs are called.
+
+It never starts a run from a fork, because a fork writes its own workflow files: a maintainer looks at them and re-runs
+all jobs. The merge gate counts no run from a fork.
 
 By hand: **"Re-run all jobs"**. For a head that was deferred, the run makes the two readings itself. "Re-run failed jobs"
 does not ask again, so it starts no Mac and stays red.
 
 **Reports**, both with the label `mac-admission`, closed by the sweep itself:
 
-- `MAC-ADMISSION: pull request heads wait for a hosted Mac` names each head that waits 30 minutes, or that the sweep could not start.
+- `MAC-ADMISSION: pull request heads wait for a hosted Mac` names each head that waits 30 minutes, or at once each that needs a start by hand: from a fork,
+  behind a cancelled start by hand, after ten attempts, or refused by GitHub.
 - `MAC-ADMISSION: the sweep failed` opens when the sweep job failed, timed out or was cancelled. Re-run it, or switch admission off.
 
 If GitHub never starts the sweep, neither issue appears. The next red run of the three workflows or the schedule then

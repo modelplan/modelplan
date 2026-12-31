@@ -6,8 +6,10 @@ import fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { ADMISSION_STEP, CLEAR_MS, deferredSince, FAILED_TITLE, holds, LATER, macWorkflows, main, MAX_ATTEMPTS, pullClass, READY, readPressure, RECOVERY, REPORT_MS, sweep, trainBusy, waitsForMac, workflowFiles } from "../train/busy.mjs";
+import { ADMISSION_STEP, CLEAR_MS, deferredSince, FAILED_TITLE, holds, LATER, macWorkflows, main, MAX_ATTEMPTS, pullClass, PULL_ISSUES, READING_ISSUES, READY, readPressure, RECOVERY, render, REPORT_MS, sweep, trainBusy, waitsForMac, WIDTH, workflowFiles } from "../train/busy.mjs";
 import { PR_MAC_EXCEPTIONS } from "../merge-gates/hosted.mjs";
+import { NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
+import { latestRuns, prRunScope } from "../merge-gates/rules.mjs";
 import { trainVerdict } from "../train/train.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 
@@ -159,6 +161,7 @@ function world({ pulls = [], runs = [], issues = {}, milestones = [], broken = (
     if ((m = /^\/actions\/runs\/(\d+)$/.exec(at))) return { ...w.runs.find((x) => x.id === Number(m[1])) };
     if (at === "/pulls") return w.pulls.filter((p) => p.state === "open" && (!q.has("head") || q.get("head") === "o:" + p.head.ref));
     if ((m = /^\/pulls\/(\d+)$/.exec(at))) return w.pulls.find((p) => p.number === Number(m[1]));
+    if ((m = /^\/check-runs\/(\d+)\/annotations$/.exec(at))) return w.runs.flatMap((r) => r.jobs).find((j) => j.id === Number(m[1])).notes ?? [];
     if (at === "/milestones") return milestones;
     if (at === "/issues") return w.reports.filter((i) => i.state === "open");
     if ((m = /^\/issues\/(\d+)$/.exec(at))) return issues[m[1]];
@@ -458,6 +461,111 @@ test("#4333: a run that the sweep cannot start, or started too often, is reporte
   assert.deepEqual(w.dispatches, [], "nothing it could still start");
 });
 
+test("#4333: what a pull request's text names sets neither how much nor how fast GitHub is asked, and other heads go on", async () => {
+  const milestones = [{ title: "beta.7", open_issues: 2 }, { title: "beta.8", open_issues: 9 }];
+  const issues = Object.fromEntries(Array.from({ length: 2400 }, (_, i) => [i + 1, { milestone: { title: "beta.8" } }]));
+  const closes = (from, count) => Array.from({ length: count }, (_, i) => "Closes #" + (from + i)).join("\n");
+  for (const [bodies, most] of [[[closes(1, 2000)], 0], [Array.from({ length: 40 }, (_, i) => closes(1 + i * PULL_ISSUES, PULL_ISSUES)), READING_ISSUES]]) {
+    let spent = 0, open = 0, widest = 0;
+    // GitHub's limit: from 150 issue reads in one reading on, it answers nothing.
+    const w = world({ milestones, issues, broken: () => spent > 150 });
+    const { get } = w.gh;
+    w.gh.get = async (path) => {
+      if (!path.startsWith("/issues/")) return get(path);
+      spent++; widest = Math.max(widest, ++open);
+      await new Promise(setImmediate);
+      open--;
+      return get(path);
+    };
+    const count = async (act, own = 0) => { spent = 0; const result = await act(); assert.ok(spent <= most + own, `${spent} issues read`); return result; };
+    bodies.forEach((body, i) => w.runOf(w.pull(100 + i, { body }), { jobs: [w.job()] }));
+    const head = w.runOf(w.pull(1)), waits = w.deferred(w.pull(2));
+    assert.equal((await count(() => w.admit(head))).go, true);
+    await count(() => w.admit(w.runs[0]), PULL_ISSUES); // the pull request itself
+    assert.equal((await count(() => w.pressureNow(LATER + 1))).complete, true);
+    // The sweep reads twice a pass, and each reading has its own bound.
+    spent = 0;
+    w.gh.pages = ((pages) => async (path, ...rest) => { if (path === "/pulls?state=open") spent = 0; return pages(path, ...rest); })(w.gh.pages);
+    assert.deepEqual((await w.sweep()).started, [waits.id]);
+    assert.ok(widest <= WIDTH, `${widest} at the same moment`);
+  }
+});
+
+test("#4333: a deferred head whose newer run was cancelled is started and reported, as the run that the merge gate reads", async () => {
+  const w = world(), began = w.now;
+  const pr = w.pull(20, { base: { repo: { full_name: REPO } } }), gate = () => latestRuns(w.runs.filter((r) => r.path === MAC_PR), prRunScope(pr))[0].id;
+  const run = w.deferred(pr);
+  // Two newer ones: cancelled in the plan, and while its Mac job had no runner.
+  w.runOf(pr, { status: "completed", conclusion: "cancelled", jobs: [] });
+  w.runOf(pr, { status: "completed", conclusion: "cancelled", jobs: [w.job({ id: 77, status: "completed", conclusion: "cancelled" })] });
+  assert.equal(gate(), run.id);
+  const block = w.pressure();
+  await w.sweep(); await w.sweep();
+  assert.ok(w.now - began >= REPORT_MS);
+  assert.deepEqual(w.reruns, []);
+  assert.match(w.reports[0].body, /- #20, mac-compile-pr\.yml \[run 1\]/);
+  w.runs.splice(w.runs.indexOf(block), 1);
+  await w.sweep();
+  assert.deepEqual(w.reruns, [run.id]);
+  assert.equal(w.reports[0].state, "closed");
+  // Deferred again: it still counts from the first time.
+  Object.assign(run, { status: "completed", conclusion: "failure" });
+  run.jobs.push(w.refusal({ run_attempt: 2 }));
+  assert.equal(gate(), run.id);
+  w.pressure();
+  await w.sweep();
+  assert.equal(w.reports.filter((i) => i.state === "open").length, 1);
+});
+
+test("#4333: a newer run cancelled for want of a Mac keeps deciding, and so does a cancelled start by hand, which is reported", async () => {
+  const w = world(), pr = w.pull(21);
+  w.deferred(pr);
+  w.runOf(pr, { status: "completed", conclusion: "cancelled", jobs: [w.job({ id: 78, status: "completed", conclusion: "cancelled", notes: [{ message: NOT_ACQUIRED }] })] });
+  assert.deepEqual((await w.sweep()).started, []);
+  assert.deepEqual(w.reports, [], "rerun-once.mjs repeats it");
+  const v = world(), other = v.pull(22);
+  v.deferred(other);
+  v.runOf(other, { event: "workflow_dispatch", status: "completed", conclusion: "cancelled" });
+  assert.deepEqual((await v.sweep()).started, []);
+  assert.match(v.reports[0].body, /#22, .*\*\*run 2 of this head was cancelled and is the one the merge gate reads: re-run all its jobs by hand\*\*/);
+});
+
+test("#4333: a job or step name alone starts nothing: not in a run from a fork, and not beside a Mac job", async () => {
+  const names = (w) => [w.refusal(), w.refusal({ name: "admission", steps: [] })];
+  const fork = { full_name: "stranger/r" };
+  for (const built of [true, false]) {
+    const w = world();
+    const from = w.pull(30, { head: { sha: sha(30), ref: "main", repo: fork } }), own = w.pull(31);
+    for (const name of names(w)) for (const path of [UPDATER, ".github/workflows/mac-compile-runner-smoke.yml"]) {
+      const jobs = [name, ...(built ? [w.job({ name: "compile", status: "completed", conclusion: "success", runner_id: 3, runner_name: "m", runner_group_name: "GitHub Actions" })] : [])];
+      w.runOf(from, { path, head_repository: fork, status: "completed", conclusion: "failure", jobs });
+    }
+    const genuine = PR_MAC_EXCEPTIONS.map(({ workflow }) => w.deferred(own, { path: workflow }));
+    assert.deepEqual((await w.sweep()).started, genuine.map((r) => r.id));
+    assert.deepEqual(w.reruns, genuine.map((r) => r.id));
+    // Without a Mac job it may be a real deferral: a person looks. It keeps no sweep running.
+    assert.deepEqual(w.dispatches, []);
+    if (built) assert.deepEqual(w.reports, []);
+    else assert.match(w.reports[0].body, /#30, .*\*\*from a fork, so the sweep does not start it/);
+  }
+  // The same in this repository: a Mac job of that attempt was asked for, so nothing was deferred.
+  const w = world();
+  w.runOf(w.pull(32), { status: "completed", conclusion: "failure", jobs: [...names(w), w.job({ status: "completed", conclusion: "success" })] });
+  assert.deepEqual((await w.sweep()).started, []);
+  assert.equal(deferredSince([w.refusal(), w.job({ status: "completed", conclusion: "skipped" })]) !== null, true, "a skipped Mac job asked for none");
+  // Its own error does not promise a start.
+  const v = world();
+  v.pressure();
+  const pr = v.pull(33, { head: { sha: sha(33), ref: "x", repo: fork } });
+  assert.match((await v.admit(v.runOf(pr, { path: UPDATER, head_repository: fork }))).said.at(-1), /starts none from a fork: a maintainer re-runs all its jobs/);
+  // Runs from forks do not push the heads of this repository out of the report.
+  const item = { run: 1, path: UPDATER, sha: sha(1), class: READY, since: 0, attempt: 1 };
+  const text = render([...Array.from({ length: 500 }, (_, i) => ({ ...item, number: 1000 + i, hand: "from a fork" })), { ...item, number: 7 }], REPO);
+  assert.match(text, /^- #7, /m);
+  assert.match(text, /^- and 401 more$/m);
+  assert.ok(text.length < 65_536);
+});
+
 test("#4333: a sweep that cannot read fails, and a good one closes the issue about it", async () => {
   const bad = world({ broken: (path) => path.startsWith("/pulls") });
   bad.deferred(bad.pull(1));
@@ -527,7 +635,9 @@ test("#4333 wiring: every red run of the three workflows wakes the sweep, which 
   const sweeper = doc("mac-compile-sweep.yml");
   assert.deepEqual(sweeper.on.workflow_run, { workflows: PR_MAC_EXCEPTIONS.map((e) => parseWorkflowYaml(read(e.workflow)).doc.name), types: ["completed"] });
   const { admission, "admission-failed": failed } = sweeper.jobs;
-  assert.deepEqual(admission.permissions, { contents: "read", "pull-requests": "read", actions: "write", issues: "write" });
+  // A cancelled run too: the merge gate then reads the deferred one before it again.
+  assert.match(admission.if, /contains\(fromJSON\('\["failure", "cancelled"\]'\), github\.event\.workflow_run\.conclusion\)/);
+  assert.deepEqual(admission.permissions, { contents: "read", "pull-requests": "read", actions: "write", checks: "read", issues: "write" });
   assert.deepEqual(admission.concurrency, { group: "mac-admission-sweep", queue: "max", "cancel-in-progress": false }, "a waiting sweep is not cancelled, which would read as a failure");
   assert.ok(admission["timeout-minutes"] * MIN > 25 * MIN + 10 * MIN);
   assert.equal(admission.steps.at(-1).run, "node scripts/train/busy.mjs sweep");

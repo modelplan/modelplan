@@ -4,6 +4,7 @@
 # full train on the newest main commit.
 # #4333: also starts the pull request runs that were deferred while a higher class waited for a hosted Mac. GitHub runs the
 # schedule below only every four to eight hours, so the end of a red run of those workflows starts the admission job as well.
+# So does a cancelled one, because the merge gate then reads the head's earlier run again.
 name: mac-compile sweep
 on:
   schedule:
@@ -25,7 +26,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   admission:
-    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'failure') }}
+    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion)) }}
     # One at a time. No waiting one is replaced: that would cancel it, which the job below reports as a failed sweep.
     concurrency:
       group: mac-admission-sweep
@@ -37,6 +38,7 @@ jobs:
       contents: read
       pull-requests: read
       actions: write # re-run a deferred run, and hand over to the next sweep
+      checks: read # why GitHub cancelled a run: the merge gate reads the same annotation
       issues: write # the report after 30 minutes
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2

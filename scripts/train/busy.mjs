@@ -10,7 +10,9 @@
 import { appendFileSync, readdirSync, readFileSync } from "node:fs";
 import { ownIssues } from "../approved-target.mjs";
 import { client } from "../merge-gates/github.mjs";
+import { classifyHostedCapacity } from "../merge-gates/hosted-retry.mjs";
 import { MAC_PR_WORKFLOW, onHostedMac, PR_MAC_EXCEPTIONS, unassignedGroup } from "../merge-gates/hosted.mjs";
+import { selectRuns } from "../merge-gates/rules.mjs";
 
 export const ACTIVE = Object.freeze(["queued", "pending", "waiting", "requested", "in_progress"]);
 const TRAIN = ".github/workflows/train.yml";
@@ -39,6 +41,11 @@ export const REPORT_MS = 30 * 60_000;
 export const SWEEP_MS = 25 * 60_000; // then a sweep hands over to a new one
 export const READ_MS = 120_000; // a reading that takes longer is a missing one
 export const MAX_ATTEMPTS = 10; // of one run; the sweep then only reports it
+// Anyone can write a pull request's text, so what it names never sets how much is asked of GitHub.
+export const PULL_ISSUES = 10; // issues read for one pull request; one that names more is no later work
+export const READING_ISSUES = 100; // and for all pull requests of one reading
+export const WIDTH = 8; // requests at the same moment
+const REPORT_LINES = 100;
 // The step (in "plan") and the job (elsewhere) that ask. Failed, for whatever reason, means: no Mac was asked for.
 export const ADMISSION_STEP = "Ask for a hosted Mac (#4333)";
 const ADMISSION_JOB = /(^|\/ )admission$/;
@@ -53,6 +60,16 @@ const line = (text) => String(text).replace(/[\r\n]+/g, " ").slice(0, 300);
 const labelled = (pr, ...names) => (pr.labels ?? []).some((l) => names.includes(l.name));
 const isMainRef = (ref) => /^(main|release([-/].*)?|v\d.*)$/.test(ref ?? "");
 
+// Promise.all(items.map(fn)) with at most WIDTH at the same moment.
+async function each(items, fn) {
+  const list = [...items], out = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(WIDTH, list.length) }, async () => {
+    while (next < list.length) { const at = next++; out[at] = await fn(list[at]); }
+  }));
+  return out;
+}
+
 export function pullClass(pr, laterVersion = false) {
   if (labelled(pr, "priority:P0", "queue-unblock")) return RECOVERY;
   return pr.draft || laterVersion || labelled(pr, "later", "parked", "v1.1") ? LATER : READY;
@@ -62,19 +79,29 @@ export function pullClass(pr, laterVersion = false) {
 const version = (title) => /^later$/i.test(title ?? "") ? Infinity : Number(/^beta\.(\d+)$/.exec(title ?? "")?.[1] ?? NaN);
 
 // Work is for a later version when its milestone, or that of every issue it names, comes after the first open one with open
-// issues. What cannot be read makes no work later. The answers are kept for one reading.
+// issues. What is not read, or cannot be, makes no work later. The answers are kept for one reading.
 function classifier(gh, repo) {
   let current;
   const issues = new Map();
-  const issue = (n) => issues.get(n) ?? issues.set(n, gh.get("/issues/" + n)).get(n);
+  const issue = (n) => {
+    if (!issues.has(n) && issues.size >= READING_ISSUES) throw new Error("too many issues in one reading");
+    return issues.get(n) ?? issues.set(n, gh.get("/issues/" + n)).get(n);
+  };
   return async (pr) => {
     if (pullClass(pr) !== READY) return pullClass(pr);
     try {
-      const own = await Promise.all(ownIssues(pr.body, repo).map(issue));
-      const versions = [pr, ...own].map((x) => version(x.milestone?.title)).filter((v) => !Number.isNaN(v));
-      if (!versions.length) return READY;
+      const named = ownIssues(pr.body, repo);
+      if (named.length > PULL_ISSUES) return READY;
       current ??= gh.all("/milestones?state=open").then((all) => Math.min(...all.filter((m) => m.open_issues > 0).map((m) => version(m.title)).filter((v) => v > 0)));
-      return pullClass(pr, Math.min(...versions) > await current);
+      let later = false;
+      // One after the other: the first that is not later decides.
+      for (const read of [() => pr, ...named.map((n) => () => issue(n))]) {
+        const at = version((await read()).milestone?.title);
+        if (Number.isNaN(at)) continue;
+        if (at <= await current) return READY;
+        later = true;
+      }
+      return pullClass(pr, later);
     } catch { return READY; }
   };
 }
@@ -130,14 +157,14 @@ export async function readPressure({ gh, repo, below = LATER, files = workflowFi
     for (const status of ACTIVE) for (const r of await whole(gh, "/actions/runs?status=" + status, "workflow_runs")) runs.set(r.id, r);
     const pulls = await whole(gh, "/pulls?state=open");
     const classOf = classifier(gh, repo);
-    const found = await Promise.all([...runs.values()].map(async (run) => {
+    const found = await each(runs.values(), async (run) => {
       const name = fileOf(run.path).split("/").pop();
       if (files.has(name) && !mac.has(name)) return [];
       const cls = await runClass(run, pulls, classOf);
       if (!cls || cls >= below) return [];
       const jobs = await whole(gh, `/actions/runs/${run.id}/jobs?filter=latest`, "jobs");
       return jobs.filter((j) => waitsForMac(j) && (j.run_attempt ?? 1) >= (run.run_attempt ?? 1)).map((j) => ({ class: cls, run: run.id, path: fileOf(run.path), job: j.name }));
-    }));
+    });
     return { complete: true, waiting: found.flat() };
   };
   const late = new Promise((_, no) => { timer = setTimeout(no, timeout, new Error("no answer within " + timeout / 1000 + " s")); });
@@ -155,14 +182,15 @@ export function holds(cls, reading) {
 }
 
 // Since when a run is deferred: the start of the last attempts in a row that asked and got no Mac. null: it is not.
-// jobs: those of all its attempts.
+// jobs: those of all its attempts. The names alone prove nothing: an attempt that asked for any Mac was not deferred.
+const askedForMac = (job) => job.conclusion !== "skipped" && (job.labels ?? []).some((l) => /^macos(-|$)/i.test(l));
 export function deferredSince(jobs) {
   let since = null;
   for (const n of [...new Set(jobs.map((j) => j.run_attempt ?? 1))].sort((a, b) => b - a)) {
     const own = jobs.filter((j) => (j.run_attempt ?? 1) === n);
     const refused = (j) => (ADMISSION_JOB.test(j.name) && j.conclusion === "failure")
       || (j.steps ?? []).some((s) => s.name === ADMISSION_STEP && s.status === "completed" && !["success", "skipped"].includes(s.conclusion));
-    if (!own.some(refused)) break;
+    if (!own.some(refused) || own.some(askedForMac)) break;
     since = Math.min(...own.map((j) => Date.parse(j.created_at)).filter(Number.isFinite));
   }
   return since;
@@ -177,17 +205,17 @@ async function requestClass({ gh, repo, event, ref, commit }) {
   try {
     const pr = number ? await gh.get("/pulls/" + number)
       : (await gh.all(`/pulls?state=open&head=${encodeURIComponent(repo.split("/")[0] + ":" + ref)}`))[0];
-    return { cls: pr ? await classifier(gh, repo)(pr) : LATER, sha: pr?.head.sha ?? commit };
+    return { cls: pr ? await classifier(gh, repo)(pr) : LATER, sha: pr?.head.sha ?? commit, from: pr ? pr.head.repo?.full_name : repo };
   } catch (e) {
     // The event still names the labels of its time. Without any, this can be a main repair, which is never held.
-    if (event.pull_request) return { cls: pullClass(event.pull_request), sha: event.pull_request.head?.sha };
+    if (event.pull_request) return { cls: pullClass(event.pull_request), sha: event.pull_request.head?.sha, from: event.pull_request.head?.repo?.full_name };
     return { cls: RECOVERY, why: "its class could not be read: " + line(e.message) };
   }
 }
 
 // -> { go, why }. asked: set for the second question, which holds the lane and so never waits: the attempt of the first one.
 export async function admit({ gh, repo, event, ref, commit, path, runId, attempt, actor, asked = 0, files, sleep, say = () => {} }) {
-  const { cls, sha, why } = await requestClass({ gh, repo, event, ref, commit });
+  const { cls, sha, from, why } = await requestClass({ gh, repo, event, ref, commit });
   say(`Class ${cls}: ${CLASSES[cls]}${why ? " (" + why + ")" : ""}`);
   if (cls === RECOVERY) return { go: true, why: "this class never waits" };
   // "Re-run failed jobs" repeats the second question without the first.
@@ -200,7 +228,7 @@ export async function admit({ gh, repo, event, ref, commit, path, runId, attempt
     try {
       if (attempt > 1) deferred = deferredSince((await allJobs(gh, runId)).filter((j) => j.run_attempt < attempt)) !== null;
       else if (sha) for (const r of await runsAt(gh, path, sha)) {
-        if (r.id !== runId && r.conclusion === "failure" && deferredSince(await allJobs(gh, r.id)) !== null) deferred = true;
+        if (r.id !== runId && r.head_repository?.full_name === from && r.conclusion === "failure" && deferredSince(await allJobs(gh, r.id)) !== null) deferred = true;
       }
     } catch (e) { return { go: false, why: "whether this head was deferred before could not be read (" + line(e.message) + ")" }; }
   }
@@ -220,7 +248,7 @@ export async function deferredRuns({ gh, repo, known = new Map() }) {
   const pulls = await whole(gh, "/pulls?state=open");
   const classOf = classifier(gh, repo);
   const out = [];
-  await Promise.all(lists.flatMap(({ items }) => items).map(async (run) => {
+  await each(lists.flatMap(({ items }) => items), async (run) => {
     const path = fileOf(run.path), pr = pullOf(run, pulls);
     if (!pr && run.event !== "workflow_dispatch") return;
     // Back in draft: its event asks for no Mac any more (mac-compile-pr.yml, and the others' own condition).
@@ -234,13 +262,23 @@ export async function deferredRuns({ gh, repo, known = new Map() }) {
       const refs = await gh.all("/git/matching-refs/heads/" + run.head_branch);
       if (!refs.some((r) => r.ref === "refs/heads/" + run.head_branch && r.object?.sha === run.head_sha)) return;
     }
-    const others = (await runsAt(gh, path, run.head_sha)).filter((r) => r.id !== run.id && r.head_branch === run.head_branch
-      && !["skipped", "action_required"].includes(r.conclusion) && (!pr || pullOf(r, pulls)?.number === pr.number));
-    // The newest run of a head decides about it. An older one that still runs comes first.
-    if (others.some((r) => r.id > run.id)) return;
-    out.push({ run: run.id, attempt: run.run_attempt, path, since, sha: run.head_sha, branch: run.head_branch, number: pr?.number,
+    const atHead = await runsAt(gh, path, run.head_sha);
+    const scope = (r) => r.head_sha === run.head_sha && r.head_branch === run.head_branch && r.head_repository?.full_name === run.head_repository?.full_name
+      && r.conclusion !== "skipped" && (!pr || pullOf(r, pulls)?.number === pr.number);
+    // The run that the merge gate judges decides about a head, by the gate's own choice: the newest, but a cancelled one
+    // yields to an earlier one of the same event unless it was cancelled for want of a Mac, which rerun-once.mjs repeats.
+    const [judged] = await selectRuns([run, ...atHead], scope, async (r) =>
+      classifyHostedCapacity(gh, r, await whole(gh, `/actions/runs/${r.id}/jobs?filter=latest`, "jobs")));
+    const cancelled = judged.id !== run.id && judged.conclusion === "cancelled" && !judged.hostedCapacityOnly;
+    if (judged.id !== run.id && !cancelled) return;
+    const others = atHead.filter((r) => r.id !== run.id && scope(r));
+    // What the sweep must not or cannot start is reported at once. A fork writes its own workflow files, so no name in its
+    // run proves a deferral, and this token does not start it.
+    const hand = run.head_repository?.full_name !== repo ? "from a fork, so the sweep does not start it: look at its workflow files, then re-run all jobs by hand"
+      : cancelled ? `run ${judged.id} of this head was cancelled and is the one the merge gate reads: re-run all its jobs by hand` : undefined;
+    out.push({ hand, run: run.id, attempt: run.run_attempt, path, since, sha: run.head_sha, branch: run.head_branch, number: pr?.number,
       class: pr ? await classOf(pr) : isMainRef(run.head_branch) ? RECOVERY : LATER, busy: others.some((r) => r.status !== "completed") });
-  }));
+  });
   return out.sort((a, b) => a.since - b.since || a.run - b.run);
 }
 
@@ -261,13 +299,16 @@ async function startAgain(gh, item) {
 }
 
 export function render(items, repo) {
+  // Own heads first: runs from forks cannot push them out of the list.
+  const listed = [...items.filter((i) => !i.hand), ...items.filter((i) => i.hand)].slice(0, REPORT_LINES);
   return [
-    "These pull request runs asked for a hosted Mac, were deferred because a higher class waited for one or because that could not be read, and still wait after 30 minutes. No Mac has judged these heads: a deferral is no result.",
+    "These pull request runs asked for a hosted Mac, were deferred because a higher class waited for one or because that could not be read, and still wait after 30 minutes or need a start by hand. No Mac has judged these heads: a deferral is no result.",
     "",
-    "The Mac sweep starts each again after two clear readings five minutes apart. To start one yourself, re-run all jobs of its run. To let every request go straight to GitHub, set the repository variable `MAC_ADMISSION` to `off` and start `mac-compile-sweep.yml`.",
+    "Unless its line says otherwise, the Mac sweep starts each again after two clear readings five minutes apart. To start one yourself, re-run all jobs of its run. To let every request go straight to GitHub, set the repository variable `MAC_ADMISSION` to `off` and start `mac-compile-sweep.yml`.",
     "",
-    ...items.map((i) => `- ${i.number ? "#" + i.number : "branch `" + i.branch + "`"}, ${i.path.split("/").pop()} [run ${i.run}](https://github.com/${repo}/actions/runs/${i.run}) at ${i.sha.slice(0, 12)}: ${CLASSES[i.class]}, waits since ${new Date(i.since).toISOString()}`
-      + (i.attempt >= MAX_ATTEMPTS ? `; **the sweep stopped after ${i.attempt} attempts, start it by hand**` : i.error ? `; **the sweep could not start it (${i.error}), start it by hand**` : "")),
+    ...listed.map((i) => `- ${i.number ? "#" + i.number : "branch `" + i.branch + "`"}, ${i.path.split("/").pop()} [run ${i.run}](https://github.com/${repo}/actions/runs/${i.run}) at ${i.sha.slice(0, 12)}: ${CLASSES[i.class]}, waits since ${new Date(i.since).toISOString()}`
+      + (i.hand ? `; **${i.hand}**` : i.attempt >= MAX_ATTEMPTS ? `; **the sweep stopped after ${i.attempt} attempts, start it by hand**` : i.error ? `; **the sweep could not start it (${i.error}), start it by hand**` : "")),
+    ...(items.length > listed.length ? [`- and ${items.length - listed.length} more`] : []),
     "",
     "## Done when",
     "No deferred run waits longer than 30 minutes. The sweep then closes this issue.",
@@ -276,7 +317,7 @@ export function render(items, repo) {
 
 async function tell({ gh, repo, items, now, say }) {
   // One pass early, because the next one comes after the 30 minutes.
-  const due = items.filter((i) => now - i.since > REPORT_MS - CLEAR_MS || i.error || i.attempt >= MAX_ATTEMPTS);
+  const due = items.filter((i) => now - i.since > REPORT_MS - CLEAR_MS || i.hand || i.error || i.attempt >= MAX_ATTEMPTS);
   const open = (await gh.all("/issues?state=open&labels=" + LABEL)).filter((i) => !i.pull_request && i.user?.id === BOT_ID && i.title === TITLE).sort((a, b) => a.number - b.number)[0];
   if (due.length) {
     const body = render(due, repo);
@@ -297,7 +338,7 @@ export async function sweep({ gh, repo, off = false, files, now = Date.now, slee
   for (;;) {
     let items = (await deferredRuns({ gh, repo, known })).map((i) => ({ ...i, error: errors.get(i.run) }));
     await tell({ gh, repo, items, now: now(), say });
-    const startable = (i) => !i.error && i.attempt < MAX_ATTEMPTS;
+    const startable = (i) => !i.hand && !i.error && i.attempt < MAX_ATTEMPTS;
     if (!off && items.some((i) => startable(i) && i.class !== RECOVERY)) {
       const reading = await readPressure({ gh, repo, files });
       for (const cls of [READY, LATER]) {
@@ -351,11 +392,13 @@ export async function main(mode, env, { gh = client({ token: env.GITHUB_TOKEN, r
   }
   const repo = env.GITHUB_REPOSITORY, off = env.MAC_ADMISSION === "off";
   if (mode === "admit") {
-    const result = off ? { go: true, why: "MAC_ADMISSION is off" } : await admit({ gh, repo, files, sleep, say,
-      event: JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")), ref: env.GITHUB_REF_NAME, commit: env.GITHUB_SHA, path: fileOf(env.GITHUB_WORKFLOW_REF).split("/").slice(2).join("/"),
+    const event = off ? {} : JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
+    const fork = event.pull_request && event.pull_request.head?.repo?.full_name !== repo;
+    const result = off ? { go: true, why: "MAC_ADMISSION is off" } : await admit({ gh, repo, files, sleep, say, event, ref: env.GITHUB_REF_NAME, commit: env.GITHUB_SHA, path: fileOf(env.GITHUB_WORKFLOW_REF).split("/").slice(2).join("/"),
       runId: Number(env.GITHUB_RUN_ID), attempt: Number(env.GITHUB_RUN_ATTEMPT), actor: env.GITHUB_TRIGGERING_ACTOR, asked: Number(env.AFTER_LANE ?? 0) });
     say(result.go ? "A hosted Mac is asked for: " + result.why
-      : "::error title=Deferred, no Mac asked for (#4333)::" + line(result.why) + ". This is no result. The Mac sweep starts this run again after two clear readings five minutes apart and reports it after 30 minutes. If it does not, re-run all jobs of this run.");
+      : "::error title=Deferred, no Mac asked for (#4333)::" + line(result.why) + ". This is no result. " + (fork ? "The Mac sweep reports this run but starts none from a fork: a maintainer re-runs all its jobs."
+        : "The Mac sweep starts this run again after two clear readings five minutes apart and reports it after 30 minutes. If it does not, re-run all jobs of this run."));
     if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, (result.go ? "Hosted Mac asked for: " : "Deferred, no Mac asked for: ") + line(result.why) + "\n");
     return result;
   }
