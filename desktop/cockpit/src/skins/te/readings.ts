@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
-import { after, type TE } from './state.js';
+import { canPlayRefill, showFull } from './controls.js';
+import { planWide, type QuotaRow } from '../../display/quota.js';
+import type { TE } from './state.js';
 
 /** The same row may stay visible while what its number says changes: then no number moves from the old reading. */
 export function changeReadingContext(c: TE, readingContext: string) {
@@ -12,29 +14,27 @@ export function changeReadingContext(c: TE, readingContext: string) {
   return true;
 }
 
-export function animateReadings(c: TE) {
+export function animateReadings(c: TE, selected: QuotaRow | undefined, canShowFull: boolean) {
   const previousReadings = new Map(c.numbers);
   c.numbers.clear();
   if (!c.active || c.tapeOffset) return;
   for (const reading of c.top.querySelectorAll<HTMLElement>('[data-reading][data-reading-value]')) {
     const id = JSON.stringify([reading.dataset.reading, reading.dataset.readingOwner]);
     const number = reading.querySelector<HTMLElement>('[data-role=reading-number]')!;
-    const next = { text: number.textContent ?? '', value: Number(reading.dataset.readingValue),
+    const segments = reading.querySelectorAll('.te-bar .lit');
+    const next = { text: number.textContent ?? '', value: Number(reading.dataset.readingValue), lit: segments.length,
       unit: reading.dataset.readingUnit, remaining: Number(reading.dataset.remaining), reset: Number(reading.dataset.reset) };
     const previous = previousReadings.get(id);
     c.numbers.set(id, next);
     if (!previous) continue;
     const reduced = c.root.dataset.reduceMotion === 'true';
-    if (next.reset > previous.reset && previous.remaining === 0 && next.remaining === 100 &&
-        !reduced && c.scope === reading.dataset.readingOwner && !c.preview && !c.holdingDial &&
-        c.root.dataset.tourStep === undefined) {
-      [...reading.querySelectorAll('.te-bar .lit')].forEach((segment, index) =>
+    if (next.reset > previous.reset && next.remaining > previous.remaining &&
+        selected && selected.id === reading.dataset.readingOwner && canPlayRefill(c)) {
+      [...segments].slice(previous.lit).forEach((segment, index) =>
         segment.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 60, delay: index * 30, fill: 'backwards' }));
-      const dot = c.get('te-dot'), original = dot.innerHTML;
-      if (dot.textContent !== '100 FULL') {
-        dot.textContent = '100 FULL';
-        after(c, dot, 1000, () => { if (dot.textContent === '100 FULL') dot.innerHTML = original; });
-      }
+      // Only a plan-wide window speaks for the whole subscription; a side window lights its new cells alone.
+      const restarted = selected.windows.find(window => selected.id + ':' + window.wire.id === reading.dataset.reading);
+      if (next.remaining === 100 && canShowFull && restarted && planWide(restarted)) showFull(c, c.local(selected.row.name));
     }
     if (next.unit === undefined || previous.unit !== next.unit || previous.text === next.text ||
         previous.value === next.value || !Object.is(previous.reset, next.reset)) continue;

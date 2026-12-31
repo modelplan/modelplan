@@ -161,7 +161,7 @@ private let shownSubscription = "aaaaaaaaaaaaaaaa"
             cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment, edition: .official, deadlineNow: { wall },
             makeClient: { _, store in NoticeClickEngine(store: store, rows: rows, holdRows: holdRows) },
             makeSettingsSurface: { _ in settings }, makeConsole: { _ in deck }, activateSettings: {})
-        addTeardownBlock { @MainActor in await app.stopLifecycle(); await app.composition.stop(); app.composition.dock.close() }
+        tearDownOnMain { await app.stopLifecycle(); await app.composition.stop(); app.composition.dock.close() }
         app.usesPackagedTEDeck = true
         app.teGlance = glance
         app.teEntry.doubleClickMs = { 0 }

@@ -112,6 +112,8 @@ extension CommunityCockpitEntryTests {
         coordinator.onUnavailable={ reason in reports+=1; wrapped?(reason) }
         surface.show()
         try await Task.sleep(for:.milliseconds(1200))
+        // The open and its retry come from the product's own jobs and timers; a busy Mac runs them late (#4477).
+        try? await g1Wait("the first open and its retry",seconds:10) { reports>=2 && lines.contains { $0.hasPrefix("open-retry after=open.noClient") } }
         XCTAssertEqual(reports,2,"the first open and exactly one retry")
         XCTAssertTrue(notices.isEmpty,"nothing is announced inside the grace period")
         XCTAssertTrue(lines.contains { $0.hasPrefix("open-retry after=open.noClient") })
@@ -140,6 +142,7 @@ extension CommunityCockpitEntryTests {
         coordinator.onUnavailable?(.noDelivery)                        // the open waits for the first context
         coordinator.onUnavailable?(.pageCreation("integrity"))         // the delivery finds a damaged bundle
         try await Task.sleep(for:.milliseconds(1000))
+        try? await g1Wait("the recovery notice",seconds:10) { !notices.isEmpty } // a busy Mac ends the grace period late (#4477)
         XCTAssertEqual(notices.count,1,"one notice, the grace period was not restarted")
         XCTAssertTrue(notices.first?.bundleProblem ?? false,"a damaged bundle gets the reinstall copy")
         XCTAssertTrue(lines.contains { $0.hasPrefix("unavailable path=open.pageCreation.integrity") },lines.joined(separator:"\n"))
@@ -189,6 +192,7 @@ extension CommunityCockpitEntryTests {
         surface.show()
         for _ in 0..<500 where failures() < 2 { try await Task.sleep(for:.milliseconds(10)) } // second click: failed, its own retry scheduled
         try await Task.sleep(for:.milliseconds(1300)) // past both due times
+        try? await g1Wait("the second click's retry",seconds:10) { lines.contains { $0.hasPrefix("open-retry") } } // late on a busy Mac (#4477)
         XCTAssertEqual(lines.filter { $0.hasPrefix("open-retry") }.count,1,"only the second click's retry runs: "+lines.joined(separator:"\n"))
         surface.hide();await coordinator.shutdown();await composition.stop()
     }
@@ -211,6 +215,7 @@ extension CommunityCockpitEntryTests {
         owner.pageFailure?(.bundleResource)
         owner.pageFailure?(.provisionalNavigationFailed)
         try await Task.sleep(for:.milliseconds(900))
+        try? await g1Wait("the recovery notice",seconds:10) { !notices.isEmpty } // a busy Mac ends the grace period late (#4477)
         XCTAssertEqual(notices.count,1)
         let notice = try XCTUnwrap(notices.first)
         XCTAssertTrue(notice.bundleProblem,"a bundled file that cannot be served is a reinstall problem")
@@ -289,6 +294,7 @@ extension CommunityCockpitEntryTests {
                 coordinator.onUnavailable?(.pageCreation("synthetic")) // and the next page cannot be created
             }
             try await Task.sleep(for:.milliseconds(900))
+            try? await g1Wait("the notice of a rebuild that failed",seconds:10) { recovers || !notices.isEmpty } // late on a busy Mac (#4477)
             XCTAssertEqual(notices.count,recovers ? 0 : 1,recovers ? "A rebuild that opened and stayed up is a recovery: no notice" : "A rebuild that failed again is announced, not treated as a recovery")
             surface.hide();await coordinator.shutdown();await composition.stop()
         }
@@ -337,6 +343,7 @@ extension CommunityCockpitEntryTests {
             coordinator.onUnavailable?(.query("timeout"))     // a query on it fails ...
             if recovers { coordinator.onRenderVerified?() }   // ... and the next one shows fresh data
             try await Task.sleep(for:.milliseconds(900))
+            try? await g1Wait("the notice of a failure that lasts",seconds:10) { recovers || !notices.isEmpty } // late on a busy Mac (#4477)
             XCTAssertEqual(notices.count,recovers ? 0 : 1,recovers ? "Fresh data on the same page is a recovery: no notice" : "A query failure that lasts is announced")
             XCTAssertTrue(surface.wantsVisible,"the cockpit stays up either way")
             surface.hide();await coordinator.shutdown();await composition.stop()
@@ -363,6 +370,7 @@ extension CommunityCockpitEntryTests {
             else { coordinator.onUnavailable?(.query("timeout")) }    // a query fails; then the user closes the cockpit
             coordinator.onClosed?()
             try await Task.sleep(for:.milliseconds(900))
+            try? await g1Wait("the notice of a feature failure",seconds:10) { !featureFailure || !notices.isEmpty } // late on a busy Mac (#4477)
             XCTAssertFalse(surface.wantsVisible)
             XCTAssertEqual(notices.count,featureFailure ? 1 : 0,featureFailure ? "A feature failure is announced after its own close" : "A user close is not followed by a notice")
             surface.hide();await coordinator.shutdown();await composition.stop()

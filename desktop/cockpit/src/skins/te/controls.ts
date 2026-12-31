@@ -7,7 +7,7 @@ import { teCommonWords, teFixedKeys, tePageNames, teRangeNames } from '../../str
 import { lockedKeyReason } from './input.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { brand, brandLegend, fitBrands } from './brand.js';
-import { dotMatrix, effortMark } from './dot.js';
+import { dotMatrix, effortMark, fullMatrix } from './dot.js';
 import { fitName } from './label.js';
 import { pendingTools } from './overlays/consent.js';
 import type { TELegend } from './hardware.js';
@@ -15,6 +15,7 @@ import { brandID } from './page.js';
 import { PAGE_SIZE } from './quota.js';
 import type { ModelKey, QuotaRow } from './quota.js';
 import type { TE } from './state.js';
+import { after } from './state.js';
 import { escapeHTML as html } from './tape.js';
 
 const icons = ['M1 2h12v2H1zm0 4h9v2H1zm0 4h6v2H1z', 'M1 8h3v5H1zm5-3h3v8H6zm5-4h3v12h-3z',
@@ -312,9 +313,44 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
   });
 }
 
+export function canPlayRefill(c: TE) {
+  return c.active && !c.tapeOffset && !c.preview && !c.holdingDial &&
+    c.root.dataset.reduceMotion !== 'true' && c.root.dataset.tourStep === undefined;
+}
+
+export function showFull(c: TE, subscription: string) {
+  if (c.refill) return;
+  const dot = c.get('te-dot');
+  dot.setAttribute('aria-label', '100 FULL');
+  delete dot.dataset.caption;
+  dot.innerHTML = fullMatrix(subscription);
+  const name = dot.querySelector<SVGTextElement>('text.name')!;
+  // The effort display's rule: a name of up to 72 pt is condensed into the 58 pt, only a longer one is shortened.
+  const width = name.getComputedTextLength();
+  if (width > 72) {
+    name.textContent = fitName(subscription, '', text => {
+      name.textContent = text;
+      return name.getComputedTextLength() <= 58;
+    });
+  } else if (width > 58) {
+    name.setAttribute('textLength', '58');
+    name.setAttribute('lengthAdjust', 'spacingAndGlyphs');
+  }
+  const timer = after(c, dot, 1000, () => {
+    c.refill = undefined;
+    c.refresh();
+  });
+  c.refill = { scope: c.scope, timer };
+}
+
 export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: string | null) {
   const dot = c.get('te-dot');
   const showingPreview = !!c.preview && !c.holdingDial;
+  if (c.refill) {
+    if (c.refill.scope === c.scope && canPlayRefill(c)) return showingPreview;
+    c.refill.timer.cancel();
+    c.refill = undefined;
+  }
   const words = teModelWords[c.appearance.locale];
   const effort = showingPreview ? displayedEffort : key ? keyEffort(key.model, key.current) : null;
   const recommended = !!effort && effort === key?.model.recommended && !key?.current;

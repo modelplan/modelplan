@@ -138,7 +138,7 @@ private actor DockStripEngine: EngineClient {
         // D474 decision 2: the middle account runs out early because its estimate ends before the reset, not because it
         // reads 50 %. The third is used up.
         let fixture = try DockStripFixture(shortRemaining: [51, 50, 0], shortRunsOut: [1])
-        addTeardownBlock { @MainActor in await fixture.close() }
+        tearDownOnMain { await fixture.close() }
         try await fixture.open(autoHide: true)
         XCTAssertEqual(fixture.host.edgePresentation?.state, .sliver)
         let size = try XCTUnwrap(fixture.host.edgePresentation?.placement).sliverFrame.size
@@ -185,7 +185,7 @@ private actor DockStripEngine: EngineClient {
 
     func testOfficialResetAnnouncementCannotRefillThePersonalRing() async throws {
         let fixture = try DockStripFixture()
-        addTeardownBlock { @MainActor in await fixture.close() }
+        tearDownOnMain { await fixture.close() }
         fixture.mutateFirstRowAccount(at: 0) { account in
             // Both readings have room. The engine keeps the short window selected during the hold.
             let verdict: [String: Any] = [
@@ -244,7 +244,7 @@ private actor DockStripEngine: EngineClient {
 
     func testD661DialFollowsTheEngineWindowThroughTheHoldDeadline() async throws {
         let fixture = try DockStripFixture(shortRemaining: [82, 26, 0])
-        addTeardownBlock { @MainActor in await fixture.close() }
+        tearDownOnMain { await fixture.close() }
         let deadline = DockStripFixture.stamp(fixture.clock.wall.addingTimeInterval(600))
         fixture.mutateFirstRowAccount(at: 0) { account in
             let held: [String: Any] = ["state": "normal", "available": true, "payAsYouGo": false,
@@ -297,7 +297,7 @@ private actor DockStripEngine: EngineClient {
     /// #2859: the "?" cell is marked only where the user has to act. An expired sign-in is; a timeout is not.
     func testOnlyAFailureTheUserMustActOnIsMarkedUnreadable() async throws {
         let fixture = try DockStripFixture(shortRemaining: [80, 80, 80], weekly: [80, 80, 80])
-        addTeardownBlock { @MainActor in await fixture.close() }
+        tearDownOnMain { await fixture.close() }
         fixture.setPlaceholder(state: "needs_action", code: "login_expired")
         try await fixture.open(autoHide: true)
         let size = try XCTUnwrap(fixture.host.edgePresentation?.placement).sliverFrame.size
@@ -325,7 +325,7 @@ private actor DockStripEngine: EngineClient {
     /// member that is not used up and has no early estimate has no mark, and every painted pixel is neutral.
     func testStripTakesNoQuotaColourAndNoEventDot() async throws {
         let fixture = try DockStripFixture(shortRemaining: [75, 9, 90], weekly: [90, 90, 90])
-        addTeardownBlock { @MainActor in await fixture.close() }
+        tearDownOnMain { await fixture.close() }
         try await fixture.open(autoHide: true)
         let size = try XCTUnwrap(fixture.host.edgePresentation?.placement).sliverFrame.size
         let start = DockStripFixture.stamp(fixture.clock.wall.addingTimeInterval(-1))
@@ -420,7 +420,7 @@ private actor DockStripEngine: EngineClient {
     /// grey used-up mark in the dark slot, not a red glow.
     func testG358CollapsedZeroPercentMarkIsVisible() async throws {
         let fixture = try DockStripFixture(shortRemaining: [0, 90, 90], weekly: [90, 90, 90])
-        addTeardownBlock { @MainActor in await fixture.close() }
+        tearDownOnMain { await fixture.close() }
         try await fixture.open(autoHide: true)
         XCTAssertEqual(fixture.host.edgePresentation?.state, .sliver)
         let size = try XCTUnwrap(fixture.host.edgePresentation?.placement).sliverFrame.size

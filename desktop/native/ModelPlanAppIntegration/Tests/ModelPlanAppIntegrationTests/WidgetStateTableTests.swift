@@ -40,6 +40,7 @@ import ModelPlanWire
         "card-failed-no-action-kept", "card-failed-must-act-kept", "card-failed-must-act-no-reading", "card-overage",
         "card-monthly-only", "card-prepaid", "card-suppressed", "strip-keyboard-focus", "strip-run-out",
         "strip-used-up", "strip-failed", "strip-old", "strip-unread", "strip-label", "a11y-cell", "a11y-cell-states",
+        "card-reset-within-a-day", "card-cannot-tell", "card-model-used-up", "card-speed",
     ]
 
     private static let leftOut: [String: String] = [
@@ -262,7 +263,7 @@ import ModelPlanWire
 
             let over = try await launch("card-overage", language: language)
             let overCard = try card(over)
-            XCTAssertTrue(try contains(text(overCard), "card-overage", language))
+            check("card-overage", language, try contains(text(overCard), "card-overage", language))
             // The overage line stands on its own.
             let headline = overCard.rows.first?.value ?? ""
             check("card-overage", language,
@@ -272,7 +273,9 @@ import ModelPlanWire
             let walletCard = try card(wallet)
             let balance = try XCTUnwrap(wallet.surface.rows.first?.card?.balance.en)
             XCTAssertTrue(text(walletCard).contains(balance))
-            check("card-prepaid", language, try contains(text(walletCard), "card-prepaid", language))
+            // The table's amount is an example. The engine's scene has another one, painted as the engine wrote it.
+            check("card-prepaid", language,
+                  try contains(text(walletCard), "card-prepaid", language, instead: ("¥12.50", balance)))
         }
     }
 
@@ -330,17 +333,35 @@ import ModelPlanWire
                     XCTAssertEqual(content.rows.filter { $0.id.hasPrefix("quota:") }.map(\.label), names)
                     check(id, language, try contains(text(content), id, language), card: try render(content))
                 }
-                for alternatives in try parts(id, language) {
-                    XCTAssertTrue(alternatives.contains { word in
+                check(id, language, try parts(id, language).allSatisfy { alternatives in
+                    alternatives.contains { word in
                         let expected = word.components(separatedBy: " · ").first ?? word
                         return fields.contains { $0.contains(plain(expected)) }
-                    }, id)
-                }
+                    }
+                }, card: try render(content))
                 if let reset = sub.windows.first?.resetIn, sub.lasting {
                     let date = now.addingTimeInterval(reset)
                     let time = TEWidgetCardWords.resetClock(date, now: now, chinese: language == .chinese)
                     XCTAssertTrue(fields.contains { $0.hasSuffix(plain(time)) })
                 }
+            }
+        }
+    }
+
+    // No engine scene shows these rows yet, so each has an example near its situation. The example of the model quota has
+    // no window of one model and the one of the speed no figure: the change that builds the row adds them.
+    func testCardsOfTheRowsNoSceneShowsYet() async throws {
+        for language in languages {
+            let soon = Sub(name: "Codex", windows: [.init(.week, left: 34, resetIn: 7_800)], lasting: true)
+            let unsure = Sub(name: "Codex", windows: [.init(.week, left: 34, resetIn: 367_200)])
+            let spent = Sub(name: "Claude Code", windows: [.init(.week, left: 0, resetIn: 7_200)])
+            let running = Sub(name: "Codex", windows: [.init(.week, left: 34, resetIn: 367_200)], lasting: true,
+                              running: 1)
+            for (id, sub) in [("card-reset-within-a-day", soon), ("card-cannot-tell", unsure),
+                              ("card-model-used-up", spent), ("card-speed", running)] {
+                let scene = try await launch([sub], language: language)
+                let content = try XCTUnwrap(scene.app.composition.dock.cardContent(for: ref(0), at: now))
+                check(id, language, try contains(text(content), id, language), card: try render(content))
             }
         }
     }
@@ -412,7 +433,7 @@ import ModelPlanWire
                 XCTAssertFalse(sample.isEmpty, message)
                 XCTAssertNotEqual(clock, TEWidgetTime.lastRead(attempt, now: now, chinese: !english), message)
                 XCTAssertEqual(kept.teLastOK, expected, message)
-                check(id, language, try contains(text(kept), id, language, clock: (sample, expected)), card: view)
+                check(id, language, try contains(text(kept), id, language, instead: (sample, expected)), card: view)
 
                 XCTAssertTrue(kept.teDimmed, message)
                 XCTAssertEqual(kept.teLegend?.quota, english ? "quota left 34%" : "额度剩 34%", message)
@@ -721,9 +742,22 @@ import ModelPlanWire
                 if id == "strip-used-up" { XCTAssertEqual(strip.teStrip?.marks.map(\.kind), [.usedUp, .usedUp, .usedUp]) }
                 let label = plain(strip.accessibilityLabel() ?? "")
                 XCTAssertFalse(label.isEmpty)
-                let holds = try contains(label, id, language)
-                // The strip is spoken as Quota Bar, the table says Widget (#3051). The unread count reaches the widget
-                // through the status item, which this setup does not install.
+                var holds = try contains(label, id, language)
+                if id == "strip-unread" {
+                    let face = try XCTUnwrap(strip.teStrip)
+                    let mark = face.unreadRect(in: strip.bounds)
+                    let above = try DockTEStripTests.pixel(strip, mark.midX, 5.5)
+                    let top = try DockTEStripTests.pixel(strip, mark.midX, 6.5)
+                    let bottom = try DockTEStripTests.pixel(strip, mark.midX, 8.5)
+                    let below = try DockTEStripTests.pixel(strip, mark.midX, 9.5)
+                    let white = [240, 240, 236, 255]
+                    let painted = [top, bottom].allSatisfy { pixel in
+                        zip(pixel, white).allSatisfy { abs($0 - $1) <= 4 }
+                    }
+                    holds = holds && mark == CGRect(x: 2, y: 6, width: 2, height: 3) && painted
+                        && above[0] < 30 && below[0] < 30
+                }
+                // The strip is spoken as Quota Bar, the table says Widget (#3051).
                 check(id, language, holds && (id != "strip-keyboard-focus" || strip.acceptsFirstResponder))
                 XCTAssertTrue(strip.accessibilityPerformPress(), id)
                 XCTAssertEqual(scene.app.composition.dock.edgePresentation?.state, .expanded, id)
@@ -732,6 +766,7 @@ import ModelPlanWire
             check("strip-old", language,
                   try sliver(old).quotaSegmentColorRolesForChecks.allSatisfy { $0.quotaRole == nil })
             XCTAssertEqual(try sliver(old).teStrip?.marks, [], "an old reading has no mark")
+            XCTAssertEqual(try sliver(old).teStrip?.unread, 0)
         }
     }
 
@@ -770,11 +805,11 @@ import ModelPlanWire
 
     /// Every part is in one line or field of the text, by one of its alternatives.
     private func contains(_ haystack: String, _ id: String, _ language: SettingsLanguage,
-                          clock: (sample: String, shifted: String)? = nil) throws -> Bool {
+                          instead: (sample: String, shown: String)? = nil) throws -> Bool {
         let pieces = haystack.components(separatedBy: "\n").map { plain($0) }
         return try parts(id, language).allSatisfy { alternatives in
             alternatives.contains { word in
-                let expected = clock.map { word.replacingOccurrences(of: $0.sample, with: $0.shifted) } ?? word
+                let expected = instead.map { word.replacingOccurrences(of: $0.sample, with: $0.shown) } ?? word
                 return pieces.contains { $0.contains(plain(expected)) }
             }
         }
@@ -791,7 +826,7 @@ import ModelPlanWire
             return
         }
         if unmet[id] == nil {
-            addTeardownBlock { @MainActor [weak self] in
+            tearDownOnMain { [weak self] in
                 XCTAssertTrue(self?.unmet[id] == true,
                               "\(id): main meets the row: delete the mark ([differs: native] in its code_differs)\n\(painted)")
             }
@@ -1074,12 +1109,12 @@ import ModelPlanWire
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { clock.wall },
             deadlineElapsed: { clock.elapsed }, deadlineScheduling: timer,
             makeClient: { _, store in WP15Engine(store: store, rows: rows, finished: finished) }, activateSettings: {})
-        addTeardownBlock { @MainActor in app.composition.dock.close(); await app.composition.stop() }
+        tearDownOnMain { app.composition.dock.close(); await app.composition.stop() }
         if let seen {
             // As the live app installs the record of subscriptions read on this Mac.
             app.composition.contentProvider.seenSubscriptions = seen
             let binding = SeenSubscriptionsBinding(store: app.composition.store, seen: seen)
-            addTeardownBlock { @MainActor in binding.stop() }
+            tearDownOnMain { binding.stop() }
         }
         if finished != nil { app.composition.dock.teStatedRowsForChecks = nil }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()

@@ -3,6 +3,9 @@
 // output pipe, and an ordinary test failure keeps its own status (review macrevc-1485-1).
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 const WD = new URL("../../desktop/native/tools/ci/gui-watchdog.pl", import.meta.url).pathname;
@@ -33,4 +36,33 @@ test("controls: a real test failure and a pass keep their own status, never 142"
 test("the deadline must be a number and a command is required", () => {
   assert.notEqual(run(`perl ${WD} soon true`).status, 0);
   assert.notEqual(run(`perl ${WD} 5`).status, 0);
+});
+
+test("a test process that ended by a signal on a hosted Mac leaves its crash report and the crashed thread's frames", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gui watchdog ")), reports = join(dir, "Library/Logs/DiagnosticReports");
+  try {
+    mkdirSync(reports, { recursive: true });
+    const report = (image) => `{"app_name":"xctest"}\n${JSON.stringify({
+      exception: { type: "EXC_BREAKPOINT", signal: "SIGTRAP" }, usedImages: [{ name: image }],
+      threads: [{ frames: [{ imageIndex: 0, symbol: "main waits" }] },
+        { triggered: true, frames: [{ imageIndex: 0, symbol: "Window.deinit", sourceFile: "Window.swift", sourceLine: 7 }] }],
+    })}\n`;
+    writeFileSync(join(dir, "ours"), report("ModelPlanAppIntegrationPackageTests"));
+    writeFileSync(join(dir, "other"), report("SomeoneElse"));
+    const crash = (last, runner = "github-hosted") => run(`export HOME='${dir}' RUNNER_TEMP='${dir}' RUNNER_ENVIRONMENT=${runner} GUI_CRASH_WAIT_S=3
+      rm -f '${dir}'/app-integration-*
+      perl ${WD} 20 bash -c 'cp "$HOME/ours" "$HOME/Library/Logs/DiagnosticReports/xctest-1.ips"; cp "$HOME/other" "$HOME/Library/Logs/DiagnosticReports/xctest-2.ips"; echo "${last}"; exit 1' 2>&1 | tee '${dir}/app-integration-hosted-gui.log'
+      exit \${PIPESTATUS[0]}`);
+    const kept = join(dir, "app-integration-crash-xctest-1.log");
+    const signal = crash("error: Exited with unexpected signal code 5");
+    assert.equal(signal.status, 1, "the command's own status stays");
+    assert.match(signal.out, /Crash report xctest-1: EXC_BREAKPOINT SIGTRAP\n +ModelPlanAppIntegrationPackageTests +Window\.deinit \(Window\.swift:7\)/);
+    assert.doesNotMatch(signal.out, /main waits|SomeoneElse/);
+    assert.equal(readFileSync(kept, "utf8"), report("ModelPlanAppIntegrationPackageTests"));
+    assert.equal(existsSync(join(dir, "app-integration-crash-xctest-2.log")), false, "never another program's report");
+    assert.doesNotMatch(crash("a test failed").out, /Crash report/);
+    assert.equal(existsSync(kept), false, "an ordinary failure keeps nothing");
+    assert.doesNotMatch(crash("error: Exited with unexpected signal code 5", "self-hosted").out, /Crash report/);
+    assert.equal(existsSync(kept), false, "nothing leaves an owner Mac");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

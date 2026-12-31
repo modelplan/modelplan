@@ -8,7 +8,7 @@ import AppKit
   public enum Surface: Equatable {
     case glance
     case card
-    case widget(dockedTo: CGRectEdge?)
+    case widget(dockedTo: CGRectEdge?, horizontal: Bool = false)
   }
   struct Request: Equatable {
     let surface: Surface
@@ -110,7 +110,7 @@ import AppKit
     uniforms["uDevice"] = size
     uniforms["uOrigin"] = [0, 0]
     uniforms["uPlateR"] = [Double(request.radius)]
-    if case .widget(let edge?) = request.surface { uniforms["uDock"] = Self.step(to: edge) }
+    if case .widget(let edge?, _) = request.surface { uniforms["uDock"] = Self.step(to: edge) }
     // Compact surfaces have no knob: park it out of reach.
     uniforms["uKnob"] = [-10_000, -10_000, 0, 0]
     let displayCount = request.cells.count + (request.glass == nil ? 0 : 1)
@@ -134,7 +134,11 @@ import AppKit
     for (index, cell) in cells.enumerated() {
       wells += box(cell)
       var ends = 0
-      if case .widget = request.surface { ends = (index == 0 ? 1 : 0) + (index == cells.count - 1 ? 2 : 0) }
+      // Every cell in a horizontal strip touches both the upper and lower edges.
+      if case .widget(_, let horizontal) = request.surface {
+        if horizontal || index == 0 { ends += 1 }
+        if horizontal || index == cells.count - 1 { ends += 2 }
+      }
       profiles += [0, Double(ends), 7, 1]
     }
     uniforms["uNW"] = [Double(profiles.count / 4)]
