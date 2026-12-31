@@ -97,6 +97,17 @@ extension G1SettingsJourneys {
             clock.advance(ms)
             try await g1Wait("the shell of \(suffix) after \(ms) ms") { mount.metal.drawCount > draws }
         }
+        /// The destination changes at the start of the return. A pending draw can still show the button
+        /// before the timer samples the advanced clock. Wait for the whole scale, then draw that frame.
+        func settleKnob() async throws {
+            clock.advance(2_000)
+            try await g1Wait("the resting knob of \(suffix)") {
+                mount.metal.launchDisplay == .normal && mount.metal.launchPrint == 1
+            }
+            let draws = mount.metal.drawCount
+            mount.metal.draw()
+            try await g1Wait("the resting knob drawn in \(suffix)") { mount.metal.drawCount > draws }
+        }
         /// Waits for the page to draw this chart in this finish, and for its own finite motion to end.
         func chart(_ view: String) async throws {
             let state = "document.querySelector('[data-role=te-effort-map]')?.dataset.view === '\(view)' && document.querySelector('[data-role=te-deck]')?.dataset.finish === '\(finish)'"
@@ -166,7 +177,7 @@ extension G1SettingsJourneys {
         // Alerts over the 3D view: the button cannot be pressed there, so the knob is back.
         try await press(alerts)
         try await g1Wait("the knob under Alerts") { !mount.metal.showsLaunchButton }
-        try await advance(2_000)
+        try await settleKnob()
         XCTAssertEqual(mount.metal.launchDisplay, .normal)
         let list = "!!document.querySelector('[data-role=te-reminder-list]') && document.querySelector('[data-role=te-dot] text')?.textContent !== '\(words)'"
         try await g1Wait("the reminders of \(suffix)", seconds: 20) { (try? await web.evaluateJavaScript(list)) as? Bool == true }
@@ -181,7 +192,7 @@ extension G1SettingsJourneys {
         try await press(models)
         try await chart("ladder")
         try await g1Wait("the knob in the flat view") { !mount.metal.showsLaunchButton }
-        try await advance(2_000)
+        try await settleKnob()
         try await g1Wait("the knob of \(suffix)") { mount.input.canUse(knob) && !page.engineBusy }
         XCTAssertTrue(knob.accessibilityPerformDecrement())
         try await g1Wait("the previewed level") { mount.lastFrame?.previewTier != nil }
