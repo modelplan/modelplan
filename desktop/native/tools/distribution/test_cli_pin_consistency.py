@@ -56,6 +56,21 @@ class CLIPinConsistencyTests(SyntheticRepo, unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'differs'):
             module.assert_pin_matches(self.repo)
 
+    def test_repin_ignores_tests_and_upgrade_fixtures_only(self):
+        (self.repo / 'cli/source_test.go').write_text('test\n')
+        fixture = self.repo / 'cli/cmd/modelplan/testdata/upgrade/v0.5.52/state.json'
+        fixture.parent.mkdir(parents=True)
+        fixture.write_text('{}')
+        self.commit()
+        module.assert_pin_matches(self.repo)
+
+        product = self.repo / 'cli/cmd/modelplan/testdata_extra/embedded.json'
+        product.parent.mkdir()
+        product.write_text('{}')
+        self.commit()
+        with self.assertRaisesRegex(ValueError, r'changed paths \(1\):\ncli/cmd/modelplan/testdata_extra/embedded.json'):
+            module.assert_pin_matches(self.repo)
+
     def test_missing_tag_and_invalid_pin_fail_closed(self):
         self.pin.write_text(json.dumps({'version': '0.5.53'}))
         with self.assertRaisesRegex(ValueError, 'tag'):
