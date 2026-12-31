@@ -235,7 +235,8 @@ struct WidgetTableRow: Decodable {
             "card-arrived-reset",
             "strip-run-out", "strip-used-up", "strip-failed", "strip-old", "strip-unread", "strip-refill",
             "a11y-cell", "a11y-cell-states", "a11y-key-and-add",
-            // No scene shows these states yet (#4257).
+            // No shared engine scene shows these states yet (#4195, #4257).
+            "card-prepaid-kept", "card-used-up-two-hours",
             "card-reset-within-a-day", "card-cannot-tell", "card-model-used-up", "card-speed",
         ]
         XCTAssertEqual(Set(try WidgetTableRow.table().map(\.id)).subtracting(pictured), withoutPicture)

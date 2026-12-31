@@ -19,7 +19,7 @@ import (
 )
 
 // lastRelease is the newest release whose state is kept in testdata/upgrade (README.md there).
-const lastRelease = "v0.5.98"
+const lastRelease = "v0.5.101"
 
 func TestUpgradeFixtureMatchesPinnedRelease(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("..", "..", "..", "claude-code", "cli-pin.json"))
@@ -130,7 +130,7 @@ func TestUpgradeReadsStateOfTheLastRelease(t *testing.T) {
 	assertReleasedSettings(t, config, cache)
 	assertReleasedHistory(t, cache)
 	code, out, errOut := consentRun([]string{"consent", "--json"}, "")
-	if code != 0 || !strings.Contains(out, "92b1473c9722eefdbdcdde8a2bec727c") {
+	if code != 0 || !strings.Contains(out, "06f5592d60aa26f0d1f2ffaba447b82d") {
 		t.Errorf("consent --json: %d %s %s", code, out, errOut)
 	}
 }
@@ -138,7 +138,7 @@ func TestUpgradeReadsStateOfTheLastRelease(t *testing.T) {
 func shiftReleaseDates(t *testing.T, days int) func(string) string {
 	t.Helper()
 	// A word boundary after the day would miss the T in timestamps and window keys.
-	date := regexp.MustCompile(`\b2026-12-\d\d`)
+	date := regexp.MustCompile(`\b20\d\d-\d\d-\d\d`)
 	return func(s string) string {
 		return date.ReplaceAllStringFunc(s, func(d string) string {
 			v, err := time.Parse(time.DateOnly, d)
@@ -151,8 +151,8 @@ func shiftReleaseDates(t *testing.T, days int) func(string) string {
 }
 
 func TestUpgradeShiftsDatesAndWindowKeysTogether(t *testing.T) {
-	const state = `{"day":"2026-12-25","resetAt":"2026-12-31T21:34:35Z","key":"window_tight|claude-code||weekly||2026-12-31T21:34:35Z"}`
-	const want = `{"day":"2027-02-23","resetAt":"2027-03-01T21:34:35Z","key":"window_tight|claude-code||weekly||2027-03-01T21:34:35Z"}`
+	const state = `{"day":"2026-12-25","resetAt":"2026-12-31T21:34:35Z","key":"window_tight|claude-code||weekly||2026-12-31T21:34:35Z","next":"2027-01-04T22:54:59Z"}`
+	const want = `{"day":"2027-02-23","resetAt":"2027-03-01T21:34:35Z","key":"window_tight|claude-code||weekly||2027-03-01T21:34:35Z","next":"2027-03-05T22:54:59Z"}`
 	if got := shiftReleaseDates(t, 60)(state); got != want {
 		t.Fatalf("shifted state: %s, want %s", got, want)
 	}
@@ -161,7 +161,7 @@ func TestUpgradeShiftsDatesAndWindowKeysTogether(t *testing.T) {
 // The first readings recorded after the upgrade add to the release's history and change no setting.
 func TestUpgradeKeepsStateOfTheLastReleaseWhenWriting(t *testing.T) {
 	// History has a retention period, so the fixture's dates move to today as a whole.
-	written := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
+	written := time.Date(2026, 12, 31, 5, 48, 20, 0, time.UTC)
 	days := int(time.Since(written).Hours() / 24)
 	config, cache := releasedState(t, shiftReleaseDates(t, days))
 	reset := time.Now().Add(100 * time.Hour).Unix()

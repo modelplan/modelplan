@@ -38,7 +38,7 @@ import ModelPlanWire
         "card-failed-no-action-kept", "card-failed-must-act-kept", "card-failed-must-act-no-reading", "card-overage",
         "card-monthly-only", "card-prepaid", "card-suppressed", "strip-keyboard-focus", "strip-run-out",
         "strip-used-up", "strip-failed", "strip-old", "strip-unread", "strip-label", "a11y-cell", "a11y-cell-states",
-        "card-reset-within-a-day", "card-cannot-tell", "card-model-used-up", "card-speed",
+        "card-reset-within-a-day", "card-cannot-tell", "card-used-up-two-hours", "card-model-used-up", "card-speed", "card-prepaid-kept",
     ]
 
     private static let leftOut: [String: String] = [
@@ -305,7 +305,7 @@ import ModelPlanWire
             let running = Sub(name: "Codex", windows: [.init(.week, left: 34, resetIn: 367_200)], lasting: true,
                               running: 1)
             for (id, sub) in [("card-reset-within-a-day", soon), ("card-cannot-tell", unsure),
-                              ("card-model-used-up", spent), ("card-speed", running)] {
+                              ("card-used-up-two-hours", spent), ("card-model-used-up", spent), ("card-speed", running)] {
                 let scene = try await launch([sub], language: language)
                 let content = try XCTUnwrap(scene.app.composition.dock.cardContent(for: ref(0), at: now))
                 check(id, language, try contains(text(content), id, language), card: try render(content))
@@ -345,6 +345,11 @@ import ModelPlanWire
                 let title = try XCTUnwrap(fields.first { $0.stringValue == heading.value })
                 XCTAssertEqual(title.textColor, style.muted)
                 XCTAssertTrue(fields.contains { $0.stringValue == warning + " · " + age })
+                if age != "10 分钟前读到" && age != "read 10 min ago" {
+                    let words = try parts("card-prepaid-kept", language)
+                    let expected = words[age == "09:20" ? 2 : 1][0]
+                    check("card-prepaid-kept", language, fields.contains { $0.stringValue == expected })
+                }
             }
         }
     }
