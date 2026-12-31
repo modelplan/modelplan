@@ -422,6 +422,29 @@ private actor SettingsSceneEngine: EngineClient {
         }
     }
 
+    /// Where the page lies when it does not fill its window from the lower left corner; nil when it is in place.
+    private func displacement(of frame: TEWindowFrame, in window: NSWindow) -> String? {
+        let room = window.contentRect(forFrameRect: window.frame).size
+        guard abs(frame.frame.minX) > 0.5 || abs(frame.frame.minY) > 0.5 || abs(frame.frame.height - room.height) > 0.5 else { return nil }
+        return "the page lies at \(frame.frame) in a window with room for \(room)"
+    }
+
+    /// A page that finds its height inside a layout pass grows the window there, and AppKit then adds that growth to the
+    /// page once more. `TEWindowFrame` puts this right in the next turn of the main queue. So each layout here is followed
+    /// by such a turn, until three rounds in a row leave the page in place and change nothing. Nothing is moved here: a
+    /// page that the app leaves out of place stays there, and the caller's check stops on it.
+    private func settle(_ frame: TEWindowFrame, in window: NSWindow) async throws {
+        var steady = 0
+        for _ in 0..<100 where steady < 3 {
+            let before = (frame.frame, window.frame)
+            frame.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            try await Task.sleep(for: .milliseconds(10))
+            let unchanged = before == (frame.frame, window.frame)
+            steady = unchanged && displacement(of: frame, in: window) == nil ? steady + 1 : 0
+        }
+    }
+
     /// Opens a section through the app's own entry and writes the whole window, title bar included, at 2x.
     private func picture(_ app: EngineDockMenuApplication, pane: String, key: String, scenes: Scenes,
                          permission: String? = nil, nineSubscriptions: Bool = false, namesTools: Bool = true,
@@ -443,12 +466,9 @@ private actor SettingsSceneEngine: EngineClient {
             frame.setBodyHeight(page.contentHeight, reduceMotion: true)
         }
         try await Task.sleep(for: .milliseconds(100))
-        frame.layoutSubtreeIfNeeded(); frame.layoutSubtreeIfNeeded()
-        window.displayIfNeeded()
+        try await settle(frame, in: window)
         // A picture of a displaced page is not blank when its lower rows are still in sight, so its place is checked too.
-        let room = window.contentRect(forFrameRect: window.frame).size
-        XCTAssertTrue(abs(frame.frame.minX) <= 0.5 && abs(frame.frame.minY) <= 0.5 && abs(frame.frame.height - room.height) <= 0.5,
-                      "\(file): the page lies at \(frame.frame) in a window with room for \(room)")
+        XCTAssertNil(displacement(of: frame, in: window), file)
         let chrome = try XCTUnwrap(frame.superview, file)
         let bounds = chrome.bounds
         let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * 2),
@@ -456,6 +476,7 @@ private actor SettingsSceneEngine: EngineClient {
             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         bitmap.size = bounds.size
         chrome.cacheDisplay(in: bounds, to: bitmap)
+        XCTAssertNil(displacement(of: frame, in: window), "\(file): moved while it was drawn")
         let samples: [NSColor] = (1...9).flatMap { row -> [NSColor] in
             (1...9).compactMap { column -> NSColor? in
                 bitmap.colorAt(x: bitmap.pixelsWide * column / 10, y: bitmap.pixelsHigh * row / 10)
