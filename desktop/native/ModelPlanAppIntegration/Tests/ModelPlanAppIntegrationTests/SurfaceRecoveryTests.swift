@@ -301,8 +301,8 @@ private actor RestartingEngine: EngineClient {
     }
 
     func testHeldTooltipFollowsCountingChangesUntilTheOriginalDeadline() async throws {
-        let r = try await start(try HostPairedProjectionTests.rows(weekly: 43, includeSession: false,
-            weeklyDeadline: "2026-12-02T00:05:00Z"))
+        let r = try await start(try HostPairedProjectionTests.rows(weekly: 43,
+            weeklyDeadline: "2026-12-02T00:05:00Z", includeSession: false))
         let composition = r.app.composition
         let editor = r.app.settingsHost.application.editor
         _ = try await editor.commit(SettingsB21Edit.menuDisplay(.tightest))
@@ -327,6 +327,33 @@ private actor RestartingEngine: EngineClient {
         XCTAssertFalse(composition.holdsReading)
         XCTAssertTrue(shown(r.app).isEmpty)
         XCTAssertFalse(composition.menuPresentation.detail.contains("43%"))
+    }
+
+    func testHeldTooltipRecountsBothAccountsOnEachSettingsChange() async throws {
+        let r = try await start(try HostPairedProjectionTests.rows(weekly: 43, fiveHour: 90, secondWeekly: 72))
+        let composition = r.app.composition
+        let editor = r.app.settingsHost.application.editor
+        _ = try await editor.commit(SettingsB21Edit.menuDisplay(.tightest))
+        _ = try await editor.commit(SettingsB20Edit.percentageMode(.used))
+        await r.engine.lose()
+        XCTAssertTrue(composition.holdsReading)
+        XCTAssertEqual(composition.menuPresentation.title, "57%")
+
+        _ = try await editor.commit(SettingsB20Edit.percentageMode(.remaining))
+        let remaining = composition.menuPresentation
+        XCTAssertEqual(remaining.title, "43%")
+        XCTAssertTrue(remaining.detail.contains("Remaining 43%"), remaining.detail)
+        XCTAssertTrue(remaining.detail.contains("Remaining 72%"), remaining.detail)
+        XCTAssertFalse(remaining.detail.contains("Used"))
+
+        _ = try await editor.commit(SettingsB20Edit.percentageMode(.used))
+        let used = composition.menuPresentation
+        XCTAssertEqual(used.title, "57%")
+        XCTAssertTrue(used.detail.contains("Used 57%"), used.detail)
+        XCTAssertTrue(used.detail.contains("Used 28%"), used.detail)
+        XCTAssertFalse(used.detail.contains("Remaining"))
+        XCTAssertTrue(composition.holdsReading)
+        XCTAssertEqual(states(r.app), [.stale, .stale])
     }
 
     func testExpiredHeldWindowIsWithdrawn() async throws {
