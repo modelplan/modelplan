@@ -64,30 +64,27 @@ final class TrapRepeat57: EngineRowsEntryTests {}
 final class TrapRepeat58: EngineRowsEntryTests {}
 final class TrapRepeat59: EngineRowsEntryTests {}
 
-/// Drops the last reference to an app with an open Settings window on another thread.
-@MainActor final class TrapOffMainTests: XCTestCase {
-    private final class Box: @unchecked Sendable { var value: AnyObject?; init(_ value: AnyObject) { self.value = value } }
-    func testAppReleasedOffMain() async throws {
-        _ = NSApplication.shared
-        let profile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: profile) }
-        let (box, seen) = try await make(profile)
-        print("TRAP retained before the release:", seen.value != nil)
-        await Task.detached { box.value = nil }.value
-        print("TRAP retained after the release:", seen.value != nil)
-        try await Task.sleep(for: .milliseconds(300))
-        print("TRAP retained later:", seen.value != nil)
+final class TrapControlTests: XCTestCase {
+    private final class Held {
+        let died: (Bool) -> Void
+        init(_ died: @escaping (Bool) -> Void) { self.died = died }
+        deinit { died(Thread.isMainThread) }
     }
-    private final class Seen { weak var value: AnyObject?; init(_ value: AnyObject) { self.value = value } }
-    private func make(_ profile: URL) async throws -> (Box, Seen) {
-        let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
-        let app = EngineRowsEntry.make(configuration: .init(executableURL: profile.appendingPathComponent("not-launched"),
-            applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true), settingsStore: store,
-            createsNativePanels: false, activateSettings: {})
-        await app.prepare()
-        await app.settingsHost.present(paneID: "subscriptions", teSubscriptionsAllowed: false)
-        app.settingsHost.suspend()
-        await app.composition.stop()
-        return (Box(app), Seen(app))
+    private final class Box: @unchecked Sendable {
+        var block: (@Sendable () async throws -> Void)?
+        var diedOnMain: Bool?
+    }
+
+    /// The block as XCTest got it before.
+    @MainActor func testWhatATeardownBlockHoldsIsReleasedOnTheMainThread() async throws {
+        let box = Box()
+        func prepare() {
+            let held = Held { box.diedOnMain = $0 }
+            box.block = { @MainActor in await Task.yield(); _ = held }
+        }
+        prepare()
+        XCTAssertNil(box.diedOnMain, "the block holds the object")
+        try await Task.detached { try await box.block?(); box.block = nil }.value
+        XCTAssertEqual(box.diedOnMain, true)
     }
 }

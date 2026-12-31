@@ -94,7 +94,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [offmain, load, noload]
+        variant: [shadow, rename]
     runs-on: macos-15
     timeout-minutes: 60
     env:
@@ -153,20 +153,25 @@ jobs:
       run: |
         defaults write com.apple.dock autohide -bool true
         killall Dock
+    - name: Apply the repair
+      run: |
+        find "$DEVELOPER_DIR/Platforms/MacOSX.platform" -name 'arm64e*-macos.swiftinterface' -path '*XCTest*' -print0 | xargs -0 grep -h -B2 'addTeardownBlock' | sort -u || true
+        tests=desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests
+        cp ".github/trap/$VARIANT.swift.txt" "$tests/MainTeardown.swift"
+        if [ "$VARIANT" = rename ]; then
+          perl -pi -e 's/addTeardownBlock \{ \@MainActor in/tearDownOnMain {/; s/addTeardownBlock \{ \@MainActor \[/tearDownOnMain { [/' "$tests"/*.swift
+          git diff --stat | tail -1
+        fi
     - name: Build
       run: swift build --package-path desktop/native/ModelPlanAppIntegration --scratch-path "$RUNNER_TEMP/app-integration-tests" --jobs 3 --build-tests
     - name: Repeat until the first signal
       shell: bash
       run: |
         mkdir -p "$RUNNER_TEMP/trap"
-        filter='ModelPlanAppIntegrationTests\.TrapRepeat[0-9]+/(testRetryOnRelaunch|testScopeConsent)'
+        filter='ModelPlanAppIntegrationTests\.(MainTeardownTests/|TrapControlTests/|TrapRepeat[0-9]+/(testRetryOnRelaunch|testScopeConsent))'
         max=60
-        case "$VARIANT" in
-          offmain) filter='ModelPlanAppIntegrationTests\.TrapOffMainTests/'; max=1 ;;
-          load) for n in 1 2 3 4 5; do yes > /dev/null & done ;;
-        esac
         for i in $(seq 1 $max); do
-          [ "$SECONDS" -lt 1800 ] || { echo "time used after $((i-1)) runs"; break; }
+          [ "$SECONDS" -lt 2100 ] || { echo "time used after $((i-1)) runs"; break; }
           set +e
           swift test --package-path desktop/native/ModelPlanAppIntegration --scratch-path "$RUNNER_TEMP/app-integration-tests" --skip-build --filter "$filter" > "$RUNNER_TEMP/trap/run.log" 2>&1
           s=$?
@@ -187,7 +192,7 @@ jobs:
             for f in "$RUNNER_TEMP/trap"/*.ips; do [ -f "$f" ] && { echo "== $f"; cat "$f"; }; done
             exit 1
           fi
-          grep TRAP "$RUNNER_TEMP/trap/run.log" || true
+          grep -E "(MainTeardownTests|TrapControlTests).*(passed|failed|error)" "$RUNNER_TEMP/trap/run.log" || true
           [ "$s" = 0 ] || grep -E 'error:|Fatal' "$RUNNER_TEMP/trap/run.log" | head -5
         done
     - uses: actions/upload-artifact@v4
