@@ -145,9 +145,9 @@ export function subscriptionPanel(post: (message: string) => void) {
     const host = state.systemWindowControls === true;
     const heading = (title: string, tip: string) => `<div class="te-sub-heading"><h2>${html(title)}</h2><small>${html(tip)}</small></div>`;
     const definition = (term: string, value: string) => `<div><dt>${term}</dt><dd>${html(value)}</dd></div>`;
-    // #4288: a step that names the updater is shown only beside the row's update button; without an updater there is none.
-    const stepShown = (tool: Tool) => tool.actions.includes('update') ||
-      tool.reasonStep !== words.update && tool.reasonStep !== teFirstRunWords[locale].update;
+    // #4288: name the update button only when the row offers it.
+    const recoveryStep = (tool: Tool) => !tool.actions.includes('update') && tool.reasonStep === words.update
+      ? teFirstRunWords[locale].update : tool.reasonStep;
     const failure = (tool: Tool) => {
       if ((tool.reasonClass || tool.reasonStep) && tool.reasonLabel) return tool.reasonLabel;
       if (tool.reason === 'file_unreadable') return words.fileUnreadable;
@@ -191,7 +191,7 @@ export function subscriptionPanel(post: (message: string) => void) {
       retry: words.shortRetry, key: words.key };
     // The opened row, shared by connected and found rows.
     const opened = (tool: Tool, currentRoute: Route | undefined, primary: Action | undefined) => `<div class="te-sub-disclosure" id="te-sub-${html(tool.id)}">
-      ${!tool.dismissed && tool.status !== 'signed-out' && tool.reasonStep && stepShown(tool) ? `<p class="te-sub-step">${html(tool.reasonStep)}</p>` : ''}<dl>
+      ${!tool.dismissed && tool.status !== 'signed-out' && tool.reasonStep ? `<p class="te-sub-step">${html(recoveryStep(tool))}</p>` : ''}<dl>
       ${definition(words.reads, routeDetails(tool, currentRoute, tool.savedInKeychain))}${definition(words.keeps, words.storage)}
       ${tool.keyUnconfirmed ? definition(words.keyName, words.keyUnconfirmed) : tool.keyRefused ? definition(words.keyName, words.keyRefused) : ''}
       ${definition(words.last, tool.last || words.dash)}

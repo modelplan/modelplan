@@ -252,6 +252,14 @@
     "card-states-reset-on-account-silver-zh-CN.png",
     "card-states-reset-on-account-black-en-US.png",
     "card-states-reset-on-account-black-zh-CN.png",
+    "card-states-date-reset-today-silver-en-US.png",
+    "card-states-date-reset-today-silver-zh-CN.png",
+    "card-states-date-reset-today-black-en-US.png",
+    "card-states-date-reset-today-black-zh-CN.png",
+    "card-states-date-reset-today-badge-silver-en-US.png",
+    "card-states-date-reset-today-badge-silver-zh-CN.png",
+    "card-states-date-reset-today-badge-black-en-US.png",
+    "card-states-date-reset-today-badge-black-zh-CN.png",
     "states.json"
   ],
   "verifier": null

@@ -237,11 +237,23 @@ test('#4288 the step under a cause names the updater only beside its button',()=
   const withUpdater=page({...seen,rows},locale,{selected:rows[0],teCanUpdate:true}).lower;
   assert.ok(withUpdater.includes('<p>'+step+'</p>'),withUpdater);
   assert.match(withUpdater,/data-act="update"/);
-  const without=page({...seen,rows},locale,{selected:rows[0]}).lower;
-  assert.ok(!without.includes(step),without);
-  assert.doesNotMatch(without,/<p[ >]/);
-  assert.match(without,/data-act="subscriptions"/);
-  assert.equal((without.match(/<button/g)??[]).length,1);
+  const update=locale==='en'?'Update ModelPlan':'更新 ModelPlan';
+  const expiredRow={...row,reason:{code,class:cause.class,text:cause.text},nextStep:{action:'update_cli',text:cause.nextStep}};
+  const expired={...rows[0],row:expiredRow,failed:true,stale:false,windows:[],account:undefined};
+  for(const selected of [rows[0],expired]){
+   const without=page({...seen,rows},locale,{selected}).lower;
+   assert.ok(without.includes('<p>'+update+'</p>'),without);
+   assert.ok(!without.includes(teCopy[locale].checkUpdates),without);
+   assert.match(without,/data-act="subscriptions"/);
+   assert.ok(flat(without).endsWith('|'+(locale==='en'?'Subscriptions':'订阅管理')),without);
+   assert.equal((without.match(/<button/g)??[]).length,1);
+  }
+  const tool={id,name:id,plan:'',last:'09:20',location:'',attached:true,status:'failed',routes:['local'],
+   reason:code,reasonLabel:cause.text[locale==='en'?'en':'zh'],reasonStep:step,actions:['dismiss']};
+  const body=subscriptionPanel(()=>{}).render({subscriptionTools:[tool],subscriptionFocus:id},locale).body;
+  assert.ok(body.includes('<p class="te-sub-step">'+update+'</p>'),body);
+  assert.ok(!body.includes(teCopy[locale].checkUpdates),body);
+  assert.doesNotMatch(body,/data-sub-action="update"/);
  }
 });
 

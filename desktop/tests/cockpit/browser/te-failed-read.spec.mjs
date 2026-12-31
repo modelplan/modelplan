@@ -360,11 +360,11 @@ for (const locale of ['en', 'zh-CN']) {
     await expect(lower.locator('h2')).toContainText(reason);
     await expect(lower.locator('h2 small')).toContainText(locale === 'en' ? 'last ok yesterday' : '上次成功 昨天');
     await expect(lower.locator('.te-badge, .te-muted')).toHaveCount(0);
-    // #4288: the step is drawn only when the updater's button stands under it.
+    // #4288: the instruction stays above the only available button.
     for (const theme of ['day', 'night']) for (const teCanUpdate of [true, false]) {
       await receive('appearance', { ...settings, theme, teCanUpdate });
       await expect(deck).toHaveAttribute('data-finish', theme === 'day' ? 'silver' : 'black');
-      await expect(lower.locator('p')).toHaveText(teCanUpdate ? [step] : []);
+      await expect(lower.locator('p')).toHaveText([step]);
       await expect(lower.locator('button')).toHaveCount(1);
       await expect(lower.locator(`[data-act=${teCanUpdate ? 'update' : 'subscriptions'}]`)).toBeVisible();
       await page.evaluate(() => document.fonts.ready);
@@ -411,7 +411,7 @@ for (const locale of ['en', 'zh-CN']) {
     }
   });
 
-  test('#4288 Subscriptions without an updater leaves out the step that names it, ' + locale, async ({ page }) => {
+  test('#4288 Subscriptions without an updater gives the manual update step, ' + locale, async ({ page }) => {
     const kiro = panelTool('kiro', { tool: 'kiro', name: 'Kiro', status: 'failed', reason: 'schema_changed',
       reasonLabel: reason, reasonStep: step, reasonClass: 'nothing_to_do', last: '09:20', actions: ['dismiss'] });
     const checked = causeWords('codex', 'parse_error');
@@ -423,8 +423,8 @@ for (const locale of ['en', 'zh-CN']) {
       await page.locator(`[data-sub-row="${tool.id}"] [data-sub-action=expand]`).click();
       const disclosure = page.locator('.te-sub-disclosure');
       await expect(disclosure.locator('dl > div').first()).toBeVisible();
-      await expect(disclosure.locator('.te-sub-step')).toHaveCount(0);
-      await expect(disclosure).not.toContainText(tool.reasonStep);
+      await expect(disclosure.locator('.te-sub-step')).toHaveText(step);
+      await expect(disclosure).not.toContainText(checked.nextStep[language]);
       await expect(page.locator(`[data-sub-row="${tool.id}"] [data-sub-action=update]`)).toHaveCount(0);
     }
   });
@@ -469,7 +469,7 @@ for (const [id, failure, action] of [
       await expect(lower.locator('button')).toHaveText(action === 'none' ? [] : [
         action === 'refresh' ? 'Retry now' : teCanUpdate ? 'Check for updates' : 'Subscriptions',
       ]);
-      await expect(lower.locator('p')).toHaveText(action === 'update_cli' && !teCanUpdate ? [] : [cause.nextStep.en]);
+      await expect(lower.locator('p')).toHaveText([action === 'update_cli' && !teCanUpdate ? 'Update ModelPlan' : cause.nextStep.en]);
     }
     if (action === 'update_cli') {
       await lower.locator('[data-act=update]').click();

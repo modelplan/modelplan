@@ -900,6 +900,10 @@ extension G1SettingsJourneys {
                 check('lane name in heading', label && heading?.textContent.includes(label.textContent.trim()));
                 check('heading width ' + heading?.scrollWidth + '/' + heading?.clientWidth,
                       heading && heading.scrollWidth <= heading.clientWidth);
+                const keys = document.querySelector('.te-tape-event-controls');
+                check('one line clear of the keys', heading && keys && announced &&
+                      heading.getBoundingClientRect().right <= keys.getBoundingClientRect().left &&
+                      announced.getClientRects().length === 1);
                 check('reset tick (.te-tape-reset)', tape?.querySelector('.te-tape-reset'));
                 check('mark day 30', new Date(Number(mark?.dataset.tapeEvent)).getDate() === 30);
                 const line = tape?.querySelector('.te-tape-now');
@@ -1074,13 +1078,14 @@ extension G1SettingsJourneys {
             case "option-rejected-kept": action = "retry"
             default: action = area.hasSuffix("-no-updater") ? "subscriptions" : "update"
             }
-            // #4288: without an updater the step that names it is not drawn.
-            let stepShown = !area.hasSuffix("-no-updater")
+            let stepShown = true
+            let manualStep = locale == "en-US" ? "Update ModelPlan" : "更新 ModelPlan"
             try await waitDOM("""
                 (() => {
                     const panel = document.querySelector('.te-lower');
                     if (!panel?.querySelector('h2') || !!panel.querySelector('p') !== \(stepShown) || panel.querySelector('.te-badge, .te-muted')) return false;
                     const buttons = panel.querySelectorAll('button');
+                    if ('\(action)' === 'subscriptions' && panel.querySelector('p')?.textContent !== '\(manualStep)') return false;
                     if ('\(action)' === 'retry' && buttons[0]?.textContent !== '\(locale == "en-US" ? "Retry now" : "现在重试")') return false;
                     return '\(action)' ? buttons.length === 1 && buttons[0].dataset.act === '\(action)' : buttons.length === 0;
                 })()
@@ -1091,9 +1096,14 @@ extension G1SettingsJourneys {
             try await press("key-sub-1")
             // The empty-state page also has a heading and a button, so Kiro waits for its own cause.
             let heading = area.hasPrefix("kiro-") ? "h2.te-update-cause" : "h2"
-            let control = area.hasPrefix("unread-retired")
+            var control = area.hasPrefix("unread-retired")
                 ? "!!document.querySelector('.te-lower p') && !document.querySelector('.te-lower [data-act=retry]')"
                 : "!!document.querySelector('[data-primary]')"
+            if area == "kiro-format-no-updater" {
+                let step = locale == "en-US" ? "Update ModelPlan" : "更新 ModelPlan"
+                control += " && document.querySelector('.te-lower p:not(.te-muted)')?.textContent === '\(step)'"
+                control += " && document.querySelectorAll('.te-lower button').length === 1 && !!document.querySelector('.te-lower [data-act=subscriptions]')"
+            }
             try await waitDOM("!!document.querySelector('[data-role=te-screen] \(heading)') && \(control)")
             images.append(try await image("deck-" + area))
         case "unread-saved-key-kept", "unread-saved-key-no-reading", "unread-key-rejected-kimi-kept",
