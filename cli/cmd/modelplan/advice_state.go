@@ -18,6 +18,9 @@ const (
 	adviceStateSaveFailed = "advice_state_save_failed"
 )
 
+// Tests can synchronize withdrawal with the pre-output wait for the advice lock.
+var waitForAdviceSave = (*advise.State).WaitForSave
+
 // saveAdviceState retries only lock contention, once. No filesystem error text,
 // quota values or identifiers enter the diagnostic record or fallback stderr.
 func saveAdviceState(state *advise.State, cache string, now time.Time) {
@@ -42,6 +45,9 @@ func saveAdviceStateUntil(state *advise.State, cache string, now, deadline time.
 // Never hold the consent lock through a wait for the advice lock. If another
 // writer took it after the output check, wait outside Publish and fence again.
 func saveJSONAdviceState(state *advise.State, cache string, now time.Time, fence consent.Fence) {
+	if !state.NeedsSave() {
+		return
+	}
 	save := func() error {
 		return consent.Publish(fence, func() error {
 			return state.SaveWithLockWait(cache, now, 0)

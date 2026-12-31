@@ -359,6 +359,7 @@ async function sweeps({ trains, publishers = [], count = 4, ends = {}, before = 
   for (let n = 1; n <= count; n++) {
     before(n);
     await startPublisher({ gh: {
+      runJobs: async () => [],
       all: async (path) => {
         if (path === "/actions/workflows/train.yml/runs?branch=main") return trains;
         if (path === "/actions/workflows/train-ok.yml/runs?branch=main") return [...listed];
@@ -389,6 +390,51 @@ for (const [what, result, conclusion] of [["green", "success", "success"], ["red
     assert.deepEqual(await sweeps({ trains: [train], publishers: [older] }), [startOf(train)]);
   });
 }
+test("#4149: the sweep releases only a still queued first-attempt headless owner job after ten minutes", async () => {
+  const active = run(A, "in_progress");
+  const job = { id: 91, name: "train-native-headless / native-headless (macos-latest)", run_id: active.id,
+    run_attempt: 1, head_sha: A, labels: ["self-hosted", "modelplan-mac-nongui"], status: "queued" };
+  const shared = { ...job, id: 92, name: "hosted-mac-checks-v2", labels: ["macos-15"], runner_name: "GitHub Actions 1" };
+  const finished = [
+    { ...shared, status: "completed", conclusion: "success" },
+    { ...shared, id: 95, name: "hosted-mac-evidence-v3", status: "completed", conclusion: "success" },
+    { ...shared, id: 96, name: "train-native / native-hosted-gui (macos-15)", status: "completed", conclusion: "success" },
+    { ...shared, id: 93, name: "fallback", status: "completed", conclusion: "skipped" },
+    { ...shared, id: 94, name: "report", status: "completed", conclusion: "neutral" },
+  ];
+  const sweep = async (minutes, over = {}, { fresh = active, extra = finished, started = false, next = 1 } = {}) => {
+    const posts = [];
+    let reads = 0;
+    const waiting = { ...job, created_at: new Date(now - minutes * 60_000).toISOString(), ...over };
+    const gh = {
+      all: async () => [active],
+      runJobs: async () => [++reads > 1 && started ? { ...waiting, status: "in_progress" } : waiting, ...extra],
+      get: async () => posts.length ? { ...active, run_attempt: next, status: "completed", conclusion: "cancelled" } : fresh,
+      post: async (path) => posts.push(path),
+    };
+    await startPublisher({ gh, now: () => now });
+    return posts;
+  };
+  assert.deepEqual(await sweep(9), []);
+  assert.deepEqual(await sweep(10), ["/actions/runs/1/cancel", "/actions/runs/1/rerun-failed-jobs"]);
+  assert.deepEqual(await sweep(11), ["/actions/runs/1/cancel", "/actions/runs/1/rerun-failed-jobs"]);
+  const instead = (over) => [{ ...finished[0], ...over }, ...finished.slice(1)];
+  assert.deepEqual(await sweep(30, {}, { extra: instead({ status: "in_progress", conclusion: null, started_at: new Date(now - 30 * 60_000).toISOString() }) }), []);
+  assert.deepEqual(await sweep(11, {}, { extra: instead({ status: "queued", conclusion: null }) }), []);
+  assert.deepEqual(await sweep(11, {}, { extra: instead({ conclusion: "failure", steps: [{ name: "Tests", conclusion: "failure" }] }) }), []);
+  for (const name of [shared.name, "hosted-mac-evidence-v3", "train-native / native-hosted-gui (macos-15)"]) {
+    assert.deepEqual(await sweep(11, {}, { extra: finished.filter((j) => j.name !== name) }), [], name + " is not listed yet");
+    assert.deepEqual(await sweep(11, {}, { extra: finished.map((j) => j.name === name ? { ...j, conclusion: "skipped" } : j) }), [], name + " was skipped");
+  }
+  assert.deepEqual(await sweep(11, { status: "in_progress", runner_name: "owner" }), []);
+  assert.deepEqual(await sweep(11, { labels: ["macos-latest"] }), []);
+  assert.deepEqual(await sweep(11, {}, { fresh: { ...active, run_attempt: 2 } }), []);
+  assert.deepEqual(await sweep(11, {}, { fresh: { ...active, path: ".github/workflows/desktop.yml" } }), []);
+  assert.deepEqual(await sweep(11, {}, { started: true }), []);
+  assert.deepEqual(await sweep(11, {}, { next: 2 }), ["/actions/runs/1/cancel"]);
+  assert.deepEqual(await sweep(11, {}, { extra: [...finished, { ...job, id: 97, status: "in_progress", runner_name: "owner" }] }), []);
+});
+
 test("#2756: a rerun of failed jobs starts the publisher again, for the new attempt", (t) => {
   const { jobs } = workflow("train.yml");
   const behind = (id, seen = new Set()) => { for (const k of [jobs[id].needs ?? []].flat()) if (!seen.has(k)) { seen.add(k); behind(k, seen); } return seen; };
@@ -526,10 +572,10 @@ function starts({ event_name = "workflow_run", schedule, workflow_run = mergeEve
   return expression(workflow("train-cadence.yml").jobs.dispatch.if, { github, vars });
 }
 
-test("#2804: a ci run of a push to main, the three-hour schedule and a manual start run the one job", () => {
+test("#2955: a ci run of a push to main, the hourly schedule and a manual start run the one job", () => {
   const { on, jobs, permissions, concurrency } = workflow("train-cadence.yml");
   assert.deepEqual(Object.keys(on), ["schedule", "workflow_run", "workflow_dispatch"]);
-  assert.deepEqual(on.schedule, [{ cron: "17 */3 * * *" }]);
+  assert.deepEqual(on.schedule, [{ cron: "17 * * * *" }]);
   assert.deepEqual(on.workflow_run, { workflows: ["ci"], types: ["completed"], branches: ["main"] });
   assert.equal(workflow("ci.yml").name, "ci");
   assert.deepEqual(Object.keys(jobs), ["dispatch"]);
@@ -542,7 +588,8 @@ test("#2804: a ci run of a push to main, the three-hour schedule and a manual st
   assert.equal(starts(), true);
   // #3336: the push run repeats no job of the merge group, so it ends as skipped.
   assert.equal(starts({ workflow_run: mergeEvent({ conclusion: "skipped" }) }), true);
-  assert.equal(starts({ event_name: "schedule", schedule: "17 */3 * * *" }), true);
+  assert.equal(starts({ event_name: "schedule", schedule: "17 * * * *" }), true);
+  assert.equal(starts({ event_name: "schedule", schedule: "17 */3 * * *" }), false);
   assert.equal(starts({ event_name: "workflow_dispatch" }), true);
 });
 

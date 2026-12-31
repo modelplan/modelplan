@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { assertChartOrder } from '../chart-order.mjs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
+import { edgeClock, teEdgeFixture } from '../te-edge-fixture.mjs';
 
 const now = new Date('2026-11-04T12:30:00Z');
 const start = '2026-11-04T10:01:00Z', last = '2026-11-04T12:25:00Z';
@@ -784,6 +785,78 @@ const box = locator => locator.evaluate(node => {
   return { x, y, width, height };
 });
 const scrolled = list => list.evaluate(node => node.scrollTop);
+
+for (const locale of ['en', 'zh-CN']) {
+  test(`#3295 Where and Usage open one destination and restore the row in ${locale}`, async ({ page }) => {
+    const data = manySessions(8);
+    const today = data.history.usage.today;
+    today.bindings = [];
+    today.subscriptionProjects = [{ subscriptionRef: data.subscriptions[0].subscriptionRef, sessionCount: 8, projects: [], otherProjects: 0,
+      models: [{ model: 'model-a', effort: 'medium', lastObservedAt: last, tokens: 10000 }] }];
+    const { receive, sessions } = await openWhere(page, data);
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    const title = page.locator('.te-screen-title b'), back = page.locator('[data-back]');
+    const model = page.locator('[data-role=te-model-key][aria-pressed=true]');
+    const rows = sessions.getByRole('row');
+    const original = await title.innerText();
+    await expect(rows.first().locator('.te-where-tool .te-lead-mark')).toBeVisible();
+    await expect(rows.first().getByRole('link')).toHaveAccessibleName(locale === 'en' ? 'Codex · Where' : 'Codex · 去向');
+    await expect(rows.first().locator('.te-where-model .te-lead-mark')).toHaveCount(0);
+    for (const [key, index] of [['Home', 0], ['PageDown', 4], ['ArrowDown', 5], ['PageUp', 1], ['End', 7], ['ArrowUp', 6]]) {
+      await page.keyboard.press(key);
+      await expect(rows.nth(index)).toBeFocused();
+    }
+    expect(await scrolled(sessions)).toBeGreaterThan(0);
+    await page.keyboard.press('Enter');
+    await expect(title).toContainText('Codex');
+    await expect(rows.first().locator('.te-where-model .te-lead-mark')).toBeVisible();
+    await expect(rows.first().getByRole('link')).toHaveAccessibleName(locale === 'en' ? 'Alpha · Models' : 'Alpha · 模型');
+    await expect(rows.first().locator('.te-where-tool .te-lead-mark')).toHaveCount(0);
+    await rows.first().click();
+    await expect(page.locator('[data-act=page3]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(model).toHaveAttribute('title', 'Alpha');
+    await back.click();
+    await expect(rows.first()).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(model).toHaveAttribute('title', 'Alpha');
+    await page.keyboard.press('Escape');
+    await expect(rows.first()).toBeFocused();
+    await page.keyboard.press('0');
+    await page.keyboard.press('End');
+    const end = await scrolled(sessions);
+    await rows.last().click();
+    await back.click();
+    await expect(title).toHaveText(original);
+    await expect(rows.last()).toBeFocused();
+    expect(await scrolled(sessions)).toBe(end);
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Escape');
+    expect(await scrolled(sessions)).toBe(end);
+    await expect(rows.last()).toBeFocused();
+
+    await page.keyboard.press('Meta+2');
+    const usage = page.locator('.te-usage-row[data-lead]');
+    const codex = usage.filter({ hasText: 'Codex' });
+    await expect(codex.getByRole('link')).toHaveAccessibleName(locale === 'en' ? 'Codex · Usage' : 'Codex · 用量');
+    await codex.click();
+    await expect(title).toContainText('Codex');
+    await expect(usage.first().locator('.te-lead-mark')).toBeVisible();
+    await usage.first().click();
+    await expect(model).toHaveAttribute('title', 'Alpha');
+    await back.click();
+    await expect(usage.first()).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('[data-act=page3]')).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('0');
+    await page.keyboard.press('Home');
+    await expect(codex).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(title).toContainText('Codex');
+    await page.keyboard.press('Escape');
+    await expect(codex).toBeFocused();
+  });
+}
 // A row is reachable when it is drawn whole inside the list's window.
 async function expectInList(list, row) {
   await expect.poll(async () => {
@@ -793,17 +866,24 @@ async function expectInList(list, row) {
 }
 
 for (const [locale, count] of [['en', 5], ['en', 8], ['zh-CN', 5], ['zh-CN', 8]]) {
-  test(`#2044: ${count} Where sessions in ${locale} keep the header, show the visible range and reach every row`, async ({ page }) => {
+  test(`#2044: ${count} Where sessions in ${locale} keep the header, show the visible range and reach every row`, async ({ page }, info) => {
     const { receive, sessions } = await openWhere(page, manySessions(count));
-    expect(await receive('appearance', { ...appearance, locale })).toBe(true);
+    const theme = locale === 'en' ? 'day' : 'night';
+    expect(await receive('appearance', { ...appearance, locale, theme })).toBe(true);
     // The Deck's opening scale must be over before anything is measured.
     await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(a => a.finished)));
     const rows = sessions.getByRole('row');
     const header = page.locator('.te-where-labels'), more = page.locator('[data-role=te-where-position]');
+    const rail = page.locator('[data-role=te-where-rail]');
     for (const range of ['today', '7d', '30d']) {
       expect(await receive('shell', { ...shell, range })).toBe(true);
       await expect(rows).toHaveCount(count);
       await expect(more).toHaveText(`1–4 / ${count}`);
+      await expect(rail.locator('i')).toHaveCount(count);
+      await expect(rail.locator('i[data-visible]')).toHaveCount(4);
+      await expect(rail).toHaveCSS('width', '3px');
+      await rail.hover();
+      await expect(rail).toHaveCSS('width', '5px');
       await expect(more).toBeInViewport();
       expect(await scrolled(sessions)).toBe(0);
       const top = await box(page.locator('[data-role=te-screen] .te-top'));
@@ -819,6 +899,14 @@ for (const [locale, count] of [['en', 5], ['en', 8], ['zh-CN', 5], ['zh-CN', 8]]
       expect(await box(header)).toEqual(headerBox);
       expect(await page.locator('[data-role=te-screen] .te-top').evaluate(node => node.scrollTop)).toBe(0);
       await expect(more).toHaveText(`${count - 3}–${count} / ${count}`);
+      await expect(rail.locator('i').first()).not.toHaveAttribute('data-visible');
+      await expect(rail.locator('i').last()).toHaveAttribute('data-visible');
+      if (count === 8 && range === 'today') {
+        const state = locale === 'en' ? '3296-sessions-silver-end' : '3296-sessions-black-end';
+        const path = info.outputPath(state + '.png');
+        await page.locator('[data-role=te-deck]').screenshot({ animations: 'disabled', path });
+        await info.attach(state, { path, contentType: 'image/png' });
+      }
       await page.mouse.wheel(0, -2000);
       await expectInList(sessions, rows.first());
 
@@ -827,7 +915,8 @@ for (const [locale, count] of [['en', 5], ['en', 8], ['zh-CN', 5], ['zh-CN', 8]]
       await page.keyboard.press('Home');
       await expectInList(sessions, rows.first());
       await page.keyboard.press('PageDown');
-      await expectInList(sessions, rows.nth(Math.min(count - 1, 7)));
+      await expect(rows.nth(4)).toBeFocused();
+      await expectInList(sessions, rows.nth(4));
       await page.keyboard.press('PageUp');
       await expectInList(sessions, rows.first());
     }
@@ -840,7 +929,8 @@ test('#2044: a focused Where list scrolls by arrows, keeps its place across repa
   const rows = sessions.getByRole('row');
   await sessions.focus();
   await page.keyboard.press('ArrowDown');
-  await expect.poll(() => scrolled(sessions)).toBe(48);
+  await expect(rows.first()).toBeFocused();
+  await expect.poll(() => scrolled(sessions)).toBe(0);
   // Arrows belong to the focused list: the deck does not select a subscription.
   await expect(page.getByRole('button', { name: 'All', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.keyboard.press('ArrowUp');
@@ -852,7 +942,7 @@ test('#2044: a focused Where list scrolls by arrows, keeps its place across repa
   expect(await receive('display', { data })).toBe(true);
   await expect(rows.last()).toContainText('Renamed work');
   expect(await scrolled(sessions)).toBe(offset);
-  await expect(sessions).toBeFocused();
+  await expect(rows.last()).toBeFocused();
   expect(await receive('shell', { ...shell, range: '7d' })).toBe(true);
   await expect.poll(() => scrolled(sessions)).toBe(0);
 });
@@ -894,6 +984,7 @@ test('#2044: four Where sessions show no count, and an unlisted-session notice s
   await expect(sessions.getByRole('row')).toHaveCount(4);
   await expect(more).toHaveCount(0);
   await expect(page.locator('[data-role=te-where-position]')).toHaveCount(0);
+  await expect(page.locator('[data-role=te-where-rail]')).toHaveCount(0);
   await expect(sessions).not.toHaveAttribute('tabindex', '0');
   const today = data.history.usage.today;
   today.otherSessions = { ...other, count: 3, tokens: tokens(12_000) };
@@ -901,6 +992,80 @@ test('#2044: four Where sessions show no count, and an unlisted-session notice s
   await expect(more).toHaveText('More not listed');
   await expect(more).toBeInViewport();
   expect(await sessions.evaluate(node => node.scrollHeight - node.clientHeight)).toBe(0);
+});
+
+function withUnassignedSessions(data, sources) {
+  const today = data.history.usage.today;
+  const entries = today.sessions.slice(-sources.length);
+  today.bindings = sources.map((source, index) => {
+    const session = entries[index];
+    Object.assign(session, { source, subscriptionRef: null });
+    return { source, state: 'unbound', subscriptionRef: null, sessions: 1,
+      reason: 'signed_out_at_read', pricedTokens: 0, tokens: session.tokens, costUsd: null };
+  });
+  return data;
+}
+
+test('Where names unassigned tools in both languages', async ({ page }) => {
+  const data = manySessions(4);
+  const [claude, codex] = usageData().history.usage.today.sessions;
+  withUnassignedSessions(data, [codex.source, claude.source, 'claude-code', 'Unknown CLI']);
+  const { receive, sessions } = await openWhere(page, data);
+  for (const locale of ['en', 'zh-CN']) {
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    await expect(sessions.locator('.te-where-tool')).toHaveText(['Codex', 'Claude Code', 'Claude Code', 'Unknown CLI']);
+  }
+});
+
+test('Where capture keeps all four tool names whole and clear of the status column', async ({ page }) => {
+  const { receive, sessions } = await openWhere(page, teEdgeFixture('where-unassigned'), new Date(edgeClock));
+  const rows = sessions.getByRole('row');
+  for (const theme of ['day', 'night']) {
+    for (const locale of ['en', 'zh-CN']) {
+      expect(await receive('appearance', { ...appearance, theme, locale, reduceMotion: true })).toBe(true);
+      await expect(rows.locator('.te-where-tool')).toHaveText(['Codex', 'Claude Code', 'GitHub Copilot', 'local-cli']);
+      await page.evaluate(() => document.fonts.ready.then(() => true));
+      const measurements = await rows.evaluateAll(nodes => nodes.map(row => {
+        const title = row.querySelector('b');
+        const tool = row.querySelector('.te-where-tool');
+        const text = document.createRange();
+        text.selectNodeContents(tool.querySelector('.te-name'));
+        const bounds = text.getBoundingClientRect();
+        return {
+          mark: !!row.querySelector('.te-vendor'),
+          titleLeft: title.getBoundingClientRect().left,
+          toolLeft: bounds.left,
+          lines: text.getClientRects().length,
+          fits: bounds.right <= tool.getBoundingClientRect().right && tool.scrollWidth <= tool.clientWidth,
+          clear: bounds.right < row.querySelector('.te-where-status').getBoundingClientRect().left,
+        };
+      }));
+      expect(measurements.map(row => row.mark)).toEqual([true, false, false, false]);
+      for (const row of measurements) {
+        expect(row.titleLeft).toBe(measurements[0].titleLeft);
+        expect(row.toolLeft).toBe(row.titleLeft);
+        expect(row.lines).toBe(1);
+        expect(row.fits).toBe(true);
+        expect(row.clear).toBe(true);
+      }
+    }
+  }
+});
+
+test('Where aligns rows without a vendor mark', async ({ page }) => {
+  const data = manySessions(2);
+  withUnassignedSessions(data, [data.history.usage.today.sessions[1].source]);
+  const { receive, sessions } = await openWhere(page, data);
+  const headers = sessions.getByRole('rowheader');
+  for (const theme of ['day', 'night']) {
+    expect(await receive('appearance', { ...appearance, theme, reduceMotion: true })).toBe(true);
+    await expect(headers.first().locator('.te-vendor')).toHaveCount(1);
+    await expect(headers.last().locator('.te-vendor')).toHaveCount(0);
+    const edges = await headers.evaluateAll(nodes => nodes.map(header =>
+      Array.from(header.querySelectorAll('.te-name'), text => text.getBoundingClientRect().left)));
+    expect(edges[0]).toHaveLength(2);
+    expect(edges[1]).toEqual(edges[0]);
+  }
 });
 
 // #3293: the unconfirmed heading takes a row's height, so three sessions and the heading fill the list.
@@ -978,6 +1143,24 @@ test('#2044: unassigned sessions count towards the visible range and can be reac
   await expect(page.locator('[data-role=te-where-account]')).toContainText('3 sessions without an account');
   await page.keyboard.press('End');
   await expectInList(sessions, rows.last());
+  await expect(rows.last()).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-back]')).toHaveCount(0);
+});
+
+test('#3295: an unconfirmed session in a scoped Where opens nothing', async ({ page }) => {
+  const data = manySessions(2);
+  const { sessions: listed } = data.history.usage.today;
+  listed[1].subscriptionRef = null;
+  const { sessions } = await openWhere(page, data);
+  await page.keyboard.press('1');
+  const rows = sessions.getByRole('row');
+  await expect(rows.first().locator('.te-where-model .te-lead-mark')).toBeVisible();
+  for (const row of await rows.all()) {
+    const id = await row.getAttribute('data-session');
+    if (id) await expect(row.locator('.te-lead-mark')).toHaveCount(0);
+  }
+  await expect(sessions.locator(`[data-lead="${listed[1].sessionRef}"]`)).toHaveCount(0);
 });
 
 for (const how of ['number key', 'subscription key']) {
@@ -1103,11 +1286,17 @@ test('#2118 unpublished models keep their names and tokens on Where and Usage', 
     const row = where.getByRole('row').filter({ hasText: name });
     await expect(row).toContainText(count);
     await expect(row.locator('.star')).toHaveCount(0);
+    await expect(row).not.toHaveAttribute('data-lead');
+    await expect(row).toHaveAccessibleName(/Read only$/);
+    await expect(row.getByRole('button')).toHaveCount(0);
+    await expect(row.getByRole('link')).toHaveCount(0);
   }
   await expect(where.getByText('unknown', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Usage', exact: true }).click();
   const usage = page.locator('[data-role=te-usage-rows]').getByRole('row').filter({ hasText: 'Aurora' });
   await expect(usage.getByTitle('Aurora · Unlisted', { exact: true })).toHaveText('Aurora');
+  await expect(usage).not.toHaveAttribute('data-lead');
+  await expect(usage).toHaveAccessibleName(/Read only$/);
   await expect(usage.locator('.te-unlisted')).toHaveText('· Unlisted');
   await expect(usage).toContainText('3K');
   await expect(usage.locator('.star')).toHaveCount(0);

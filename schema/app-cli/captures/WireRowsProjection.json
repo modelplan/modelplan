@@ -123,6 +123,7 @@
       "state": "off",
       "reason": {
         "code": "ok",
+        "class": "reading",
         "text": {
           "en": "synthetic",
           "zh": "synthetic"
@@ -211,7 +212,17 @@
           "freshUntil": "2026-10-29T12:00:00.123456789Z",
           "lastFailure": {
             "code": "ok",
-            "at": "2026-10-29T12:00:00.123456789Z"
+            "at": "2026-10-29T12:00:00.123456789Z",
+            "class": "reading",
+            "text": {
+              "en": "synthetic",
+              "zh": "synthetic"
+            },
+            "action": "open_settings_consent",
+            "nextStep": {
+              "en": "synthetic",
+              "zh": "synthetic"
+            }
           },
           "windows": [
             {
@@ -304,6 +315,7 @@
         "state": "off",
         "reason": {
           "code": "ok",
+          "class": "reading",
           "text": {
             "en": "synthetic",
             "zh": "synthetic"
@@ -384,6 +396,7 @@
     "state": "ok",
     "reason": {
       "code": "ok",
+      "class": "reading",
       "text": {
         "en": "synthetic",
         "zh": "synthetic"

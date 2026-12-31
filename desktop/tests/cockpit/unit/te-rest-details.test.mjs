@@ -9,6 +9,7 @@ const { lockedKeyReason } = await import('../../../cockpit/.tmp/compiled/src/ski
 const source = path => readFileSync(new URL('../../../' + path, import.meta.url), 'utf8');
 const css = source('official-visuals/te/deck.css');
 const screen = source('cockpit/src/skins/te/screen.ts');
+const wipe = source('cockpit/src/skins/te/page-wipe.ts');
 const tour = source('cockpit/src/skins/te/tour.ts');
 
 test('#2233: the activity lamp uses the signed asymmetric B cycle', () => {
@@ -19,7 +20,7 @@ test('#2233: the activity lamp uses the signed asymmetric B cycle', () => {
 test('#2233: disabled tier keys explain their absence in both languages', () => {
   const button = { disabled: true, dataset: { role: 'te-detent-key' } };
   assert.equal(lockedKeyReason({ appearance: { locale: 'en' } }, button), 'This model has no such tier');
-  assert.equal(lockedKeyReason({ appearance: { locale: 'zh-CN' } }, button), '这个型号没有这一档');
+  assert.equal(lockedKeyReason({ appearance: { locale: 'zh-CN' } }, button), '这个模型没有这一档');
   assert.equal(lockedKeyReason({ appearance: { locale: 'en' } }, { ...button, disabled: false }), '');
 });
 
@@ -30,7 +31,7 @@ test('#2233: web subscription, model and function keys use the signed press timi
 });
 
 test('#2233: both sides of the local page wipe share the signed local timing', () => {
-  assert.equal((screen.match(/duration: teParams\.tok26\.wipe\.local/g) ?? []).length, 2);
+  assert.equal((wipe.match(/duration: teParams\.tok26\.wipe\.local/g) ?? []).length, 2);
 });
 
 test('#2233: the last tour step omits the Skip control', () => {

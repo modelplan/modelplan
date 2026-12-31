@@ -33,6 +33,19 @@ function pointerAngle(page) {
   });
 }
 
+async function expectSpeedMarker(page, locale, tier) {
+  const mark = page.locator('[data-role=comparison-now]').last();
+  await expect(mark).toHaveText((locale === 'en' ? 'now ' : '当前 ') + tier);
+  const bounds = await mark.evaluate(node => {
+    const label = node.getBoundingClientRect();
+    const column = node.parentElement.getBoundingClientRect();
+    const screen = node.closest('.te-screen').getBoundingClientRect();
+    return { left: label.left - column.left, right: label.right - Math.min(column.right, screen.right) };
+  });
+  expect(bounds.left).toBeGreaterThanOrEqual(-0.5);
+  expect(bounds.right).toBeLessThanOrEqual(0.5);
+}
+
 for (const locale of ['en', 'zh-CN']) {
   test(`#2936: an unmarked tier at rest and previewing H, ${locale}`, async ({ page }, testInfo) => {
     await openKnob(page, ['low', 'medium', 'high', 'xhigh', 'extra'], locale);
@@ -50,7 +63,21 @@ for (const locale of ['en', 'zh-CN']) {
     await expect(page.locator('.te-dial-lamp.preview')).toHaveAttribute('data-level', 'H');
     await page.mouse.move(0, 0);
     await capture('preview-h', 0);
+
+    await expectSpeedMarker(page, locale, 'EXTR');
+    await expect(page.locator('[data-role=te-effort-map] [data-level=extra] circle.current')).toBeVisible();
+    await expect(page.locator('[data-role=te-model-key][aria-pressed=true]')).toHaveAccessibleName(/EXTR/);
   });
+
+  for (const tier of ['XH', 'MAX']) {
+    test(`#3581: the last speed cell keeps the full ${tier} marker, ${locale}`, async ({ page }) => {
+      const efforts = ['low', 'medium', 'high', 'xhigh'];
+      if (tier === 'MAX') efforts.push('max');
+      await openKnob(page, efforts, locale);
+      await page.locator('[data-act="effort:high"]').click();
+      await expectSpeedMarker(page, locale, tier);
+    });
+  }
 }
 
 for (const neighbour of ['XH', 'MAX']) {

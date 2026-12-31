@@ -21,6 +21,7 @@
         "state": "needs_action",
         "reason": {
           "code": "tool_not_found",
+          "class": "not_applicable",
           "text": {
             "en": "The allowed tool is not detected",
             "zh": "未检测到已授权的工具"

@@ -1,6 +1,8 @@
 package speed
 
 import (
+	"github.com/modelplan/modelplan/cli/internal/toolid"
+	"slices"
 	"sort"
 	"time"
 
@@ -334,7 +336,13 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 		source, session string
 		epoch           GrantEpoch
 	}
-	retained := map[responseKey]time.Time{}
+	type scope struct {
+		end          time.Time // responses up to then are the session's account's
+		subscription string    // the recorded account
+		ref          string    // the account as this view may name it
+		reason       BindingReason
+	}
+	retained := map[responseKey]scope{}
 	accounted := v.accountedSources()
 	through := day(v.Now)
 	slots := usageSlots{size: 24}
@@ -361,14 +369,14 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 		if accounted[s.Source] && s.SubscriptionRef != "" {
 			responseEnd = s.attributedResponseEnd(v.Now)
 		}
-		retained[responseKey{s.Source, s.Key, bindingDayEpoch(s.GrantEpoch)}] = responseEnd
 		ref := s.SubscriptionRef
 		if admitted != nil && ref != "" && !admitted(ref) {
 			ref = ""
 		}
+		retained[responseKey{s.Source, s.Key, bindingDayEpoch(s.GrantEpoch)}] = scope{responseEnd, s.SubscriptionRef, ref, s.SessionBindingReason()}
 		projectRef, projectLabel, kind := s.Project()
 		row := UsageRow{Ref: s.Ref, Source: s.Source, Sources: []string{s.Source}, ProjectRef: refOrNil(projectRef), ProjectKind: kind,
-			SubscriptionRef: refOrNil(s.SubscriptionRef), SubscriptionRefs: []string{}, FirstAt: s.FirstAt, LastAt: s.LastAt, Sessions: 1, Running: running[s.Ref]}
+			SubscriptionRef: refOrNil(ref), SubscriptionRefs: []string{}, FirstAt: s.FirstAt, LastAt: s.LastAt, Sessions: 1, Running: running[s.Ref]}
 		row.Tokens.Complete = true
 		var c configSums
 		var last string
@@ -435,8 +443,8 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 			t := s.Title
 			row.Title = &t
 		}
-		if s.SubscriptionRef != "" {
-			row.SubscriptionRefs = []string{s.SubscriptionRef}
+		if ref != "" {
+			row.SubscriptionRefs = []string{ref}
 		}
 		row.Cost = v.sessionCostThrough(s, from, responseEnd, p)
 		// An unavailable account's history remains visible without assigning it to a current account.
@@ -530,22 +538,27 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 		if admitted != nil {
 			tokens, _ := d.CompleteTotal()
 			at, _ := time.ParseInLocation(time.DateOnly, r.Day, time.Local)
-			w.addUnboundModel(r.Source, r.Model, at, tokens)
+			w.UnboundModels = addModel(w.UnboundModels, r.Source, r.Model, at, tokens, false)
 		}
 	}
 	// The response ledger is authoritative for sources with accounting rows, even
 	// before a turn has completed or after its session record has been pruned.
-	ordinary := map[string]UsageBinding{}
+	ordinary := map[[3]string]UsageBinding{}
 	for session, responses := range v.Ledger.UsageSessions {
 		for _, r := range responses {
 			date := day(r.At)
-			end, hasSession := retained[responseKey{r.Source, session, bindingDayEpoch(r.GrantEpoch)}]
+			owner, hasSession := retained[responseKey{r.Source, session, bindingDayEpoch(r.GrantEpoch)}]
+			covered := hasSession && r.covered(owner.end, v.Now, owner.subscription)
 			if !accounted[r.Source] || date < from || date > through || r.At.After(v.Now) ||
-				(hasSession && !r.At.After(end)) || reviewResponse(r, hasSession) {
+				covered && !r.agent || reviewResponse(r, hasSession) {
 				continue
 			}
-			b := ordinary[r.Source]
-			b.Source, b.Tokens.Complete = r.Source, true
+			key := [3]string{r.Source}
+			if covered { // a subagent's: no session row holds it, its session's account does
+				key[1], key[2] = owner.ref, string(owner.reason)
+			}
+			b := ordinary[key]
+			b.Source, b.SubscriptionRef, b.Reason, b.Tokens.Complete = r.Source, key[1], BindingReason(key[2]), true
 			b.Tokens.addResponse(r.Buckets)
 			slots.response(&b.Slots, r)
 			var usd float64
@@ -554,9 +567,14 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 				usd, priced = requestAt(p, r.Source, r.Model, r.Tier, r.At, r.Buckets)
 			}
 			b.Cost.add(usd, r.Buckets.Sum(), priced)
-			ordinary[r.Source] = b
-			if admitted != nil {
-				w.addUnboundModel(r.Source, r.Model, r.At, r.Buckets.Sum())
+			ordinary[key] = b
+			if admitted == nil {
+				continue
+			}
+			if covered && owner.ref != "" {
+				models[owner.ref] = addModel(models[owner.ref], r.Source, r.Model, r.At, r.Buckets.Sum(), r.agent)
+			} else if !covered || owner.subscription == "" {
+				w.UnboundModels = addModel(w.UnboundModels, r.Source, r.Model, r.At, r.Buckets.Sum(), r.agent)
 			}
 		}
 	}
@@ -568,15 +586,16 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 	w.Review = v.reviewRuns(from, p, slots, &reviewSlots)
 	if w.Review.Tokens.Total > 0 {
 		// Background reviews contribute usage without an attributable session.
-		b := ordinary["codex"]
+		review := [3]string{toolid.Codex}
+		b := ordinary[review]
 		b.Source, b.Tokens.Complete = "codex", true
 		b.Tokens.merge(w.Review.Tokens)
 		mergeSlots(&b.Slots, reviewSlots)
 		b.Cost.merge(w.Review.Cost)
-		ordinary["codex"] = b
+		ordinary[review] = b
 	}
 	for _, b := range ordinary {
-		if i, ok := bindings[[3]string{b.Source, "", ""}]; ok {
+		if i, ok := bindings[[3]string{b.Source, b.SubscriptionRef, string(b.Reason)}]; ok {
 			w.Bindings[i].Tokens.merge(b.Tokens)
 			mergeSlots(&w.Bindings[i].Slots, b.Slots)
 			w.Bindings[i].Cost.merge(b.Cost)
@@ -622,7 +641,7 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 	}
 	w.Projects, w.ProjectRows = projectRows(sessions, share)
 	if admitted != nil {
-		w.ProjectScopes = projectScopes(sessions, share, admitted, models)
+		w.ProjectScopes = projectScopes(sessions, share, models)
 	}
 	w.SessionRows, w.OtherSessions = capRows(sessions, share, limit, true)
 	w.ProjectRows, w.OtherProjects = capRows(w.ProjectRows, share, limit, false)
@@ -636,22 +655,26 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 	return w
 }
 
-func (w *UsageWindow) addUnboundModel(source, model string, at time.Time, tokens int64) {
+// addModel adds usage without a configuration. A subagent's names none, so a later one leaves the
+// effort that a session reported for the same model.
+func addModel(models map[UsageModelKey]UsageModelObservation, source, model string, at time.Time, tokens int64, agent bool) map[UsageModelKey]UsageModelObservation {
 	if unnamedModel(model) || model == "codex-auto-review" {
-		return
+		return models
 	}
-	if w.UnboundModels == nil {
-		w.UnboundModels = map[UsageModelKey]UsageModelObservation{}
+	if models == nil {
+		models = map[UsageModelKey]UsageModelObservation{}
 	}
 	key := UsageModelKey{Source: source, Model: model}
-	observation := w.UnboundModels[key]
+	observation := models[key]
 	observation.Tokens = sat(observation.Tokens, tokens)
 	if at.After(observation.LastAt) {
+		if !agent || observation.EffortStatus != "reported" {
+			observation.EffortStatus, observation.Effort = "unreported", ""
+		}
 		observation.LastAt = at
-		observation.EffortStatus = "unreported"
-		observation.Effort = ""
 	}
-	w.UnboundModels[key] = observation
+	models[key] = observation
+	return models
 }
 
 type bindingDayKey struct {
@@ -723,7 +746,7 @@ func (v PerfView) observeScopeModels(s PerfSession, from, through string, respon
 	if accounted || hasIncomplete {
 		for _, r := range v.Ledger.UsageSessions[s.Key] {
 			key := dayKey{day(r.At), r.Model}
-			if r.Source != s.Source || !sameEpoch(r.GrantEpoch, s.GrantEpoch) ||
+			if r.agent || r.Source != s.Source || !sameEpoch(r.GrantEpoch, s.GrantEpoch) ||
 				r.At.After(responseEnd) || key.date < from || key.date > through || unnamedModel(r.Model) || reviewResponse(r, true) {
 				continue
 			}
@@ -776,10 +799,10 @@ func (v PerfView) observeScopeModels(s PerfSession, from, through string, respon
 	return models
 }
 
-func projectScopes(sessions []UsageRow, share func(int64) float64, admitted func(string) bool, models map[string]map[UsageModelKey]UsageModelObservation) []UsageProjectScope {
+func projectScopes(sessions []UsageRow, share func(int64) float64, models map[string]map[UsageModelKey]UsageModelObservation) []UsageProjectScope {
 	bySubscription := map[string][]UsageRow{}
 	for _, session := range sessions {
-		if session.Tokens.Total > 0 && session.SubscriptionRef != nil && admitted(*session.SubscriptionRef) {
+		if session.Tokens.Total > 0 && session.SubscriptionRef != nil {
 			ref := *session.SubscriptionRef
 			bySubscription[ref] = append(bySubscription[ref], session)
 		}
@@ -976,7 +999,7 @@ func (v PerfView) responseTokens(s PerfSession, from string, end time.Time, slot
 	found := false
 	for _, r := range v.Ledger.UsageSessions[s.Key] {
 		d := day(r.At)
-		if r.Source != s.Source || !sameEpoch(r.GrantEpoch, s.GrantEpoch) || d < from || d > day(v.Now) || r.At.After(v.Now) || reviewResponse(r, true) {
+		if r.agent || r.Source != s.Source || !sameEpoch(r.GrantEpoch, s.GrantEpoch) || d < from || d > day(v.Now) || r.At.After(v.Now) || reviewResponse(r, true) {
 			continue
 		}
 		found = true
@@ -998,10 +1021,10 @@ func (v PerfView) sessionCostThrough(s PerfSession, from string, end time.Time, 
 		c.settle()
 		return c
 	}
-	if rs := v.Ledger.UsageSessions[s.Key]; len(rs) > 0 {
+	if rs := v.Ledger.UsageSessions[s.Key]; slices.ContainsFunc(rs, func(r SessionResponse) bool { return !r.agent }) {
 		for _, r := range rs {
 			d := day(r.At)
-			if r.Source != s.Source || !sameEpoch(r.GrantEpoch, s.GrantEpoch) || d < from || d > day(v.Now) || r.At.After(end) || reviewResponse(r, true) {
+			if r.agent || r.Source != s.Source || !sameEpoch(r.GrantEpoch, s.GrantEpoch) || d < from || d > day(v.Now) || r.At.After(end) || reviewResponse(r, true) {
 				continue
 			}
 			model := r.Model

@@ -3,12 +3,15 @@
 import hashlib
 import json
 import os
+import subprocess
 from pathlib import Path
 
 output = Path(os.environ["MODELPLAN_DESIGN_CAPTURE_OUT"])
 manifest = json.loads((output / "manifest.json").read_text())
-registry = json.loads((Path(__file__).parent.parent / "design-capture-registry.json").read_text())
-expected = {name for name in registry["scenarios"][output.name]["outputs"] if name.endswith(".png")}
+ci = Path(__file__).resolve().parent.parent
+planner = os.environ.get("MODELPLAN_DESIGN_CAPTURE_PLANNER", ci.parents[3] / "scripts/design-captures-plan.mjs")
+outputs = json.loads(subprocess.check_output(["node", planner, ci / "design-captures.d", "--outputs", output.name]))
+expected = {name for name in outputs if name.endswith(".png")}
 head = os.environ["MODELPLAN_DESIGN_CAPTURE_SHA"]
 pr = int(os.environ["MODELPLAN_DESIGN_CAPTURE_PR"])
 attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
@@ -21,14 +24,15 @@ if len(captures) != len(expected) or {item["scenarioID"] + ".png" for item in ca
     raise SystemExit("Capture manifest does not cover every edge-case scenario exactly once")
 if {path.name for path in output.glob("*.png")} != expected:
     raise SystemExit("Capture directory does not match the registered inventory")
-manual_results = ("about-automatic-off-current-", "about-automatic-off-failed-", "about-automatic-off-available-")
+manual_results = ("about-automatic-off-current-", "about-automatic-off-failed-", "about-automatic-off-available-",
+                  "about-restart-tried-", "about-automatic-off-offered-", "diagnostics-deck-refresh-skipped-")
 for item in captures:
     name = item["scenarioID"] + ".png"
     locale = "zh-CN" if name.endswith("zh-CN.png") else "en-US"
     # The new manual results, refresh counts and records without an account (#3293) are at 2x.
     # Keep the original edge cases at 1x.
     doubled = manual_results + ("diagnostics-deck-refresh-all-", "diagnostics-single-refresh-")
-    scale = 2 if name.startswith(doubled) or "-unconfirmed-" in name else 1
+    scale = 2 if name.startswith(doubled) or "-unconfirmed-" in name or "-2x-" in name else 1
     if (item["headSHA"], item["runAttempt"], item["locale"], item["displayScale"]) != (head, attempt, locale, scale):
         raise SystemExit(f"{name}: capture metadata does not match the scenario")
     if name.startswith(("where-", "usage-", "alerts-", "deck-")):
@@ -61,12 +65,3 @@ if output.name == "2083-te-deck-light":
         places = {(output / f"deck-light-{place}-{finish}-en-US.png").read_bytes() for place in ("far-left", "far-right", "low")}
         if len(places) != 3:
             raise SystemExit(f"{finish}: the light did not move with the Deck")
-
-tiles = "\n".join(f'<figure><a href="{name}"><img src="{name}" alt="{name}"></a><figcaption>{name}</figcaption></figure>'
-                  for name in sorted(expected))
-(output / "contact-sheet.html").write_text(f"""<!doctype html>
-<html lang="en"><meta charset="utf-8"><title>TE edge cases for PR #{pr}</title>
-<style>body {{ margin: 2rem; font: 16px system-ui; color: #eee; background: #222; }}
-main {{ display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; }}
-figure {{ margin: 0; }} img {{ display: block; max-width: 100%; }} figcaption {{ padding: .5rem 0; }}</style>
-<h1>TE edge cases for PR #{pr}</h1><main>{tiles}</main></html>""", encoding="utf-8")

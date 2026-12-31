@@ -115,7 +115,10 @@ public struct TESurfacePreferences: Codable, Equatable, Sendable {
     public var selfTest = true
     public var runLamp: TERunLamp?
     public var tourSeen: Bool?
+    public var models3DSeen: Bool?
     public var dismissedSubscriptions: [String]?
+    /// Tool IDs explicitly removed from Subscriptions. A denial alone can also mean Stop reading.
+    public var removedSubscriptions: [String]?
     /// P2-40: set once when the old `theme` choice was carried into `appearance`. It makes the saved `te` object differ from
     /// the default so the sparse writer keeps it, and the carry never runs a second time.
     public var themeCarried: Bool?
@@ -245,7 +248,10 @@ public struct SettingsPreferences: Codable, Sendable {
     public func validate() throws {
         func validID(_ id: String) -> Bool { !id.isEmpty && id.utf8.count <= 256 && !id.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) }
         let dismissed = te.dismissedSubscriptions ?? []
+        let removed = te.removedSubscriptions ?? []
         guard dismissed.count <= 64, Set(dismissed).count == dismissed.count,
+              removed.count <= 64, Set(removed).count == removed.count,
+              removed.allSatisfy({ $0.range(of: "^[a-z][a-z0-9-]{0,63}$", options: .regularExpression) != nil }),
               dismissed.allSatisfy({ $0.range(of: "^[a-z0-9][a-z0-9#_.:-]{0,127}$", options: .regularExpression) != nil }),
               dockAlongFraction.isFinite, (0...1).contains(dockAlongFraction), dockDisplayID.map(validID) ?? true,
               dockFloatingSpot?.isValid ?? true,

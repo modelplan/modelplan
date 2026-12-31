@@ -5,7 +5,7 @@ import {ClientDataReader, encodePublicJSON, publicContentHash} from '../public-r
 
 // cli/internal/digest/testdata/client-v2-packed.json is the codex fixture's client component packed by the
 // producer's record codec, so this checks the reader against the producer's bytes, not against itself.
-const fixture=JSON.parse(await readFile(new URL('../../codex/tests/fixtures/client-publication.json',import.meta.url),'utf8'));
+const fixture=JSON.parse(await readFile(new URL('../../testdata/client-publication.json',import.meta.url),'utf8'));
 const packedBytes=new Uint8Array(await readFile(new URL('../../cli/internal/digest/testdata/client-v2-packed.json',import.meta.url)));
 
 async function serve(body,refVersion){

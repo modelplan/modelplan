@@ -13,12 +13,16 @@ import (
 // adapters must be silent and return unknown when checking might prompt.
 type Env struct {
 	Home, Path, OS, ClaudeConfigDir, CodexHome string
-	AntigravityCLIPath                         string
-	AntigravityCLIPathSet                      bool
+	// ZCodeDataBaseDir: ZCODE_DATA_BASE_DIR, replacing the home directory for ZCode's data folder.
+	ZCodeDataBaseDir      string
+	AntigravityCLIPath    string
+	AntigravityCLIPathSet bool
 	// OpenCode Go evidence (D230): XDG_DATA_HOME, OPENCODE_DB, and whether OPENCODE_API_KEY is set
 	// (its value is never kept).
-	DataHome, OpenCodeDB string
-	OpenCodeKeySet       bool
+	DataHome, OpenCodeDB   string
+	OpenCodeKeySet         bool
+	OpenCodeStoreFilesOnly bool  // diagnostics may stat the store but may not open it
+	OpenCodeStoreEvidence  *bool // cached presence for a hidden account
 	// DeepSeekKeySet: whether DEEPSEEK_API_KEY is set (D543); its value is never kept.
 	DeepSeekKeySet  bool
 	BundlePresent   func(string) string
@@ -26,10 +30,16 @@ type Env struct {
 }
 
 func Local() Env {
+	return LocalWithOpenCodeEvidence(nil)
+}
+
+// LocalWithOpenCodeEvidence uses the cached route in place of probing a hidden login.
+func LocalWithOpenCodeEvidence(store *bool) Env {
 	home, _ := os.UserHomeDir()
 	agy, agySet := os.LookupEnv("ANTIGRAVITY_CLI_PATH")
-	return Env{AntigravityCLIPath: agy, AntigravityCLIPathSet: agySet, Home: home, Path: os.Getenv("PATH"), OS: runtime.GOOS, ClaudeConfigDir: os.Getenv("CLAUDE_CONFIG_DIR"), CodexHome: os.Getenv("CODEX_HOME"),
-		DataHome: os.Getenv("XDG_DATA_HOME"), OpenCodeDB: os.Getenv("OPENCODE_DB"), OpenCodeKeySet: os.Getenv("OPENCODE_API_KEY") != "", DeepSeekKeySet: os.Getenv("DEEPSEEK_API_KEY") != ""}
+	return Env{AntigravityCLIPath: agy, AntigravityCLIPathSet: agySet, Home: home, Path: os.Getenv("PATH"), OS: runtime.GOOS, ClaudeConfigDir: os.Getenv("CLAUDE_CONFIG_DIR"), CodexHome: os.Getenv("CODEX_HOME"), ZCodeDataBaseDir: ZCodeDataBaseDir(home),
+		DataHome: os.Getenv("XDG_DATA_HOME"), OpenCodeDB: os.Getenv("OPENCODE_DB"), OpenCodeStoreEvidence: store,
+		OpenCodeKeySet: store == nil && os.Getenv("OPENCODE_API_KEY") != "", DeepSeekKeySet: os.Getenv("DEEPSEEK_API_KEY") != ""}
 }
 
 type Tool struct {
@@ -100,7 +110,7 @@ func Run(c *Catalogue, e Env, version, source string) Report {
 			t.Status = "unknown"
 		}
 		if t.Detected && entry.ProviderID == "zai" {
-			t.zcodeLogin = ZCodeLoginPresent(e.Home)
+			t.zcodeLogin = ZCodeLoginPresentIn(filepath.Join(e.zcodeDataBaseDir(), ".zcode", "v2"))
 		}
 		if t.Detected && entry.ProviderID == "opencodego" {
 			t.openCodeGoStore = e.OpenCodeGoStorePresent()
@@ -171,6 +181,13 @@ func confinedPresence(home, p string) string {
 	}
 	return "unknown"
 }
+func (e Env) zcodeDataBaseDir() string {
+	if e.ZCodeDataBaseDir != "" {
+		return e.ZCodeDataBaseDir
+	}
+	return e.Home
+}
+
 func (e Env) presence(s Signal) string {
 	switch s.Type {
 	case "path":
@@ -180,6 +197,9 @@ func (e Env) presence(s Signal) string {
 		}
 		if s.Value == ".codex" && e.CodexHome != "" {
 			p = e.CodexHome
+		}
+		if s.Value == ".zcode" && e.ZCodeDataBaseDir != "" {
+			p = filepath.Join(e.ZCodeDataBaseDir, ".zcode")
 		}
 		return confinedPresence(e.Home, p)
 	case "command":

@@ -45,7 +45,7 @@ import XCTest
     }
 
     func testSilverAndBlackAreAnEvenBodyWithAnInnerEdgeAndADarkSlot() throws {
-        for (dark, body) in [(false, [206, 207, 208]), (true, [52, 53, 55])] {
+        for (dark, body) in [(false, [213, 215, 217]), (true, [48, 49, 52])] {
             let view = try strip(dark: dark)
             assertColour(try pixel(view, 1.25, 10), body, "body, dark=\(dark)")
             assertColour(try pixel(view, 1.25, 110), body, "one even tone, dark=\(dark)")
@@ -86,6 +86,71 @@ import XCTest
         // On a horizontal edge the same marks run along x.
         let bottom = try self.strip(dark: false, edge: .bottom, marked: true)
         assertColour(try pixel(bottom, 36, 3), [240, 240, 236], "horizontal")
+    }
+
+    func testTuckedRefillLightsOnlyItsCellForOneSecondOnceInBothFinishes() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        for dark in [false, true] {
+            let edge: DockEdge = dark ? .bottom : .right
+            let strip = try strip(dark: dark, edge: edge)
+            let widget = DockInstrumentView(frame: .zero)
+            defer { widget.dispose(); strip.dispose() }
+            var clock: TimeInterval = 10
+            strip.stripClockForChecks = { clock }
+            func deliver(_ seconds: TimeInterval, tucked: Bool = true, reset: Bool = false,
+                         reduceMotion: Bool = false, playsRefills: Bool = false) throws {
+                let rows = try ["a", "b"].map { id in
+                    var input = DockInstrumentInput(id: id, name: id, windows: [
+                        DockQuotaWindowInput(id: "week", period: .week, label: "Week", remainingPercent: 100,
+                                             resetsAt: now.addingTimeInterval(86_400), durationSeconds: nil)
+                    ])
+                    input.dataState = .fresh
+                    return try DockInstrumentProjection.evaluate(input, now: now)
+                }
+                let face = TEWidgetTileFace(try TEWidgetRowsForChecks.surface(rows), chinese: false, zaiMarkEnabled: false)
+                let layout = TEWidgetLayout(side: 56, count: rows.count, horizontal: edge.isHorizontal)
+                let fact = TEWidgetRefillFact(windowID: "week", at: now.addingTimeInterval(seconds), fromEmpty: reset)
+                try widget.applyTEWidget(face.tiles, rows: rows, layout: layout, dark: dark, locale: "en",
+                                         topMark: nil, now: now, deckOpen: false, reduceMotion: reduceMotion,
+                                         refills: ["b": fact], playsRefills: playsRefills,
+                                         refillStrip: tucked ? strip : nil)
+                strip.teStrip = DockTEStrip(dark: dark, edge: edge, marks: widget.teStripMarks(), unread: 0,
+                                            cells: widget.teStripCells())
+            }
+            func slot(_ id: String) throws -> [Int] {
+                let cell = try XCTUnwrap(widget.teStripCells()[id])
+                let center = CGFloat(cell.lowerBound + cell.upperBound) * 60
+                return try edge.isHorizontal ? pixel(strip, center, 3) : pixel(strip, 3, center)
+            }
+
+            try deliver(0)
+            XCTAssertLessThan(try slot("b")[0], 30, "first snapshot")
+            try deliver(1)
+            assertColour(try slot("b"), [240, 240, 236], "refill")
+            XCTAssertLessThan(try slot("a")[0], 30, "neighbour")
+            clock = 10.999
+            try deliver(1)
+            assertColour(try slot("b"), [240, 240, 236], "still lit")
+            clock = 11
+            XCTAssertLessThan(try slot("b")[0], 30, "one second, even after redelivery")
+            try deliver(2, reset: true)
+            assertColour(try slot("b"), [240, 240, 236], "reset at the same amount")
+            strip.clearStripRefills()
+            XCTAssertLessThan(try slot("b")[0], 30, "leaving the strip cancels the flash")
+            try deliver(3, tucked: false)
+            XCTAssertLessThan(try slot("b")[0], 30, "hidden")
+            try deliver(3)
+            XCTAssertLessThan(try slot("b")[0], 30, "no delayed flash on return")
+
+            // Offer a reset that would fill all twelve segments if the bar replay were allowed.
+            try deliver(4, reset: true, reduceMotion: true, playsRefills: true)
+            assertColour(try slot("b"), [240, 240, 236], "Reduce Motion still lights the strip")
+            XCTAssertLessThan(try slot("a")[0], 30, "Reduce Motion leaves the neighbour dark")
+            XCTAssertNil(widget.teRefillIDForChecks)
+            XCTAssertFalse(widget.teRefillTimerRunsForChecks)
+            clock += 1
+            XCTAssertLessThan(try slot("b")[0], 30, "Reduce Motion flash ends after one second")
+        }
     }
 
     func testTheSpokenLabelUsesTheStateTableWords() {

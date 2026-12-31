@@ -7,7 +7,7 @@ import ModelPlanWire
 /// consent, dedupe and writes; this layer only asks and shows.
 @MainActor public protocol HistoryImportCommands: AnyObject {
     var ready: Bool { get }
-    func start(days: Int, firstRun: Bool) async throws
+    func start(days: Int) async throws
     func status() async throws
     func cancel() async throws
     func remove() async throws
@@ -22,7 +22,8 @@ import ModelPlanWire
     public var days = HistoryImportModel.defaultDays
     public private(set) var failed = false
     /// A start, cancel or removal failed. A status read that failed changes nothing, so the page says nothing about it.
-    public private(set) var actionFailed = false
+    public var actionFailed: Bool { actionFailure != nil }
+    fileprivate var actionFailure: SettingsText?
     private let commands: any HistoryImportCommands
     private var observers: [UUID: @MainActor () -> Void] = [:]
     /// The first status request went out and the engine took it; reset by a failure or an invalidation.
@@ -55,7 +56,12 @@ import ModelPlanWire
 
     /// Only call from the owner's accepted-event fanout, on the main actor.
     public func receive(_ value: WireHistoryImportStatus) {
-        status = value; failed = false; actionFailed = false
+        // A running poll cannot acknowledge a failed cancellation.
+        if value.phase != .running || actionFailure != HistoryImportText.cancelFailed {
+            actionFailure = nil
+        }
+        status = value
+        failed = actionFailed
         if value.phase == .running { schedulePoll() } else { poll?.cancel(); poll = nil }
         changed()
     }
@@ -89,28 +95,29 @@ import ModelPlanWire
     /// coverage and errors go, polling stops, and the status is asked again once the engine is ready.
     public func invalidate() {
         poll?.cancel(); poll = nil
-        status = nil; failed = false; actionFailed = false; asked = false; wasReady = nil
+        status = nil; failed = false; actionFailure = nil; asked = false; wasReady = nil
         changed()
     }
     public func start() async {
         guard canStart else { return }
-        do { try await commands.start(days: days, firstRun: false) } catch { actionDidFail() }
+        do { try await commands.start(days: days) } catch { actionDidFail(HistoryImportText.failed) }
     }
     public func cancel() async {
         guard isRunning else { return }
-        do { try await commands.cancel() } catch { actionDidFail() }
+        if actionFailure == HistoryImportText.cancelFailed {
+            actionFailure = nil
+            failed = false
+            changed()
+        }
+        do { try await commands.cancel() } catch {
+            if isRunning { actionDidFail(HistoryImportText.cancelFailed) }
+        }
     }
     public func remove() async {
         guard canRemove else { return }
-        do { try await commands.remove() } catch { actionDidFail() }
+        do { try await commands.remove() } catch { actionDidFail(.init("Could not remove imported history.", "无法删除已导入的记录。")) }
     }
-    /// HIST-IMP-03: after the first-run consent is committed, the import runs once without another
-    /// dialog. The engine answers a repeat with nothing to do, so asking again is harmless.
-    public func runAfterFirstRunConsent() async {
-        guard commands.ready, !isRunning else { return }
-        do { try await commands.start(days: Self.defaultDays, firstRun: true) } catch { actionDidFail() }
-    }
-    private func actionDidFail() { failed = true; actionFailed = true; changed() }
+    private func actionDidFail(_ message: SettingsText) { failed = true; actionFailure = message; changed() }
     private func schedulePoll() {
         guard poll == nil else { return }
         let interval = pollInterval
@@ -133,6 +140,7 @@ public enum HistoryImportText {
                                               "读取本机较早的 Claude Code 和 Codex 会话：只取时间、模型、档位和令牌数；显示项目名称时，另按天记下项目的文件夹名（不含完整路径）。不读提示词或回复，数据只留在本机。")
     public static let importButton = SettingsText("Import now", "立即导入")
     public static let cancelButton = SettingsText("Cancel", "取消")
+    public static let cancelFailed = SettingsText("Could not cancel the import.", "无法取消导入。")
     public static let removeButton = SettingsText("Remove imported history", "删除已导入的记录")
     public static let daysLabel = SettingsText("Days back", "往回导入几天")
     public static func dayChoice(_ days: Int) -> SettingsText { .init("\(days) days", "\(days) 天") }
@@ -140,7 +148,7 @@ public enum HistoryImportText {
     public static let unavailable = SettingsText("Not available yet.", "暂时不能导入。")
     public static let failed = SettingsText("The import could not run. Nothing was changed.", "导入没有运行，未做任何改动。")
     @MainActor public static func line(_ model: HistoryImportModel) -> SettingsText {
-        if model.actionFailed { return failed }
+        if let failure = model.actionFailure { return failure }
         guard let s = model.status else { return model.canStart ? .init("", "") : unavailable }
         switch s.phase {
         case .running: return running(days: s.days)
@@ -148,13 +156,29 @@ public enum HistoryImportText {
         case .failed: return failed
         case .unknown: return .init("", "")
         case .idle, .done:
-            if s.coverage.isEmpty {
+            if let source = s.sources.first(where: { $0.status == .incomplete }) {
+                switch source.reason {
+                case "listing":
+                    return .init("Some session folders could not be opened. Press Import now to try again.", "有些会话文件夹打不开。请点“立即导入”再试。")
+                case "read":
+                    return .init("Some sessions could not be read. Press Import now to try again.", "有些会话读不出来。请点“立即导入”再试。")
+                case "migration":
+                    return .init("Older days without sessions keep their old numbers. Nothing to do.", "找不到会话的旧日期保留原数字，无需操作。")
+                default:
+                    return .init("Import incomplete.", "导入未完成。")
+                }
+            }
+            let dates = s.coverage.filter { !$0.from.isEmpty && !$0.through.isEmpty && $0.from != "0001-01-01" }
+            if dates.isEmpty {
+                if s.importedRows > 0 {
+                    return .init("Imported \(s.importedRows) daily rows.", "已导入 \(s.importedRows) 条每日记录。")
+                }
                 let skipped = s.sources.contains { $0.status == .skippedNoConsent }
                 return skipped ? .init("Skipped tools without history access. Allow them in Settings › Subscriptions.", "未授权读取历史的工具已跳过。可在 设置 › 订阅 中允许。")
                     : .init("Nothing imported yet.", "还没导入过。")
             }
             let rows = s.importedRows
-            let span = s.coverage.map(\.from).min()! + " – " + s.coverage.map(\.through).max()!
+            let span = dates.map(\.from).min()! + " – " + dates.map(\.through).max()!
             return .init("Imported \(rows) daily rows, \(span).", "已导入 \(rows) 条每日记录，\(span)。")
         }
     }

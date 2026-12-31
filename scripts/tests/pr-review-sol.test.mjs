@@ -430,7 +430,7 @@ test("workflow: trusted triggers, off until the mode variable, PR concurrency, s
     ["PR checkout", text.replace("          ref: main\n          fetch-depth: 0", "          ref: ${{ steps.prep.outputs.head }}\n          fetch-depth: 0")],
     ["self-hosted", text.replace("runs-on: ubuntu-24.04\n    environment", "runs-on: [self-hosted, Linux]\n    environment")],
     ["write permission", text.replace("      statuses: read", "      statuses: write")],
-    ["key in prepare", text.replace("          GITHUB_TOKEN: ${{ github.token }}\n        run: node scripts/pr-review/sol-prepare.mjs", "          GITHUB_TOKEN: ${{ github.token }}\n          K: ${{ secrets.OPENAI_API_KEY }}\n        run: node scripts/pr-review/sol-prepare.mjs")],
+    ["key in prepare", text.replace("        run: node scripts/pr-review/sol-prepare.mjs", "          K: ${{ secrets.OPENAI_API_KEY }}\n        run: node scripts/pr-review/sol-prepare.mjs")],
     ["key in post", text.replace("          GH_TOKEN: ${{ secrets.PR_REVIEW_COMMENT_TOKEN }}", "          GH_TOKEN: ${{ secrets.OPENAI_API_KEY }}")],
     ["other script with the key", text.replace("run: node scripts/pr-review/sol-call.mjs", "run: node scripts/pr-review/sol-prepare.mjs")],
     ["GLM key in post", text.replace("          GH_TOKEN: ${{ secrets.PR_REVIEW_COMMENT_TOKEN }}", "          GH_TOKEN: ${{ secrets.PR_REVIEW_COMMENT_TOKEN }}\n          G: ${{ secrets.GLM_API_KEY }}")],
@@ -1154,24 +1154,24 @@ test("review:gpt: the fallback comment is an advisory (ghglm) verdict naming the
   assert.equal(S.postProblem({ pr: pr(labelled), items: R.feed([]), head: H, lane: S.SOL_LANE, posted: S.GLM_LANE, tier: 1, files: t1 }), null);
 });
 
-test("generated bundle diff is replaced by a one-line note; every other file is kept", () => {
-  const other = "diff --git a/codex/server.mjs b/codex/server.mjs\nindex 1..2 100644\n--- a/codex/server.mjs\n+++ b/codex/server.mjs\n@@ -1 +1 @@\n-a\n+b\n";
-  const bundle = "diff --git a/codex/server.bundle.mjs b/codex/server.bundle.mjs\nindex 1..2 100644\n--- a/codex/server.bundle.mjs\n+++ b/codex/server.bundle.mjs\n@@ -1,2 +1,2 @@\n-x\n-y\n+z\n+w\n";
+test("a large generated diff is replaced by a one-line note; every other file is kept", () => {
+  const other = "diff --git a/codex/hooks/setup-core.sh b/codex/hooks/setup-core.sh\n--- a/codex/hooks/setup-core.sh\n+++ b/codex/hooks/setup-core.sh\n@@ -1 +1 @@\n-a\n+b\n";
+  const bundle = jsonSection("schema/app-cli/surfaces/scenes.json");
   const tail = "diff --git a/cli/main.go b/cli/main.go\n--- a/cli/main.go\n+++ b/cli/main.go\n@@ -1 +1 @@\n-1\n+2\n";
   const out = S.omitGeneratedDiffs(other + bundle + tail);
-  assert.equal(out, other + "codex/server.bundle.mjs: generated file, 4 lines changed, omitted from review; reproducible with `npm run build` in codex/ and checked by the ci.yml `codex` job (committed-as-built steps)\n" + tail);
+  assert.equal(out, other + "schema/app-cli/surfaces/scenes.json: generated file, 2 lines changed, omitted from review; reproducible with `go test ./internal/surfaces -args -update-surfaces` in cli/ and checked by the ci.yml `cli` job (TestScenesMatchTheGoldenFile)\n" + tail);
   const big = bundle + "-line\n".repeat(5000);
   assert.ok(S.omitGeneratedDiffs(other + big + tail).length < big.length, "a large bundle diff shrinks to the note");
 });
 
 test("a file that is not listed is never omitted, including look-alikes and renames", () => {
-  const d = ["codex/server.bundle.mjs.map", "codex/other.bundle.mjs", "x/codex/server.bundle.mjs", "codex/server.mjs"]
+  const d = ["codex/server.bundle.mjs", "codex/other.bundle.mjs", "x/schema/app-cli/surfaces/scenes.json", "codex/hooks/setup-core.sh"]
     .map((p) => `diff --git a/${p} b/${p}\n--- a/${p}\n+++ b/${p}\n@@ -1 +1 @@\n-a\n+b\n`).join("");
   assert.equal(S.omitGeneratedDiffs(d), d);
-  const renamed = "diff --git a/old.mjs b/codex/server.bundle.mjs\nsimilarity index 90%\nrename from old.mjs\nrename to codex/server.bundle.mjs\n";
+  const renamed = "diff --git a/old.json b/schema/app-cli/surfaces/scenes.json\nsimilarity index 90%\nrename from old.json\nrename to schema/app-cli/surfaces/scenes.json\n";
   assert.equal(S.omitGeneratedDiffs(renamed), renamed);
   assert.equal(S.omitGeneratedDiffs(""), "");
-  assert.deepEqual(Object.keys(S.GENERATED_DIFF_OMITTED), ["codex/server.bundle.mjs", "schema/app-cli/surfaces/scenes.json", "desktop/tests/shared/provider-surfaces.json"]);
+  assert.deepEqual(Object.keys(S.GENERATED_DIFF_OMITTED), ["schema/app-cli/surfaces/scenes.json", "desktop/tests/shared/provider-surfaces.json"]);
 });
 
 // #3190: two files the `cli` job compares with the program's output. Only these exact paths are left out.
@@ -2230,7 +2230,8 @@ test("macrevb-1478-1: a status function in any letter case cannot let a pr-revie
 
 test("WP4b pr-review-sol.yml passes the Codex mode and the event to the prepare step only", () => {
   const text = readFileSync(join(root, PR_REVIEW_SOL_PATH), "utf8");
-  assert.match(text, /id: prep\n +env:\n(?: +#.*\n)? +CODEX_REVIEW_MODE: \$\{\{ vars\.CODEX_REVIEW_MODE \}\}\n +LOCAL_REVIEW_SCOPE: \$\{\{ vars\.LOCAL_REVIEW_SCOPE \}\}\n +EVENT: \$\{\{ github\.event_name \}\}\n +GITHUB_TOKEN: \$\{\{ github\.token \}\}\n +run: node scripts\/pr-review\/sol-prepare\.mjs/);
+  assert.equal(text.match(/^          RELEASE_NOTES_MODE: \$\{\{ vars\.RELEASE_NOTES_MODE \}\}\n        run: node scripts\/pr-review\/sol-prepare\.mjs$/gm)?.length, 2);
+  assert.match(text, /id: prep\n +env:\n(?: +#.*\n)? +CODEX_REVIEW_MODE: \$\{\{ vars\.CODEX_REVIEW_MODE \}\}\n +LOCAL_REVIEW_SCOPE: \$\{\{ vars\.LOCAL_REVIEW_SCOPE \}\}\n +EVENT: \$\{\{ github\.event_name \}\}\n +GITHUB_TOKEN: \$\{\{ github\.token \}\}\n +RELEASE_NOTES_MODE: \$\{\{ vars\.RELEASE_NOTES_MODE \}\}\n +run: node scripts\/pr-review\/sol-prepare\.mjs/);
   assert.deepEqual(workflowProblems(text, PR_REVIEW_SOL_PATH), []);
   assert.match(readFileSync(join(root, "scripts/pr-review/sol-prepare.mjs"), "utf8"), /codex, localScope, dispatched, comments, fallbackHead, admittedDataSync/);
 });

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 @testable import ModelPlanCockpitWeb
+import ModelPlanEngineClient
 import ModelPlanTEShell
 import ModelPlanWire
 import WebKit
@@ -16,6 +17,49 @@ import XCTest
                          recommendedTier: .h, a11ySummary: "No model"))
         XCTAssertNil(deck.controls.currentTier)
         XCTAssertNil(deck.controls.recommendedTier)
+    }
+
+    func testExtraNeedleStaysOnScaleThroughKeyboardHelpAndStepsLeftToMax() throws {
+        _ = NSApplication.shared
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full,
+                                                        reduceMotion: true, skin: .teSilver))
+        let window = NSWindow(contentRect: deck.surfaceBounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        deck.install(WKWebView(), in: try XCTUnwrap(window.contentView))
+        deck.place(in: deck.surfaceBounds, scale: 1)
+        var events: [HardwareInputEvent] = []
+        deck.onInput = { events.append($0.event) }
+        let ladder = HardwareKnobLadder(stops: [
+            .init(tier: .l, angle: -120), .init(tier: .m, angle: -60), .init(tier: .h, angle: 0),
+            .init(tier: .xh, angle: 60), .init(tier: .max, angle: 120), .init(label: "EXTR", angle: 180)
+        ], currentIndex: 5)
+
+        @MainActor func apply(help: Bool) {
+            deck.apply(.init(context: "models", viewRevision: 1, lamps: [], disabled: [], knobLadder: ladder,
+                             a11ySummary: "Models", focus: .focusRequest(.init(partId: help ? "lcd-main" : "knob")),
+                             inputLock: help ? .init(reason: "Keyboard shortcuts are open") : nil))
+        }
+        @MainActor func press(_ code: UInt16, _ characters: String) throws {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+            XCTAssertTrue(deck.routeKey(event))
+        }
+
+        apply(help: false)
+        XCTAssertEqual(deck.metal.displayedKnobAngle, 120)
+        try press(44, "?")
+        XCTAssertEqual(events.last, .key(.init(key: "?", code: "Slash", modifiers: [.shift], isRepeat: false)))
+        apply(help: true)
+        XCTAssertFalse(deck.input.knob.enabled)
+        XCTAssertEqual(deck.metal.displayedKnobAngle, 120)
+        try press(53, "\u{1b}")
+        apply(help: false)
+        XCTAssertTrue(deck.input.knob.enabled)
+        XCTAssertEqual(deck.metal.displayedKnobAngle, 120)
+        try press(123, "\u{F702}")
+        XCTAssertEqual(events.last, .knobStep(.init(partId: "knob", tier: .max)))
     }
 
     func testLCDEnvelopeExcludesKeysAndSeams() throws {
@@ -36,19 +80,167 @@ import ModelPlanSettings
 import ModelPlanShellInterface
 
 extension NativeDeckMountTests {
-    #if MODELPLAN_TEST_ONLY_SPI
-    func testReleaseDuringCloseCannotCommitAndReversalStartsClean() throws {
-        _ = NSApplication.shared
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private func deckBundle(at root: URL) throws -> VerifiedCockpitBundle {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
         let html = Data("<!doctype html><title>deck</title>".utf8)
         try html.write(to: root.appendingPathComponent("index.html"))
         let manifest = try JSONSerialization.data(withJSONObject: [
             "schemaVersion": 1, "edition": "official", "interfaceOnly": true,
             "files": ["index.html": VerifiedCockpitBundle.digest(html)]])
         try manifest.write(to: root.appendingPathComponent("bundle-manifest.json"))
-        let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
+        return try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
+    }
+
+    func testColdOpenDrawsSavedDeckFinishOnFirstFrame() async throws {
+        let app = NSApplication.shared
+        let previous = app.appearance
+        defer { app.appearance = previous }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bundle = try JourneyDeckPage.officialBundle(skipIfMissing: true)
+        let capture = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("schema/app-cli/captures/WireCockpitData.json")
+        let data = try WireDecoder.decode(WireCockpitData.self, from: Data(contentsOf: capture))
+        let package = root.appendingPathComponent("ModelPlan.app")
+        let contents = package.appendingPathComponent("Contents")
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: [CommunityConsentBundleIdentity.ownerTestKey: true],
+                                           format: .xml, options: 0).write(to: contents.appendingPathComponent("Info.plist"))
+
+        let cases: [(SettingsTheme, CockpitAppearance.Skin, NSAppearance.Name, String)] = [
+            (.day, .teSilver, .darkAqua, "silver"), (.night, .teBlack, .aqua, "black"),
+            (.system, .teSystem, .aqua, "silver"), (.system, .teSystem, .darkAqua, "black")
+        ]
+        for (saved, skin, system, expected) in cases {
+            app.appearance = try XCTUnwrap(NSAppearance(named: system))
+            XCTAssertEqual(app.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]), system)
+            let url = root.appendingPathComponent("settings.json")
+            let writer = try SettingsStore(url: url)
+            try await writer.update { $0.te.appearance = saved; $0.motion = .off }
+            let store = try SettingsStore(url: url)
+            let owner = CockpitConsoleOwner(bundle: package, settingsStore: store)
+            owner.hasSubscriptions = { true }
+            owner.adoptAppearance(await store.snapshot(), applied: nil)
+            // adoptAppearance pins the incoming theme to night even when the saved skin is silver.
+            XCTAssertEqual(owner.appearance.skin, skin)
+            XCTAssertEqual(owner.appearance.theme, .night)
+            let coordinator = EngineCockpitCoordinator { context in
+                let page = owner.makePage(context: context, verified: bundle)
+                #if MODELPLAN_TEST_ONLY_SPI
+                page.verificationIgnoreDesktopOcclusion = true
+                #endif
+                return page
+            }
+            let client = RouteClient()
+            await client.suspendCockpit()
+            owner.coordinator = coordinator
+            defer {
+                coordinator.close()
+                owner.coordinator = nil
+                Task { await client.failCockpit() }
+            }
+            coordinator.bind(client: client)
+            let delivery = EngineDeliveryContext(sessionID: "s-" + UUID().uuidString.lowercased(),
+                                                 floor: .init(storeEpoch: "test", generation: 1), revision: 1)
+            await coordinator.consume(.context(delivery))
+            coordinator.updateAppearance(owner.appearance)
+            var renders = 0
+            coordinator.onRenderVerified = { renders += 1 }
+            XCTAssertFalse(coordinator.prewarmEnabled)
+            XCTAssertNil(owner.currentPage)
+
+            func open() throws -> (CockpitWindowController, NativeDeckMount) {
+                coordinator.open()
+                let page = try XCTUnwrap(owner.currentPage)
+                let window = try XCTUnwrap(page.window)
+                let deck = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first)
+                // Stay in the open turn, before a page reply can correct a wrongly mounted scene.
+                XCTAssertEqual(deck.metal.scene.theme, expected, "\(skin) under \(system)")
+                if deck.metal.drawCount == 0 { deck.metal.draw() }
+                XCTAssertGreaterThan(deck.metal.drawCount, 0)
+                XCTAssertEqual(deck.metal.scene.theme, expected)
+                return (page, deck)
+            }
+
+            func waitFor(_ event: String, _ ready: () async -> Bool) async throws {
+                let deadline = ContinuousClock.now.advanced(by: .seconds(30))
+                while !(await ready()) {
+                    guard ContinuousClock.now < deadline else {
+                        XCTFail("Missing \(event) for \(skin) under \(system)")
+                        throw CancellationError()
+                    }
+                    await Task.yield()
+                }
+            }
+
+            func checkRendered(_ page: CockpitWindowController, _ deck: NativeDeckMount, after count: Int) async throws {
+                try await waitFor("rendered content and layout") {
+                    renders > count && deck.lastFrame != nil && page.layout != nil
+                }
+                XCTAssertTrue(coordinator.presentedPageRendered)
+                XCTAssertTrue(owner.currentPage === page)
+                XCTAssertTrue(deck.window === page.window)
+                XCTAssertTrue((page.deck as? NativeDeckMount) === deck)
+                XCTAssertFalse(deck.frame.isEmpty)
+                XCTAssertEqual(deck.metal.scene.theme, expected)
+            }
+
+            func answerQuery(_ page: CockpitWindowController, _ deck: NativeDeckMount) async throws {
+                try await waitFor("visible cockpit query") {
+                    guard page.visibilityFence.isConfirmedVisible else { return false }
+                    return await client.cockpitPending
+                }
+                let count = renders
+                let envelope = try WireEnvelope(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
+                                                consentGeneration: delivery.floor.generation, data: data)
+                await coordinator.consume(.response(requestID: .string(UUID().uuidString),
+                                                    .cockpit(.init(envelope: envelope, delivery: delivery))))
+                // RouteClient holds the call until the test releases it. The reply travels through consume().
+                await client.failCockpit()
+                try await checkRendered(page, deck, after: count)
+            }
+
+            let (first, deck) = try open()
+            try await answerQuery(first, deck)
+            coordinator.refresh()
+            try await answerQuery(first, deck)
+
+            func hideForReopen() async throws {
+                first.keepClearedPageAfterClose = true
+                coordinator.requestClose()
+                try await waitFor("hidden page") { !coordinator.presented }
+                XCTAssertTrue(owner.currentPage === first)
+                XCTAssertFalse(try XCTUnwrap(first.window).isVisible)
+            }
+
+            // Exercise both the retained window and the next open after releasing it.
+            try await hideForReopen()
+            let retainedCount = renders
+            let (retained, retainedDeck) = try open()
+            XCTAssertTrue(retained === first)
+            XCTAssertTrue(retainedDeck === deck)
+            try await checkRendered(retained, retainedDeck, after: retainedCount)
+            try await answerQuery(retained, retainedDeck)
+
+            try await hideForReopen()
+            coordinator.releaseWarmPage()
+            XCTAssertNil(first.window)
+            XCTAssertFalse(coordinator.prewarmEnabled)
+            let count = renders
+            let (reopened, replacement) = try open()
+            XCTAssertFalse(reopened === first)
+            XCTAssertFalse(replacement === deck)
+            try await checkRendered(reopened, replacement, after: count)
+            try await answerQuery(reopened, replacement)
+        }
+    }
+
+    #if MODELPLAN_TEST_ONLY_SPI
+    func testReleaseDuringCloseCannotCommitAndReversalStartsClean() throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bundle = try deckBundle(at: root)
         let appearance = CockpitAppearance(theme: .day, locale: .en, profile: .full, reduceMotion: false, skin: .teSilver)
         let page = CockpitWindowController(bundle: bundle,
             context: try .init(sessionID: UUID(), storeEpoch: "test", generation: 1),
@@ -136,7 +328,6 @@ extension NativeDeckMountTests {
         struct Scene: Decodable {
             let id: String, page: String, view: String, state: String
             let open: [String]?
-            let outOfView: [String]?
         }
         struct Row: Decodable {
             let element: String, event: String, target: String, scenes: String, visibleChange: String
@@ -478,10 +669,40 @@ extension NativeDeckMountTests {
                 }
             }
         }
+        try await press("key-alert", number: 0)
+        try await wait("Alerts open") { deck.ownsDeckInput }
+        try await press("key-alert", number: 0)
+        try await wait("Alerts closed") { !deck.ownsDeckInput }
+
+        // Settings takes key. Closing it can leave another application frontmost.
+        let (manager, consent, _) = try await TEManagedSubscriptionsTests.manager(.allowed)
+        let settings = try SubscriptionPage(manager, entry: consent)
+        addTeardownBlock { @MainActor in settings.close() }
+        page.verificationApplicationActive = { false }
+        page.visibilityChanged()
+        try settings.press("connect")
+        let commandW = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: settings.window.windowNumber,
+            context: nil, characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13))
+        XCTAssertTrue(settings.window.performKeyEquivalent(with: commandW))
+        XCTAssertFalse(settings.window.isVisible)
+        XCTAssertTrue(window.isVisible)
+        XCTAssertFalse(page.isInFront)
+        var performers = TEEntryCoordinator.Performers()
+        performers.closeDeck = { page.requestClose() }
+        let entry = TEEntryCoordinator(performers: performers, deckFacts: {
+            .init(showing: page.shown, visibleToUser: window.isVisible, display: nil, closing: page.isClosing)
+        }, now: { 0 })
+        var requests = 0
+        owner.closesDeck = {
+            requests += 1
+            return !entry.handle(.deckClose).isEmpty
+        }
         XCTAssertEqual(closes, 0)
         let close = try XCTUnwrap(rows.first { $0.target == "key-close" })
         try await press(close.target, number: Self.pressNumbers[0])
-        try await wait(close.visibleChange) { closes > 0 }
+        try await wait(close.visibleChange) { closes > 0 && !window.isVisible }
+        XCTAssertEqual(requests, 1)
         XCTAssertEqual(closes, 1)
         XCTAssertEqual(sent.count, 1)
     }
@@ -529,6 +750,7 @@ extension NativeDeckMountTests {
         case .retryReadings: return "retryReadings"
         case .refreshMember(let member): return "refreshMember " + member
         case .teCheckUpdates: return "teCheckUpdates"
+        case .teAcknowledgeUpdate(let id): return "teAcknowledgeUpdate " + id.uuidString.lowercased()
         case .historyConsent(let tool): return "historyConsent " + tool
         case .deckConsent(let tool, let sources): return (["deckConsent", tool] + sources.sorted()).joined(separator: " ")
         default: return "\(intent)"
@@ -600,6 +822,7 @@ extension NativeDeckMountTests {
         struct Glass: Decodable {
             struct Target: Decodable { let element: String, x: Double, y: Double }
             let targets: [Target], hidden: [String], shown: [String: String]
+            let leads: [String: String], back: String, focus: String, offsets: [Double]
         }
         var pressed = Set<Int>()
         var states = [String]()
@@ -611,6 +834,10 @@ extension NativeDeckMountTests {
                 settingsStore: try SettingsStore(url: directory.appendingPathComponent(state + ".json")))
             owner.appearance = .init(theme: .day, locale: .en, profile: .full, reduceMotion: true, skin: .teSilver, teCanUpdate: true)
             owner.hasSubscriptions = { true }
+            if state == "update" {
+                let id = try XCTUnwrap(UUID(uuidString: "00000000-0000-4000-8000-000000000123"))
+                owner.teUpdateAlert = { TEUpdateAlert(id: id, read: false) }
+            }
             let page = owner.makePage(context: try CockpitEngineContext(sessionID: UUID(), storeEpoch: "test", generation: 1), verified: bundle)
             defer { page.discard() }
             page.verificationIgnoreDesktopOcclusion = true
@@ -639,7 +866,8 @@ extension NativeDeckMountTests {
                 shown["tier"] = frame.currentTier?.rawValue ?? ""
                 shown["preview"] = frame.previewTier?.rawValue ?? ""
                 for lamp in frame.lamps { shown["lamp:" + lamp.partId.replacingOccurrences(of: "-lamp", with: "")] = lamp.state.rawValue }
-                return Glass(targets: glass.targets, hidden: glass.hidden, shown: shown)
+                return Glass(targets: glass.targets, hidden: glass.hidden, shown: shown,
+                             leads: glass.leads, back: glass.back, focus: glass.focus, offsets: glass.offsets)
             }
             /// Reads until the condition holds. On a timeout it reports the last reading and gives that back.
             @MainActor func wait(_ what: String, seconds: Double = 10, _ done: @MainActor (Glass) -> Bool) async throws -> Glass {
@@ -667,9 +895,20 @@ extension NativeDeckMountTests {
                     try await Task.sleep(for: .milliseconds(10))
                 }
             }
-            @MainActor func pressGlass(_ element: String) async throws {
-                let glass = try await read()
-                let target = try XCTUnwrap(glass?.targets.first { $0.element == element }, "\(state): \(element) is on the glass")
+            @discardableResult
+            @MainActor func pressGlass(_ element: String) async throws -> [Double] {
+                let current = try await read()
+                var glass = try XCTUnwrap(current)
+                // Reveal a clipped row without activating it. The probe must find a fresh hit point after scrolling.
+                if glass.hidden.contains(element), let lead = glass.leads[element] {
+                    let id = String(decoding: try JSONEncoder().encode(lead), as: UTF8.self)
+                    _ = try await web.evaluateJavaScript("""
+                        Array.from(document.querySelectorAll('[data-lead]')).find(row => row.dataset.lead === \(id))
+                            ?.scrollIntoView({block: 'nearest', inline: 'nearest'})
+                        """)
+                    glass = try await wait("a hit point for \(element)") { $0.targets.contains { $0.element == element } }
+                }
+                let target = try XCTUnwrap(glass.targets.first { $0.element == element }, "\(state): \(element) is on the glass")
                 let x = target.x * web.pageZoom, y = target.y * web.pageZoom
                 let point = web.convert(CGPoint(x: x, y: web.isFlipped ? y : web.bounds.height - y), to: nil)
                 let content = try XCTUnwrap(window.contentView)
@@ -678,6 +917,7 @@ extension NativeDeckMountTests {
                 try press(at: point)
                 // The pointer leaves the glass, so a hover does not change the next reading.
                 web.mouseMoved(with: try mouse(.mouseMoved, at: CGPoint(x: 1, y: 1), in: window, number: 0))
+                return glass.offsets
             }
             var entered = false
             /// From anywhere to the scene, by the clicks a user has.
@@ -731,7 +971,7 @@ extension NativeDeckMountTests {
             }
 
             _ = try await wait("first page with data", seconds: 30) { glass in
-                rendered && glass.shown["lamp:key-page-quota"] == "orange" && (state == "empty" || !glass.targets.isEmpty)
+                rendered && glass.shown["lamp:key-page-quota"] == "orange" && (state == "empty" || state == "update" || !glass.targets.isEmpty)
             }
             let link = try XCTUnwrap(deck.onInput)
             var sent = [HardwareInputEvent]()
@@ -740,23 +980,24 @@ extension NativeDeckMountTests {
                 link(input)
             }
             for scene in list.scenes where scene.state == state {
-                let rows = list.matching(scene.id), cut = Set(scene.outOfView ?? [])
+                let rows = list.matching(scene.id)
                 try await enter(scene)
                 let listed = Set(rows.map(\.element))
                 let start = try await wait("exactly the listed clicks in \(scene.id)", seconds: 5) { glass in
                     let parts = Set((try? hardwarePoints(deck))?.keys.map { $0 } ?? [])
-                    return parts.union(glass.targets.map(\.element).filter { !cut.contains($0) }) == listed && Set(glass.hidden).isSubset(of: cut)
+                    return parts.union(glass.targets.map(\.element)).union(glass.hidden) == listed && glass.back.isEmpty
                 }
                 // The message above names what shows; these name the difference.
-                let offered = Set(try hardwarePoints(deck).keys).union(start.targets.map(\.element).filter { !cut.contains($0) })
+                let offered = Set(try hardwarePoints(deck).keys).union(start.targets.map(\.element)).union(start.hidden)
                 XCTAssertEqual(offered.subtracting(listed).sorted(), [], "\(scene.id): clickable without a row")
                 XCTAssertEqual(listed.subtracting(offered).sorted(), [], "\(scene.id): a row without its element")
-                XCTAssertEqual(Set(start.hidden).subtracting(cut).sorted(), [], "\(scene.id): clickable but out of reach")
+                XCTAssertEqual(start.hidden.filter { start.leads[$0] == nil }, [], "\(scene.id): clickable but out of reach")
 
                 var untouched = true
-                for row in rows where offered.contains(row.element) && row.expect?["host"] != "close" {
+                for row in rows where offered.contains(row.element) && row.target != "key-close" {
                     let index = try XCTUnwrap(list.rows.firstIndex { $0.element == row.element && $0.scenes == row.scenes })
-                    guard pressed.insert(index).inserted else { continue }
+                    // A shared hardware row describes one part. The glass draws a new target in each scene.
+                    if !pressed.insert(index).inserted && row.target != "lcd" { continue }
                     let name = "\(scene.id), \(row.element): \(row.visibleChange)"
                     if !untouched {
                         try await enter(scene)
@@ -764,12 +1005,29 @@ extension NativeDeckMountTests {
                     }
                     untouched = false
                     sent.removeAll()
-                    if row.target == "lcd" { try await pressGlass(row.element) } else { try await pressPart(row.element) }
+                    var offsets = [Double]()
+                    if row.target == "lcd" {
+                        offsets = try await pressGlass(row.element)
+                    } else {
+                        try await pressPart(row.element)
+                    }
                     if let expect = row.expect, row.dead == nil {
-                        _ = try await wait(name) { glass in
+                        let destination = try await wait(name) { glass in
                             expect.allSatisfy { $0.value == "*" ? glass.shown[$0.key] != start.shown[$0.key] : glass.shown[$0.key] == $0.value }
                         }
                         XCTAssertFalse(expect.allSatisfy { start.shown[$0.key] == $0.value }, "\(name): the change was there before")
+                        if let lead = start.leads[row.element] {
+                            let scope = scene.view == "all" ? "All" : try XCTUnwrap(start.shown["tool"])
+                            let origin = scene.page == "alerts" || scene.id.hasSuffix("+alerts")
+                                ? "Alerts" : try XCTUnwrap(start.shown["page"]) + " · " + scope
+                            XCTAssertEqual(destination.back, "Back to " + origin, name)
+                            try await pressGlass("back")
+                            _ = try await wait("Back from \(name)") { returned in
+                                let restored = ["page", "tool", "bank", "range", "lamp:key-alert"]
+                                return returned.back.isEmpty && returned.focus == lead && returned.offsets == offsets &&
+                                    restored.allSatisfy { key in returned.shown[key] == start.shown[key] }
+                            }
+                        }
                     } else {
                         try await Task.sleep(for: .milliseconds(150))
                         let after = try await read()
@@ -784,14 +1042,17 @@ extension NativeDeckMountTests {
                     } else if row.target == "lcd" { XCTAssertEqual(sent, [], name) }
                 }
             }
-            if stateIndex == states.count - 1 {
-                let close = try XCTUnwrap(list.rows.firstIndex { $0.expect?["host"] == "close" })
-                let scene = try XCTUnwrap(list.scenes.first { $0.state == state && $0.page != "alerts" })
+            // Close last on this page, after the other clicks have been checked.
+            if state == "update" || stateIndex == states.count - 1 {
+                let scene = try XCTUnwrap(list.scenes.first { $0.state == state && ($0.page == "alerts") == (state == "update") })
+                let row = try XCTUnwrap(list.matching(scene.id).first { $0.target == "key-close" })
+                let close = try XCTUnwrap(list.rows.firstIndex { $0.target == row.target && $0.scenes == row.scenes })
+                let expected = try XCTUnwrap(row.expect?["host"])
                 try await enter(scene)
-                try await pressPart(list.rows[close].element)
+                try await pressPart(row.element)
                 let end = ContinuousClock.now.advanced(by: .seconds(10))
-                while actions.isEmpty, ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(10)) }
-                XCTAssertEqual(actions, ["close"], list.rows[close].visibleChange)
+                while !actions.contains("close"), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(10)) }
+                XCTAssertEqual(actions.joined(separator: ", "), expected, row.visibleChange)
                 pressed.insert(close)
             }
         }
@@ -949,6 +1210,89 @@ extension NativeDeckMountTests {
 }
 
 extension NativeDeckMountTests {
+    func testModels3DHintSurvivesARebuiltAnimatorAndResetHintsClearsIt() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("settings.json")
+        let editor = SettingsEditor(store: try SettingsStore(url: url))
+        await editor.reload()
+        let lamps = ["key-page-models-lamp": TEShellAnimator.LampColor.orange]
+        let first = TEShellAnimator(clock: TEManualClock())
+        first.setLamps(lamps)
+        XCTAssertTrue(first.isBreathing)
+        XCTAssertFalse(first.models3DSeen)
+        first.setLamps(lamps, models3D: true)
+        XCTAssertTrue(first.models3DSeen)
+        _ = try await editor.commit(TESurfaceEdit.models3DSeen)
+
+        let reopened = SettingsEditor(store: try SettingsStore(url: url))
+        await reopened.reload()
+        let clock = TEManualClock()
+        let rebuilt = TEShellAnimator(clock: clock)
+        rebuilt.models3DSeen = reopened.snapshot?.preferences.te.models3DSeen == true
+        rebuilt.setLamps(lamps)
+        clock.advance(1200)
+        XCTAssertEqual(rebuilt.nextFrame()?.modelsLower, 0)
+        XCTAssertFalse(rebuilt.isBreathing)
+        rebuilt.setLamps(lamps, models3D: true)
+        XCTAssertEqual(rebuilt.nextFrame()?.modelsLower, 1)
+
+        _ = try await reopened.commit(SettingsB21Edit.resetHints)
+        let reset = try SettingsStore(url: url)
+        let restored = await reset.snapshot()
+        XCTAssertEqual(restored.preferences.te.models3DSeen, false)
+        let fresh = TEShellAnimator(clock: clock)
+        fresh.models3DSeen = restored.preferences.te.models3DSeen == true
+        fresh.setLamps(lamps)
+        clock.advance(1200)
+        XCTAssertTrue(fresh.isBreathing)
+        XCTAssertEqual(try XCTUnwrap(fresh.nextFrame()).modelsLower, 0.55, accuracy: 1e-9)
+    }
+
+    func testPageKeyInkClearsTheLampInBothLanguagesAndFinishes() throws {
+        _ = NSApplication.shared
+        XCTAssertTrue(StaticDockPreviewHost.hasTEFont)
+        let layout = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../shared/te/layout/deck.layout.json")
+        let surface = try XCTUnwrap(ShellLayout.decode(Data(contentsOf: layout)).surfaces.first { $0.id == "range-lever" })
+        let controls = TEControlLayer(frame: CGRect(x: 0, y: 0, width: surface.width, height: surface.height))
+        controls.surface = surface
+        let icons = ["quota", "usage", "where", "models"]
+        typealias Ink = TEDesignParams.LampInk
+        for english in [true, false] {
+            let labels = english ? ["Quota", "Usage", "Where", "Models"] : ["额度", "用量", "去向", "模型"]
+            controls.legends = zip(icons, labels).map { icon, text in
+                HardwareLegend(partId: "key-page-" + icon, text: text, icon: icon)
+            }
+            for dark in [false, true] {
+                controls.presentation = .init(theme: dark ? .night : .day, locale: english ? .en : .zhCN,
+                                              profile: .full, skin: dark ? .teBlack : .teSilver)
+                let lens = Ink.keyAxis - Ink.keyLens[dark ? 1 : 0]
+                for legend in controls.legends {
+                    let key = try XCTUnwrap(surface.parts.first { $0.id == legend.partId }).rect
+                    let scale = 2
+                    let width = Int(key.w) * scale, height = Int(key.h) * scale
+                    let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                        bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                    context.translateBy(x: 0, y: CGFloat(height))
+                    context.scaleBy(x: CGFloat(scale), y: -CGFloat(scale))
+                    context.translateBy(x: -key.x, y: -key.y)
+                    NSGraphicsContext.saveGraphicsState()
+                    NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+                    controls.draw(controls.bounds)
+                    NSGraphicsContext.restoreGraphicsState()
+                    let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+                    let ink = (0..<(width * height)).filter { pixels[$0 * 4 + 3] != 0 }.map { $0 % width }
+                    let right = Double(try XCTUnwrap(ink.max()) + 1) / Double(scale)
+                    XCTAssertGreaterThan(right, 40, "Missing label for \(legend.partId)")
+                    XCTAssertGreaterThanOrEqual(lens - right, 3, "\(legend.partId) English=\(english) dark=\(dark)")
+                }
+            }
+        }
+    }
+
     func testBrandEdgesHavePartialCoverageAtBothBackingScales() throws {
         _ = NSApplication.shared
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()

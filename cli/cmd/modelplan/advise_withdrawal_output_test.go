@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/advicestate"
 	"github.com/modelplan/modelplan/cli/internal/advise"
-	"github.com/modelplan/modelplan/cli/internal/consent"
 )
 
 func exhaustedAdviceCache(t *testing.T) string {
@@ -21,7 +21,13 @@ func exhaustedAdviceCache(t *testing.T) string {
 	h := newQuotaHookTest(t, "claude-code", "en")
 	t.Setenv("MODELPLAN_CACHE", h.st.Dir)
 	now := time.Now().UTC().Truncate(time.Second)
-	h.reading("claude-code", now, hookWindow("weekly", 0, now.Add(72*time.Hour)))
+	w := hookWindow("weekly", 0, now.Add(72*time.Hour))
+	w.ObservedAt = now
+	reading := map[string]any{
+		"schemaVersion": 1, "observedAt": now, "windows": []any{w},
+		"identity": map[string]any{"subscriptionRef": topNoticeRef, "observedAt": now},
+	}
+	putLocalFile(t, filepath.Join(h.st.Dir, "observed", "claude-code.json"), publicationJSON(t, reading))
 	stampClaudeReading(t, h.st.Dir)
 	return h.st.Dir
 }
@@ -30,31 +36,35 @@ func TestAdviseJSONWithdrawalDuringStateWait(t *testing.T) {
 	cache := exhaustedAdviceCache(t)
 	lock := holdAdviceLock(t, cache)
 
-	built := make(chan struct{})
-	outputBuiltHook = func() {
-		outputBuiltHook = nil
-		close(built)
-	}
-	t.Cleanup(func() { outputBuiltHook = nil })
-	done := make(chan error, 1)
-	go func() {
-		select {
-		case <-built:
-		case <-time.After(5 * time.Second):
-			done <- errors.New("output was never built")
-			return
+	wait := waitForAdviceSave
+	t.Cleanup(func() { waitForAdviceSave = wait })
+	withdrew := false
+	waitForAdviceSave = func(state *advise.State, dir string) error {
+		if withdrew {
+			return wait(state, dir)
 		}
-		// Let the command reach the held lock, well within its first one-second wait.
-		time.Sleep(100 * time.Millisecond)
-		err := consent.Change(consent.Path(), func(s *consent.State) error {
-			return consent.Set(s, "claude", false, "", "", time.Now())
-		})
-		lock.Close()
-		done <- err
-	}()
+		if dir != cache || !state.NeedsSave() {
+			t.Fatalf("expected pending advice in %q, got cache %q", cache, dir)
+		}
+		// Confirm contention on the first attempt and commit before releasing the lock.
+		unlock, err := advicestate.Lock(advicestate.Path(dir), 0)
+		if err == nil {
+			unlock()
+			t.Fatal("advice lock was available")
+		}
+		if !errors.Is(err, advicestate.ErrStateBusy) {
+			t.Fatal(err)
+		}
+		denyReader(t, "claude")
+		withdrew = true
+		if err := lock.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return wait(state, dir)
+	}
 	code, out, stderr := commandRun("advise", "--offline", "--json")
-	if err := <-done; err != nil {
-		t.Fatal(err)
+	if !withdrew {
+		t.Fatal("command skipped the advice state wait")
 	}
 	var view struct {
 		Events []advise.Event `json:"events"`

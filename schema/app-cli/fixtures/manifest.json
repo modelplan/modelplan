@@ -1435,6 +1435,30 @@
       "encoding": "json",
       "exitCode": 1,
       "stderr": "synthetic host progress\nsynthetic host progress\nsynthetic host requires a manual step\nplugin install: host plugin installation failed; the next step was not run\n"
+    },
+    {
+      "file": "fresh-app-reset-preview.json",
+      "state": "fresh",
+      "schema": "app-reset-preview",
+      "arguments": [
+        "app-reset-files",
+        "--preview"
+      ],
+      "encoding": "text",
+      "exitCode": 0,
+      "stderr": ""
+    },
+    {
+      "file": "fresh-app-reset-confirm.json",
+      "state": "fresh",
+      "schema": "app-reset-confirm",
+      "arguments": [
+        "app-reset-files",
+        "--confirm"
+      ],
+      "encoding": "text",
+      "exitCode": 0,
+      "stderr": ""
     }
   ]
 }

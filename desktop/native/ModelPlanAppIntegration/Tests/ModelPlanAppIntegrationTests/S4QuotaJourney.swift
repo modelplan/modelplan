@@ -11,14 +11,28 @@ import ModelPlanWire
 actor S4RowsClient: EngineClient {
     nonisolated func isCurrent(_ context:EngineDeliveryContext) -> Bool { true }
     let store:EngineStore, rows:WireRowsSnapshot
-    let context=EngineDeliveryContext(sessionID:"s4-fixture",floor:.init(storeEpoch:"s4-fixture",generation:1),revision:1)
+    private var context=EngineDeliveryContext(sessionID:"s4-fixture",floor:.init(storeEpoch:"s4-fixture",generation:1),revision:1)
     var revision:UInt64=1
     init(store:EngineStore,rows:WireRowsSnapshot) { self.store=store;self.rows=rows }
     func start() async throws -> EngineDeliveryContext {
         await store.consume(.connection(.ready(context)))
         await store.consume(.context(context))
-        await store.consume(.rowsChanged(.init(envelope:try .init(sessionId:context.sessionID,storeEpoch:context.floor.storeEpoch,consentGeneration:1,data:rows),delivery:context),invalidRowCount:rows.projection.invalidRowCount))
+        await store.consume(.rowsChanged(.init(envelope:try .init(sessionId:context.sessionID,storeEpoch:context.floor.storeEpoch,consentGeneration:context.floor.generation,data:rows),delivery:context),invalidRowCount:rows.projection.invalidRowCount))
         return context
+    }
+    func restart(advanceConsent: Bool) async throws {
+        let retiring = context
+        revision += 1
+        await store.consume(.clearPrivateViews(.init(revision: revision, reason: .connectionLost,
+            previous: retiring, nextFloor: retiring.floor)))
+        try await S4QuotaJourney.require(store.snapshot.rows == nil, "connection loss must clear the rows")
+        let handshake = EngineDeliveryContext(sessionID: "s4-restarted", floor: retiring.floor, revision: revision)
+        let floor = EngineConsentFloor(storeEpoch: retiring.floor.storeEpoch,
+            generation: retiring.floor.generation + (advanceConsent ? 1 : 0))
+        revision += 1
+        await store.consume(.clearPrivateViews(.init(revision: revision, reason: .generationAdvanced,
+            previous: handshake, nextFloor: floor)))
+        context = EngineDeliveryContext(sessionID: handshake.sessionID, floor: floor, revision: revision)
     }
     func replaceRows(_ rows:WireRowsSnapshot) async throws {
         revision += 1
@@ -697,8 +711,13 @@ actor S4RowsClient: EngineClient {
         guard let input=entry.composition.presentedContent.snapshot.inputs.first,
               let card=try entry.composition.dock.cardContent(for:input.id) else { throw Failure(description:"unknown-facts member/card missing") }
         try require(card.plan.isEmpty && !card.rows.contains{$0.kind == .reserve},"unavailable plan/reserve must stay absent, not become zero or an inferred current value")
-        try require(card.rows.first(where:{$0.kind == .quota})?.value == "--","unknown quota must not become zero fuel")
-        try require(card.rows.first(where:{$0.kind == .quota})?.detail == "","unknown reset time stays blank, never invented (board-3)")
+        // card-failed-must-act-no-reading: without a reading there are no windows, bars or countdowns.
+        let lines = card.rows.map { "\($0.id): \($0.value)" }.joined(separator: "\n")
+        try require(card.rows.first?.value == "No quota reading","unknown quota must not become zero fuel\n" + lines)
+        try require(!card.rows.contains { $0.value.contains("0%") },"unknown quota must not show a percentage\n" + lines)
+        try require(card.teLegend == nil && card.teMainRowID == nil,"unknown quota must have no fuel bar")
+        try require(!card.rows.contains{$0.kind == .quota || $0.kind == .extraQuota || $0.remainingFraction != nil || $0.fillFraction != nil || $0.timeLeftFraction != nil},"unknown reset time stays blank, never invented (board-3)")
+        try require(card.rows.first(where:{$0.id == "te.basis"})?.value == "Not read yet","the card must say that the reading time is missing")
         try require(card.sourceAndAge == "Not read yet","missing reading time must not use rendering time")
         await entry.composition.stop()
     }
@@ -835,7 +854,7 @@ actor S4RowsClient: EngineClient {
                 try require(!prose.unicodeScalars.contains{(65...90).contains(Int($0.value)) || (97...122).contains(Int($0.value))},"Chinese projection must not leak raw English unit or fallback text: "+prose)
                 try require(!visible.joined().contains("观测"),"reading age must use user-facing glossary copy")
                 try require(content.snapshot.inputs.map(\.name).prefix(2) == ["合成工具","合成工具 · 2"],"duplicate member copy is numbered the same way in Chinese")
-                try require(cards.allSatisfy{$0.rows.first(where:{$0.kind == .quota})?.label == "5时"},"the short quota row must use the glossary label")
+                try require(cards.allSatisfy{$0.rows.first(where:{$0.kind == .quota})?.label == "5时额"},"the short quota row must use the glossary label")
             } else {
                 try require(!visible.joined().unicodeScalars.contains{(0x3400...0x9FFF).contains(Int($0.value))},"English projection must not retain Chinese strings after language change")
                 try require(cards.allSatisfy{$0.rows.first(where:{$0.kind == .quota})?.label == "5h"},"English quota row must use the glossary label")
@@ -854,7 +873,8 @@ actor S4RowsClient: EngineClient {
     }
     /// A current Codex window read twice: the second reading reports the next reset instant after
     /// the first one passed. "Quota reset" on → delivered once per episode; off → not delivered.
-    static func quotaResetDelivery(capture:URL,kindOn:Bool,switchAccount:Bool = false,disconnect:Bool = false,failedReading:Bool = false) async throws {
+    static func quotaResetDelivery(capture:URL,kindOn:Bool,switchAccount:Bool = false,disconnect:Bool = false,
+                                   advanceConsent:Bool = false,failedReading:Bool = false) async throws {
         var root=try JSONSerialization.jsonObject(with:Data(contentsOf:capture)) as! [String:Any]
         var projection=root["projection"] as! [String:Any],row=(projection["rows"] as! [[String:Any]])[0]
         var account=(row["accounts"] as! [[String:Any]])[0],window=(account["windows"] as! [[String:Any]])[0]
@@ -894,12 +914,10 @@ actor S4RowsClient: EngineClient {
         try require(deliveries.isEmpty,"the first reading of a window must not notify")
         if disconnect {
             let engine = entry.composition.store
-            let before = try XCTUnwrapOrThrow(engine.snapshot.delivery)
             try require(engine.snapshot.rows?.projection.rows.first?.accounts.first?.accountLocator != nil,
                         "the reconnect fixture needs an account locator")
-            await engine.consume(.clearPrivateViews(.init(revision:before.revision + 1,reason:.connectionLost,
-                                                         previous:before,nextFloor:nil)))
-            try require(engine.snapshot.rows == nil,"connection loss must clear the rows")
+            try await client.restart(advanceConsent: advanceConsent)
+            try require(engine.snapshot.rows == nil,"the restart must clear the rows")
             now = start
         }
         if switchAccount {
@@ -926,6 +944,12 @@ actor S4RowsClient: EngineClient {
         }
         let second=try rows(observed:start.addingTimeInterval(-60),resets:start.addingTimeInterval(4*3600),remaining:100)
         try await client.replaceRows(second)
+        if advanceConsent {
+            try await Task.sleep(for:.milliseconds(100))
+            try require(deliveries.isEmpty,"a consent change or Forget during restart must clear the baseline: \(deliveries)")
+            await entry.composition.stop()
+            return
+        }
         if switchAccount {
             try await Task.sleep(for:.milliseconds(100))
             try require(deliveries.isEmpty,"the new account's first reading must not announce the previous account's reset: \(deliveries)")

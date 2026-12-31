@@ -4,7 +4,7 @@
 import { pathToFileURL } from 'node:url';
 import { withEffortComparisons } from './te-comparison-fixture.mjs';
 import { edgeClock, teEdgeFixture } from './te-edge-fixture.mjs';
-import { withQuotaDisplay } from './quota-display-fixture.mjs';
+import { causeWords, withQuotaDisplay } from './quota-display-fixture.mjs';
 
 const waiting = [
   { id: 'codex', name: 'Codex', detected: true, quotaSources: ['runtime'] },
@@ -13,8 +13,10 @@ const waiting = [
 
 /** What the host sends for one state: `data` in the display message, `detected` in the detected message. */
 export function deckClickFixture(state, clock = edgeClock) {
-  if (state === 'empty') return { data: teEdgeFixture('deck-waiting', clock), detected: [] };
+  if (state === 'empty' || state === 'update') return { data: teEdgeFixture('deck-waiting', clock), detected: [] };
   if (state === 'waiting') return { data: teEdgeFixture('deck-waiting', clock), detected: waiting };
+  const undrawn = state === 'undrawn';
+  if (undrawn) state = 'ready';
   if (!['ready', 'stale', 'failed', 'format'].includes(state)) throw new Error('Unknown Deck click state: ' + state);
   const now = Date.parse(clock);
   const at = minutes => new Date(now + minutes * 60_000).toISOString();
@@ -28,6 +30,7 @@ export function deckClickFixture(state, clock = edgeClock) {
   data.projection.rows.push(extra);
   data.subscriptions.push({ subscriptionRef, accounts: [{ tool: extra.id, account: structuredClone(extra.accounts[0]) }] });
   const models = teEdgeFixture('models-five', clock).details;
+  if (undrawn) Object.assign(models.publishedModels[3], { efforts: [], recommended: '' });
   Object.assign(data.details, { publication: models.publication, publishedModels: models.publishedModels,
     recentSessions: models.recentSessions, subscriptions: models.subscriptions });
   withEffortComparisons(data);
@@ -48,7 +51,10 @@ export function deckClickFixture(state, clock = edgeClock) {
     // keeps Alerts short. (D943: a changed vendor format offers only the retry, which `failed` already shows.)
     const row = data.projection.rows[0];
     row.state = 'failed';
+    // This code-only failure has no recovery supplied by the host. Drop the template's consent action
+    // so the Deck uses its update_required fallback.
     row.reason = { ...row.reason, code: 'update_required' };
+    row.nextStep = null;
     Object.assign(row.accounts[0], { valueState: 'retained', lastFailure: { code: 'update_required', at: at(-1) } });
   }
   let detected = [];
@@ -66,7 +72,10 @@ export function deckClickFixture(state, clock = edgeClock) {
     // placeholder) and Alerts offer to read it again.
     const [first] = data.projection.rows;
     first.state = 'needs_action';
-    first.reason = { ...first.reason, code: 'login_expired' };
+    // Replace the template's consent action with the recovery for the expired login.
+    const cause = causeWords(first.id, 'login_expired');
+    first.reason = { code: 'login_expired', class: cause.class, text: cause.text };
+    first.nextStep = { action: 'open_tool', text: cause.nextStep };
     Object.assign(first.accounts[0], { route: 'unknown', valueState: 'none', windows: [], freshUntil: null,
       lastFailure: { code: 'login_expired', at: at(-1) } });
     const { id, name } = data.projection.rows[2];

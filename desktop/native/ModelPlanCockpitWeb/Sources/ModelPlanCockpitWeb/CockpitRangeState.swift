@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanDock
 import ModelPlanWire
 
 /// CKP-SHELL-50: where the app keeps the range, so it outlives every restart. A user preference, not private data:
@@ -76,7 +77,8 @@ public enum CockpitCostTotals {
     return cost
   }
   static func dayKey(_ date: Date, calendar: Calendar) -> String {
-    let c = calendar.dateComponents([.year, .month, .day], from: date)
+    // The engine's days are Gregorian ones, whatever calendar the caller holds.
+    let c = Calendar.modelPlan(of: calendar).dateComponents([.year, .month, .day], from: date)
     return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
   }
   static func firstDay(_ range: CockpitRange, now: Date, calendar: Calendar) -> String {
@@ -86,11 +88,11 @@ public enum CockpitCostTotals {
     return dayKey(start, calendar: calendar)
   }
   /// The range across every source, or nil when the reply carries no usable cost section.
-  public static func total(_ data: WireCockpitData?, range: CockpitRange, now: Date, calendar: Calendar = .current) -> Sum? {
+  public static func total(_ data: WireCockpitData?, range: CockpitRange, now: Date, calendar: Calendar = .modelPlan) -> Sum? {
     sum(data, range: range, now: now, calendar: calendar, sources: nil)
   }
   /// One verified subscription's range, through the sources its history binds (the producer's current binding).
-  public static func subscription(_ data: WireCockpitData?, ref: String, range: CockpitRange, now: Date, calendar: Calendar = .current) -> Sum? {
+  public static func subscription(_ data: WireCockpitData?, ref: String, range: CockpitRange, now: Date, calendar: Calendar = .modelPlan) -> Sum? {
     guard let subscription = data?.history?.subscriptions.first(where: { $0.subscriptionRef == ref }) else { return nil }
     return sum(data, range: range, now: now, calendar: calendar, sources: Set(subscription.sources.map(\.source)))
   }

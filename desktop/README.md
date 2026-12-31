@@ -1,6 +1,6 @@
 # ModelPlan desktop
 
-**Status: beta.** The app is a native Swift macOS app (source in [`native/`](native/README.md)) for macOS 15 or later on Apple silicon. Current builds are unsigned (ad-hoc signed) test builds, not notarized, and there is no automatic update yet. Install one by following [the beta install guide](../docs/install-beta.md) or the download page at <https://modelplan.ai/download>. Signed builds with automatic updates are planned for later; no date is promised.
+**Status: beta.** The app is a native Swift macOS app (source in [`native/`](native/README.md)) for macOS 15 or later on Apple silicon. The published Mac beta is signed with a Developer ID Application certificate and notarized by Apple. By default, ModelPlan checks the beta update feed automatically and offers available updates. You choose whether to install each update. The bundled CLI updates with the app. See [the beta install guide](../docs/install-beta.md) or the download page at <https://modelplan.ai/download>.
 
 The native macOS ModelPlan app lives in `native/` (Swift) and shows the cockpit page built from `cockpit/`. Engine and wire contracts are in `../schema/app-cli` and `../clients/swift`.
 

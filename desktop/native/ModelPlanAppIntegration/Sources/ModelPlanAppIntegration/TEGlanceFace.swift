@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanDock
 import ModelPlanTEShell
 import ModelPlanWire
 
 /// The native Glance, drawn from the engine's finished rows (`WireSurfaces.glance`) at 368 x 424 (#2607, D925): two quota
 /// columns, no page turning, up to eight rows. A single subscription has one row for each of its windows instead.
 ///
-/// It writes no quota text of its own, only the product name and the word of the Alerts key. `TEGlanceNativeContent`
+/// The engine supplies the quota text. The face labels used percentages once in the header. `TEGlanceNativeContent`
 /// shows it in `TEGlanceWindow` and answers the presses on `elements`.
 @MainActor struct TEGlanceFace {
     let surface: WireSurface
@@ -17,6 +18,7 @@ import ModelPlanWire
     /// The word on the second key, from what mounts the face (`TEGlanceNativeContent.panelWord`). The approved one is
     /// `top-key-full-panel` in desktop/tests/shared/states/glance.json (D935).
     let panelWord: String
+    var countsUsed = false
     /// Where the Deck will stand in the room it can move in on its display: 0 to 1 from the left and from the top.
     var deckPlace: CGPoint?
     var unread = false
@@ -26,7 +28,7 @@ import ModelPlanWire
     var pressed: TEGlanceTarget?
     var focused: TEGlanceTarget?
     /// Days begin where the engine was told that they do.
-    var calendar = Calendar.current
+    var calendar = Calendar.modelPlan
 
     static let size = TEGlanceGeometry.size
     // The same boxes as the plate of `TEGlanceBodyView`.
@@ -60,7 +62,8 @@ import ModelPlanWire
         var all: [Element] = []
         if let single = surface.single {
             let spoken = single.windows.map {
-                [local($0.name), local($0.value) + local($0.unit), local($0.period), local($0.detail), local($0.pace)]
+                [local($0.name), local($0.value) + local($0.unit), local($0.period), local($0.detail), local($0.pace),
+                 single.spokenRead.map(local) ?? ""]
             } + (single.reserve.map { [[local($0.name), local($0.value), local($0.expiry)]] } ?? [])
             for (index, words) in spoken.enumerated() {
                 all.append(Element(target: .row("\(single.memberId)#\(index)"), frame: rowFrame(index),
@@ -70,15 +73,14 @@ import ModelPlanWire
             }
         } else {
             for (index, row) in rows.enumerated() {
-                all.append(Element(target: target(row, index), frame: rowFrame(index), spoken: local(row.spoken), action: Self.action(row),
+                all.append(Element(target: target(row, index), frame: rowFrame(index), spoken: local(row.spoken), action: Self.action(row, index: index),
                                    tooltip: row.tooltip.map(local)))
             }
         }
         if alerts == nil, let subject = surface.subject {
             let line = conclusion(TEQuotaInk())
             all.append(Element(target: .conclusion,
-                               frame: CGRect(x: Self.left - 4, y: Self.lower + 2, width: line.chevron + 8 - Self.left + 4, height: 29)
-                                   .offsetBy(dx: Self.screen.minX, dy: Self.screen.minY),
+                               frame: line.frame.offsetBy(dx: Self.screen.minX, dy: Self.screen.minY),
                                spoken: local(subject.spoken), action: .route(.glanceOpenMember(subject.memberId)), tooltip: summary))
         }
         for (index, alert) in (alerts?.rows ?? []).enumerated() {
@@ -129,11 +131,12 @@ import ModelPlanWire
 
     private static let consentPrefix = "consent:"
 
-    static func action(_ row: WireSurfaceRow) -> TEGlanceAction? {
+    private static func action(_ row: WireSurfaceRow, index: Int) -> TEGlanceAction? {
         switch row.kind {
         // Its subscriptions are on the Deck: the Glance does not turn pages (D935).
-        case .rest: return .route(.glanceToDeck)
+        case .rest: return .route(.glanceMore(index))
         case .add: return .addSubscription
+        case .subscriptions: return .manageSubscriptions
         case .reading, .front: return nil
         default:
             if row.memberId.hasPrefix(consentPrefix) { return .reviewConsent(tool: String(row.memberId.dropFirst(consentPrefix.count))) }
@@ -190,7 +193,7 @@ import ModelPlanWire
         context.scaleBy(x: 1, y: -1)
         TEGlancePlate.draw(in: context, size: Self.size, finish: dark ? .black : .silver, keys: Self.keys)
         context.restoreGState()
-        NSColor(srgbRed: 10 / 255, green: 10 / 255, blue: 11 / 255, alpha: 1).setFill()
+        TEAluminium.finish(dark: dark).glass.setFill()
         NSBezierPath(roundedRect: Self.glass, xRadius: 7, yRadius: 7).fill()
         TEGlancePlate.keyFace(dark ? .black : .silver).setFill()
         for key in Self.keys { NSBezierPath(roundedRect: key, xRadius: 4, yRadius: 4).fill() }
@@ -201,9 +204,13 @@ import ModelPlanWire
         TEShellView.brandMark(dark ? "black" : "silver", points: 32)?
             .draw(in: CGRect(x: 12, y: 16, width: 32, height: 32), from: .zero, operation: .sourceOver, fraction: 1,
                   respectFlipped: true, hints: nil)
-        ink.text("ModelPlan", x: 52, baseline: 36.5, width: 136, size: 13,
-                 color: TEQuotaInk.color(dark ? Print.Black.brand : Print.Silver.brand))
+        let showsUsed = countsUsed && hasPercentage
+        let brand = TEQuotaInk.color(dark ? Print.Black.brand : Print.Silver.brand)
+        ink.text("ModelPlan", x: 52, baseline: 36.5, width: showsUsed ? 76 : 136, size: 13, color: brand)
         let legend = TEQuotaInk.color(dark ? Print.Black.grey : Print.Silver.grey)
+        if showsUsed {
+            ink.text(chinese ? "已用比例" : "% used", x: 132, baseline: 36.5, width: 52, size: 11, color: brand, align: .right)
+        }
         let alerts = Self.keys[0], panel = Self.keys[1], on = self.alerts != nil
         for (key, target) in [(alerts, TEGlanceTarget.alertsKey), (panel, .panelKey)] {
             if target == pressed || on && target == .alertsKey { drawKeyDown(key) }
@@ -211,8 +218,9 @@ import ModelPlanWire
         }
         ink.text(chinese ? "提醒" : "Alerts", x: alerts.minX, baseline: alerts.midY + 3.75, width: alerts.width, size: 11,
                  color: legend, align: .center)
-        ink.lamp(center: CGPoint(x: alerts.maxX - 7.5, y: alerts.minY + 7.5), lit: unread || on, dark: dark,
-                 color: on ? TEQuotaInk.accent : nil)
+        let hasUnread = self.alerts.map { $0.count > 0 } ?? unread
+        TECompactPlate.drawLamp(at: CGPoint(x: alerts.maxX - 7.5, y: alerts.minY + 7.5),
+                                color: hasUnread ? (on ? .orange : .white) : nil, dark: dark, greyKey: true)
         // D935: keep the mark and four points of space before the whole word.
         let gap: CGFloat = 4, mark: CGFloat = 12
         let available = panel.width - mark - gap - 4
@@ -229,18 +237,27 @@ import ModelPlanWire
         ink.text(panelWord, x: x + mark + gap, baseline: panel.midY + 3.75, width: width + 0.1, size: size, color: legend)
     }
 
+    private var hasPercentage: Bool {
+        if let single = surface.single {
+            return single.windows.contains { local($0.unit) == "%" }
+        }
+        return rows.contains { row in
+            local(row.unit) == "%" || [row.short, row.long].compactMap { $0 }.contains { local($0.unit) == "%" }
+        }
+    }
+
     /// A key held down: a darker face under a shaded upper lip. It is the key's own colour in the shade, so that it stays
     /// the darker one of the two.
     private func drawKeyDown(_ key: CGRect) {
         let path = NSBezierPath(roundedRect: key, xRadius: 4, yRadius: 4)
-        for color in [TEGlancePlate.keyFace(dark ? .black : .silver), NSColor(white: 0, alpha: 0.38)] {
+        for color in [TEGlancePlate.keyFace(dark ? .black : .silver), NSColor(white: 0, alpha: TEAluminium.pressedFace)] {
             color.setFill()
             path.fill()
         }
         NSGraphicsContext.saveGraphicsState()
         path.addClip()
-        NSGradient(starting: NSColor(white: 0, alpha: 0.35), ending: NSColor(white: 0, alpha: 0))?
-            .draw(from: CGPoint(x: key.minX, y: key.minY), to: CGPoint(x: key.minX, y: key.minY + 4), options: [])
+        NSGradient(starting: NSColor(white: 0, alpha: TEAluminium.pressedLip), ending: NSColor(white: 0, alpha: 0))?
+            .draw(from: CGPoint(x: key.minX, y: key.minY), to: CGPoint(x: key.minX, y: key.minY + TEAluminium.pressedDepth), options: [])
         NSGraphicsContext.restoreGraphicsState()
     }
 
@@ -259,7 +276,18 @@ import ModelPlanWire
         let rect = element.frame.offsetBy(dx: -Self.screen.minX, dy: -Self.screen.minY)
         NSColor(white: 1, alpha: element.target == pressed ? 0.17 : 0.075).setFill()
         NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3).fill()
-        if element.target == focused { drawFocus(rect, radius: 3) }
+        guard element.target == focused else { return }
+        var ring = rect
+        switch element.target {
+        case .row:
+            // Leave the running lamp outside the ring, just before the subscription mark.
+            ring.origin.x += 2.5
+            ring.size.width -= 2.5
+        case .conclusion:
+            ring.size.width -= 1
+        default: break
+        }
+        drawFocus(ring, radius: 3)
     }
 
     private func rule(_ y: CGFloat, _ ink: TEQuotaInk) {
@@ -330,8 +358,7 @@ import ModelPlanWire
     /// The lamp of a tool at work and the mark of the subscription.
     private func drawMark(_ row: WireSurfaceRow, base: CGFloat, _ ink: TEQuotaInk) {
         if let end = EngineResetTimestampContract.date(row.runningUntil), now < end {
-            TEQuotaInk.light.setFill()
-            NSBezierPath(ovalIn: CGRect(x: 3, y: base - 6, width: 3, height: 3)).fill()
+            TECompactPlate.drawLamp(at: CGPoint(x: 4.5, y: base - 4.5), color: .white, dark: true)
         }
         ink.vendor(row, name: local(row.name), zaiMarkEnabled: zaiMarkEnabled, center: CGPoint(x: 15, y: base - 5))
     }
@@ -349,8 +376,9 @@ import ModelPlanWire
         rule(y + pitch, ink)
         let name = local(row.name), plan = local(row.plan)
         // A row with nothing in the columns, such as "add" or a tool the engine cannot name, has the whole line.
-        let alone = row.kind == .add || row.rowId.isEmpty
-        if row.kind == .add {
+        let settingsLink = row.kind == .add || row.kind == .subscriptions
+        let alone = settingsLink || row.rowId.isEmpty
+        if settingsLink {
             ink.text(local(row.value), x: 4, baseline: base, width: 22, size: 14, color: TEQuotaInk.light, bold: true, align: .center)
         } else {
             drawMark(row, base: base, ink)
@@ -363,7 +391,7 @@ import ModelPlanWire
         // and the read time, with the cause in the tooltip.
         let asks = row.mark == .question && hasNumbers(row)
         let badge: CGFloat = asks ? 15 : 0
-        let tag = dense && (old || isTwin(row)) ? plan : ""
+        let tag = dense && (row.planIsAge == true || old || isTwin(row)) ? plan : ""
         let tagRoom = min(ink.width(tag, size: 11), 76)
         let markRoom = dense && asks ? (tag.isEmpty ? 10 : badge) : 0
         let besideName = markRoom > 0 || !tag.isEmpty
@@ -391,11 +419,11 @@ import ModelPlanWire
             }
             if !tag.isEmpty {
                 end += ink.text(tag, x: end, baseline: base, width: tagRoom + 0.1, size: 11,
-                                color: old ? TEQuotaInk.muted : TEQuotaInk.light, cut: .middle)
+                                color: old || row.planIsAge == true ? TEQuotaInk.muted : TEQuotaInk.light, cut: .middle)
             }
         }
         // The name takes the arrow's room first; the whole row opens the Deck either way.
-        if !row.memberId.isEmpty || row.kind == .add, end + 10 <= Self.left + room { ink.chevron(x: end + 4, baseline: base, lit: lit) }
+        if !row.memberId.isEmpty || settingsLink, end + 10 <= Self.left + room { ink.chevron(x: end + 4, baseline: base, lit: lit) }
         // A long cause leaves 12 pt before the short cell's column. The wider of the two languages decides for both.
         let longCause = !dense && asks
             && max(ink.width(row.plan.en, size: 11), ink.width(row.plan.zh, size: 11)) > room - badge - 12
@@ -407,10 +435,15 @@ import ModelPlanWire
             let planWidth: CGFloat = hasNumbers(row) || !local(row.detail).isEmpty ? 118 : Self.right - Self.left
             let width = wideCause ? Self.long - Self.left : longCause ? planWidth - 12 : planWidth
             if asks { ink.badge("?", x: Self.left, baseline: y + 42.25) }
-            ink.text(plan, x: Self.left + badge, baseline: y + 42.25, width: width - badge, size: 11,
+            // Keep the last-read label and its entire timestamp together. Drop the failure lead first.
+            var shownPlan = plan
+            if old, !asks, ink.width(plan, size: 11) > width, let separator = plan.range(of: " · ") {
+                shownPlan = String(plan[separator.upperBound...])
+            }
+            ink.text(shownPlan, x: Self.left + badge, baseline: y + 42.25, width: width - badge, size: 11,
                      color: row.emphasis == .plan ? TEQuotaInk.light : TEQuotaInk.muted, cut: old && !asks ? .middle : .end)
         }
-        if row.kind != .add { drawReading(row, at: y, alone: alone, hideShortTime: wideCause, ink) }
+        if !settingsLink { drawReading(row, at: y, alone: alone, hideShortTime: wideCause, ink) }
     }
 
     /// Two subscriptions of one tool.
@@ -517,10 +550,14 @@ import ModelPlanWire
         var leadLeft: CGFloat = left
         var leadWidth: CGFloat = 0
         /// The room of the name, and where its arrow stands. Without a subject there are none.
+        var nameLeft: CGFloat = left
         var name: CGFloat = 0
         var chevron: CGFloat = left
         var rest: CGFloat = left
         var note: CGPoint?
+        var frame: CGRect {
+            CGRect(x: left - 4, y: lower + 2, width: chevron + 8 - left + 4, height: 29)
+        }
     }
     private static let longestName: CGFloat = 140
     private static let shortestName: CGFloat = 60
@@ -569,9 +606,12 @@ import ModelPlanWire
             out.note = CGPoint(x: Self.left, y: out.baseline + 20)
         }
         out.name = max(0, min(most, room))
-        if surface.subject != nil {
-            out.chevron = start + out.name + 4
-            out.rest = start + out.name + arrow
+        if let subject = surface.subject {
+            // The highlight and hit area follow the ink, including the space left by an ellipsis.
+            out.nameLeft = start
+            let drawn = ink.fittedWidth(local(subject.name), width: out.name, size: out.size, bold: true)
+            out.chevron = start + drawn + 4
+            out.rest = start + drawn + arrow
         }
         if out.note?.x == 0 { out.note?.x = Self.left + min(width, fixed + out.name) + 5 }
         return out
@@ -586,17 +626,18 @@ import ModelPlanWire
     }
 
     private func drawConclusion(_ ink: TEQuotaInk) {
+        guard surface.subject != nil || !local(surface.sentence).isEmpty || !local(surface.note).isEmpty
+            || surface.lanes?.isEmpty == false else { return }
         rule(Self.lower, ink)
         let line = conclusion(ink)
         if let subject = surface.subject {
             if subject.mark == .warning { ink.badge("!", x: Self.left, baseline: line.baseline) }
             ink.text(line.lead, x: line.leadLeft, baseline: line.baseline, width: line.leadWidth + 0.1, size: line.size,
                      color: TEQuotaInk.light, bold: true)
-            // A shortened name is a little narrower than its room; what follows it moves up.
-            let slack = line.name - ink.text(local(subject.name), x: line.chevron - 4 - line.name, baseline: line.baseline, width: line.name,
-                                             size: line.size, color: TEQuotaInk.light, bold: true)
-            ink.chevron(x: line.chevron - slack, baseline: line.baseline, lit: isLit(.conclusion))
-            ink.text(rest(subject), x: line.rest - slack, baseline: line.baseline, width: Self.right - line.rest + 0.1, size: line.size,
+            ink.text(local(subject.name), x: line.nameLeft,
+                     baseline: line.baseline, width: line.name, size: line.size, color: TEQuotaInk.light, bold: true)
+            ink.chevron(x: line.chevron, baseline: line.baseline, lit: isLit(.conclusion))
+            ink.text(rest(subject), x: line.rest, baseline: line.baseline, width: Self.right - line.rest + 0.1, size: line.size,
                      color: TEQuotaInk.light, bold: true)
         } else {
             ink.text(local(surface.sentence), x: Self.left, baseline: line.baseline, width: Self.right - Self.left, size: line.size,
@@ -661,6 +702,16 @@ import ModelPlanWire
         ink.fill(CGRect(x: Self.laneLeft, y: top - 1, width: 1, height: bottom - top + 1), TEQuotaInk.accent)
     }
 
+    /// The engine supplies a single weekday character on the strip. Keep clocks and calendar dates as given.
+    static func stripTime(_ time: RowsText, chinese: Bool) -> String {
+        guard chinese else { return time.en }
+        let label = time.zh
+        if let first = label.first, "日一二三四五六".contains(first), label.dropFirst().first == " " {
+            return "周" + label
+        }
+        return label
+    }
+
     /// Solid while the subscription can be used, dots while it cannot. The dots carry the two times around them: when it
     /// ran out at their left, when it is back at their right.
     private func draw(_ bands: [WireSurfaceBand], middle: CGFloat, height: CGFloat, _ ink: TEQuotaInk) {
@@ -681,12 +732,19 @@ import ModelPlanWire
             var room = end - start - 8
             /// A time is never cut: its shorter form, else nothing.
             func write(_ band: WireSurfaceBand?, atEnd: Bool, _ color: NSColor) {
-                let forms = [band?.time, band?.timeShort].compactMap { $0.map(local) }.filter { !$0.isEmpty }
-                guard let time = forms.first(where: { ink.width($0, size: 11) <= room }) else { return }
-                let width = ink.width(time, size: 11), x = atEnd ? end - 4 - width : start + 4
-                ink.fill(CGRect(x: x - 2, y: middle - 5.5, width: width + 4, height: 11), .black)
-                ink.text(time, x: x, baseline: middle + 3.75, width: width + 0.1, size: 11, color: color)
-                room -= width + 8
+                // Reserve the wider label in both languages so they show the same endpoints.
+                for form in [band?.time, band?.timeShort].compactMap({ $0 }) {
+                    let time = Self.stripTime(form, chinese: chinese)
+                    guard !time.isEmpty else { continue }
+                    let width = ink.width(time, size: 11)
+                    let reserved = max(ink.width(form.en, size: 11), ink.width(Self.stripTime(form, chinese: true), size: 11))
+                    guard reserved <= room else { continue }
+                    let x = atEnd ? end - 4 - width : start + 4
+                    ink.fill(CGRect(x: x - 2, y: middle - 5.5, width: width + 4, height: 11), .black)
+                    ink.text(time, x: x, baseline: middle + 3.75, width: width + 0.1, size: 11, color: color)
+                    room -= reserved + 8
+                    return
+                }
             }
             write(band, atEnd: true, before == nil ? TEQuotaInk.light : TEQuotaInk.muted)
             write(before, atEnd: false, TEQuotaInk.muted)

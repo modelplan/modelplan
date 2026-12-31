@@ -11,14 +11,17 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { DEPENDENCY_INSTALL_STEPS, publicState, publicLeg, attribute, plan, nextState, inert, rangeOf, verifyRange, renderIncident, parseState, REVERT_BRANCH, evidence, notReproduced, failingStep, runRed, assess, LABEL, RED_POLICY } from "../train/red.mjs";
 import { validPlan, carriedLines, revertBody, openRevert } from "../train/revert.mjs";
-import { milestoneProblems } from "../train/candidate-routes.mjs";
+import { judgeIssues } from "../approved-target.mjs";
+import { milestoneProblems, readJourneyLog } from "../train/candidate-routes.mjs";
 import { runTrainRequeue } from "../train/requeue.mjs";
 import { sharedMacMembers } from "../train/shared-mac.mjs";
 import { POLICY, evaluateSha, hostedLegs } from "../train/train.mjs";
+import http from "node:http";
 import { client } from "../merge-gates/github.mjs";
 import { NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
 import { trainOkProblems, TRAIN_REVERT_RUN } from "../workflow-policy.mjs";
 
+const realFetch = globalThis.fetch;
 const sha = (c) => c.repeat(40).slice(0, 40);
 const ex = (s) => "$" + "{{ " + s + " }}";
 const G = sha("0"), R1 = sha("1"), R2 = sha("2"), R3 = sha("3"), R4 = sha("4");
@@ -229,6 +232,7 @@ function world(over = {}) {
       if (p === "/milestones?state=open") return { complete: true, items: [
         { title: "Later", number: 1 }, { title: "beta.8", number: 9 }, { title: "beta.7", number: 8 },
       ] };
+      if (p === "/pulls?state=open") return { complete: !w.openPullsCut, items: w.openPulls ?? [] };
       throw new Error("unexpected pages " + p);
     },
     get: async (p) => {
@@ -317,6 +321,50 @@ test("a job-specific acquisition retry preserves the untouched test failure and 
   }
 });
 
+test("#4149: a lost owner Mac leaves one ordinary retry for the first hosted test failure", async () => {
+  const key = "native-headless";
+  const name = POLICY.legs.find((leg) => leg.key === key).job;
+  const hosted = (n, failed) => ({
+    ...attemptJobs(R1, n, failed ? { [key]: STEP } : {}).find((j) => j.name === name),
+    run_id: 41, labels: ["macos-latest"], runner_name: "GitHub Actions 1", runner_group_name: "GitHub Actions",
+  });
+  for (const first of ["lost", "shutdown", "released", "failed", "failed then cancelled", "another leg failed"]) {
+    for (const repeats of [false, true]) {
+      const ownerFailed = first.startsWith("failed");
+      const otherFailed = first === "another leg failed";
+      const firstJobs = attemptJobs(R1, 1, ownerFailed ? { [key]: STEP } : otherFailed ? { native: STEP } : {})
+        .map((j) => ({ ...j, run_id: 41 }));
+      const owner = firstJobs.find((j) => j.name === name);
+      owner.conclusion = first === "shutdown" || first === "failed then cancelled" ? "cancelled" : "failure";
+      if (!ownerFailed) owner.steps[1].conclusion = "cancelled";
+      if (first === "released") Object.assign(owner, { conclusion: "cancelled", steps: [], runner_id: 0, runner_name: "", runner_group_name: "" });
+      const w = world({ runs: [trainRun(41, R1, 2)], jobs: { "41#1": firstJobs, "41#2": [hosted(2, true)] },
+        commitPulls: { [R1]: [merged(12, R1, "headless-regression")] } });
+      const input = { gh: w.gh, tools: tools([R1, G]), incidentOn: true, revertOn: false,
+        readRange: () => [{ sha: R1, files: culpritPr.files }] };
+      await runRed(input);
+      if (ownerFailed || otherFailed) {
+        assert.deepEqual(posts(w, /rerun-failed-jobs/), [], first);
+        assert.equal(posts(w, /^\/issues$/).length, 1, first);
+        continue;
+      }
+      assert.deepEqual(posts(w, /rerun-failed-jobs/).map(([, path]) => path), ["/actions/runs/41/rerun-failed-jobs"]);
+      assert.equal(posts(w, /^\/issues$/).length, 0);
+      w.runs[0] = trainRun(41, R1, 3, "completed", repeats ? "failure" : "success");
+      w.jobs["41#3"] = [hosted(3, repeats)];
+      await runRed(input);
+      assert.equal(posts(w, /rerun-failed-jobs/).length, 1);
+      assert.equal(posts(w, /^\/issues$/).length, repeats ? 1 : 0);
+      if (repeats) {
+        const incident = parseState(Object.values(w.issues)[0].body);
+        assert.equal(incident.attempt, 3);
+        assert.equal(incident.attribution.kind, "culprit");
+        assert.deepEqual(incident.previous, [{ key, cls: "product", step: STEP }]);
+      }
+    }
+  }
+});
+
 test("repeated failure-conclusion acquisition misses do not restore the ordinary retry", async () => {
   const miss = (n) => {
     const job = attemptJobs(R1, n).find((j) => j.name === POLICY.legs.find((leg) => leg.key === "transport").job);
@@ -367,6 +415,26 @@ test("cancelled push is no longer automatically restarted", async () => {
   const w = world({ main: R1, runs: [trainRun(41, R1, 1, "completed", "cancelled")] });
   await runRed({ gh: w.gh, incidentOn: true, tools: tools([R1, G]), revertOn: false });
   assert.deepEqual(w.writes, []);
+});
+
+test("#4149: a cancelled train retries a lost headless Mac, but respects a person's cancellation and a newer train", async () => {
+  const run = trainRun(41, R1, 1, "completed", "cancelled");
+  const jobs = attemptJobs(R1, 1);
+  const headless = jobs.find((j) => j.name.startsWith("train-native-headless /"));
+  headless.conclusion = "cancelled";
+  const check = async (message, newer = []) => {
+    const w = world({ runs: [run, ...newer], jobs: { "41#1": jobs } });
+    const get = w.gh.get;
+    w.gh.get = async (path) => path === `/check-runs/${headless.id}/annotations` ? [{ message }] : get(path);
+    await runRed({ gh: w.gh, incidentOn: true, tools: tools([R1, G]), revertOn: false });
+    return w.writes.map(([, path]) => path);
+  };
+  const loss = "The self-hosted runner lost communication with the server.";
+  assert.deepEqual(await check(loss), ["/actions/runs/41/rerun-failed-jobs"]);
+  assert.deepEqual(await check("The runner is shutting down."), ["/actions/runs/41/rerun-failed-jobs"]);
+  assert.deepEqual(await check("The operation was canceled."), []);
+  assert.deepEqual(await check("The run was canceled by @someone."), []);
+  assert.deepEqual(await check(loss, [trainRun(42, R2, 1, "queued", null)]), []);
 });
 
 test("a cancelled train with a product failure investigates the real failure", async () => {
@@ -458,6 +526,62 @@ async function withIncident(x) {
   return out;
 }
 const write = (x, plan) => openRevert({ gh: x.w.gh, reader: x.w.gh, plan, repo: "modelplan/modelplan", cwd: x.f.dir, pushUrl: x.remote, readRange: x.range });
+
+test("#3953: the revert gets an approval check after recording even if the opening check ran first", async (t) => {
+  const workflow = fs.readFileSync(new URL("../../.github/workflows/repo-checks.yml", import.meta.url), "utf8");
+  const events = workflow.match(/\n  pull_request:\n(?:    #.*\n)*    types: \[([^\]]+)\]/)[1].split(", ");
+  for (const early of [true, false]) {
+    const x = writerFixture();
+    t.after(x.done);
+    const plan = await withIncident(x);
+    const incident = x.w.issues[plan.incident];
+    incident.html_url = "https://github.com/modelplan/modelplan/issues/" + plan.incident;
+    const checks = [];
+    let pr, merge;
+    const check = async (action) => {
+      if (!events.includes(action)) return;
+      const repository = {
+        ["p" + pr.number]: pr,
+        ["i" + plan.incident]: { ...incident, state: "OPEN", author: { __typename: "Bot", login: "github-actions" },
+          milestone: null, issueDependenciesSummary: { blockedBy: 0 }, blockedBy: { nodes: [] } },
+      };
+      globalThis.fetch = async () => Response.json({ data: { repository } });
+      const cwd = process.cwd();
+      try {
+        process.chdir(x.f.dir);
+        const verdicts = await judgeIssues([{ number: pr.number, head: merge, named: [] }], { env: { GITHUB_TOKEN: "test" } });
+        checks.push(verdicts.get(pr.number));
+      } finally { process.chdir(cwd); }
+    };
+    const { post, patch } = x.w.gh;
+    x.w.gh.post = async (path, body) => {
+      if (path.endsWith("/labels")) throw new Error("labels unavailable");
+      const result = await post(path, body);
+      if (path === "/pulls") {
+        const head = x.f.run("rev-parse", "HEAD");
+        merge = x.f.run("commit-tree", head + "^{tree}", "-p", plan.red, "-p", head, "-m", "PR merge");
+        pr = { ...body, number: result.number, state: "OPEN", headRefName: body.head, headRefOid: head,
+          isCrossRepository: false, author: { __typename: "User", login: "author" } };
+        if (early) await check("opened");
+      }
+      return result;
+    };
+    x.w.gh.patch = async (path, body) => {
+      const result = await patch(path, body);
+      if (path === "/pulls/" + pr.number) {
+        assert.notEqual(body.title, pr.title, "GitHub needs a real title change");
+        Object.assign(pr, body);
+        await check("edited");
+      }
+      return result;
+    };
+    await write(x, plan);
+    if (early) assert.match(checks[0].problems[0], /names no issue/);
+    else await check("opened");
+    assert.equal(checks.length, 2);
+    assert.equal(checks.at(-1).exempt, true, "the last check sees the recorded revert");
+  }
+});
 
 test("canary: one reviewed revert PR; repeated completions find and record it, never a second", async () => {
   const x = writerFixture();
@@ -903,10 +1027,37 @@ test("#3765: both hosted failures name the same test without authorizing a rever
   assert.doesNotMatch(unclear, /runner|failed the same way twice/);
 });
 
-for (const fixture of ["51804167431", "synthetic-names"]) {
-  test("#3330: shared Mac incident " + fixture, async () => {
+test("#3957: different Go subtests do not prove repetition", async (t) => {
+  const { w, range } = seeded();
+  const logs = new Map();
+  for (const jobs of Object.values(w.jobs)) {
+    const job = jobs.find((j) => j.conclusion === "failure");
+    const step = job.steps.find((s) => s.conclusion === "failure");
+    step.started_at = "2026-12-27T01:00:00Z";
+    step.completed_at = "2026-12-27T01:01:00Z";
+    const subtest = job.run_attempt === 1 ? "hit" : "miss";
+    logs.set(job.id, [
+      "2026-12-27T01:00:30Z --- FAIL: TestPolicy (0.2s)",
+      "2026-12-27T01:00:30Z     --- FAIL: TestPolicy/" + subtest + " (0.1s)",
+    ].join("\n"));
+  }
+  t.mock.method(globalThis, "fetch", async (url) => new Response(logs.get(Number(url.split("/").at(-2)))));
+  const replay = async () => {
+    await runRed({ gh: w.gh, incidentOn: true, tools: tools([R1, G]), readRange: () => range });
+    return Object.values(w.issues)[0].body;
+  };
+  const report = await replay();
+  assert.match(report, /test failure: TestPolicy/);
+  assert.doesNotMatch(report, /failed the same way twice|TestPolicy\/(?:hit|miss)/);
+  for (const [id, log] of logs) logs.set(id, log.replace("/hit", "/miss"));
+  assert.match(await replay(), /TestPolicy \(failed the same way twice\)/);
+});
+
+for (const fixture of ["51804167431", "synthetic-names", "HTTP 503", "incomplete"]) {
+  test((fixture === "HTTP 503" || fixture === "incomplete" ? "#3957" : "#3330") + ": shared Mac incident " + fixture, async () => {
+    const unreadable = fixture === "HTTP 503" || fixture === "incomplete";
     const { run, job, annotations, synthetic } = JSON.parse(fs.readFileSync(
-      new URL("./fixtures/train-red-" + fixture + ".json", import.meta.url)));
+      new URL("./fixtures/train-red-" + (unreadable ? "synthetic-names" : fixture) + ".json", import.meta.url)));
     const sha = run.head_sha;
     const w = world({ runs: [{ ...trainRun(run.id, sha, run.run_attempt), ...run }] });
     // Supply the passing checks and an identical first failure to give attribution
@@ -931,8 +1082,15 @@ for (const fixture of ["51804167431", "synthetic-names"]) {
     w.jobs[run.id + "#2"] = [failed(2)];
     w.commitPulls[sha] = [merged(12, sha, "seed-gui-regression")];
     const pages = w.gh.pages;
-    w.gh.pages = async (path) => path === "/check-runs/" + job.id + "/annotations"
-      ? { items: annotations, complete: true } : pages(path);
+    const firstJob = w.jobs[run.id + "#1"].find((j) => j.name === job.name);
+    w.gh.pages = async (path) => {
+      if (path === "/check-runs/" + job.id + "/annotations") return { items: annotations, complete: true };
+      if (unreadable && path === "/check-runs/" + firstJob.id + "/annotations") {
+        if (fixture === "HTTP 503") throw new Error("HTTP 503");
+        return { items: annotations, complete: false };
+      }
+      return pages(path);
+    };
     const plan = await runRed({ gh: w.gh, incidentOn: true, revertOn: true, tools: tools([sha, G]),
       readRange: () => [{ sha, files: culpritPr.files }] });
     assert.equal(plan, null);
@@ -952,6 +1110,10 @@ for (const fixture of ["51804167431", "synthetic-names"]) {
     assert.doesNotMatch(report, /runner, admission or setup problem|no product failure|Cannot open/);
     if (synthetic) {
       assert.match(report, /cockpit-spi-tests \| test failure: ExampleTests\.test_load, ExampleTests\.test_mount/);
+      if (unreadable) {
+        assert.match(report, /repetition unknown/);
+        assert.doesNotMatch(report, /failed the same way twice/);
+      }
     } else {
       assert.equal(annotations.length, 30);
       assert.equal(annotations.filter((a) => a.annotation_level === "failure" &&
@@ -1180,4 +1342,146 @@ test("#2613 item 1: old reduced coverage does not hide a later full train failur
   await runRed({ gh: w.gh, incidentOn: true, tools: tools([R2, R1, G]), revertOn: false, readRange: () => [] });
   assert.deepEqual(posts(w, /rerun-failed-jobs/).map(([, p]) => p), ["/actions/runs/42/rerun-failed-jobs"]);
   assert.deepEqual(posts(w, /^\/issues$/), []);
+});
+
+// --- #4281 -----------------------------------------------------------------------------------------------------------
+// One recovered incident (#5, red at R1, green moved to G with no red after it) and the open pull requests beside it.
+async function recovered(openPulls, over = {}) {
+  const w = world({ openPulls, ...over });
+  w.issues[5] = { number: 5, state: "open", body: "<!-- train-red-state " + JSON.stringify({ fingerprint: R2 + ".." + R1, red: R1 }) + " -->", labels: [{ name: LABEL }] };
+  const said = [];
+  const pass = (options) => runRed({ gh: w.gh, incidentOn: true, tools: tools([G]), say: (m) => said.push(m), ...options });
+  return { w, said, pass };
+}
+
+test("#4281: the incident closes without an open repair; a mention or another issue is no repair", async () => {
+  for (const openPulls of [[], [{ number: 7, body: "Refs #5" }, { number: 8, body: "Closes #55" }, { number: 9, body: null }]]) {
+    const { w, pass } = await recovered(openPulls);
+    await pass();
+    assert.deepEqual(w.writes.map(([m, p]) => m + " " + p), ["POST /issues/5/comments", "PATCH /issues/5"]);
+    assert.equal(w.issues[5].state, "closed");
+  }
+});
+
+// The queue refuses a pull request whose own issue is closed, whether it says "Closes" or, as the repair of #4275 did,
+// "Part of" (approved-target.mjs).
+test("#4281: an open repair keeps the incident open and adds nothing to it, until it is no longer open", async () => {
+  for (const body of ["Closes #5", "Fixes: modelplan/modelplan#5", "The leg asked once.\n\nPart of #5, left: green train"]) {
+    const { w, said, pass } = await recovered([{ number: 4276, body }]);
+    await pass();
+    await pass();
+    assert.deepEqual(w.writes, [], body);
+    assert.equal(w.issues[5].state, "open");
+    assert.deepEqual(said.filter((m) => m.kept), [{ kept: 5, repairs: [4276] }, { kept: 5, repairs: [4276] }]);
+    w.openPulls = [];
+    await pass();
+    assert.equal(w.issues[5].state, "closed", "a repair closed unmerged, or merged without closing, holds nothing");
+  }
+});
+
+test("#4281: an incomplete list of open pull requests closes nothing", async () => {
+  const { w, pass } = await recovered([], { openPullsCut: true });
+  await assert.rejects(pass(), /not read completely/);
+  assert.deepEqual(w.writes, []);
+});
+
+// The waits between tries, taken at once.
+function waits(t) {
+  const asked = [];
+  t.mock.method(globalThis, "setTimeout", (done, ms) => { asked.push(ms); queueMicrotask(done); return 0; });
+  return asked;
+}
+const dropped = () => { throw new TypeError("fetch failed"); };
+const cut = () => ({ ok: true, status: 200, headers: new Headers(), text: async () => { throw new TypeError("terminated"); } });
+
+test("#4281: red.mjs reads a job log again after a dropped connection, three tries in all", async (t) => {
+  const asked = waits(t);
+  const replay = async (drops, drop) => {
+    const { w, range } = seeded();
+    for (const jobs of Object.values(w.jobs)) {
+      const step = jobs.find((j) => j.conclusion === "failure").steps.find((s) => s.conclusion === "failure");
+      Object.assign(step, { started_at: "2026-12-30T01:00:00Z", completed_at: "2026-12-30T01:01:00Z" });
+    }
+    const tries = new Map();
+    t.mock.method(globalThis, "fetch", async (url) => {
+      tries.set(url, (tries.get(url) ?? 0) + 1);
+      return tries.get(url) <= drops ? drop() : new Response("2026-12-30T01:00:30Z --- FAIL: TestPolicy (0.2s)");
+    });
+    await runRed({ gh: w.gh, incidentOn: true, tools: tools([R1, G]), readRange: () => range });
+    return { tries: [...tries.values()], tests: parseState(Object.values(w.issues)[0].body).failed[0].tests };
+  };
+  for (const drop of [dropped, cut]) {
+    asked.length = 0;
+    assert.deepEqual(await replay(1, drop), { tries: [2, 2], tests: ["TestPolicy"] });
+    assert.deepEqual(asked, [2000, 2000]);
+  }
+  asked.length = 0;
+  // After the last try the current attempt names no test, so the earlier attempt's log is not asked for.
+  assert.deepEqual(await replay(3, dropped), { tries: [3], tests: undefined });
+  assert.deepEqual(asked, [2000, 6000]);
+});
+
+test("#4281: candidate-routes.mjs reads the journey log again after a dropped connection; an HTTP answer is final", async (t) => {
+  const asked = waits(t);
+  const read = (...answers) => {
+    const fetched = t.mock.method(globalThis, "fetch", async () => (answers.shift() ?? dropped)());
+    return { log: readJourneyLog(7), tries: () => fetched.mock.callCount() };
+  };
+  for (const drop of [dropped, cut]) {
+    const one = read(drop, () => new Response("journeys"));
+    assert.equal(await one.log, "journeys");
+    assert.equal(one.tries(), 2);
+  }
+  asked.length = 0;
+  const all = read();
+  await assert.rejects(all.log, /fetch failed/);
+  assert.equal(all.tries(), 3);
+  assert.deepEqual(asked, [2000, 6000]);
+  const refused = read(() => new Response("", { status: 502 }));
+  await assert.rejects(refused.log, /HTTP 502/);
+  assert.equal(refused.tries(), 1);
+});
+
+// A real socket, so that the errors are the ones this Node's fetch raises: closed before an answer, or in the body.
+test("#4281: the GitHub client asks a read again after a dropped connection, never a write or a refusal", async (t) => {
+  globalThis.fetch = realFetch;
+  let script = [], seen = 0;
+  const server = http.createServer((request, response) => {
+    seen++;
+    const next = script.shift() ?? "drop";
+    if (next === "drop") request.socket.destroy();
+    else if (next === "cut") {
+      response.writeHead(200, { "content-length": "100" });
+      response.write('{"cut":', () => response.socket.destroy());
+    } else {
+      response.writeHead(next, { "content-type": "application/json" });
+      response.end(JSON.stringify(next === 200 ? { data: { ok: true } } : { message: "no" }));
+    }
+  });
+  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  t.after(() => server.close());
+  const gh = client({ token: "synthetic", repo: "o/r", api: "http://127.0.0.1:" + server.address().port });
+  // The pauses are over at once; every other timer, the sockets' included, stays real.
+  const real = globalThis.setTimeout, asked = [];
+  t.mock.method(globalThis, "setTimeout", (done, ms, ...rest) => (ms === 2000 || ms === 6000 ? (asked.push(ms), real(done, 0)) : real(done, ms, ...rest)));
+  const ask = async (answers, call) => {
+    script = [...answers];
+    seen = 0;
+    try { return { got: await call(), seen }; }
+    catch (error) { return { failed: error.message, seen }; }
+  };
+  for (const drop of ["drop", "cut"]) {
+    assert.deepEqual(await ask([drop, 200], () => gh.get("/pulls/1")), { got: { data: { ok: true } }, seen: 2 });
+    assert.deepEqual(await ask([drop, 200], () => gh.graphql("query { ok }")), { got: { ok: true }, seen: 2 });
+  }
+  asked.length = 0;
+  const last = await ask(["drop", "drop", "drop", 200], () => gh.get("/pulls/1"));
+  assert.deepEqual(last, { failed: "fetch failed", seen: 3 });
+  assert.deepEqual(asked, [2000, 6000]);
+  for (const write of [() => gh.post("/issues", {}), () => gh.patch("/issues/1", {}), () => gh.graphql("mutation { ok }"), () => gh.revalidate("/pulls/1")]) {
+    assert.deepEqual(await ask(["drop", 200], write), { failed: "fetch failed", seen: 1 });
+  }
+  const refused = await ask([404, 200], () => gh.get("/pulls/1"));
+  assert.match(refused.failed, /HTTP 404/);
+  assert.equal(refused.seen, 1);
 });

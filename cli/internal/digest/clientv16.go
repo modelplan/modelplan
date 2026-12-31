@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -287,6 +289,55 @@ func isoDay(raw json.RawMessage) bool {
 	}
 	_, err := time.Parse("2006-01-02", s)
 	return err == nil
+}
+
+// Keep the public feed and the typed model in sync when an optional earlier score is bad.
+func (d *Digest) readEarlierScores(models map[string]*Model) {
+	raw := d.publication.EarlierScores
+	if !present(raw) {
+		return
+	}
+	var scores map[string]json.RawMessage
+	if json.Unmarshal(raw, &scores) != nil || scores == nil {
+		d.Dropped = append(d.Dropped, "earlierScores")
+		d.publication.EarlierScores = nil
+		return
+	}
+	originalCount := len(scores)
+	for _, id := range slices.Sorted(maps.Keys(scores)) {
+		score := parseEarlierScore(scores[id])
+		if models[id] == nil || score == nil {
+			delete(scores, id)
+			d.Dropped = append(d.Dropped, "earlierScores["+id+"]")
+			continue
+		}
+		models[id].EarlierScore = score
+	}
+	if len(scores) == originalCount {
+		return
+	}
+	if len(scores) == 0 {
+		d.publication.EarlierScores = nil
+	} else {
+		d.publication.EarlierScores, _ = json.Marshal(scores)
+	}
+}
+
+// parseEarlierScore takes exactly the four published fields; effort alone may be null.
+func parseEarlierScore(raw json.RawMessage) *EarlierScore {
+	var o map[string]json.RawMessage
+	if json.Unmarshal(raw, &o) != nil || len(o) != 4 || o["effort"] == nil || !isoDay(o["asOf"]) {
+		return nil
+	}
+	var score EarlierScore
+	ability, ok := number(o["ability"])
+	if !ok || json.Unmarshal(o["version"], &score.Version) != nil || score.Version == "" ||
+		json.Unmarshal(o["asOf"], &score.AsOf) != nil || json.Unmarshal(o["effort"], &score.Effort) != nil ||
+		score.Effort != nil && *score.Effort == "" {
+		return nil
+	}
+	score.Ability = ability
+	return &score
 }
 
 func validRates(o map[string]json.RawMessage) bool {

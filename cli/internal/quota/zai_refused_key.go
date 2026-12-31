@@ -309,6 +309,13 @@ func (p Paths) pastedKey(provider string) (ManualKey, bool, error) {
 	if provider == zaiVendor && p.ZaiPastedKeyPassed {
 		return ManualKey{}, false, nil
 	}
+	if ManualKeyProvider(provider) {
+		state, mode := consent.Current()
+		if p.diagnosticsOnly || !manualKeyReadAllowed(p.Cache, provider, state, mode) || p.Admission != nil &&
+			(p.Admission.Fence() != state.Fence() || !manualKeyReadAllowed(p.Cache, provider, p.Admission.State(), p.Admission.Mode())) {
+			return ManualKey{}, false, nil
+		}
+	}
 	return loadManualKeyChecked(p.Cache, provider)
 }
 

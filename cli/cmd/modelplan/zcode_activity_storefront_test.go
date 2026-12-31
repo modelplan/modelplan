@@ -19,6 +19,91 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/store"
 )
 
+func TestZCodeActivityUsesTheSelectedInstallation(t *testing.T) {
+	for _, route := range []string{"zcode.signin", "zcode.provider_file_key"} {
+		for _, redirected := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/redirected=%t", route, redirected), func(t *testing.T) {
+				now := time.Now().UTC().Add(time.Minute)
+				other := t.TempDir()
+				var base string
+				if redirected {
+					base = other
+				}
+				home, cache, put := b11RouteBase(t, route, "global", now, base)
+				t.Setenv("MODELPLAN_ZCODE_DB", "")
+				selected, inactive := home, other
+				if redirected {
+					selected, inactive = other, home
+				}
+				cli := func(root string) string { return filepath.Join(root, ".zcode", "cli") }
+				if got := speed.ZCodeDB(home); got != filepath.Join(cli(selected), "db", "db.sqlite") {
+					t.Errorf("usage database from another installation: %s", got)
+				}
+				config, err := os.ReadFile(filepath.Join(cli(selected), "config.json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				put(filepath.Join(cli(inactive), "config.json"), string(config))
+				put(filepath.Join(inactive, ".zcode", "v2", "provider_config.json"), `{"account":"other"}`)
+				writeTurn := func(root, id string) {
+					path := filepath.Join(cli(root), "log", "synthetic.jsonl")
+					put(path, fmt.Sprintf(`{"timestamp":%q,"event":"turn.started","sessionId":%q,"turnId":%q}`+"\n",
+						now.Format(time.RFC3339Nano), id, id))
+					if err := os.Chtimes(path, now, now); err != nil {
+						t.Fatal(err)
+					}
+				}
+				writeTurn(inactive, "other-account")
+				observe := appActivityClock(cache, func() time.Time { return now }, nil)
+				sample := func() []rows.ActivityInput {
+					return observe(context.Background(), consent.Capture(), logindex.Ticket{}, now.Add(time.Second))
+				}
+				if got := sample(); len(got) != 0 {
+					t.Fatalf("other installation attributed: %+v", got)
+				}
+				writeTurn(selected, "selected-account")
+				observe = appActivity(cache)
+				if got := sample(); len(got) != 1 || !got[0].BindingVerified || got[0].SubscriptionRef != b11Ref {
+					t.Fatalf("selected installation: %+v", got)
+				}
+				// An explicitly selected database outside the installation can supply usage only.
+				path := filepath.Join(cli(inactive), "db", "db.sqlite")
+				t.Setenv("MODELPLAN_ZCODE_DB", path)
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				db, err := sql.Open("sqlite", path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer db.Close()
+				_, err = db.Exec(`CREATE TABLE model_usage (id TEXT, session_id TEXT, turn_id TEXT, model_id TEXT,
+					started_at INTEGER, completed_at INTEGER, output_tokens INTEGER);
+					INSERT INTO model_usage VALUES ('1', 'other', '1', 'glm-5.4', ?, ?, 100)`, now.UnixMilli(), now.Add(time.Second).UnixMilli())
+				if err != nil {
+					t.Fatal(err)
+				}
+				observeAgents(&store.Store{Dir: cache}, now.Add(2*time.Second))
+				ledger, ok := speed.LoadPerf(cache)
+				if !ok || len(ledger.Sessions) != 1 {
+					t.Fatal("expected one recorded session")
+				}
+				for _, session := range ledger.Sessions {
+					if !session.Unbound || session.SubscriptionRef != "" {
+						t.Errorf("outside database attributed: %+v", session)
+					}
+				}
+				if err := os.Remove(filepath.Join(cli(selected), "config.json")); err != nil {
+					t.Fatal(err)
+				}
+				if got := sample(); len(got) != 0 {
+					t.Fatalf("missing endpoint established an account: %+v", got)
+				}
+			})
+		}
+	}
+}
+
 func TestZCodeActivityMatchesVerifiedStorefront(t *testing.T) {
 	const global = "https://api.z.ai/api/coding/paas/v4"
 	const china = "https://open.bigmodel.cn/api/coding/paas/v4"

@@ -492,6 +492,8 @@ func TestChosenDataFolderRefusesForeignContents(t *testing.T) {
 		"objects/notes.json", "diagnostics/notes.json", "observed/notes.json",
 		"observed/readers/notes.json", "codexbar/1.2.3/archive.zip",
 		"read-schedule/notes.json", "first-read/notes.json", "state.json/notes.txt",
+		"observed/history-claude-other.lock.flock", "observed/history-claude-projection.lock.flock.bak",
+		"observed/history-qwen.lock.flock", "observed/history-opencodego.lock.flock",
 	} {
 		t.Run(path, func(t *testing.T) {
 			h := home(t)
@@ -734,6 +736,18 @@ func TestChosenDataFolderAcceptsItsOwnRecords(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
+		"acknowledged reminders": func(t *testing.T, cache string) {
+			store, err := consent.EnsureStore(consent.Path())
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = quota.UpdateReminderReads(cache, store.Fence(), func([]quota.ReminderRead) []quota.ReminderRead {
+				return []quota.ReminderRead{{Tool: "codex", Ref: "0123456789abcdef", Window: "weekly", Severity: "critical"}}
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		},
 		"the local history of Claude's sessions": func(t *testing.T, cache string) {
 			access := localusage.HistoryAccess{Allowed: true, ProfileRef: strings.Repeat("b", 64), Key: []byte(strings.Repeat("k", 32))}
 			keep := func(_ context.Context, s localusage.ProjectionState, _ localusage.ProjectionBatch) (localusage.ProjectionState, error) {
@@ -746,6 +760,12 @@ func TestChosenDataFolderAcceptsItsOwnRecords(t *testing.T) {
 				}
 			}
 			put(t, cache, "observed", "history-claude-projection.lock") // left by a stopped refresh
+		},
+		"local history locks": func(t *testing.T, cache string) {
+			for _, name := range []string{"history-amp.lock.flock", "history-antigravity.lock.flock",
+				"history-opencode.lock.flock", "qwen-usage.lock.flock"} {
+				put(t, cache, "observed", name)
+			}
 		},
 		// The installer unpacks every file of the helper's archive (quota/codexbar_test.go).
 		"the helper's version file": func(t *testing.T, cache string) {
@@ -761,6 +781,7 @@ func TestChosenDataFolderAcceptsItsOwnRecords(t *testing.T) {
 			for _, other := range []string{
 				"codexbar/VERSION", "codexbar/0.83.0/VERSION.txt", "observed/manual-key-providers.json.bak",
 				"observed/history-claude-other.lock", "observed/history-v1-claude-projection-notes.json",
+				"observed/reminder-reads.json.bak", "observed/reminder-reads.json.flock.bak",
 			} {
 				path := put(t, cache, other)
 				if _, err := New(); !errors.Is(err, ErrForeign) || !exists(path) {

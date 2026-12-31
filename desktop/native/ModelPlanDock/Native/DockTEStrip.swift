@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanTEShell
 
 /// The TE widget's collapsed strip (#2859 design review; the strip rows of the widget state table, #3020): the widget's
 /// finish, one dark slot and monochrome marks. No quota colour and no notice dot is part of it.
@@ -20,19 +21,20 @@ public struct DockTEStrip: Equatable, Sendable {
     public let marks: [Mark]
     /// Unread alerts.
     public let unread: Int
-    public init(dark: Bool, edge: DockEdge, marks: [Mark], unread: Int) {
+    let cells: [String: ClosedRange<Double>]
+    public init(dark: Bool, edge: DockEdge, marks: [Mark], unread: Int, cells: [String: ClosedRange<Double>] = [:]) {
         self.dark = dark; self.edge = edge; self.marks = marks; self.unread = unread
+        self.cells = cells
     }
 
     private static func srgb(_ red: Int, _ green: Int, _ blue: Int) -> NSColor {
         NSColor(srgbRed: CGFloat(red) / 255, green: CGFloat(green) / 255, blue: CGFloat(blue) / 255, alpha: 1)
     }
-    /// One even tone: the base tone of the widget's plate in the approved material (#2981).
-    public var bodyColor: NSColor { dark ? Self.srgb(52, 53, 55) : Self.srgb(206, 207, 208) }
-    /// The black of a widget cell.
-    public var slotColor: NSColor { NSColor(white: dark ? 0.025 : 0.045, alpha: 1) }
-    /// The inner edge line darkens the body, by the mean of the approved material's lit and unlit sides.
-    public var edgeColor: NSColor { NSColor(white: 0, alpha: dark ? 0.63 : 0.47) }
+    private var metal: TEAluminium { .finish(dark: dark) }
+    /// The collapsed strip stays flat, at the middle tone of the expanded widget.
+    public var bodyColor: NSColor { metal.middle }
+    public var slotColor: NSColor { metal.glass }
+    public var edgeColor: NSColor { metal.rim }
     public var focusColor: NSColor { dark ? Self.srgb(255, 241, 222) : Self.srgb(133, 65, 47) }
     /// Runs out and unread are the widget's white; used up and unreadable are the two greys.
     public static func markColor(_ kind: Kind?) -> NSColor {
@@ -55,9 +57,12 @@ public struct DockTEStrip: Equatable, Sendable {
     }
     /// The middle 40 % of the mark's cell; "could not be read" is a short 2 x 2 pt mark at the cell's middle.
     public func rect(of mark: Mark, in bounds: CGRect) -> CGRect {
+        rect(for: mark.cell, short: mark.kind == .unreadable, in: bounds)
+    }
+    private func rect(for cell: ClosedRange<Double>, short: Bool = false, in bounds: CGRect) -> CGRect {
         let total = edge.isHorizontal ? bounds.width : bounds.height
-        let middle = CGFloat(mark.cell.lowerBound + mark.cell.upperBound) / 2 * total
-        let length = mark.kind == .unreadable ? 2 : CGFloat(mark.cell.upperBound - mark.cell.lowerBound) * total * 0.4
+        let middle = CGFloat(cell.lowerBound + cell.upperBound) / 2 * total
+        let length = short ? 2 : CGFloat(cell.upperBound - cell.lowerBound) * total * 0.4
         return inSlot(from: middle - length / 2, length: length, in: bounds)
     }
     /// 3 pt at the start of the slot (its top; on a horizontal edge its left end, where the widget's top key is).
@@ -82,7 +87,7 @@ public struct DockTEStrip: Equatable, Sendable {
     }
 
     /// Into a flipped view's context. The strip fills its window, so the focus line is inside it too.
-    @MainActor func draw(in bounds: CGRect, focused: Bool, context c: CGContext) {
+    @MainActor func draw(in bounds: CGRect, focused: Bool, refills: [String] = [], context c: CGContext) {
         let body = bodyPath(in: bounds)
         c.saveGState()
         defer { c.restoreGState() }
@@ -93,6 +98,11 @@ public struct DockTEStrip: Equatable, Sendable {
         c.addPath(body); c.setStrokeColor(edgeColor.cgColor); c.setLineWidth(1); c.strokePath()
         c.setFillColor(slotColor.cgColor); c.fill(slot(in: bounds))
         for mark in marks { c.setFillColor(Self.markColor(mark.kind).cgColor); c.fill(rect(of: mark, in: bounds)) }
+        for id in refills {
+            guard let cell = cells[id] else { continue }
+            c.setFillColor(Self.markColor(nil).cgColor)
+            c.fill(rect(for: cell, in: bounds))
+        }
         if unread > 0 { c.setFillColor(Self.markColor(nil).cgColor); c.fill(unreadRect(in: bounds)) }
         if focused { c.addPath(body); c.setStrokeColor(focusColor.cgColor); c.setLineWidth(2); c.strokePath() }
     }

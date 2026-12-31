@@ -1,20 +1,111 @@
 # SPDX-License-Identifier: MIT
 import base64
+import hashlib
 import importlib.util
+from io import BytesIO
 import itertools
 import json
 import plistlib
 import shutil
+import signal
 from pathlib import Path
 import stat
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError, URLError
+from urllib.request import Request
 import zipfile
 import xml.etree.ElementTree as ET
 
 spec = importlib.util.spec_from_file_location('release_scaffold', Path(__file__).with_name('release.py'))
 release = importlib.util.module_from_spec(spec); spec.loader.exec_module(release)
+
+
+class Downloads(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.output = self.root / 'cli'
+        self.pin = self.root / 'pin.json'
+        self.pin.write_text(json.dumps({
+            'version': '1.2.3',
+            'release': 'https://github.com/modelplan/modelplan/releases/download/v1.2.3',
+            'sha256': {f'darwin_{arch}': hashlib.sha256(arch.encode()).hexdigest()
+                       for arch in ('arm64', 'amd64')},
+        }))
+        self.sleep = self.enterContext(patch.object(release.time, 'sleep'))
+        self.open = self.enterContext(patch.object(release, 'urlopen'))
+
+    def http(self, code):
+        return HTTPError('https://redirect.invalid/?token=hidden', code, 'hidden', {}, None)
+
+    def test_cli_recovers_after_two_503s(self):
+        self.open.side_effect = [self.http(503), self.http(503), BytesIO(b'arm64'), BytesIO(b'amd64')]
+        release.fetch_cli(self.pin, self.output)
+        self.assertEqual(self.open.call_count, 4)
+        self.assertEqual(self.sleep.call_count, 2)
+        for arch in ('arm64', 'amd64'):
+            self.assertEqual((self.output / f'modelplan_darwin_{arch}.tar.gz').read_bytes(), arch.encode())
+        self.assertEqual(len((self.output / 'checksums.txt').read_text().splitlines()), 2)
+
+    def test_cli_wrong_checksum_is_final_and_discards_the_pair(self):
+        self.open.side_effect = [BytesIO(b'arm64'), BytesIO(b'wrong')]
+        with self.assertRaisesRegex(ValueError, 'checksum/size mismatch'):
+            release.fetch_cli(self.pin, self.output)
+        self.assertEqual(self.open.call_count, 2)
+        self.sleep.assert_not_called()
+        self.assertFalse(self.output.exists())
+
+    def test_http_failure_is_sanitized_and_bounded(self):
+        request = Request('https://user:hidden@example.org/files/item?token=hidden#hidden',
+                          headers={'Authorization': 'Bearer hidden'})
+        for code, attempts in ((503, 5), (404, 1), (403, 1), (501, 1)):
+            with self.subTest(code=code):
+                self.open.reset_mock()
+                self.open.side_effect = [self.http(code) for _ in range(attempts)]
+                with self.assertRaises(release.DownloadError) as failure:
+                    release.download(request, limit=10)
+                self.assertEqual(str(failure.exception), f'example.org/files/item: HTTP {code}')
+                self.assertEqual(self.open.call_count, attempts)
+
+    def test_deadline_caps_the_next_timeout_and_prevents_another_attempt(self):
+        self.open.side_effect = [URLError(TimeoutError('hidden')), ConnectionResetError('hidden')]
+        with patch.object(release.time, 'monotonic', side_effect=[0, 0, 118, 119, 119]):
+            with self.assertRaisesRegex(release.DownloadError, 'ConnectionResetError'):
+                release.download('https://example.org/data', limit=10)
+        self.assertEqual([call.kwargs['timeout'] for call in self.open.call_args_list], [60, 1])
+        self.sleep.assert_called_once_with(1)
+
+    def test_alarm_interrupts_a_stalled_read_and_restores_the_handler(self):
+        class Stalled(BytesIO):
+            def read(self, size):
+                signal.raise_signal(signal.SIGALRM)
+
+        previous = signal.getsignal(signal.SIGALRM)
+        response = Stalled()
+        self.open.return_value = response
+        with self.assertRaisesRegex(release.DownloadError, 'example.org/data: download timed out'):
+            release.download('https://example.org/data', limit=10)
+        self.assertTrue(response.closed)
+        self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0, 0))
+        self.assertEqual(signal.getsignal(signal.SIGALRM), previous)
+
+    def test_short_response_restarts_but_size_limit_is_final(self):
+        short = BytesIO(b'part')
+        short.length = 5
+        capped = BytesIO(b'oversized')
+        capped.length = 5
+        self.open.side_effect = [short, capped]
+        self.assertEqual(release.download('https://example.org/data', limit=5), b'overs')
+        self.assertEqual(self.open.call_count, 2)
+        self.assertTrue(short.closed and capped.closed)
+
+    def test_nontransient_url_error_is_immediate_and_hides_the_reason(self):
+        self.open.side_effect = URLError('hidden')
+        with self.assertRaises(release.DownloadError) as failure:
+            release.download('https://example.org/data?token=hidden', limit=10)
+        self.assertEqual(str(failure.exception), 'example.org/data: read failed (URLError)')
+        self.open.assert_called_once()
 
 
 class ReleaseGates(unittest.TestCase):
@@ -26,6 +117,7 @@ class ReleaseGates(unittest.TestCase):
 
     def test_empty_environment_skips_every_stage(self):
         plan = release.release_plan({})
+        self.assertEqual(set(plan), {'sign', 'notarize', 'appcast'})
         self.assertTrue(all(not stage['ready'] for stage in plan.values()))
         self.assertIn('SPARKLE_ED25519_PRIVATE_KEY', plan['appcast']['missing'])
 
@@ -61,7 +153,7 @@ class ReleaseGates(unittest.TestCase):
             for stage, required in [('sign', release.SIGNING), ('notarize', release.SIGNING + release.NOTARY),
                                     ('appcast', release.SIGNING + release.NOTARY + release.SPARKLE)]:
                 self.assertEqual(plan[stage]['ready'], all(name in env for name in required), (stage, present))
-            self.assertFalse(plan['adhoc_appcast']['ready'])
+            self.assertFalse(release.stage_decision(env, 'ADHOC_BETA_REQUESTED', release.ADHOC_BETA)['ready'])
 
     def test_decisions_contain_names_but_not_values(self):
         env = self.configured(); output = str(release.release_plan(env))
@@ -76,6 +168,9 @@ class ReleaseGates(unittest.TestCase):
 
 
 class AdhocBetaGates(unittest.TestCase):
+    def beta_decision(self, env):
+        return release.stage_decision(env, 'ADHOC_BETA_REQUESTED', release.ADHOC_BETA)
+
     def configured(self):
         env = {name: 'synthetic-present-value' for name in release.ADHOC_BETA}
         env.update(ADHOC_BETA_REQUESTED='true', GITHUB_EVENT_NAME='workflow_dispatch',
@@ -90,28 +185,30 @@ class AdhocBetaGates(unittest.TestCase):
                 for name in missing:
                     del env[name]
                 plan = release.release_plan(env)
-                self.assertEqual(plan['adhoc_appcast']['ready'], not missing)
-                self.assertEqual(plan['adhoc_appcast']['missing'], missing)
+                decision = self.beta_decision(env)
+                self.assertEqual(decision['ready'], not missing)
+                self.assertEqual(decision['missing'], missing)
+                self.assertNotIn('synthetic-present-value', str(decision))
                 self.assertFalse(any(plan[name]['ready'] for name in ('sign', 'notarize', 'appcast')))
                 self.assertNotIn('synthetic-present-value', str(plan))
 
     def test_whitespace_settings_are_missing(self):
         for name in release.ADHOC_BETA:
             env = self.configured(); env[name] = '  '
-            self.assertEqual(release.release_plan(env)['adhoc_appcast']['missing'], [name])
+            self.assertEqual(self.beta_decision(env)['missing'], [name])
 
     def test_beta_is_independent_of_apple_and_official_feed_configuration(self):
         env = self.configured()
         for name in release.SIGNING + release.NOTARY:
             if name not in release.ADHOC_BETA:
                 env.pop(name, None)
-        self.assertTrue(release.release_plan(env)['adhoc_appcast']['ready'])
+        self.assertTrue(self.beta_decision(env)['ready'])
         env.update(ReleaseGates().configured())
         self.assertTrue(all(stage['ready'] for stage in release.release_plan(env).values()))
         for name in release.SIGNING + release.NOTARY:
             if name not in release.ADHOC_BETA:
                 without = dict(env); del without[name]
-                self.assertTrue(release.release_plan(without)['adhoc_appcast']['ready'])
+                self.assertTrue(self.beta_decision(without)['ready'])
                 self.assertFalse(release.release_plan(without)['appcast']['ready'])
 
     def test_trusted_main_dispatch_and_explicit_beta_request_required(self):
@@ -120,9 +217,9 @@ class AdhocBetaGates(unittest.TestCase):
                             ('GITHUB_REPOSITORY', 'fork/modelplan'), ('GITHUB_REPOSITORY', ''),
                             ('ADHOC_BETA_REQUESTED', 'false')]:
             env = self.configured(); env[name] = value
-            self.assertFalse(release.release_plan(env)['adhoc_appcast']['ready'])
+            self.assertFalse(self.beta_decision(env)['ready'])
         env = self.configured(); del env['ADHOC_BETA_REQUESTED']; env['RELEASE_REQUESTED'] = 'true'
-        self.assertFalse(release.release_plan(env)['adhoc_appcast']['ready'])
+        self.assertFalse(self.beta_decision(env)['ready'])
 
     def test_feed_files_must_be_distinct_even_with_url_aliases(self):
         for official in ['https://updates.example.invalid/beta.xml',

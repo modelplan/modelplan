@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanDock
 import ModelPlanSettings
 import ModelPlanTEShell
 import ModelPlanWire
@@ -59,7 +60,7 @@ import ModelPlanWire
 
     /// The name already has a column. Use short labels only in this table, keeping shared help copy intact.
     static func shortReason(_ code: String, tool: String, text t: TESettingsText) -> String? {
-        switch ReaderCauseTable.canonical(code) {
+        switch ReaderRowFix.canonical(code) {
         case "login_expired": return t("登录过期", "Login expired")
         case "not_signed_in": return signedOutTitle(t)
         case "not_found": return t("未找到命令", "Not found")
@@ -90,7 +91,7 @@ import ModelPlanWire
     static func readTime(_ date: Date) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = Calendar.current.isDateInToday(date) ? "HH:mm" : "M/d"
+        formatter.dateFormat = Calendar.modelPlan.isDateInToday(date) ? "HH:mm" : "M/d"
         return formatter.string(from: date)
     }
 
@@ -137,6 +138,33 @@ import ModelPlanWire
             }
             return .init(short(provider.en), short(provider.zh))
         case .some: return SettingsScopeConsentView.toolName(tool)
+        }
+    }
+
+    /// A Deck press can stop before the engine receives a request. These are local outcomes only.
+    enum DeckRefreshSkip {
+        case noMembers, paused, hiddenOrUnavailable, inFlight, engineUnavailable, unavailable, deferred, changed, failed
+
+        static func summary(_ reasons: [Self]) -> SettingsText {
+            guard let first = reasons.first else { return noMembers.message }
+            let message = first.message
+            let others = reasons.count - 1
+            guard others > 0 else { return message }
+            return .init("\(message.english) · \(others) more", "\(message.chinese) · 另有 \(others) 个原因")
+        }
+
+        var message: SettingsText {
+            switch self {
+            case .noMembers: return .init("No confirmed subscriptions to refresh", "没有可刷新的已确认订阅")
+            case .paused: return .init("Refresh paused", "刷新已暂停")
+            case .hiddenOrUnavailable: return .init("Hidden or unavailable", "已隐藏或暂不可用")
+            case .inFlight: return .init("Already refreshing", "正在刷新")
+            case .engineUnavailable: return .init("Subscription or engine unavailable", "订阅或引擎暂不可用")
+            case .unavailable: return .init("Refresh unavailable", "暂不能刷新")
+            case .deferred: return .init("Refresh deferred", "稍后再刷新")
+            case .changed: return .init("Refresh no longer available", "刷新已不可用")
+            case .failed: return .init("Refresh request failed", "刷新请求失败")
+            }
         }
     }
 
@@ -241,7 +269,7 @@ import ModelPlanWire
                 help("keychain", t("钥匙串", "Keychain"),
                      t("Claude Code 的登录存在钥匙串里，macOS 会问一次，选“始终允许”",
                        "Claude Code keeps its sign-in in the Keychain; macOS asks once, choose Always Allow"), t("说明 ↗", "Details ↗")),
-                help("signin", Self.signedOutTitle(t), t("在那个工具里重新登录，再到订阅管理里点“重试”", "Sign in again in that tool, then press Retry in Subscriptions"), t("说明 ↗", "Details ↗")),
+                help("signin", Self.signedOutTitle(t), t("在那个工具里重新登录，再到订阅里点“重试”", "Sign in again in that tool, then press Retry in Subscriptions"), t("说明 ↗", "Details ↗")),
             ]),
             .init(id: "foot", content: TEWindowFooter(
                 t("想发给我们看：关于 › 导出诊断…", "To send it to us: About › Export Diagnostics…"), finish: finish)),

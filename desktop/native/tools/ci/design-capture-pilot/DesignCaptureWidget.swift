@@ -2,7 +2,7 @@
 // The TE widget as the hosted app draws it, headless: its top lamp off, unread and with the Deck open (#2776), at rest
 // on an edge and away from every edge (#2794), its auto-hide strip at rest, with the keyboard, under the pointer and opened
 // (#2848), its face with 1, 3 and 8 subscriptions (#2088), and its used-up tile with and without the engine's return time
-// (#2850). The engine's rows are synthetic. Staged by the Design-captures registry into the integration target. It compiles
+// (#2850). The time-preview tests control the clock and replies. Staged by the Design-captures registry into the integration target. It compiles
 // against main; the one call that only #2776 has is behind a flag of that scenario.
 import AppKit
 import ImageIO
@@ -14,7 +14,7 @@ import ModelPlanWire
 
 @MainActor final class DesignCaptureWidget: XCTestCase {
     /// What the widget's host reads about the display and the mouse; a drag moves it.
-    @MainActor private final class Desk {
+    @MainActor final class Desk {
         let display = DockDisplayArea(id: "primary", frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
             visibleFrame: CGRect(x: 0, y: 80, width: 1440, height: 795), backingScale: 2)
         var pointer = CGPoint(x: 600, y: 450), presence = DockPresence()
@@ -31,10 +31,7 @@ import ModelPlanWire
     /// One subscription of the synthetic rows, named for the state the widget shows for it (#2088).
     private enum Tile {
         case normal, secondPlan, runsOut, usedUp, stale, monthly, reading, unreadable, signedOut
-        /// One early run-out, one used-up and one "?" the user has to act on: every mark of the collapsed strip.
-        static let marked: [Tile] = [.normal, .runsOut, .usedUp, .signedOut]
         static let three: [Tile] = [.normal, .runsOut, .usedUp]
-        static let eight: [Tile] = [.normal, .secondPlan, .runsOut, .usedUp, .stale, .monthly, .reading, .unreadable]
     }
     /// Key without a window server, so the strip in it draws the focus line it has with the keyboard.
     private final class KeyWindow: NSWindow {
@@ -48,12 +45,14 @@ import ModelPlanWire
     /// each picture is named for.
     func testHostedDesignCapture2776WidgetLamp() async throws {
         let out = try output()
+        let unread = try teWidgetScene(WidgetTableRow.scene("key-unread"))
+        let count = try XCTUnwrap(unread.unread)
         for finish in Self.finishes {
             try await withWidget(finish.appearance) { app, _ in
                 let view = app.composition.dock.dockView
                 for state in ["off", "unread", "deck-open"] {
                     #if MODELPLAN_WIDGET_UNREAD
-                    view.setTEWidgetUnread(state == "unread")
+                    view.setTEWidgetUnread(state == "unread" && count > 0)
                     #endif
                     view.setTEWidgetDeckOpen(state == "deck-open")
                     let large = try draw(view, scale: 3)
@@ -131,22 +130,26 @@ import ModelPlanWire
 
     #if DEBUG
     /// The auto-hidden widget's strip at rest, with keyboard focus, with the pointer on it before the dwell ends, and the
-    /// widget the dwell then opens: the whole display at 1x, and the strip or widget at 2x.
+    /// widget the dwell then opens: the whole display at 1x, and the strip or widget at 2x. The refill is at 2x only.
     func testHostedDesignCapture2848WidgetStrip() async throws {
         let out = try output()
         let wall = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
-        let rows = try syntheticRows(Tile.marked, base: wall)
+        let (rows, finished) = try WidgetTableRow.live(WidgetTableRow.scene("strip-label"), at: wall)
+        let failed = try teWidgetScene(WidgetTableRow.scene("strip-failed"))
+        XCTAssertTrue(TEWidgetTileFace(failed, chinese: false, zaiMarkEnabled: true).tiles.facts.contains { $0.strip == .unreadable })
         for finish in Self.finishes {
             let desk = Desk(), clock = StripClock()
-            try await withRows(rows, count: Tile.marked.count, wall: wall, appearance: finish.appearance, autoHide: true,
-                               clock: clock, finished: { try self.finished(Tile.marked, rows, back: "1.2") }, desk: desk) { dock, _ in
+            try await withRows(rows, count: finished.widget.rows.count, wall: wall, appearance: finish.appearance, autoHide: true,
+                               clock: clock, finished: { finished }, desk: desk) { dock, _ in
                 XCTAssertEqual(dock.edgePresentation?.state, .sliver)
+                dock.teUnreadCount = finished.widget.unread ?? 0
                 let frame = try XCTUnwrap(dock.edgePresentation?.paintedFrame)
                 let strip = try dock.prepareSliver(size: frame.size)
                 // The pictures are evidence only when the strip holds the three marks they are taken for.
                 let spoken = strip.accessibilityLabel() ?? ""
-                for words in ["runs out early", "used up", "unreadable"] { XCTAssertTrue(spoken.contains(words), spoken) }
+                for words in ["runs out early", "used up", "2 unread"] { XCTAssertTrue(spoken.contains(words), spoken) }
                 try capture(dock, desk, "rest", finish.name, to: out, view: strip, prefix: "strip")
+                try captureStripRefill(dock, finished.widget, wall: wall, finish: finish.name, to: out)
                 let window = KeyWindow(contentRect: CGRect(origin: .zero, size: frame.size), styleMask: .borderless,
                                        backing: .buffered, defer: true)
                 window.isReleasedWhenClosed = false
@@ -169,27 +172,83 @@ import ModelPlanWire
     }
     #endif
 
+    /// The refill scene has one tile. Put it beside the strip scene's used-up tile, using the same two places
+    /// as the resting strip. Drive the refill gate directly because the hosted capture has no ordered-in panel.
+    private func captureStripRefill(_ dock: StaticDockPreviewHost, _ resting: WireSurface, wall: Date,
+                                    finish: String, to out: URL) throws {
+        let scene = try WidgetTableRow.live(WidgetTableRow.scene("strip-refill"), at: wall).1.widget
+        let tile = try XCTUnwrap(scene.rows.first)
+        let cue = try XCTUnwrap(tile.refill)
+        let neighbour = try XCTUnwrap(resting.rows.first { $0.tile == .usedUp })
+        let surface = try WireSurface(state: scene.state, title: scene.title, range: scene.range,
+                                      sentence: scene.sentence, note: scene.note, rows: [tile, neighbour],
+                                      restRows: [], days: [])
+        let face = TEWidgetTileFace(surface, chinese: false, zaiMarkEnabled: true)
+        let readings = dock.dockView.presentedReadingsForChecks
+        let previous = try XCTUnwrap(readings[tile.memberId])
+        let usedUp = try XCTUnwrap(readings[neighbour.memberId])
+        let window = DockQuotaWindowInput(id: cue.windowId, period: .week, label: tile.label.en, remainingPercent: 100,
+                                          resetsAt: wall.addingTimeInterval(604_800), durationSeconds: 604_800)
+        var input = DockInstrumentInput(id: previous.subscriptionID, name: previous.name, windows: [window])
+        input.dataState = .fresh
+        let current = try DockInstrumentProjection.evaluate(input, now: wall)
+        let widget = DockInstrumentView(frame: .zero), strip = DockSliverView(frame: .zero)
+        defer { widget.dispose(); strip.dispose() }
+        let layout = TEWidgetLayout(side: 56, count: 2)
+        let dark = finish == "black"
+        try widget.applyTEWidget(face.tiles, rows: [previous, usedUp], layout: layout, dark: dark, locale: "en",
+                                 topMark: nil, now: wall, deckOpen: false)
+        let size = try XCTUnwrap(dock.edgePresentation?.paintedFrame).size
+        try strip.apply(image: nil, logicalSize: size, scale: 2, accessibilityLabel: "")
+        strip.teStrip = DockTEStrip(dark: dark, edge: .right, marks: widget.teStripMarks(), unread: 0,
+                                    cells: widget.teStripCells())
+        XCTAssertEqual(strip.teStrip?.marks.map(\.kind), [.usedUp])
+        XCTAssertEqual(strip.teStrip?.marks.first?.subscriptionID, neighbour.memberId)
+        strip.stripClockForChecks = { 0 }
+        let before = try draw(strip, scale: 2)
+        let fact = TEWidgetRefillFact(windowID: cue.windowId, at: wall, fromEmpty: cue.fromEmpty ?? false)
+        try widget.applyTEWidget(face.tiles, rows: [current, usedUp], layout: layout, dark: dark, locale: "en",
+                                 topMark: nil, now: wall, deckOpen: false, reduceMotion: true,
+                                 refills: [tile.memberId: fact], refillStrip: strip)
+        let lit = try draw(strip, scale: 2)
+        let restingPixels = try XCTUnwrap(before.dataProvider?.data) as Data
+        let refillPixels = try XCTUnwrap(lit.dataProvider?.data) as Data
+        XCTAssertNotEqual(restingPixels, refillPixels, "The refill must light the unmarked cell")
+        try write(lit, to: out.appendingPathComponent("strip-refill-\(finish)-2x.png"))
+    }
+
     /// The widget's face with 1, 3 and 8 subscriptions: S, M and L, silver and black, en and zh-CN, at 2x. Then, black only, the used-up tile with the engine's time of a quota that returns in
     /// 140 hours, and the same widget in a time-strip preview one hour on, where the engine counts from then.
     func testHostedDesignCapture2088WidgetFace() async throws {
         let out = try output()
         let wall = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
-        for tiles in [[Tile.normal], Tile.three, Tile.eight] {
-            let rows = try syntheticRows(tiles, base: wall)
+        for (id, count) in [("widget-one", 1), ("tile-used-up", 3), ("widget-many", 8)] {
+            let (rows, finished) = try WidgetTableRow.live(WidgetTableRow.scene(id), at: wall)
+            XCTAssertEqual(finished.widget.rows.count, count, id)
             for finish in Self.finishes {
+                if id == "tile-used-up" {
+                    try await withRows(rows, count: count, wall: wall, appearance: finish.appearance,
+                                       finished: { finished }, edge: .top, desk: Desk()) { dock, _ in
+                        let view = dock.dockView
+                        XCTAssertGreaterThan(view.bounds.width, view.bounds.height)
+                        try write(try draw(view, scale: 2), to: out.appendingPathComponent(
+                            "widget-face-3-horizontal-\(finish.name)-medium-en-US.png"))
+                    }
+                }
                 for (sizeName, size) in Self.sizes {
                     for (locale, language) in Self.locales {
-                        try await withRows(rows, count: tiles.count, wall: wall, appearance: finish.appearance, size: size,
-                                           language: language, finished: { try self.finished(tiles, rows, back: "1.2") },
+                        try await withRows(rows, count: count, wall: wall, appearance: finish.appearance, size: size,
+                                           language: language, finished: { finished },
                                            desk: Desk()) { dock, _ in
                             // The pictures are evidence only when the widget holds the states they are taken for.
-                            let readings = dock.dockView.presentedReadingsForChecks.values
-                            if tiles.contains(.runsOut) {
-                                XCTAssertEqual(readings.filter { $0.widgetRunOutAt != nil }.count, 1, "No early run-out")
+                            if id == "widget-many" {
+                                XCTAssertEqual(dock.dockView.teStripMarks().filter { $0.kind == .runsOut }.count, 1)
                             }
-                            if tiles.contains(.stale) { XCTAssertTrue(readings.contains { $0.readoutDimmed }, "No old reading") }
+                            if id == "tile-used-up" {
+                                XCTAssertEqual(dock.dockView.teStripMarks().filter { $0.kind == .usedUp }.count, count)
+                            }
                             try write(try draw(dock.dockView, scale: 2), to: out.appendingPathComponent(
-                                "widget-face-\(tiles.count)-\(finish.name)-\(sizeName)-\(locale).png"))
+                                "widget-face-\(count)-\(finish.name)-\(sizeName)-\(locale).png"))
                         }
                     }
                 }
@@ -309,7 +368,7 @@ import ModelPlanWire
         })
     }
 
-    private func output() throws -> URL {
+    func output() throws -> URL {
         let out = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_OUT"]),
                       isDirectory: true)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
@@ -327,23 +386,30 @@ import ModelPlanWire
             p.te.appearance = appearance; p.showPercentages = true
             for _ in 0..<16 { p.onboarding.next() }
         }
-        let wall = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)), member = WP15Rows.Member.tight
-        let rows = try WP15Rows.snapshot([member], base: wall, sessionForecastKnown: false)
+        try await withWidget(settings: settings, edition: .current, body)
+    }
+
+    func withWidget(settings: SettingsStore, edition: ProductionEdition,
+                    _ body: @MainActor (EngineDockMenuApplication, Desk) async throws -> Void) async throws {
+        let wall = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        let (rows, finished) = try WidgetTableRow.live(WidgetTableRow.scene("widget-one"), at: wall)
+        let member = try XCTUnwrap(finished.widget.rows.first?.memberId)
         let desk = Desk()
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
-            dockEnvironment: { desk.environment }, deadlineNow: { wall },
-            makeClient: { _, store in WP15Engine(store: store, rows: rows) }, activateSettings: {})
+            dockEnvironment: { desk.environment }, edition: edition, deadlineNow: { wall },
+            makeClient: { _, store in WP15Engine(store: store, rows: rows, finished: finished) }, activateSettings: {})
+        app.composition.dock.teStatedRowsForChecks = nil
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let dock = app.composition.dock
-        for _ in 0..<1000 where dock.dockView.presentedReadingsForChecks[member.ref] == nil {
+        for _ in 0..<1000 where dock.dockView.presentedReadingsForChecks[member] == nil {
             try await Task.sleep(for: .milliseconds(10))
         }
         // Past the short guard in which a widget that has just arrived takes no press.
         try await Task.sleep(for: .milliseconds(600))
         dock.refreshPresence()
         var failure: Error?
-        if dock.dockView.presentedReadingsForChecks[member.ref] == nil {
+        if dock.dockView.presentedReadingsForChecks[member] == nil {
             XCTFail("The widget never drew its reading")
         } else {
             do { try await body(app, desk) } catch { failure = error }
@@ -353,19 +419,19 @@ import ModelPlanWire
         if let failure { throw failure }
     }
 
-    /// The app with these rows on the right edge, through its normal entry. `body` runs once the widget holds `count`
+    /// The app with these rows on the chosen edge, through its normal entry. `body` runs once the widget holds `count`
     /// readings. `finished` are the engine's tiles, `previewed` those of a time-strip preview; without them plain tiles
     /// stand for the readings.
     private func withRows(_ rows: WireRowsSnapshot, count: Int, wall: Date, appearance: SettingsTheme,
                           size: SettingsSize = .medium, language: SettingsLanguage = .english, autoHide: Bool = false,
                           clock: StripClock? = nil, finished: (() throws -> WireSurfaces)? = nil,
-                          previewed: (() throws -> WireSurfaces)? = nil, desk: Desk,
+                          previewed: (() throws -> WireSurfaces)? = nil, edge: SettingsDockEdge = .right, desk: Desk,
                           _ body: @MainActor (StaticDockPreviewHost, EngineDockMenuApplication) async throws -> Void) async throws {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("design-widget-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: profile) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
         _ = try await settings.update { p in
-            p.showDock = true; p.dockEdge = .right; p.size = size; p.language = language; p.autoHide = autoHide
+            p.showDock = true; p.dockEdge = edge; p.size = size; p.language = language; p.autoHide = autoHide
             p.te.appearance = appearance; p.showPercentages = true
             for _ in 0..<16 { p.onboarding.next() }
         }
@@ -377,6 +443,7 @@ import ModelPlanWire
                 WP15Engine(store: store, rows: rows, finished: tiles, previewed: later.map { later in { _ in later } })
             }, activateSettings: {})
         #if DEBUG
+        app.composition.dock.teStatedRowsForChecks = nil
         if let clock {
             EngineRowsEntry.installDockVisibilityTimingForChecks(on: app, clock: { clock.now }, scheduler: clock)
         }
@@ -509,10 +576,10 @@ import ModelPlanWire
             case .reading:
                 row["state"] = "pending"; reason("not_read_yet", "Not read yet", "尚未读取")
             case .unreadable:
-                row["state"] = "failed"; reason("timeout", "Reading unavailable", "读数不可用")
+                row["state"] = "failed"; reason("timeout", "Can't reach the service", "连不上服务")
                 row.removeValue(forKey: "expiresAt"); row.removeValue(forKey: "stateAfterExpiry")
             case .signedOut:
-                row["state"] = "needs_action"; reason("login_expired", "The saved sign-in has expired", "已保存的登录已过期")
+                row["state"] = "needs_action"; reason("login_expired", "Sign-in expired", "登录过期")
                 row.removeValue(forKey: "expiresAt"); row.removeValue(forKey: "stateAfterExpiry")
             case .runsOut:
                 forecasts.append(["source": id, "subscriptionRef": ref, "windowId": "weekly:604800:main:main",
@@ -533,8 +600,8 @@ import ModelPlanWire
         return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
     }
 
-    private func capture(_ dock: StaticDockPreviewHost, _ desk: Desk, _ state: String, _ finish: String, to out: URL,
-                         view: NSView? = nil, prefix: String = "widget") throws {
+    func capture(_ dock: StaticDockPreviewHost, _ desk: Desk, _ state: String, _ finish: String, to out: URL,
+                 view: NSView? = nil, prefix: String = "widget") throws {
         let view = view ?? dock.dockView
         let frame = try XCTUnwrap(dock.edgePresentation?.paintedFrame), image = try draw(view, scale: 2)
         XCTAssertEqual(view.bounds.size.width, frame.width, accuracy: 1, "The view and its place differ in size")
@@ -554,7 +621,7 @@ import ModelPlanWire
             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
     }
 
-    private func draw(_ view: NSView, scale: CGFloat) throws -> CGImage {
+    func draw(_ view: NSView, scale: CGFloat) throws -> CGImage {
         let context = try bitmap(view.bounds.size, scale: scale)
         context.translateBy(x: 0, y: view.bounds.height * scale)
         context.scaleBy(x: scale, y: -scale)

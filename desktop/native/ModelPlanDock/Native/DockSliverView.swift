@@ -59,7 +59,36 @@ public struct DockSliverResolvedColorSegment: Equatable {
     public var onNeedsFreshPresentation:(()->Void)?
     public var noticeMarks: [DockSliverNoticeMark] = [] { didSet { if oldValue != noticeMarks { clearPulses(); needsDisplay = true } } }
     /// The TE widget's strip. Set: it is the whole picture, in place of the artwork, the quota glow and the notice dots.
-    public var teStrip: DockTEStrip? { didSet { if oldValue != teStrip { needsDisplay = true } } }
+    public var teStrip: DockTEStrip? {
+        didSet {
+            if oldValue != teStrip {
+                refillEnds = refillEnds.filter { teStrip?.cells[$0.key] != nil }
+                needsDisplay = true
+            }
+        }
+    }
+    private var refillEnds: [String: TimeInterval] = [:]
+    @_spi(DockResourceChecks) public var stripClockForChecks: (() -> TimeInterval)?
+    private var stripTime: TimeInterval { stripClockForChecks?() ?? ProcessInfo.processInfo.systemUptime }
+
+    /// A new reading can redraw the strip during a flash. Keep the deadline by subscription, outside the picture.
+    func flashRefill(_ id: String) {
+        guard !failed, teStrip?.cells[id] != nil else { return }
+        let end = stripTime + 1
+        refillEnds[id] = end
+        needsDisplay = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, self.refillEnds[id] == end else { return }
+            self.refillEnds[id] = nil
+            self.needsDisplay = true
+        }
+    }
+
+    public func clearStripRefills() {
+        guard !refillEnds.isEmpty else { return }
+        refillEnds.removeAll()
+        needsDisplay = true
+    }
     private var noticePulseLayers = [CALayer]()
     @_spi(DockResourceChecks) public var noticePulseCountForChecks: Int { noticePulseLayers.count }
     private func clearPulses() { noticePulseLayers.forEach { $0.removeAllAnimations(); $0.removeFromSuperlayer() }; noticePulseLayers = [] }
@@ -98,8 +127,11 @@ public struct DockSliverResolvedColorSegment: Equatable {
     }
     public override init(frame:NSRect){super.init(frame:frame);wantsLayer=true;layer?.masksToBounds=true;setAccessibilityElement(false);setAccessibilityRole(.button);setAccessibilityEnabled(false)}
     required init?(coder:NSCoder){fatalError("init(coder:) is unsupported")}
-    public func apply(image:CGImage?,logicalSize:CGSize,scale:Int,accessibilityLabel:String,quotaReadings:[DockSliverQuotaInput]=[])throws{
+    public func clearPresentation() {
         self.image=nil;alpha=[];quotaDrawing=[];retainedBytes=0;failed=true;setAccessibilityElement(false);setAccessibilityLabel(nil);setAccessibilityEnabled(false);needsDisplay=true
+    }
+    public func apply(image:CGImage?,logicalSize:CGSize,scale:Int,accessibilityLabel:String,quotaReadings:[DockSliverQuotaInput]=[])throws{
+        clearPresentation()
         guard (1...2).contains(scale),logicalSize.width.isFinite,logicalSize.height.isFinite,
             logicalSize.width>0,logicalSize.height>0,logicalSize.width<=4096,logicalSize.height<=4096 else{throw DockArtworkError.invalidManifest}
         guard quotaReadings.count <= 256, Set(quotaReadings.map(\.subscriptionID)).count == quotaReadings.count,
@@ -161,7 +193,11 @@ public struct DockSliverResolvedColorSegment: Equatable {
         return alpha[y*image.width+x]>0
     }
     public override func hitTest(_ point:NSPoint)->NSView?{onReveal != nil && isPainted(atLocal:convert(point,from:superview)) ? self:nil}
-    public override func viewDidMoveToWindow(){super.viewDidMoveToWindow();if window != nil{onNeedsFreshPresentation?()}}
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { clearStripRefills() }
+        else { onNeedsFreshPresentation?() }
+    }
     public override func viewDidChangeBackingProperties(){super.viewDidChangeBackingProperties();onNeedsFreshPresentation?()}
     public override func viewDidChangeEffectiveAppearance(){super.viewDidChangeEffectiveAppearance();onNeedsFreshPresentation?()}
     public override func draw(_ dirtyRect:NSRect){
@@ -170,7 +206,12 @@ public struct DockSliverResolvedColorSegment: Equatable {
         guard let graphics=NSGraphicsContext.current else{return}
         graphics.imageInterpolation = .high
         graphics.cgContext.setShouldAntialias(true)
-        if let teStrip{teStrip.draw(in:bounds,focused:hasKeyboardFocus,context:graphics.cgContext);return}
+        if let teStrip {
+            let now = stripTime
+            let refills = refillEnds.compactMap { $0.value > now ? $0.key : nil }
+            teStrip.draw(in: bounds, focused: hasKeyboardFocus, refills: refills, context: graphics.cgContext)
+            return
+        }
         if let image{NSImage(cgImage:image,size:bounds.size).draw(in:bounds,from:.zero,operation:.copy,fraction:1,respectFlipped:true,hints:nil)}
         else{drawNeutralMetal(in:graphics.cgContext)}
         // The body stays neutral. Alert paint is a static glow limited to the registered pitch.

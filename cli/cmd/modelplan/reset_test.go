@@ -4,6 +4,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"flag"
 	"io"
 	"os"
 	"path/filepath"
@@ -103,6 +104,16 @@ func TestResetReturnsTheProfileToFirstRun(t *testing.T) {
 			if input == "" {
 				args = append(args, "--confirm")
 			}
+			// A release may already have marked a lock when it erased that lock's data (advicestate.Forget).
+			marked := map[string]int64{}
+			locks, _ := filepath.Glob(filepath.Join(cache, "observed", "*lock*"))
+			for _, path := range locks {
+				info, err := os.Stat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				marked[path] = info.Size()
+			}
 			code, out, errOut := consentRun(args, input)
 			if code != 0 || !strings.Contains(out, resetTexts["en"].done) || strings.Index(out, config) > strings.Index(out, resetTexts["en"].done) {
 				t.Fatalf("exit %d: %s %s", code, out, errOut)
@@ -114,12 +125,12 @@ func TestResetReturnsTheProfileToFirstRun(t *testing.T) {
 					t.Errorf("left %s in the settings folder", e.Name())
 				}
 			}
-			// The data folder keeps only lock files too, with nothing in them but the reset's two marks.
+			// The data folder keeps only lock files too, which the reset grows by no more than its two marks.
 			_ = filepath.WalkDir(cache, func(path string, d os.DirEntry, err error) error {
 				if err != nil || d.IsDir() {
 					return err
 				}
-				if info, err := d.Info(); err != nil || info.Size() > 2 || filepath.Dir(path) != filepath.Join(cache, "observed") || !strings.HasSuffix(path, "lock") {
+				if info, err := d.Info(); err != nil || info.Size() > marked[path]+2 || filepath.Dir(path) != filepath.Join(cache, "observed") || !strings.HasSuffix(path, "lock") {
 					t.Errorf("left %s in the data folder: %v", path, err)
 				}
 				return nil
@@ -172,6 +183,140 @@ func TestResetStaysInsideAProfileRoot(t *testing.T) {
 	}
 	if !present(filepath.Join(root, "notes.txt")) || !present(filepath.Join(config, "consent.json")) {
 		t.Error("reset reached outside the selected profile")
+	}
+}
+
+// The contract generator runs this test binary against a dedicated profile
+// inside its synthetic home, including on Macs where the app may be open.
+func TestAppResetFilesCapture(t *testing.T) {
+	args := flag.Args()
+	if len(args) != 2 || args[0] != "app-reset-files" {
+		return
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || !filepath.IsAbs(home) || filepath.Base(home) != "app-reset" {
+		t.Fatal("app reset capture requires an isolated profile")
+	}
+	// ambient_profile_test.go clears inherited overrides before any test runs.
+	t.Setenv(profile.RootEnv, filepath.Join(home, "profile"))
+	os.Exit(runAppResetCapture(t, args))
+}
+
+func runAppResetCapture(t *testing.T, args []string) int {
+	t.Helper()
+	// Only the fixture process sees an empty process list.
+	resetSeams(t, false, nil, false)
+	resetKeychain = true
+	return run(args, os.Stdin, os.Stdout, os.Stderr)
+}
+
+func TestAppResetCaptureWithRunningApp(t *testing.T) {
+	isolateHome(t)
+	root := t.TempDir()
+	t.Setenv(profile.RootEnv, root)
+	settings := filepath.Join(root, "app", "Application Support", "ModelPlan")
+	if err := os.MkdirAll(settings, 0700); err != nil {
+		t.Fatal(err)
+	}
+	resetSeams(t, listsMacApp("/Applications/ModelPlan.app/Contents/MacOS/ModelPlan\n"), nil, false)
+	if code := runAppResetCapture(t, []string{"app-reset-files", "--confirm"}); code != 0 || present(settings) {
+		t.Fatalf("capture with ModelPlan open: exit %d, settings remain: %v", code, present(settings))
+	}
+}
+
+func TestAppResetFilesNothingToRemove(t *testing.T) {
+	isolateHome(t)
+	t.Setenv(profile.RootEnv, t.TempDir())
+	resetSeams(t, false, nil, false)
+	resetKeychain = true
+	if code, out, errOut := consentRun([]string{"app-reset-files", "--preview"}, ""); code != 0 || out != "" || errOut != "" {
+		t.Fatalf("empty preview: exit %d: %s%s", code, out, errOut)
+	}
+	code, out, errOut := consentRun([]string{"app-reset-files", "--confirm"}, "")
+	if code != 0 || out != "No ModelPlan files to remove. / 没有可删除的 ModelPlan 文件。\n" || errOut != "" {
+		t.Fatalf("empty reset: exit %d: %s%s", code, out, errOut)
+	}
+}
+
+func TestAppResetFilesNamesRetainedDefaultCache(t *testing.T) {
+	isolateHome(t)
+	resetSeams(t, false, nil, false)
+	resetKeychain = true
+	standard, err := profile.DefaultCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	chosen := filepath.Join(os.Getenv("HOME"), "chosen cache")
+	t.Setenv("MODELPLAN_CACHE", chosen)
+	for _, dir := range []string{standard, chosen} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte("{}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	retained := filepath.Join(standard, "state.json")
+	selected := filepath.Join(chosen, "state.json")
+	for _, step := range []string{"--preview", "--confirm", "--confirm"} {
+		code, out, errOut := consentRun([]string{"app-reset-files", step}, "")
+		if code != 0 || errOut != "" || !strings.Contains(out, "Default cache stays here / 默认缓存保留在这里："+standard+"\n") {
+			t.Fatalf("%s: exit %d: %s%s", step, code, out, errOut)
+		}
+		if step == "--preview" && !strings.Contains(out, chosen+"\n") {
+			t.Fatalf("preview missing selected cache: %s", out)
+		}
+		if present(selected) != (step == "--preview") {
+			t.Fatalf("%s: selected cache record exists: %v", step, present(selected))
+		}
+		if data, err := os.ReadFile(retained); err != nil || string(data) != "{}" {
+			t.Fatalf("%s: default cache record: %q, %v", step, data, err)
+		}
+	}
+}
+
+func TestAppResetFilesPlanningError(t *testing.T) {
+	isolateHome(t)
+	resetSeams(t, false, nil, false)
+	resetKeychain = true
+	link := profile.ConfigDir(os.Getenv("HOME"))
+	if err := os.MkdirAll(filepath.Dir(link), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []string{"--preview", "--confirm"} {
+		code, out, errOut := consentRun([]string{"app-reset-files", step}, "")
+		if code != exitErr || out != "" || !strings.Contains(errOut, "无法生成文件重置计划") ||
+			!strings.Contains(errOut, "symbolic link") || !present(link) {
+			t.Errorf("%s: exit %d: %s%s", step, code, out, errOut)
+		}
+	}
+}
+
+func TestAppResetFilesAfterKeychainDeletion(t *testing.T) {
+	_, cache := releasedState(t, nil)
+	resetSeams(t, true, nil, false)
+	resetKeychain = true
+	if err := quota.KeepManualKeyInKeychain(cache, "zai", "global"); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"app-reset-files", "--confirm"}
+	if code, out, _ := consentRun([]string{"app-reset-files", "--preview"}, ""); code != 0 || !strings.Contains(out, cache) || !present(quota.ManualKeyPath(cache)) {
+		t.Fatal("the preview must list the data folder without removing the record")
+	}
+	if code, _, _ := consentRun(args, ""); code != exitBusy || !present(quota.ManualKeyPath(cache)) {
+		t.Fatal("an open app must stop the file reset")
+	}
+	resetAppRunning = func() (bool, error) { return false, nil }
+	if code, out, errOut := consentRun(args[:1], ""); code != exitUsage || out != "" ||
+		!strings.Contains(errOut, "usage: modelplan app-reset-files --preview | --confirm") ||
+		!strings.Contains(errOut, "用法") || !present(quota.ManualKeyPath(cache)) {
+		t.Fatalf("file reset needs a mode: exit %d: %s%s", code, out, errOut)
+	}
+	if code, out, errOut := consentRun(args, ""); code != 0 || present(quota.ManualKeyPath(cache)) {
+		t.Fatalf("file reset after app deletion: exit %d: %s%s", code, out, errOut)
 	}
 }
 

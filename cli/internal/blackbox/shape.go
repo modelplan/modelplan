@@ -48,6 +48,8 @@ var profiles = map[string]profile{
 	"claude.usage": {
 		keys: map[string]kind{
 			"five_hour": plain, "seven_day": plain, "limits": plain, "utilization": plain, "resets_at": stamp,
+			"cedar_ember": plain, "eligible": plain, "grants": plain, "paused": plain,
+			"resets_left": plain, "resets_total": plain, "starts_at": plain, "ends_at": plain,
 			"kind": enum, "percent": plain, "extra_usage": plain, "is_enabled": plain, "used_credits": plain, "monthly_limit": plain,
 		},
 		enums: map[string]map[string]bool{"kind": set("session", "weekly_all", "weekly_scoped")},

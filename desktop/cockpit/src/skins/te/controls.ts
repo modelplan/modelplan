@@ -3,11 +3,11 @@ import { teWhereWords } from '../../strings/te/where.js';
 import { keyEffort, shortModelName } from '../../../shared/runtime/model-display.js';
 import { teParams } from '../../../generated/te-params.js';
 import { COCKPIT_RANGES } from '../../range.js';
-import { teCommonWords, tePageNames, teRangeNames, teShellKeyWords } from '../../strings/te/common.js';
+import { teCommonWords, teFixedKeys, tePageNames, teRangeNames } from '../../strings/te/common.js';
 import { lockedKeyReason } from './input.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { brand, brandLegend } from './brand.js';
-import { dotMatrix, effortMark } from './dot.js';
+import { dotMatrix, effortMark, fullMatrix } from './dot.js';
 import { fitName } from './label.js';
 import { pendingTools } from './overlays/consent.js';
 import type { TELegend } from './hardware.js';
@@ -15,6 +15,7 @@ import { brandID } from './page.js';
 import { PAGE_SIZE } from './quota.js';
 import type { ModelKey, QuotaRow } from './quota.js';
 import type { TE } from './state.js';
+import { after } from './state.js';
 import { escapeHTML as html } from './tape.js';
 
 const icons = ['M1 2h12v2H1zm0 4h9v2H1zm0 4h6v2H1z', 'M1 8h3v5H1zm5-3h3v8H6zm5-4h3v12h-3z',
@@ -28,6 +29,29 @@ export const icon = (index: number) => index === 6 ?
   `<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
     <path d="${icons[index]}" ${index < 2 ? 'fill="currentColor"' : 'fill="none" stroke="currentColor"'}/>
   </svg>`;
+
+/** #4063: the sign of a page's key beside its title: the drawing the native page key is printed with
+ *  (NativeDeckMount.drawIcon), from the one parameter table. Inside the app and in the web body it is the same glass. */
+export function titleSign(page: number) {
+  const I = teParams.deckPrint.icons;
+  const stroke = (width: number) => `fill="none" stroke="currentColor" stroke-width="${width}"`;
+  const line = (points: readonly number[], width: number, cap: 'round' | 'butt') =>
+    `<polyline points="${points.join(' ')}" ${stroke(width)} stroke-linecap="${cap}" stroke-linejoin="round"/>`;
+  const boxes = (numbers: readonly number[], paint: string) => Array.from({ length: numbers.length / 4 }, (_, index) => {
+    const [x, y, width, height] = numbers.slice(4 * index, 4 * index + 4);
+    return `<rect x="${x}" y="${y}" width="${width}" height="${height}" ${paint}/>`;
+  }).join('');
+  const dots = (points: readonly number[]) => Array.from({ length: points.length / 2 }, (_, index) =>
+    `<circle cx="${points[2 * index]}" cy="${points[2 * index + 1]}" r="${I.dotRadius}" fill="currentColor"/>`).join('');
+  const drawing = [
+    boxes(I.quotaBars, 'fill="currentColor"') + boxes(I.quotaOutline, stroke(I.outline)),
+    boxes(I.usageBars, 'fill="currentColor"'),
+    line(I.branchUp, I.normal, 'round') + line(I.branchDown, I.normal, 'round'),
+    line(I.modelPath, I.thin, 'butt') + dots(I.modelPath),
+  ][page];
+  return `<span class="te-title-sign" data-page="${page}" aria-hidden="true"><svg width="${I.pageSize}" height="${I.pageSize}" viewBox="0 0 ${I.pageSize} ${I.pageSize}">${drawing}</svg></span>`;
+}
+
 // D24 LP and ANG from the signed knob renderer. D712 keeps the first two stars clear of the lamps.
 const detents = [
   ['L', -120, 'low', 455.8, 501.1, 23],
@@ -124,7 +148,8 @@ export function paintDial(c: TE, key: ModelKey | undefined) {
   c.root.querySelectorAll<SVGTextElement>('[data-role=te-detent]').forEach((label, index) => {
     label.classList.toggle('current', index === detent);
     label.classList.toggle('observed', detents[index][2] === key?.current);
-    label.classList.toggle('recommended', detents[index][2] === key?.model.recommended);
+    label.classList.toggle('recommended', detents[index][2] === key?.model.recommended &&
+      key.model.efforts.some(level => level.effort === key.model.recommended && level.ability !== null));
   });
   face.querySelectorAll<HTMLElement>('.te-dial-lamp').forEach(lamp => {
     lamp.classList.toggle('observed', detents.some(([label, , tier]) => label === lamp.dataset.level && tier === key?.current));
@@ -180,13 +205,14 @@ export function print<T extends TELegend>(c: TE, button: HTMLButtonElement, lege
 
 export function paintNav(c: TE, selected: QuotaRow | undefined, maxPage: number) {
   const close = c.get<HTMLButtonElement>('te-close'), all = c.get<HTMLButtonElement>('te-all');
-  writeKey(close, icon(4) + print(c, close, { text: c.text('close'), icon: 'close' }).text);
-  writeKey(all, print(c, all, { text: c.text('all') }).text, true);
+  const fixed = teFixedKeys[c.appearance.locale];
+  writeKey(close, icon(4) + print(c, close, fixed['key-close']).text);
+  writeKey(all, print(c, all, fixed['key-all']).text, true);
   // #2501: a managed subscription waiting for consent has no row, and its open review is not All.
   all.setAttribute('aria-pressed', String(!selected && !pendingTools(c).some(tool => c.scope === 'consent:' + tool.id)));
   const pageKey = c.get<HTMLButtonElement>('te-next');
   pageKey.disabled = maxPage === 0;
-  writeKey(pageKey, icon(5) + print(c, pageKey, { text: teShellKeyWords[c.appearance.locale].next, icon: 'next' }).text);
+  writeKey(pageKey, icon(5) + print(c, pageKey, fixed['key-next']).text);
 }
 
 export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: boolean, visible: QuotaRow[], visiblePending: ReturnType<typeof pendingTools>) {
@@ -196,7 +222,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
   c.buttons('te-range-key').forEach((button, index) => {
     const value = COCKPIT_RANGES[index];
     const label = teRangeNames[c.appearance.locale][value];
-    writeKey(button, print(c, button, { text: c.appearance.locale === 'en' && value !== 'today' ? value : label }).text, true);
+    writeKey(button, print(c, button, teFixedKeys[c.appearance.locale][`key-range-${value}`]).text, true);
     button.setAttribute('aria-label', label);
     button.setAttribute('aria-pressed', String(value === c.range));
     for (const ink of c.root.querySelectorAll('.te-range-ink')) ink.children[index].textContent = button.textContent;
@@ -215,8 +241,9 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
       ...(mark === undefined || button.dataset.exhausted === 'true' ? { dimmed: true } : {}) });
     writeKey(button, `<b>${text}</b>${mark === undefined ? '' : brand(mark, name)}${button.disabled ? '' : '<i class="te-running-lamp" aria-hidden="true"></i>'}`);
   });
+  const pageKeys = (['key-page-quota', 'key-page-usage', 'key-page-where', 'key-page-models'] as const).map(id => teFixedKeys[c.appearance.locale][id]);
   c.buttons('te-page-key').forEach((button, index) => {
-    const { text } = print(c, button, { text: index === 2 ? teShellKeyWords[c.appearance.locale].where : tePageNames[c.appearance.locale][index], icon: ['quota', 'usage', 'where', 'models'][index] });
+    const { text } = print(c, button, pageKeys[index]);
     writeKey(button, icon(index) + text);
     button.setAttribute('aria-pressed', String(index === c.screenPage));
   });
@@ -226,8 +253,9 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
   const inMore = c.models.findIndex(entry => entry.model.id === c.modelID) >= 3;
   c.modelButtons.forEach((button, index) => {
     const entry = c.models[index];
+    const effort = entry && keyEffort(entry.model, entry.current);
     button.disabled = index === 3 ? c.models.length <= 3 : !entry;
-    button.setAttribute('aria-pressed', String(index === 3 ? c.more || inMore : !!entry && entry.model.id === c.modelID));
+    button.setAttribute('aria-pressed', String(index === 3 ? !!c.more || inMore : !!entry && entry.model.id === c.modelID));
     if (index === 3) {
       if (button.disabled) {
         c.legends.delete(button);
@@ -237,7 +265,6 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
         writeKey(button, `<span class="te-model-window">${text} ${detail}</span>`);
       }
     } else if (entry) {
-      const effort = keyEffort(entry.model, entry.current);
       const short = entry.unlisted ? entry.model.name : shortModelName(entry.model.name, peers);
       if (measure) measure.font = '500 10px ' + getComputedStyle(button).getPropertyValue('--te-font');
       // A family and version share the first line when they fit the 50 px key window. Longer names use two lines.
@@ -272,9 +299,11 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
         // The name replaces the printed content for a screen reader, so it also says the effort and the ★ the key prints.
         const { detail, recommended } = c.legends.get(button)!;
         const words = teModelWords[c.appearance.locale];
+        const tier = words.knobHint.tiers[detents.findIndex(([mark]) => mark === detail)];
+        const published = !entry.unlisted && entry.model.efforts.some(level => level.effort === effort);
         button.setAttribute('aria-label', [
           entry.model.name + (entry.unlisted ? teWhereWords[c.appearance.locale].unlistedModel : ''),
-          words.knobHint.tiers[detents.findIndex(([mark]) => mark === detail)],
+          tier ?? (published ? detail : ''),
           recommended ? words.recommendedDisplay : '',
         ].filter(Boolean).join(' · '));
       } else button.removeAttribute('aria-label');
@@ -283,9 +312,44 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
   });
 }
 
+export function canPlayRefill(c: TE) {
+  return c.active && !c.tapeOffset && !c.preview && !c.holdingDial &&
+    c.root.dataset.reduceMotion !== 'true' && c.root.dataset.tourStep === undefined;
+}
+
+export function showFull(c: TE, subscription: string) {
+  if (c.refill) return;
+  const dot = c.get('te-dot');
+  dot.setAttribute('aria-label', '100 FULL');
+  delete dot.dataset.caption;
+  dot.innerHTML = fullMatrix(subscription);
+  const name = dot.querySelector<SVGTextElement>('text.name')!;
+  // The effort display's rule: a name of up to 72 pt is condensed into the 58 pt, only a longer one is shortened.
+  const width = name.getComputedTextLength();
+  if (width > 72) {
+    name.textContent = fitName(subscription, '', text => {
+      name.textContent = text;
+      return name.getComputedTextLength() <= 58;
+    });
+  } else if (width > 58) {
+    name.setAttribute('textLength', '58');
+    name.setAttribute('lengthAdjust', 'spacingAndGlyphs');
+  }
+  const timer = after(c, dot, 1000, () => {
+    c.refill = undefined;
+    c.refresh();
+  });
+  c.refill = { scope: c.scope, timer };
+}
+
 export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: string | null) {
   const dot = c.get('te-dot');
   const showingPreview = !!c.preview && !c.holdingDial;
+  if (c.refill) {
+    if (c.refill.scope === c.scope && canPlayRefill(c)) return showingPreview;
+    c.refill.timer.cancel();
+    c.refill = undefined;
+  }
   const words = teModelWords[c.appearance.locale];
   const effort = showingPreview ? displayedEffort : key ? keyEffort(key.model, key.current) : null;
   const recommended = !!effort && effort === key?.model.recommended && !key?.current;

@@ -3,16 +3,24 @@ import resultNames from "../ci-ok/results.json" with { type: "json" };
 import { HOSTED_RUNNER_GROUP, HOSTED_WORKFLOWS, MAC_PR_WORKFLOW, onHostedMac, unassignedGroup } from "./hosted.mjs";
 
 export const NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts";
-export const HOSTED_RETRY_WORKFLOWS = [".github/workflows/mac-compile-runner-smoke.yml", ".github/workflows/macos-updater-compile.yml", ".github/workflows/mac-compile-pr.yml"];
+export const HOSTED_RETRY_WORKFLOWS = [
+  ".github/workflows/mac-compile-runner-smoke.yml",
+  ".github/workflows/macos-updater-compile.yml",
+  ".github/workflows/mac-compile-pr.yml",
+  ".github/workflows/quota-lock-macos.yml",
+];
 export const HOSTED_WAIT = "waiting for a hosted Mac";
 export const HOSTED_ATTEMPTS = 6;
 export const HOSTED_BUDGET_MS = 4 * 60 * 60 * 1000;
+// #2248: leave ten minutes for the gate to report before the 180-minute merge queue timeout.
+const QUEUE_RETRY_BUDGET_MS = 170 * 60_000;
+const ACQUISITION_WINDOW_MS = 25 * 60_000;
 // #2756: train.yml's last job. It only starts train-ok.yml, so it is no evidence: whatever became of it, no verdict, retry
 // or fallback reads it. When it failed, the sweep starts the publisher (scripts/train/start-publisher.mjs).
 export const PUBLISHER_JOB = "start-train-ok";
 export const withoutPublisherJob = (jobs) => (jobs ?? []).filter((job) => job.name !== PUBLISHER_JOB);
 const OK = new Set(["success", "skipped", "neutral"]);
-const retryJobs = (jobs) => jobs.filter((job) => job.status !== "completed" || !OK.has(job.conclusion));
+export const retryJobs = (jobs) => jobs.filter((job) => job.status !== "completed" || !OK.has(job.conclusion));
 // Its failure alone still makes GitHub conclude the train a failure.
 export const onlyPublisherJobFailed = (jobs) => {
   const bad = retryJobs(jobs ?? []);
@@ -50,7 +58,8 @@ export async function capacityNotes(gh, jobs, eligible = unstarted) {
 export const isCapacityMiss = (job, notes, eligible = unstarted) => !job?.invalid && eligible(job) && notes.has(job.id);
 
 // "mac pr" jobs that only report the Mac job's result: when it never got a Mac, they fail with it.
-const MAC_PR_REPORTERS = new Set(["mac / verdict", "mac pr result", "design captures (report only)"]);
+const MAC_PR_REPORTERS = new Set(["mac / verdict", "mac pr result", "design captures (report only)",
+  "design captures (report only) - no Design-captures line"]);
 // Decided by the run's path: with a run-name, a job's workflow_name is the run's title, not "mac pr".
 const reportsOnly = (job, path) => String(path ?? "").split("@")[0] === MAC_PR_WORKFLOW && job.status === "completed" && MAC_PR_REPORTERS.has(job.name);
 
@@ -153,7 +162,8 @@ export const familyRetries = (run) => Object.keys(run.hostedFamilies ?? {}).filt
 export const canHaveCapacityMiss = (run) => run.status === "completed" && ["failure", "cancelled"].includes(run.conclusion);
 
 export function hostedRetryDeadline(run) {
-  return Date.parse(run.created_at) + HOSTED_BUDGET_MS;
+  const budget = run.event === "merge_group" ? QUEUE_RETRY_BUDGET_MS : HOSTED_BUDGET_MS;
+  return Date.parse(run.created_at) + budget;
 }
 
 // How often the hosted Mac was missed: the run's attempts, or in a shared run the family's own misses.
@@ -163,17 +173,26 @@ export function hostedRetryDelay(run) {
   return 60_000 * 2 ** missCount(run);
 }
 
-export function hostedRetryStop(run, now) {
-  if (run.hostedRetryStopped) return "automatic retry stopped (see coordinator issue)";
+// A retry admitted just before the cutoff can supersede the completed attempt while the gate reads it.
+export function hostedRetryFailure(run, now) {
+  if (run.hostedRetryStopped) return { why: "automatic retry stopped (see coordinator issue)" };
   if (run.hostedMisses ? run.hostedMisses.some((miss) => miss.count >= miss.limit)
-    : run.run_attempt >= (run.nativeSmokeCapacity ? SMOKE_ATTEMPTS : HOSTED_ATTEMPTS)) return "attempt limit reached";
-  if (now >= hostedRetryDeadline(run)) return "time limit reached";
+    : run.run_attempt >= (run.nativeSmokeCapacity ? SMOKE_ATTEMPTS : HOSTED_ATTEMPTS)) return { why: "attempt limit reached" };
+  const deadline = hostedRetryDeadline(run);
+  const cutoff = run.event === "merge_group" ? { confirmAttempts: true } : {};
+  if (now >= deadline) return { why: "time limit reached", ...cutoff };
   if (!Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1 ||
-      !Number.isFinite(hostedRetryDeadline(run)) || !Number.isFinite(Date.parse(run.updated_at)))
-    return "automatic retry unavailable (missing run timing or attempt)";
-  if (Date.parse(run.updated_at) + hostedRetryDelay(run) >= hostedRetryDeadline(run))
-    return "next retry falls outside the time limit";
+      !Number.isFinite(deadline) || !Number.isFinite(Date.parse(run.updated_at)))
+    return { why: "automatic retry unavailable (missing run timing or attempt)" };
+  const retryAt = Math.max(now, Date.parse(run.updated_at) + hostedRetryDelay(run));
+  const acquisition = run.event === "merge_group" ? ACQUISITION_WINDOW_MS : 0;
+  if (retryAt + acquisition >= deadline)
+    return { why: "next retry falls outside the time limit", ...cutoff };
   return null;
+}
+
+export function hostedRetryStop(run, now) {
+  return hostedRetryFailure(run, now)?.why ?? null;
 }
 
 export const hostedIncidentTitle = (run) => `Hosted Mac retry exhausted for run ${run.id}${run.hostedFamily ? ` (${familyName(run.hostedFamily)})` : ""}`;
@@ -218,7 +237,7 @@ export async function cancelledWithoutJobs(gh, run) {
 export async function retryTrainAcquisition({ gh, dryRun = false, switchOn = true, say = () => {} }) {
   const done = { pending: false };
   // Train code is absent from the evaluator and GUI deferral sparse checkouts.
-  const { matchesRequestedSha, POLICY } = await import("../train/train.mjs");
+  const { matchesRequestedSha, POLICY, interruptedHeadless } = await import("../train/train.mjs");
   const runs = await trainRuns(gh, matchesRequestedSha);
   // Select the newest completed train that produced a job before inspecting its
   // conclusion. Native queue: max lets first attempts wait alongside one outstanding rerun.
@@ -269,6 +288,8 @@ export async function retryTrainAcquisition({ gh, dryRun = false, switchOn = tru
   });
   const refused = latest.filter((job) => policyLeg(job) && [...byName.get(job.name).values()].filter(admissionRefused).length === 1);
   eligible.push(...refused);
+  const lost = runs[0]?.id === run.id && await interruptedHeadless(gh, run, latest);
+  if (lost) eligible.push(lost);
   if (!eligible.length) return done;
   // With newer trains waiting, only a single capacity-only failed-jobs retry
   // is allowed. On idle main, an eligible miss can still be retried alone.
@@ -287,13 +308,14 @@ export async function retryTrainAcquisition({ gh, dryRun = false, switchOn = tru
   const fresh = await trainRuns(gh, matchesRequestedSha);
   const current = await latestFinished(fresh);
   if (current?.id !== run.id || current.head_sha !== run.head_sha || current.run_attempt !== run.run_attempt
-      || !canHaveCapacityMiss(current) || rerunOutstanding(fresh) || (!batch && newerWaiting(fresh))) return done;
+      || !canHaveCapacityMiss(current) || rerunOutstanding(fresh) || (!batch && newerWaiting(fresh))
+      || (lost && fresh[0]?.id !== run.id)) return done;
   const path = batch ? `/actions/runs/${run.id}/rerun-failed-jobs` : `/actions/jobs/${jobs[0].id}/rerun`;
   if (dryRun) {
     say({ wouldAutoRetry: run.id, attempt: run.run_attempt, jobs: jobs.map((j) => j.id) });
     return done;
   }
   await gh.post(path, {}, { retry: false });
-  say({ autoRetry: jobs.some((j) => refused.includes(j)) ? "owner Mac refused the job" : "train acquisition miss", run: run.id, attempt: run.run_attempt, jobs: jobs.map((j) => j.id) });
+  say({ autoRetry: lost ? "owner Mac lost" : jobs.some((j) => refused.includes(j)) ? "owner Mac refused the job" : "train acquisition miss", run: run.id, attempt: run.run_attempt, jobs: jobs.map((j) => j.id) });
   return { ...done, pending: true };
 }

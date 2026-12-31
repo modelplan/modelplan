@@ -26,8 +26,29 @@ final class TEGlanceAlertsTests: XCTestCase {
     }
 
     private func list(_ records: [WireUnreadRecord], hidden: Set<String> = [], update: TEUpdateAlert? = nil, inputs: [DockInstrumentInput] = [],
-                      runOuts: [String: [String: Date]] = [:], names: [String: String] = [:], chinese: Bool = false) -> TEGlanceAlerts {
-        TEGlanceAlerts(records: records, hidden: hidden, update: update, inputs: inputs, runOuts: runOuts, names: names, now: now, chinese: chinese)
+                      runOuts: [String: [String: Date]] = [:], names: [String: String] = [:], chinese: Bool = false,
+                      countsUsed: Bool = false) -> TEGlanceAlerts {
+        TEGlanceAlerts(records: records, hidden: hidden, update: update, inputs: inputs, runOuts: runOuts, names: names,
+                       now: now, chinese: chinese, countsUsed: countsUsed)
+    }
+
+    func testUsedPercentagesRoundAfterConversionAndKeepExhaustionAndTimes() throws {
+        let records = [try record("1", a, "weekly", .warning)]
+        for chinese in [false, true] {
+            let window = chinese ? "周" : "Week"
+            for (remaining, used, left) in [(64.0, "36%", "64%"), (100, "0%", "100%"), (63.5, "37%", "64%")] {
+                let inputs = [input(a, "First", "weekly", window, remaining: remaining, resets: 2)]
+                let shown = try XCTUnwrap(list(records, inputs: inputs, chinese: chinese, countsUsed: true).rows.first)
+                let original = try XCTUnwrap(list(records, inputs: inputs, chinese: chinese).rows.first)
+                XCTAssertEqual(shown.message, "\(window) \(used)")
+                XCTAssertEqual(original.message, "\(window) \(left)")
+                XCTAssertEqual(shown.time, original.time)
+            }
+            let spent = [input(a, "First", "weekly", window, remaining: 0, resets: 2)]
+            let exhausted = list(records, inputs: spent, chinese: chinese, countsUsed: true)
+            XCTAssertEqual(exhausted.rows.first?.message, chinese ? "周 已用完" : "Week used up")
+            XCTAssertEqual(exhausted, list(records, inputs: spent, chinese: chinese))
+        }
     }
 
     func testARowNamesTheSubscriptionTheWindowAndOneTime() throws {
@@ -41,7 +62,7 @@ final class TEGlanceAlertsTests: XCTestCase {
         XCTAssertEqual(english.rows.map(\.time), ["resets in 3h18", "out 2d16h"])
         XCTAssertEqual(english.rows.map(\.memberID), [b, a])
         let chinese = list(records, inputs: inputs, runOuts: runOuts, chinese: true)
-        XCTAssertEqual(chinese.rows.map(\.time), ["3h18 后重置", "2d16h用完"])
+        XCTAssertEqual(chinese.rows.map(\.time), ["3时18分后重置", "2天16时用完"])
         XCTAssertEqual(chinese.heading, "2 条未读提醒")
         XCTAssertEqual(chinese.hint, "再按「提醒」= 全部已读")
     }

@@ -62,6 +62,8 @@ Consent: this route has its own scope, `codex.account_usage.saved_login`, an ext
 
 After a successful usage read, a second `GET https://chatgpt.com/backend-api/wham/rate-limit-reset-credits` on the same sign-in (plus `OpenAI-Beta: codex-1` and `originator: Codex Desktop`, as CodexBar `fetchRateLimitResetCredits`) reads the reset cards (`available_count`, each credit's id, status and expiry); its failure leaves the cards unknown and never fails the reading. No reference reads the Codex model list over the saved sign-in, so on this route `codex app-server` is started for `model/list` alone (initialize, initialized, model/list; no rate-limit or account read) at most once every 6 hours; the last list read within 7 days is kept in between, while that fails, and across failed usage reads.
 
+Both routes show one monthly credit window from a positive `individualLimit` with reported usage or remaining percentage. The saved-login reader checks the response root, `rate_limit`, then `spend_control`. The app-server reader checks `rateLimits` before the individual buckets. The cap is separate from the wallet and reset cards. See [CodexBar@a26ca57b](https://github.com/steipete/CodexBar/blob/a26ca57b518667a659d69524c473af2735069612/Sources/CodexBarCore/UsageFetcher.swift) and #3221.
+
 The token is never refreshed (no refresh-token exchange, no write to `auth.json`), logged, cached, stored, or put into an error; failures carry fixed codes. The snapshot records `route` (`oauth` or `app-server`), `modelsAt` and `modelsTriedAt`. This route reads plan, windows (including additional metered limits such as GPT Reserve), the usage-credit balance and the reset cards.
 
 ### Authentication source and refresh
@@ -103,7 +105,12 @@ The first terminal RPC/auth/protocol/transport failure stops the listed sequence
 
 - [Root settings](https://github.com/steipete/CodexBar/commit/932a47eb7) already use structured TOML decoding in `cli/internal/quota/codex_oauth.go`. A profile cannot override the root provider or base URL. `TestD232CodexCustomProviderIsItsOwnCause` covers the profile-only case.
 - [Compressed sessions](https://github.com/steipete/CodexBar/commit/0c772bb6a) already enter the history importer in `cli/internal/speed/import.go`. `TestImportReadsCodexZstdRollouts` covers both session folders. `TestImportCountsPlainZstdAndArchivedCopiesOnce` checks duplicate copies.
-- [Linked sessions](https://github.com/steipete/CodexBar/commit/0dce186dd) can point outside the admitted history root. The importer skips links. [Issue #3554](https://github.com/modelplan/modelplan/issues/3554) tracks the separate consent decision.
+
+## Local history contract
+
+The `codex.local_history` grant covers rollouts in `sessions` and `archived_sessions` under the admitted Codex home. [Decision #3554](https://github.com/modelplan/modelplan/issues/3554) declines access to external targets. A symlink inside either folder cannot extend consent beyond the folder the person approved. The importer skips linked rollouts before opening them, so they contribute no usage.
+
+[CodexBar@0dce186dd](https://github.com/steipete/CodexBar/commit/0dce186dd) checks the containing folder in `CostUsageScanner.isWithinCodexRoots` and keeps the listed filename in `codexSessionPath`. This lets it count a linked rollout on another disk. ModelPlan's `importJob.walkDir` skips the link instead. [TestImportSkipsExternalCodexRolloutLinks](../../cli/internal/speed/import_test.go) checks both folders alongside a regular rollout.
 
 ## Tests
 
