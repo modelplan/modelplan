@@ -269,9 +269,15 @@ func scenes() []scene {
 			input: []sub{{tool: "kimi", plan: "kimi code", windows: []rows.WindowInput{week(33, 40*hour)}}, kimi}},
 		scene{Name: "mcp", input: []sub{codexOK, {tool: "zai", plan: "pro", windows: []rows.WindowInput{five(80, 3*hour), week(40, 3*day), mcp(5, 9*day)}}}},
 	)
+	today := announcedReset("codex", 0)
+	today.Schedule = &rows.ResetSchedule{Precision: "date", From: now.Add(-10 * hour), Through: now.Add(14 * hour)}
+	out = append(out, scene{Name: "glance_date_reset_today", input: []sub{codexOK}, ResetEvents: []rows.ResetEvent{today}})
 	out = append(out, tableScenes()...)
 	for i := range out {
 		out[i].Projection = project(out[i].input...)
+		if out[i].Name == "glance_date_reset_today" {
+			out[i].Projection.Rows = rows.WithDisplayEvents(out[i].Projection.Rows, out[i].ResetEvents, now.In(time.FixedZone("Shanghai", 8*3600)))
+		}
 		if out[i].refill {
 			a := &out[i].Projection.Rows[0].Accounts[0]
 			a.WidgetRefill = &rows.WidgetRefill{WindowID: a.Windows[0].ID, At: *a.ObservedAt, FromEmpty: true}

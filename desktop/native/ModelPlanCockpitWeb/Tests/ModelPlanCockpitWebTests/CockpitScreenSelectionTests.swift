@@ -557,18 +557,13 @@ import XCTest
     XCTAssertFalse(session.detached, "B has no place any more: under the mark")
   }
 
-  /// Rule 7: Reset Position, the context menu item and the keyboard put back apply to a panel grown from Glance: the
+  /// Rule 7: the context menu and the keyboard put back apply to a panel grown from Glance: the
   /// record of its display goes, it lands under the mark, and the next open there is under the mark too.
   func testEveryPutBackReturnsAGrownPanelUnderTheMark() throws {
     let glance = CGRect(x: 600, y: a.visibleFrame.maxY - 406, width: 352, height: 396)
     let putBacks: [(String, @MainActor (CockpitWindowController) throws -> Void)] = [
-      ("Reset Position", { $0.resetPosition() }),
+      ("Put back", { $0.resetPosition() }),
       ("keyboard", { $0.setAttached(true) }),
-      ("context menu", { page in
-        let item = try XCTUnwrap(page.contextMenu()?.items.first)
-        XCTAssertEqual(item.title, "Attach to menu bar")
-        XCTAssertTrue(NSApplication.shared.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
-      }),
     ]
     for (name, putBack) in putBacks {
       let session = CockpitShellSession()

@@ -3,6 +3,7 @@ package speed
 
 import (
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -91,7 +92,7 @@ func savedHistory(cache string, admission consent.Admission, ledger PerfLedger) 
 	// the ledger lock and advances the tool's clear watermark.
 	if long, ok := LoadLong(cache); ok {
 		cleared := LoadCleared(cache)
-		for _, row := range long.Rows {
+		for _, row := range slices.Concat(long.Rows, long.Subagents) {
 			scope := toolid.LocalHistoryScope(row.Source)
 			if !saved[scope] && row.ObservedRequests > 0 && eligible(row.Source) &&
 				row.Day >= wholeDayFrom(cleared.floor(row.Source)) {

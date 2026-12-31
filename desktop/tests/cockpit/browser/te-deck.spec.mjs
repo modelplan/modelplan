@@ -38,7 +38,7 @@ function readings() {
   }
   const codex = data.projection.rows[0].accounts[0];
   codex.windows.push({ ...codex.windows[0], id: 'extra', poolKey: 'models', remainingPercent: 0,
-    label: { en: 'Extra model', zh: '专项型号' } });
+    label: { en: 'Extra model', zh: '专项模型' } });
   const gemini = data.projection.rows[3].accounts[0];
   gemini.windows = [{ ...gemini.windows[0], full: true, remainingPercent: 0 }];
   return data;
@@ -1283,7 +1283,7 @@ test('an unavailable model key or More key is blank: no print, no window, no lam
 });
 
 for (const [locale, name, reason, moreReason, more, shown] of [
-  ['zh-CN', '模型 3', '这个位置还没有型号', '没有更多型号', '更多型号', ' · 中 · 推荐档'],
+  ['zh-CN', '模型 3', '这个位置还没有模型', '没有更多模型', '更多模型', ' · 中 · 推荐档'],
   ['en', 'Models 3', 'No model in this slot yet', 'No more models', 'More models', ' · Medium · Recommended'],
 ]) {
   test(`a blank model key or More key keeps a name and a disabled reason in the accessibility tree (${locale})`, async ({ page }) => {
@@ -2342,7 +2342,7 @@ test('D712: the empty dot matrix shows a muted Model legend with no lit dots', a
   const theme = 'day';
   const { receive } = await open(page, theme, { appearance: { ...appearance, theme, locale: 'zh-CN' } });
   const dot = page.locator('[data-role=te-dot]');
-  const legend = dot.getByText('型号', { exact: true });
+  const legend = dot.getByText('模型', { exact: true });
   await expect(legend).toBeVisible();
   await expect(legend).toHaveCSS('fill', 'rgb(149, 149, 146)');
   await expect(dot.locator('circle.on, circle.star, rect.on, rect.cur')).toHaveCount(0);
@@ -2576,7 +2576,7 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
       account.windows.find(window => window !== primary && window !== extra).remainingPercent = 10;
       Object.assign(extra, {
         role: primary.role, durationSeconds: primary.durationSeconds, remainingPercent: 12,
-        label: { en: 'Extra model capacity for extended workloads', zh: '专项型号可用额度适用于扩展工作负载' },
+        label: { en: 'Extra model capacity for extended workloads', zh: '专项模型可用额度适用于扩展工作负载' },
       });
       // #2501, #3113: the column keeps a model's window only where the plan has no reading of that column's kind.
       primary.remainingPercent = null;
@@ -3229,8 +3229,8 @@ test.describe('#2086 Deck Quota layout', () => {
     const line = codex.locator('.te-home-usage-value .te-label-reset');
     await page.evaluate(() => document.fonts.ready);
     await expect(codex.locator('.te-home-quota-cell').first().locator('small')).toHaveText('2 小时后');
-    await expect(line).toHaveText('专项型号 · 2 小时后');
-    await expect(line.locator('.te-label-name')).toHaveText('专项型号');
+    await expect(line).toHaveText('专项模型 · 2 小时后');
+    await expect(line.locator('.te-label-name')).toHaveText('专项模型');
     expect(await cutLines(line)).toEqual([]);
     expect(await cutLines(line.locator(':scope > span'))).toEqual([]);
   });
@@ -3500,6 +3500,22 @@ test.describe('#2087 Deck page details', () => {
         await expect.soft(page.locator('.te-consent')).toHaveText(quotaCard);
         await page.keyboard.press('Escape');
       }
+    });
+
+    test(`Deck help stays open across a new reading in ${locale}`, async ({ page }) => {
+      const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
+      const data = readings();
+      expect(await receive('display', { data })).toBe(true);
+      // The native Quota Bar Help command sends this synthetic key to the Deck.
+      await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
+      const help = page.locator('dialog.te-keyboard-help[open]');
+      await expect(help.locator('h2')).toHaveText(locale === 'en' ? 'Keyboard shortcuts' : '按键说明');
+
+      data.projection.rows[0].accounts[0].windows[0].remainingPercent = 65;
+      expect(await receive('display', { data })).toBe(true);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await expect(help).toBeVisible();
+      await expect(help.getByRole('button')).toBeFocused();
     });
 
     test(`key help fits inside the main glass in ${locale}`, async ({ page }) => {
@@ -3908,7 +3924,7 @@ for (const [locale, title, both, prefix] of [['en', 'Month', 'Week / Month', /mo
     const account = claude.accounts[0], week = account.windows[1];
     const month = { ...week, id: 'month', role: 'monthly', durationSeconds: 2_592_000, limitKey: 'main', poolKey: 'main',
       label: { en: 'Monthly', zh: '每月' }, remainingPercent: 80, resetsAt: '2026-11-16T08:00:00Z' };
-    const model = { ...month, id: 'model-month', poolKey: 'models', remainingPercent: 10, label: { en: 'Model', zh: '型号' } };
+    const model = { ...month, id: 'model-month', poolKey: 'models', remainingPercent: 10, label: { en: 'Model', zh: '模型' } };
     account.windows = [month, model];
     data.projection.rows = [claude];
     expect(await receive('display', { data })).toBe(true);
@@ -3923,3 +3939,50 @@ for (const [locale, title, both, prefix] of [['en', 'Month', 'Week / Month', /mo
     await expect(page.locator('.te-quota-home-row').nth(1).locator('.te-home-quota-cell').nth(1).locator('small')).toContainText(prefix);
   });
 }
+
+// #4225: every press on a quota reaches the page as the app's selection, a new scopeRevision: a Quota Bar cell, its hover
+// card and a Glance row name the subscription; Glance's "+N" row gives the first subscription it left out. Which entry
+// selects what is TEEntryRouterTests'. The page that was open last stays for every other open.
+const quotaPresses = [
+  ['a subscription (cell, hover card, Glance row)', ref => ({ scope: ref })],
+  ['Glance "+N"', () => ({ scope: 'all', glanceOffset: 0 })],
+];
+for (const [from, key] of [['Usage', 'page1'], ['Where', 'page2'], ['Models', 'page3'], ['Alerts', 'alerts']]) {
+  for (const [press, selection] of quotaPresses) {
+    test(`#4225: ${press} pressed while ${from} is open opens Quota`, async ({ page }) => {
+      const { receive } = await open(page);
+      const data = readings();
+      const ref = data.subscriptions[0].subscriptionRef;
+      expect(await receive('display', { data })).toBe(true);
+      const quota = page.locator('[data-role=te-page-key][data-act=page0]');
+      const left = page.locator(`[data-grid][data-act=${key}]`);
+      const today = page.locator('[data-role=te-range-key][data-act=today]');
+      // The range is the one chosen before the press, as the app sends it back.
+      await today.click();
+      for (const scopeRevision of [1, 2]) {
+        await left.click();
+        if (key !== 'alerts') await expect(quota).toHaveAttribute('aria-pressed', 'false');
+        expect(await receive('shell', { ...shell, range: 'today', ...selection(ref), scopeRevision })).toBe(true);
+        await expect(quota).toHaveAttribute('aria-pressed', 'true');
+        await expect(page.locator('[data-role=te-deck]')).not.toHaveAttribute('data-alerts-open', /.*/);
+        await expect(page.getByRole('table')).toHaveAccessibleName(selection(ref).scope === ref ? /Quota.*Codex/ : /Quota/);
+        await expect(today).toHaveAttribute('aria-pressed', 'true');
+      }
+    });
+  }
+}
+
+test('#4225: an open that names no quota keeps the page that was open', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const ref = data.subscriptions[0].subscriptionRef;
+  expect(await receive('display', { data })).toBe(true);
+  expect(await receive('shell', { ...shell, range: '7d', scope: ref, scopeRevision: 1 })).toBe(true);
+  const usage = page.locator('[data-role=te-page-key][data-act=page1]');
+  await usage.click();
+  // The Deck's own command, key or menu selects nothing; the Quota Bar's top key and Glance's full panel key select All.
+  for (const selection of [{ scope: ref, scopeRevision: 1 }, { scope: 'all', scopeRevision: 2 }, { scope: 'all', scopeRevision: 2, busy: true }]) {
+    expect(await receive('shell', { ...shell, range: '7d', ...selection })).toBe(true);
+    await expect(usage).toHaveAttribute('aria-pressed', 'true');
+  }
+});
