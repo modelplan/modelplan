@@ -233,13 +233,24 @@ test("#2524: a content/skin split PR and its merge group pass when the visual jo
   const headRuns = R.QUEUE_WORKFLOWS.map((p, i) => qr(p, i + 1, H, M)), memberRun = qr(V.VISUAL_WORKFLOW, 101, M, BASE);
   const step = (n, sha) => ({ pr: n, sha, prResult: { state: R.SUCCESS, why: "ok", hostedExempt: true, visual: split }, mergeProof: { ok: true } });
   const headRun = headRuns.find((r) => r.path === V.VISUAL_WORKFLOW);
-  const group = ({ own = [], earlier = [], ownJob = job, queueRuns = headRuns } = {}) => R.evaluateGroup({ steps: [step(1, M), step(2, H)], queueRuns, groupSha: H,
-    visual: { run: headRun, job: ownJob, annotations: own }, visualRequired: true,
-    members: [{ pr: 1, sha: M, visual: { run: memberRun, job, annotations: earlier }, visualRequired: true }] });
+  // visualRequired is what the evaluator passed while a group still had to show a comparison.
+  const group = ({ own = [], earlier = [], ownRun = headRun, ownJob = job, member = {}, queueRuns = headRuns } = {}) => R.evaluateGroup({ steps: [step(1, M), step(2, H)], queueRuns, groupSha: H,
+    visual: { run: ownRun, job: ownJob, annotations: own }, visualRequired: true,
+    members: [{ pr: 1, sha: M, visual: { run: memberRun, job, annotations: earlier, ...member }, visualRequired: true }] });
   assert.equal(group().state, R.SUCCESS, group().why);
   assert.equal(group({ own: [meta()] }).state, R.FAILURE, "an incomplete comparison of the group");
   assert.equal(group({ earlier: [meta()] }).state, R.FAILURE, "an incomplete comparison of an earlier entry");
-  assert.equal(group({ ownJob: { name: "visual", conclusion: "skipped" } }).state, R.FAILURE, "a required visual job that did not run");
+  // No run, no job and a skipped job carry no comparison either, in the group and in an earlier entry.
+  const gone = { name: "visual", conclusion: "skipped" };
+  for (const [why, over] of [["job skipped", { ownJob: gone }], ["no job", { ownJob: null }], ["no run read", { ownRun: null, ownJob: null }],
+    ["earlier entry: job skipped", { member: { job: gone } }], ["earlier entry: no job", { member: { job: null } }], ["earlier entry: no run read", { member: { run: null } }]])
+    assert.equal(group(over).state, R.SUCCESS, `${why}: ${group(over).why}`);
+  // The visual job itself is held to the group's recorded scope: a skip or an absence where visual=true was recorded never passes.
+  const ranWith = (jobs) => headRuns.map((r) => r === headRun ? { ...r, jobs } : r);
+  const skippedRuns = ranWith(headRun.jobs.map((j) => j.name === "visual" ? { ...j, conclusion: "skipped" } : j));
+  assert.equal(group({ ownJob: gone, queueRuns: skippedRuns }).state, R.FAILURE);
+  assert.match(group({ ownJob: gone, queueRuns: skippedRuns }).why, /visual/);
+  assert.notEqual(group({ ownJob: null, queueRuns: ranWith(headRun.jobs.filter((j) => j.name !== "visual")) }).state, R.SUCCESS);
   assert.notEqual(group({ queueRuns: headRuns.filter((r) => r !== headRun) }).state, R.SUCCESS, "the group's own U11 cockpit run is still required");
 });
 
@@ -403,7 +414,7 @@ test("#2503 TE captures: only a recorded skip drops the upload; a missing captur
   assert.match(workflow, /- name: Render TE pages at the exact PR head\n        id: te\n/);
 });
 
-test("gate replay: a group that changes cockpit paths since its base needs a report bound to that base", () => {
+test("gate replay: a comparison of a group counts only for the group's own base", () => {
   const A = "1".repeat(40), B = "2".repeat(40);
   const qr = (path, id, over = {}) => runOf(path, id, { head_branch: `gh-readonly-queue/main/pr-7-${B}`, event: "merge_group", pull_requests: [], ...over });
   const queueRuns = R.QUEUE_WORKFLOWS.map((p, i) => qr(p, i + 1)), vrun = queueRuns.find((r) => r.path === V.VISUAL_WORKFLOW);
@@ -413,40 +424,13 @@ test("gate replay: a group that changes cockpit paths since its base needs a rep
     runs: prRuns, statuses: [compileOk], verifiedEdge: () => false, conf, visual: { run: prRuns[1], job, annotations: [meta({ base: A }), ...record().slice(1)], expectedBase: B } });
   assert.equal(prRes.state, R.SUCCESS, prRes.why);
   const step = { pr: 7, mergeProof: { ok: true }, prResult: prRes };
-  const group = (visual, visualRequired = true) => R.evaluateGroup({ steps: [step], queueRuns, groupSha: H, visual, visualRequired });
-  for (const [why, visual] of [["visual job skipped (old tree-equal reuse)", { run: vrun, job: { name: "visual", conclusion: "skipped" } }],
-    ["no visual job", { run: vrun, job: null }], ["no run read", { run: null }]]) {
-    const r = group(visual);
-    assert.equal(r.state, R.FAILURE, why);
-    assert.match(r.why, /^group changes cockpit paths since its base but .*; no visual comparison against the queue base$/, why);
-  }
-  assert.equal(group({ run: vrun, job: { name: "visual", conclusion: "skipped" } }, false).state, R.SUCCESS, "no watched change since the base: nothing to compare");
+  const group = (visual) => R.evaluateGroup({ steps: [step], queueRuns, groupSha: H, visual });
   const pixels = [meta({ base: B }), ...record({ "full-day-en": [box(50, 660, 20, 40, { grip: 300 })] }).slice(1)];
   const ran = group({ run: vrun, job, annotations: pixels });
   assert.equal(ran.state, R.FAILURE, "the job ran against B: the reverted grip shows and a split allows no pixel change");
   assert.match(ran.why, /full-day-en 50,660 20x40 \(300 px\) in grip/);
   assert.equal(group({ run: vrun, job, annotations: [meta({ base: A }), ...pixels.slice(1)] }).state, R.FAILURE, "a report for A never binds the group");
   assert.ok(V.visualPathsChanged(["desktop/cockpit/web/cockpit.css"]) && !V.visualPathsChanged(["README.md"]) && V.visualPathsChanged(null));
-});
-
-test("macrevb-1320-4: the gate's base..group diff is NUL-delimited; a non-ASCII watched name counts; a git error fails closed", () => {
-  const dir = mkdtempSync(join(tmpdir(), "visual-diff-names-"));
-  const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" };
-  const g = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8", env }).trim();
-  const git = (args) => { try { return execFileSync("git", args, { cwd: dir, encoding: "utf8", env, stdio: ["ignore", "pipe", "ignore"] }); } catch { return null; } };
-  try {
-    g("init", "-q", "-b", "main");
-    writeFileSync(join(dir, "README.md"), "a\n"); g("add", "-A"); g("commit", "-qm", "base"); const base = g("rev-parse", "HEAD");
-    mkdirSync(join(dir, "desktop/cockpit/web"), { recursive: true });
-    writeFileSync(join(dir, "desktop/cockpit/web/thème-é.css"), ".grip{color:#f00}\n"); g("add", "-A"); g("commit", "-qm", "non-ASCII cockpit file");
-    const head = g("rev-parse", "HEAD");
-    assert.match(g("diff", "--name-only", base, head), /^"desktop\/cockpit\/web\/th\\303/, "newline output quotes the name, which the path list misses");
-    assert.equal(V.visualRequiredFromDiff(git, base, head), true, "NUL output keeps the name verbatim");
-    writeFileSync(join(dir, "README.md"), "b\n"); g("commit", "-qam", "docs"); const docs = g("rev-parse", "HEAD");
-    assert.equal(V.visualRequiredFromDiff(git, head, docs), false, "docs only");
-    assert.equal(V.visualRequiredFromDiff(git, "f".repeat(40), docs), true, "unknown base: git errors, fail closed");
-    assert.equal(V.visualRequiredFromDiff(() => null, base, head), true);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 // macrevb-1445-1: HEADGREEN merges the group on the head's status, and the head's own comparison is scoped against the
@@ -462,11 +446,11 @@ test("evaluateGroup: an earlier entry's own visual comparison failing blocks the
   const mfd = record({ "full-night-en": [box(398, 598, 4, 4, { mfd: 16 })] }).slice(1);
   const memberReport = (over = {}) => [meta({ base: BASE, subject: M, head: M, ...over }), ...mfd];
   const headZero = [meta({ base: M, subject: H, head: H }), ...record().slice(1)];
-  const member = (o = {}) => ({ pr: 1, sha: M, queueRuns: memberRuns, visual: { run: vrun(memberRuns), job, annotations: memberReport() }, visualRequired: true, ...o });
+  const member = (o = {}) => ({ pr: 1, sha: M, queueRuns: memberRuns, visual: { run: vrun(memberRuns), job, annotations: memberReport() }, ...o });
   const group = (members, d1 = decl(), d2 = decl()) => R.evaluateGroup({ steps: [step(1, d1, M), step(2, d2, H)], queueRuns: headRuns, groupSha: H,
-    visual: { run: vrun(headRuns), job, annotations: headZero }, visualRequired: true, members });
+    visual: { run: vrun(headRuns), job, annotations: headZero }, members });
   // The reviewer's replay: the earlier commit alone fails, the head alone passes.
-  const alone = R.evaluateGroup({ steps: [step(1, decl(), M)], queueRuns: memberRuns, groupSha: M, visual: member().visual, visualRequired: true });
+  const alone = R.evaluateGroup({ steps: [step(1, decl(), M)], queueRuns: memberRuns, groupSha: M, visual: member().visual });
   assert.equal(alone.state, R.FAILURE); assert.match(alone.why, /^group visual change on a content\/skin split PR \(D681\)/);
   assert.equal(group([]).state, R.SUCCESS, "head evidence only: the hole");
   const blocked = group([member()]);
@@ -481,10 +465,6 @@ test("evaluateGroup: an earlier entry's own visual comparison failing blocks the
     const r = group([member({ visual: { run: vrun(memberRuns), job, annotations: memberReport(over) } })], decl("mfd"));
     assert.equal(r.state, R.FAILURE, why); assert.match(r.why, /^group member #1 visual report is for another comparison/, why);
   }
-  // A watched change since its base needs a report; none is a failure, not a pass.
-  const noRun = group([member({ visual: { run: null } })], decl());
-  assert.equal(noRun.state, R.FAILURE); assert.match(noRun.why, /^group member #1 changes cockpit paths since its base but has no U11 cockpit run/);
-  assert.equal(group([member({ visual: { run: null }, visualRequired: false })], decl(), decl()).state, R.SUCCESS, "no watched change in the entry: nothing to compare");
   // The entry's visual failure outranks a head still running.
   assert.equal(R.evaluateGroup({ steps: [step(1, decl(), M), step(2, decl(), H)], queueRuns: headRuns.slice(1), groupSha: H, members: [member()] }).state, R.FAILURE);
 });

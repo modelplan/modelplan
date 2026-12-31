@@ -26,7 +26,7 @@ import { TRAIN, queueMacMode, readQueueJobs, queueFamilyRun, queueFamilyRuns, qu
 import { verifiedMacCover } from "./rules.mjs";
 import { DRAIN_MS, NOTHING_TO_DO, PICKS_TITLE, PROGRESS_TITLE, SERVE_TRIES, headOrPr, judge, lostPending, pendingPulls, picksNotice, progressNotice, readPulls, setTries, triesOf, waitingRuns, waitingSubjects } from "./waiting.mjs";
 import { groupRuns, headRuns, unfinishedRequired } from "./unfinished.mjs";
-import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, skinSplit, visualRequiredFromDiff } from "./visual.mjs";
+import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, skinSplit } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
 import { readCodexForLoop, readDataSyncEvidence } from "./codex.mjs";
 import { readMirror } from "./open-data.mjs";
@@ -751,18 +751,11 @@ async function laterQueueCommits(sha) {
   return out;
 }
 
-// D489: one queue commit's visual report and whether it needs one: its diff against its own merge_group.base_sha (from
-// the queue branch name) changes a watched path (macrevb-1320-3). Unknown base or an unreadable diff counts as changed,
-// so the commit then needs a bound report.
+// D489: one queue commit's visual report, if its run recorded one.
 async function readQueueVisual(sha, queueRuns) {
   const visual = await readVisual(queueRuns, queueRunScope(repo));
-  let visualRequired = true;
-  const qBase = queueBase(visual.run ?? queueRuns.filter(queueRunScope(repo))[0]);
-  if (qBase && G.ensure(cwd, qBase)) {
-    visualRequired = visualRequiredFromDiff((args) => G.git(cwd, args, { allowFail: true }), qBase, sha);
-  }
-  log({ queueCommit: sha, queueBase: qBase, visualRequired });
-  return { visual, visualRequired };
+  log({ queueCommit: sha, queueBase: queueBase(visual.run ?? queueRuns.filter(queueRunScope(repo))[0]) });
+  return { visual };
 }
 
 // #2312: an earlier entry's cockpit jobs can be part of its ci.yml run (queue-mac.mjs memberVisualRuns).
