@@ -51,7 +51,7 @@ function world(over = {}) {
     if (w.fail.includes(at)) return json({ message: "refused" }, {}, 403);
     if (at === "") return json({ open_issues_count: w.count ?? w.open.length });
     if (at === "/labels/release-stop") return w.label ? json({ name: w.label }) : json({ message: "Not Found" }, {}, 404);
-    if (at === "/milestones") return json(w.milestones ?? [{ ...BETA8, open_issues: w.open.filter((i) => i.milestone?.number === 4).length, closed_issues: w.closed }]);
+    if (at === "/milestones") return json(...paged(w.milestones ?? [{ ...BETA8, open_issues: w.open.filter((i) => i.milestone?.number === 4).length, closed_issues: w.closed }], url));
     if (at === "/issues") {
       const only = url.searchParams.get("milestone"), answer = paged(w.open.filter((i) => !only || i.milestone?.number === Number(only)), url);
       w.onIssues?.(url);
@@ -59,6 +59,8 @@ function world(over = {}) {
     }
     if (at === "/issues/" + ISSUE) return json({ comments: w.commentCount ?? w.comments.length });
     if (at === "/issues/" + ISSUE + "/comments") { const answer = paged(w.comments, url); w.onComments?.(); return json(...answer); }
+    const one = /^\/issues\/(\d+)(\/events)?$/.exec(at);
+    if (one && w.history?.[one[1]]) return one[2] ? json(...paged(w.history[one[1]], url)) : json({ labels: w.labelsNow ?? [] });
     if (at === "/issues/events") return json(...paged(w.events, url));
     if (at === "/git/ref/heads/green") return json({ object: { sha: A } });
     if (/^\/actions\/workflows\/[^/]+\/runs$/.test(at)) return json({ workflow_runs: [{ id: 900, path: ".github/workflows/train.yml", head_sha: A, head_branch: "main",
@@ -122,6 +124,7 @@ test("#4338: a list that cannot be read completely refuses", async () => {
     [{ label: null }, /HTTP 404/],
     [{ count: "9" }, /gave no number of open items/],
     [{ label: "other" }, /the label release-stop does not exist/],
+    [{ milestones: [{ ...BETA8, open_issues: 3, closed_issues: 3 }, ...Array.from({ length: 3000 }, (_, i) => ({ number: 10 + i, title: "old." + i }))] }, /more than 3000 milestones/],
     [{ milestones: [] }, /milestone beta\.8 does not exist/],
     [{ milestones: [{ ...BETA8, open_issues: 0, closed_issues: 0 }] }, /milestone beta\.8 is empty/],
     [{ milestones: [{ ...BETA8, open_issues: 9, closed_issues: 0 }] }, /milestone beta\.8 was not read completely: 3 of 9/],
@@ -206,6 +209,46 @@ test("#4338: a new stop makes the approval void, also when it is lifted again", 
   assert.deepEqual((await approve(file, { events: [stopEvent({ created_at: AT })] })).problems, ["a stop was set after the approval: #88; approve again"]);
   assert.match((await approve(file, { open: [issue(41), outside(60)] })).problems.join("\n"), /^a report from outside has no judgement .*#60$/);
   assert.match((await approve(file, { jobs: trainJobs("transport") })).problems.join("\n"), /^the tests have no full proof/);
+});
+
+// Issue 88 got the label before the approval (10:00), was closed, and is reopened after it and closed again.
+const event = (id, name, hour, label) => ({ id, event: name, created_at: `2027-01-12T${hour}:00:00Z`, ...(label ? { label: { name: label } } : {}) });
+const LIFE = [event(1, "labeled", "07", "release-stop"), event(2, "closed", "08"), event(3, "reopened", "11"), event(4, "closed", "13")];
+const reopening = (history, over = {}) => ({ history: { 88: history }, labelsNow: labels("release-stop"),
+  events: history.map((e) => ({ ...e, issue: { number: 88 } })).reverse(), ...over });
+
+test("#4338: a stop reopened after the approval voids it, also when it is closed again or loses its label", async (t) => {
+  const file = archive(t), again = said(lineFor(), { id: 3, created_at: "2027-01-12T14:00:00Z", updated_at: "2027-01-12T14:00:00Z" });
+  const removed = [...LIFE.slice(0, 3), event(5, "unlabeled", "12", "release-stop"), LIFE[3]];
+  for (const over of [reopening(LIFE), reopening(removed, { labelsNow: [] })]) {
+    assert.deepEqual((await approve(file, over)).problems, ["a stop was set after the approval: #88; approve again"]);
+    // The old approval withdrawn and a fresh one given after all of it.
+    const comments = [said(lineFor()), said("RELEASE-APPROVAL withdrawn", { id: 2 }), again];
+    assert.deepEqual((await approve(file, { ...over, comments })).problems, []);
+  }
+  // No stop when it was reopened: never labelled, or the label was gone before. A reopening before the approval is no new one.
+  for (const over of [reopening(LIFE.slice(1), { labelsNow: [] }), reopening([LIFE[0], event(5, "unlabeled", "08", "release-stop"), ...LIFE.slice(1)], { labelsNow: labels("bug") }),
+    reopening(LIFE.map((e) => (e.id === 3 ? { ...e, created_at: EARLIER } : e)))])
+    assert.deepEqual((await approve(file, over)).problems, []);
+});
+
+test("#4338: a reopened issue whose label history is not certain refuses", async (t) => {
+  const file = archive(t), bug = event(9, "labeled", "07", "bug");
+  for (const [over, why] of [
+    [{ fail: ["/issues/88/events"] }, /HTTP 403/], [{ fail: ["/issues/88"] }, /HTTP 403/],
+    [{ labelsNow: [] }, /does not end at the labels of today/], [{ labelsNow: {} }, /does not end at the labels of today/],
+    [{ history: { 88: LIFE.slice(1) } }, /does not end at the labels of today/],
+    [{ history: { 88: [...LIFE.slice(1), event(5, "unlabeled", "14", "release-stop")] }, labelsNow: [] }, /removed but never set/],
+    [{ history: { 88: LIFE.slice(0, 2) } }, /the reopening is missing/],
+    [{ history: { 88: [event(1, "labeled", "07"), ...LIFE.slice(1)] } }, /an event names no label/],
+    [{ history: { 88: [...LIFE, ...Array.from({ length: 3000 }, () => bug)] } }, /more than 3000 events/],
+    [{ events: [event(3, "reopened", "11")] }, /a reopening came without its issue/],
+  ]) {
+    const { problems } = await approve(file, reopening(LIFE, over));
+    assert.equal(problems.length, 1, String(why));
+    assert.match(problems[0], /^the stops since the approval cannot be read: /);
+    assert.match(problems[0], why);
+  }
 });
 
 test("#4338: a withdrawn, edited, deleted, doubled or foreign approval is void", async (t) => {

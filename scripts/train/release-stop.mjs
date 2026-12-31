@@ -57,8 +57,9 @@ async function openWork(gh, items, version) {
   if (!name) throw new Error("the version " + JSON.stringify(version) + " names no milestone");
   const title = name[1] ?? name[0];
   const { items: milestones, complete } = await gh.pages("/milestones?state=all", null, MAX_ITEMS);
+  if (!complete) throw new Error("more than " + MAX_ITEMS + " milestones");
   const milestone = milestones.find((m) => m.title === title);
-  if (!milestone) throw new Error("milestone " + title + (complete ? " does not exist" : " was not found in an incomplete list"));
+  if (!milestone) throw new Error("milestone " + title + " does not exist");
   if (!(milestone.open_issues + milestone.closed_issues > 0)) throw new Error("milestone " + title + " is empty");
   const mine = items.filter((i) => i.milestone?.number === milestone.number);
   if (mine.length < milestone.open_issues) throw new Error("milestone " + title + " was not read completely: " + mine.length + " of " + milestone.open_issues + " open items");

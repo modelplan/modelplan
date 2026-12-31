@@ -2,8 +2,8 @@
 // #4338: the final approval of a release names one exact file and its proof. It is one comment of the approver on the release
 // issue that holds this line and nothing else:
 //   RELEASE-APPROVAL file=<name> sha256=<hash> commit=<sha> train=<run>/<attempt> run=<release run>
-// It is void when one byte of the file, the commit, its train or the release run differs, when a stop is open or was set after
-// it, when it was edited or deleted, and after a later comment "RELEASE-APPROVAL withdrawn". A second approval counts only
+// It is void when one byte of the file, the commit, its train or the release run differs, when a stop is open, or was set or reopened
+// after it, when it was edited or deleted, and after a later comment "RELEASE-APPROVAL withdrawn". A second approval counts only
 // after a withdrawal, so there is never a choice between two.
 // It adds to the approvals of the release environments and replaces none. It only reads.
 // With the switch off it reads nothing and refuses nothing. Nothing calls it yet: the wiring follows #4337.
@@ -19,6 +19,7 @@ import { gitTools } from "./train.mjs";
 export const APPROVER_ID = 11829005; // the owner of the release environments
 export const MAX_EVENT_PAGES = 50;
 const MAX_COMMENTS = 3000;
+const MAX_HISTORY = 3000;
 const MARK = /^\W*release-approval\b/im;
 const WITHDRAWN = /^\W*release-approval\W+withdrawn\b/im;
 const LINE = /^RELEASE-APPROVAL file=\S+ sha256=[0-9a-f]{64} commit=[0-9a-f]{40} train=\d+\/\d+ run=\d+$/;
@@ -60,17 +61,47 @@ export async function readApproval(gh, issue) {
   return { id: c.id, at: c.created_at, line };
 }
 
-// The items that got the stop label at or after a time, also when it is off again. GitHub lists the newest event first.
+// Whether the item carried the stop label when it was reopened, by its own events, oldest first. The answer counts only when
+// those events explain the whole life of the label: a renamed or deleted label, or a cut list, leaves a gap that throws.
+async function stoppedAt(gh, number, reopened) {
+  const gap = (why) => new Error("the label history of #" + number + " is unclear: " + why);
+  const { items, complete } = await gh.pages("/issues/" + number + "/events", null, MAX_HISTORY);
+  if (!complete) throw gap("more than " + MAX_HISTORY + " events");
+  let on = false, then = null;
+  for (const e of items) {
+    if (e.id === reopened) then = on;
+    if (!["labeled", "unlabeled"].includes(e.event)) continue;
+    if (typeof e.label?.name !== "string") throw gap("an event names no label");
+    if (!isStop(e.label.name)) continue;
+    if (e.event === "unlabeled" && !on) throw gap("the label was removed but never set");
+    on = e.event === "labeled";
+  }
+  if (then === null) throw gap("the reopening is missing");
+  const labels = (await gh.get("/issues/" + number))?.labels;
+  if (!Array.isArray(labels) || labels.some((l) => isStop(l?.name)) !== on) throw gap("it does not end at the labels of today");
+  return then;
+}
+
+// The items that became a stop at or after a time, also when they are none again: the label was set, or an item that carried it
+// was reopened, which sets no label anew. GitHub lists the newest event first.
 export async function stopsSince(gh, at) {
-  const since = Date.parse(at), found = new Set();
+  const since = Date.parse(at), found = new Set(), reopened = new Map();
   if (!Number.isFinite(since)) throw new Error("the approval has no date");
-  for (let page = 1; page <= MAX_EVENT_PAGES; page++) {
+  for (let page = 1; ; page++) {
+    if (page > MAX_EVENT_PAGES) throw new Error("the events do not reach back to the approval; approve again");
     const events = await gh.get("/issues/events?per_page=100&page=" + page);
     if (!Array.isArray(events) || !events.every((e) => Number.isFinite(Date.parse(e?.created_at)))) throw new Error("invalid event list");
-    for (const e of events) if (e.event === "labeled" && isStop(e.label?.name) && Date.parse(e.created_at) >= since) found.add("#" + e.issue?.number);
-    if (events.length < 100 || events.some((e) => Date.parse(e.created_at) < since)) return [...found];
+    for (const e of events) {
+      if (Date.parse(e.created_at) < since) continue;
+      if (e.event === "labeled" && isStop(e.label?.name)) found.add("#" + e.issue?.number);
+      if (e.event !== "reopened") continue;
+      if (!Number.isSafeInteger(e.id) || !Number.isSafeInteger(e.issue?.number)) throw new Error("a reopening came without its issue");
+      reopened.set(e.id, e.issue.number); // a page can repeat an event
+    }
+    if (events.length < 100 || events.some((e) => Date.parse(e.created_at) < since)) break;
   }
-  throw new Error("the events do not reach back to the approval; approve again");
+  for (const [id, number] of reopened) if (!found.has("#" + number) && await stoppedAt(gh, number, id)) found.add("#" + number);
+  return [...found];
 }
 
 // problems: each makes the approval void. line: what an approval of this file says. listed: open work that stops nothing.
