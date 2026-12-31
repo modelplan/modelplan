@@ -94,7 +94,6 @@ extension CockpitWindowController {
       #endif
     }, done: { [weak self] in
       self?.activeArrival = nil
-      arrival.finished?()
       done()
     })
   }
@@ -250,7 +249,6 @@ extension CockpitWindowController {
       let destination: CGRect
       let duration: TimeInterval
       if let motion = activeArrival {
-        if arrival != nil { motion.plan.finished?() }
         destination = motion.destination
         duration = plan.duration * max(0.4, Double(1 - panel.alphaValue))
       } else {
@@ -265,8 +263,7 @@ extension CockpitWindowController {
         self.timing(self.transitionTiming.openStage("animation-complete"))
       }
     } else {
-      if let arrival { arrival.finished?() }
-      else if !arriving { panel.alphaValue = 1 }
+      if arrival == nil && !arriving { panel.alphaValue = 1 }
       bringToFront(panel)
     }
     timing(transitionTiming.openStage("window-visible"))
@@ -346,7 +343,6 @@ extension CockpitWindowController {
       guard let self else { answer(false); return }
       self.pluginKeyAt(point, answer)
     }
-    menuTarget.fire = { [weak self] in self?.toggleAttachment() }
     // Owner review 11-08 / CKP-SHELL-25: only the hull and canopy are drawn; the web view paints no backing of its
     // own, so the clear panel shows the desktop around the transparent page. `CockpitWebView.isOpaque` being false is
     // not enough: WKWebView on macOS still paints its opaque backing unless `drawsBackground` is false (hosted
@@ -781,7 +777,7 @@ extension CockpitWindowController {
     #endif
     closeAnimated()
   }
-  public func closeAnimated() {
+  public func closeAnimated(dismissed: Bool = true) {
     guard !ending else { return }
     if freezeInProgress { reopenAfterFreeze = false; return }
     guard !closing else { return }
@@ -807,10 +803,10 @@ extension CockpitWindowController {
     verificationCloseStarted?(duration)
     verificationEntrance?(duration == 0 ? "instant" : "fade")
     #endif
-    guard duration > 0, let window else { finishUserClose(); return }
+    guard duration > 0, let window else { finishUserClose(dismissed: dismissed); return }
     if let motion = activeArrival {
       animateArrival(motion.plan, in: window, to: motion.destination, closing: true, duration: duration) { [weak self] in
-        self?.finishUserClose()
+        self?.finishUserClose(dismissed: dismissed)
       }
       return
     }
@@ -823,12 +819,15 @@ extension CockpitWindowController {
       do { try await Task.sleep(for: .milliseconds(Int(duration * 1_000))) } catch { return }
       // The wait can end just before an open cancels this task: that open owns the window now.
       guard !Task.isCancelled else { return }
-      self?.finishUserClose()
+      self?.finishUserClose(dismissed: dismissed)
     }
   }
 
-  private func finishUserClose() {
-    guard keepClearedPageAfterClose, shown, let window, bridge.queryTicket != nil else {
+  private func finishUserClose(dismissed: Bool) {
+    // Even a Deck that will be discarded must deliver its chosen close
+    // before the page goes away. Use the same clear receipt as a frozen page.
+    let readReminders = usesTE && dismissed
+    guard keepClearedPageAfterClose || readReminders, shown, let window, bridge.queryTicket != nil else {
       discard()
       return
     }
@@ -848,8 +847,8 @@ extension CockpitWindowController {
     let context = bridge.context
     Task { @MainActor [weak self] in
       guard let self, !self.ending else { return }
-      await self.clearPrivateViews(adopting: context)
-      guard !self.ending, self.bridge.queryTicket != nil else { self.discard(); return }
+      await self.clearPrivateViews(adopting: context, dismissed: readReminders)
+      guard !self.ending, self.bridge.queryTicket != nil, self.keepClearedPageAfterClose || self.reopenAfterFreeze else { self.discard(); return }
       self.detachHiddenPage()
       self.freezeInProgress = false
       if self.reopenAfterFreeze {

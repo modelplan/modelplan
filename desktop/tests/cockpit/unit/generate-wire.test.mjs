@@ -80,3 +80,8 @@ for (const [name, target, drift] of [['wire', wire, /drift/], ['hardware', hardw
     assert.match(stale.stderr, drift);
   });
 }
+
+test('the native Deck holds the fixed key names of the page strings', () => {
+  const result = spawnSync(process.execPath, [new URL('desktop/cockpit/generate-fixed-keys.mjs', repo).pathname, '--check'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+});

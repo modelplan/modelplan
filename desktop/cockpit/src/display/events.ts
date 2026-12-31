@@ -110,8 +110,10 @@ export function quotaEvents(c: EventView, scope: readonly QuotaRow[], now: numbe
     allBlocked &&= blocked.length > 0;
     if (row.eventCandidates) {
       for (const candidate of row.eventCandidates) {
-        const { at, expiresAt, kind, priority, status, dateOnly, windowId } = candidate;
-        if (at <= now || expiresAt <= now) continue;
+        const { expiresAt, kind, priority, status, dateOnly, windowId } = candidate;
+        const today = dateOnly && kind === 'announced';
+        if (expiresAt <= now || (!today && candidate.at <= now)) continue;
+        const at = today ? Math.max(now, candidate.at) : candidate.at;
         const window = windowId ? windows.find(item => item.wire.id === windowId) : undefined;
         if (windowId && !window) continue;
         const event = { row, window, at, kind, priority, status, dateOnly };

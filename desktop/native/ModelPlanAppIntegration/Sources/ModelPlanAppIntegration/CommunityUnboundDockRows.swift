@@ -44,7 +44,10 @@ public struct DockContentRow: Sendable {
     var lastingWindowIDs: Set<String> = []
     /// #2088: an API account pays as it goes; `paidToday` is today's spend at list price when the history has it.
     var payAsYouGo = false
+    /// A wallet can have its own observation, independent of the account's quota windows.
+    var walletObservedAt: Date?
     var paidToday: String?
+    var paidWeek: String?
     /// #2392: the confirmed refill of the shown window, as the engine reports it.
     var widgetRefill: TEWidgetRefillFact?
     /// D466: this subscription's published peak windows (empty when the producer sends none); `hasPeakRules` is whether it
@@ -147,7 +150,7 @@ public struct DockContentRow: Sendable {
     }
     /// D466 section 5: the card's "接下来" block, the same lines as the cockpit strip hover. It replaces the footer alert
     /// sentence, which repeated the quota row above it.
-    func cardNextRows(at now: Date, english: Bool, inAlert: Bool = false, calendar: Calendar = .current) -> [DockCardRow] {
+    func cardNextRows(at now: Date, english: Bool, inAlert: Bool = false, calendar: Calendar = .modelPlan) -> [DockCardRow] {
         var facts = [DockNextFact]()
         for window in input.windows where window.isGeneral {
             guard let reset = resetTimes[window.id] ?? window.resetsAt, reset > now else { continue }

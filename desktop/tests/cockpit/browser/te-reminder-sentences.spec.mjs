@@ -44,7 +44,7 @@ function listFixture() {
   return data;
 }
 
-async function openDeck(page, data, locale, clock, range = '7d', theme = appearance.theme) {
+async function openDeck(page, data, locale, clock, range = '7d', theme = appearance.theme, negotiated = false) {
   await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(clock);
   await page.addInitScript(() => {
@@ -58,7 +58,7 @@ async function openDeck(page, data, locale, clock, range = '7d', theme = appeara
   const send = rawCommands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
   const display = (data, engineReasons = false) => {
-    const reading = withQuotaDisplay(data);
+    const reading = negotiated ? structuredClone(data) : withQuotaDisplay(data);
     // The original #2068 cases exercise the code-only wire format before causeFactsV1.
     if (!engineReasons) {
       for (const row of reading.projection.rows) for (const account of row.accounts) {
@@ -553,3 +553,25 @@ test('#2068: a list of nothing but old readings is empty', async ({ page }) => {
   await expect(list.getByRole('heading')).toContainText('No reminders');
   await expect(list.locator('li')).toHaveCount(0);
 });
+
+for (const locale of ['en', 'zh-CN']) {
+  test('#4196 negotiated date in the Deck and Alerts ' + locale, async ({ page }) => {
+    const clock = '2026-12-30T10:00:00Z';
+    const data = teEdgeFixture('capture-date-reset-today', clock);
+    // Keep the engine candidates intact, as the native capture does.
+    await openDeck(page, data, locale, new Date(clock), '7d', 'day', true);
+    const tape = page.locator('[data-role=quota-tape]');
+    const mark = tape.locator('.te-tape-announced');
+    await expect(mark).toHaveAttribute('data-tape-event', String(Date.parse(clock)));
+    await expect(tape.locator('.te-tape-reset').first()).toBeAttached();
+    await expect(page.locator('[data-act=tape-previous]')).toBeDisabled();
+    await expect(page.locator('[data-act=tape-next]')).toBeEnabled({ timeout: 2000 });
+    const heading = page.locator('.te-quota-conclusion');
+    await expect(heading).toContainText('Codex');
+    expect(await heading.evaluate(line => line.scrollWidth <= line.clientWidth)).toBe(true);
+    await expect(page.locator('.te-quota-conclusion [data-announced]')).toHaveText(locale === 'en' ?
+      'announced reset Wed (unconfirmed)' : '官方公告 周三 重置（待确认）');
+    await page.locator('[data-role=te-alert]').press('Enter');
+    await expect(page.locator('[data-role=te-reminder-list]')).toContainText(locale === 'en' ? '~Dec 30' : '约 12月30日');
+  });
+}

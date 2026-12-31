@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanDock
 
 /// D166: the words for a public Codex reset event on the Quota Gauges card and in its one notification.
 /// Banked resets issued (a reset credit) and a direct limit reset are named apart; a forecast shows its
@@ -8,7 +9,7 @@ import Foundation
 public struct EngineResetEventWording: Sendable {
     public let english: Bool
     public var calendar: Calendar
-    public init(english: Bool, calendar: Calendar = .current) { self.english = english; self.calendar = calendar }
+    public init(english: Bool, calendar: Calendar = .modelPlan) { self.english = english; self.calendar = .modelPlan(of: calendar) }
 
     public func label(_ event: EngineResetEvent) -> String {
         // D519 §2: the official wording, no glyph; the state (announced / confirmed) sits on the right of the same line.
@@ -153,7 +154,7 @@ public struct EngineResetEventWording: Sendable {
         calendar.isDate(date, inSameDayAs: now) ? clock(date) : day(date) + " " + clock(date)
     }
     /// "今天 16:00" / "明天 16:00" / "12月5日 16:00" (English: Today / Tomorrow / Dec 5).
-    private func dayClock(_ date: Date, now: Date) -> String {
+    func dayClock(_ date: Date, now: Date) -> String {
         if calendar.isDate(date, inSameDayAs: now) { return (english ? "Today " : "今天 ") + clock(date) }
         if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(date, inSameDayAs: tomorrow) {
             return (english ? "Tomorrow " : "明天 ") + clock(date)

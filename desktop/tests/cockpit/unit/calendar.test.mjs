@@ -545,6 +545,8 @@ test('#3493 the calendar keeps the waiting account and records arrival at its ow
  assert.equal(own(b).at,NOW+3600e3);
  assert.equal(own(b).note,'weeklyNotSeen');
  assert.notEqual(own(a).who.en,own(b).who.en);
+ const table=JSON.parse((await import('node:fs')).readFileSync(new URL('../../shared/states/widget.json',import.meta.url),'utf8'));
+ const wording=table.find(row=>row.id==='card-reset-on-account');
  for(const state of ['current','retained','none']){
   accounts[0].valueState=state;
   const arrived=own(a);
@@ -552,6 +554,7 @@ test('#3493 the calendar keeps the waiting account and records arrival at its ow
   for(const [locale,words] of [['en','Reset on this account since'],['zh-CN','起已重置']]){
    setLanguage(locale);
    assert.ok(itemWords(arrived,locale).includes(words));
+   assert.equal(itemWords(arrived,locale),wording[locale==='en'?'en':'zh'].replace('{time}',hhmm(NOW-600e3)));
   }
  }
  setLanguage('en');
@@ -571,6 +574,16 @@ test('#3493 the calendar keeps the waiting account and records arrival at its ow
  assert.equal(official(model()).length,1);
  assert.equal(official(model()).some(x=>x.news),false);
  assert.equal(stripItems(model(),1).some(x=>x.kind==='official'),false);
+ event.arrivals[1].arrivedAt=new Date(NOW-300e3).toISOString();
+ assert.deepEqual(official(model()).map(x=>x.at),[NOW-600e3,NOW-300e3]);
+ event.arrivals[0].arrivedAt=new Date(NOW).toISOString();
+ assert.equal(stripItems(model(),0).some(x=>x.kind==='official'),false,'arrival at the current tick is history');
+ assert.equal(nextLines(model(),0,'en').lines.some(x=>x.time===hhmm(NOW)),false);
+ delete event.arrivals[0].arrivedAt;
+ assert.equal(official(filterModel(model(),a)).length,0,'an untimed answer cannot borrow the schedule');
+ event.arrivals=accounts.map(({subscriptionRef})=>({subscriptionRef,state:'cannot_tell'}));
+ assert.equal(official(model()).length,1,'two inconclusive answers share the same announcement');
+ assert.equal(own(b).news,true);
  delete event.arrivals;
  assert.equal(official(model()).length,1);
  assert.equal(own(a).news,true);

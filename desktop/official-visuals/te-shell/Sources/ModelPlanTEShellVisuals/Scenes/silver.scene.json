@@ -453,19 +453,24 @@
    219
   ],
   "uTrackBottom": [
-   198,
-   199,
-   201
+   170,
+   171,
+   174
   ],
   "uTrackEdge": [
-   143,
-   145,
-   148
+   112,
+   114,
+   117
+  ],
+  "uTrackLine": [
+   65,
+   66,
+   68
   ],
   "uTrackTop": [
-   192,
-   193,
-   195
+   162,
+   163,
+   166
   ],
   "uW": [
    482,
@@ -746,10 +751,10 @@
   "well.depth": 1.55,
   "key.pressSeat": 0.16,
   "track.edgeWidth": 0.8,
-  "track.depth": 2,
-  "track.shade": 0.35,
-  "track.lit": 0.6,
-  "track.bounce": 0.28,
+  "track.depth": 2.4,
+  "track.shade": 0.6,
+  "track.lit": 0.35,
+  "track.bounce": 0.12,
   "shadow.key.x": 0.7,
   "shadow.key.y": 1.52,
   "shadow.key.sigma": 1.5,

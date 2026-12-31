@@ -23,11 +23,12 @@ const causesPath = "../../../desktop/tests/shared/cause-words.json"
 // causeWord is one cause for one tool as the app gets it. The hover card draws the reason of a row without a reading and
 // lastFailure of one that keeps it, so both are held to the same words.
 type causeWord struct {
-	Tools    []string   `json:"tools"` // those that say the same
-	Code     rows.Code  `json:"code"`
-	Class    rows.Class `json:"class"`
-	Text     rows.Text  `json:"text"`
-	NextStep rows.Text  `json:"nextStep"`
+	Tools    []string    `json:"tools"` // those that say the same
+	Code     rows.Code   `json:"code"`
+	Class    rows.Class  `json:"class"`
+	Action   rows.Action `json:"action"`
+	Text     rows.Text   `json:"text"`
+	NextStep rows.Text   `json:"nextStep"`
 	// The row of a tool that was never read and is paused after this cause (#3001).
 	Paused rows.Text `json:"paused"`
 }
@@ -58,9 +59,9 @@ func TestEveryCauseHasOneClassAndOneSentenceEverywhere(t *testing.T) {
 			if last.Code != rows.CodeSavedKeyRefused && (paused.Code != rows.CodeNeverRead || paused.LastCause != last.Code) {
 				t.Errorf("%s: the paused row says %+v", where, paused)
 			}
-			word := causeWord{Code: last.Code, Class: last.Class, Text: *last.Text, NextStep: *last.NextStep, Paused: paused.Text}
+			word := causeWord{Code: last.Code, Class: last.Class, Action: last.Action, Text: *last.Text, NextStep: *last.NextStep, Paused: paused.Text}
 			same := slices.IndexFunc(words, func(w causeWord) bool {
-				return w.Code == word.Code && w.Class == word.Class && w.Text == word.Text && w.NextStep == word.NextStep && w.Paused == word.Paused
+				return w.Code == word.Code && w.Class == word.Class && w.Action == word.Action && w.Text == word.Text && w.NextStep == word.NextStep && w.Paused == word.Paused
 			})
 			if same < 0 {
 				same, words = len(words), append(words, word)
@@ -85,7 +86,7 @@ func TestEveryCauseHasOneClassAndOneSentenceEverywhere(t *testing.T) {
 			}
 			// One step in both languages: the widget's card says what the account and the row carry, with a kept reading and
 			// without one. The hover card draws those two (CauseWordsTests.swift).
-			if step := bare.Rows[0].NextStep; step == nil || step.Text != word.NextStep {
+			if step := bare.Rows[0].NextStep; step == nil || step.Text != word.NextStep || step.Action != word.Action {
 				t.Errorf("%s: the row's step %+v, its account's %+v", where, step, word.NextStep)
 			}
 			if word.Class == rows.ClassUserMustAct {
@@ -107,7 +108,7 @@ func TestEveryCauseHasOneClassAndOneSentenceEverywhere(t *testing.T) {
 			}
 		}
 	}
-	b, err := json.MarshalIndent(map[string]any{"comment": "#3313: class, sentence and next step of every cause per tool, as the engine sends them. Written by: go test ./internal/surfaces -run TestEveryCause -args -update-causes", "causes": words}, "", " ")
+	b, err := json.MarshalIndent(map[string]any{"comment": "#3313: class, sentence, action and next step of every cause per tool, as the engine sends them; keyRouteCauses: what differs when a tool that also has a sign-in was read with a key (#4290). Written by: go test ./internal/surfaces -run TestEveryCause -args -update-causes", "causes": words, "keyRouteCauses": keyRouteWords(t)}, "", " ")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,6 +121,35 @@ func TestEveryCauseHasOneClassAndOneSentenceEverywhere(t *testing.T) {
 	if want, err := os.ReadFile(causesPath); err != nil || !bytes.Equal(b, want) {
 		t.Errorf("%s is out of date (%v); run: go test ./internal/surfaces -run TestEveryCause -args -update-causes", causesPath, err)
 	}
+}
+
+// keyRouteWords: the words that differ from a tool's own when the read went out with a key (#4290).
+func keyRouteWords(t *testing.T) []causeWord {
+	words := []causeWord{}
+	for _, provider := range providerdesc.All().Providers {
+		tool := provider.ID
+		seen := map[rows.Code]bool{}
+		for _, failure := range rows.ReaderFailures() {
+			outcome, known := rows.MapSignal(rows.SignalError, failure)
+			if !known || seen[outcome.Code] || outcome.Code == rows.CodePolicyPending {
+				continue
+			}
+			seen[outcome.Code] = true
+			read := placeInput{code: failure, consent: rows.ConsentAllowed, before: true, kept: hour}
+			signIn := placeProjection(tool, read).Rows[0].Accounts[0].LastFailure
+			read.apiKey = true
+			keyed := placeProjection(tool, read).Rows[0].Accounts[0].LastFailure
+			if signIn == nil || keyed == nil || *signIn.Text == *keyed.Text && *signIn.NextStep == *keyed.NextStep {
+				continue
+			}
+			paused := placeProjection(tool, placeInput{code: failure, consent: rows.ConsentAllowed, paused: true, apiKey: true}).Rows[0].Reason
+			words = append(words, causeWord{Tools: []string{tool}, Code: keyed.Code, Class: keyed.Class, Action: keyed.Action, Text: *keyed.Text, NextStep: *keyed.NextStep, Paused: paused.Text})
+		}
+	}
+	if len(words) == 0 {
+		t.Error("no tool says anything else of a key it was read with")
+	}
+	return words
 }
 
 // A refused GLM key is not a sign-in that ended, which ZCode reports as login_expired.

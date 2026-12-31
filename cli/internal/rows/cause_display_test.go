@@ -11,13 +11,13 @@ func TestUnnamedCauseTemplates(t *testing.T) {
 		if outcome.State == StateFresh {
 			continue
 		}
-		for _, words := range []Text{causeText("", code), causeStep("", code)} {
+		for _, words := range []Text{causeText("", code, false), causeStep("", code, false)} {
 			if words.EN == "" || words.ZH == "" || strings.Contains(words.EN+words.ZH, "{tool}") {
 				t.Errorf("%s: incomplete unnamed wording %+v", code, words)
 			}
 		}
 	}
-	if got := causeStep("", CodeLoginExpired); got != (Text{"Sign in to the tool again", "重新登录 这个工具 后再读"}) {
+	if got := causeStep("", CodeLoginExpired, false); got != (Text{"Sign in to the tool again", "重新登录 这个工具 后再读"}) {
 		t.Errorf("unnamed login: %+v", got)
 	}
 }
@@ -134,7 +134,10 @@ func TestEveryCauseNamesItsReasonAndNextStep(t *testing.T) {
 			Text{"Update the Codex CLI", "更新 Codex 命令行"}},
 		{"zai", CodeSavedKeyRefused,
 			Text{"Key no longer works", "密钥已失效"},
-			Text{"Replace or remove the key in Settings", "在设置中更换或移除密钥"}},
+			Text{"Replace the key or region in Settings", "在设置中更换密钥或区域"}},
+		{"deepseek", CodeHTTP401,
+			Text{"Key rejected", "密钥被拒绝"},
+			Text{"Check the DeepSeek API key", "请检查 DeepSeek 的 API 密钥"}},
 	} {
 		t.Run(tc.tool+"/"+string(tc.code), func(t *testing.T) {
 			var row Row
@@ -142,9 +145,31 @@ func TestEveryCauseNamesItsReasonAndNextStep(t *testing.T) {
 			if row.Reason.Text != tc.reason || row.NextStep == nil || row.NextStep.Text != tc.step {
 				t.Fatalf("reason %+v and step %+v", row.Reason, row.NextStep)
 			}
-			failure := failureFor(tc.tool, tc.code, nil)
+			failure := failureFor(tc.tool, tc.code, nil, false)
 			if *failure.Text != tc.reason || *failure.NextStep != tc.step {
 				t.Fatalf("retained failure %+v", failure)
+			}
+		})
+	}
+}
+
+func TestAccountFailureRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		tool string
+		code Code
+		want Action
+	}{
+		{"kiro", CodeSchemaChanged, ActionUpdateCLI},
+		{"codex", CodeParseError, ActionUpdateCLI},
+		{"codex", CodeNetwork, ActionRefresh},
+		{"codex", CodeSchemaChanged, ActionRefresh},
+	} {
+		t.Run(tc.tool+"/"+string(tc.code), func(t *testing.T) {
+			var row Row
+			applyOutcome(&row, Input{}, &candidate{id: tc.tool}, Describe(tc.code))
+			failure := failureFor(tc.tool, tc.code, nil, false)
+			if failure.Action != tc.want || failure.Action != row.NextStep.Action {
+				t.Fatalf("account %q, row %q, want %q", failure.Action, row.NextStep.Action, tc.want)
 			}
 		})
 	}

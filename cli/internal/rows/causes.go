@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 package rows
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // The words of a cause (#3313): one sentence and one next step per tool and code. The outcomes table holds the sentence of
 // a code for any tool; the tables here hold the steps and what one tool says instead. Every surface draws these; none has
@@ -49,8 +52,26 @@ var kiroCauses = causeWords{
 		Text{EN: "Update kiro-cli, then refresh", ZH: "更新 Kiro 命令行工具后刷新"}},
 }
 
+// #4290: no sign-in repairs a key. Where a read uses a key, a rejection (http_401) says that the key was rejected and to
+// check it, with the region where the provider has one. The row names the tool, so the sentence stays short.
+var keyRejectedText = Text{EN: "Key rejected", ZH: "密钥被拒绝"}
+
+var miniMaxCauses = causeWords{
+	CodeHTTP401: {keyRejectedText, Text{EN: "Check the MiniMax API key and region", ZH: "请检查 MiniMax 的 API 密钥和区域"}},
+}
+
+// Kimi Code is read with a sign-in or with a key, so these words are for the key route only (SourceState.APIKey).
+var kimiKeyCauses = causeWords{
+	CodeHTTP401: {keyRejectedText, Text{EN: "Check the Kimi Code API key and region", ZH: "请检查 Kimi Code 的 API 密钥和区域"}},
+}
+
+var deepSeekCauses = causeWords{
+	CodeHTTP401: {keyRejectedText, Text{EN: "Check the DeepSeek API key", ZH: "请检查 DeepSeek 的 API 密钥"}},
+}
+
 var openCodeGoCauses = causeWords{
-	CodeNoPlan: {Text: Text{EN: "This key has no OpenCode Go subscription", ZH: "这个密钥没有开通 OpenCode Go 套餐"}},
+	CodeNoPlan:  {Text: Text{EN: "This key has no OpenCode Go subscription", ZH: "这个密钥没有开通 OpenCode Go 套餐"}},
+	CodeHTTP401: {keyRejectedText, Text{EN: "Check the OpenCode Go API key", ZH: "请检查 OpenCode Go 的 API 密钥"}},
 }
 
 var glmCauses = causeWords{
@@ -64,8 +85,10 @@ var glmCauses = causeWords{
 	CodeConsentDenied: {Text: Text{EN: "ZCode sign-in found; reading it was not allowed", ZH: "已找到 ZCode 登录，但未允许读取"}},
 	// A refused key is no sign-in that ended: ZCode's own sign-in reports login_expired.
 	CodeHTTP401: {Text{EN: "GLM key rejected", ZH: "GLM 密钥被拒绝"},
-		Text{EN: "Check the GLM API key in Settings", ZH: "请在设置中检查 GLM API 密钥"}},
-	CodeLoginExpired: {Step: Text{EN: "Sign in to ZCode again. ModelPlan reads it after you do.", ZH: "请重新登录 ZCode。登录后会自动读取。"}},
+		Text{EN: "Check the GLM API key and region", ZH: "请检查 GLM API 密钥和区域"}},
+	// The pasted key is saved with its region, and the wrong one is refused like a wrong key.
+	CodeSavedKeyRefused: {Step: Text{EN: "Replace the key or region in Settings", ZH: "在设置中更换密钥或区域"}},
+	CodeLoginExpired:    {Step: Text{EN: "Sign in to ZCode again. ModelPlan reads it after you do.", ZH: "请重新登录 ZCode。登录后会自动读取。"}},
 	// D380: ZCode 3.19+ keeps its sign-in key in the macOS Keychain.
 	CodeKeychainUnset: {Step: ZCodeKeychainText}, CodeKeychainDenied: {Step: ZCodeKeychainText}, CodeKeychainCanceled: {Step: ZCodeKeychainText},
 	CodeKeychainConfirmationNeeded: {Step: ZCodeKeychainText}, CodeKeychainUnavailable: {Step: ZCodeKeychainText},
@@ -117,20 +140,36 @@ var causeSteps = map[Code]Text{
 	CodeNoManualReading:                {EN: "Add a manual reading in Settings", ZH: "在设置中填写手动读数"},
 }
 
-// causeText is why the tool has no new reading.
-func causeText(tool string, code Code) Text {
+// usesAPIKey reports whether this read of the tool went out with a key, for a tool that also has a sign-in.
+func usesAPIKey(tool string, sources []SourceState) bool {
+	return slices.ContainsFunc(sources, func(s SourceState) bool { return s.APIKey && CanonicalTool(s.Source) == tool })
+}
+
+// toldBy is what the tool says instead for this code: its key route's words first, then its own.
+func toldBy(at int, code Code, apiKey bool) struct{ Text, Step Text } {
+	if at >= len(titles) {
+		return struct{ Text, Step Text }{}
+	}
+	if own, ok := titles[at].KeyCauses[code]; apiKey && ok {
+		return own
+	}
+	return titles[at].Causes[code]
+}
+
+// causeText is why the tool has no new reading. apiKey: this read used a key (usesAPIKey).
+func causeText(tool string, code Code, apiKey bool) Text {
 	name, _, at := rowTitle(tool)
 	if notOpen(tool, code) {
 		return Text{EN: name.EN + " is not open", ZH: name.ZH + " 没有打开"}
 	}
-	if at < len(titles) && titles[at].Causes[code].Text != (Text{}) {
-		return naming(titles[at].Causes[code].Text, name)
+	if text := toldBy(at, code, apiKey).Text; text != (Text{}) {
+		return naming(text, name)
 	}
 	return Describe(code).Text
 }
 
 // causeStep is the one thing to do about it.
-func causeStep(tool string, code Code) Text {
+func causeStep(tool string, code Code, apiKey bool) Text {
 	name, _, at := rowTitle(tool)
 	if at == len(titles) {
 		name = Name{EN: "the tool", ZH: "这个工具"}
@@ -138,8 +177,8 @@ func causeStep(tool string, code Code) Text {
 	if notOpen(tool, code) {
 		return Text{EN: "Open " + name.EN + " to read the quota", ZH: "打开 " + name.ZH + " 后读取额度"}
 	}
-	if at < len(titles) && titles[at].Causes[code].Step != (Text{}) {
-		return naming(titles[at].Causes[code].Step, name)
+	if step := toldBy(at, code, apiKey).Step; step != (Text{}) {
+		return naming(step, name)
 	}
 	if code == CodeKeychainNotFound && takesPastedKey(tool) {
 		return Text{EN: "Paste the key again in Settings", ZH: "在设置中重新粘贴密钥"} // P2-54
@@ -165,17 +204,18 @@ func naming(text Text, name Name) Text {
 func explainFailures(tool string, accounts []Account, sources []SourceState) {
 	for i := range accounts {
 		if last := accounts[i].LastFailure; last != nil {
-			said := failureFor(tool, last.Code, kiroExitFor(tool, sources, last.Code, ""))
+			said := failureFor(tool, last.Code, kiroExitFor(tool, sources, last.Code, ""), usesAPIKey(tool, sources))
 			said.At = last.At
 			accounts[i].LastFailure = &said
 		}
 	}
 }
 
-func failureFor(tool string, code Code, exit *KiroExit) Failure {
-	text, step := causeText(tool, code), causeStep(tool, code)
+func failureFor(tool string, code Code, exit *KiroExit, apiKey bool) Failure {
+	text, step := causeText(tool, code, apiKey), causeStep(tool, code, apiKey)
 	if exit != nil {
 		text, step = exit.reason(), exit.nextStep()
 	}
-	return Failure{Code: code, Class: Describe(code).Class, Text: &text, NextStep: &step}
+	outcome := Describe(code)
+	return Failure{Code: code, Class: outcome.Class, Action: stepAction(tool, outcome), Text: &text, NextStep: &step}
 }

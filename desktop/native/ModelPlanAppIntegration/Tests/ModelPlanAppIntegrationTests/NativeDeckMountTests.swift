@@ -980,7 +980,7 @@ extension NativeDeckMountTests {
                 XCTAssertEqual(Set(start.hidden).subtracting(cut).sorted(), [], "\(scene.id): clickable but out of reach")
 
                 var untouched = true
-                for row in rows where offered.contains(row.element) && row.expect?["host"] != "close" {
+                for row in rows where offered.contains(row.element) && row.target != "key-close" {
                     let index = try XCTUnwrap(list.rows.firstIndex { $0.element == row.element && $0.scenes == row.scenes })
                     guard pressed.insert(index).inserted else { continue }
                     let name = "\(scene.id), \(row.element): \(row.visibleChange)"
@@ -1010,14 +1010,17 @@ extension NativeDeckMountTests {
                     } else if row.target == "lcd" { XCTAssertEqual(sent, [], name) }
                 }
             }
-            if stateIndex == states.count - 1 {
-                let close = try XCTUnwrap(list.rows.firstIndex { $0.expect?["host"] == "close" })
-                let scene = try XCTUnwrap(list.scenes.first { $0.state == state && $0.page != "alerts" })
+            // Close last on this page, after the other clicks have been checked.
+            if state == "update" || stateIndex == states.count - 1 {
+                let scene = try XCTUnwrap(list.scenes.first { $0.state == state && ($0.page == "alerts") == (state == "update") })
+                let row = try XCTUnwrap(list.matching(scene.id).first { $0.target == "key-close" })
+                let close = try XCTUnwrap(list.rows.firstIndex { $0.target == row.target && $0.scenes == row.scenes })
+                let expected = try XCTUnwrap(row.expect?["host"])
                 try await enter(scene)
-                try await pressPart(list.rows[close].element)
+                try await pressPart(row.element)
                 let end = ContinuousClock.now.advanced(by: .seconds(10))
-                while actions.isEmpty, ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(10)) }
-                XCTAssertEqual(actions, ["close"], list.rows[close].visibleChange)
+                while !actions.contains("close"), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(10)) }
+                XCTAssertEqual(actions.joined(separator: ", "), expected, row.visibleChange)
                 pressed.insert(close)
             }
         }
@@ -1175,6 +1178,89 @@ extension NativeDeckMountTests {
 }
 
 extension NativeDeckMountTests {
+    func testModels3DHintSurvivesARebuiltAnimatorAndResetHintsClearsIt() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("settings.json")
+        let editor = SettingsEditor(store: try SettingsStore(url: url))
+        await editor.reload()
+        let lamps = ["key-page-models-lamp": TEShellAnimator.LampColor.orange]
+        let first = TEShellAnimator(clock: TEManualClock())
+        first.setLamps(lamps)
+        XCTAssertTrue(first.isBreathing)
+        XCTAssertFalse(first.models3DSeen)
+        first.setLamps(lamps, models3D: true)
+        XCTAssertTrue(first.models3DSeen)
+        _ = try await editor.commit(TESurfaceEdit.models3DSeen)
+
+        let reopened = SettingsEditor(store: try SettingsStore(url: url))
+        await reopened.reload()
+        let clock = TEManualClock()
+        let rebuilt = TEShellAnimator(clock: clock)
+        rebuilt.models3DSeen = reopened.snapshot?.preferences.te.models3DSeen == true
+        rebuilt.setLamps(lamps)
+        clock.advance(1200)
+        XCTAssertEqual(rebuilt.nextFrame()?.modelsLower, 0)
+        XCTAssertFalse(rebuilt.isBreathing)
+        rebuilt.setLamps(lamps, models3D: true)
+        XCTAssertEqual(rebuilt.nextFrame()?.modelsLower, 1)
+
+        _ = try await reopened.commit(SettingsB21Edit.resetHints)
+        let reset = try SettingsStore(url: url)
+        let restored = await reset.snapshot()
+        XCTAssertEqual(restored.preferences.te.models3DSeen, false)
+        let fresh = TEShellAnimator(clock: clock)
+        fresh.models3DSeen = restored.preferences.te.models3DSeen == true
+        fresh.setLamps(lamps)
+        clock.advance(1200)
+        XCTAssertTrue(fresh.isBreathing)
+        XCTAssertEqual(try XCTUnwrap(fresh.nextFrame()).modelsLower, 0.55, accuracy: 1e-9)
+    }
+
+    func testPageKeyInkClearsTheLampInBothLanguagesAndFinishes() throws {
+        _ = NSApplication.shared
+        XCTAssertTrue(StaticDockPreviewHost.hasTEFont)
+        let layout = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../shared/te/layout/deck.layout.json")
+        let surface = try XCTUnwrap(ShellLayout.decode(Data(contentsOf: layout)).surfaces.first { $0.id == "range-lever" })
+        let controls = TEControlLayer(frame: CGRect(x: 0, y: 0, width: surface.width, height: surface.height))
+        controls.surface = surface
+        let icons = ["quota", "usage", "where", "models"]
+        typealias Ink = TEDesignParams.LampInk
+        for english in [true, false] {
+            let labels = english ? ["Quota", "Usage", "Where", "Models"] : ["额度", "用量", "去向", "模型"]
+            controls.legends = zip(icons, labels).map { icon, text in
+                HardwareLegend(partId: "key-page-" + icon, text: text, icon: icon)
+            }
+            for dark in [false, true] {
+                controls.presentation = .init(theme: dark ? .night : .day, locale: english ? .en : .zhCN,
+                                              profile: .full, skin: dark ? .teBlack : .teSilver)
+                let lens = Ink.keyAxis - Ink.keyLens[dark ? 1 : 0]
+                for legend in controls.legends {
+                    let key = try XCTUnwrap(surface.parts.first { $0.id == legend.partId }).rect
+                    let scale = 2
+                    let width = Int(key.w) * scale, height = Int(key.h) * scale
+                    let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                        bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                    context.translateBy(x: 0, y: CGFloat(height))
+                    context.scaleBy(x: CGFloat(scale), y: -CGFloat(scale))
+                    context.translateBy(x: -key.x, y: -key.y)
+                    NSGraphicsContext.saveGraphicsState()
+                    NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+                    controls.draw(controls.bounds)
+                    NSGraphicsContext.restoreGraphicsState()
+                    let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+                    let ink = (0..<(width * height)).filter { pixels[$0 * 4 + 3] != 0 }.map { $0 % width }
+                    let right = Double(try XCTUnwrap(ink.max()) + 1) / Double(scale)
+                    XCTAssertGreaterThan(right, 40, "Missing label for \(legend.partId)")
+                    XCTAssertGreaterThanOrEqual(lens - right, 3, "\(legend.partId) English=\(english) dark=\(dark)")
+                }
+            }
+        }
+    }
+
     func testBrandEdgesHavePartialCoverageAtBothBackingScales() throws {
         _ = NSApplication.shared
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()

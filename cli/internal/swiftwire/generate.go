@@ -378,7 +378,7 @@ func emitStruct(b *bytes.Buffer, d *declaration) {
 		generic = "<T: Codable & Sendable>"
 	}
 	conform := "Codable, Sendable"
-	if d.Swift == "WireCredentialResult" || d.Swift == "WireReaderKeyHandoff" || d.Swift == "WireRequest" {
+	if d.Swift == "WireCredentialResult" || d.Swift == "WireReaderKeyHandoff" || d.Swift == "WireReaderKeyParams" || d.Swift == "WireRequest" {
 		conform += ", CustomStringConvertible, CustomDebugStringConvertible"
 	}
 	fmt.Fprintf(b, "public struct %s%s: %s {\n", d.Swift, generic, conform)
@@ -604,8 +604,8 @@ func emitStruct(b *bytes.Buffer, d *declaration) {
 	if d.Swift == "WireCredentialResult" {
 		fmt.Fprintln(b, "    public var description: String { \"WireCredentialResult([redacted])\" }\n    public var debugDescription: String { description }")
 	}
-	if d.Swift == "WireReaderKeyHandoff" {
-		fmt.Fprintln(b, "    public var description: String { \"WireReaderKeyHandoff([redacted])\" }\n    public var debugDescription: String { description }")
+	if d.Swift == "WireReaderKeyHandoff" || d.Swift == "WireReaderKeyParams" {
+		fmt.Fprintf(b, "    public var description: String { \"%s([redacted])\" }\n    public var debugDescription: String { description }\n", d.Swift)
 	}
 	if d.Swift == "WireRequest" {
 		fmt.Fprintln(b, "    public var description: String { \"WireRequest([redacted params])\" }\n    public var debugDescription: String { description }")

@@ -213,6 +213,7 @@ export const MAC_READS = Object.freeze([
   "desktop/cockpit/tools/te-proto-diff-scenes.mjs",
   "desktop/tests/cockpit/acceptance-fixture.mjs",
   "desktop/tests/cockpit/deck-click-fixture.mjs",
+  "desktop/tests/cockpit/deck-first-frame-legends.json",
   "desktop/tests/cockpit/fidelity/provider-surfaces.json",
   "desktop/tests/cockpit/fixture.mjs",
   "desktop/tests/cockpit/port.mjs",

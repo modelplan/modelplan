@@ -24,6 +24,10 @@ export interface TE extends TapeState {
   readonly keyClick: ReturnType<typeof createTEKeyClick>;
   /** Unread IDs on the opening paint, before any later arrivals. */
   openedAlertIDs: string[] | null;
+  /** A closed list's opening batch that waits until the Deck may report it. */
+  heldAlertIDs: string[] | null;
+  /** Close has read the batch; the list stays on the glass only while the Deck fades out. */
+  alertsLeaving: boolean;
   navigation?: {
     row?: string;
     back?: {
@@ -78,7 +82,7 @@ export interface TE extends TapeState {
   alertsOpener?: HTMLButtonElement;
   /** The open disclosure came from the white or number key, not from a row link. */
   consentFromKey?: boolean;
-  more: boolean;
+  more: boolean | 'chart';
   hostScope: string;
   hostScopeRevision: number;
   glanceOffset?: number;
@@ -166,7 +170,7 @@ export function createTE(root: HTMLElement, actions: CockpitActions): TE {
     keyPress: new WeakMap(),
     selfTestDone: false, appearance: undefined as unknown as Appearance, showUsed: false, showAllModels: false, redBelow: 15, yellowBelow: undefined,
     range: INITIAL_RANGE, model: null, detected: [], detectedIdle: false, detectedReading: false, managedSubscriptions: false, formMotion: undefined, screenMotion: undefined, screenPage: 0,
-    active: false, page: 0, scope: 'all', alerts: false, openedAlertIDs: null, more: false, hostScope: 'all', hostScopeRevision: 0, engineBusy: false, gap: null,
+    active: false, page: 0, scope: 'all', alerts: false, openedAlertIDs: null, heldAlertIDs: null, alertsLeaving: false, more: false, hostScope: 'all', hostScopeRevision: 0, engineBusy: false, gap: null,
     modelID: '', pickedModelID: '', allModels3D: false, entryUntil: 0, preview: null, holdingDial: false, draggingDial: false, tapeOffset: 0, tapeHome: null, tapeDrag: null, tapeHover: null, tapeTimer: undefined,
     tapeRest: undefined, tapeZoom: undefined, tapeGlide: undefined, tapeFrame: undefined, tapeNow: 0, tapeReadingAt: null, tapeLastRead: -Infinity, widgetTapeMinute: null, lockHint: '', lockHintTimer: undefined, note: null, noteTimer: undefined,
     rows: [], models: [], chartModels: [],

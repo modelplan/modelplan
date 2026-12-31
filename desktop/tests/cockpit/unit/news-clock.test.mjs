@@ -215,6 +215,10 @@ test('#3956 arrival for one subscription leaves the other subscription’s news 
  assert.deepEqual(cautionItems(data,now,25).filter(x=>x.topic==='news').map(x=>x.member),[b.key]);
  e.arrivals.pop();
  assert.equal(newsLive(e,data,now,b),true,'a missing answer keeps the announcement');
+ assert.equal(newsRetired(e,data,now),false);
+ e.arrivals.push({subscriptionRef:second.subscriptionRef,state:'arrived',arrivedAt:iso(now)});
+ assert.equal(newsRetired(e,data,now),true,'all matching accounts have arrived');
+ assert.equal(cautionItems(data,now,25).some(x=>x.topic==='news'),false);
  row.accounts.pop();
  assert.deepEqual(drawnNews(data,now),[]);
  assert.equal(cautionItems(data,now,25).some(x=>x.topic==='news'),false);

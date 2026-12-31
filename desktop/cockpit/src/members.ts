@@ -86,8 +86,9 @@ export function hiddenState(data:WireCockpitData,detected:readonly {id:string;de
   if(!hidden.includes(true))return undefined;
   return hidden.includes(false)?'some':'all';
 }
-/** Whether a subscription is connected: an account is known, or the user allowed a tool to be read. A tool that is only found is not. */
-export const hasConnected=(data:WireCockpitData):boolean=>data.projection.rows.some(row=>row.accounts.length>0||row.consent==='allowed');
+/** An account or consent connects a tool. For quota, consent alone requires a quota reader. */
+export const hasConnected=(data:WireCockpitData,scope:'all'|'quota'='all'):boolean=>data.projection.rows.some(row=>
+  row.accounts.length>0||row.consent==='allowed'&&(scope==='all'||row.reason.code!=='no_reader'));
 /** Whether these are exactly the members hidden here: what Go's "all" scope left out is what this page leaves out (AUD-05). */
 export function hidesExactly(data:WireCockpitData,refs:readonly string[]):boolean {
  return refs.every(ref=>hiddenMembers.has(ref))&&emittedMembers(data).every(member=>!isHiddenMember(member)||refs.includes(member.key));
@@ -97,6 +98,8 @@ export function cockpitMembers(data:WireCockpitData,includeHidden=false):{key:st
  const rank=new Map(savedOrder.map((key,i)=>[key,i] as const));
  return members.map((member,i)=>({member,i,r:rank.get(member.key)??savedOrder.length})).sort((a,b)=>a.r-b.r||a.i-b.i).map(x=>x.member);
 }
+/** Every subscription in the delivery, also one hidden here, never read or without a column: what "all subscriptions" covers (#3775). */
+export function deliveredMembers(data:WireCockpitData){return emittedMembers(data,data.projection?.rows??[]);}
 function emittedMembers(data:WireCockpitData,rows=dockRows(data)):{key:string;row:WireRow;account:WireAccount;unstable:boolean}[] {
   const verified=new Set(data.subscriptions.map(s=>s.subscriptionRef));
   const fallbackCounts=new Map<string,number>();

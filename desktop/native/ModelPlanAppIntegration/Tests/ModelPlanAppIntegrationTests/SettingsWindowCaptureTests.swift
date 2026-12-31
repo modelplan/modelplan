@@ -85,11 +85,16 @@ private actor SettingsSceneEngine: EngineClient {
     }
 
     /// The current or wallet scene's rows in the captured snapshot's envelope, and the notification scenes.
-    private func engineScenes(wallet: Bool = false) throws -> Scenes {
+    private func engineScenes(wallet: Bool = false, kept: Bool = false) throws -> Scenes {
         let all = try schema("surfaces/scenes.json")
+        let list = try XCTUnwrap(all["scenes"] as? [[String: Any]])
         let name = try WidgetTableRow.scene(wallet ? "tile-prepaid" : "tile-current-s-m")
-        let scene = try XCTUnwrap((all["scenes"] as? [[String: Any]])?.first { $0["name"] as? String == name }, name)
-        let projected = try XCTUnwrap(scene["projection"] as? [String: Any])
+        let scene = try XCTUnwrap(list.first { $0["name"] as? String == name }, name)
+        var projected = try XCTUnwrap(scene["projection"] as? [String: Any])
+        if kept {
+            let rows = try XCTUnwrap(projected["rows"] as? [[String: Any]])
+            projected["rows"] = try keptWallet(rows, like: list)
+        }
         var snapshot = try schema("captures/WireRowsSnapshot.json")
         var projection = try XCTUnwrap(snapshot["projection"] as? [String: Any])
         for key in ["rowsVersion", "rows", "rowsSummary"] { projection[key] = try XCTUnwrap(projected[key], key) }
@@ -103,6 +108,29 @@ private actor SettingsSceneEngine: EngineClient {
         let now = try XCTUnwrap(ISO8601DateFormatter().date(from: stamp))
         let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: snapshot))
         return Scenes(now: now, rows: rows, tools: tools, notices: notices)
+    }
+
+    /// Keep the prepaid scene's wallet and use the failed card's retained reading and network failure.
+    private func keptWallet(_ rows: [[String: Any]], like scenes: [[String: Any]]) throws -> [[String: Any]] {
+        let name = try WidgetTableRow.scene("card-failed-no-action-kept")
+        let scene = try XCTUnwrap(scenes.first { $0["name"] as? String == name }, name)
+        let projection = try XCTUnwrap(scene["projection"] as? [String: Any])
+        let model = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first { $0["state"] as? String == "stale" })
+        let reading = try XCTUnwrap((model["accounts"] as? [[String: Any]])?.first)
+        var rows = rows
+        let index = try XCTUnwrap(rows.firstIndex { $0["id"] as? String == "deepseek" })
+        var row = rows[index]
+        for key in ["state", "reason", "nextStep", "expiresAt", "stateAfterExpiry"] { row[key] = try XCTUnwrap(model[key], key) }
+        var account = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
+        for key in ["valueState", "observedAt", "freshUntil", "lastFailure"] { account[key] = try XCTUnwrap(reading[key], key) }
+        var credits = try XCTUnwrap(account["credits"] as? [String: Any])
+        credits["observedAt"] = try XCTUnwrap(reading["observedAt"])
+        account["credits"] = credits
+        account.removeValue(forKey: "quotaDisplay")
+        account.removeValue(forKey: "nextChangeAt")
+        row["accounts"] = [account]
+        rows[index] = row
+        return rows
     }
 
     /// #3313: the longest sentences of the engine's cause list, each on a row of its own with a kept reading, so that the
@@ -149,13 +177,13 @@ private actor SettingsSceneEngine: EngineClient {
     }
 
     /// The key provider has an allowed scope while listed and an undetected, undecided one after removal.
-    private func facts(tools: [String], keyProvider: ReaderKeyProvider? = nil) throws -> WireConsentFacts {
+    private func facts(tools: [String], keyProvider: ReaderKeyProvider? = nil, keyRead: Bool = false) throws -> WireConsentFacts {
         var object = try schema("captures/WireConsentFacts.json")
         let base = try XCTUnwrap((object["scopes"] as? [[String: Any]])?.first)
         var scopes = tools.map { tool -> [String: Any] in
             var scope = base
             scope["scope"] = tool + ".local_history"; scope["tool"] = tool; scope["route"] = "local_log"
-            if tool == keyProvider?.rawValue || tool == ReaderKeyProvider.deepseek.rawValue {
+            if keyRead || tool == keyProvider?.rawValue || tool == ReaderKeyProvider.deepseek.rawValue {
                 scope["scope"] = tool + ".account_usage.api_key"; scope["route"] = "api_key_api"
             }
             scope["state"] = "allowed"; scope["detected"] = true; scope["retired"] = false
@@ -185,7 +213,7 @@ private actor SettingsSceneEngine: EngineClient {
 
     /// The app on an invented profile, as its own launch builds it.
     private func launch(_ scenes: Scenes, finish: TEWindowFrame.Finish, english: Bool,
-                        keyProvider: ReaderKeyProvider? = nil) async throws -> EngineDockMenuApplication {
+                        keyProvider: ReaderKeyProvider? = nil, keyRead: Bool = false) async throws -> EngineDockMenuApplication {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("settings-capture-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile,
@@ -198,7 +226,7 @@ private actor SettingsSceneEngine: EngineClient {
             $0.motion = .on
             $0.notifications.optedIn = true
         }
-        let consent = try facts(tools: scenes.tools, keyProvider: keyProvider)
+        let consent = try facts(tools: scenes.tools, keyProvider: keyProvider, keyRead: keyRead)
         let rows = scenes.rows, now = scenes.now
         let app = EngineRowsEntry.make(configuration: .init(
                 executableURL: URL(fileURLWithPath: "/Applications/ModelPlan.app/Contents/Helpers/modelplan"),
@@ -269,6 +297,59 @@ private actor SettingsSceneEngine: EngineClient {
         try await wait("the DeepSeek key field is open") { control("readerkey.deepseek.field", in: frame) != nil }
         // The entry asks for the saved key's state after it is drawn.
         try await Task.sleep(for: .milliseconds(200))
+    }
+
+    /// Drive the secure field through Test and Save, then wait for the refused replacement on the same row.
+    private func refuseReplacement(_ frame: NSView, english: Bool) async throws {
+        try await wait("the saved key is shown") {
+            (control("readerkey.deepseek.remove", in: frame) as? NSButton)?.isEnabled == true
+        }
+        let field = try XCTUnwrap(control("readerkey.deepseek.field", in: frame) as? NSSecureTextField)
+        field.stringValue = "synthetic"
+        field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
+        let save = try XCTUnwrap(control("readerkey.deepseek.save", in: frame) as? NSButton)
+        XCTAssertTrue(save.isEnabled)
+        save.performClick(nil)
+        let message = english ? "The new key was not saved. The earlier key is unchanged." : "新密钥未保存，原密钥未改动。"
+        try await wait("the refused paste leaves the saved key in place") {
+            let result = control("readerkey.deepseek.result", in: frame) as? NSTextField
+            let remove = control("readerkey.deepseek.remove", in: frame) as? NSButton
+            return result?.stringValue == message && remove?.isEnabled == true && field.isEnabled
+        }
+        XCTAssertEqual(field.stringValue, "synthetic")
+        XCTAssertEqual(field.placeholderString, english ? "Paste a new key to replace it" : "粘贴新密钥可替换")
+        XCTAssertTrue((control("readerkey.deepseek.usefound", in: frame) as? NSButton)?.isHidden == true)
+    }
+
+    /// Measure the same layout that was drawn. The verifier decides after all four PNGs
+    /// exist, so a geometry failure still produces a partial artifact for inspection.
+    private func refusedReplacementGeometry(_ frame: NSView) -> [String] {
+        guard let row = control("subscriptions.row.deepseek", in: frame),
+              let entry = control("readerkey.deepseek", in: row),
+              let result = control("readerkey.deepseek.result", in: entry) as? NSTextField,
+              let cell = result.cell else {
+            return ["Missing row, entry or result in frame \(frame.bounds)"]
+        }
+        let entryBox = entry.convert(entry.bounds, to: row)
+        let box = result.convert(result.bounds, to: row)
+        let visible = result.convert(result.visibleRect, to: row)
+        let needed = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: box.width, height: 10_000))
+        let measured = "row \(row.bounds), entry \(entryBox), result \(box), visible \(visible), needed \(needed), "
+            + "preferred width \(result.preferredMaxLayoutWidth), insets \(result.alignmentRectInsets)"
+        var errors: [String] = []
+        if box.width <= 0 || abs(result.preferredMaxLayoutWidth - box.width) > 0.5 {
+            errors.append("Wrapping width: \(measured)")
+        }
+        if !row.bounds.insetBy(dx: -1, dy: -1).contains(box) {
+            errors.append("Outside row: \(measured)")
+        }
+        if !visible.insetBy(dx: -1, dy: -1).contains(box) {
+            errors.append("Clipped by ancestor: \(measured)")
+        }
+        if box.height + 0.5 < needed.height {
+            errors.append("Text height: \(measured)")
+        }
+        return errors
     }
 
     /// Presses Add, which opens the supported tools, and then removes the saved DeepSeek key.
@@ -358,6 +439,71 @@ private actor SettingsSceneEngine: EngineClient {
         return ["file": file, "section": key, "windowSizePoints": ["width": Double(bounds.width), "height": Double(bounds.height)]]
     }
 
+    func drawRefusedReplacement(into folder: URL, makeBackend: @escaping @MainActor () async -> any ReaderKeyBackend) async throws {
+        let application = NSApplication.shared
+        let appearance = application.appearance
+        defer { application.appearance = appearance }
+        let scenes = try engineScenes()
+        var images = [[String: Any]]()
+        for finish in TEWindowFrame.Finish.allCases {
+            application.appearance = NSAppearance(named: finish == .black ? .darkAqua : .aqua)
+            for english in [true, false] {
+                let app = try await launch(scenes, finish: finish, english: english, keyProvider: .deepseek)
+                defer { app.settingsHost.suspend() }
+                // Open the editor with the saved key before driving the refused paste.
+                app.scopeConsentEntry.readerKeys = SceneKeys()
+                let file = "settings-reader-key-refused-\(finish.rawValue)-\(english ? "en-US" : "zh-CN").png"
+                var image = try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes,
+                    prepare: { frame in
+                        try await self.openDeepSeekKey(frame)
+                        app.scopeConsentEntry.readerKeys = await makeBackend()
+                        try await self.refuseReplacement(frame, english: english)
+                    }, file: file, into: folder)
+                let frame = try XCTUnwrap(app.settingsHost.window?.contentView, file)
+                image["geometryErrors"] = refusedReplacementGeometry(frame)
+                images.append(image)
+            }
+        }
+        let manifest = try JSONSerialization.data(withJSONObject: ["captures": images], options: [.prettyPrinted, .sortedKeys])
+        try manifest.write(to: folder.appendingPathComponent("manifest.json"))
+    }
+
+    /// #4290: rows whose keys were refused, and what "Check the key" shows: the key field where the key is pasted in the app,
+    /// and where the key is set for one that is not. The rows are a DeepSeek, a MiniMax and a paused Kimi Code key.
+    func drawRejectedKeySettings(_ rows: WireRowsSnapshot, into folder: URL, dark: Bool, locale: String) async throws {
+        let finish: TEWindowFrame.Finish = dark ? .black : .silver
+        let english = locale == "en-US"
+        let suffix = "\(finish.rawValue)-\(locale).png"
+        let scenes = Scenes(now: Date(), rows: rows, tools: rows.projection.rows.map(\.id), notices: [])
+        let pasted = ReaderKeyProvider.deepseek.rawValue
+        for press in [nil, pasted, "minimax"] {
+            let app = try await launch(scenes, finish: finish, english: english, keyRead: true)
+            defer { app.settingsHost.suspend() }
+            app.scopeConsentEntry.readerKeys = SceneKeys()
+            let file = press.map { "settings-subs-check-key-press-\($0)-\(suffix)" } ?? "settings-subs-key-rejected-\(suffix)"
+            _ = try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes, prepare: { frame in
+                try await self.wait("the refused rows and the paused one are drawn") {
+                    self.control("subscriptions.fix.minimax", in: frame) != nil && self.control("subscriptions.causeFix.kimi", in: frame) != nil &&
+                        self.control("subscriptions.fix.kimi", in: frame) != nil && self.control("subscriptions.fix." + pasted, in: frame) != nil
+                }
+                guard let press else { return }
+                let id = "subscriptions.fix." + press
+                try XCTUnwrap(self.control(id, in: frame) as? NSButton, id).performClick(nil)
+                frame.layoutSubtreeIfNeeded()
+                if press == pasted {
+                    try await self.wait("the DeepSeek key field is open") { self.control("readerkey.deepseek.field", in: frame) != nil }
+                    try await Task.sleep(for: .milliseconds(200))
+                } else {
+                    try await self.wait("the row says where the MiniMax key is set") { self.says("MINIMAX_CODING_API_KEY", in: frame) }
+                }
+            }, file: file, into: folder)
+        }
+    }
+
+    private func says(_ text: String, in view: NSView) -> Bool {
+        (view as? NSTextField)?.stringValue.contains(text) == true || view.subviews.contains { says(text, in: $0) }
+    }
+
     /// The caller supplies the rows, so that a scenario can stage this file without another capture harness.
     func drawKiroSettings(_ states: [(String, WireRowsSnapshot)], tool: String, into folder: URL, dark: Bool,
                           locale: String) async throws {
@@ -419,6 +565,7 @@ private actor SettingsSceneEngine: EngineClient {
         defer { application.appearance = appearance }
         let scenes = try engineScenes()
         let wallet = try engineScenes(wallet: true)
+        let keptBalance = try engineScenes(wallet: true, kept: true)
         let causes = try causeScenes()
         var images = [[String: Any]]()
         for finish in TEWindowFrame.Finish.allCases {
@@ -428,10 +575,27 @@ private actor SettingsSceneEngine: EngineClient {
                 let app = try await launch(scenes, finish: finish, english: english)
                 for (pane, key) in Self.sections {
                     if pane == "subscriptions" {
-                        let balance = try await launch(wallet, finish: finish, english: english)
-                        images.append(try await picture(balance, pane: pane, key: key, scenes: wallet,
-                            file: "settings-subs-wallet-\(suffix)", into: folder))
-                        balance.settingsHost.suspend()
+                        for (scene, kept) in [(wallet, false), (keptBalance, true)] {
+                            let balance = try await launch(scene, finish: finish, english: english)
+                            let file = (kept ? "settings-subs-wallet-kept-" : "settings-subs-wallet-") + suffix
+                            images.append(try await picture(balance, pane: pane, key: key, scenes: scene, prepare: { _ in
+                                try await self.wait("DeepSeek shows the wallet's original reading") {
+                                    balance.settingsHost.application.editor.context.subscriptions.contains { row in
+                                        guard row.tool == "deepseek", let observed = row.observedAt else { return false }
+                                        let age = scene.now.timeIntervalSince(observed)
+                                        return kept ? row.source == .stale && row.causeCode == "network" && age == 4_200
+                                            : row.source == .fresh && age == 60
+                                    }
+                                }
+                            }, file: file, into: folder))
+                            balance.settingsHost.suspend()
+                        }
+                    }
+                    if pane == "privacy", finish == .silver {
+                        let source = try WireHistoryImportSource(source: "codex", status: .incomplete, reason: "listing", turns: 0)
+                        let status = try WireHistoryImportStatus(schemaVersion: 1, phase: .done, days: 30, filesDone: 0,
+                            filesTotal: 0, firstRunDone: false, importedRows: 0, coverage: [], sources: [source])
+                        app.scopeConsentEntry.acceptedHistoryImport(status)
                     }
                     images.append(try await picture(app, pane: pane, key: key, scenes: scenes,
                         file: "settings-\(key.dropFirst("section-".count))-\(suffix)", into: folder))

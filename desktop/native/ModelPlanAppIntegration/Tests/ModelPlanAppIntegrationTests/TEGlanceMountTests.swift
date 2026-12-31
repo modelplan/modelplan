@@ -10,66 +10,27 @@ import ModelPlanWire
 /// F01 (daily audit 2026-12-12, P0): the native Glance opened from the menu-bar mark shows content in its content host,
 /// with its controls live. GUI leg (status bar, panels, WebKit).
 @MainActor final class TEGlanceMountTests: XCTestCase {
-    func testPlaceCueThresholdAndArrival() {
+    func testWidgetAndGlanceArrivals() {
         let target = CGRect(x: 200, y: 100, width: 400, height: 500)
         let landing = CockpitDeckPlacement.Result(frame: target, source: .record, display: nil)
-        let glance = CGRect(x: 0, y: 0, width: 368, height: 424)
-        func arrival(_ distance: CGFloat, reduced: Bool = false) -> TEDeckArrival {
-            TEDeckArrival(landing: landing, point: .zero,
-                          glance: glance.offsetBy(dx: target.midX - glance.midX + distance, dy: target.maxY - glance.maxY),
-                          reduced: reduced)
-        }
-        let cue = TEPlaceCue()
-        XCTAssertNil(cue.outline)
-        cue.press(arrival(160))
-        XCTAssertNil(cue.outline)
-        XCTAssertEqual(arrival(160).delay, .zero)
-        let far = arrival(161)
-        XCTAssertEqual(far.delay, .milliseconds(90))
+        let near = TEDeckArrival(landing: landing, point: CGPoint(x: 400, y: 510), glance: nil, reduced: false)
+        XCTAssertFalse(near.far)
+        XCTAssertEqual(near.duration, 0.20)
+        XCTAssertEqual(near.offset, CGPoint(x: 0, y: 10))
+        let far = TEDeckArrival(landing: landing, point: CGPoint(x: 400, y: 511), glance: nil, reduced: false)
+        XCTAssertTrue(far.far)
         XCTAssertEqual(far.duration, 0.24)
-        XCTAssertEqual(far.offset, CGPoint(x: 24, y: 0))
-        XCTAssertFalse(far.keepsOutline)
-        cue.press(far)
-        XCTAssertEqual(cue.outline?.frame, target)
-        XCTAssertTrue(cue.outline?.ignoresMouseEvents == true)
-        cue.cancel()
-        XCTAssertNil(cue.outline)
-        let widget = TEDeckArrival(landing: landing, point: CGPoint(x: 340, y: 270), glance: nil, reduced: false)
-        XCTAssertFalse(widget.far)
-        XCTAssertEqual(widget.duration, 0.20)
-        XCTAssertEqual(widget.offset, CGPoint(x: -6, y: -8))
-        let distantWidget = TEDeckArrival(landing: landing, point: CGPoint(x: 280, y: 190), glance: nil, reduced: false)
-        XCTAssertTrue(distantWidget.far)
-        XCTAssertEqual(hypot(distantWidget.offset.x, distantWidget.offset.y), 24, accuracy: 1e-9)
-        XCTAssertEqual(distantWidget.delay, .milliseconds(90))
-    }
-
-    func testReducedMotionKeepsThePlaceThroughTheFade() async throws {
-        let cue = TEPlaceCue()
-        defer { cue.cancel() }
-        let target = CGRect(x: 400, y: 200, width: 400, height: 500)
-        let landing = CockpitDeckPlacement.Result(frame: target, source: .record, display: nil)
-        let arrival = TEDeckArrival(landing: landing, point: .zero, glance: nil, reduced: true)
-        XCTAssertEqual(arrival.offset, .zero)
-        XCTAssertEqual(arrival.duration, 0.15)
-        XCTAssertTrue(arrival.keepsOutline)
-        cue.press(arrival)
-        var opened: TEDeckArrival?
-        let start = ContinuousClock.now
-        cue.release { opened = $0 }
-        XCTAssertNil(opened)
-        XCTAssertEqual(cue.outline?.frame, target)
-        for _ in 0..<100 where opened == nil { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertGreaterThanOrEqual(ContinuousClock.now - start, .milliseconds(90))
-        XCTAssertEqual(try XCTUnwrap(opened).target, target)
-        XCTAssertNotNil(cue.outline)
-        opened?.finished?()
-        XCTAssertNil(cue.outline)
-        cue.press(arrival)
-        cue.release { _ in XCTFail("cancelled arrival opened") }
-        cue.cancel()
-        try await Task.sleep(for: .milliseconds(110))
-        XCTAssertNil(cue.outline)
+        XCTAssertEqual(far.offset, CGPoint(x: 0, y: 24))
+        let glance = CGRect(x: 216, y: 176, width: 368, height: 424)
+        let grown = TEDeckArrival(landing: .init(frame: target, source: .glance, display: nil),
+                                  point: .zero, glance: glance, reduced: false)
+        XCTAssertEqual(grown.duration, 0.24)
+        XCTAssertEqual(grown.offset, .zero)
+        for point in [CGPoint(x: 400, y: 510), CGPoint.zero] {
+            let reduced = TEDeckArrival(landing: landing, point: point, glance: nil, reduced: true)
+            XCTAssertEqual(reduced.duration, 0.15)
+            XCTAssertEqual(reduced.offset, .zero)
+        }
     }
 
     /// The Deck as the entry sees it.
@@ -334,14 +295,26 @@ import ModelPlanWire
         }
         XCTAssertEqual(openedOn.count, 4)
         console.isDetached = false
+        app.composition.dock.setPresentationAllowed(true)
+        app.statusPointerLocation = { CGPoint(x: a.frame.midX, y: a.frame.midY) }
+        var overlayRequests = 0
+        app.requestHelpMap = { overlayRequests += 1; return true }
+        let menu = app.composition.dock.menu()
+        let help = try XCTUnwrap(menu.item(withTitle: "Help…"))
+        XCTAssertTrue(help.isEnabled)
+        menu.performActionForItem(at: menu.index(of: help))
+        XCTAssertEqual(openedOn.count, 5)
+        XCTAssertEqual(openedOn.last ?? nil, b.frame, "Quota Bar Help opens on the widget's display")
+        XCTAssertEqual(overlayRequests, 0)
+        console.requestClose()
         app.teEntry.handle(.widgetTopKey)
         XCTAssertEqual(openedOn.last ?? nil, b.frame, "the widget's key stays on the widget's display")
         console.requestClose()
         app.performShortcut(.openCockpit)
         XCTAssertEqual(openedOn.last ?? nil, b.frame, "the shortcut stays on the widget's display")
-        // The status menu's attach item puts a panel grown from Glance back.
+        // Putting a panel grown from Glance back uses the same placement as the Deck key.
         console.grown = true
-        app.toggleCockpitAttachment()
+        console.setAttached(console.isAwayFromMark)
         XCTAssertEqual(console.attachRequests, [true])
     }
 
@@ -352,6 +325,7 @@ import ModelPlanWire
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-other-display-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let store = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        _ = try await store.update { $0.motion = .off }
         let helper = root.appendingPathComponent("test-helper")
         try Data("synthetic helper".utf8).write(to: helper)
         let bundle = try CommunityCockpitEntryTests.betaReleaseShapedApp(at: root.appendingPathComponent("package"),
@@ -380,25 +354,47 @@ import ModelPlanWire
             return app.teWidgetEntry(subscriptionID: nil, at: CGPoint(x: widget.midX, y: widget.midY))
         }
         let deckOnA = CGRect(x: left + 600, y: 400, width: 580, height: 528)
-        // #2636: the widget mark schedules the open. Two tiles arrive in the same main-actor turn
-        // before its delay can expire. Only the last selection belongs to that one open.
+        // The widget keeps the plan during the hold. Release starts the arrival in this turn.
         var selections: [TEDeckScope] = []
         app.selectTEDeckScope = { selections.append($0) }
         let landing = CockpitDeckPlacement.Result(frame: deckOnA, source: .record, display: a.frame)
+        app.deckLanding = { _, _ in landing }
+        var arrivals: [TEDeckArrival] = []
+        app.setDeckArrival = { if let arrival = $0 { arrivals.append(arrival) } }
         let point = CGPoint(x: left + 260, y: 360)
-        app.placeCue.press(TEDeckArrival(landing: landing, point: point, glance: nil, reduced: false))
-        XCTAssertTrue(press(on: a))
-        XCTAssertTrue(app.placeCue.waiting)
-        XCTAssertTrue(app.teWidgetEntry(subscriptionID: "first", at: point))
-        XCTAssertTrue(app.teWidgetEntry(subscriptionID: "second", at: point))
-        XCTAssertTrue(app.placeCue.waiting)
+        let hold = try XCTUnwrap(app.composition.dock.teWidgetPlacePress)
+        hold(CGPoint(x: deckOnA.midX + 100, y: deckOnA.midY))
+        XCTAssertEqual(app.heldDeckArrival?.duration, 0.20)
         XCTAssertEqual(console.shows, 0)
-        for _ in 0..<100 where !console.isShowing { try await Task.sleep(for: .milliseconds(10)) }
+        hold(nil)
+        hold(point)
+        let held = try XCTUnwrap(app.heldDeckArrival)
+        XCTAssertEqual(hypot(held.offset.x, held.offset.y), 24, accuracy: 0.001)
+        XCTAssertEqual(console.shows, 0)
+        hold(nil)
+        XCTAssertNil(app.heldDeckArrival)
+        XCTAssertEqual(console.shows, 0)
+
+        hold(point)
+        XCTAssertTrue(press(on: a))
         XCTAssertEqual(console.shows, 1)
         XCTAssertEqual(openedOn, [a.frame])
-        XCTAssertEqual(selections, [.subscription("second")])
+        XCTAssertNil(app.heldDeckArrival)
+        XCTAssertEqual(arrivals.first?.duration, 0.24)
+        console.deckFrame = deckOnA
+        XCTAssertTrue(app.teWidgetEntry(subscriptionID: "first", at: point))
+        XCTAssertTrue(app.teWidgetEntry(subscriptionID: "second", at: point))
+        XCTAssertEqual(selections, [.all, .subscription("first"), .subscription("second")])
+        XCTAssertEqual(console.shows, 1)
+        XCTAssertEqual(arrivals.count, 1)
+        hold(point)
+        XCTAssertTrue(press(on: a))
+        XCTAssertFalse(console.isShowing)
+        XCTAssertEqual(console.shows, 1)
         app.selectTEDeckScope = nil
-        console.requestClose()
+        app.setDeckArrival = nil
+        app.deckLanding = nil
+        console.deckFrame = nil
         openedOn.removeAll()
 
         for detached in [false, true] {

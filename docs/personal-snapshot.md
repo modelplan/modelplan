@@ -145,7 +145,7 @@ CLI 0.5.27+. `{measure: "observed-output-tokens", recent7d, recent30d}`; each wi
 - `subscriptionRef` (CLI 0.5.30+): the subscription the harness was signed in to when the session's first turn with a known one was read; `null` when unknown;
 - `configs[]`: `{model, effortStatus, effort, speed, observedOutputTokens, share, recommendedEffort}`, the largest first, at most three. `share` (CLI 0.5.29+) is the configuration's part of the session's output in the window; `recommendedEffort` (CLI 0.5.29+) is the published ★ effort of the model as a native key, absent when the publication has none.
 
-The sessions are kept in the performance ledger with the same `since`, 35 days and size limits; a session whose last day is older leaves it. Codex's own threads (subagents, reviews) are not read, so they are neither ranked nor counted, and never counted twice; Claude Code's sidechain requests are not counted either. Titles are not kept at all.
+The sessions are kept in the performance ledger with the same `since`, 35 days and size limits; a session whose last day is older leaves it. Codex's own threads (subagents, reviews) are not read, so they are neither ranked nor counted, and never counted twice. A session's row, the projects and every speed figure leave out the requests of Claude Code's subagents. Usage totals count them, each once: `tokenAccounting`, `daily[]`, `dailyLong[]`, `hourly[]`, the 7- and 30-day history windows, the ranking by model, and the figures of the account that the session which started the subagent is filed under. A total can therefore be larger than its session rows; the difference is in the row for other usage. Titles are not kept at all.
 
 ## Subscriptions
 
@@ -312,7 +312,7 @@ and 30-second bounds. Live state is kept in perf.json for five minutes, with at 
 
 | Harness | Concurrent/subagent behavior and limits |
 |---|---|
-| Claude Code | Separate transcripts are separate entries; `subagents/*.jsonl` may carry `isSidechain`. Inline sidechain lines in the parent remain excluded, so they are not folded into its rate. Without an observed prompt/model context the entry may be unavailable. Generation still needs the thinking-start proxy. |
+| Claude Code | Separate transcripts are separate entries; `subagents/*.jsonl` may carry `isSidechain`. Inline sidechain lines in the parent remain excluded, so they are not folded into its rate. A subagent's log makes no session, turn or speed sample; its usage counts in the totals ([token accounting](readers/token-accounting.md)). Without an observed prompt/model context the entry may be unavailable. Generation still needs the thinking-start proxy. |
 | Codex | Separate rollout files, including subagent/review origins, are independent live entries. The historical ledger's existing background-thread exclusions are unchanged. Missing first-token timestamps mean no generation rate. |
 | OpenCode V2 | Sessions with their own new/pending database requests are separate entries. Copied fork history does not become new activity. Only request start/end is available, so generation rate remains unavailable. |
 | ZCode | Each database session is separate. A pending request is running; completed is idle. Without first-token evidence there is no generation rate. |

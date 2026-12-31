@@ -1,1 +1,1 @@
-Quota now says “of measured usage” when a subscription has only a local count or no usage record.
+Quota’s share of all subscriptions now includes hidden ones, and says “of measured usage” when some usage is not in the total: a subscription with only a local count or no usage record, or a listed tool’s history or local count that belongs to no subscription.

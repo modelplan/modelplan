@@ -69,6 +69,23 @@ test('#2119 unfamiliar tier uses its published label', () => {
   for (const [effort, mark] of [['extra-4', 'EXTR'], ['max-thinking', 'MAX'], ['pro_high', 'PRO']]) assert.equal(effortMark(effort), mark, effort);
 });
 
+test('#4062 an absent score cannot light a recommendation on the dial or small display', async () => {
+  const { paintDial } = await import('../../../cockpit/.tmp/compiled/src/skins/te/controls.js');
+  const key = { model: { id: 'old', recommended: 'high', efforts: [] }, base: null, current: null };
+  const marks = new Set();
+  const labels = Array.from({ length: 5 }, (_, i) => ({
+    classList: { toggle: (name, lit) => { if (lit) marks.add(name + i); } },
+  }));
+  const face = { style: { setProperty() {} }, querySelectorAll: () => [] };
+  const dial = { setAttribute() {} };
+  const c = { get: () => dial, text: () => '', buttons: () => [],
+    root: { querySelector: () => face, querySelectorAll: () => labels } };
+  paintDial(c, key);
+  assert.equal(dial.disabled, true);
+  assert.deepEqual([...marks], []);
+  assert.doesNotMatch(dotMatrix(key, null, false, 'Astra', ''), /★|class="star"/);
+});
+
 test('#2495 an unfamiliar base tier is squeezed like MAX beside the preview caption', () => {
   const squeezed = base => / textLength="36" lengthAdjust="spacingAndGlyphs">now /.test(
     dotMatrix({ base, current: base, model: { efforts: [] } }, 'high', true, 'Try', 'now ' + effortMark(base)));

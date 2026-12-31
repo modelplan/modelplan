@@ -63,7 +63,7 @@ private actor B2Client: EngineClient {
         projection["rows"] = rows; projection.removeValue(forKey: "resetEvents"); root["projection"] = projection
         let snapshot = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
         let settings = try await expandedWidgetSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
-        _ = try await settings.update { $0.theme = theme }
+        _ = try await settings.update { $0.theme = theme; $0.te.appearance = theme }
         let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2027-01-01T00:00:00Z"))
         let display = DockDisplayArea(id: "synthetic", frame: .init(x: 0, y: 0, width: 1440, height: 900), visibleFrame: .init(x: 0, y: 80, width: 1440, height: 820))
         var pointer = CGPoint(x: 700, y: 450), elapsed = 0.0
@@ -92,12 +92,13 @@ private actor B2Client: EngineClient {
         return (app, dock, id)
     }
 
-    /// THM-2.4-07: both TE finishes give the real hover card its dark plate and legible ink.
+    /// THM-2.4-07: both TE finishes give the real hover card dark glass and legible ink.
     func testTECardPlateStaysDarkInDayAndNightThemes() async throws {
         for theme in [SettingsTheme.day, .night] {
             let (_, dock, _) = try await openCard(theme: theme, tileHover: true)
             let card = dock.card
             XCTAssertEqual(card.bounds.width, 240)
+            XCTAssertNil(card.cardCornersForChecks)
             let rep = try XCTUnwrap(card.bitmapImageRepForCachingDisplay(in: card.bounds))
             card.cacheDisplay(in: card.bounds, to: rep)
             let plate = try XCTUnwrap(rep.colorAt(x: Int(5 * CGFloat(rep.pixelsWide) / card.bounds.width),
@@ -107,6 +108,14 @@ private actor B2Client: EngineClient {
                 .first { $0.accessibilityIdentifier() == "dock.card.text.name" })
             let ink = try XCTUnwrap(title.textColor?.usingColorSpace(.sRGB))
             XCTAssertGreaterThan(min(ink.redComponent, ink.greenComponent, ink.blueComponent), 0.85, "\(theme)")
+
+            // The same card gains and loses its inner edge as the Deck crosses it.
+            let dark = theme == .night
+            try DesignCapture3051.checkGlass(DesignCapture3051.cardImage(card), dark: dark)
+            card.setTEDeckOverlap(true)
+            try DesignCapture3051.checkGlass(DesignCapture3051.cardImage(card), dark: dark, overlaps: true)
+            card.setTEDeckOverlap(false)
+            try DesignCapture3051.checkGlass(DesignCapture3051.cardImage(card), dark: dark)
         }
     }
 }

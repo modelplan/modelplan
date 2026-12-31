@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import type { WireCockpitData } from '../../generated/wire.js';
+import type { WireCockpitData, WireCockpitPublication } from '../../generated/wire.js';
 import { providerCatalogue } from '../../generated/providers.js';
 import { displayEffort, shortModelName } from '../../shared/runtime/model-display.js';
 import { hasHiddenMembers } from '../members.js';
@@ -106,8 +106,10 @@ export const plottable = (level: Level): level is Level & { ability: number; cos
 export const pointEffort = (key: ModelKey) =>
   displayEffort(key.model.efforts.filter(plottable), key.model.recommended).effort?.effort;
 
-export const unscoredCount = (keys: readonly ModelKey[]) =>
-  keys.filter(key => !key.unused && !key.chartExcluded && !pointEffort(key)).length;
+export const unplottedModels = (keys: readonly ModelKey[]) =>
+  keys.filter(key => !key.unused && !key.chartExcluded && !pointEffort(key));
+
+export const unscoredCount = (keys: readonly ModelKey[]) => unplottedModels(keys).length;
 
 export function comparisonOf(keys: readonly ModelKey[], selectedModelId: string | undefined, showAll: boolean,
   facts: ModelFacts = {}) {
@@ -171,6 +173,8 @@ export function projectModels(data: WireCockpitData | undefined, options: ModelO
 export type ModelsPageModel = ReturnType<typeof projectModels>;
 
 export interface DisplayModel extends ModelKey {
+  readonly earlier?: { asOf: string; effort: string; ability: number };
+  readonly successorID?: string;
   readonly fullName: string;
   readonly shortName: string;
   readonly publicationStatus: 'unlisted' | 'unscored' | 'scored';
@@ -182,21 +186,42 @@ export interface DisplayModel extends ModelKey {
   readonly coverage: 'observed' | 'read' | 'unknown';
 }
 
+// The optional public metadata belongs to the publication, never to the effort ladder.
+type Lineage = { lineageId?: string | null; lineageStatus?: string | null; defaultSelected?: boolean | null };
+type EarlierScore = { asOf: string; efforts: readonly { effort: string; ability: number }[] };
+type PublishedScores = WireCockpitPublication & { formerScores?: Record<string, EarlierScore> };
+
+function successor(model: ModelKey['model'] & Lineage, keys: readonly ModelKey[]) {
+  if (!model.lineageId || !['older', 'retired'].includes(model.lineageStatus ?? '')) return;
+  const matches = keys.filter(key => !key.chartExcluded).map(key => key.model as ModelKey['model'] & Lineage)
+    .filter(candidate => candidate.lineageId === model.lineageId && candidate.lineageStatus === 'current');
+  if (matches.length === 1) return matches[0].id;
+  const preferred = matches.filter(candidate => candidate.defaultSelected);
+  return preferred.length === 1 ? preferred[0].id : undefined;
+}
+
 /** Resolve history coverage before describing any catalogue-only model as unused. */
 export function projectModelChart(data: WireCockpitData | undefined, rows: readonly QuotaRow[], subscription: boolean,
   range: CockpitRange, now: number, models: readonly ModelKey[], waiting: ReadonlySet<string>) {
   const read = historyRead(data, rows);
   const facts = { subscription, read, ...modelUsage(data, rows, subscription, range, now) };
   const peers = models.map(key => key.model.name);
+  const publication: PublishedScores | undefined = data?.details?.publication;
   const keys = unreadUnknown(models, data, rows, waiting).map((key): DisplayModel => {
     const { model } = key;
     const chartEffort = pointEffort(key) ?? null;
     const unknown = !read || key.useUnknown;
+    const scored = model.efforts.some(level => level.ability != null);
+    const earlier = !scored && !key.unlisted && publication?.formerScores?.[model.id];
+    const measured = earlier && earlier.efforts?.length === 1 ? earlier.efforts[0] : undefined;
     return {
       ...key, fullName: model.name, shortName: key.unlisted ? model.name : shortModelName(model.name, peers),
-      publicationStatus: key.unlisted ? 'unlisted' : model.efforts.length ? 'scored' : 'unscored',
+      publicationStatus: key.unlisted ? 'unlisted' : scored ? 'scored' : 'unscored',
+      successorID: scored ? undefined : successor(model, models),
+      earlier: earlier && measured && Number.isFinite(measured.ability) && measured.effort && earlier.asOf ?
+        { asOf: earlier.asOf, effort: measured.effort, ability: measured.ability } : undefined,
       observedEffort: key.current,
-      recommendedEffort: model.efforts.find(level => level.star || level.effort === model.recommended)?.effort ?? null,
+      recommendedEffort: scored ? model.efforts.find(level => level.star || level.effort === model.recommended)?.effort ?? null : null,
       chartEffort, provisional: model.efforts.some(level => level.effort === chartEffort && level.provisional),
       usage: !key.unused ? 'used' : unknown ? 'unknown' : 'unused',
       coverage: !key.unused ? 'observed' : unknown ? 'unknown' : 'read',

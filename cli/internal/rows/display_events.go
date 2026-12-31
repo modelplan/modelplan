@@ -76,10 +76,13 @@ func restoreTime(windows []eventWindow, now time.Time) *time.Time {
 func displayEvents(tool string, account Account, display QuotaDisplay, notices []ResetEvent, now time.Time, until *time.Time) []DisplayEventCandidate {
 	events := []DisplayEventCandidate{}
 	add := func(kind DisplayEventKind, at *time.Time, id string, expires *time.Time, dateOnly bool) {
-		if at == nil || !at.After(now) {
+		if at == nil {
 			return
 		}
 		end := *at
+		if dateOnly && kind == EventAnnounced {
+			end = end.AddDate(0, 0, 1)
+		}
 		for _, limit := range []*time.Time{until, expires} {
 			if limit != nil && limit.Before(end) {
 				end = *limit

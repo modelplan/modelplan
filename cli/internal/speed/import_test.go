@@ -247,7 +247,12 @@ func TestAuditIncompleteWalk(t *testing.T) {
 		}
 		return filepath.WalkDir(root, fn)
 	}
-	f.run(30, both())
+	for attempt := 0; attempt < 2; attempt++ {
+		got := f.run(30, both()).Sources[1]
+		if got.Status != StatusIncomplete || got.Reason != IncompleteListing {
+			t.Errorf("partial listing reported %+v", got)
+		}
+	}
 	if l, _ := LoadImported(f.cache); !l.Coverage["codex"].From.IsZero() {
 		t.Error("partial listing claimed coverage")
 	}
@@ -277,6 +282,11 @@ func TestAuditPartialDayPrune(t *testing.T) {
 	if err := writeImported(f.cache, l); err != nil {
 		t.Fatal(err)
 	}
+	for _, c := range ImportStatus(f.cache).Coverage {
+		if c.Source == "codex" && c.From != row.Day {
+			t.Errorf("partial start = %q, want %s", c.From, row.Day)
+		}
+	}
 	f.run(30, both())
 	l, _ = LoadImported(f.cache)
 	for _, r := range l.Rows {
@@ -305,6 +315,14 @@ func TestAuditOlderPartialDay(t *testing.T) {
 }
 
 func TestAuditMigrationPreservesMissingLog(t *testing.T) {
+	for _, reason := range []string{IncompleteRead, IncompleteMigration} {
+		t.Run(reason, func(t *testing.T) {
+			checkIncompleteMigration(t, reason)
+		})
+	}
+}
+
+func checkIncompleteMigration(t *testing.T, reason string) {
 	f := newFixture(t)
 	path := f.codexLog("rollout-a.jsonl", -1)
 	f.run(30, both())
@@ -315,13 +333,52 @@ func TestAuditMigrationPreservesMissingLog(t *testing.T) {
 	if err := writeImported(f.cache, l); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
+	if reason == IncompleteMigration {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		t.Cleanup(func() { importOpen = os.Open })
+		importOpen = func(p string) (*os.File, error) {
+			if p == path {
+				return nil, fs.ErrPermission
+			}
+			return os.Open(p)
+		}
 	}
-	f.run(30, both())
+	result := f.run(30, both()).Sources[1]
+	if result.Status != StatusIncomplete || result.Reason != reason {
+		t.Fatalf("failed migration: %+v", result)
+	}
 	l, _ = LoadImported(f.cache)
 	if n, _ := total(l, "codex"); n != 1 {
 		t.Fatalf("migration kept %d of one recorded request", n)
+	}
+	if c := l.Coverage["codex"]; c.AccountingVersion != 0 || len(c.Retry) != 0 {
+		t.Error("migration finished without the log")
+	}
+	importOpen = os.Open
+	if reason == IncompleteMigration {
+		f.codexLog("rollout-a.jsonl", -1)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		f.run(30, both())
+		l, _ = LoadImported(f.cache)
+		if n, out := total(l, "codex"); n != 1 || out != 300 {
+			t.Errorf("read %d: %d requests, %d output tokens", attempt+1, n, out)
+		}
+		if c := l.Coverage["codex"]; c.AccountingVersion != importAccounting || !c.Complete {
+			t.Errorf("read %d: migration still open", attempt+1)
+		}
+	}
+}
+
+func TestAuditUnknownImportStart(t *testing.T) {
+	f := newFixture(t)
+	seedPerf(t, f.cache, f.now.AddDate(0, 0, -40))
+	f.run(30, both())
+	if got := ImportStatus(f.cache).Coverage; len(got) != 0 {
+		t.Errorf("empty interval reported coverage %+v", got)
 	}
 }
 

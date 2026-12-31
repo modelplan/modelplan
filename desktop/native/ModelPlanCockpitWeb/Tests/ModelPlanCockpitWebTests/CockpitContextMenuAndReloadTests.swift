@@ -51,19 +51,19 @@ import ModelPlanWire
     XCTAssertFalse(menu.items.contains { $0.title == "Reload" })
   }
 
-  /// D88 Detach / Put back: the item's action is the target's own method. As `perform(_:)` it resolved to NSObject's
-  /// `performSelector:`, so AppKit passed the menu item as the selector (unrecognized selector, CI 11-10).
-  func testAttachmentMenuItemReachesItsTarget() {
-    _ = NSApplication.shared
-    XCTAssertEqual(NSStringFromSelector(CockpitMenuTarget.action), "cockpitAttachmentItemChosen:")
-    let target = CockpitMenuTarget()
-    XCTAssertTrue(target.responds(to: CockpitMenuTarget.action))
-    var fired = 0
-    target.fire = { fired += 1 }
-    let menu = NSMenu(); menu.autoenablesItems = false
-    menu.addItem(withTitle: "Float as window", action: CockpitMenuTarget.action, keyEquivalent: "").target = target
-    menu.performActionForItem(at: 0)
-    XCTAssertEqual(fired, 1)
+  func testContextClickAsksThePageAtTheClickPoint() throws {
+    let view = CockpitWebView(frame: NSRect(x: 0, y: 0, width: 580, height: 528), configuration: WKWebViewConfiguration())
+    var points: [CGPoint] = []
+    view.pageOwnsContextClick = { point, answer in points.append(point); answer(false) }
+    var requests = 0
+    view.menuProvider = { requests += 1; return nil }
+    for point in [CGPoint(x: 10, y: 20), CGPoint(x: 570, y: 510), CGPoint(x: 290, y: 264)] {
+      let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [], timestamp: 0,
+        windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+      view.rightMouseDown(with: event)
+    }
+    XCTAssertEqual(points.map(\.x), [10, 570, 290])
+    XCTAssertEqual(requests, 3)
   }
 
   func testPolicyAllowsOnlyTheFirstMainFrameLoad() {

@@ -6,7 +6,7 @@ import { newsClock, newsMark, renderedMarks } from '../../news-clock.js';
 import { INITIAL_RANGE } from '../../range.js';
 import { buildControls } from './controls.js';
 import { mountHardware, type HardwarePort } from './hardware.js';
-import { act, inputOwner, releaseKey, wireInput, wireKeyPress } from './input.js';
+import { act, closeAlerts, dropAlerts, inputOwner, releaseKey, reportAlerts, wireInput, wireKeyPress } from './input.js';
 import { createPages } from './pages/registry.js';
 import { moveForm, refresh } from './screen.js';
 import { after, createTE, focusElement } from './state.js';
@@ -150,10 +150,18 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
         // A range the tape widened for its preview is not the host's: only a new choice there replaces it (D875).
         // Nor is the 30 days a page of monthly quotas stands on (#2607).
         const chosen = nextRange !== (c.monthRange?.home ?? c.tapeHome ?? c.range);
-        if (nextScope !== c.scope || chosen) {
+        // #4225: a press on a quota opens Quota, whatever page was open last. The press is a new selection that names a
+        // subscription, or Glance's "+N" with the first one it left out; the other opens keep the page.
+        const toQuota = revision !== c.hostScopeRevision && (value.scope !== 'all' || value.glanceOffset !== undefined) &&
+          (c.screenPage !== 0 || c.alerts);
+        if (nextScope !== c.scope || chosen || toQuota) {
           c.navigation = undefined;
           resetDial();
           c.preview = null;
+        }
+        if (toQuota) {
+          c.pages.models.onLeave(); c.screenPage = 0; closeAlerts(c); c.more = false;
+          resetTape(c); c.clearModelComparison?.();
         }
         if (chosen) pickRange(c, nextRange);
         c.scope = nextScope;
@@ -167,6 +175,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
     },
     reopened() {
       c.entryUntil = performance.now() + ENTRY_MS;
+      if (c.alertsLeaving) closeAlerts(c);
       c.refresh();
     },
     // A consent or store barrier: the pressed model came from readings it withdraws. A plain clear, as on a close, keeps it.
@@ -177,6 +186,9 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
       if (!changed) return;
       updateReadingIndicator();
       if (value) {
+        reportAlerts(c);
+        // The Deck is back from a close that did not finish.
+        if (c.alertsLeaving) closeAlerts(c);
         c.refresh();
         moveForm(c, true);
         if (c.appearance?.teSelfTest && !c.selfTestDone && c.root.dataset.reduceMotion !== 'true') {
@@ -220,7 +232,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
       c.scope = 'consent:' + tool;
       c.navigation = undefined;
       resetDial();
-      resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = ''; c.clearModelComparison?.(); c.gap = null;
+      resetTape(c); c.preview = null; c.more = false; closeAlerts(c); c.modelID = ''; c.clearModelComparison?.(); c.gap = null;
       c.refresh();
     },
     tick(now, reason) {
@@ -233,16 +245,16 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
       if (selected && c.detected.some(tool => tool.id === selected) && !tools.some(tool => tool.id === selected && tool.detected)) { c.scope = 'all'; resetDial(); }
       c.detected = tools; c.detectedIdle = idle === true; c.detectedReading = reading === true; c.refresh();
     },
-    clear() {
+    clear(dismissed = false) {
+      if (dismissed) { closeAlerts(c); reportAlerts(c); }
       stopReadingIndicator();
       forgetSeenSubscriptions();
       c.root.dispatchEvent(new CustomEvent('te-keyboard-help', { detail: 'reset' }));
       resetHeldInput();
       c.numbers.clear(); c.noteTimer?.cancel(); c.screenMotion?.cancel(); c.note = null;
-      c.openedAlertIDs = null;
       c.navigation = undefined;
       c.glanceOffset = undefined;
-      c.model = null; c.detected = []; c.detectedIdle = false; c.detectedReading = false; c.page = 0; c.screenPage = 0; c.pages.models.clear(); c.scope = 'all'; c.gap = null; c.preview = null; c.alerts = false; c.more = false; c.modelID = ''; c.clearModelComparison?.();
+      c.model = null; c.detected = []; c.detectedIdle = false; c.detectedReading = false; c.page = 0; c.screenPage = 0; c.pages.models.clear(); c.scope = 'all'; c.gap = null; c.preview = null; dropAlerts(c); c.more = false; c.modelID = ''; c.clearModelComparison?.();
       c.refresh();
     },
     dispose() { stopReadingIndicator(); c.keyClick.dispose(); c.formMotion?.cancel(); c.screenMotion?.cancel(); resetTape(c); c.noteTimer?.cancel(); c.abort.abort(); c.root.replaceChildren(); c.model = null; c.detected = []; },

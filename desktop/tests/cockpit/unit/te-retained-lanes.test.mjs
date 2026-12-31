@@ -173,6 +173,9 @@ test('#3493 an arrival removes only the matching announcement from the strip and
  const event=data.details.resetEvents[0];
  event.schedule={precision:'date',from:at(48*60),through:at(48*60)};
  assert.deepEqual(events().map(x=>[x.row.id,x.dateOnly]),[[rows[1].id,true]]);
+ event.arrivals[0].state='cannot_tell';
+ assert.deepEqual(events().map(x=>x.row.id),rows.map(row=>row.id));
+ assert.deepEqual(deck(data).map(track=>classes(track).includes('announced')),[true,true]);
 });
 
 test('a key refused after an earlier reading, with no last value: the lane says it cannot read, and draws nothing else',()=>{

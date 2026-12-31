@@ -294,7 +294,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
       XCTAssertTrue(window.frame.contains(anchor.frame))
     }
     #endif
-    @MainActor private func shellFixture() throws -> (CockpitConsoleOwner, VerifiedCockpitBundle, CockpitEngineContext, CGRect) {
+    @MainActor func shellFixture() throws -> (CockpitConsoleOwner, VerifiedCockpitBundle, CockpitEngineContext, CGRect) {
         guard ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true", let screen=NSScreen.main,
               screen.visibleFrame.height > 706, screen.visibleFrame.width > 700 else {
             throw XCTSkip("Requires the CI graphical session and a display large enough for the shell")
@@ -428,7 +428,8 @@ final class CommunityCockpitEntryTests:XCTestCase {
             var oldCard: DockCardContent?
             for _ in 0..<300 {
                 if let member = app.composition.accountMembers.members.first(where: { $0.rowID == "codex" }),
-                   let card = try app.composition.dock.cardContent(for: member.id), card.plan.contains("last ") {
+                   let card = try app.composition.dock.cardContent(for: member.id),
+                   card.rows.contains(where: { $0.id == "te.basis" && $0.value.contains("last ") }) {
                     memberID = member.id; oldCard = card; break
                 }
                 try await Task.sleep(for: .milliseconds(50))
@@ -452,10 +453,8 @@ final class CommunityCockpitEntryTests:XCTestCase {
             }
             let openedCard = try hoveredCard()
             let weekly = try XCTUnwrap(before.rows.first { $0.label == "Week" && $0.value == "20%" })
-            XCTAssertEqual(dockCardText("row." + weekly.id + ".value", in: openedCard), "20%")
-            // WP-15 (DOCK-3.8-50, DOCK-3.2-50): the header says the age, no stale badge, and the kept weekly reading
-            // stays (dim after an hour) until its window resets.
-            XCTAssertTrue(before.plan.contains("last "), before.plan)
+            XCTAssertEqual(dockCardText("legend.quota", in: openedCard), "quota left 20%")
+            XCTAssertTrue(dockCardText("te.basis", in: openedCard)?.contains("last ") == true)
             XCTAssertEqual(before.sourceAndAge, "")
             XCTAssertEqual(before.stateLabel, "")
             XCTAssertTrue(before.rows.contains { $0.id == weekly.id && $0.value == "20%" && $0.tone == .unknown }, "the retained card keeps its dim weekly reading")
@@ -466,7 +465,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
             try file.close()
             var recovered: DockCardContent?
             for _ in 0..<300 {
-                if let card = try app.composition.dock.cardContent(for: id), card.stateLabel.isEmpty,
+                if let card = try app.composition.dock.cardContent(for: id), !card.teDimmed,
                    card.rows.contains(where: { $0.id == weekly.id && $0.value == "70%" && $0.tone != .unknown }) {
                     recovered = card; break
                 }
@@ -474,7 +473,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
             }
             let after = try XCTUnwrap(recovered, "new local observation did not automatically recover the card")
             XCTAssertEqual(after.sourceAndAge, "Updated just now")
-            XCTAssertEqual(dockCardText("row." + weekly.id + ".value", in: try hoveredCard()), "70%")
+            XCTAssertEqual(dockCardText("legend.quota", in: try hoveredCard()), "quota left 70%")
             let observed = try XCTUnwrap(app.composition.presentedContent.snapshot.presentationRows[id]?.originalObservedAt)
             XCTAssertLessThan(abs(observed.timeIntervalSince(updatedAt)), 2)
             // R-01: two more real local observations show 4% then 3% on the
@@ -487,7 +486,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
                 try writer.close()
                 var current: DockCardContent?
                 for _ in 0..<300 {
-                    if let card = try app.composition.dock.cardContent(for: id), card.stateLabel.isEmpty,
+                    if let card = try app.composition.dock.cardContent(for: id), !card.teDimmed,
                        card.rows.contains(where: { $0.id == weekly.id && $0.value == expected }) {
                         current = card; break
                     }
@@ -495,7 +494,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
                 }
                 let card = try XCTUnwrap(current, "subscribed card did not deliver \(expected)")
                 XCTAssertEqual(card.sourceAndAge, "Updated just now")
-                XCTAssertEqual(dockCardText("row." + weekly.id + ".value", in: try hoveredCard()), expected)
+                XCTAssertEqual(dockCardText("legend.quota", in: try hoveredCard()), "quota left " + expected)
                 let actual = try XCTUnwrap(app.composition.presentedContent.snapshot.presentationRows[id]?.originalObservedAt)
                 XCTAssertLessThan(abs(actual.timeIntervalSince(nextAt)), 2)
             }
@@ -613,9 +612,8 @@ final class CommunityCockpitEntryTests:XCTestCase {
         XCTAssertTrue(status.items[statusIndex].isEnabled)
         status.performActionForItem(at:statusIndex)
         let dock=app.composition.dock.menu()
-        let dockIndex=try XCTUnwrap(dock.items.firstIndex { $0.title == "Open Deck" })
-        XCTAssertTrue(dock.items[dockIndex].isEnabled)
-        dock.performActionForItem(at:dockIndex)
+        XCTAssertFalse(dock.items.contains { $0.title == "Open Deck" })
+        status.performActionForItem(at:statusIndex)
         XCTAssertEqual(surface.shows,2);XCTAssertEqual(constructions,1);XCTAssertEqual(clients,1)
         await app.composition.stop()
     }
@@ -637,7 +635,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
                 makeClient:{_,_ in RouteClient()},makeConsole:{_ in constructed += 1; return surface},activateSettings:{})
             await entry.prepare(); entry.composition.dock.setPresentationAllowed(true); entry.renderMenu()
             let status=try XCTUnwrap(entry.liveStatusMenu)
-            let item=try XCTUnwrap(status.items.first { $0.title == (enabled ? "Open Deck" : "Coming soon") }, mode)
+            let item=try XCTUnwrap(status.items.first { $0.title == "Open Deck" }, mode)
             XCTAssertEqual(item.isEnabled,enabled,mode)
             entry.perform(NSSelectorFromString("showConsoleMenu"))
             entry.composition.dock.perform(NSSelectorFromString("openConsole"))
@@ -674,7 +672,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
             XCTAssertEqual(entry.cockpitEntryEnabled,enabled,channel)
             await entry.prepare(); entry.composition.dock.setPresentationAllowed(true); entry.renderMenu()
             let status=try XCTUnwrap(entry.liveStatusMenu)
-            let item=try XCTUnwrap(status.items.first { $0.title == (enabled ? "Open Deck" : "Coming soon") }, channel)
+            let item=try XCTUnwrap(status.items.first { $0.title == "Open Deck" }, channel)
             XCTAssertEqual(item.isEnabled,enabled,channel)
             entry.perform(NSSelectorFromString("showConsoleMenu"))
             entry.composition.dock.perform(NSSelectorFromString("openConsole"))
@@ -694,12 +692,10 @@ final class CommunityCockpitEntryTests:XCTestCase {
             await app.prepare(); app.composition.dock.setPresentationAllowed(true)
             app.renderMenu()
             let status=try XCTUnwrap(app.liveStatusMenu)
-            let statusItem=try XCTUnwrap(status.items.first { $0.title == (enabled ? "Open Deck" : "Coming soon") })
+            let statusItem=try XCTUnwrap(status.items.first { $0.title == "Open Deck" })
             XCTAssertEqual(statusItem.isEnabled,enabled)
             let menu=app.composition.dock.menu()
-            // The widget menu lists the cockpit only when its entry is on (owner HIG decision 11-06).
-            if enabled { XCTAssertTrue(try XCTUnwrap(menu.items.first { $0.title == "Open Deck" }).isEnabled) }
-            else { XCTAssertFalse(menu.items.contains { $0.title == "Coming soon" || $0.title == "Open Deck" }) }
+            XCTAssertFalse(menu.items.contains { $0.title == "Coming soon" || $0.title == "Open Deck" })
             app.composition.dock.perform(NSSelectorFromString("openConsole"))
             app.perform(NSSelectorFromString("showConsoleMenu"))
             XCTAssertEqual(constructed,enabled ? 1 : 0)
@@ -708,13 +704,13 @@ final class CommunityCockpitEntryTests:XCTestCase {
                 let editor = app.settingsHost.application.editor
                 _ = try await editor.commit(SettingsB21Edit.language(.chinese))
                 app.renderMenu()
-                let chinese = try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == "即将推出" })
+                let chinese = try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == "打开完整面板" })
                 XCTAssertFalse(chinese.isEnabled)
                 let chineseDock = app.composition.dock.menu()
                 XCTAssertFalse(chineseDock.items.contains { $0.title == "即将推出" })
                 app.composition.dock.pauseForLifecycle()
                 let paused = app.composition.dock.menu()
-                XCTAssertTrue(paused.items.contains { $0.title == "退出 ModelPlan" })
+                XCTAssertTrue(paused.items.contains { $0.title == "隐藏额度条" && !$0.isEnabled })
                 XCTAssertTrue(paused.items.contains { $0.title == "自动收起" && !$0.isEnabled })
                 XCTAssertTrue(paused.items.contains { $0.title == "设置…" && !$0.isEnabled })
             }

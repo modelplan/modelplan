@@ -13,7 +13,7 @@ import {calendarFromCockpit,cardFacts,resetDate} from './calendar-data.js';
 import {currentWindow} from './prototype-data-adapter.js';
 import {newsClock,newsMark,pendingRetired} from './news-clock.js';
 import {addDays,startOfDay} from './calendar-time.js';
-import {arrivalTime,matchesReset,withoutConfirmedAnnouncements} from './reset-events.js';
+import {arrivalTime,matchesReset,memberArrival,withoutConfirmedAnnouncements} from './reset-events.js';
 import {accountLabel} from './account-line.js';
 import {stateOf} from './reset-evidence.js';
 import {undated,type ResetStage,type AccountNote} from './reset-lifecycle.js';
@@ -95,7 +95,7 @@ export function calendarModel(data:WireCockpitData,now:number,horizon=31):CalMod
  for(const e of withoutConfirmedAnnouncements(data.details?.resetEvents??[])){
   const published=ms(e.publishedAt),expires=ms(e.expiresAt);if(published===null||expires===null||expires<=now||pendingRetired(e,now))continue;
   const targets=[...members.entries()].filter(([,m])=>matchesReset(e,m)).map(([sub,m])=>({
-   sub,state:stateOf(data,m,e,now),arrival:arrivalTime(e,m)
+   sub,state:stateOf(data,m,e,now),arrival:arrivalTime(e,m),answer:memberArrival(e,m)
   })).filter(x=>x.state.stage!=='expired');
   const first=targets[0];if(!first)continue;
   const from=e.schedule?ms(e.schedule.from):null,through=e.schedule?ms(e.schedule.through):null;
@@ -109,8 +109,8 @@ export function calendarModel(data:WireCockpitData,now:number,horizon=31):CalMod
   const last=through!==null&&through>at&&startOfDay(through)>startOfDay(at)&&(!date||date.range)?through:null;
   const sharedNews=targets.filter(x=>credit||x.state.stage!=='observed').length>1;
   // Keep one public announcement when no account answer distinguishes its recipients.
-  const shared=!credit&&(!e.arrivals?.length||first.state.stage==='observed')&&
-   targets.every(x=>x.state.note===first.state.note&&x.arrival===first.arrival);
+  const shared=!credit&&(e.status==='announced'||!e.arrivals?.length||first.state.stage==='observed')&&
+   targets.every(x=>x.answer===first.answer&&x.state.note===first.state.note&&x.arrival===first.arrival);
   for(const {sub,state,arrival} of shared?[first]:targets){
    const owner=shared?{also:targets.slice(1).map(x=>x.sub)}:targets.length>1?
     {who:{en:accountName(sub,'en'),zh:accountName(sub,'zh-CN')}}:{};

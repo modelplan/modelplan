@@ -34,5 +34,5 @@ export function fitHistoryNotices(root: HTMLElement) {
 /** "Allow local history in Settings" with the key that goes there; other notices stay plain sentences. */
 export function historySettingsOffer(notice: string | undefined, locale: keyof typeof teUsageWords, attributes = ''): string {
   if (notice !== teUsageWords[locale].historyConsent) return '';
-  return `<div class="te-focused-consent"${attributes}><p class="te-muted">${notice}</p><button type="button" class="te-outline" data-act="subscriptions">${teCommonWords[locale].subscriptions}</button></div>`;
+  return `<div class="te-focused-consent"${attributes}><p class="te-muted">${notice}</p><button type="button" class="te-outline" data-glass-stop data-act="subscriptions">${teCommonWords[locale].subscriptions}</button></div>`;
 }

@@ -8,6 +8,7 @@ import XCTest
 @MainActor final class TEGlanceNativeContentTests: XCTestCase {
     private var routed: [TEEntry] = []
     private var surface = WireOfflineSurfaces.loading.glance
+    private var countsUsed = false
     private var unread: [String] = []
     private var acknowledged: [[String]] = []
     private var wanted: [Bool] = []
@@ -37,12 +38,14 @@ import XCTest
         return try XCTUnwrap(JSONDecoder().decode(Fixture.self, from: data).scenes.first { $0.name == name }, name).surfaces.glance
     }
 
-    private func content(chinese: Bool = false) -> TEGlanceNativeContent {
+    private func content(chinese: Bool = false, onAlerts: @escaping (Bool) -> Void = { _ in }) -> TEGlanceNativeContent {
         let content = TEGlanceNativeContent(environment: .init(
-            surface: { [unowned self] in surface },
+            display: { [unowned self] in (surface, countsUsed) },
             want: { [unowned self] in wanted.append($0 != nil) },
-            alerts: { [unowned self] _, _, chinese in
-                TEGlanceAlerts(rows: unread.map { .init(id: $0, memberID: $0, name: $0, message: "", time: "") }, ids: unread, update: nil, chinese: chinese)
+            alerts: { [unowned self] _, _, chinese, used in
+                onAlerts(used)
+                return TEGlanceAlerts(rows: unread.map { .init(id: $0, memberID: $0, name: $0, message: "", time: "") },
+                                      ids: unread, update: nil, chinese: chinese)
             },
             acknowledge: { [unowned self] ids, _ in acknowledged.append(ids) },
             chinese: { chinese }, dark: { false }, zaiMarkEnabled: true, now: { Date(timeIntervalSince1970: 1_797_000_000) },
@@ -93,7 +96,7 @@ import XCTest
     private let secondRow = CGPoint(x: 100, y: 52 + 40 + 48 + 20)
     private let alertsKey = CGPoint(x: 230, y: 32), panelKey = CGPoint(x: 318, y: 32)
 
-    func testFullPanelShowsItsPlaceOnlyWhilePressedAndSlidingOffCancels() throws {
+    func testFullPanelOpensOnReleaseAndSlidingOffCancels() throws {
         let content = content()
         let (_, panel) = try open(content)
         var presses: [Bool] = []
@@ -105,7 +108,8 @@ import XCTest
         XCTAssertTrue(routed.isEmpty)
         panel.sendEvent(try mouse(.leftMouseDragged, secondRow, panel))
         XCTAssertEqual(presses, [true, false])
-        panel.sendEvent(try mouse(.leftMouseUp, secondRow, panel))
+        panel.sendEvent(try mouse(.leftMouseDragged, panelKey, panel))
+        panel.sendEvent(try mouse(.leftMouseUp, panelKey, panel))
         XCTAssertTrue(routed.isEmpty)
         try click(panelKey, panel)
         XCTAssertEqual(routed, [.glanceToDeck])
@@ -129,6 +133,23 @@ import XCTest
         }
         try click(panelKey, panel)
         XCTAssertEqual(routed.last, .glanceToDeck)
+    }
+
+    func testOpenAlertsFollowTheAcceptedDisplayOnRefresh() throws {
+        var alertModes: [Bool] = []
+        let content = content(onAlerts: { alertModes.append($0) })
+        content.willShow(offersDeck: false) {}
+        defer { content.didHide() }
+        content.perform(.toggleAlerts)
+        let view = try XCTUnwrap(content.view as? TEGlanceFaceView)
+        XCTAssertNotNil(view.face?.alerts)
+        XCTAssertEqual(alertModes.last, false)
+        surface = try Self.scene("counted_used")
+        countsUsed = true
+        content.refresh()
+        XCTAssertEqual(view.face?.countsUsed, true)
+        XCTAssertNotNil(view.face?.alerts)
+        XCTAssertEqual(alertModes.last, true)
     }
 
     func testAnAlertArrivingInAnEmptyOpenListStaysUnread() throws {

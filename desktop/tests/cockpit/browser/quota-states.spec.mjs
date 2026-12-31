@@ -333,6 +333,26 @@ const STATES = {
       await d.press('retry', 'refreshMember');
     }),
   ],
+  // The coordinator's table change travels separately in #4212.
+  ...ROW.has('failed-reading-app-update') && {
+    'failed-reading-app-update': [
+      check('one recovery button and no question mark', async d => {
+        const id = 'failed-reading-app-update';
+        const kept = sub('kiro', { name: 'Kiro', ref: '0000000000000036', failure: 'schema_changed',
+          state: 'stale', reason: 'stale_reading', observed: SEEN_0920 });
+        const what = opened(kept);
+        what.data.projection.rows[0].accounts[0].lastFailure.action = 'update_cli';
+        await d.open(what);
+        await d.says(words(id, d.locale)[0].split(' · ')[0], LINE);
+        await d.count('.te-badge, .te-warning, .te-lower .te-muted', 0);
+        for (const teCanUpdate of [false, true]) {
+          await d.receive('appearance', { ...d.settings, teCanUpdate });
+          const label = keys(id, d.locale)[teCanUpdate ? 0 : 1].replace('without an updater ', '');
+          expect(await d.labels()).toEqual([label]);
+        }
+      }),
+    ],
+  },
   'failed-no-valid-reading-must-act': [
     check('"?", and no numbers, bars or times', async d => {
       await d.open(opened(expired('login_expired')));
@@ -1029,7 +1049,10 @@ for (const locale of LOCALES) test(`rule: every key on the screen leads somewher
       await expect.poll(async () => (await d.sent()).length > posted || await d.glass() !== before,
         { message: `${act} does something (scene ${which}, key ${index})` }).toBe(true);
       for (const action of await d.sent()) expect(HOST_ACTIONS).toContain(action);
-      if (await page.locator(TITLE).count()) await expect(page.locator(TITLE)).toHaveText(pages);
+      const title = page.locator(TITLE);
+      // #4237: a chosen moment's title gives up "Quota" for room, never the name or the time; its hover title has all three.
+      if (await title.count()) await (await title.getAttribute('data-forms') ?
+        expect(title).toHaveAttribute('title', pages) : expect(title).toHaveText(pages));
     }
   }
 });
