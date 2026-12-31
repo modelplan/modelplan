@@ -942,10 +942,6 @@ export const displayMessages = {
     "en": "No quota to show yet",
     "zh": "还没有可显示的额度"
   },
-  "summary.readersOff": {
-    "en": "Reading is off",
-    "zh": "读取已关闭"
-  },
   "summary.reading": {
     "en": "Reading {tools}…",
     "zh": "正在读取 {tools}…"
@@ -954,7 +950,7 @@ export const displayMessages = {
     "en": "Readings and actions are available",
     "zh": "读数或操作可用"
   }
-} as const satisfies Record<WireDisplayMessage["key"], WireText>;
+} as const satisfies Partial<Record<WireDisplayMessage["key"], WireText>>;
 
 export const definitions: Readonly<Record<string, Schema>> = {
   "Account": {

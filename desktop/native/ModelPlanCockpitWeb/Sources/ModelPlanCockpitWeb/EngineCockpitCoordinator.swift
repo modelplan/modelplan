@@ -198,8 +198,8 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     didSet { if seenIDs != oldValue, let seenIDs { page?.setSeen(seenIDs) } }
   }
   /// The engine’s accepted rows summary for the Deck when tool readers are off.
-  public var readersOffText: [String: String]? {
-    didSet { if readersOffText != oldValue { page?.setReadersOffText(readersOffText) } }
+  public var readersOff = false {
+    didSet { if readersOff != oldValue { page?.setReadersOff(readersOff) } }
   }
   /// b8-owner-55 (D549): the engine's detection list for the empty state; handed to every page and re-sent when it changes.
   /// Nil (no consent facts yet) sends nothing.
@@ -606,7 +606,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   private func makeWiredPage(_ context: CockpitEngineContext) throws -> any CockpitPageSurface {
     let newPage = try makePage(context)
     newPage.setNews(newsItems)
-    newPage.setReadersOffText(readersOffText)
+    newPage.setReadersOff(readersOff)
     if let seenIDs { newPage.setSeen(seenIDs) }
     else if lastAppearance?.skin.usesTE == true { newPage.setSeen([]) }
     if let detectedTools { newPage.setDetected(detectedTools); newPage.setDetectedIdle(detectedIdle) }
