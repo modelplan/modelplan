@@ -168,13 +168,44 @@ class AcceptanceSeedTests(unittest.TestCase):
                                      [account["name"] for index, account in enumerate(expected)
                                       if index != case.get("hiddenIndex")])
 
-    def engine_projection(self, cli, env):
+    @needs_go
+    def test_the_walked_homes_agree_with_the_reminder_limit(self):
+        """#4347: j-alert-open waits for an unread reminder, so each home that walks it must give one under the engine's own
+        limit (projectUnread in cli/internal/appserver/unread.go)."""
+        # Each reading of the home's verified account, in percent left, and whether the engine calls it critical.
+        readings = {
+            "synthetic": {63: False, 41: False, 20: True},  # 41 stays in the Deck's list, read (#4206)
+            "dogfood": {15: True, 59: False},
+        }
+        steps = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
+        self.assertEqual({path.stem for path in PROFILES.glob("*.json") if "j-alert-open" in
+                          [step["id"] for step in d.select_steps(steps, profile(path.stem), "en")]}, set(readings))
+        with tempfile.TemporaryDirectory() as directory:
+            cli = Path(directory) / "modelplan"
+            subprocess.run(["go", "build", "-buildvcs=false", "-o", str(cli), "./cmd/modelplan"],
+                           cwd=ROOT.parents[3] / "cli", check=True, timeout=300)
+            for name, expected in readings.items():
+                with self.subTest(profile=name):
+                    home = Path(directory) / name
+                    home.mkdir()
+                    env = w.seed_profile(w.Host(None), cli, home, profile(name), datetime.datetime.now(datetime.timezone.utc))
+                    env["XDG_CACHE_HOME"] = str(home / "Library/Caches")  # Linux finds the macOS cache layout here
+                    projection = self.engine_projection(cli, env, "unreadRecordsV1")
+                    critical = {(record["source"], record["subscriptionRef"], record["windowId"])
+                                for record in projection["unread"]["records"] if record["severity"] == "critical"}
+                    self.assertEqual({window["remainingPercent"]:
+                                          (row["id"], account["subscriptionRef"], window["id"]) in critical
+                                      for row in projection["rows"] if "dock" in row["surfaces"]
+                                      for account in row["accounts"] if account.get("subscriptionRef")
+                                      for window in account["windows"] if window["current"]}, expected)
+
+    def engine_projection(self, cli, env, *capabilities):
         with subprocess.Popen([str(cli), "app-server", "--offline"], env=env,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) as server:
             try:
                 requests = [
                     ("initialize", {"sessionId": "acceptance-order", "protocolVersion": "1.0",
-                                    "appVersion": "test", "capabilities": ["rows"]}),
+                                    "appVersion": "test", "capabilities": ["rows", *capabilities]}),
                     ("rows/subscribe", {}),
                 ]
                 for index, (method, params) in enumerate(requests, 1):
@@ -447,13 +478,14 @@ class Seed(unittest.TestCase):
 
     @needs_go
     def test_used_profiles_write_the_old_seed_homes(self):
-        # Captured from seed_profile at 71ee8d488 with this clock and consent response.
+        # Captured from seed_profile at 71ee8d488 with this clock and consent response; synthetic and keychain have since
+        # gained one Codex window (#4347).
         # Compare the entire tree, ignoring JSON serialization and the temporary HOME.
         now = datetime.datetime(2026, 11, 27, 9, tzinfo=datetime.timezone.utc)
         expected = {
-            "synthetic": "fae5ef19c47e22e1043d295f76a08adb7f061fba0f6215a583cd351ab600ab75",
+            "synthetic": "788b2868c1d33e37989e43e4b474e48c6cdd9b0d233d079421783086e1cd9c5a",
             "dogfood": "c1d769998b04ad084a30fc4029e89f363a23db0dd32dc190161f303a9b550bdf",
-            "keychain": "bc782f734a02e935986591f1b73a82076ff84b332b33fa1420c779ce2ece9c2f",
+            "keychain": "aa6f8c8a987a3d756885bde8ed6624c5cc111c1c29fd691a733c82082e6471b2",
         }
         for name, digest in expected.items():
             with self.subTest(profile=name):
