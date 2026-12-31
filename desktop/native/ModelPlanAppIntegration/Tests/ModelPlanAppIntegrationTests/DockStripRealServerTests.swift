@@ -83,7 +83,7 @@ import ModelPlanSettings
             bundleURL: root.appendingPathComponent("Synthetic.app"),
             dockEnvironment: { .init(displays: [display], layouts: [], primaryDisplayID: display.id, pointer: pointer) },
             activateSettings: {})
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.prepare()
         XCTAssertNil(app.loginServiceAdapter)
         XCTAssertNil(app.notificationAuthorizationService)

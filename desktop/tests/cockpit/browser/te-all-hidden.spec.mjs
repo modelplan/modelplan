@@ -78,97 +78,54 @@ for (const [locale, title] of Object.entries(MIXED)) {
   });
 }
 
-for (const [locale, title] of Object.entries(COPY)) {
-  test(`all hidden (${locale}): the Subscriptions panel shows Restore without opening or scrolling anything`, async ({ page }) => {
-    await page.setViewportSize({ width: 536, height: 448 });
-    await page.addInitScript(() => {
-      window.sent = [];
-      window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
-    });
-    await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
-    await page.waitForFunction(() => !!window.modelPlanTEPanel);
-    const snapshot = {
-      version: 1, locale, theme: 'day', reduceMotion: false, appearance: 'system', motion: 'system', contrast: false,
-      channel: 'stable', canUpdate: true, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3',
-      subscriptionTools: [{ id: 'codex', name: 'Codex', plan: 'Pro', status: 'reading', attached: true, dismissed: true,
-        routes: ['local'], location: '', last: '', actions: ['restore'] }],
-    };
-    expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value), snapshot)).toBe(true);
-    await expect(page.getByRole('heading', { name: title, exact: true })).toBeInViewport();
-    const restore = page.getByRole('checkbox', { checked: false });
-    await expect(restore).toBeInViewport({ ratio: 1 });
-    await restore.click();
-    expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'codex', value: 'restore' });
-  });
-}
-
-// #2693: from the window's own Hide. The host records the row's dismissal key (a member key, or the tool id of an entry
+// #2693: from a Hide in Settings. The host records the row's dismissal key (a member key, or the tool id of an entry
 // with no account; SettingsWindowHostTests covers that half) and sends it to the page in the hidden list.
 const ROWS = '.te-quota-home-row';
 
 for (const [locale, title] of Object.entries(COPY)) {
-  test(`Hide in the window (${locale}) reaches the page, and Restore brings the subscription back`, async ({ page, context }) => {
+  test(`a hidden list from the host (${locale}) takes subscriptions off the page and brings them back`, async ({ page }) => {
     await page.setViewportSize({ width: 580, height: 528 });
     await page.clock.setFixedTime(new Date('2026-11-04T12:00:00Z'));
-    const window_ = await context.newPage();
-    await window_.setViewportSize({ width: 536, height: 448 });
-    for (const [target, handler] of [[page, 'cockpit'], [window_, 'tePanel']]) await target.addInitScript(name => {
+    await page.addInitScript(() => {
       window.sent = [];
-      window.webkit = { messageHandlers: { [name]: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
-    }, handler);
+      window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+    });
     await page.goto('/?skin=te&pageId=' + pageId);
-    await window_.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
-    await window_.waitForFunction(() => !!window.modelPlanTEPanel);
 
     const data = sample();
     const codex = data.projection.rows[0], ref = data.subscriptions[0].subscriptionRef;
-    // Codex has a reading; Claude Code failed before any account, so the window can name it only by its tool.
+    // Codex has a reading; Claude Code failed before any account, so the host can name it only by its tool.
     data.projection.rows = [codex, { ...structuredClone(codex), id: 'claude', name: { en: 'Claude Code', zh: 'Claude Code' },
       state: 'failed', surfaces: ['menu', 'settings'], accounts: [] }];
     const hidden = new Set();
-    const panelState = () => ({
-      version: 1, locale, theme: 'day', reduceMotion: true, appearance: 'system', motion: 'system', contrast: false,
-      channel: 'stable', canUpdate: false, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3',
-      subscriptionTools: [[ref, 'codex', 'Codex'], ['claude', 'claude', 'Claude Code']].map(([id, tool, name]) => ({
-        id, tool, name, plan: '', status: 'failed', attached: true, dismissed: hidden.has(id), routes: ['local'],
-        location: '', last: '', actions: [hidden.has(id) ? 'restore' : 'dismiss'] })),
-    });
     const send = commands();
     const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
-    const show = () => window_.evaluate(value => window.modelPlanTEPanel.receive(value), panelState());
-    /** Presses the window's own key, then does the host's half for what the window asked. */
-    const press = async (name, action) => {
-      const row = window_.locator('.te-sub-manage-row', { hasText: name });
-      await row.locator(`[role=checkbox][data-sub-action=${action}]`).press('Enter');
-      const sent = await window_.evaluate(() => window.sent.at(-1));
-      expect(sent).toEqual({ action: 'manage', key: name === 'Codex' ? ref : 'claude', value: action });
-      if (action === 'dismiss') hidden.add(sent.key); else hidden.delete(sent.key);
+    /** What the host sends after Hide or Restore in Settings. */
+    const change = async (key, hide) => {
+      if (hide) hidden.add(key); else hidden.delete(key);
       expect(await receive('appearance', { ...appearance, locale, ...(hidden.size ? { hiddenMembers: [...hidden].sort() } : {}) })).toBe(true);
-      expect(await show()).toBe(true);
     };
 
     expect(await receive('load', { appearance: { ...appearance, locale }, shell })).toBe(true);
     expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
     expect(await receive('seen', { ids: [ref] })).toBe(true);
     expect(await receive('display', { data })).toBe(true);
-    expect(await show()).toBe(true);
     const columns = page.locator(ROWS), all = page.locator('[data-role=te-all-hidden]'), some = page.locator('[data-role=te-some-hidden]');
     await expect(columns).toHaveCount(1);
 
-    await press('Codex', 'dismiss');
+    await change(ref, true);
     await expect(columns).toHaveCount(0);
     await expect(some).toBeVisible();
-    await press('Claude Code', 'dismiss');
+    await change('claude', true);
     await expect(all).toHaveText(title);
-    await expect(window_.getByRole('heading', { name: title, exact: true })).toBeVisible();
     await page.locator('[data-act=page3]').first().click();
     await expect(all).toHaveText(title);
     await page.locator('[data-act=page0]').first().click();
 
-    await press('Claude Code', 'restore');
+    await change('claude', false);
     await expect(all).toHaveCount(0);
     await expect(some).toBeVisible();
-    await press('Codex', 'restore');
+    await change(ref, false);
     await expect(columns).toHaveCount(1);
     await expect(some).toHaveCount(0);
   });

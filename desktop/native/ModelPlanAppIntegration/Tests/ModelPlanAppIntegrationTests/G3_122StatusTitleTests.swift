@@ -75,7 +75,7 @@ import ModelPlanWire
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: fixture) }, activateSettings: {})
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.menuDisplay(.tightest))
         var recheckArmed = 0
@@ -128,7 +128,7 @@ import ModelPlanWire
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: fixture) }, activateSettings: {})
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         app.renderMenu()
         let menu = try XCTUnwrap(app.liveStatusMenu)
@@ -159,7 +159,7 @@ import ModelPlanWire
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: fixture) }, activateSettings: {})
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.menuDisplay(.tightest))
         var armed: [(seconds: TimeInterval, fire: @MainActor () -> Void)] = [], cancelled = 0

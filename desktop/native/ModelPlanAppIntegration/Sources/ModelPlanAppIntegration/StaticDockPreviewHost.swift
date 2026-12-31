@@ -2689,8 +2689,8 @@ struct DockHelpInteraction: Equatable {
                 ?? topology(of: sampleEnvironment()).display(edge.presentation?.placement?.displayID)?.backingScale
                 ?? geometry.sliverScale
             try sliver.apply(image: geometry.sliverImage, logicalSize: size, scale: min(nativeScale, geometry.sliverScale),
-                             accessibilityLabel: sliver.teStrip?.spokenLabel(chinese: preferences.language != .english)
-                                 ?? EngineRowsText.showQuotaWidget.value(preferences.language), quotaReadings: quotaReadingsForSliver())
+                             accessibilityLabel: EngineRowsText.showQuotaWidget.value(preferences.language),
+                             quotaReadings: quotaReadingsForSliver(), teChinese: preferences.language != .english)
             sliverPrepared = true; preparedSliverGeometrySize = sliverLogicalSize
             return sliver
         } catch { sliverPrepared = false; preparedSliverGeometrySize = nil; throw error }

@@ -1246,6 +1246,28 @@ func TestRunningLampEnds(t *testing.T) {
 	}
 }
 
+// D905: recent activity alone cannot light the Glance lamp on a kept reading.
+func TestGlanceHidesRunningLampOnOldAndFailedReadings(t *testing.T) {
+	old, failed := codexOK, codexOK
+	old.age = 45 * time.Minute
+	failed.failed = string(rows.CodeLoginExpired)
+	for name, input := range map[string]sub{"old": old, "failed": failed} {
+		t.Run(name, func(t *testing.T) {
+			p := project(input)
+			if len(p.Rows[0].Accounts[0].Activity) == 0 {
+				t.Fatal("expected recent activity on the account")
+			}
+			row := at(p, now).Glance.Rows[0]
+			if row.Bar == nil || row.Emphasis != wire.SurfaceEmphasisNone {
+				t.Fatalf("expected kept numbers: %+v", row)
+			}
+			if row.RunningUntil != nil {
+				t.Errorf("Glance lamp lit until %v", row.RunningUntil)
+			}
+		})
+	}
+}
+
 func TestPeakMarksTheHoursOfTheProvider(t *testing.T) {
 	peak := func(in *Input) {
 		in.Peaks = []wire.CockpitPeak{{RowID: "zai", StartsAt: now.Add(time.Hour), EndsAt: ptr(now.Add(2 * time.Hour))}}
