@@ -709,7 +709,6 @@
 - 放不下时：No visible text.
 - 出处：design v5
 - 引擎场景：normal
-- 代码与设计不同处：main strip is not focusable as a key (keyboard rules unused, #2848). [differs: native]
 
 ## 59. strip-run-out
 
