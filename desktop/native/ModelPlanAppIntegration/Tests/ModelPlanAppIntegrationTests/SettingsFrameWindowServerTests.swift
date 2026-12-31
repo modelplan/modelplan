@@ -701,7 +701,14 @@ extension SettingsFrameWindowServerTests {
                 (view is TEWindowValueText && view.accessibilityLabel() == size) || view.subviews.contains(where: shows)
             }
             try await wait("the size arrives") { shows(frame.bodyView) }
-            try await Task.sleep(for: .milliseconds(300))
+            try await wait("the window fits the privacy page after the size arrives") {
+                frame.layoutSubtreeIfNeeded()
+                guard let page = frame.bodyView.subviews.first as? TESettingsPage else { return false }
+                let window = preview.hostWindow
+                let height = max(window.contentMinSize.height, page.contentHeight)
+                return abs(frame.bounds.height - height) <= 0.5 &&
+                    abs(window.contentRect(forFrameRect: window.frame).height - frame.bounds.height) <= 0.5
+            }
             frame.layoutSubtreeIfNeeded()
             let page = try XCTUnwrap(frame.bodyView.subviews.first as? TESettingsPage)
             let context = "\(language.rawValue) \(bytes)"
