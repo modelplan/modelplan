@@ -235,6 +235,8 @@ export const MAC_READS = Object.freeze([
   "desktop/tests/shared/states/movements.json",
   "desktop/tests/shared/states/quota.json",
   "desktop/tests/shared/states/widget.json",
+  "desktop/tests/shared/surface-figures.generated.json",
+  "desktop/tests/shared/surface-figures.json",
 ]);
 export const macAffected = (path) => MAC_READS.includes(path) || !distributionTest(path) && !MAC_UNAFFECTED.some((re) => re.test(path));
 // A PR that changes (or renames away) such a file cannot merge without a mac-compile success status at its head.
