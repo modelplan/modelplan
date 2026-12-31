@@ -550,6 +550,7 @@ struct WidgetTableRow: Decodable {
             ("all-windows", .table("card-all-windows")),
             ("run-out", .table("card-run-out")),
             ("used-up", .table("card-used-up")),
+            ("counted-used-up", .engine("card_counted_used_up")),
             ("used-up-unknown", .table("card-used-up-unknown")),
             ("old", .table("card-old")),
             // These three combinations have no state row of their own.
@@ -585,6 +586,7 @@ struct WidgetTableRow: Decodable {
         _ = try await settings.update { p in
             p.showDock = true; p.dockEdge = .right; p.size = size; p.language = language
             p.te.appearance = appearance; p.showPercentages = true
+            if scene.name == "counted-used-up" { p.percentageMode = .used }
             for _ in 0..<16 { p.onboarding.next() }
         }
         // Put the kept wallet's 80-minute-old observation at 01:17 local time. The lost sign-in last succeeded three
@@ -1353,6 +1355,8 @@ struct WidgetTableRow: Decodable {
             let id: String
             if case .table(let row) = scene.rows {
                 id = row
+            } else if scene.name == "counted-used-up" {
+                id = "card-used-up"
             } else if scene.name == "reset-on-account" {
                 id = "card-reset-on-account"
             } else {

@@ -152,5 +152,6 @@ func tableScenes() []scene {
 		{Name: "glance_used_one", Basis: wire.SurfaceBasisUsed, input: []sub{codexOut}},
 		{Name: "dense_used_up_month", input: six(plan("grok", month(0, 12*day+3*hour)))},
 		{Name: "dense_used_up_unknown", input: unknown},
+		{Name: "card_counted_used_up", Basis: wire.SurfaceBasisUsed, input: []sub{plan("codex", five(0, 2*hour), week(0, 26*hour))}},
 	}
 }
