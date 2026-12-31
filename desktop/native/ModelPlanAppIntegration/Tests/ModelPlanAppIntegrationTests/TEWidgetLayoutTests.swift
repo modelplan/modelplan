@@ -45,7 +45,7 @@ final class TEWidgetLayoutTests: XCTestCase {
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: rows) }, activateSettings: {})
         await app.prepare()
         app.allowDockPresentation()
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.composition.start()
         let view = app.composition.dock.dockView
         // Leave the system appearance light while the app's TE finish changes.

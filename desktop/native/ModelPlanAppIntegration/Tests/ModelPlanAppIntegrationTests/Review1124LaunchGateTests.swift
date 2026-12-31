@@ -86,7 +86,7 @@ private actor CountingEngine: EngineClient {
             makeSettingsSurface: { _ in surface }, activateSettings: {})
         engine = try XCTUnwrap(made)
         app.makeFirstRunSurface = { _ in ReviewNoWindowSurface() }
-        addTeardownBlock { @MainActor in await app.stopLifecycle(); await app.composition.stop() }
+        tearDownOnMain { await app.stopLifecycle(); await app.composition.stop() }
         return app
     }
     /// The same subscription, read before, now without a reading until the user allows the Keychain.

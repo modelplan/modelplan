@@ -219,7 +219,7 @@ import ModelPlanTEWindowLayout
                 guard let owner else { return }
                 owner.coordinator?.updateAppearance(owner.appearance)
             }
-            let window: @MainActor (TEAuxiliaryPanel.Kind) async -> TEAuxiliaryPanel? = { [weak owner] kind in
+            application.settingsHost.makeFirstRunWindow = { [weak owner] in
                 guard let owner else { return nil }
                 owner.prepare()
                 await owner.awaitPreparedBundle()
@@ -228,10 +228,8 @@ import ModelPlanTEWindowLayout
                       let surface = (try? TELayout.decode(data))?.surfaces.first(where: { $0.id == "subscriptions" }) else {
                     return nil
                 }
-                return TEAuxiliaryPanel(bundle: bundle, surface: surface, kind: kind)
+                return TEAuxiliaryPanel(bundle: bundle, surface: surface)
             }
-            application.settingsHost.makeTEWindow = { await window(.subscriptions) }
-            application.settingsHost.makeFirstRunWindow = { await window(.firstRun) }
         }
         owner.checkTEUpdates = { [weak application] in application?.updateService?.checkNow() }
         owner.canCheckTEUpdates = { [weak application] in application?.updateService != nil }
@@ -618,8 +616,8 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             self?.currentPage?.keepClearedPageAfterClose = true
         }
     }
-    /// What the page treats as hidden: Settings visibility and, in a TE build, what the Subscriptions window's Hide
-    /// recorded, which that window already lists as hidden.
+    /// What the page treats as hidden: Settings visibility and, in a TE build, what Hide in Settings › Subscriptions
+    /// recorded, which that page already lists as hidden.
     private func hiddenEntries(_ preferences: SettingsPreferences) -> [String] {
         Set(preferences.subscriptions.hiddenIDs).union(usesTE ? preferences.te.dismissedSubscriptions ?? [] : []).sorted()
     }

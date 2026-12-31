@@ -188,6 +188,11 @@ import ModelPlanWire
         let keepFound = answer == nil && kept.before == .absent
         let restored = keepFound ? true : await vault.restore(kept)
         let status = await compared(provider, result)
+        // #4269: after a lost answer the words follow what is left. An item that no record names holds the pasted key
+        // when this save wrote it first or found it there already.
+        if answer == nil && status.foundInKeychain && (keepFound || kept.written == nil) {
+            return .init(outcome: .failed, status: status, saveFailure: .storedNotInUse)
+        }
         let failure: ReaderKeyReply.SaveFailure = restored ? .notSaved(earlierKeyKept: before.hasKey) : .unconfirmed
         return .init(outcome: answer == nil ? .failed : outcome(result.outcome), status: status, saveFailure: failure)
     }

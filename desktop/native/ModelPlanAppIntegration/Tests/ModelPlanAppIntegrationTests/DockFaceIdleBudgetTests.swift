@@ -58,7 +58,7 @@ import ModelPlanWire
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: rows) }, activateSettings: {})
         await app.prepare()
         app.allowDockPresentation()
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.composition.start()
 
         let view = app.composition.dock.dockView
@@ -86,7 +86,7 @@ import ModelPlanWire
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: rows) }, activateSettings: {})
         await app.prepare()
         app.allowDockPresentation()
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.composition.start()
 
         let dock = app.composition.dock
@@ -131,7 +131,7 @@ import ModelPlanWire
                 dockEnvironment: normalEntryTestEnvironment, edition: .official, deadlineNow: { wall },
                 makeClient: { _, store in EntrySyntheticClient(store: store, rows: rows) }, activateSettings: {})
             await app.prepare(); app.allowDockPresentation()
-            addTeardownBlock { @MainActor in await app.composition.stop() }
+            tearDownOnMain { await app.composition.stop() }
             await app.composition.start()
             let dock = app.composition.dock, view = dock.dockView
             XCTAssertEqual(view.bounds.width, CGFloat(side))
@@ -160,7 +160,7 @@ import ModelPlanWire
                 XCTAssertFalse(card.rows.contains { $0.id == "te.availability" }, "no seven-day strip")
             }
             try checkForecast(percent: "42%", minutes: 40, timeLeft: 35)
-            XCTAssertEqual(try dock.cardContent(for: control)?.rows.first?.value, "Quota available")
+            XCTAssertEqual(try dock.cardContent(for: control)?.rows.first?.value, "Can't tell yet if it will last")
             dock.setTETapePreview(wall.addingTimeInterval(20 * 60))
             try checkForecast(percent: "21%", minutes: 20, timeLeft: 34)
             dock.setTETapePreview(wall.addingTimeInterval(60 * 60))
@@ -217,7 +217,7 @@ import ModelPlanWire
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: rows, finished: finished) }, activateSettings: {})
         await app.prepare()
         app.allowDockPresentation()
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.composition.start()
 
         let dock = app.composition.dock
@@ -259,7 +259,7 @@ import ModelPlanWire
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: rows) }, activateSettings: {})
         await app.prepare()
         app.allowDockPresentation()
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.composition.start()
 
         let context = EngineDeliveryContext(sessionID: "synthetic", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)
@@ -340,7 +340,7 @@ import ModelPlanWire
             dockEnvironment: normalEntryTestEnvironment, edition: .official, deadlineNow: { wall },
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: rows) }, activateSettings: {})
         await app.prepare(); app.allowDockPresentation()
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.composition.start()
         let composition = app.composition, dock = composition.dock
         let context = EngineDeliveryContext(sessionID: "synthetic", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)
