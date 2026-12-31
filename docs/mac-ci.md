@@ -1199,7 +1199,8 @@ Before every test build or release, reserve or join the candidate train. Dispatc
 for it with its expected SHA and `owner_gui` (#3250), also when an earlier train of that
 commit passed without the owner evidence. Keep landing paused until that dispatch
 is recorded at the candidate SHA. An existing active train at that SHA is joined;
-an existing full passing train suffices. An older candidate with its own original
+an existing full passing train suffices, by the same accounting as `verify`: a proven hosted GUI leg, an empty `ownerGui`
+list at that commit and a passing measurement on the project's own Mac are full proof (#4336). An older candidate with its own original
 train can reserve a full rerun at that exact commit; a rerun keeps the inputs of that
 train. A candidate with no original train that is no longer main cannot be dispatched
 at a different ref.

@@ -358,6 +358,8 @@ test("#3053: a full hosted pass moves green; a missing or failed class, an exit 
 test("#3053: the pass names what was not run, and only that", async () => {
   const r = trainRun(A), v = judge(r, jobsOf(r, "hosted", { proven: true }));
   assert.deepEqual([v.state, v.deferred, v.unproven, v.failed], ["pass", ["native", "perf"], [], []]);
+  assert.ok(describe({ state: v.state, train: v }).endsWith("; owed before a public release: native, perf"), "a partition that nobody read is not an empty one");
+  v.ownerGui = [];
   assert.ok(describe({ state: v.state, train: v }).endsWith("; owed before a public release: perf"));
   assert.ok(describe({ state: v.state, train: v }).length <= 139);
   const text = deferredEvidence({ sha: A, train: v }, line(A));
@@ -430,6 +432,45 @@ test("#3394: reservation accepts a proven historical candidate despite a failed 
   assert.deepEqual([release.ok, release.owed], [true, []]);
   assert.deepEqual(await reserveCandidate({ gh, sha: A }), { run: null, why: "candidate already has full proof" });
   assert.deepEqual(gh.writes, []);
+});
+
+test("#4336: a candidate proven by the hosted GUI leg and the own measurement is not reserved again, at main's head or behind it", async () => {
+  const r = trainRun(A, { event: "workflow_dispatch", ...ago(2 * WINDOW_MS) });
+  // The release train: the GUI leg on a hosted Mac, the measurement on the project's own Mac.
+  const release = ({ perf = {}, proven = true } = {}) => {
+    const native = jobsOf(r, "hosted", { proven }).find((job) => job.name === POLICY.legs[0].hostedFallback.job);
+    return jobsOf(r, "owner", { perf }).map((job) => job.name === POLICY.legs[0].job ? native : job);
+  };
+  const reserve = async (head, jobs, ownerGui) => {
+    const gh = github({ trains: [r], jobs: { [r.id]: jobs }, head, green: head }), git = { ...line(head, A, G), ownerGui };
+    const plan = await reserveCandidate({ gh, git, sha: A, now: NOW });
+    assert.equal(plan.why === "candidate already has full proof", (await verify({ gh, git, sha: A })).ok, "the reservation and verify agree");
+    return [plan, gh.writes];
+  };
+  const dispatch = [["/actions/workflows/train.yml/dispatches", { ref: "main", inputs: { expected_sha: A, owner_gui: "true" } }]];
+  for (const head of [A, B]) {
+    const asked = [];
+    assert.deepEqual(await reserve(head, release(), (sha) => { asked.push(sha); return []; }), [{ run: null, why: "candidate already has full proof" }, []]);
+    assert.deepEqual(new Set(asked), new Set([A]), "the candidate's own partition decides, not main's");
+    assert.deepEqual(await reserve(head, jobsOf(r, "owner"), undefined), [{ run: null, why: "candidate already has full proof" }, []], "an owner run needs no partition");
+    const unproven = {
+      "no measurement": [jobsOf(r, "hosted", { proven: true }), () => []],
+      "a failed measurement": [release({ perf: { conclusion: "failure" } }), () => []],
+      "a skipped measurement": [release({ perf: { conclusion: "skipped" } }), () => []],
+      "a GUI leg without proof": [release({ proven: false }), () => []],
+      "a class left to the owner": [release(), () => ["KeyTests (second display)"]],
+      "an unreadable partition": [release(), () => null],
+      "no partition reader": [release(), undefined],
+    };
+    for (const [name, [jobs, ownerGui]] of Object.entries(unproven)) {
+      const [plan, writes] = await reserve(head, jobs, ownerGui);
+      if (head === A) assert.deepEqual([plan.dispatch, writes], [true, dispatch], name);
+      else { assert.match(plan.why, /requires the current main head/, name); assert.deepEqual(writes, [], name); }
+    }
+  }
+  // An older candidate's partition is readable only in a checkout with history.
+  const { steps } = parseWorkflowYaml(read(".github/workflows/train-ok.yml")).doc.jobs.requeue;
+  assert.equal(steps.find((s) => s.uses?.startsWith("actions/checkout@")).with["fetch-depth"], 0);
 });
 
 test("#3053: owner evidence is owed per release candidate, never per train", async () => {

@@ -437,11 +437,15 @@ export function gitTools(cwd = process.cwd()) {
 }
 
 // --- evaluation against GitHub -----------------------------------------------------------------------------------------
-// Every verdict (publisher, red path, reservation) comes through here. INVENTORY_SWITCH: vars.MAC_POOL_INVENTORY; a caller
+// Every verdict (publisher, red path, reservation) comes through here. git reads the judged commit's own partition; a caller
+// without it cannot tell what the hosted GUI leg left out, so that leg stays owed. INVENTORY_SWITCH: vars.MAC_POOL_INVENTORY; a caller
 // without it judges as with the switch off, which only ever accepts less.
-export async function judgeTrain(gh, { run, jobs, sha, policy, carried = [], switchOn = process.env.INVENTORY_SWITCH?.toLowerCase() === "on" }) {
+export async function judgeTrain(gh, { run, jobs, sha, policy, carried = [], git, switchOn = process.env.INVENTORY_SWITCH?.toLowerCase() === "on" }) {
   const capacity = run?.status === "completed" && run.head_sha === sha ? await readCapacity(gh, run, jobs, { twoMisses: !switchOn }) : undefined;
-  return trainVerdict({ run, jobs, sha, policy, capacity, carried, switchOn });
+  const train = trainVerdict({ run, jobs, sha, policy, capacity, carried, switchOn });
+  // #4336: main's policy says what is owed today; this commit's hosted leg left out what its own partition named.
+  if (train.deferred.includes("native")) train.ownerGui = git?.ownerGui?.(sha) ?? null;
+  return train;
 }
 
 // The jobs of the attempts before the one judged (empty for attempt 1 and for a run that is not completed).
@@ -465,9 +469,7 @@ export async function evaluateSha({ gh, git, sha, run, policy = POLICY, cache = 
       : await gh.all("/actions/runs/" + run.id + "/jobs?filter=latest", "jobs", 1000));
     jobs = cache.get(key);
   }
-  const train = await judgeTrain(gh, { run, jobs, sha, policy, carried: await earlierAttemptJobs(gh, run, cache) });
-  // #4336: main's policy says what is owed today; this commit's hosted leg left out what its own partition named.
-  if (train.deferred.includes("native")) train.ownerGui = git.ownerGui?.(sha) ?? null;
+  const train = await judgeTrain(gh, { run, jobs, sha, policy, git, carried: await earlierAttemptJobs(gh, run, cache) });
   return { sha, tree: git.tree(sha), policy: POLICY_HASH, state: train.state, train, hosted: [] };
 }
 
@@ -504,8 +506,8 @@ export const OWNER_FAILED = "FAILED on owner hardware";
 const UNREADABLE_PARTITION = "the GUI classes that this commit's hosted leg left out: its partition cannot be read";
 const owedItems = (train, key, policy) => {
   const { deferred, unproven } = policy.legs.find((l) => l.key === key).hostedFallback;
-  // ownerGui is set by evaluateSha: null means that the commit's partition was unreadable, which owes evidence too.
-  const own = key === "native" && train.ownerGui !== undefined ? train.ownerGui ?? [UNREADABLE_PARTITION] : [];
+  // ownerGui is set by judgeTrain. Without it the commit's partition was not read, which owes evidence too.
+  const own = key === "native" ? train.ownerGui ?? [UNREADABLE_PARTITION] : [];
   return [...new Set([...deferred, ...own, ...(unproven && train.unproven?.includes(key) ? [unproven] : [])])];
 };
 // The legs that still owe owner evidence. A hosted leg that proved its whole share and left nothing out owes none (#4336).
@@ -517,6 +519,9 @@ export function owedEvidence(train, policy = POLICY) {
       .map((item) => key + ": " + item + (failed ? " (" + OWNER_FAILED + " in attempt " + failed + ")" : ""));
   });
 }
+// Full proof of a commit, for a public release and for its reservation: a passing train that owes no owner evidence.
+// `deferred` alone does not say it: it names every leg that ran hosted, also one that owes nothing.
+export const fullProof = (train, policy = POLICY) => train?.state === "pass" && !owedKeys(train, policy).length;
 // #3250: how a refused public release gets the evidence.
 export const ownerGuiHint = (sha) => "Owner hardware evidence comes from a main train with the input owner_gui. While " + sha
   + " is the head of main, run: gh workflow run train.yml --ref main -f owner_gui=true -f expected_sha=" + sha;
@@ -692,7 +697,7 @@ export async function verify({ gh, git, sha, allowOwed = false }) {
   const e = await evaluateSha({ gh, git, sha, run: latestPerSha(await runsAt(gh, sha)).get(sha) ?? null });
   const green = await readGreen(gh);
   const owed = owedEvidence(e.train);
-  const ok = e.state === "pass" && (allowOwed || !owed.length) && !!green && (green === sha || git.isAncestor(sha, green)) && await confirmNewest(gh, e);
+  const ok = (allowOwed ? e.state === "pass" : fullProof(e.train)) && !!green && (green === sha || git.isAncestor(sha, green)) && await confirmNewest(gh, e);
   return { ok, owed, train: e, green };
 }
 
