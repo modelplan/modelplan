@@ -455,7 +455,7 @@ private let fakeKey = "fake-test-key-0001"
         XCTAssertTrue(ReaderKeyOutcome.notAllowed.message.english.contains("Permissions"))
         XCTAssertTrue(ReaderKeyOutcome.notAllowed.message.chinese.contains("权限"))
         XCTAssertEqual(ReaderKeyOutcome(wire: "anything else"), .failed)
-        for outcome in [ReaderKeyOutcome.saved, .removed, .ok, .keyRefused, .planLapsed, .noKey, .unreachable, .failed, .notAccepted, .fileUnsafe, .notAllowed, .keychainUnavailable, .keptBySignedApp] {
+        for outcome in [ReaderKeyOutcome.saved, .removed, .ok, .keyRefused, .planLapsed, .noKey, .unreachable, .failed, .notAccepted, .fileUnsafe, .notAllowed, .keychainUnavailable, .oneKeyRemoved, .keptBySignedApp] {
             XCTAssertFalse(outcome.message.english.isEmpty); XCTAssertFalse(outcome.message.chinese.isEmpty)
             XCTAssertFalse(outcome.message.english.contains(fakeKey))
         }

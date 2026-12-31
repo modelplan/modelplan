@@ -24,6 +24,8 @@ import ModelPlanWire
     private var undecided: Set<ReaderKeyProvider> = []
     /// Providers whose key only the signed app reads, as this build (without a stable signature) last saw it.
     private var signedAppKeys: Set<ReaderKeyProvider> = []
+    /// Providers whose Remove took one of two unconfirmed keys (#4292): the other one is still saved.
+    private var halfRemoved: Set<ReaderKeyProvider> = []
     /// Saved keys the engine last reported as refused by their provider (#2986).
     private var refused: Set<ReaderKeyProvider> = []
     /// Filled only while `takeFileKey` waits for its own answer.
@@ -82,7 +84,12 @@ import ModelPlanWire
         guard let vault else { return recorded }
         guard let result else {
             // Without an answer only the items tell. A waiting pair stays unconfirmed, whatever was last seen (#4292).
-            guard await vault.holdsUnconfirmedPair(wire(provider).rawValue) else { undecided.remove(provider); return recorded }
+            guard await vault.holdsUnconfirmedPair(wire(provider).rawValue) else {
+                undecided.remove(provider)
+                // The key that a removal left is still saved, whether the engine answers or not.
+                guard halfRemoved.contains(provider), await vault.holdsItem(wire(provider).rawValue) else { return recorded }
+                return .init(present: true, region: nil, inKeychain: true)
+            }
             found.remove(provider); undecided.insert(provider)
             return recorded.unconfirmedSave()
         }
@@ -102,7 +109,7 @@ import ModelPlanWire
         // A file record stands on its own. For a Keychain record, check both names without reading a key.
         let holdsItem = recorded.present && !recorded.inKeychain ? false : await vault.holdsItem(wire(provider).rawValue)
         let unrecorded = !recorded.present && holdsItem
-        if unrecorded { found.insert(provider) } else { found.remove(provider) }
+        if unrecorded { found.insert(provider); halfRemoved.remove(provider) } else { found.remove(provider) }
         if recorded.inKeychain && !holdsItem {
             savedLocations.removeValue(forKey: provider)
             refused.remove(provider)
@@ -271,10 +278,13 @@ import ModelPlanWire
         // The item goes first: while it cannot be deleted, the engine's record of it stays.
         if vault.keepsKeys {
             guard await vault.forget(wire(provider).rawValue) else {
+                guard stored.saveUnconfirmed else { return .init(outcome: .keychainUnavailable, status: stored) }
                 // One of two unconfirmed keys may be gone, and then the other one is no longer blocked.
-                return .init(outcome: .keychainUnavailable, status: stored.saveUnconfirmed ? await compared(provider, answer) : stored)
+                let oneLeft = await vault.holdsOneItem(wire(provider).rawValue)
+                if oneLeft { halfRemoved.insert(provider) }
+                return .init(outcome: oneLeft ? .oneKeyRemoved : .keychainUnavailable, status: await compared(provider, answer))
             }
-            found.remove(provider); undecided.remove(provider)
+            found.remove(provider); undecided.remove(provider); halfRemoved.remove(provider)
         } else {
             // This build cannot delete the item, so it must not drop the record that says where the key is.
             guard answer != nil else { return .init(outcome: .failed, status: stored) }

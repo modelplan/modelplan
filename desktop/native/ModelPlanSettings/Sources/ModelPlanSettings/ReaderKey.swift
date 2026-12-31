@@ -50,6 +50,8 @@ public enum ReaderKeyOutcome: Equatable, Sendable {
     case notAllowed
     /// The Keychain item could not be read, written or deleted without asking (P2-54).
     case keychainUnavailable
+    /// Remove took one of two unconfirmed keys (#4292), and the Keychain refused to delete the other.
+    case oneKeyRemoved
     /// A signed ModelPlan app keeps the key in its Keychain item; this build neither reads nor removes it (P2-54).
     case keptBySignedApp
     public init(wire: String) {
@@ -96,6 +98,7 @@ public enum ReaderKeyOutcome: Equatable, Sendable {
         case .notAllowed: return .init("Reading is off for this provider, so the saved key was not tested. Allow it under Permissions first.",
                                        "这个服务商的读取未获允许，因此没有测试已保存的密钥。请先在“权限”里允许。")
         case .keychainUnavailable: return .init("Keychain access needed. Nothing was changed; paste the key again.", "需要允许读取钥匙串。没有做任何更改，请重新粘贴密钥。")
+        case .oneKeyRemoved: return .init("Only one of the two keys was removed. Allow Keychain access, then remove again.", "只移除了两个密钥中的一个。请允许读取钥匙串，然后再次移除。")
         case .keptBySignedApp: return ReaderKeyStatus.keptBySignedAppLine
         case .failed: return .init("The check could not be completed.", "无法完成检查。")
         }

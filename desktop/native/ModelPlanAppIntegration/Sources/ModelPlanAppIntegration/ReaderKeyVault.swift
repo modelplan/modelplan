@@ -131,6 +131,8 @@ protocol ReaderKeyItems: Sendable {
 
     /// Whether the provider has an item under either name. No key is read.
     nonisolated func holdsItem(_ provider: String) async -> Bool { await run { $0.exists(provider) || $0.exists(Self.spare(provider)) } }
+    /// Whether exactly one of the two names has an item, as after a removal that took only one of two keys.
+    nonisolated func holdsOneItem(_ provider: String) async -> Bool { await run { $0.exists(provider) != $0.exists(Self.spare(provider)) } }
 
     /// The second item name of a provider. A replacement is written under the free name, so the old item
     /// stays until the new one was read back.

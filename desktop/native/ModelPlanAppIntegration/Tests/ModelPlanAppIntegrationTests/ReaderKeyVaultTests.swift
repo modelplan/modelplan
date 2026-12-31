@@ -46,6 +46,7 @@ private final class MemoryItems: ReaderKeyItems, @unchecked Sendable {
     func spoilWrites() { lock.withLock { spoilsWrites = true } }
     /// The provider's first item cannot be deleted; with `ofSpare`, no item can.
     func failDeletes(ofSpare: Bool = false) { lock.withLock { deleteStatus = errSecInteractionNotAllowed; keepsSpare = ofSpare } }
+    func allowDeletes() { lock.withLock { deleteStatus = errSecSuccess } }
     /// No marker can be changed.
     func failMarks() { lock.withLock { refusesMarks = true } }
     /// The next read stops inside the store until `release`, so later work waits in the vault's queue.
@@ -1170,11 +1171,59 @@ private actor VaultEngine: EngineClient {
             XCTAssertTrue(s.backend.leavesSaveUnconfirmed(.zai))
             s.items.failDeletes() // the replacement can be deleted now, the earlier key cannot
             let one = await s.backend.remove(.zai)
-            XCTAssertEqual(one.outcome, .keychainUnavailable)
+            XCTAssertEqual(one.outcome, .oneKeyRemoved)
             XCTAssertFalse(one.status.saveUnconfirmed, "one key is left, and it is no longer blocked")
             XCTAssertFalse(s.backend.leavesSaveUnconfirmed(.zai))
             let held = await s.vault.read("zai")
             XCTAssertTrue(held == .key(keyB))
+        }
+    }
+
+    /// Remove took one of two keys. The entry says so, and that a key is still saved, with and without an answer of the
+    /// engine, until the other one is removed too.
+    func testAKeyThatARemovalLeftIsStillShownAsSaved() async {
+        _ = NSApplication.shared
+        for language in [SettingsLanguage.english, .chinese] {
+            for answers in [true, false] {
+                let name = "answers \(answers), \(language)"
+                let s = setup(item: keyB, inKeychain: true)
+                await s.engine.refuse(.lostWithoutACount)
+                _ = await s.backend.set(.zai, key: keyA, region: .global)
+                await s.engine.answerStatus(answers)
+                let view = ReaderKeyEntryView(entry: ReaderKeyEntry(provider: .zai, backend: s.backend), language: language, inline: true)
+                await view.entry.load()
+                checkUnconfirmed(view, language, name)
+                func remove() -> NSButton? { view.buttons.first { $0.accessibilityIdentifier() == "readerkey.zai.remove" } }
+                func checkSaved(_ when: String) {
+                    let seen = shown(view), step = name + ", " + when
+                    XCTAssertTrue(seen.texts.contains(language == .english ? "A key is saved" : "已保存密钥"), step + ": the heading")
+                    XCTAssertFalse(seen.texts.contains(ReaderKeyStatus.unconfirmedLine.value(language)), step)
+                    XCTAssertTrue(view.entry.status.present, step); XCTAssertEqual(remove()?.isEnabled, true, step + ": Remove")
+                    XCTAssertFalse(s.backend.leavesSaveUnconfirmed(.zai), step)
+                }
+                s.items.failDeletes() // the replacement can be deleted, the earlier key cannot
+                await view.entry.remove()
+                checkSaved("after the removal")
+                let said = language == .english ? "Only one of the two keys was removed. Allow Keychain access, then remove again."
+                    : "只移除了两个密钥中的一个。请允许读取钥匙串，然后再次移除。"
+                XCTAssertTrue(shown(view).texts.contains(said), name + ": the result line")
+                let alert = view.entry.message.map { TEManagedSubscriptions.keyResultAlert($0, language: language) }
+                XCTAssertEqual(alert?.messageText, said, name + ": the alert of the key sheet")
+                XCTAssertTrue(s.items.key("zai") == keyB, name); XCTAssertNil(s.items.key(spare), name)
+
+                await view.entry.load()
+                checkSaved("asked again")
+                // Without Keychain access the next Remove changes nothing, and says that.
+                await view.entry.remove()
+                checkSaved("refused again")
+                XCTAssertEqual(view.entry.message, ReaderKeyOutcome.keychainUnavailable.message, name)
+                s.items.allowDeletes()
+                await view.entry.remove()
+                XCTAssertEqual(view.entry.message, ReaderKeyOutcome.removed.message, name)
+                XCTAssertFalse(view.entry.status.hasKey, name); XCTAssertEqual(remove()?.isEnabled, false, name)
+                await view.entry.load()
+                XCTAssertFalse(view.entry.status.hasKey, name); XCTAssertNil(s.items.key("zai"), name)
+            }
         }
     }
 
