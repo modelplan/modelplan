@@ -485,6 +485,10 @@ import XCTest
         }
         for row in surface.rows {
             all += [row.name, row.plan, row.label, row.value, row.unit, row.detail]
+            let plan = chinese ? row.plan.zh : row.plan.en
+            if row.emphasis == .none, row.mark == .none, let separator = plan.range(of: " · ") {
+                times.append(String(plan[separator.upperBound...]))
+            }
             for cell in [row.short, row.long].compactMap({ $0 }) { all += [cell.value, cell.unit, cell.detail, cell.detailShort] }
         }
         // #3192: what a forecast assumes stands before the name where the line has room for it.
@@ -768,7 +772,9 @@ import XCTest
         let (surface, now) = try Self.shows("failed-reading-user-must-act")
         let drawn = try Self.picture(surface, now: now, chinese: false, file: "unreadable")
         for row in surface.rows {
-            XCTAssertTrue(texts(drawn).contains(row.plan.en), "when it was last read, or why it cannot be")
+            let expected = row.mark == .question ? row.plan.en : "last yesterday 23:30"
+            let plan = try XCTUnwrap(drawn.lines.first { $0.text == expected }, "when it was last read, or why it cannot be")
+            XCTAssertFalse(plan.cut)
             for cell in [row.short, row.long].compactMap({ $0 }) {
                 let numbers = drawn.lines.filter { $0.text == cell.value.en }
                 XCTAssertFalse(numbers.isEmpty)
@@ -779,6 +785,9 @@ import XCTest
         XCTAssertEqual(texts(drawn).filter { $0 == "?" }.count, 1)
         XCTAssertEqual(surface.rows.filter { $0.mark == .question }.map { $0.plan.en }, ["Sign-in expired"])
         XCTAssertEqual(surface.rows.filter { $0.mark == .none }.map { $0.plan.en }, ["Can't read · last yesterday 23:30"])
+        let chinese = try Self.picture(surface, now: now, chinese: true, file: "unreadable")
+        let stamp = try XCTUnwrap(chinese.lines.first { $0.text == "上次 昨天 23:30" })
+        XCTAssertFalse(stamp.cut)
         let lane = channels(drawn, 110, 292.5)
         XCTAssertTrue(zip(lane, [106, 106, 102]).allSatisfy { abs($0 - $1) <= 2 }, "a kept lane is grey, not \(lane)")
     }
@@ -1476,6 +1485,11 @@ import XCTest
                 XCTAssertLessThan(red(drawn, x + 8.5, y), 120, "gap after the arrow")
                 XCTAssertGreaterThan(red(drawn, x + 10.5, y), 180, "right edge of the focus ring")
                 XCTAssertLessThan(red(drawn, x + 12, y), 120, "gap before the next word")
+                let plain = try Self.picture(surface, now: now, chinese: chinese, file: "conclusion-plain-\(scene)")
+                XCTAssertEqual(channels(drawn, x + 12.5, y), channels(plain, x + 12.5, y), "plain glass before the next word")
+                let face = TEGlanceFace(surface: surface, now: now, chinese: chinese, dark: true, zaiMarkEnabled: true, panelWord: "")
+                let control = try XCTUnwrap(face.elements.first { $0.target == .conclusion })
+                XCTAssertEqual(control.frame.maxX - TEGlanceFace.screen.minX, x + 12, accuracy: 0.01)
             }
         }
     }

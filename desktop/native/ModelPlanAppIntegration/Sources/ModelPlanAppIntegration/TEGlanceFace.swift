@@ -284,8 +284,7 @@ import ModelPlanWire
             ring.origin.x += 2.5
             ring.size.width -= 2.5
         case .conclusion:
-            // The drawn name determines the arrow's position and the end of the ring.
-            return
+            ring.size.width -= 1
         default: break
         }
         drawFocus(ring, radius: 3)
@@ -436,7 +435,12 @@ import ModelPlanWire
             let planWidth: CGFloat = hasNumbers(row) || !local(row.detail).isEmpty ? 118 : Self.right - Self.left
             let width = wideCause ? Self.long - Self.left : longCause ? planWidth - 12 : planWidth
             if asks { ink.badge("?", x: Self.left, baseline: y + 42.25) }
-            ink.text(plan, x: Self.left + badge, baseline: y + 42.25, width: width - badge, size: 11,
+            // Keep the last-read label and its entire timestamp together. Drop the failure lead first.
+            var shownPlan = plan
+            if old, !asks, ink.width(plan, size: 11) > width, let separator = plan.range(of: " · ") {
+                shownPlan = String(plan[separator.upperBound...])
+            }
+            ink.text(shownPlan, x: Self.left + badge, baseline: y + 42.25, width: width - badge, size: 11,
                      color: row.emphasis == .plan ? TEQuotaInk.light : TEQuotaInk.muted, cut: old && !asks ? .middle : .end)
         }
         if !settingsLink { drawReading(row, at: y, alone: alone, hideShortTime: wideCause, ink) }
@@ -546,6 +550,7 @@ import ModelPlanWire
         var leadLeft: CGFloat = left
         var leadWidth: CGFloat = 0
         /// The room of the name, and where its arrow stands. Without a subject there are none.
+        var nameLeft: CGFloat = left
         var name: CGFloat = 0
         var chevron: CGFloat = left
         var rest: CGFloat = left
@@ -601,9 +606,12 @@ import ModelPlanWire
             out.note = CGPoint(x: Self.left, y: out.baseline + 20)
         }
         out.name = max(0, min(most, room))
-        if surface.subject != nil {
-            out.chevron = start + out.name + 4
-            out.rest = start + out.name + arrow
+        if let subject = surface.subject {
+            // The highlight and hit area follow the ink, including the space left by an ellipsis.
+            out.nameLeft = start
+            let drawn = ink.fittedWidth(local(subject.name), width: out.name, size: out.size, bold: true)
+            out.chevron = start + drawn + 4
+            out.rest = start + drawn + arrow
         }
         if out.note?.x == 0 { out.note?.x = Self.left + min(width, fixed + out.name) + 5 }
         return out
@@ -626,16 +634,10 @@ import ModelPlanWire
             if subject.mark == .warning { ink.badge("!", x: Self.left, baseline: line.baseline) }
             ink.text(line.lead, x: line.leadLeft, baseline: line.baseline, width: line.leadWidth + 0.1, size: line.size,
                      color: TEQuotaInk.light, bold: true)
-            // A shortened name is a little narrower than its room; what follows it moves up.
-            let slack = line.name - ink.text(local(subject.name), x: line.chevron - 4 - line.name, baseline: line.baseline, width: line.name,
-                                             size: line.size, color: TEQuotaInk.light, bold: true)
-            ink.chevron(x: line.chevron - slack, baseline: line.baseline, lit: isLit(.conclusion))
-            if focused == .conclusion {
-                var ring = line.frame
-                ring.size.width -= 1 + slack
-                drawFocus(ring, radius: 3)
-            }
-            ink.text(rest(subject), x: line.rest - slack, baseline: line.baseline, width: Self.right - line.rest + 0.1, size: line.size,
+            ink.text(local(subject.name), x: line.nameLeft,
+                     baseline: line.baseline, width: line.name, size: line.size, color: TEQuotaInk.light, bold: true)
+            ink.chevron(x: line.chevron, baseline: line.baseline, lit: isLit(.conclusion))
+            ink.text(rest(subject), x: line.rest, baseline: line.baseline, width: Self.right - line.rest + 0.1, size: line.size,
                      color: TEQuotaInk.light, bold: true)
         } else {
             ink.text(local(surface.sentence), x: Self.left, baseline: line.baseline, width: Self.right - Self.left, size: line.size,
