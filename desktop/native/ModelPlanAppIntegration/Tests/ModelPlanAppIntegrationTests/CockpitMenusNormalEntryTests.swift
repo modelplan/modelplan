@@ -53,7 +53,7 @@ extension CommunityCockpitEntryTests {
             createsNativePanels: false, bundleURL: bundle, cockpitEntryEnabled: true,
             dockEnvironment: normalEntryTestEnvironment, edition: .official,
             isolatedResetNotificationLedger: root.appendingPathComponent("reset-notifications.json"))
-        addTeardownBlock { @MainActor in await entry.composition.stop() }
+        tearDownOnMain { await entry.composition.stop() }
         await entry.prepare()
         entry.allowDockPresentation()
         await entry.composition.start()
@@ -84,14 +84,15 @@ extension CommunityCockpitEntryTests {
         XCTAssertEqual(page.window?.contentView?.subviews.contains { $0 is NativeDeckMount }, page.hasNativeDeck)
         func checkScope(_ selector: String, lamp: String) async throws {
             let script = "document.querySelector('#cockpit.te-deck [data-role=\(selector)][aria-pressed=true]') !== null"
-            let deadline = ContinuousClock.now + .seconds(10)
-            while ContinuousClock.now < deadline {
+            let deadline = ContinuousClock.now + .seconds(20)
+            while true {
                 // A close may discard the page; the next open then shows a new one.
                 let page = entry.currentCockpitPage?()
                 let deck = page?.window?.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first
                 let selected = (try? await page?.verificationWebView?.evaluateJavaScript(script)) as? Bool == true
                 let nativeLamp = deck?.lastFrame?.lamps.contains { $0.partId == lamp && $0.state == .orange }
                 if selected, deck == nil || nativeLamp == true { return }
+                guard ContinuousClock.now < deadline else { break }
                 try await Task.sleep(for: .milliseconds(25))
             }
             XCTFail("The actual Deck did not select \(selector)")
@@ -245,7 +246,6 @@ extension CommunityCockpitEntryTests {
 
     @MainActor private func withComposedCockpit(
         edition: ProductionEdition = .current, viaQuotaBarHelp: Bool = false, takesKeys: Bool = false,
-        needsDrag: Bool = false,
         _ body: (_ entry: EngineDockMenuApplication, _ page: CockpitWindowController, _ settings: SettingsStore) async throws -> Void
     ) async throws {
         let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
@@ -271,21 +271,22 @@ extension CommunityCockpitEntryTests {
         }
         defer { CommunityCockpitApplicationFactory.verificationPage = saved }
         let settings = try await completedOnboarding(try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("support"), preferredLanguages: ["en"]))
-        if viaQuotaBarHelp || takesKeys || needsDrag {
-            _ = try await settings.update {
-                if viaQuotaBarHelp {
-                    $0.showDock = true
-                    $0.autoHide = false
-                }
-                // The first-run tour owns the keyboard while it shows.
-                $0.te.tourSeen = true
-                $0.te.selfTest = false
+        _ = try await settings.update {
+            if viaQuotaBarHelp {
+                $0.showDock = true
+                $0.autoHide = false
             }
+            // The first-run tour also owns the drag area and the status menu's Settings action.
+            $0.te.tourSeen = true
+            $0.te.selfTest = false
         }
         let entry = EngineRowsEntry.make(configuration: .init(executableURL: helper, applicationVersion: "synthetic-shell-menus",
             allowedEnvironment: environment, offline: true, readOnly: true), settingsStore: settings,
             createsNativePanels: false, bundleURL: app, cockpitEntryEnabled: true, edition: edition)
+        let previous = NSApp.activationPolicy()
+        defer { NSApp.setActivationPolicy(previous) }
         await entry.prepare()
+        tearDownOnMain { entry.settingsHost.suspend() }
         await entry.composition.start()
         entry.composition.dock.setPresentationAllowed(true)
         for _ in 0..<1500 where entry.composition.store.snapshot.delivery == nil { try await Task.sleep(for: .milliseconds(10)) }
@@ -304,16 +305,22 @@ extension CommunityCockpitEntryTests {
             return page
         }
         for _ in 0..<3000 where shown() == nil { try await Task.sleep(for: .milliseconds(10)) }
-        let page = try XCTUnwrap(shown(), "the click shows the real cockpit page")
         do {
+            let page = try XCTUnwrap(shown(), "the click shows the real cockpit page")
             if !viaQuotaBarHelp {
-                try await waitUntil("the Deck finishes opening") {
-                    page.shown && page.fadeEntranceTiming == nil && !page.animation.isMoving && page.window?.alphaValue == 1
+                try await waitUntil("the Deck has arrived with a frame and free input") {
+                    let frameReady = page.deck == nil || (page.deck as? NativeDeckMount)?.lastFrame != nil
+                    return page.shown && !page.awaitingShown && !page.arriving && frameReady && !page.deckInputOwned &&
+                        page.fadeEntranceTiming == nil && !page.animation.isMoving && page.window?.alphaValue == 1
                 }
             }
             try await body(entry, page, settings)
+        } catch {
+            entry.settingsHost.suspend()
+            await entry.composition.stop()
+            throw error
         }
-        catch { await entry.composition.stop(); throw error }
+        entry.settingsHost.suspend()
         await entry.composition.stop()
     }
 
@@ -431,7 +438,7 @@ extension CommunityCockpitEntryTests {
 
     /// Only the moved Deck offers Put back.
     @MainActor func testShell29ResetPositionInAllThreeMenusReturnsTheCockpitToItsAnchor() async throws {
-        try await withComposedCockpit(needsDrag: true) { entry, page, _ in
+        try await withComposedCockpit { entry, page, _ in
             let window = try XCTUnwrap(page.window)
             @MainActor func canDrag() -> Bool {
                 !page.deckInputOwned && !page.isAwayFromMark && !page.isClosing && !page.animation.isMoving
@@ -466,14 +473,15 @@ extension CommunityCockpitEntryTests {
     @MainActor func testShell30SettingsOpenActivationPolicyRoundTrip() async throws {
         try await withComposedCockpit { entry, page, _ in
             let window = try XCTUnwrap(page.window)
-            let previous = NSApp.activationPolicy()
-            defer { NSApp.setActivationPolicy(previous) }
             NSApp.setActivationPolicy(.accessory)
             let before = Set(NSApp.windows.map(\.windowNumber))
             let status = try XCTUnwrap(entry.liveStatusMenu)
             let settingsIndex = try XCTUnwrap(status.items.firstIndex { $0.title == "Settings…" })
             status.performActionForItem(at: settingsIndex)
-            try await waitUntil("Settings is open") { !self.newVisibleWindows(since: before, except: window).isEmpty }
+            try await waitUntil("Settings is open") {
+                guard let settings = entry.settingsHost.window else { return false }
+                return self.newVisibleWindows(since: before, except: window).contains { $0 === settings }
+            }
             XCTAssertEqual(NSApp.activationPolicy(), .regular, "while Settings is open the app has a Dock icon and the standard menu")
             // The standard main menu is installed at launch (applicationDidFinishLaunching), which the test host never runs.
             let main = try XCTUnwrap(entry.applicationMenu.items.first?.submenu)

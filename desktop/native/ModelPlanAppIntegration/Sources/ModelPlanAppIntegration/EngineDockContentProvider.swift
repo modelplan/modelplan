@@ -660,6 +660,15 @@ public enum EngineDeadlineFacts {
                 if spend == nil, let figures = todayFigures?(ref), figures.tokens > 0 {
                     presentation.paidToday = figures.cost
                 }
+                // A fresh API row can have no wallet for this member. Only its own priced
+                // history can fill the card, and only while the read is authorized and successful.
+                presentation.spendOnly = value.status == .ready && row.state == .fresh &&
+                    (row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired) &&
+                    (row.reason.code == .usageNotReported || row.reason.code == .ok) &&
+                    account.valueState == .none && account.credits == nil && account.lastFailure == nil &&
+                    (date(row.expiresAt).map { context.now < $0 } ?? true) &&
+                    (date(account.freshUntil).map { context.now < $0 } ?? true) &&
+                    (presentation.paidToday != nil || presentation.paidWeek != nil)
             }
             if account.valueState == .current, let refill = account.widgetRefill, let at = date(refill.at) {
                 presentation.widgetRefill = TEWidgetRefillFact(windowID: refill.windowId, at: at, fromEmpty: refill.fromEmpty ?? false)
