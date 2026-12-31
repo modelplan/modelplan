@@ -11,7 +11,7 @@ import { teWhereWords, unconfirmedReason } from '../strings/te/where.js';
 import { PAGE_SIZE, type QuotaRow } from './quota.js';
 import { publishedModelLookup } from './models.js';
 import { sameLocalDay } from './usage.js';
-import { historyWaiting, localCountWindows, providerHistoryNotice, usageModelRows, usageSourceBindings, usageSourceName } from './usage-data.js';
+import { currentReading, historyConsentPending, historyWaiting, localCountWindows, providerHistoryNotice, usageModelRows, usageSourceBindings, usageSourceName } from './usage-data.js';
 
 const zcodeHistorySource = providerCatalogue.providers.find(provider =>
   provider.consentScopes.some(scope => scope === 'zai.local_history'))?.historySources[0];
@@ -25,7 +25,7 @@ export type WherePageModel = ReturnType<typeof projectWhere>;
 
 export function projectWhere(data: WireCockpitData | undefined, rows: readonly QuotaRow[], visible: readonly QuotaRow[],
   selected: QuotaRow | undefined, range: CockpitRange, appearance: Pick<Appearance, 'locale' | 'showProjectNames'>,
-  now: number, deliveredAt: number, detected: Parameters<typeof historyWaiting>[3] = []) {
+  now: number, deliveredAt: number, detected: Parameters<typeof historyWaiting>[3] = [], modelIDs: ReadonlySet<string> = new Set()) {
   const words = teWhereWords[appearance.locale];
   const pagedAll = !selected && rows.length > PAGE_SIZE;
   const visibleRefs = new Set(visible.map(row => row.id));
@@ -130,7 +130,9 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
       row, running, tool, title, elapsed, observed, model: published ? session.model : undefined, effort: published ? session.effort : null,
       recommended: !!published && !!session.effort && session.effort === published.recommended,
       sessionRef: session.sessionRef, tokens: session.tokens.total,
-      current: !retained && (!row || !row.stale && !row.failed),
+      current: currentReading(row, retained),
+      member: !selected && row && !row.consent ? row.id : undefined,
+      modelID: selected && row && session.model && modelIDs.has(session.model) ? session.model : undefined,
     };
   };
   const listedRows = sessionList.map(projectSession).filter(row => row !== undefined);
@@ -226,7 +228,37 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
   const activity = active ? (selected ? words.activeCount : words.activeFirstCount).replace('{n}', String(active)) :
     sessionList.length && !unconfirmed.some(isRunning) ? words.idle : '';
   const scrollScope = JSON.stringify([range, selected?.id ?? visible.map(row => row.id)]);
+  const offerHistory = historyConsentPending(detected, selected?.row.id);
+  // Four session rows and five project lines fit on the Deck. Reserve space for the notices first.
+  const filled = listedRows.length >= 4;
+  const waitingLine = !!waiting && filled && !!(projectTotal || otherProjects || legacyCapped || historyNotice);
+  const accountLine = filled ? accountNotice : undefined;
+  const localLine = localCounts && filled;
+  const moreProjects = otherProjects && partial;
+  const lines = 5 - [moreProjects, accountLine, waitingLine, localLine].filter(Boolean).length;
+  const shownProjects = projectReadings.length > lines || unlistedProjects ? projectReadings.slice(0, lines - 1) : projectReadings;
+  const rest = projectReadings.slice(shownProjects.length);
+  const restCount = rest.length + unlistedProjects;
+  // A remainder with omitted projects has no exact subtotal.
+  const remainder = restCount ? {
+    count: restCount,
+    totals: unlistedProjects ? undefined : {
+      sessions: rest.reduce((sum, project) => sum + project.sessions, 0),
+      tokens: rest.reduce((sum, project) => sum + project.tokens, 0),
+    },
+  } : undefined;
+  const drawnRows = listedRows.length + (group ? group.sessions.length + 1 : 0);
+  const overflow = drawnRows > 4;
+  const fixedNotice = drawnRows >= 4 ? (group ? sessionNotice : listClause) : '';
+  const listNotice = drawnRows >= 4 ? '' : sessionNotice;
+  const emptyList = !listedRows.length && !group;
+  const listText = emptyList ? [historyNotice, listNotice].filter(Boolean).join(' · ') || noRecords : listNotice;
+  const emptyProjects = projectTotal || otherProjects ? undefined :
+    legacyCapped ? words.projectTotalsUnavailable : historyNotice ??
+    (waiting ? permission : group ? words.noConfirmedProjects : currentDay ? words.noProjects : words.noToday);
   return {
+    offerHistory, shownProjects, remainder, moreProjects, accountLine, localLine, waitingLine,
+    overflow, fixedNotice, listText, emptyProjects,
     range, locale: appearance.locale, deliveredAt, selected, noticeOnly, modelNames, listedRows, group, sessionNotice, listClause,
     permission, projectReadings, otherProjects, partial, unlistedProjects, projectTotal, accountNotice, legacyCapped,
     localCounts, noRecords, historyNotice, activity, showsDate, conclusion, listedSubtotal, currentDay, scrollScope,

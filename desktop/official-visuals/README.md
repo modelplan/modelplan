@@ -19,12 +19,6 @@ The official build copies `LICENSE.md` into the app as `VISUAL-LICENSE.md`, and 
 
 The official download of the Mac app is the official edition. A Mac app built from source is neutral by default: `desktop/native/tools/package-neutral.sh` adds the official icon, Dock artwork and menu-bar template only with `MODELPLAN_EDITION=official`, which the project's release flow sets. Both editions carry this licence, because both link the reserved Dock drawing code. That switch is for your own use; do not redistribute what it builds.
 
-The [runtime artwork pack](runtime/README.md) supplies the approved A5 recessed
-ignition and c01 canopy PNGs and cap-image baselines. Its manifest binds the exact
-files, hashes, sizes and reserved licence. The official build verifies and copies
-it into `runtime/`; the default community build excludes it. Native consumers
-integrate the manifest separately.
-
 ## Rules
 
 - Text files carry `SPDX-License-Identifier: LicenseRef-ModelPlan-Visuals-1.0` (JSON files as a key). Binaries are listed with their SHA-256 in `source-policy.json` (`reservedVisuals.binaries`).
