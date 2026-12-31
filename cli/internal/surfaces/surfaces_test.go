@@ -1358,12 +1358,12 @@ func TestP234TuckedStripSaysUnreadRecords(t *testing.T) {
 		unread       []wire.UnreadRecord
 	}{
 		{"nothing", "", "", []sub{claudeOK}, nil},
-		{"one record", "有 1 条未读提醒", "1 unread reminder", []sub{claudeOK}, []wire.UnreadRecord{record(time.Hour)}},
-		{"two records", "有 2 条未读提醒", "2 unread reminders", []sub{claudeOK}, []wire.UnreadRecord{record(time.Hour), record(2 * hour)}},
+		{"one record", "1 条未读", "1 unread", []sub{claudeOK}, []wire.UnreadRecord{record(time.Hour)}},
+		{"two records", "2 条未读", "2 unread", []sub{claudeOK}, []wire.UnreadRecord{record(time.Hour), record(2 * hour)}},
 		{"an expired record is no record", "", "", []sub{claudeOK}, []wire.UnreadRecord{record(-time.Minute)}},
-		{"after the marks", "ZCode / GLM 会提前用完；有 1 条未读提醒", "ZCode / GLM runs out early; 1 unread reminder", []sub{claudeOK, zcodeRisk}, []wire.UnreadRecord{record(time.Hour)}},
-		{"after the expiry notice", "读数已过期；有 1 条未读提醒", "Readings are out of date; 1 unread reminder", []sub{{tool: "codex", windows: []rows.WindowInput{five(42, -time.Minute)}}}, []wire.UnreadRecord{record(time.Hour)}},
-		{"marks, then the expiry notice, then the records", "ZCode / GLM 会提前用完；Codex 读数已过期；有 1 条未读提醒", "ZCode / GLM runs out early; Codex reading is out of date; 1 unread reminder",
+		{"before the marks", "1 条未读；ZCode / GLM 会提前用完", "1 unread; ZCode / GLM runs out early", []sub{claudeOK, zcodeRisk}, []wire.UnreadRecord{record(time.Hour)}},
+		{"before the expiry notice", "1 条未读；读数已过期", "1 unread; Readings are out of date", []sub{{tool: "codex", windows: []rows.WindowInput{five(42, -time.Minute)}}}, []wire.UnreadRecord{record(time.Hour)}},
+		{"records, marks, then the expiry notice", "1 条未读；ZCode / GLM 会提前用完；Codex 读数已过期", "1 unread; ZCode / GLM runs out early; Codex reading is out of date",
 			[]sub{{tool: "codex", windows: []rows.WindowInput{five(42, -time.Minute)}}, zcodeRisk}, []wire.UnreadRecord{record(time.Hour)}},
 	} {
 		got := at(project(c.subs...), now, func(in *Input) { in.Unread = c.unread }).Widget.Sentence

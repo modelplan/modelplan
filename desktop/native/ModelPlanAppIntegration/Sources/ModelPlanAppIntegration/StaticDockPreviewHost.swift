@@ -2689,8 +2689,10 @@ struct DockHelpInteraction: Equatable {
             let nativeScale = backingScale
                 ?? topology(of: sampleEnvironment()).display(edge.presentation?.placement?.displayID)?.backingScale
                 ?? geometry.sliverScale
+            let chinese = preferences.language != .english
+            let sentence = usesTEWidget && preferences.sliverAlert && !lifecycleSuspended ? teSurface(teTapePreview).sentence : nil
             try sliver.apply(image: geometry.sliverImage, logicalSize: size, scale: min(nativeScale, geometry.sliverScale),
-                             accessibilityLabel: sliver.teStrip?.spokenLabel(chinese: preferences.language != .english)
+                             accessibilityLabel: sliver.teStrip?.spokenLabel(chinese: chinese, sentence: chinese ? sentence?.zh : sentence?.en)
                                  ?? EngineRowsText.showQuotaWidget.value(preferences.language), quotaReadings: quotaReadingsForSliver())
             sliverPrepared = true; preparedSliverGeometrySize = sliverLogicalSize
             return sliver

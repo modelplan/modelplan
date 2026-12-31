@@ -90,14 +90,14 @@ import XCTest
 
     func testTheSpokenLabelUsesTheStateTableWords() {
         let table = DockTEStrip(dark: true, edge: .right, marks: Array(marks.prefix(2)), unread: 2)
-        XCTAssertEqual(table.spokenLabel(chinese: true), "额度条（已收起）：2 条未读；Codex 会提前用完；Claude 已用完")
-        XCTAssertEqual(table.spokenLabel(chinese: false), "Quota Bar (tucked away): 2 unread; Codex runs out early; Claude used up")
+        XCTAssertEqual(table.spokenLabel(chinese: true), "挂件（已收起）：2 条未读；Codex 会提前用完；Claude 已用完")
+        XCTAssertEqual(table.spokenLabel(chinese: false), "Widget (tucked away): 2 unread; Codex runs out early; Claude used up")
         let failed = DockTEStrip(dark: true, edge: .right, marks: [marks[2]], unread: 0)
-        XCTAssertEqual(failed.spokenLabel(chinese: true), "额度条（已收起）：ZCode 读不到")
-        XCTAssertEqual(failed.spokenLabel(chinese: false), "Quota Bar (tucked away): ZCode unreadable")
+        XCTAssertEqual(failed.spokenLabel(chinese: true), "挂件（已收起）：ZCode 读不到")
+        XCTAssertEqual(failed.spokenLabel(chinese: false), "Widget (tucked away): ZCode unreadable")
         let quiet = DockTEStrip(dark: true, edge: .right, marks: [], unread: 0)
-        XCTAssertEqual(quiet.spokenLabel(chinese: true), "额度条（已收起）")
-        XCTAssertEqual(quiet.spokenLabel(chinese: false), "Quota Bar (tucked away)")
+        XCTAssertEqual(quiet.spokenLabel(chinese: true), "挂件（已收起）")
+        XCTAssertEqual(quiet.spokenLabel(chinese: false), "Widget (tucked away)")
     }
 
     /// The marks come from the state each cell draws: a "?" only where the user must act, nothing while reading.

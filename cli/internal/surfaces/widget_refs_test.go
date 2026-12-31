@@ -458,7 +458,10 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 		"strip-unread": {tiles, unread},
 		"strip-label": {sentence("each mark by name", "strip-run-out", "strip-used-up"), unread, fact("marks in tile order", func(s scene) bool {
 			w := s.Surfaces.Widget
-			return len(w.Rows) == 2 && w.Rows[0].Mark == wire.SurfaceMarkInverted && w.Rows[1].Tile == wire.SurfaceTileUsedUp && strings.HasPrefix(w.Sentence.EN, w.Rows[0].Name.EN+" runs out early; "+w.Rows[1].Name.EN+" used up")
+			want := said("strip-label")
+			return len(w.Rows) == 2 && w.Rows[0].Mark == wire.SurfaceMarkInverted && w.Rows[1].Tile == wire.SurfaceTileUsedUp &&
+				w.Sentence.EN == strings.TrimPrefix(want.EN, "Widget (tucked away): ") &&
+				w.Sentence.ZH == strings.TrimPrefix(want.ZH, "挂件（已收起）：")
 		})},
 	}
 }

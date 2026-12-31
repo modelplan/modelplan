@@ -669,11 +669,15 @@ import ModelPlanWire
                 XCTAssertTrue(strip.quotaSegmentColorRolesForChecks.isEmpty, id)
                 if id == "strip-run-out" { XCTAssertEqual(strip.teStrip?.marks.map(\.kind), [.runsOut]) }
                 if id == "strip-used-up" { XCTAssertEqual(strip.teStrip?.marks.map(\.kind), [.usedUp, .usedUp, .usedUp]) }
-                let label = plain(strip.accessibilityLabel() ?? "")
+                let label = try XCTUnwrap(strip.accessibilityLabel())
                 XCTAssertFalse(label.isEmpty)
-                let holds = try contains(label, id, language)
-                // The strip is spoken as Quota Bar, the table says Widget (#3051). The unread count reaches the widget
-                // through the status item, which this setup does not install.
+                let holds: Bool
+                if id == "strip-label" {
+                    let row = try WidgetTableRow.row(id)
+                    holds = label == (language == .english ? row.en : row.zh)
+                } else {
+                    holds = try contains(label, id, language)
+                }
                 check(id, language, holds && (id != "strip-keyboard-focus" || strip.acceptsFirstResponder))
                 XCTAssertTrue(strip.accessibilityPerformPress(), id)
                 XCTAssertEqual(scene.app.composition.dock.edgePresentation?.state, .expanded, id)

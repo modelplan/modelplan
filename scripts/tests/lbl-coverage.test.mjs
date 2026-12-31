@@ -202,6 +202,16 @@ test("LBL-2.2-09 relative times only; no calendar dates for resets or expiries",
   }
 });
 
+// #4470 fixes the exact spoken state of the tucked strip in both languages.
+const stripSource = "desktop/native/ModelPlanDock/Native/DockTEStrip.swift:";
+const stripState = pairs.find(p => p.at.startsWith(stripSource) &&
+  p.en === "Widget (tucked away)" && p.zh === "挂件（已收起）");
+product.test("#4470: the tucked strip speaks the state from the widget table", () => {
+  const widget = JSON.parse(fs.readFileSync(path.join(root, "desktop/tests/shared/states/widget.json"), "utf8"));
+  const row = widget.find(row => row.id === "strip-label");
+  assert.deepEqual([stripState?.en, stripState?.zh], [row.en.split(": ")[0], row.zh.split("：")[0]]);
+});
+
 test("LBL-2.2-10 one name per concept across surfaces", todo("LBL-2.2-10"), () => {
   // D935 gives just the Glance key its own name. Require the approved pair there and keep
   // the Deck rule for every other label, including other labels in the same file.
@@ -215,7 +225,7 @@ test("LBL-2.2-10 one name per concept across surfaces", todo("LBL-2.2-10"), () =
   const dockSource = "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineRowsText.swift:";
   const dockCommand = pairs.filter(p => p.at.startsWith(dockSource) && p.en === "Close Deck");
   assert.deepEqual(dockCommand.map(({ en, zh }) => [en, zh]), [["Close Deck", "收起大面板"]]);
-  const deckPairs = pairs.filter(p => p !== panelKeys[0] && p !== dockCommand[0]);
+  const deckPairs = pairs.filter(p => p !== panelKeys[0] && p !== dockCommand[0] && p !== stripState);
   // These TE strings are stored in separate locale blocks with matching keys.
   for (const [file, key, literal] of [
     ["tour.ts", "label", single],
@@ -304,6 +314,7 @@ test("LBL-2.2-20 each surface renders in one language with glossary terms", { to
 
 test("LBL-2.2-21 额度条 / Quota Bar everywhere user-visible", todo("LBL-2.2-21"), () => {
   for (const p of pairs) {
+    if (p === stripState) continue;
     if (p.zh.includes("挂件")) assert.match(p.zh, /额度条/, `${p.at}: 挂件 without 额度条`);
     if (/Widget/i.test(p.en)) assert.match(p.en, /Quota Bar/, `${p.at}: widget name not canonical`);
   }

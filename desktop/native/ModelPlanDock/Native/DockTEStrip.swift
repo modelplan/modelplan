@@ -97,9 +97,11 @@ public struct DockTEStrip: Equatable, Sendable {
         if focused { c.addPath(body); c.setStrokeColor(focusColor.cgColor); c.setLineWidth(2); c.strokePath() }
     }
 
-    /// The state table's words (#3020): the widget's state, the unread count, then the marks in cell order. The widget is
-    /// named 额度条 / Quota Bar, the one user-visible name the label rules allow (LBL-2.2-21).
-    public func spokenLabel(chinese: Bool) -> String {
+    /// The engine supplies the unread count and marks. Standalone strips can still speak their local marks.
+    public func spokenLabel(chinese: Bool, sentence: String? = nil) -> String {
+        let state = chinese ? "挂件（已收起）" : "Widget (tucked away)"
+        let prefix = state + (chinese ? "：" : ": ")
+        if let sentence, !sentence.isEmpty { return prefix + sentence }
         var parts = unread > 0 ? [chinese ? "\(unread) 条未读" : "\(unread) unread"] : []
         parts += marks.map { mark in
             switch mark.kind {
@@ -108,8 +110,7 @@ public struct DockTEStrip: Equatable, Sendable {
             case .unreadable: return chinese ? "\(mark.name) 读不到" : "\(mark.name) unreadable"
             }
         }
-        let state = chinese ? "额度条（已收起）" : "Quota Bar (tucked away)"
         guard !parts.isEmpty else { return state }
-        return state + (chinese ? "：" : ": ") + parts.joined(separator: chinese ? "；" : "; ")
+        return prefix + parts.joined(separator: chinese ? "；" : "; ")
     }
 }

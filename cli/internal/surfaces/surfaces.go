@@ -934,8 +934,7 @@ func (b *builder) calm(list []member) (sentence, note rows.Text) {
 	return text("都够用到下次重置", "All last to their reset"), paceBasis
 }
 
-// tucked is the strip the widget leaves at the edge, read as one line in the Glance's order: what its marks show (D26 14),
-// then the expiry notice, then the unread records.
+// tucked follows the widget state with the unread count, marks in cell order and any expiry notice.
 func (b *builder) tucked(list []member, expired rows.Text) rows.Text {
 	out := rows.Text{}
 	add := func(said rows.Text) {
@@ -944,22 +943,23 @@ func (b *builder) tucked(list []member, expired rows.Text) rows.Text {
 		}
 		out = plus(out, said)
 	}
+	if open := b.unread(); open > 0 {
+		add(wordf("%s 条未读", "%s unread", same(strconv.Itoa(open))))
+	}
 	for _, m := range list {
 		say := m.remark()
 		if say == (rows.Text{}) {
 			continue
 		}
-		add(plus(m.name, say))
+		// The strip uses the short name from the table. Keep aliases and numbered names intact.
+		name := m.name
+		if name == same("Claude Code") && m.row.Name == (rows.Name{EN: name.EN, ZH: name.ZH}) {
+			name = same("Claude")
+		}
+		add(plus(name, say))
 	}
 	if expired != (rows.Text{}) {
 		add(expired)
-	}
-	if open := b.unread(); open > 0 {
-		n, plural := same(strconv.Itoa(open)), "s"
-		if open == 1 {
-			plural = ""
-		}
-		add(wordf("有 %s 条未读提醒", "%s unread reminder"+plural, n))
 	}
 	return out
 }

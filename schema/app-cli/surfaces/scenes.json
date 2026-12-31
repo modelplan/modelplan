@@ -8449,8 +8449,8 @@
             "zh": ""
           },
           "sentence": {
-            "en": "Claude Code used up; Codex used up; Antigravity used up",
-            "zh": "Claude Code 已用完；Codex 已用完；Antigravity 已用完"
+            "en": "Claude used up; Codex used up; Antigravity used up",
+            "zh": "Claude 已用完；Codex 已用完；Antigravity 已用完"
           },
           "note": {
             "en": "",
@@ -42415,8 +42415,8 @@
             "zh": ""
           },
           "sentence": {
-            "en": "Claude Code used up; Codex used up",
-            "zh": "Claude Code 已用完；Codex 已用完"
+            "en": "Claude used up; Codex used up",
+            "zh": "Claude 已用完；Codex 已用完"
           },
           "note": {
             "en": "",
@@ -44476,8 +44476,8 @@
             "zh": ""
           },
           "sentence": {
-            "en": "2 unread reminders",
-            "zh": "有 2 条未读提醒"
+            "en": "2 unread",
+            "zh": "2 条未读"
           },
           "note": {
             "en": "",
@@ -45541,8 +45541,8 @@
             "zh": ""
           },
           "sentence": {
-            "en": "Codex runs out early; Claude Code used up; 2 unread reminders",
-            "zh": "Codex 会提前用完；Claude Code 已用完；有 2 条未读提醒"
+            "en": "2 unread; Codex runs out early; Claude used up",
+            "zh": "2 条未读；Codex 会提前用完；Claude 已用完"
           },
           "note": {
             "en": "",
@@ -74645,8 +74645,8 @@
             "zh": ""
           },
           "sentence": {
-            "en": "Claude Code unreadable; Cursor unreadable",
-            "zh": "Claude Code 读不到；Cursor 读不到"
+            "en": "Claude unreadable; Cursor unreadable",
+            "zh": "Claude 读不到；Cursor 读不到"
           },
           "note": {
             "en": "",
@@ -84128,8 +84128,8 @@
             "zh": ""
           },
           "sentence": {
-            "en": "Claude Code unreadable; Codex unreadable; Cursor unreadable; Kimi Code unreadable",
-            "zh": "Claude Code 读不到；Codex 读不到；Cursor 读不到；Kimi Code 读不到"
+            "en": "Claude unreadable; Codex unreadable; Cursor unreadable; Kimi Code unreadable",
+            "zh": "Claude 读不到；Codex 读不到；Cursor 读不到；Kimi Code 读不到"
           },
           "note": {
             "en": "",
@@ -92840,8 +92840,8 @@
             "zh": ""
           },
           "sentence": {
-            "en": "Claude Code used up; Codex used up",
-            "zh": "Claude Code 已用完；Codex 已用完"
+            "en": "Claude used up; Codex used up",
+            "zh": "Claude 已用完；Codex 已用完"
           },
           "note": {
             "en": "",

@@ -151,11 +151,11 @@ private actor DockStripEngine: EngineClient {
         XCTAssertTrue(view.quotaSegmentColorRolesForChecks.isEmpty, "no quota colour reaches the strip")
         XCTAssertTrue(view.noticeMarks.isEmpty, "no notice dot reaches the strip")
         let spoken = try XCTUnwrap(view.accessibilityLabel())
-        XCTAssertTrue(spoken.hasPrefix("Quota Bar (tucked away): "), spoken)
+        XCTAssertTrue(spoken.hasPrefix("Widget (tucked away): "), spoken)
         XCTAssertTrue(spoken.contains("runs out early") && spoken.contains("used up"), spoken)
         fixture.host.teUnreadCount = 2
         XCTAssertEqual(view.teStrip?.unread, 2, "a new unread alert reaches the strip that is already shown")
-        XCTAssertTrue(view.accessibilityLabel()?.hasPrefix("Quota Bar (tucked away): 2 unread; ") == true)
+        XCTAssertTrue(view.accessibilityLabel()?.hasPrefix("Widget (tucked away): 2 unread; ") == true)
         fixture.host.teUnreadCount = 0
         _ = try fixture.host.prepareSliver(size: size)
         XCTAssertEqual(view.teStrip?.unread, 0)
@@ -179,7 +179,7 @@ private actor DockStripEngine: EngineClient {
         _ = try fixture.host.prepareSliver(size: size)
         XCTAssertEqual(view.teStrip?.marks, [])
         XCTAssertEqual(view.teStrip?.unread, 0)
-        XCTAssertEqual(view.accessibilityLabel(), "Quota Bar (tucked away)")
+        XCTAssertEqual(view.accessibilityLabel(), "Widget (tucked away)")
         XCTAssertNotEqual(try pixels(), withMarks, "Switching the setting off must remove the painted marks")
     }
 
