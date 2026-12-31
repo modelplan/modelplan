@@ -29,6 +29,8 @@ const { missingDeclaration, parseDeclaration, readCaptures, SCENE_DIR } = await 
 const { client } = await import("./merge-gates/github.mjs");
 const { isAncestor } = await import("./merge-gates/git.mjs");
 const { copyTest, selectsCopyTest } = await import("./desktop-surface-copy.mjs");
+const { controllers } = await import("./controller-size.mjs");
+const { isTarget } = await import("./approved-target.mjs");
 
 export const STAMP_HEADER = "preflight v1";
 const COCKPIT_UNIT = "desktop/tests/cockpit/unit/";
@@ -206,6 +208,16 @@ export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goA
     name, kind: "run", cmd: "node", args: ["--test", ...files], env: { TZ: "UTC", ...env },
   });
   const cockpitSuite = changed.some((f) => COCKPIT_SUITE_INPUTS.test(f));
+  if (controllers.some((path) => changedSet.has(path))) {
+    nodeTest("controller size", ["scripts/tests/controller-size.test.mjs"], base ? { CONTROLLER_SIZE_BASE: base } : {});
+  }
+  if (changed.some(isTarget)) {
+    checks.push({
+      name: "approved target", kind: "run", cmd: "node",
+      args: ["scripts/approved-target.mjs", "--preflight", base, "HEAD", ...(bodyFile ? [bodyFile] : [])],
+      skipStatus: 2,
+    });
+  }
   const providerInSuite = cockpitSuite && cockpitTests.includes(PROVIDER_LITERAL_TEST);
 
   if (cockpitSuite) {
@@ -604,8 +616,18 @@ async function partitionBase(snap, branch, main, head) {
   return base;
 }
 
-// Only the partition sees the PR merge. Keep the head and its comparison base for
-// every other check, including a child branch that carries its parent's changes.
+// Checks that compare the PR merge use the same parent and merged tree as CI.
+async function withMergedTree(snap, target, head, run) {
+  if (isAncestor(snap, target, head)) return run(head);
+  const tree = git(["merge-tree", "--write-tree", target, head], snap);
+  git(["read-tree", "-m", "-u", head, tree], snap);
+  try {
+    return await run(tree);
+  } finally {
+    git(["read-tree", "-m", "-u", tree, head], snap);
+  }
+}
+
 async function runPartition(snap, check, options) {
   try {
     git(["fetch", "--no-tags", "origin", "main:refs/remotes/origin/main"], snap);
@@ -622,15 +644,10 @@ async function runPartition(snap, check, options) {
   } catch (error) {
     return { status: 1, stdout: "", stderr: `Cannot determine the pull request base or parent from GitHub. Check the connection and stack, then rerun preflight. ${error.message}` };
   }
-  if (isAncestor(snap, target, head)) return runGrouped(check.cmd, args, options);
-  const tree = git(["merge-tree", "--write-tree", target, head], snap);
-  console.log(`native test partition: merged tree ${tree}`);
-  git(["read-tree", "-m", "-u", head, tree], snap);
-  try {
-    return await runGrouped(check.cmd, args, options);
-  } finally {
-    git(["read-tree", "-m", "-u", tree, head], snap);
-  }
+  return withMergedTree(snap, target, head, (tree) => {
+    if (tree !== head) console.log(`native test partition: merged tree ${tree}`);
+    return runGrouped(check.cmd, args, options);
+  });
 }
 
 export async function runStep(snap, check, inherited = process.env) {
@@ -697,6 +714,17 @@ export async function runChecks({ root, snap, head, branch, base, bodyFile = nul
     allWebkit: process.argv.includes("--all-webkit"), teProtoDiff,
     teProtoDiffOut: teProtoDiff ? resolve(common, "preflight", "te-proto-diff") : null,
   });
+  let prBase = base;
+  const comparesTarget = (check) => ["controller size", "approved target"].includes(check.name);
+  if (checks.some(comparesTarget) && branch && git(["remote"], snap).split("\n").includes("origin")) {
+    try {
+      prBase = await partitionBase(snap, branch, git(["rev-parse", "origin/main"], snap), head);
+    } catch {
+      const note = "CI comparison base could not be read from GitHub; checking the local branch point";
+      console.log(`SKIP  PR base: ${note}`);
+      skipped.push(note);
+    }
+  }
   console.log(`preflight: ${changed.length} changed file(s) vs ${base.slice(0, 9)}, HEAD ${head.slice(0, 9)}, checked in a detached snapshot of that commit`);
   for (const [index, c] of checks.entries()) {
     if (c.kind === "note") {
@@ -713,7 +741,10 @@ export async function runChecks({ root, snap, head, branch, base, bodyFile = nul
     }
     const label = `${c.name}: ${[c.cmd, ...c.args].join(" ")}`;
     const started = Date.now();
-    const r = await runStep(snap, c.mergedPartition ? { ...c, branch } : c);
+    const r = comparesTarget(c) ? await withMergedTree(snap, prBase, head, (tree) =>
+      runStep(snap, c.name === "controller size" ? { ...c, env: { ...c.env, CONTROLLER_SIZE_BASE: prBase } }
+        : { ...c, args: [...c.args.slice(0, 2), prBase, tree, ...c.args.slice(4)] }))
+      : await runStep(snap, c.mergedPartition ? { ...c, branch } : c);
     const took = `${Math.round((Date.now() - started) / 1000)}s`;
     if (c.reader && r.status === 0) {
       const sources = {};
@@ -747,7 +778,11 @@ export async function runChecks({ root, snap, head, branch, base, bodyFile = nul
     }
     // go test can exit zero without running the named test, so a route contract also needs its pass event.
     if (r.status === 0 && (!c.mustPass || replayPassed(r.stdout, c.mustPass))) { console.log(`PASS  ${label} (${took})`); ran.push(label); }
-    else if (stepSkip(c, output)) {
+    else if (c.skipStatus && r.status === c.skipStatus) {
+      const note = r.stdout.trim().split("\n").at(-1);
+      console.log(`SKIP  ${label}: ${note}`);
+      skipped.push(note);
+    } else if (stepSkip(c, output)) {
       const note = stepSkip(c, output);
       console.log(`SKIP  ${label}: ${note}`);
       skipped.push(note);

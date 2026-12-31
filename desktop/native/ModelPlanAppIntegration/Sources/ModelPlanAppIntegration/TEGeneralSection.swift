@@ -104,10 +104,11 @@ import ModelPlanTEShell
         }
         if outsideApplications {
             // G3-69: the former row's "Show how".
-            let how = TEWindowFrame.makeKey(t("显示操作步骤", "Show how"), style: .grey, finish: finish)
+            let label = loginHowShown ? t("收起操作步骤", "Hide steps") : t("显示操作步骤", "Show how")
+            let how = TEWindowFrame.makeKey(label, style: .grey, finish: finish)
             how.target = self
             how.action = #selector(toggleLoginHow)
-            how.setAccessibilityLabel(t("显示操作步骤", "Show how"))
+            how.setAccessibilityLabel(label)
             loginControls.insert(how, at: 0)
             loginKeys = [how]
         }
@@ -128,6 +129,7 @@ import ModelPlanTEShell
                                   note: t("额度条被挡住或拖丢时，把它带回原位", "Brings it back when covered or lost"))
 
         let updatesAvailable = capabilities.updateServiceAvailable
+        let unavailable = t("此版本不能自动更新", "This build cannot update itself")
         let updates = TEWindowRocker(labels: [t("关", "Off"), t("开", "On")], selected: p.automaticUpdates ? 1 : 0, finish: finish)
         updates.onSelection = { [weak self] index in self?.commit(.automaticUpdates(index == 1)) }
         updates.focusView.setAccessibilityLabel(t("自动检查更新", "Check for updates automatically"))
@@ -177,16 +179,18 @@ import ModelPlanTEShell
             .init(id: "shortcuts", title: t("快捷键", "SHORTCUTS"), rows: [openRow, findRow]),
             .init(id: "updates", title: t("更新", "UPDATES"), rows: [
                 .init(id: "automaticUpdates", title: t("自动检查更新", "Check for updates automatically"),
-                      note: t("找到新版本时，菜单栏标志旁多一个点", "A dot by the menu bar icon means a new version"),
+                      note: updatesAvailable ? t("找到新版本时，菜单栏标志旁多一个点", "A dot by the menu bar icon means a new version") : unavailable,
                       controls: [updates], enabled: updatesAvailable),
                 .init(id: "updateChannel", title: t("更新渠道", "Update channel"),
-                      note: t("测试版更早拿到新功能，也可能更早遇到问题", "Beta gets features sooner but may have problems"),
+                      note: updatesAvailable ? t("测试版更早拿到新功能，也可能更早遇到问题", "Beta gets features sooner but may have problems") : unavailable,
                       controls: [channel], enabled: updatesAvailable),
             ]),
             .init(id: "hints", title: t("提示与导览", "HINTS AND TOUR"), rows: [
                 .init(id: "resetHints", title: t("一次性提示和导览", "One-time hints and tour"),
                       note: t("下次打开完整面板时再出现一次", "Appear once more the next time you open the Deck"), controls: [hints]),
-                .init(id: "firstRun", title: t("首次设置", "First run"), controls: [firstRun], enabled: firstRunAvailable),
+                .init(id: "firstRun", title: t("首次设置", "First run"),
+                      note: firstRunAvailable ? "" : t("此版本无法打开首次设置", "First run is unavailable in this build"),
+                      controls: [firstRun], enabled: firstRunAvailable),
             ]),
         ])
     }

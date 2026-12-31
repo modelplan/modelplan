@@ -18,7 +18,7 @@ const RECORD = /^Mac comparison base (main|parent):[0-9a-f]{40}$/;
 const NOT_STARTED = new Set(["queued", "waiting", "pending"]);
 
 // Does this run build the head against `comparison`, or is it still to? A running attempt that has recorded no base yet
-// counts while its plan has not started, or started after the push: it reads the new main. A plan from before the push
+// counts only once its plan started after the push: a queued label event may skip the plan. A plan from before the push
 // read the old one. A re-run of the failed jobs runs no plan again, so its build takes the newest earlier plan's base.
 // Where that cannot be told apart, this starts: a second start costs less than a head that nothing builds.
 export function buildsFor(run, jobs, comparison, pushedAt) {
@@ -30,7 +30,7 @@ export function buildsFor(run, jobs, comparison, pushedAt) {
   const record = macBuildJob(latest)?.steps?.find((s) => RECORD.test(s.name));
   if (record) return record.name === `Mac comparison base ${comparison}`;
   const plan = jobs.filter((j) => j.name === "plan").sort((a, b) => (b.run_attempt ?? 1) - (a.run_attempt ?? 1))[0];
-  if (!plan || NOT_STARTED.has(plan.status)) return true;
+  if (!plan || NOT_STARTED.has(plan.status)) return false;
   return plan.conclusion !== "skipped" && Date.parse(plan.started_at) >= pushedAt;
 }
 

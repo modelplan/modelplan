@@ -10,7 +10,7 @@
 // description's "info:" part); device evidence moved to the build gate. There is no stale-base check (owner 2026-11-07): a PR need not contain the latest main, because the queue's own CI on
 // the group commit (QUEUE_WORKFLOWS) tests "PR + latest main".
 
-import { isTarget } from "../approved-target.mjs";
+import { isTarget, visible } from "../approved-target.mjs";
 import { declares } from "../design-captures-plan.mjs";
 import { distributionTest } from "../ci-ok/mac-inputs.mjs";
 import { bindGroup, bindPr, VISUAL_WORKFLOW, parseVisualChange, pictureChanged, reportOnlyVisual, skinSplit, visualAccepted, visualState } from "./visual.mjs";
@@ -233,6 +233,7 @@ export const MAC_READS = Object.freeze([
   "desktop/tests/shared/seen-subscriptions.json",
   "desktop/tests/shared/states/glance.json",
   "desktop/tests/shared/states/movements.json",
+  "desktop/tests/shared/states/presses.json",
   "desktop/tests/shared/states/quota.json",
   "desktop/tests/shared/states/widget.json",
   "desktop/tests/shared/surface-figures.generated.json",
@@ -1280,12 +1281,37 @@ function macPinPending(pr, files, items) {
   return `Ask the coordinator for mac-pin-allowed: ${refs}`;
 }
 
+// Every human author makes a claim. The reviewer judges its truth against the diff.
+export const releaseNotesFix = "Write 'Release notes: no visible change' or two standalone lines 'Release notes (en): <English sentence>.' and 'Release notes (zh): <Chinese sentence>。'.";
+
+function sentence(text, language) {
+  if (!text || /[<>\x00-\x1f\u2028\u2029]/u.test(text) || /^(?:[-+#]|\*\s|\d+[.)]\s)/.test(text)) return false;
+  if (language === "en") return /[a-z]/i.test(text) && !/\p{Script=Han}/u.test(text)
+    && /[.!?]$/.test(text) && !/[.!?]\s|[。！？]|[!?].|\.(?![0-9])(?=[A-Z])/u.test(text);
+  return /\p{Script=Han}/u.test(text) && /[。！？]$/.test(text) && !/[。！？].|[.!?]\s/u.test(text);
+}
+
+export function releaseNotes(pr, { generated = false } = {}) {
+  if (generated || pr.user?.type === "Bot") return { exempt: true };
+  const declarations = lines(visible(pr.body)).filter(line => /^\s*Release notes\b/i.test(line));
+  if (declarations.length === 1 && declarations[0].trimEnd() === "Release notes: no visible change") return { none: true };
+  if (declarations.length === 2) {
+    const pair = {};
+    for (const line of declarations) {
+      const match = /^Release notes \((en|zh)\): (.+)$/.exec(line.trimEnd());
+      if (match) pair[match[1]] = match[2].trim();
+    }
+    if (sentence(pair.en, "en") && sentence(pair.zh, "zh")) return pair;
+  }
+  return { problem: "Release notes declaration missing or invalid" };
+}
+
 // The part of the gate that reads the PR body, labels and pin approvals against the changed files. evaluatePr and scripts/check-pr-body.mjs both call
 // it, so the local check and modelplan-gates cannot disagree. Returns {fail, fails, pending, advisory}: fail (the first of the port
 // gate, then D493) is what the gate stops on; fails lists every independent failure so the local checker can print them all; and
 // pending (unverified citations or Mac pin approval) is what the gate acts on; advisory lists what it only reports in "info:" (Reference outside the
 // port gate, a Scenarios line it cannot read). files: the PR files with their patch; dataSync as evaluatePr.
-export function bodyVerdict(pr, files, { portRefs = null, dataSync = false, items = [] } = {}) {
+export function bodyVerdict(pr, files, { portRefs = null, dataSync = false, items = [], notesMode, generated = false } = {}) {
   const paths = prPaths(files);
   const port = portProblem(pr, paths, portRefs);
   const decision = dataSync ? null : decisionTestProblem(pr, files);
@@ -1294,7 +1320,8 @@ export function bodyVerdict(pr, files, { portRefs = null, dataSync = false, item
   if (refNote) advisory.push(refNote);
   const scen = parseScenarios(pr.body ?? "");
   if (scen.malformed) advisory.push(scen.malformed);
-  const fails = [port?.fail, decision].filter(Boolean);
+  const notes = notesMode === "on" ? releaseNotes(pr, { generated: generated || dataSync }) : null;
+  const fails = [port?.fail, decision, notes?.problem].filter(Boolean);
   return { fail: fails[0] ?? null, fails, pending: macPinPending(pr, files, items) ?? port?.pending ?? null, advisory };
 }
 
@@ -1567,7 +1594,7 @@ export function prPolicyRuns(runs, paths, { dataSync = false, base = "main", str
     || (strictVisual && run.path === VISUAL_WORKFLOW) || !Object.hasOwn(resultNames, run.path));
 }
 
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null, designMode = "shadow", filesComplete = true, claudeWait = null, reviews = [], macBuild = null, macBase }) {
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null, designMode = "shadow", filesComplete = true, claudeWait = null, reviews = [], macBuild = null, macBase, notesMode, generated = false }) {
   const head = pr.head.sha;
   const labelled = codexAutoReview && highRiskLabel(pr.labels);
   // A labelled mirror needs both reviews even where the connector would decide alone.
@@ -1667,7 +1694,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (evidence.state !== SUCCESS) notes.push(evidence.why);
   const gap = trainScenarioGap(pr, members);
   if (gap) notes.push(gap);
-  const body = bodyVerdict(pr, files, { portRefs, dataSync, items });
+  const body = bodyVerdict(pr, files, { portRefs, dataSync, items, notesMode, generated });
   for (const a of body.advisory) if (!notes.includes(a)) notes.push(a);   // the shared advisory output; the unreadable-Scenarios text may already be there
   const extra = { designMode, designDecision, picture: pictureChanged(visual, head), tier, review: route.cls, design: design.touching ? design.surfaces : [], carried, ...(auto ? { autoCarried: auto.from } : {}), glmFallback: fb.used, notes };
   const say = (why) => [why, ...(auto ? [auto.why] : []), ...(notes.length ? [`info: ${notes.join("; ")}`] : [])].join("; ");
