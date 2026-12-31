@@ -41,8 +41,8 @@ jobs:
     # The image of the captures and of the hosted compile before #3032, with its default Xcode: on macOS 26 the capture
     # windows never became visible. This is Swift 6.1; only the main train, after the merge, judges the newest Xcode.
     runs-on: macos-15
-    # Compile and tests have 90 minutes. Captures, when asked for, have their own 35 on top (the step limits below).
-    timeout-minutes: ${{ inputs.captures == 'true' && 125 || 90 }}
+    # Compile and tests have 90 minutes. Captures, when asked for, have their own 45 on top (the step limits below).
+    timeout-minutes: ${{ inputs.captures == 'true' && 135 || 90 }}
     outputs:
       captures: ${{ steps.captured.outputs.captures }}
       gui: ${{ steps.gui.outputs.line }}
@@ -321,9 +321,32 @@ jobs:
         run: bash "$TRUSTED/scripts/mac-compile/run.sh" "$RUNNER_TEMP/mac-pr-plan.tsv" "$RUNNER_TEMP/mac-pr" "$SHA"
 
       # Design captures are a report with their own time limits (docs/design-captures.md).
+      # #4098: making pictures changes test sources, the cockpit build and the test scratch. Copy what the tests build and
+      # run aside first (APFS clones, with the times SwiftPM compares); "Put the build back" restores it afterwards.
+      - name: Set the build aside for the pictures
+        id: aside
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.captures.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          aside="${RUNNER_TEMP:?}/build-aside"
+          # A partial copy restores nothing.
+          trap 'rm -rf "$aside"' ERR
+          rm -rf "$aside"
+          mkdir -p "$aside/files" "$aside/defaults"
+          n=0
+          for path in "${GITHUB_WORKSPACE:?}" "$RUNNER_TEMP/mac-pr" "${TRUSTED:?}" "$RUNNER_TEMP/u11-cli" "$RUNNER_TEMP/modelplan-reader-journey"; do
+            n=$((n + 1))
+            echo "$path" >> "$aside/paths"
+            [ ! -e "$path" ] || cp -cRp "$path" "$aside/files/$n"
+          done
+          # The test runner's preferences: a capture that is stopped leaves its own settings there.
+          for domain in com.apple.dt.xctest.tool xctest; do
+            defaults export "$domain" "$aside/defaults/$domain.plist"
+          done
       - name: Capture the declared scenarios
         id: capture
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.captures.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.captures.outcome == 'success' && steps.aside.outcome == 'success' }}
         continue-on-error: true
         timeout-minutes: 23
         env:
@@ -498,6 +521,27 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
           retention-days: 14
+      # #4098: everything the pictures could touch is as the build left it, also after a capture that failed or was stopped.
+      - name: Put the build back
+        id: restore
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.aside.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          aside="${RUNNER_TEMP:?}/build-aside"
+          # A capture that hung can still run what it built and hold windows on the screen.
+          pkill -KILL -f "$RUNNER_TEMP/(mac-pr|design-capture-build)/" || true
+          n=0
+          while IFS= read -r path; do
+            n=$((n + 1))
+            rm -rf "$aside/spent"
+            [ ! -e "$path" ] || mv "$path" "$aside/spent"
+            [ ! -e "$aside/files/$n" ] || mv "$aside/files/$n" "$path"
+          done < "$aside/paths"
+          for domain in com.apple.dt.xctest.tool xctest; do
+            defaults delete "$domain" > /dev/null 2>&1 || true
+            defaults import "$domain" "$aside/defaults/$domain.plist"
+          done
+          rm -rf "$aside"
 
   # The compile verdict, right after the build. It starts beside "build" and reads the run's job list until the "Build" step
   # has ended; a conditional request that finds no change costs no API budget. It fails unless the verdict is a success, so

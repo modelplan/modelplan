@@ -5,7 +5,8 @@ production windows of a pull request head on hosted macOS and upload the images 
 `design-captures-pr-<pr>-<full head sha>` (14 days). They reuse the job's one build; a scenario with its own compile
 flags builds apart. Captures are a report: a failed declaration, capture or upload fails neither the `mac / build` job
 nor the run, and no capture changes the `mac-compile` verdict. The job `design captures (report only)` of the run turns
-red instead. Captures have their own time limit, 35 minutes on top of the 90 of compile and tests.
+red instead. Captures have their own time limit, 45 minutes on top of the 90 of compile and tests. They work on the live
+checkout and scratch, which the job copies aside before and puts back afterwards ([mac-ci.md](mac-ci.md#pictures-beside-tests-4098)).
 
 The job captures a head when its body has a `Design-captures:` line, or when it changes `desktop/native` and has a
 `Visual-change:` line other than `none`, carries the label `pictures`, or has a [missing

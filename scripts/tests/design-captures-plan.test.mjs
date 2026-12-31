@@ -441,6 +441,7 @@ import { parseWorkflowYaml } from "../workflow-policy.mjs";
 const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
 const HAVE_JQ = spawnSync("jq", ["--version"]).status === 0;
 const jobSteps = () => parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/mac-compile-pr-job.yml", import.meta.url), "utf8")).doc.jobs.build.steps;
+const partialUpload = () => jobSteps().findLast((s) => s.uses?.startsWith("actions/upload-artifact@"));
 const stepEnv = (dir) => ({ TRUSTED: path.join(dir, "trusted"), SCENES: path.join(dir, "own-scenes"), GITHUB_ENV: path.join(dir, "env"),
   GITHUB_STEP_SUMMARY: path.join(dir, "summary"),
   HEADLESS_SCRATCH: path.join(dir, "headless"), STARTED: String(Math.floor(Date.now() / 1000)) });
@@ -653,7 +654,7 @@ for (const empty of [false, true]) {
     const { result, out, dir } = runStep(t, id, { swift });
     assert.equal(result.status, 1, out);
     assert.ok(out.includes(`::error title=Design capture ${id}::${id}: missing or empty output ${missing}`), out);
-    const upload = jobSteps().at(-1);
+    const upload = partialUpload();
     const scene = path.join(upload.with.path.replace("${{ runner.temp }}", dir), id);
     assert.deepEqual(fs.readdirSync(scene).sort(), pictures.sort());
   });
@@ -691,7 +692,7 @@ function assertVerifierFailure(t, id, swift, reason, pictures, basePilot = false
   assert.ok(out.includes(`::error title=Design capture ${id}::${id}: verifier: ${reason}`), out);
   const steps = jobSteps();
   assert.equal(steps.find((step) => step.id === "keep").if, "${{ !cancelled() && steps.capture.outcome == 'success' }}");
-  const partial = steps.at(-1);
+  const partial = partialUpload();
   assert.equal(partial.if, "${{ !cancelled() && steps.capture.outcome == 'failure' }}");
   const scene = path.join(partial.with.path.replace("${{ runner.temp }}", dir), id);
   assert.ok(fs.existsSync(scene), `No partial upload for ${id}`);
@@ -792,7 +793,7 @@ test("a scene that made nothing fails without staging an upload", { skip: !HAVE_
   assert.match(out, /missing or empty output settings-general.png/);
   assert.equal(fs.existsSync(path.join(dir, "design-captures-passed")), false);
   assert.match(fs.readFileSync(stepEnv(dir).GITHUB_STEP_SUMMARY, "utf8"), /settings-general: none \(failed\)/);
-  assert.equal(jobSteps().at(-1).with["if-no-files-found"], "ignore");
+  assert.equal(partialUpload().with["if-no-files-found"], "ignore");
 });
 
 test("a failed verifier names the scenario and what it said", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
@@ -808,7 +809,7 @@ test("the images of scenarios that passed survive a later failure with no finish
   assert.notEqual(result.status, 0, out);
   assert.deepEqual(fs.readdirSync(path.join(dir, "design-captures-passed")), ["2417-settings-alerts"]);
   assert.ok(fs.existsSync(path.join(dir, "design-captures-passed/2417-settings-alerts/manifest.json")));
-  const upload = jobSteps().at(-1);
+  const upload = partialUpload();
   assert.equal(upload.if, "${{ !cancelled() && steps.capture.outcome == 'failure' }}");
   assert.match(upload.with.name, /^design-captures-partial-pr-/);
   assert.equal(upload.with.path, "${{ runner.temp }}/design-captures-passed/");
@@ -1368,4 +1369,97 @@ test("the missing usage captions have both Quota views and Usage in Chinese on b
   assert.equal(data.history.usage, undefined);
   assert.equal(data.history.cost, undefined);
   assert.deepEqual(data.subscriptions.map(sub => sub.accounts[0].tool), rows.map(row => row.id));
+});
+
+// #4098: the three real steps around the pictures, over a tree that a capture writes into everywhere.
+function asideRun(t) {
+  const { dir, head, bin, step, stub, tests } = stagedRun(t);
+  const workspace = path.join(dir, "capture-subject");
+  const scratch = path.join(dir, "mac-pr/headless");
+  const put = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
+  put(path.join(scratch, "debug/App.swiftmodule"), "built");
+  fs.symlinkSync("debug", path.join(scratch, "arm64"));
+  put(path.join(workspace, "desktop/cockpit/dist/index.js"), "first build");
+  put(path.join(dir, "u11-cli"), "cli");
+  put(path.join(dir, "defaults/xctest.plist"), "before");
+  // GNU cp has no -c (clone); everything else is the real tool.
+  stub("cp", 'if [ "$1" = -cRp ]; then shift; exec /bin/cp -Rp "$@"; fi\nexec /bin/cp "$@"');
+  stub("pkill", 'echo "$*" >> "$RUNNER_TEMP/pkill"; exit 1');
+  stub("defaults", `store="$RUNNER_TEMP/defaults/$2.plist"
+case $1 in
+  export) if [ -f "$store" ]; then /bin/cp "$store" "$3"; else : > "$3"; fi ;;
+  delete) [ -f "$store" ] && rm "$store" ;;
+  import) if [ -s "$3" ]; then /bin/cp "$3" "$store"; fi ;;
+esac`);
+  const env = { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_WORKSPACE: workspace, ...stepEnv(dir), HEADLESS_SCRATCH: scratch };
+  const run = (script, extra = {}) => {
+    const r = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script], { cwd: workspace, env: { ...env, ...extra }, encoding: "utf8" });
+    return { status: r.status, out: r.stdout + r.stderr };
+  };
+  const byId = (id) => jobSteps().find((s) => s.id === id);
+  const roots = [workspace, path.join(dir, "mac-pr"), path.join(dir, "trusted"), path.join(dir, "u11-cli"),
+    path.join(dir, "modelplan-reader-journey"), path.join(dir, "defaults")];
+  // Names, contents, modes and the modification times SwiftPM compares.
+  const snapshot = () => {
+    const seen = [];
+    const walk = (file) => {
+      if (!fs.existsSync(file)) return;
+      const stat = fs.lstatSync(file, { bigint: true });
+      const inPrefs = file.startsWith(path.join(dir, "defaults"));
+      const body = stat.isSymbolicLink() ? fs.readlinkSync(file) : stat.isFile() ? createHash("sha256").update(fs.readFileSync(file)).digest("hex") : "";
+      seen.push([path.relative(dir, file), String(stat.mode), inPrefs ? "" : String(stat.mtimeNs), body].join(" "));
+      if (stat.isDirectory()) for (const name of fs.readdirSync(file).sort()) walk(path.join(file, name));
+    };
+    for (const root of roots) walk(root);
+    return seen;
+  };
+  const captureEnv = { MERGED: head, MODELPLAN_DESIGN_CAPTURE_SHA: head, MODELPLAN_DESIGN_CAPTURE_PR: "4242",
+    PLAN: JSON.stringify(plan("Design-captures: settings-general", registry)), LOG: path.join(dir, "log") };
+  return { dir, workspace, scratch, tests, run, byId, snapshot, stub, step, captureEnv };
+}
+
+// What a capture can leave behind: rebuilt products, harness files, a rebuilt cockpit, changed scripts and CLIs, new
+// preferences.
+const WRITES_EVERYWHERE = `
+echo rebuilt > "$HEADLESS_SCRATCH/debug/App.swiftmodule"
+echo object > "$HEADLESS_SCRATCH/debug/DesignCapture.o"
+rm "$HEADLESS_SCRATCH/arm64"
+echo harness > desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/Harness.swift
+echo again > desktop/cockpit/dist/index.js
+echo changed > "$TRUSTED/added.py"
+echo other > "$RUNNER_TEMP/u11-cli"
+echo new > "$RUNNER_TEMP/modelplan-reader-journey"
+echo left > "$RUNNER_TEMP/defaults/xctest.plist"
+echo left > "$RUNNER_TEMP/defaults/com.apple.dt.xctest.tool.plist"`;
+
+for (const [how, exit] of [["passes", 0], ["fails", 1]]) {
+  test(`#4098: after a capture that ${how}, what the tests build and run is as the build left it`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+    const { dir, run, byId, snapshot, stub, step, captureEnv } = asideRun(t);
+    stub("swift", `${WRITES_EVERYWHERE}\nfor f in settings-general.png manifest.json contact-sheet.html; do echo x > "$MODELPLAN_DESIGN_CAPTURE_OUT/$f"; done\nexit ${exit}`);
+    const before = snapshot();
+    const aside = run(byId("aside").run);
+    assert.equal(aside.status, 0, aside.out);
+    assert.deepEqual(snapshot(), before, "setting aside changes nothing");
+    const captured = run(step.run, captureEnv);
+    assert.equal(captured.status, exit, captured.out);
+    assert.notDeepEqual(snapshot(), before, "the capture wrote");
+    const restored = run(byId("restore").run);
+    assert.equal(restored.status, 0, restored.out);
+    assert.deepEqual(snapshot(), before);
+    assert.equal(fs.existsSync(path.join(dir, "build-aside")), false);
+    assert.match(fs.readFileSync(path.join(dir, "pkill"), "utf8"), /-KILL -f \S+\/\(mac-pr\|design-capture-build\)\//);
+    if (exit === 0) assert.ok(fs.existsSync(path.join(dir, "design-captures/settings-general/settings-general.png")), "the pictures stay");
+  });
+}
+
+test("#4098: a copy that cannot be made leaves the build alone, and no capture or restore may use it", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+  const { dir, run, byId, snapshot, stub } = asideRun(t);
+  stub("cp", 'case "$2" in */mac-pr) echo "no space" >&2; exit 1;; esac\nshift\nexec /bin/cp -Rp "$@"');
+  const before = snapshot();
+  const aside = run(byId("aside").run);
+  assert.notEqual(aside.status, 0, aside.out);
+  assert.equal(fs.existsSync(path.join(dir, "build-aside")), false, "no partial copy stays");
+  assert.deepEqual(snapshot(), before);
+  for (const id of ["capture", "restore"]) assert.match(byId(id).if, /steps\.aside\.outcome == 'success'/, id);
+  assert.ok(!byId("restore").if.includes("steps.capture."), "a failed or stopped capture is put back too");
 });

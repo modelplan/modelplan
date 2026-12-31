@@ -389,10 +389,11 @@ test("#3032 review 3: captures are a report with their own result and time; comp
   const { jobs } = parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc;
   const steps = jobs.build.steps;
   const at = steps.findIndex((s) => s.id === "captures");
-  const capturing = steps.slice(at).filter((s) => s.id === "captures" || s.id === "capture" || s.uses?.startsWith("actions/upload-artifact@"));
-  assert.equal(capturing.length, 4, "declaration, capture and both uploads");
-  for (const step of capturing) assert.equal(step["continue-on-error"], true, step.name ?? step.id ?? step.uses);
-  assert.ok(steps.slice(0, steps.findIndex((s) => s.id === "capture")).every((s) => s.id === "captures" || s["continue-on-error"] === undefined), "compile, checks and tests block");
+  const capturing = steps.slice(at).filter((s) => ["captures", "aside", "capture", "restore"].includes(s.id) || s.uses?.startsWith("actions/upload-artifact@"));
+  assert.equal(capturing.length, 6, "declaration, setting aside, capture, both uploads and putting back");
+  // #4098: a build that cannot be put back is red; everything else of the pictures is a report.
+  for (const step of capturing) assert.equal(step["continue-on-error"], step.id === "restore" ? undefined : true, step.name ?? step.id ?? step.uses);
+  assert.ok(steps.every((s) => capturing.includes(s) || s["continue-on-error"] === undefined), "compile, checks and tests block");
   const own = capturing.reduce((sum, s) => sum + Number(s["timeout-minutes"]), 0);
   const [, with_, without] = /inputs\.captures == 'true' && (\d+) \|\| (\d+)/.exec(jobs.build["timeout-minutes"]);
   assert.ok(Number(without) === 90 && own <= Number(with_) - 90, `captures (${own} min) fit on top of the 90`);
