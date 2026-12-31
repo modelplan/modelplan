@@ -593,11 +593,14 @@ class Rehearsal:
         path.write_text(json.dumps(document), encoding="utf-8")
         imported = self.host.run([str(cli), "history", "--import", "--days", "30", "--json", "--offline"], env, timeout=180)
         report = json.loads(imported.stdout) if imported.returncode == 0 else {}
-        turns = sum(source.get("turns", 0) for source in report.get("sources") or [])
-        self.row("history is imported", turns > 0, "%d turns" % turns)
+        said = ", ".join("%s %s %s" % (each.get("source"), each.get("status"), each.get("turns", 0)) for each in report.get("sources") or [])
+        # The app may have imported it by itself before; then the command adds nothing. The store is what counts.
+        self.history = Path(report.get("file") or self.home / "Library/Caches/modelplan/observed/imported.json")
+        ledger = json.loads(self.history.read_text(encoding="utf-8")) if self.history.exists() else {}
+        turns = sum(value for (_, name), value in history_totals(ledger).items() if name == "turns")
+        self.row("history is imported", turns > 0, "%d turns in the store; the command said: %s" % (turns, said or "exit %d" % imported.returncode))
         if not turns:
             raise Stop("no history was imported, so nothing can be kept")
-        self.history = Path(report["file"])
         self.launch()
         self.settle()
         self.quit()
