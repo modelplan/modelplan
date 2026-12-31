@@ -26,6 +26,7 @@ const SPECS = {
   usage: { file: 'usage-states.spec.mjs' },
   models: { file: 'models-states.spec.mjs' },
   alerts: { file: 'alerts-states.spec.mjs' },
+  presses: { file: 'te-presses.spec.mjs' },
 };
 // The Glance's and the widget's checks are native tests, which Linux cannot run: their marks are not judged here.
 // Glance marks written against the web page, which is gone (#2176), stay until a native check judges their row.
@@ -107,6 +108,39 @@ for (const [name, spec] of Object.entries(SPECS)) {
     assert.deepEqual(about(deleted, all, differs.id), ['silent']);
   });
 }
+
+test('#4250: every press runs in the browser or the native suite', () => {
+  const rows = readTable('presses');
+  const ids = rows.map(row => row.id);
+  assert.ok(ids.length);
+  assert.equal(new Set(ids).size, ids.length, 'each press needs its own row number');
+  const browser = titles(SPECS.presses.file).flatMap(title => ROW.exec(title)?.[1] ?? []);
+  // The Swift test iterates Press.allCases and unwraps the corresponding row before running it.
+  const source = readFileSync(new URL('../../../native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/PressTableTests.swift',
+    import.meta.url), 'utf8');
+  const cases = source.match(/enum Press: String, CaseIterable\s*\{\s*case ([^\n]+)/);
+  assert.ok(cases, 'read the native press cases');
+  const native = cases[1].split(',').map(id => id.trim());
+  const covered = new Set([...browser, ...native]);
+  assert.deepEqual(ids.filter(id => !covered.has(id)), [], 'add a browser or native test for each uncovered press');
+  assert.deepEqual([...covered].filter(id => !ids.includes(id)), [], 'the test names a missing press');
+  for (const row of rows) {
+    assert.match(row.id, /^P\d+$/);
+    assert.ok(row.from && row.press && row.to && Array.isArray(row.back), row.id);
+    if (Object.hasOwn(row, 'code_differs')) assert.ok(row.code_differs?.trim(), row.id);
+  }
+});
+
+test('#4250: state actions cite existing press rows', () => {
+  const ids = new Set(readTable('presses').map(row => row.id));
+  for (const name of ['where', 'models', 'alerts', 'quota', 'glance', 'widget']) {
+    for (const row of readTable(name)) {
+      for (const id of row.action?.match(/\bP\d+\b/g) ?? []) {
+        assert.ok(ids.has(id), `${name} ${row.id} cites missing press ${id}`);
+      }
+    }
+  }
+});
 
 test('#3052: a table with no mark passes, and so does one whose rows all wait', () => {
   const nothing = { met: [], unchecked: [], silent: [] };

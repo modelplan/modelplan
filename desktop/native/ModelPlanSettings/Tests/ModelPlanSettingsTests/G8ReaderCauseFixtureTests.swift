@@ -114,6 +114,9 @@ final class G8ReaderCauseFixtureTests: XCTestCase {
             try XCTUnwrap(button.invoke, "the fix has its production action")()
             for _ in 0..<40 where fake.log.count < expected.count { try await Task.sleep(for: .milliseconds(25)) }
             try await Task.sleep(for: .milliseconds(50))
+            if let notice { // written after the last operation, late on a busy Mac (#4477)
+                try await waitForState { all(view).contains { ($0 as? NSTextField)?.stringValue.contains(notice) == true } }
+            }
             XCTAssertEqual(fake.log, expected, "running=\(running) exits=\(exits)")
             if let notice {
                 XCTAssertTrue(all(view).contains { ($0 as? NSTextField)?.stringValue.contains(notice) == true }, "the row shows the notice")

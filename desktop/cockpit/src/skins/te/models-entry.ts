@@ -63,13 +63,13 @@ export function missingScore(key: DisplayModel, keys: readonly DisplayModel[], l
 }
 
 /** Keep earlier measurements off the current cost and speed axes, where a position would invent both values. */
-export function earlierMarks(keys: readonly DisplayModel[], locale: Locale) {
+export function earlierMarks(earlier: readonly DisplayModel[], keys: readonly DisplayModel[], locale: Locale) {
   const words = teModelWords[locale];
-  const marks = keys.flatMap((key, index) => {
-    if (!key.earlier || key.unused || key.chartExcluded) return [];
+  const marks = earlier.map(key => {
+    const index = keys.indexOf(key);
     const caption = html(key.fullName + ' · ' + words.earlierScore);
-    return [`<span><button type="button" data-act="chart-model:${index}" title="${caption}">
-      <svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.4 2.31"/></svg>${caption}</button></span>`];
+    return `<span><button type="button" data-act="chart-model:${index}" title="${caption}">
+      <svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.4 2.31"/></svg>${caption}</button></span>`;
   });
   return marks.length ? `<div class="te-earlier-scores">${marks.join('')}<button type="button" data-act="chart-more" hidden></button></div>` : '';
 }
@@ -78,9 +78,9 @@ export function earlierMarks(keys: readonly DisplayModel[], locale: Locale) {
  * The verdict and the answer table about the lit model, on the Deck's grid (#2098, design review of 83490105). Undefined
  * when the lit model has no point to compare from (no published score): the caller keeps the lower area it had.
  */
-export function entryLower(keys: readonly ModelKey[], lit: ModelKey, showAll: boolean, facts: ModelFacts, locale: Locale) {
-  const { mode, base, verdict, beyondPlans, provisionalStronger, rows, points } =
-    comparisonOf(keys, lit.model.id, showAll, facts);
+export function entryLower(keys: readonly ModelKey[], lit: ModelKey, showAll: boolean, facts: ModelFacts, locale: Locale,
+  comparison = comparisonOf(keys, lit.model.id, showAll, facts)) {
+  const { mode, base, verdict, beyondPlans, provisionalStronger, rows, points } = comparison;
   if (!base || base.modelId !== lit.model.id) return;
   const words = teModelWords[locale];
   const levels = mode === 'levels';

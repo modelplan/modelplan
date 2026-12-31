@@ -34,12 +34,12 @@ a build is right. These still come from version 2:
 | Order of conclusions, empty and not-yet-allowed states, monthly-only quota, motion | #2607, second version |
 | Widget and hover card words in #2088 that the widget table replaced (struck: the cell word for waiting for consent, and the card sentences that differ) | `desktop/tests/shared/states/widget.json` |
 
-**Rules of #2600, #2098 and #3295 that a row of the Where or Models table replaces are void.** The row counts; the app follows with the
+**Rules of #2600, #2098 and #3295 that a row of the press or state tables replaces are void.** The row counts; the app follows with the
 issue named here.
 
 - #2600 and #3295: "the whole row is the target, one row has one destination; without › it is read only" and "Where: subscription or model
   to its page" no longer hold for the session rows of Where. A session has its details below, also with an unknown account, and the tool and
-  model names keep their own destinations (`where.json`, #4239).
+  model names keep their own destinations (`presses.json`, P01–P09, #4250).
 - #2098: the line on the Models page that says what the knob and the Models key do no longer stands once both were used
   (`models.json`, #4222).
 
@@ -91,7 +91,10 @@ One place per fact (#3052), each public standard once. The gate says what holds 
 
 - The state tables of the Deck's Where, Usage, Models and Alerts (`desktop/tests/shared/states/where.json`, `usage.json`, `models.json`,
   `alerts.json`) hold only the changed states and the comparison states of their pages, not every element. A row says what its table leaves
-  out, and presses are in no state table. Each is read by its state spec in `desktop/tests/cockpit/browser/`.
+  out. Each is read by its state spec in `desktop/tests/cockpit/browser/`.
+- [The press table](../desktop/tests/shared/states/presses.json) gives each press its destination and ways back (#4250).
+  The pressed name decides. A › changes page or subscription. Other answers share one place below. State actions cite
+  the button and row number. The browser checks the Deck and the native tests check the entries that reach it.
 - A prototype is made for one choice and archived. Until a page has its table, the issue body holds the reconciled facts. What is still to do
   is in the issue, too.
 - Approved pictures, state tables, ADRs and this file do not change together with product code: what ships or builds the app in `cli/`,

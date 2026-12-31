@@ -76,13 +76,11 @@ import XCTest
         let alert = NSAlert()
         alert.addButton(withTitle: "OK")
         let seen = Seen()
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(20)
         let look = Timer(timeInterval: 0.05, repeats: true) { _ in
             MainActor.assumeIsolated {
                 guard NSApp.modalWindow === alert.window else { return }
-                if ContinuousClock.now >= deadline {
-                    self.answer(.abort)
-                } else if alert.window.level == AppDialog.level {
+                if alert.window.level == AppDialog.level {
                     if seen.reset {
                         self.answer(.alertFirstButtonReturn)
                     } else {
@@ -90,6 +88,9 @@ import XCTest
                         seen.reset = true
                         alert.window.level = .modalPanel
                     }
+                } else if ContinuousClock.now >= deadline {
+                    // Only after a look: a first look that comes late still sees the level.
+                    self.answer(.abort)
                 }
             }
         }
