@@ -83,13 +83,17 @@ jobs:
           {
             echo 'check<<END_OF_CHECK'
             cat <<'CHECK'
-          # $1: what would start next. Only a branch that this run saw at its own commit and now finds elsewhere stops it.
+          # $1: what would start next. Only a branch that this run saw at its own commit and now finds elsewhere stops it:
+          # this step fails, and every later test step asks for its outcome.
           [ -n "$REF" ] || exit 0
+          # Earlier pull request code leaves git settings and a PATH behind; neither decides this.
+          PATH=/usr/bin:/bin
+          unset ${!GIT_@}
+          export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
           export GIT_TERMINAL_PROMPT=0 GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=30
           tip=$(git ls-remote "$URL" "refs/heads/$REF" | awk -v ref="refs/heads/$REF" '$2 == ref { print $1 }')
           [[ $tip =~ ^[0-9a-f]{40}$ ]] || { echo "::warning::the branch of PR #$PR could not be read before $1; this run goes on"; exit 0; }
           [ "$tip" != "$SHA" ] || exit 0
-          echo "MAC_STOP=true" >> "$GITHUB_ENV"
           echo "Superseded, not passed: stopped before $1. PR #$PR is at $tip, this run is for $SHA." >> "$GITHUB_STEP_SUMMARY"
           echo "::error title=superseded::superseded, stopped before $1 and not passed: PR #$PR is at $tip, this run is for $SHA"
           exit 1
@@ -186,6 +190,48 @@ jobs:
           fi
           { echo "TRUSTED=$trusted"
             echo "HEADLESS_SCRATCH=$RUNNER_TEMP/mac-pr/headless"; } >> "$GITHUB_ENV"
+          # #4098: one digest of files, directories and links, with names, modes and contents. The script and the digest of
+          # main's scripts are step outputs, taken before any PR code runs: no later code can change them.
+          cat > "$RUNNER_TEMP/seal.py" <<'SEAL'
+          import hashlib, os, stat, sys
+
+          total = hashlib.sha256()
+
+
+          def add(part):
+              total.update(b"%d:" % len(part) + part)
+
+
+          def walk(path, name):
+              mode = os.lstat(path).st_mode
+              add(os.fsencode(name))
+              add(b"%o" % mode)
+              if stat.S_ISLNK(mode):
+                  add(os.fsencode(os.readlink(path)))
+              elif stat.S_ISDIR(mode):
+                  for child in sorted(os.listdir(path)):
+                      walk(os.path.join(path, child), name + "/" + child)
+              elif stat.S_ISREG(mode):
+                  content = hashlib.sha256()
+                  with open(path, "rb") as file:
+                      for block in iter(lambda: file.read(1 << 20), b""):
+                          content.update(block)
+                  add(content.digest())
+
+
+          # By position, not by path: a copy and the place it goes back to give the same digest.
+          for number, top in enumerate(sys.argv[1:]):
+              if os.path.lexists(top):
+                  walk(top, str(number))
+              else:
+                  add(b"absent %d" % number)
+          print(total.hexdigest())
+          SEAL
+          digest=$(/usr/bin/python3 -I "$RUNNER_TEMP/seal.py" "$trusted")
+          { echo 'seal<<END_OF_SEAL'
+            cat "$RUNNER_TEMP/seal.py"
+            echo END_OF_SEAL
+            echo "digest=$digest"; } >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
@@ -258,11 +304,13 @@ jobs:
         run: go -C cli build -tags modelplan_reader_journey -o "$RUNNER_TEMP/modelplan-reader-journey" ./cmd/modelplan
       # #4098: like the four checks after the build. A stopped build posts no compile verdict.
       - name: Stop a replaced head before the build
+        id: stop_build
         env:
           CHECK: ${{ steps.branch.outputs.check }}
           URL: ${{ steps.branch.outputs.url }}
           REF: ${{ steps.branch.outputs.ref }}
-        run: bash -c "$CHECK" check 'the build'
+        shell: /bin/bash --noprofile --norc -p -eo pipefail {0}
+        run: /bin/bash -p -c "$CHECK" check 'the build'
       # One build: every package the change reaches, its test targets and the test-only-SPI configurations.
       - name: Build
         id: build
@@ -277,21 +325,25 @@ jobs:
           printf '%s\n' "$PLAN" > "$RUNNER_TEMP/mac-pr-plan.tsv"
           bash "$TRUSTED/scripts/mac-compile/run.sh" "$RUNNER_TEMP/mac-pr-plan.tsv" "$RUNNER_TEMP/mac-pr" "$SHA"
       - name: Stop a replaced head before the pictures
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.captures.outcome == 'success' && env.MAC_STOP != 'true' }}
+        id: stop_pictures
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.captures.outcome == 'success' }}
         env:
           CHECK: ${{ steps.branch.outputs.check }}
           URL: ${{ steps.branch.outputs.url }}
           REF: ${{ steps.branch.outputs.ref }}
-        run: bash -c "$CHECK" check 'the pictures'
+        shell: /bin/bash --noprofile --norc -p -eo pipefail {0}
+        run: /bin/bash -p -c "$CHECK" check 'the pictures'
       # Design captures are a report with their own time limits (docs/design-captures.md).
       # #4098: they are made and uploaded before the tests, so the design look can start while the tests run. Making them
       # changes test sources, the cockpit build and the test scratch: copy what the tests build and run aside first (APFS
       # clones, with the times SwiftPM compares); "Put the build back" restores it before any test.
       - name: Set the build aside for the pictures
         id: aside
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.captures.outcome == 'success' && env.MAC_STOP != 'true' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.captures.outcome == 'success' && steps.stop_pictures.outcome != 'failure' }}
         continue-on-error: true
         timeout-minutes: 5
+        env:
+          SEAL: ${{ steps.trusted.outputs.seal }}
         run: |
           aside="${RUNNER_TEMP:?}/build-aside"
           # A partial copy restores nothing.
@@ -299,15 +351,24 @@ jobs:
           rm -rf "$aside"
           mkdir -p "$aside/files" "$aside/defaults"
           n=0
-          for path in "${GITHUB_WORKSPACE:?}" "$RUNNER_TEMP/mac-pr" "${TRUSTED:?}" "$RUNNER_TEMP/u11-cli" "$RUNNER_TEMP/modelplan-reader-journey"; do
+          sealed=()
+          for path in "${GITHUB_WORKSPACE:?}" "$RUNNER_TEMP/mac-pr" "$RUNNER_TEMP/trusted" "$RUNNER_TEMP/u11-cli" "$RUNNER_TEMP/modelplan-reader-journey"; do
             n=$((n + 1))
-            echo "$path" >> "$aside/paths"
             [ ! -e "$path" ] || cp -cRp "$path" "$aside/files/$n"
+            sealed+=("$aside/files/$n")
           done
           # The test runner's preferences: a capture that is stopped leaves its own settings there.
           for domain in com.apple.dt.xctest.tool xctest; do
             defaults export "$domain" "$aside/defaults/$domain.plist"
+            sealed+=("$aside/defaults/$domain.plist")
           done
+          # In step outputs before any picture code runs: what has to come back, and the environment of the job.
+          digest=$(/usr/bin/python3 -I -c "$SEAL" "${sealed[@]}")
+          environment=$(/usr/bin/env -u SEAL | /usr/bin/grep -vE '^(GITHUB_|RUNNER_|SHLVL=|PWD=|OLDPWD=|_=)' | LC_ALL=C /usr/bin/sort)
+          { echo "digest=$digest"
+            echo 'environment<<END_OF_ENVIRONMENT'
+            echo "$environment"
+            echo END_OF_ENVIRONMENT; } >> "$GITHUB_OUTPUT"
       - name: Capture the declared scenarios
         id: capture
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.captures.outcome == 'success' && steps.aside.outcome == 'success' }}
@@ -486,32 +547,51 @@ jobs:
           overwrite: true
           retention-days: 14
       # #4098: everything the pictures could touch is as the build left it, also after a capture that failed or was stopped.
+      # Picture code is pull request code: it can write the copies, the job's environment file and its PATH file. So the
+      # step checks both against what was recorded before that code ran, and no test runs unless it succeeds.
       - name: Put the build back
         id: restore
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.aside.outcome == 'success' }}
         timeout-minutes: 5
+        # An absolute path and no startup file: nothing left in the environment runs before this script.
+        shell: /bin/bash --noprofile --norc -p -eo pipefail {0}
+        env:
+          SEAL: ${{ steps.trusted.outputs.seal }}
+          SAVED: ${{ steps.aside.outputs.digest }}
+          SAVED_ENVIRONMENT: ${{ steps.aside.outputs.environment }}
         run: |
-          # Until everything is back, no later step may test what the pictures left.
-          echo "MAC_STOP=true" >> "$GITHUB_ENV"
+          # First, and with absolute paths only: every later step would run with a changed environment.
+          environment=$(/usr/bin/env -u SEAL -u SAVED -u SAVED_ENVIRONMENT | /usr/bin/grep -vE '^(GITHUB_|RUNNER_|SHLVL=|PWD=|OLDPWD=|_=)' | LC_ALL=C /usr/bin/sort)
+          if [ "$environment" != "$SAVED_ENVIRONMENT" ]; then
+            names=$(/usr/bin/diff <(echo "$SAVED_ENVIRONMENT") <(echo "$environment") | /usr/bin/sed -n 's/^[<>] \([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | LC_ALL=C /usr/bin/sort -u | /usr/bin/tr '\n' ' ') || true
+            echo "::error::the job's environment changed while the pictures were made (${names% }); nothing is tested"
+            exit 1
+          fi
           aside="${RUNNER_TEMP:?}/build-aside"
           # A capture that hung can still run what it built and hold windows on the screen.
           pkill -KILL -f "$RUNNER_TEMP/(mac-pr|design-capture-build)/" || true
           n=0
-          while IFS= read -r path; do
+          restored=()
+          for path in "${GITHUB_WORKSPACE:?}" "$RUNNER_TEMP/mac-pr" "$RUNNER_TEMP/trusted" "$RUNNER_TEMP/u11-cli" "$RUNNER_TEMP/modelplan-reader-journey"; do
             n=$((n + 1))
             rm -rf "$aside/spent"
             [ ! -e "$path" ] || mv "$path" "$aside/spent"
             [ ! -e "$aside/files/$n" ] || mv "$aside/files/$n" "$path"
-          done < "$aside/paths"
+            restored+=("$path")
+          done
+          for domain in com.apple.dt.xctest.tool xctest; do
+            restored+=("$aside/defaults/$domain.plist")
+          done
+          [ "$(/usr/bin/python3 -I -c "$SEAL" "${restored[@]}")" = "$SAVED" ] ||
+            { echo "::error::what came back is not what was set aside before the pictures; nothing is tested"; exit 1; }
           for domain in com.apple.dt.xctest.tool xctest; do
             defaults delete "$domain" > /dev/null 2>&1 || true
             defaults import "$domain" "$aside/defaults/$domain.plist"
           done
           rm -rf "$aside"
-          echo "MAC_STOP=" >> "$GITHUB_ENV"
       # Every step below runs after a good build even when an earlier one failed, so one run reports every part.
       - name: The integrated Community entry is built and linked (no launching or packaging)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && env.MAC_STOP != 'true' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.stop_pictures.outcome != 'failure' }}
         run: |
           set -euo pipefail
           bin="$HEADLESS_SCRATCH/debug"
@@ -519,19 +599,21 @@ jobs:
           test -x "$bin/ModelPlanCommunityApp" || { echo "::error::ModelPlanCommunityApp was not linked in $bin"; exit 1; }
           ls -l "$bin/ModelPlanCommunityApp"
       - name: Native test partition rules
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && env.MAC_STOP != 'true' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.stop_pictures.outcome != 'failure' }}
         env:
           ROCKET_FROZEN_BASE_REF: ${{ steps.merge.outputs.main }}
         run: python3 desktop/native/tools/ci/native_test_partition.py check
       - name: Stop a replaced head before the headless tests
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && env.MAC_STOP != 'true' }}
+        id: stop_headless
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.stop_pictures.outcome != 'failure' }}
         env:
           CHECK: ${{ steps.branch.outputs.check }}
           URL: ${{ steps.branch.outputs.url }}
           REF: ${{ steps.branch.outputs.ref }}
-        run: bash -c "$CHECK" check 'the headless tests'
+        shell: /bin/bash --noprofile --norc -p -eo pipefail {0}
+        run: /bin/bash -p -c "$CHECK" check 'the headless tests'
       - name: App integration tests, headless leg (classes in native-test-partition.json; no window server)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && env.MAC_STOP != 'true' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.stop_pictures.outcome != 'failure' && steps.stop_headless.outcome != 'failure' }}
         timeout-minutes: 30
         env:
           ROCKET_FROZEN_BASE_REF: ${{ steps.merge.outputs.main }}
@@ -552,17 +634,19 @@ jobs:
           # Exactly this leg's share ran, nothing else, and every skip is one that gui-left-out.json on main allows (#3053).
           python3 "$partition" verify ${rule[@]+"${rule[@]}"} --static --package app-integration --leg headless --list "$RUNNER_TEMP/app-integration-list.txt" --log "$RUNNER_TEMP/app-integration-headless.log"
       - name: Stop a replaced head before the GUI classes
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && env.MAC_STOP != 'true' }}
+        id: stop_gui
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.stop_pictures.outcome != 'failure' && steps.stop_headless.outcome != 'failure' }}
         env:
           CHECK: ${{ steps.branch.outputs.check }}
           URL: ${{ steps.branch.outputs.url }}
           REF: ${{ steps.branch.outputs.ref }}
-        run: bash -c "$CHECK" check 'the GUI classes'
+        shell: /bin/bash --noprofile --norc -p -eo pipefail {0}
+        run: /bin/bash -p -c "$CHECK" check 'the GUI classes'
       # #3053: directly after the headless leg, on the same products. A failed one is red like every step above. The script
       # ends by itself within 5 minutes and names what did not fit; the limit here is only for a script that does not.
       - name: App integration tests, GUI classes that name a changed type
         id: gui
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && env.MAC_STOP != 'true' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.stop_pictures.outcome != 'failure' && steps.stop_headless.outcome != 'failure' && steps.stop_gui.outcome != 'failure' }}
         timeout-minutes: 7
         env:
           BASE: ${{ steps.base.outputs.base }}
@@ -576,32 +660,34 @@ jobs:
           unset GH_TOKEN
           bash desktop/native/tools/ci/pr-gui-classes.sh
       - name: Field bridge protocol checks (synthetic page adapter)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && env.MAC_STOP != 'true' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.stop_pictures.outcome != 'failure' && steps.stop_headless.outcome != 'failure' && steps.stop_gui.outcome != 'failure' }}
         run: node --test desktop/native/ModelPlanField/WebTests/field-bridge.test.mjs
       - name: Dock logic unit checks
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && env.MAC_STOP != 'true' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.stop_pictures.outcome != 'failure' && steps.stop_headless.outcome != 'failure' && steps.stop_gui.outcome != 'failure' }}
         run: swift run --package-path desktop/native --scratch-path "$HEADLESS_SCRATCH" --skip-build ModelPlanDockLogicChecks
       - name: Native contract suite
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && env.MAC_STOP != 'true' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.stop_pictures.outcome != 'failure' && steps.stop_headless.outcome != 'failure' && steps.stop_gui.outcome != 'failure' }}
         run: swift run --package-path desktop/native --scratch-path "$HEADLESS_SCRATCH" --skip-build ModelPlanContractChecks
       - name: Frozen CLI desktop contract v1 goldens
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && env.MAC_STOP != 'true' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.stop_pictures.outcome != 'failure' && steps.stop_headless.outcome != 'failure' && steps.stop_gui.outcome != 'failure' }}
         run: swift run --package-path desktop/native --scratch-path "$HEADLESS_SCRATCH" --skip-build ModelPlanContractV1Checks "$GITHUB_WORKSPACE/testdata/contract-v1"
       - name: Common-run-loop deadline check
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && env.MAC_STOP != 'true' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.stop_pictures.outcome != 'failure' && steps.stop_headless.outcome != 'failure' && steps.stop_gui.outcome != 'failure' }}
         run: swift run --package-path desktop/native --scratch-path "$HEADLESS_SCRATCH" --skip-build ModelPlanRunLoopChecks
       - name: Synthetic fixture integrity
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && env.MAC_STOP != 'true' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.stop_pictures.outcome != 'failure' && steps.stop_headless.outcome != 'failure' && steps.stop_gui.outcome != 'failure' }}
         run: python3 desktop/native/tools/check-fixture-manifests.py
       - name: Stop a replaced head before the package tests
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && env.MAC_STOP != 'true' }}
+        id: stop_package
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.stop_pictures.outcome != 'failure' && steps.stop_headless.outcome != 'failure' && steps.stop_gui.outcome != 'failure' }}
         env:
           CHECK: ${{ steps.branch.outputs.check }}
           URL: ${{ steps.branch.outputs.url }}
           REF: ${{ steps.branch.outputs.ref }}
-        run: bash -c "$CHECK" check 'the package tests'
+        shell: /bin/bash --noprofile --norc -p -eo pipefail {0}
+        run: /bin/bash -p -c "$CHECK" check 'the package tests'
       - name: Tests of the touched packages (Deck light v1)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && env.MAC_STOP != 'true' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.aside.outcome != 'success' || steps.restore.outcome == 'success') && steps.stop_pictures.outcome != 'failure' && steps.stop_headless.outcome != 'failure' && steps.stop_gui.outcome != 'failure' && steps.stop_package.outcome != 'failure' }}
         timeout-minutes: 45
         env:
           PHASE: test
@@ -611,7 +697,16 @@ jobs:
           MAC_COMPILE_PARTITION: ${{ steps.trusted.outputs.partition }}
           SEED_ROOT: ""
           PACKAGE_MINUTES: "45"
-        run: bash "$TRUSTED/scripts/mac-compile/run.sh" "$RUNNER_TEMP/mac-pr-plan.tsv" "$RUNNER_TEMP/mac-pr" "$SHA"
+          SEAL: ${{ steps.trusted.outputs.seal }}
+          TAKEN: ${{ steps.trusted.outputs.digest }}
+        # #4098: PR code ran since these scripts were taken from main. Its environment file cannot point elsewhere, and
+        # a changed script does not run.
+        shell: /bin/bash --noprofile --norc -p -eo pipefail {0}
+        run: |
+          [ "$(/usr/bin/python3 -I -c "$SEAL" "$RUNNER_TEMP/trusted")" = "$TAKEN" ] ||
+            { echo "::error::the scripts taken from main are no longer what was taken; no package is tested"; exit 1; }
+          unset SEAL TAKEN
+          bash -p "$RUNNER_TEMP/trusted/scripts/mac-compile/run.sh" "$RUNNER_TEMP/mac-pr-plan.tsv" "$RUNNER_TEMP/mac-pr" "$SHA"
 
   # The compile verdict, right after the build. It starts beside "build" and reads the run's job list until the "Build" step
   # has ended; a conditional request that finds no change costs no API budget. It fails unless the verdict is a success, so

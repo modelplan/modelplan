@@ -965,14 +965,25 @@ left. This also happens after a capture that failed or was stopped. When the cop
 when it cannot be put back, no test runs and the job is red.
 
 The order is: build, pictures and their upload, put back, tests. So the [design look](design-captures.md#design-review) can
-start while the tests run. Other files under the runner's home (the SwiftPM and npm caches) are not
-copied.
+start while the tests run. Files under the runner's home (the SwiftPM and npm caches) are not copied.
+
+Picture code is pull request code, so putting back trusts nothing it could write. Before it runs, the job records in step
+outputs, which later code cannot change, a digest of the copies (names, modes, links and contents) and its own
+environment. The restore runs in a shell that reads no startup file and first compares the environment, so that nothing
+left in the environment or `PATH` file reaches a test; then it compares what came back with the digest. Either difference
+is red. The package tests run the scripts taken from `main` only while their digest, recorded before any pull request
+code ran, still holds.
+
+This is a check, not a second machine. It does not see a process that outlives the pictures outside the scratches, a tool
+or a setting it changes under the runner's home or in a writable tool directory, or what it does as administrator, which
+hosted runners allow. Only a runner of its own would, and [one Mac job per head](#pull-request-mac-job-3032) excludes it.
 
 ### A replaced head stops (#4098)
 
 Before the build, the pictures, the headless leg, the GUI classes and the package tests, the job reads the pull request's
 branch with `git ls-remote`. When it is no longer the commit this run builds, the step `Stop a replaced head before ...`
-fails: the error and the summary say **superseded, not passed**, no later test runs, and the lane is free again. A stop
+fails: the error and the summary say **superseded, not passed**, no later test runs, and the lane is free again. The later
+steps ask for the outcome of each stop before them, never for a variable a script could set. A stop
 before the build posts no `mac-compile` status. The gate and the planner read such a job as one that says nothing about its
 head, unless another step of it failed: a real failure still counts.
 

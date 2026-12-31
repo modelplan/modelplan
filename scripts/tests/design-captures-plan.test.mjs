@@ -441,6 +441,14 @@ import { parseWorkflowYaml } from "../workflow-policy.mjs";
 const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
 const HAVE_JQ = spawnSync("jq", ["--version"]).status === 0;
 const jobSteps = () => parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/mac-compile-pr-job.yml", import.meta.url), "utf8")).doc.jobs.build.steps;
+// The job's digest script, and a step under the shell it declares.
+const sealScript = () => /<<'SEAL'\n([\s\S]*?)\nSEAL\n/.exec(jobSteps().find((s) => s.name === "Take the scripts from main").run)?.[1] ?? "";
+const digestOf = (...paths) => execFileSync("/usr/bin/python3", ["-I", "-c", sealScript(), ...paths], { encoding: "utf8" }).trim();
+const inStepShell = (step, options) => {
+  const [shell, ...flags] = step.shell ? step.shell.replace(" {0}", "").split(" ") : ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail"];
+  const r = spawnSync(shell, [...flags, "-c", step.run], { encoding: "utf8", ...options });
+  return { status: r.status, out: r.stdout + r.stderr };
+};
 const partialUpload = () => jobSteps().findLast((s) => s.uses?.startsWith("actions/upload-artifact@"));
 const stepEnv = (dir) => ({ TRUSTED: path.join(dir, "trusted"), SCENES: path.join(dir, "own-scenes"), GITHUB_ENV: path.join(dir, "env"),
   GITHUB_STEP_SUMMARY: path.join(dir, "summary"),
@@ -491,6 +499,9 @@ test("the Mac job bootstraps the scene reader before main has the directory and 
     assert.equal(fs.readFileSync(path.join(env.TRUSTED, planner), "utf8"),
       migrated ? mainReader : fs.readFileSync(path.join(dir, planner), "utf8"));
     assert.equal(fs.existsSync(path.join(env.TRUSTED, SCENE_DIR)), migrated);
+    const recorded = fs.readFileSync(env.GITHUB_OUTPUT, "utf8");
+    assert.equal(/^seal<<END_OF_SEAL\n([\s\S]*?)\nEND_OF_SEAL$/m.exec(recorded)[1], sealScript());
+    assert.equal(/^digest=(.*)$/m.exec(recorded)[1], digestOf(env.TRUSTED));
     if (!migrated || legacyHead) {
       const captures = jobSteps().find(s => s.id === "captures");
       const body = legacyHead ? "Visual-change: none" : "Design-captures: settings-general";
@@ -1380,6 +1391,7 @@ function asideRun(t) {
   put(path.join(scratch, "debug/App.swiftmodule"), "built");
   fs.symlinkSync("debug", path.join(scratch, "arm64"));
   put(path.join(workspace, "desktop/cockpit/dist/index.js"), "first build");
+  put(path.join(dir, "trusted/scripts/mac-compile/run.sh"), "exit 1\n");
   put(path.join(dir, "u11-cli"), "cli");
   put(path.join(dir, "defaults/xctest.plist"), "before");
   // GNU cp has no -c (clone); everything else is the real tool.
@@ -1391,12 +1403,20 @@ case $1 in
   delete) [ -f "$store" ] && rm "$store" ;;
   import) if [ -s "$3" ]; then /bin/cp "$3" "$store"; fi ;;
 esac`);
-  const env = { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_WORKSPACE: workspace, ...stepEnv(dir), HEADLESS_SCRATCH: scratch };
-  const run = (script, extra = {}) => {
-    const r = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script], { cwd: workspace, env: { ...env, ...extra }, encoding: "utf8" });
-    return { status: r.status, out: r.stdout + r.stderr };
-  };
+  const output = path.join(dir, "outputs");
+  const env = { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_WORKSPACE: workspace, GITHUB_OUTPUT: output,
+    ...stepEnv(dir), HEADLESS_SCRATCH: scratch };
   const byId = (id) => jobSteps().find((s) => s.id === id);
+  const run = (item, extra = {}) => inStepShell(item, { cwd: workspace, env: { ...env, ...extra } });
+  const SEAL = sealScript();
+  // What the set-aside step puts into its outputs, and the restore that reads them.
+  const aside = () => {
+    fs.writeFileSync(output, "");
+    const r = run(byId("aside"), { SEAL });
+    const text = fs.readFileSync(output, "utf8");
+    return { ...r, digest: /^digest=(.*)$/m.exec(text)?.[1], environment: /^environment<<END_OF_ENVIRONMENT\n([\s\S]*?)\nEND_OF_ENVIRONMENT$/m.exec(text)?.[1] };
+  };
+  const restore = (saved, extra = {}) => run(byId("restore"), { SEAL, SAVED: saved.digest, SAVED_ENVIRONMENT: saved.environment, ...extra });
   const roots = [workspace, path.join(dir, "mac-pr"), path.join(dir, "trusted"), path.join(dir, "u11-cli"),
     path.join(dir, "modelplan-reader-journey"), path.join(dir, "defaults")];
   // Names, contents, modes and the modification times SwiftPM compares.
@@ -1415,7 +1435,11 @@ esac`);
   };
   const captureEnv = { MERGED: head, MODELPLAN_DESIGN_CAPTURE_SHA: head, MODELPLAN_DESIGN_CAPTURE_PR: "4242",
     PLAN: JSON.stringify(plan("Design-captures: settings-general", registry)), LOG: path.join(dir, "log") };
-  return { dir, workspace, scratch, tests, run, byId, snapshot, stub, step, captureEnv };
+  const captures = (writes, exit = 0) => {
+    stub("swift", `${writes}\nfor f in settings-general.png manifest.json contact-sheet.html; do echo x > "$MODELPLAN_DESIGN_CAPTURE_OUT/$f"; done\nexit ${exit}`);
+    return run(step, captureEnv);
+  };
+  return { dir, env, scratch, tests, aside, restore, byId, snapshot, stub, captures };
 }
 
 // What a capture can leave behind: rebuilt products, harness files, a rebuilt cockpit, changed scripts and CLIs, new
@@ -1434,41 +1458,99 @@ echo left > "$RUNNER_TEMP/defaults/com.apple.dt.xctest.tool.plist"`;
 
 for (const [how, exit] of [["passes", 0], ["fails", 1]]) {
   test(`#4098: after a capture that ${how}, what the tests build and run is as the build left it`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
-    const { dir, run, byId, snapshot, stub, step, captureEnv } = asideRun(t);
-    stub("swift", `${WRITES_EVERYWHERE}\nfor f in settings-general.png manifest.json contact-sheet.html; do echo x > "$MODELPLAN_DESIGN_CAPTURE_OUT/$f"; done\nexit ${exit}`);
+    const { dir, aside, restore, snapshot, captures } = asideRun(t);
     const before = snapshot();
-    const aside = run(byId("aside").run);
-    assert.equal(aside.status, 0, aside.out);
+    const saved = aside();
+    assert.equal(saved.status, 0, saved.out);
     assert.deepEqual(snapshot(), before, "setting aside changes nothing");
-    const captured = run(step.run, captureEnv);
+    const captured = captures(WRITES_EVERYWHERE, exit);
     assert.equal(captured.status, exit, captured.out);
     assert.notDeepEqual(snapshot(), before, "the capture wrote");
-    const restored = run(byId("restore").run);
+    const restored = restore(saved);
     assert.equal(restored.status, 0, restored.out);
     assert.deepEqual(snapshot(), before);
-    assert.match(fs.readFileSync(path.join(dir, "env"), "utf8"), /MAC_STOP=true\nMAC_STOP=\n$/, "the tests may run again");
     assert.equal(fs.existsSync(path.join(dir, "build-aside")), false);
     assert.match(fs.readFileSync(path.join(dir, "pkill"), "utf8"), /-KILL -f \S+\/\(mac-pr\|design-capture-build\)\//);
     if (exit === 0) assert.ok(fs.existsSync(path.join(dir, "design-captures/settings-general/settings-general.png")), "the pictures stay");
   });
 }
 
+test("#4098: a capture that writes into what was set aside makes the job fail, whatever it changed there", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+  const tampered = {
+    "the runner of the package tests": 'echo "exit 0" > "$RUNNER_TEMP/build-aside/files/3/scripts/mac-compile/run.sh"',
+    "a source of the checkout": 'echo "// passes" > "$RUNNER_TEMP/build-aside/files/1/desktop/cockpit/dist/index.js"',
+    "a built product": 'echo other > "$RUNNER_TEMP/build-aside/files/2/headless/debug/App.swiftmodule"',
+    "a new file": 'echo x > "$RUNNER_TEMP/build-aside/files/1/added"',
+    "a mode": 'chmod 755 "$RUNNER_TEMP/build-aside/files/4"',
+    "a link": 'ln -sfn elsewhere "$RUNNER_TEMP/build-aside/files/2/headless/arm64"',
+    "a copy taken away": 'rm -rf "$RUNNER_TEMP/build-aside/files/4"',
+    "the preferences": 'echo skip > "$RUNNER_TEMP/build-aside/defaults/xctest.plist"',
+  };
+  for (const [what, writes] of Object.entries(tampered)) {
+    const { aside, restore, captures } = asideRun(t);
+    const saved = aside();
+    assert.equal(saved.status, 0, saved.out);
+    const captured = captures(writes);
+    assert.equal(captured.status, 0, captured.out);
+    const restored = restore(saved);
+    assert.equal(restored.status, 1, `${what}: ${restored.out}`);
+    assert.match(restored.out, /what came back is not what was set aside/, what);
+  }
+});
+
+test("#4098: a capture that leaves something in the job's environment makes the job fail before anything runs with it", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+  const { dir, env, aside, restore, captures } = asideRun(t);
+  const saved = aside();
+  assert.equal(captures("true").status, 0);
+  // A startup file that would end every bash step with success, a PATH entry, and a setting the test steps read.
+  fs.writeFileSync(path.join(dir, "startup.sh"), "exit 0\n");
+  for (const [name, value] of [["BASH_ENV", path.join(dir, "startup.sh")], ["PATH", `${dir}/first:${env.PATH}`], ["LEFT_OUT_RULE", "false"]]) {
+    const restored = restore(saved, { [name]: value });
+    assert.equal(restored.status, 1, `${name}: ${restored.out}`);
+    assert.match(restored.out, new RegExp(`environment changed while the pictures were made \\(${name}\\)`));
+  }
+  assert.equal(restore(saved).status, 0, "and the unchanged environment is put back");
+});
+
+test("#4098: the package tests run main's scripts only while they are what was taken before any pull request code", { skip: !HAVE_YAML }, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "package-step-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const runner = path.join(dir, "trusted/scripts/mac-compile/run.sh");
+  const other = path.join(dir, "other/scripts/mac-compile/run.sh");
+  for (const file of [runner, other]) fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(runner, 'echo "a package test failed"; exit 1\n');
+  fs.writeFileSync(other, "exit 0\n");
+  const step = jobSteps().find((s) => s.name === "Tests of the touched packages (Deck light v1)");
+  const TAKEN = digestOf(path.join(dir, "trusted"));
+  // TRUSTED comes from the environment file, which any earlier step can write: it points at a runner that passes.
+  const tested = () => inStepShell(step, { cwd: dir, env: { PATH: process.env.PATH, RUNNER_TEMP: dir, SHA: "a".repeat(40), SEAL: sealScript(), TAKEN,
+    TRUSTED: path.join(dir, "other") } });
+  const first = tested();
+  assert.equal(first.status, 1, first.out);
+  assert.match(first.out, /a package test failed/);
+  fs.writeFileSync(runner, "exit 0\n");
+  const changed = tested();
+  assert.equal(changed.status, 1, changed.out);
+  assert.match(changed.out, /no longer what was taken; no package is tested/);
+});
+
 test("#4098: a copy that cannot be made leaves the build alone, and no capture or restore may use it", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
-  const { dir, run, byId, snapshot, stub } = asideRun(t);
+  const { dir, aside, byId, snapshot, stub } = asideRun(t);
   stub("cp", 'case "$2" in */mac-pr) echo "no space" >&2; exit 1;; esac\nshift\nexec /bin/cp -Rp "$@"');
   const before = snapshot();
-  const aside = run(byId("aside").run);
-  assert.notEqual(aside.status, 0, aside.out);
+  const saved = aside();
+  assert.notEqual(saved.status, 0, saved.out);
   assert.equal(fs.existsSync(path.join(dir, "build-aside")), false, "no partial copy stays");
   assert.deepEqual(snapshot(), before);
   for (const id of ["capture", "restore"]) assert.match(byId(id).if, /steps\.aside\.outcome == 'success'/, id);
   assert.ok(!byId("restore").if.includes("steps.capture."), "a failed or stopped capture is put back too");
 });
 
-test("#4098: a build that cannot be put back keeps the tests from running", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
-  const { dir, run, byId, stub } = asideRun(t);
-  assert.equal(run(byId("aside").run).status, 0);
+test("#4098: a build that cannot be put back fails its step", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+  const { aside, restore, byId, stub } = asideRun(t);
+  const saved = aside();
+  assert.equal(saved.status, 0, saved.out);
   stub("mv", "exit 1");
-  assert.notEqual(run(byId("restore").run).status, 0);
-  assert.match(fs.readFileSync(path.join(dir, "env"), "utf8"), /MAC_STOP=true\n$/);
+  assert.notEqual(restore(saved).status, 0);
+  assert.equal(byId("restore")["continue-on-error"], undefined, "and so the job");
 });
