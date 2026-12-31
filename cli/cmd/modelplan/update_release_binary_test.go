@@ -4,6 +4,8 @@ package main
 
 // The update test (#3037). The last published release uses a used profile and saves choices and records of
 // its own, the program is replaced by this build, and nothing the release reported may be gone or changed.
+// Then the way back (#4306): this build saves a newer reading, records and a withdrawn permission, the
+// release is installed again, and it has to report the same, after which this build still does.
 // CI takes the release from the release list (ci.yml, job cli) and sets previousProgramEnv.
 
 import (
@@ -168,13 +170,19 @@ func useAsBefore(t *testing.T, i *installation) {
 	}
 
 	// Quota and records: what Claude Code's status line reports, and the usage in the logs.
-	i.run(fmt.Sprintf(`{"session_id":"invented","model":{"id":"claude-sonnet-4-5"},"rate_limits":{"five_hour":{"used_percentage":25,"resets_at":%d},"seven_day":{"used_percentage":40,"resets_at":%d}}}`,
-		time.Now().Add(2*time.Hour).Unix(), time.Now().Add(72*time.Hour).Unix()), "statusline", "--offline")
+	reportQuota(i, 25, 40)
 	i.run("", "history", "--import", "--json", "--offline")
 	// The logs go: what is left of them is what the release recorded.
 	if err := os.Remove(log); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// reportQuota is one status-line call of Claude Code with its two windows.
+func reportQuota(i *installation, fiveHour, week int) {
+	i.t.Helper()
+	i.run(fmt.Sprintf(`{"session_id":"invented","model":{"id":"claude-sonnet-4-5"},"rate_limits":{"five_hour":{"used_percentage":%d,"resets_at":%d},"seven_day":{"used_percentage":%d,"resets_at":%d}}}`,
+		fiveHour, time.Now().Add(2*time.Hour).Unix(), week, time.Now().Add(72*time.Hour).Unix()), "statusline", "--offline")
 }
 
 // saved reads what the installed program says is saved. Keys start with "choice:", "quota:" or "record:".
@@ -265,6 +273,17 @@ func saved(t *testing.T, i *installation) map[string]string {
 			got["record: imported "+c.Source] = fmt.Sprintf("%d rows from %s", c.Rows, c.From)
 		}
 	}
+	// The tokens per day and model, as the Deck reads them.
+	var usage struct {
+		Daily []struct {
+			Day, Source, Model string
+			TotalTokens        int64
+		} `json:"daily"`
+	}
+	i.json(&usage, "", "desktop", "--read-only", "--offline")
+	for _, d := range usage.Daily {
+		got[fmt.Sprintf("record: tokens %s %s %s", d.Source, d.Model, d.Day)] = strconv.FormatInt(d.TotalTokens, 10)
+	}
 	return got
 }
 
@@ -279,6 +298,92 @@ func lost(before, after map[string]string) (lines []string) {
 		}
 	}
 	return lines
+}
+
+// changed lists what one program reports and the other does not report the same way, in either direction.
+func changed(newer, older map[string]string) (lines []string) {
+	keys := maps.Clone(newer)
+	maps.Copy(keys, older)
+	for _, key := range slices.Sorted(maps.Keys(keys)) {
+		was, inNewer := newer[key]
+		now, inOlder := older[key]
+		if inNewer != inOlder || was != now {
+			lines = append(lines, fmt.Sprintf("%s: this build said %q, the release says %q", key, was, now))
+		}
+	}
+	return lines
+}
+
+// quotaText is the text command as a person reads it, without the ages that move between two runs.
+func quotaText(i *installation) string {
+	i.t.Helper()
+	var figures []string
+	for _, line := range strings.Split(string(i.run("", "quota", "--offline", "--lang", "en")), "\n") {
+		if found := regexp.MustCompile(`(\d+)%\s+left (\d+)%`).FindString(line); found != "" {
+			figures = append(figures, strings.Fields(line)[0]+" "+found)
+		}
+	}
+	return strings.Join(figures, "; ")
+}
+
+// goBack installs the release over this build and holds it to what this build reported, printed figures
+// included; then this build is installed again and must still report all of it.
+func goBack(t *testing.T, u update, i *installation, newer map[string]string) {
+	t.Helper()
+	printed := quotaText(i)
+	i.install(u.previous)
+	for _, line := range changed(newer, saved(t, i)) {
+		t.Error("after going back: " + line)
+	}
+	if older := quotaText(i); older != printed {
+		t.Errorf("after going back the text command prints %q, this build printed %q", older, printed)
+	}
+	i.install(u.current)
+	for _, line := range lost(newer, saved(t, i)) {
+		t.Error("after returning to this build: " + line)
+	}
+}
+
+// downgradeAfterUse is the way back (#4306) on one used profile. Every command is a new process, so each
+// comparison is also a restart.
+func downgradeAfterUse(t *testing.T, u update, i *installation, before map[string]string) {
+	t.Helper()
+	// This build reads a newer quota and records it.
+	reportQuota(i, 35, 45)
+	newer := saved(t, i)
+	// A build that saved nothing new would let any release pass.
+	if !slices.ContainsFunc(changed(newer, before), func(line string) bool { return strings.HasPrefix(line, "record: window claude-code") }) {
+		t.Fatalf("this build saved no newer reading: %v", newer)
+	}
+	// Without a figure the printed comparison would compare two empty texts.
+	if quotaText(i) == "" {
+		t.Fatal("this build prints no figure")
+	}
+	goBack(t, u, i, newer)
+
+	// This build withdraws the permission to read the local history: the release keeps it withdrawn and
+	// shows nothing that was withdrawn with it.
+	var facts savedConsent
+	i.json(&facts, "", "consent", "--json")
+	request, err := json.Marshal(map[string]any{"requestId": "00000000-0000-4000-8000-000000000002",
+		"expectStoreEpoch": facts.StoreEpoch, "expectGeneration": facts.Generation, "consentTextVersion": consent.TextVersion,
+		"allow": []string{}, "deny": []string{consent.ScopeClaudeLocalHistory}, "keychain": map[string]string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	i.run(string(request), "consent", "grant", "--json")
+	withdrawn := saved(t, i)
+	// The usage read from the local history goes with the permission.
+	for _, line := range slices.Sorted(maps.Keys(withdrawn)) {
+		if strings.HasPrefix(line, "record: tokens claude-code ") || strings.HasPrefix(line, "record: imported claude-code") {
+			t.Error("still shown after the withdrawal: " + line)
+		}
+	}
+	key := "choice: scope " + consent.ScopeClaudeLocalHistory
+	if withdrawn[key] == newer[key] {
+		t.Fatalf("the permission was not withdrawn: %v", withdrawn[key])
+	}
+	goBack(t, u, i, withdrawn)
 }
 
 // usedByTheRelease writes a profile, installs the release over it, uses it and reports what it saved.
@@ -309,9 +414,14 @@ func TestUpdateFromTheLastRelease(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			i, before := usedByTheRelease(t, u, name)
 			i.install(u.current)
-			for _, line := range lost(before, saved(t, i)) {
+			after := saved(t, i)
+			for _, line := range lost(before, after) {
 				t.Error(line)
 			}
+			t.Run("and back", func(t *testing.T) {
+				i.t = t
+				downgradeAfterUse(t, u, i, after)
+			})
 		})
 	}
 }

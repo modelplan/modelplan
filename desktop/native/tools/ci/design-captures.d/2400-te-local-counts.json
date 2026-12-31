@@ -13,7 +13,6 @@
   "npmBuild": true,
   "outputs": [
     "manifest.json",
-    "contact-sheet.html",
     "deck-counts-usage-silver-en-US.png",
     "deck-counts-usage-silver-zh-CN.png",
     "deck-counts-usage-black-en-US.png",
