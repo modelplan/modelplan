@@ -385,6 +385,7 @@ class Rehearsal:
         time.sleep(1)
 
     def press(self, title):
+        """The result says little when the press opens a dialog or ends the app: the reply comes too late. Read the screen."""
         done = self.host.helper("press", self.pid, "title", title).get("pressed")
         time.sleep(1)
         return done
@@ -434,7 +435,9 @@ class Rehearsal:
         self.pid = next(iter(self.pids()), None)
         if self.pid:
             try:
-                self.press("Cancel Update")  # an update error still on screen holds the menu
+                for answer in ("Cancel Update", "OK", "Remind Me Later"):  # an update window still open holds the menu
+                    if walkthrough.resolve(self.tree(), "label:" + answer):
+                        self.press(answer)
                 self.click("status-item", 5, "rightclick")
                 self.press("Quit ModelPlan")
             except (Stop, walkthrough.WalkthroughError):
@@ -466,9 +469,10 @@ class Rehearsal:
             raise Stop(self.case + ": Settings has no About page")
         # The widget rests on the left edge and may lie over the word, so press the free right part of the row.
         self.host.helper("click", side["frame"][0] + side["frame"][2] * 0.8, walkthrough.centre(about["frame"])[1])
-        if not self.until(lambda: self.press("Check for updates"), 20):
+        if not self.find("title^:Check for updates", 20):
             self.shot("no-check-button")
-            raise Stop(self.case + ": Check for updates cannot be pressed")
+            raise Stop(self.case + ": About has no Check for updates")
+        self.press("Check for updates")
         return self.answer(60)
 
     def answer(self, seconds, but=()):
@@ -564,8 +568,7 @@ class Rehearsal:
                  "; ".join(sorted({"%s (%s)" % (e["path"], e["agent"]) for e in seen})) or "no request")
 
     def install(self):
-        if not self.press("Install Update"):
-            raise Stop(self.case + ": Install Update cannot be pressed")
+        self.press("Install Update")
         return self.answer(180, but=("offer",))
 
     def refused(self, start, archive, expected):
@@ -595,9 +598,10 @@ class Rehearsal:
             raise Stop("no offer, so there is nothing to install")
         state, words = self.install()
         self.row("it is ready after the download", state == "ready", state)
-        if state != "ready" or not self.press("Install and Relaunch"):
+        if state != "ready":
             self.sparkle_log(self.since)
             raise Stop("the update could not be installed")
+        self.press("Install and Relaunch")
         started = self.until(lambda: [pid for pid in self.pids() if pid != old], 90)
         self.sparkle_log(self.since)
         self.row("the app starts again by itself", bool(started), "new process" if started else "no new process")
