@@ -562,7 +562,7 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 	}
 	observed := filepath.Join(p.Cache, "observed")
 	if _, err := os.Stat(observed); os.IsNotExist(err) {
-		if err := eraseReadSchedule(p.Cache, tool); err != nil {
+		if err := eraseReadSchedule(p.Cache, tool, scope); err != nil {
 			return err
 		}
 		if identity {
@@ -630,7 +630,7 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 			return err
 		}
 	}
-	if err := eraseReadSchedule(p.Cache, tool); err != nil {
+	if err := eraseReadSchedule(p.Cache, tool, scope); err != nil {
 		return err
 	}
 	if identity {

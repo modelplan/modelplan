@@ -397,8 +397,8 @@
      "nextStep": {
       "action": "open_settings_consent",
       "text": {
-       "en": "Replace or remove the key in Settings",
-       "zh": "在设置中更换或移除密钥"
+       "en": "Replace the key or region in Settings",
+       "zh": "在设置中更换密钥或区域"
       }
      },
      "accounts": [],

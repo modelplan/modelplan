@@ -81,9 +81,9 @@ public enum SubscriptionCapabilities {
     /// #3001: the button the paused cause had before the pause, to stand beside "Try again" and "Switch off": the capability
     /// line's own step where it names one (allow reading, check for updates), else the row's button. Nil when that step
     /// only reads again, which "Try again" already does.
-    static func causeButton(tool: String, toolName: SettingsText, lastCause: String?, keyEntryAvailable: Bool) -> RowFixEntry? {
+    static func causeButton(tool: String, toolName: SettingsText, lastCause: String?, keyEntryAvailable: Bool, reason: SettingsText? = nil) -> RowFixEntry? {
         guard let code = lastCause.map({ ReaderRowFix.canonical($0) }), !code.isEmpty, code != "never_read" else { return nil }
-        let own = ReaderRowFix.entry(code: code, tool: tool, toolName: toolName.english, keyEntryAvailable: keyEntryAvailable)
+        let own = ReaderRowFix.entry(code: code, tool: tool, toolName: toolName.english, keyEntryAvailable: keyEntryAvailable, reason: reason)
         let line = status(tool: tool, toolName: toolName, scopes: [], consent: nil, quotaCode: code, quotaStale: false,
                           quotaWaiting: false, existingFix: own).fix
         let button = line.flatMap { $0.target == .retry ? nil : $0 } ?? own

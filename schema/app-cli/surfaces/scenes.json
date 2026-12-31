@@ -84965,8 +84965,8 @@
                   },
                   "action": "open_settings_consent",
                   "nextStep": {
-                    "en": "Replace or remove the key in Settings",
-                    "zh": "在设置中更换或移除密钥"
+                    "en": "Replace the key or region in Settings",
+                    "zh": "在设置中更换密钥或区域"
                   }
                 },
                 "windows": [
@@ -85675,8 +85675,8 @@
                   "zh": "密钥已失效"
                 },
                 "nextStep": {
-                  "en": "Replace or remove the key in Settings",
-                  "zh": "在设置中更换或移除密钥"
+                  "en": "Replace the key or region in Settings",
+                  "zh": "在设置中更换密钥或区域"
                 },
                 "today": {
                   "en": "",
@@ -85729,8 +85729,8 @@
                   "zh": "读不到 · 上次成功 09:20"
                 },
                 "nextStep": {
-                  "en": "Replace or remove the key in Settings",
-                  "zh": "在设置中更换或移除密钥"
+                  "en": "Replace the key or region in Settings",
+                  "zh": "在设置中更换密钥或区域"
                 }
               },
               "kind": "subscription",
@@ -86091,8 +86091,8 @@
             "nextStep": {
               "action": "open_settings_consent",
               "text": {
-                "en": "Replace or remove the key in Settings",
-                "zh": "在设置中更换或移除密钥"
+                "en": "Replace the key or region in Settings",
+                "zh": "在设置中更换密钥或区域"
               }
             },
             "accounts": [
@@ -86118,8 +86118,8 @@
                   },
                   "action": "open_settings_consent",
                   "nextStep": {
-                    "en": "Replace or remove the key in Settings",
-                    "zh": "在设置中更换或移除密钥"
+                    "en": "Replace the key or region in Settings",
+                    "zh": "在设置中更换密钥或区域"
                   }
                 },
                 "windows": [],
@@ -86678,8 +86678,8 @@
                   "zh": "密钥已失效"
                 },
                 "nextStep": {
-                  "en": "Replace or remove the key in Settings",
-                  "zh": "在设置中更换或移除密钥"
+                  "en": "Replace the key or region in Settings",
+                  "zh": "在设置中更换密钥或区域"
                 },
                 "today": {
                   "en": "",
@@ -86732,8 +86732,8 @@
                   "zh": "读不到 · 上次成功 12/12"
                 },
                 "nextStep": {
-                  "en": "Replace or remove the key in Settings",
-                  "zh": "在设置中更换或移除密钥"
+                  "en": "Replace the key or region in Settings",
+                  "zh": "在设置中更换密钥或区域"
                 }
               },
               "kind": "subscription",

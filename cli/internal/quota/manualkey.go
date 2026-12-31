@@ -671,6 +671,9 @@ func invalidateManualKeyReadings(dir, provider string) error {
 	// The cached reading goes first and the generation is bumped after it, both inside the lock; RefreshNative takes its
 	// generation snapshot and reads the cache under the same lock, so it sees either the state before this change or the
 	// one after it, never a mix.
+	if err := forgetReminderReads(dir, provider, "", nil); err != nil {
+		return err
+	}
 	if provider == "opencodego" {
 		// PRIV-11: the cached reading may be a store reading carrying a legacy shared-basis reference.
 		if err := markOpenCodeStoreRefs(dir, openCodeStoreStampedRefs(dir), time.Now()); err != nil {

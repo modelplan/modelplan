@@ -992,6 +992,10 @@ import ModelPlanWire
             guard let self else { return }; self.notInstalledExpanded.toggle(); self.render()
         }
         var notices = fixNotices
+        // #4290: where the key is set goes when the button that says it goes.
+        for row in model.added + model.detected where notices[row.id] == ReaderRowFix.keyPlace(tool: row.tool) {
+            if row.withCapabilityFix.fix?.target != .showKeyPlace && row.causeFix?.target != .showKeyPlace { notices[row.id] = nil }
+        }
         // The tools that are found but not added offer the same press. A held one says what it waits for, button or not.
         for row in model.added + model.detected where notices[row.id] == nil {
             if management[row.id]?.actions.contains("restore") == true { continue }
@@ -1046,7 +1050,7 @@ import ModelPlanWire
         case .checkUpdate: return rowActions.checkUpdate != nil
         case .addKey: return readerKeys != nil && ReaderKeyProvider(rawValue: row.tool) != nil
         case .installTool, .installNode, .explain: return SubscriptionFixLauncher.url(for: fix.target, tool: row.tool) != nil
-        case .openTool: return true
+        case .openTool, .showKeyPlace: return true
         case .restartTool: return restartAppURL(fix.appTool ?? row.tool) != nil
         case .openSettings: return true
         }
@@ -1087,6 +1091,7 @@ import ModelPlanWire
                 self.fixNotices[row.id] = notice; self.render()
             }
         case .openSettings: pathDetailsExpanded = true; render()
+        case .showKeyPlace: fixNotices[row.id] = ReaderRowFix.keyPlace(tool: row.tool); render()
         }
     }
 }

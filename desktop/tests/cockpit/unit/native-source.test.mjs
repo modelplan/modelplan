@@ -11,6 +11,15 @@ import { acceptanceSeedHash, deckClickFixtureHashes, edgeCountsShown, edgePageLa
 
 const native = path => readFileSync(new URL('../../../native/' + path, import.meta.url), 'utf8');
 
+test('no one-time hint names a detach key on the TE Deck, which has none (#4332)', () => {
+  const te = new URL('../../../cockpit/src/skins/te/', import.meta.url);
+  for (const name of readdirSync(te).filter(name => name.endsWith('.ts'))) {
+    assert.doesNotMatch(readFileSync(new URL(name, te), 'utf8'), /data-detach|'detach'|'putBack'/, name);
+  }
+  const layout = native('ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/CockpitWindowController+Layout.swift');
+  assert.match(layout, /var attachmentHintAnchor: CockpitAttachmentHintAnchor\? \{\s*guard !usesTE, let window,/);
+});
+
 test('the native USD balance uses the engine dollar sign in both languages (#3271)', () => {
   const swift = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/M5CreditsDisplayFormat.swift');
   const currency = swift.slice(swift.indexOf('static func currencyText('), swift.indexOf('static func moneyText('));
