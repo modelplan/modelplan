@@ -726,6 +726,17 @@ for (const [locale, count, tip] of [['en', ['0 subscriptions', '1 subscription']
       reviewState(locale, [reviewTool('claude'), ...found]))).toBe(true);
     await expect(heading.locator('h2')).toHaveText(count[1]);
     await expect(heading.locator('small')).toHaveText(tip);
+    const headings = page.locator('.te-sub-heading');
+    await expect(headings).toHaveCount(2);
+    const offsets = await headings.evaluateAll(rows => rows.flatMap(row => {
+      const bounds = row.getBoundingClientRect();
+      const middle = bounds.top + bounds.height / 2;
+      return Array.from(row.querySelectorAll('h2, small:not(:empty)'), label => {
+        const text = label.getBoundingClientRect();
+        return Math.abs(text.top + text.height / 2 - middle);
+      });
+    }));
+    for (const offset of offsets) expect(offset).toBeLessThanOrEqual(1);
   });
 }
 
