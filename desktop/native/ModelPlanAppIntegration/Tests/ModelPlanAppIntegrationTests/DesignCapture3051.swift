@@ -788,16 +788,21 @@ struct WidgetTableRow: Decodable {
     }
 
     /// A row that cannot be read or may not be read yet: it has no account, so the widget has nothing to draw for it.
-    private func unreadSnapshot(consent: String, code: String) throws -> WireRowsSnapshot {
+    func unreadSnapshot(consent: String, code: String, provider: ReaderKeyProvider? = nil) throws -> WireRowsSnapshot {
         let (root, projection, template) = try captured()
         var row = template
         row.removeValue(forKey: "quotaDisplay"); row.removeValue(forKey: "refreshNotBefore")
-        row["id"] = "gemini"; row["vendorKey"] = "google"; row["name"] = ["en": "Gemini CLI", "zh": "Gemini CLI"]
+        let tool = provider?.rawValue ?? "gemini"
+        row["id"] = tool
+        row["vendorKey"] = provider?.rawValue ?? "google"
+        let name = provider?.title ?? SettingsText("Gemini CLI", "Gemini CLI")
+        row["name"] = ["en": name.english, "zh": name.chinese]
         row["consent"] = consent; row["surfaces"] = ["menu", "settings"]; row["accounts"] = [[String: Any]]()
         row["state"] = consent == "unset" ? "needs_consent" : code == "no_usage_windows" ? "empty" : "needs_action"
-        let words = try engineWords(code, tool: "gemini")
+        let words = try engineWords(code, tool: tool)
         row["reason"] = ["code": code, "class": try XCTUnwrap(words["class"]), "text": try XCTUnwrap(words["text"])]
-        row["nextStep"] = ["action": "none", "text": try XCTUnwrap(words["nextStep"])]
+        let action = provider == nil ? "none" : try XCTUnwrap(words["action"] as? String)
+        row["nextStep"] = ["action": action, "text": try XCTUnwrap(words["nextStep"])]
         row["expiresAt"] = "2099-01-01T00:00:00Z"
         row.removeValue(forKey: "stateAfterExpiry")
         return try decoded(root, projection, rows: [row])
