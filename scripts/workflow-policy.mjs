@@ -1573,8 +1573,17 @@ const DAILY_WRITERS = {
   ".github/workflows/candidate-alarm.yml": { monitor: "6fa2d3d776bb5d59" },
   ".github/workflows/candidate-watchdog.yml": { watchdog: "58555e53206d7cba" },
 };
+// U10 contracts runs without PyYAML. Accept only the reviewed workflow text there,
+// including the schedule gate, permissions and job bodies. Parse errors still fail.
+const DAILY_WORKFLOW_HASHES = {
+  ".github/workflows/daily-candidate.yml": "839637eedb92e5d6",
+  ".github/workflows/candidate-alarm.yml": "53bcead534bb1ee1",
+  ".github/workflows/candidate-watchdog.yml": "f6a4132ac5753ac7",
+};
 function dailyProblems(text, path) {
-  const { doc } = parseWorkflowYaml(text);
+  const { doc, unavailable } = parseWorkflowYaml(text);
+  if (unavailable) return stepRunHash(text) === DAILY_WORKFLOW_HASHES[path] ? [] :
+    [path + ": changed the reviewed workflow without PyYAML"];
   const writers = DAILY_WRITERS[path];
   const gate = "${{ github.repository == 'modelplan/modelplan' && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.ref_protected && vars.DAILY_CANDIDATE == 'enabled' && github.run_attempt == 1 }}";
   if (!doc || Object.keys(doc.on ?? {}).join() !== "schedule" || !doc.permissions || Object.keys(doc.permissions).length ||
