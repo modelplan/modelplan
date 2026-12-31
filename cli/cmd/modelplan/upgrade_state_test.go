@@ -18,8 +18,31 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/speed"
 )
 
-// lastRelease is the newest release whose state is kept in testdata/upgrade (README.md there).
-const lastRelease = "v0.5.98"
+// Keep release-specific state outside cli/ so refreshing the pin cannot change the released tree.
+const upgradeRoot = "../../../testdata/cli-upgrade"
+
+func upgradeFixture(t *testing.T) (string, time.Time) {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(upgradeRoot, "current.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Tag     string `json:"tag"`
+		Written string `json:"written"`
+	}
+	if err := json.Unmarshal(b, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(fixture.Tag) {
+		t.Fatal("invalid upgrade fixture tag")
+	}
+	written, err := time.Parse(time.DateOnly, fixture.Written)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fixture.Tag, written
+}
 
 func TestUpgradeFixtureMatchesPinnedRelease(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("..", "..", "..", "claude-code", "cli-pin.json"))
@@ -32,6 +55,7 @@ func TestUpgradeFixtureMatchesPinnedRelease(t *testing.T) {
 	if err := json.Unmarshal(b, &pin); err != nil {
 		t.Fatal(err)
 	}
+	lastRelease, _ := upgradeFixture(t)
 	if lastRelease != "v"+pin.Version {
 		t.Fatalf("upgrade fixture %s, pinned CLI v%s", lastRelease, pin.Version)
 	}
@@ -46,7 +70,8 @@ func releasedState(t *testing.T, edit func(string) string) (config, cache string
 	t.Setenv("MODELPLAN_HISTORY", "")
 	t.Setenv("MODELPLAN_CODEXBAR", "off")
 	config, cache = filepath.Join(home, ".config", "modelplan"), os.Getenv("MODELPLAN_CACHE")
-	from := filepath.Join("testdata", "upgrade", lastRelease)
+	lastRelease, _ := upgradeFixture(t)
+	from := filepath.Join(upgradeRoot, lastRelease)
 	for name, to := range map[string]string{"config": config, "cache": cache} {
 		if err := os.CopyFS(to, os.DirFS(filepath.Join(from, name))); err != nil {
 			t.Fatal(err)
@@ -129,8 +154,20 @@ func TestUpgradeReadsStateOfTheLastRelease(t *testing.T) {
 	config, cache := releasedState(t, nil)
 	assertReleasedSettings(t, config, cache)
 	assertReleasedHistory(t, cache)
+	// Compare the preview to the epoch in the original, unmodified store.
+	tag, _ := upgradeFixture(t)
+	b, err := os.ReadFile(filepath.Join(upgradeRoot, tag, "config", "consent.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var original struct {
+		Epoch string `json:"storeEpoch"`
+	}
+	if err := json.Unmarshal(b, &original); err != nil || original.Epoch == "" {
+		t.Fatal("missing release epoch", err)
+	}
 	code, out, errOut := consentRun([]string{"consent", "--json"}, "")
-	if code != 0 || !strings.Contains(out, "92b1473c9722eefdbdcdde8a2bec727c") {
+	if code != 0 || !strings.Contains(out, original.Epoch) {
 		t.Errorf("consent --json: %d %s %s", code, out, errOut)
 	}
 }
@@ -138,7 +175,7 @@ func TestUpgradeReadsStateOfTheLastRelease(t *testing.T) {
 func shiftReleaseDates(t *testing.T, days int) func(string) string {
 	t.Helper()
 	// A word boundary after the day would miss the T in timestamps and window keys.
-	date := regexp.MustCompile(`\b2026-12-\d\d`)
+	date := regexp.MustCompile(`\b\d{4}-\d{2}-\d{2}`)
 	return func(s string) string {
 		return date.ReplaceAllStringFunc(s, func(d string) string {
 			v, err := time.Parse(time.DateOnly, d)
@@ -161,7 +198,7 @@ func TestUpgradeShiftsDatesAndWindowKeysTogether(t *testing.T) {
 // The first readings recorded after the upgrade add to the release's history and change no setting.
 func TestUpgradeKeepsStateOfTheLastReleaseWhenWriting(t *testing.T) {
 	// History has a retention period, so the fixture's dates move to today as a whole.
-	written := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
+	_, written := upgradeFixture(t)
 	days := int(time.Since(written).Hours() / 24)
 	config, cache := releasedState(t, shiftReleaseDates(t, days))
 	reset := time.Now().Add(100 * time.Hour).Unix()
