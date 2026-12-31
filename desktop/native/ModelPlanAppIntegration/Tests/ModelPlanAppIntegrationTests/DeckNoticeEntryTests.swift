@@ -236,7 +236,7 @@ extension CommunityCockpitEntryTests {
         let deadline = start + .seconds(5)
         var later: [NSPanel] = []
         defer { later.forEach { $0.close() } }
-        func sample(_ order: [Int]) -> String {
+        @MainActor func sample(_ order: [Int]) -> String {
             let front = NSWorkspace.shared.frontmostApplication
             let positions = later.map { "\($0.level.rawValue)=\(order.firstIndex(of: $0.windowNumber) ?? -1)" }
             let trace = "Question \(attempt)/20 at \(ContinuousClock.now - start), "

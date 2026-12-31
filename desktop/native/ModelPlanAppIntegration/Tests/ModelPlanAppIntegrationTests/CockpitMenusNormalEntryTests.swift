@@ -439,22 +439,22 @@ extension CommunityCockpitEntryTests {
     @MainActor private func checkResetPosition(attempt: Int) async throws {
         try await withComposedCockpit(needsDrag: true) { entry, page, _ in
             let window = try XCTUnwrap(page.window)
-            func canDrag() -> Bool {
+            @MainActor func canDrag() -> Bool {
                 !page.deckInputOwned && !page.isAwayFromMark && !page.isClosing && !page.animation.isMoving
             }
-            try await waitUntil("the attached Deck can receive the drag", canDrag)
+            try await waitUntil("the attached Deck can receive the drag") { canDrag() }
             guard canDrag() else { return }
             let home = window.frame.origin
             let title = "Put back under the menu bar"
             XCTAssertFalse(titles(try XCTUnwrap(page.contextMenuProvider?())).contains(title))
             try dragAway(window)
-            func distanceFromHome() -> CGFloat {
+            @MainActor func distanceFromHome() -> CGFloat {
                 hypot(window.frame.origin.x - home.x, window.frame.origin.y - home.y)
             }
-            func moved() -> Bool {
+            @MainActor func moved() -> Bool {
                 page.isAwayFromMark && !page.animation.isMoving && distanceFromHome() > 20
             }
-            try await waitUntil("the drag detaches the Deck and moves it over 20 points", moved)
+            try await waitUntil("the drag detaches the Deck and moves it over 20 points") { moved() }
             print("Deck drag \(attempt)/20, distance \(distanceFromHome()), detached \(page.isAwayFromMark)")
             guard moved() else { return }
             let menu = try XCTUnwrap(page.contextMenuProvider?())
