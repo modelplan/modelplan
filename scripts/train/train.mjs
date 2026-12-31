@@ -423,6 +423,15 @@ export function gitTools(cwd = process.cwd()) {
         return names.length ? [...new Set(names)].sort() : null;
       } catch { return null; }
     },
+    // The GUI classes that the hosted leg at sha left to the owner's Mac, each with its reason, or null when unreadable (#4336).
+    ownerGui: (sha) => {
+      try {
+        const manifest = JSON.parse(g("show", sha + ":desktop/native/tools/ci/native-test-partition.json").stdout);
+        const { ownerGui, ownerGuiReasons = {} } = manifest.packages["app-integration"];
+        if (manifest.hostedGuiLeg === "disabled" || !Array.isArray(ownerGui)) return null;
+        return ownerGui.map((name) => name + " (" + (ownerGuiReasons[name] ?? "no reason recorded") + ")");
+      } catch { return null; }
+    },
     firstParent: (ref, n) => g("rev-list", "--first-parent", "-n", String(n), ref).stdout.split("\n").filter(Boolean),
   };
 }
@@ -457,6 +466,8 @@ export async function evaluateSha({ gh, git, sha, run, policy = POLICY, cache = 
     jobs = cache.get(key);
   }
   const train = await judgeTrain(gh, { run, jobs, sha, policy, carried: await earlierAttemptJobs(gh, run, cache) });
+  // #4336: main's policy says what is owed today; this commit's hosted leg left out what its own partition named.
+  if (train.deferred.includes("native")) train.ownerGui = git.ownerGui?.(sha) ?? null;
   return { sha, tree: git.tree(sha), policy: POLICY_HASH, state: train.state, train, hosted: [] };
 }
 
@@ -483,18 +494,26 @@ export async function confirmNewest(gh, e, policy = POLICY) {
 export function describe(e) {
   const reports = e.train.reports?.length ? "; " + e.train.reports.map((r) => r.key).join(", ") + " failed (report)" : "";
   if (e.state === "deferred") return "hosted GUI fallback passed; owner evidence deferred: " + e.train.deferred.join(", ") + "; green unchanged" + reports;
-  if (e.state === "pass") return "train run " + e.train.run + " attempt " + e.train.attempt + ": every required Mac leg green" + reports + (e.train.deferred?.length ? "; owed before a public release: " + e.train.deferred.join(", ") : "");
+  if (e.state === "pass") return "train run " + e.train.run + " attempt " + e.train.attempt + ": every required Mac leg green" + reports + (owedKeys(e.train).length ? "; owed before a public release: " + owedKeys(e.train).join(", ") : "");
   const bad = [...e.train.failed, ...e.train.reasons.map((why) => ({ key: "train", cls: "missing", why }))];
   return e.state + ": " + bad.slice(0, 3).map((f) => f.key + " " + f.cls).join(", ") + (bad.length > 3 ? " +" + (bad.length - 3) : "") + reports;
 }
 
 // What the hosted fallbacks of this train did not run, one line per item: the owner evidence a public release still needs.
 export const OWNER_FAILED = "FAILED on owner hardware";
+const UNREADABLE_PARTITION = "the GUI classes that this commit's hosted leg left out: its partition cannot be read";
+const owedItems = (train, key, policy) => {
+  const { deferred, unproven } = policy.legs.find((l) => l.key === key).hostedFallback;
+  // ownerGui is set by evaluateSha: null means that the commit's partition was unreadable, which owes evidence too.
+  const own = key === "native" && train.ownerGui !== undefined ? train.ownerGui ?? [UNREADABLE_PARTITION] : [];
+  return [...new Set([...deferred, ...own, ...(unproven && train.unproven?.includes(key) ? [unproven] : [])])];
+};
+// The legs that still owe owner evidence. A hosted leg that proved its whole share and left nothing out owes none (#4336).
+export const owedKeys = (train, policy = POLICY) => (train?.deferred ?? []).filter((key) => owedItems(train, key, policy).length);
 export function owedEvidence(train, policy = POLICY) {
   return (train?.deferred ?? []).flatMap((key) => {
-    const { deferred, unproven } = policy.legs.find((l) => l.key === key).hostedFallback;
     const failed = train.legs?.find((l) => l.key === key)?.ownerFailed;
-    return [...deferred, ...(unproven && train.unproven?.includes(key) ? [unproven] : [])]
+    return owedItems(train, key, policy)
       .map((item) => key + ": " + item + (failed ? " (" + OWNER_FAILED + " in attempt " + failed + ")" : ""));
   });
 }

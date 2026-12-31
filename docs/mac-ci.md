@@ -206,7 +206,10 @@ listed suite and verifies each, so together they are exactly the old GUI leg. Th
 runs all of its classes, and its step `Hosted GUI leg: every mapped class ran and passed` succeeds only after the share check.
 A class goes on `ownerGui` when it cannot pass on a hosted Mac, with one of the closed reasons in `ownerGuiReasons`: second
 display; real sleep and unlock; signature, Keychain or a system permission of the signed app; an installed vendor app; frame
-cost on a known GPU. The hosted leg's summary names each of them as NOT RUN. The hosted display has 1024 x 768 points, so the
+cost on a known GPU. The hosted leg's summary names each of them as NOT RUN. The list is empty since #4336:
+`D41KeychainJourneyTests` and `DockAccessibilityFrameTests` passed three of three hosted runs. With an empty list a hosted run
+starts no owner leg. With `QUEUE_MAC_MODE=legacy` the merge gate still asks a hosted full group for that leg, so such a group
+fails until the gate reads the empty list. The hosted display has 1024 x 768 points, so the
 job hides the system Dock to leave room for the cockpit window. A `gui_pool=hosted-only` dispatch runs the hosted leg alone and
 starts no owner Mac; it proves nothing about the `ownerGui` classes, and the merge gate does not accept it for them. Unset, `gui-pool` (desktop.yml) chooses the owner GUI Mac when the live inventory shows it online with a free slot,
 and otherwise selects the hosted split. `MAC_CI_GUI_POOL` and the `gui_pool`
@@ -338,7 +341,7 @@ A release reservation (below) dispatches the same train. Recovery from hosted mi
 
 | Leg | On a hosted Mac | Owner evidence owed |
 | --- | --- | --- |
-| `train-native` | `native-hosted-gui` on `macos-15`: native XCTests, Settings, Dock, AppKit, window/input and primitive checks, and every app-integration GUI class except the two at the right | `D41KeychainJourneyTests` and `DockAccessibilityFrameTests` |
+| `train-native` | `native-hosted-gui` on `macos-15`: native XCTests, Settings, Dock, AppKit, window/input and primitive checks, and every app-integration GUI class except those in `ownerGui` | The `ownerGui` classes of the judged commit; none since #4336 |
 | `train-perf` | Daily WP-17 report on `macos-15` outside the train | A passing measurement on owner hardware |
 
 The result of the performance measurement is a report on every pool (#3250): a failed, timed out or cancelled job fails no
