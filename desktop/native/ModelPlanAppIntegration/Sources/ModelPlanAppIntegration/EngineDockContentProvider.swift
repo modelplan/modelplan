@@ -196,6 +196,7 @@ public enum EngineDeadlineFacts {
     /// Consumers must discard session placement and scope for these members on every refresh.
     public private(set) var memberInstability:[String:Bool] = [:]
     public var language="en"
+    var percentageMode: PercentageMode = .remaining
     var teWidgetEnabled = false
     /// D466 / DOCK-3.7-05: the shared news clock (also handed to the Dock host, which records looks). Every refresh ticks
     /// it with the items drawn; an item it retired is left out of the dot, the card block and the alert row alike.
@@ -707,8 +708,8 @@ public enum EngineDeadlineFacts {
         }
         let content = DockContent(snapshot: .init(inputs: inputs, subscriptions: subscriptions + accountless,presentationRows: reasons),
                      menuStatusLines: value.status == .ready ? inputs.compactMap { input in
-                         guard let line = reasons[input.id]?.surfaceCard?.menuLine else { return nil }
-                         return text(line)
+                         guard let card = reasons[input.id]?.surfaceCard else { return nil }
+                         return EngineMenuBarTitle.menuLine(text(card.menuLine), input: input, window: card.mainWindowId)
                      } : [status], emptyText: status, signals:passSignals)
         seenSubscriptions?.record(passSeen)
         // Only a ready pass knows which subscriptions are still there; any other one keeps what is saved.
@@ -1031,6 +1032,7 @@ public enum EngineDeadlineFacts {
         input.duplicateAccountTag=member.duplicateTag
         // D661a: the window tag follows the interface language. Only the widget dial opts into the binding-window choice, through forWidgetDial() (ruling 1646b).
         input.englishLabels=english
+        input.showUsedPercent = percentageMode == .used
         // A non-fresh row remains non-fresh. The Dock model currently cannot
         // display a current weekly window while its overall input is non-fresh.
         let authorized = row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired

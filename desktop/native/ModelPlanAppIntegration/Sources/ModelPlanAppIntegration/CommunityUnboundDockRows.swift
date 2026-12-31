@@ -19,6 +19,8 @@ public struct DockContentRow: Sendable {
     var previewCard: WireSurfaceCard?
     var admittedMenuLine: String?
     var heldMenuLine: String?
+    /// The window whose share `heldMenuLine` writes; the line stands while that window is still shown.
+    var heldMenuWindowID: String?
     public let input: DockInstrumentInput
     public let reason: String
     public let nextStep: String

@@ -34,11 +34,12 @@ enum HostHeldContent {
     }
 
     /// Nil when no window is left to show.
-    static func make(_ content: DockContent, now: Date) -> DockContent? {
+    static func make(_ content: DockContent, now: Date, showUsedPercent: Bool? = nil) -> DockContent? {
         let original = content.snapshot
         var live: [String: Set<String>] = [:]
         let inputs = original.inputs.map { source -> DockInstrumentInput in
-            let next = bounded(source, now: now)
+            var next = bounded(source, now: now)
+            next.input.showUsedPercent = showUsedPercent ?? source.showUsedPercent
             if !next.live.isEmpty { live[source.id, default: []].formUnion(next.live) }
             return next.input
         }
@@ -58,6 +59,9 @@ enum HostHeldContent {
                 fullWindowIDs: row.fullWindowIDs.intersection(shown))
             next.expiryTimes = row.expiryTimes.filter { shown.contains($0.key) && $0.value > now }
             next.cardFailure = row.cardFailure
+            // A later recount of the held content writes its menu line again.
+            next.heldMenuLine = row.heldMenuLine
+            next.heldMenuWindowID = row.heldMenuWindowID
             next.officialResets = row.officialResets
             // Published peaks are public and carry their own times (#3143).
             next.peaks = row.peaks
@@ -76,9 +80,9 @@ enum HostHeldContent {
             return signal
         }
         let lines = inputs.compactMap { input -> String? in
-            guard let row = original.presentationRows[input.id], let main = row.surfaceCard?.mainWindowId,
-                  live[input.id]?.contains(main) == true else { return nil }
-            return row.heldMenuLine
+            guard let row = original.presentationRows[input.id], let main = row.heldMenuWindowID,
+                  live[input.id]?.contains(main) == true, let line = row.heldMenuLine else { return nil }
+            return EngineMenuBarTitle.menuLine(line, input: input, window: main)
         }
         return .init(snapshot: snapshot, menuStatusLines: lines, emptyText: content.emptyText,
                      signals: signals, recomputeDeadline: content.recomputeDeadline)

@@ -121,7 +121,8 @@ import ModelPlanWire
                                                 presentationRows: [row.input.id: row]))
         let admitted = try HostVerifiedWindowAdapter.apply(input, proofs: [proof()], now: now, sourceToken: 1,
                                                            language: "zh-CN", sourceIsCurrent: { $0 == 1 })
-        XCTAssertEqual(admitted.menuStatusLines, [menu.zh])
+        // The engine's words, with the share labelled as the counting setting says (#4375).
+        XCTAssertEqual(admitted.menuStatusLines, ["合成 · 剩余 75% · 已读到用量"])
         XCTAssertEqual(admitted.snapshot.presentationRows["member"]?.surfaceCard?.conclusion.zh, menu.zh)
         let host = StaticDockPreviewHost(currentDate: { self.now }, createsNativePanels: false, usesTEWidget: true)
         defer { host.close() }

@@ -300,6 +300,88 @@ private actor RestartingEngine: EngineClient {
         }
     }
 
+    func testHeldTooltipFollowsCountingChangesUntilTheOriginalDeadline() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            try await checkHeldTooltipUntilDeadline(language)
+        }
+    }
+
+    private func checkHeldTooltipUntilDeadline(_ language: SettingsLanguage) async throws {
+        let r = try await start(try HostPairedProjectionTests.rows(weekly: 43,
+            weeklyDeadline: "2026-12-02T00:05:00Z", includeSession: false))
+        let composition = r.app.composition
+        teAnswerMenus(composition, ["aaaaaaaaaaaaaaaa": try heldCard(left: 43)])
+        let editor = r.app.settingsHost.application.editor
+        let usedLine = language == .english ? "Used 57%" : "已用 57%"
+        let remainingLine = language == .english ? "Remaining 43%" : "剩余 43%"
+        _ = try await editor.commit(SettingsB21Edit.language(language))
+        _ = try await editor.commit(SettingsB21Edit.menuDisplay(.tightest))
+        _ = try await editor.commit(SettingsB20Edit.percentageMode(.used))
+        await r.engine.lose()
+        XCTAssertTrue(composition.holdsReading)
+        XCTAssertEqual(composition.menuPresentation.title, "57%")
+        XCTAssertTrue(composition.menuPresentation.detail.contains(usedLine))
+
+        let start = r.clock.now
+        r.clock.now = start.addingTimeInterval(240)
+        _ = try await editor.commit(SettingsB20Edit.percentageMode(.remaining))
+        let remaining = composition.menuPresentation
+        XCTAssertEqual(remaining.title, "43%")
+        XCTAssertTrue(remaining.detail.contains(remainingLine), remaining.detail)
+        XCTAssertFalse(remaining.detail.contains(usedLine))
+        XCTAssertEqual(states(r.app), [.stale])
+        XCTAssertEqual(shown(r.app), [43])
+
+        r.clock.now = start.addingTimeInterval(300)
+        composition.refreshHeldReading()
+        XCTAssertFalse(composition.holdsReading)
+        XCTAssertTrue(shown(r.app).isEmpty)
+        XCTAssertFalse(composition.menuPresentation.detail.contains("43%"))
+    }
+
+    func testHeldTooltipRecountsBothAccountsOnEachSettingsChange() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            try await checkHeldTooltipForBothAccounts(language)
+        }
+    }
+
+    private func checkHeldTooltipForBothAccounts(_ language: SettingsLanguage) async throws {
+        let r = try await start(try HostPairedProjectionTests.rows(weekly: 43, fiveHour: 90, secondWeekly: 72))
+        let composition = r.app.composition
+        teAnswerMenus(composition, ["aaaaaaaaaaaaaaaa": try heldCard(left: 43), "bbbbbbbbbbbbbbbb": try heldCard(left: 72)])
+        let editor = r.app.settingsHost.application.editor
+        let usedLabel = language == .english ? "Used" : "已用"
+        let remainingLabel = language == .english ? "Remaining" : "剩余"
+        _ = try await editor.commit(SettingsB21Edit.language(language))
+        _ = try await editor.commit(SettingsB21Edit.menuDisplay(.tightest))
+        _ = try await editor.commit(SettingsB20Edit.percentageMode(.used))
+        await r.engine.lose()
+        XCTAssertTrue(composition.holdsReading)
+        XCTAssertEqual(composition.menuPresentation.title, "57%")
+
+        _ = try await editor.commit(SettingsB20Edit.percentageMode(.remaining))
+        let remaining = composition.menuPresentation
+        XCTAssertEqual(remaining.title, "43%")
+        XCTAssertTrue(remaining.detail.contains(remainingLabel + " 43%"), remaining.detail)
+        XCTAssertTrue(remaining.detail.contains(remainingLabel + " 72%"), remaining.detail)
+        XCTAssertFalse(remaining.detail.contains(usedLabel))
+
+        _ = try await editor.commit(SettingsB20Edit.percentageMode(.used))
+        let used = composition.menuPresentation
+        XCTAssertEqual(used.title, "57%")
+        XCTAssertTrue(used.detail.contains(usedLabel + " 57%"), used.detail)
+        XCTAssertTrue(used.detail.contains(usedLabel + " 28%"), used.detail)
+        XCTAssertFalse(used.detail.contains(remainingLabel))
+        XCTAssertTrue(composition.holdsReading)
+        XCTAssertEqual(states(r.app), [.stale, .stale])
+    }
+
+    private func heldCard(left: Int) throws -> WireSurfaceCard {
+        try teMenuCard(window: "weekly:604800:main:main", left: left,
+            line: ("Synthetic account · \(left)% · Reading available", "合成账户 · \(left)% · 已读到用量"),
+            held: ("Synthetic account · Last reading · \(left)%", "合成账户 · 上次读数 · \(left)%"))
+    }
+
     func testExpiredHeldWindowIsWithdrawn() async throws {
         let r = try await start(try HostPairedProjectionTests.rows(weekly: 75, fiveHour: 40,
             weeklyDeadline: "2026-12-02T00:05:00Z", accountFreshUntil: "2027-01-01T00:00:00Z")), app = r.app

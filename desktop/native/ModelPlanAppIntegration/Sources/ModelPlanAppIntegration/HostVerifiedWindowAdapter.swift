@@ -190,6 +190,7 @@ enum HostVerifiedWindowError: Error, Equatable {
                 rows[input.id]?.admittedMenuLine = language == "en" ? card.menuLine.en : card.menuLine.zh
                 if let main = card.mainWindowId, shownIDs.contains(main) {
                     rows[input.id]?.heldMenuLine = language == "en" ? card.heldMenuLine.en : card.heldMenuLine.zh
+                    rows[input.id]?.heldMenuWindowID = main
                 }
                 // The preview may change a number, but cannot introduce a window that this
                 // same subscription's live answer did not prove.
@@ -234,7 +235,10 @@ enum HostVerifiedWindowError: Error, Equatable {
             guard let state = states[original.id] else { return nil }
             var signal = original; signal.dataState = provenMembers.contains(original.id) ? state : .unavailable; return signal
         }
-        let lines = inputs.compactMap { rows[$0.id]?.admittedMenuLine }
+        let lines = inputs.compactMap { input -> String? in
+            guard let row = rows[input.id], let line = row.admittedMenuLine else { return nil }
+            return EngineMenuBarTitle.menuLine(line, input: input, window: row.surfaceCard?.mainWindowId)
+        }
         return .init(snapshot: snapshot, menuStatusLines: lines.isEmpty ? (content.emptyText.map { [$0] } ?? []) : lines,
                      emptyText: content.emptyText, signals: signals, recomputeDeadline: content.recomputeDeadline)
     }
