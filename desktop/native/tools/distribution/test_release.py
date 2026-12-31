@@ -117,6 +117,7 @@ class ReleaseGates(unittest.TestCase):
 
     def test_empty_environment_skips_every_stage(self):
         plan = release.release_plan({})
+        self.assertEqual(set(plan), {'sign', 'notarize', 'appcast'})
         self.assertTrue(all(not stage['ready'] for stage in plan.values()))
         self.assertIn('SPARKLE_ED25519_PRIVATE_KEY', plan['appcast']['missing'])
 
@@ -152,7 +153,7 @@ class ReleaseGates(unittest.TestCase):
             for stage, required in [('sign', release.SIGNING), ('notarize', release.SIGNING + release.NOTARY),
                                     ('appcast', release.SIGNING + release.NOTARY + release.SPARKLE)]:
                 self.assertEqual(plan[stage]['ready'], all(name in env for name in required), (stage, present))
-            self.assertFalse(plan['adhoc_appcast']['ready'])
+            self.assertFalse(release.stage_decision(env, 'ADHOC_BETA_REQUESTED', release.ADHOC_BETA)['ready'])
 
     def test_decisions_contain_names_but_not_values(self):
         env = self.configured(); output = str(release.release_plan(env))
@@ -167,6 +168,9 @@ class ReleaseGates(unittest.TestCase):
 
 
 class AdhocBetaGates(unittest.TestCase):
+    def beta_decision(self, env):
+        return release.stage_decision(env, 'ADHOC_BETA_REQUESTED', release.ADHOC_BETA)
+
     def configured(self):
         env = {name: 'synthetic-present-value' for name in release.ADHOC_BETA}
         env.update(ADHOC_BETA_REQUESTED='true', GITHUB_EVENT_NAME='workflow_dispatch',
@@ -181,28 +185,30 @@ class AdhocBetaGates(unittest.TestCase):
                 for name in missing:
                     del env[name]
                 plan = release.release_plan(env)
-                self.assertEqual(plan['adhoc_appcast']['ready'], not missing)
-                self.assertEqual(plan['adhoc_appcast']['missing'], missing)
+                decision = self.beta_decision(env)
+                self.assertEqual(decision['ready'], not missing)
+                self.assertEqual(decision['missing'], missing)
+                self.assertNotIn('synthetic-present-value', str(decision))
                 self.assertFalse(any(plan[name]['ready'] for name in ('sign', 'notarize', 'appcast')))
                 self.assertNotIn('synthetic-present-value', str(plan))
 
     def test_whitespace_settings_are_missing(self):
         for name in release.ADHOC_BETA:
             env = self.configured(); env[name] = '  '
-            self.assertEqual(release.release_plan(env)['adhoc_appcast']['missing'], [name])
+            self.assertEqual(self.beta_decision(env)['missing'], [name])
 
     def test_beta_is_independent_of_apple_and_official_feed_configuration(self):
         env = self.configured()
         for name in release.SIGNING + release.NOTARY:
             if name not in release.ADHOC_BETA:
                 env.pop(name, None)
-        self.assertTrue(release.release_plan(env)['adhoc_appcast']['ready'])
+        self.assertTrue(self.beta_decision(env)['ready'])
         env.update(ReleaseGates().configured())
         self.assertTrue(all(stage['ready'] for stage in release.release_plan(env).values()))
         for name in release.SIGNING + release.NOTARY:
             if name not in release.ADHOC_BETA:
                 without = dict(env); del without[name]
-                self.assertTrue(release.release_plan(without)['adhoc_appcast']['ready'])
+                self.assertTrue(self.beta_decision(without)['ready'])
                 self.assertFalse(release.release_plan(without)['appcast']['ready'])
 
     def test_trusted_main_dispatch_and_explicit_beta_request_required(self):
@@ -211,9 +217,9 @@ class AdhocBetaGates(unittest.TestCase):
                             ('GITHUB_REPOSITORY', 'fork/modelplan'), ('GITHUB_REPOSITORY', ''),
                             ('ADHOC_BETA_REQUESTED', 'false')]:
             env = self.configured(); env[name] = value
-            self.assertFalse(release.release_plan(env)['adhoc_appcast']['ready'])
+            self.assertFalse(self.beta_decision(env)['ready'])
         env = self.configured(); del env['ADHOC_BETA_REQUESTED']; env['RELEASE_REQUESTED'] = 'true'
-        self.assertFalse(release.release_plan(env)['adhoc_appcast']['ready'])
+        self.assertFalse(self.beta_decision(env)['ready'])
 
     def test_feed_files_must_be_distinct_even_with_url_aliases(self):
         for official in ['https://updates.example.invalid/beta.xml',
