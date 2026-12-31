@@ -46,7 +46,7 @@ for(const locale of ['zh-CN','en'])test(`G3-109 six columns: no raw key, no over
  for(const x of texts){expect(x.text).not.toMatch(/\b(?:extra|eng)\.[a-z.]+/);expect(x,JSON.stringify(x)).toMatchObject({fits:true,inside:true});}
 });
 
-for(const [locale,balance,note] of [['en','$12.34',/balance, no usage/],['zh-CN','US$12.34',/只报告余额/]])
+for(const [locale,balance,note] of [['en','$12.34',/balance, no usage/],['zh-CN','$12.34',/只报告余额/]])
  test(`G3-109 Overview for a balance-only subscription shows its balance (${locale})`,async({page})=>{
   await open(page,locale);
   await page.keyboard.press('Alt+5');
@@ -57,7 +57,7 @@ for(const [locale,balance,note] of [['en','$12.34',/balance, no usage/],['zh-CN'
  });
 
 // macrev2-925-1: recorded token history removes the empty state; the balance and its note still show, and the history stays.
-for(const [locale,balance,note] of [['en','$12.34',/balance, no usage/],['zh-CN','US$12.34',/只报告余额/]])
+for(const [locale,balance,note] of [['en','$12.34',/balance, no usage/],['zh-CN','$12.34',/只报告余额/]])
  test(`G3-109 Overview for a balance-only subscription with token history shows its balance and the history (${locale})`,async({page})=>{
   await open(page,locale,true);
   await page.keyboard.press('Alt+5');
@@ -68,7 +68,7 @@ for(const [locale,balance,note] of [['en','$12.34',/balance, no usage/],['zh-CN'
   await expect(overview.locator('.ov-bal-note')).toHaveText(note);
  });
 
-for(const [locale,full,value] of [['en','Balance $12.34','$12.34'],['zh-CN','余额 US$12.34','US$12.34']])
+for(const [locale,full,value] of [['en','Balance $12.34','$12.34'],['zh-CN','余额 $12.34','$12.34']])
  test(`G3-109 the engine column's reserve row shows a money balance in its currency (${locale})`,async({page})=>{
   await open(page,locale);
   const grok=page.locator('.u11-engine-table [data-role=subscription-column][data-col]').nth(4).locator('.qrv-p');

@@ -62,6 +62,8 @@ enum M5CreditsDisplayFormat {
         // Match the engine's wallet symbol even when the locale would qualify the dollar sign.
         formatter.currencyCode = code
         if code == "USD" { formatter.currencySymbol = "$" }
+        if code == "CNY" { formatter.currencySymbol = "¥" }
+        formatter.usesGroupingSeparator = false
         formatter.minimumFractionDigits = 2
         formatter.maximumFractionDigits = 2
         formatter.roundingMode = .halfUp

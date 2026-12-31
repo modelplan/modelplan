@@ -20,7 +20,7 @@ test('D544: an API account says how it is paid and what its balance is measured 
  assert.equal(isAPIAccount(account),true);
  assert.equal(apiPlanText('zh-CN'),'按量付费');
  assert.equal(apiBasisText(account,'zh-CN'),'观测基准 ¥60.00 · 剩余 60%');
- assert.equal(apiBasisText(account,'en'),'Baseline CN¥60.00 · 60% left');
+ assert.equal(apiBasisText(account,'en'),'Baseline ¥60.00 · 60% left');
  // Local date of 2026-12-01T02:00Z (the day depends on the machine's time zone).
  assert.match(apiBaselineSinceText(account,'zh-CN'),/^本机自 (11月30|12月1)日 起观测$/);
  // No positive baseline: no basis line (Pulse: a zero peak is no denominator).

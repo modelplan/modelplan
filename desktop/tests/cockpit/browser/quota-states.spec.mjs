@@ -653,7 +653,7 @@ const STATES = {
     check('the amount', async d => {
       await d.open(scene([sub('gemini', wallet)], { history: true }));
       await d.reads(`${ROWS} .te-payg-value b`, words('prepaid-balance', d.locale)[0].split(' ')[0]);
-    }, en(CHANGE)),
+    }),
     check('the opened row shows the balance', async d => {
       await d.open(scene([sub('gemini', wallet)], { history: true }));
       await d.openRow('Gemini CLI');

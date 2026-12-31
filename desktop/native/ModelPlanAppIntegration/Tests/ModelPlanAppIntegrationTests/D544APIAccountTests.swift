@@ -123,7 +123,7 @@ import ModelPlanEngineStore
         XCTAssertEqual(budget.row.additionalRows.first { $0.id == "credits" }?.detail, "我的预算 ¥80.00 · 剩余 45%")
         let only = try await projected("rows-api-account.json", basis: .balanceOnly, english: true)
         XCTAssertTrue(only.input.windows.isEmpty)
-        XCTAssertEqual(try DockInstrumentProjection.evaluate(only.input, now: now).readout, "CN¥36.00", "the ring shows the money itself")
+        XCTAssertEqual(try DockInstrumentProjection.evaluate(only.input, now: now).readout, "¥36.00", "the ring shows the money itself")
         XCTAssertEqual(only.row.additionalRows.first { $0.id == "credits" }?.detail, "")
         XCTAssertEqual(only.row.plan, "API · Pay as you go")
     }

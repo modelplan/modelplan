@@ -445,7 +445,8 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
         ${scrolls ? ' tabindex="0"' : ''}>${windows.join('')}${usageRows.join('')}</div>`;
     }
     const api = row.account?.kind === 'api' && !!row.account.credits;
-    const payg = api ? [paygValue(moneyText(row.account?.credits ?? null, c.appearance.locale), c.text('walletBalance')),
+    const wallet = row.display.balance;
+    const payg = api ? [paygValue(wallet ? c.local(wallet.amount) : moneyText(row.account?.credits ?? null, c.appearance.locale), c.text('walletBalance')),
       '<span class="te-missing"></span>',
       `<span class="te-value te-payg-value te-payg-copy"><span class="te-reading-clip"><b>${c.text('payAsYouGo')}</b></span><small>${c.text('noReset')}</small></span>`] : null;
     const { slots, extra, tightest } = overviewSlots(row, now, now + readingOffset(c, now), !!usage && !api);
