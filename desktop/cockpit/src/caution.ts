@@ -74,6 +74,7 @@ export interface CautionItem {
  /** #2068: an announced reset with a published day or time. `relative` is set for a banked or by-deadline one, which keeps
   *  the shared "in …" sentence `key` with its rounded `middle`. */
  readonly announced?:{name:Both;schedule:{from:string;through:string;precision:string};relative?:{key:'mfd.alBankedAnn'|'mfd.alResetAnn';middle:number}};
+ readonly resetName?:Both;
  /** The reset moment of the window cycle. An amber forecast can pause within a cycle. */
  readonly cycle?:number;
  /** Plain facts allow each skin to format durations and occurrence times in its own layout. */
@@ -197,17 +198,18 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
    return name??(lang==='en'?m.row.name.en:m.row.name.zh);
   };
   const id=JSON.stringify(['reset',e.id]),stable=id;
+  const resetLabel={en:s('en'),zh:s('zh-CN')};
   // D166/D428: only reset_credit is a banked reset; a direct reset and a legacy event with no kind use the direct wording.
   const bank=e.kind==='reset_credit';
-  if(e.status==='confirmed'){list.push({id,stable,level:'blue',topic:'news',dot:'solid',at:Date.parse(e.confirmedAt??e.publishedAt),news:newsMark(e),member:m.key,text:both(bank?'mfd.alBankedConf':'mfd.alResetConf',lang=>({s:s(lang)}))});continue;}
+  if(e.status==='confirmed'){list.push({id,stable,level:'blue',topic:'news',dot:'solid',at:Date.parse(e.confirmedAt??e.publishedAt),news:newsMark(e),member:m.key,resetName:resetLabel,text:both(bank?'mfd.alBankedConf':'mfd.alResetConf',lang=>({s:s(lang)}))});continue;}
   const from=e.schedule?Date.parse(e.schedule.from):NaN,through=e.schedule?Date.parse(e.schedule.through):NaN;
   const mid=e.schedule&&e.schedule.precision!=='date'&&Number.isFinite(from)?Number.isFinite(through)?(from+through)/2:from:null;
   const exact=exactMoment(e.schedule),at=exact??(mid===null?null:Math.round(mid/(30*60000))*30*60000);
   // #2068: the TE list words a direct reset's published time itself. A banked or by-deadline one keeps the shared sentence:
   // an exact moment already reads there as its clock time (#2702); only an "in …" one is counted again to the published time.
   const designed=!bank&&e.schedule?.precision!=='deadline';
-  const announced=Number.isFinite(from)&&(designed||exact===null&&at!==null)?{announced:{name:{en:s('en'),zh:s('zh-CN')},schedule:e.schedule!,...(designed?{}:{relative:{key:bank?'mfd.alBankedAnn' as const:'mfd.alResetAnn' as const,middle:at!}})}}:{};
-  list.push({...announced,id,stable,level:'blue',topic:'news',dot:'hollow',at:Date.parse(e.publishedAt),news:newsMark(e),member:m.key,text:at===null?both(bank?'mfd.alBankedSoon':'mfd.alResetSoon',lang=>({s:s(lang)})):both(bank?'mfd.alBankedAnn':'mfd.alResetAnn',lang=>({s:s(lang),at:exact===null?relativeMoment(at,{now,lang}):clockMoment(exact,{now,lang})}))});
+  const announced=Number.isFinite(from)&&(designed||exact===null&&at!==null)?{announced:{name:resetLabel,schedule:e.schedule!,...(designed?{}:{relative:{key:bank?'mfd.alBankedAnn' as const:'mfd.alResetAnn' as const,middle:at!}})}}:{};
+  list.push({...announced,id,stable,level:'blue',topic:'news',dot:'hollow',at:Date.parse(e.publishedAt),news:newsMark(e),member:m.key,resetName:resetLabel,text:at===null?both(bank?'mfd.alBankedSoon':'mfd.alResetSoon',lang=>({s:s(lang)})):both(bank?'mfd.alBankedAnn':'mfd.alResetAnn',lang=>({s:s(lang),at:exact===null?relativeMoment(at,{now,lang}):clockMoment(exact,{now,lang})}))});
  }
  // D474 §3.3 / §5.1 (C7, C41): banked resets that expire within 48 hours (the shared reserveSoon rule), one amber line
  // per subscription. Counted in the list, never lit: no lamp, wash, arrow or ring; no bullet (amber words say it).

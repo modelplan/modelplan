@@ -68,7 +68,13 @@ import ModelPlanWire
         let scene = D3494Scene(now: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)))
         let waiting = scene.event(Self.reset, "announced", published: -3_600, through: 3_600,
                                   arrivals: [scene.answer(Self.a, "not_arrived"), scene.answer(Self.b, "not_arrived")])
-        let states = [("arrived", try cockpit(scene, Self.announced(scene))), ("both-waiting", try cockpit(scene, waiting))]
+        // The first account has already reset before the publication confirms it.
+        var ahead = scene.event(Self.reset, "confirmed", published: -30,
+            arrivals: [scene.arrived(Self.a, at: -600), scene.answer(Self.b, "not_arrived")])
+        ahead["confirmedAt"] = scene.iso(-30)
+        ahead["confirmedAtBasis"] = "published"
+        let states = [("arrived", try cockpit(scene, Self.announced(scene))),
+                      ("arrived-ahead", try cockpit(scene, ahead)), ("both-waiting", try cockpit(scene, waiting))]
         let root = Self.repository().appendingPathComponent("desktop/cockpit/.tmp/official")
         let manifest = try Data(contentsOf: root.appendingPathComponent("bundle-manifest.json"))
         let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
@@ -117,6 +123,7 @@ import ModelPlanWire
                 // Both accounts have their key before the picture.
                 try await wait("the Quota page with both accounts") { lit("key-page-quota") && lamps().contains("key-sub-2-lamp") }
                 try await picture(window, to: out.appendingPathComponent("quota-\(state)-\(finish.name)-\(locale).png"))
+                if state == "arrived-ahead" { continue }
 
                 let alerts = try XCTUnwrap(deck.input.parts["key-alert"])
                 XCTAssertTrue(alerts.accessibilityPerformPress(), "the Alerts key took no press")
@@ -180,7 +187,7 @@ import ModelPlanWire
                 owner.appearance = .init(theme: dark ? .night : .day, locale: language == .english ? .en : .zhCN,
                                          profile: .full, reduceMotion: true, size: .percent100, skin: dark ? .graphite : .grey)
                 for state in ["not-arrived", "arrived", "cannot-tell", "both-waiting", "two-same-plan",
-                              "confirmed-yesterday", "two-accounts", "two-accounts-banked"] {
+                              "confirmed-yesterday", "two-accounts", "two-accounts-banked", "timed"] {
                     let scene = D3494Scene(now: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)))
                     let data = try rocketData(scene, state: state)
                     try await captureRocket(data, state: state, owner: owner, bundle: bundle,
@@ -192,6 +199,12 @@ import ModelPlanWire
 
     private func rocketData(_ scene: D3494Scene, state: String) throws -> WireCockpitData {
         let midnight = Calendar.current.startOfDay(for: scene.now)
+        if state == "timed" {
+            let start = max(-600, midnight.timeIntervalSince(scene.now))
+            let event = scene.event(Self.reset, "announced", published: start, through: 600,
+                arrivals: [scene.arrived(Self.a, at: start), scene.answer(Self.b, "not_arrived")])
+            return try cockpit(scene, event)
+        }
         let offset = state == "confirmed-yesterday" ? midnight.timeIntervalSince(scene.now) - 1 :
             max(-120, midnight.timeIntervalSince(scene.now))
         let waiting = scene.answer(Self.a, "not_arrived")
@@ -236,7 +249,7 @@ import ModelPlanWire
         window.makeKeyAndOrderFront(nil)
         try await wait("a rendered Rocket page") { rendered }
         let web = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? WKWebView }.first)
-        let two = state == "both-waiting" || state.hasPrefix("two-")
+        let two = state == "both-waiting" || state.hasPrefix("two-") || state == "timed"
         try await checkRocket(web, selector: ".eng-keys [data-role=scope-key][data-sub]", count: two ? 2 : 1)
         try await checkRocket(web, selector: ".pg-overview .mfd-alerts li.al-blue", count: state == "arrived" ? 0 : 1)
         if ["not-arrived", "arrived", "both-waiting", "two-same-plan"].contains(state) {
@@ -244,8 +257,19 @@ import ModelPlanWire
         }
         if state == "two-same-plan" { return }
 
-        try await pressCalendarKey(web: web, window: window)
+        try await press(web: web, window: window, selector: "[data-mfd='page:calendar']")
         try await checkRocket(web, selector: ".cal-page[data-view=today]", count: 1)
+        if state == "timed" {
+            try await checkRocket(web, selector: ".ag-rc.official", count: 2)
+            try await picture(window, to: out.appendingPathComponent("calendar-today-timed" + suffix))
+            page.updateRange(.sevenDays)
+            try await checkRocket(web, selector: ".cal-page[data-view='7d'] .w7-rc.official", count: 2)
+            try await picture(window, to: out.appendingPathComponent("calendar-7d-timed" + suffix))
+            try await press(web: web, window: window, selector: ".w7-dh[data-day='0']")
+            try await checkRocket(web, selector: ".cal-pop.day .cp-r", count: 2)
+            try await picture(window, to: out.appendingPathComponent("calendar-day-list" + suffix))
+            return
+        }
         let chip = state == "two-accounts-banked" ? ".ag-chip.credit" : ".ag-chip.official"
         // A waiting account and an arrived account keep separate records even at the same instant.
         let chips = two ? 2 : 1
@@ -281,11 +305,11 @@ import ModelPlanWire
         throw CancellationError()
     }
 
-    // The calendar key accepts only a trusted press at the live element's centre.
-    private func pressCalendarKey(web: WKWebView, window: NSWindow) async throws {
+    // The calendar key and day headers accept only a trusted press at the live element's centre.
+    private func press(web: WKWebView, window: NSWindow, selector: String) async throws {
         let centre = try await web.evaluateJavaScript("""
             (() => {
-                const r = document.querySelector('[data-mfd="page:calendar"]').getBoundingClientRect()
+                const r = document.querySelector("\(selector)").getBoundingClientRect()
                 return [(r.left + r.width / 2) / innerWidth, (r.top + r.height / 2) / innerHeight]
             })()
             """)

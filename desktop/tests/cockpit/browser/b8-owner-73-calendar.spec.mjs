@@ -49,7 +49,7 @@ async function loadOnly(page,events){
 }
 const whole=e=>e.scrollWidth<=e.clientWidth+1;
 
-for(const [locale,ann,conf] of [['zh-CN','公告','已确认'],['en','News','Confirmed']])
+for(const [locale,ann,conf] of [['zh-CN','公告','重置'],['en','News','Reset']])
 test('b8-owner-73 week: the confirmed event is drawn once, announcements say a whole word with the right dot ('+locale+')',async({page})=>{
  const {cal}=await open(page,{locale});
  // A (announced, then confirmed by C) is not drawn beside C; B stays. Two official marks in all, never three.
@@ -57,6 +57,9 @@ test('b8-owner-73 week: the confirmed event is drawn once, announcements say a w
  const confirmed=cal.locator('.w7-chip.official.conf'),announced=cal.locator('.w7-rc.official.ann');
  await expect(confirmed).toHaveCount(1);await expect(announced).toHaveCount(1);
  await expect(confirmed).toHaveText(conf);await expect(announced).toHaveText(ann);
+ const label=await cal.locator('.w7-adl').boundingBox();
+ expect((await confirmed.boundingBox()).x).toBeGreaterThan(label.x+label.width);
+ expect(await confirmed.evaluate(el=>getComputedStyle(el).whiteSpace)).toBe('nowrap');
  expect(await confirmed.evaluate(whole)).toBe(true);expect(await announced.evaluate(whole)).toBe(true);
  const dot=async l=>l.evaluate(e=>{const s=getComputedStyle(e,'::before');return {w:s.width,bg:s.backgroundColor,border:s.borderTopWidth};});
  const hollow=await dot(announced),solid=await dot(confirmed);

@@ -696,8 +696,9 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 .cal-page button.cal-chip{cursor:pointer;color:var(--lcd-ink);border-color:var(--c,var(--lcd-muted));background:color-mix(in srgb,var(--c,var(--lcd-muted)) 16%,transparent)}
 .cal-page .cal-chip b{font-weight:400}
 .cal-page .cal-range{flex:none;font:700 10.5px/15px var(--f-lcd);color:var(--lcd-ink);white-space:nowrap}
-.cal-page .cal-news{display:flex;align-items:center;gap:4px;margin:0;color:var(--trial);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.cal-page .cal-news .al-dot{position:relative;display:inline-block;width:10px;height:10px}
+.cal-page .cal-news{display:flex;flex:none;align-items:center;gap:4px;margin:0;color:var(--trial);white-space:normal;overflow-wrap:break-word}
+.cal-page .cal-news .al-dot{position:relative;display:inline-block;flex:none;width:10px;height:10px}
+.cal-page .cal-news span{min-width:0}
 .cal-page .cal-legend{display:flex;flex-wrap:wrap;gap:0 8px;flex:1 0 100%;min-width:0;margin:0;color:var(--lcd-muted);font:10px/12px var(--f-lcd)}
 .cal-page .cal-legend .lg{display:inline-flex;align-items:center;gap:1px}.cal-page .cal-legend em{font-style:normal}.cal-page .cal-legend i{display:inline-block;flex:none}
 .cal-page .lg-pk{width:8px;height:8px;box-sizing:border-box;border-left:2px solid #8f7cf0;border-radius:2px;background:#8f7cf038}
@@ -713,7 +714,7 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 /* 今天: the day view and the next 24 hours. */
 .cal-page .cal-ag{flex:1 1 0;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 40%;gap:0 8px}
 .cal-page .ag-day{display:flex;flex-direction:column;min-width:0;min-height:0;border-top:1px solid var(--lcd-rule)}
-.cal-page :is(.cal-ag,.cal-wk7){--time-gutter:calc(5ch + 6px)}
+.cal-page :is(.cal-ag,.cal-wk7){--time-gutter:calc(max(5ch, var(--all-day-width, 0px)) + 6px)}
 .cal-page .ag-ad{position:relative;flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:3px;min-height:15px;padding:1px 0 1px var(--time-gutter);border-bottom:1px solid var(--lcd-rule)}
 .cal-page .ag-adl{position:absolute;left:0;top:2px;font:10px/11px var(--f-lcd);color:var(--lcd-muted);white-space:nowrap}
 .cal-page .ag-body{position:relative;flex:1 1 0;min-height:0;overflow-y:auto;scrollbar-width:none}
@@ -814,8 +815,7 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 .cal-page .mo-m:is(.official,.credit){padding:0 4px;border-radius:5px;box-shadow:inset 0 0 0 1px var(--trial);color:var(--lcd-ink);font-weight:700}
 .cal-page .mo-m.news{color:var(--trial)}.cal-page .mo-m.past{color:var(--lcd-muted);font-weight:400}
 .cal-page .mo-more{color:var(--lcd-muted)}
-.cal-page :is(.w7-rc,.w7-chip,.mo-m).conf{height:auto;line-height:10px;padding:1px 2px;white-space:normal;overflow-wrap:anywhere}
-.cal-page .mo-m.conf{gap:0}
+.cal-page .mo-m.conf{gap:0;padding:0 2px}
 /* The popovers: a hover tip for a mark, a day's list for a click. */
 .cal-page .cal-pop{position:absolute;z-index:30;box-sizing:border-box;max-height:calc(100% - 6px);overflow-y:auto;scrollbar-width:thin;min-width:130px;max-width:calc(100% - 6px);padding:6px 8px;border:1px solid #2c3541;border-radius:9px;background:#10151c;box-shadow:0 6px 18px #000b;pointer-events:none}
 .cal-page .cal-pop.day{pointer-events:auto}

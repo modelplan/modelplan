@@ -263,6 +263,14 @@ test('#3493 a retained account shows its arrival and only the waiting account co
 for(const locale of ['en','zh-CN'])
 test('#3956 a confirmed reset names both accounts on the chips and the tool on the shared news line ('+locale+')',async({page})=>{
  const data=band(),row=data.projection.rows[0],a=row.accounts[0],b={...structuredClone(a),subscriptionRef:'00000000000000cc'};
+ // Keep the month cell's two slots for the two official records.
+ data.projection.rows=[row];
+ data.subscriptions=data.subscriptions.slice(0,1);
+ data.details.subscriptions=data.details.subscriptions.slice(0,1);
+ data.details.peaks=[];
+ data.details.forecasts=[];
+ delete data.details.subscriptions[0].resetCards;
+ for(const account of [a,b])for(const window of account.windows)window.resetsAt=null;
  b.plan={id:'plus',name:{en:'Plus',zh:'Plus'}};
  row.accounts.push(b);data.subscriptions.push({subscriptionRef:b.subscriptionRef,accounts:[]});
  const event={version:1,id:'confirmed-1130',provider:'openai',rowId:row.id,kind:'direct_reset',status:'confirmed',
@@ -275,12 +283,35 @@ test('#3956 a confirmed reset names both accounts on the chips and the tool on t
  await expect(chips).toHaveCount(2);
  await expect(chips.nth(1)).toContainText('Plus');
  await expect(news).not.toContainText('Plus');
- await expect(news).toContainText(locale==='en'?'Confirmed':'已确认');
+ await expect(news).toContainText(locale==='en'?'Official reset confirmed':'官方重置已确认');
+ const label=await cal.locator('.ag-adl').boundingBox();
+ expect((await chips.first().boundingBox()).x).toBeGreaterThan(label.x+label.width);
  event.arrivals[0]={subscriptionRef:a.subscriptionRef,state:'arrived',arrivedAt:iso(NOW-H)};
  event.arrivals[1].state='cannot_tell';
  expect(await receive(send('display',{data}))).toBe(true);
  await expect(news).toContainText('Plus');
- await expect(news).toContainText(locale==='en'?'This account: unknown':'本账号重置情况未知');
+ const unknown=locale==='en'?'Reset on this account: unknown':'本账号重置情况未知';
+ await expect(news).toContainText(unknown);
+ await chips.nth(1).hover();
+ await expect(cal.locator('.cal-pop')).toContainText(unknown);
+ event.arrivals[1].state='not_arrived';
+ expect(await receive(send('display',{data}))).toBe(true);
+ await expect(news).toContainText(locale==='en'?'Reset not seen on this account yet':'本账号尚未见重置');
+ await expect(news).toContainText('11/30');
+ expect(await news.evaluate(el=>{
+  const [dot,text]=el.children;
+  return dot.offsetWidth===10 && text.offsetLeft>=dot.offsetLeft+dot.offsetWidth+4 &&
+    text.scrollWidth<=text.clientWidth+1 && text.getBoundingClientRect().bottom<=el.getBoundingClientRect().bottom+1;
+ })).toBe(true);
+ for(const [range,selector] of [['7d','.w7-chip'],['30d','.mo-m']]){
+  expect(await receive(send('shell',{...shell,range}))).toBe(true);
+  const marks=cal.locator(selector+'.official');
+  await expect(marks).toHaveCount(2);
+  await expect(marks).toHaveText(Array(2).fill(locale==='en'?'Reset':'重置'));
+  expect(await marks.evaluateAll(es=>es.every(el=>el.scrollWidth<=el.clientWidth+1 &&
+    el.scrollHeight<=el.clientHeight+1 && getComputedStyle(el).whiteSpace==='nowrap'))).toBe(true);
+ }
+ expect(await receive(send('shell',{...shell,range:'today'}))).toBe(true);
  const yesterday=iso(local(29,20));
  event.schedule={from:yesterday,through:yesterday,precision:'deadline'};
  expect(await receive(send('display',{data}))).toBe(true);

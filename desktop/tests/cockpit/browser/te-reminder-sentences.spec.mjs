@@ -145,6 +145,9 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
     const name = state === 'both-waiting' ? 'Codex' : state === 'different-plans' ? 'Codex Plus' : 'Codex Pro 200 ' + key;
     const sentence = locale === 'en' ? name + ' announced reset ~12:30' : name + ' 官方公告约 12:30 重置';
     await expect(alert.locator(':scope > span')).toHaveText(sentence);
+    const link = alert.getByRole('link');
+    await expect(link).toHaveText(name);
+    await expect(link.locator('+ .te-lead-mark')).toHaveCount(1);
     expect(await wrapped(list)).toEqual([]);
     await page.locator('[data-role=te-alert]').press('Enter');
     const rows = page.locator('.te-quota-home-row .te-reading-name').filter({ hasText: 'Codex' });

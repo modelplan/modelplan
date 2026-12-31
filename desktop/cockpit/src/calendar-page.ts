@@ -248,7 +248,7 @@ function newsLine(ctx:Ctx){
  const x=news[news.length-1]!,line=el('p','cal-news');
  const name=x.sharedNews?nameOf(model,x.sub,o.locale):itemName(model,x,o.locale);
  const when=x.allDay?monthDay(x.at):(dayOffset(model.now,x.at)===0?'':monthDay(x.at)+' ')+hhmm(x.at);
- const words=x.kind==='official'&&x.status==='confirmed'?t('cal.offConfChip')+
+ const words=x.kind==='official'&&x.status==='confirmed'?t('cal.newsConfirmed')+
   (x.sharedNews?'':' · '+(x.note==='weeklyNotSeen'?t('cal.newsNotSeen'):t('cal.noteWeeklyUnknown'))):itemWords(x,o.locale);
  marked(line,x);line.append(el('i','al-dot '+(x.status==='confirmed'?'solid':'hollow')),el('span','',name+' · '+words+' · '+when));
  box.append(line);
@@ -263,6 +263,11 @@ function settle(rows:readonly HTMLElement[],want:readonly number[],h:number,lh:n
  rows.forEach((r,i)=>{r.style.top=ys[i]!.toFixed(1)+'px';});
 }
 const allDayText=(x:CalItem,locale:Locale)=>x.kind==='reserve'?t('cal.reserveChip'):x.kind==='credit'&&x.stage==='observed'?t('cal.creditChip'):officialWord(x);
+const narrowWord=(x:CalItem,locale:Locale)=>x.status==='confirmed'&&x.kind==='official'?t('cal.legReset'):chipWord(x,locale);
+// Keep the clock gutter as a minimum and reserve the actual localized label width.
+function fitAllDayLabel(grid:HTMLElement,label:HTMLElement){
+ grid.style.setProperty('--all-day-width',Math.ceil(label.getBoundingClientRect().width)+'px');
+}
 const allDayClass=(x:CalItem)=>x.kind+(x.news?' news':x.kind==='official'||x.kind==='credit'?' past':'')+stateClass(x);
 
 /** 今天: the Apple day view (00–24 with an all-day lane and the now line) and the next 24 hours as a list on its right. */
@@ -272,7 +277,7 @@ function agenda(ctx:Ctx){
  newsLine(ctx);
  const body=el('div','cal-ag'),day=el('div','ag-day'),side=el('div','ag-side');
  // The all-day lane.
- const ad=el('div','ag-ad');ad.append(el('span','ag-adl',t('cal.allDay')));
+ const ad=el('div','ag-ad'),label=el('span','ag-adl',t('cal.allDay'));ad.append(label);
  for(const x of within(model.items,today,tomorrow).filter(x=>x.allDay)){
   const label=(x.who?itemName(model,x,L)+' · ':'')+allDayText(x,L)+(x.kind==='official'&&x.stage==='observed'?' '+hhmm(x.at):'');
   const chip=marked(el('span','ag-chip '+allDayClass(x),label),x);chip.style.setProperty('--c',model.subs[x.sub]!.colour);withPop(ctx,chip,itemPop(model,x,L));ad.append(chip);
@@ -317,6 +322,7 @@ function agenda(ctx:Ctx){
  for(const x of later)foot.append(el('span',tone(x),weekday(x.at)+' '+hhmm(x.at)+' '+(many?itemName(model,x,L)+' ':'')+itemWords(x,L)));
  side.append(el('p','ag-sh',t('cal.next24h')),nowRow,words,foot);
  body.append(day,side);box.append(body);
+ fitAllDayLabel(body,label);
  keepScroll(ctx.page,scroller,area,wallHours(now)/24);
  // Chips never overlap: laid out once drawn (the lane's height is known only then).
  const h=lane.clientHeight||24*HOUR_PX;chips.sort((a,b)=>a.y-b.y);
@@ -329,7 +335,8 @@ function week(ctx:Ctx){
  head.append(el('span','cal-range',rangeWords(today,addDays(today,DAYS-1),L)));
  const grid=el('div','cal-wk7'),days=el('div','w7-days'),allDay=el('div','w7-ad'),scroller=el('div','w7-body'),body=el('div','w7-in');scroller.append(body);
  grid.append(days,allDay,scroller);box.append(grid);
- allDay.append(el('span','w7-adl',t('cal.allDay')));
+ const label=el('span','w7-adl',t('cal.allDay'));allDay.append(label);
+ fitAllDayLabel(grid,label);
  hourLines(body,'w7-g','w7-hl',1);
  const col=(i:number)=>'calc(var(--w7-g) + (100% - var(--w7-g)) * '+(i/DAYS)+')',colW='calc((100% - var(--w7-g)) / '+DAYS+')';
  const place=(e:HTMLElement,i:number)=>{e.style.left=col(i);e.style.width=colW;};
@@ -349,7 +356,7 @@ function week(ctx:Ctx){
   const shown=xs.length>2?xs.slice(0,1):xs;
   let top=1;
   shown.forEach(x=>{
-   const chip=el('span','w7-chip '+allDayClass(x),allDayText(x,L));
+   const chip=el('span','w7-chip '+allDayClass(x),narrowWord(x,L));
    marked(chip,x);chip.style.setProperty('--c',model.subs[x.sub]!.colour);place(chip,i);chip.style.top=top+'px';
    withPop(ctx,chip,itemPop(model,x,L));allDay.append(chip);
    top+=chip.offsetHeight+1;
@@ -377,7 +384,7 @@ function week(ctx:Ctx){
   const i=dayOffset(now,x.at);if(i<0||i>=DAYS)continue;
   if(x.kind==='reset5h'){if(i!==0||next5.has(x.sub))continue;next5.add(x.sub);}
   if(x.kind==='runout'){const line=el('i','w7-run');line.style.top=pct(wallHours(x.at)/24);place(line,i);line.append(el('span','',t('cal.runChip')));withPop(ctx,line,itemPop(model,x,L));body.append(line);continue;}
-  const chip=el('span','w7-rc '+x.kind+(x.kind==='official'||x.kind==='credit'?(x.news?' news':' past'):'')+stateClass(x),chipWord(x,L));
+  const chip=el('span','w7-rc '+x.kind+(x.kind==='official'||x.kind==='credit'?(x.news?' news':' past'):'')+stateClass(x),narrowWord(x,L));
   marked(chip,x);chip.style.setProperty('--c',model.subs[x.sub]!.colour);chip.style.top=pct(wallHours(x.at)/24);chip.style.left='calc('+col(i)+' + 2px)';chip.style.maxWidth='calc('+colW+' - 4px)';
   withPop(ctx,chip,itemPop(model,x,L));body.append(chip);chips[i]!.push(chip);
  }
@@ -393,12 +400,12 @@ const MONTH=30,MONTH_KINDS:readonly string[]=['peak','resetMonth','resetWeek','r
 /** One mark of a month cell: a dot and a word (a reset), a dash and a word (a run-out), or a chip (reserve, announcement). */
 function monthMark(ctx:Ctx,x:CalItem):HTMLElement {
  const {model}=ctx,locale=ctx.o.locale;
- const m=marked(el('span','mo-m '+x.kind+(x.news?' news':x.kind==='official'||x.kind==='credit'?' past':'')),x);
+ const m=marked(el('span','mo-m '+allDayClass(x)),x);
  m.style.setProperty('--c',model.subs[x.sub]!.colour);
  if(x.kind==='resetWeek'||x.kind==='resetMonth')m.append(el('i','mo-dot'),el('span','',chipWord(x,locale)));
  else if(x.kind==='peak')m.append(el('i','mo-peak'),el('span','',t('cal.legPeak')));
  else if(x.kind==='runout')m.append(el('i','mo-dash'),el('span','',t('cal.runChipM')));
- else m.append(el('span','',allDayText(x,locale)));
+ else m.append(el('span','',narrowWord(x,locale)));
  return withPop(ctx,m,itemPop(model,x,locale));
 }
 /** 30天: the Apple month view, Sunday first: week rows of day cells holding that day's monthly and weekly resets, run-outs, reserve
