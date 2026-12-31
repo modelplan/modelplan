@@ -161,8 +161,9 @@ func TestGlanceUsedUpWhenCountingUsed(t *testing.T) {
 		}
 		if name == "glance_used_eight" {
 			back := tableFacts(t, "used-up", "", "{t}后恢复", "2天后恢复", "back in {t}", "back in 2d")[1]
-			if cell.Detail != back || cell.DetailShort != back {
-				t.Errorf("%s: %+v, want %+v", name, cell, back)
+			brief := text("2天", "2d")
+			if cell.Detail != back || cell.DetailShort != brief {
+				t.Errorf("%s: %+v, want full %+v and compact %+v", name, cell, back, brief)
 			}
 		}
 	}

@@ -676,7 +676,9 @@ import XCTest
                                 XCTAssertEqual(value, chinese ? "用完" : "Used")
                                 XCTAssertFalse(lines.contains { $0.text == "%" })
                                 if count == 8 {
-                                    XCTAssertTrue(lines.contains { $0.text == (chinese ? "2天后恢复" : "back in 2d") })
+                                    XCTAssertEqual(cell.detail.en, "back in 2d")
+                                    XCTAssertEqual(cell.detailShort.en, "2d")
+                                    XCTAssertTrue(lines.contains { $0.text == (chinese ? "2天后恢复" : "2d") })
                                 }
                             }
                             XCTAssertEqual(lines.first?.white, cell.emphasis == .value)

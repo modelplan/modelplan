@@ -347,8 +347,11 @@ func (b *builder) cell(m member, w *rows.Window) *wire.SurfaceCell {
 	}
 	out.DetailShort = joined(" ", name, metered, brief)
 	if b.dense && spent && !w.Full && !w.OneTime {
-		// The dense return is already rounded to one unit. Keep the return words when the window name gives way.
+		// In an 80-point cell the return phrase can exceed the space after Used. Keep the whole rounded time.
 		out.DetailShort = out.Detail
+		if ahead {
+			out.DetailShort = brief
+		}
 	}
 	out.Detail = joined(" · ", name, out.Detail)
 	if w.OneTime {
