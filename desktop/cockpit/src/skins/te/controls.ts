@@ -246,6 +246,19 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     writeKey(button, icon(index) + text);
     button.setAttribute('aria-pressed', String(index === c.screenPage));
   });
+  paintModelKeys(c);
+  if (document.fonts?.status === 'loading' && !waitingForFonts.has(c)) {
+    waitingForFonts.add(c);
+    void document.fonts.ready.then(() => {
+      waitingForFonts.delete(c);
+      paintModelKeys(c);
+    });
+  }
+}
+
+const waitingForFonts = new WeakSet<TE>();
+
+function paintModelKeys(c: TE) {
   const peers = c.models.map(key => key.model.name);
   const measure = document.createElement('canvas').getContext('2d');
   // More is also lit while the selected model is one of those only its list holds, so that the row never goes dark.
@@ -268,14 +281,13 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
       if (measure) measure.font = '500 10px ' + getComputedStyle(button).getPropertyValue('--te-font');
       // A family and version share the first line when they fit the 50 px key window. Longer names use two lines.
       const fitsKey = (text: string, width = 50) => !measure || measure.measureText(text.trimEnd()).width <= width;
-      const usual = entry.unlisted ? null : short.match(/^(.*) (\d+(?:\.\d+)*)$/) ?? short.match(/^(.*[- ])([A-Za-z][A-Za-z-]*)$/);
-      // "MiniMax M2.7" and "DeepSeek V4 Pro" break before the version, so it is never the part that is cut.
-      const versioned = entry.unlisted ? null : short.match(/^(.+?) ([A-Za-z]{0,2}\d+(?:\.\d+)*(?: [A-Za-z]+)*)$/);
+      // Keep the first numbered word and its tier together, including hyphenated versions.
+      const versioned = entry.unlisted ? null : short.match(/^([^\d]+?)[ -]([^ -]*\d.*)$/);
+      const usual = entry.unlisted ? null : short.match(/^(.*)[- ]([A-Za-z][A-Za-z-]*)$/);
       // The second line shares its 50 px with the effort mark and a 2 px gap.
       const mark = effort ? (effort === entry.model.recommended ? '★' : '') + effortMark(effort) : '';
       const room = mark && measure ? 48 - measure.measureText(mark).width : 50;
-      const parts = versioned && fitsKey(versioned[1]) && fitsKey(versioned[2], room) &&
-        !(usual && fitsKey(usual[1]) && fitsKey(usual[2], room)) ? versioned : usual;
+      const parts = versioned && (!usual || (fitsKey(versioned[1]) && fitsKey(versioned[2], room))) ? versioned : usual;
       const { text, detail, recommended } = print<TELegend>(c, button, {
         text: parts && measure && measure.measureText(short).width > 50 ? parts[1].trimEnd() + '\n' + parts[2] : short,
         detail: entry.unlisted ? teWhereWords[c.appearance.locale].unlistedModel : effort ? effortMark(effort) : '',
@@ -349,6 +361,8 @@ export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: stri
       if (fits(caption, 72)) {
         name.setAttribute('textLength', '58');
         name.setAttribute('lengthAdjust', 'spacingAndGlyphs');
+      } else if (key.unlisted) {
+        name.textContent = fitName(caption, '', fits, false);
       } else {
         // "DeepSeek V4 Pro" shortens its family, so the version and tier after it stay.
         const tail = caption.match(/ [A-Za-z]{0,2}\d+(?:\.\d+)*(?: [A-Za-z]+)*$/)?.[0] ?? '';
