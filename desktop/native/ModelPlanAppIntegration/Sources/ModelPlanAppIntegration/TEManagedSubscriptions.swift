@@ -18,6 +18,9 @@ import ModelPlanWire
         /// A held press alone keeps this row: nothing is known of the tool yet, so the panel shows its name and note.
         let keptForPress: Bool
         let permissionNotice: Bool, notSaved: Bool
+        let canAddHistory: Bool
+        // The Deck's allow action describes quota only. History Add belongs to native Settings.
+        var settingsActions: [String] { canAddHistory ? actions + ["add-history"] : actions }
         var panelID: String {
             guard isDeclared else { return id }
             // A declared member can contain a percent-encoded user key. Only the
@@ -109,14 +112,14 @@ import ModelPlanWire
                 if state == .unchecked { return .init("Could not check whether the subscription was removed.", "无法核对是否已移除") }
                 return unknown ? .init("Not sure yet whether the subscription was removed. Checking.", "还不确定是否已移除，正在核对")
                     : .init("Subscription was not removed. Try again.", "没有移除，请再试一次")
-            case .allow:
-                if state == .unchecked { return .init("Could not check whether reading was allowed.", "无法核对是否已允许读取") }
-                return unknown ? .init("Not sure yet whether reading was allowed. Checking.", "还不确定是否已允许读取，正在核对")
-                    : .init("Reading was not allowed. Try again.", "没有允许读取，请再试一次")
             case .choose(let allow, _, _) where allow.isEmpty:
                 if state == .unchecked { return .init("Could not check whether your choice was saved.", "无法核对选择是否已保存") }
                 return unknown ? .init("Not sure yet whether your choice was saved. Checking.", "还不确定选择是否已保存，正在核对")
                     : .init("Your choice was not saved. Try again.", "选择没有保存，请再试一次")
+            case .allow, .choose:
+                if state == .unchecked { return .init("Could not check whether reading was allowed.", "无法核对是否已允许读取") }
+                return unknown ? .init("Not sure yet whether reading was allowed. Checking.", "还不确定是否已允许读取，正在核对")
+                    : .init("Reading was not allowed. Try again.", "没有允许读取，请再试一次")
             default:
                 if state == .unchecked { return .init("Could not check whether reading stopped.", "无法核对是否已停止") }
                 return unknown ? .init("Not sure yet whether reading stopped. Checking.", "还不确定是否已停止，正在核对")
@@ -164,12 +167,13 @@ import ModelPlanWire
             let checking = notices.values.contains { $0.tool == row.tool && $0.state != .failed }
             let blocked = checking || scopes(row.tool).contains(where: \.cleanupPending)
             let removed = removal == .removed && !notices.values.contains { $0.tool == row.tool && $0.removing }
-            var actions = row.actions
+            var actions = row.settingsActions
             if blocked { actions.removeAll { $0 != "paths" } }
             if checkForUpdates == nil { actions.removeAll { $0 == "update" } }
             let account = editor.context.subscriptions.first { $0.id == row.id }?.name.value(language)
-            let location = row.activeRoute == "key" ? text("API key", "API 密钥") : row.location
-            let storage = row.routes.contains("key") ? storageDescription(row.savedInKeychain ?? (entry.readerKeys?.savesInKeychain == true)) : nil
+            let addingHistory = self.pending?.id == row.id && self.pending?.action == "add-history"
+            let location = addingHistory ? nil : row.activeRoute == "key" ? text("API key", "API 密钥") : row.location
+            let storage = !addingHistory && row.routes.contains("key") ? storageDescription(row.savedInKeychain ?? (entry.readerKeys?.savesInKeychain == true)) : nil
             // A second route can still supply a reading while the saved key needs replacing.
             let savedKey = row.keyUnconfirmed && row.reason != "key_save_unconfirmed" ? ReaderKeyStatus.unconfirmedReason.value(language)
                 : row.keyRefused && row.reason != "saved_key_refused" ? ReaderKeyStatus.refusedLine.value(language) : nil
@@ -189,7 +193,7 @@ import ModelPlanWire
                 actions.insert("confirm", at: 0)
                 // The question below names no choice, so the line before it says which one is confirmed.
                 switch self.pending?.action {
-                case "history":
+                case "history", "add-history":
                     details.append(text("Reads local session history on this Mac for Usage and the 7/30-day views",
                                         "读取本机的会话历史，用于用量页和 7/30 天视图"))
                 case "key-consent": details.append(text("Read the quota with your API key", "用你的 API 密钥读取额度"))
@@ -203,7 +207,7 @@ import ModelPlanWire
             let notice = row.permissionNotice ? row.notice :
                 blocked ? SettingsScopeConsentView.cleanupPendingLine.value(language) : nil
             items[row.id] = .init(tool: row.tool, details: details, actions: actions, notice: notice,
-                                  needsInspection: blocked, removed: removed, pending: pending, request: request) { [weak self] action, window in
+                                  needsInspection: blocked, removed: removed && !addingHistory, pending: pending, request: request) { [weak self] action, window in
                 guard let self else { return }
                 if action == "cancel", let request {
                     self.entry.controller.cancelConfirmation(id: request)
@@ -211,7 +215,7 @@ import ModelPlanWire
                     self.pending = nil
                     Task { await self.confirm(request, rowID: row.id, window: window, canSend: window.isKeyWindow) }
                 } else if action != "confirm" && action != "cancel" {
-                    self.perform(tool: row.id, action: action, window: window)
+                    self.perform(tool: row.id, action: action, window: window, nativeSettings: true)
                 }
             }
         }
@@ -445,7 +449,9 @@ import ModelPlanWire
                            attached: attached, detected: tool?.detected == true, dismissed: isDismissed, hidden: isHidden, canChangeVisibility: canChangeVisibility,
                            isDeclared: declared, keyRefused: keyRefused, keyUnconfirmed: unconfirmedKey || cause == "key_save_unconfirmed", routes: routes, actions: actions, routeFacts: (controller.facts?.readerRoutes ?? []).filter { $0.scope.hasPrefix(toolID + ".") }.map { SettingsScopeConsentView.routeDiagnosticLine($0).value(language) },
                            savedInKeychain: ReaderKeyProvider(rawValue: toolID).flatMap { entry.readerKeys?.savedInKeychain($0) },
-                           notice: notice, keptForPress: keptForPress, permissionNotice: permission != nil, notSaved: firstRun && status == "waiting" && controller.isQuotaNotSaved(toolID))
+                           notice: notice, keptForPress: keptForPress, permissionNotice: permission != nil, notSaved: firstRun && status == "waiting" && controller.isQuotaNotSaved(toolID),
+                           canAddHistory: !firstRun && controller.canMutate && !mayRead && !isDismissed &&
+                               tool?.canReadHistoryOnly == true && !controller.savedLoginFollowsTool(toolID))
             }
         }.enumerated().sorted {
             let lhs = rank[$0.element.id, default: .max]
@@ -641,13 +647,13 @@ import ModelPlanWire
         } else { check(notice) }
     }
 
-    func perform(tool id: String, action: String, window: NSWindow) {
+    func perform(tool id: String, action: String, window: NSWindow, nativeSettings: Bool = false) {
         guard let row = rows().first(where: { $0.id == id }), !row.isDeclared else { return }
         let tool = row.tool
         let controller = entry.controller
         if action == "confirm" || action.hasPrefix("confirm-") {
             guard let pending, pending.id == id, row.actions.contains(pending.action) else { return }
-            let expected = ["revoke", "remove"].contains(pending.action) ? "confirm" : "confirm-" + pending.action
+            let expected = pending.action == "revoke" ? "confirm" : "confirm-" + pending.action
             guard action == expected else { return }
             self.pending = nil
             Task { [weak window] in
@@ -657,7 +663,8 @@ import ModelPlanWire
             return
         }
         // A press that arrives when no grant can be sent any more still gets an answer on its row.
-        guard row.actions.contains(action) || firstRun && !controller.canMutate && action == "allow" && row.status == "waiting" else { return }
+        let actions = nativeSettings ? row.settingsActions : row.actions
+        guard actions.contains(action) || firstRun && !controller.canMutate && action == "allow" && row.status == "waiting" else { return }
         guard firstRun || action == "paths" || (!scopes(tool).contains(where: \.cleanupPending) &&
               !notices.values.contains(where: { $0.tool == tool && $0.state != .failed })) else { return }
         notices[id] = nil
@@ -726,6 +733,10 @@ import ModelPlanWire
             }
         case "store-consent", "store-decline":
             if let confirmation = controller.requestOpenCodeStoredKey(forTool: tool, allow: action == "store-consent") {
+                pending = .init(id: id, action: action, confirmation: confirmation.id)
+            }
+        case "add-history":
+            if let confirmation = controller.requestToolChoice(tool, on: true) {
                 pending = .init(id: id, action: action, confirmation: confirmation.id)
             }
         case "history":

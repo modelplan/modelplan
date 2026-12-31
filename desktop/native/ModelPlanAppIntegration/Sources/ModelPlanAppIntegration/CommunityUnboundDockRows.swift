@@ -32,6 +32,7 @@ public struct DockContentRow: Sendable {
     public let links: [DockCardLink]
     public let windowObservations: [String: DockWindowObservation]?
     public let cardReadingState: DockCardReadingState
+    var cardFailure: DockCardFailure?
     /// WP-15: a window's admitted run-out forecast (WP-03), before its reset; the card row says "约40m用完" instead.
     public let runOutTimes: [String: Date]
     /// D507 step 3: windows whose limit may run over (producer pace "full"). At 100% such a window is full, never used up.
@@ -48,6 +49,8 @@ public struct DockContentRow: Sendable {
     var walletObservedAt: Date?
     var paidToday: String?
     var paidWeek: String?
+    /// The card can show this account's priced history even when the engine has no balance.
+    var spendOnly = false
     /// #2392: the confirmed refill of the shown window, as the engine reports it.
     var widgetRefill: TEWidgetRefillFact?
     /// D466: this subscription's published peak windows (empty when the producer sends none); `hasPeakRules` is whether it

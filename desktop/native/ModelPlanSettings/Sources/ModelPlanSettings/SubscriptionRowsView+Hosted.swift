@@ -107,9 +107,9 @@ extension SubscriptionRowsView {
         }
         if let lineText = reason {
             let status = SettingsHostedLabel(wrappingLabelWithString: text(lineText))
-            look.dress(status, capability?.hasProblem == true ? .name : .note)
+            look.dress(status, !hidden && capability?.hasProblem == true ? .name : .note)
             status.font = look.font(.note)
-            if row.needsAttention && !hidden { status.textColor = UIToken.warn }
+            if row.needsAttention && !hidden { status.textColor = look.color(.name) }
             status.setAccessibilityIdentifier("subscriptions.status." + row.id)
             var links: [NSButton] = []
             if item?.needsInspection == true {
@@ -120,6 +120,7 @@ extension SubscriptionRowsView {
                       item?.pending != true, item?.actions.contains("restore") != true {
                 links.append(offered)
             } else if let primary, let shortcut = managementButton(primary, row: row) {
+                if hidden && primary == "restore" { styleAsLink(shortcut) }
                 // A named fix (install Node.js, check the sign-in) comes first; Retry stays beside it for the press after
                 // the fix. A fix that is itself Retry stands for both.
                 if primary == "retry", item?.pending != true, let offered {
@@ -160,7 +161,7 @@ extension SubscriptionRowsView {
         let answer = item?.notice.map { SettingsText($0, $0) } ?? configuration.notices[row.id]
         if let notice = answer, item?.needsInspection != true {
             let field = SettingsHostedLabel(wrappingLabelWithString: text(notice))
-            look.dress(field, .note); field.textColor = UIToken.warn
+            look.dress(field, .note); field.textColor = look.color(.name)
             field.setAccessibilityIdentifier("subscriptions.notice." + row.id)
             wrappingLabels.append(field)
             views.append(field)
@@ -263,7 +264,11 @@ extension SubscriptionRowsView {
         visibility.state = (readingSwitch ? reads : row.visible) ? .on : .off
         if !editable, let locked { visibility.toolTip = text(locked); visibility.setAccessibilityHelp(text(locked)) }
         visibility.setAccessibilityLabel(language == .english ? "Show \(row.name.english) in the Quota Bar and Deck" : "在额度条和完整面板显示 \(row.name.chinese)")
-        if editable { visibility.toolTip = language == .english ? "Show in the Quota Bar and Deck (display only)" : "在额度条和完整面板显示（仅影响显示）" }
+        if editable {
+            visibility.toolTip = language == .english
+                ? "Show in the Quota Bar and Deck; switching off pauses quota reading"
+                : "在额度条和完整面板显示；关掉后停止读取额度"
+        }
         if reads {
             visibility.setAccessibilityLabel(language == .english ? "Read \(row.name.english)" : "读取 \(row.name.chinese)")
             visibility.toolTip = language == .english ? "Switch off to stop reading this tool" : "关掉后不再读取这个工具"
@@ -310,14 +315,16 @@ extension SubscriptionRowsView {
         let item = configuration.management[row.id]
         let add = button(.init("Add", "添加"), id: "subscriptions.add." + row.id,
                          enabled: configuration.canMutate && row.canAdd && item?.needsInspection != true && item?.pending != true &&
-                            (item == nil || item?.actions.contains("allow") == true),
-                         help: .init("Fix the problem shown first, then add it.", "请先解决上面提到的问题，再添加。")) {
+                            (item == nil || item?.addAction != nil),
+                         help: item?.pending == true
+                            ? .init("Confirm or cancel the question below.", "请先在下面确认或取消。")
+                            : .init("Fix the problem shown first, then add it.", "请先解决上面提到的问题，再添加。")) {
             [handlers = configuration.handlers] in handlers.add(row.tool)
         }
         add.setAccessibilityLabel(language == .english ? "Add \(row.name.english)" : "添加 \(row.name.chinese)")
         let below = hostedBelow(row, look: look, fix: fixButton(row, prefix: "subscriptions."))
         _ = hostedShell(row, look: look, name: hostedLabel(row, text(row.name), look: look),
-                        controls: item?.removed == true ? [] : [add], below: below)
+                        controls: item?.removed == true && item?.addAction != "add-history" ? [] : [add], below: below)
     }
 
     func hostedNotInstalledRow(_ row: SubscriptionRow, look: any SettingsHostedLook) {

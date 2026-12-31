@@ -146,6 +146,9 @@ import AppKit
         let field = SettingsHostedLabel(wrappingLabelWithString: value)
         field.font = .systemFont(ofSize: 12); field.textColor = .secondaryLabelColor; field.setAccessibilityIdentifier(id)
         configuration.look?.dress(field, .note)
+        if id == "subscriptions.keyboardHint", let look = configuration.look {
+            field.textColor = look.color(.name)
+        }
         fullWidth(field); wrappingLabels.append(field)
     }
     func button(_ title: SettingsText, id: String, enabled: Bool, help: SettingsText? = nil,
@@ -368,7 +371,10 @@ import AppKit
     /// The three aligned cells of an added row: a dot (filled fine, hollow a problem, half an old reading) and a few words.
     func capabilityCells(_ row: SubscriptionRow) -> [NSView] {
         guard let capability = row.capability else { return [] }
-        return capability.cells.map { cell in
+        return capability.cells.map { reading in
+            // Hiding a subscription pauses quota reads. Local usage and session facts still apply.
+            let paused = configuration.look != nil && !row.visible && reading.capability == .quota
+            let cell = paused ? CapabilityCell(capability: .quota, mark: .none, word: .init("—", "—"), isProblem: false) : reading
             let word = NSTextField(labelWithString: text(cell.tableWord))
             word.font = .systemFont(ofSize: 11); word.lineBreakMode = .byTruncatingTail
             word.textColor = cell.isProblem ? .labelColor : .secondaryLabelColor
@@ -376,7 +382,7 @@ import AppKit
             var views: [NSView] = []
             let glyph: String
             switch cell.mark { case .filled: glyph = "●"; case .hollow, .half: glyph = "○"; case .none: glyph = "–" }
-            if !glyph.isEmpty {
+            if !paused && !glyph.isEmpty {
                 let dot = NSTextField(labelWithString: glyph)
                 dot.font = .systemFont(ofSize: 9); dot.textColor = cell.mark == .filled ? UIToken.ok : (cell.isProblem ? .labelColor : .secondaryLabelColor)
                 dot.setAccessibilityElement(false); views.append(dot)
