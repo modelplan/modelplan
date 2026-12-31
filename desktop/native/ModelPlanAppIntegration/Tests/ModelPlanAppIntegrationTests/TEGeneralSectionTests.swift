@@ -67,6 +67,41 @@ import ModelPlanWire
     }
 
     /// #3151: after an export the About row offers the file, as the former window did (#2997).
+    func testAboutComparesOnlyReadablePATHVersions() {
+        let cases: [(String?, Bool)] = [
+            ("modelplan 0.5.99\n", true), ("modelplan v0.5.100", false),
+            ("modelplan 0.5.100-rc.1", true), ("modelplan 0.5.100+build", false),
+            ("modelplan 0.5.101", false), ("modelplan 0.6.0", false),
+            (nil, false), ("modelplan unknown", false), ("modelplan 0.5.9 error", false),
+            ("other 0.5.9", false), ("modelplan 0.5.9\nerror", false)
+        ]
+        for (output, expected) in cases {
+            XCTAssertEqual(TEAboutSection.olderOnPath(output, bundled: "0.5.100"), expected)
+        }
+        XCTAssertFalse(TEAboutSection.olderOnPath("modelplan 0.5.9", bundled: "unknown"))
+    }
+
+    func testAboutShowsSelectableUpgradeOnTheExistingCLIRow() async throws {
+        let editor = try await editor()
+        try await editor.commit(SettingsB21Edit.language(.english))
+        var context = editor.context
+        context.about.cliState = .ready
+        context.about.cliVersion = "0.5.100"
+        context.about.cliExecutablePath = "/synthetic/modelplan"
+        editor.update(context: context)
+        let section = TEAboutSection(editor: editor, finish: .silver, readPath: { "modelplan 0.5.99" })
+        func status() -> TEWindowValueText? {
+            section.page.subviews.compactMap { $0 as? TEWindowValueText }.last
+        }
+        try await waitUntil { status()?.text.contains("modelplan update") == true }
+        let field = try XCTUnwrap(status()?.subviews.first as? NSTextField)
+        XCTAssertTrue(field.isSelectable)
+        XCTAssertFalse(field.isEditable)
+        context.about.cliVersion = "0.5.99"
+        editor.update(context: context)
+        XCTAssertEqual(status()?.text, "0.5.99 · OK")
+    }
+
     func testAboutOffersToShowTheExportedDiagnostics() async throws {
         let editor = try await editor()
         try await editor.commit(SettingsB21Edit.language(.english))

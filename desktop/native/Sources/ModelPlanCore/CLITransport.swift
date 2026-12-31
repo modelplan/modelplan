@@ -60,6 +60,20 @@ public actor ProcessCLITransport: CLITransport, ConsentJSONTransport, PluginInst
         let arguments = command == .desktop && desktopReadMode == .normal ? ["desktop", "--json"] : command.arguments
         return try await run(arguments: arguments, timeout: command.timeout)
     }
+    /// About only. The PATH copy is never a candidate for the bundled engine.
+    public static func pathVersionOutput(path: String) async -> String? {
+        for directory in path.components(separatedBy: ":") {
+            guard directory.hasPrefix("/") else { return nil }
+            let candidate = URL(fileURLWithPath: directory).appendingPathComponent("modelplan")
+            guard FileManager.default.isExecutableFile(atPath: candidate.path),
+                  (try? candidate.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+            let probe = ProcessCLITransport(executable: candidate, environment: ["PATH": "/usr/bin:/bin"])
+            guard let result = try? await probe.run(arguments: ["version"], timeout: 2),
+                  result.exitCode == 0, result.stdout.count <= 256 else { return nil }
+            return String(data: result.stdout, encoding: .utf8)
+        }
+        return nil
+    }
     public func readConsentJSON() async throws -> CommandResult {
         try await run(arguments: ["consent", "--json"], timeout: 10)
     }

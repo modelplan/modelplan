@@ -19,9 +19,10 @@ import AppKit
   public private(set) var text: String
   private let systemField: NSTextField
 
-  public init(_ text: String, finish: TEWindowFrame.Finish) {
+  public init(_ text: String, finish: TEWindowFrame.Finish, selectable: Bool = false) {
     self.text = text
     systemField = systemLabel(text, color: .secondaryLabelColor)
+    systemField.isSelectable = selectable
     super.init(frame: .zero)
     setAccessibilityRole(.staticText)
     setAccessibilityLabel(text)

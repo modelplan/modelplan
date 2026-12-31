@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanCore
 import ModelPlanSettings
 import ModelPlanTEShell
 
@@ -11,6 +12,26 @@ import ModelPlanTEShell
     private let finish: TEWindowFrame.Finish
     private var observer: UUID?
     private var structure = ""
+    private var pathVersion: String?
+    private var checkedPath = false
+    private let readPath: @Sendable () async -> String?
+
+    private static func releaseNumbers(_ version: String) -> [Int]? {
+        let pattern = #"^v?[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?(?:\+[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?$"#
+        guard let range = version.range(of: pattern, options: .regularExpression), range == (version.startIndex..<version.endIndex),
+              let core = version.split(separator: "+").first else { return nil }
+        let release = core.prefix { $0 != "-" }
+        let numbers = release.dropFirst(release.hasPrefix("v") ? 1 : 0).split(separator: ".").compactMap { Int($0) }
+        guard numbers.count == 3 else { return nil }
+        return numbers + [core.contains("-") ? 0 : 1]
+    }
+
+    static func olderOnPath(_ output: String?, bundled: String) -> Bool {
+        guard let line = output?.trimmingCharacters(in: .whitespacesAndNewlines), line.hasPrefix("modelplan "),
+              let installed = releaseNumbers(String(line.dropFirst("modelplan ".count))),
+              let shipped = releaseNumbers(bundled) else { return false }
+        return installed.lexicographicallyPrecedes(shipped)
+    }
 
     /// The four update states of the prototype, plus the ones that cannot ask.
     enum UpdateRow: Equatable {
@@ -29,9 +50,12 @@ import ModelPlanTEShell
         }
     }
 
-    init(editor: SettingsEditor, finish: TEWindowFrame.Finish) {
+    init(editor: SettingsEditor, finish: TEWindowFrame.Finish, readPath: @escaping @Sendable () async -> String? = {
+        await ProcessCLITransport.pathVersionOutput(path: ProcessInfo.processInfo.environment["PATH"] ?? "")
+    }) {
         self.editor = editor
         self.finish = finish
+        self.readPath = readPath
         page = TESettingsPage(finish: finish)
         super.init()
         observer = editor.observeChanges { [weak self] in self?.refresh() }
@@ -47,16 +71,25 @@ import ModelPlanTEShell
     func refresh() {
         guard let p = editor.snapshot?.preferences else { return }
         let c = editor.context
+        if !checkedPath, c.about.cliState == .ready, c.about.cliExecutablePath != nil {
+            checkedPath = true
+            Task { [weak self, readPath] in
+                let output = await readPath()
+                self?.pathVersion = output
+                self?.refresh()
+            }
+        }
+        let older = c.about.cliState == .ready && Self.olderOnPath(pathVersion, bundled: c.about.cliVersion)
         let update = UpdateRow.make(state: c.updateState, version: c.availableUpdateVersion, automatic: p.automaticUpdates,
                                     serviceAvailable: c.capabilities.updateServiceAvailable)
         let checked = c.updateCheckDateText(language: p.language, automatic: p.automaticUpdates)
         let key = [p.language.rawValue, checked, String(describing: update), p.updateChannel.rawValue, c.about.version,
-                   c.about.buildNumber ?? "", c.about.cliExecutablePath ?? "", c.about.cliStatus.value(p.language),
+                   c.about.buildNumber ?? "", c.about.cliExecutablePath ?? "", c.about.cliStatus.value(p.language), String(older),
                    String(c.capabilities.diagnosticsExportAvailable), String(c.licenseNotices.count),
                    c.about.architecture == .intelUntested ? "intel" : "", c.diagnosticsExportFile?.path ?? ""].joined(separator: "|")
         guard key != structure else { return }
         structure = key
-        build(p, update: update, checked: checked)
+        build(p, update: update, checked: checked, older: older)
     }
 
     private func link(_ title: String, _ label: String, _ link: SettingsPublicLink) -> TEWindowLink {
@@ -78,7 +111,7 @@ import ModelPlanTEShell
         return key
     }
 
-    private func build(_ p: SettingsPreferences, update: UpdateRow, checked: String) {
+    private func build(_ p: SettingsPreferences, update: UpdateRow, checked: String, older: Bool) {
         let t = TESettingsText(english: p.language == .english)
         let c = editor.context
         func release(_ version: String) -> String {
@@ -125,7 +158,9 @@ import ModelPlanTEShell
         let channel = TEWindowValueText(p.updateChannel == .beta ? t("测试版", "Beta") : t("正式版", "Stable"), finish: finish)
         let ready = c.about.displayCLIVersion.map { $0 + t(" · 正常", " · OK") } ?? t("正常", "OK")
         let cliPath = c.about.cliExecutablePath.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? ""
-        let cli = TEWindowValueText(c.about.cliState == .ready ? ready : c.about.cliStatus.value(p.language), finish: finish)
+        let status = c.about.cliState == .ready ? ready : c.about.cliStatus.value(p.language)
+        let upgrade = t("终端里的版本较旧", "PATH CLI is older") + " · modelplan update"
+        let cli = TEWindowValueText(older ? upgrade : status, finish: finish, selectable: older)
         let linkRows: [(String, String, String, SettingsPublicLink)] = [
             ("website", t("网站", "Website"), "modelplan.ai ↗", .website),
             ("methodology", t("方法说明", "Methodology"), t("额度和指数怎么算 ↗", "How quota and the index are worked out ↗"), .methodology),
