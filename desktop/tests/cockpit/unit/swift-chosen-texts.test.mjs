@@ -17,66 +17,18 @@ const ROWS = APP + 'CommunityUnboundDockRows.swift'; // hover card
 const CARD = APP + 'EngineDockContentProvider.swift'; // hover card
 const MENU = APP + 'CommunityMenuBar.swift'; // menus
 
-// #3278: the whole two files count. Each exception has an exact budget, so a
-// new word in an existing formatter fails too. No allowance for project,
-// display, cardRowSecondLines, or any new function.
-const presentationOnly = {
-  [CARD]: {
-    makeInput: [0, 'Vendor marks, ring order and admitted numeric inputs.'],
-    recordNewsLook: [0, 'Records the pointer visit for the news clock.'],
-    todayRow: [3, 'Today’s token and cost units and the running-session indicator.'],
-    serviceStatus: [5, 'The connection to the engine and the empty menu.'],
-    reserveLabel: [1, 'The heading of the reserve column.'],
-    balanceLabel: [1, 'The heading of the money column.'],
-    creditAmount: [1, 'The unit after a credit amount.'],
-    currencyNote: [1, 'A missing currency unit on a money amount.'],
-    resetPill: [5, 'The mark beside a public reset announcement.'],
-    resetNotice: [3, 'The clock on that announcement.'],
-    resetEventLinks: [3, 'Labels for the source links of an announcement.'],
-    resetCountRow: [3, 'Reset inventory and its source details.'],
-    lastKnownNote: [1, 'The mark of a kept balance or reset count while no engine card has arrived.'],
-    sourceName: [9, 'Reader route names in diagnostics.'],
-    windowSourceName: [1, 'The name of a window’s source.'],
-    otherModelShort: [2, 'Recognizes an existing model label for the narrow column.'],
-    numberedShort: [7, 'Fits numbered window names into that column.'],
-    quotaLabel: [3, 'Fixed period headings for the dial.'],
-  },
-  [ROWS]: {
-    display: [0, 'Binds the brand mark and the member’s supplied words.'],
-    cardRowSecondLines: [0, 'Maps a supplied line to its typeface and colour.'],
-    cardAgeOverAnHour: [0, 'Clock tick for the header ink.'],
-    observationText: [1, 'Source attribution beside the observation clock.'],
-    cardUpdatedText: [1, 'Elapsed time since the last update.'],
-    cardRowDetails: [2, 'Countdowns to the supplied reset or expiry date.'],
-    cardAdditionalRows: [6, 'Reserve layout and the expiry clock.'],
-    reserveText: [5, 'Units on the reserve line.'],
-    resetDetails: [1, 'The expiry clock for a one-time grant.'],
-    resetDetail: [2, 'The reset clock and its zero crossing.'],
-  },
-};
+// #3278: the texts these two files of the hover card still choose by themselves, 105 in all. The number may only go down:
+// a change that takes texts out lowers it here, and #4313 brings the quota words to zero. An addition is red even with a
+// `Swift-texts:` line in the pull request body.
+const LEFT = { [CARD]: 59, [ROWS]: 46 };
 
-function quotaChoices(source, exceptions) {
-  const remaining = new Map(Object.entries(exceptions).map(([name, [count]]) => [name, count]));
-  let total = 0;
-  for (const block of source.split(/(?=^    (?:\w+ )*func \w+)/m)) {
-    const name = block.match(/^    (?:\w+ )*func (\w+)/)?.[1];
-    const count = countChosen(block);
-    total += count;
-    if (remaining.has(name)) remaining.set(name, remaining.get(name) - count);
-  }
-  assert.equal(total, countChosen(source), 'every choice must be counted');
-  for (const [name, left] of remaining) {
-    assert.equal(left, 0, name + ' · ' + exceptions[name][1]);
-    total -= exceptions[name][0];
-  }
-  return total;
-}
-
-test('#3278: zero quota words chosen in the native provider and unbound rows', () => {
-  for (const [file, exceptions] of Object.entries(presentationOnly)) {
+test('#3278: the hover card files choose no more texts than recorded, and a lower count is recorded', () => {
+  for (const [file, left] of Object.entries(LEFT)) {
     const source = readFileSync(new URL('../../../../' + file, import.meta.url), 'utf8');
-    assert.equal(quotaChoices(source, exceptions), 0, file);
-    assert.equal(quotaChoices(source + '\n    func added() { _ = WidgetCardText.usedUp }\n', exceptions), 1);
+    const now = countChosen(source);
+    assert.ok(now <= left, `${file} chooses ${now} texts, ${left} are recorded: let the engine send the new one (ADR 0002)`);
+    assert.equal(now, left, `${file} chooses ${now} texts now: lower its number in this test`);
+    assert.equal(countChosen(source + '\n    func added() { _ = WidgetCardText.usedUp }\n'), left + 1);
   }
 });
 

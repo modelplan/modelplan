@@ -6,7 +6,7 @@ import { linkCompiledStudy } from '../compiled-study-link.mjs';
 
 linkCompiledStudy();
 const { deckModel } = await import('../../../cockpit/.tmp/compiled/src/deck-model.js');
-const { quotaCells, quotaPage } = await import('../../../cockpit/.tmp/compiled/src/display/quota.js');
+const { columnCells, quotaCells, quotaPage } = await import('../../../cockpit/.tmp/compiled/src/display/quota.js');
 const table = JSON.parse(readFileSync(new URL('../../../../cli/internal/rows/testdata/quota-display.json', import.meta.url)));
 const now = Date.parse(table.now);
 const example = name => table.cases.find(entry => entry.name === name);
@@ -53,6 +53,22 @@ test('the MCP scene keeps the count on its own page and shows the weekly plan in
   assert.equal(quotaCells(row).fields[1].wire.role, 'weekly');
   assert.equal(quotaCells(row).fields[1].remaining, 40);
   assert.equal(row.display.limitingWindowId, quotaCells(row).fields[1].wire.id);
+});
+
+test("a named plan column draws the window the engine names, not the narrower scope's", () => {
+  const drawn = (name, change = verdict => verdict) => {
+    const entry = structuredClone(example(name));
+    entry.display.forEach(change);
+    const [row] = project(entry).rows;
+    return [quotaCells(row).fields[1].wire.id, columnCells(row)[1].wire.id];
+  };
+  assert.deepEqual(drawn('a scoped window names the week before a tighter month'), ['m', 'w']);
+  assert.deepEqual(drawn('a scoped window names the month where the week has no value'), ['m', 'month']);
+  // A plan without a value has no column to name: the scoped window stands there with its own label.
+  assert.deepEqual(drawn('a scoped window names no plan column that has no value'), ['m', 'm']);
+  // The Deck does not choose by itself: it follows another answer of the engine too.
+  assert.deepEqual(drawn('a scoped window names the week before a tighter month',
+    verdict => { if (verdict.cells[1]?.planWindowId) verdict.cells[1].planWindowId = 'month'; }), ['m', 'month']);
 });
 
 test('the engine owns scoped cells, zero, overage and disappearance at expiry', () => {
