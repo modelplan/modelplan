@@ -49,6 +49,11 @@ test('D25: TE subscription management discloses one route at a time and waits fo
   await expect(page.getByRole('button', { name: 'Confirm removal' })).toHaveCount(0);
 
   await clickControl(page, page.getByRole('button', { name: 'Add…' }));
+  const back = page.getByRole('button', { name: 'Back' });
+  await expect(back).toBeVisible();
+  const box = await back.boundingBox();
+  expect(box.width).toBeGreaterThanOrEqual(76);
+  expect(box.height).toBeGreaterThanOrEqual(24);
   await clickControl(page, page.getByRole('button', { name: /ZCode/ }));
   await clickControl(page, page.getByRole('button', { name: 'Paste an API key' }));
   await clickControl(page, page.getByRole('button', { name: 'Back' }));
@@ -722,11 +727,60 @@ for (const [locale, count, tip] of [['en', ['0 subscriptions', '1 subscription']
     const heading = page.locator('.te-sub-heading').first();
     await expect(heading.locator('h2')).toHaveText(count[0]);
     await expect(heading.locator('small')).toHaveText('');
+    await expectCenteredHeadings(page, 2);
     expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value),
       reviewState(locale, [reviewTool('claude'), ...found]))).toBe(true);
     await expect(heading.locator('h2')).toHaveText(count[1]);
     await expect(heading.locator('small')).toHaveText(tip);
+    await expectCenteredHeadings(page, 2);
   });
+}
+
+for (const [locale, add, pick, connect, route] of [
+  ['en', 'Add a subscription', 'Pick a provider', 'Add ZCode', 'Choose how to read'],
+  ['zh-CN', '接入新订阅', '选一家', '接入 ZCode', '选择读取方式'],
+]) {
+  test(`Add and connection headings center their titles and hints (${locale})`, async ({ page }) => {
+    await openReview(page, locale, [reviewTool('zcode', {
+      name: 'ZCode', attached: false, status: 'waiting', routes: ['local', 'key'], actions: ['allow', 'key'],
+    })]);
+    expect(await page.evaluate(() => window.modelPlanTEPanel.setAdding(true))).toBe(true);
+    const heading = page.locator('.te-sub-heading');
+    await expect(heading.locator('h2')).toHaveText(add);
+    await expect(heading.locator('small')).toHaveText(pick);
+    await expectCenteredHeadings(page, 1);
+    await clickControl(page, page.locator('.te-sub-grid [data-sub-id=zcode]'));
+    await expect(heading.locator('h2')).toHaveText(connect);
+    await expect(heading.locator('small')).toHaveText(route);
+    await expectCenteredHeadings(page, 1);
+  });
+}
+
+async function expectCenteredHeadings(page, count) {
+  const headings = page.locator('.te-sub-heading');
+  await expect(headings).toHaveCount(count);
+  const labels = await headings.evaluateAll(async rows => {
+    await document.fonts.ready;
+    return rows.flatMap(row => {
+      const bounds = row.getBoundingClientRect();
+      const middle = bounds.top + bounds.height / 2;
+      const title = row.querySelector('h2').getBoundingClientRect();
+      return Array.from(row.querySelectorAll('h2, small:not(:empty)'), label => {
+        const text = label.getBoundingClientRect();
+        return {
+          name: label.textContent,
+          offset: Math.abs(text.top + text.height / 2 - middle),
+          fits: text.top >= bounds.top && text.bottom <= bounds.bottom && label.scrollWidth <= label.clientWidth,
+          overlaps: label.matches('small') && text.left < title.right,
+        };
+      });
+    });
+  });
+  for (const label of labels) {
+    expect(label.offset, label.name).toBeLessThanOrEqual(1);
+    expect(label.fits, label.name).toBe(true);
+    expect(label.overlaps, label.name).toBe(false);
+  }
 }
 
 // Merge of #2986 into this list: the refused-key step is the longest row key and must be read whole.

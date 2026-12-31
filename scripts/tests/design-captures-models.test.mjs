@@ -27,7 +27,7 @@ const offDock = ['off-dock-order', 'off-dock-history-level', 'off-dock-session-l
 function checkImages(models, states) {
   assert.ok(models.swiftFlags.includes('-DMODELPLAN_TEST_ONLY_SPI'));
   assert.equal(models.verifier, 'desktop/native/tools/ci/design-capture-pilot/verify2487.py');
-  const expected = ['manifest.json', 'contact-sheet.html'];
+  const expected = ['manifest.json'];
   for (const state of states) {
     for (const finish of silverOnly.has(state) ? ['silver'] : ['silver', 'black']) {
       for (const locale of ['en-US', 'zh-CN']) expected.push(`deck-models-${state}-${finish}-${locale}.png`);
