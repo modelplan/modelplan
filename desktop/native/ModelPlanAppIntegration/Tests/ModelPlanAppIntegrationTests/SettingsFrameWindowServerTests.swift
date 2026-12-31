@@ -41,6 +41,9 @@ import ModelPlanWire
                 let id = try XCTUnwrap(button.identifier?.rawValue)
                 let oldPage = try XCTUnwrap(frame.bodyView.subviews.first)
                 let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+                // Fails here and names the cause. The click is still sent, so the run also shows whether it arrives.
+                XCTAssertNil(Self.missingBeforeAClick(appIsActive: NSApp.isActive, windowIsKey: window.isKeyWindow),
+                             "\(id) visit \(visit)")
                 let start = ProcessInfo.processInfo.systemUptime
                 func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
                     try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: start,
@@ -68,6 +71,27 @@ import ModelPlanWire
                 XCTAssertFalse(page.needsDisplay)
             }
         }
+    }
+
+    /// #4236: the check before a click names each thing that is missing, and says nothing when nothing is.
+    func testTheClickCheckNamesWhatIsMissing() {
+        let inactive = "the application is not active"
+        let unfocused = "the window has no focus (it is not the key window)"
+        XCTAssertEqual(Self.missingBeforeAClick(appIsActive: false, windowIsKey: true),
+                       "Missing before the click: " + inactive)
+        XCTAssertEqual(Self.missingBeforeAClick(appIsActive: true, windowIsKey: false),
+                       "Missing before the click: " + unfocused)
+        XCTAssertEqual(Self.missingBeforeAClick(appIsActive: false, windowIsKey: false),
+                       "Missing before the click: " + inactive + " and " + unfocused)
+        XCTAssertNil(Self.missingBeforeAClick(appIsActive: true, windowIsKey: true))
+    }
+
+    /// #4236: a click sent as an event needs an active app and a focused window; without them AppKit can ignore it.
+    private static func missingBeforeAClick(appIsActive: Bool, windowIsKey: Bool) -> String? {
+        var missing: [String] = []
+        if !appIsActive { missing.append("the application is not active") }
+        if !windowIsKey { missing.append("the window has no focus (it is not the key window)") }
+        return missing.isEmpty ? nil : "Missing before the click: " + missing.joined(separator: " and ")
     }
 
     /// The file the last `application()` saves to.
