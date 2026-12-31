@@ -3,9 +3,9 @@
 # commit at a time, after the merge queue. The pinned trusted-mac.yml admits exactly this workflow on main (TRAIN_MAC_CLAUSE in
 # scripts/workflow-policy.mjs) to the owner Macs. Native-headless restores the mac-compile seed there when the non-GUI
 # pool is available and falls back to GitHub-hosted macOS. Every train runs the hosted GUI share after U11 and
-# train-ok keeps the owner evidence outstanding (#2507). Only a train dispatched with owner_gui also runs the performance
-# measurement on the owner GUI Mac, again in a rerun: for a commit that is to be released (#3250, #4336). A normal train never
-# asks for that Mac.
+# train-ok keeps missing release evidence outstanding (#2507). Only a train dispatched with owner_gui also runs the performance
+# measurement, on a hosted Mac too, again in a rerun: for a commit that is to be released (#3250, #4336). No train asks for the
+# owner GUI Mac.
 # Two hosted jobs share runners across the short checks and U10/U14 evidence. The remaining hosted jobs run separately. No pull
 # request or merge-group code reaches this workflow: it runs on a main dispatch only.
 # The Mac jobs defined here log the free disk of the workspace volume at their start and end (#2540). It is information only
@@ -32,7 +32,7 @@ on:
         type: string
         required: false
       owner_gui:
-        description: Also run the performance measurement on the owner GUI Mac. The GUI tests stay on hosted Macs. For a commit that is to be released (CLI or app)
+        description: Also run the performance measurement, on a hosted Mac like the GUI tests. For a commit that is to be released (CLI or app)
         type: boolean
         default: false
         required: false
@@ -59,7 +59,7 @@ jobs:
           echo "main train: commit $GITHUB_SHA, run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT ($EVENT); legs and runners are judged by train-ok.yml" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Ordinary train skips hosted performance
         if: ${{ !inputs.owner_gui }}
-        run: echo "The daily desktop report runs on green. Owner performance evidence is still owed."
+        run: echo "The daily desktop report runs on green. The measurement at this commit is still owed before a public release."
 
   # Hosted: the native XCTests, Settings, Dock, AppKit, window/input and primitive checks, and every app-integration GUI class
   # except the ownerGui ones. The leg's last GUI step proves that all of them ran and passed; train-ok counts the hosted leg as
@@ -102,7 +102,7 @@ jobs:
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@166ab3a817fcfd373c8c3564893a8f7fdfac1d98
     with:
       task: perf
-      os: macos-latest
+      os: macos-15
 
   # Separate hosted jobs and reusable workflows with Linux jobs the train still runs.
   # ci.yml's merge-group calls (#2312) are skipped here, but GitHub checks the permissions of every nested call before a run

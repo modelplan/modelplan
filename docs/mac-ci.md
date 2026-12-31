@@ -275,9 +275,9 @@ as `GITHUB_TOKEN`. Run `GITHUB_REPOSITORY=modelplan/modelplan node scripts/train
 repository root. Cancelled attempts with zero jobs cannot clear that finding. A nonzero exit is a finding. The AO check does not dispatch or cancel trains and needs no coordinator cron entry.
 Rollback is to restore the main push trigger in `train.yml` and disable the cadence dispatch.
 
-The pinned `trusted-mac.yml` runs `perf` on the owner GUI Mac only for a train dispatched with `owner_gui` (see below) and
+The pinned `trusted-mac.yml` runs `perf` on hosted `macos-15`, only for a train dispatched with `owner_gui` (see below), and
 `native-headless` on the ordinary owner Macs when available. When native-headless falls back to hosted, every train requests
-**five hosted Macs**. It schedules U11 and the hosted GUI leg in sequence.
+**five hosted Macs**, and one with `owner_gui` a sixth. It schedules U11 and the hosted GUI leg in sequence.
 
 | Hosted jobs | Checks |
 | --- | --- |
@@ -323,15 +323,14 @@ ref exactly (expressions ignore case) and stops a hosted fallback.
 
 ### GUI legs without a GUI Mac (#2507)
 
-A normal train never asks for the owner GUI Mac (#3250). In every train the hosted `train-native` starts after
-`hosted-u11-native`, even if U11 failed or got no runner. The owner measurement starts after the plan. Neither leg reads inventory.
+No train asks for the owner GUI Mac (#3250, #4336). In every train the hosted `train-native` starts after
+`hosted-u11-native`, even if U11 failed or got no runner. The measurement of an `owner_gui` train starts after the plan. Neither leg reads inventory.
 With the candidate switch off, `desktop-perf-daily.yml` dispatches `desktop.yml` with `perf=true` on
 `green` at 04:41 UTC when `MAIN_TRAIN=on` (#3757). With it on, the daily candidate owns the dispatch.
 
-A commit that is to be released needs the owner evidence. The input `owner_gui` of `train.yml` (default false) is the only way
-to that Mac: it adds the performance measurement there to that one train, and again in a rerun. The GUI tests stay on the hosted
-Mac (#4336), so no train proves a class listed in `ownerGui`: while that list is not empty, a public release stays refused. A
-queued job waits for the Mac. While the commit is the head of main:
+A commit that is to be released needs a passing performance measurement. The input `owner_gui` of `train.yml` (default false)
+adds it to that one train, on a hosted Mac, and again in a rerun. The GUI tests run on a hosted Mac too (#4336), so no train
+proves a class listed in `ownerGui`: while that list is not empty, a public release stays refused. While the commit is the head of main:
 
 ```sh
 gh workflow run train.yml --ref main -f owner_gui=true -f expected_sha=<sha>
@@ -340,17 +339,17 @@ gh workflow run train.yml --ref main -f owner_gui=true -f expected_sha=<sha>
 A release reservation (below) dispatches the same train. Recovery from hosted misses of the other legs still follows
 `MAC_POOL_INVENTORY`.
 
-| Leg | On a hosted Mac | Owner evidence owed |
+| Leg | On a hosted Mac | Owed before a public release |
 | --- | --- | --- |
 | `train-native` | `native-hosted-gui` on `macos-15`: native XCTests, Settings, Dock, AppKit, window/input and primitive checks, and every app-integration GUI class except those in `ownerGui` | The `ownerGui` classes of the judged commit; none since #4336 |
-| `train-perf` | Daily WP-17 report on `macos-15` outside the train | A passing measurement on owner hardware |
+| `train-perf` | The WP-17 measurement on `macos-15` in an `owner_gui` train; other trains leave it to the daily report | A passing measurement at the commit |
 
 The result of the performance measurement is a report on every pool (#3250): a failed, timed out or cancelled job fails no
-train and holds `green` back from no commit. Only the ordinary plan step permits an absent report. Owner trains and older
+train and holds `green` back from no commit. Only the ordinary plan step permits an absent report. Trains with `owner_gui` and older
 trains still require the measurement job. A missing, skipped, unfinished, wrong-commit or wrong-runner required job fails the train. A
 failure is told in the train's summary and check, and the sweep below opens or updates one `TRAIN-PERF-FAILED` issue (label
-`train-perf-failed`). The measurement stays owed until an owner Mac measures a pass at that commit; `verify` marks a failed one
-`FAILED on owner hardware`.
+`train-perf-failed`). The measurement stays owed until it passes at that commit, on a hosted Mac or, in older trains, on the owner Mac;
+`verify` marks a failed one `measurement FAILED`.
 
 A hosted `train-native` counts as passed only when its proof step (`hostedFallback.proof` in `policy.json`) succeeded, that is,
 every class of the hosted share ran and passed (#3053). Then `train-ok` is `success` and `green` moves, and the check lists what
@@ -361,7 +360,7 @@ Without that proof (no such step, a skipped or unreadable one) and with everythi
 check is `success` and lists the missing evidence, `train-ok` is `neutral`, and `green` does not move. A failure stays a
 failure, and a hosted pass does not replace a test that failed on owner hardware in an earlier attempt of the run, unless
 the owner Mac passed the same leg in a later attempt. A rerun keeps the inputs of its run, so a rerun of an `owner_gui` train
-goes to the owner Mac again.
+measures again.
 
 An owner Mac can also take a job and refuse it at admission, before the commit is checked out (#2751). GitHub records that
 as a failed `Set up runner` step with a skipped checkout. With the switch on, a refusal counts as "pool unavailable": the
@@ -1235,7 +1234,7 @@ for it with its expected SHA and `owner_gui` (#3250), also when an earlier train
 commit passed without the owner evidence. Keep landing paused until that dispatch
 is recorded at the candidate SHA. An existing active train at that SHA is joined;
 an existing full passing train suffices, by the same accounting as `verify`: a proven hosted GUI leg, an empty `ownerGui`
-list at that commit and a passing measurement on the project's own Mac are full proof (#4336). An older candidate with its own original
+list at that commit and a passing measurement are full proof (#4336). An older candidate with its own original
 train can reserve a full rerun at that exact commit; a rerun keeps the inputs of that
 train. A candidate with no original train that is no longer main cannot be dispatched
 at a different ref.
@@ -1243,7 +1242,7 @@ at a different ref.
 Wait for `node scripts/train/train.mjs verify --sha <full SHA>` to succeed before
 starting a build or release. A test build also requires
 `node scripts/train/train.mjs build-check --sha <full SHA> --walkthrough-run <id>`.
-The Mac release candidate job independently verifies the exact full train and green. A public release also needs the owed owner
+The Mac release candidate job independently verifies the exact full train and green. A public release also needs the owed
 evidence; the private owner test build and the CLI release pass `--allow-owed` and name what was not run (#3053, #3440).
 A train dispatched with `owner_gui=true` produces that evidence (see "GUI legs without a GUI Mac"); the refusal of `verify` prints the command (#3250).
 Every `train.mjs verify` step passes `INVENTORY_SWITCH`, so it accepts exactly the trains that the publisher accepts (#2751).
