@@ -226,13 +226,15 @@ import ModelPlanTEShell
     }
 
     /// The normal entry, with the engine's rows and surfaces of the case and the clock at its instant.
-    private static func snapshot(_ entry: Case) throws -> WireRowsSnapshot {
+    private static func snapshot(_ entry: Case) throws -> WireRowsSnapshot { try snapshot(entry.projection, entry.id) }
+
+    private static func snapshot(_ engine: [String: Any], _ id: String) throws -> WireRowsSnapshot {
         var root = try Self.object("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
-        var projection = entry.projection
+        var projection = engine
         projection["resetEvents"] = [Any](); projection["forecasts"] = [Any]()
         root["projection"] = projection
         let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
-        XCTAssertEqual(rows.projection.invalidRowCount, 0, entry.id)
+        XCTAssertEqual(rows.projection.invalidRowCount, 0, id)
         return rows
     }
 
@@ -272,6 +274,50 @@ import ModelPlanTEShell
         let list = try list()
         let states = try list.cases.filter { $0.money != nil }.map { (area: $0.id, rows: try snapshot($0)) }
         return (list.now, states)
+    }
+
+    /// #4370: the USD wallet two days after its last read. The credits are still in the account and the verdict has no
+    /// balance, once with no failed read and once after a rejected key.
+    static func expiredWalletSnapshots() throws -> [(area: String, rows: WireRowsSnapshot)] {
+        let wallet = try XCTUnwrap(list().cases.first { $0.id == "wallet-usd" })
+        let read = "2026-12-21T10:39:00Z"
+        return try [("wallet-expired", false), ("wallet-expired-signin", true)].map { area, signIn in
+            var projection = wallet.projection
+            var row = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
+            var account = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
+            var credits = try XCTUnwrap(account["credits"] as? [String: Any])
+            credits["observedAt"] = read
+            account["credits"] = credits
+            account["observedAt"] = read
+            account["freshUntil"] = "2026-12-21T11:39:00Z"
+            account["valueState"] = "retained"
+            account.removeValue(forKey: "nextChangeAt")
+            var notice: [String: Any] = signIn
+                ? ["priority": 2, "heading": ["en": "Quota availability is unknown", "zh": "暂不清楚哪些订阅可用"]]
+                : ["priority": 3, "heading": ["en": "Readings are out of date", "zh": "读数已过期"]]
+            if !signIn {
+                notice["showWithAvailable"] = true
+                notice["detail"] = ["en": "Updates after the next successful read.", "zh": "下次成功读取后更新"]
+            }
+            let verdict: [String: Any] = ["state": signIn ? "failed" : "none", "available": false, "payAsYouGo": false,
+                "readingUsable": false, "order": "010000000000000000.00", "cells": [[String: String](), [:]],
+                "windows": [Any](), "availabilityNotice": notice]
+            account["quotaDisplay"] = [verdict]
+            if signIn {
+                let reason: [String: Any] = ["code": "http_401", "class": "user_must_act",
+                                             "text": ["en": "Key rejected", "zh": "密钥被拒绝"]]
+                let step = ["en": "Check the DeepSeek API key", "zh": "请检查 DeepSeek 的 API 密钥"]
+                row["state"] = "failed"
+                row["reason"] = reason
+                row["nextStep"] = ["action": "open_settings_consent", "text": step,
+                                   "availableAt": NSNull(), "disabledReason": NSNull()]
+                account["lastFailure"] = reason.merging(["at": "2026-12-23T10:39:00Z", "nextStep": step,
+                                                         "action": "open_settings_consent"]) { _, new in new }
+            }
+            row["accounts"] = [account]
+            projection["rows"] = [row]
+            return (area, try snapshot(projection, area))
+        }
     }
 
     func drawWalletCards(theme: SettingsTheme, language: SettingsLanguage,

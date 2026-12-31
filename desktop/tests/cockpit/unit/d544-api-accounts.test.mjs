@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {linkCompiledStudy} from '../compiled-study-link.mjs';
+import {failed} from '../quota-display-fixture.mjs';
 import {conforms} from '../../../cockpit/.tmp/compiled/src/schema.js';
 import {definitions} from '../../../cockpit/.tmp/compiled/generated/wire.js';
 
@@ -49,6 +50,22 @@ test('D544: an API account keeps its payment label, balance and observed baselin
   assert.ok(html.includes(teCopy[locale].payAsYouGo));
   assert.ok(html.includes('¥36.00'));
   assert.doesNotMatch(html,/¥0\.00|NaN|Infinity|%|Baseline|观测基准/);
+ }
+});
+
+test('#4370: an expired wallet balance is not read back from the raw credits',()=>{
+ for(const [state,failure] of [['none',null],['failed',failed('deepseek','login_expired','2026-12-03T05:19:00Z')]]){
+  const expired=structuredClone(negotiated),account=expired.rows[0].accounts[0];
+  account.lastFailure=failure;
+  account.quotaDisplay=[{state,available:false,payAsYouGo:false,readingUsable:false,order:'',cells:[{},{}],windows:[]}];
+  for(const locale of ['en','zh-CN']){
+   const html=list(expired,locale);
+   assert.ok(html.includes(teCopy[locale].payAsYouGo),`${state} ${locale}: the row stays`);
+   assert.doesNotMatch(html,/36\.00/,`${state} ${locale}`);
+   assert.ok(!html.includes(teCopy[locale].walletBalance),`${state} ${locale}`);
+   assert.match(html,/class="te-missing"/,`${state} ${locale}`);
+   assert.equal(html.includes('data-role="never-read"'),state==='failed',`${state} ${locale}: "?" only when the user must act`);
+  }
  }
 });
 

@@ -51,7 +51,15 @@
     "card-wallet-cny-silver-en-US.png",
     "card-wallet-cny-silver-zh-CN.png",
     "card-wallet-cny-black-en-US.png",
-    "card-wallet-cny-black-zh-CN.png"
+    "card-wallet-cny-black-zh-CN.png",
+    "deck-wallet-expired-list-silver-en-US.png",
+    "deck-wallet-expired-list-silver-zh-CN.png",
+    "deck-wallet-expired-list-black-en-US.png",
+    "deck-wallet-expired-list-black-zh-CN.png",
+    "deck-wallet-expired-signin-list-silver-en-US.png",
+    "deck-wallet-expired-signin-list-silver-zh-CN.png",
+    "deck-wallet-expired-signin-list-black-en-US.png",
+    "deck-wallet-expired-signin-list-black-zh-CN.png"
   ],
   "verifier": null
 }

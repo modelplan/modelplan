@@ -1078,6 +1078,12 @@ extension G1SettingsJourneys {
             try await press("key-sub-1")
             try await waitDOM("document.querySelector('[data-role=quota-home-balance] .te-payg-value b')?.textContent === '\(amount)'")
             images.append(try await image("deck-\(area)-opened"))
+        case "wallet-expired", "wallet-expired-signin":
+            // The wallet cell holds the empty mark, or "?" when the user must act, and never the raw $12.34.
+            let mark = area == "wallet-expired" ? ".te-missing" : "[data-role=never-read]"
+            try await waitDOM("!!document.querySelector('.te-quota-home-row .te-home-quota-cell > \(mark)')"
+                + " && !document.querySelector('.te-quota-home-row').textContent.includes('12.34')")
+            images.append(try await image("deck-\(area)-list"))
         case "quota-payg-alone", "quota-payg-shared":
             let shared = area == "quota-payg-shared"
             let slot = shared ? 4 : 1
