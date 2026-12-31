@@ -3,7 +3,7 @@ import { effectiveAt, resetDate } from '../calendar-data.js';
 import { withoutConfirmedAnnouncements } from '../reset-events.js';
 import type { WireCockpitDetails, WireText } from '../../generated/wire.js';
 import type { CockpitRange } from '../range.js';
-import { headlineOf, lastReadFailed, planWide, readingCurrent, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
+import { headlineOf, lastReadFailed, onlyMcpCount, planWide, readingCurrent, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
 
 export const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -176,7 +176,7 @@ export function tapeConclusion(events: readonly QuotaEvent[], rows: readonly Quo
   const headline = headlineOf(scope);
   const available = rows.some(item => item.display.available);
   const found = unreadable ? undefined : selected ?
-    (selected.display.readingUsable ? undefined : selected.display.availabilityNotice) :
+    old[0]?.display.availabilityNotice ?? (onlyMcpCount(selected) ? selected.display.availabilityNotice : undefined) :
     rows.reduce<QuotaRow['display']['availabilityNotice']>((best, row) => {
     const candidate = row.consent ? undefined : row.display.availabilityNotice;
     return candidate && (candidate.showWithAvailable || !available) &&

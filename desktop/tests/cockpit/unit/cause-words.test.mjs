@@ -124,7 +124,8 @@ test('a failed sign-in with only the MCP count keeps its notice, cause and actio
   const language=locale==='en'?'en':'zh';
   const c={appearance:{locale},local:text=>text[language],text:key=>key,shortTime:()=>'09:20',since:()=>''};
   const body=unread(c,selected,now);
-  assert.ok(body.includes(selected.display.availabilityNotice.heading[language]));
+  assert.ok(body.includes(language==='zh'?'暂不清楚额度是否可用':selected.display.availabilityNotice.heading.en));
+  assert.ok(!body.includes('暂不清楚哪些订阅可用'));
   assert.ok(body.includes(selected.account.lastFailure.text[language]));
   assert.ok(body.includes(selected.account.lastFailure.nextStep[language]));
   assert.match(body,/data-primary data-act="retry"/);

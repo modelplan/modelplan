@@ -5,8 +5,9 @@ import { keyToolNames, localToolNames } from '../../../provider-facts.js';
 import { teCommonWords } from '../../../strings/te/common.js';
 import { teSubscriptionWords } from '../../../strings/te/subscriptions.js';
 import { unreadableCause } from '../../../../shared/runtime/alert-sentence.js';
-import { teQuotaWords } from '../../../strings/te/quota.js';
+import { teQuotaWords, teSelectedQuotaHeading } from '../../../strings/te/quota.js';
 import { teEdgeWords } from '../../../strings/te/quota.js';
+import { onlyMcpCount } from '../../../display/quota.js';
 import { keptAfterFailure, readAt } from '../page.js';
 import type { QuotaRow } from '../quota.js';
 import type { TE } from '../state.js';
@@ -75,8 +76,7 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
   const note = kept && !quiet ? words.greyedUntilRead : '';
   // A kept MCP count says nothing about the plan. Keep the engine's notice beside the recovery instructions.
   const notice = selected.display.availabilityNotice;
-  const showNotice = notice && kept && !selected.display.balance &&
-    selected.windows.every(window => window.remaining === null || window.wire.limitKey === 'mcp');
+  const showNotice = notice && !selected.display.balance && onlyMcpCount(selected);
   // D943 specifies the explanation for expired numbers even when the engine supplies a provider step.
   const expired = !kept && (code === 'login_expired' || code === 'http_401');
   const hint = expired ? words.expiredUntilSignIn : stepHint;
@@ -87,7 +87,7 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
   const primary = action ? `<button type="button" data-primary data-act="${action}">${button}${quiet || action === 'subscriptions' ? '' : ' ⏎'}</button>` : '';
   const details = !quiet && kept && action && action !== 'subscriptions'
     ? `<button type="button" class="te-outline" data-glass-stop data-act="subscriptions">${subscriptions}</button>` : '';
-  return `${heading}${mark}${title}${last}</h2>${showNotice ? `<p>${html(c.local(notice.heading))}</p>` : ''}${note ? `<p class="te-muted">${note}</p>` : ''}${hint ? `<p>${hint}</p>` : ''}${primary}${details}`;
+  return `${heading}${mark}${title}${last}</h2>${showNotice ? `<p>${html(c.local(teSelectedQuotaHeading(notice.heading)))}</p>` : ''}${note ? `<p class="te-muted">${note}</p>` : ''}${hint ? `<p>${hint}</p>` : ''}${primary}${details}`;
 }
 
 /** #2030: the approved block for a Mac with no supported tool. The quota pages and the first-run page draw the same one. */

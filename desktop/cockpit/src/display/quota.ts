@@ -72,6 +72,12 @@ const time = (value?: string | null) => value ? Date.parse(value) : NaN;
 export const monthlyQuota = (window: DisplayWindow): boolean => window.role === 'monthly' && window.limitKey !== 'mcp';
 const mcpCount = (window: DisplayWindow): boolean => window.role === 'monthly' && window.limitKey === 'mcp';
 
+/** Only visible values count, including a reported MCP count of zero. */
+export function onlyMcpCount(row: QuotaRow): boolean {
+  const valued = row.windows.filter(window => window.remaining != null || window.wire.mcpRemaining != null);
+  return valued.length > 0 && valued.every(window => mcpCount(window.wire));
+}
+
 /** A missing verdict carries no quota data. */
 export function quotaDisplay(row: WireRow, account: WireAccount | undefined, now: number): WireQuotaDisplay {
   const timeline = (account ? account.quotaDisplay : row.quotaDisplay) ?? [];

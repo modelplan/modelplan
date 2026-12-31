@@ -111,8 +111,9 @@ public enum DockCardProjection {
                 : windowDetails[window.id] ?? ""
             // #2088: a window with nothing left says so in a word; one that may run over is full, not used up (D507).
             let usedUp = reading.remainingPercent == 0 && !neverUsedUp.contains(window.id) ? usedUpText : nil
+            let count = reading.remainingPercent == nil ? nil : window.mcpRemaining.map { String($0) }
             var row=DockCardRow(id:"quota:"+window.id,kind:window.isGeneral && (window.period == .fiveHour || window.period == .week || window.period == .month) ? .quota:.extraQuota,
-                label:window.label,value:overage ? "0%" : usedUp ?? reading.readout,detail:detail,
+                label:window.label,value:count ?? (overage ? "0%" : usedUp ?? reading.readout),detail:detail,
                 remainingFraction:reading.remainingPercent.map{$0/100},fillFraction:.some(overage ? 0 : reading.outer?.fraction),
                 tone:reading.status,emphasised:window.id == selectedWindowID)
             if teTimeMarkers { row.timeLeftFraction = reading.timeLeftFraction }

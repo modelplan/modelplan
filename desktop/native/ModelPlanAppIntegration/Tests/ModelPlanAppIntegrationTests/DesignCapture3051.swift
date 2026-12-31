@@ -325,7 +325,16 @@ struct WidgetTableRow: Decodable {
                                         let title = card.rows.first { $0.id == "te.conclusion" }?.value
                                         XCTAssertEqual(title, language == .english ? "No quota reading" : "还没有额度读数")
                                     } else {
-                                        XCTAssertFalse(card.rows.first { $0.id == "te.basis" }?.value.isEmpty ?? true)
+                                        let english = language == .english
+                                        let readAt = self.wall.addingTimeInterval(-900)
+                                        let clock = TEWidgetTime.lastRead(readAt, now: self.wall, chinese: !english)
+                                        let lastOK = (english ? "last ok " : "上次成功 ") + clock
+                                        XCTAssertEqual(count.value, "3")
+                                        XCTAssertTrue(card.teDimmed)
+                                        XCTAssertEqual(card.teLastOK, lastOK)
+                                        let title = try XCTUnwrap(card.rows.first { $0.id == "te.conclusion" }?.value)
+                                        XCTAssertTrue(title.contains(english ? "Sign-in expired" : "登录过期"))
+                                        XCTAssertTrue(title.hasSuffix(lastOK))
                                     }
                                 } else {
                                     let main = try XCTUnwrap(card.rows.first { $0.id == card.teMainRowID })
@@ -346,6 +355,11 @@ struct WidgetTableRow: Decodable {
                                 XCTAssertTrue(fields.contains { $0.stringValue == (language == .english ? "quota left \(quota)%" : "额度剩 \(quota)%") })
                             }
                             let english = language == .english
+                            if scene.name == "count-only-failed" {
+                                XCTAssertTrue(fields.contains { $0.stringValue == "3" })
+                                let prefix = english ? "last ok " : "上次成功 "
+                                XCTAssertTrue(fields.contains { $0.stringValue.contains(prefix) })
+                            }
                             if scene.name == "lasts" || scene.name == "monthly-only" {
                                 let monthly = scene.name == "monthly-only"
                                 let expected = english ? (monthly ? "Monthly" : "Weekly") + " lasts to its reset"
@@ -499,7 +513,7 @@ struct WidgetTableRow: Decodable {
     private func cardScenes() throws -> [WidgetScene] {
         let cards: [(String, Rows)] = [
             ("count-only", .engine("count-only")),
-            ("count-only-old", .engine("count-only-old")),
+            ("count-only-failed", .engine("count-only-failed")),
             ("count-tightest", .engine("mcp")),
             ("count-used-up", .engine("count-used-up")),
             ("current", .table("card-current")),
