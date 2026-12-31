@@ -26,7 +26,7 @@
 //  4. A run whose job list cannot be read is pending, never green; a required workflow whose whole run was skipped fails.
 import resultNames from "../ci-ok/results.json" with { type: "json" };
 import { distributionTest } from "../ci-ok/mac-inputs.mjs";
-import { calledFamily, canHaveCapacityMiss, DESKTOP_FAMILY as DESKTOP, familyName as family, familyRetry, HOSTED_WAIT, hostedRetryStop, isSharedRun, SHARED_SCOPE_JOB,
+import { calledFamily, canHaveCapacityMiss, DESKTOP_FAMILY as DESKTOP, familyName as family, familyRetry, HOSTED_WAIT, hostedRetryFailure, isSharedRun, SHARED_SCOPE_JOB,
   SHARED_SCOPE_WORKFLOW } from "./hosted-retry.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, HOSTED_WORKFLOWS, unassignedGroup } from "./hosted.mjs";
 
@@ -314,8 +314,8 @@ export function queueSmokeLayout(runs, sha, now = Date.now()) {
     ...run, conclusion: null, jobs: run.jobs.map((job) => job.name === name
       ? { ...job, conclusion: "success" } : job),
   } : run), sha);
-  const stop = hostedRetryStop(shared ? familyRetry(shared, DESKTOP) : retry, now);
-  return { ...layout, smokeRetry: stop ? { state: "failure", why: `native-smoke hosted Mac infrastructure: ${stop}` }
+  const stop = hostedRetryFailure(shared ? familyRetry(shared, DESKTOP) : retry, now);
+  return { ...layout, smokeRetry: stop ? { state: "failure", ...stop, why: `native-smoke hosted Mac infrastructure: ${stop.why}` }
     : { state: "pending", why: `${HOSTED_WAIT}: native-smoke` } };
 }
 

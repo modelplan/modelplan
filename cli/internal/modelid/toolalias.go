@@ -7,7 +7,8 @@ import "strings"
 // toolAliases is the one shared table of tool-specific model ids (D541): each tool's own spelling, keyed by lower-case
 // id, names the board identity (a slug Key resolves against the publication). Antigravity's rows are ccusage's reviewed
 // table (rust/adapters/antigravity/src/parser/model.rs normalize_antigravity_model, commit 5e5c475c): the placeholder
-// enums the app reports in place of a model id and the aliases it logs. Extend this table; a tool does not keep its own.
+// enums the app reports in place of a model id and the aliases it logs, plus the logged ids ccusage 32166bac estimates
+// at a Gemini base. Extend this table; a tool does not keep its own.
 var toolAliases = map[string]map[string]string{
 	"antigravity": {
 		"model_placeholder_m318": "gemini-3.8-flash-high", "model_placeholder_m319": "gemini-3.8-flash-medium", "model_placeholder_m320": "gemini-3.8-flash-low",
@@ -21,6 +22,10 @@ var toolAliases = map[string]map[string]string{
 		"model_placeholder_m132": "gemini-3.5-flash-high", "model_placeholder_m133": "gemini-3.5-flash-high",
 		"model_placeholder_m187": "gemini-3.5-flash-extra-low", "model_placeholder_m20": "gemini-3.5-flash-medium",
 		"model_openai_gpt_oss_120b_medium": "gpt-oss-120b-medium",
+		// Logged ids ccusage 32166bac estimates at a Gemini base.
+		"gemini-4-hydrogen-r": "gemini-4-hydrogen", "gemini-flash-worker-agy": "gemini-4-hydrogen",
+		"gemini-4-neon-c": "gemini-4-neon", "gemini-neon": "gemini-4-neon", "gemini-pro-orchestrator-neon": "gemini-4-neon",
+		"model_placeholder_m533": "gemini-4-neon",
 		// Aliases the app logs in place of an enum (ccusage normalize_antigravity_model).
 		"gemini-pro-default": "gemini-3.1-pro", "gemini-pro-agent": "gemini-3.1-pro",
 		"gemini-3-flash-agent": "gemini-3.5-flash-high", "gemini-3-flash-agent-a": "gemini-3.5-flash-high", "gemini-3-flash-agent-b": "gemini-3.5-flash-high",

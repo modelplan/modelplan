@@ -38,8 +38,8 @@ const KINDS = {
   month: { role: 'monthly', seconds: 2_592_000, label: { en: 'Month', zh: '月' }, reset: IN_12_DAYS },
 };
 
-/** One window. `left` is the remaining percent; `reset: null` is an unknown reset. */
-export const win = (kind, { left = 75, reset = KINDS[kind].reset, full } = {}) => ({ kind, left, reset, full });
+/** One window. `left` is the remaining percent; `reset: null` is an unknown reset; `model` scopes it to one model. */
+export const win = (kind, { left = 75, reset = KINDS[kind].reset, full, model } = {}) => ({ kind, left, reset, full, model });
 const usualWindows = () => [win('five'), win('week')];
 
 /**
@@ -59,7 +59,8 @@ export function sub(id, { name = NAMES[id], ref = REF[id], windows = usualWindow
 /**
  * @param subs the subscriptions the engine sends
  * @param options hidden: ids of the hidden ones; seen: ids in the host's seen list (default: every one with a reference);
- *  detected: detected tool ids; scope: the selected id; busy; readersOff; forecasts: {id: {window: runsOutAt}};
+ *  detected: detected tool ids; scope: the selected id; busy; readersOff; forecasts: {id: {window: runsOutAt}}, where
+ *  null is a window that lasts to its reset;
  *  resetEvents; peaks; history: whether the shared synthetic local history rides along; resetCards: {id: count};
  *  showUsed: the host's "show used" preference.
  */
@@ -76,6 +77,8 @@ export function scene(subs, { hidden = [], seen, detected, scope, busy, readersO
       remainingPercent: w.left, resetsAt: w.reset, observedAt: s.observed, current: !s.failure,
       validUntil: freshUntil, displayUntil: s.expired ? after(-1, now) : w.reset ?? after(1440, now),
       ...(w.full === undefined ? {} : { full: w.full }),
+      ...(w.model ? { id: w.kind + ':' + w.model, limitKey: w.model, poolKey: w.model, modelScope: { models: [w.model] },
+        label: { en: 'Opus', zh: 'Opus' } } : {}),
     }));
     const account = s.consent ? null : {
       kind: s.api ? 'api' : 'subscription', subscriptionRef: s.ref, accountLocator: null,
@@ -107,8 +110,9 @@ export function scene(subs, { hidden = [], seen, detected, scope, busy, readersO
   else delete data.history;
   const refOf = id => subs.find(s => s.id === id)?.ref;
   data.details.forecasts = Object.entries(forecasts).flatMap(([id, windows]) => Object.entries(windows)
-    .map(([windowId, runsOutAt]) => ({ source: id, subscriptionRef: refOf(id), windowId, runsOutAt, pace: 'tight',
-      basis: 'recent-rate', observedAt: subs.find(s => s.id === id).observed })));
+.map(([windowId, runsOutAt]) => ({ source: id, subscriptionRef: refOf(id), windowId, runsOutAt,
+      pace: runsOutAt ? 'tight' : 'on_track', basis: runsOutAt ? 'recent-rate' : 'none',
+      observedAt: subs.find(s => s.id === id).observed })));
   data.details.resetEvents = resetEvents;
   data.details.peaks = peaks;
   if (resetCards) data.details.subscriptions = Object.entries(resetCards).map(([id, count]) => {
@@ -176,23 +180,4 @@ export async function screenText(page) {
           (getComputedStyle(node).display === 'inline' ? '' : '\n');
     return walk(screen);
   })).replace(/[ \t ]+/g, ' ').replace(/ ?\n[ \n]*/g, '\n').trim();
-}
-
-/** One row of the host's snapshot for the Subscriptions window. */
-export const panelTool = (id, extra = {}) => ({ id, name: NAMES[id], plan: '', status: 'reading', attached: true,
-  routes: ['local'], location: 'Local runtime interface', last: '', actions: ['dismiss'], ...extra });
-
-/** Opens the Subscriptions window, where a subscription is hidden and restored. */
-export async function openSubscriptions(page, tools, locale, { expect }) {
-  await page.setViewportSize({ width: 536, height: 448 });
-  await page.addInitScript(() => {
-    window.sent = [];
-    window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) },
-      tePanelReady: { postMessage() {} } } };
-  });
-  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
-  const snapshot = { version: 1, locale, theme: 'day', reduceMotion: true, appearance: 'system', motion: 'system',
-    contrast: false, channel: 'stable', canUpdate: false, keySounds: false, haptics: true, selfTest: true,
-    appVersion: '1.0.0', subscriptionTools: tools };
-  expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value), snapshot)).toBe(true);
 }

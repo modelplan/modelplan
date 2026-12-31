@@ -144,7 +144,7 @@ extension CommunityCockpitEntryTests {
             CommunityCockpitApplicationFactory.verificationPage = originalPage
         }
         let entry = makeEntry()
-        addTeardownBlock { @MainActor in await entry.composition.stop() }
+        tearDownOnMain { await entry.composition.stop() }
         await entry.prepare()
         await entry.composition.start()
 
