@@ -150,8 +150,7 @@ extension G1SettingsJourneys {
         var images: [[String: Any]] = []
         for (finish, dark) in [("silver", false), ("black", true)] {
             app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-            let locales = area == "no-usage-source" ? ["zh-CN"] :
-                ["deck-light", "refill"].contains(area) ? ["en-US"] : ["en-US", "zh-CN"]
+            let locales = area == "no-usage-source" ? ["zh-CN"] : area == "deck-light" ? ["en-US"] : ["en-US", "zh-CN"]
             for locale in locales {
                 let suffix = "\(finish)-\(locale)"
                 if area == "half-read" {
@@ -191,6 +190,11 @@ extension G1SettingsJourneys {
                     }
                 } else if area == "quota-rows" {
                     for variant in ["rows-top", "rows-long-plan", "rows-old", "rows-failed", "rows-reading"] {
+                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                    }
+                } else if area == "refill" {
+                    // The long name is pictured in English only.
+                    for variant in locale == "en-US" ? ["refill", "refill-long-name"] : ["refill"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
                 } else if area == "usage-share" {
@@ -393,7 +397,7 @@ extension G1SettingsJourneys {
         return data;
       }
       const countedUsed = scene === 'quota-counted-used';
-      const refill = scene === 'refill' || scene === 'refilled';
+      const refill = scene.startsWith('refill');
       const single = scene.startsWith('rows-') || refill;
       const noUsage = scene === 'no-usage-source';
       rows.length = single ? 1 : noUsage || scene === 'quota-all-named-countdown' ? 2 :
@@ -459,9 +463,13 @@ extension G1SettingsJourneys {
         }
         account.windows = windows;
         if (refill) {
+          // 'refill…' is before the restart, 'refilled…' after it.
+          const restarted = scene.startsWith('refilled');
+          // The caller names the tool whose long name is pictured.
+          if (scene.endsWith('-long-name')) Object.assign(row, { id: vendor, vendorKey: vendor, name: title });
           const first = windows[0];
-          first.remainingPercent = scene === 'refill' ? 7 : 100;
-          if (scene === 'refilled') first.resetsAt = first.validUntil = first.displayUntil = at(300);
+          first.remainingPercent = restarted ? 100 : 7;
+          if (restarted) first.resetsAt = first.validUntil = first.displayUntil = at(300);
         }
         const limiting = windows.at(-1).id;
         const display = account.quotaDisplay[0];
@@ -522,8 +530,10 @@ extension G1SettingsJourneys {
           { en: process.argv[5], zh: process.argv[6] }, causes)));
         """
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        let vendor = name == "no-usage-source" ? SettingsConnectionTool.kiro.rawValue : ReaderKeyProvider.zai.rawValue
-        let title = SettingsScopeConsentView.toolName(vendor)
+        let longName: SettingsConnectionTool? = name.hasSuffix("-long-name") ? .copilot : nil
+        let vendor = longName?.rawValue
+            ?? (name == "no-usage-source" ? SettingsConnectionTool.kiro.rawValue : ReaderKeyProvider.zai.rawValue)
+        let title = longName.map { SettingsText($0.title, $0.title) } ?? SettingsScopeConsentView.toolName(vendor)
         process.arguments = ["node", "--input-type=module", "-e", script, module.absoluteString, name, clock,
                              vendor, title.english, title.chinese, words.path]
         process.standardOutput = pipe
@@ -718,7 +728,7 @@ extension G1SettingsJourneys {
             || area.hasPrefix("mcp-") || area.hasPrefix("unread-")
             || area == "unconfirmed"
         let review = area.hasPrefix("quota-all-") || area.hasPrefix("quota-payg-") || area.hasPrefix("rows-")
-            || area == "no-usage-source" || area == "quota-counted-used" || area == "refill"
+            || area == "no-usage-source" || area == "quota-counted-used" || area.hasPrefix("refill")
         var fixture: WireCockpitData
         if review { fixture = try reviewFixture(area, clock: clock) }
         else if quota { fixture = try quotaFixture(area, clock: clock, given: given) }
@@ -736,7 +746,7 @@ extension G1SettingsJourneys {
         let owner = CockpitConsoleOwner(bundle: root, settingsStore: app.settingsHost.application.editor.store)
         owner.verifiedBundle = bundle
         owner.appearance = .init(theme: dark ? .night : .day, locale: locale == "en-US" ? .en : .zhCN,
-                                 profile: .full, reduceMotion: area != "refill", showUsedPercent: area == "quota-counted-used",
+                                 profile: .full, reduceMotion: !area.hasPrefix("refill"), showUsedPercent: area == "quota-counted-used",
                                  size: .percent100, skin: dark ? .teBlack : .teSilver,
                                  teCanUpdate: app.updateService != nil)
         owner.hasSubscriptions = { true }
@@ -830,7 +840,7 @@ extension G1SettingsJourneys {
             if dateReset {
                 try await waitDOM("document.documentElement.lang === '\(locale == "en-US" ? "en" : "zh-CN")'")
             }
-            let held = area == "refill" ? "a.playState === 'paused' && a.effect?.target?.matches('.te-dot')" : "false"
+            let held = area.hasPrefix("refill") ? "a.playState === 'paused' && a.effect?.target?.matches('.te-dot')" : "false"
             _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => !(\(held)) && Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
             try await edgeLampsSettled(window, mount, web, scenario: "\(name)-\(suffix)", hullCovered: hullCovered,
                                        holdingComparison: holdingComparison, allowUnsettled: dateReset)
@@ -1156,7 +1166,7 @@ extension G1SettingsJourneys {
             try await press("key-page-usage")
             try await waitDOM("document.querySelector('[data-role=te-usage-rows]')?.textContent.includes('Aurora Frontier Research Preview Extended 2026')")
             images.append(try await image(first))
-        case "refill":
+        case "refill", "refill-long-name":
             try await press("key-sub-1")
             try await waitDOM("document.querySelector('[data-remaining=\"7\"] .te-bar .lit') !== null")
             // Hold the real one-second display while the bar settles and the window is photographed.
@@ -1169,10 +1179,14 @@ extension G1SettingsJourneys {
                 };
                 return true;
                 """, arguments: [:], in: nil, contentWorld: .page)
-            fixture = try reviewFixture("refilled", clock: clock)
+            fixture = try reviewFixture(area == "refill" ? "refilled" : "refilled-long-name", clock: clock)
             coordinator.refresh()
             try await waitDOM("document.querySelector('.te-dot svg text[y=\"56\"]')?.textContent === 'FULL'")
-            images.append(try await image("deck-refill"))
+            if area == "refill-long-name" {
+                try await waitDOM("document.querySelector('.te-dot svg text.name')?.textContent === 'GitHub Copilot'")
+            }
+            // At 2x the display's 1.33 pt and 0.86 pt dots can be read.
+            images.append(try await image("deck-" + area, scale: 2))
         case let name where name.contains("-unconfirmed-"):
             let scenes = try JSONDecoder().decode([String: EdgeUnconfirmedScene].self, from: edgeOutput(["unconfirmed-scenes"]))
             let scene = try XCTUnwrap(scenes[name], name)

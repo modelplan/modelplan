@@ -18,7 +18,11 @@
   "outputs": [
     "manifest.json",
     "deck-refill-silver-en-US.png",
-    "deck-refill-black-en-US.png"
+    "deck-refill-silver-zh-CN.png",
+    "deck-refill-black-en-US.png",
+    "deck-refill-black-zh-CN.png",
+    "deck-refill-long-name-silver-en-US.png",
+    "deck-refill-long-name-black-en-US.png"
   ],
   "verifier": null
 }

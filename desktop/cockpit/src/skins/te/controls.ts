@@ -322,11 +322,16 @@ export function showFull(c: TE, subscription: string) {
   delete dot.dataset.caption;
   dot.innerHTML = fullMatrix(subscription);
   const name = dot.querySelector<SVGTextElement>('text.name')!;
-  if (name.getComputedTextLength() > 58) {
+  // The effort display's rule: a name of up to 72 pt is condensed into the 58 pt, only a longer one is shortened.
+  const width = name.getComputedTextLength();
+  if (width > 72) {
     name.textContent = fitName(subscription, '', text => {
       name.textContent = text;
       return name.getComputedTextLength() <= 58;
     });
+  } else if (width > 58) {
+    name.setAttribute('textLength', '58');
+    name.setAttribute('lengthAdjust', 'spacingAndGlyphs');
   }
   const timer = after(c, dot, 1000, () => {
     c.refill = undefined;

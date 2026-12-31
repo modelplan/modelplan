@@ -3058,6 +3058,7 @@ for (const [start, end, reduceMotion, restarted, count, weekly = 79, preview = f
     }
     await expect(dot).toHaveAccessibleName('100 FULL');
     await expect(dot.locator('text')).toHaveText(['Codex', 'FULL']);
+    await expect(dot.locator('text.name')).not.toHaveAttribute('textLength');
     expect(await dot.locator('text').evaluateAll(nodes => nodes.map(node => [
       node.getAttribute('x'), node.getAttribute('y'), getComputedStyle(node).fontSize,
     ]))).toEqual([['5', '13', '10px'], ['5', '56', '10px']]);
@@ -3098,6 +3099,78 @@ for (const [start, end, reduceMotion, restarted, count, weekly = 79, preview = f
     expect((await readGlyphs())[0]).toBe('#.... #.... #.... #.... #.... #.... #####');
   });
 }
+
+// One second of the refill display, held: every animation of the cells and the display stays at its start.
+async function holdRefill(page) {
+  await page.evaluate(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, options) {
+      const animation = animate.call(this, frames, options);
+      if (this.matches('.te-bar i, .te-dot')) animation.pause();
+      return animation;
+    };
+  });
+}
+
+for (const [subscription, whole] of [['GitHub Copilot', true], ['GitHub Copilot Enterprise', false]]) {
+  test(`#3798 refill display ${whole ? 'keeps the whole' : 'shortens the'} name ${subscription}`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: false } });
+    const data = readings();
+    const [row] = data.projection.rows;
+    row.name = { en: subscription, zh: subscription };
+    const [five] = row.accounts[0].windows;
+    five.remainingPercent = 7;
+    const show = async () => expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
+    await show();
+    await page.locator('[data-role=te-subscription]').first().press('Enter');
+    await expect(page.locator('[data-reading$=":five"] .te-bar .lit')).toHaveCount(1);
+    await holdRefill(page);
+    five.remainingPercent = 100;
+    five.resetsAt = '2026-11-04T17:00:00Z';
+    await show();
+    const dot = page.locator('.te-dot');
+    await expect(dot).toHaveAccessibleName('100 FULL');
+    const name = dot.locator('text.name');
+    if (whole) {
+      await expect(name).toHaveText(subscription);
+      await expect(name).toHaveAttribute('textLength', '58');
+      await expect(name).toHaveAttribute('lengthAdjust', 'spacingAndGlyphs');
+    } else {
+      await expect(name).toHaveText(/^GitHub.*…$/);
+      await expect(name).not.toHaveAttribute('textLength');
+    }
+    // The drawn box: WebKit's getComputedTextLength leaves textLength out.
+    expect(await name.evaluate(node => node.getBBox().x + node.getBBox().width)).toBeLessThanOrEqual(63.5);
+    await dot.screenshot({ path: testInfo.outputPath('refill-name.png') });
+  });
+}
+
+test('#3798 a model window that restarts lights its cells and leaves the effort on the display', async ({ page }) => {
+  const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: false } });
+  const data = readings();
+  const windows = data.projection.rows[0].accounts[0].windows;
+  const five = windows.find(window => window.id === 'five'), model = windows.find(window => window.id === 'extra');
+  five.remainingPercent = 20;
+  model.remainingPercent = 40;
+  const show = async () => expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
+  await show();
+  await page.locator('[data-role=te-subscription]').first().press('Enter');
+  const bar = page.locator('[data-reading$=":extra"] .te-bar');
+  await expect(bar.locator('.lit')).toHaveCount(5);
+  const dot = page.locator('.te-dot');
+  await expect(dot).toHaveAccessibleName(/Alpha M$/);
+  const effort = await dot.innerHTML();
+  await holdRefill(page);
+  model.remainingPercent = 100;
+  model.resetsAt = '2026-11-04T17:00:00Z';
+  await show();
+  const cells = await bar.locator('i').evaluateAll(nodes => nodes.flatMap((node, index) =>
+    node.getAnimations().map(animation => [index, animation.effect.getTiming().delay])));
+  expect(cells).toEqual(Array.from({ length: 7 }, (_, index) => [5 + index, index * 30]));
+  await expect(page.locator('[data-reading$=":five"]')).toHaveAttribute('data-remaining', '20');
+  await expect(dot).toHaveAccessibleName(/Alpha M$/);
+  expect(await dot.innerHTML()).toBe(effort);
+});
 
 test('TE-INT-018 rolls in both directions and replaces on context changes', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: false } });
