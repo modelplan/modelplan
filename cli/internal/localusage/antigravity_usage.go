@@ -919,7 +919,19 @@ func agModelFromID(id uint64, labels map[string]string) string {
 	return agNormalizePublishedModel(agModelNameFromID(id), labels)
 }
 
-var agFlashFamilies = map[string]bool{"gemini-3.8-flash": true, "gemini-3.7-flash": true, "gemini-3.6-flash": true}
+var agFlashFamilies = map[string]bool{"gemini-3.8-flash": true, "gemini-3.7-flash": true, "gemini-3.6-flash": true, "gemini-3.5-flash": true}
+
+// agNeonPlaceholder is an enum estimated as Gemini 4 Neon that keeps a placeholder's rank until
+// the rows are built (ccusage 32166bac), so a name on a duplicate of the call wins over it.
+const agNeonPlaceholder = agPlaceholderPrefix + "533"
+
+// agReportedModel is the model a counted call is reported under.
+func agReportedModel(m string) string {
+	if m == agNeonPlaceholder {
+		return "gemini-4-neon"
+	}
+	return m
+}
 
 func agFlashEffortVariant(display string) string {
 	base, rest, ok := strings.Cut(display, " (")
@@ -927,7 +939,11 @@ func agFlashEffortVariant(display string) string {
 		return ""
 	}
 	effort := strings.TrimSuffix(rest, ")")
-	variant := strings.ReplaceAll(base, " ", "-") + "-" + effort
+	variant := strings.ReplaceAll(base+"-"+effort, " ", "-")
+	// Only 3.5 Flash has this effort (ccusage 85c78b89).
+	if variant == "gemini-3.5-flash-extra-low" {
+		return variant
+	}
 	i := strings.LastIndex(variant, "-")
 	if i < 0 {
 		return ""
@@ -946,7 +962,11 @@ var agModelTable = map[string]string{
 	"gemini-4-hydrogen-tiered-xhigh": "gemini-4-hydrogen-tiered-xhigh",
 	"gemini 4 hydrogen (high)":       "gemini-4-hydrogen-tiered-high",
 	"model_placeholder_m501":         "gemini-4-hydrogen",
-	"claude-sonnet-5-5":              "claude-sonnet-5-5",
+	// ccusage 32166bac prices these logged ids at a Gemini base, as an estimate.
+	"gemini-4-hydrogen-r": "gemini-4-hydrogen", "gemini-flash-worker-agy": "gemini-4-hydrogen",
+	"gemini-4-neon-c": "gemini-4-neon", "gemini-neon": "gemini-4-neon", "gemini-pro-orchestrator-neon": "gemini-4-neon",
+	agNeonPlaceholder:   agNeonPlaceholder,
+	"claude-sonnet-5-5": "claude-sonnet-5-5",
 	// CodexBar c7affe2af: the recorded Helium id is the model Google lists as gemini-helium. Only this
 	// exact name maps.
 	"gemini-4-helium":  "gemini-helium",
@@ -954,7 +974,8 @@ var agModelTable = map[string]string{
 	"gemini 3.7 flash": "gemini-3.7-flash", "gemini 3.7 flash thinking": "gemini-3.7-flash",
 	"gemini 3.7 pro": "gemini-3.7-pro", "gemini 3.7 pro thinking": "gemini-3.7-pro",
 	"gemini 3.6 flash": "gemini-3.6-flash", "gemini 3 flash": "gemini-3.6-flash",
-	"gemini 3.6 pro": "gemini-3.6-pro", "gemini 3 pro": "gemini-3-pro", "gemini 3 pro thinking": "gemini-3-pro",
+	"gemini 3.5 flash": "gemini-3.5-flash",
+	"gemini 3.6 pro":   "gemini-3.6-pro", "gemini 3 pro": "gemini-3-pro", "gemini 3 pro thinking": "gemini-3-pro",
 	"gemini 2.5 flash": "gemini-2.5-flash", "gemini 2.5 pro": "gemini-2.5-pro",
 	"gemini 2.0 flash": "gemini-2.0-flash", "gemini 2 flash": "gemini-2.0-flash", "gemini 2.0 pro": "gemini-2.0-pro",
 	"gemini 1.5 flash": "gemini-1.5-flash", "gemini 1.5 pro": "gemini-1.5-pro",
@@ -1070,6 +1091,10 @@ func agNormalizePublishedModel(raw string, labels map[string]string) string {
 		return v
 	}
 	if v := agFlashEffortVariant(lower); v != "" {
+		// A variant can be a logged route of its own: 3.5 Flash "low" is the medium effort.
+		if m, ok := agModelTable[v]; ok {
+			return m
+		}
 		return v
 	}
 	base := lower
@@ -1569,7 +1594,8 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 			id = g.usage.modelID
 		}
 		model := agNormalizePublishedModel(g.model, labels)
-		if id == 0 || model == "" {
+		// A placeholder is not a name to compare.
+		if id == 0 || model == "" || agResolution(model) == 1 {
 			continue
 		}
 		if previous, ok := compactionModels[id]; ok && previous != model {
@@ -1844,6 +1870,7 @@ func readAntigravityUsage(ctx context.Context, paths []string, a HistoryAccess, 
 			continue
 		}
 		counts := agCounts(e)
+		e.model = agReportedModel(e.model)
 		if at.After(r.ObservedAt) {
 			r.ObservedAt = at
 		}
