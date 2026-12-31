@@ -201,7 +201,7 @@ import WebKit
         controls.bundle = bundle
         controls.surface = deck
         controls.presentation = appearance
-        metal.drawKeyPrint = { [weak controls] box, ctx in controls?.drawMovingPrint(box, ctx) }
+        metal.drawKeyPrint = { [weak controls] box, ctx in controls?.drawUsagePrint(box, ctx) }
         metal.onKeyPrintMoved = { [weak controls] moving in controls?.setMovingPrint(moving) }
         controls.onPrintChanged = { [weak metal] in metal?.invalidateKeyPrint() }
         metal.increaseContrast = appearance.teContrast
@@ -352,7 +352,7 @@ private final class RangePreviewMark: NSView {
             guard printed != oldValue else { return }
             needsDisplay = true
             if printed?.first(where: { $0.partId == TEKeyTravel.pilot }) !=
-                oldValue?.first(where: { $0.partId == TEKeyTravel.pilot }) { onPrintChanged?() }
+                oldValue?.first(where: { $0.partId == TEKeyTravel.pilot }) { invalidateUsagePrint() }
         }
     }
     /// Without a print from the page, only the keys whose word depends on no account and no reading carry one.
@@ -370,11 +370,17 @@ private final class RangePreviewMark: NSView {
     var presentation: CockpitAppearance? {
         didSet {
             if presentation != oldValue { needsDisplay = true }
-            if presentation?.theme != oldValue?.theme || presentation?.locale != oldValue?.locale { onPrintChanged?() }
+            if presentation?.theme != oldValue?.theme || presentation?.locale != oldValue?.locale { invalidateUsagePrint() }
         }
     }
     var onPrintChanged: (() -> Void)?
+    private var usagePrint: CGImage?
     private var movingPrint = false
+
+    private func invalidateUsagePrint() {
+        usagePrint = nil
+        onPrintChanged?()
+    }
 
     func setMovingPrint(_ moving: Bool) {
         guard moving != movingPrint, let r = surface?.parts.first(where: { $0.id == TEKeyTravel.pilot })?.rect else { return }
@@ -383,10 +389,33 @@ private final class RangePreviewMark: NSView {
         displayIfNeeded()
     }
 
-    func drawMovingPrint(_ box: CGRect, _ ctx: CGContext) {
+    /// Both the resting layer and the Metal upload blit the same Core Text pixels.
+    /// A change of backing scale needs a fresh raster, never a stretched legend.
+    func drawUsagePrint(_ box: CGRect, _ ctx: CGContext) {
         guard let presentation, let legend = legends.first(where: { $0.partId == TEKeyTravel.pilot }) else { return }
-        preparePrint(ctx)
-        key(ctx, legend, box, english: presentation.locale == .en, dark: presentation.theme == .night)
+        let device = ctx.convertToDeviceSpace(box)
+        let width = Int(device.width.rounded()), height = Int(device.height.rounded())
+        guard width > 0, height > 0 else { return }
+        if usagePrint?.width != width || usagePrint?.height != height {
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                         bytesPerRow: width * 4, space: space,
+                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+            bitmap.clear(CGRect(x: 0, y: 0, width: width, height: height))
+            bitmap.translateBy(x: 0, y: CGFloat(height))
+            bitmap.scaleBy(x: CGFloat(width) / box.width, y: -CGFloat(height) / box.height)
+            preparePrint(bitmap)
+            key(bitmap, legend, CGRect(origin: .zero, size: box.size),
+                english: presentation.locale == .en, dark: presentation.theme == .night)
+            usagePrint = bitmap.makeImage()
+        }
+        guard let usagePrint else { return }
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.interpolationQuality = .none
+        ctx.translateBy(x: box.minX, y: box.maxY)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.draw(usagePrint, in: CGRect(origin: .zero, size: box.size))
     }
     private lazy var rangePreview: NSView = {
         let mark = RangePreviewMark()
@@ -534,10 +563,11 @@ private final class RangePreviewMark: NSView {
         defer { ctx.restoreGState() }
         preparePrint(ctx)
         for part in surface.parts {
-            if movingPrint && part.id == TEKeyTravel.pilot { continue }
             let r = part.rect
             let box = CGRect(x: r.x, y: r.y, width: r.w, height: r.h)
-            if part.id == "wordmark" {
+            if part.id == TEKeyTravel.pilot {
+                if !movingPrint { drawUsagePrint(box, ctx) }
+            } else if part.id == "wordmark" {
                 DeckLine("ModelPlan", P.brandSize, P.medium, dark ? B.brand : S.brand, P.brandTracking)
                     .draw(ctx, box.minX, P.brandBaseline)
             } else if part.kind == .slider {

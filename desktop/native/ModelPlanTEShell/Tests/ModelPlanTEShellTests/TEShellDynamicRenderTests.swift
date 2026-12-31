@@ -44,6 +44,46 @@ final class TEShellDynamicRenderTests: XCTestCase {
     }
   }
 
+  func testUsagePrintStaysNativeWhenTheSceneHasNoMatchingCap() throws {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device on this runner") }
+    let renderer = try TEShellRenderer(device: device)
+    let layout = try deck()
+    let scene = try TEShellScene.bundled("silver")
+    let animator = TEShellAnimator(clock: TEManualClock())
+    animator.reduceMotion = true
+    animator.setControls(pressed: [TEKeyTravel.pilot: .light], knobAngle: nil, leverPosition: nil, focus: nil)
+    let frame = try XCTUnwrap(animator.nextFrame())
+    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm,
+        width: scene.pixels[0], height: scene.pixels[1], mipmapped: false)
+    descriptor.usage = .renderTarget
+    let pass = MTLRenderPassDescriptor()
+    pass.colorAttachments[0].texture = try XCTUnwrap(device.makeTexture(descriptor: descriptor))
+    func takesPrint(_ scene: TEShellScene) throws -> Bool {
+      let command = try XCTUnwrap(renderer.queue.makeCommandBuffer())
+      let moving = try renderer.encode(scene, dpr: scene.dpr, into: pass, commandBuffer: command,
+                                       frame: frame, layout: layout, lamp: .rest, compact: nil)
+      command.commit()
+      command.waitUntilCompleted()
+      XCTAssertNil(command.error)
+      return moving
+    }
+    XCTAssertFalse(try takesPrint(scene), "no print supplied")
+    renderer.printKey = { box, context in context.fill(box) }
+    renderer.invalidatePrint()
+    XCTAssertTrue(try takesPrint(scene))
+    var uniforms = scene.uniforms
+    let key = try XCTUnwrap(layout.parts.first { $0.id == TEKeyTravel.pilot }).rect
+    var boxes = try XCTUnwrap(uniforms["uB"])
+    let index = try XCTUnwrap(stride(from: 0, to: boxes.count, by: 4).first {
+      boxes[$0] == key.x && boxes[$0 + 1] == key.y
+    })
+    boxes[index] += 1
+    uniforms["uB"] = boxes
+    let unmatched = TEShellScene(theme: scene.theme, source: scene.source, browser: scene.browser, size: scene.size,
+                                 pixels: scene.pixels, dpr: scene.dpr, uniforms: uniforms, params: scene.params)
+    XCTAssertFalse(try takesPrint(unmatched), "a cached tile from a previous frame cannot take the print")
+  }
+
   func testUsageSeamMatchesRestAtTheStartOfTravel() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device on this runner") }
     let renderer = try TEShellRenderer(device: device)

@@ -279,13 +279,17 @@ public final class TEShellView: MTKView, MTKViewDelegate {
       return
     }
     let dpr = Double(drawableSize.width) / scene.canvasPoints.width
-    do { try renderer.encode(scene, dpr: dpr, into: pass, commandBuffer: cb, frame: frameState, layout: surface, lamp: light.drawn) }
+    let moving: Bool
+    do {
+      moving = try renderer.encode(scene, dpr: dpr, into: pass, commandBuffer: cb,
+                                   frame: frameState, layout: surface, lamp: light.drawn, compact: nil)
+    }
     catch { assertionFailure(String(describing: error)); return }
     drawCount += 1
     scheduleRetry(after: nil)
     let number = redraw.submitted()
     let angle = frameState.knobAngle ?? 0
-    let keyDepth = frameState.pressDepth[TEKeyTravel.pilot] ?? 0
+    let keyDepth = moving ? (frameState.pressDepth[TEKeyTravel.pilot] ?? 0) : 0
     drawable.addPresentedHandler { [weak self] shown in
       let time = shown.presentedTime
       guard time > 0 else {
@@ -300,7 +304,6 @@ public final class TEShellView: MTKView, MTKViewDelegate {
         self.presentation = (time, angle, keyDepth)
       }
     }
-    let moving = keyDepth > 0
     if moving != movingPrint, let onKeyPrintMoved, let metalLayer = layer as? CAMetalLayer {
       // Commit the change of ownership in the same transaction as the drawable.
       metalLayer.presentsWithTransaction = true

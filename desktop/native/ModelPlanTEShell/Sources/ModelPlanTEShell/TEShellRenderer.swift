@@ -84,11 +84,12 @@ public final class TEShellRenderer {
   public func encode(_ scene: TEShellScene, dpr: Double, into pass: MTLRenderPassDescriptor, commandBuffer: MTLCommandBuffer,
                      frame: TEShellAnimator.Frame = .rest, layout: TELayout.Surface? = nil,
                      lamp: TEDeckLight.Lamp = .rest) throws {
-    try encode(scene, dpr: dpr, into: pass, commandBuffer: commandBuffer, frame: frame, layout: layout, lamp: lamp, compact: nil)
+    _ = try encode(scene, dpr: dpr, into: pass, commandBuffer: commandBuffer, frame: frame, layout: layout, lamp: lamp, compact: nil)
   }
 
-  private func encode(_ scene: TEShellScene, dpr: Double, into pass: MTLRenderPassDescriptor, commandBuffer: MTLCommandBuffer,
-                      frame: TEShellAnimator.Frame, layout: TELayout.Surface?, lamp: TEDeckLight.Lamp, compact: [Float]?) throws {
+  /// Only a pass that encoded the moving cap can take the print from AppKit.
+  func encode(_ scene: TEShellScene, dpr: Double, into pass: MTLRenderPassDescriptor, commandBuffer: MTLCommandBuffer,
+              frame: TEShellAnimator.Frame, layout: TELayout.Surface?, lamp: TEDeckLight.Lamp, compact: [Float]?) throws -> Bool {
     pass.colorAttachments[0].loadAction = .clear
     pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
     pass.colorAttachments[0].storeAction = .store
@@ -129,6 +130,7 @@ public final class TEShellRenderer {
     }
     enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
     enc.endEncoding()
+    return travel.x >= 0 && printTexture != nil
   }
 
   private struct KeyTile {
@@ -147,7 +149,7 @@ public final class TEShellRenderer {
     let area = rect.insetBy(dx: -7, dy: -7)
     let width = Int((area.width * dpr).rounded()), height = Int((area.height * dpr).rounded())
     var bounds = SIMD4(Float(area.minX), Float(area.minY), Float(width) / Float(dpr), Float(height) / Float(dpr))
-    if tile?.rect != rect || tile?.dpr != dpr { printTexture = nil }
+    if tile?.rect != rect || tile?.dpr != dpr || tile?.theme != theme { printTexture = nil }
     if printTexture == nil, let printKey {
       let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: width, height: height, mipmapped: false)
       guard let ink = device.makeTexture(descriptor: descriptor),
@@ -206,7 +208,7 @@ public final class TEShellRenderer {
           let cb = queue.makeCommandBuffer() else { throw TEShellError.encode("resources") }
     let pass = MTLRenderPassDescriptor()
     pass.colorAttachments[0].texture = tex
-    try encode(scene, dpr: r, into: pass, commandBuffer: cb, frame: frame, layout: layout, lamp: lamp, compact: compact)
+    _ = try encode(scene, dpr: r, into: pass, commandBuffer: cb, frame: frame, layout: layout, lamp: lamp, compact: compact)
     guard let blit = cb.makeBlitCommandEncoder() else { throw TEShellError.encode("blit") }
     blit.copy(from: tex, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
               sourceSize: MTLSize(width: w, height: h, depth: 1), to: out, destinationOffset: 0,

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 import Foundation
 import ModelPlanShellInterface
+import ModelPlanTEShellVisuals
+
+public typealias TEKeyTravel = ModelPlanTEShellVisuals.TEKeyTravel
 
 /// Samples the native shell's animation state at the renderer's clock.
 public final class TEShellAnimator {

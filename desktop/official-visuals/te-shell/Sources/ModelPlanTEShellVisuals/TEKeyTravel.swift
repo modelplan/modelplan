@@ -1,15 +1,16 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-ModelPlan-Visuals-1.0
+// Copyright (c) 2026 ModelPlan. All rights reserved.
 import Foundation
 
 /// #4342. The Deck's first physical key. Heights are in plate points, positive above the plate.
 public enum TEKeyTravel {
   public static let pilot = "key-page-usage"
   static let wellDepth = 3.0
-  static let restHeight = 2.5
-  static let travel = 3.5
+  public static let restHeight = 2.5
+  public static let travel = 3.5
   static let eye = 400.0 * 76 / 15
-  static let downMs = 58.0
-  static let upMs = 45.382233107646684
+  public static let downMs = 58.0
+  public static let upMs = 45.382233107646684
 
   // Unit step of the 12 Hz, 0.72 damped spring, sampled at 240 Hz up to the first
   // crossing of the upper stop. The stop takes the remaining velocity.
@@ -18,7 +19,7 @@ public enum TEKeyTravel {
     0.3247183, 0.2219364, 0.1390807, 0.0754244, 0.0289932
   ]
 
-  static func remaining(_ elapsedMs: Double) -> Double {
+  public static func remaining(_ elapsedMs: Double) -> Double {
     guard elapsedMs < upMs else { return 0 }
     let step = max(0, elapsedMs) * 0.24
     let i = Int(step)
@@ -28,10 +29,10 @@ public enum TEKeyTravel {
     return rebound[i] + (rebound[i + 1] - rebound[i]) * (step - Double(i))
   }
 
-  struct Pose {
-    let scale: Float
-    let cast: Float
-    let wall: Float
+  public struct Pose {
+    public let scale: Float
+    public let cast: Float
+    public let wall: Float
   }
 
   // Tabulate the perspective and both shadow weights once. The same height
@@ -43,7 +44,7 @@ public enum TEKeyTravel {
                 wall: Float(max(0, -height / (travel - restHeight))))
   }
 
-  static func pose(_ depth: Double) -> Pose {
+  public static func pose(_ depth: Double) -> Pose {
     let step = min(1, max(0, depth)) * 140
     let i = Int(step)
     guard i < poses.count - 1 else { return poses[i] }

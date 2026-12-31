@@ -2,7 +2,7 @@
 import AppKit
 @testable import ModelPlanCockpitWeb
 import ModelPlanEngineClient
-import ModelPlanTEShell
+@testable import ModelPlanTEShell
 import ModelPlanWire
 import WebKit
 import XCTest
@@ -1248,6 +1248,82 @@ extension NativeDeckMountTests {
         clock.advance(1200)
         XCTAssertTrue(fresh.isBreathing)
         XCTAssertEqual(try XCTUnwrap(fresh.nextFrame()).modelsLower, 0.55, accuracy: 1e-9)
+    }
+
+    func testUsageWordAndIconStayOnTheSamePixelsThroughThePrintHandover() throws {
+        _ = NSApplication.shared
+        XCTAssertTrue(StaticDockPreviewHost.hasTEFont)
+        let ink = try TEShellRenderer()
+        let bare = try TEShellRenderer(device: ink.device)
+        let id = TEKeyTravel.pilot
+        for english in [true, false] {
+            for dark in [false, true] {
+                let deck = try NativeDeckMount(appearance: .init(theme: dark ? .night : .day,
+                    locale: english ? .en : .zhCN, profile: .full, skin: dark ? .teBlack : .teSilver))
+                deck.controls.frame = deck.surfaceBounds
+                deck.controls.legends = [.init(partId: id, text: english ? "Usage" : "用量", icon: "usage")]
+                let rect = try XCTUnwrap(deck.surface.parts.first { $0.id == id }).rect
+                let scene = deck.metal.scene
+                let origin = try XCTUnwrap(scene.uniforms["uOrigin"])
+                ink.printKey = try XCTUnwrap(deck.metal.drawKeyPrint)
+                ink.invalidatePrint()
+                for scale in [1, 2] {
+                    let width = Int(rect.w) * scale, height = Int(rect.h) * scale
+                    let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+                    let ctx = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                        bytesPerRow: width * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                    ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
+                    ctx.translateBy(x: 0, y: CGFloat(height))
+                    ctx.scaleBy(x: CGFloat(scale), y: -CGFloat(scale))
+                    ctx.translateBy(x: -rect.x, y: -rect.y)
+                    NSGraphicsContext.saveGraphicsState()
+                    NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+                    deck.controls.draw(deck.controls.bounds)
+                    NSGraphicsContext.restoreGraphicsState()
+                    let pixels = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
+                    let left = Int(origin[0] + rect.x) * scale, top = Int(origin[1] + rect.y) * scale
+                    // The gap between the icon and word is clear in both languages.
+                    let split = (english ? 24 : 34) * scale
+                    func centre(_ columns: Range<Int>, weight: (Int, Int) -> Double) -> CGPoint {
+                        var sum = 0.0, xSum = 0.0, ySum = 0.0
+                        for y in 0..<height {
+                            for x in columns {
+                                let w = weight(x, y)
+                                sum += w
+                                xSum += w * Double(x)
+                                ySum += w * Double(y)
+                            }
+                        }
+                        XCTAssertGreaterThan(sum, 0, "missing Usage ink")
+                        return CGPoint(x: xSum / sum, y: ySum / sum)
+                    }
+                    let clock = TEManualClock()
+                    let animator = TEShellAnimator(clock: clock)
+                    func press(_ down: Bool) {
+                        animator.setControls(pressed: down ? [id: .light] : [:], knobAngle: nil, leverPosition: nil, focus: nil)
+                    }
+                    press(true)
+                    for ms in [29.0, 29.0, 25.0] {
+                        if ms == 25 { press(false) }
+                        clock.advance(ms)
+                        let frame = try XCTUnwrap(animator.nextFrame())
+                        let moving = try ink.render(scene, dpr: Double(scale), frame: frame, layout: deck.surface)
+                        let background = try bare.render(scene, dpr: Double(scale), frame: frame, layout: deck.surface)
+                        for columns in [0..<split, split..<width] {
+                            let rest = centre(columns) { x, y in Double(pixels[(y * width + x) * 4 + 3]) }
+                            let travel = centre(columns) { x, y in
+                                let a = moving.pixel(left + x, top + y)
+                                let b = background.pixel(left + x, top + y)
+                                return Double(abs(Int(a.g) - Int(b.g)))
+                            }
+                            let label = "\(scene.theme) \(english ? "en" : "zh") \(scale)x at \(clock.nowMs) ms"
+                            XCTAssertEqual(travel.x, rest.x, accuracy: 0.2, label)
+                            XCTAssertEqual(travel.y, rest.y, accuracy: 0.2, label)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     func testPageKeyInkClearsTheLampInBothLanguagesAndFinishes() throws {
