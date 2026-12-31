@@ -139,7 +139,7 @@ private actor GateProbe {
         app.makeFirstRunSurface = { _ in page }
         app.firstRunConsentGate = gate?.gate
         if let recoveryNotices { app.presentSettingsRecoveryNotice = recoveryNotices }
-        addTeardownBlock { @MainActor in
+        tearDownOnMain {
             app.settingsHost.suspend()
             app.settingsHost.closeFirstRun()
             await gate?.letGo()
@@ -148,6 +148,28 @@ private actor GateProbe {
         if prepares { await app.prepare() }
         return Launch(app: app, engine: try XCTUnwrap(holder.engine), page: page, settings: settings, profile: profile)
     }
+    /// Keep the real status item in setup for the duration of the tooltip capture.
+    func withSetupTooltip(_ capture: @MainActor (NSStatusBarButton) async throws -> Void) async throws {
+        let gate = GateProbe()
+        await gate.hold()
+        let app = try await make(gate: gate, locale: "zh-CN").app
+        app.installStatusItem()
+        defer { app.removeStatusItem() }
+        let setup = Task { await app.beginSetupAtLaunch() }
+        do {
+            try await wait { app.setupActive }
+            let button = try XCTUnwrap(app.statusButtonForTesting)
+            XCTAssertEqual(button.toolTip, "还没设置完 · 点按回到首次设置")
+            try await capture(button)
+        } catch {
+            await gate.letGo()
+            await setup.value
+            throw error
+        }
+        await gate.letGo()
+        await setup.value
+    }
+
     private func startLifecycle(_ app: EngineDockMenuApplication, local: NotificationCenter = NotificationCenter(),
                                 displayIDs: @escaping @MainActor () -> Set<UInt32> = { [1] }, preparing: Bool = false) {
         app.startLifecycle(workspace: NotificationCenter(), local: local, lockEvents: NotificationCenter(),
@@ -214,6 +236,8 @@ private actor GateProbe {
         startLifecycle(next.app); await next.engine.release()
         try await wait { !next.app.lifecyclePaused && self.widgetIsPainted(next.app) }
         try await Task.sleep(for: .milliseconds(200))
+        // The menu is written after the widget paints; a busy Mac does this late (#4477).
+        try await wait(seconds: 10) { next.app.liveStatusMenu?.items.contains { $0.title == "Open Deck" } == true }
         XCTAssertEqual(next.page.shows, 0, "a second launch shows no invitation")
         let secondCalls = await secondGate.calls
         XCTAssertTrue(secondCalls.isEmpty, "a profile that has seen it keeps its permission store untouched")
@@ -393,6 +417,10 @@ private actor GateProbe {
         XCTAssertTrue(app.pendingFirstWidget)
         XCTAssertEqual(app.spotlight.shownCount, 0)
         try await launch.engine.deliverRows(try rows())
+        try await wait { app.hasReadings }
+        XCTAssertTrue(app.pendingFirstWidget)
+        XCTAssertEqual(app.spotlight.shownCount, 0)
+        launch.page.onClosed?()
         try await wait { !app.pendingFirstWidget }
     }
 

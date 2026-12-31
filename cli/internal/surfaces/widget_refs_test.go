@@ -392,6 +392,11 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 		"card-current": {card("the name, plan, reset and bar", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
 			return fresh(r) && c.Plan != (rows.Text{}) && len(c.Windows) > 0 && c.Windows[0].Detail != (rows.Text{}) && c.Windows[0].Bar != nil
 		})},
+		"card-cannot-tell": {fact("a fresh quota card without a forecast", func(s scene) bool {
+			return len(s.Forecasts) == 0 && slices.ContainsFunc(s.Surfaces.Widget.Rows, func(r wire.SurfaceRow) bool {
+				return fresh(r) && r.Card != nil && r.Card.Name == r.Name && len(r.Card.Windows) > 0
+			})
+		})},
 		"card-all-windows": {card("three windows in order", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
 			return len(c.Windows) == 3 && c.Windows[0].Name.EN == "Week" && c.Windows[1].Name.EN == "5h" && c.Windows[2].Name.EN == "Month" && !slices.ContainsFunc(c.Windows, func(w wire.SurfaceWindow) bool {
 				return w.Bar == nil || w.Value == (rows.Text{}) || w.Detail == (rows.Text{})

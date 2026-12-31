@@ -93,6 +93,33 @@ export function fitMomentTitle(c: TE) {
   }
 }
 
+/** #4311: a cut name's box ends at its drawn "…", so no gap is left before "›". The name stays whole in the element; only
+ *  its box shrinks. A browser sets the "…" after as much of the whole name as fits beside it, so that is what is measured:
+ *  a shortened copy of the name measures differently (WebKit). */
+function hugName(name: HTMLElement) {
+  if (!cut(name)) return;
+  const width = (node: Element) => parseFloat(getComputedStyle(node).width);
+  const probe = name.cloneNode(true) as HTMLElement;
+  Object.assign(probe.style, { position: 'absolute', visibility: 'hidden', maxWidth: 'none', width: 'auto' });
+  name.parentElement!.append(probe);
+  const text = probe.firstChild!, whole = text.textContent!, letters = Array.from(whole), prefix = document.createRange();
+  // A range is read as drawn and a computed width as laid out: a scaled Deck puts a factor between them.
+  const scale = probe.getBoundingClientRect().width / width(probe);
+  text.textContent = '…';
+  const ellipsis = width(probe), room = width(name);
+  text.textContent = whole;
+  let drawn = room;
+  do {
+    letters.pop();
+    prefix.setStart(text, 0);
+    prefix.setEnd(text, letters.join('').length);
+    drawn = prefix.getBoundingClientRect().width / scale + ellipsis;
+  } while (letters.length > 1 && drawn > room);
+  // A quarter of a pixel more, so that rounding does not take another letter from it.
+  name.style.maxWidth = `${Math.min(room, drawn + .25)}px`;
+  probe.remove();
+}
+
 /** #4237: a line at a chosen moment with a fact says who it is about and until when; every other part gives way first, in
  *  this order: the word "Preview", the tight wording, the plate's day, the plate with its separator, the subscription's
  *  name (never below three letters and "…"), then a model's name. A peak's hours go only when all of that is not enough. */
@@ -126,7 +153,9 @@ function fitMoment(heading: HTMLElement, state: HTMLElement, name: HTMLElement |
       () => { preview.style.display = 'none'; separator.hidden = true; },
       () => {
         // One point more than measured, for the same reason.
-        if (name) name.style.maxWidth = `${Math.max(floor, name.offsetWidth - (heading.scrollWidth - heading.clientWidth) - 1)}px`;
+        if (!name) return;
+        name.style.maxWidth = `${Math.max(floor, name.offsetWidth - (heading.scrollWidth - heading.clientWidth) - 1)}px`;
+        hugName(name);
       },
       () => {
         const model = state.dataset.model;
@@ -166,24 +195,27 @@ export function fitQuotaConclusion(c: TE) {
     // #3192: what a forecast assumes opens its line and goes with the window name when the line overflows.
     const pace = heading.querySelector<HTMLElement>('[data-role=pace-lead]');
     if (pace) pace.hidden = false;
+    const cut = () => heading.scrollWidth > heading.clientWidth || !!name && name.scrollWidth > name.clientWidth;
     if (detail) {
-      const cut = () => heading.scrollWidth > heading.clientWidth || !!name && name.scrollWidth > name.clientWidth;
       detail.textContent = detail.title;
       if (cut()) {
         if (pace) pace.hidden = true;
         detail.textContent = detail.dataset.compact!;
         if (detail.dataset.tight && cut()) detail.textContent = detail.dataset.tight;
         // #2919: beside the plate and the arrows the subscription's name keeps its room: "(page 2)" goes first, then "reset".
-        // The plate and "Back to now" already say this is a preview, so the word "Preview" goes last.
         if (previewWord && detail.hasAttribute('data-announced')) {
           for (const shorter of [detail.dataset.unpaged!, detail.dataset.brief!]) if (cut()) detail.textContent = shorter;
-          if (cut()) previewWord.hidden = true;
         }
       }
     }
+    // #4311: at a chosen moment "Preview" goes before the name is cut: the plate and "Back to now" already say it.
+    if (previewWord && cut()) previewWord.hidden = true;
     const excess = heading.scrollWidth - heading.clientWidth;
     // One point more than measured: both widths are whole numbers, the text is not.
-    if (name && excess > 0) name.style.maxWidth = `${Math.max(0, name.offsetWidth - excess - 1)}px`;
+    if (name && excess > 0) {
+      name.style.maxWidth = `${Math.max(0, name.offsetWidth - excess - 1)}px`;
+      hugName(name);
+    }
   }
   if (!more) return;
   more.style.display = '';
