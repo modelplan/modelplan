@@ -70,6 +70,38 @@ final class TEShellRedrawTests: XCTestCase {
     XCTAssertTrue(redraw.cameOnScreen())
   }
 
+  /// #4096: the debt starts with the state change, not with the pass.
+  func testANewStateIsOwedAndRetriedWhenItsPassNeverComes() {
+    var redraw = TEShellRedraw()
+    XCTAssertNil(redraw.passAsked(.visible), "no retry while nothing is owed")
+    redraw.stateChanged()
+    XCTAssertTrue(redraw.isOwed)
+    XCTAssertEqual(redraw.passAsked(.visible), TEShellRedraw.lostPassDelay)
+    XCTAssertEqual(redraw.passAsked(.covered), TEShellRedraw.lostPassDelay)
+    XCTAssertTrue(redraw.cameOnScreen(), "still owed when the retry was lost too")
+    _ = redraw.submitted()
+    XCTAssertFalse(redraw.isOwed)
+    XCTAssertNil(redraw.passAsked(.visible), "no retry once a picture was handed over")
+  }
+
+  func testAStateChangedOffScreenGetsNoRetryAndIsDrawnWhenTheWindowOpens() {
+    var redraw = TEShellRedraw()
+    redraw.stateChanged()
+    XCTAssertNil(redraw.passAsked(.offScreen))
+    XCTAssertTrue(redraw.cameOnScreen())
+    XCTAssertNotNil(redraw.passAsked(.visible))
+  }
+
+  /// The picture of the state before is dropped while the pass of the new one is awaited: that pass and its retry settle it.
+  func testADroppedPictureOfTheStateBeforeLeavesTheNewOneOwed() {
+    var redraw = TEShellRedraw()
+    let before = redraw.submitted()
+    redraw.stateChanged()
+    XCTAssertNil(redraw.dropped(before, .visible))
+    XCTAssertTrue(redraw.isOwed)
+    XCTAssertNotNil(redraw.passAsked(.visible))
+  }
+
   /// Draws and drops visible pictures until no further try is asked for.
   private func useUpDropTries(_ redraw: inout TEShellRedraw) {
     redraw.stateChanged()
@@ -128,6 +160,33 @@ import MetalKit
     XCTAssertEqual(view.retryCount, 0, "not in the same turn")
     spin(0.3)
     XCTAssertGreaterThanOrEqual(view.retryCount, 1)
+  }
+
+  /// #4096: a view outside a window gets no display pass, which stands in for a lost one.
+  func testAStateWhosePassNeverComesIsAskedForOnceMore() throws {
+    let view = try shell()
+    view.visibilityOverride = .visible
+    spin(0.3)
+    XCTAssertEqual(view.retryCount, 0, "no timer while nothing is owed")
+    view.increaseContrast.toggle()
+    XCTAssertTrue(view.redraw.isOwed)
+    XCTAssertEqual(view.retryCount, 0, "not in the same turn")
+    spin(0.6)
+    XCTAssertEqual(view.retryCount, 1, "one retry, not a loop")
+    XCTAssertTrue(view.redraw.isOwed, "still owed: no picture was handed over")
+  }
+
+  /// The pass asked for when the window comes back can be lost too.
+  func testALostPassAfterReopeningIsAskedForOnceMore() throws {
+    let view = try shell()
+    view.visibilityOverride = .offScreen
+    view.increaseContrast.toggle()
+    spin(0.3)
+    XCTAssertEqual(view.retryCount, 0)
+    view.visibilityOverride = .visible
+    view.viewDidUnhide()
+    spin(0.6)
+    XCTAssertEqual(view.retryCount, 1)
   }
 
   func testAWindowClosedDuringARetryIsLeftAloneUntilItReopens() throws {
