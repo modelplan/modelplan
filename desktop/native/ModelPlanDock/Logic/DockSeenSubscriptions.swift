@@ -132,13 +132,14 @@ public final class DockSeenSubscriptionsStore: @unchecked Sendable {
         if saved { save() }
         if changed { onChange?() }
     }
-    /// #3820: the saved date of a subscription's last successful read. Nothing before the scope is known.
-    public func lastRead(_ key: String) -> Date? { adopted ? lastReads[key] : nil }
-    /// #3820: replaces the dates with those of the subscriptions still delivered, so a removed one loses its date; saves
-    /// only on a change. Before the scope is known the saved dates stay as they are.
+    /// #3820: the saved dates of the last successful reads, by member key. Nothing before the scope is known.
+    public var savedReads: [String: Date] { adopted ? lastReads : [:] }
+    /// #3820: replaces the saved dates, so a date the caller leaves out is gone; over the bound the newest ones stay.
+    /// Saves only on a change. Before the scope is known the saved dates stay as they are.
     public func keepLastReads(_ next: [String: Date]) {
         guard adopted else { return }
-        let valid = next.filter { DockSeenSubscriptions.isValidKey($0.key) }.sorted { $0.key < $1.key }
+        let valid = next.filter { DockSeenSubscriptions.isValidKey($0.key) }
+            .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
         let kept = Dictionary(uniqueKeysWithValues: valid.prefix(DockSeenSubscriptions.maxIDs).map { ($0.key, $0.value) })
         guard kept != lastReads else { return }
         lastReads = kept

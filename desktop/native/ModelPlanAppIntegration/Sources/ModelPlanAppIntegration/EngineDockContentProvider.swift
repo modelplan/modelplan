@@ -222,6 +222,8 @@ public enum EngineDeadlineFacts {
     // subscriptions read on this Mac; without that record (previews, tests) only for as long as the app runs.
     private let unsavedReadDates = DockSeenSubscriptionsStore()
     private var readDates: DockSeenSubscriptionsStore { seenSubscriptions ?? unsavedReadDates }
+    /// The tool that last listed each subscription, in memory only: it is what shows that a subscription is gone.
+    private var readDateTools: [String: String] = [:]
     nonisolated static func reserveRose(_ readings: [(count: Int, at: Date)], confirmedAt: Date) -> Bool {
         guard let baseline = readings.last(where: { $0.at < confirmedAt }),
               let latest = readings.last(where: { $0.at >= confirmedAt }) else { return false }
@@ -313,12 +315,43 @@ public enum EngineDeadlineFacts {
         guard source.dockContent.status == .cleared else { return }
         // The saved dates go with their record (Forget, privacy clear); a quit or a lost engine clears the views only.
         unsavedReadDates.clear()
+        readDateTools = [:]
         liveMenus.scrubAll()
     }
     public let source: EngineDockMenuProvider
     /// Legacy snapshots omit the Go verdict and keep the local dial's hold.
     private let windowMemories = DockWindowSelectionMemories()
     public init(source: EngineDockMenuProvider) { self.source = source }
+    /// #3820: the saved dates of the last successful reads, brought up to this pass from the rows of every surface. The
+    /// engine takes a subscription it cannot read off the widget (G3-38), and lists one without a reading without naming
+    /// it, so a subscription that is not named keeps its date. It loses it only when the rows show it is gone: its tool
+    /// names a subscription for every account it lists and not this one, or the tool's consent is withdrawn. A new date
+    /// comes from a row on the widget only.
+    private func lastReadDates(_ value: DockContentSnapshot, now: Date) -> [String: Date] {
+        var dates = readDates.savedReads.filter { $0.value <= now }
+        var tools = Set<String>()
+        for row in value.dockRows + value.menuRows + value.settingsRows where tools.insert(row.id).inserted {
+            let consented = row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired
+            let named = row.accounts.compactMap(\.subscriptionRef)
+            let allNamed = !named.isEmpty && named.count == row.accounts.count
+            for (ref, tool) in readDateTools where tool == row.id && (!consented || (allNamed && !named.contains(ref))) {
+                dates[ref] = nil
+            }
+            guard consented else { continue }
+            let failedRow = row.state == .failed || row.state == .needsAction
+            for account in row.accounts {
+                guard let ref = account.subscriptionRef else { continue }
+                readDateTools[ref] = row.id
+                let hasReading = account.valueState == .current || account.valueState == .retained
+                let failureCode = account.lastFailure?.code.rawValue
+                if row.surfaces.contains(.dock), hasReading || failedRow || (failureCode != nil && failureCode != "ok"),
+                   let observed = date(account.observedAt), observed <= now {
+                    dates[ref] = max(observed, dates[ref] ?? observed)
+                }
+            }
+        }
+        return dates
+    }
     public func makeContentAndDeadline(_ context: DockContentContext) -> EngineContentAndDeadline {
         project(context)
     }
@@ -356,7 +389,7 @@ public enum EngineDeadlineFacts {
         var passSignals:[DockSubscriptionSignal] = []
         var passNewsKeys:[String] = []
         var passSeen:[(key:String,durable:Bool)] = []
-        var successfulReads: [String: Date] = [:]
+        let successfulReads = lastReadDates(value, now: context.now)
         let wirePeaks=value.peaks
         for member in members {
             let row=member.row
@@ -382,15 +415,6 @@ public enum EngineDeadlineFacts {
             let failureCode = member.account.lastFailure?.code.rawValue
             let readFailed = row.state == .failed || row.state == .needsAction ||
                 (failureCode != nil && failureCode != "ok")
-            if member.isStable, member.subscriptionRef == member.id,
-               row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired {
-                // Carried until a newer successful read: a waiting or failed read may have no time of its own.
-                var latest = readDates.lastRead(member.id).flatMap { $0 <= context.now ? $0 : nil }
-                if hasReading || readFailed, let observed = date(member.account.observedAt), observed <= context.now {
-                    latest = max(observed, latest ?? observed)
-                }
-                successfulReads[member.id] = latest
-            }
             // A last successful date supplies card copy only. It cannot grant a widget slot.
             // D943: the engine's placeholder of a subscription that was read before on this Mac and needs the user now. The
             // engine decides that by the cause, for every tool; it keeps its ring and shows "?".

@@ -414,8 +414,8 @@ import ModelPlanWire
     }
 
     /// #3820: the card of a lost sign-in keeps the date of its last successful read while the subscription stays: through a
-    /// restart of the reading service, a waiting read, and a quit and reopen of the app. A removed subscription, withdrawn
-    /// consent and cleared data drop it. The app has the record of subscriptions read on this Mac, as the live one does.
+    /// restart of the reading service, reads that are waiting or that take it off the widget, and a quit and reopen of the
+    /// app. A removed subscription, withdrawn consent and cleared data drop it. The app has the record of subscriptions read on this Mac, as the live one does.
     func testTheLastReadDateOutlivesRestartsAndWaitingReads() async throws {
         let id = "card-failed-must-act-no-reading"
         let unchanged: (inout [String: Any], inout [String: Any]) -> Void = { _, _ in }
@@ -461,6 +461,48 @@ import ModelPlanWire
             try await deliver(edited(first.rows, sequence: sequence, unobserved), to: first.app)
             XCTAssertEqual(cardDate(first.app), read, "kept across a waiting read")
 
+            // The engine takes a subscription it cannot read off the widget (G3-38): a waiting read, a failed one, a
+            // profile without a reading, which names no subscription, and a tool that lists no account at all.
+            let offWidget: (inout [String: Any], inout [String: Any]) -> Void = { row, account in
+                waiting(&row, &account)
+                row["surfaces"] = ["menu", "settings"]
+            }
+            let failedOffWidget: (inout [String: Any], inout [String: Any]) -> Void = { row, account in
+                offWidget(&row, &account)
+                row["state"] = "failed"
+                row["reason"] = ["code": "network", "text": ["en": "Network error", "zh": "网络错误"]] as [String: Any]
+            }
+            let unnamedOffWidget: (inout [String: Any], inout [String: Any]) -> Void = { row, account in
+                offWidget(&row, &account)
+                account.removeValue(forKey: "subscriptionRef")
+            }
+            let noAccount: ([[String: Any]]) -> [[String: Any]] = { _ in [] }
+            let gaps: [(String, (inout [String: Any], inout [String: Any]) -> Void, (([[String: Any]]) -> [[String: Any]])?)] = [
+                ("a waiting read", offWidget, nil), ("a failed read", failedOffWidget, nil),
+                ("a profile without a reading", unnamedOffWidget, nil), ("a tool without accounts", offWidget, noAccount),
+            ]
+            for (what, gap, listing) in gaps {
+                sequence += 1
+                try await deliver(edited(first.rows, sequence: sequence, gap, listing: listing), to: first.app)
+                _ = cardDate(first.app)
+                sequence += 1
+                try await deliver(edited(first.rows, sequence: sequence, unobserved), to: first.app)
+                XCTAssertEqual(cardDate(first.app), read, "kept across \(what) off the widget")
+            }
+
+            // Another subscription beside one the tool cannot name: the dated one may be that one.
+            sequence += 1
+            try await deliver(edited(first.rows, sequence: sequence, unchanged, listing: { accounts in
+                var other = accounts[0], unnamed = accounts[0]
+                other["subscriptionRef"] = "0000000000000002"
+                unnamed.removeValue(forKey: "subscriptionRef")
+                return [other, unnamed]
+            }), to: first.app)
+            _ = cardDate(first.app)
+            sequence += 1
+            try await deliver(edited(first.rows, sequence: sequence, unobserved), to: first.app)
+            XCTAssertEqual(cardDate(first.app), read, "kept beside an account without a name")
+
             // The quit: the engine stops and the views are cleared. The saved date stays.
             await store.consume(.clearPrivateViews(.init(revision: 2, reason: .stopped, previous: context,
                                                          nextFloor: context.floor)))
@@ -492,7 +534,9 @@ import ModelPlanWire
             try await deliver(edited(first.rows, sequence: sequence, unchanged), to: reopened.app)
             XCTAssertEqual(cardDate(reopened.app), read)
             sequence += 1
-            try await deliver(edited(first.rows, sequence: sequence) { row, _ in row["consent"] = "denied" }, to: reopened.app)
+            // The engine lists no account for a tool without consent.
+            try await deliver(edited(first.rows, sequence: sequence, { row, _ in row["consent"] = "denied" },
+                                     listing: { _ in [] }), to: reopened.app)
             _ = cardDate(reopened.app)
             sequence += 1
             try await deliver(edited(first.rows, sequence: sequence, unobserved), to: reopened.app)
@@ -754,15 +798,16 @@ import ModelPlanWire
         try edited(rows, sequence: rows.sequence + 1) { _, account in account.removeValue(forKey: "observedAt") }
     }
 
-    /// The rows with the first tool row and its first account edited.
+    /// The rows with the first tool row and its first account edited; `listing` then replaces the accounts it lists.
     private func edited(_ rows: WireRowsSnapshot, sequence: UInt64,
-                        _ edit: (inout [String: Any], inout [String: Any]) -> Void) throws -> WireRowsSnapshot {
+                        _ edit: (inout [String: Any], inout [String: Any]) -> Void,
+                        listing: (([[String: Any]]) -> [[String: Any]])? = nil) throws -> WireRowsSnapshot {
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(rows)) as? [String: Any])
         var projection = try XCTUnwrap(root["projection"] as? [String: Any])
         var tools = try XCTUnwrap(projection["rows"] as? [[String: Any]])
         var accounts = try XCTUnwrap(tools[0]["accounts"] as? [[String: Any]])
         edit(&tools[0], &accounts[0])
-        tools[0]["accounts"] = accounts
+        tools[0]["accounts"] = listing?(accounts) ?? accounts
         projection["rows"] = tools
         root["projection"] = projection
         root["sequence"] = sequence
