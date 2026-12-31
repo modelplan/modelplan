@@ -1272,6 +1272,13 @@ extension G1SettingsJourneys {
                 if otherTier {
                     try await waitDOM("!!document.querySelector('[data-role=te-reminder-list]')")
                     XCTAssertEqual(mount.lastFrame?.previewTier, .xh)
+                    XCTAssertFalse(mount.input.knob.enabled)
+                    XCTAssertEqual(mount.input.knob.shown, .xhigh)
+                    let angle = mount.input.knob.params.knob.angle(of: .xhigh)
+                    XCTAssertEqual(mount.input.knob.needleAngle, angle, accuracy: 0.01)
+                    XCTAssertEqual(try XCTUnwrap(mount.metal.displayedKnobAngle), angle, accuracy: 0.01)
+                    XCTAssertEqual(mount.metal.frameState.lamps["tier-lamp-xh"]?.core, .white)
+                    try await waitDOM("document.querySelectorAll('[data-role=te-dot] svg.preview rect.on').length === 4")
                     images.append(try await image("deck-comparison-other-tier-alerts-open"))
                 }
                 try await press("key-alert")

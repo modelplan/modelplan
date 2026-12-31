@@ -921,6 +921,15 @@ extension NativeDeckInputTests {
                     clock.advance(1000)
                     deck.apply(changed(resting ? .h : .xh))
                     XCTAssertEqual(deck.input.knob.enabled, lock == nil, change)
+                    XCTAssertEqual(deck.input.knob.shown, resting ? .high : .xhigh, change)
+                    XCTAssertEqual(deck.input.knob.previewActive, !resting, change)
+                    if lock != nil {
+                        XCTAssertFalse(knob.accessibilityPerformIncrement(), change)
+                        XCTAssertFalse(knob.accessibilityPerformDecrement(), change)
+                        let lamps = deck.metal.frameState.lamps
+                        XCTAssertEqual(lamps["tier-lamp-h"]?.core, .orange, change)
+                        XCTAssertEqual(lamps["tier-lamp-xh"]?.core, resting ? nil : .white, change)
+                    }
                     XCTAssertEqual(events.filter { $0 == exit }, resting ? [exit] : [], change)
 
                     // The page answers the exit while still locked. A different tier stays in its frame.
@@ -928,6 +937,9 @@ extension NativeDeckInputTests {
                     deck.apply(changed(remaining))
                     clock.advance(4000)
                     XCTAssertEqual(deck.input.knob.poll(), [], change)
+                    XCTAssertEqual(deck.input.knob.shown, resting ? .high : .xhigh, change)
+                    let expected = deck.input.knob.params.knob.angle(of: resting ? .high : .xhigh)
+                    XCTAssertEqual(deck.input.knob.needleAngle, expected, accuracy: 0.01, change)
                     deck.apply(changed(remaining, open: false))
                     XCTAssertTrue(deck.input.knob.enabled, change)
                     XCTAssertEqual(deck.input.knob.previewActive, !resting, change)

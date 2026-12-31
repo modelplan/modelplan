@@ -423,8 +423,8 @@ private extension HardwareKnobStop {
         let sameView = previous?.context == frame.context && previous?.viewRevision == frame.viewRevision
         let sameSubject = sameView && previous?.currentLevel == current
             && previous?.recommendedTier == frame.recommendedTier && previous?.fallbackTier == frame.fallbackTier
-        let enabled = (lock == nil || lock?.allowedParts?.contains("knob") == true)
-            && !tourLocked.contains("knob") && !disabled.contains("knob") && offered.contains(real)
+        let available = !tourLocked.contains("knob") && !disabled.contains("knob") && offered.contains(real)
+        let enabled = available && (lock == nil || lock?.allowedParts?.contains("knob") == true)
         if sameView, let held, let previous {
             let old = previous.legends?.first { $0.partId == held.id }
             let new = frame.legends?.first { $0.partId == held.id }
@@ -446,7 +446,7 @@ private extension HardwareKnobStop {
            knob.holdingSpace || held?.part.kind == .knob {
             cancel(.formChanged, reason: .objectChanged)
         }
-        knob.reconcile(preview: preview)
+        knob.reconcile(preview: preview, showWhileLocked: available && frame.inputLock != nil)
         if let index = frame.sliderPosition, !lever.isDragging, lever.selected != index { lever.setSelected(index) }
         if let held, tourLocked.contains(held.id) || disabled.contains(held.id) { cancel(.controlDisabled) }
         for (id, view) in parts {

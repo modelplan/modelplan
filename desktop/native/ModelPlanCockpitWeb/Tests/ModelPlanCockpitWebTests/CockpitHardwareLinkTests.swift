@@ -77,7 +77,8 @@ import XCTest
        "sessionId": bridge.context.sessionID.uuidString, "storeEpoch": bridge.context.storeEpoch,
        "generation": String(bridge.context.generation), "viewRevision": String(bridge.viewRevision), "sequence": String(sequence)]
     }
-    func frameMessage(_ tier: HardwareTier, through: UInt64 = 0, focus: String? = nil) -> [String: Any] {
+    func frameMessage(_ tier: HardwareTier, through: UInt64 = 0, focus: String? = nil,
+                      preview: HardwareTier? = nil) -> [String: Any] {
       output += 1
       var frame: [String: Any] = [
         "context": bridge.hardwareView?.context ?? "", "viewRevision": Int(bridge.viewRevision),
@@ -86,6 +87,7 @@ import XCTest
         "currentTier": tier.rawValue, "a11ySummary": "Quota",
       ]
       if let focus { frame["focus"] = ["kind": "focusRequest", "partId": focus] }
+      if let preview { frame["previewTier"] = preview.rawValue }
       var message = header(sequence: output)
       message["type"] = "hardwareFrame"; message["through"] = String(through); message["frame"] = frame
       return message
@@ -95,7 +97,9 @@ import XCTest
       return link.receive(raw, source: source)
     }
     /// The page posts a frame. `tier` tells the pictures apart.
-    func frame(_ tier: HardwareTier, through: UInt64 = 0, focus: String? = nil) { post(frameMessage(tier, through: through, focus: focus)) }
+    func frame(_ tier: HardwareTier, through: UInt64 = 0, focus: String? = nil, preview: HardwareTier? = nil) {
+      post(frameMessage(tier, through: through, focus: focus, preview: preview))
+    }
 
     func sequence(_ call: Int) -> UInt64 { UInt64(calls[call].message["sequence"] as? String ?? "") ?? 0 }
     func event(_ call: Int) -> NSDictionary? {
@@ -668,11 +672,7 @@ import XCTest
     rig.link.pauseInput()
     rig.delivery.invalidate()
     rig.calls[1].complete(.accepted)
-    var message = rig.frameMessage(.h, through: rig.sequence(1))
-    var frame = try XCTUnwrap(message["frame"] as? [String: Any])
-    frame["previewTier"] = "XH"
-    message["frame"] = frame
-    rig.post(message)
+    rig.frame(.h, through: rig.sequence(1), preview: .xh)
     var resumed = false
     rig.link.resumeAfterTerminations { resumed = true }
     XCTAssertTrue(resumed)
@@ -690,6 +690,24 @@ import XCTest
     rig.link.resumeAfterTerminations {}
     XCTAssertEqual(rig.calls.count, 2)
     XCTAssertEqual(kind(rig, 1), "knobPreviewExit")
+  }
+
+  func testLateExitFrameDuringCoverCannotEndTheInFlightScrollPreview() throws {
+    let rig = try Rig()
+    rig.shell.make(previewExit)
+    rig.calls[0].complete(.accepted)
+    rig.shell.make(.knobScroll(.init(partId: "knob", source: .wheel, tier: .xh)))
+    XCTAssertEqual(kind(rig, 1), "knobScroll")
+    rig.link.pauseInput()
+    rig.delivery.invalidate()
+    rig.frame(.h, through: rig.sequence(0))
+    var resumed = false
+    rig.link.resumeAfterTerminations { resumed = true }
+    rig.calls[1].complete(.accepted)
+    rig.frame(.h, through: rig.sequence(1), preview: .xh)
+    XCTAssertTrue(resumed)
+    XCTAssertEqual(rig.calls.count, 2, "the accepted exit must not be sent again")
+    XCTAssertEqual(rig.shell.frames.last?.previewTier, .xh)
   }
 
   func testAFailedEndOfAPreviewNeverEndsTheNextOne() throws {
