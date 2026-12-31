@@ -12,6 +12,28 @@ import (
 	"time"
 )
 
+func TestCopilotHomeHistory(t *testing.T) {
+	home, moved := t.TempDir(), t.TempDir()
+	defaultRoot := filepath.Join(home, ".copilot", "session-state")
+	for i, root := range []string{defaultRoot, filepath.Join(moved, "session-state")} {
+		fixtureFile(t, filepath.Join(root, "session", "events.jsonl"), fmt.Sprintf(
+			`{"type":"session.start","timestamp":"2026-10-23T07:55:00Z"}`+"\n"+
+				`{"type":"session.shutdown","timestamp":"2026-10-23T08:05:00Z","data":{"modelMetrics":{"test-model":{"usage":{"inputTokens":%d}}}}}`+"\n", i+1))
+	}
+	t.Setenv("COPILOT_HOME", moved)
+	root := productionHistoryRoot(home, "copilot")
+	got := RefreshHistory(context.Background(), "copilot", root, t.TempDir(), historyTestAccess(t), testNow)
+	if len(got.Rows) != 1 || copilotNum(got.Rows[0].Input) != 2 {
+		t.Fatalf("expected only the moved session, got %+v", got)
+	}
+	for _, value := range []string{"", "relative", filepath.Join(moved, "missing"), filepath.Join(moved, "session-state", "session", "events.jsonl")} {
+		t.Setenv("COPILOT_HOME", value)
+		if got := productionHistoryRoot(home, "copilot"); got != defaultRoot {
+			t.Fatalf("expected default root for %q, got %q", value, got)
+		}
+	}
+}
+
 func TestCopilotShutdownAcrossLocalMidnight(t *testing.T) {
 	oldLocal := time.Local
 	time.Local = time.FixedZone("UTC-8", -8*3600)
@@ -113,7 +135,9 @@ func TestCopilotOTelCopiesAcrossFiles(t *testing.T) {
 	for _, split := range []bool{false, true} {
 		t.Run(fmt.Sprint("split=", split), func(t *testing.T) {
 			home := t.TempDir()
-			root, otel := filepath.Join(home, "session-state"), filepath.Join(home, "otel")
+			t.Setenv("COPILOT_HOME", home)
+			root := productionHistoryRoot(t.TempDir(), "copilot")
+			otel := filepath.Join(home, "otel")
 			if split {
 				for i, line := range lines {
 					fixtureFile(t, filepath.Join(otel, "nested", fmt.Sprintf("%d.jsonl", i)), line+"\n")
