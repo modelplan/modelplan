@@ -267,6 +267,7 @@ jobs:
           AUTO_REVIEW_PROVIDER: ${{ vars.AUTO_REVIEW_PROVIDER }}
           CODEX_AUTO_REVIEW: ${{ vars.CODEX_AUTO_REVIEW }}
           CODEX_REVIEW_MODE: ${{ vars.CODEX_REVIEW_MODE }}
+          RELEASE_NOTES_MODE: ${{ vars.RELEASE_NOTES_MODE }}
           LOCAL_REVIEW_SCOPE: ${{ vars.LOCAL_REVIEW_SCOPE }}
           # D587 WP1: "train" judges merge groups without their macOS and GUI legs (scripts/merge-gates/queue-mac.mjs).
           QUEUE_MAC_MODE: ${{ vars.QUEUE_MAC_MODE }}

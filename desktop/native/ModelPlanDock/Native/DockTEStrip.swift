@@ -97,6 +97,14 @@ public struct DockTEStrip: Equatable, Sendable {
         if focused { c.addPath(body); c.setStrokeColor(focusColor.cgColor); c.setLineWidth(2); c.strokePath() }
     }
 
+    /// The keyboard focus row announces the tucked state alone.
+    func focusedLabel(chinese: Bool) -> String {
+        switch chinese {
+        case true: return "挂件（已收起）"
+        case false: return "Widget (tucked away)"
+        }
+    }
+
     /// The state table's words (#3020): the widget's state, the unread count, then the marks in cell order. The widget is
     /// named 额度条 / Quota Bar, the one user-visible name the label rules allow (LBL-2.2-21).
     public func spokenLabel(chinese: Bool) -> String {

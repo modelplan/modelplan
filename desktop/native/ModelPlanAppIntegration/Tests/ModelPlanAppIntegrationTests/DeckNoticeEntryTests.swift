@@ -225,7 +225,17 @@ extension CommunityCockpitEntryTests {
         let opened = try await rig.waitForQuestion(open: true)
         XCTAssertTrue(opened, "fixture: the notice is open")
         let question = try XCTUnwrap(NSApplication.shared.modalWindow)
-        defer { if NSApplication.shared.modalWindow === question { rig.answer(.abort) } }
+        defer {
+            if NSApplication.shared.modalWindow === question { rig.answer(.abort) }
+        }
+        try await g1Wait("the modal question is above the spotlight", seconds: 0.2) {
+            question.isVisible && question.level == AppDialog.level
+        }
+        // Reproduce a late AppKit level reset after the initial modal placement has already run.
+        question.level = .modalPanel
+        try await g1Wait("the same question regains its level", seconds: 0.2) {
+            NSApplication.shared.modalWindow === question && question.level == AppDialog.level
+        }
         let start = ContinuousClock.now
         let deadline = start + .seconds(1)
         var later: [NSPanel] = []
