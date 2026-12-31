@@ -205,7 +205,7 @@ import ModelPlanWire
             let notice = row.permissionNotice ? row.notice :
                 blocked ? SettingsScopeConsentView.cleanupPendingLine.value(language) : nil
             items[row.id] = .init(tool: row.tool, details: details, actions: actions, notice: notice,
-                                  needsInspection: blocked, removed: removed, pending: pending, request: request) { [weak self] action, window in
+                                  needsInspection: blocked, removed: removed && !addingHistory, pending: pending, request: request) { [weak self] action, window in
                 guard let self else { return }
                 if action == "cancel", let request {
                     self.entry.controller.cancelConfirmation(id: request)
@@ -442,7 +442,7 @@ import ModelPlanWire
                            isDeclared: declared, keyRefused: keyRefused, routes: routes, actions: actions, routeFacts: (controller.facts?.readerRoutes ?? []).filter { $0.scope.hasPrefix(toolID + ".") }.map { SettingsScopeConsentView.routeDiagnosticLine($0).value(language) },
                            savedInKeychain: ReaderKeyProvider(rawValue: toolID).flatMap { entry.readerKeys?.savedInKeychain($0) },
                            notice: notice, keptForPress: keptForPress, permissionNotice: permission != nil, notSaved: firstRun && status == "waiting" && controller.isQuotaNotSaved(toolID),
-                           canAddHistory: !firstRun && controller.canMutate && !mayRead && !removed && !isDismissed &&
+                           canAddHistory: !firstRun && controller.canMutate && !mayRead && !isDismissed &&
                                tool?.canReadHistoryOnly == true && !controller.savedLoginFollowsTool(toolID))
             }
         }.enumerated().sorted {

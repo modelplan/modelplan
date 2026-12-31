@@ -28,7 +28,11 @@
     "subscriptions-add-history-stopped-light-en.png",
     "subscriptions-add-history-stopped-light-zh-CN.png",
     "subscriptions-add-history-stopped-dark-en.png",
-    "subscriptions-add-history-stopped-dark-zh-CN.png"
+    "subscriptions-add-history-stopped-dark-zh-CN.png",
+    "subscriptions-add-history-removed-light-en.png",
+    "subscriptions-add-history-removed-light-zh-CN.png",
+    "subscriptions-add-history-removed-dark-en.png",
+    "subscriptions-add-history-removed-dark-zh-CN.png"
   ],
   "verifier": null
 }

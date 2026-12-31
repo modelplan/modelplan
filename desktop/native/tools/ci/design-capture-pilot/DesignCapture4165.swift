@@ -15,13 +15,17 @@ import ModelPlanWire
         for dark in [false, true] {
             app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             for language in SettingsLanguage.allCases {
-                let (page, _, entry, client) = try await TEManagedSubscriptionsTests.historyPage(language, state: .unset, dark: dark)
+                let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                defer { try? FileManager.default.removeItem(at: directory) }
+                let (page, _, entry, client) = try await TEManagedSubscriptionsTests.historyPage(
+                    language, state: .unset, dark: dark, directory: directory)
                 defer { page.close() }
                 let frame = try XCTUnwrap(page.window.contentView as? TEWindowFrame)
                 frame.maximumContentHeight = page.window.contentRect(forFrameRect: NSRect(x: 0, y: 0, width: 640, height: 580)).height
                 let scope = "opencodego.local_history"
                 @MainActor func picture(_ state: String, controls: [String]) async throws {
                     for _ in 0..<10 { await Task.yield(); frame.layoutSubtreeIfNeeded() }
+                    XCTAssertEqual(page.window.frame.size, NSSize(width: 640, height: 580))
                     let clip = try XCTUnwrap(frame.bodyView.superview as? NSClipView)
                     for id in controls {
                         let control = try XCTUnwrap(page.find("subscriptions." + id), id)
@@ -41,6 +45,7 @@ import ModelPlanWire
                 let before = await client.grantRequests
                 XCTAssertTrue(before.isEmpty)
                 try await picture("confirm", controls: ["confirm.opencodego", "cancel.opencodego"])
+                XCTAssertTrue(page.window.isKeyWindow)
                 try page.press("confirm.opencodego")
                 try await page.wait { if case .waitingForFacts = entry.controller.phase { return true }; return false }
                 let grants = await client.grantRequests
@@ -60,10 +65,17 @@ import ModelPlanWire
                 XCTAssertFalse(entry.controller.isReading(scope))
                 XCTAssertTrue(try page.button("add.opencodego").isEnabled)
                 try await picture("stopped", controls: ["add.opencodego", "fix.opencodego"])
+                try page.press("add.opencodego")
+                try page.press("confirm.opencodego")
+                try await page.wait { if case .waitingForFacts = entry.controller.phase { return true }; return false }
+                entry.acceptedFacts(try TEManagedSubscriptionsTests.historyFacts(.allowed))
+                try await TEManagedSubscriptionsTests.removeHistory(page, entry: entry, client: client)
+                XCTAssertTrue(try page.button("add.opencodego").isEnabled)
+                try await picture("removed", controls: ["add.opencodego"])
             }
         }
         let files = try FileManager.default.contentsOfDirectory(atPath: out).filter { $0.hasSuffix(".png") }.sorted()
-        XCTAssertEqual(files.count, 16)
+        XCTAssertEqual(files.count, 20)
         let manifest = try JSONSerialization.data(withJSONObject: ["outputs": files])
         try manifest.write(to: URL(fileURLWithPath: out).appendingPathComponent("manifest.json"))
     }

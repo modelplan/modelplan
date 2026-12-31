@@ -89,7 +89,7 @@ public struct SubscriptionRowModel: Equatable, Sendable {
                                       plan: "", section: item.removed ? .detected : .added, consent: nil, state: nil,
                                       causeCode: nil, visible: false, position: nil, addedCount: active.count,
                                       status: .init("Stopped", "已停止"), needsAttention: false, fix: nil,
-                                      canAdd: item.actions.contains("allow"))
+                                      canAdd: item.addAction != nil)
             if item.removed { available.append(row) } else { active.append(row) }
         }
         return .init(added: active, detected: available, notInstalled: supported)
