@@ -184,6 +184,23 @@ const previewUsedUp = d => preview(d, '2026-12-23T12:00:00Z', 19, { codex: { wee
   '2026-12-27T21:00:00Z');
 /** Tuesday 14:00: eight steps reach Wednesday 14:00. */
 const previewQuotaLeft = d => preview(d, '2026-12-22T14:00:00Z', 8, {}, '2026-12-27T21:00:00Z');
+/** The strip stands at the row's moment: its plate reads the time, and the line's hover text opens as the row does. A
+ *  drawn line leaves out the word before the time only where it has no room for it (#4237). */
+async function standsAt(d, id) {
+  const [opening] = words(id, d.locale)[0].split(' · ');
+  const time = opening.slice(opening.indexOf(' ') + 1), line = d.page.locator(LINE);
+  await expect(line).toHaveAttribute('title', new RegExp(`^${escaped(opening)}( · |$)`));
+  await expect(d.page.locator('.te-tape-ruler-plate')).toHaveText(new RegExp(`^${escaped(time)}›?$`));
+  if (await line.locator('[data-role=tape-preview-word]').isVisible()) return d.says(opening);
+  const overflows = await line.evaluate(node => {
+    const word = node.querySelector('[data-role=tape-preview-word]');
+    word.hidden = false;
+    const wider = node.scrollWidth > node.clientWidth;
+    word.hidden = true;
+    return wider;
+  });
+  expect(overflows, `the line has room for "${opening}"`).toBe(true);
+}
 /** A week of the Deck on one subscription, with its local history. */
 const dayRows = what => scene([sub('codex', what)], { scope: 'codex', history: true });
 const pastWeeks = () => dayRows();
@@ -401,7 +418,7 @@ const STATES = {
   'preview-used-up': [
     check('the strip stands at the previewed moment', async d => {
       await previewUsedUp(d);
-      await d.says(words('preview-used-up', d.locale)[0].split(' · ')[0]);
+      await standsAt(d, 'preview-used-up');
     }),
     check('the line says what is likely then', async d => {
       await previewUsedUp(d);
@@ -411,7 +428,7 @@ const STATES = {
   'preview-quota-left': [
     check('the strip stands at the previewed moment', async d => {
       await previewQuotaLeft(d);
-      await d.says(words('preview-quota-left', d.locale)[0].split(' · ')[0]);
+      await standsAt(d, 'preview-quota-left');
     }),
     check('the line says there is quota', async d => {
       await previewQuotaLeft(d);
