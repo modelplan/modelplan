@@ -14,7 +14,7 @@ export function createUsagePage(): TEPage {
       if (offer) return { top: "", lower: offer, labels: "", heading: pageHeading(c, v), showsFailed: true };
       const usage = pagesFor(v.model).usage(v, c.detected);
       const view = renderUsage(usage, row => rowBrand(c, row), row => observe(c, row, v.now, true), bar,
-        c.alerts || c.more || !!v.preview || !!c.lockHint);
+        c.alerts || !!c.more || !!v.preview || !!c.lockHint);
       return { ...view, heading: pageHeading(c, v, view.scopeLabel), showsFailed: true };
     },
     nextDeadline(c) {

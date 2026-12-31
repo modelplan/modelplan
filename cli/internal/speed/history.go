@@ -97,6 +97,7 @@ func (v PerfView) historyRankings(sources map[string]bool, limit int) HistoryRan
 		}
 		return sources[source]
 	}
+	v.Ledger.Rows = v.historyRows()
 	rank := func(nameOf func(*PerfRow) string, measure string) EntityRanking {
 		r7, r30 := v.rankEntities(nameOf, counts, windowFrom(v.Now, 7), limit), v.rankEntities(nameOf, counts, windowFrom(v.Now, 30), limit)
 		return EntityRanking{Measure: measure, Attribution: "unattributed", Recent7d: r7, Recent30d: r30}

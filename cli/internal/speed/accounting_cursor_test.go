@@ -115,11 +115,11 @@ func TestLiveAccountingIncrementalMatchesFullRead(t *testing.T) {
 			if s.name != "time set back" {
 				os.Chtimes(path, now, now)
 			}
-			if err := observeAccounting(inc, source, []string{path}, now); err != nil {
+			if err := observeAccounting(inc, source, "", []string{path}, now); err != nil {
 				t.Fatal(err)
 			}
 			liveIncremental = false
-			err := observeAccounting(full, source, []string{path}, now)
+			err := observeAccounting(full, source, "", []string{path}, now)
 			liveIncremental = true
 			if err != nil {
 				t.Fatal(err)
@@ -147,7 +147,7 @@ func TestLiveCursorsForgottenOnErase(t *testing.T) {
 	seedPerf(t, cache, fixtureNow.AddDate(0, 0, -1))
 	path := filepath.Join(dir, "s.jsonl")
 	os.WriteFile(path, []byte(`{"type":"assistant","timestamp":"2026-11-20T11:00:00Z","message":{"id":"msg_1","model":"m","usage":{"input_tokens":1,"output_tokens":2}}}`+"\n"), 0o600)
-	if err := observeAccounting(cache, "claude-code", []string{path}, fixtureNow); err != nil {
+	if err := observeAccounting(cache, "claude-code", "", []string{path}, fixtureNow); err != nil {
 		t.Fatal(err)
 	}
 	has := func() bool {
@@ -231,10 +231,10 @@ func BenchmarkLiveObserveSteady(b *testing.B) {
 					f.Close()
 				}
 				now = now.Add(30 * time.Second)
-				if err := observeAccounting(cache, "claude-code", []string{logs[0].path}, now); err != nil {
+				if err := observeAccounting(cache, "claude-code", "", []string{logs[0].path}, now); err != nil {
 					b.Fatal(err)
 				}
-				if err := observeAccounting(cache, "codex", []string{logs[1].path}, now); err != nil {
+				if err := observeAccounting(cache, "codex", "", []string{logs[1].path}, now); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -261,11 +261,11 @@ func usageLines(n int, model func(i int) string) []byte {
 // cache, and fails when their ledgers differ.
 func observeBoth(t *testing.T, inc, full, path string, now time.Time, step string) {
 	t.Helper()
-	if err := observeAccounting(inc, "claude-code", []string{path}, now); err != nil {
+	if err := observeAccounting(inc, "claude-code", "", []string{path}, now); err != nil {
 		t.Fatal(err)
 	}
 	liveIncremental = false
-	err := observeAccounting(full, "claude-code", []string{path}, now)
+	err := observeAccounting(full, "claude-code", "", []string{path}, now)
 	liveIncremental = true
 	if err != nil {
 		t.Fatal(err)
@@ -343,7 +343,7 @@ func TestLiveCursorRewriteDuringRead(t *testing.T) {
 		os.Chtimes(p, later, later)
 	}
 	defer func() { liveAfterCheck = nil }()
-	if err := observeAccounting(inc, "claude-code", []string{path}, now); err != nil {
+	if err := observeAccounting(inc, "claude-code", "", []string{path}, now); err != nil {
 		t.Fatal(err)
 	}
 	// The racing pass read whatever it read; the next one must match a full read of the file.

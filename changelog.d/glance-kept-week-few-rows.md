@@ -1,0 +1,1 @@
+Glance shows when an older weekly quota was read in lists of two to four subscriptions too, even when the five-hour quota is current, and VoiceOver reads the kept percentage and its time in lists of any length (#4297).
