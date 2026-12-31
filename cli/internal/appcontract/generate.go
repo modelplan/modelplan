@@ -214,6 +214,10 @@ func Generate(root, helper string) (map[string][]byte, error) {
 	if err := s.capture("publication-unavailable", "publication", []string{"publication", "--json", "--offline"}, nil, true, ""); err != nil {
 		return nil, err
 	}
+	// Version needs no publication. Capture it after grants to keep their entry-based request IDs stable.
+	if err := s.capture("version", "version", []string{"version"}, nil, true, ""); err != nil {
+		return nil, err
+	}
 	if err := s.capturePluginInstalls(tmp); err != nil {
 		return nil, err
 	}
@@ -360,7 +364,7 @@ func (s *suite) capture(name, schema string, args []string, input []byte, readon
 		}
 	}
 	encoding := "json"
-	if schema == "connections-text" || schema == "refresh-account" || schema == "help" ||
+	if schema == "connections-text" || schema == "refresh-account" || schema == "help" || schema == "version" ||
 		schema == "app-reset-preview" || schema == "app-reset-confirm" || len(bytes.TrimSpace(raw)) == 0 {
 		raw, _ = json.Marshal(string(raw))
 		encoding = "text"
