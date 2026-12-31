@@ -10,6 +10,7 @@
 // description's "info:" part); device evidence moved to the build gate. There is no stale-base check (owner 2026-11-07): a PR need not contain the latest main, because the queue's own CI on
 // the group commit (QUEUE_WORKFLOWS) tests "PR + latest main".
 
+import { createHash } from "node:crypto";
 import { isTarget, visible } from "../approved-target.mjs";
 import { declares } from "../design-captures-plan.mjs";
 import { distributionTest } from "../ci-ok/mac-inputs.mjs";
@@ -747,7 +748,7 @@ export const REVIEW_LANES = Object.freeze([...SOL_LANES, ...TERRA_LANES, GLM_LAN
 // "VERDICT: merge|block @ <40 hex> (<lane>)" on its own line, case-insensitive, in trusted comments and
 // reviews. Counts for the head or a carried head; per lane the latest wins. A lane name is lower-case letters,
 // digits and inner hyphens; any other parenthesised suffix leaves the verdict unnamed.
-export function verdicts(items, head, carried) {
+export function verdicts(items, head, carried, notesKey = null) {
   // A verdict on the current head always beats a carried one from the same lane, whatever the posting order: a
   // delayed review of an older head must not override an explicit block of this head (macrevc-946-1).
   const at = new Set([head, ...carried]);
@@ -758,6 +759,7 @@ export function verdicts(items, head, carried) {
       if (!m) continue;
       const sha = m[2].toLowerCase();
       if (!at.has(sha)) continue;
+      if (m[1].toLowerCase() === "merge" && !reviewedNotes(x.body, notesKey)) continue;
       const lane = m[3] ? `(${m[3].toLowerCase()})` : "(unnamed)";
       if (lane === CLAUDE_LANE && (x.app !== true || sha !== head)) continue;   // never from a comment, never carried
       (sha === head ? own : lanes).set(lane, m[1].toLowerCase());
@@ -1300,9 +1302,25 @@ export function releaseNotes(pr, { generated = false } = {}) {
       const match = /^Release notes \((en|zh)\): (.+)$/.exec(line.trimEnd());
       if (match) pair[match[1]] = match[2].trim();
     }
-    if (sentence(pair.en, "en") && sentence(pair.zh, "zh")) return pair;
+    if (sentence(pair.en, "en") && sentence(pair.zh, "zh")) return { en: pair.en, zh: pair.zh };
   }
   return { problem: "Release notes declaration missing or invalid" };
+}
+
+// Hash the same trimmed sentences the release draft uses, in language order.
+export function releaseNotesKey(pr, mode, options) {
+  if (mode !== "on") return null;
+  const notes = releaseNotes(pr, options);
+  if (notes.exempt || notes.problem) return null;
+  return createHash("sha256").update(JSON.stringify(notes)).digest("hex");
+}
+
+export function reviewedNotes(body, key) {
+  if (!key) return true;
+  const review = lines(body);
+  const markers = review.filter(line => line.startsWith("REVIEWED-NOTES:"));
+  return markers.length === 1 && markers[0] === `REVIEWED-NOTES: ${key}`
+    && review.filter(line => /^VERDICT: (merge|block) @ /i.test(line)).length === 1;
 }
 
 // The part of the gate that reads the PR body, labels and pin approvals against the changed files. evaluatePr and scripts/check-pr-body.mjs both call
@@ -1655,7 +1673,8 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // (macrev2, macrevb or macrevd); tier 1 a Terra (macrevc, legacy macrev) or Sol one (owner D149). Owner 2026-11-04
   // tier split: on tier 2 a macrev (Terra) verdict is advice. A block from a counting GPT lane, or an unnamed one, at the
   // head (or a verified carried head) stops every tier, tier 0 included. GLM, (sonnet) and other lanes are input.
-  const allLanes = verdicts(items, head, carried);
+  const notesKey = releaseNotesKey(pr, notesMode, { generated: generated || dataSync });
+  const allLanes = verdicts(items, head, carried, notesKey);
   if (fbGlm) allLanes.set(GLM_LANE, fbGlm);
   // WP4b: the Codex review is read from Codex's own records at THIS head (never carried, never from a comment line).
   allLanes.delete(CODEX_LANE);
@@ -1722,13 +1741,21 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
     if (!merged(local)) missing.push(`VERDICT ${local.join(" or ")} merge at the exact head`);
     if (!rv.connectorWaived && lanes.get(CODEX_LANE) !== "merge") missing.push(cleanCodex ?? "clean Codex review at the exact head");
   } else if (highRisk) {
-    if (verdicts(items, head, []).get("(macrevb)") !== "merge") missing.push("macrevb VERDICT merge at the exact head");
+    if (verdicts(items, head, [], notesKey).get("(macrevb)") !== "merge") missing.push("macrevb VERDICT merge at the exact head");
     if (codex?.state !== "pass") missing.push(cleanCodex ?? "clean Codex review at the exact head");
   } else if ((tier === 2 || tier === 1 && (!dataSync || connectorScope)) && !merged(eligible) && !claudeAdmits) {
     const choices = tier === 1 ? [...eligible.filter((l) => !SOL_LANES.includes(l)), ...SOL_LANES] : eligible;
     missing.push(`VERDICT ${choices.join(" or ")} merge`);
   }
   if (independent === "missing") missing.push("an independent review merge at the exact head");
+  if (notesKey && tier !== 0) {
+    // A connector result alone carries no statement. A trusted reviewer can
+    // attest to the notes alongside it without changing the connector gate.
+    const reviewers = rv.connectorOnly ? eligibleLanes(tier, glmTiers, route.cls) : eligible;
+    if (!merged(reviewers.filter(l => l !== CODEX_LANE))) {
+      missing.push(`review of release notes (REVIEWED-NOTES: ${notesKey})`);
+    }
+  }
   if (independent === "fenced") missing.push("an independent review merge (the review contains a code block; post it again without one)");
   // A PR opened with the workflow token starts no pull_request run, so data-sync.yml dispatches ci.yml and
   // repo-checks.yml on the branch; prRunScope accepts those same-repository runs on the PR's branch. Both are

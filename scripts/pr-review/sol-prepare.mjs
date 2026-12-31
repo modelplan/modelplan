@@ -7,6 +7,7 @@
 // added, and the packet goes into the bundle the model job runs from. Its refusals and errors are fixed codes; the output
 // code names the ones claude-post puts on the PR.
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { notesMarker } from "./brief.mjs";
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -163,6 +164,7 @@ if (claude) {
 console.log(`pr-review-sol: review #${n} @ ${d.head} tier ${d.tier} ${mode} from ${base} as (${lane}); ${contents.length} files inline, ${omitted.length} omitted`);
 summary(`Reviewing #${n} @ \`${d.head}\` — tier ${d.tier}, ${mode} review from \`${base.slice(0, 12)}\`, lane (${lane})${d.record ? `, carrying the record at \`${d.record.sha.slice(0, 12)}\`` : ""}`);
 writeFileSync(join(dir, "prior-blockers"), (d.replace?.ids ?? []).join("\n"));
+writeFileSync(join(dir, "reviewed-notes"), notesMarker(pr));
 output("review", "true");
 output("head", d.head);
 output("tier", String(d.tier));

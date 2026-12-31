@@ -107,6 +107,7 @@ const why = postWhy({ quota: read(join(dir, "why")), note: read(join(dir, "note"
 const meta = { why, model: read(join(dir, "model")).trim() || env.MODEL, effort: provider === "openai" ? env.EFFORT : "default", seconds: read(join(dir, "seconds")).trim() || "?", usage, omittedDiffs: read(join(dir, "diff-omitted")).split("\n").filter(Boolean), runUrl: env.RUN_URL };
 // Shadow runs log how the lane that counts has judged this head so far (D352: compare on three PRs before cutover).
 const agreeNow = isShadowLane(lane) ? agreement([...items, { kind: "comment", user: TRUSTED, body: `VERDICT: ${answer.verdict} @ ${head} (${lane})`, at: "~" }], head, lane, tierNow, parseGlmTiers(env.REVIEW_GLM_TIERS)) : null;
+meta.notesMarker = read(join(dir, "reviewed-notes"));
 const body = renderSolComment({ answer, head, lane, mode: env.MODE, base: env.BASE, tier: tierNow, meta, agree: agreeNow?.text ?? "" });
 if (secretHits(body)) fail("the comment looks like it contains a credential");
 const posted = await gh.post(`/issues/${n}/comments`, { body });
