@@ -3058,7 +3058,7 @@ test("#4505: only the pinned publisher may use the storage keys", () => {
     assert.notEqual(changed, real);
     assert.ok(macosReleaseProblems(changed, path).length);
   }
-  for (const key of ["R2_UPDATES_ACCESS_KEY_ID", "R2_UPDATES_SECRET_ACCESS_KEY"]) {
+  for (const key of ["R2_UPDATES_ACCESS_KEY_ID", "R2_UPDATES_SECRET_ACCESS_KEY", "R2_UPDATES_ACCOUNT_ID"]) {
     assert.ok(macosReleaseProblems("env: { KEY: ${{ secrets." + key + " }} }", ".github/workflows/other.yml").length);
   }
 });

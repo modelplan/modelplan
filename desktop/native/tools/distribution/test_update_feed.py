@@ -273,7 +273,7 @@ class UpdateWorkflowShapeTests(unittest.TestCase):
         self.assertIn('update_publish.py publication', after)
         self.assertNotIn('secrets.', before + after)
         self.assertNotIn('GH_TOKEN', upload)
-        self.assertEqual(upload.count('secrets.R2_UPDATES_'), 2)
+        self.assertEqual(upload.count('secrets.R2_UPDATES_'), 3)
 
 if __name__ == '__main__':
     unittest.main()

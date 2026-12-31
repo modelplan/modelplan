@@ -136,15 +136,16 @@ The release run stops at a draft GitHub release with `ModelPlan-<version>-<build
 (`appcast-beta.xml`; for stable also `appcast.xml`), `SHA256SUMS` and `build-receipt.json`. The same files except the
 archive are the run's `modelplan-macos-update-signed` artifact (kept 90 days); its `SHA256SUMS` names the archive's digest
 (#4337). Use the finished run's summary and artifact for review. Check the receipt for Developer ID signing,
-notarization, stapling, version, build and channel. Publish the reviewed draft as a GitHub prerelease.
+notarization, stapling, version, build and channel.
 
-1. Rehearse the update from the last public version using the public archive. Only after a pass, record
+1. Rehearse the update from the last public version with the files of the draft, before anything is public (#4346).
+   Only after a pass, publish the draft as a GitHub prerelease, never as the latest release, and record
    `pass:<release run ID>:<archive SHA-256>` in the `macos-update` environment variable `MACOS_UPDATE_REHEARSAL`.
    Use the digest of the tested file. Clear the record on failure.
 2. Dispatch `macos-update-publish.yml` on `main` with the finished release run ID, display version and mode.
    Check the run and version before approving the `macos-update` deployment. Restrict this environment to
-   `main` with a required owner review. Set `R2_UPDATES_ACCOUNT_ID` there and keep
-   `R2_UPDATES_ACCESS_KEY_ID` and `R2_UPDATES_SECRET_ACCESS_KEY` as environment secrets for `modelplan-updates`.
+   `main` with a required owner review. Its secrets `R2_UPDATES_ACCOUNT_ID`,
+   `R2_UPDATES_ACCESS_KEY_ID` and `R2_UPDATES_SECRET_ACCESS_KEY` give access to the bucket `modelplan-updates`.
 3. For the two upload rehearsals use `rehearsal` and `rehearsal-fault`. Each uses its own
    `rehearsal/<publisher run ID>/` prefix. The fault must stop after reading the archive and before any feed write.
    Use `publish` for the approved live update.

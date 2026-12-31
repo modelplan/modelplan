@@ -1119,7 +1119,7 @@ export const MACOS_RELEASE_PATH = ".github/workflows/macos-release.yml";
 // #4505: a second, read-only dispatch shares macos-update. Pin the entire workflow,
 // including the trigger, checkout, permission scope, step order and secret bindings.
 export const MACOS_PUBLISH_PATH = ".github/workflows/macos-update-publish.yml";
-const MACOS_PUBLISH_SHA256 = "d26fedde8a3170a2db9aebcbb80024d08dc03dd5f3e5a63870762d1672b6becc";
+const MACOS_PUBLISH_SHA256 = "c08fbd266a9428fc04fd23bfaf790e4a45a7763cb67607ad039368f26d9c72d9";
 export const RELEASE_ENVIRONMENTS = {
   // D665, #4337: OWNER_TEST_RELEASE_TOKEN writes the owner test package and the signed release candidate to drafts in the
   // private repository; only the two delivery steps of the sign job read it (ownerTestHandoffProblems, signedFileProblems).
@@ -1132,7 +1132,7 @@ export const RELEASE_ENVIRONMENTS = {
 const RELEASE_ENV_WORD = () => new RegExp(`(?<![\\w.-])(?:${Object.keys(RELEASE_ENVIRONMENTS).join("|")})(?![\\w-]|\\.ya?ml)`, "i");
 // #1393 pre-review P1-3: a reusable workflow outside this gate can request a release environment itself, so other
 // workflows may neither hand a called workflow inherited secrets nor name a release secret (secrets match case-insensitively).
-const RELEASE_SECRET_WORD = () => new RegExp(`\\b(?:${Object.values(RELEASE_ENVIRONMENTS).flatMap((r) => r.secrets).join("|")}|R2_UPDATES_ACCESS_KEY_ID|R2_UPDATES_SECRET_ACCESS_KEY)\\b`, "i");
+const RELEASE_SECRET_WORD = () => new RegExp(`\\b(?:${Object.values(RELEASE_ENVIRONMENTS).flatMap((r) => r.secrets).join("|")}|R2_UPDATES_ACCESS_KEY_ID|R2_UPDATES_SECRET_ACCESS_KEY|R2_UPDATES_ACCOUNT_ID)\\b`, "i");
 const INHERIT_SECRETS = /(?:^|[\s{,"'])secrets["']?\s*:\s*["']?inherit\b/im;
 const SECRET_REF = /\bsecrets\b/;
 const SECRET_NAMES = /\bsecrets\s*(?:\.\s*([A-Za-z0-9_]+)|\[\s*'([^']+)'\s*\])/g;
