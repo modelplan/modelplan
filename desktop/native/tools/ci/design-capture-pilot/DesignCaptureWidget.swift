@@ -142,9 +142,9 @@ import ModelPlanWire
             try await withRows(rows, count: finished.widget.rows.count, wall: wall, appearance: finish.appearance, autoHide: true,
                                clock: clock, finished: { finished }, desk: desk) { dock, _ in
                 XCTAssertEqual(dock.edgePresentation?.state, .sliver)
-                dock.teUnreadCount = finished.widget.unread ?? 0
                 let frame = try XCTUnwrap(dock.edgePresentation?.paintedFrame)
                 let strip = try dock.prepareSliver(size: frame.size)
+                XCTAssertEqual(strip.teStrip?.unread, 2)
                 // The pictures are evidence only when the strip holds the three marks they are taken for.
                 let spoken = strip.accessibilityLabel() ?? ""
                 for words in ["runs out early", "used up", "2 unread"] { XCTAssertTrue(spoken.contains(words), spoken) }

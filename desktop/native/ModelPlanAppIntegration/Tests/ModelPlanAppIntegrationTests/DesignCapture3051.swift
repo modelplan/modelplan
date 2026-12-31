@@ -227,7 +227,7 @@ struct WidgetTableRow: Decodable {
         // The lamp, the strip and the held time (te-widget-held-preview) have their own capture runs. A picture of a tile is
         // not a picture of its spoken label.
         pictured.formUnion(["widget-one", "key-unread", "key-held-preview", "strip-rest", "strip-hover", "strip-keyboard-focus",
-                            "strip-label"])
+                            "strip-unread", "strip-label"])
         let withoutPicture: Set<String> = [
             "tile-current-l", "tile-run-out", "tile-failed-nothing-to-show", "tile-prepaid",
             "tile-announced-reset", "tile-refill", "tile-running", "tile-orange-line",
@@ -235,7 +235,7 @@ struct WidgetTableRow: Decodable {
             "card-announced-reset", "card-confirmed-reset", "card-suppressed",
             // The shared engine scenes lack both account arrivals. Capture #3515 pictures them with synthetic events.
             "card-arrived-reset",
-            "strip-run-out", "strip-used-up", "strip-failed", "strip-old", "strip-unread", "strip-refill",
+            "strip-run-out", "strip-used-up", "strip-failed", "strip-old", "strip-refill",
             "a11y-cell", "a11y-cell-states", "a11y-key-and-add",
         ]
         XCTAssertEqual(Set(try WidgetTableRow.table().map(\.id)).subtracting(pictured), withoutPicture)
