@@ -2,6 +2,7 @@
 // Sorts one fidelity run into three things (#2640): planned differences (each with the issue that brings it), new differences, and missing
 // or failed comparisons. A run with a missing comparison is incomplete whatever it did compare. Pure functions and one file read.
 import { readFileSync } from 'node:fs';
+import { EVIDENCE_NOTE } from './reference.mjs';
 
 /** Issues a planned difference may name: #2597, #2600, #2098, and #2624 and #2607 with their slices. */
 export const PLANNED_ISSUES = [2597, 2600, 2098, 2624, 2633, 2634, 2635, 2636, 2637, 2607, 2644, 2645, 2646];
@@ -68,12 +69,13 @@ const table = (head, rows) => ['| ' + head.join(' | ') + ' |', '|' + head.map(()
 
 export function renderVerdict(v, ref) {
   const out = ['', '## Prototype fidelity (' + (ref ? 'pinned prototype v' + ref.version + ', sha256 ' + ref.sha256.slice(0, 12) + ', #' + ref.issue : 'no pinned prototype') + ')', '',
+    EVIDENCE_NOTE, '',
     v.complete ? 'Comparison: complete.' : 'Comparison: INCOMPLETE. It is repeated on the next run and the audited marker does not move.', '',
     '### Missing or failed comparison (' + v.reasons.length + ')', '', ...(v.reasons.length ? v.reasons.map(r => '- ' + cell(r)) : ['None.']), '',
     '### New differences (' + v.fresh.length + '), for the dispatcher', '',
-    ...(v.fresh.length ? table(['where', 'what', 'reference', 'build'], v.fresh.map(what)) : ['None.']), '',
+    ...(v.fresh.length ? table(['where', 'what', 'prototype', 'build'], v.fresh.map(what)) : ['None.']), '',
     '### Planned differences (' + v.planned.length + ')', '',
-    ...(v.planned.length ? table(['issue', 'where', 'what', 'reference', 'build'], v.planned.map(d => ['#' + d.issue, ...what(d)])) : ['None.']), ''];
+    ...(v.planned.length ? table(['issue', 'where', 'what', 'prototype', 'build'], v.planned.map(d => ['#' + d.issue, ...what(d)])) : ['None.']), ''];
   if (v.unseen.length) out.push('Planned entries that no longer appear (delete them): ' + v.unseen.map(e => '#' + e.issue + ' ' + e.section + ' ' + FIELDS[e.section].map(k => e[k]).join(' ')).join('; '), '');
   return out.join('\n');
 }

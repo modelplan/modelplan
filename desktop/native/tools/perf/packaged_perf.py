@@ -44,7 +44,11 @@ FAILURES_BEFORE_REFRESH = 4
 MANUAL_SPACING_SECONDS = 31  # The engine answers a manual refresh at most every 30 seconds.
 STAGE = re.compile(r"timing launch stage=(\S+) uptimeMs=(\d+)")
 FRESH = re.compile(r"^(\S+) .*\breader tool=codex state=fresh\b")
+RETRY = re.compile(r"\[retry\] ((?:pressed|held) reason=[a-z-]+|queued|task|dropped stopped|"
+                   r"deferred (?:delivery|gate)|request|reply(?: runtime=[a-z_]+)?|failed)$")
 READER = re.compile(r"\breader tool=codex (state=.*)$")
+# What can hold a press back: the press itself, the app's lifecycle and the engine connection.
+TRACE = re.compile(r"^\S+ \w+ \[(?:retry|lifecycle|engine)\] ")
 
 
 class MeasurementError(Exception):
@@ -149,7 +153,20 @@ def fresh_at(lines: list[str]) -> float | None:
 def after_press(asked: int, lines: list[str]) -> str:
     """What followed a press that brought no reading: it tells a press that asked nothing from a read that failed (#3344)."""
     states = [match[1] for match in map(READER.search, lines) if match]
-    return f"{asked} readings asked after the press, row then: {', '.join(states[-3:]) or 'unchanged'}"
+    result = f"{asked} readings asked after the press, row then: {', '.join(states[-3:]) or 'unchanged'}"
+    stages = [match[1] for match in map(RETRY.search, lines) if match]
+    # The script and the app can come from different commits (#4053): a stage this script does not know is counted,
+    # so that it never reads as a press that stopped before it.
+    unknown = sum("[retry]" in line for line in lines) - len(stages)
+    return (result + "; Retry: " + (", ".join(stages[-8:]) or "no action logged")
+            + (f"; Retry lines this script does not know: {unknown}" if unknown else ""))
+
+
+def script_note(app: str, script: str | None) -> str | None:
+    """A dispatched run takes this script from its own ref, not from the commit it measures."""
+    if not script or script == app:
+        return None
+    return f"This script is from commit {script}, the app from {app}: start the run on the app's branch to use its script"
 
 
 def saw_fresh(lines: list[str], tool: str) -> bool:
@@ -178,8 +195,51 @@ class Session:
     def __enter__(self) -> "Session":
         return self
 
-    def __exit__(self, *_) -> None:
-        self.stop()
+    def __exit__(self, _, error, _traceback) -> None:
+        try:
+            if isinstance(error, (walk.WalkthroughError, MeasurementError)):
+                self.save_ui_evidence()
+        finally:
+            self.stop()
+
+    def save_ui_evidence(self) -> None:
+        """Capture the live app before teardown. A failed capture must preserve the original UI error."""
+        out = self.rig.out
+        window = None
+        try:
+            tree = self.ui.tree()
+            out.with_suffix(".tree.json").write_text(json.dumps(tree, indent=2) + "\n", encoding="utf-8")
+            window = walk.resolve(tree, "settings-window") or walk.resolve(tree, "first-run-window")
+        except Exception as error:
+            print(f"Could not save element tree: {type(error).__name__}", flush=True)
+        try:
+            picture = out.with_suffix(".window.png")
+            shot = self.ui.window_holding(window["frame"], match_frame=True) if window else None
+            if shot:
+                self.ui.host.capture_window(picture, shot["id"])
+            else:
+                # A missing or truncated window tree can itself explain the timeout.
+                self.ui.host.capture(out.with_suffix(".screen.png"))
+        except Exception as error:
+            print(f"Could not save picture: {type(error).__name__}", flush=True)
+        try:
+            states = [match[1] for match in map(READER.search, self.log.lines()) if match]
+            print("Codex row on this launch: " + ("; ".join(states[-3:]) or "no state logged"), flush=True)
+        except OSError as error:
+            print(f"Could not read Codex row log: {type(error).__name__}", flush=True)
+
+    def save_press_evidence(self, lines: list[str]) -> None:
+        """Where a press waits: the app's own lines since the press (synthetic profile, redacted by the app), then the
+        main thread's stack, which tells a main thread that is held from a wait for the engine client."""
+        for line in lines:
+            if TRACE.search(line):
+                print("After the press: " + line, flush=True)
+        try:
+            subprocess.run(["/usr/bin/sample", str(self.process.pid), "1", "-mayDie", "-file",
+                            str(self.rig.out.with_suffix(".sample.txt"))],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=True)
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"Could not sample the app: {type(error).__name__}", flush=True)
 
     def require_running(self) -> None:
         if self.process.poll() is not None:
@@ -226,22 +286,8 @@ class Session:
             time.sleep(0.05)
 
     def finish_first_run(self) -> None:
-        ui = self.ui
-        ui.op_await({"target": "ax:firstRun.done", "timeout": 60})
-        ui.op_awaitAbsent({"target": "ax:firstRun.doneReason", "timeout": 30})
-        ui.op_park({})
-        ui.op_when({"present": "ax:firstRun.login", "then": [{"op": "press", "by": "id", "value": "firstRun.login"}]})
-        ui.op_when({"present": "ax:scope.firstRun.pickOne",
-                    "then": [{"op": "click", "target": "ax^:scope.firstRun.tool."}, {"op": "wait", "seconds": 0.5}]})
-        ui.op_press({"by": "id", "value": "firstRun.done"})
-        ui.op_awaitAbsent({"target": "ax:firstRun.done", "timeout": 20})
-        ui.op_park({})
-        try:
-            ui.op_await({"target": "ax:tour.skipInvite", "timeout": 20})
-            ui.op_press({"by": "id", "value": "tour.skipInvite"})
-        except walk.WalkthroughError:
-            pass  # A build without the invitation has nothing to skip.
-        ui.op_park({})
+        """The stand-in readers are allowed before the launch, so the page only has to be closed."""
+        self.ui.close_first_run(60)
 
     def open_retry(self) -> str:
         """Find the failed row's Retry button on the Subscriptions page in Settings."""
@@ -259,7 +305,8 @@ class Session:
 
 
 class Rig:
-    def __init__(self, app: Path, helper: Path, codex_fixture: Path, work: Path):
+    def __init__(self, app: Path, helper: Path, codex_fixture: Path, work: Path, out: Path):
+        self.out = out
         self.app, self.work, self.codex_fixture = app.resolve(), work.resolve(), codex_fixture.resolve()
         self.executable = self.app / "Contents/MacOS" / walk.read_bundle(self.app)["CFBundleExecutable"]
         self.cli = self.app / "Contents/Helpers/modelplan"
@@ -366,6 +413,7 @@ def measure_manual_refresh(rig: Rig, settings: Path) -> dict:
             try:
                 shown = session.wait_for(lambda: fresh_at(log.lines()), 60, "the refreshed Codex reading")
             except MeasurementError as error:
+                session.save_press_evidence(log.lines())
                 raise MeasurementError(f"{error}; {after_press(len(attempts()) - known, log.lines())}") from error
             asked = attempts()[known:]
             if len(asked) != 1 or asked[0] < pressed - 0.01 or shown < pressed:
@@ -391,7 +439,7 @@ def measure(rig: Rig, result: dict, settle: int, idle: int, hour: int) -> None:
             merge(result, action())
             return True
         except Exception as error:  # One lost value must not lose the others; its reason is reported.
-            reason = f"{type(error).__name__}: {error}".replace(str(rig.work), "<work>").replace("\n", " ")[:300]
+            reason = f"{type(error).__name__}: {error}".replace(str(rig.work), "<work>").replace("\n", " ")[:600]
             print(f"Not measured: {reason}", flush=True)
             result["notMeasured"].update({key: reason for key in keys if key not in result})
             return False
@@ -451,17 +499,20 @@ def main() -> int:
         raise SystemExit("refusing to post input here: this tool is for GitHub-hosted runners only")
     if args.request_seconds != REQUEST_SECONDS or args.idle_seconds != IDLE_SECONDS:
         print("Shortened windows: these values are not comparable with the budgets", flush=True)
+    note = script_note(args.sha, os.environ.get("GITHUB_SHA"))
+    if note:
+        print(note, flush=True)
     result = new_result(args.sha)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
     try:
         result["environment"] = {
             "macOS": platform.mac_ver()[0], "architecture": platform.machine(),
             "appSHA256": hashlib.sha256((args.app / "Contents/MacOS" / walk.read_bundle(args.app)["CFBundleExecutable"])
                                         .read_bytes()).hexdigest(),
             "engineSHA256": hashlib.sha256((args.app / "Contents/Helpers/modelplan").read_bytes()).hexdigest()}
-        measure(Rig(args.app, args.helper, args.codex_fixture, args.work), result,
+        measure(Rig(args.app, args.helper, args.codex_fixture, args.work, args.out), result,
                 args.settle_seconds, args.idle_seconds, args.request_seconds)
     finally:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     for key in failed_keys(result):
         print(f"Not measured: {key}: {result['notMeasured'][key]}", file=sys.stderr)

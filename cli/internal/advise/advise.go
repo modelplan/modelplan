@@ -20,6 +20,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/lineup"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/resetevents"
+	"github.com/modelplan/modelplan/cli/internal/resetevents/deadline"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
@@ -60,9 +61,7 @@ const (
 	switchBackShown = 90 * time.Minute
 	// Harness readings older than this belong to a finished session; no hints from them.
 	harnessQuiet = 6 * time.Hour
-	// An announced reset is worth spending ahead of within this lead, when at least this much of
-	// the longer window is left and that window would not reset on its own before it.
-	announcedLead    = 24 * time.Hour
+	// Minimum balance for the ordinary surplus hint.
 	announcedMinLeft = 20.0
 	// Another model is worth naming when it costs at most betterSaving of the current
 	// configuration. Once told, the status line keeps it for betterShown, and the hint is not
@@ -132,7 +131,13 @@ type Event struct {
 	RemainingPercent *float64   `json:"remainingPercent,omitempty"`
 	// RunsOutInMinutes: at the recent rate of use the window is used up this soon, before its reset.
 	RunsOutInMinutes *int `json:"runsOutInMinutes,omitempty"`
-	RecentPace       bool `json:"-"` // weekly warning uses the published recent forecast
+	// A conditional deadline alongside the window's own reset, or the deadline
+	// of an announced surplus when a tight window lasts that long.
+	AnnouncedAt *time.Time          `json:"announcedAt,omitempty"`
+	Outlook     resetevents.Outlook `json:"outlook,omitempty"`
+	RecentPace  bool                `json:"-"` // weekly warning uses the published recent forecast
+	// DerivedAt: with AnnouncedAt, when the hint was derived; its days are named from this time.
+	DerivedAt time.Time `json:"-"`
 	// UsedPercent, DaysBegun, DaysTotal: the weekly pace warnings state the share used and the days
 	// begun of the window's days (the even share follows from them).
 	UsedPercent *float64 `json:"usedPercent,omitempty"`
@@ -159,7 +164,7 @@ type Event struct {
 	Stale   bool              `json:"stale,omitempty"`
 	Text    map[string]string `json:"text,omitempty"` // rendered by the CLI for plugins: zh, en
 
-	subscriptionRef string     // verified subscription for announced advice
+	subscriptionRef string     // verified subscription for window advice
 	windowReset     *time.Time // AnnouncedSurplus: the window's own reset when advised
 	noted           *time.Time // SwitchBack: when it was first derived
 }
@@ -215,11 +220,29 @@ func Derive(in Input) []Event {
 				a, plan = &eff, p
 			}
 		}
+		// Both the exhausted-window suggestion and the expiry notice need a
+		// current inventory. Keep the original account for other consumers.
+		if len(a.Cards) != 0 && !a.ReadingFreshAt(now) {
+			withoutCards := *a
+			withoutCards.Cards = nil
+			a = &withoutCards
+		}
 		var es []Event
 		// A declared plan a session is linked to is advised through that session.
 		if !(a.Source == "user" && linked[strings.ToLower(a.Plan)]) {
-			es = append(accountEvents(a, in.Digest, now, plan), announcedEvents(a, in.Digest, local, now)...)
-			es = append(es, paceEvents(a, in.State, now)...)
+			es = accountEvents(a, in.Digest, now, plan)
+			es = announcedEvents(a, in.Digest, local, now, es)
+			var covered *Event
+			if len(es) > 0 && es[0].AnnouncedAt != nil {
+				covered = &es[0]
+			}
+			for _, warning := range paceEvents(a, in.State, now) {
+				// The conditional hint already accounts for this window's pace.
+				if covered != nil && covered.Window == warning.Window && covered.Limit == warning.Limit {
+					continue
+				}
+				es = append(es, warning)
+			}
 		}
 		if in.State != nil {
 			in.State.arm(es)
@@ -241,10 +264,10 @@ func Derive(in Input) []Event {
 		out = append(out, in.State.switchBack(in.Report, in.Digest, now, answers)...)
 	}
 	if in.Digest != nil {
-		// A spend hint already carries its announcement; do not repeat it as news.
+		// A quota hint already carries its announcement; do not repeat it as news.
 		covered := map[string]bool{}
 		for _, e := range out {
-			if e.Type == AnnouncedSurplus {
+			if e.Public != nil && (e.Type == AnnouncedSurplus || e.AnnouncedAt != nil) {
 				covered[e.Public.ID] = true
 			}
 		}
@@ -321,7 +344,12 @@ func windowKey(prefix string, a *quota.Account, w *quota.Window) string {
 	if w.ResetsAt != nil {
 		at = w.ResetsAt.UTC().Format(time.RFC3339)
 	}
-	return strings.Join([]string{prefix, a.Source, a.Plan, w.Kind, a.SafeLimit(w.Limit), at}, "|")
+	return strings.Join([]string{prefix, a.Source, a.Plan, w.Kind, verifiedSubscriptionRef(a), a.SafeLimit(w.Limit), at}, "|")
+}
+
+func freshForSurplus(a *quota.Account, w *quota.Window, now time.Time) bool {
+	return a.ReadingFreshAt(now) && !w.Stale &&
+		now.Sub(w.ObservedAt) <= quota.ObservationFreshness
 }
 
 // spendSurplus: a window of the account's pool that runs slower than time (pace "surplus"),
@@ -333,11 +361,15 @@ func spendSurplus(a *quota.Account, w *quota.Window) bool {
 func accountEvents(a *quota.Account, d *digest.Digest, now time.Time, plan *Plan) []Event {
 	w := deciding(a)
 	if a.Headroom == "spend" {
+		// The window that decided there is room to spend needs a fresh reading itself (#4078).
+		if w == nil || !freshForSurplus(a, w, now) {
+			return nil
+		}
 		// Spending is allowed by every window; the hint is about whichever surplus resets first.
 		w = nil
 		for i := range a.Windows {
 			x := &a.Windows[i]
-			if spendSurplus(a, x) && (w == nil || *x.ResetsInMinutes < *w.ResetsInMinutes) {
+			if freshForSurplus(a, x, now) && spendSurplus(a, x) && (w == nil || *x.ResetsInMinutes < *w.ResetsInMinutes) {
 				w = x
 			}
 		}
@@ -347,6 +379,7 @@ func accountEvents(a *quota.Account, d *digest.Digest, now time.Time, plan *Plan
 	}
 	base := func(typ, sev string) Event {
 		e := Event{Type: typ, Key: windowKey(typ, a, w), Severity: sev, Source: a.Source, Plan: a.Plan, Window: w.Kind, Limit: a.SafeLimit(w.Limit), RemainingPercent: w.RemainingPercent, RunsOutInMinutes: w.RunsOutInMinutes, Stale: a.Stale}
+		e.subscriptionRef = verifiedSubscriptionRef(a)
 		if plan != nil {
 			e.Basis = plan.Basis
 		}
@@ -674,7 +707,7 @@ func quotaSpeed(c config, d *digest.Digest, harness string) *Speed {
 
 // fastNow: the Fast tier the harness runs now, when it draws plan quota (Codex only).
 func fastNow(a *quota.Account, c config, d *digest.Digest) *Speed {
-	if a.Harness == nil || a.Harness.ServiceTier != "fast" {
+	if !a.Harness.IsFast() {
 		return nil
 	}
 	return quotaSpeed(c, d, harnessOf(a.Source))
@@ -709,18 +742,24 @@ type resetSummary struct {
 	} `json:"schedule"`
 }
 
-// announcedEvents: a reset the provider announced for a time within announcedLead, while this
-// account's longer window still has announcedMinLeft% that would otherwise last past it. The
-// window is armed for the announced time; switching back waits for a reading that shows the
-// window really restarted (State.switchBack). Nothing once the reset has reached this account,
-// whatever the announcement still says: spending ahead would spend the restored allowance.
-func announcedEvents(a *quota.Account, d *digest.Digest, local map[string]rows.ResetArrival, now time.Time) []Event {
-	if d == nil || harnessOf(a.Source) == "" || a.Headroom == "conserve" || a.Headroom == "exhausted" {
-		return nil
+// announcedEvents uses the deciding window for tight and exhausted accounts.
+// Only surplus advice arms a switch back for the conditional deadline.
+func announcedEvents(a *quota.Account, d *digest.Digest, local map[string]rows.ResetArrival, now time.Time, events []Event) []Event {
+	if d == nil || harnessOf(a.Source) == "" {
+		return events
 	}
-	w := longerWindow(a)
-	if w == nil || *w.RemainingPercent < announcedMinLeft {
-		return nil
+	tight := a.Headroom == "conserve" || a.Headroom == "exhausted"
+	var w *quota.Window
+	if tight {
+		w = deciding(a)
+		if len(events) == 0 || w == nil || w.WindowMinutes <= 300 || w.RemainingPercent == nil {
+			return events
+		}
+	} else {
+		w = longerWindow(a)
+		if w == nil || *w.RemainingPercent < announcedMinLeft {
+			return events
+		}
 	}
 	var best *resetSummary
 	var bestAt time.Time
@@ -731,10 +770,7 @@ func announcedEvents(a *quota.Account, d *digest.Digest, local map[string]rows.R
 			continue
 		}
 		t, err := time.Parse(time.RFC3339, r.Schedule.Through)
-		if err != nil || !t.After(now) || t.Sub(now) > announcedLead || !w.ResetsAt.After(t) {
-			continue
-		}
-		if local[r.ID].State != resetevents.NotArrived {
+		if err != nil || !deadline.Upcoming(now, t, w.ResetsAt, local[r.ID].State) {
 			continue
 		}
 		if best == nil || t.Before(bestAt) {
@@ -742,12 +778,36 @@ func announcedEvents(a *quota.Account, d *digest.Digest, local map[string]rows.R
 		}
 	}
 	if best == nil {
-		return nil
+		return events
 	}
 	t := bestAt.UTC()
+	public := &Public{ID: best.ID, Provider: best.Provider, EventType: best.EventType, Status: best.Status, URL: best.URL, When: best.Schedule.Label}
+	if tight {
+		hint := &events[0]
+		hint.AnnouncedAt, hint.Public, hint.DerivedAt = &t, public, now
+		if hint.Type == WindowExhausted {
+			return events
+		}
+		var runout *time.Time
+		if w.RunsOutInMinutes != nil {
+			at := now.Add(time.Duration(*w.RunsOutInMinutes) * time.Minute)
+			runout = &at
+		}
+		hint.Outlook = resetevents.UntilReset(now, t, runout)
+		if hint.Outlook == resetevents.UnknownRate {
+			return events
+		}
+		if hint.Outlook != resetevents.Lasts {
+			hint.Suggest, hint.Alternative, hint.Fast = nil, nil, nil
+			return events
+		}
+	}
+	if !freshForSurplus(a, w, now) {
+		return events
+	}
 	e := Event{Type: AnnouncedSurplus, Key: announcedKey(a, w, best.ID), Severity: "info",
 		Source: a.Source, Plan: a.Plan, Window: w.Kind, At: &t, InMinutes: minutesUntil(t, now), RemainingPercent: w.RemainingPercent, Stale: a.Stale,
-		Public:          &Public{ID: best.ID, Provider: best.Provider, EventType: best.EventType, Status: best.Status, URL: best.URL, When: best.Schedule.Label},
+		Public:          public,
 		subscriptionRef: verifiedSubscriptionRef(a), windowReset: w.ResetsAt}
 	if h := a.Harness; h != nil {
 		e.Model, e.Effort = h.Model, h.Effort
@@ -755,7 +815,11 @@ func announcedEvents(a *quota.Account, d *digest.Digest, local map[string]rows.R
 	cfg := current(a, d)
 	e.Suggest = cfg.up(d)
 	e.Speed = quotaSpeed(cfg, d, a.Source)
-	return []Event{e}
+	if tight {
+		e.AnnouncedAt, e.Outlook, e.RunsOutInMinutes, e.DerivedAt = &t, resetevents.Lasts, w.RunsOutInMinutes, now
+		return []Event{e}
+	}
+	return append(events, e)
 }
 
 // longerWindow: the account's longest pooled window past five hours with a known balance and reset.

@@ -23,12 +23,12 @@ func (b *SharedBackend) populateRefreshDeadlines(projection *rows.Projection, p 
 	byTool := map[string][]memberDeadline{}
 	// A stored grant remains visible even when the current mode suspends it.
 	// Such a scope has an unknown deadline until it is admitted again.
-	for _, scope := range liveRefreshScopes(state, consent.Automatic) {
+	for _, scope := range liveRefreshScopes(p, state, consent.Automatic) {
 		definition, ok := consent.Definition(scope)
 		if !ok {
 			continue
 		}
-		candidate := memberDeadline{route: rows.Route(definition.Route)}
+		candidate := memberDeadline{route: memberRefreshRoute(definition)}
 		permitted := false
 		for _, value := range allowed {
 			if value == scope {

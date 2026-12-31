@@ -3,6 +3,22 @@
 // whatever name its row carries (tool id, alias or vendor key); only a name no provider declares has no mark.
 import {providerCatalogue} from '../generated/providers.js';
 
+/** Measure a rasterized mark's visible bounds and total coverage, including partial edge pixels. */
+export function providerMarkInk(ctx: CanvasRenderingContext2D, side: number) {
+  const pixels = ctx.getImageData(0, 0, side, side).data;
+  let left = side, right = 0, top = side, bottom = 0, area = 0;
+  for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) {
+    const alpha = pixels[(y * side + x) * 4 + 3]! / 255;
+    area += alpha;
+    if (alpha <= .1) continue;
+    left = Math.min(left, x);
+    right = Math.max(right, x + 1);
+    top = Math.min(top, y);
+    bottom = Math.max(bottom, y + 1);
+  }
+  return { left, right, top, bottom, area };
+}
+
 type Provider={readonly id:string;readonly brandKey:string;readonly logoKey:string;readonly aliases:readonly string[]};
 const providers:readonly Provider[]=providerCatalogue.providers;
 const logoKeys:ReadonlyMap<string,string>=new Map(providers.flatMap(p=>

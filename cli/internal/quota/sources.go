@@ -302,6 +302,7 @@ func AttachRecent(cache string, a *Account) {
 	pool, held := s.windowsFor(s.SessionKey, endpoint)
 	shared := visibleQuotaWindows(held, pool.ObservedAt, a.ObservedAt) // a.ObservedAt: the render's time
 	a.Windows = append([]Window{}, shared...)
+	a.Subscription = s.binding(pool)
 	a.ObservedAt = answeredAt(shared, a.ObservedAt)
 }
 
@@ -797,6 +798,7 @@ type rolloutScan struct {
 type rolloutEvent struct {
 	at      time.Time
 	harness *Harness     // turn_context: model, effort and tier only
+	tier    *string      // thread_settings_applied
 	limits  *codexLimits // token_count
 }
 
@@ -833,7 +835,8 @@ func readRolloutEvents(path string) (rolloutScan, bool) {
 	sc.Buffer(make([]byte, 64<<10), 16<<20)
 	for sc.Scan() {
 		line := sc.Bytes()
-		if !bytes.Contains(line, []byte(`"rate_limits"`)) && !bytes.Contains(line, []byte(`"turn_context"`)) {
+		if !bytes.Contains(line, []byte(`"rate_limits"`)) && !bytes.Contains(line, []byte(`"turn_context"`)) &&
+			!bytes.Contains(line, []byte(`"thread_settings_applied"`)) {
 			continue
 		}
 		var l rolloutLine
@@ -864,13 +867,20 @@ func readRolloutEvents(path string) (rolloutScan, bool) {
 			}
 		case "event_msg":
 			var ev struct {
-				Type       string       `json:"type"`
-				RateLimits *codexLimits `json:"rate_limits"`
+				Type       string                    `json:"type"`
+				RateLimits *codexLimits              `json:"rate_limits"`
+				Settings   speed.CodexThreadSettings `json:"thread_settings"`
 			}
-			if json.Unmarshal(l.Payload, &ev) != nil || ev.Type != "token_count" || ev.RateLimits == nil || ts.IsZero() {
+			if json.Unmarshal(l.Payload, &ev) != nil || ts.IsZero() {
 				continue
 			}
-			scan.events = append(scan.events, rolloutEvent{at: ts.UTC(), limits: ev.RateLimits})
+			switch {
+			case ev.Type == "thread_settings_applied" && ev.Settings.ServiceTier != nil:
+				tier := clip(*ev.Settings.ServiceTier)
+				scan.events = append(scan.events, rolloutEvent{at: ts.UTC(), tier: &tier})
+			case ev.Type == "token_count" && ev.RateLimits != nil:
+				scan.events = append(scan.events, rolloutEvent{at: ts.UTC(), limits: ev.RateLimits})
+			}
 		}
 	}
 	return scan, true
@@ -886,10 +896,21 @@ func buildRollout(path string, scan rolloutScan) *rollout {
 		x := *v
 		return &x
 	}
+	var tier string
 	for _, ev := range scan.events {
 		ts := ev.at
+		if ev.tier != nil {
+			tier = *ev.tier
+			if r.harness != nil {
+				r.harness.ServiceTier = tier
+			}
+			continue
+		}
 		if ev.harness != nil {
 			h := *ev.harness
+			if h.ServiceTier == "" {
+				h.ServiceTier = tier
+			}
 			t := ts
 			h.ObservedAt = &t
 			r.harness = &h

@@ -2,6 +2,7 @@
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { pageId } from '../fixture.mjs';
 import { retryAnswers } from '../native-values.mjs';
+import { readFileSync } from 'node:fs';
 
 // D24 changes the DOM on pointer-down. Send the physical gesture to a verified on-screen hit target.
 async function clickControl(page, control) {
@@ -66,6 +67,68 @@ test('D25: TE subscription management discloses one route at a time and waits fo
   await clickControl(page, page.getByRole('button', { name: 'Continue to secure entry' }));
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'zai', value: 'key' });
 });
+
+const permissions = JSON.parse(readFileSync(new URL('../subscription-permission-cases.json', import.meta.url), 'utf8'));
+
+for (const [locale, language] of [['en', 'en'], ['zh-CN', 'zh']]) {
+  test(`#3831: permission notices fit their rows and a removed account can ask again (${locale})`, async ({ page }, info) => {
+    await page.setViewportSize({ width: 536, height: 448 });
+    await page.addInitScript(() => {
+      window.sent = [];
+      window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+    });
+    await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
+    const account = { id: 'codex', name: 'Codex', plan: '', last: '', location: '', detected: true, routes: ['local'] };
+    const receive = (theme, subscriptionTools) => page.evaluate(state => window.modelPlanTEPanel.receive(state), {
+      version: 1, locale, theme, reduceMotion: true, appearance: 'system', motion: 'system', contrast: false,
+      channel: 'stable', canUpdate: false, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3', subscriptionTools,
+    });
+    for (const theme of ['day', 'night']) {
+      const neighbor = { ...account, id: 'cursor', name: 'Cursor', status: 'waiting', actions: ['allow'], attached: false };
+      for (const state of permissions.filter(row => !['stopped', 'removed'].includes(row.id))) {
+        const attached = !state.id.startsWith('allow-');
+        const actions = /unknown|unchecked/.test(state.id) ? [] : attached ? ['revoke', 'remove'] : ['allow'];
+        expect(await receive(theme, [{ ...account, attached, status: attached ? 'reading' : 'waiting',
+          actions, notice: state[language], permissionNotice: true }, neighbor])).toBe(true);
+        const notice = page.getByRole('status');
+        await expect(notice).toHaveText(state[language]);
+        await page.evaluate(() => document.fonts.ready);
+        expect(await notice.evaluate(line => {
+          const row = line.closest('.te-sub-manage-row').getBoundingClientRect();
+          const box = line.getBoundingClientRect();
+          const next = line.closest('.te-sub-manage-row').nextElementSibling.getBoundingClientRect();
+          const button = line.parentElement.querySelector('.te-sub-row-action button');
+          return box.bottom <= row.bottom && box.right <= row.right && line.scrollWidth <= line.clientWidth &&
+            row.bottom <= next.top && (!button || box.top >= button.getBoundingClientRect().bottom);
+        })).toBe(true);
+        if (state.id.startsWith('allow-')) {
+          await expect(page.locator('[data-sub-row=codex] .te-sub-row-action button')).toHaveCount(actions.length);
+        }
+        if (['stop-refused', 'stop-unknown', 'allow-failed', 'allow-unknown'].includes(state.id)) {
+          await page.screenshot({ path: info.outputPath(`${state.id}-${language}-${theme}.png`) });
+        }
+      }
+      for (const state of ['stopped', 'removed']) {
+        const attached = state === 'stopped';
+        expect(await receive(theme, [{ ...account, attached, status: attached ? 'stopped' : 'waiting',
+          actions: attached ? ['allow', 'remove'] : ['allow'] }, neighbor])).toBe(true);
+        const first = page.locator('[data-sub-row=codex]');
+        await expect(first.locator('.te-sub-row-action button')).toBeVisible();
+        await expect(page.locator('.te-sub-heading h2').first()).toHaveText(locale === 'en'
+          ? (attached ? '1 subscription' : '0 subscriptions') : (attached ? '1 个订阅' : '0 个订阅'));
+        if (attached) await expect(first.locator('.te-sub-status')).toHaveText(permissions.find(row => row.id === state)[language]);
+        await page.evaluate(() => document.fonts.ready);
+        await page.screenshot({ path: info.outputPath(`${state}-${language}-${theme}.png`) });
+      }
+    }
+    expect(await receive('day', [{ ...account, attached: false, status: 'waiting', actions: ['allow'] }])).toBe(true);
+    await clickControl(page, page.locator('[data-sub-action=add]'));
+    await clickControl(page, page.locator('.te-sub-grid [data-sub-id=codex]'));
+    expect(await page.evaluate(() => window.sent)).toHaveLength(0);
+    await clickControl(page, page.locator('[data-sub-action=submit]'));
+    expect(await page.evaluate(() => window.sent)).toEqual([{ action: 'manage', key: 'codex', value: 'allow' }]);
+  });
+}
 
 test('a declared plan stays visible without consent actions and leaves other subscriptions manageable', async ({ page }) => {
   await page.setViewportSize({ width: 536, height: 448 });
@@ -682,6 +745,64 @@ for (const [locale, label] of [['en', 'Replace or remove key…'], ['zh-CN', '�
   });
 }
 
+// #4292: two saved keys wait for the user. The row names that, never the Keychain, and its key opens the sheet at once.
+for (const [locale, reason, label, step] of [
+  ['en', 'Key save not confirmed', 'Remove saved keys…', 'Remove both keys in Settings, then paste your key again'],
+  ['zh-CN', '密钥保存未确认', '移除已存密钥…', '在设置中移除两个密钥，再重新粘贴']]) {
+  test(`an unconfirmed key save has its own reason and an uncut row key (${locale})`, async ({ page }) => {
+    await page.addInitScript(() => {
+      window.sent = [];
+      window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+    });
+    await openReview(page, locale, [reviewTool('zai', { status: 'failed', reason: 'key_save_unconfirmed', reasonLabel: reason,
+      reasonClass: 'user_must_act', keyUnconfirmed: true, routes: ['key'], actions: ['move', 'alias', 'key', 'paths', 'dismiss'] })]);
+    const status = page.locator('.te-sub-status');
+    await expect(status).toContainText(reason);
+    await expect(status).toContainText('?');
+    await expect(status).not.toContainText(/Keychain|钥匙串/);
+    const key = page.locator('.te-sub-row-action button');
+    await expect(key).toHaveText(label);
+    expect(await key.evaluate(node => [node.scrollWidth <= node.clientWidth, node.scrollHeight <= node.clientHeight]))
+      .toEqual([true, true]);
+    await key.press('Enter');
+    expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'zai', value: 'key' });
+    await page.locator('button[data-sub-action=expand]').press('Enter');
+    await expect(page.locator('.te-sub-disclosure dl')).toContainText(reason);
+  });
+  for (const theme of ['day', 'night']) {
+    test(`an unconfirmed key save is whole in the manager, closed and opened (${locale}, ${theme})`, async ({ page }) => {
+      const tool = reviewTool('zai', { name: 'GLM Coding Plan', status: 'failed', reason: 'key_save_unconfirmed', reasonLabel: reason,
+        reasonStep: step, reasonClass: 'user_must_act', keyUnconfirmed: true, savedInKeychain: true, routes: ['key'], activeRoute: 'key',
+        last: 'Dec 30, 14:20', actions: ['move', 'alias', 'key', 'paths', 'remove', 'dismiss'] });
+      await openReview(page, locale, []);
+      for (const opened of [false, true]) {
+        expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value),
+          { ...reviewState(locale, [tool]), theme, ...(opened ? { subscriptionFocus: 'zai' } : {}) })).toBe(true);
+        await expect(page.locator('.te-sub-manage-row')).toHaveAttribute('data-expanded', String(opened));
+        await page.evaluate(() => document.fonts.ready);
+        const seen = await page.evaluate(({ opened, reason }) => {
+          const line = opened ? [...document.querySelectorAll('.te-sub-disclosure dl > div')]
+            .find(node => node.querySelector('dd').textContent.trim() === reason) : null;
+          const nodes = [document.querySelector('.te-sub-status > span'), document.querySelector('.te-sub-row-action button'),
+            ...(line ? line.children : [])];
+          const inside = nodes.every(node => {
+            const range = document.createRange(); range.selectNodeContents(node);
+            const text = range.getBoundingClientRect(), box = node.getBoundingClientRect();
+            return node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight && box.width > 0 &&
+              text.left >= box.left - 1 && text.right <= box.right + 1 && box.left >= 0 && box.top >= 0 &&
+              box.right <= innerWidth && box.bottom <= innerHeight;
+          });
+          const boxes = [document.querySelector('.te-sub-name'), ...nodes].map(node => node.getBoundingClientRect());
+          const apart = boxes.every((x, index) => boxes.slice(index + 1).every(y =>
+            x.left >= y.right || y.left >= x.right || x.top >= y.bottom || y.top >= x.bottom));
+          return { parts: nodes.length, inside, apart };
+        }, { opened, reason });
+        expect(seen).toEqual({ parts: opened ? 4 : 2, inside: true, apart: true });
+      }
+    });
+  }
+}
+
 // Ruling on the design check at fa876a0d: the key that opens the removal sheet says more is to come.
 for (const [locale, label] of [['en', 'Remove…'], ['zh-CN', '移除…']]) {
   test(`the row key that opens the removal sheet carries an ellipsis (${locale})`, async ({ page }) => {
@@ -764,3 +885,31 @@ for (const [locale, route, paused] of [['en', 'Local sign-in', 'Hidden · readin
   });
 }
 
+
+// #3344: a held Retry keeps its tool's row while the app knows nothing else of it.
+test('a row kept by a held Retry shows its name and what the press waits for, and no state or route', async ({ page }) => {
+  await page.setViewportSize({ width: 536, height: 448 });
+  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
+  const kept = { id: 'codex', tool: 'codex', name: 'Codex', plan: '', last: '', location: '', status: 'not-found', attached: true,
+    routes: [], actions: [], held: true, notice: 'Not running; will send' };
+  expect(await page.evaluate(row => window.modelPlanTEPanel.receive({
+    version: 1, locale: 'en', theme: 'day', reduceMotion: true, appearance: 'system', motion: 'system',
+    contrast: false, channel: 'stable', canUpdate: false, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3',
+    subscriptionTools: [row], subscriptionFocus: 'codex',
+  }), kept)).toBe(true);
+  const line = page.locator('[data-sub-row="codex"]');
+  await expect(line.locator('.te-sub-name b')).toHaveText('Codex');
+  await expect(line.locator('.te-sub-status')).toHaveText('Not running; will send');
+  await expect(line.locator('.te-sub-status i')).toHaveCount(0);
+  await expect(line).not.toContainText(/No local sign-in|No quota route/);
+  await expect(line.locator('button')).toHaveCount(0);
+  await expect(page.locator('.te-sub-disclosure')).toHaveCount(0);
+  // The note keeps to the state column of the other rows.
+  const fit = await line.locator('.te-sub-status').evaluate(column => {
+    const range = document.createRange();
+    range.selectNodeContents(column.querySelector('small'));
+    return { lines: range.getClientRects().length, over: range.getBoundingClientRect().right - column.getBoundingClientRect().right };
+  });
+  expect(fit.lines).toBe(1);
+  expect(fit.over).toBeLessThanOrEqual(0);
+});

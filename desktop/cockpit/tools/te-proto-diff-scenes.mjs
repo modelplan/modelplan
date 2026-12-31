@@ -46,7 +46,7 @@ function edgeBase() {
     }
   }
   const codex = data.projection.rows[0].accounts[0];
-  codex.windows.push({ ...codex.windows[0], id: 'extra', poolKey: 'models', remainingPercent: 0, label: { en: 'Extra model', zh: '专项型号' } });
+  codex.windows.push({ ...codex.windows[0], id: 'extra', poolKey: 'models', remainingPercent: 0, label: { en: 'Extra model', zh: '专项模型' } });
   const gemini = data.projection.rows[3].accounts[0];
   gemini.windows = [{ ...gemini.windows[0], full: true, remainingPercent: 0 }];
   return data;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import ModelPlanDock
+import ModelPlanTEShell
 import ModelPlanWire
 
 /// The tiles of the desktop widget at every size, drawn from the engine's finished rows (`WireSurfaces.widget`, #3272).
@@ -78,9 +79,8 @@ import ModelPlanWire
                        center: CGPoint(x: x + at.markCenter.x, y: y + at.markCenter.y), side: at.markSide)
         }
         if let lamp = moment.lamp {
-            // The dot of the state table and nothing round it.
-            TEQuotaInk.light.withAlphaComponent(CGFloat(lamp)).setFill()
-            NSBezierPath(ovalIn: at.lampRect.offsetBy(dx: x, dy: y)).fill()
+            TECompactPlate.drawLamp(at: CGPoint(x: x + at.lampCenter.x, y: y + at.lampCenter.y),
+                                    color: .white, dark: true, opacity: lamp)
         }
         let captions = parts.compactMap { part -> String? in
             switch part {

@@ -1831,6 +1831,37 @@
    0
   ],
   "disabledOpacity": 0.3,
+  "keyAxis": 68.5,
+  "dotY": 7.5,
+  "barEdges": [8, 19, 21, 32],
+  "modelsBreath": {
+   "periodMs": 2400,
+   "cycles": 3,
+   "peak": 0.55
+  },
+  "keyLens": [1, 1.5, 1.4, 0.6],
+  "silverWarm": [255, 160, 120, 0.4],
+  "silverOrange": [255, 102, 64, 0.62],
+  "silverGlow": [2.4, 1.1, 2.4, 2],
+  "silverLens": [255, 116, 72, 0.3],
+  "silverEdge": [254, 94, 56, 0.7],
+  "silverMiddle": [255, 180, 136, 0.68],
+  "silverStrength": [1, 0.7, 0.45, 0.9],
+  "silverLength": [0.1, 0.9, 0, 0],
+  "silverSeat": [54, 54, 54, 0.39],
+  "seatFalloff": [0.51, 0.78, 1.56, 0],
+  "orangeCore": [0.1, 0.16, 1.6, 1],
+  "orangeRamp": [
+   255, 244, 236, 0.22,
+   255, 154, 124, 0.46,
+   232, 99, 76, 0.78,
+   201, 80, 60, 1
+  ],
+  "barGroove": [1.24, 0.64, 0.72, 1.13],
+  "barShade": [0.092, 0.155, 0.46, 0.35],
+  "dotGroove": [1.5, 0.94, 0.71, 1.1],
+  "dotShade": [0.115, 0.44, 0.29, 0.3],
+  "dotSlope": [1.4, 2.8, 0, 0],
   "silver": {
    "grey": [
     163,
@@ -2300,427 +2331,12 @@
   "sha256": "acc5cb54ca9edd9ff310b9d557589f1a9cec8267aa61298c72feb7378e8f548e"
  },
  "windowFrame": {
-  "plate": {
-   "radius": 12,
-   "edge": 1,
-   "grain": 2
-  },
-  "traffic": {
-   "left": 16,
-   "centerY": 20
-  },
   "typography": {
-   "titleSize": 13,
-   "titleHeight": 16,
-   "titleTop": 10,
-   "titleInset": 96,
    "titleWeight": 600,
-   "sectionSize": 12,
-   "sectionWeight": 500,
-   "sectionLegendInset": 24,
-   "controlSize": 11,
-   "controlWeight": 500,
-   "keyTracking": 0.22,
-   "controlCJKFont": "PingFangSC-Medium",
-   "titleCJKFont": "PingFangSC-Semibold"
+   "controlWeight": 500
   },
   "key": {
-   "height": 24,
-   "radius": 4,
-   "seam": 1,
-   "highlight": 0.5,
-   "shadowY": 1,
-   "shadowBlur": 1.5,
-   "lightShadowOpacity": 0.15,
-   "darkShadowOpacity": 0.18,
-   "minimumWidth": 76,
-   "pad": 12,
-   "insetShade": 3,
-   "pressDepth": 1,
-   "pressMix": 0.18,
-   "disabledOpacity": 0.4,
-   "focusInset": 2,
-   "focusWidth": 1,
-   "focusRadius": 3,
-   "pressedInkOpacity": 0.8,
-   "pressedInnerShade": 0.18,
    "textLift": 0.5
-  },
-  "popup": {
-   "radius": 5,
-   "leftPad": 10,
-   "rightPad": 8,
-   "gap": 8,
-   "arrowWidth": 8,
-   "arrowHeight": 12,
-   "strokeWidth": 1.3,
-   "arrowOpacity": 0.8,
-   "chevron": [
-    1.5,
-    4.5,
-    4,
-    2,
-    6.5,
-    4.5,
-    1.5,
-    7.5,
-    4,
-    10,
-    6.5,
-    7.5
-   ]
-  },
-  "rocker": {
-   "height": 24,
-   "inset": 2,
-   "radius": 5,
-   "segmentRadius": 4,
-   "segmentMinWidth": 44,
-   "textPad": 10,
-   "upperShade": 1.5,
-   "lowerEdge": 1,
-   "lowerDark": 0.25,
-   "outsideEdge": 0.5,
-   "outsideDark": 0.2,
-   "upperSolid": 0.5,
-   "sideShade": 2
-  },
-  "lamp": {
-   "glowCoverage": [
-    0.3,
-    0.3,
-    0.24,
-    0.18,
-    0.1,
-    0.04,
-    0,
-    0
-   ],
-   "on": [
-    223,
-    96,
-    76
-   ]
-  },
-  "silver": {
-   "plateTop": [
-    228,
-    229,
-    229
-   ],
-   "plateMiddle": [
-    215,
-    216,
-    216
-   ],
-   "plateBottom": [
-    209,
-    210,
-    210
-   ],
-   "plateHi": [
-    248,
-    248,
-    248
-   ],
-   "plateLo": [
-    190,
-    191,
-    191
-   ],
-   "title": [
-    65,
-    66,
-    68
-   ],
-   "sectionSeam": [
-    138,
-    138,
-    138
-   ],
-   "lightFace": [
-    235,
-    235,
-    232
-   ],
-   "lightInk": [
-    43,
-    44,
-    45
-   ],
-   "pressedFace": [
-    217,
-    217,
-    213
-   ],
-   "pressedShade": [
-    174,
-    174,
-    171
-   ],
-   "controlSeam": [
-    132,
-    133,
-    133
-   ],
-   "highlightOpacity": 0.5,
-   "greyFace": [
-    107,
-    108,
-    110
-   ],
-   "greyInk": [
-    242,
-    242,
-    238
-   ],
-   "primaryFace": [
-    31,
-    31,
-    33
-   ],
-   "primaryInk": [
-    236,
-    236,
-    232
-   ],
-   "well": [
-    200,
-    201,
-    201
-   ],
-   "wellShade": [
-    165,
-    166,
-    166
-   ],
-   "rockerOn": [
-    107,
-    108,
-    110
-   ],
-   "rockerOnInk": [
-    242,
-    242,
-    238
-   ],
-   "rockerOffInk": [
-    77,
-    78,
-    80
-   ],
-   "lampOff": [
-    169,
-    170,
-    169
-   ],
-   "ink": [
-    65,
-    66,
-    68
-   ],
-   "ink2": [
-    95,
-    96,
-    97
-   ],
-   "ink3": [
-    141,
-    142,
-    144
-   ],
-   "groupLineOpacity": 0.13,
-   "groupLightOpacity": 0.6,
-   "lcdFace": [
-    10,
-    10,
-    11
-   ],
-   "lcdInk": [
-    240,
-    240,
-    236
-   ],
-   "lcdEmptyInk": [
-    149,
-    149,
-    146
-   ],
-   "pressedPrimaryFace": [
-    15,
-    15,
-    17
-   ],
-   "pressedGreyFace": [
-    90,
-    91,
-    93
-   ],
-   "wellSideShade": [
-    178,
-    178,
-    178
-   ]
-  },
-  "black": {
-   "plateTop": [
-    54,
-    56,
-    59
-   ],
-   "plateMiddle": [
-    42,
-    44,
-    46
-   ],
-   "plateBottom": [
-    35,
-    37,
-    40
-   ],
-   "plateHi": [
-    88,
-    91,
-    98
-   ],
-   "plateLo": [
-    17,
-    18,
-    20
-   ],
-   "title": [
-    220,
-    220,
-    216
-   ],
-   "sectionSeam": [
-    15,
-    15,
-    16
-   ],
-   "lightFace": [
-    69,
-    70,
-    74
-   ],
-   "lightInk": [
-    236,
-    236,
-    232
-   ],
-   "pressedFace": [
-    54,
-    55,
-    58
-   ],
-   "pressedShade": [
-    43,
-    44,
-    47
-   ],
-   "controlSeam": [
-    12,
-    12,
-    13
-   ],
-   "highlightOpacity": 0.1,
-   "greyFace": [
-    62,
-    62,
-    65
-   ],
-   "greyInk": [
-    242,
-    242,
-    238
-   ],
-   "primaryFace": [
-    210,
-    210,
-    206
-   ],
-   "primaryInk": [
-    20,
-    20,
-    20
-   ],
-   "well": [
-    27,
-    28,
-    31
-   ],
-   "wellShade": [
-    22,
-    23,
-    25
-   ],
-   "rockerOn": [
-    74,
-    76,
-    80
-   ],
-   "rockerOnInk": [
-    242,
-    242,
-    238
-   ],
-   "rockerOffInk": [
-    164,
-    165,
-    167
-   ],
-   "lampOff": [
-    59,
-    60,
-    62
-   ],
-   "ink": [
-    220,
-    220,
-    216
-   ],
-   "ink2": [
-    154,
-    155,
-    157
-   ],
-   "ink3": [
-    102,
-    103,
-    106
-   ],
-   "groupLineOpacity": 0.55,
-   "groupLightOpacity": 0.06,
-   "lcdFace": [
-    10,
-    10,
-    11
-   ],
-   "lcdInk": [
-    240,
-    240,
-    236
-   ],
-   "lcdEmptyInk": [
-    149,
-    149,
-    146
-   ],
-   "pressedPrimaryFace": [
-    185,
-    185,
-    181
-   ],
-   "pressedGreyFace": [
-    50,
-    50,
-    53
-   ],
-   "wellSideShade": [
-    22,
-    23,
-    25
-   ]
   },
   "page": {
    "padLeft": 8,
@@ -2730,7 +2346,6 @@
    "groupSize": 10,
    "groupWeight": 600,
    "groupHeight": 12,
-   "groupTracking": 0.8,
    "groupMarginTop": 12,
    "groupPadTop": 12,
    "groupPadBottom": 4,
@@ -2747,80 +2362,26 @@
    "disabledControlOpacity": 0.45,
    "lcdHeight": 24,
    "lcdMinWidth": 112,
-   "lcdRadius": 4,
    "lcdPad": 8,
    "lcdGap": 8,
-   "lcdSize": 11,
-   "lcdWeight": 700,
-   "lcdTracking": 0.66,
-   "linkUnderlineOffset": 2,
-   "linkUnderlineWidth": 1,
    "controlGap": 8
   },
   "details": {
-   "mark": 32,
    "productSize": 15,
    "productLine": 20,
    "fineLine": 14,
    "linkRow": 24,
    "glassGap": 4,
    "glassPad": 4,
-   "rimRadius": 7,
-   "screenRadius": 3,
-   "rim": [
-    6,
-    6,
-    7
-   ],
-   "nightGlass": [
-    9,
-    10,
-    11
-   ],
-   "glow": 0.035,
-   "fade": 0.28,
-   "seamOpacity": 0.5,
    "headerHeight": 28,
-   "headerPad": 14,
-   "headerDetailOffsetY": 1,
-   "headerSize": 14,
-   "headerRule": [
-    34,
-    34,
-    33
-   ],
    "readerHeight": 28,
    "historyHeight": 24,
    "rowPad": 12,
-   "rowRule": [
-    26,
-    26,
-    27
-   ],
    "brandSize": 16,
    "nameWidth": 84,
    "routeWidth": 68,
    "timeWidth": 36,
-   "historyTimeWidth": 40,
-   "badgeWidth": 12,
-   "badgeHeight": 13,
-   "badgeGap": 5,
-   "brandInk": {
-    "openai": 12,
-    "claude": 13,
-    "zai": 11,
-    "antigravity": 10.5,
-    "deepseek": 12,
-    "kimi": 13
-   },
-   "stepSize": 4,
-   "stepGap": 2,
-   "stepPadding": 6,
-   "stepOff": [
-    60,
-    60,
-    58
-   ]
+   "historyTimeWidth": 40
   }
  },
  "providerOptics": {
@@ -2952,6 +2513,9 @@
     55,
     58
    ],
+   "rangeSelected": [26, 26, 26],
+   "rangeContrast": [26, 26, 26],
+   "rangeLine": [65, 66, 68],
    "grey": [
     244,
     244,
@@ -2990,10 +2554,13 @@
     206
    ],
    "range": [
-    193,
-    195,
-    198
+    160,
+    162,
+    166
    ],
+   "rangeSelected": [255, 255, 255],
+   "rangeContrast": [201, 203, 206],
+   "rangeLine": [201, 203, 206],
    "grey": [
     236,
     236,

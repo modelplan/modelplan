@@ -114,6 +114,18 @@ const (
 	SummaryStatePending    SummaryState = "pending"
 )
 
+type SummaryMessageKey string
+
+const (
+	SummaryReady          SummaryMessageKey = "summary.ready"
+	SummaryConsentChanged SummaryMessageKey = "summary.consentChanged"
+	SummaryReadersOff     SummaryMessageKey = "summary.readersOff"
+	SummaryNoConsent      SummaryMessageKey = "summary.noConsent"
+	SummaryNoQuota        SummaryMessageKey = "summary.noQuota"
+	SummaryReading        SummaryMessageKey = "summary.reading"
+	SummaryAction         SummaryMessageKey = "summary.action"
+)
+
 type Code string
 
 const (
@@ -146,7 +158,8 @@ const (
 	CodeToolNotFound                   Code = "tool_not_found"
 	CodeCatalogueRetired               Code = "catalogue_retired"
 	CodeHTTP401                        Code = "http_401"
-	CodeSavedKeyRefused                Code = "saved_key_refused" // #2986: the provider refused the key the user saved in Settings
+	CodeSavedKeyRefused                Code = "saved_key_refused"    // #2986: the provider refused the key the user saved in Settings
+	CodeKeySaveUnconfirmed             Code = "key_save_unconfirmed" // #4292: two pasted keys and no record of which one counts
 	CodeUnsupportedLogin               Code = "unsupported_login"
 	CodeNotSignedIn                    Code = "not_signed_in"
 	CodePrivacyBlocked                 Code = "privacy_blocked"
@@ -265,6 +278,22 @@ const (
 	WindowSourceOther        WindowSource = "other"
 )
 
+// Class is what the cause of a missing reading asks of the user (D943). It alone decides whether a subscription without a
+// valid reading keeps its place on the widget, the Glance and the Deck; no tool or provider name takes part.
+type Class string
+
+const (
+	// ClassReading: there is a reading, so there is no cause.
+	ClassReading Class = "reading"
+	// ClassUserMustAct: a sign-in, a key or macOS access was refused or has ended. Read before, the place stays with "?".
+	ClassUserMustAct Class = "user_must_act"
+	// ClassNothingToDo: the tool or its app is not open, its service closed, a timeout, no network, a provider or format
+	// error. The last valid reading stays with its "old" mark; without one the place comes back with the next good reading.
+	ClassNothingToDo Class = "nothing_to_do"
+	// ClassNotApplicable: signed out, no key, no permission given yet, switched off, not installed or no plan to read. Settings only.
+	ClassNotApplicable Class = "not_applicable"
+)
+
 // QuotaState is the verdict, in priority order. QuotaStateNone is outside §7.4: no reading yet and nothing failed.
 type QuotaState string
 
@@ -276,4 +305,23 @@ const (
 	QuotaStateRunsOut QuotaState = "runs_out" // trusted: before its reset
 	QuotaStateNormal  QuotaState = "normal"
 	QuotaStateNone    QuotaState = "none"
+)
+
+type DisplayEventKind string
+
+const (
+	EventReset     DisplayEventKind = "reset"
+	EventRestore   DisplayEventKind = "restore"
+	EventOverage   DisplayEventKind = "overage"
+	EventForecast  DisplayEventKind = "forecast"
+	EventAnnounced DisplayEventKind = "announced"
+	EventConfirmed DisplayEventKind = "confirmed"
+)
+
+type DisplayEventStatus string
+
+const (
+	EventMeasured DisplayEventStatus = "confirmed"
+	EventEstimate DisplayEventStatus = "estimated"
+	EventPending  DisplayEventStatus = "announced"
 )

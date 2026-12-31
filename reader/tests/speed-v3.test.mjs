@@ -83,7 +83,7 @@ test('an index metric field a reader does not know is ignored, so readers releas
 });
 
 test('the client component carries no v3 speed: its efforts reject the field', async () => {
-  const v = JSON.parse(await readFile(new URL('../../codex/tests/fixtures/client-publication.json', import.meta.url), 'utf8'));
+  const v = JSON.parse(await readFile(new URL('../../testdata/client-publication.json', import.meta.url), 'utf8'));
   await verifyClientDigest(v);
   v.component.data.models[0].efforts[0].outputThroughputV3 = v3;
   const bytes = encodePublicJSON(v.component);

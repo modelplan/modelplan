@@ -87,6 +87,7 @@ export function teRunsOutAt(locale: keyof typeof teCopy, { text: time, dated }: 
 
 export const teQuotaWords = {
   en: {
+    usedPercent: 'used',
     unknownReset: 'Time unknown', unknownBesideLabel: 'Time unknown', unknownAfterLabel: 'unknown', noNewReading: 'No current reading',
     slowerPace: 'Below even pace',
     fasterPace: 'Above even pace',
@@ -96,16 +97,7 @@ export const teQuotaWords = {
     dragHelp: 'Drag or press ▶ to look ahead',
     previousEvent: 'Previous change',
     nextEvent: 'Next change',
-    savedKeyRefused: 'The saved key no longer works',
-    savedKeyHint: 'Replace or remove it in Subscriptions.',
-    providerDenied: 'The provider denied the request', linkedFile: 'The sign-in file is behind a link; not read, for safety',
-    keychainAccess: 'Keychain access needed',
     keychainBusy: 'The Keychain is temporarily unavailable; it will retry on its own',
-    keychainHint: 'Review this tool’s Keychain access in Subscriptions.',
-    subscriptionPermissionsHint: 'Review this tool’s reading permissions in Subscriptions.',
-    permissionHint: 'System Settings › Privacy & Security › Full Disk Access › Enable ModelPlan',
-    updateHint: 'Check for a newer ModelPlan version, then read again.',
-    networkHint: 'Check the connection and retry now.',
     lastSuccessful: 'Last successful read ',
     lastOk: 'last ok ',
     greyedUntilRead: 'Greyed numbers are from then; a new read replaces them',
@@ -114,6 +106,7 @@ export const teQuotaWords = {
     openSystemSettings: 'Open System Settings',
   },
   'zh-CN': {
+    usedPercent: '已用',
     unknownReset: '恢复时间未知', unknownBesideLabel: '时间未知', unknownAfterLabel: '时间未知', noNewReading: '没有当前读数',
     slowerPace: '比匀速用得慢',
     fasterPace: '比匀速用得快',
@@ -123,16 +116,7 @@ export const teQuotaWords = {
     dragHelp: '拖动或按 ▶ 看以后',
     previousEvent: '上一个变化',
     nextEvent: '下一个变化',
-    savedKeyRefused: '保存的密钥已失效',
-    savedKeyHint: '在订阅管理中更换或移除它',
-    providerDenied: '服务商拒绝了请求', linkedFile: '登录文件的位置是链接，出于安全没有读取',
-    keychainAccess: '需要钥匙串访问权限',
     keychainBusy: '钥匙串暂时不可用，稍后自动重试',
-    keychainHint: '在订阅管理中查看该工具的钥匙串访问权限',
-    subscriptionPermissionsHint: '在订阅管理中查看该工具的读取权限',
-    permissionHint: '系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan',
-    updateHint: '检查 ModelPlan 更新后再读一次',
-    networkHint: '检查网络连接后重试',
     lastSuccessful: '上次成功 ',
     lastOk: '上次成功 ',
     greyedUntilRead: '灰色数字是上次读到的，读到新数会自动更新',
@@ -192,6 +176,34 @@ export const teGlanceConclusion = {
   },
 } as const;
 
+/** #4237: what holds at a chosen moment. An overflowing line leaves out a plan-wide `window` first, then takes the `Short`
+ *  form, which still gives the reset time; an expected run-out reads "likely out" there, and "likely used up" in the hover
+ *  title and in speech. English writes "resets" for every return of quota, so the events of the chosen moment that
+ *  otherwise say "back" have their words here too. */
+export const teMomentWords = {
+  en: {
+    used: (window: string, reset: string) => [[window, 'used up'].filter(Boolean).join(' '), reset && 'resets ' + reset].filter(Boolean).join(', '),
+    usedShort: (reset: string) => ['used up', reset && 'until ' + reset].filter(Boolean).join(' '),
+    expected: (window: string, reset: string) => [window, 'likely used up', reset && 'until ' + reset].filter(Boolean).join(' '),
+    expectedShort: (reset: string) => ['likely out', reset && 'until ' + reset].filter(Boolean).join(' '),
+    peak: (hours: string) => hours ? 'peak hours ' + hours : 'peak hours',
+    restore: 'resets',
+    overage: 'resets within quota (pay-as-you-go now)',
+    overageShort: 'resets within quota (PAYG now)',
+  },
+  'zh-CN': {
+    used: (window: string, reset: string) => [teZhQuota(window, '额度') + '已用完', reset && reset + ' 恢复'].filter(Boolean).join('，'),
+    usedShort: (reset: string) => reset ? reset + ' 才恢复' : '已用完',
+    expected: (window: string, reset: string) =>
+      [`预计${/^[\dA-Za-z]/.test(window) ? ' ' : ''}${teZhQuota(window, '额度')}已用完`, reset && reset + ' 恢复'].filter(Boolean).join('，'),
+    expectedShort: (reset: string) => reset ? '预计' + reset + ' 才恢复' : '预计已用完',
+    peak: (hours: string) => hours ? '高峰时段 ' + hours : '高峰时段',
+    restore: '',
+    overage: '',
+    overageShort: '',
+  },
+} as const;
+
 /** How a forecast line opens: what it assumes comes first (#3192). */
 export const teForecastLead = { en: 'At this pace, ', 'zh-CN': '按当前速度，' } as const;
 
@@ -200,8 +212,9 @@ export const teForecastWindow = (locale: 'en' | 'zh-CN', window: Parameters<type
   locale !== 'zh-CN' ? teWindowWord(locale, window) : window.role === 'weekly' && window.label.zh === '周' ? '每周' : window.label.zh;
 
 /** What a screen reader hears when the previewed moment or the range changes (D875). */
-export const teTapeSpoken = (locale: 'en' | 'zh-CN', range: string, time: string) =>
-  locale === 'en' ? `Range ${range}, preview ${time}` : `范围 ${range}，预演 ${time}`;
+export const teTapeSpoken = (locale: 'en' | 'zh-CN', range: string, time: string, fact = '') =>
+  (locale === 'en' ? [`Range ${range}`, `preview ${time}`, fact] : [`范围 ${range}`, `预演 ${time}`, fact])
+    .filter(Boolean).join(locale === 'en' ? ', ' : '，');
 
 export const teTapeWords = {
   en: {
@@ -240,9 +253,10 @@ export const teTapeWords = {
   },
 } as const;
 
-export function teResetText(locale: keyof typeof teCopy, duration: string, depleted: boolean) {
-  return locale === 'zh-CN' ? duration + (depleted ? '后恢复' : '后') :
-    (depleted ? 'Resets in ' : 'In ') + duration;
+/** `verb`: at a chosen moment every remaining time says what happens then (#4237). */
+export function teResetText(locale: keyof typeof teCopy, duration: string, depleted: boolean, verb = false) {
+  return locale === 'zh-CN' ? duration + (depleted ? '后恢复' : verb ? '后重置' : '后') :
+    (depleted || verb ? 'Resets in ' : 'In ') + duration;
 }
 
 /** A one-time grant's end. It lapses then; nothing resets or comes back. */
@@ -259,9 +273,10 @@ export function teShortWindow(locale: keyof typeof teCopy, seconds: number | nul
 }
 
 /** Design review #1716 r3 (AUD-07): a window at its limit that may run over is still usable, billed separately. */
-/** `narrow`: a reading sits in the next column, so the line may not use two cells; the time is kept whole, the verb goes. */
-export function teOverageReset(locale: keyof typeof teCopy, duration: string, narrow = false): string {
-  if (narrow) return locale === 'zh-CN' ? `按量 · ${duration}后` : `PAYG · in ${duration}`;
+/** `narrow`: a reading sits in the next column, so the line may not use two cells; the time is kept whole, the verb goes.
+ *  At a chosen moment (`verb`, #4237) the narrow line says it where it fits. */
+export function teOverageReset(locale: keyof typeof teCopy, duration: string, narrow = false, verb = false): string {
+  if (narrow) return locale === 'zh-CN' ? `按量 · ${duration}后${verb ? '恢复' : ''}` : `PAYG · ${verb ? 'resets ' : ''}in ${duration}`;
   const note = locale === 'zh-CN' ? '超额按量' : 'Overage';
   if (!duration) return note;
   return note + (locale === 'zh-CN' ? ` · ${duration}后恢复` : ` · resets in ${duration}`);
@@ -282,6 +297,11 @@ export function teReserveText(locale: keyof typeof teCopy, count: number) {
   return locale === 'zh-CN' ? `可重置 ${count} 次` : `${count} spare ${count === 1 ? 'reset' : 'resets'}`;
 }
 
+/** #3543: the spare count beside a plan name, where the whole words would cut the plan. */
+export function teShortReserveText(locale: keyof typeof teCopy, count: number) {
+  return locale === 'zh-CN' ? `可重置 ${count}` : `res. ${count}`;
+}
+
 /** D759: the estimate and its smaller pace qualifier share one conclusion line. */
 export function teEarlyRunOut(locale: keyof typeof teCopy, window: string, time: string) {
   if (locale === 'zh-CN') {
@@ -296,7 +316,9 @@ export const teHomeQuotaWords = {
     noUsageSource: 'Not reported', noUsageSourceTitle: '{tool} does not report usage', unusedRange: 'None on this Mac', unusedRangeTitle: 'No use on this Mac in this range',
     unassignedHistory: 'Unassigned history',
     allowInSettings: 'Allow in Settings', readEmpty: 'None in 30 days', recordsExist: 'Has records', historyNotFound: 'No history found', formatUnknown: 'Unknown format',
-    mainModel: 'Top model', shareOf: (percent: number) => `${percent}% of all subscriptions`,
+    mainModel: 'Top model',
+    shareOf: (percent: number) => `${percent}% of all subscriptions`,
+    shareOfMeasured: (percent: number) => `${percent}% of measured usage`,
     seeUsage: 'See {page}',
     reserve: 'Spare resets', reserveUnit: '×', reserveExpires: 'Expires in {when}', windows: 'Quota windows',
   },
@@ -304,7 +326,10 @@ export const teHomeQuotaWords = {
     noUsageSource: '不提供用量', noUsageSourceTitle: '{tool} 不提供用量数据', unusedRange: '本机未用', unusedRangeTitle: '本机在此范围内未用',
     unassignedHistory: '记录未归到账号',
     allowInSettings: '在设置里允许', readEmpty: '近 30 天没有记录', recordsExist: '本机有记录', historyNotFound: '没找到历史', formatUnknown: '格式不支持',
-    mainModel: '主力', shareOf: (percent: number) => `占全部订阅的 ${percent}%`, seeUsage: '看「{page}」页',
+    mainModel: '主力',
+    shareOf: (percent: number) => `占全部订阅的 ${percent}%`,
+    shareOfMeasured: (percent: number) => `占已统计用量的 ${percent}%`,
+    seeUsage: '看「{page}」页',
     reserve: '可重置', reserveUnit: ' 次', reserveExpires: '{when}后到期', windows: '额度窗口',
   },
 } as const;

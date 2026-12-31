@@ -1,0 +1,47 @@
+{
+  "id": "4319-te-model-keys",
+  "surfaces": [
+    "desktop/native/ModelPlanTEShell/Sources/",
+    "desktop/native/ModelPlanCockpitShell/Sources/",
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture4319ModelKeys",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "contact-sheet.html",
+    "keys-history-usage-silver-en-US.png",
+    "keys-history-usage-silver-zh-CN.png",
+    "keys-history-usage-black-en-US.png",
+    "keys-history-usage-black-zh-CN.png",
+    "keys-history-models-silver-en-US.png",
+    "keys-history-models-silver-zh-CN.png",
+    "keys-history-models-black-en-US.png",
+    "keys-history-models-black-zh-CN.png",
+    "keys-no-history-all-usage-silver-en-US.png",
+    "keys-no-history-all-usage-silver-zh-CN.png",
+    "keys-no-history-all-usage-black-en-US.png",
+    "keys-no-history-all-usage-black-zh-CN.png",
+    "keys-no-history-all-models-silver-en-US.png",
+    "keys-no-history-all-models-silver-zh-CN.png",
+    "keys-no-history-all-models-black-en-US.png",
+    "keys-no-history-all-models-black-zh-CN.png",
+    "keys-no-history-one-usage-silver-en-US.png",
+    "keys-no-history-one-usage-silver-zh-CN.png",
+    "keys-no-history-one-usage-black-en-US.png",
+    "keys-no-history-one-usage-black-zh-CN.png",
+    "keys-no-history-one-models-silver-en-US.png",
+    "keys-no-history-one-models-silver-zh-CN.png",
+    "keys-no-history-one-models-black-en-US.png",
+    "keys-no-history-one-models-black-zh-CN.png"
+  ],
+  "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+}

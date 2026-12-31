@@ -327,6 +327,100 @@ func TestMixedLegacyManualKeyPresence(t *testing.T) {
 	}
 }
 
+func Test3968OpenCodeGoSavedKey(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("OPENCODE_API_KEY", "")
+	p := nativePaths(t)
+	if err := os.MkdirAll(p.Cache, 0700); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte(`{"schemaVersion":1,"providers":{"opencodego":{"key":"` + fakeGoKey + `"}}}`)
+	if err := os.WriteFile(ManualKeyPath(p.Cache), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := consent.EnsureStore(consent.Path()); err != nil {
+		t.Fatal(err)
+	}
+	// Without provider metadata, the file alone cannot name the account.
+	if ss, err := Selections(p); err != nil || len(ss) != 0 {
+		t.Errorf("undecided selection = %+v, error = %v", ss, err)
+	}
+	d529Set(t, []string{consent.ScopeOpenCodeGoAccountUsageAPIKey}, nil)
+	ss, err := Selections(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ss) != 1 || ss[0].Provider != "opencodego" || !ss[0].KeySet || ss[0].Blocked != "" {
+		t.Errorf("saved key selection = %+v", ss)
+	}
+	ks := &keyServer{body: goOKBody}
+	useClient(t, ks.serve(t), "opencode.ai")
+	if err := RefreshNative(context.Background(), p, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(ks.seen(), []string{"Bearer " + fakeGoKey}) {
+		t.Error("refresh did not use the saved key")
+	}
+	if !hasOpenCodeGoAccount(Read(p, time.Now())) {
+		t.Error("saved key reading was lost")
+	}
+	stale := consent.Capture()
+	p.Admission = &stale
+	d529Set(t, nil, []string{consent.ScopeOpenCodeGoAccountUsageAPIKey})
+	read := readManualKeyFile
+	t.Cleanup(func() { readManualKeyFile = read })
+	readManualKeyFile = func(string, int64) ([]byte, string) {
+		t.Fatal("revoked key scope opened the credential file")
+		return nil, "unreadable"
+	}
+	if _, ok, _ := p.pastedKey("opencodego"); ok || openCodeGoSource(p, "") != "" {
+		t.Error("stale admission still allowed the key")
+	}
+}
+
+func Test3968OpenCodeGoRemovedKey(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("OPENCODE_API_KEY", "")
+	p := nativePaths(t)
+	if err := os.MkdirAll(filepath.Join(p.Cache, "observed"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte(`{"schemaVersion":1,"providers":{"zai":{"key":"` + fakeZaiKey + `","region":"global"}}}`)
+	if err := os.WriteFile(ManualKeyPath(p.Cache), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manualKeyGenerationPath(p.Cache), []byte(`{"zai":1,"opencodego":2}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	openCodeSavedLogin(t)
+	// Confirm the removal while the pasted-key scope is live. The subsequent
+	// store-only refresh must use only the verdict for this file revision.
+	d529Set(t, []string{consent.ScopeOpenCodeGoAccountUsageAPIKey}, nil)
+	if _, err := Selections(p); err != nil {
+		t.Fatal(err)
+	}
+	d529Set(t, []string{consent.ScopeOpenCodeGoAccountUsageOpenCodeStore}, []string{
+		consent.ScopeOpenCodeGoAccountUsageAPIKey, consent.ScopeZaiAccountUsageAPIKey,
+	})
+	read := readManualKeyFile
+	t.Cleanup(func() { readManualKeyFile = read })
+	readManualKeyFile = func(string, int64) ([]byte, string) {
+		t.Error("store-only refresh tried to load pasted credentials")
+		return nil, "unreadable"
+	}
+	ks := &keyServer{body: goOKBody}
+	useClient(t, ks.serve(t), "opencode.ai")
+	if err := RefreshNative(context.Background(), p, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(ks.seen(), []string{"Bearer " + fakeGoKey}) {
+		t.Error("refresh did not use the approved store")
+	}
+	if !hasOpenCodeGoAccount(Read(p, time.Now())) {
+		t.Error("store reading was lost")
+	}
+}
+
 func TestMixedLegacyOpenCodeGoKeyRoute(t *testing.T) {
 	isolateHome(t)
 	t.Setenv("OPENCODE_API_KEY", "")

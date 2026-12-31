@@ -818,15 +818,15 @@ test('P2-49 across both banks a fact wins only within fifteen minutes, and its n
   const deck = await open(page, { locale: 'en' }, configure, 'multi-page');
   const heading = page.locator('.te-quota-conclusion');
   const row = deck.data.projection.rows[4];
-  await expect(heading.getByRole('button')).toHaveText(row.name.en);
+  await expect(heading.getByRole('link')).toHaveText(row.name.en);
   await expect(heading).toContainText('(page 2)');
   await expect(heading).not.toContainText('Codex');
   const reset = row.accounts[0].windows.find(window => window.id === 'week');
   reset.resetsAt = new Date(+now + 46 * 60_000).toISOString();
   expect(await deck.receive('display', { data: deck.data })).toBe(true);
-  await expect(heading.getByRole('button')).toHaveText('Codex');
+  await expect(heading.getByRole('link')).toHaveText('Codex');
   await expect(heading.locator('[data-estimate=true]')).toContainText('runs out ~12:30');
-  await heading.getByRole('button', { name: 'Codex', exact: true }).click();
+  await heading.getByRole('link', { name: 'Codex · Quota', exact: true }).click();
   await expect(page.locator('[data-role=te-subscription]').first()).toHaveAttribute('aria-pressed', 'true');
 });
 
@@ -846,10 +846,10 @@ test('P2-49 a fact keeps priority over a forecast at the same instant in the pre
   const deck = await open(page, { locale: 'en' }, configure, 'multi-page');
   const heading = page.locator('.te-quota-conclusion');
   const name = deck.data.projection.rows[4].name.en;
-  await expect(heading.getByRole('button')).toHaveText(name);
+  await expect(heading.getByRole('link')).toHaveText(name);
   await page.locator('[data-act=tape-next]').click();
   await expect(page.locator('.te-tape-preview')).toBeVisible();
-  await expect(heading.getByRole('button')).toHaveText(name);
+  await expect(heading.getByRole('link')).toHaveText(name);
   await expect(heading.locator('[data-estimate=false]')).toBeVisible();
 });
 
@@ -968,7 +968,11 @@ for (const [locale, line_] of [['en', name => name + ' back within quota 13:00 (
         }
       });
       const heading = page.locator('.te-quota-conclusion'), member = heading.locator('.te-tape-event-name');
-      await expect(heading).toHaveText(line_(name));
+      // The mark of a row that opens takes the place of the last words here: this one name reads the approved short form,
+      // and its title keeps the whole sentence.
+      const short = locale === 'en' && name === 'GitHub Copilot';
+      await expect(heading).toHaveText(short ? name + ' PAYG until 13:00' : line_(name));
+      if (short) await expect(heading).toHaveAttribute('title', name + ' back within quota 13:00 (pay-as-you-go now)');
       expect(await member.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
       expect(await heading.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
       const [line, keys] = await Promise.all([heading.boundingBox(), page.locator('.te-tape-event-controls').boundingBox()]);

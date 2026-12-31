@@ -35,10 +35,8 @@ struct MovementRow: Decodable {
                        accuracy: 1e-9, "\(id): Reduce Motion")
         XCTAssertEqual(TEGlanceMotion.frame(progress: 0.5, reduceMotion: true), .init(scale: 1, opacity: 0.5),
                        "\(id): Reduce Motion only fades")
-        XCTExpectFailure("\(id): \(row.repair ?? "")") {
-            XCTAssertEqual(TEGlanceMotion.duration(opening: opening, from: from, reduceMotion: false), row.seconds,
-                           accuracy: 1e-9, id)
-        }
+        XCTAssertEqual(TEGlanceMotion.duration(opening: opening, from: from, reduceMotion: false), row.seconds,
+                       accuracy: 1e-9, id)
     }
 
     func testGlanceOpens() throws { try glance("glance-open", opening: true) }

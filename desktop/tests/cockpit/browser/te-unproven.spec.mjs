@@ -3,7 +3,7 @@
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { acceptanceFixture, NOW } from '../acceptance-fixture.mjs';
 import { assertChartOrder } from '../chart-order.mjs';
-import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
+import { appearance, commands, historyOfSessions, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 import { withEffortComparisons } from '../te-comparison-fixture.mjs';
 
 test.use({ timezoneId: 'UTC' });
@@ -358,6 +358,7 @@ function rankedModels(totals) {
   data.details.recentSessions = totals.map(([id, totalTokens, subscription = 0], index) => ({
     sessionRef: '00000000000000a' + index, subscriptionRef: data.subscriptions[subscription].subscriptionRef,
     source: 'codex', model: id, effort: 'medium', projectLabel: null, lastObservedAt: '2026-11-04T11:00:00Z', totalTokens }));
+  data.history = historyOfSessions(data.details.recentSessions);
   return data;
 }
 

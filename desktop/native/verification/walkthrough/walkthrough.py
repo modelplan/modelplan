@@ -14,6 +14,7 @@ from pathlib import Path
 import plistlib
 import re
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -27,6 +28,10 @@ import check_cli_pin_consistency as cli_pin
 import acceptance_seed
 import dogfood_seed
 from silhouette_gaps import check_window, plate_luma, read_pixels
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
+import guardian
+import process_scan
 
 APP_EXECUTABLE = "ModelPlan"
 # D57: a ref from before the rename packages "ModelPlan Community.app" with this executable; the walkthrough
@@ -46,7 +51,10 @@ DECK_WINDOW = "window:ModelPlan"
 SURFACE_TITLES = {
     "settings-window": ("ModelPlan Settings", "Settings", "设置"),
     "subscriptions-window": ("ModelPlan Subscriptions", "Subscriptions", "订阅"),
+    "first-run-window": ("Set up ModelPlan", "开始使用 ModelPlan"),
 }
+# The plate between the first-run page's glass and its footer line: a click there presses nothing and allows nothing.
+FIRST_RUN_PLATE = [0.5, 0.902]
 MIN_COLOURS = 24  # Coarse 12-bit colours: a blank, black or single-tone render has far fewer.
 MAX_DOMINANT = 0.97
 # An empty state's own text, measured on its own area: its antialiased glyphs give far more tones than a blank screen
@@ -117,8 +125,13 @@ def resolve_all(tree, target):
         bar = (tree.get("extras") or {}).get("children") or []
         return [bar[0]] if bar else []
     if target in SURFACE_TITLES:
-        return [window for window in tree.get("windows", [])
-                if window.get("role") == "AXWindow" and window.get("title") in SURFACE_TITLES[target]]
+        windows = [window for window in tree.get("windows", []) if window.get("role") == "AXWindow"]
+        # The system title is the selected page, even on reopening. The sidebar identifies Settings.
+        def has_sidebar(window):
+            return any(node.get("id") == "section-general" for node, _ in walk(window))
+        if target == "settings-window":
+            return [window for window in windows if window.get("title") in SURFACE_TITLES[target] or has_sidebar(window)]
+        return [window for window in windows if window.get("title") in SURFACE_TITLES[target] and not has_sidebar(window)]
     if target.startswith("window-of:"):
         test = matcher(target[len("window-of:"):])
         found = []
@@ -311,6 +324,34 @@ class HelperTimeout(WalkthroughError):
     """The helper did not answer within its time limit."""
 
 
+class LaunchServicesProcess:
+    """open -W waits for the app. Only the app's registered identity may receive a signal."""
+
+    def __init__(self, launcher, identity):
+        self.launcher = launcher
+        self.identity = identity
+        self.pid = identity["pid"]
+
+    def poll(self):
+        return self.launcher.poll()
+
+    def wait(self):
+        return self.launcher.wait()
+
+    def send(self, sig):
+        if guardian.cleanup.matches(guardian.identity(self.pid), self.identity):
+            try:
+                os.kill(self.pid, sig)
+            except ProcessLookupError:
+                pass
+
+    def terminate(self):
+        self.send(signal.SIGTERM)
+
+    def kill(self):
+        self.send(signal.SIGKILL)
+
+
 class Host:
     """The real Mac. Tests replace it."""
 
@@ -346,6 +387,17 @@ class Host:
             return False
         return Path(path).exists()
 
+    def process_table(self):
+        """Executable names only. The caller keeps just the first launch and its descendants."""
+        result = subprocess.run(["ps", "-A", "-ww", "-o", "pid=,ppid=,state=,comm="],
+                                capture_output=True, text=True, timeout=2, check=True)
+        processes = {}
+        for line in result.stdout.splitlines():
+            pid, parent, state, command = line.split(None, 3)
+            if not state.startswith("Z"):
+                processes[int(pid)] = (int(parent), os.path.basename(command))
+        return processes
+
     def web_content_pids(self, parent):
         """WebContent processes that are children of `parent` (the app under test). Nothing else is ever sampled:
         a process that cannot be attributed to the app by parent PID is left out."""
@@ -366,16 +418,54 @@ class Host:
     def launch(self, command, env, log):
         return subprocess.Popen(command, env=env, stdout=log, stderr=log)
 
+    def launch_services(self, app, exe, args, env, log, deadline):
+        """Find the newly opened executable within the existing first-window budget."""
+        scope = process_scan.scope_for(executable=exe)
+        existing = process_scan.scan(scope, guardian.identity)
+        output = Path(log.name)
+        stderr = output.with_suffix(".stderr.log")
+        stderr.touch()
+        command = ["/usr/bin/open", "-n", "-W"]
+        for key, value in env.items():
+            command.extend(["--env", f"{key}={value}"])
+        command.extend(["--stdout", str(output), "--stderr", str(stderr), str(app)])
+        if args:
+            command.extend(["--args", *args])
+        with output.with_name("open.log").open("a", encoding="utf-8") as diagnostics:
+            launcher = self.launch(command, env, diagnostics)
+            print(f"{output.name} open pid={launcher.pid} executable={Path(exe).name}", file=diagnostics, flush=True)
+            found = []
+            while self.now() < deadline:
+                status = launcher.poll()
+                if status is not None:
+                    raise WalkthroughError(f"open exited ({status}) before the app appeared")
+                found = [item for item in process_scan.scan(scope, guardian.identity) if item not in existing]
+                if len(found) == 1:
+                    return LaunchServicesProcess(launcher, found[0])
+                if len(found) > 1:
+                    break
+                self.sleep(0.25)
+            # Only the waiting helper is ours to stop without an unambiguous app identity.
+            launcher.terminate()
+            launcher.wait()
+            if len(found) > 1:
+                raise WalkthroughError("ambiguous new Launch Services app")
+            raise WalkthroughError("Launch Services app did not appear within the launch deadline")
+
+    def environment_matches(self, pid, env):
+        """Compare only the supplied synthetic keys. Never persist the process listing."""
+        try:
+            result = self.run(["/bin/ps", "eww", "-p", str(pid), "-o", "command="], env, timeout=2)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if result.returncode or not result.stdout:
+            return None
+        listing = " " + result.stdout.strip() + " "
+        return {key: f" {key}={value} " in listing for key, value in env.items()}
+
     def cover(self, frame):
         """Start another application with one ordinary window at `frame`; it runs until `stop_stream`."""
         return subprocess.Popen([self.helper_path, "cover", *map(str, frame)], stdout=subprocess.DEVNULL)
-
-    def stream_log(self, command, log):
-        """Start a background log reader; a host without the tool (or a refusal) just has no log."""
-        try:
-            return subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
-        except OSError:
-            return None
 
     @staticmethod
     def sleep(seconds):
@@ -391,6 +481,7 @@ class Walkthrough:
         self.host, self.app, self.out = host, Path(app), Path(out)
         self.steps, self.seed, self.screen = steps, seed, screen
         self.pid = None
+        self.first_start = {}
         self.remembered = None
         self.window_baseline = set()
         self.results, self.statuses = [], {}
@@ -505,7 +596,7 @@ class Walkthrough:
             self.measures["secondsTo:%s" % action["target"]] = round(self.host.now() - started, 2)
 
     def op_awaitAbsent(self, action):
-        """Wait until a target has left the screen, such as the first-run page still looking for tools."""
+        """Wait until a target has left the screen, such as a closed window."""
         deadline = self.host.now() + action.get("timeout", 15)
         while not self.is_absent(action["target"]):
             if self.host.now() >= deadline:
@@ -531,8 +622,8 @@ class Walkthrough:
 
     def op_when(self, action):
         """Run nested actions only when a target is on screen ("present"), is not ("absent"), or shows a value
-        ("equals": {"target", "value"}), so one walk fits a build with the flow and a build without it (the
-        first-run chooser, a widget that starts collapsed)."""
+        ("equals": {"target", "value"}), so one walk fits a build with the flow and a build without it (such as
+        a widget that starts collapsed)."""
         if "equals" in action:
             node = resolve(self.full_tree(), action["equals"]["target"])
             hit = node is not None and str(node.get("value")) == action["equals"]["value"]
@@ -565,7 +656,7 @@ class Walkthrough:
             self.measures["brightDesktop"] = False
 
     def op_freshenSessions(self, action):
-        """Write completed turns that start after the app's actual recording boundary."""
+        """Write completed turns that start after the app's actual recording boundary, then renew the Codex reading."""
         ledger = self.home / "Library/Caches/modelplan/observed/perf.json"
         deadline = self.host.now() + 60
         while True:
@@ -603,6 +694,9 @@ class Walkthrough:
                         and record["lastAt"] in completed.get(record["model"], ())}
             if len(observed) == len(completed):
                 self.measures["knobSessions"] = {"effort": effort, "lastAt": observed}
+                # Last, so the reading's five minutes until the engine's own Codex read start as late as possible.
+                self.measures["codexReadingAt"] = dogfood_seed.freshen_codex_reading(
+                    self.home, datetime.datetime.fromtimestamp(self.host.now(), datetime.timezone.utc))
                 return
             if self.host.now() >= deadline:
                 raise WalkthroughError("observer did not count the fresh %s turn with live effort %s"
@@ -676,7 +770,7 @@ class Walkthrough:
             dx, dy = action["by"]
         self.host.helper("down", *start)
         self.host.helper("held", start[0] + dx, start[1] + dy, action.get("seconds", 1.0))
-        self.host.helper("up")
+        self.host.helper("up", start[0] + dx, start[1] + dy)
 
     def op_setDisplay(self, action):
         """Switch the main display to a size, or skip when this host does not offer it."""
@@ -803,7 +897,7 @@ class Walkthrough:
         failure = None
         for _ in range(3):
             try:
-                self.op_clickIn({"target": action["deck"], "at": [100 / 580, 32 / 528], "button": "right"})
+                self.op_click({"target": action["widget"], "button": "right"})
                 self.await_target(menu, 5)
                 self.op_hover({"target": menu})
                 self.await_target(item, 5)
@@ -825,6 +919,64 @@ class Walkthrough:
 
     def op_key(self, action):
         self.host.helper("key", action["name"])
+
+    def first_start_processes(self):
+        """Remember children before the first quit, while their parentage is still visible."""
+        try:
+            table = self.host.process_table()
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return None
+        live = {pid for pid, command in self.first_start.items() if table.get(pid, (None, None))[1] == command}
+        if self.pid in live:
+            # Follow the whole tree, independent of the order in which ps lists it.
+            while True:
+                children = {pid for pid, (parent, _) in table.items() if parent in live} - live
+                if not children:
+                    break
+                for pid in children:
+                    self.first_start[pid] = table[pid][1]
+                live.update(children)
+        return [{"pid": pid, "command": command, "alive": pid in live}
+                for pid, command in sorted(self.first_start.items())]
+
+    def focus_snapshot(self):
+        try:
+            facts = self.host.helper("focusFacts", self.pid)
+        except (WalkthroughError, OSError, ValueError):
+            facts = {"pid": self.pid, "isActive": None, "activationPolicy": None, "frontmost": None}
+        facts["firstStartProcesses"] = self.first_start_processes()
+        return facts
+
+    def op_focusWindow(self, action):
+        """Click a place of one of the app's windows that has no control, then wait until that window has the keyboard
+        focus. A window that opened by itself is in front but does not have it: a key typed then goes to another app.
+        One click must give the app and the window focus before the next key is sent."""
+        def focused(facts):
+            return (facts.get("frontmostPid") == self.pid
+                    and (facts.get("focused") or {}).get("title") in SURFACE_TITLES[action["target"]])
+        if self.first_start:
+            before = self.focus_snapshot()
+        self.op_clickIn(action)
+        self.measures["focusClicks:%s" % action["target"]] = 1
+        if self.first_start:
+            record = {"start": "fresh" if self.pid in self.first_start else "walk",
+                      "target": action["target"], "click": 1, "before": before, "after": self.focus_snapshot()}
+            self.measures.setdefault("focusFacts", []).append(record)
+            # Keep the click even if the run ends before the manifest is written.
+            try:
+                with (self.out / "focus-facts.jsonl").open("a", encoding="utf-8") as log:
+                    log.write(json.dumps(record) + "\n")
+            except OSError:
+                print("could not write focus-facts.jsonl", flush=True)
+        self.await_front(focused, "1 click in %s did not give it the keyboard focus" % action["target"], 4)
+
+    def close_first_run(self, timeout):
+        """Close the first-run page of a fresh profile. It allows nothing; the profile's own grants stand."""
+        self.op_await({"target": "first-run-window", "timeout": timeout})
+        self.op_focusWindow({"target": "first-run-window", "at": FIRST_RUN_PLATE})
+        self.op_key({"name": "cmd-w"})
+        self.op_awaitAbsent({"target": "first-run-window", "timeout": 20})
+        self.op_park({})
 
     def op_pressSeededModel(self, action):
         """Press the key of the first seeded live model that the run's own publication lists with its observed effort.
@@ -895,10 +1047,11 @@ class Walkthrough:
         self.host.helper("down", x + width * across, y + down)
 
     def op_dragTo(self, action):
-        self.host.helper("held", *self.point(action["point"]), action.get("seconds", 1))
+        self.held = self.point(action["point"])
+        self.host.helper("held", *self.held, action.get("seconds", 1))
 
     def op_dragEnd(self, _):
-        self.host.helper("up")
+        self.host.helper("up", *self.held)
 
     def op_dismissHints(self, _):
         # A first-use hint is a card (help.card.<anchor>) with one button; there is no fixed count on purpose.
@@ -1381,10 +1534,10 @@ def await_reading(host, walkthrough, since, process=None, seconds=45):
 def launch_app(host, walkthrough, exe, env, log, wait_reading=True):
     """Start the app and time the first status item and, unless a first run comes first, the first reading on the widget."""
     started = host.now()
-    process = host.launch([str(exe)] + list(walkthrough.launch_args), env, log)
+    deadline = started + 45
+    process = host.launch_services(walkthrough.app, exe, walkthrough.launch_args, env, log, deadline)
     walkthrough.pid = process.pid
     first_window = first_reading = None
-    deadline = started + 45
     while host.now() < deadline and process.poll() is None and (first_reading is None and wait_reading or first_window is None):
         if first_window is None and window_ids(walkthrough.windows()):
             first_window = round(host.now() - started, 2)
@@ -1392,6 +1545,23 @@ def launch_app(host, walkthrough, exe, env, log, wait_reading=True):
             first_reading = round(host.now() - started, 2)
         host.sleep(0.25)
     return process, first_window, first_reading
+
+
+def launch_details(host, process, exe, env, log):
+    """Synthetic evidence only: the app is distinct from the open -W helper."""
+    detail = {"mode": "launchservices", "pid": process.pid, "launcherPid": process.launcher.pid,
+              "executable": Path(exe).name, "environmentKeys": sorted(env),
+              "environmentMatches": host.environment_matches(process.pid, env)}
+    with Path(log.name).with_name("open.log").open("a", encoding="utf-8") as diagnostics:
+        print(json.dumps({"log": Path(log.name).name, **detail}), file=diagnostics)
+    return detail
+
+
+def append_app_stderr(log):
+    """open redirects each stream separately. Append stderr after the app has exited."""
+    with Path(log.name).with_suffix(".stderr.log").open(encoding="utf-8", errors="replace") as stderr:
+        shutil.copyfileobj(stderr, log)
+    log.flush()
 
 
 def quit_app(host, walkthrough, process):
@@ -1443,8 +1613,10 @@ def restart_checks(host, walkthrough, exe, env, log, before):
     readings_expected = walkthrough.seed.get("walk", {}).get("readingsExpected", True)
     process, first_window, first_reading = launch_app(host, walkthrough, exe, env, log, wait_reading=readings_expected)
     launched = first_reading is not None if readings_expected else process.poll() is None
-    checks = [outcome("restart-launch", launched,
-                      {"firstWindowSeconds": first_window, "firstReadingSeconds": first_reading})]
+    detail = {"firstWindowSeconds": first_window, "firstReadingSeconds": first_reading}
+    if walkthrough.first_start:
+        detail.update(launch_details(host, process, exe, env, log))
+    checks = [outcome("restart-launch", launched, detail)]
     walkthrough.op_park({})  # Off the status item: its tooltip is a window too.
     host.sleep(2)
     baseline = window_ids(walkthrough.windows())
@@ -1455,7 +1627,7 @@ def restart_checks(host, walkthrough, exe, env, log, before):
         host.sleep(0.5)
     checks.append({"check": "restart-first-use-hint", "status": "info", "detail": {"newWindowWithin": HINT_SECONDS, "seen": hint}})
     tree = walkthrough.tree()
-    checks.append(outcome("restart-no-first-run", resolve(tree, "ax:firstRun.done") is None, {}))
+    checks.append(outcome("restart-no-first-run", resolve(tree, "first-run-window") is None, {}))
     after = widget_frame(walkthrough)
     # The widget is anchored by its edge and its centre along the edge; its height follows the station count,
     # which can differ right after a relaunch (a reader that is not read yet), so height is not compared here.
@@ -1480,6 +1652,7 @@ def restart_checks(host, walkthrough, exe, env, log, before):
     checks.append(outcome("restart-readings", reading_state_matches, detail))
     walkthrough.host.capture(walkthrough.out / "restart.png")
     code, forced = quit_app(host, walkthrough, process)
+    append_app_stderr(log)
     checks.append(outcome("restart-quit", code == 0 and not forced, {"exit": code, "forced": forced}))
     return checks
 
@@ -1497,10 +1670,11 @@ def fresh_profile_probe(host, walkthrough, exe, cli, home, seed, out):
     env = seed_profile(host, cli, home, seed, datetime.datetime.now(datetime.timezone.utc))
     with (out / "fresh-app.log").open("w", encoding="utf-8") as log:
         process, _, reading = launch_app(host, walkthrough, exe, env, log)
+        if seed.get("walk", {}).get("profile") == "synthetic":
+            walkthrough.first_start[process.pid] = Path(exe).name
+            launch = launch_details(host, process, exe, env, log)
         try:
-            walkthrough.op_press({"by": "id", "value": "firstRun.login"})
-            walkthrough.op_press({"by": "id", "value": "firstRun.done"})
-            walkthrough.op_awaitAbsent({"target": "ax:firstRun.done", "timeout": 20})
+            walkthrough.close_first_run(20)
             walkthrough.await_target(WIDGET_KEY, 20)
             walkthrough.op_click({"target": WIDGET_KEY})
         except WalkthroughError as error:
@@ -1518,11 +1692,19 @@ def fresh_profile_probe(host, walkthrough, exe, cli, home, seed, out):
                   "cockpit": resolve(tree, DECK_WINDOW) is not None,
                   "unavailableAlert": resolve(tree, walkthrough.localized("value:Cockpit unavailable")) is not None}
         (out / "fresh-profile.tree.json").write_text(json.dumps(tree, indent=1, sort_keys=True), encoding="utf-8")
+        if walkthrough.first_start:
+            walkthrough.first_start_processes()
         process.terminate()
         if wait_for_quit(host, process, 5) is None:
             process.kill()
             process.wait()
-    return {"check": "publication-fresh-profile", "status": "info", "detail": detail}
+        append_app_stderr(log)
+    check = {"check": "publication-fresh-profile", "status": "info", "detail": detail}
+    if walkthrough.first_start:
+        detail["launch"] = launch
+        if walkthrough.measures:
+            check["measures"] = dict(walkthrough.measures)
+    return check
 
 
 def crash_reports(home):
@@ -1719,11 +1901,6 @@ def report_only_failures(manifest):
     return [r["step"] for r in manifest["steps"] if r["status"] not in ("pass", "skipped") and r.get("reportOnly")]
 
 
-# The first-run tour invite logs which gate input is false (D641); debug level is only kept while a stream reads it.
-TOUR_LOG_COMMAND = ["/usr/bin/log", "stream", "--style", "compact", "--level", "debug",
-                    "--predicate", 'subsystem == "org.modelplan.community" AND category == "tour"']
-
-
 def stop_stream(stream):
     if stream is None:
         return
@@ -1735,22 +1912,15 @@ def stop_stream(stream):
 
 
 def walk_app(host, walkthrough, exe, cli, env, out):
-    with (out / "tour.log").open("w", encoding="utf-8") as tour_log:
-        stream = host.stream_log(TOUR_LOG_COMMAND, tour_log)
-        try:
-            return walk_app_logged(host, walkthrough, exe, cli, env, out)
-        finally:
-            stop_stream(stream)
-
-
-def walk_app_logged(host, walkthrough, exe, cli, env, out):
     checks = []
-    with (out / "app.log").open("w", encoding="utf-8") as log:
-        # A fresh profile opens the first-run window and shows no widget until Done (#881), so the first
-        # reading is timed from the end of the first-run Done step, not from launch.
+    with (out / "app.log").open("a", encoding="utf-8") as log:
+        # A fresh profile opens the first-run page over the widget, so the first reading is timed from the step
+        # that closes the page, not from launch.
         process, first_window, _ = launch_app(host, walkthrough, exe, env, log, wait_reading=False)
-        checks.append(outcome("launch", first_window is not None and process.poll() is None,
-                              {"firstWindowSeconds": first_window}))
+        detail = {"firstWindowSeconds": first_window}
+        if walkthrough.first_start:
+            detail.update(launch_details(host, process, exe, env, log))
+        checks.append(outcome("launch", first_window is not None and process.poll() is None, detail))
         readings_expected = walkthrough.seed.get("walk", {}).get("readingsExpected", True)
         reading = {}
         if readings_expected:
@@ -1777,7 +1947,10 @@ def walk_app_logged(host, walkthrough, exe, cli, env, out):
         before = widget_frame(walkthrough)
         code, forced = quit_app(host, walkthrough, process)
         checks.append(outcome("quit", code == 0 and not forced, {"exit": code, "forced": forced}))
-        checks.extend(restart_checks(host, walkthrough, exe, env, log, before))
+        append_app_stderr(log)
+        # A second open must not truncate the evidence from the first run of this profile.
+        with (out / "restart-app.log").open("w", encoding="utf-8") as restart_log:
+            checks.extend(restart_checks(host, walkthrough, exe, env, restart_log, before))
     return checks
 
 

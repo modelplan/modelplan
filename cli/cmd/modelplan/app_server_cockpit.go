@@ -10,6 +10,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/appserver"
 	"github.com/modelplan/modelplan/cli/internal/appserver/queries"
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
 type sharedCockpit struct {
@@ -57,11 +58,17 @@ func (s sharedCockpit) ReadCockpit(ctx context.Context, a queries.CockpitAdmissi
 			false, // the cockpit projection contains publication reset events
 			appserver.APIAccountsEnabled(ctx), appserver.WindowDeadlinesEnabled(ctx), appserver.QuotaDisplayEnabled(ctx),
 			false, // the refill cue belongs to the widget's rows stream
-			appserver.WindowExpiryEnabled(ctx), appserver.LocalUsageEnabled(ctx), appserver.LastCauseEnabled(ctx), appserver.ResetArrivalsEnabled(ctx)),
+			appserver.WindowExpiryEnabled(ctx), appserver.LocalUsageEnabled(ctx), appserver.LastCauseEnabled(ctx), appserver.ResetArrivalsEnabled(ctx), appserver.CauseFactsEnabled(ctx)),
 		Subscriptions: []wire.CockpitSubscription{},
 	}
 	if appserver.CockpitPublicationStateEnabled(ctx) {
 		data.Projection.PublicationState = view.PublicationState
+	}
+	if appserver.DisplayMessagesEnabled(ctx) {
+		key, tools, action := rows.SummaryMessage(data.Projection.RowsSummary, data.Projection.Rows)
+		if key != "" {
+			data.SummaryMessage = &wire.DisplayMessage{Key: key, Args: wire.DisplayMessageArgs{Tools: tools, Action: action}}
+		}
 	}
 	groups := map[string][]wire.CockpitAccount{}
 	for _, row := range data.Projection.Rows {
@@ -97,6 +104,13 @@ func (s sharedCockpit) ReadCockpit(ctx context.Context, a queries.CockpitAdmissi
 			}
 			data.History = &history
 		}
+	}
+	if appserver.DisplayEventsEnabled(ctx) {
+		var notices []rows.ResetEvent
+		if data.Details != nil {
+			notices = data.Details.ResetEvents
+		}
+		data.Projection.Rows = rows.WithDisplayEvents(data.Projection.Rows, notices, cockpitHistoryNow().Local())
 	}
 	return data, nil
 }

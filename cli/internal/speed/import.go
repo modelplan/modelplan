@@ -11,8 +11,11 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -20,7 +23,7 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/modelplan/modelplan/cli/internal/consent"
-	"github.com/modelplan/modelplan/cli/internal/idlework"
+	"github.com/modelplan/modelplan/cli/internal/historysource"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
@@ -45,17 +48,23 @@ const (
 	ImportDefaultDays = 30
 	ImportMaxDays     = LongDays
 
-	StatusImported    = "imported"
-	StatusNoConsent   = "skipped_no_consent"
-	StatusNothing     = "nothing_found"
-	StatusOff         = "off"
-	maxImportFiles    = 200000
-	importCancelEvery = 512 // lines between cancel checks
+	StatusImported      = "imported"
+	StatusNoConsent     = "skipped_no_consent"
+	StatusNothing       = "nothing_found"
+	StatusIncomplete    = "incomplete"
+	IncompleteListing   = "listing"
+	IncompleteRead      = "read"
+	IncompleteMigration = "migration"
+	StatusOff           = "off"
+	maxImportFiles      = 200000
+	importCancelEvery   = 512 // lines between cancel checks
 )
 
 // Span is the part of the timeline one source's imported rows cover: turns that started in
 // [From, Through).
 type Span struct {
+	// A partially retained day cannot be replayed into its surviving aggregates.
+	PartialDay        string    `json:"partialDay,omitempty"`
 	AccountingVersion int       `json:"accountingVersion,omitempty"`
 	From              time.Time `json:"from"`
 	Through           time.Time `json:"through"`
@@ -71,6 +80,11 @@ type Span struct {
 	// Background: the Codex span also covers the usage of the threads Codex runs by itself. An older
 	// span without it reads those threads alone once more, within the range already granted (#2660).
 	Background bool `json:"background,omitempty"`
+	// Subagents: the Claude Code span also covers the usage in subagents' own logs. An older span
+	// without it reads its logs once more for that alone, within the range already granted (#4282).
+	Subagents bool `json:"subagents,omitempty"`
+	// SubagentsOpen: the ID of the records kept for a count of subagents that some log still lacks.
+	SubagentsOpen string `json:"subagentsOpen,omitempty"`
 	// Complete: an import of the source finished under Epoch, also when the eligible interval was
 	// empty (the live ledger or a clear already reaches back past it), so there is no From.
 	Complete bool `json:"complete,omitempty"`
@@ -88,9 +102,28 @@ type RetryFile struct {
 	Spans []Span `json:"spans"`
 }
 
-// importSources: the sources the history importer reads. ZCode's history is its database
-// (zcode.go); the others are log files.
-var importSources = []string{"claude-code", "codex", "zcode"}
+// Keep the importer's existing order independent of the cockpit projection order.
+var importSources = func() []string {
+	var ids []string
+	for _, spec := range historysource.All() {
+		if spec.Importer != "" {
+			ids = append(ids, spec.ID)
+		}
+	}
+	sort.Strings(ids)
+	return ids
+}()
+
+// logSources are the sources whose history is a folder of logs.
+var logSources = func() []string {
+	var ids []string
+	for _, id := range importSources {
+		if historysource.Importer(id) != "model_usage" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}()
 
 // ImportsHistoryScope reports whether the importer has a reader for this scope.
 func ImportsHistoryScope(scope string) bool {
@@ -110,8 +143,9 @@ func RetryKey(path string) string {
 
 // importItem is one log to read and the spans whose turns it may contribute.
 type importItem struct {
-	path   string
-	ranges []span
+	path     string
+	ranges   []span
+	evidence bool // a transcript read only to know the copies in its subagents' logs
 }
 
 // codexTurnKey is one turn of a Codex thread, the same in every copy of its log. Kept in memory only.
@@ -123,7 +157,8 @@ type codexTurnKey struct {
 
 // ImportLedger is imported.json's content.
 type ImportLedger struct {
-	SchemaVersion int `json:"schemaVersion"`
+	SchemaVersion     int    `json:"schemaVersion"`
+	RemovalGeneration uint64 `json:"removalGeneration,omitempty"`
 	// AutoRan: when the first-run import ran (also when it skipped every source), so it is not
 	// repeated; the Settings action stays available.
 	AutoRan *time.Time `json:"autoRan,omitempty"`
@@ -152,19 +187,31 @@ func ImportPath(cache string) string { return filepath.Join(cache, "observed", "
 // LoadImported reads the ledger. A missing file is an empty ledger; ok is false when the file is
 // there but unusable (unreadable, too large or another schema), and it is then left as it is.
 func LoadImported(cache string) (l ImportLedger, ok bool) {
-	b, err := idlework.ReadFile(ImportPath(cache))
-	if errors.Is(err, os.ErrNotExist) {
+	missing, err := readLedger(ImportPath(cache), maxFile, &l)
+	if missing {
 		return ImportLedger{SchemaVersion: 1, Rows: []PerfRow{}}, true
 	}
-	if err != nil || len(b) > maxFile {
-		return ImportLedger{}, false
-	}
-	idlework.Decode()
-	if json.Unmarshal(b, &l) != nil || l.SchemaVersion != 1 {
+	if err != nil || l.SchemaVersion != 1 {
 		return ImportLedger{}, false
 	}
 	if l.Rows == nil {
 		l.Rows = []PerfRow{}
+	}
+	// Older writers advanced From past a partially retained day, or
+	// dropped its span entirely. Recover the fence from the saved rows.
+	for _, row := range l.Rows {
+		c, has := l.Coverage[row.Source]
+		if row.GrantEpoch == nil || (has && (!sameEpoch(c.Epoch, row.GrantEpoch) ||
+			!c.From.IsZero() && row.Day >= day(c.From))) {
+			continue
+		}
+		if row.Day > c.PartialDay {
+			if l.Coverage == nil {
+				l.Coverage = map[string]Span{}
+			}
+			c.PartialDay, c.Epoch = row.Day, row.GrantEpoch
+			l.Coverage[row.Source] = c
+		}
 	}
 	l.splitZCodeImported() // saved before the cache split: normalised on load, kept by the next write
 	return l, true
@@ -200,6 +247,8 @@ type ImportAttempt struct {
 	N     int         `json:"n"`
 	Next  time.Time   `json:"next"`
 	Epoch *GrantEpoch `json:"epoch,omitempty"`
+	// Version: the accounting version the source was owed. A newer version starts the count again.
+	Version int `json:"version,omitempty"`
 }
 
 // The owner's condition for the retry (2026-11-14): it never disturbs. A source that keeps failing
@@ -232,11 +281,11 @@ func MarkOwedAttempt(cache string, sources []string, a consent.Admission, now ti
 	for _, source := range sources {
 		epoch := currentEpoch(a, source)
 		at := led.Attempts[source]
-		if !sameEpoch(at.Epoch, epoch) {
+		if !sameEpoch(at.Epoch, epoch) || at.Version != importAccountingOf(source) {
 			at = ImportAttempt{}
 		}
 		at.N++
-		at.Epoch = epoch
+		at.Epoch, at.Version = epoch, importAccountingOf(source)
 		at.Next = now.UTC().Add(OwedRetryBase << (at.N - 1))
 		led.Attempts[source] = at
 	}
@@ -245,8 +294,9 @@ func MarkOwedAttempt(cache string, sources []string, a consent.Admission, now ti
 
 // OwedSourcesAt: the history sources the engine still owes an import (G3-112). The first-run import
 // was requested (or ran under an older build), and the source holds a recorded grant (never a
-// default-on scope the user has not answered) but no span under that grant, or a Codex span
-// from before archived threads were read. A fresh profile owes nothing.
+// default-on scope the user has not answered) but no span under that grant, a span of an older
+// accounting version, a Codex span from before archived threads were read, or a Claude Code span from
+// before subagents were. A fresh profile owes nothing.
 func OwedSourcesAt(cache string, a consent.Admission, now time.Time) []string {
 	var owed []string
 	for _, source := range importSources {
@@ -298,10 +348,10 @@ func owedAt(cache string, a consent.Admission, source string) (time.Time, bool) 
 		return time.Time{}, false // the user cancelled an import under this grant
 	}
 	c, has := l.Coverage[source]
-	if has && (c.Complete || !c.From.IsZero()) && c.AccountingVersion == 1 && c.ProjectsVersion == projectsVersion && sameEpoch(c.Epoch, epoch) && (source != "codex" || c.Archived && c.Background) {
+	if has && len(c.Retry) == 0 && (c.Complete || !c.From.IsZero()) && c.AccountingVersion >= importAccountingOf(source) && c.ProjectsVersion == projectsVersion && sameEpoch(c.Epoch, epoch) && (historysource.Importer(source) != "rollout" || c.Archived && c.Background) && (historysource.Importer(source) != "transcript" || c.Subagents) {
 		return time.Time{}, false // imported
 	}
-	if at, tried := l.Attempts[source]; tried && sameEpoch(at.Epoch, epoch) {
+	if at, tried := l.Attempts[source]; tried && sameEpoch(at.Epoch, epoch) && at.Version == importAccountingOf(source) {
 		if at.N >= OwedRetryMax {
 			return time.Time{}, false // given up under this grant
 		}
@@ -410,6 +460,7 @@ type ImportOptions struct {
 type SourceResult struct {
 	Source string `json:"source"`
 	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
 	Turns  int    `json:"turns"`
 }
 
@@ -435,27 +486,35 @@ type importJob struct {
 	root        *ImportRoot
 	dirs        []string // under the root
 	// reread: the source's older span is replaced, rows included, by this run's (glm-967-2).
-	reread bool
-	db     bool   // the source is a database file (root.Dir), not a folder of logs
-	prefix string // file name prefix, "" for any
-	newP   func() parser
-	parser string
-	ranges []span
-	list   []string
-	pend   []RetryFile // unreadable logs of an earlier run, read again alone
-	failed []RetryFile // logs of this run that could not be read
-	rows   []PerfRow
-	turns  int
-	status string
+	reread   bool
+	keepDays map[string]bool // saved days without a replacement in a migration
+	// recount: the reread settles a span that may hold turns twice (import_recount.go). again: the
+	// turns of its logs that the record no longer owes.
+	recount bool
+	again   *PerfLedger
+	db      bool   // the source is a database file (root.Dir), not a folder of logs
+	prefix  string // file name prefix, "" for any
+	newP    func() parser
+	parser  string
+	ranges  []span
+	list    []string
+	pend    []RetryFile // unreadable logs of an earlier run, read again alone
+	failed  []RetryFile // logs of this run that could not be read
+	rows    []PerfRow
+	turns   int
+	status  string
 	// epoch: the grant the run was admitted under; live reads the grant in force now (nil: no
 	// live check). withdrawn: the grant changed mid-run, so nothing of this source is written.
 	epoch         *GrantEpoch
 	live          func() consent.Admission
 	walkAdmission func() error
 	withdrawn     bool
-	// unreadable: the source's database was absent, inaccessible or had no recognisable usage table, so
-	// nothing was scanned: the span is not recorded as covered and stays owed (AUD-06).
-	unreadable bool
+	// An incomplete listing cannot establish a span. A failed read can be
+	// retried alone only when its turns have never been counted.
+	incomplete        string
+	unreadable        bool // absent database or unsupported layout (AUD-06)
+	baseCoverage      Span
+	removalGeneration uint64
 	// cleared: the source's clear boundary (cleared.go) when the run started; nothing before it
 	// is read, and a clear during the run withdraws the source as a grant change does.
 	cleared time.Time
@@ -471,7 +530,16 @@ type importJob struct {
 	// backgroundRescan: covered time read again solely for the usage of background threads.
 	backgroundRescan span
 	backgroundUnread bool // a log could not be read during that rescan: it is not done
-	backgroundUsage  bool // a background thread's usage was read
+	backgroundUsage  bool // a background thread's or subagent's usage was read
+	// subagentRescans: covered time read again solely for the usage of Claude Code subagents. open: what
+	// an earlier import that could not read every log kept of it.
+	subagentRescans []span
+	open            *openSubagents
+	copiesOf        map[string]bool // logs whose records are in copies, by file key
+	subagentsUnread bool            // a log could not be read while subagents were counted: they are counted again
+	unread          bool            // a log with turns could not be read
+	copies          []countedRecord
+	sideMessages    map[string]bool // the messages of side records read so far
 }
 
 var errGrantWithdrawn = errors.New("history grant withdrawn during the import")
@@ -504,13 +572,19 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 	if live == nil && o.Admission == nil {
 		live = consent.Capture
 	}
-	jobs := []*importJob{
-		{source: "claude-code", root: o.Claude, dirs: []string{"projects"}, newP: func() parser { return newClaude(now) }, parser: ParserClaude},
-		// G3-112: Codex moves archived threads to archived_sessions; their turns are history too.
-		{source: "codex", root: o.Codex, dirs: CodexImportDirs, prefix: "rollout-", newP: func() parser { return newCodex() }, parser: ParserCodex},
-	}
-	if o.ZCode != nil {
-		jobs = append(jobs, &importJob{source: "zcode", root: o.ZCode, parser: ParserZCode, db: true})
+	var jobs []*importJob
+	for _, source := range importSources {
+		switch historysource.Importer(source) {
+		case "transcript":
+			jobs = append(jobs, &importJob{source: source, root: o.Claude, dirs: []string{"projects"}, newP: func() parser { return newClaude(now) }, parser: ParserClaude})
+		case "rollout":
+			// G3-112: Codex moves archived threads to archived_sessions; their turns are history too.
+			jobs = append(jobs, &importJob{source: source, root: o.Codex, dirs: CodexImportDirs, prefix: "rollout-", newP: func() parser { return newCodex() }, parser: ParserCodex})
+		case "model_usage":
+			if o.ZCode != nil {
+				jobs = append(jobs, &importJob{source: source, root: o.ZCode, parser: ParserZCode, db: true})
+			}
+		}
 	}
 	if Off() {
 		for _, j := range jobs {
@@ -524,11 +598,18 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 	}
 	// The live ledger starts at its own since: the importer stops there.
 	cutoff := now
-	if p, ok := LoadPerf(cache); ok && !p.Since.IsZero() && p.Since.Before(cutoff) {
+	p, ok := loadPerf(cache)
+	if !ok {
+		return res, errors.New("performance history unreadable; retry import")
+	}
+	if !p.Since.IsZero() && p.Since.Before(cutoff) {
 		cutoff = p.Since
 	}
 	from := dayStart(now.AddDate(0, 0, -days))
 	clr := LoadCleared(cache)
+	if err := clr.check(); err != nil {
+		return res, err
+	}
 	var active []*importJob
 	for _, j := range jobs {
 		if j.root == nil || j.root.Dir == "" || currentEpoch(adm, j.source) == nil {
@@ -536,23 +617,39 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 			continue
 		}
 		c := led.Coverage[j.source]
+		j.baseCoverage = c
+		j.removalGeneration = led.RemovalGeneration
 		if !sameEpoch(c.Epoch, currentEpoch(adm, j.source)) {
 			c = Span{}
 		}
 		jfrom := from
-		if c.AccountingVersion < 1 {
-			if !c.From.IsZero() && c.From.Before(jfrom) {
+		if c.PartialDay != "" {
+			if cut := mustDay(nextDay(c.PartialDay)); cut.After(jfrom) {
+				jfrom = cut
+			}
+		}
+		if c.AccountingVersion < responseAccounting && c.PartialDay == "" && !c.From.IsZero() {
+			if c.From.Before(jfrom) {
 				jfrom = c.From
 			}
 			c, j.reread = Span{}, true
 		}
-		if j.source == "codex" && !c.From.IsZero() && !c.Archived {
+		if j.isRollout() && !c.From.IsZero() && !c.Archived && c.PartialDay == "" {
 			// Written before archived threads were read: import the whole span again from both
 			// folders and replace its rows, so each turn counts once wherever its log now lies.
 			if c.From.Before(jfrom) {
 				jfrom = c.From
 			}
 			c, j.reread = Span{}, true
+		}
+		if j.planRecount(c) {
+			if c.From.Before(jfrom) && (c.PartialDay == "" || day(c.From) > c.PartialDay) {
+				jfrom = c.From
+			}
+			c, j.reread = Span{}, true
+		}
+		if j.isTranscript() && sameEpoch(j.baseCoverage.Epoch, currentEpoch(adm, j.source)) {
+			j.open = loadOpenSubagents(cache, j.baseCoverage)
 		}
 		j.noProjects, j.projectLabelsFile = o.NoProjectNames, o.ProjectLabelsFile
 		j.cleared = clr.tool(j.source)
@@ -566,13 +663,14 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 			j.projectRescan = span{c.From, c.Through}
 		}
 		j.planBackgroundRescan(c, cutoff)
+		j.planSubagentRescan(c, cutoff)
 		if j.projectRescan.lo.Before(j.cleared) {
 			j.projectRescan.lo = j.cleared
 		}
 		if j.projectRescan.hi.After(cutoff) {
 			j.projectRescan.hi = cutoff
 		}
-		j.pend = c.Retry
+		j.pend = append([]RetryFile(nil), c.Retry...)
 		j.cache = cache
 		j.now = now
 		j.epoch, j.live, j.pause = currentEpoch(adm, j.source), live, o.Pause
@@ -583,43 +681,43 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 	for _, j := range active {
 		if len(j.ranges) > 0 && j.db {
 			prog.total++
-		} else if len(j.ranges) > 0 || !j.projectRescan.empty() || !j.backgroundRescan.empty() {
+		} else if len(j.ranges) > 0 || !j.projectRescan.empty() || !j.backgroundRescan.empty() || len(j.subagentRescans) > 0 {
 			var complete bool
 			j.list, complete = j.walk(ctx, j.earliest())
-			j.backgroundUnread = !complete && !j.backgroundRescan.empty()
-			if !complete && j.projectRescan.lo.Before(j.projectRescan.hi) {
-				j.namesUnread = true // part of the logs were not listed: the names are not all read
+			if !complete {
+				j.incomplete = IncompleteListing
+				continue
 			}
-			prog.total += len(j.list)
 		}
 		if len(j.pend) > 0 { // find the unreadable logs again by their hash (no path is stored)
 			byKey := map[string]string{}
 			found, complete := j.walk(ctx, time.Time{})
+			if !complete {
+				j.incomplete = IncompleteListing
+				continue
+			}
 			for _, f := range found {
 				// Codex may have compressed (or restored) the log since it failed: it is still owed.
-				if other := otherRolloutEncoding(f); other != "" && j.source == toolid.Codex {
+				if other := otherRolloutEncoding(f); other != "" && j.isRollout() {
 					byKey[RetryKey(other)] = f
 				}
 			}
 			for _, f := range found { // a log still under its own name wins
 				byKey[RetryKey(f)] = f
 			}
-			// An unfound log counts as deleted only after a complete scan. While a folder cannot be
-			// listed (or the scan stops at its cap) the log is left out of this run and stays owed.
-			var pend []RetryFile
-			for _, r := range j.pend {
-				r.Path = byKey[r.Key]
-				if r.Path != "" || complete {
-					pend = append(pend, r)
-				}
+			// Only a complete scan can establish that a pending log is gone.
+			for i := range j.pend {
+				j.pend[i].Path = byKey[j.pend[i].Key]
 			}
-			j.pend = pend
 		}
-		prog.total += len(j.pend)
+		prog.total += len(j.list) + len(j.pend)
 	}
 	prog.report()
 	for _, j := range active {
-		if len(j.ranges) == 0 && len(j.pend) == 0 && j.projectRescan.empty() && j.backgroundRescan.empty() {
+		if j.incomplete != "" {
+			continue
+		}
+		if len(j.ranges) == 0 && len(j.pend) == 0 && j.projectRescan.empty() && j.backgroundRescan.empty() && len(j.subagentRescans) == 0 {
 			j.status = StatusImported
 			continue
 		}
@@ -630,15 +728,43 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 			}
 			return res, err
 		}
+		if j.recount && !j.withdrawn {
+			j.settle(led.Rows)
+		} else if j.reread && !j.withdrawn && !j.unreadable {
+			if j.incomplete != "" {
+				// An additive retry would count the saved turns again.
+				j.turns = 0
+				continue
+			}
+			j.keepDays = map[string]bool{}
+			for _, r := range led.Rows {
+				if r.Source == j.source && sameEpoch(r.GrantEpoch, j.epoch) {
+					j.keepDays[r.Day] = true
+				}
+			}
+			for _, r := range j.rows {
+				if !subagentImport(&r) {
+					delete(j.keepDays, r.Day)
+				}
+			}
+			if len(j.keepDays) > 0 {
+				j.incomplete = IncompleteMigration
+			}
+		}
+		if j.subagentsUnread && !j.withdrawn && j.incomplete == "" {
+			j.incomplete = IncompleteRead
+		}
 	}
 	for _, j := range jobs {
-		if j.status == "" {
+		if j.incomplete != "" && !j.withdrawn {
+			j.status = StatusIncomplete
+		} else if j.status == "" {
 			j.status = StatusImported
-			if j.turns == 0 && !j.backgroundUsage && len(j.ranges) > 0 {
+			if j.turns == 0 && !j.backgroundUsage && len(j.ranges) > 0 && !j.recount {
 				j.status = StatusNothing
 			}
 		}
-		res.Sources = append(res.Sources, SourceResult{Source: j.source, Status: j.status, Turns: j.turns})
+		res.Sources = append(res.Sources, SourceResult{Source: j.source, Status: j.status, Reason: j.incomplete, Turns: j.turns})
 	}
 	// A cancel that arrives after the reads and before the first write still writes nothing.
 	if ctx.Err() != nil {
@@ -651,7 +777,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 		j.withdrawn, j.status, j.rows, j.turns = true, StatusNoConsent, nil, 0
 		for i := range res.Sources {
 			if res.Sources[i].Source == j.source {
-				res.Sources[i].Status, res.Sources[i].Turns = StatusNoConsent, 0
+				res.Sources[i].Status, res.Sources[i].Reason, res.Sources[i].Turns = StatusNoConsent, "", 0
 			}
 		}
 	}
@@ -659,9 +785,12 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 		return j.live != nil && !sameEpoch(currentEpoch(j.live(), j.source), j.epoch)
 	}
 	committed := false
-	for _, j := range active {
+	for i, j := range active {
 		j := j
-		if j.withdrawn || j.unreadable {
+		if j.withdrawn || j.unreadable || j.incomplete == IncompleteListing || (j.reread && !j.recount && j.unread) {
+			if !j.withdrawn && grantChanged(j) {
+				skip(j)
+			}
 			continue
 		}
 		write := func() error {
@@ -673,7 +802,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 				skip(j)
 				return nil
 			}
-			err := commitImport(ctx, cache, j, o.Auto, now, adm, &committed)
+			err := commitImport(ctx, cache, j, o.Auto, now, adm, &committed, active[i+1:]...)
 			if errors.Is(err, errImportCancelled) {
 				res.Cancelled = true
 				return nil
@@ -707,7 +836,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 	// source was withdrawn before its commit stays owed.
 	finished := false
 	for _, j := range active {
-		finished = finished || !j.withdrawn
+		finished = finished || (!j.withdrawn && !j.unreadable && j.incomplete == "")
 	}
 	if !committed && o.Auto && finished {
 		return res, markAutoRan(cache, now, resets)
@@ -748,9 +877,12 @@ func (p *importProgress) report() {
 	}
 }
 
+func (j *importJob) isRollout() bool    { return historysource.Importer(j.source) == "rollout" }
+func (j *importJob) isTranscript() bool { return historysource.Importer(j.source) == "transcript" }
+
 func (j *importJob) earliest() time.Time {
 	var e time.Time
-	for _, r := range append([]span{j.projectRescan, j.backgroundRescan}, j.ranges...) {
+	for _, r := range append([]span{j.projectRescan, j.backgroundRescan}, j.subagentRanges()...) {
 		if !r.empty() && (e.IsZero() || r.lo.Before(e)) {
 			e = r.lo
 		}
@@ -796,7 +928,7 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 		if _, err := os.Lstat(r.Path); errors.Is(err, os.ErrNotExist) {
 			// Codex may have compressed (or restored) it since the listing: it is read under its new name.
 			other := ""
-			if j.source == toolid.Codex {
+			if j.isRollout() {
 				other = otherRolloutEncoding(r.Path)
 			}
 			if _, err := os.Lstat(other); other == "" || errors.Is(err, os.ErrNotExist) {
@@ -809,7 +941,7 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 		// second replace the first one's usage. The two listings may hold it under either encoding.
 		at := -1
 		for k := range work {
-			if work[k].path == r.Path || j.source == toolid.Codex && work[k].path == otherRolloutEncoding(r.Path) {
+			if work[k].path == r.Path || j.isRollout() && work[k].path == otherRolloutEncoding(r.Path) {
 				at = k
 				break
 			}
@@ -822,6 +954,18 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 			work[at].ranges = append(work[at].ranges, span{sp.From, sp.Through})
 		}
 	}
+	// Subagents' logs come first: which records of a transcript matter for their copies follows from them.
+	slices.SortStableFunc(work, func(a, b importItem) int {
+		first := func(it importItem) int {
+			if claudeSubagentOf(j.source, it.path) != "" {
+				return 0
+			}
+			return 1
+		}
+		return first(a) - first(b)
+	})
+	transcripts := j.unlistedTranscripts(work)
+	work, prog.total = append(work, transcripts...), prog.total+len(transcripts)
 	for i, it := range work {
 		p := it.path
 		if err := ctx.Err(); err != nil {
@@ -848,11 +992,22 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 				}
 			}
 		}
-		if j.source == toolid.Codex {
+		if j.isRollout() {
 			p = existingRolloutEncoding(p)
 		}
-		if j.root.Background != nil && j.source == "codex" && j.root.Background(p) {
+		if j.root.Background != nil && j.isRollout() && j.root.Background(p) {
 			if err := j.readBackground(admitted, p, it.ranges); errors.Is(err, errGrantWithdrawn) {
+				return withdraw(i)
+			} else if err != nil {
+				return err
+			}
+			continue
+		}
+		if j.isTranscript() && (it.evidence || claudeSubagentOf(j.source, p) != "" || len(it.ranges) == 0 && j.projectRescan.empty()) {
+			if len(j.subagentRanges()) == 0 {
+				continue // listed for folder names, or beside a log that is retried
+			}
+			if err := j.readForSubagents(admitted, p); errors.Is(err, errGrantWithdrawn) {
 				return withdraw(i)
 			} else if err != nil {
 				return err
@@ -894,21 +1049,26 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 		if statErr == nil && len(it.ranges) > 0 {
 			j.keepUsage(p, infoBefore, usage, it.ranges)
 		}
+		j.collectCopies(p, usage)
 		if cp != nil {
 			for id := range cp.mine {
 				seen[id] = true
 			}
 		}
 		var newTurns, newNames []codexTurnKey
+		again := j.recount && !j.owedBefore(it.path)
 		for _, t := range turns {
 			if t.at.IsZero() || t.at.Before(j.cleared) {
 				continue
 			}
 			owned := inRange(it.ranges, t.at)
 			key := codexTurnKey{t.np.Thread, t.at.UnixNano(), t.out}
-			known := j.source == toolid.Codex && key.thread != "" // without a thread id nothing proves a copy
+			known := j.isRollout() && key.thread != "" // without a thread id nothing proves a copy
 			if owned && !(known && countedTurns[key]) {
 				tmp.addTurn(j.source, j.parser, t, false)
+				if again {
+					j.again.addTurn(j.source, j.parser, t, false)
+				}
 				j.turns++
 				newTurns = append(newTurns, key)
 			}
@@ -928,11 +1088,15 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 		r.Origin = OriginImport
 		j.rows = append(j.rows, r)
 	}
+	j.addOpenCopies()
+	j.rows = append(j.rows, j.subagentRows()...)
+	j.dropImportedRepeats()
 	return nil
 }
 
 // owe records an unreadable log and the turn spans it still owes for the next import.
 func (j *importJob) owe(path string, ranges []span) {
+	j.incomplete, j.unread, j.subagentsUnread = IncompleteRead, true, j.isTranscript()
 	if !j.backgroundRescan.empty() {
 		j.backgroundUnread = true // it may be a background thread: leave the rescan owed
 	}
@@ -951,14 +1115,18 @@ func (j *importJob) keepUsage(path string, fi os.FileInfo, usage *accountingPars
 		j.usage = map[string]usageFile{}
 		j.usageRanges = map[string][]span{}
 	}
-	records := []usageRecord{}
-	for _, r := range usage.records {
+	records, read := []usageRecord{}, usage.records
+	transcript := claudeSubagentOf(j.source, path)
+	if transcript != "" {
+		read, transcript = withoutRepeats(read), fileKey(transcript)
+	}
+	for _, r := range read {
 		if inRange(ranges, r.At) && day(r.At) >= windowFrom(j.now, 35) && !r.At.Before(j.cleared) && !r.At.After(j.now) {
 			r.Imported = true
 			records = append(records, r)
 		}
 	}
-	j.usage[fileKey(path)] = usageFile{Tiered: true, Source: j.source, Epoch: j.epoch, Size: fi.Size(), Modified: fi.ModTime().UnixNano(), Records: records, Session: usageHash(usage.session), Parent: usage.parent, Started: usage.started}
+	j.usage[fileKey(path)] = usageFile{Tiered: true, Source: j.source, Epoch: j.epoch, Size: fi.Size(), Modified: fi.ModTime().UnixNano(), Records: records, Session: usageHash(usage.session), Parent: usage.parent, Started: usage.started, Copies: j.isTranscript(), Transcript: transcript}
 	j.usageRanges[fileKey(path)] = append([]span(nil), ranges...)
 	return len(records)
 }
@@ -999,12 +1167,15 @@ func (j *importJob) readDB(admitted func() error, prog *importProgress) error {
 			}
 			return err
 		}
-		rows, err := readZCode(zcodeUsage)(db, after, nil)
+		rows, last, err := readZCodePage(db, "mu.rowid > ?", zcodeUsage, after)
 		if err != nil {
 			return err
 		}
+		if last <= after {
+			break
+		}
+		after = last
 		for _, r := range rows {
-			after = max(after, r.rowid)
 			at := time.UnixMilli(r.start)
 			if r.start <= 0 || r.end <= 0 || !inRange(j.ranges, at) || at.Before(j.cleared) || at.After(j.now) {
 				continue
@@ -1014,9 +1185,6 @@ func (j *importJob) readDB(admitted func() error, prog *importProgress) error {
 			q := request{TokenKinds: r.TokenKinds, out: max(r.out, 0), cfg: cfg, end: end, priceProvider: r.priceProvider, slot: r.priceProvider != ""}
 			tmp.addTurn(j.source, j.parser, turn{cfg: cfg, at: at, dur: max(end.Sub(at), 0), out: q.out, all: []request{q}}, false)
 			j.turns++
-		}
-		if len(rows) < dbBatch {
-			break
 		}
 	}
 	for _, r := range tmp.Rows {
@@ -1042,8 +1210,8 @@ var (
 	importOpen    = openLog
 )
 
-// files lists the source's logs that may hold records since `since`. Links, directories and
-// the harness's sub-agent folders are not followed.
+// files lists the source's logs that may hold records since `since`, the logs of Claude Code's
+// subagents included. Links are not followed.
 func (j *importJob) files(ctx context.Context, since time.Time) []string {
 	out, _ := j.walk(ctx, since)
 	return out
@@ -1072,7 +1240,7 @@ func (j *importJob) walkDir(ctx context.Context, root string, since time.Time, o
 		return out, visited, true
 	}
 	complete := true
-	_ = importWalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	walkErr := importWalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if visited++; visited > maxImportFiles || ctx.Err() != nil || (j.walkAdmission != nil && j.walkAdmission() != nil) {
 			complete = false
 			return fs.SkipAll
@@ -1084,7 +1252,7 @@ func (j *importJob) walkDir(ctx context.Context, root string, since time.Time, o
 			return nil
 		}
 		if d.IsDir() {
-			if d.Name() == "subagents" {
+			if d.Name() == "subagents" && !j.isTranscript() {
 				return fs.SkipDir
 			}
 			return nil
@@ -1095,7 +1263,7 @@ func (j *importJob) walkDir(ctx context.Context, root string, since time.Time, o
 		if !strings.HasSuffix(path, ".jsonl") {
 			// ccusage codex reader.rs: Codex compresses cold rollouts to .jsonl.zst. The plain copy
 			// wins while both exist (resuming restores it before the .zst is removed).
-			if j.source != toolid.Codex || !isZstRollout(path) {
+			if !j.isRollout() || !isZstRollout(path) {
 				return nil
 			}
 			if twin, e := os.Lstat(strings.TrimSuffix(path, ".zst")); e == nil && twin.Mode().IsRegular() && !twin.ModTime().Before(since) {
@@ -1103,11 +1271,15 @@ func (j *importJob) walkDir(ctx context.Context, root string, since time.Time, o
 			}
 		}
 		fi, err := d.Info()
-		if err != nil || !fi.Mode().IsRegular() {
+		if err != nil {
+			complete = false
+			return nil
+		}
+		if !fi.Mode().IsRegular() {
 			return nil
 		}
 		if fi.ModTime().Before(since) {
-			if j.source != "claude-code" {
+			if historysource.Importer(j.source) != "transcript" {
 				return nil
 			}
 			if (j.walkAdmission != nil && j.walkAdmission() != nil) ||
@@ -1122,7 +1294,7 @@ func (j *importJob) walkDir(ctx context.Context, root string, since time.Time, o
 		out = append(out, path)
 		return nil
 	})
-	return out, visited, complete
+	return out, visited, complete && walkErr == nil
 }
 
 // readWhole streams one log line by line through a parser and returns its finished turns. A line
@@ -1204,7 +1376,7 @@ func (b *wholeBuf) put() {
 }
 
 // commitImport merges one source's rows and coverage into imported.json under perf.lock.
-func commitImport(ctx context.Context, cache string, j *importJob, auto bool, now time.Time, adm consent.Admission, committed *bool) error {
+func commitImport(ctx context.Context, cache string, j *importJob, auto bool, now time.Time, adm consent.Admission, committed *bool, following ...*importJob) error {
 	epoch := currentEpoch(adm, j.source) // re-checked inside the consent fence
 	if epoch == nil {
 		j.status = StatusNoConsent
@@ -1218,32 +1390,70 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 	if !*committed && ctx.Err() != nil { // a cancel that arrived while waiting for perf.lock
 		return errImportCancelled
 	}
-	if !LoadCleared(cache).tool(j.source).Equal(j.cleared) { // under perf.lock, as the clear writes it
+	clr := LoadCleared(cache)
+	if err := clr.check(); err != nil {
+		return err
+	}
+	if !clr.tool(j.source).Equal(j.cleared) { // under perf.lock, as the clear writes it
 		return errClearedDuringImport
 	}
 	led, ok := LoadImported(cache)
 	if !ok {
 		return errors.New("imported history unreadable; left as it is")
 	}
+	if led.RemovalGeneration != j.removalGeneration {
+		return errClearedDuringImport
+	}
+	c := led.Coverage[j.source]
+	if !reflect.DeepEqual(c, j.baseCoverage) {
+		// Another importer finished while we were reading. Its aggregate rows
+		// cannot be split into overlapping and still missing requests.
+		if sameEpoch(c.Epoch, epoch) && len(c.Retry) == 0 && c.Complete {
+			covered := true
+			for _, r := range j.ranges {
+				if r.lo.Before(c.From) || r.hi.After(c.Through) {
+					covered = false
+				}
+			}
+			if covered {
+				j.turns = 0
+				return nil
+			}
+		}
+		return errors.New("import coverage changed; retry import")
+	}
 	if led.Coverage == nil {
 		led.Coverage = map[string]Span{}
 	}
-	c := led.Coverage[j.source]
-	if !sameEpoch(c.Epoch, epoch) || j.reread { // an older grant's (or a re-read span's) rows are replaced
+	// Keep unreplaced days under the old version so the next run replaces
+	// them too, even if the log was absent from this listing altogether.
+	keepDays := j.keepDays
+	if !sameEpoch(c.Epoch, epoch) || j.reread {
 		kept := led.Rows[:0]
 		for _, r := range led.Rows {
-			if r.Source != j.source {
+			if r.Source != j.source || sameEpoch(r.GrantEpoch, epoch) && (keepDays[r.Day] || subagentImport(&r)) {
 				kept = append(kept, r)
 			}
 		}
 		led.Rows, c = kept, Span{}
+		if j.recount {
+			c.PartialDay = j.baseCoverage.PartialDay
+		}
 		keptProjects := led.Projects[:0]
 		for _, p := range led.Projects {
-			if p.Source != j.source {
+			if p.Source != j.source || keepDays[p.Day] && sameEpoch(p.GrantEpoch, epoch) {
 				keptProjects = append(keptProjects, p)
 			}
 		}
 		led.Projects = keptProjects
+	}
+	var keptSubagents map[string]bool
+	if j.isTranscript() {
+		first := ""
+		if d := j.baseCoverage.PartialDay; d != "" {
+			first = nextDay(d)
+		}
+		keptSubagents = j.settleSubagents(&led, epoch, first)
 	}
 	for _, r := range j.rows {
 		r.GrantEpoch = epoch
@@ -1255,7 +1465,7 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 			// an earlier rescan that failed in part. Keeping it would keep a wrong name or count a log twice.
 			kept := led.Projects[:0]
 			for _, p := range led.Projects {
-				if p.Source != j.source {
+				if p.Source != j.source || p.Day == c.PartialDay || keepDays[p.Day] {
 					kept = append(kept, p)
 				}
 			}
@@ -1268,7 +1478,7 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 	}
 	for _, r := range j.ranges {
 		if c.From.IsZero() {
-			c = Span{From: r.lo, Through: r.hi}
+			c.From, c.Through = r.lo, r.hi
 			continue
 		}
 		if r.lo.Before(c.From) {
@@ -1279,13 +1489,28 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 		}
 	}
 	c.Epoch = epoch
-	c.AccountingVersion = 1
-	if !j.namesUnread {
+	c.AccountingVersion = importAccountingOf(j.source)
+	if !j.namesUnread && j.incomplete != IncompleteMigration {
 		c.ProjectsVersion = projectsVersion
 	}
-	c.Archived = j.source == "codex"
-	c.Background = j.source == toolid.Codex && !j.backgroundUnread
-	c.Complete = true
+	c.Archived = j.isRollout()
+	c.Background = j.isRollout() && !j.backgroundUnread
+	c.Subagents = j.isTranscript() && !j.subagentsUnread
+	if j.incomplete == IncompleteMigration {
+		c.Subagents = j.baseCoverage.Subagents
+		c.AccountingVersion = j.baseCoverage.AccountingVersion
+		c.Archived = j.baseCoverage.Archived
+		c.Background = j.baseCoverage.Background
+	}
+	c.SubagentsOpen = ""
+	if j.isTranscript() && !c.Subagents {
+		id, err := j.saveOpenSubagents(epoch, keptSubagents)
+		if err != nil {
+			return err
+		}
+		c.SubagentsOpen = id
+	}
+	c.Complete = j.incomplete == ""
 	// Every pending log was tried this run: the ones that read are done, the ones that failed
 	// again (and new failures) are in j.failed.
 	tried := map[string]bool{}
@@ -1311,9 +1536,14 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 		}
 	}
 	c.Retry = retry
+	if j.recount && j.unread && len(j.keepDays) > 0 {
+		// A kept day may hold the turns of a log that could not be read now. The span stays of the old
+		// version, with the logs that version owed, and the next import settles it.
+		c.AccountingVersion, c.Retry = j.baseCoverage.AccountingVersion, j.baseCoverage.Retry
+	}
 	led.Coverage[j.source] = c
 	delete(led.Removed, j.source) // imported again on purpose
-	if !j.backgroundUnread {      // still owed: the retries keep their backoff and cap
+	if j.incomplete == "" {       // still owed: the retries keep their backoff and cap
 		delete(led.Attempts, j.source)
 	}
 	delete(led.Cancelled, j.source)
@@ -1321,6 +1551,7 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 		t := now.UTC().Truncate(time.Second)
 		led.AutoRan = &t
 	}
+	beforePrune := maps.Clone(led.Coverage)
 	led.prune(now)
 	*committed = true
 	if len(j.usage) > 0 {
@@ -1328,14 +1559,35 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 		if !ok {
 			return errors.New("accounting history unreadable; left as it is")
 		}
+		window := windowFrom(j.now, 35)
+		expired := func(r usageRecord) bool { return day(r.At) < window || r.At.Before(j.cleared) }
+		var originals []countedRecord // those that leave with an entry replaced here
 		for key, f := range j.usage {
+			originals = usage.Files[key].leavingOriginals(originals, j.source, epoch, expired)
 			usage.Files[key] = mergeImportedUsage(usage.Files[key], f, j.usageRanges[key])
 		}
+		usage.dropRepeats(j.source, epoch, expired, originals)
 		if err := saveAccounting(cache, usage); err != nil {
 			return err
 		}
 	}
-	return writeImported(cache, led)
+	if err := writeImported(cache, led); err != nil {
+		return err
+	}
+	if j.isTranscript() && c.SubagentsOpen == "" {
+		if err := removeOpenSubagents(cache); err != nil {
+			return err
+		}
+	}
+	// Pruning can advance or remove another source's span. Carry forward
+	// only this commit's changes, under the same lock as the write. A span
+	// already changed by another importer must still fail the later check.
+	for _, next := range following {
+		if reflect.DeepEqual(beforePrune[next.source], next.baseCoverage) {
+			next.baseCoverage = led.Coverage[next.source]
+		}
+	}
+	return nil
 }
 
 func markAutoRan(cache string, now time.Time, resets int64) error {
@@ -1360,11 +1612,7 @@ func writeImported(cache string, led ImportLedger) error {
 	if err := os.MkdirAll(filepath.Join(cache, "observed"), 0o700); err != nil {
 		return err
 	}
-	b, err := json.Marshal(led)
-	if err != nil {
-		return err
-	}
-	return write(ImportPath(cache), append(b, '\n'))
+	return writeLedger(ImportPath(cache), led, maxFile)
 }
 
 // RemoveImported deletes exactly the imported rows and their coverage ("Remove imported history").
@@ -1378,21 +1626,12 @@ func RemoveImportedUnder(cache string, a consent.Admission) error {
 		return errors.New("readings busy; retry")
 	}
 	defer unlock()
-	if err := removeImportedAccountingLocked(cache); err != nil {
-		return err
-	}
 	led, ok := LoadImported(cache)
 	if !ok {
-		return os.Remove(ImportPath(cache))
+		return errors.New("imported history unreadable; retry removal")
 	}
-	if len(led.Rows) == 0 && len(led.Projects) == 0 && len(led.Coverage) == 0 && led.AutoRan == nil && led.AutoRequested == nil {
-		return nil
-	}
-	if led.AutoRan == nil && led.AutoRequested == nil {
-		if err := os.Remove(ImportPath(cache)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		return nil
+	if err := removeImportedAccountingLocked(cache); err != nil {
+		return err
 	}
 	// Every source with a recorded allow now is marked, imported or still owed: the user asked
 	// for no imported history under these grants (macrevd-967-1).
@@ -1406,7 +1645,9 @@ func RemoveImportedUnder(cache string, a consent.Admission) error {
 		}
 	}
 	// The user's earlier Cancel and the retry counts stay: a removal never re-arms an import.
-	return writeImported(cache, ImportLedger{SchemaVersion: 1, AutoRan: led.AutoRan, AutoRequested: led.AutoRequested, Removed: removed, Cancelled: led.Cancelled, Attempts: led.Attempts, Rows: []PerfRow{}})
+	return writeImported(cache, ImportLedger{SchemaVersion: 1, RemovalGeneration: led.RemovalGeneration + 1,
+		AutoRan: led.AutoRan, AutoRequested: led.AutoRequested, Removed: removed,
+		Cancelled: led.Cancelled, Attempts: led.Attempts, Rows: []PerfRow{}})
 }
 
 // merge adds a row's sums into the ledger's row of the same configuration.
@@ -1495,13 +1736,26 @@ func (l *ImportLedger) prune(now time.Time) {
 		return
 	}
 	cut := dayStart(mustDay(nextDay(droppedDay)))
+	partial := map[string]bool{}
+	for _, row := range l.Rows {
+		if row.Day == droppedDay {
+			partial[row.Source] = true
+		}
+	}
 	for s, c := range l.Coverage {
+		if partial[s] {
+			c.PartialDay = droppedDay
+		}
 		if c.From.Before(cut) {
 			c.From = cut
 		}
 		if !c.From.Before(c.Through) {
-			delete(l.Coverage, s)
-			continue
+			if !partial[s] {
+				delete(l.Coverage, s)
+				continue
+			}
+			c.From = time.Time{}
+			c.Complete = false
 		}
 		l.Coverage[s] = c
 	}
@@ -1509,7 +1763,7 @@ func (l *ImportLedger) prune(now time.Time) {
 	// the project entries leave with the usage rows of their days.
 	covered := l.Projects[:0]
 	for _, p := range l.Projects {
-		if c, ok := l.Coverage[p.Source]; ok && p.Day >= day(c.From) {
+		if c, ok := l.Coverage[p.Source]; ok && (p.Day == c.PartialDay || !c.From.IsZero() && p.Day >= day(c.From)) {
 			covered = append(covered, p)
 		}
 	}
@@ -1577,7 +1831,14 @@ func ImportStatus(cache string) ImportState {
 				n++
 			}
 		}
-		st.Coverage = append(st.Coverage, ImportCoverage{Source: src, From: day(c.From), Through: day(c.Through.Add(-time.Second)), Rows: n})
+		start := c.PartialDay
+		if start == "" && !c.From.IsZero() {
+			start = day(c.From)
+		}
+		if start == "" || c.Through.IsZero() {
+			continue
+		}
+		st.Coverage = append(st.Coverage, ImportCoverage{Source: src, From: start, Through: day(c.Through.Add(-time.Second)), Rows: n})
 	}
 	return st
 }

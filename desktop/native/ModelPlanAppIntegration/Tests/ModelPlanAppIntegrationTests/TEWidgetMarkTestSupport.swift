@@ -50,7 +50,7 @@ func teWidgetScene(_ name: String) throws -> WireSurface {
     let store = try XCTUnwrap(StaticDockPreviewHost.cardResourceStore(zaiMarkEnabled: view.zaiMarkEnabled))
     let white = try XCTUnwrap(DockWhiteMark.whitened(try store.fittedGlyph(resource, targetPixelSize: 256)))
     let approved = try XCTUnwrap(TEProviderMark.prepare(white), file: file, line: line)
-    XCTAssertEqual(StaticDockPreviewHost.teVendorMark(vendor, zaiMarkEnabled: view.zaiMarkEnabled)?.tiffRepresentation,
+    XCTAssertEqual(StaticDockPreviewHost.teOpticalMark(vendor, zaiMarkEnabled: view.zaiMarkEnabled)?.tiffRepresentation,
                    approved.tiffRepresentation, "\(vendor) is drawn with \(resource)", file: file, line: line)
     let dark = view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     let reference = DockInstrumentView(frame: .zero)

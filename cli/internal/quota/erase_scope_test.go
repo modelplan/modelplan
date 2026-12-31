@@ -328,3 +328,29 @@ func TestHistoryScopeCleanupErasesItsImportedProjectNames(t *testing.T) {
 		})
 	}
 }
+
+// What Claude Code's subagents used on older days goes with Claude Code's history (#4282).
+func TestHistoryClearRemovesTheLongHistoryOfSubagents(t *testing.T) {
+	for tool, want := range map[string]string{"claude": `[]`, "codex": `[{"day":"2026-10-02","model":"m","source":"claude-code"}]`} {
+		t.Setenv("HOME", t.TempDir())
+		cache := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(cache, "observed"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(cache, "observed", "daily-long.json")
+		if err := os.WriteFile(path, []byte(`{"schemaVersion":1,"since":"2026-10-01T00:00:00Z","rows":[],"subagents":[{"source":"claude-code","day":"2026-10-02","model":"m"}]}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := EraseScope(Paths{Cache: cache}, tool+".local_history", true); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := os.ReadFile(path)
+		var doc map[string]json.RawMessage
+		if err := json.Unmarshal(b, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if got := string(doc["subagents"]); got != want {
+			t.Errorf("clearing %s leaves %s, want %s", tool, got, want)
+		}
+	}
+}

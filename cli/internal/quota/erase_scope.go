@@ -21,10 +21,14 @@ func ReadSchedulePath(cache, tool string) string {
 }
 
 // eraseReadSchedule removes tool's record; a record that cannot be removed is an error, so a
-// withdrawal never reports success while it is on disk. The caller holds the reader lock.
-func eraseReadSchedule(cache, tool string) error {
+// withdrawal never reports success while it is on disk. The caller holds the reader lock. The reminder
+// acknowledgements go with the readings of the withdrawn scope only ("" is the whole tool).
+func eraseReadSchedule(cache, tool, scope string) error {
 	if cache == "" || !consent.ValidTool(tool) {
 		return nil
+	}
+	if err := forgetReminderReads(cache, tool, scope, nil); err != nil {
+		return err
 	}
 	for _, path := range []string{ReadSchedulePath(cache, tool), readBeforePath(cache, tool)} {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -43,11 +47,11 @@ func EraseAllReadSchedules(cache string) error {
 	}
 	// No reader lock: a reset is the recovery action and must not wait for a read; a read that
 	// settles after it finds its grant stamp changed and leaves no record.
-	return errors.Join(os.RemoveAll(filepath.Join(cache, "read-schedule")), os.RemoveAll(filepath.Join(cache, firstReadDir)))
+	return errors.Join(os.RemoveAll(filepath.Join(cache, "read-schedule")), os.RemoveAll(filepath.Join(cache, firstReadDir)), forgetReminderReads(cache, "", "", nil))
 }
 
 // eraseReadScheduleGuarded is eraseReadSchedule for a withdrawal that stores nothing else.
-func eraseReadScheduleGuarded(p Paths, tool string) error {
+func eraseReadScheduleGuarded(p Paths, tool, scope string) error {
 	unlock, err := consent.ReaderLockWait()
 	if err != nil {
 		return err
@@ -56,7 +60,7 @@ func eraseReadScheduleGuarded(p Paths, tool string) error {
 	if err := p.eraseGuard.Check(); err != nil {
 		return err
 	}
-	return eraseReadSchedule(p.Cache, tool)
+	return eraseReadSchedule(p.Cache, tool, scope)
 }
 
 // EraseScope is the engine's cleanup hook. It never reads tool credentials,
@@ -85,7 +89,7 @@ func EraseScopeGuarded(p Paths, scope string, forget bool, guard consent.EraseGu
 		// macrev2-1493-6: unlike a refresh extension, Codex's saved sign-in produces a reading of
 		// its own; a revoke withdraws it (codexCaptureAllowed) and Forget erases it.
 		if !forget {
-			return eraseReadScheduleGuarded(p, tool)
+			return eraseReadScheduleGuarded(p, tool, scope)
 		}
 		unlock, err := consent.ReaderLockWait()
 		if err != nil {
@@ -101,7 +105,10 @@ func EraseScopeGuarded(p Paths, scope string, forget bool, guard consent.EraseGu
 		}
 		observed := filepath.Join(p.Cache, "observed")
 		if _, err := os.Stat(observed); errors.Is(err, os.ErrNotExist) {
-			return eraseReadSchedule(p.Cache, tool)
+			if err := forgetAdvice(p, tool); err != nil {
+				return err
+			}
+			return eraseReadSchedule(p.Cache, tool, scope)
 		} else if err != nil {
 			return err
 		}
@@ -113,18 +120,21 @@ func EraseScopeGuarded(p Paths, scope string, forget bool, guard consent.EraseGu
 		if err := p.eraseGuard.Check(); err != nil {
 			return err
 		}
-		if err := eraseReadSchedule(p.Cache, tool); err != nil {
+		if err := eraseReadSchedule(p.Cache, tool, scope); err != nil {
 			return err
 		}
 		if err := forgetCodexSavedLoginReading(p.Cache); err != nil {
 			return err
 		}
-		return eraseCodexHistory(observed, scope)
+		if err := eraseCodexHistory(observed, scope); err != nil {
+			return err
+		}
+		return forgetAdvice(p, tool)
 	}
 	if known && d.Requires != "" {
 		// An extension scope stores nothing: its refreshed token lives only in memory and is
 		// keyed to the grant generation, which this revoke changes. The read schedule's count is not.
-		return eraseReadScheduleGuarded(p, tool)
+		return eraseReadScheduleGuarded(p, tool, scope)
 	}
 	if !known {
 		return forgetTool(p, tool, false, forget, "", scope)
@@ -150,7 +160,7 @@ func forgetLocalHistory(p Paths, tool string) error {
 		if tool == "codex" {
 			forgetCodexRollouts()
 		}
-		return nil
+		return forgetAdvice(p, tool)
 	} else if err != nil {
 		return err
 	}
@@ -166,6 +176,9 @@ func forgetLocalHistory(p Paths, tool string) error {
 	}
 	defer release()
 	if err := p.eraseGuard.Check(); err != nil {
+		return err
+	}
+	if err := forgetReminderReads(p.Cache, tool, tool+".local_history", nil); err != nil {
 		return err
 	}
 	// The projection cache has its own try-lock. If it is busy, leave the ledgers alone.
@@ -195,12 +208,16 @@ func forgetLocalHistory(p Paths, tool string) error {
 		if err := os.Remove(filepath.Join(observed, "claude-code.json")); err != nil && !os.IsNotExist(err) {
 			return err
 		}
-		return filterQuotaHistoryLedgers(observed, claudeLocalHistoryRow)
+		if err := filterQuotaHistoryLedgers(observed, claudeLocalHistoryRow); err != nil {
+			return err
+		}
 	}
 	if tool == toolid.Codex {
-		return eraseCodexHistory(observed, consent.ScopeCodexLocalHistory)
+		if err := eraseCodexHistory(observed, consent.ScopeCodexLocalHistory); err != nil {
+			return err
+		}
 	}
-	return nil
+	return forgetAdvice(p, tool)
 }
 
 // Caller holds ReaderLock and the speed ledger locks. perf.flock also guards the daily-long rollup.

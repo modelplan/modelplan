@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { providerMarkFile } from '../../provider-marks.js';
+import { providerMarkFile, providerMarkInk } from '../../provider-marks.js';
 import { teParams } from '../../../generated/te-params.js';
 import { keyMonogram } from '../../key-monogram.js';
 import { escapeHTML as html } from './tape.js';
@@ -24,17 +24,7 @@ function measure(mark: HTMLImageElement | HTMLCanvasElement) {
     ctx.textBaseline = 'middle';
     ctx.fillText(mark.textContent!, side / 2, side / 2);
   }
-  const pixels = ctx.getImageData(0, 0, side, side).data;
-  let left = side, right = 0, top = side, bottom = 0, area = 0;
-  for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) {
-    const alpha = pixels[(y * side + x) * 4 + 3]! / 255;
-    area += alpha;
-    if (alpha <= .1) continue;
-    left = Math.min(left, x);
-    right = Math.max(right, x + 1);
-    top = Math.min(top, y);
-    bottom = Math.max(bottom, y + 1);
-  }
+  const { left, right, top, bottom, area } = providerMarkInk(ctx, side);
   if (right <= left || bottom <= top) return { scale: 1, x: 0, y: 0 };
   const { inkArea, minimumSpan, maximumSpan, maximumWidth, wideAspect } = teParams.providerOptics;
   const width = right - left, height = bottom - top;

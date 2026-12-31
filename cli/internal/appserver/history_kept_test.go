@@ -6,15 +6,17 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
-// #3621: the facts the Remove sheet reads say that a stopped history path still has its saved usage.
+// #3958: the Remove sheet needs the same answer before and after a stop.
 func TestConsentFactsSayThatStoppedHistoryIsKept(t *testing.T) {
 	testenv.IsolateHome(t)
 	t.Setenv("MODELPLAN_READERS", "automatic")
@@ -28,11 +30,12 @@ func TestConsentFactsSayThatStoppedHistoryIsKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	cache := t.TempDir()
 	b, err := NewSharedBackend(SharedConfig{
 		Detect: func() detect.Report {
 			return detect.Run(detect.Fallback(), detect.Env{Home: home, Path: t.TempDir(), OS: "linux"}, "1.0.0", "built-in")
 		},
-		Paths:   func(a consent.Admission) quota.Paths { return quota.Paths{Admission: &a} },
+		Paths:   func(a consent.Admission) quota.Paths { return quota.Paths{Cache: cache, Admission: &a} },
 		Cleanup: func(string, bool, consent.EraseGuard) error { return nil },
 	})
 	if err != nil {
@@ -63,10 +66,31 @@ func TestConsentFactsSayThatStoppedHistoryIsKept(t *testing.T) {
 	}
 	grant("allow", wire.ConsentGrantParams{Allow: []string{history}})
 	if kept() {
-		t.Fatal("a history path that is read is not a stopped one")
+		t.Fatal("permission alone promised to keep history")
 	}
 	grant("remove", wire.ConsentGrantParams{StopHistory: []string{history}})
+	if kept() {
+		t.Error("stopping permission without any recorded usage promised to keep history")
+	}
+	grant("allow-again", wire.ConsentGrantParams{Allow: []string{history}})
+	log := filepath.Join(home, ".codex", "sessions", "rollout-test.jsonl")
+	now := time.Now().UTC().Add(time.Minute)
+	data := `{"timestamp":"` + now.Format(time.RFC3339) + `","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100,"output_tokens":10,"total_tokens":110}}}}` + "\n"
+	if err := os.WriteFile(log, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := speed.ObserveCodex(cache, []string{log}, func(string) bool { return false }, speed.Ingest{}, now); err != nil {
+		t.Fatal(err)
+	}
 	if !kept() {
-		t.Fatal("the stop keeps the saved usage and the facts do not say so")
+		t.Error("recorded usage was missing while allowed")
+	}
+	grant("stop-with-usage", wire.ConsentGrantParams{StopHistory: []string{history}})
+	if consent.Capture().State().AllowsScope(history, consent.Automatic) || !kept() {
+		t.Fatal("the stopped scope should retain its recorded usage without read permission")
+	}
+	grant("forget", wire.ConsentGrantParams{Forget: []string{history}})
+	if kept() {
+		t.Fatal("forgotten usage was still reported")
 	}
 }

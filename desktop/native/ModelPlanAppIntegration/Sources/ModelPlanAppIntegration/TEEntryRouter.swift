@@ -15,9 +15,14 @@ enum TEEntry: Equatable {
     case markClick
     /// Open Full Panel in a menu, the open shortcut and opening the running app again: these only ever open.
     case menuOpenDeck
-    case menuOpenGlance, menuClose
+    /// A notification selects its page even when the Deck already shows another subscription.
+    case noticeDeck(TEDeckScope)
+    case menuOpenGlance
+    case deckOpenGlance
     /// The Glance's full panel key, or ⌘↩ in the Glance.
     case glanceToDeck
+    /// The overflow row stands at the index of the first omitted subscription.
+    case glanceMore(Int)
     /// A row of the Glance.
     case glanceOpenMember(String)
     /// The Glance was pulled down past the tear-off distance and let go.
@@ -29,7 +34,7 @@ enum TEEntry: Equatable {
     /// The Deck's collapse key, ⌘W, or Esc once the Deck's page has no inner level left to leave.
     case deckClose
 
-    /// The presses a double click can deliver twice to one control.
+    /// Repeated presses on the same control and display.
     fileprivate var isToggle: Bool {
         switch self {
         case .markClick, .widgetTile, .widgetTopKey: return true
@@ -53,10 +58,10 @@ enum TEEntry: Equatable {
 }
 
 /// Where the Glance grows from and shrinks back to.
-enum TEEntryOrigin: Equatable { case mark, widget }
+enum TEEntryOrigin: Equatable { case mark }
 
 /// The Deck's selection; nil in a decision or an effect keeps the Deck's current one.
-enum TEDeckScope: Equatable { case all, subscription(String) }
+enum TEDeckScope: Equatable { case all, allFromGlance(Int), subscription(String) }
 
 /// What is open, seen from the display of the press.
 struct TEOpenSurfaces: Equatable {
@@ -148,16 +153,21 @@ enum TESurfaceRule {
             if covered { return raise(scope) }
             return open.content == scope ? .nothing : deck(scope, .unmoved)
         case .menuOpenDeck: return opening(nil, open)
+        case .noticeDeck(let scope): return opening(scope, open)
         case .glanceToDeck: return open.glance ? opening(.all, open) : nil
+        case .glanceMore(let offset): return open.glance ? opening(.allFromGlance(offset), open) : nil
         case .glanceOpenMember(let id): return open.glance ? opening(.subscription(id), open) : nil
         case .glanceTearOff: return open.glance ? deck(nil, .whereReleased) : nil
+        case .deckOpenGlance:
+            guard case .here = open.deck else { return nil }
+            return glance
         case .menuOpenGlance:
             // The Deck never turns into the Glance, and the two never stand on one display.
             if case .here = open.deck { return nil }
             return open.glance ? nil : glance
         case .glanceDismiss, .glanceEscape: return open.glance ? .nothing : nil
-        case .deckClose, .menuClose:
-            guard open.deck != .closed || entry == .menuClose && open.glance else { return nil }
+        case .deckClose:
+            guard open.deck != .closed else { return nil }
             return TESurfaceDecision(surface: .nothing, place: .everyDisplay)
         }
     }
@@ -180,7 +190,9 @@ enum TESurfaceRule {
         let leaveGlance: [TEEntryEffect] = open.glance ? [.closeGlance] : []
         switch decision.surface {
         case .card: return []
-        case .glance: return [.showGlance(offersDeck: open.deck == .onAnotherDisplay)]
+        case .glance:
+            if entry == .deckOpenGlance { return leaveGlance + [.closeDeck, .showGlance(offersDeck: false)] }
+            return [.showGlance(offersDeck: open.deck == .onAnotherDisplay)]
         case .nothing:
             // #2890: the Glance's display may be unknown by now, which reads as the Deck's own, so the entry decides here.
             if open.deck == .closed || entry.dismissesGlance { return leaveGlance }
@@ -203,7 +215,7 @@ enum TESurfaceRule {
 /// The Glance (速览) window, attached by its owner. It only draws and moves; every decision about when it shows comes
 /// from `TEEntryCoordinator`.
 @MainActor protocol TEGlanceSurface: AnyObject {
-    /// Grow from under the mark on `display` (or beside the widget); an interrupted close reverses from where it is.
+    /// Grow from under the mark on `display`; an interrupted close reverses from where it is.
     func show(origin: TEEntryOrigin, offersDeck: Bool, display: CGRect?)
     /// Shrink back to where it came from; an interrupted open reverses from where it is.
     func close()
@@ -264,7 +276,7 @@ enum TESurfaceRule {
     /// The display the open Glance is on (the entry's display when it was shown).
     private(set) var glanceDisplay: CGRect?
     private var pendingDeck: (display: CGRect?, at: UInt64)?
-    private var lastToggle: (entry: TEEntry, at: UInt64)?
+    private var lastToggle: (entry: TEEntry, display: CGRect?, at: UInt64)?
     private var running = false
     private var queued: [(TEEntry, CGRect?, CGPoint?)] = []
 
@@ -311,12 +323,21 @@ enum TESurfaceRule {
         TESurfaceRule.decide(.pointAtCell(id), open: surfaces(display: nil))?.surface == .card
     }
 
+    func landsDeck(_ entry: TEEntry, display: CGRect?) -> Bool {
+        !isRepeat(entry, display: display, at: now()) && TESurfaceRule.decide(entry, open: surfaces(display: display))?.place == .deckPlace
+    }
+
+    private func isRepeat(_ entry: TEEntry, display: CGRect?, at: UInt64) -> Bool {
+        guard let last = lastToggle, last.entry == entry, last.display == display, at >= last.at else { return false }
+        return at - last.at < doubleClickMs()
+    }
+
     @discardableResult
     func handle(_ entry: TEEntry, display: CGRect? = nil, point: CGPoint? = nil) -> [TEEntryEffect] {
         if entry.isToggle {
             let at = now()
-            if let last = lastToggle, last.entry == entry, at >= last.at, at - last.at < doubleClickMs() { return [] }
-            lastToggle = (entry, at)
+            if isRepeat(entry, display: display, at: at) { return [] }
+            lastToggle = (entry, display, at)
         }
         if running { queued.append((entry, display, point)); return [] }
         running = true
@@ -331,6 +352,8 @@ enum TESurfaceRule {
 
     private func available(_ effects: [TEEntryEffect]) -> [TEEntryEffect] {
         guard !glanceAvailable else { return effects }
+        // A Deck-to-Glance transition must fail as a unit if the Glance host is absent.
+        if effects.contains(.closeDeck), effects.contains(.showGlance(offersDeck: false)) { return [] }
         return effects.filter {
             switch $0 {
             case .showGlance, .expandGlance: return false

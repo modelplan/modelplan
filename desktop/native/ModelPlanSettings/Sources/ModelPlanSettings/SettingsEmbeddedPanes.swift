@@ -68,6 +68,9 @@ import AppKit
         func focusable(in view: NSView) -> [NSView] {
             guard !view.isHidden else { return [] }
             if view is NSControl, view.acceptsFirstResponder { return [view] }
+            if let row = view as? SubscriptionDropRow, row.acceptsFirstResponder {
+                return [row] + row.subviews.flatMap(focusable)
+            }
             return view.subviews.flatMap(focusable)
         }
         let found = focusable(in: stack)
@@ -147,6 +150,7 @@ import AppKit
 
     /// A link to one tool or list (a Deck row, a widget card): the consent view scrolls to it and marks it.
     public func reveal(_ key: String) { consent.revealConnectTarget(key) }
+    public func toggleAvailableTools() { consent.toggleAvailableTools() }
 
     public func refresh() {
         guard let snapshot = editor.snapshot else { return }

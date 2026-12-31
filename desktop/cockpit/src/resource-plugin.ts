@@ -412,6 +412,7 @@ function drawGrid(c:PluginDrawContext,state:unknown,range:ResourceRange):void {
 const peak=(samples:readonly ResourceSample[])=>samples.reduce((m,s)=>Math.max(m,resourceView(s).cpu),0);
 export const resourcePlugin:CockpitPlugin=Object.freeze({
   id:'resources',
+  inputKind:'resources',
   title:'plugin.resourcesTitle',
   screenShort:'plugin.resourcesScreenShort',
   summary:'plugin.resourcesSummary',

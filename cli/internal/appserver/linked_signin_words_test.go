@@ -19,8 +19,9 @@ import (
 // #3081: a sign-in or settings file that is refused because it is reached through a link says so, before and after
 // the refresh that refuses it. A key that is really missing keeps its own sentence.
 func TestLinkedSignInFileSaysSoNotKeyMissing(t *testing.T) {
-	linked := rows.Reason{Code: rows.CodeFileLinked, Text: rows.Text{EN: "The sign-in file is behind a link; not read, for safety", ZH: "登录文件的位置是链接，出于安全没有读取"}}
-	missing := rows.Reason{Code: rows.CodeKeyMissing, Text: rows.Text{EN: "Add a key first", ZH: "需要先填密钥"}}
+	linked := rows.Reason{Code: rows.CodeFileLinked, Class: rows.ClassUserMustAct, Text: rows.Text{EN: "No permission to read", ZH: "没有读取权限"}}
+	link := rows.Text{EN: "The sign-in file is behind a link; not read, for safety", ZH: "登录文件的位置是链接，出于安全没有读取"}
+	missing := rows.Reason{Code: rows.CodeKeyMissing, Class: rows.ClassNotApplicable, Text: rows.Text{EN: "No GLM key found on this Mac", ZH: "本机没有找到 GLM 密钥"}}
 	const config = `{"schemaVersion":1,"config":{}}`
 	login := []string{"setting.json", "config.json", "credentials.json"}
 	for _, c := range []struct {
@@ -33,7 +34,7 @@ func TestLinkedSignInFileSaysSoNotKeyMissing(t *testing.T) {
 		wantInitial rows.Code // before the first refresh; "" means want
 	}{
 		{name: "no file at all", want: missing},
-		{name: "provider file without a link and without a key", files: []string{".zcode/v2/other.json"}, want: rows.Reason{Code: rows.CodeUnsupportedLogin, Text: rows.Describe(rows.CodeUnsupportedLogin).Text}},
+		{name: "provider file without a link and without a key", files: []string{".zcode/v2/other.json"}, want: rows.Reason{Code: rows.CodeUnsupportedLogin, Class: rows.ClassNotApplicable, Text: rows.Text{EN: "Can't read the ZCode sign-in automatically", ZH: "无法自动读取 ZCode 登录"}}},
 		{name: "provider file", files: []string{".zcode/v2/provider_config.json"}, link: ".zcode/v2/provider_config.json", want: linked},
 		{name: "ZCode folder", files: []string{".zcode/v2/provider_config.json"}, link: ".zcode", want: linked},
 		{name: "ZCode version folder", files: []string{".zcode/v2/provider_config.json"}, link: ".zcode/v2", want: linked, wantInitial: rows.CodeNotReadYet},
@@ -117,6 +118,9 @@ func TestLinkedSignInFileSaysSoNotKeyMissing(t *testing.T) {
 				}
 				for _, row := range view.Projection.Rows {
 					if row.ID == "zai" {
+						if row.Reason.Code == rows.CodeFileLinked && (row.NextStep == nil || row.NextStep.Text != link) {
+							t.Errorf("a refused link does not say so: %+v", row.NextStep)
+						}
 						return row.Reason
 					}
 				}

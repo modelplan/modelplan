@@ -7,7 +7,7 @@ import ModelPlanTEShell
 /// motion, a layout and a change of the settings. The mount draws nothing for a lamp that did not move (`TEDeckLightFollower`).
 @MainActor extension CockpitWindowController {
   func moveDeckLight(_ motion: TEDeckLight.Motion? = nil) {
-    guard let deck, let window, closeTask == nil, !ending else { return }
+    guard let deck, let window, !closing, !ending else { return }
     let unseen = !window.isVisible || appearance.reduceMotion
     guard usesTE, deckLightFollows(), !appearance.reduceMotion else {
       deckLightDrag = nil

@@ -17,17 +17,21 @@ type title struct {
 	ID, EN, ZH, Vendor string
 	PastedKey          bool // the user pastes a key for this tool in Settings, and the app may keep it (P2-54)
 	NeedsApp           bool // its reader asks the running app, so a missing runtime is an app that is not open (D943)
+	Causes             causeWords
+	KeyCauses          causeWords // what differs when a tool that also has a sign-in was read with a key (#4290)
 }
 
+const kiroTool = "kiro"
+
 var titles = []title{
-	{"claude", "Claude Code", "Claude Code", "claude", false, false}, {"codex", "Codex", "Codex", "openai", false, false},
-	{"cursor", "Cursor", "Cursor", "cursor", false, false}, {"copilot", "GitHub Copilot", "GitHub Copilot", "copilot", false, false},
-	{"gemini", "Gemini CLI", "Gemini CLI", "", false, false}, {"grok", "Grok Build", "Grok Build", "", false, false},
-	{"kimi", "Kimi Code", "Kimi Code", "kimi", false, false}, {"zai", "ZCode / GLM", "ZCode / GLM", "glm", true, false},
-	{"qwen", "Qwen", "Qwen", "", false, false}, {"opencodego", "OpenCode Go", "OpenCode Go", "opencode", true, false},
-	{"kiro", "Kiro", "Kiro", "", false, false}, {"amp", "Amp", "Amp", "", false, false}, {"droid", "Droid", "Droid", "", false, false},
-	{"antigravity", "Antigravity", "Antigravity", "", false, true}, {"minimax", "MiniMax", "MiniMax", "", false, false},
-	{"deepseek", "DeepSeek API", "DeepSeek API", "", true, false},
+	{"claude", "Claude Code", "Claude Code", "claude", false, false, nil, nil}, {"codex", "Codex", "Codex", "openai", false, false, codexCauses, nil},
+	{"cursor", "Cursor", "Cursor", "cursor", false, false, cursorCauses, nil}, {"copilot", "GitHub Copilot", "GitHub Copilot", "copilot", false, false, copilotCauses, nil},
+	{"gemini", "Gemini CLI", "Gemini CLI", "", false, false, geminiCauses, nil}, {"grok", "Grok Build", "Grok Build", "", false, false, grokCauses, nil},
+	{"kimi", "Kimi Code", "Kimi Code", "kimi", false, false, nil, kimiKeyCauses}, {"zai", "ZCode / GLM", "ZCode / GLM", "glm", true, false, glmCauses, nil},
+	{"qwen", "Qwen", "Qwen", "", false, false, nil, nil}, {"opencodego", "OpenCode Go", "OpenCode Go", "opencode", true, false, openCodeGoCauses, nil},
+	{kiroTool, "Kiro", "Kiro", "", false, false, kiroCauses, nil}, {"amp", "Amp", "Amp", "", false, false, nil, nil}, {"droid", "Droid", "Droid", "", false, false, nil, nil},
+	{"antigravity", "Antigravity", "Antigravity", "", false, true, antigravityCauses, nil}, {"minimax", "MiniMax", "MiniMax", "", false, false, miniMaxCauses, nil},
+	{"deepseek", "DeepSeek API", "DeepSeek API", "", true, false, deepSeekCauses, nil},
 }
 
 // apiAccountTools are the prepaid pay-as-you-go API accounts (D543/D544): money only, no quota
@@ -257,6 +261,12 @@ func ScopeLabel(model string) (string, bool) {
 // the account's main pool and "Other models" stays generic.
 var namedLimits = map[string]string{"Claude/GPT": "claude_gpt", "Gemini 4 Argon": "gemini_argon"}
 var namedLimitLabels = map[string]string{"claude_gpt": "C/GPT", "gemini_argon": "Argon"}
+
+// These groups have their own allowances even when the reader supplies no model list.
+func separatePool(w Window) bool {
+	_, named := namedLimitLabels[w.LimitKey]
+	return named || w.limitName == "Other models"
+}
 
 // PoolClaude and PoolGPT are the two families of the shared pool, cut from its reviewed name.
 var PoolClaude, PoolGPT, _ = strings.Cut("Claude/GPT", "/")

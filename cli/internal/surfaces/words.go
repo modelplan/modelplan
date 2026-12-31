@@ -292,27 +292,39 @@ func (m member) readTime() *time.Time {
 	return m.account.ObservedAt
 }
 
-// keptAt is the read time of what a row keeps: its old reading, or the oldest kept window it draws. Nil while all of it is
-// current, or the time is not known.
-func (b *builder) keptAt(m member) *time.Time {
-	at := []*time.Time{}
-	switch {
-	case m.old():
-		at = append(at, m.readTime())
-	case m.quotas():
-		for _, w := range []*rows.Window{m.short, m.long} {
-			if w != nil && m.display(w).State == rows.QuotaStateStale {
-				at = append(at, w.ObservedAt)
-			}
+// keptAt gives the age label's time and, on a current row, the kept window that supplied it.
+func (b *builder) keptAt(m member) (*time.Time, *rows.Window) {
+	if m.old() {
+		if at := m.readTime(); at != nil && !at.After(b.in.Now) {
+			return at, nil
+		}
+		return nil, nil
+	}
+	if !m.quotas() {
+		return nil, nil
+	}
+	var oldest *rows.Window
+	for _, w := range []*rows.Window{m.short, m.long} {
+		if w == nil || w.ObservedAt == nil || w.ObservedAt.After(b.in.Now) || m.display(w).State != rows.QuotaStateStale {
+			continue
+		}
+		if oldest == nil || w.ObservedAt.Before(*oldest.ObservedAt) {
+			oldest = w
 		}
 	}
-	var oldest *time.Time
-	for _, t := range at {
-		if t != nil && !t.After(b.in.Now) && (oldest == nil || t.Before(*oldest)) {
-			oldest = t
-		}
+	if oldest == nil {
+		return nil, nil
 	}
-	return oldest
+	return oldest.ObservedAt, oldest
+}
+
+// readStamp gives the time alone today, and the date and time on subsequent days.
+func (b *builder) readStamp(at time.Time) rows.Text {
+	layout := "15:04"
+	if b.daysSince(at) > 0 {
+		layout = "1/2 15:04"
+	}
+	return same(at.In(b.in.Zone).Format(layout))
 }
 
 // readAt says how old a reading is: short for the plan line, long for VoiceOver.
@@ -326,17 +338,21 @@ func (b *builder) readAt(m member) (short, long rows.Text) {
 		}
 		return text("读取时间未知", "read time unknown"), text("读取时间未知", "read time unknown")
 	}
+	var when rows.Text
+	if b.fixedReadTimes {
+		when = b.readStamp(*at)
+	} else {
+		when = b.clock(*at)
+	}
 	if m.State == rows.QuotaStateFailed || unread {
-		when := b.clock(*at)
 		return wordf("读不到 · 上次 %s", "Can't read · last %s", when), wordf("读不到，上次成功 %s", "can't read, last read %s", when)
 	}
-	if age := b.in.Now.Sub(*at); age < time.Hour {
+	if age := b.in.Now.Sub(*at); !b.fixedReadTimes && age < time.Hour {
 		minutes := int(age / time.Minute)
 		b.wake(at.Add(time.Duration(minutes+1) * time.Minute))
 		n := same(strconv.Itoa(max(1, minutes)))
 		return wordf("%s 分钟前", "%sm ago", n), wordf("%s 分钟前读到", "read %s min ago", n)
 	}
-	when := b.clock(*at)
 	return wordf("上次 %s", "last %s", when), wordf("上次成功 %s", "last read %s", when)
 }
 
