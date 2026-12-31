@@ -1,0 +1,145 @@
+# SPDX-License-Identifier: MIT
+# #4336 trial, temporary: the two own-Mac GUI classes, each alone on a hosted Mac, three runs, a time limit per run.
+# It is removed, or its pull request is closed, once the results are recorded. It never lands on main.
+name: hosted Mac trial 4336
+on:
+  push:
+    branches: [claude/hosted-mac-trial-4336]
+    paths: ['.github/workflows/hosted-mac-trial-4336.yml']
+permissions:
+  contents: read
+concurrency:
+  group: hosted-mac-trial-4336-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  trial:
+    name: ${{ matrix.class }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        class: [D41KeychainJourneyTests, DockAccessibilityFrameTests]
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
+      TRIAL_CLASS: ${{ matrix.class }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select the image's newest Xcode, as the hosted GUI leg does
+        run: |
+          python3 - <<'PYCODE'
+          import os
+          import plistlib
+          import re
+          from pathlib import Path
+
+          found = []
+          for app in Path("/Applications").glob("Xcode*.app"):
+              with (app / "Contents/Info.plist").open("rb") as metadata:
+                  version = plistlib.load(metadata)["CFBundleShortVersionString"]
+              found.append((tuple(map(int, re.findall(r"\d+", version))), str(app)))
+          selected = max(found)[1] + "/Contents/Developer"
+          with open(os.environ["GITHUB_ENV"], "a") as output:
+              output.write(f"DEVELOPER_DIR={selected}\n")
+          PYCODE
+      - name: Record OS, toolchain and session
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+          launchctl managername
+          security default-keychain || true
+          security list-keychains || true
+      - name: Hide the system Dock on the hosted display, as the hosted GUI leg does
+        run: |
+          defaults write com.apple.dock autohide -bool true
+          killall Dock
+      - name: Count executed assertions (this checkout only, never committed)
+        # XCTest reports tests, not assertions. Each line of the class that calls an XCTest assertion first writes one
+        # marker line to stderr with the number of calls on it; the assertions themselves and the line numbers stay.
+        run: |
+          mkdir -p "$RUNNER_TEMP/trial"
+          python3 - <<'PYCODE'
+          import os
+          import re
+          from pathlib import Path
+
+          name = os.environ["TRIAL_CLASS"]
+          path = Path("desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests") / f"{name}.swift"
+          call = re.compile(r"\bXCT(?:Assert\w*|Unwrap|Fail)\s*\(")
+          lines, sites = path.read_text().split("\n"), 0
+          tests = sum(1 for line in lines if re.match(r"\s*func test\w*\(\)", line))
+          for index, line in enumerate(lines):
+              count = 0 if line.lstrip().startswith("//") else len(call.findall(line))
+              if count:
+                  indent = line[: len(line) - len(line.lstrip())]
+                  lines[index] = f'{indent}fputs("T4336-ASSERT {count} L{index + 1}\\n", stderr); {line.lstrip()}'
+                  sites += count
+          path.write_text("\n".join(lines))
+          Path(os.environ["RUNNER_TEMP"], "trial", "expected-tests").write_text(f"{tests}\n")
+          print(f"{name}: {tests} tests, {sites} assertion call sites")
+          PYCODE
+          git diff --stat
+      - name: Build the app-integration tests
+        id: build
+        timeout-minutes: 30
+        run: swift build --package-path desktop/native/ModelPlanAppIntegration --scratch-path "$RUNNER_TEMP/app-integration-tests" --jobs 2 --build-tests
+      - name: Write the run script
+        timeout-minutes: 2
+        run: |
+          cat > "$RUNNER_TEMP/trial/run.sh" <<'RUN'
+          set -uo pipefail
+          n=$1
+          dir="$RUNNER_TEMP/trial"
+          log="$dir/$TRIAL_CLASS-run$n.log"
+          expected=$(cat "$dir/expected-tests")
+          # A run takes seconds. Sample a hung test process shortly before the watchdog stops the whole process group.
+          ( sleep 270; for p in $(pgrep -x xctest); do sample "$p" 5 -file "$dir/$TRIAL_CLASS-run$n.sample.txt" >/dev/null 2>&1; done ) &
+          sampler=$!
+          start=$SECONDS
+          perl desktop/native/tools/ci/gui-watchdog.pl 300 swift test --package-path desktop/native/ModelPlanAppIntegration \
+            --scratch-path "$RUNNER_TEMP/app-integration-tests" --skip-build \
+            --filter "^ModelPlanAppIntegrationTests\.$TRIAL_CLASS/" 2>&1 | tee "$log"
+          status=${PIPESTATUS[0]}
+          seconds=$((SECONDS - start))
+          pkill -P "$sampler" 2>/dev/null
+          kill "$sampler" 2>/dev/null
+          passed=$(grep -cE "^Test Case '-\[.*\]' passed" "$log")
+          failed=$(grep -cE "^Test Case '-\[.*\]' failed" "$log")
+          skipped=$(grep -cE "^Test Case '-\[.*\]' skipped" "$log")
+          assertions=$(grep -oE "T4336-ASSERT [0-9]+ L[0-9]+" "$log" | awk '{ sum += $2 } END { print sum + 0 }')
+          verdict=passed
+          [ "$status" -eq 0 ] && [ "$passed" -eq "$expected" ] && [ "$failed" -eq 0 ] && [ "$skipped" -eq 0 ] || verdict=failed
+          [ "$status" -ne 142 ] || verdict=hung
+          line="$TRIAL_CLASS run $n: $verdict, exit $status, ${seconds}s, tests passed $passed of $expected, failed $failed, skipped $skipped, assertions executed $assertions"
+          echo "::notice title=T4336 $TRIAL_CLASS run $n::$line"
+          echo "- $line" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$verdict" != passed ]; then
+            grep -nE "error:|: failed|Test Case .* started|Fatal error|Restarting" "$log" | tail -30
+            [ ! -f "$dir/$TRIAL_CLASS-run$n.sample.txt" ] || head -150 "$dir/$TRIAL_CLASS-run$n.sample.txt"
+            exit 1
+          fi
+          RUN
+      - name: Run 1
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 7
+        run: bash "$RUNNER_TEMP/trial/run.sh" 1
+      - name: Run 2
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 7
+        run: bash "$RUNNER_TEMP/trial/run.sh" 2
+      - name: Run 3
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 7
+        run: bash "$RUNNER_TEMP/trial/run.sh" 3
+      - name: Keep the logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: trial-4336-${{ matrix.class }}
+          path: ${{ runner.temp }}/trial/
+          if-no-files-found: warn
+          retention-days: 14
