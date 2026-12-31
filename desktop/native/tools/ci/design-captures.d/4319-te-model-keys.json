@@ -17,7 +17,6 @@
   "npmBuild": true,
   "outputs": [
     "manifest.json",
-    "contact-sheet.html",
     "keys-history-usage-silver-en-US.png",
     "keys-history-usage-silver-zh-CN.png",
     "keys-history-usage-black-en-US.png",

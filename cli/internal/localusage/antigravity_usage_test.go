@@ -2074,3 +2074,126 @@ func TestAntigravityCodexBarEffortAndHeliumIDs(t *testing.T) {
 		}
 	}
 }
+
+// #4283: the six logged route ids ccusage 32166bac prices at a Gemini base count as that model, and
+// the gemini-3.5-flash effort words follow ccusage 85c78b89. Any other id stays "Antigravity".
+func TestAntigravityLoggedRouteIDsAndFlash35(t *testing.T) {
+	agAccess(t)
+	home, _ := os.UserHomeDir()
+	cache := t.TempDir()
+	cases := []struct {
+		model   string
+		modelID uint64
+		want    string
+	}{
+		{model: "gemini-4-hydrogen-r", want: "gemini-4-hydrogen"},
+		{model: "gemini-flash-worker-agy", want: "gemini-4-hydrogen"},
+		{model: "gemini-4-neon-c", want: "gemini-4-neon"},
+		{model: "gemini-neon", want: "gemini-4-neon"},
+		{model: "Gemini-Pro-Orchestrator-Neon", want: "gemini-4-neon"},
+		{model: "MODEL_PLACEHOLDER_M533", want: "gemini-4-neon"},
+		{modelID: 1533, want: "gemini-4-neon"},
+		{model: "Gemini 3.5 Flash", want: "gemini-3.5-flash"},
+		{model: "gemini-3.5-flash", want: "gemini-3.5-flash"},
+		{model: "Gemini 3.5 Flash (High)", want: "gemini-3.5-flash-high"},
+		{model: "Gemini 3.5 Flash (Medium)", want: "gemini-3.5-flash-medium"},
+		// Antigravity's "low" route is the medium effort, as for the logged id.
+		{model: "Gemini 3.5 Flash (Low)", want: "gemini-3.5-flash-medium"},
+		{model: "Gemini 3.5 Flash (Extra Low)", want: "gemini-3.5-flash-extra-low"},
+		{model: "gemini-3.5-flash-extra-low", want: "gemini-3.5-flash-extra-low"},
+		// Only 3.5 Flash has an "extra low" effort.
+		{model: "Gemini 3.6 Flash (Extra Low)", want: "gemini-3.6-flash"},
+		{model: "gemini-neon-x", want: agDefaultModel},
+		{model: "gemini-4-hydrogen-s", want: agDefaultModel},
+		{model: "model_placeholder_m534", want: agDefaultModel},
+		{modelID: 1534, want: agDefaultModel},
+	}
+	for i, tc := range cases {
+		// One conversation and one input bit per case, so each row names its own case.
+		path := filepath.Join(home, ".gemini", "antigravity", "conversations", fmt.Sprintf("%02d.db", i))
+		agSingleUsageFixture(t, path, tc.model, agFix{modelID: tc.modelID, input: 1 << i, message: fmt.Sprint(i)}, agBase()+uint64(i))
+	}
+	agGrant(t, true)
+	want := map[string]int64{}
+	for i, tc := range cases {
+		want[tc.want] += 1 << i
+	}
+	// The second read is the cache alone: every name must pass its allow-list.
+	for _, readOnly := range []bool{false, true} {
+		r := ProductionHistory(home, cache, antigravityTool, readOnly, testNow)
+		got := map[string]int64{}
+		for _, row := range r.Rows {
+			got[row.Model] += n64(row.Input)
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("readOnly=%v: input by model %v, want %v", readOnly, got, want)
+			for i, tc := range cases {
+				if got[tc.want]&(1<<i) == 0 {
+					t.Errorf("%q (id %d) is not counted as %s", tc.model, tc.modelID, tc.want)
+				}
+			}
+		}
+	}
+}
+
+// ccusage 32166bac: model_placeholder_m533 is estimated as Neon but still ranks as a placeholder,
+// so a name another record of the same call carries wins, and it proves no different call.
+func TestAntigravityNeonPlaceholderRanksBelowAName(t *testing.T) {
+	a := agAccess(t)
+	dir := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations")
+	named := agFix{input: 100, totalOut: 20, response: "call"}
+	numbered := agFix{modelID: 1533, input: 100, totalOut: 20, response: "call"}
+	one := func(t *testing.T, r AntigravityResult, model string, input int64) {
+		t.Helper()
+		if len(r.Rows) != 1 || r.Rows[0].Model != model || n64(r.Rows[0].Input) != input {
+			t.Fatalf("want %d input for %s alone, got %+v", input, model, r.Rows)
+		}
+		if len(r.Sessions) != 1 || r.Sessions[0].Model != model {
+			t.Fatalf("session model: %+v", r.Sessions)
+		}
+	}
+	t.Run("same response, placeholder first", func(t *testing.T) {
+		path := filepath.Join(dir, "first.db")
+		agWriteDB(t, path, agDB{gens: map[int64][]byte{
+			1: agGenBlob("", &numbered, agBase(), nil, nil),
+			2: agGenBlob("gemini-4-hydrogen", &named, agBase(), nil, nil),
+		}})
+		one(t, agRead(t, a, path), "gemini-4-hydrogen", 100)
+	})
+	t.Run("same response, placeholder last", func(t *testing.T) {
+		path := filepath.Join(dir, "last.db")
+		agWriteDB(t, path, agDB{gens: map[int64][]byte{
+			1: agGenBlob("gemini-4-hydrogen", &named, agBase(), nil, nil),
+			2: agGenBlob("", &numbered, agBase(), nil, nil),
+		}})
+		one(t, agRead(t, a, path), "gemini-4-hydrogen", 100)
+	})
+	t.Run("unkeyed step mirror", func(t *testing.T) {
+		path := filepath.Join(dir, "mirror.db")
+		usage := agFix{input: 100, totalOut: 20}
+		agWriteDB(t, path, agDB{
+			gens:  map[int64][]byte{1: agGenBlob("gemini-4-hydrogen", &usage, agBase(), nil, nil)},
+			steps: map[int64][]byte{7: agStepBlob("model_placeholder_m533", &usage, agBase())},
+		})
+		one(t, agRead(t, a, path), "gemini-4-hydrogen", 100)
+	})
+	t.Run("compaction under the same enum", func(t *testing.T) {
+		path := filepath.Join(dir, "compaction.db")
+		agWriteDB(t, path, agDB{
+			gens: map[int64][]byte{
+				1: agGenBlob("gemini-4-hydrogen", &agFix{modelID: 1533, input: 1}, agBase(), nil, nil),
+				2: agGenBlob("model_placeholder_m533", &agFix{modelID: 1533, input: 2}, agBase()+1, nil, nil),
+			},
+			steps: map[int64][]byte{7: agStepBlob("", &agFix{modelID: 1533, input: 40}, agBase()+2)},
+		})
+		agTypeSteps(t, path, 7)
+		r := agRead(t, a, path)
+		if row := agFindRow(r, agDefaultModel); row != nil {
+			t.Fatalf("the placeholder made the enum's name ambiguous: %+v", r.Rows)
+		}
+		// Generation 1 and the compaction: the enum's one name. Generation 2: the estimate.
+		if row := agFindRow(r, "gemini-4-hydrogen"); row == nil || n64(row.Input) != 41 {
+			t.Fatalf("rows: %+v", r.Rows)
+		}
+	})
+}
