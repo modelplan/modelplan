@@ -623,7 +623,6 @@ def eval_window(w, now):
     w["elapsedPercent"] = round1(elapsed * 100)
     if elapsed > 0 and (elapsed >= 0.1 or used >= 50):
         w["projectedPercent"] = round1(used / elapsed)
-    proj = w["projectedPercent"]
     recent_rate(w, recent, now, used, left)
     out = w["runsOutInMinutes"]
     # One measure: allowance left against time left in the window. Tight needs the window underway

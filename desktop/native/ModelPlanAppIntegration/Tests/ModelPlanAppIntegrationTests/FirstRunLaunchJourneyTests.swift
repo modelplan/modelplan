@@ -139,10 +139,13 @@ private actor GateProbe {
         app.makeFirstRunSurface = { _ in page }
         app.firstRunConsentGate = gate?.gate
         if let recoveryNotices { app.presentSettingsRecoveryNotice = recoveryNotices }
-        if prepares { await app.prepare() }
-        addTeardownBlock { @MainActor in
+        tearDownOnMain {
+            app.settingsHost.suspend()
+            app.settingsHost.closeFirstRun()
+            await gate?.letGo()
             await app.stopLifecycle(); await app.composition.stop(); app.composition.dock.close()
         }
+        if prepares { await app.prepare() }
         return Launch(app: app, engine: try XCTUnwrap(holder.engine), page: page, settings: settings, profile: profile)
     }
     private func startLifecycle(_ app: EngineDockMenuApplication, local: NotificationCenter = NotificationCenter(),
@@ -211,6 +214,8 @@ private actor GateProbe {
         startLifecycle(next.app); await next.engine.release()
         try await wait { !next.app.lifecyclePaused && self.widgetIsPainted(next.app) }
         try await Task.sleep(for: .milliseconds(200))
+        // The menu is written after the widget paints; a busy Mac does this late (#4477).
+        try await wait(seconds: 10) { next.app.liveStatusMenu?.items.contains { $0.title == "Open Deck" } == true }
         XCTAssertEqual(next.page.shows, 0, "a second launch shows no invitation")
         let secondCalls = await secondGate.calls
         XCTAssertTrue(secondCalls.isEmpty, "a profile that has seen it keeps its permission store untouched")

@@ -204,6 +204,8 @@ Hosted macOS runners have a real WindowServer session. `MAC_CI_GUI_POOL=hosted` 
 `native-test-partition.json` on the owner's GUI Mac. `native_test_partition.py` derives both from the same
 listed suite and verifies each, so together they are exactly the old GUI leg. The hosted leg has no off switch (#3053): it
 runs all of its classes, and its step `Hosted GUI leg: every mapped class ran and passed` succeeds only after the share check.
+When its test process ends by a signal, `gui-watchdog.pl` prints the frames of the crashed thread and puts the crash report of that
+process into the `gui-leg-log` artifact (#3033). On an owner Mac it keeps none.
 A class goes on `ownerGui` when it cannot pass on a hosted Mac, with one of the closed reasons in `ownerGuiReasons`: second
 display; real sleep and unlock; signature, Keychain or a system permission of the signed app; an installed vendor app; frame
 cost on a known GPU. The hosted leg's summary names each of them as NOT RUN. The list is empty since #4336:
@@ -259,14 +261,14 @@ lacks or shares with the GUI Mac's session.
 
 The protected-main `train-cadence.yml` dispatches `train.yml` if main has moved since the last train request. The
 `ci` run of a push to main starts it (that run skips every job while the train is on, #3336), and so does 17 minutes
-past every third UTC hour, because GitHub schedule delivery is unreliable (#2481, #2804). It can also be started
+past every UTC hour, because GitHub schedule delivery is unreliable (#2481, #2804, #2955). It can also be started
 manually. Every start reads main's current head. The train runs every leg on one commit at a time. Only main's protected ref joins the serialized train group.
 
 One admission rule (`recentTrain` in `scripts/train/cadence.mjs`) holds for every trigger and for a candidate
 reservation: no new train within three hours of the last one. A waiting request counts from when it was made, and a
 rerun from its own start. A run cancelled before any job, a run with a skipped plan and a dispatch that main had left do
 not count. If the recent trains cannot be read, no train starts. A held merge or tick dispatches nothing: the next one
-reads main again. A held reservation fails and has to be made again.
+reads main again. A held reservation fails. The recovery procedure is below.
 
 The cadence run fails if main changed and no train has started for four hours. The AO automation is the missed-tick
 check that does not depend on GitHub starting a run. Configure the AO check to run hourly in a reviewed
@@ -440,7 +442,8 @@ then attributed over the first-parent range from `green`: only when GitHub recor
 request merged into main as exactly that commit, every diff is readable, and exactly one of them changes anything
 outside `docs/` and root markdown is that PR the culprit. Two candidates, a direct push, an unreadable diff,
 infrastructure or a mix stay with the fixer. One `train-red` issue per red range records it; it closes when `green`
-passes the red. All of this runs only with `TRAIN_RED_INCIDENT=on` (unset: no rerun, no incident, no revert). The incident shows leg keys,
+passes the red, but not while an open pull request names it as its issue (`Closes` or `Part of`): the merge queue would
+refuse that repair, so the issue stays open with nothing added to it (#4281). All of this runs only with `TRAIN_RED_INCIDENT=on` (unset: no rerun, no incident, no revert). The incident shows leg keys,
 classes and failing step names. A failed shared step identifies its check. Because the API reports one result covering
 setup, the workload and uploads, that result alone cannot authorize an automatic revert. With `TRAIN_RED_INCIDENT=on` and `TRAIN_REVERT=on` (environment `train-revert`, secret `TRAIN_REVERT_TOKEN`) a culprit gets one
 revert PR (`scripts/train/revert.mjs`), unarmed, through the normal review and checks. The writer re-reads green, the
@@ -454,7 +457,7 @@ the incident opens at once (#2555).
 
 Owner-approved train rule (2026-12-21), `scripts/train/busy.mjs`. If the API cannot be read, the job or the train runs as before.
 
-- **Scheduled macOS jobs.** `reader-perf-macos` and the scheduled `test-build-walkthrough` skip a day while a main train
+- **Scheduled macOS jobs.** The scheduled `test-build-walkthrough` skips a day while a main train
   is queued or running. The log says why. A dispatched walkthrough is release evidence and always
   runs. A scheduled walkthrough also runs one leg at a time, `notch-geometry` beside it (#3091); a dispatched one
   is not limited. The pull request Mac job does not wait: the merge gate needs its verdict.
@@ -560,8 +563,7 @@ prints one `PERF OVER BUDGET` line per metric and fails the step. Detached timin
 a warm-up excluded from each batch. The summary shows each batch's animation samples and computes one median and nearest-rank
 p90 across all 40. Any incomplete detached batch fails the measurement, as do fewer than ten required samples elsewhere or
 fewer than 60 idle seconds. `--report-only` skips budget enforcement while still failing incomplete measurements.
-The 3D porthole metrics (D644: 12 fps cap when open, 0 frames when closed or hidden, idle CPU)
-are not measured by this harness (no timing or CPU file exists for them) and are listed as such in the summary. A run on the GUI Mac needs a new `trusted-mac.yml`
+A run on the GUI Mac needs a new `trusted-mac.yml`
 task (its GUI leg compiles without the test SPI) and so a new pin and runner-group entry, as above.
 
 ### Linux reader and engine budgets (WP-17, Stability step S2)
@@ -599,7 +601,7 @@ the exact backend view count for the day. Latency uses generous p90 ceilings to 
 
 ### Packaged Mac reader and engine budgets
 
-The nightly `reader-perf-macos.yml` workflow (also manually dispatchable) on hosted macOS 15 runs the same scheduler fixture and offline
+The manually dispatched `reader-perf-macos.yml` workflow on hosted macOS 15 runs the same scheduler fixture and offline
 app-server probe with a 30-minute idle window. Its 50-minute job timeout includes building and measuring.
 It checks the existing exact scheduler counts, 500 ms manual fixture refresh p90, 2,000 ms engine
 startup p90, 96 MiB engine peak RSS, and 45,000 ms accumulated engine CPU over 1,800 seconds
@@ -608,14 +610,11 @@ tested commit. The engine measurement excludes native shell and WebKit usage.
 
 The `packaged-app` job of the same workflow packages one commit with `package-neutral.sh --owner-test`, runs that
 app on throwaway profiles and measures the values below. The `packaged-table` job prints them as one table.
-The nightly run measures the commit it was started on. A manual run takes two full commit SHAs: `sha` (empty is the
-commit it was started on) and `before_sha`, which is packaged and measured the same way for the Before column. Its default is
-`49e0083a918425575379e0bf71e7e2e0985a8765`, the last commit before the common reader scheduler (#1721); an empty value skips it.
-The measuring script always comes from the ref the run is started on, not from `sha`. To measure a branch with its own
-script, start the run on that branch and leave `sha` empty; the job says so when the two commits differ.
+Leave `sha` empty to measure the commit that started the run, or enter one full commit SHA for the package.
+The measuring script comes from the ref that started the run. To measure a branch with its own script,
+start the run on that branch and leave `sha` empty.
 
-The app contains the engine built from the same commit, not the released engine that the commit pins: the commits before
-and after the scheduler pin the same release, so packages built the usual way would compare one engine with itself.
+The app contains the engine built from the same commit.
 The job uses no account, token or stable signing identity. Stand-ins for the vendors' own command-line programs
 (`packaged_fixtures.py`) answer the readers with invented quota and note the time of each quota request.
 
@@ -628,10 +627,9 @@ The job uses no account, token or stable signing identity. Stand-ins for the ven
 | Manual Codex refresh p90 (ms) | ≤ 5,000 | Ten presses of the failed Codex row's Retry button until the app logs the row as current |
 | Engine start to current Codex quota p90 (ms) | ≤ 2,000 | Ten relaunches, engine process start to the first current Codex row, from the app's launch log |
 
-Before and after values are both **open** until the first run. Until then the budgets in `PACKAGE_LIMITS` are
-printed and not enforced (`--packaged-collect`). They are prospective, taken from the scheduler cadence, the cockpit CPU
-ceiling and the latency limits with headroom for the process tree. `packaged-app` does fail when a value it should deliver could not be
-measured; the table then gives the reason. The other values are kept.
+The table checks the measured package against `PACKAGE_LIMITS`. The hosted report (`--packaged-hosted`) fails
+on an over-budget value or a missing measurement, except for the two documented fixture gaps below.
+The table shows those counts as missing with their reasons.
 
 What the numbers leave out:
 
@@ -645,10 +643,10 @@ What the numbers leave out:
 - **WebKit helpers** are started by launchd, so they are recognised as WebKit processes that appeared after the app was launched.
 
 For a value that hosted CI cannot measure, use one Mac with consented accounts and the same account scopes, app settings and
-workload on both packages. Record the source commit, package hash, macOS version and architecture for each, and only counts and
+workload as the package under test. Record the source commit, package hash, macOS version and architecture, and only counts and
 durations, never credentials or payloads. Count automatic requests during 24 complete one-hour intervals with no manual
 refresh and record the maximum hourly count. Use redacted dispatch counters or request metadata from the reader routes, including
-retries, with the same counting method on each revision. A tool without a working consented route stays open.
+retries. A tool without a working consented route stays open.
 
 Record values as a JSON object using these keys (all values are numbers; omit unknowns, and give a reason under
 `notMeasured` if there is one): `requestsPerHour.antigravity`, `requestsPerHour.claude`, `requestsPerHour.codex`,
@@ -657,13 +655,11 @@ Record values as a JSON object using these keys (all values are numbers; omit un
 
 ```sh
 python3 -B desktop/native/tools/perf/reader_perf.py --dir results \
-  --packaged after.json --baseline-packaged before.json \
-  --meta "sha=AFTER_COMMIT" "baselineSha=BEFORE_COMMIT"
+  --packaged current.json \
+  --meta "sha=COMMIT"
 ```
 
-The package report has a row for every budget, including missing values. Without `--packaged-collect`, missing current values and
-missing values in a supplied baseline fail even with `--report-only`. A supplied baseline file that does not contain a JSON object,
-`null` included, is rejected.
+The manual report requires every value, including the account-only counts. Missing values fail even with `--report-only`.
 
 ## Nightly GUI run (D169, D193)
 
@@ -701,12 +697,6 @@ that `gui-defer` covered skips it; the gate then also requires the verified cove
 queue whenever the group changes a desktop path, even when its tree equals the PR head (D169,
 below); the five Linux workflows have no Mac job.
 
-`u11-cockpit`'s `visual` job (D489, [cockpit-visual-diff.md](cockpit-visual-diff.md)) renders the four full-cockpit
-scenes for the base and the subject on one runner and diffs them; there are no committed full-* baselines. On a PR the
-base is the merge ref's first parent, in the queue `merge_group.base_sha`. `modelplan-gates` fails a head whose changed
-pixels fall outside the areas on the PR body's `Visual-change:` line (in a group: the union over its PRs), unless a
-trusted `VISUAL-ACCEPT @ <head sha>` comment accepts that head.
-
 ### Every entry's own legs gate the head (gate-hole-1203)
 
 The ruleset's grouping is ALLGREEN: the required `modelplan-gates` status must be green on every entry's queue commit.
@@ -716,9 +706,7 @@ entry (`merge_group.base_sha`), so the head's own runs only cover its own PR. On
 below #1414 and #1430 with `cockpit-spi-tests` and `gui-defer` failed and `native-headless` cancelled, the head was green,
 and the batch merged. `evaluateGroup` now also judges every earlier entry's queue commit (`members`: its runs, jobs and GUI
 leg, same rules as the head, `queueCommitState`), so a failed, cancelled, unfinished or timed-out required leg in any entry
-fails or holds the head's status; a `gui-defer` deferral counts only with its verified covering run. Each entry's own D489
-visual comparison counts too: its report must be bound to that entry's commit and its own `merge_group.base_sha`, and its
-pixels must lie in the areas declared by the PRs up to that entry (a later PR's declaration or accept does not cover it).
+fails or holds the head's status; a `gui-defer` deferral counts only with its verified covering run.
 `evaluate.mjs` re-evaluates the queue commits stacked on an entry when that entry's run finishes. Those evaluations run
 under different concurrency keys and can overlap, so a group status write is followed by a fresh read and rewritten while
 the state changed (`postSettled`): a stale pending that lands after a fresher success is corrected by its own writer.
@@ -945,7 +933,13 @@ runs the pull request's own definition, with no secret and no self-hosted runner
    must prove that the head contains the parent's current commit. Only the changed paths use that parent. The plan
    reads Rocket exclusions from `origin/main` so an exclusion takes effect after merge (D709). An unreadable or
    unproven stack stops the plan. For any other base the remedy is still “base is not main: retarget it to main, then re-run this run”.
-   A base change starts nothing, so re-run `mac pr` after a retarget or a parent rewind.
+   A base change fires no event in `mac pr`. A landing on `main` that moves the merge base of a ready pull request into
+   `main` (a pull request it contains landed) starts it by itself (#4305): `mac-pr-moved-base.yml` runs on each push to
+   `main` and dispatches `mac pr` for that head, unless a run for the current base exists, runs or is still to plan, or
+   the head never had a run. A re-run of failed jobs keeps its earlier plan and is judged by it. The planner plans and dedupes that start like one by hand; an earlier build of the old base
+   runs to its end first. GitHub creates no `workflow_run` run for a run that the workflow token started, so the merge
+   gate reads its result with its next batch, and `rerun once` does not retry it. Re-run `mac pr` by hand after a
+   retarget that no landing on `main` caused, or a parent rewind.
 2. **`mac / build`** (`macos-15` with the image's default Xcode, Swift 6.1, named in the run summary; only the main train, after
    the merge, judges the newest Xcode) checks again that the head is
    current and the pull request is open, and not back in draft unless the label `pictures` or a hand start asks for it.
@@ -1209,6 +1203,11 @@ train can reserve a full rerun at that exact commit; a rerun keeps the inputs of
 train. A candidate with no original train that is no longer main cannot be dispatched
 at a different ref.
 
+If the reservation is refused, the only way to start a new train for the candidate is to dispatch
+`gh workflow run train.yml --ref main -f expected_sha=<full SHA> -f owner_gui=true` by hand.
+Keep landing paused and wait for the three-hour window to clear. The candidate must still be the
+head of protected main. The plan stops before any leg if main has moved.
+
 Wait for `node scripts/train/train.mjs verify --sha <full SHA>` to succeed before
 starting a build or release. A test build also requires
 `node scripts/train/train.mjs build-check --sha <full SHA> --walkthrough-run <id>`.
@@ -1216,5 +1215,8 @@ The Mac release candidate job independently verifies the exact full train and gr
 evidence; the private owner test build and the CLI release pass `--allow-owed` and name what was not run (#3053, #3440).
 A train dispatched with `owner_gui=true` produces that evidence (see "GUI legs without a GUI Mac"); the refusal of `verify` prints the command (#3250).
 Every `train.mjs verify` step passes `INVENTORY_SWITCH`, so it accepts exactly the trains that the publisher accepts (#2751).
+Before enabling `MAC_POOL_INVENTORY=on`, include both manual commands in the live proofs of #2751.
+With the switch on, prefix each manual `verify` and `build-check` command above with `INVENTORY_SWITCH=on`
+so both count the same owner fallback evidence as the publisher.
 A red train receives immediate investigation through the existing red procedure.
 The serialized queue retains waiting candidates and acquisition retries.

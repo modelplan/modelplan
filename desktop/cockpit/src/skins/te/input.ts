@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { teParams } from '../../../generated/te-params.js';
 import { dialAngle, ladderAngles, scaleAngle } from './controls.js';
-import { COCKPIT_RANGES, nextCockpitRange } from '../../range.js';
+import { COCKPIT_RANGES, INITIAL_RANGE, nextCockpitRange } from '../../range.js';
 import type { CockpitRange } from '../../range.js';
 import { pagesFor } from '../../display/pages.js';
 import { teHardwareWords } from '../../strings/te/hardware.js';
@@ -9,10 +9,12 @@ import { teModelWords } from '../../strings/te/models.js';
 import { consentSources, consentTool, pendingTools } from './overlays/consent.js';
 import { PAGE_SIZE, type ModelKey } from './quota.js';
 import { gapStart } from './pages/quota.js';
-import { keepsCurrentPreview, moveForm, snapshotGlass, wipePage } from './screen.js';
+import { snapshotGlass, wipePage } from './page-wipe.js';
+import { keepsCurrentPreview, moveForm } from './screen.js';
 import { after, focusElement } from './state.js';
 import { scrollWhere } from './where.js';
-import { chartControl, clearNavigation, followRow, rowKey, wireRows } from './navigation.js';
+import { chartControl, clearNavigation, followRow, restoreRowPosition, rowKey, visibleRows, wireRows } from './navigation.js';
+import type { ShellState } from '../../bridge.js';
 import type { TE } from './state.js';
 import { keepTape, moveToEvent, pickRange, resetTape, stepTape } from './tape-input.js';
 import { tapeStep, type TapeNote } from './tape.js';
@@ -133,10 +135,103 @@ export function allowsAction(c: TE, action: string | undefined, button?: HTMLEle
           action.startsWith('consent-review:') || action.startsWith('consent-disclosure:')));
 }
 
+/** #4225: A new named selection or Glance +N opens Quota. A plain open keeps the last page. */
+export function applyShellSelection(c: TE, value: ShellState, resetDial: () => void) {
+  const nextRange = value.range ?? INITIAL_RANGE;
+  const revision = value.scopeRevision ?? 0;
+  const newSelection = revision !== c.hostScopeRevision;
+  const changed = newSelection || value.scope !== c.hostScope;
+  if (changed) c.glanceOffset = value.glanceOffset;
+  if (c.root.dataset.tourStep === undefined) {
+    const nextScope = !changed && c.scope.startsWith('consent:') ? c.scope : value.scope;
+    if (nextScope !== c.scope) c.gap = null;
+    // The tape and monthly quotas can temporarily widen the host's range (D875, #2607).
+    const chosen = nextRange !== (c.monthRange?.home ?? c.tapeHome ?? c.range);
+    const toQuota = newSelection && (value.scope !== 'all' || value.glanceOffset !== undefined) &&
+      (c.screenPage !== 0 || c.alerts);
+    if (nextScope !== c.scope || chosen || toQuota) {
+      c.navigation = undefined;
+      resetDial();
+      c.preview = null;
+    }
+    if (toQuota) {
+      c.pages.models.onLeave();
+      c.screenPage = 0;
+      closeAlerts(c);
+      c.more = false;
+      resetTape(c);
+      c.clearModelComparison?.();
+    }
+    if (chosen) pickRange(c, nextRange);
+    c.scope = nextScope;
+  }
+  c.hostScope = value.scope;
+  c.hostScopeRevision = revision;
+}
+
+/** A host disclosure opens over the current page, even when a key would open Settings. */
+export function openHostDisclosure(c: TE, tool: string, resetDial: () => void) {
+  const owner = inputOwner(c);
+  if (owner === 'help' || owner === 'tour' || !pendingTools(c).some(entry => entry.id === tool)) return;
+  if (c.screenPage !== 0) {
+    c.pages.models.onLeave();
+    c.screenPage = 0;
+  }
+  c.scope = 'consent:' + tool;
+  c.navigation = undefined;
+  resetDial();
+  resetTape(c);
+  c.preview = null;
+  c.more = false;
+  closeAlerts(c);
+  c.modelID = '';
+  c.clearModelComparison?.();
+  c.gap = null;
+  c.refresh();
+}
+
+/** A row has one action for the whole hit area. Its accessible name also gives the page. */
+export function rowDestination(c: TE, row: HTMLElement) {
+  if (row.dataset.role === 'quota-home-single-usage') return { action: 'page1', page: 1 };
+  if (row.dataset.model) return { action: 'page3', page: 3 };
+  const quota = row.dataset.lead === 'conclusion' || c.lower.contains(row);
+  return { action: 'member', page: quota ? 0 : c.screenPage };
+}
+
+export function openRow(c: TE, row: HTMLElement) {
+  if (!c.active || !visibleRows(c).includes(row) || c.root.hasAttribute('data-tour-step')) return;
+  c.act(rowDestination(c, row).action, row);
+  if (c.navigation?.back) focusElement(c, c.screen);
+}
+
+/** The back key and Esc share the saved origin. A removed subscription cannot be restored. */
+export function returnToRow(c: TE) {
+  const saved = c.navigation?.back;
+  if (!saved || !c.active) return;
+  c.endKnobDrag?.();
+  c.screenMotion?.cancel();
+  c.pages.models.onLeave();
+  resetTape(c);
+  const { screenPage, page, scope, range, alerts, modelID, pickedModelID } = saved;
+  if (range !== c.range) c.actions.action('rangeSelect', range);
+  if (scope !== c.scope && (scope === 'all' || c.rows.some(row => row.id === scope))) {
+    c.scope = scope;
+    c.actions.action('scopeSelect', scope);
+  }
+  Object.assign(c, { screenPage, page, range, alerts, openedAlertIDs: saved.openedAlertIDs, modelID, pickedModelID, preview: null, more: false });
+  c.navigation = { row: saved.row };
+  keepTape(c);
+  c.refresh();
+  restoreRowPosition(c, saved);
+  c.root.dispatchEvent(new Event('cockpit-deadline'));
+}
+
 export function act(c: TE, action: string, button?: HTMLElement) {
   if (!allowsAction(c, action, button)) return;
-  if (button?.dataset.lead) followRow(c, button);
-  else if (!button || button.classList.contains('te-key')) clearNavigation(c);
+  if (button?.dataset.lead) {
+    followRow(c, button);
+    if (button.dataset.model) c.modelID = c.pickedModelID = button.dataset.model;
+  } else if (!button || button.classList.contains('te-key')) clearNavigation(c);
   c.entryUntil = 0;
   const disabledKey = (action === 'next' ? c.get<HTMLButtonElement>('te-next') :
     /^[0-3]$/.test(action) ? c.subKeys[Number(action)] :
@@ -187,7 +282,7 @@ export function act(c: TE, action: string, button?: HTMLElement) {
     c.preview = null;
   } else if (/^page[0-3]$/.test(action)) {
     if (c.screenPage === 3 && action === 'page3') c.pages.models.onReselect();
-      else c.pages.models.onLeave();
+    else c.pages.models.onLeave();
     c.screenPage = Number(action.slice(-1));
     resetTape(c); c.preview = null; c.more = false; closeAlerts(c);
     if (action === 'page1' && button?.dataset.role === 'quota-home-single-usage') {
@@ -203,7 +298,10 @@ export function act(c: TE, action: string, button?: HTMLElement) {
       c.alerts = true;
       c.alertsOpener = button?.tagName === 'BUTTON' ? button as HTMLButtonElement : c.get<HTMLButtonElement>('te-alert');
     }
-    c.preview = null; c.more = false;
+    // Native Quota keeps the compared tier behind Alerts. The knob ends a timed
+    // return to the current tier when the overlay locks its controls.
+    if (!c.hardware || c.screenPage !== 0) c.preview = null;
+    c.more = false;
   }
   else if (action === 'read-update' && c.alerts && c.appearance.teUpdateReminder && !c.appearance.teUpdateRead) {
     c.actions.action('teAcknowledgeUpdate', c.appearance.teUpdateReminder);
@@ -351,9 +449,34 @@ function lcdRowKey(c: TE, target: Element): HTMLButtonElement | undefined {
 /** What a key means to the machine, from the page's own keydown or from the native shell. `target` is what has the focus. */
 export type TEKey = Pick<KeyboardEvent, 'key' | 'metaKey' | 'altKey' | 'ctrlKey' | 'shiftKey' | 'repeat' | 'target' | 'preventDefault'>;
 
+/** A saved row takes precedence over Alerts. Only an unmodified Esc outside the tour can use it. */
+function escapeDeck(c: TE, event: TEKey, owner: ReturnType<typeof inputOwner>) {
+  if (event.key === 'Escape' && !event.altKey && !event.ctrlKey && owner !== 'tour' && c.navigation?.back) {
+    if (!event.repeat) returnToRow(c);
+    return;
+  }
+  if (owner === 'alerts') { c.act('alerts'); return; }
+  if (c.preview) c.preview = null;
+  else if (c.gap) c.gap = null;
+  else if (c.tapeOffset || c.tapeHover !== null) resetTape(c, true);
+  else if (c.scope.startsWith('consent:')) { c.act('all'); return; }
+  else if (c.more) c.more = false;
+  else {
+    // #2624: holding Esc after leaving a level must not close the Deck.
+    if (!event.repeat) c.act('close');
+    return;
+  }
+  c.refresh();
+}
+
 export function keyInput(c: TE, event: TEKey, target: Element) {
   const owner = inputOwner(c);
   if (owner === 'help' || owner === 'tour' && !c.tour.allows(target)) return;
+  if (!event.metaKey && event.key.toLowerCase() === 'escape') {
+    escapeDeck(c, event, owner);
+    event.preventDefault();
+    return;
+  }
   if (!event.metaKey && !event.altKey && !event.ctrlKey && owner !== 'tour' && rowKey(c, event, target)) {
     event.preventDefault();
     return;
@@ -371,7 +494,6 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
       stops[next]?.focus({ preventScroll: true });
     }
     else if (!event.metaKey && !event.altKey && !event.repeat && key === 'l') c.act('alerts');
-    else if (!event.metaKey && key === 'escape') c.act('alerts');
     else if (event.metaKey || key !== 'enter' && key !== ' ') return;
     else if (!(target instanceof HTMLButtonElement) && !event.repeat && key === 'enter') {
       const primary = c.lower.querySelector<HTMLButtonElement>('.te-reminder-action');
@@ -399,20 +521,7 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
     scrollWhere(c.top, key, target)) { event.preventDefault(); return; }
   if ((key === 'enter' || key === 'l') && event.repeat) { event.preventDefault(); return; }
   const actionsByKey: Record<string, string> = { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', t: nextCockpitRange(c.range), l: 'alerts', q: 'model0', w: 'model1', e: 'model2' };
-  if (key === 'escape') {
-    if (c.preview) c.preview = null;
-    else if (c.gap) c.gap = null;
-    else if (c.tapeOffset || c.tapeHover !== null) resetTape(c, true);
-    else if (c.scope.startsWith('consent:')) { c.act('all'); event.preventDefault(); return; }
-    else if (c.more) c.more = false;
-    else {
-      // #2624: nothing left to leave inside. A held Esc that left a level must not go on to close the Deck.
-      if (!event.repeat) c.act('close');
-      event.preventDefault();
-      return;
-    }
-    c.refresh();
-  } else if (key === 'enter' && !(target instanceof HTMLButtonElement)) {
+  if (key === 'enter' && !(target instanceof HTMLButtonElement)) {
     if (c.preview) c.act('dial');
     else {
       // The first-run empty state sits in the upper glass and shows the same Enter hint on its primary key.

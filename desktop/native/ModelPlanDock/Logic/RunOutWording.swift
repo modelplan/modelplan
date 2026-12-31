@@ -2,7 +2,7 @@
 import Foundation
 
 /// D514 (owner 2026-11-30): the run-out estimate is said once per surface, one form per role, one colour. This is the one
-/// native formatter; the cockpit page takes the same words from `desktop/cockpit/study/rocket-r1/strings/run-out-words.js`, and
+/// native formatter; the cockpit page takes the same words from `desktop/cockpit/shared/runtime/strings/run-out-words.js`, and
 /// `desktop/tests/shared/run-out-wording.json` holds both to the same cases.
 ///   relative  a weekly row, an alert sentence:  "预计 20h35 后用完" / "est. out in 20h35"  (worded like "1d17h 后重置")
 ///   clock     接下来 and the calendar:          "明天 09:00 预计用完" / "Tomorrow 09:00 est. run-out"
