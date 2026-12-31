@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/modelplan/modelplan/cli/internal/idlework"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
 	"math"
 	"os"
@@ -214,7 +215,8 @@ func loadSpeed(cache string) (Ledger, error) {
 }
 
 // ObserveClaude reads what is new in the current Claude Code session's transcript, into both
-// ledgers. From the status line (often=true) it reads at most every statusGap.
+// ledgers, and the logs of the subagents it started for their usage. From the status line (often=true)
+// it reads at most every statusGap.
 func ObserveClaude(cache, transcript string, often bool, in Ingest, now time.Time) error {
 	if transcript == "" || !filepath.IsAbs(transcript) {
 		return nil
@@ -224,7 +226,12 @@ func ObserveClaude(cache, transcript string, often bool, in Ingest, now time.Tim
 			return nil
 		}
 	}
-	accountingErr := observeAccounting(cache, "claude-code", []string{transcript}, now)
+	if claudeSubagentOf(toolid.ClaudeCodeSource, transcript) != "" {
+		// A subagent's log holds usage and no turns: the speed figures are the main session's.
+		return observeAccounting(cache, toolid.ClaudeCodeSource, in.Subscription, []string{transcript}, now)
+	}
+	logs := append([]string{transcript}, claudeSubagentLogs(transcript, now)...)
+	accountingErr := observeAccounting(cache, toolid.ClaudeCodeSource, in.Subscription, logs, now)
 	err := observe(cache, now, func(l *Ledger) bool {
 		p := claudeObserver(now, l.Counted, transcript, l.cleared)
 		changed := l.scan(transcript, "claude-code", p, now)
@@ -244,7 +251,7 @@ func ObserveCodex(cache string, rollouts []string, background func(string) bool,
 	if len(rollouts) == 0 {
 		return nil
 	}
-	accountingErr := observeAccounting(cache, "codex", rollouts, now)
+	accountingErr := observeAccounting(cache, toolid.Codex, "", rollouts, now)
 	err := observe(cache, now, func(l *Ledger) bool {
 		return scanCodex(l.Files, rollouts, background, now, func(p string) bool { return l.scan(p, "codex", newCodex(), now) })
 	})

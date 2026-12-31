@@ -103,7 +103,7 @@ import ModelPlanTEShell
             NSBezierPath(roundedRect: layout.topKey, xRadius: 4, yRadius: 4).fill()
         }
         if let tapeTime {
-            let parts = Calendar.current.dateComponents([.hour, .minute], from: tapeTime)
+            let parts = Calendar.modelPlan.dateComponents([.hour, .minute], from: tapeTime)
             let time = String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
             label(time, at: layout.topKey.offsetBy(dx: 0, dy: 3), size: 9, ink: light, weight: .bold)
         } else {

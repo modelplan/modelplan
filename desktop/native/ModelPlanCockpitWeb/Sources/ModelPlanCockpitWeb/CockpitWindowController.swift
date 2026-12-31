@@ -84,7 +84,6 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   var activeArrival: (plan: TEDeckArrival, destination: CGRect, closing: Bool)?
   var arriving: Bool { activeArrival != nil }
   var closing: Bool { closeTask != nil || activeArrival?.closing == true }
-  let menuTarget = CockpitMenuTarget()
   public let bridge: CockpitBridgeState
   public var makeNativeDeck: ((CockpitAppearance) -> (any CockpitDeckMount)?)?
   var deck: (any CockpitDeckMount)?

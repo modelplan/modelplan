@@ -186,6 +186,7 @@ containers and failure ID retain their required-key checks.
 | rows.Reason.Class | forbidden | [mapping.go](../rows/mapping.go), `outcomes` (#3313): what the cause asks of the user; absent without `causeFactsV1`. Null is refused. |
 | rows.Failure.Class | forbidden | [causes.go](../rows/causes.go), `explainFailures` (#3313): the class of the account's own cause; absent without `causeFactsV1`. Null is refused. |
 | rows.Failure.Text | forbidden | Same projection (#3313): the sentence of that cause for this tool; absent without `causeFactsV1`. Null is refused. |
+| rows.Failure.Action | forbidden | Same projection (#4196) with the recovery action of this failure. |
 | rows.Failure.NextStep | forbidden | Same projection (#3313): the one thing to do about it; absent without `causeFactsV1`. Null is refused. |
 | rows.Account.QuotaDisplay | forbidden | Same projection (Q2): the account's verdict timeline, never empty; absent only without `quotaDisplayV1`. Null is refused. |
 | rows.Account.WidgetRefill | forbidden | [widget_refill.go](../appserver/widget_refill.go), `widgetRefills.apply` (P2-48): one confirmed refill of the shown window, a one-shot cue keyed by its observation time; absent without `widgetRefillV1` and whenever nothing was confirmed. Null is refused; a malformed cue is dropped and the bar is updated directly. |
@@ -206,6 +207,7 @@ containers and failure ID retain their required-key checks.
 | rows.QuotaWindowDisplay.RunsOutAt | forbidden | Same projection (Q2): present only for a trusted early run-out. |
 | Surfaces.NextChangeAt | forbidden | [surfaces.go](../surfaces/surfaces.go), `Build` (P2-31): the first instant at which any drawn text, mark or lamp changes by the clock; absent when nothing is scheduled. |
 | SurfaceRow.VendorKey | forbidden | Same producer, `base`: absent for a tool without a vendor mark and on "+N" and "add". |
+| SurfaceRow.PlanIsAge | forbidden | Same producer, `glanceRow` (#3639): present when the dense Glance puts a kept reading's age in Plan. Absent on other rows and from older engines. |
 | Surface.RangeDays | forbidden | Same producer, `Build` (#2967): 7 or 30, always present on the Glance; absent on the widget, on the offline rows and from an engine before it, which means seven. |
 | Surface.Columns | forbidden | Same producer, `columns` (#2967): the two column titles of the Glance; absent on the widget, on the offline rows and from an engine before it. |
 | SurfaceRow.Bar | forbidden | Same producer: absent when the row has no percentage (consent, failed, wallet, "+N"). |
