@@ -157,7 +157,7 @@ import ModelPlanEngineStore
             app.composition.setResetNotificationDelivery { [weak self] episode, title in self?.sent.append(episode + "|" + title) }
         }
         await app.prepare(); await app.composition.start()
-        addTeardownBlock { @MainActor in app.composition.dock.close(); await app.composition.stop() }
+        tearDownOnMain { app.composition.dock.close(); await app.composition.stop() }
         return app
     }
 

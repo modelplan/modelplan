@@ -1804,6 +1804,9 @@ test("workflow policy: merge-gates.yml runs on GitHub-hosted runners only (#2737
   assert.deepEqual(workflowProblems(text, MERGE_GATES_PATH), []);
   assert.deepEqual(mergeGatesProblems(text), []);
   assert.doesNotMatch(text, /self-hosted|MERGE_GATES_RUNNER|runner_probe/);
+  const evaluator = parseWorkflowYaml(text).doc.jobs;
+  const step = Object.values(evaluator).flatMap(job => job.steps).find(s => s.run === "node scripts/merge-gates/evaluate.mjs");
+  assert.equal(step.env.RELEASE_NOTES_MODE, "${{ vars.RELEASE_NOTES_MODE }}");
   const RETIRED = `runs-on: \${{ github.ref == 'refs/heads/main' && vars.MERGE_GATES_RUNNER != 'hosted' && fromJSON('["self-hosted","Linux","ARM64","modelplan-gates"]') || 'ubuntu-latest' }}`;
   const variants = [
     text.replace("on:\n  issue_comment:", "on:\n  pull_request:\n  issue_comment:"),

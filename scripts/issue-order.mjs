@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { hasDoneWhen } from "./approved-target.mjs";
 
 const label = "needs-order";
 
@@ -16,15 +17,7 @@ export function needsOrder(issue) {
   const engines = names.filter(name => name === "cloud:auto" || name === "cloud:codex");
   if (engines.length !== 1) return true;
 
-  let inSection = false;
-  for (const line of lines) {
-    if (/^ {0,3}#{1,2}(?:\s|$)/.test(line)) {
-      inSection = /^ {0,3}##\s+Done when\s*$/.test(line);
-    } else if (inSection && /[\p{L}\p{N}]/u.test(line.replace(/^\s*[-*+]?\s*\[[ xX]?\]/, ""))) {
-      return false;
-    }
-  }
-  return true;
+  return !hasDoneWhen(body);
 }
 
 export function action(issue) {

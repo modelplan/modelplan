@@ -484,10 +484,21 @@ func awaitingFirstRead(s *accountSnap) bool {
 	return s == nil || s.Status != "ok" && s.FirstFailures > 0 && s.FirstFailures <= len(firstReadRetries)
 }
 
+func (s *accountSnap) retryOnAccountInterval() bool {
+	if s == nil || s.Status == "ok" {
+		return false
+	}
+	code := s.failureCode()
+	return code == "rpc_error" || code == "timeout"
+}
+
 // accountFailureWait is how long the recorded failure holds the next read back.
 func accountFailureWait(s *accountSnap) time.Duration {
 	if s != nil && s.Status != "ok" && s.FirstFailures > 0 && s.FirstFailures <= len(firstReadRetries) {
 		return firstReadRetries[s.FirstFailures-1]
+	}
+	if s.retryOnAccountInterval() {
+		return AccountEvery
 	}
 	if s != nil && s.Status != "ok" && transientFailure(s.failureCode()) {
 		n := min(max(failureStreak(s), 1), len(transientRetries))
@@ -496,9 +507,8 @@ func accountFailureWait(s *accountSnap) time.Duration {
 	return accountRetryAfter
 }
 
-// transientRetries (owner bad case 2026-11-28): a failure that clears on its own is asked again
-// soon and then less often, ending at the ordinary wait. CodexBar retries every failure on its
-// normal timer (Sources/CodexBar/Settings/SettingsStore.swift:9-34, five minutes by default).
+// RPC errors and timeouts follow the normal account interval (#4489).
+// Other transient failures retry less often until they reach the ordinary wait.
 var transientRetries = []time.Duration{5 * time.Minute, 10 * time.Minute, 20 * time.Minute, accountRetryAfter}
 
 // RetrySpread is the most the scheduler adds to a retry's wait, to spread the requests.
@@ -2395,10 +2405,11 @@ func creditCards(count int, expiries []*time.Time) []Card {
 // The independent attempt file survives Forget and is checked inside the
 // existing provider lock by explicit CLI and app-server refreshes alike.
 func codexRefreshNext(cache string) (time.Time, error) {
-	next, err := loadReaderAttempt(cache, "codex")
+	budget, err := readReaderAttempt(cache, "codex")
 	if err != nil {
-		return next, err
+		return time.Time{}, err
 	}
+	next := budget.NextAttemptAt
 	state, _ := consent.Current()
 	if snapshot := loadCurrentAccount(cache, state); snapshot != nil {
 		wait := AccountEvery
@@ -2406,6 +2417,11 @@ func codexRefreshNext(cache string) (time.Time, error) {
 			wait = accountFailureWait(snapshot)
 		}
 		until := snapshot.ObservedAt.Add(wait)
+		// A previous version saved a longer local backoff for this same failed read.
+		if snapshot.retryOnAccountInterval() &&
+			budget.AttemptAt != nil && budget.AttemptAt.Equal(snapshot.ObservedAt) && budget.ServerUntil == nil {
+			next = until
+		}
 		if until.After(next) {
 			next = until
 		}

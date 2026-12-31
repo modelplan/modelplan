@@ -80,7 +80,7 @@ import XCTest
             createsNativePanels: false, bundleURL: root.appendingPathComponent("Synthetic.app"),
             dockEnvironment: { .init(displays: [screen], layouts: [], primaryDisplayID: screen.id, pointer: pointer) },
             deadlineElapsed: { elapsed }, deadlineScheduling: QuotaWindowsClock(), activateSettings: {})
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.prepare()
         app.allowDockPresentation()
         let delivery = try await app.composition.client.start()

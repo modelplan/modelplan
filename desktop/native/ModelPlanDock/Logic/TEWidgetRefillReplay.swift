@@ -59,7 +59,7 @@ public struct TEWidgetRefillGate: Sendable {
     ///   - newCells: lit cells of the new reading, from `TEWidgetRefillReplay.litCells`.
     public mutating func offer(subscriptionID: String, fact: TEWidgetRefillFact?, displayedWindowID: String?,
                                previousCells: Int?, newCells: Int?, visible: Bool, reduceMotion: Bool,
-                               now: Date) -> TEWidgetRefillReplay? {
+                               now: Date, onStripRefill: (() -> Void)? = nil) -> TEWidgetRefillReplay? {
         // The first snapshot of a subscription only records the cue it already carries (an app start never replays one).
         guard let known = consumed[subscriptionID] else {
             consumed[subscriptionID] = fact?.at ?? .distantPast
@@ -67,8 +67,11 @@ public struct TEWidgetRefillGate: Sendable {
         }
         guard let fact, fact.at > known else { return nil }
         consumed[subscriptionID] = fact.at
-        guard visible, !reduceMotion, fact.windowID == displayedWindowID,
+        guard fact.windowID == displayedWindowID,
               let previousCells, let newCells else { return nil }
+        // The tucked strip holds one white mark even with Reduce Motion on. Only the bar replays its cells.
+        onStripRefill?()
+        guard visible, !reduceMotion else { return nil }
         let from = fact.fromEmpty ? 0 : max(0, min(TEWidgetRefillReplay.cells, previousCells))
         let to = max(0, min(TEWidgetRefillReplay.cells, newCells))
         guard to > from else { return nil }

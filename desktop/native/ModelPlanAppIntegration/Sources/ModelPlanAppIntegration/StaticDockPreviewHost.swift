@@ -167,7 +167,7 @@ struct DockHelpInteraction: Equatable {
     /// The resource sampler's widget cadence follows `isWidgetShown` (the community delegate owns `visibilityChanged`).
     public var widgetShownChanged: ((Bool) -> Void)?
     private func reportVisibility(_ visible: Bool, expanded: Bool = false) {
-        reportWidgetShown(visible && expanded && panel?.occlusionState.contains(.visible) == true)
+        reportWidgetShown(sliver.widgetShown(visible: visible, expanded: expanded, panel: panel))
         guard visible != isVisible else { return }
         isVisible = visible; visibilityChanged?()
     }
@@ -1821,6 +1821,8 @@ struct DockHelpInteraction: Equatable {
             let layout = TEWidgetLayout(side: side, count: surface.rows.count, horizontal: horizontal)
             let tiles = TEWidgetTileFace(surface, chinese: oriented.language == .chinese, zaiMarkEnabled: view.zaiMarkEnabled,
                                          showsPercentages: oriented.showPercentages).tiles
+            let canPlay = view === dockView && !teWindowOpen && teTapePreview == nil
+                && !changedWhilePressed && !edge.isBackgroundPressed
             try view.applyTEWidget(tiles, rows: samples, layout: layout,
                                    dark: Self.teWidgetIsDark(oriented.te.appearance, in: view), locale: oriented.language.rawValue,
                                    topMark: Self.teWidgetTopMark, now: teTapePreview ?? now,
@@ -1829,8 +1831,8 @@ struct DockHelpInteraction: Equatable {
                                    steadyLamp: oriented.te.runLamp == .steady,
                                    tapeTime: teTapePreview, hoveredID: cardID, font: Self.teWidgetFont, notices: presentationNotices,
                                    refills: refills,
-                                   playsRefills: view === dockView && isWidgetShown && !teWindowOpen && teTapePreview == nil
-                                       && !changedWhilePressed && !edge.isBackgroundPressed)
+                                   playsRefills: canPlay && isWidgetShown,
+                                   refillStrip: canPlay && oriented.sliverAlert ? sliver.refillTarget(panel, presentedSurfaceState) : nil)
             var result = StaticDockGeometry(hoverRects: layout.tiles, consoleButton: layout.topKey)
             let scales = sliverParameters.sizeScales
             let scale = oriented.size == .small ? scales.small : oriented.size == .large ? scales.large : scales.medium
@@ -2222,6 +2224,7 @@ struct DockHelpInteraction: Equatable {
         CATransaction.commit()
     }
     private func orderOutDockPanel() {
+        sliver.clearStripRefills()
         detachedShadow?.detach()
         panel?.orderOut(nil)
     }
@@ -2663,12 +2666,6 @@ struct DockHelpInteraction: Equatable {
                          span:presentationGeometry.quotaPitchSpans[id])
         }
     }
-    private func teStrip() -> DockTEStrip {
-        let on = preferences.sliverAlert
-        return DockTEStrip(dark: Self.teWidgetIsDark(preferences.te.appearance, in: interactionView),
-                           edge: edge.presentation?.placement?.edge ?? nativeEdge(preferences.dockEdge),
-                           marks: on ? interactionView.teStripMarks() : [], unread: on ? teUnreadCount : 0)
-    }
     /// Uses the same bounded view preparation in native presentation and no-window checks.
     func prepareSliver(size: CGSize, backingScale: Int? = nil) throws -> DockSliverView {
         guard !retired else { throw DockArtworkError.invalidManifest }
@@ -2684,7 +2681,9 @@ struct DockHelpInteraction: Equatable {
                 marks[dot.stationID] = DockSliverNoticeMark(position: position, notice: dot.notice, unit: geometry.noticeUnit)
             }
             // The TE strip has its own monochrome marks only: no notice dot and no quota colour reaches it.
-            sliver.teStrip = usesTEWidget ? teStrip() : nil
+            sliver.teStrip = usesTEWidget ? teStrip(view: interactionView, alerts: preferences.sliverAlert,
+                dark: Self.teWidgetIsDark(preferences.te.appearance, in: interactionView),
+                edge: edge.presentation?.placement?.edge ?? nativeEdge(preferences.dockEdge)) : nil
             sliver.noticeMarks = usesTEWidget ? [] : marks.values.sorted { $0.position == $1.position ? $0.notice.key.subscriptionID < $1.notice.key.subscriptionID : $0.position < $1.position }
             let nativeScale = backingScale
                 ?? topology(of: sampleEnvironment()).display(edge.presentation?.placement?.displayID)?.backingScale

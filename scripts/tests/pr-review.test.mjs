@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
 import * as B from "../pr-review/brief.mjs";
+import { buildSolPrompt, renderSolComment, postProblem } from "../pr-review/sol.mjs";
 import { PR_REVIEW_PATH, PR_REVIEW_ROUTE, prReviewProblems, workflowProblems } from "../workflow-policy.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -23,6 +24,27 @@ const pr = (over = {}) => ({
 });
 const files = [{ filename: "cli/main.go" }];
 const decide = (over = {}, comments = []) => B.decide({ pr: pr(over), files, items: R.feed(comments), runHead: H, lane: B.COUNTING_LANE, ...(over.args ?? {}) });
+
+test("both review prompts check release notes only when the switch is on", t => {
+  const original = process.env.RELEASE_NOTES_MODE;
+  t.after(() => {
+    if (original === undefined) delete process.env.RELEASE_NOTES_MODE;
+    else process.env.RELEASE_NOTES_MODE = original;
+  });
+  for (const mode of [undefined, "off", "on"]) {
+    if (mode === undefined) delete process.env.RELEASE_NOTES_MODE;
+    else process.env.RELEASE_NOTES_MODE = mode;
+    const input = { pr: pr(), d: decide(), stat: "" };
+    const prompts = [
+      B.buildBrief({ ...input, lane: "gh-terra", paths: { diff: "/d", files: "/f" } }),
+      buildSolPrompt({ ...input, lane: "ghsol", diff: "" }),
+    ];
+    for (const prompt of prompts) {
+      if (mode === "on") assert.match(prompt, /false no-visible-change claim.*blocking finding/);
+      else assert.doesNotMatch(prompt, /no-visible-change|release notes declaration/i);
+    }
+  }
+});
 
 test("decide: only open, ready, trusted same-repository tier-1 heads that ci passed", () => {
   assert.deepEqual(decide(), { review: true, head: H, tier: 1, mode: "full", since: null, earlier: [] });
@@ -73,6 +95,34 @@ test("brief: rules, untrusted-data warning, delta inputs", () => {
 });
 
 const result = (over = {}) => ({ verdict: "merge", complete_review: true, summary: "ok", findings: [], earlier_findings: [], reference_check: "not applicable", requirements: "not applicable", ...over });
+
+test("#4497: both reviewers see and record the declaration beyond the description limit", t => {
+  const mode = process.env.RELEASE_NOTES_MODE;
+  t.after(() => {
+    if (mode === undefined) delete process.env.RELEASE_NOTES_MODE;
+    else process.env.RELEASE_NOTES_MODE = mode;
+  });
+  process.env.RELEASE_NOTES_MODE = "on";
+  const statement = "Release notes: no visible change";
+  const p = pr({ body: "x".repeat(10000) + "\n" + statement });
+  const input = { pr: p, d: decide(), stat: "" };
+  const meta = { notesMarker: B.notesMarker(p) };
+  const options = { head: H, mode: "full", tier: 1, meta };
+  const terra = B.renderComment({ ...options, result: result(), lane: "gh-terra" });
+  const sol = renderSolComment({ ...options, answer: { ok: true, verdict: "merge", body: `Record: ${H}\nok` }, lane: "ghsol", base: OLD });
+  const edited = pr({ body: "Release notes (en): Shows dates.\nRelease notes (zh): 显示日期。" });
+  for (const prompt of [B.buildBrief({ ...input, lane: "gh-terra", paths: { diff: "/d", files: "/f" } }),
+    buildSolPrompt({ ...input, lane: "ghsol", diff: "" })]) {
+    assert.ok(prompt.includes(statement));
+  }
+  for (const body of [terra.body, sol]) {
+    const items = R.feed([comment(body)]);
+    assert.equal(R.verdicts(items, H, [], R.releaseNotesKey(p, "on")).size, 1);
+    assert.equal(R.verdicts(items, H, [], R.releaseNotesKey(edited, "on")).size, 0);
+  }
+  assert.equal(decide(edited, [comment(terra.body)]).review, true);
+  assert.equal(postProblem({ pr: edited, items: R.feed([comment(sol)]), head: H, lane: "ghsol", files }), null);
+});
 const finding = (severity, title = "x") => ({ severity, file: "cli/main.go", line: 3, title, detail: "d" });
 const earlier = (severity, status = "still open") => ({ finding: "f", severity, status, note: "" });
 
