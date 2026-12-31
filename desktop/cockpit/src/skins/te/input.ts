@@ -13,6 +13,7 @@ import { snapshotGlass, wipePage } from './page-wipe.js';
 import { keepsCurrentPreview, moveForm } from './screen.js';
 import { after, focusElement } from './state.js';
 import { scrollWhere } from './where.js';
+import { launchShown } from './launch-display.js';
 import { chartControl, clearNavigation, followRow, restoreRowPosition, rowKey, visibleRows, wireRows } from './navigation.js';
 import type { ShellState } from '../../bridge.js';
 import type { TE } from './state.js';
@@ -105,7 +106,7 @@ function previewEffort(c: TE, key: ModelKey | undefined, effort: string) {
 
 export function stepDial(c: TE, step: number) {
   const key = dialModel(c);
-  if (!key?.ladder) return;
+  if (!key?.ladder || launchShown(c)) return;
   const levels = key.ladder.efforts;
   const current = levels.indexOf(c.preview ?? key.base ?? 'high');
   const next = levels[Math.min(levels.length - 1, Math.max(0, current + step))];
