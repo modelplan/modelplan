@@ -295,6 +295,17 @@ test.describe('at 2x', () => {
     }
   });
 
+  async function hardwareTab(page, send, modifiers = []) {
+    const raw = send('hardware', {
+      visible: true, occluded: false, key: true,
+      input: {
+        context: [pageId, sessionId, '41', 'epoch-z'].join('/'), viewRevision: 3,
+        event: { kind: 'key', key: 'Tab', code: 'Tab', modifiers, isRepeat: false },
+      },
+    });
+    expect(await page.evaluate(message => window.modelPlanCockpit.receive(message), raw)).toBe(true);
+  }
+
   test('Native Deck step 4 handles Shift+Tab from the hardware bridge', async ({ page }) => {
     for (const theme of ['day', 'night']) {
       const send = commands();
@@ -302,15 +313,30 @@ test.describe('at 2x', () => {
       const back = guide.locator('[data-tour=back]');
       await back.focus();
       await expect(back).toBeFocused();
-      const raw = send('hardware', {
-        visible: true, occluded: false, key: true,
-        input: {
-          context: [pageId, sessionId, '41', 'epoch-z'].join('/'), viewRevision: 3,
-          event: { kind: 'key', key: 'Tab', code: 'Tab', modifiers: ['shift'], isRepeat: false },
-        },
-      });
-      expect(await page.evaluate(message => window.modelPlanCockpit.receive(message), raw)).toBe(true);
+      await hardwareTab(page, send, ['shift']);
       await expectChineseNext(guide.locator('[data-tour=next]'));
+    }
+  });
+
+  test('Native Deck step 4 paints Chinese Next after forward Tabs from the heading', async ({ page }) => {
+    for (const theme of ['day', 'night']) {
+      const send = commands();
+      const guide = await stepFour(page, 'zh-CN', theme, true, send);
+      const next = guide.locator('[data-tour=next]');
+      await expect(guide.getByRole('heading')).toBeFocused();
+      await hardwareTab(page, send);
+      await expect(page.locator('[data-role=quota-tape]')).toBeFocused();
+      for (let count = 1; count < 20 && !await next.evaluate(node => node === document.activeElement); count++) {
+        await hardwareTab(page, send);
+      }
+      await expectChineseNext(next);
+      const top = await next.evaluate(node => {
+        const box = node.getBoundingClientRect(), style = getComputedStyle(node);
+        const height = parseFloat(style.outlineWidth);
+        const reach = height + parseFloat(style.outlineOffset);
+        return { x: box.x - reach, y: box.y - reach, width: box.width + 2 * reach, height };
+      });
+      expect(inkBottom(decodePng(await page.screenshot()), top)).toBeGreaterThan(top.y);
     }
   });
 
