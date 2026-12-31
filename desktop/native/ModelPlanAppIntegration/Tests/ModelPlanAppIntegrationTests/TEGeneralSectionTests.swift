@@ -1002,6 +1002,8 @@ import ModelPlanWire
             let frame = TEWindowFrame(surface: surface, finish: finish, navigationTitles: titles)
             let window = frame.makeWindow(title: english ? "General" : "通用")
             defer { window.close() }
+            // Capture whole pages even when the display would scroll the last few points.
+            frame.maximumContentHeight = 4000
             let pages: [(String, TESettingsSection)] = [("general", TEGeneralSection(editor: editor, finish: finish)),
                                                          ("appearance", TEAppearanceSection(editor: editor, finish: finish)),
                                                          ("quotabar", TEQuotaBarSection(editor: editor, finish: finish)),
