@@ -272,6 +272,22 @@ func scenes() []scene {
 	today := announcedReset("codex", 0)
 	today.Schedule = &rows.ResetSchedule{Precision: "date", From: now.Add(-10 * hour), Through: now.Add(14 * hour)}
 	out = append(out, scene{Name: "glance_date_reset_today", input: []sub{codexOK}, ResetEvents: []rows.ResetEvent{today}})
+	// Keep the Deck and hover card on the same engine readings.
+	count := func(left float64, calls int64) rows.WindowInput {
+		w := mcp(left, 9*day)
+		w.MCPRemaining = &calls
+		return w
+	}
+	alone := sub{tool: "zai", plan: "pro", windows: []rows.WindowInput{count(5, 3)}}
+	old := alone
+	old.age = 2 * hour
+	out = append(out,
+		scene{Name: "count-only", input: []sub{alone}},
+		scene{Name: "count-only-old", input: []sub{old, codexOK}},
+		scene{Name: "count-only-beside-used-up", input: []sub{alone, plan("codex", week(0, 3*day))}},
+		scene{Name: "count-only-failed", input: []sub{failed(alone, "login_expired", 15*time.Minute)}},
+		scene{Name: "count-used-up", input: []sub{{tool: "zai", plan: "pro", windows: []rows.WindowInput{five(80, 3*hour), week(40, 3*day), count(0, 0)}}}},
+	)
 	out = append(out, tableScenes()...)
 	for i := range out {
 		out[i].Projection = project(out[i].input...)
