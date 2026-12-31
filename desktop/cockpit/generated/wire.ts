@@ -166,6 +166,13 @@ export type WireCockpitDetails = {
   readonly "version": number;
 };
 
+export type WireCockpitEarlierScore = {
+  readonly "ability": number;
+  readonly "asOf": string;
+  readonly "effort": string | null;
+  readonly "version": string;
+};
+
 export type WireCockpitEffortComparison = {
   readonly "abilityBaseline": number | null;
   readonly "abilityDelta": number | null;
@@ -352,9 +359,13 @@ export type WireCockpitPublicationEffort = {
 };
 
 export type WireCockpitPublicationModel = {
+  readonly "defaultSelected"?: boolean;
   readonly "developerId": string;
+  readonly "earlierScore"?: WireCockpitEarlierScore;
   readonly "efforts": ReadonlyArray<WireCockpitPublicationEffort>;
   readonly "id": string;
+  readonly "lineageId"?: string;
+  readonly "lineageStatus"?: string;
   readonly "name": string;
   readonly "recommended": string;
 };
@@ -1806,6 +1817,42 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "CockpitEarlierScore": {
+    "additionalProperties": false,
+    "properties": {
+      "ability": {
+        "type": "number"
+      },
+      "asOf": {
+        "maxLength": 10,
+        "minLength": 10,
+        "type": "string"
+      },
+      "effort": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "maxLength": 64
+      },
+      "version": {
+        "maxLength": 64,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [
+      "version",
+      "asOf",
+      "ability",
+      "effort"
+    ],
+    "type": "object"
+  },
   "CockpitEffortComparison": {
     "additionalProperties": false,
     "properties": {
@@ -2800,10 +2847,16 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "CockpitPublicationModel": {
     "additionalProperties": false,
     "properties": {
+      "defaultSelected": {
+        "type": "boolean"
+      },
       "developerId": {
         "maxLength": 128,
         "minLength": 1,
         "type": "string"
+      },
+      "earlierScore": {
+        "$ref": "#/$defs/CockpitEarlierScore"
       },
       "efforts": {
         "items": {
@@ -2815,6 +2868,15 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "id": {
         "maxLength": 128,
         "minLength": 1,
+        "type": "string"
+      },
+      "lineageId": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "lineageStatus": {
+        "maxLength": 16,
         "type": "string"
       },
       "name": {

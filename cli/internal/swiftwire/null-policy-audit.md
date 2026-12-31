@@ -67,6 +67,11 @@ containers and failure ID retain their required-key checks.
 | CockpitPublicationEffort.Cost | coalesced | Null is an unknown published cost, never zero. |
 | CockpitPublicationEffort.Time | coalesced | Null is an unknown published time, never zero. |
 | CockpitPublicationEffort.Provisional | forbidden | Omission means the publication did not mark the effort provisional; explicit null is rejected. |
+| CockpitPublicationModel.LineageID | forbidden | Omission means the publication gives the model no line; the producer never derives one. Explicit null is rejected. |
+| CockpitPublicationModel.LineageStatus | forbidden | Omission means no published status; the producer passes only `current`, `older`, `preview` or `retired`. Explicit null is rejected. |
+| CockpitPublicationModel.DefaultSelected | forbidden | Omission means not published, which is not `false`; explicit null is rejected. |
+| CockpitPublicationModel.EarlierScore | forbidden | Omission means the publication has no earlier score for the model; the producer never synthesizes one. Explicit null is rejected. |
+| CockpitEarlierScore.Effort | coalesced | Null or absent means the publication does not know the effort level; no level is assumed. |
 | CockpitData.Details | coalesced | The cockpit producer omits this field without `cockpitDetailsV1`; absence/null both mean unavailable, never an empty details projection. |
 | CockpitSubscriptionDetails.Credits | coalesced | The admitted producer uses null for unknown credits; generated decoding preserves that as no reading. |
 | CockpitResetCount.Count | coalesced | Null is an unknown count, distinct from zero; required-key validation is separate. |

@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 import {encodePublicJSON, publicContentHash, verifyClientDigest} from '../public-reader.mjs';
 
 // client-v1.7 (modelplans #781, design A'): efforts[].ability becomes the cross-model abilityIndex and every effort
@@ -51,44 +55,68 @@ const v17 = d => {
   }
 };
 
-function withFormerScore(d) {
+function withEarlierScore(d, effort = 'medium') {
   v17(d);
-  const score = {
-    benchmarkVersion: 'example-v1', asOf: '2026-10-15', recommended: 'medium',
-    efforts: [
-      {effort: 'medium', ability: 42, cost: 0.5, time: 12},
-      {effort: 'high', ability: 48, cost: 1, time: 18},
-    ],
-  };
-  d.formerScores = {'astra-6.2': score};
+  const score = {version: 'example-v1', asOf: '2026-10-15', ability: 42, effort};
+  d.earlierScores = {'astra-6.2': score};
   return score;
 }
 
-test('an optional former score leaves the pending row and its current recommendation alone', async () => {
-  const old = await publication(v17);
-  const next = await publication(withFormerScore);
-  await verifyClientDigest(old);
-  await verifyClientDigest(next);
-  assert.equal(old.component.data.formerScores, undefined);
-  assert.deepEqual(next.component.data.models, old.component.data.models);
-  assert.equal(next.component.data.formerScores['astra-6.2'].recommended, 'medium');
+test('an earlier score is accepted with its effort and without one, beside an unchanged pending row', async () => {
+  const absent = await publication(v17);
+  await verifyClientDigest(absent);
+  assert.equal(absent.component.data.earlierScores, undefined);
+  for (const effort of ['medium', null]) {
+    const value = await publication(d => withEarlierScore(d, effort));
+    await verifyClientDigest(value);
+    assert.deepEqual(value.component.data.models, absent.component.data.models);
+    assert.equal(value.component.data.earlierScores['astra-6.2'].effort, effort);
+  }
 });
 
-test('former scores require a published model, a calendar day and a complete effort ladder', async () => {
+test('an earlier score needs a published model, a calendar day and exactly its four fields', async () => {
   for (const edit of [
-    (d, s) => { d.formerScores.unknown = s; },
-    (d, s) => { s.benchmarkVersion = ''; },
+    (d, s) => { d.earlierScores.unknown = s; },
     (d, s) => { s.asOf = '2026-02-30'; },
-    (d, s) => { s.recommended = 'low'; },
-    (d, s) => { s.efforts.push(s.efforts[0]); },
-    (d, s) => { delete s.efforts[0].time; },
-    (d, s) => { s.efforts[0].cost = -1; },
-    (d, s) => { s.efforts[0].ability = null; },
+    (d, s) => { s.asOf = '2026-10-15T00:00:00Z'; },
     (d, s) => { s.extra = true; },
+    (d, s) => { s.cost = 1; },
+    (d, s) => { s.version = ''; },
+    (d, s) => { s.effort = ''; },
+    (d, s) => { s.ability = null; },
+    (d, s) => { s.ability = '42'; },
+    (d, s) => { delete s.version; },
+    (d, s) => { delete s.asOf; },
+    (d, s) => { delete s.ability; },
+    (d, s) => { delete s.effort; },
+    d => { d.earlierScores = []; },
+    d => { d.earlierScores = null; },
   ]) {
-    const value = await publication(d => edit(d, withFormerScore(d)));
-    await assert.rejects(() => verifyClientDigest(value), error => !!error.validationIssues?.length);
+    const value = await publication(d => edit(d, withEarlierScore(d)));
+    await assert.rejects(() => verifyClientDigest(value), error => !!error.validationIssues?.length, String(edit));
   }
+  // An object literal cannot spell an own "__proto__" key; a parsed one can.
+  await rejects(d => { d.earlierScores = JSON.parse(`{"__proto__":${JSON.stringify(withEarlierScore(d))}}`); },
+    'invalid_client_earlier_score');
+});
+
+// The released reader is read from its tag, so this needs the repository's tags (git fetch --tags).
+test('the reader released in v0.5.100 accepts a publication with earlier scores and ignores them', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'reader-v0.5.100-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  writeFileSync(join(dir, 'public-reader.mjs'), execFileSync('git', ['show', 'v0.5.100:reader/public-reader.mjs'],
+    {cwd: fileURLToPath(new URL('..', import.meta.url)), maxBuffer: 16 * 1024 * 1024}));
+  symlinkSync(fileURLToPath(new URL('../node_modules', import.meta.url)), join(dir, 'node_modules'), 'junction');
+  const released = await import(pathToFileURL(join(dir, 'public-reader.mjs')).href);
+  assert.notEqual(released.verifyClientDigest, verifyClientDigest);
+  for (const effort of ['medium', null]) await released.verifyClientDigest(await publication(d => withEarlierScore(d, effort)));
+  // It does not read the key at all, so not even a value this reader rejects stops it.
+  await released.verifyClientDigest(await publication(d => { v17(d); d.earlierScores = 'unread'; }));
+  // The control: that reader is still strict where it reads, so its acceptance above means something.
+  await assert.rejects(async () => released.verifyClientDigest(await publication(d => {
+    withEarlierScore(d);
+    d.models[0].earlierScore = d.earlierScores['astra-6.2'];
+  })), error => !!error.validationIssues?.length);
 });
 
 test('a client-v1.7 digest verifies with abilityIndex abilities and the chain on every effort', async () => {

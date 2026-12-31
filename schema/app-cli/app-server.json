@@ -893,6 +893,42 @@
       ],
       "type": "object"
     },
+    "CockpitEarlierScore": {
+      "additionalProperties": false,
+      "properties": {
+        "ability": {
+          "type": "number"
+        },
+        "asOf": {
+          "maxLength": 10,
+          "minLength": 10,
+          "type": "string"
+        },
+        "effort": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "maxLength": 64
+        },
+        "version": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "asOf",
+        "ability",
+        "effort"
+      ],
+      "type": "object"
+    },
     "CockpitEffortComparison": {
       "additionalProperties": false,
       "properties": {
@@ -1887,10 +1923,16 @@
     "CockpitPublicationModel": {
       "additionalProperties": false,
       "properties": {
+        "defaultSelected": {
+          "type": "boolean"
+        },
         "developerId": {
           "maxLength": 128,
           "minLength": 1,
           "type": "string"
+        },
+        "earlierScore": {
+          "$ref": "#/$defs/CockpitEarlierScore"
         },
         "efforts": {
           "items": {
@@ -1902,6 +1944,15 @@
         "id": {
           "maxLength": 128,
           "minLength": 1,
+          "type": "string"
+        },
+        "lineageId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "lineageStatus": {
+          "maxLength": 16,
           "type": "string"
         },
         "name": {
