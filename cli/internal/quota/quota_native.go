@@ -101,7 +101,6 @@ func legacyNativeReader(p Paths, provider string) bool {
 type readerAdapter interface {
 	contract.Provider
 	Detect(context.Context) adapterTarget
-	DiagnosticRoute() string
 	Read() *nativeReader
 	ParseWindows(json.RawMessage, time.Time) codexbarEntry
 }
@@ -1310,7 +1309,8 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			r.Sources = append(r.Sources, policyPendingSource(x.Provider))
 			continue
 		}
-		st := SourceStatus{Source: "native:" + x.Provider}
+		// Kimi's sign-in is collected by its managed reader, so a Kimi read on this path used a key.
+		st := SourceStatus{Source: "native:" + x.Provider, apiKey: x.Provider == toolid.Kimi}
 		e, ok := by[x.Provider]
 		e, ok = s.nativeJoin(p, x, e, ok, now)
 		bal := s.balance(x.Provider)
@@ -2229,7 +2229,14 @@ func nativeBlackboxRoute(p Paths, selection Selection) string {
 	if selection.Provider == "zai" {
 		return zaiBlackboxRoute(p, selection)
 	}
-	if adapter := readerAdapters[selection.Provider]; adapter != nil {
+	return adapterDiagnosticRoute(readerAdapters[selection.Provider], p, selection.KeySet)
+}
+
+func adapterDiagnosticRoute(adapter readerAdapter, p Paths, keySet bool) string {
+	switch adapter := adapter.(type) {
+	case interface{ DiagnosticRoute(Paths, bool) string }:
+		return adapter.DiagnosticRoute(p, keySet)
+	case interface{ DiagnosticRoute() string }:
 		return adapter.DiagnosticRoute()
 	}
 	return ""

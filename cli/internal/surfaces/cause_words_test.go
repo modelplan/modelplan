@@ -108,7 +108,7 @@ func TestEveryCauseHasOneClassAndOneSentenceEverywhere(t *testing.T) {
 			}
 		}
 	}
-	b, err := json.MarshalIndent(map[string]any{"comment": "#3313: class, sentence, action and next step of every cause per tool, as the engine sends them. Written by: go test ./internal/surfaces -run TestEveryCause -args -update-causes", "causes": words}, "", " ")
+	b, err := json.MarshalIndent(map[string]any{"comment": "#3313: class, sentence, action and next step of every cause per tool, as the engine sends them; keyRouteCauses: what differs when a tool that also has a sign-in was read with a key (#4290). Written by: go test ./internal/surfaces -run TestEveryCause -args -update-causes", "causes": words, "keyRouteCauses": keyRouteWords(t)}, "", " ")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,6 +121,35 @@ func TestEveryCauseHasOneClassAndOneSentenceEverywhere(t *testing.T) {
 	if want, err := os.ReadFile(causesPath); err != nil || !bytes.Equal(b, want) {
 		t.Errorf("%s is out of date (%v); run: go test ./internal/surfaces -run TestEveryCause -args -update-causes", causesPath, err)
 	}
+}
+
+// keyRouteWords: the words that differ from a tool's own when the read went out with a key (#4290).
+func keyRouteWords(t *testing.T) []causeWord {
+	words := []causeWord{}
+	for _, provider := range providerdesc.All().Providers {
+		tool := provider.ID
+		seen := map[rows.Code]bool{}
+		for _, failure := range rows.ReaderFailures() {
+			outcome, known := rows.MapSignal(rows.SignalError, failure)
+			if !known || seen[outcome.Code] || outcome.Code == rows.CodePolicyPending {
+				continue
+			}
+			seen[outcome.Code] = true
+			read := placeInput{code: failure, consent: rows.ConsentAllowed, before: true, kept: hour}
+			signIn := placeProjection(tool, read).Rows[0].Accounts[0].LastFailure
+			read.apiKey = true
+			keyed := placeProjection(tool, read).Rows[0].Accounts[0].LastFailure
+			if signIn == nil || keyed == nil || *signIn.Text == *keyed.Text && *signIn.NextStep == *keyed.NextStep {
+				continue
+			}
+			paused := placeProjection(tool, placeInput{code: failure, consent: rows.ConsentAllowed, paused: true, apiKey: true}).Rows[0].Reason
+			words = append(words, causeWord{Tools: []string{tool}, Code: keyed.Code, Class: keyed.Class, Action: keyed.Action, Text: *keyed.Text, NextStep: *keyed.NextStep, Paused: paused.Text})
+		}
+	}
+	if len(words) == 0 {
+		t.Error("no tool says anything else of a key it was read with")
+	}
+	return words
 }
 
 // A refused GLM key is not a sign-in that ended, which ZCode reports as login_expired.

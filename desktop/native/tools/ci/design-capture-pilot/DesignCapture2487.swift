@@ -22,6 +22,14 @@ private final class EdgeCaptureUpdater: AppUpdateServing {
     func checkNow() {}
 }
 
+/// Pictures and Deck states that another scenario's file adds to a run of `edgeCaptures`.
+@MainActor struct EdgeAddedScenario {
+    /// Deck states by area name, each over the engine rows given for it.
+    let states: [(area: String, rows: WireRowsSnapshot)]
+    /// The pictures that are no Deck page, drawn once per finish and language: capture, suffix, locale, dark.
+    let windows: @MainActor (HostedDesignCapture, String, String, Bool) async throws -> Void
+}
+
 /// The tool names of the Deck fixture (`deckTools` in te-edge-fixture.mjs).
 private struct EdgeDeckTools: Decodable {
     struct Tool: Decodable { let id: String, name: String, detected: Bool, quotaSources: [String] }
@@ -131,7 +139,8 @@ extension G1SettingsJourneys {
     func testHostedDesignCaptureModels2525() async throws { try await edgeCaptures("models-nine") }
     func testHostedDesignCaptureModels3987() async throws { try await edgeCaptures("models-off-dock") }
 
-    private func edgeCaptures(_ area: String) async throws {
+    /// `added` is what a scenario with a file of its own brings, so that this file names none of its helpers.
+    func edgeCaptures(_ area: String, added: EdgeAddedScenario? = nil) async throws {
         let capture = try XCTUnwrap(try HostedDesignCapture())
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
@@ -205,6 +214,11 @@ extension G1SettingsJourneys {
                     for variant in ["unread-retired", "unread-retired-kept", "unread-keychain", "unread-network"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
+                } else if let added {
+                    try await added.windows(capture, suffix, locale, dark)
+                    for state in added.states {
+                        images += try await edgeDeck(capture, area: state.area, suffix: suffix, locale: locale, dark: dark, given: state.rows)
+                    }
                 } else if area == "mcp" {
                     for variant in ["all-fresh-3", "all-fresh-1000", "all-kept-3", "all-kept-1000",
                                     "single-3", "single-0", "single-1000", "single-percentage", "single-window-kept"] {
@@ -245,6 +259,12 @@ extension G1SettingsJourneys {
             "harnessSHA": try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA"]),
             "runAttempt": capture.attempt, "area": area, "captures": images
         ])
+    }
+
+    /// The Subscriptions window over the first row of `rows`, for a scenario with a file of its own.
+    func captureManagerRow(_ capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool,
+                           rows: WireRowsSnapshot, named name: String) async throws {
+        try await captureManager(capture: capture, suffix: suffix, locale: locale, dark: dark, state: (rows, name))
     }
 
     private func manualSettings(_ capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
@@ -530,7 +550,7 @@ extension G1SettingsJourneys {
     }
 
     // Keep the wire fixture in the harness. Older decoders ignore the optional call count.
-    private func quotaFixture(_ area: String, clock: String) throws -> WireCockpitData {
+    private func quotaFixture(_ area: String, clock: String, given: WireRowsSnapshot? = nil) throws -> WireCockpitData {
         let bytes = try edgeOutput(["deck", clock])
         var data = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
         var projection = try XCTUnwrap(data["projection"] as? [String: Any])
@@ -541,9 +561,9 @@ extension G1SettingsJourneys {
                      "unread-retired": "unsupported_client", "unread-retired-kept": "unsupported_client",
                      "unread-keychain": "keychain_denied", "unread-network": "network"]
         var rows: [[String: Any]]
-        if let code = codes[area] {
-            let kept = area.contains("-kept") || code == "network"
-            let snapshot = try causeRows(code, kept: kept)
+        if given != nil || codes[area] != nil {
+            let kept = area.contains("-kept") || codes[area] == "network"
+            let snapshot = try given ?? causeRows(XCTUnwrap(codes[area]), kept: kept)
             let encoded = try JSONEncoder().encode(snapshot.projection.rows)
             rows = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [[String: Any]])
             if kept && !area.hasPrefix("unread-") {
@@ -676,7 +696,8 @@ extension G1SettingsJourneys {
     }
 
     /// Also the Deck pictures of DesignCapture3621.swift, which stages this file beside its own.
-    func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
+    func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool,
+                  given: WireRowsSnapshot? = nil) async throws -> [[String: Any]] {
         let dateReset = area.hasPrefix("date-reset-")
         let now = dateReset ? try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 10))) : Date()
         // The fixture uses the ISO date. Local noon keeps its counted day stable across midnight.
@@ -692,7 +713,7 @@ extension G1SettingsJourneys {
             || area == "no-usage-source" || area == "quota-counted-used" || area == "refill"
         var fixture: WireCockpitData
         if review { fixture = try reviewFixture(area, clock: clock) }
-        else if quota { fixture = try quotaFixture(area, clock: clock) }
+        else if quota { fixture = try quotaFixture(area, clock: clock, given: given) }
         else { fixture = try edgeData(dateReset ? "capture-" + first : first, clock: clock) }
         let rows = try WireRowsSnapshot(sequence: 1, projection: fixture.projection)
         let updater = ["kiro-format-update", "kiro-kept", "parse-kept"].contains(area) ? EdgeCaptureUpdater() : nil
@@ -1052,6 +1073,16 @@ extension G1SettingsJourneys {
                 ? "!!document.querySelector('.te-lower p') && !document.querySelector('.te-lower [data-act=retry]')"
                 : "!!document.querySelector('[data-primary]')"
             try await waitDOM("!!document.querySelector('[data-role=te-screen] \(heading)') && \(control)")
+            images.append(try await image("deck-" + area))
+        case "unread-saved-key-kept", "unread-saved-key-no-reading", "unread-key-rejected-kimi-kept",
+             "unread-key-rejected-minimax-no-reading":
+            try await press("key-sub-1")
+            // The picture is of the engine's step for the refused key, so it waits for those words on the glass. A kept
+            // reading has its cause on the account.
+            let shown = try XCTUnwrap(rows.projection.rows.first)
+            let said = try XCTUnwrap(shown.accounts.first?.lastFailure?.nextStep ?? shown.nextStep?.text)
+            let step = String(decoding: try JSONEncoder().encode(locale == "en-US" ? said.en : said.zh), as: UTF8.self)
+            try await waitDOM("document.querySelector('[data-role=te-screen]')?.textContent.includes(\(step)) === true")
             images.append(try await image("deck-" + area))
         case let name where name.hasPrefix("mcp-"):
             if name.hasPrefix("mcp-single") {
@@ -1796,9 +1827,14 @@ extension G1SettingsJourneys {
     }
 
     /// The Subscriptions window over a kept reading, with the row the focus opens: its status, button and whole sentence.
-    private func captureManager(capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool) async throws {
+    /// The Kiro row of an outdated reading format, or with `state` the first row of the given snapshot under that name.
+    private func captureManager(capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool,
+                                state other: (rows: WireRowsSnapshot, name: String)? = nil) async throws {
+        let rows = try other?.rows ?? causeRows("schema_changed", kept: true)
+        let shown = try XCTUnwrap(rows.projection.rows.first)
+        let code = other == nil ? "schema_changed" : shown.accounts.first?.lastFailure?.code.rawValue ?? ""
         let app = try await entry(locale: locale, updateService: EdgeCaptureUpdater(), captureSkin: dark ? .teBlack : .teSilver,
-                                  captureRows: try causeRows("schema_changed", kept: true))
+                                  captureRows: rows)
         defer { app.removeStatusItem() }
         let root = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
         let manifest = try Data(contentsOf: root.appendingPathComponent("bundle-manifest.json"))
@@ -1819,7 +1855,7 @@ extension G1SettingsJourneys {
         context.capabilities.updateServiceAvailable = true
         editor.update(context: context)
         await editor.reload()
-        let tool = try DesignCapture3051.providerID(for: "schema_changed")
+        let tool = other == nil ? try DesignCapture3051.providerID(for: "schema_changed") : shown.id
         let manager = TEManagedSubscriptions(entry: app.scopeConsentEntry, editor: editor, focus: tool)
         var state = manager.snapshot()
         let tools = try XCTUnwrap(state["subscriptionTools"] as? [[String: Any]])
@@ -1827,9 +1863,11 @@ extension G1SettingsJourneys {
         let member = try XCTUnwrap(row["id"] as? String)
         XCTAssertEqual(state["subscriptionFocus"] as? String, member)
         XCTAssertEqual(row["status"] as? String, "failed")
-        XCTAssertEqual(row["reason"] as? String, "schema_changed")
+        XCTAssertEqual(row["reason"] as? String, code)
         XCTAssertEqual(row["attached"] as? Bool, true)
-        XCTAssertTrue((row["actions"] as? [String])?.contains("update") == true)
+        // An outdated format offers the update; a refused key is a failed read that offers "Try again".
+        let action = other == nil ? "update" : "retry"
+        XCTAssertTrue((row["actions"] as? [String])?.contains(action) == true)
         let reason = try XCTUnwrap(row["reasonLabel"] as? String)
         let step = try XCTUnwrap(row["reasonStep"] as? String)
         XCTAssertFalse(reason.isEmpty)
@@ -1847,7 +1885,7 @@ extension G1SettingsJourneys {
         let drawn = """
         const manager = document.querySelector('[data-role=te-sub-manager]');
         const row = [...(manager?.querySelectorAll('[data-sub-row]') ?? [])].find(node => node.dataset.subRow === member);
-        if (!row || row.dataset.expanded !== 'true' || !row.querySelector('[data-sub-action=update]')) return false;
+        if (!row || row.dataset.expanded !== 'true' || !row.querySelector(`[data-sub-action=${action}]`)) return false;
         const status = row.querySelector('.te-sub-status[data-state=failed] > span');
         const details = row.nextElementSibling;
         const instruction = details?.querySelector('.te-sub-step');
@@ -1861,17 +1899,21 @@ extension G1SettingsJourneys {
           return box.width > 0 && box.height > 0 && box.top >= 0 && box.bottom <= innerHeight;
         });
         """
-        let arguments: [String: Any] = ["member": member, "reason": reason, "step": step]
-        try await g1Wait("the opened Kiro row, recovery step and Reads field") {
+        let arguments: [String: Any] = ["member": member, "reason": reason, "step": step, "action": action]
+        try await g1Wait("the opened row, its recovery step and Reads field") {
             (try? await browser.callAsyncJavaScript(drawn, arguments: arguments, in: nil, contentWorld: .page)) as? Bool == true
         }
         _ = try await browser.takeSnapshot(configuration: WKSnapshotConfiguration())
         let ready = try await browser.callAsyncJavaScript(drawn, arguments: arguments, in: nil, contentWorld: .page)
         guard ready as? Bool == true else {
-            XCTFail("The Kiro row disappeared before its capture")
+            XCTFail("The opened row disappeared before its capture")
             throw CocoaError(.fileReadUnknown)
         }
-        _ = try await capture.capture(window, scenario: "subscriptions-manager-kiro-format-" + suffix, locale: locale, scale: 1)
+        if let other {
+            _ = try await capture.capture(window, scenario: other.name + suffix, locale: locale, scale: 1)
+        } else {
+            _ = try await capture.capture(window, scenario: "subscriptions-manager-kiro-format-" + suffix, locale: locale, scale: 1)
+        }
     }
 
     private func edgeWaitCounts(_ state: String, in web: WKWebView) async throws {

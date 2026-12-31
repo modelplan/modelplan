@@ -387,6 +387,7 @@ func (a *Account) InPool(w *Window) bool {
 
 type SourceStatus struct {
 	kiroExit  *rows.KiroExit
+	apiKey    bool   // this read used an API key, for a tool that also has a sign-in (#4290)
 	ErrorCode string `json:"errorCode,omitempty"`
 	Beta      bool   `json:"beta,omitempty"`
 	Source    string `json:"source"`
