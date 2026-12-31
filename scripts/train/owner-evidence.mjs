@@ -60,7 +60,7 @@ export async function tellReports({ gh, order, trains, judge, repo, dryRun = fal
   });
   if (told) return null;
   const body = [
-    "The performance measurement of a main train failed. It is a report: it fails no train and holds `green` back from no commit. A public release still needs a passing measurement on owner hardware at its commit.",
+    "The performance measurement of a main train failed. It is a report: it fails no train and holds `green` back from no commit. A public release still needs a passing measurement at its commit.",
     "",
     "- commit: [" + found.sha.slice(0, 12) + "](https://github.com/" + repo + "/commit/" + found.sha + "), train run " + found.run,
     ...found.reports.map((r) => "- " + r.key + ": " + r.conclusion + " on " + r.runner + ", attempt " + r.attempt + (r.url ? ", [job](" + r.url + ")" : "")),
@@ -117,7 +117,7 @@ const ROUTES = {
 export function render({ latest, since, candidates, state = "unknown" }, repo) {
   const link = (sha) => `[${sha.slice(0, 12)}](https://github.com/${repo}/commit/${sha})`;
   return [
-    "No GUI Mac ran the GUI legs listed below, so the main train ran them on GitHub-hosted Macs, and checks that need owner hardware are still open. Merging continues. A commit whose hosted GUI leg holds no proof that it ran every class does not move `green` and gets no test build; a release candidate cannot be released publicly until its owner evidence exists.",
+    "The main train ran the legs listed below on GitHub-hosted Macs, or not at all, and evidence for a public release is still open. Merging continues. A commit whose hosted GUI leg holds no proof that it ran every class does not move `green` and gets no test build; a release candidate cannot be released publicly until this evidence exists.",
     "",
     "Route: Mac maintenance. " + ROUTES[state] + " The next train on main then measures the legs. If main does not move, a sweep repeats the train at its newest commit, at most " + MAX_RECOVERIES + " times and subject to the three-hour train window; after that a new commit is needed.",
     "",
@@ -125,7 +125,7 @@ export function render({ latest, since, candidates, state = "unknown" }, repo) {
     "- newest deferred commit: " + link(latest.sha) + ", train run " + latest.run + ", legs " + latest.keys.join(", "),
     ...candidates.map((sha) => "- release candidate without owner evidence: " + link(sha)
       + ". While this commit is the head of main, reserve it with `gh workflow run train-ok.yml --ref main -f candidate_sha=" + sha
-      + "`. The reservation requests owner hardware for a new train subject to the three-hour window."),
+      + "`. The reservation starts a new train with the performance measurement, subject to the three-hour window."),
     "",
     "The `" + DEFERRED_CONTEXT + "` check on each commit lists the deferred evidence.",
     "",

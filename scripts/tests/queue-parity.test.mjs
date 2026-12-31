@@ -428,7 +428,7 @@ function legRuns(leg, event, { train = "on", ref = `modelplan/modelplan/${leg.wo
   return evalIf(expr, event) !== false;
 }
 const table = HOSTED_MAC_LEGS.filter((l) => !l.keepsPush);
-test("#2540, #3250, #3757: every main train requests five hosted Macs with no headless owner slot, also with owner_gui", () => {
+test("#2540, #3250, #3757: every main train requests five hosted Macs with no headless owner slot, and a sixth for the measurement with owner_gui", () => {
   const train = jobs(readFileSync(join(dir, "train.yml"), "utf8"));
   const count = (inventory, ownerGui = false) => {
   const starts = [];
@@ -445,8 +445,8 @@ test("#2540, #3250, #3757: every main train requests five hosted Macs with no he
       // macos-latest for native-headless when its owner reservation is absent.
       if (/^    uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@/m.test(job.text) &&
           /^      task: (?:native-headless|u11-native)$/m.test(job.text)) starts.push(name);
-      // #4336: the native leg takes a hosted Mac in every train.
-      if (!prefix && /^      task: native-hosted-gui$/m.test(job.text)) {
+      // #4336: the native leg takes a hosted Mac in every train, the measurement only with owner_gui.
+      if (!prefix && /^      task: (?:native-hosted-gui|perf)$/m.test(job.text)) {
         assert.match(job.text, /^      os: macos-15$/m);
         starts.push(name);
       }
@@ -459,7 +459,7 @@ test("#2540, #3250, #3757: every main train requests five hosted Macs with no he
     "hosted-u11-native / native", "native", "native-headless"].sort();
   for (const inventory of ["", "off", "on"]) {
     assert.deepEqual(count(inventory), five, "a normal train never asks for the owner GUI Mac: " + inventory);
-    assert.deepEqual(count(inventory, true), five, "owner_gui: the owner GUI Mac runs perf only: " + inventory);
+    assert.deepEqual(count(inventory, true), [...five, "perf"].sort(), "owner_gui: the measurement takes a hosted Mac too: " + inventory);
   }
 });
 
