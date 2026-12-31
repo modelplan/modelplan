@@ -5,6 +5,8 @@
 //   2. the pull request names its issues, and each of them is open, in an open milestone, with a done-when and without a
 //      blocker that is open or was closed as not planned.
 //   3. #4329: required reader proofs stay in scope unless main records the exact change.
+//      First report losses. A separate target PR enables refusal after every affected
+//      open PR has its evidence or has been deliberately moved.
 // The `checks` job of repo-checks.yml runs main's copy (a pull request: the base branch's) on every pull request event, from
 // the first draft push, and again on a merge group for each pull request it adds to its base. Issues change while a head
 // does not, so nothing about them is kept from an earlier run. The repository variable ISSUE_CHECK=off switches the second
@@ -129,14 +131,36 @@ function retains(before, after) {
   return isDeepStrictEqual(before, after);
 }
 
+// D726 assertAsked compares fallback to true. Missing and false both assert no fallback.
+const assertedSteps = (steps) => steps?.map((step) => ({ ...step, fallback: step.fallback === true }));
+
+// Match journeyStepProblems in d726_reader_journey_binary_test.go. A reason can
+// disappear when its case shows the omitted step. The Go fixture owns Keychain
+// credentials, so a change there also needs a step handing over a Keychain value.
+function shows(steps, omission) {
+  const failure = steps.findIndex((step) => step.lastFailure);
+  switch (omission) {
+    case "failure": return failure >= 0;
+    case "recovery": return failure >= 0 && steps.slice(failure + 1).some((step) => !step.lastFailure);
+    case "change-of-sign-in": return steps.some((step) => step.newSignIn || step.answer?.startsWith("other-"));
+    case "keychain": return steps.some((step) => step.keychain);
+    default: return false;
+  }
+}
+
 function missingProof(before, after) {
   if (!after) return "required route removed or renamed";
   if (!after.required) return "candidate.required is no longer true";
-  for (const { fixture, steps, ...expected } of before.cases) {
+  for (const { fixture, steps, omitted = {}, ...expected } of before.cases) {
     const current = after.cases?.find((c) => c.fixture === fixture);
     if (!current) return `case ${fixture} missing`;
     if (!retains(expected, current)) return `case ${fixture} lost or changed an expected value`;
-    if (!retains(steps, current.steps)) return `case ${fixture} lost a step or changed its expected values`;
+    if (!retains(assertedSteps(steps), assertedSteps(current.steps))) return `case ${fixture} lost a step or changed its expected values`;
+    for (const [name, reason] of Object.entries(omitted)) {
+      if (current.omitted?.[name] !== reason && !shows(current.steps ?? [], name)) {
+        return `case ${fixture} lost the reason for omitting ${name} without showing it`;
+      }
+    }
   }
   return null;
 }
@@ -180,30 +204,36 @@ async function judgeRoutes({ number, base, head }, pull, main, env) {
     if (loss) losses.push({ loss, change: { id, before: proof, after: proposed } });
   }
   if (!losses.length) return;
-  const refuse = (message) => annotate("required reader routes", `Pull request #${number}: ${losses[0].change.id}: ${losses[0].loss}. ${message}`);
+  // Both activation and decisions come from the trusted revision, never the proposed tree.
+  let decisions;
+  try {
+    decisions = JSON.parse(execFileSync("git", ["cat-file", "blob", `${main}:${ROUTE_DECISIONS}`], { encoding: "utf8" }));
+    if (typeof decisions.enforce !== "boolean") throw new Error("missing enforcement mode");
+  } catch {
+    return annotate("required reader routes", `Pull request #${number}: cannot read ${ROUTE_DECISIONS} on main.`);
+  }
+  const report = ({ change, loss }, message) => {
+    const text = `Pull request #${number}: ${change.id}: ${loss}. ${message}`;
+    if (decisions.enforce) annotate("required reader routes", text);
+    else console.log(`::warning title=required reader routes (#4329)::${data(text)}`);
+  };
   // Issue checks may be off or exempt. Only a loss needs a body in that case.
   if (!pull) {
     try {
       pull = (await readBatch({ pulls: [number] }, env)).pulls.get(number);
     } catch (error) {
       if (!(error instanceof ReadError)) throw error;
-      return refuse("Cannot read the current pull request body.");
+      return report(losses[0], "Cannot read the current pull request body.");
     }
   }
   const named = [...visible(pull.body).matchAll(/^Route decision: (#[1-9]\d*)[ \t]*$/gm)].map((m) => m[1]);
-  let decisions;
   if (named.length) {
     const sha = execFileSync("git", ["rev-parse", `${head}^2`], { encoding: "utf8" }).trim();
-    if (pull.headRefOid !== sha) return refuse("The decision must name the checked pull request head.");
-    try {
-      decisions = JSON.parse(execFileSync("git", ["cat-file", "blob", `${main}:${ROUTE_DECISIONS}`], { encoding: "utf8" }));
-    } catch {
-      return refuse(`Cannot read ${ROUTE_DECISIONS} on main.`);
-    }
+    if (pull.headRefOid !== sha) return report(losses[0], "The decision must name the checked pull request head.");
   }
-  for (const { loss, change } of losses) {
-    if (!named.some((key) => isDeepStrictEqual(decisions?.[key], change))) {
-      annotate("required reader routes", `Pull request #${number}: ${change.id}: ${loss}. Record this exact change in ${ROUTE_DECISIONS} on main first and name it with "Route decision: #<issue>".`);
+  for (const loss of losses) {
+    if (!named.some((key) => isDeepStrictEqual(decisions[key], loss.change))) {
+      report(loss, `Record this exact change in ${ROUTE_DECISIONS} on main first and name it with "Route decision: #<issue>".`);
     }
   }
 }
