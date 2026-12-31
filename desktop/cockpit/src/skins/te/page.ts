@@ -17,11 +17,15 @@ export interface PageContext extends DisplayContext {
   readonly showUsed: boolean;
   readonly firstRun: boolean;
   readonly focusedTool: boolean;
+  /** The rows are the tools still waiting for consent. */
+  readonly detectionList: boolean;
 }
 
 export interface PageView {
   /** The screen title when this page is open. */
   heading?: string;
+  /** Attributes with the title's shorter forms, for a title that must fit; empty when it has none. */
+  titleForms?: (heading: string, paged: boolean) => string;
   labels: string;
   top: string;
   lower: string;
@@ -35,6 +39,10 @@ export interface PageView {
 
 export interface TEPage {
   readonly id: PageId;
+  /** The page draws local history: without any it shows the Quota page's empty state, and a new day starts its numbers afresh. */
+  readonly drawsHistory?: boolean;
+  /** The page draws all subscriptions at once, so its title counts no rows. */
+  readonly unpaged?: boolean;
   render(c: TE, v: PageContext): PageView | undefined;
   onReselect?(): void;
   onLeave?(): void;
