@@ -676,6 +676,31 @@
           "WP15WidgetRingCardGUITests"
         ]
       }
+    },
+    {
+      "area": "models-launch",
+      "paths": [
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{ModelsLaunchController,ModelsLaunchOverlay}.swift"
+      ],
+      "classes": {
+        "app-integration": [
+          "ModelsLaunchControllerTests",
+          "ModelsLaunchWindowTests"
+        ]
+      }
+    },
+    {
+      "area": "reader-key-vault",
+      "paths": [
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{AppServerReaderKeyBackend,ReaderKeyVault}.swift"
+      ],
+      "classes": {
+        "app-integration": [
+          "ReaderKeyNormalEntryTests",
+          "ReaderKeyVaultTests",
+          "TEManagedSubscriptionsTests"
+        ]
+      }
     }
   ]
 }

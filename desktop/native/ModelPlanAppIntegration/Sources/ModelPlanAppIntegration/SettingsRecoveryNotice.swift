@@ -29,7 +29,7 @@ import ModelPlanSettings
                      ok: ok, reveal: original, revealTitle: reveal)
     }
 
-    /// The live presenter: an informational alert after the current launch step, so the launch is not held by it.
+    /// The live presenter: an informational alert after the current launch step, so neither the launch nor the app's work is held by it.
     public static func present(_ message: Message) {
         Task { @MainActor in
             let alert = NSAlert()
@@ -38,8 +38,7 @@ import ModelPlanSettings
             alert.alertStyle = .informational
             alert.addButton(withTitle: message.ok)
             if message.reveal != nil { alert.addButton(withTitle: message.revealTitle) }
-            NSApplication.shared.activate()
-            if AppDialog.run(alert) == .alertSecondButtonReturn, let url = message.reveal {
+            if await AppDialog.response(to: alert, for: nil) == .alertSecondButtonReturn, let url = message.reveal {
                 NSWorkspace.shared.activateFileViewerSelecting([url])
             }
         }

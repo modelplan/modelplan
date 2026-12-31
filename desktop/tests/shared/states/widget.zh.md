@@ -324,8 +324,8 @@
 - 要看到：One cell, dimmed mark, three small squares
 - 操作：none
 - 不能出现：Number, bar
-- 放不下时：Word left under the dots, 8 / 9 / 10 pt in 41 / 48 / 55. "读取中 / Reading" stays at S.
-- 出处：design v5; design ruling 2026-12-25 (#3331)
+- 放不下时：Word left under the dots, 8 / 9 / 10 pt in 41 / 48 / 55. "读取中 / Reading" stays at S. On a subscription card during a refresh, show Reading… / 正在读取… with no empty line before the divider.
+- 出处：design v5; design ruling 2026-12-25 (#3331); #4195
 - 引擎场景：loading
 
 ## 28. card-current
@@ -333,13 +333,13 @@
 - 中文字样：周额度够用到下次重置；4天6时后恢复 · 二 14:00；额度剩 34%；本周期时间剩 61%
 - 英文字样：Weekly lasts to its reset; resets in 4d 6h · Tue 14:00; quota left 34%; time left 61%
 - 情形：Hover on a fresh cell
-- 要看到：Name, plan; which window and whether it lasts; time to reset and clock; large bar with legend; other windows
+- 要看到：Name, plan; the large bar's window in the headline; time to reset and clock; large bar with legend; other windows. With no forecast, use the window name and availability alone, e.g. Weekly quota available / 周额度可用, 5-hour quota available / 5时额可用, Daily quota available / 日额度可用. Use the supplied label for other named windows and Quota available / 现在有额度可用 only when unnamed.
 - 操作：Click card: same as clicking the cell
-- 不能出现：7-day band, advice, model
+- 不能出现：7-day band, advice, model, a claim that quota lasts without a forecast
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…". Card header: name up to 120 pt, "运行中" keeps its place at the right, the plan gets the rest and is cut first.
-- 出处：design v5
+- 出处：design v5; #4195
 - 引擎场景：normal
-- 代码与设计不同处：#3779 (#3816): The native card uses the shorter quota and time labels. [differs: native]
+- 代码与设计不同处：#3779 (#3816): The native card uses the shorter quota and time labels. #4195: the fallback omits the window. [differs: native]
 
 ## 29. card-all-windows
 
@@ -396,9 +396,9 @@
 - 情形：Window at 0, return known
 - 要看到：The window's own name; time until it returns, as a relative time
 - 操作：Click: Deck on it
-- 不能出现：Percentage headline
+- 不能出现：Percentage headline, empty line before the divider
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
-- 出处：ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC)
+- 出处：ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC); #4195
 - 引擎场景：used_up
 
 ## 34. card-used-up-unknown
@@ -408,9 +408,9 @@
 - 情形：Used up, return unknown
 - 要看到：Says the time is unknown
 - 操作：none
-- 不能出现：Countdown, tick
+- 不能出现：Countdown, tick, empty line before the divider
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
-- 出处：ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC)
+- 出处：ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC); #4195
 - 引擎场景：all_used_up_unknown
 
 ## 35. card-old
@@ -442,11 +442,11 @@
 - 中文字样：? 登录过期 · 上次成功 09:20；重新登录 Gemini 后再读
 - 英文字样：? Sign-in expired · last ok 09:20; Sign in to Gemini again
 - 情形：Read before; login expired or permission lost; reading still valid
-- 要看到："?" cause, last good read, grey windows
+- 要看到："?" cause, last good read, grey windows. For yesterday use ? Sign-in expired · last ok yesterday / ? 登录过期 · 上次成功 昨天.
 - 操作：Click: Deck with the fix
 - 不能出现："!", running
-- 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
-- 出处：decision (Quota table, owner 2026-12-24); second line design v5
+- 放不下时：Card 240 pt; line 212 pt (197 with a badge). Keep the full cause and last successful read. If needed, move the time phrase as a unit to the next line before the fix.
+- 出处：decision (Quota table, owner 2026-12-24); second line design v5; #4195
 - 引擎场景：login_kept
 
 ## 38. card-failed-must-act-no-reading
@@ -454,11 +454,11 @@
 - 中文字样：? 登录过期 · 上次成功 12/18；重新登录 Gemini 后再读
 - 英文字样：? Sign-in expired · last ok 12/18; Sign in to Gemini again
 - 情形：Read before; nothing still valid; user must act
-- 要看到："?", cause, fix; no numbers
+- 要看到："?", cause, fix; no numbers. If the last successful read was yesterday, use the same time phrase as card-failed-must-act-kept.
 - 操作：Click: Deck with the fix
 - 不能出现：Bars, windows
-- 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
-- 出处：decision (Quota table, owner 2026-12-24); layout design v5
+- 放不下时：Card 240 pt; line 212 pt (197 with a badge). Keep the full cause and last successful read. If needed, move the time phrase as a unit to the next line before the fix.
+- 出处：decision (Quota table, owner 2026-12-24); layout design v5; #4195
 - 引擎场景：login_lost
 - 代码与设计不同处：#3779: last successful date needs an observation on the failed account. [differs: native]
 
@@ -493,9 +493,9 @@
 - 情形：Window exhausted, extra use billed
 - 要看到：Overage and return
 - 操作：none
-- 不能出现："用完"
+- 不能出现："用完", empty line before the divider
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
-- 出处：decision (Quota table, owner 2026-12-24)
+- 出处：decision (Quota table, owner 2026-12-24); #4195
 - 引擎场景：overage
 
 ## 42. card-prepaid
@@ -503,26 +503,26 @@
 - 中文字样：¥12.50 钱包余额；按量付费；没有重置
 - 英文字样：¥12.50 Wallet balance; Pay as you go; No reset
 - 情形：Prepaid wallet
-- 要看到：Balance; pay as you go; no reset
+- 要看到：Balance; pay as you go; no reset. For a kept balance replace the payment line with one reading time. Under an hour use read 25 min ago / 25 分钟前读到. From an hour on use Last read 18:35 / 上次读数 18:35, Last read yesterday / 上次读数 昨天 or Last read 12/18 / 上次读数 12/18. Without a valid time use Last known reading / 上次读数 alone.
 - 操作：Click: Deck on it
-- 不能出现：Bars, spend
+- 不能出现：Bars, spend, repeated age or a current balance claim for a kept value
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
-- 出处：decision (Quota table, owner 2026-12-24)
+- 出处：decision (Quota table, owner 2026-12-24); #4195
 - 引擎场景：wallet_only
-- 代码与设计不同处：#3779 (#3816): The wallet row lacks the wallet balance and no-reset wording. [differs: native]
+- 代码与设计不同处：#3779 (#3816): The wallet row lacks the wallet balance and no-reset wording. #4195: the kept balance repeats the time prefix. [differs: native]
 
 ## 43. card-monthly-only
 
 - 中文字样：月额度够用到下次重置；12天后恢复 · 12/28 10:00
 - 英文字样：Monthly lasts to its reset; resets in 12d · Dec 28 10:00
 - 情形：Only monthly quota
-- 要看到：Month headline and bar; no other rows
+- 要看到：Month headline and bar; no other rows. Without a forecast the headline is Monthly quota available / 月额度可用.
 - 操作：Click: Deck on it
 - 不能出现：5h and week rows
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
-- 出处：design v5
+- 出处：design v5; #4195
 - 引擎场景：monthly_only
-- 代码与设计不同处：#3779 (#3816): The monthly headline uses the shorter reset wording. [differs: native]
+- 代码与设计不同处：#3779 (#3816): The monthly headline uses the shorter reset wording. #4195: the fallback omits the month. [differs: native]
 
 ## 44. card-announced-reset
 
@@ -564,15 +564,16 @@
 
 ## 47. card-arrived-reset
 
-- 中文字样：官方额度重置；已公告 / 已确认；本账号 12月25日 12:00 起已重置；本机已读到新的每周周期
-- 英文字样：Official limit reset; Announced / Confirmed; Reset on this account since Dec 25 12:00; This Mac now reads the new weekly period
+- 中文字样：官方额度重置 已公告 / 官方额度重置 已确认；本账号 12月25日 12:00 起已重置；本机已读到新的每周周期
+- 英文字样：Official limit reset Announced / Official limit reset Confirmed; Reset on this account since Dec 25 12:00; This Mac now reads the new weekly period
 - 情形：The engine reports a direct reset on this account, with or without public confirmation. A later announcement has ended or there is none.
-- 要看到：Official limit reset, public status and arrival time. The second line appears only with a readable current weekly window.
+- 要看到：Emphasize the title and put the public status at its right. Give the account arrival time below. The new-period line appears only with a readable current weekly window.
 - 操作：none
-- 不能出现：News dot for this reset, countdown, awaiting confirmation
-- 放不下时：The title wraps with the English date and clock together.
-- 出处：#3494, #3752
+- 不能出现：News dot for this reset, countdown, awaiting confirmation, standalone status below the arrival
+- 放不下时：Keep the title and status on one line. Wrap the arrival line with the English date and clock together.
+- 出处：D519 §2, #3494, #3752, #4195
 - 引擎场景：arrived-announced,arrived-confirmed
+- 代码与设计不同处：#4195: the native card puts the public status below the arrival text.
 
 ## 48. card-long-names
 

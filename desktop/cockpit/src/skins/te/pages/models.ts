@@ -6,16 +6,38 @@ import { historySettingsOffer, historyNoticeHTML } from '../usage-data.js';
 import { pagesFor } from '../../../display/pages.js';
 import { modelMap } from '../models.js';
 import { comparisonOf } from '../../../display/model-facts.js';
-import { earlierMarks, entryLower, missingScore, undrawnLine } from '../models-entry.js';
+import { earlierMarks, entryLower, fitEntry, missingScore, undrawnLine } from '../models-entry.js';
 import type { ModelsPage } from '../page.js';
 import { pageHeading } from '../page.js';
+import type { TE } from '../state.js';
 import { escapeHTML as html } from '../tape.js';
+
+/** The chart's focus over a repaint of the upper half: a level at once, a model's point when the whole screen stands. */
+export function keepChartFocus(c: TE) {
+  const focused = document.activeElement instanceof SVGElement && c.top.contains(document.activeElement)
+    ? document.activeElement.dataset : undefined;
+  const focusedLevel = focused?.level;
+  const focusedChartModel = focused?.role === 'te-model-point' ? focused.modelId : undefined;
+  return {
+    restoreLevel() {
+      if (focusedLevel) {
+        c.top.querySelector<SVGElement>(`[data-level="${CSS.escape(focusedLevel)}"]`)?.focus({ preventScroll: true });
+      }
+    },
+    repainted: () => c.modelChartRepainted?.(focusedChartModel),
+  };
+}
+
+export function fitModelsLower(c: TE) {
+  if (c.screenPage === 3) fitEntry(c.lower);
+}
 
 export function createModelsPage(): ModelsPage {
   let wireframe = false;
   let unfolded = false;
   return {
     id: 'models',
+    unpaged: true,
     get wireframe() { return wireframe; },
     render(c, v) {
       const offer = historyConsentOffer(c, v.selected?.row.id);

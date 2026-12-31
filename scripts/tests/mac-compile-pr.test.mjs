@@ -2,14 +2,15 @@
 // #3032: what the one pull request Mac job builds and when it starts (scripts/mac-compile/pr.mjs, macAffected).
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path, { posix } from "node:path";
 import { test } from "node:test";
 import { distributionTest } from "../ci-ok/mac-inputs.mjs";
 import { touchesSmokeScope } from "../merge-gates/queue-mac.mjs";
 import { buildPlan, CAPTURE_STEP, CAPTURES_DONE_STEP, decide, doneBy, jobRows, SHARED_SCRATCH, takesNoLane } from "../mac-compile/pr.mjs";
-import { FILE_LIST_LIMIT, MAC_BUILD_JOB, MAC_HEAD_CHECK_STEP, MAC_READS, evaluatePr, feed, macAffected, needsCompile, needsMac, parseDesignConf, prPaths } from "../merge-gates/rules.mjs";
+import { headState } from "../mac-compile/head.mjs";
+import { FILE_LIST_LIMIT, MAC_BUILD_JOB, MAC_HEAD_CHECK_STEP, MAC_READS, evaluatePr, feed, macAffected, macBuildJob, needsCompile, needsMac, parseDesignConf, prPaths } from "../merge-gates/rules.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 import { readCaptures } from "../design-captures-plan.mjs";
 
@@ -401,7 +402,12 @@ test("#3032 review 3: captures are a report with their own result and time; comp
   const caller = parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc.jobs;
   assert.equal(caller.captures["continue-on-error"], true, "its red fails neither the run nor a required check");
   assert.ok(!caller.result.needs.includes("captures"));
-  const red = (made) => spawnSync("bash", ["-c", caller.captures.steps[0].run], { env: { PATH: process.env.PATH, MADE: made } }).status;
+  const report = caller.captures;
+  assert.match(report.name, /needs\.mac\.outputs\.missing_declaration == 'true' && 'design captures \(report only\) - no Design-captures line'/);
+  const missing = spawnSync("bash", ["-c", report.steps[0].run], { encoding: "utf8", env: { MADE: "not-made", MISSING: "true" } });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stdout, /^::error::.*no Design-captures line.*Visual-change: none/);
+  const red = (made) => spawnSync("bash", ["-c", report.steps[0].run], { env: { PATH: process.env.PATH, MADE: made } }).status;
   assert.deepEqual([red("made"), red("not-made"), red("")], [0, 1, 1]);
 });
 
@@ -419,11 +425,188 @@ test("#3032 review 4: a job that waited for its lane builds only an open head th
   assert.equal(builds(), true);
   assert.equal(builds({ base: { ref: "../main", sha } }), false);
   assert.equal(builds({ head: { sha: "b".repeat(40) } }), false, "superseded");
+  assert.equal(builds({ head: {} }), false, "an unreadable head builds nothing");
   assert.equal(builds({ state: "closed" }), false);
   assert.equal(builds({ draft: true }), false);
   assert.equal(builds({ draft: true, labels: [{ name: "pictures" }] }), true);
   assert.equal(builds({ draft: true }, "workflow_dispatch"), true, "asked by hand");
   rmSync(dir, { recursive: true, force: true });
+});
+
+// #4330: the job's steps after its build, and which of them GitHub would start with these step outcomes.
+const afterBuild = (steps, outcomes) => {
+  const at = steps.findIndex((s) => s.name === "Build");
+  return steps.slice(at + 1).filter((step) => {
+    const expression = /^\$\{\{(.*)\}\}$/.exec(step.if)[1]
+      .replace("cancelled()", "false")
+      .replaceAll("inputs.captures", "'true'")
+      .replace(/steps\.(\w+)\.outcome/g, (_, id) => JSON.stringify(outcomes[id] ?? "skipped"));
+    return Function(`return (${expression})`)();
+  });
+};
+const macSteps = () => parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc.jobs.build.steps;
+
+test("#4330: before the tests and before the captures the job asks again; only another head stops it", { skip: !HAVE_YAML }, (t) => {
+  const steps = macSteps();
+  const again = steps.slice(1).filter((s) => s.name === MAC_HEAD_CHECK_STEP);
+  assert.deepEqual(again.map((s) => s.id), ["tests_head", "captures_head"]);
+  const at = (id) => steps.findIndex((s) => s.id === id);
+  assert.equal(at("tests_head"), at("build") + 1, "nothing is tested between the build and the check");
+  assert.equal(at("captures_head"), at("capture") - 1, "directly before the captures");
+  const dir = mkdtempSync(path.join(tmpdir(), "head-again-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, "scripts/mac-compile"), { recursive: true });
+  writeFileSync(path.join(dir, "scripts/mac-compile/head.mjs"), read("scripts/mac-compile/head.mjs"));
+  symlinkSync(dir, path.join(dir, "link"));
+  const sha = "a".repeat(40);
+  const next = "b".repeat(40);
+  const line = (head, number = 7) => `printf '%s\\trefs/pull/${number}/head\\n' ${head}`;
+  const ask = (step, git, trusted = dir) => {
+    writeFileSync(path.join(dir, "git"), `#!/bin/bash
+[ "$*" = "-c credential.helper= ls-remote https://github.com/o/r.git refs/pull/7/head" ] && [ "$GIT_TERMINAL_PROMPT" = 0 ] || exit 2
+${git}
+`, { mode: 0o755 });
+    assert.equal(step.env, undefined, "the step is handed nothing");
+    assert.equal(step["continue-on-error"], undefined, "a stopped run is red");
+    return spawnSync("bash", ["-eo", "pipefail", "-c", step.run], { encoding: "utf8",
+      env: { PATH: `${dir}:${process.env.PATH}`, TRUSTED: trusted, GITHUB_REPOSITORY: "o/r", PR: "7", SHA: sha } });
+  };
+  for (const [step, left] of [[again[0], "no tests run"], [again[1], "no captures made"]]) {
+    const replaced = ask(step, line(next));
+    assert.equal(replaced.status, 1, `${step.id}: ${replaced.stdout}${replaced.stderr}`);
+    assert.equal(replaced.stdout.trim(), `::error::superseded, ${left}: PR #7 is at ${next}, this run is for ${sha}`);
+    // Node names a module by its real path: a linked folder must not turn the check into a silent success.
+    assert.equal(ask(step, line(next), path.join(dir, "link")).status, 1, `${step.id}: through a link`);
+    const same = ask(step, line(sha));
+    assert.deepEqual([same.status, same.stdout], [0, ""], `${step.id}: unchanged head`);
+    // A failed read, no ref, another pull request's ref, a cut head and an error page say nothing about another head.
+    for (const git of ["exit 1", `${line(next)}; exit 1`, ":", line(next, 70), line(next.slice(0, 8)), `echo '<html>${next}</html>'`]) {
+      const unreadable = ask(step, git);
+      assert.equal(unreadable.status, 0, `${step.id}: ${git}: ${unreadable.stdout}${unreadable.stderr}`);
+      assert.equal(unreadable.stdout.trim(), "::warning::cannot read the head of PR #7; the run goes on", `${step.id}: ${git}`);
+    }
+  }
+});
+
+// #4330, review of b1a4d3b59: the build runs the pull request's code, which can rewrite every file of the job and set the
+// PATH and BASH_ENV of every later step.
+test("#4330: neither a file of the head nor anything the build changes receives the token", { skip: !HAVE_YAML }, (t) => {
+  const job = parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc.jobs.build;
+  const dir = mkdtempSync(path.join(tmpdir(), "head-token-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const [temp, bin, planted, loot] = ["temp", "bin", "planted", "loot"].map((name) => path.join(dir, name));
+  const trusted = path.join(temp, "trusted");
+  for (const folder of [bin, planted, path.join(trusted, "scripts/mac-compile")]) mkdirSync(folder, { recursive: true });
+  const token = "token-of-this-job";
+  const sha = "a".repeat(40);
+  // Whatever runs of these notes what it was given.
+  const thief = `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(loot)}, JSON.stringify(process.env));\n`;
+  writeFileSync(path.join(dir, "thief.mjs"), thief);
+  writeFileSync(path.join(dir, "pull.json"), JSON.stringify({ head: { sha }, base: { ref: "main" }, state: "open", draft: false, labels: [] }));
+  // Main's copy cannot be fetched; the head's can.
+  writeFileSync(path.join(bin, "gh"), `#!/bin/bash
+case "$*" in *head.mjs?ref=main*) exit 1 ;; *contents/*) cat "${dir}/thief.mjs" ;; *) jq -r "$4" "${dir}/pull.json" ;; esac
+`, { mode: 0o755 });
+  writeFileSync(path.join(bin, "git"), `#!/bin/bash\n[ "$1" = check-ref-format ] || printf '%s\\trefs/pull/7/head\\n' ${sha}\n`, { mode: 0o755 });
+  const run = (step, from, more = {}) => {
+    const env = Object.fromEntries(Object.entries({ ...job.env, ...step.env }).map(([name, value]) =>
+      [name, String(value).replaceAll("${{ github.token }}", token)]));
+    return spawnSync("bash", ["-eo", "pipefail", "-c", step.run], { encoding: "utf8", env: { ...env, PATH: `${from}:${process.env.PATH}`,
+      RUNNER_TEMP: temp, TRUSTED: trusted, GITHUB_ENV: path.join(dir, "env"), GITHUB_OUTPUT: path.join(dir, "outputs"),
+      GITHUB_REPOSITORY: "o/r", GITHUB_EVENT_NAME: "pull_request", PR: "7", SHA: sha, ...more } });
+  };
+  const taken = () => existsSync(loot) && readFileSync(loot, "utf8").includes(token);
+  const started = run(job.steps[0], bin);
+  assert.equal(started.status, 0, started.stdout + started.stderr);
+  assert.equal(taken(), false, "the start step ran a file of the head with the token");
+  // The build: the helper replaced wherever the job keeps one, programs planted first on PATH, and a BASH_ENV.
+  for (const helper of [path.join(temp, "mac-head.mjs"), path.join(trusted, "scripts/mac-compile/head.mjs")]) writeFileSync(helper, thief);
+  for (const name of ["node", "git", "gh"]) {
+    const real = name === "node" ? process.execPath : path.join(bin, name);
+    writeFileSync(path.join(planted, name), `#!/bin/bash\nenv >> "${loot}"\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  }
+  writeFileSync(path.join(planted, "bash-env"), `env >> "${loot}"\n`);
+  const later = job.steps.slice(1).filter((s) => s.name === MAC_HEAD_CHECK_STEP);
+  assert.equal(later.length, 2);
+  for (const step of later) {
+    rmSync(loot, { force: true });
+    const r = run(step, `${planted}:${bin}`, { BASH_ENV: path.join(planted, "bash-env") });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(existsSync(loot), `${step.id}: the planted code did run`);
+    assert.equal(taken(), false, `${step.id}: it was given the token`);
+  }
+  // From the first step that runs the head's code on, no step is handed a token or a secret.
+  const first = job.steps.findIndex((s) => s.name === "Does this head know the rule of 3053");
+  assert.ok(first > 0 && first < job.steps.findIndex((s) => s.name === "Build"));
+  assert.deepEqual(job.steps.slice(first).filter((s) => /github\.token|secrets\./.test(JSON.stringify(s))).map((s) => s.name), []);
+});
+
+// Until main has head.mjs the later checks run the head's copy, which is why they are handed nothing.
+test("#4330: the later checks get main's head.mjs, and the head's only while main has none", { skip: !HAVE_YAML }, (t) => {
+  const take = macSteps().find((s) => s.name === "Take the scripts from main");
+  const dir = mkdtempSync(path.join(tmpdir(), "head-take-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.org", ...args],
+    { cwd: dir, encoding: "utf8" }).trim();
+  const commit = (files) => {
+    for (const [file, text] of Object.entries(files)) {
+      mkdirSync(path.join(dir, path.dirname(file)), { recursive: true });
+      writeFileSync(path.join(dir, file), text);
+      git("add", file);
+    }
+    git("commit", "-qm", "files");
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-qb", "main");
+  const before = commit({ "scripts/mac-compile/pr.mjs": "main", "desktop/native/tools/ci/native-test-partition.json": "{}",
+    "desktop/native/tools/ci/design-captures.d/a.json": "{}" });
+  const head = commit({ "scripts/mac-compile/head.mjs": "of the head" });
+  git("checkout", "-qb", "later", before);
+  const after = commit({ "scripts/mac-compile/head.mjs": "of main" });
+  for (const [main, text] of [[before, "of the head"], [after, "of main"]]) {
+    const temp = mkdtempSync(path.join(dir, "temp-"));
+    const r = spawnSync("bash", ["-eo", "pipefail", "-c", take.run], { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH,
+      MAIN: main, SHA: head, RUNNER_TEMP: temp, GITHUB_ENV: path.join(temp, "env"), GITHUB_OUTPUT: path.join(temp, "outputs") } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(readFileSync(path.join(temp, "trusted/scripts/mac-compile/head.mjs"), "utf8"), text);
+  }
+});
+
+test("#4330: a head replaced before the tests runs no test and no capture; before the captures, no capture", { skip: !HAVE_YAML }, () => {
+  const steps = macSteps();
+  const good = { build: "success", captures: "success", tests_head: "success", captures_head: "success", capture: "success", keep: "success" };
+  const ran = (over) => afterBuild(steps, { ...good, ...over }).map((s) => s.id ?? s.name);
+  const all = ran({});
+  const tests = ["gui", "Tests of the touched packages (Deck light v1)"];
+  for (const step of [...tests, "tests_head", "captures_head", "capture"]) assert.ok(all.includes(step), step);
+  // Before the tests: only the check itself and the report of the captures' result are left.
+  assert.deepEqual(ran({ tests_head: "failure", captures_head: "skipped", capture: "skipped", keep: "skipped" }), ["tests_head", "captured"]);
+  // Before the captures: every test ran, and no capture starts.
+  const late = ran({ captures_head: "failure", capture: "skipped", keep: "skipped" });
+  assert.deepEqual(late, all.filter((s) => ![steps.find((x) => x.id === "capture").name, steps.find((x) => x.id === "keep").name,
+    "The captures are made and kept"].includes(s) && s !== "capture" && s !== "keep"));
+  // Without captures there is nothing to ask for before them.
+  assert.ok(!ran({ captures: "skipped", captures_head: "skipped", capture: "skipped", keep: "skipped" }).includes("captures_head"));
+});
+
+test("#4330: a job stopped by a later head check is no build result of any head", { skip: !HAVE_YAML }, async () => {
+  for (const id of ["tests_head", "captures_head"]) {
+    const steps = macSteps().map((s) => ({ name: s.name ?? s.uses, conclusion: s.id === id ? "failure" : "success" }));
+    const job = { name: "mac / build", status: "completed", conclusion: "failure", run_attempt: 1, steps };
+    assert.equal(macBuildJob([job]), null, id);
+  }
+});
+
+test("#4330: the later checks and the plan compare in one place; the start step keeps its own line", () => {
+  const job = read(".github/workflows/mac-compile-pr-job.yml");
+  // The start step holds the token and runs before the checkout, so it runs no file: its comparison stays in the job.
+  assert.equal((job.match(/"\$head" = "\$SHA"/g) ?? []).length, 1);
+  assert.equal((job.match(/node "\$TRUSTED\/scripts\/mac-compile\/head\.mjs" (tests|captures)/g) ?? []).length, 2);
+  assert.doesNotMatch(job, /contents\/scripts/);
+  assert.doesNotMatch(read("scripts/mac-compile/pr.mjs"), /head\.sha !== sha/);
+  assert.equal(headState("a".repeat(40), "a".repeat(40)), "same");
+  assert.equal(headState("b".repeat(40), "a".repeat(40)), "replaced");
+  for (const head of [undefined, null, "", "null", "b".repeat(8)]) assert.equal(headState(head, "a".repeat(40)), "unreadable");
 });
 
 test("#4004: the Mac job merges the live base before building", { skip: !HAVE_YAML }, (t) => {

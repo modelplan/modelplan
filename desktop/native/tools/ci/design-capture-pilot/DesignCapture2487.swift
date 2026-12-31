@@ -88,6 +88,7 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture2487Deck() async throws { try await edgeCaptures("deck") }
     func testHostedDesignCapture4207Range() async throws { try await edgeCaptures("range") }
     func testHostedDesignCapture3857MonthStrip() async throws { try await edgeCaptures("month-strip") }
+    func testHostedDesignCapture4319ModelKeys() async throws { try await edgeCaptures("model-keys") }
     #if MODELPLAN_DATE_RESET_GLANCE
     func testHostedDesignCapture4196GlanceDateReset() throws {
         let capture = try XCTUnwrap(try HostedDesignCapture())
@@ -174,6 +175,10 @@ extension G1SettingsJourneys {
                     }
                 } else if area == "month-strip" {
                     for variant in ["30d-overage-paid", "30d-overage-off", "30d-hard-stop-then-paid", "30d-announced-monthly"] {
+                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                    }
+                } else if area == "model-keys" {
+                    for variant in ["keys-history", "keys-no-history-all", "keys-no-history-one"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
                 } else if area == "quota-status" {
@@ -559,10 +564,11 @@ extension G1SettingsJourneys {
                      "parse-kept": "parse_error", "parse-kept-no-updater": "parse_error",
                      "retired-kept": "unsupported_client", "option-rejected-kept": "option_rejected",
                      "unread-retired": "unsupported_client", "unread-retired-kept": "unsupported_client",
-                     "unread-keychain": "keychain_denied", "unread-network": "network"]
+                     "unread-keychain": "keychain_denied", "unread-network": "network",
+                     "unconfirmed": "key_save_unconfirmed"]
         var rows: [[String: Any]]
         if given != nil || codes[area] != nil {
-            let kept = area.contains("-kept") || codes[area] == "network"
+            let kept = area.contains("-kept") || ["network", "key_save_unconfirmed"].contains(codes[area] ?? "")
             let snapshot = try given ?? causeRows(XCTUnwrap(codes[area]), kept: kept)
             let encoded = try JSONEncoder().encode(snapshot.projection.rows)
             rows = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [[String: Any]])
@@ -706,14 +712,20 @@ extension G1SettingsJourneys {
         let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread", "deck-half-read": "alerts-half-read",
                      "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed",
                      "deck-light": "deck", "range": "deck",
-                     "unsubscribed-counts": "local-counts-unsubscribed"][area] ?? area
+                     "unsubscribed-counts": "local-counts-unsubscribed",
+                     "keys-no-history-all": "keys-no-history", "keys-no-history-one": "keys-no-history"][area] ?? area
         let quota = area.hasPrefix("kiro-") || area.hasPrefix("parse-") || area == "retired-kept" || area == "option-rejected-kept"
             || area.hasPrefix("mcp-") || area.hasPrefix("unread-")
+            || area == "unconfirmed"
         let review = area.hasPrefix("quota-all-") || area.hasPrefix("quota-payg-") || area.hasPrefix("rows-")
             || area == "no-usage-source" || area == "quota-counted-used" || area == "refill"
         var fixture: WireCockpitData
         if review { fixture = try reviewFixture(area, clock: clock) }
         else if quota { fixture = try quotaFixture(area, clock: clock, given: given) }
+        // These states carry no record of the shown range, which `edgeData` asks for.
+        else if first == "keys-no-history" {
+            fixture = try WireDecoder.decode(WireCockpitData.self, from: edgeOutput([first, clock]))
+        }
         else { fixture = try edgeData(dateReset ? "capture-" + first : first, clock: clock) }
         let rows = try WireRowsSnapshot(sequence: 1, projection: fixture.projection)
         let updater = ["kiro-format-update", "kiro-kept", "parse-kept"].contains(area) ? EdgeCaptureUpdater() : nil
@@ -758,7 +770,7 @@ extension G1SettingsJourneys {
         coordinator.updateAppearance(owner.appearance)
         if area == "range" {
             coordinator.rangeState = CockpitRangeState()
-        } else if area == "unsubscribed-counts" {
+        } else if area == "unsubscribed-counts" || area.hasPrefix("keys-") {
             coordinator.rangeState = CockpitRangeState()
             coordinator.rangeState?.select(.today)
         } else if dateReset {
@@ -921,6 +933,23 @@ extension G1SettingsJourneys {
                     """)
                 images.append(try await image("alerts-date-reset-today"))
             }
+        case "keys-history", "keys-no-history-all", "keys-no-history-one":
+            // #4078: the order of the model keys. The running model, Delta, ranks fourth in each state: "More" is lit.
+            let one = area == "keys-no-history-one"
+            if one { try await press("key-sub-2") }
+            let names = one ? "Bravo,Charlie,Alpha" : "Alpha,Bravo,Charlie"
+            let keys = "[...document.querySelectorAll('.te-models button')]"
+            let shown = "\(keys).slice(0, 3).map(key => key.textContent.trim().split(/\\s+/)[0]).join() === '\(names)' && "
+                + "\(keys)[3]?.getAttribute('aria-pressed') === 'true'"
+            for (index, page) in [(1, "usage"), (3, "models")] {
+                try await press("key-page-" + page)
+                try await waitDOM("document.querySelectorAll('.te-pages button')[\(index)]?.getAttribute('aria-pressed') === 'true' && \(shown)")
+                if page == "models" {
+                    // The chart's comparison starts from the lit model.
+                    try await waitDOM("!!document.querySelector('.te-lower')?.textContent.includes('Delta')")
+                }
+                images.append(try await image("\(area)-\(page)"))
+            }
         case "quota-counted-used":
             try await waitDOM("document.querySelectorAll('.te-quota-home-row .te-used-percent').length === 7")
             try await waitDOM("!!document.querySelector('.te-home-usage-value .te-used-percent') && !!document.querySelector('.te-warning') && !!document.querySelector('.te-reading.stale')")
@@ -1065,7 +1094,7 @@ extension G1SettingsJourneys {
                 """)
             images.append(try await image("deck-" + area))
         case "kiro-format-update", "kiro-format-no-updater", "unread-retired", "unread-retired-kept",
-             "unread-keychain", "unread-network":
+             "unread-keychain", "unread-network", "unconfirmed":
             try await press("key-sub-1")
             // The empty-state page also has a heading and a button, so Kiro waits for its own cause.
             let heading = area.hasPrefix("kiro-") ? "h2.te-update-cause" : "h2"
@@ -1530,8 +1559,8 @@ extension G1SettingsJourneys {
             images.append(try await image("deck-models-undrawn-more"))
             try await press("key-model-1")
             try await waitDOM(missingScore)
-            // The cockpit wire omits lineage and former scores. Supply the publication fixtures directly
-            // to the bundled Models page inside the live Deck.
+            // These scenes set the lineage and the earlier score on a publication fixture and give it
+            // directly to the bundled Models page inside the live Deck.
             let scoreScene = String(decoding: try edgeOutput(["models-score-scene"]), as: UTF8.self)
             @MainActor func renderScore(_ state: String, fixture: String = "models-pending", threeD: Bool = false) async throws {
                 let data = try JSONSerialization.jsonObject(with: edgeOutput([fixture, clock]))
@@ -1540,16 +1569,18 @@ extension G1SettingsJourneys {
                     "now": now.timeIntervalSince1970 * 1000, "threeD": threeD
                 ], in: nil, contentWorld: .page)
             }
-            for state in ["successor", "earlier-score"] {
-                try await renderScore(state)
-                if state == "successor" {
-                    try await waitDOM("document.querySelector('.te-lower button[data-act^=\"chart-model:\"]')?.textContent === 'Astra 6.3'")
-                    images.append(try await image("deck-models-successor"))
-                } else {
-                    try await waitDOM("!!document.querySelector('.te-earlier-scores [stroke-dasharray]') && document.querySelector('.te-lower').textContent.includes('2026-10-01')")
-                    images.append(try await image("deck-models-earlier-score"))
-                }
-            }
+            let noLevel = locale == "en-US" ? "Cost, speed, effort level and the former recommendation were not published." : "未公布成本、速度、档位和当时的推荐档。"
+            let newer = "document.querySelector('.te-lower button[data-act^=\"chart-model:\"]')?.textContent === 'Astra 6.3'"
+            let earlierScore = "!!document.querySelector('.te-earlier-scores [stroke-dasharray]') && document.querySelector('.te-lower').textContent.includes('2026-10-01')"
+            try await renderScore("successor")
+            try await waitDOM(newer)
+            images.append(try await image("deck-models-successor"))
+            try await renderScore("earlier-score")
+            try await waitDOM(earlierScore)
+            images.append(try await image("deck-models-earlier-score"))
+            try await renderScore("earlier-score-successor")
+            try await waitDOM("\(earlierScore) && \(newer) && document.querySelector('.te-lower').textContent.includes('\(noLevel)')")
+            images.append(try await image("deck-models-earlier-score-successor"))
             let overflow = """
                 ((row, total) => {
                   if (!row) return false;
@@ -1963,11 +1994,11 @@ extension G1SettingsJourneys {
         while let last = await difference() {
             if ContinuousClock.now >= end {
                 // One redraw request, only to name the cause: the capture fails either way.
-                let draws = mount.metal.drawCount
+                let draws = mount.metal.drawCount, owed = mount.metal.redraw.isOwed
                 mount.metal.needsDisplay = true
                 try await Task.sleep(for: .seconds(1))
                 let after = await difference() == nil ? "agree" : "still differ"
-                XCTFail("\(scenario): lamps not settled after \(seconds) s: \(last). Hull draws: \(draws); after one more redraw request: \(mount.metal.drawCount), lamps \(after)")
+                XCTFail("\(scenario): lamps not settled after \(seconds) s: \(last). Hull draws: \(draws), isOwed: \(owed); after one more redraw request: \(mount.metal.drawCount), lamps \(after)")
                 if allowUnsettled { return }
                 throw HostedDesignCapture.CaptureError.invalidImage
             }

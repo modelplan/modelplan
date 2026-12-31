@@ -87,3 +87,29 @@ for (const entry of cases) for (const [key, locale] of locales) {
     assert.match(open, /data-sub-action="key" data-sub-id="zai"/);
   });
 }
+
+for (const [key, locale] of locales) {
+  test(`a key save that was not confirmed: quota block and list (${locale})`, () => {
+    const code = 'key_save_unconfirmed', words = causeWords('zai', code), said = words.text[key];
+    const c = { appearance: { locale, teCanUpdate: false }, text: name => name, local: text => text[key] };
+    const block = unread(c, { account: undefined, row: { reason: { code, ...words } }, display: {}, windows: [], observed: NaN }, 0);
+    assert.ok(block.includes(said), block);
+    assert.match(block, /te-badge">\?/);
+    assert.match(block, /data-primary data-act="subscriptions"/);
+    assert.doesNotMatch(block, /data-act="retry"|Keychain|钥匙串/);
+
+    const sent = [], panel = subscriptionPanel(message => sent.push(JSON.parse(message)));
+    // The earlier key had been refused too: two keys to remove come first, and nothing offers to replace one.
+    const tool = { id: 'zai', tool: 'zai', name: 'ZCode', plan: '', last: '', location: '', attached: true, status: 'failed',
+      routes: ['local', 'key'], actions: ['key', 'paths'], reason: code, reasonLabel: said, reasonClass: 'user_must_act',
+      keyRefused: true, keyUnconfirmed: true };
+    assert.equal(validSubscriptions({ subscriptionTools: [tool] }), true);
+    assert.equal(validSubscriptions({ subscriptionTools: [{ ...tool, keyUnconfirmed: 'yes' }] }), false);
+    const { body } = panel.render({ subscriptionTools: [tool], subscriptionFocus: 'zai' }, locale);
+    const [remove, replace] = key === 'en' ? ['Remove saved keys…', 'Replace or remove key…'] : ['移除已存密钥…', '更换或移除密钥…'];
+    assert.ok(body.includes(said) && body.includes(remove), body);
+    assert.ok(!body.includes(replace), body);
+    panel.activate({ dataset: { subAction: 'key', subId: 'zai' } });
+    assert.deepEqual(sent, [{ action: 'manage', key: 'zai', value: 'key' }], 'the step opens the native key sheet at once');
+  });
+}

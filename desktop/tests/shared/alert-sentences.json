@@ -513,6 +513,10 @@
    "en": "Key no longer works",
    "zh": "密钥已失效"
   },
+  "key_save_unconfirmed": {
+   "en": "Key save not confirmed",
+   "zh": "密钥保存未确认"
+  },
   "keychain_unset": {
    "en": "Keychain access needed",
    "zh": "需要钥匙串权限"

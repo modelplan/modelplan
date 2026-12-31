@@ -22,7 +22,8 @@ the CI build; ad-hoc signing is not Developer ID signing or notarization.
 `check_cli_pin_consistency.py` guards the App/CLI pair. With `--force` it
 requires the native pin (`desktop/native/consent-cli-pin.json`, or `--pin`) to be
 a valid release at least `EngineRowsEntry.minimumAppServerVersion`, its
-`v<version>` tag to exist, and the commit's `cli/` tree to equal that tag. With
+`v<version>` tag to exist, and the commit's `cli/` files to match that tag
+except for `*_test.go` files and `testdata/` directories at any depth. With
 `--app` it inspects a packaged App: `Contents/Helpers/modelplan` must match its
 recorded hash in `Contents/Resources/modelplan.sha256` and Info.plist, any
 declared `ModelPlanHelperVersion`/source hashes must equal the pin, and the
@@ -54,7 +55,8 @@ not run green in the commit's train, and names each such route (#3147,
 surfaces (Deck, Glance, widget) each journey proved its figure, and fails, naming the route and the surface, where a
 required route lacks one; a step without that check proves none of them (#3422, `scripts/train/journey-surfaces.mjs`). Any other route without proof refuses nothing and is
 printed as unproven for the release notes. The milestone named like the version's
-pre-release part (`beta.6`) must exist, hold issues and have none open (#3057). Its
+pre-release part (`beta.6`) must exist, hold issues and have none open (#3057)
+before the `feed` job publishes; until then the run makes a private signed candidate only and names what is open (#4337). Its
 `build` job has no secrets and builds the ad-hoc package (with `updater` on, the
 Sparkle edition, D531). Only its `sign` job is bound to the `macos-release` environment
 (and only the `feed` job to `macos-update`) (owner as required
@@ -178,8 +180,10 @@ empty array under `set -u` aborts.
 
 Secret values are read from step environments only, never passed to child processes'
 environments, and redacted from tool output; `security` output is never shown. The
-workflow itself publishes nothing from these jobs: it uploads a 14-day CI artifact (the
-`feed` job also leaves a draft release; uploading to the update host stays manual).
+workflow itself publishes nothing from these jobs: the signed app goes only to a draft in the private
+repository (#4337), never into an artifact (the `feed` job also leaves a draft release here; uploading to the
+update host stays manual). `scripts/workflow-policy.mjs` (`signedFileProblems`) lists the only three artifacts this
+workflow may upload, none with a signed file, and pins each step that sends or fetches a signed file.
 
 ### Updater path (D531, build 11 onward)
 
@@ -193,7 +197,8 @@ and `desktop/native/update/sparkle-public-key.txt`, and sign Sparkle's
 `updateCandidate: true` and the feed.
 
 The `feed` job is the only job bound to the `macos-update` environment (owner
-approval, `main` only) and reads only the Sparkle key. It never sees a Developer ID or notary key,
+approval, `main` only) and reads only the Sparkle key and, in one step, the private repository's token
+(`OWNER_TEST_RELEASE_TOKEN`), with which it takes the signed candidate by its digest (#4337). It never sees a Developer ID or notary key,
 and the `sign` job never sees the update keys (`scripts/workflow-policy.mjs`).
 It runs `update_publish.py receipt` (the stapled archive of this version, build and
 feed only, renamed `ModelPlan-<version>-<build>-arm64.zip`), fetches Sparkle

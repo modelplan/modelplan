@@ -14,8 +14,7 @@
   ],
   "npmBuild": true,
   "outputs": [
-    "manifest.json",
-    "contact-sheet.html"
+    "manifest.json"
   ],
   "verifier": "desktop/native/tools/ci/design-capture-pilot/verify.py"
 }
