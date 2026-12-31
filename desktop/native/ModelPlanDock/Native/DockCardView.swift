@@ -948,9 +948,21 @@ import CryptoKit
                     _ = field(rowID + ".value", notice, x: left, baseline: y, width: 212, colour: style.muted)
                     continue
                 }
-                let parts = row.teResetArrived
-                    ? [("label", row.label), ("pill", row.pill), ("value", row.value), ("detail", row.detail)]
-                    : [("label", row.label), ("value", row.value), ("detail", row.detail), ("pill", row.pill)]
+                if row.teResetArrived {
+                    let statusWidth = width(row.pill, small)
+                    _ = field(rowID + ".label", row.label, x: left, baseline: y,
+                              width: right - left - statusWidth - 6, large: true, colour: style.ink)
+                    _ = field(rowID + ".pill", row.pill, x: right - statusWidth, baseline: y,
+                              width: statusWidth, colour: style.muted, align: .right)
+                    for (id, text) in [("value", row.value), ("detail", row.detail)] where !text.isEmpty {
+                        y += 18
+                        let line = field(rowID + "." + id, text, x: left, baseline: y,
+                                         width: right - left, colour: style.muted, wraps: true)
+                        y += line.lastLineOffset
+                    }
+                    continue
+                }
+                let parts = [("label", row.label), ("value", row.value), ("detail", row.detail), ("pill", row.pill)]
                 let present = parts.filter { !$0.1.isEmpty }
                 for (index, part) in present.enumerated() {
                     if index > 0 { y += 18 }

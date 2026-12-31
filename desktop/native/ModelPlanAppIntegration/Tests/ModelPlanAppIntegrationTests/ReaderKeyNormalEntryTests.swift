@@ -252,6 +252,16 @@ private actor KeyEngine: EngineClient {
         XCTAssertFalse(status.inKeychain)
         XCTAssertEqual(manager.snapshot()["savesInKeychain"] as? Bool, true)
         XCTAssertEqual(try zcodeRow(manager)["savedInKeychain"] as? Bool, false)
+        // The row names where this key is, not where the next one would go.
+        await manager.editor.reload()
+        let page = try SubscriptionPage(manager, entry: entry)
+        defer { page.close() }
+        page.preview.reveal("zai")
+        let words = try page.words("zai")
+        let file = ["The API key is kept in a restricted local file and used only for quota", "密钥存于本机受限文件，只用来问额度"]
+        let keychain = ["The API key is kept in the macOS Keychain and used only for quota", "密钥存在 macOS 钥匙串，只用来问额度"]
+        XCTAssertTrue(words.contains(where: file.contains), "\(words)")
+        XCTAssertFalse(words.contains(where: keychain.contains), "\(words)")
     }
 
     func testTESubscriptionsOffersSecureKeyEntryWithLocalHistoryAlreadyReading() async throws {
@@ -498,7 +508,7 @@ private actor KeyEngine: EngineClient {
         let bundle = directory.appendingPathComponent("ModelPlan.app")
         try FileManager.default.createDirectory(at: bundle.appendingPathComponent("Contents"), withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        // A TE build: only there does the Subscriptions window exist.
+        // A TE build: only there does Settings offer Hide.
         try PropertyListSerialization.data(fromPropertyList: [CommunityConsentBundleIdentity.ownerTestKey: true], format: .xml, options: 0)
             .write(to: bundle.appendingPathComponent("Contents/Info.plist"))
         let store = try SettingsStore(url: directory.appendingPathComponent("preferences.json"))
