@@ -15,7 +15,7 @@ import { declares } from "../design-captures-plan.mjs";
 import { distributionTest } from "../ci-ok/mac-inputs.mjs";
 import { bindGroup, bindPr, VISUAL_WORKFLOW, parseVisualChange, pictureChanged, reportOnlyVisual, skinSplit, visualAccepted, visualState } from "./visual.mjs";
 import resultNames from "../ci-ok/results.json" with { type: "json" };
-import { HOSTED_RETRY_WORKFLOWS, HOSTED_WAIT, hostedRetryStop } from "./hosted-retry.mjs";
+import { HOSTED_RETRY_WORKFLOWS, HOSTED_WAIT, hostedRetryFailure } from "./hosted-retry.mjs";
 import referenceMap from "./reference-map.json" with { type: "json" };
 import reviewRouting from "./review-routing.json" with { type: "json" };
 import { PORT_CITATION_LIMIT, symbolsDeclared } from "./port-refs.mjs";
@@ -855,8 +855,7 @@ const fallbackCounts = (fb, x) => !!fb && fb.until != null && fb.now < fb.until 
 // explicit lift) clears an ISSUES. GLM-only sequences keep "latest wins".
 
 // Only the configured trusted account's issue comments can supply design evidence.
-export function designVerdict(items, head) {
-  let pass = false;
+export function* designReviews(items) {
   for (const x of items) {
     if (x.kind !== "comment" || !isTrusted(x.user)) continue;
     const body = lines(x.body);
@@ -865,10 +864,16 @@ export function designVerdict(items, head) {
     const markers = body.filter((line) => line.trimStart().startsWith("DESIGN:"));
     const evidence = body.filter((line) => line.trimStart().startsWith("EVIDENCE:"));
     const verdict = markers.length === 1 && /^DESIGN: (pass|fail) @ ([0-9a-f]{40})$/.exec(markers[0]);
-    // A verdict that clearly names another head says nothing about this one, however it is filled in.
-    if (verdict && verdict[2] !== head) continue;
-    if (!verdict || evidence.length !== 1 || !/^EVIDENCE: \S.*$/.test(evidence[0])) return "ambiguous";
-    if (verdict[1] === "fail") return "fail";
+    const valid = verdict && evidence.length === 1 && /^EVIDENCE: \S.*$/.test(evidence[0]);
+    yield { head: verdict?.[2], decision: valid ? verdict[1] : "ambiguous", body, at: x.at };
+  }
+}
+
+export function designVerdict(items, head) {
+  let pass = false;
+  for (const review of designReviews(items)) {
+    if (review.head && review.head !== head) continue;
+    if (review.decision !== "pass") return review.decision;
     pass = true;
   }
   return pass ? "pass" : "missing";
@@ -1406,7 +1411,7 @@ export function queueRunScope(repo) {
 export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], scope, hosted = false, train = false, sharedScope = null, now = Date.now() } = {}) {
   const latest = latestRuns(runs, scope);
   const failed = [], waiting = [], aside = [];
-  let hostedWait = false;
+  let hostedWait = false, confirmAttempts = false;
   for (const r of latest) {
     if (train && required.includes(r.path) && r.status === "completed" && ["skipped", "neutral"].includes(r.conclusion)) {
       failed.push(`${r.name} ${r.conclusion} (a required queue run that ran no job)`);
@@ -1418,9 +1423,11 @@ export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], sco
     }
     const v = train ? runWithoutTrainLegs(r, sharedScope) : hosted ? runWithoutHostedLegs(r) : null;
     if (r.hostedCapacityOnly && (!v || v.failed.length)) {
-      const stop = hostedRetryStop(r, now);
-      if (stop) failed.push(`hosted Mac infrastructure: ${r.name} had no runner (${stop})`);
-      else {
+      const stop = hostedRetryFailure(r, now);
+      if (stop) {
+        failed.push(`hosted Mac infrastructure: ${r.name} had no runner (${stop.why})`);
+        confirmAttempts ||= stop.confirmAttempts;
+      } else {
         hostedWait = true;
         waiting.push(r.name);
       }
@@ -1442,7 +1449,7 @@ export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], sco
     else if (s.state !== "success") failed.push(`${s.context} ${s.state}`);
   }
   const info = hostedInfo(aside);
-  if (failed.length) return { state: FAILURE, why: `failed: ${failed.join(", ")}`, info };
+  if (failed.length) return { state: FAILURE, why: `failed: ${failed.join(", ")}`, info, ...(confirmAttempts && { confirmAttempts }) };
   const missing = required.filter((p) => !latest.some((r) => r.path === p));
   if (missing.length) return { state: PENDING, why: `waiting for ${missing.join(", ")} to start`, info };
   if (hostedWait) return { state: PENDING, why: `${HOSTED_WAIT}: ${waiting.join(", ")}`, info, checksInProgress: true };
@@ -2275,7 +2282,8 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
     ...members.map((m, i) => ({ name: `group member #${m.pr}`, ...memberState(m, i) })),
   ];
   const ci = legs.find((l) => l.state === FAILURE) ?? legs.find((l) => l.state !== SUCCESS);
-  if (ci?.state === FAILURE) return { state: FAILURE, why: `${ci.name} ${ci.why}` };
+  if (ci?.state === FAILURE) return { state: FAILURE, why: `${ci.name} ${ci.why}`,
+    ...(ci.confirmAttempts && { confirmAttempts: true }) };
   if (ci) return pendingPr ?? { state: PENDING, why: `${ci.name} ${ci.why}` };
   // D489: the group commit's visual diff against the queue base may change only the areas its PRs declare (union), unless
   // one of them carries a trusted VISUAL-ACCEPT at its head.

@@ -110,7 +110,10 @@ func decodeCopilotEvent(data []byte, state *historyDecodeState, session string) 
 		Type string          `json:"type"`
 		At   json.RawMessage `json:"timestamp"`
 		Data struct {
-			Usage *struct {
+			// The CLI leaves usage.apiCallId out when it equals
+			// usage.accounting.usageId (session-events schema, 1.0.129).
+			FromUsageID bool `json:"apiCallIdFromUsageId"`
+			Usage       *struct {
 				copilotTokens
 				Model      string `json:"model"`
 				Service    string `json:"serviceRequestId"`
@@ -118,6 +121,7 @@ func decodeCopilotEvent(data []byte, state *historyDecodeState, session string) 
 				Accounting struct {
 					Session  string `json:"sourceSessionId"`
 					Sequence int64  `json:"sequence"`
+					ID       string `json:"usageId"`
 				} `json:"accounting"`
 				Billing struct {
 					Credits *int64 `json:"totalNanoAiu"`
@@ -151,9 +155,13 @@ func decodeCopilotEvent(data []byte, state *historyDecodeState, session string) 
 		if source == "" || len(source) > 256 || seq <= 0 {
 			source, seq = session, 0
 		}
+		response := u.Response
+		if response == "" && event.Data.FromUsageID {
+			response = u.Accounting.ID
+		}
 		one := int64(1)
 		return []historyDatum{{ID: event.ID, At: at, Model: copilotModel(u.Model), Counts: u.counts(),
-			Copilot: &copilotRecord{Kind: "receipt", At: at, Session: source, Sequence: seq, Service: u.Service, Response: u.Response, Credits: copilotNonnegative(u.Billing.Credits), Calls: &one}}}, nil
+			Copilot: &copilotRecord{Kind: "receipt", At: at, Session: source, Sequence: seq, Service: u.Service, Response: response, Credits: copilotNonnegative(u.Billing.Credits), Calls: &one}}}, nil
 	case "session.shutdown", "session.usage_checkpoint":
 		kind := "checkpoint"
 		if event.Type == "session.shutdown" {
