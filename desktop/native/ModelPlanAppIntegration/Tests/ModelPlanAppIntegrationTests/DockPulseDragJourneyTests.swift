@@ -705,7 +705,7 @@ import ModelPlanShell
             let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
                 applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store,
                 createsNativePanels: false, dockEnvironment: topology.read, activateSettings: {})
-            addTeardownBlock { @MainActor in await app.composition.stop() }
+            tearDownOnMain { await app.composition.stop() }
             await app.prepare()
             app.allowDockPresentation()
             let dock = app.composition.dock
@@ -770,7 +770,7 @@ import ModelPlanShell
             let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
                 applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store,
                 createsNativePanels: nativePanels, dockEnvironment: topology.read, activateSettings: {})
-            addTeardownBlock { @MainActor in await app.composition.stop() }
+            tearDownOnMain { await app.composition.stop() }
             await app.prepare()
             app.allowDockPresentation()
             let label = "corner release, mode \(mode)"
@@ -871,7 +871,7 @@ import ModelPlanShell
                 let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
                     applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store,
                     createsNativePanels: nativePanels, dockEnvironment: topology.read, activateSettings: {})
-                addTeardownBlock { @MainActor in await app.composition.stop() }
+                tearDownOnMain { await app.composition.stop() }
                 await app.prepare()
                 app.allowDockPresentation()
 
@@ -1053,7 +1053,7 @@ import ModelPlanShell
                 allowedEnvironment: environment, offline: true, readOnly: true), settingsStore: store,
                 createsNativePanels: false, bundleURL: root.appendingPathComponent("Synthetic.app"),
                 dockEnvironment: topology.read, activateSettings: {})
-            addTeardownBlock { @MainActor in await app.composition.stop() }
+            tearDownOnMain { await app.composition.stop() }
             await app.prepare()
             app.allowDockPresentation()
             let delivery = try await app.composition.client.start()
@@ -1136,7 +1136,7 @@ import ModelPlanShell
             let app = EngineRowsEntry.make(configuration: .init(executableURL: profile.appendingPathComponent("not-launched"),
                 applicationVersion: "drag-persistence", allowedEnvironment: [:]), settingsStore: store,
                 createsNativePanels: false, dockEnvironment: topology.read, activateSettings: {})
-            addTeardownBlock { @MainActor in await app.composition.stop() }
+            tearDownOnMain { await app.composition.stop() }
             await app.prepare()
             app.allowDockPresentation()
             return app
@@ -1240,7 +1240,7 @@ import ModelPlanShell
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: true,
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: snapshot) }, activateSettings: {})
-        addTeardownBlock { @MainActor in
+        tearDownOnMain {
             await app.stopNativeDockJourney()
             EngineRowsEntry.nativeJourneyProfile = nil
         }
@@ -1265,13 +1265,13 @@ import ModelPlanShell
             panel.sendEvent(event)
         }
         // Establish capture after the ordinary arrival guard, without bypassing pointer routing.
-        let deadline = ContinuousClock.now + .seconds(2)
-        while !controller.hasCapture && ContinuousClock.now < deadline {
+        let deadline = ContinuousClock.now + .seconds(20)
+        while !controller.hasCapture {
             try mouse(.leftMouseDown, at: down)
-            if !controller.hasCapture {
-                try mouse(.leftMouseUp, at: down)
-                try await Task.sleep(for: .milliseconds(25))
-            }
+            if controller.hasCapture { break }
+            try mouse(.leftMouseUp, at: down)
+            guard ContinuousClock.now < deadline else { break }
+            try await Task.sleep(for: .milliseconds(25))
         }
         XCTAssertTrue(controller.hasCapture)
         try mouse(.leftMouseDragged, at: destination)

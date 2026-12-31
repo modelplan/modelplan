@@ -3217,6 +3217,30 @@ sys.stdout.buffer.write(buf.getvalue())
   assert.equal(fail.fault, true);
   assert.equal(fail.wouldSave, false);
   assert.equal(fail.wouldPassFailure, true);
+  const fault = comment(`Design-conformance review\nDESIGN: fail @ ${head}\nEVIDENCE: fault wrong state`);
+  const pages = gh.pages;
+  gh.pages = async path => {
+    const list = await pages(path);
+    list.items[0].expired = true;
+    return list;
+  };
+  const expired = await report(fault);
+  gh.pages = pages;
+  const download = gh.downloadArtifact;
+  gh.downloadArtifact = async () => { throw new Error("unreadable archive"); };
+  const unreadable = await report(fault);
+  gh.downloadArtifact = download;
+  const start = Date.parse("2027-01-01T00:00:00Z");
+  const record = (look, offset) => ({ pr: 7, head, at: new Date(start + offset).toISOString(), ...look });
+  for (const missing of [expired, unreadable]) {
+    assert.equal(missing.decision, "fail");
+    assert.equal(missing.fault, true);
+    assert.equal(missing.wouldSave, false);
+    assert.deepEqual(summarizePictures([record(missing, 1)], start).confirmedFaults, [`7@${head}`]);
+    const summary = summarizePictures([record(await report(), 0), record(missing, 1)], start);
+    assert.deepEqual(summary.wouldPassFailure, [`7@${head}`]);
+    assert.deepEqual(summary.confirmedFaults, [`7@${head}`]);
+  }
   current = zip();
   assert.deepEqual((await report()).lookAgain, [designPicture]);
   current = zip(designPicture, "extra/added.png");
@@ -9323,14 +9347,35 @@ test("#3594 and #3973: any block holds the head and only a final bare merge can 
 });
 
 test("release notes refusal is opt-in, recovers on a corrected body and yields to independent review", () => {
+  const none = "Release notes: no visible change";
+  const marker = `REVIEWED-NOTES: ${R.releaseNotesKey(pr({ body: none }), "on")}`;
   const check = (body, notesMode, extra = []) => evalPr({
-    p: pr({ body }), notesMode, comments: [comment(v("merge", H, "macrev2")), ...extra],
+    p: pr({ body }), notesMode, comments: [comment(`${marker}\n${v("merge", H, "macrev2")}`), ...extra],
   });
   for (const mode of [undefined, "", "off", "true", "ON"]) assert.equal(check("", mode).state, R.SUCCESS);
   assert.match(check("", "on").why, /Release notes declaration/);
-  const none = "Release notes: no visible change";
   assert.equal(check(none, "on").state, R.SUCCESS);
   const block = comment(`Independent review of ${H}\n\nThe new menu is visible.\n\nVERDICT: block at ${H}`);
   assert.match(check(none, "on", [block]).why, /independent review says block/);
-  assert.equal(check("Release notes (en): The menu now shows usage.\nRelease notes (zh): 菜单现在显示用量。", "on").state, R.SUCCESS);
+  assert.equal(check("Release notes (en): The menu now shows usage.\nRelease notes (zh): 菜单现在显示用量。", "on").state, R.PENDING);
+});
+
+test("#4497: a same-head review follows the normalized statement through edits and restoration", () => {
+  const en = "Release notes (en): The menu now shows usage.";
+  const zh = "Release notes (zh): 菜单现在显示用量。";
+  const approved = `${en}\n${zh}`;
+  const edited = "Release notes: no visible change";
+  const merge = v("merge", H, "macrev2");
+  const review = body => comment(`REVIEWED-NOTES: ${R.releaseNotesKey(pr({ body }), "on")}\n${merge}`);
+  const check = (body, comments = [review(approved)]) => evalPr({ p: pr({ body }), comments, notesMode: "on" });
+  assert.equal(check(approved).state, R.SUCCESS);
+  assert.equal(check(edited).state, R.PENDING);
+  assert.equal(check(approved).state, R.SUCCESS);
+  assert.equal(check(`Other text\n${zh}  \r\n${en}\r\n`).state, R.SUCCESS);
+  assert.equal(check(approved.replace("用量", "日期")).state, R.PENDING);
+  assert.equal(check(approved, [comment(merge)]).state, R.PENDING);
+  assert.equal(check(approved, [review(approved), comment(merge)]).state, R.SUCCESS);
+  assert.equal(check(edited, [review(approved), comment(merge)]).state, R.PENDING);
+  assert.equal(check(edited, [review(approved), review(edited)]).state, R.SUCCESS);
+  assert.equal(check(edited, [review(edited), comment(v("block", H, "macrev2"))]).state, R.FAILURE);
 });

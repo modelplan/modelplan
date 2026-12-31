@@ -46,7 +46,7 @@ import ModelPlanSettings
             settingsStore: store, createsNativePanels: false, cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment,
             makeConsole: { [weak self] _ in let surface = IgnitionConsole(); self?.console = surface; return surface }, activateSettings: {})
         await app.prepare(); app.allowDockPresentation()
-        addTeardownBlock { @MainActor [weak self] in self?.rocket?.close(); app.composition.dock.close() }
+        tearDownOnMain { [weak self] in self?.rocket?.close(); app.composition.dock.close() }
         return app
     }
     /// The Rocket ignition button's own action, as a click on it sends it.

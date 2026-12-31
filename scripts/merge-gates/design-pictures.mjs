@@ -134,28 +134,41 @@ export async function capturePictures(gh, pr, head, build, request, base) {
   return { ...request, pictures, incomplete };
 }
 
-export async function designPictureReport({ gh, cwd, pr, files, items, macBuild, macBase }) {
+export async function designPictureReport({ gh, cwd, pr, files, items, macBuild, macBase, onUnreadable }) {
   const head = pr.head.sha;
   const review = pictureReview(items, head);
-  if (!review || !macBuild?.job || !macBase) return null;
-  const result = { from: review.head, decision: designVerdict(items, head) };
-  const unavailable = { ...result, wouldSave: false, lookAgain: ["all"] };
-  if (!git.ensure(cwd, review.head) || !git.isAncestor(cwd, review.head, head)) return unavailable;
+  if (!review) return null;
+  const decision = designVerdict(items, head);
+  const fault = [...designReviews(items)].some(r =>
+    r.head === head && r.decision === "fail" && r.body.some(line => /^EVIDENCE: fault \S/.test(line)));
+  const result = { from: review.head, decision, fault };
+  const unavailable = { ...result, unavailable: true, wouldSave: false, lookAgain: ["all"] };
+  if (!macBuild?.job || !macBase) return unavailable;
+  try {
+    const comparison = await compareArchives({ gh, cwd, pr, files, macBuild, macBase, review });
+    if (!comparison) return unavailable;
+    const wouldPassFailure = comparison.wouldSave && decision === "fail";
+    return { ...result, ...comparison, wouldSave: comparison.wouldSave && !wouldPassFailure, wouldPassFailure };
+  } catch {
+    onUnreadable?.();
+    return unavailable;
+  }
+}
+
+async function compareArchives({ gh, cwd, pr, files, macBuild, macBase, review }) {
+  const head = pr.head.sha;
+  if (!git.ensure(cwd, review.head) || !git.isAncestor(cwd, review.head, head)) return null;
   const current = requestAt(cwd, head, pr.body, files, review);
   const after = await capturePictures(gh, pr, head, macBuild, current, macBase);
-  if (!after) return unavailable;
+  if (!after) return null;
   const run = await gh.get(`/actions/runs/${review.run}`);
   if (run.id !== review.run || !macPrRunsOf([run], { number: pr.number, head: review.head, repo: pr.head.repo.full_name }).length)
-    return unavailable;
+    return null;
   const job = macBuildJob(await gh.runJobs(run));
   const previous = requestAt(cwd, review.head, pr.body, [], review);
   const before = await capturePictures(gh, pr, review.head, { run, job }, previous);
-  if (!before || before.incomplete.length) return unavailable;
-  const comparison = comparePictures(review, before, after);
-  const wouldPassFailure = comparison.wouldSave && result.decision === "fail";
-  const fault = wouldPassFailure && [...designReviews(items)].some(r =>
-    r.head === head && r.decision === "fail" && r.body.some(line => /^EVIDENCE: fault \S/.test(line)));
-  return { ...result, ...comparison, wouldSave: comparison.wouldSave && !wouldPassFailure, wouldPassFailure, fault };
+  if (!before || before.incomplete.length) return null;
+  return comparePictures(review, before, after);
 }
 
 // One look per PR head. An observed failure wins even if the same head
@@ -168,9 +181,17 @@ export function summarizePictures(records, start) {
     if (!(time >= start && time < end)) continue;
     const key = `${record.pr}@${record.head}`;
     const previous = heads.get(key);
-    if (previous?.fault || (previous?.decision === "fail" && !record.fault)) continue;
-    if (previous && time < Date.parse(previous.at) && record.decision !== "fail") continue;
-    heads.set(key, record);
+    const failed = previous?.decision === "fail" || record.decision === "fail";
+    const fault = previous?.fault || record.fault;
+    const latest = previous && time < Date.parse(previous.at) ? previous : record;
+    // An expired archive cannot erase a comparison made while it was readable.
+    const comparison = previous && (record.unavailable || (!previous.unavailable && latest === previous)) ? previous : record;
+    const matched = comparison?.wouldSave || comparison?.wouldPassFailure;
+    heads.set(key, {
+      ...latest, fault, decision: failed ? "fail" : latest.decision,
+      unavailable: comparison.unavailable,
+      wouldSave: matched && !failed, wouldPassFailure: matched && failed,
+    });
   }
   const looks = [...heads.values()];
   return {
@@ -178,6 +199,7 @@ export function summarizePictures(records, start) {
     confirmed: looks.filter(r => r.wouldSave && r.decision === "pass").length,
     awaitingReview: looks.filter(r => r.wouldSave && r.decision === "missing").length,
     wouldPassFailure: looks.filter(r => r.wouldPassFailure).map(r => `${r.pr}@${r.head}`),
-    confirmedFaults: looks.filter(r => r.fault).map(r => `${r.pr}@${r.head}`),
+    // Count a fault conservatively until a readable comparison rules out reuse.
+    confirmedFaults: looks.filter(r => r.fault && (r.wouldPassFailure || r.unavailable)).map(r => `${r.pr}@${r.head}`),
   };
 }

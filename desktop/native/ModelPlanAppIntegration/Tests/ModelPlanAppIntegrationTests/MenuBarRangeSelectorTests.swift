@@ -83,7 +83,7 @@ import ModelPlanWire
         // Quit and relaunch on the same profile: restored before the first menu.
         app.removeStatusItem(); await app.composition.stop(); app.composition.dock.close()
         let again = try launch(root)
-        addTeardownBlock { @MainActor in again.removeStatusItem(); await again.composition.stop(); again.composition.dock.close() }
+        tearDownOnMain { again.removeStatusItem(); await again.composition.stop(); again.composition.dock.close() }
         XCTAssertEqual(again.cockpitRange.value, .thirtyDays, "CKP-SHELL-50: the range outlives a restart")
         await again.prepare(); again.installStatusItem(); again.renderMenu()
         XCTAssertEqual(try XCTUnwrap(again.statusMenuForTesting).items.map(\.title), titles)
