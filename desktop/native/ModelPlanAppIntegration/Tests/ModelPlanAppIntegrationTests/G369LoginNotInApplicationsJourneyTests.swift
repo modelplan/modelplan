@@ -31,9 +31,9 @@ import ModelPlanShell
     private func flatten(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(flatten) }
     private func loginRow(_ app: EngineDockMenuApplication) async throws -> SettingsNativeRow {
         let before = Set(NSApplication.shared.windows.map(ObjectIdentifier.init))
+        addTeardownBlock { @MainActor in app.settingsHost.suspend() }
         await app.settingsHost.present(paneID: "general", origin: .userInitiated)
         let window = try XCTUnwrap(NSApplication.shared.windows.first { !before.contains(ObjectIdentifier($0)) && $0.isVisible })
-        addTeardownBlock { @MainActor in window.close() }
         let root = try XCTUnwrap(window.contentView)
         return try XCTUnwrap(flatten(root).compactMap { $0 as? SettingsNativeRow }.first { $0.key == .login }, "open-at-login row missing")
     }
