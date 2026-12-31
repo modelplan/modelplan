@@ -39,6 +39,7 @@ type ProviderDescriptor struct {
 	ConsentScopes      []string              `json:"consentScopes"`
 	RouteIDs           []string              `json:"routeIds"`
 	Capabilities       map[string]Capability `json:"capabilities"`
+	KeyVariable        string                `json:"keyVariable,omitempty"` // where the reader takes a key from by default (#4290)
 }
 
 type Scope struct {

@@ -77,6 +77,23 @@ func publishedCockpitModel(m digest.Model) (wire.CockpitPublicationModel, bool) 
 		}
 		out.Efforts = append(out.Efforts, effort)
 	}
+	// The line and the earlier score are optional: a value outside its bound is left out, never the model.
+	if m.LineageID != "" && validText(m.LineageID, 128, true) {
+		id := m.LineageID
+		out.LineageID = &id
+	}
+	if m.LineageStatus != "" {
+		status := m.LineageStatus
+		out.LineageStatus = &status
+	}
+	if m.DefaultSelected != nil {
+		selected := *m.DefaultSelected
+		out.DefaultSelected = &selected
+	}
+	if e := m.EarlierScore; e != nil && validText(e.Version, 64, true) && (e.Effort == nil || validText(*e.Effort, 64, true)) &&
+		!math.IsNaN(e.Ability) && !math.IsInf(e.Ability, 0) {
+		out.EarlierScore = &wire.CockpitEarlierScore{Version: e.Version, AsOf: e.AsOf, Ability: e.Ability, Effort: e.Effort}
+	}
 	return out, true
 }
 

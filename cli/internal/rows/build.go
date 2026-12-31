@@ -310,7 +310,7 @@ func buildCandidate(in Input, c *candidate) Row {
 	applyOutcome(&row, in, c, outcome)
 	if f.Latest == AttemptResultFailed {
 		exit := kiroExitFor(c.id, c.sources, outcome.Code, f.Failure)
-		row.Reason = attemptReason(c.id, outcome, f.Failure, exit)
+		row.Reason = attemptReason(c.id, outcome, f.Failure, exit, usesAPIKey(c.id, c.sources))
 		if exit != nil {
 			row.NextStep.Text = exit.nextStep()
 		}
@@ -359,7 +359,7 @@ func buildCandidate(in Input, c *candidate) Row {
 		}
 		latchInput := in
 		latchInput.Now = *row.ExpiresAt
-		row.StateAfterExpiry = &ExpiryState{State: latch.State, Reason: reasonForTool(c.id, latch), NextStep: nextStep(latchInput, c, latch)}
+		row.StateAfterExpiry = &ExpiryState{State: latch.State, Reason: reasonForTool(c.id, latch, usesAPIKey(c.id, c.sources)), NextStep: nextStep(latchInput, c, latch)}
 	}
 	if row.Kind == KindTool && freeGrok(row) {
 		// D322: a free Grok Build subscription ($0, no usage percentage) has no ring and no cockpit column
@@ -497,7 +497,7 @@ func earlier(a, b *time.Time) *time.Time {
 }
 func applyOutcome(row *Row, in Input, c *candidate, outcome Outcome) {
 	row.State = outcome.State
-	row.Reason = reasonForTool(c.id, outcome)
+	row.Reason = reasonForTool(c.id, outcome, usesAPIKey(c.id, c.sources))
 	row.NextStep = nextStep(in, c, outcome)
 	if outcome.Code == CodeNotSignedIn && row.NextStep != nil {
 		// One sentence pair across first run, Settings and the rows (G3-38): the Chinese line
@@ -548,7 +548,7 @@ func nextStep(in Input, c *candidate, outcome Outcome) *NextStep {
 	}
 	step := &NextStep{Action: outcome.Action, Text: actionTexts[outcome.Action]}
 	if c != nil {
-		step.Text = causeStep(c.id, outcome.Code)
+		step.Text = causeStep(c.id, outcome.Code, usesAPIKey(c.id, c.sources))
 		step.Action = stepAction(c.id, outcome)
 		step.Hint = toolHint(c.id, outcome.Code)
 	}

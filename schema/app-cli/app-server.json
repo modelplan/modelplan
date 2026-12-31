@@ -896,6 +896,42 @@
       ],
       "type": "object"
     },
+    "CockpitEarlierScore": {
+      "additionalProperties": false,
+      "properties": {
+        "ability": {
+          "type": "number"
+        },
+        "asOf": {
+          "maxLength": 10,
+          "minLength": 10,
+          "type": "string"
+        },
+        "effort": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "maxLength": 64
+        },
+        "version": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "asOf",
+        "ability",
+        "effort"
+      ],
+      "type": "object"
+    },
     "CockpitEffortComparison": {
       "additionalProperties": false,
       "properties": {
@@ -1890,10 +1926,16 @@
     "CockpitPublicationModel": {
       "additionalProperties": false,
       "properties": {
+        "defaultSelected": {
+          "type": "boolean"
+        },
         "developerId": {
           "maxLength": 128,
           "minLength": 1,
           "type": "string"
+        },
+        "earlierScore": {
+          "$ref": "#/$defs/CockpitEarlierScore"
         },
         "efforts": {
           "items": {
@@ -1905,6 +1947,15 @@
         "id": {
           "maxLength": 128,
           "minLength": 1,
+          "type": "string"
+        },
+        "lineageId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "lineageStatus": {
+          "maxLength": 16,
           "type": "string"
         },
         "name": {
@@ -3788,7 +3839,8 @@
             "timeout",
             "error",
             "login_expired",
-            "temporarily_unavailable"
+            "temporarily_unavailable",
+            "save_unconfirmed"
           ],
           "type": "string"
         }
@@ -4283,6 +4335,7 @@
             "catalogue_retired",
             "http_401",
             "saved_key_refused",
+            "key_save_unconfirmed",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",
@@ -6052,6 +6105,10 @@
           ],
           "type": "string"
         },
+        "savedGeneration": {
+          "minimum": 0,
+          "type": "integer"
+        },
         "schemaVersion": {
           "maximum": 1,
           "minimum": 1,
@@ -6181,6 +6238,7 @@
             "catalogue_retired",
             "http_401",
             "saved_key_refused",
+            "key_save_unconfirmed",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",
@@ -6250,6 +6308,7 @@
             "catalogue_retired",
             "http_401",
             "saved_key_refused",
+            "key_save_unconfirmed",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",
@@ -7912,6 +7971,7 @@
             "catalogue_retired",
             "http_401",
             "saved_key_refused",
+            "key_save_unconfirmed",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",

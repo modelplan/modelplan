@@ -1,5 +1,7 @@
 <!-- The issues this belongs to (each one checked): "Closes #<n>" when it finishes one, or "Part of #<n>, left: ..."; an issue it only mentions with "Refs #<n>" -->
 
+<!-- From a fork? How your change lands: CONTRIBUTING.md, "Your first change from a fork"; what the maintainer does: docs/fork-contributions.md -->
+
 ## What and why
 
 <!-- What changes, and which decision it helps (model, effort, plan). -->
