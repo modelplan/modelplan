@@ -1263,6 +1263,11 @@ extension G1SettingsJourneys {
                     mount.lastFrame?.inputLock != nil && !mount.input.knob.enabled
                 }
                 try await Task.sleep(for: .milliseconds(4200))
+                if otherTier {
+                    try await waitDOM("!!document.querySelector('[data-role=te-reminder-list]')")
+                    XCTAssertEqual(mount.lastFrame?.previewTier, .xh)
+                    images.append(try await image("deck-comparison-other-tier-alerts-open"))
+                }
                 try await press("key-alert")
                 try await g1Wait("Alerts closed") {
                     mount.lastFrame?.inputLock == nil && mount.input.canUse(knob) &&
