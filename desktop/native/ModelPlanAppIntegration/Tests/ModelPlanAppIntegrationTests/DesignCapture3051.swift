@@ -110,7 +110,7 @@ struct WidgetTableRow: Decodable {
         projection["forecasts"] = scene["forecasts"] ?? [Any]()
         // The finished tiles stay as supplied. Give the pictured account the same
         // window forecasts the provider uses for a "lasts" headline.
-        if cardFixture == "lasts" || cardFixture == "monthly-only" {
+        if cardFixture == "lasts" || cardFixture == "monthly-lasts" {
             let rows = try XCTUnwrap(projection["rows"] as? [[String: Any]])
             let source = cardFixture == "lasts" ? "codex" : "grok"
             let row = try XCTUnwrap(rows.first { $0["id"] as? String == source })
@@ -367,6 +367,10 @@ struct WidgetTableRow: Decodable {
                                 XCTAssertTrue(fields.contains { $0.stringValue == (language == .english ? "quota left \(quota)%" : "额度剩 \(quota)%") })
                             }
                             let english = language == .english
+                            if ["current", "deck-overlap", "monthly-only", "all-windows", "long-names", "peak", "reserve",
+                                "reset-on-account"].contains(scene.name) {
+                                try self.assertCannotTell(host.card, language: language)
+                            }
                             if scene.name == "failed-must-act-no-reading" {
                                 let painted = host.card.subviews.flatMap { [$0] + $0.subviews }
                                     .compactMap { $0 as? NSTextField }.filter { !$0.isHidden }
@@ -376,10 +380,23 @@ struct WidgetTableRow: Decodable {
                                 for word in words { XCTAssertTrue(painted.contains(word), word + "\n" + painted) }
                                 XCTAssertFalse(painted.contains("%"), "no quota value without a reading\n" + painted)
                             }
-                            if scene.name == "current" || scene.name == "deck-overlap" {
-                                try self.assertCannotTell(host.card, language: language)
-                            } else if scene.name == "lasts" || scene.name == "monthly-only" {
+                            if scene.name == "current" || scene.name == "monthly-only" {
                                 let monthly = scene.name == "monthly-only"
+                                let reading = try XCTUnwrap(host.dockView.presentedReadingsForChecks[member])
+                                let window = monthly ? "monthly:2592000:main:main" : "weekly:604800:main:main"
+                                XCTAssertEqual(reading.selectedWindowID, window)
+                                let reset = try XCTUnwrap(reading.selectedResetAt)
+                                let basis = TEWidgetCardWords.reset(reset, now: self.wall, chinese: !english)
+                                try self.assertOneLineEach(host.card, [("te.basis", basis)])
+                                let bar = try XCTUnwrap(host.card.subviews.first {
+                                    $0.accessibilityIdentifier() == "dock.card.quota.quota:" + window
+                                })
+                                XCTAssertEqual(bar.bounds.width, 212)
+                                XCTAssertTrue(host.card.subviews.contains {
+                                    $0.accessibilityIdentifier() == "dock.card.reset.quota:" + window
+                                })
+                            } else if scene.name == "lasts" || scene.name == "monthly-lasts" {
+                                let monthly = scene.name == "monthly-lasts"
                                 let expected = english ? (monthly ? "Monthly" : "Weekly") + " lasts to its reset"
                                     : (monthly ? "月额度" : "周额度") + "够用到下次重置"
                                 XCTAssertTrue(fields.contains { $0.stringValue == expected }, fields.map(\.stringValue).joined(separator: "\n"))
@@ -446,6 +463,12 @@ struct WidgetTableRow: Decodable {
                         try await self.withSuppliedCard(scene, appearance: finish.appearance, language: language) { card in
                             if scene.name == "reading" { XCTAssertEqual(card.bounds.height, 60) }
                             if scene.name == "paid-spend" { try self.assertPaidSpend(card, language: language) }
+                            if scene.name.hasPrefix("fallback-") {
+                                try self.assertCannotTell(card, language: language)
+                            }
+                            if scene.name == "fallback-named" {
+                                try self.assertOneLineEach(card, [("running", language == .english ? "running" : "运行中")])
+                            }
                             if scene.name == "daily-only" || scene.name == "named-window" {
                                 let english = language == .english
                                 try self.assertCannotTell(card, language: language)
@@ -535,7 +558,9 @@ struct WidgetTableRow: Decodable {
         @MainActor func cardMember() throws -> String {
             guard case .table(let id) = rows else { return DesignCapture3051.ref(0) }
             let surface = try teWidgetScene(WidgetTableRow.scene(id))
-            if name == "lasts" { return try XCTUnwrap(surface.rows.first { $0.rowId == "codex" }).memberId }
+            if name == "current" || name == "lasts" {
+                return try XCTUnwrap(surface.rows.first { $0.rowId == "codex" }).memberId
+            }
             return try WidgetTableRow.cardRow(id, in: surface).memberId
         }
     }
@@ -591,6 +616,7 @@ struct WidgetTableRow: Decodable {
             ("kept-balance-yesterday", .subs([keptBalance(age: 86_400)])),
             ("kept-balance-dated", .subs([keptBalance(age: 3 * 86_400)])),
             ("monthly-only", .table("card-monthly-only")),
+            ("monthly-lasts", .table("card-monthly-only")),
             ("long-names", .table("card-long-names")),
             ("peak", .table("card-peak")),
             ("reset-on-account", .subs([Sub(provider: "codex", windows: [week(80)], resetArrived: true)])),
@@ -1130,6 +1156,7 @@ struct WidgetTableRow: Decodable {
     private func assertCannotTell(_ card: DockCardView, language: SettingsLanguage) throws {
         let row = try WidgetTableRow.row("card-cannot-tell")
         let expected = language == .english ? row.en : row.zh
+        try assertOneLineEach(card, [("te.conclusion", expected)])
         let lines = card.teLinesForChecks("te.conclusion")
         XCTAssertEqual(lines.map(\.text).joined(), expected)
         for line in lines {
@@ -1170,11 +1197,16 @@ struct WidgetTableRow: Decodable {
     }
 
     /// Supply the single window to the host so the card picks it and draws the large bar.
-    private func singleWindowRow(id: String, period: DockQuotaPeriod, label: String, duration: TimeInterval) -> DockContentRow {
+    private func singleWindowRow(id: String, period: DockQuotaPeriod, label: String, duration: TimeInterval,
+                                 name: String = "Codex", running: Bool = false) -> DockContentRow {
         let window = DockQuotaWindowInput(id: id, period: period, label: label, remainingPercent: 34,
                                           resetsAt: wall.addingTimeInterval(duration / 2), durationSeconds: duration)
-        var input = DockInstrumentInput(id: id, name: "Codex", windows: [window])
+        var input = DockInstrumentInput(id: id, name: name, windows: [window])
         input.dataState = .fresh
+        if running {
+            input.working = .init(subscriptionID: input.id, bindingVerified: true, fresh: true,
+                                  observedOutput: true, expiresAt: wall.addingTimeInterval(240))
+        }
         return DockContentRow(input: input, reason: "", nextStep: "", originalObservedAt: wall, plan: "Pro")
     }
 
@@ -1190,6 +1222,13 @@ struct WidgetTableRow: Decodable {
                           subscription: SettingsSubscription(id: "asks", name: .init("Codex", "Codex"), source: .denied)),
             SuppliedScene(name: "reading", row: loadingRow),
             SuppliedScene(name: "paid-spend", row: try paidSpendRow()),
+            SuppliedScene(name: "fallback-five-hour", row: singleWindowRow(id: "fallback", period: .fiveHour, label: "5h",
+                                                                           duration: 18_000, name: "Pro")),
+            SuppliedScene(name: "fallback-daily", row: singleWindowRow(id: "fallback", period: .day, label: "Daily",
+                                                                       duration: 86_400, name: "Pro")),
+            // The Claude pool fills the six-character window name budget in both languages.
+            SuppliedScene(name: "fallback-named", row: singleWindowRow(id: "fallback", period: .other, label: "Claude",
+                                                                       duration: 43_200, name: "Pro", running: true)),
             SuppliedScene(name: "daily-only", row: singleWindowRow(id: "day", period: .day, label: "Day", duration: 86_400)),
             SuppliedScene(name: "named-window", row: singleWindowRow(id: "mcp", period: .other, label: "MCP", duration: 259_200)),
         ]
