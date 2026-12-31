@@ -345,16 +345,18 @@ private final class KeyRecording: NSObject, SCStreamOutput {
 
     func finishMovie(_ directory: URL) {
         queue.sync { filming = false }
-        guard frames.count >= 3, let gif = CGImageDestinationCreateWithURL(
-            directory.appendingPathComponent("usage-press.gif") as CFURL, UTType.gif.identifier as CFString,
-            frames.count, nil) else { fail("too few Usage frames") }
-        CGImageDestinationSetProperties(gif, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
+        let url = directory.appendingPathComponent("usage-press.png") as CFURL
+        guard frames.count >= 3, let movie = CGImageDestinationCreateWithURL(
+            url, UTType.png.identifier as CFString, frames.count, nil) else { fail("too few Usage frames") }
+        CGImageDestinationSetProperties(movie, [kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGLoopCount: 0]] as CFDictionary)
         for (i, frame) in frames.enumerated() {
             let duration = i + 1 < frames.count ? (frames[i + 1].0 - frame.0) * 8 : 0.6
-            CGImageDestinationAddImage(gif, frame.1,
-                [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: max(0.02, duration)]] as CFDictionary)
+            CGImageDestinationAddImage(movie, frame.1,
+                [kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGDelayTime: max(0.02, duration)]] as CFDictionary)
         }
-        guard CGImageDestinationFinalize(gif) else { fail("could not write Usage recording") }
+        guard CGImageDestinationFinalize(movie),
+              let source = CGImageSourceCreateWithURL(url, nil),
+              CGImageSourceGetCount(source) == frames.count else { fail("incomplete Usage recording") }
     }
 
     func timestamps() -> [Double] { queue.sync { times } }

@@ -107,8 +107,8 @@ window to be ahead of the other one, and the Deck to be the app's focused window
 
 `manifest.json` records `sourceSHA`, `cliOrigin`, `cliVersion`, `cliSourceCommit` or `cliReleaseTag`, `finish`, `language`, and `host` (display, permissions and GPU).
 
-The Usage journey records just the Deck's Usage key. The three `usage-*.png` files show rest, hold and release.
-`usage-press.gif` plays the window stream at one eighth speed. The manifest records the capture times for
+The Usage journey records just the Deck's Usage key. The stills are `usage-rest.png`, `usage-held.png` and `usage-released.png`.
+Open `usage-press.png` in a browser to see the animated PNG at one eighth speed. The manifest records the capture times for
 twenty further quick clicks. Compare the same finish, language and display mode on the base and draft builds.
 Stream timestamps show the captured frames. Use the Metal presentation times to check for dropped drawables.
 
