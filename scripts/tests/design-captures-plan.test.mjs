@@ -556,6 +556,36 @@ for f in settings-general.png manifest.json contact-sheet.html; do echo x > "$MO
     return { dir, head, bin, tests, step, stub };
 }
 
+test("prepare uses the merged harness when the PR trails main", { skip: !HAVE_YAML || !HAVE_JQ }, t => {
+  const { dir, tests, step } = stagedRun(t);
+  const cwd = path.join(dir, "capture-subject");
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd });
+  const shared = path.join(tests, "HostedDesignCapture.swift");
+  const changed = "desktop/native/tools/ci/design-capture-pilot/DesignCapture2417.swift";
+  const write = (file, content) => fs.writeFileSync(path.join(cwd, file), content);
+  const lines = (first, last) => [first, "a", "b", "c", "d", last, ""].join("\n");
+  write(changed, lines("base", "base"));
+  git("commit", "-qam", "base");
+  git("switch", "-qc", "pr");
+  write(changed, lines("pr", "base"));
+  git("commit", "-qam", "pr");
+  const { SCENES } = stepEnv(dir);
+  fs.cpSync(path.join(cwd, "desktop"), path.join(SCENES, "desktop"), { recursive: true });
+  git("switch", "-qc", "main", "HEAD^");
+  write(shared, "main");
+  write(changed, lines("base", "main"));
+  git("commit", "-qam", "main");
+  git("merge", "-q", "--no-edit", "pr");
+  const prepare = step.run.match(/^prepare\(\) \{[\s\S]*?^\}/m)[0];
+  const result = spawnSync("bash", ["-ec", prepare + "\nprepare"], {
+    cwd, encoding: "utf8",
+    env: { ...process.env, SCENES, MERGED: "HEAD", s: JSON.stringify(registry.scenarios["2417-settings-alerts"]) },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(fs.readFileSync(path.join(cwd, shared), "utf8"), "main");
+  assert.equal(fs.readFileSync(path.join(cwd, tests, path.basename(changed)), "utf8"), lines("pr", "main"));
+});
+
 for (const order of [["2417-settings-alerts", "settings-general"], ["settings-general", "2417-settings-alerts"]]) {
   test(`scenarios isolate their harness files and carry the PR number (${order.join(", ")})`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
     const { dir, head, bin, step } = stagedRun(t);
