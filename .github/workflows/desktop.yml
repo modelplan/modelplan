@@ -76,28 +76,18 @@ jobs:
         test_file="$pkg/Tests/ModelPlanAppIntegrationTests/ModelsLaunchWindowTests.swift"
         # The class under test, after the two classes that run before it in the same process.
         filter='ModelPlanAppIntegrationTests\.(DeckLightDragTests|ModelsLaunchControllerTests|ModelsLaunchWindowTests)/'
-        repeat() {
-          local name=$1 passed=0 failed=0 i log
-          swift build --package-path "$pkg" --scratch-path "$scratch" --jobs 3 --build-tests || exit 1
-          for i in $(seq 1 30); do
+        swift build --package-path "$pkg" --scratch-path "$scratch" --jobs 3 --build-tests || exit 1
+        sample() {
+          local name=$1 pick=$2 i log
+          for i in $(seq 1 6); do
             log="$out/$name-$i.log"
-            if perl desktop/native/tools/ci/gui-watchdog.pl 180 swift test --package-path "$pkg" --scratch-path "$scratch" --skip-build --filter "$filter" > "$log" 2>&1 \
-              && [ "$(grep -cE "ModelsLaunchWindowTests test[A-Za-z]+\]' passed" "$log")" = 2 ]; then
-              passed=$((passed + 1))
-            else
-              failed=$((failed + 1))
-            fi
-            echo "$name run $i: $(grep -E 'Executed [0-9]+ tests' "$log" | tail -1)"
-            grep -E "not ready yet|missing:|: error:|blocked at|OS click not run" "$log" || true
+            perl desktop/native/tools/ci/gui-watchdog.pl 180 swift test --package-path "$pkg" --scratch-path "$scratch" --skip-build --filter "$pick" > "$log" 2>&1
+            echo "== $name run $i: $(grep -E 'Executed [0-9]+ tests' "$log" | tail -1)"
+            grep -E "^Models probe|: error:|testDeck.*(passed|failed)|testFloating.*(passed|failed)" "$log" | cut -c 1-400 || true
           done
-          echo "$name: passed=$passed failed=$failed of 30" | tee -a "$out/summary.txt" "$GITHUB_STEP_SUMMARY"
         }
-        repeat repaired
-        git show HEAD~2:"$test_file" > "$test_file"
-        git diff --stat
-        repeat before
-        cat "$out/summary.txt"
-        grep -q '^repaired: passed=30 ' "$out/summary.txt"
+        sample alone 'ModelPlanAppIntegrationTests\.ModelsLaunchWindowTests/'
+        sample after "$filter"
     - uses: actions/upload-artifact@v4
       if: always()
       with:

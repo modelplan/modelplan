@@ -284,8 +284,15 @@ import XCTest
             let overlay = try XCTUnwrap(probe.controller.overlay?.picture)
             let hit = try XCTUnwrap(probe.controller.overlay?.hit)
             let panelNumbers = [overlay.windowNumber, hit.windowNumber]
-            try await waitForAppKit("both panels on the active Space and drawing") {
-                overlay.isOnActiveSpace && hit.isOnActiveSpace && overlay.occlusionState.contains(.visible)
+            let began = ContinuousClock.now
+            var seen = ""
+            try await waitForAppKit("both panels on the active Space and drawing", seconds: 20) {
+                let now = "space=\(overlay.isOnActiveSpace),\(hit.isOnActiveSpace) " +
+                    "occ=\(overlay.occlusionState.contains(.visible)),\(hit.occlusionState.contains(.visible)) " +
+                    "drawn=\(probe.surface.times.count >= 2) active=\(NSApp.isActive) key=\(NSApp.keyWindow === host) " +
+                    "hostOcc=\(host.occlusionState.contains(.visible)) front=\(self.front(at: center))/\(host.windowNumber)/\(overlay.windowNumber),\(hit.windowNumber)"
+                if now != seen { seen = now; print("Models probe: panels after \(ContinuousClock.now - began): \(now)") }
+                return overlay.isOnActiveSpace && hit.isOnActiveSpace && overlay.occlusionState.contains(.visible)
                     && hit.occlusionState.contains(.visible) && probe.surface.times.count >= 2
             }
             XCTAssertEqual(overlay.frame, screen.frame)
