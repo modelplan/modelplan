@@ -9,7 +9,7 @@
 - 英文字样：5h / wk / mo
 - 情形：Size S or M; fresh reading
 - 要看到：Provider mark; remaining % of the window that limits first; 12-cell bar with time-left tick; window word
-- 操作：Click: Deck on that subscription; click the lit cell again: close. Hover 0.3 s: card (look, D935)
+- 操作：Tile P11 · Hover 0.3 s: card (look, D935)
 - 不能出现：Name, reset time, other windows
 - 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. Word beside mark: S 24 / M 27 / L 31 pt. Two of one provider: the plan tag takes this place (shrinks to 8 pt, then loses its end); S drops the state word.
 - 出处：design v5
@@ -21,7 +21,7 @@
 - 英文字样：wk; in 4d
 - 情形：Size L; fresh reading
 - 要看到：As S/M, plus the reset in one unit under the window word
-- 操作：Same as tile-current-s-m
+- 操作：Tile P11
 - 不能出现：Name, other windows
 - 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. L 31 pt for each of the two words. With a twin tag the tag stands over the window word and only the reset gives way.
 - 出处：design v5; design ruling 2026-12-25 (#3331)
@@ -33,7 +33,7 @@
 - 英文字样：5h; used
 - 情形：Fresh reading; percentages count what is used
 - 要看到：Used % of the window that limits first; the window word over "used"; the bar still shows what is left
-- 操作：Same as tile-current-s-m
+- 操作：Tile P11
 - 不能出现：Name, reset time, other windows; "used" while percentages are hidden
 - 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. S 23 / M 27 / L 31 pt for each of the two words. Two of one provider: the plan tag takes the place of the window word.
 - 出处：design ruling 2026-12-25 (#3331)
@@ -93,7 +93,7 @@
 - 英文字样：—; ?; No data
 - 情形：Read before; user must act; no reading still valid
 - 要看到：Dash, "?" badge, foot word
-- 操作：Card gives cause and fix; click: Deck
+- 操作：Tile P11
 - 不能出现：Bar, percentage, times
 - 放不下时：Word left under the dash, 8 / 9 / 10 pt in 41 / 48 / 55.
 - 出处：decision (D942, D943); layout design v5; design ruling 2026-12-25 (#3331)
@@ -153,7 +153,7 @@
 - 英文字样：¥12.50; Balance
 - 情形：Prepaid wallet balance
 - 要看到：Balance, cut to five characters, and its word under it
-- 操作：Click: Deck on it
+- 操作：Tile P11
 - 不能出现：Bar, reset
 - 放不下时：Amount: S 40 / M 46 / L 52 pt, never cut. Word under the amount, never dropped: S 41 / M 48 / L 55 pt.
 - 出处：coordinator 2026-12-24 (D946); design ruling 2026-12-25 (#3331)
@@ -165,7 +165,7 @@
 - 英文字样：mo; (L) in 12d
 - 情形：Only a monthly quota
 - 要看到：Same tile, window word is month
-- 操作：Same as tile-current-s-m
+- 操作：Tile P11
 - 不能出现：Other windows
 - 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. Word beside mark: S 24 / M 27 / L 31 pt. Two of one provider: the plan tag takes this place (shrinks to 8 pt, then loses its end); S drops the state word.
 - 出处：design v5
@@ -225,7 +225,7 @@
 - 英文字样：（这个状态不显示字）
 - 情形：The Deck shows this subscription, or its card is open
 - 要看到：One orange line on the cell's left edge; at most one on the widget
-- 操作：Click a lit cell: close the Deck
+- 操作：Tile P11
 - 不能出现：Card for the subscription the Deck already shows (unless covered)
 - 放不下时：3 pt line.
 - 出处：design v5
@@ -237,7 +237,7 @@
 - 英文字样：（这个状态不显示字）
 - 情形：Unread alerts, Deck and Glance closed
 - 要看到：Top key lamp white, static, no count; orange while Deck or Glance is open
-- 操作：Press key: open or close the Deck with all subscriptions
+- 操作：Top key P19
 - 不能出现：Count
 - 放不下时：No text.
 - 出处：design v5
@@ -273,7 +273,7 @@
 - 英文字样：+2
 - 情形：Nine or more subscriptions
 - 要看到：Code: seven cells and one "+N" cell
-- 操作：+N opens the full panel (D935)
+- 操作：+N P19
 - 不能出现：Subscriptions past the seventh
 - 放不下时："+N" at 16 pt in one cell.
 - 出处：coordinator 2026-12-24 (D946)
@@ -334,7 +334,7 @@
 - 英文字样：Should last until the reset; resets in 4d 6h · Tue 14:00; quota left 34%; time left 61%
 - 情形：Hover on a fresh cell
 - 要看到：Name, plan; the headline says whether it lasts; time to reset and clock; large bar with legend; other windows
-- 操作：Click card: same as clicking the cell
+- 操作：Hover card P12
 - 不能出现：7-day band, advice, model
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…". Card header: name up to 120 pt, "运行中" keeps its place at the right, the plan gets the rest and is cut first.
 - 出处：design v5; #4257
@@ -428,7 +428,7 @@
 - 英文字样：! May run out ~2d early; resets in 4d 7h; quota left 30%; time left 61%
 - 情形：Fresh window runs out early
 - 要看到："!"; how much earlier than the reset (the Chinese headline names the week, the English has no room for it); return time; quota left and time left in the legend
-- 操作：Click: Deck on it
+- 操作：Hover card P12
 - 不能出现："lasts to its reset"
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：#4257; ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC); #3779
@@ -441,7 +441,7 @@
 - 英文字样：Used up · resets in 1d 2h
 - 情形：Window at 0, return known
 - 要看到：The used-up headline and the time until it returns, as a relative time
-- 操作：Click: Deck on it
+- 操作：Hover card P12
 - 不能出现：Percentage headline
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：#4257; ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC)
@@ -490,7 +490,7 @@
 - 英文字样：? Sign-in expired · last ok 09:20; Sign in to Gemini again
 - 情形：Read before; login expired or permission lost; reading still valid
 - 要看到："?" cause, last good read, grey windows
-- 操作：Click: Deck with the fix
+- 操作：Hover card P12
 - 不能出现："!", running
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24); second line design v5
@@ -502,7 +502,7 @@
 - 英文字样：? Sign-in expired · last ok 12/18; Sign in to Gemini again
 - 情形：Read before; nothing still valid; user must act
 - 要看到："?", cause, fix; no numbers
-- 操作：Click: Deck with the fix
+- 操作：Hover card P12
 - 不能出现：Bars, windows
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24); layout design v5
@@ -515,7 +515,7 @@
 - 英文字样：? No permission to read; System Settings › Privacy & Security › Full Disk Access › ModelPlan
 - 情形：File or Full Disk Access permission lost
 - 要看到："?" and where to grant it
-- 操作：Click: Deck (opens System Settings there)
+- 操作：Hover card P12
 - 不能出现："!"
 - 放不下时：wraps to two lines, never shortened
 - 出处：design v5; coordinator 2026-12-24 (D946)
@@ -527,7 +527,7 @@
 - 英文字样：Keychain access needed; Review this tool’s Keychain access in Subscriptions.
 - 情形：Keychain access missing
 - 要看到："?" and pointer to Subscriptions
-- 操作：Click: Deck
+- 操作：Hover card P12
 - 不能出现：Retry
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…". en second line needs two lines.
 - 出处：decision (Quota table, owner 2026-12-24)
@@ -552,7 +552,7 @@
 - 英文字样：¥12.50 Wallet balance; Pay as you go; No reset
 - 情形：Prepaid wallet
 - 要看到：Balance; pay as you go; no reset
-- 操作：Click: Deck on it
+- 操作：Hover card P12
 - 不能出现：Bars, spend
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24)
@@ -564,7 +564,7 @@
 - 英文字样：Should last until the reset; resets in 12d · Dec 28 10:00
 - 情形：Only monthly quota
 - 要看到：Month headline and bar; no other rows
-- 操作：Click: Deck on it
+- 操作：Hover card P12
 - 不能出现：5h and week rows
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：design v5; #4257
@@ -627,7 +627,7 @@
 - 英文字样：{start of name}…
 - 情形：Name or plan wider than the header; many windows
 - 要看到：Name ends with "…", plan cut before the name, all window rows kept
-- 操作：Click: Deck on it
+- 操作：Hover card P12
 - 不能出现：End of plan, then end of name
 - 放不下时：Card header: name up to 120 pt, "运行中" keeps its place at the right, the plan gets the rest and is cut first. Card grows downward and is kept inside the screen.
 - 出处：design v5
@@ -639,7 +639,7 @@
 - 英文字样：（这个状态不显示字）
 - 情形：Nothing to say: add cell, reading cell, or the Deck already shows it
 - 要看到：No card
-- 操作：Click the cell
+- 操作：Tile P11
 - 不能出现：Card
 - 放不下时：None.
 - 出处：design v5
@@ -665,7 +665,7 @@
 - 英文字样：（这个状态不显示字）
 - 情形：Pointer dwells in the wake zone
 - 要看到：Full widget returns (160 ms); stays while pointer is on widget or card; hides 500 ms after leaving
-- 操作：Hover a cell for its card; click as usual
+- 操作：Tile P11 · Hover card P12
 - 不能出现：Strip
 - 放不下时：No text.
 - 出处：design v5
@@ -742,7 +742,7 @@
 - 英文字样：2 unread
 - 情形：Tucked; unread alerts
 - 要看到：White mark at the top of the strip
-- 操作：Reveal, then the key opens the Deck
+- 操作：Reveal · Top key P19
 - 不能出现：Count on screen
 - 放不下时：3 pt high.
 - 出处：design v5
@@ -781,7 +781,7 @@
 - 英文字样：Codex, weekly quota 34% left, resets in 4d 14h, running
 - 情形：Spoken label of a cell
 - 要看到：Name (plus plan tag), window, remaining, reset or run-out, running
-- 操作：Press: Deck on it
+- 操作：Tile P11
 - 不能出现：none
 - 放不下时：Spoken only; no width limit.
 - 出处：design v5
@@ -793,7 +793,7 @@
 - 英文字样：runs out in 1d 2h; weekly quota used up, back in 1d 2h; can't read · last ok 09:20; quota can't be read. Sign in to Gemini again; pay as you go
 - 情形：Spoken label: run-out, used up, old, failed, paid
 - 要看到：Same order as the tile; old adds the read time
-- 操作：Press: Deck on it
+- 操作：Tile P11
 - 不能出现：none
 - 放不下时：Spoken only; no width limit.
 - 出处：design v5
