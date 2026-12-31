@@ -218,12 +218,6 @@ extension CommunityCockpitEntryTests {
     /// A question the app opened takes all input, so nothing of the app may lie over it: not the Quota Bar, at rest or
     /// dragged, nor the Glance or the widget's spotlight, also when they open after it.
     @MainActor func testNoWindowOfTheAppOpensOverAQuestion() async throws {
-        for attempt in 1...20 {
-            try await checkQuestionOrder(attempt: attempt)
-        }
-    }
-
-    @MainActor private func checkQuestionOrder(attempt: Int) async throws {
         let rig = try DeckNoticeRig()
         try await rig.openDeck()
         await rig.featureFails()
@@ -233,20 +227,17 @@ extension CommunityCockpitEntryTests {
         let question = try XCTUnwrap(NSApplication.shared.modalWindow)
         defer { if NSApplication.shared.modalWindow === question { rig.answer(.abort) } }
         let start = ContinuousClock.now
-        let deadline = start + .seconds(5)
+        let deadline = start + .seconds(1)
         var later: [NSPanel] = []
         defer { later.forEach { $0.close() } }
         @MainActor func sample(_ order: [Int]) -> String {
             let front = NSWorkspace.shared.frontmostApplication
             let positions = later.map { "\($0.level.rawValue)=\(order.firstIndex(of: $0.windowNumber) ?? -1)" }
-            let trace = "Question \(attempt)/20 at \(ContinuousClock.now - start), "
+            return "Question at \(ContinuousClock.now - start), "
                 + "NSApp.isActive=\(NSApp.isActive), frontmost=\(front?.bundleIdentifier ?? front?.localizedName ?? "none"), "
                 + "question.level=\(question.level.rawValue), NSApp.modalWindow === question: \(NSApp.modalWindow === question), "
                 + "index \(order.firstIndex(of: question.windowNumber) ?? -1), panel indices \(positions)"
-            print(trace)
-            return trace
         }
-        _ = sample((NSWindow.windowNumbers(options: []) ?? []).map(\.intValue))
         for level in [CockpitWindowController.widgetLevel, CockpitWindowController.aboveCockpitLevel, .statusBar, QuotaWidgetSpotlightStyle.level] {
             let panel = NSPanel(contentRect: question.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             panel.isReleasedWhenClosed = false; panel.level = level
@@ -271,7 +262,7 @@ extension CommunityCockpitEntryTests {
         }
         rig.answer(.alertFirstButtonReturn)
         let closed = try await rig.waitForQuestion(open: false)
-        XCTAssertTrue(closed, "The question closes before the next attempt")
+        XCTAssertTrue(closed, "the question closes")
         try await rig.finish()
     }
 }

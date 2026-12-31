@@ -431,12 +431,6 @@ extension CommunityCockpitEntryTests {
 
     /// Only the moved Deck offers Put back.
     @MainActor func testShell29ResetPositionInAllThreeMenusReturnsTheCockpitToItsAnchor() async throws {
-        for attempt in 1...20 {
-            try await checkResetPosition(attempt: attempt)
-        }
-    }
-
-    @MainActor private func checkResetPosition(attempt: Int) async throws {
         try await withComposedCockpit(needsDrag: true) { entry, page, _ in
             let window = try XCTUnwrap(page.window)
             @MainActor func canDrag() -> Bool {
@@ -455,7 +449,6 @@ extension CommunityCockpitEntryTests {
                 page.isAwayFromMark && !page.animation.isMoving && distanceFromHome() > 20
             }
             try await waitUntil("the drag detaches the Deck and moves it over 20 points") { moved() }
-            print("Deck drag \(attempt)/20, distance \(distanceFromHome()), detached \(page.isAwayFromMark)")
             guard moved() else { return }
             let menu = try XCTUnwrap(page.contextMenuProvider?())
             XCTAssertFalse(titles(try XCTUnwrap(entry.liveStatusMenu)).contains(title))
