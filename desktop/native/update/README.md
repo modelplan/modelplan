@@ -136,7 +136,8 @@ The release run stops at a draft GitHub release with `ModelPlan-<version>-<build
 (`appcast-beta.xml`; for stable also `appcast.xml`), `SHA256SUMS` and `build-receipt.json`. The same files except the
 archive are the run's `modelplan-macos-update-signed` artifact (kept 90 days); its `SHA256SUMS` names the archive's digest
 (#4337). CI uploads nothing to the update host. The owner does
-it by hand, in this order:
+it by hand, in this order (#4346): GitHub prerelease, update rehearsal, update host. Until the feed on the update host
+changes, no installed app is offered the build.
 
 1. Review the run you approved (its summary lists the files and digests). The approval is that run: anyone with write
    access can replace the draft's files, its `SHA256SUMS` and its release body together, but nobody can replace a
@@ -145,7 +146,20 @@ it by hand, in this order:
    `signing: Developer ID Application`, `bundleIdentifier: ai.modelplan.app`, the version and build, and `cockpitEntry`
    with `updateChannel` (`open` only on `beta`, D770). Optional: unzip,
    then `spctl -a -vv ModelPlan.app` must print `source=Notarized Developer ID`.
-3. Right before uploading, from a main checkout with `gh` signed in:
+3. Check, publish on GitHub, rehearse, check again:
+   - Run the check below. It must pass before anything becomes public.
+   - Publish the draft of a beta as a prerelease and never as the latest release, because `install.sh` takes the CLI from
+     the latest one. The run's draft carries neither mark, so set both in the same command:
+     `gh release edit macos-v<version>-b<build> -R modelplan/modelplan --draft=false --prerelease --latest=false`.
+     `gh api repos/modelplan/modelplan/releases/latest -q .tag_name` must still print a CLI version (`v...`).
+     (A stable release leaves out `--prerelease` and keeps `--latest=false`.)
+   - Rehearse the update of a beta to this run, and go on only when it passed
+     ([how](../verification/update-rehearsal/README.md)). If it fails, upload nothing, set the release back to a draft
+     (`--draft=true`) and decide about the build; a new candidate needs a new rehearsal.
+   - Right before uploading, run the check again. It compares the folder with the run, so it does not matter that the
+     release is no longer a draft.
+
+   The check, from a main checkout with `gh` signed in:
    `python3 desktop/native/tools/distribution/update_publish.py check-upload --draft <folder> --run-id <run id>`.
    It checks that the run is a successful manual `main` run of `macos-release.yml`, downloads that run's artifact and
    refuses, before anything is written, when a draft file differs from it, when the channel's highest published build
@@ -161,9 +175,7 @@ it by hand, in this order:
 6. Only then upload the listed feed file(s) under `macos/` (`Content-Type: application/xml`; cached 5 minutes).
 7. After up to 5 minutes, `curl -fsS https://updates.modelplan.ai/macos/<feed file> | shasum -a 256` must print each
    feed's digest from the run.
-8. Publish the GitHub draft release (the archive of every build and the "install previous" mirror).
-
-9. Run `python3 desktop/native/tools/distribution/update_publish.py publication`: every step of this build must be `done`.
+8. Run `python3 desktop/native/tools/distribution/update_publish.py publication`: every step of this build must be `done`.
 
 ### Publication record and check (#2755)
 
@@ -203,7 +215,7 @@ done.
 - When the artifact expires (90 days; 30 for runs before this check existed) or is deleted, the digests are gone, and
   the record is replaced by a note that the build can no longer be checked. The successful `feed` job still says that
   the run made a signed build, even when the artifact is no longer listed.
-- The check has a read-only token (`contents: read`, `actions: read`). It uploads and publishes nothing; steps 1 to 8 stay
+- The check has a read-only token (`contents: read`, `actions: read`). It uploads and publishes nothing; steps 1 to 7 stay
   manual and authorized by the owner.
 
 ## Rolling back

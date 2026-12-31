@@ -15,7 +15,8 @@ It starts from public beta.3 and takes the feed and the digests from the run's `
 which exists after the `feed` job. Since #4337 that artifact holds no archive. The job then takes the archive from the
 run's GitHub release, by the artifact's digest. Its token only reads, so it does not see a draft: the release must be
 published, and the job stops with a message when it is not. Publishing the GitHub release offers the build to no app; only
-the feed on the update host does. A withheld build, or one not higher than the newest owner test package, is refused. A
+the feed on the update host does. The order of a publication is in [the update README](../../update/README.md): GitHub
+prerelease, this rehearsal, then the update host. A withheld build, or one not higher than the newest owner test package, is refused. A
 replaced candidate needs a new rehearsal: its digests are in the summary.
 
 `-f update_rehearsal_start=true` instead checks the start alone, with public files: the profile, the way to About and the
