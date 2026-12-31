@@ -109,6 +109,7 @@ import ModelPlanWire
         _ = key.sendAction(key.action, to: key.target)
         section.page.layoutSubtreeIfNeeded()
         XCTAssertTrue(words(in: section.page).contains(SettingsLoginGuidance.howTo.english), "\(words(in: section.page))")
+        XCTAssertTrue(section.page.controls.contains { $0.accessibilityLabel() == "Hide steps" })
     }
 
     func testRockerAndLanguageChangesAreSavedAtOnce() async throws {
@@ -431,7 +432,7 @@ import ModelPlanWire
         editor.onHostRequest = { _ in if confirms { folder.bytes = 0 } }
         let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
         let preview = try SettingsFramePreview(editor: editor, presence: presence, measureCache: { folder.bytes })
-        defer { preview.hide() }
+        addTeardownBlock { @MainActor in preview.hide() }
         preview.show()
         preview.select("section-privacy")
         try await waitUntil { self.size(preview.section)?.isEmpty == false }
@@ -457,7 +458,7 @@ import ModelPlanWire
         let editor = try await editor()
         let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
         let preview = try SettingsFramePreview(editor: editor, presence: presence)
-        defer { preview.hide() }
+        addTeardownBlock { @MainActor in preview.hide() }
         var shown = 0
         preview.onDiagnosticsShown = { shown += 1 }
         preview.show()
@@ -535,20 +536,37 @@ import ModelPlanWire
         }
     }
 
+    func testManualOfferIncludesItsCheckDate() async throws {
+        let editor = try await editor()
+        try await editor.commit(SettingsB21Edit.automaticUpdates(false))
+        var context = editor.context
+        context.capabilities.updateServiceAvailable = true
+        context.updateState = .available
+        context.availableUpdateVersion = "1.0.5"
+        context.lastUpdateCheckDate = Date()
+        editor.update(context: context)
+        for language in [SettingsLanguage.english, .chinese] {
+            try await speak(editor, language)
+            let date = context.updateCheckDateText(language: language, automatic: false)
+            XCTAssertFalse(date.isEmpty)
+            XCTAssertTrue(shown(TEAboutSection(editor: editor, finish: .silver)).contains { $0.hasSuffix(" · " + date) })
+        }
+    }
+
     func testAboutNotCheckedShowsTheKnownCheckDate() async throws {
         let editor = try await editor()
         try await editor.store.update { $0.automaticUpdates = true }
         await editor.reload()
         let today = try XCTUnwrap(Calendar.current.date(bySettingHour: 10, minute: 12, second: 0, of: Date()))
         let older = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -6, to: today))
-        for (language, todayNote, olderStart, never) in [(SettingsLanguage.chinese, "今天 10:12 检查过", "", "尚未检查"),
-                                                         (.english, "Checked today at 10:12", "Last checked ", "Not checked")] {
+        for (language, todayNote, olderStart, never) in [(SettingsLanguage.chinese, "今天 10:12 试过检查更新", "上次尝试检查更新 ", "尚未检查"),
+                                                         (.english, "Update check tried today at 10:12", "Update check last tried ", "Not checked")] {
             try await speak(editor, language)
             let day = DateFormatter()
             day.locale = Locale(identifier: language == .english ? "en_US_POSIX" : "zh_CN")
             let sameYear = Calendar.current.isDate(older, equalTo: Date(), toGranularity: .year)
             day.dateFormat = language == .english ? (sameYear ? "MMM d" : "MMM d, yyyy") : (sameYear ? "M月d日" : "yyyy年M月d日")
-            let olderNote = olderStart + day.string(from: older) + (language == .english ? "" : " 检查过")
+            let olderNote = olderStart + day.string(from: older)
             for (date, note) in [(today, todayNote), (older, olderNote), (nil, never)] as [(Date?, String)] {
                 var context = editor.context
                 context.capabilities.updateServiceAvailable = true
@@ -707,7 +725,7 @@ import ModelPlanWire
     func testDiagnosticsHelpNamesWhereRetryIsAndWhichAppNeedsTheDiskAccess() async throws {
         let editor = try await editor()
         for (language, disk, signin) in [
-            (SettingsLanguage.chinese, "ModelPlan 要它才能读 Antigravity 的本机记录", "在那个工具里重新登录，再到订阅管理里点“重试”"),
+            (SettingsLanguage.chinese, "ModelPlan 要它才能读 Antigravity 的本机记录", "在那个工具里重新登录，再到订阅里点“重试”"),
             (.english, "ModelPlan needs it to read Antigravity's local records",
              "Sign in again in that tool, then press Retry in Subscriptions")] {
             try await speak(editor, language)
@@ -722,7 +740,7 @@ import ModelPlanWire
         func labels(_ view: NSView) -> [String] {
             [view.accessibilityLabel()].compactMap { $0 } + view.subviews.flatMap { labels($0) }
         }
-        for (language, summary) in [(SettingsLanguage.chinese, "一台看得见额度、转得动档位的小仪器"),
+        for (language, summary) in [(SettingsLanguage.chinese, "一台看得见额度、能比较档位的小仪器"),
                                     (.english, "A small instrument for seeing quota and comparing tiers")] {
             try await speak(editor, language)
             let section = TEAboutSection(editor: editor, finish: .silver)
@@ -942,6 +960,7 @@ import ModelPlanWire
             let link = try XCTUnwrap(section.page.controls.compactMap { $0 as? TEWindowLink }
                 .first { $0.title.hasPrefix("Third-party notices") })
             XCTAssertEqual(link.isEnabled, !notices.isEmpty)
+            XCTAssertEqual(link.attributedTitle.attribute(.underlineStyle, at: 0, effectiveRange: nil) == nil, notices.isEmpty)
             XCTAssertEqual(link.alphaValue, 1, "AppKit handles disabled text")
         }
     }
@@ -1002,6 +1021,8 @@ import ModelPlanWire
             let frame = TEWindowFrame(surface: surface, finish: finish, navigationTitles: titles)
             let window = frame.makeWindow(title: english ? "General" : "通用")
             defer { window.close() }
+            // Capture whole pages even when the display would scroll the last few points.
+            frame.maximumContentHeight = 4000
             let pages: [(String, TESettingsSection)] = [("general", TEGeneralSection(editor: editor, finish: finish)),
                                                          ("appearance", TEAppearanceSection(editor: editor, finish: finish)),
                                                          ("quotabar", TEQuotaBarSection(editor: editor, finish: finish)),
@@ -1227,6 +1248,14 @@ import ModelPlanWire
                 let label = try XCTUnwrap(all(view).first { ids.contains($0.accessibilityIdentifier()) } as? NSControl, item.id)
                 XCTAssertEqual((label as? NSButton)?.title ?? label.stringValue, item.name.value(language))
                 XCTAssertLessThanOrEqual(label.intrinsicContentSize.width, label.bounds.width + 1, "cut off: \(item.id)")
+                let quotaID = "subscriptions.cap.quota." + item.id
+                let quota = try XCTUnwrap(all(view).first { $0.accessibilityIdentifier() == quotaID } as? NSStackView, quotaID)
+                let word = try XCTUnwrap(quota.arrangedSubviews.last as? NSTextField, quotaID)
+                let needed = try XCTUnwrap(word.cell).cellSize.width
+                XCTAssertLessThanOrEqual(needed, word.bounds.width + 0.5, "cut off: \(quotaID) \(word.stringValue)")
+                if name == "subscriptions-retry", item.id == "codex" {
+                    XCTAssertEqual(word.stringValue, language == .english ? "Old reading" : "读数过期")
+                }
                 if let notice = notices[item.id] {
                     let field = try XCTUnwrap(all(view).first { $0.accessibilityIdentifier() == "subscriptions.notice." + item.id } as? NSTextField)
                     XCTAssertEqual(field.stringValue, notice.value(language))

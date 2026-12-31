@@ -24,6 +24,16 @@ The fixture adapter creates one temporary `SettingsStore` shared by the editor a
 | `settings.ime-cancel.human` | Actual marked input then IME/edit cancellation without save | Already configured Chinese IME and human input; locale/model/setMarkedText are insufficient |
 | `settings.voiceover.human` | Actual speech/focus/value behavior | Owner-configured VoiceOver and human observations; no OS-feature enablement |
 
+## Subscriptions state table (#4195)
+
+Proposed wording for the design review of #4186.
+
+| State | English | Chinese | Space |
+|---|---|---|---|
+| Signed out, row open | Sign in to {tool}. | 请登录 {tool}。 | Keep the existing status once. Keep the step together for Cursor and Kiro. |
+| Row open with a step | Existing step for the reported cause | 当前原因对应的操作步骤 | Give the step slightly more vertical space than a field row. |
+| Old reading, capability cell | Stale | 读数过期 | Show the full status in the English Settings window. |
+
 ## Read checkpoints from the same controllers
 
 ```swift

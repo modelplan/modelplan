@@ -13,7 +13,6 @@
   "npmBuild": true,
   "outputs": [
     "manifest.json",
-    "contact-sheet.html",
     "deck-light-far-left-silver-en-US.png",
     "deck-light-far-right-silver-en-US.png",
     "deck-light-low-silver-en-US.png",

@@ -14,8 +14,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
-// #2883: doctor called a Claude scope "granted" where consent --json and the app-server showed no
-// grant (on by default, or only the sibling scope allowed) or a revocation. Synthetic profiles only.
+// #2883, #4485: compare the recorded Claude decisions, including defaults and legacy profiles.
 func TestClaudeConsentAgreesAcrossConsentDoctorAndAppServer(t *testing.T) {
 	const login, history = consent.ScopeClaudeAccountUsageSavedLogin, consent.ScopeClaudeLocalHistory
 	type change struct{ allow, deny []string }
@@ -37,6 +36,8 @@ func TestClaudeConsentAgreesAcrossConsentDoctorAndAppServer(t *testing.T) {
 		// A grant without route metadata never covered the saved login.
 		{name: "legacy profile", legacy: `{"schemaVersion":1,"generation":1,"privacy":"automatic","tools":{"claude":{"allowed":true,"consentTextVersion":2,"at":"2026-10-20T00:00:00Z"}}}`,
 			login: "unset", history: "allowed", wantLogin: "none", want: "granted"},
+		{name: "legacy native login", legacy: `{"schemaVersion":1,"generation":1,"privacy":"automatic","tools":{"claude":{"allowed":true,"consentTextVersion":2,"backend":"native","readerId":"native:claude","at":"2026-10-20T00:00:00Z"}}}`,
+			login: "allowed", history: "allowed", wantLogin: "granted", want: "granted"},
 		{name: "outdated text", legacy: `{"schemaVersion":1,"generation":1,"privacy":"automatic","tools":{"claude":{"allowed":true,"consentTextVersion":1,"at":"2026-10-20T00:00:00Z"}}}`,
 			login: "unset", history: "allowed", wantLogin: "none", want: "none"},
 	} {
@@ -55,9 +56,8 @@ func TestClaudeConsentAgreesAcrossConsentDoctorAndAppServer(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err := consent.EnsureStore(consent.Path()); err != nil {
-				t.Fatal(err)
-			}
+			// Only grants need an epoch. Let consent --json read a fresh home or migrate
+			// the original profile before the app-server opens the store.
 			for i, c := range tc.changes {
 				s, err := consent.EnsureStore(consent.Path())
 				if err != nil {

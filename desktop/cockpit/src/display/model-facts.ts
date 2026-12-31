@@ -98,9 +98,12 @@ export function modelUsage(data: WireCockpitData | undefined, rows: readonly Quo
 }
 
 type Level = ModelKey['model']['efforts'][number];
+export const hasPlotValues = (level: Level): level is Level & { ability: number; cost: number } =>
+  level.ability !== null && level.cost !== null && level.cost > 0;
+
 /** The one filter for what the chart can draw: its points and the reference tier its labels name. */
 export const plottable = (level: Level): level is Level & { ability: number; cost: number } =>
-  tiers.includes(level.effort) && level.ability !== null && level.cost !== null && level.cost > 0;
+  tiers.includes(level.effort) && hasPlotValues(level);
 
 /** A chart fallback alone does not make a recommendation. */
 export const pointEffort = (key: ModelKey) =>
