@@ -541,6 +541,35 @@ func TestEveryWidgetTableRowNamesASceneThatHoldsIt(t *testing.T) {
 	}
 }
 
+// The native tile reads Spoken. Checking Speech alone misses differences in the assembled sentence.
+func TestWidgetSpokenCellStates(t *testing.T) {
+	scenes := widgetScenes(t)
+	for _, row := range readWidgetTable(t) {
+		if row.ID != "a11y-cell-states" {
+			continue
+		}
+		var labels []rows.Text
+		for _, name := range row.Scenes {
+			for _, tile := range scenes[name].Surfaces.Widget.Rows {
+				labels = append(labels, tile.Spoken)
+			}
+		}
+		spoken := joined("\n", labels...)
+		for _, language := range []struct{ words, separator, labels string }{
+			{row.ZH, "；", spoken.ZH},
+			{row.EN, ";", spoken.EN},
+		} {
+			for _, part := range strings.Split(language.words, language.separator) {
+				if !strings.Contains(language.labels, strings.TrimSpace(part)) {
+					t.Errorf("missing %q in %q", part, language.labels)
+				}
+			}
+		}
+		return
+	}
+	t.Fatal("missing a11y-cell-states")
+}
+
 func TestStripFailedChecksEachScene(t *testing.T) {
 	facts := map[string][]widgetFact{"strip-failed": stripFailedFacts(text("读不到", "unreadable"))}
 	failed := func(name rows.Name, code rows.Code) rows.Row {

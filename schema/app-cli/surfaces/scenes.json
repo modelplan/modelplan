@@ -5896,13 +5896,13 @@
                 "zh": "6天后"
               },
               "spokenPlain": {
-                "en": "ZCode / GLM, weekly quota, at this pace runs out in 2d 5h",
-                "zh": "ZCode / GLM，周额度，按当前速度约 2天5时后用完"
+                "en": "ZCode / GLM, weekly quota, runs out in 2d 5h",
+                "zh": "ZCode / GLM，周额度，预计 2天5时后用完"
               },
               "peak": false,
               "spoken": {
-                "en": "ZCode / GLM, weekly quota 56% left, at this pace runs out in 2d 5h",
-                "zh": "ZCode / GLM，周额度剩 56%，按当前速度约 2天5时后用完"
+                "en": "ZCode / GLM, weekly quota 56% left, runs out in 2d 5h",
+                "zh": "ZCode / GLM，周额度剩 56%，预计 2天5时后用完"
               }
             },
             {
@@ -10015,8 +10015,8 @@
                   "zh": ""
                 },
                 "lastRead": {
-                  "en": "can't read · last ok 12/14",
-                  "zh": "读不到 · 上次成功 12/14"
+                  "en": "can't read · last ok 12/14 23:30",
+                  "zh": "读不到 · 上次成功 12/14 23:30"
                 },
                 "nextStep": {
                   "en": "",
@@ -10064,13 +10064,13 @@
               },
               "tile": "kept",
               "spokenPlain": {
-                "en": "Claude Code, 5-hour quota, resets in 2h 10m. can't read, last read yesterday 23:30",
-                "zh": "Claude Code，5时额度，2时10分后重置。读不到，上次成功 昨天 23:30"
+                "en": "Claude Code, 5-hour quota, resets in 2h 10m. can't read · last ok 12/14 23:30",
+                "zh": "Claude Code，5时额度，2时10分后重置。读不到 · 上次成功 12/14 23:30"
               },
               "peak": false,
               "spoken": {
-                "en": "Claude Code, 5-hour quota 62% left, resets in 2h 10m. can't read, last read yesterday 23:30",
-                "zh": "Claude Code，5时额度剩 62%，2时10分后重置。读不到，上次成功 昨天 23:30"
+                "en": "Claude Code, 5-hour quota 62% left, resets in 2h 10m. can't read · last ok 12/14 23:30",
+                "zh": "Claude Code，5时额度剩 62%，2时10分后重置。读不到 · 上次成功 12/14 23:30"
               }
             },
             {
@@ -10271,13 +10271,13 @@
               "tile": "kept",
               "needsUser": true,
               "spokenPlain": {
-                "en": "Codex, weekly quota, resets in 4d 3h. can't read, last read 09:20",
-                "zh": "Codex，周额度，4天3时后重置。读不到，上次成功 09:20"
+                "en": "Codex, weekly quota, resets in 4d 3h. can't read · last ok 09:20",
+                "zh": "Codex，周额度，4天3时后重置。读不到 · 上次成功 09:20"
               },
               "peak": false,
               "spoken": {
-                "en": "Codex, weekly quota 64% left, resets in 4d 3h. can't read, last read 09:20",
-                "zh": "Codex，周额度剩 64%，4天3时后重置。读不到，上次成功 09:20"
+                "en": "Codex, weekly quota 64% left, resets in 4d 3h. can't read · last ok 09:20",
+                "zh": "Codex，周额度剩 64%，4天3时后重置。读不到 · 上次成功 09:20"
               }
             }
           ],
@@ -16136,13 +16136,13 @@
                 "zh": "6天后"
               },
               "spokenPlain": {
-                "en": "ZCode / GLM, weekly quota, at this pace runs out in 2d 5h",
-                "zh": "ZCode / GLM，周额度，按当前速度约 2天5时后用完"
+                "en": "ZCode / GLM, weekly quota, runs out in 2d 5h",
+                "zh": "ZCode / GLM，周额度，预计 2天5时后用完"
               },
               "peak": false,
               "spoken": {
-                "en": "ZCode / GLM, weekly quota 56% left, at this pace runs out in 2d 5h",
-                "zh": "ZCode / GLM，周额度剩 56%，按当前速度约 2天5时后用完"
+                "en": "ZCode / GLM, weekly quota 56% left, runs out in 2d 5h",
+                "zh": "ZCode / GLM，周额度剩 56%，预计 2天5时后用完"
               }
             },
             {
@@ -19884,13 +19884,13 @@
                 "zh": "6天后"
               },
               "spokenPlain": {
-                "en": "ZCode / GLM, weekly quota, at this pace runs out in 2d 5h",
-                "zh": "ZCode / GLM，周额度，按当前速度约 2天5时后用完"
+                "en": "ZCode / GLM, weekly quota, runs out in 2d 5h",
+                "zh": "ZCode / GLM，周额度，预计 2天5时后用完"
               },
               "peak": false,
               "spoken": {
-                "en": "ZCode / GLM, weekly quota 56% left, at this pace runs out in 2d 5h",
-                "zh": "ZCode / GLM，周额度剩 56%，按当前速度约 2天5时后用完"
+                "en": "ZCode / GLM, weekly quota 56% left, runs out in 2d 5h",
+                "zh": "ZCode / GLM，周额度剩 56%，预计 2天5时后用完"
               }
             },
             {
@@ -21780,13 +21780,13 @@
                 "zh": "13天后"
               },
               "spokenPlain": {
-                "en": "Cursor, monthly quota, at this pace runs out in 3d 18h",
-                "zh": "Cursor，月额度，按当前速度约 3天18时后用完"
+                "en": "Cursor, monthly quota, runs out in 3d 18h",
+                "zh": "Cursor，月额度，预计 3天18时后用完"
               },
               "peak": false,
               "spoken": {
-                "en": "Cursor, monthly quota 18% left, at this pace runs out in 3d 18h",
-                "zh": "Cursor，月额度剩 18%，按当前速度约 3天18时后用完"
+                "en": "Cursor, monthly quota 18% left, runs out in 3d 18h",
+                "zh": "Cursor，月额度剩 18%，预计 3天18时后用完"
               }
             },
             {
@@ -23693,13 +23693,13 @@
                 "zh": "13天后"
               },
               "spokenPlain": {
-                "en": "Cursor, monthly quota, at this pace runs out in 3d 18h",
-                "zh": "Cursor，月额度，按当前速度约 3天18时后用完"
+                "en": "Cursor, monthly quota, runs out in 3d 18h",
+                "zh": "Cursor，月额度，预计 3天18时后用完"
               },
               "peak": false,
               "spoken": {
-                "en": "Cursor, monthly quota 18% left, at this pace runs out in 3d 18h",
-                "zh": "Cursor，月额度剩 18%，按当前速度约 3天18时后用完"
+                "en": "Cursor, monthly quota 18% left, runs out in 3d 18h",
+                "zh": "Cursor，月额度剩 18%，预计 3天18时后用完"
               }
             },
             {
@@ -27428,13 +27428,13 @@
                 "zh": "6天后"
               },
               "spokenPlain": {
-                "en": "ZCode / GLM, weekly quota, at this pace runs out in 2d 5h",
-                "zh": "ZCode / GLM，周额度，按当前速度约 2天5时后用完"
+                "en": "ZCode / GLM, weekly quota, runs out in 2d 5h",
+                "zh": "ZCode / GLM，周额度，预计 2天5时后用完"
               },
               "peak": false,
               "spoken": {
-                "en": "ZCode / GLM, weekly quota 44% used, at this pace runs out in 2d 5h",
-                "zh": "ZCode / GLM，周额度已用 44%，按当前速度约 2天5时后用完"
+                "en": "ZCode / GLM, weekly quota 44% used, runs out in 2d 5h",
+                "zh": "ZCode / GLM，周额度已用 44%，预计 2天5时后用完"
               }
             },
             {
@@ -29829,13 +29829,13 @@
                 "zh": "6天后"
               },
               "spokenPlain": {
-                "en": "ZCode / GLM, weekly quota, at this pace runs out in 2d 5h",
-                "zh": "ZCode / GLM，周额度，按当前速度约 2天5时后用完"
+                "en": "ZCode / GLM, weekly quota, runs out in 2d 5h",
+                "zh": "ZCode / GLM，周额度，预计 2天5时后用完"
               },
               "peak": false,
               "spoken": {
-                "en": "ZCode / GLM, weekly quota 44% used, at this pace runs out in 2d 5h",
-                "zh": "ZCode / GLM，周额度已用 44%，按当前速度约 2天5时后用完"
+                "en": "ZCode / GLM, weekly quota 44% used, runs out in 2d 5h",
+                "zh": "ZCode / GLM，周额度已用 44%，预计 2天5时后用完"
               }
             },
             {
@@ -33871,13 +33871,13 @@
                 "zh": "6天后"
               },
               "spokenPlain": {
-                "en": "ZCode / GLM, weekly quota, at this pace runs out in 2d 5h",
-                "zh": "ZCode / GLM，周额度，按当前速度约 2天5时后用完"
+                "en": "ZCode / GLM, weekly quota, runs out in 2d 5h",
+                "zh": "ZCode / GLM，周额度，预计 2天5时后用完"
               },
               "peak": false,
               "spoken": {
-                "en": "ZCode / GLM, weekly quota 44% used, at this pace runs out in 2d 5h",
-                "zh": "ZCode / GLM，周额度已用 44%，按当前速度约 2天5时后用完"
+                "en": "ZCode / GLM, weekly quota 44% used, runs out in 2d 5h",
+                "zh": "ZCode / GLM，周额度已用 44%，预计 2天5时后用完"
               }
             },
             {
@@ -35496,13 +35496,13 @@
               "tile": "kept",
               "needsUser": true,
               "spokenPlain": {
-                "en": "Codex, weekly quota, resets in 4d 3h. can't read, last read 09:20",
-                "zh": "Codex，周额度，4天3时后重置。读不到，上次成功 09:20"
+                "en": "Codex, weekly quota, resets in 4d 3h. can't read · last ok 09:20",
+                "zh": "Codex，周额度，4天3时后重置。读不到 · 上次成功 09:20"
               },
               "peak": false,
               "spoken": {
-                "en": "Codex, weekly quota 36% used, resets in 4d 3h. can't read, last read 09:20",
-                "zh": "Codex，周额度已用 36%，4天3时后重置。读不到，上次成功 09:20"
+                "en": "Codex, weekly quota 36% used, resets in 4d 3h. can't read · last ok 09:20",
+                "zh": "Codex，周额度已用 36%，4天3时后重置。读不到 · 上次成功 09:20"
               }
             }
           ],
@@ -41593,13 +41593,13 @@
                 "zh": "4天后"
               },
               "spokenPlain": {
-                "en": "Codex, weekly quota, at this pace runs out in 3d 5h",
-                "zh": "Codex，周额度，按当前速度约 3天5时后用完"
+                "en": "Codex, weekly quota, runs out in 3d 5h",
+                "zh": "Codex，周额度，预计 3天5时后用完"
               },
               "peak": false,
               "spoken": {
-                "en": "Codex, weekly quota 34% left, at this pace runs out in 3d 5h",
-                "zh": "Codex，周额度剩 34%，按当前速度约 3天5时后用完"
+                "en": "Codex, weekly quota 34% left, runs out in 3d 5h",
+                "zh": "Codex，周额度剩 34%，预计 3天5时后用完"
               }
             }
           ],
@@ -43096,8 +43096,8 @@
                   "zh": ""
                 },
                 "lastRead": {
-                  "en": "can't read · last ok 12/12",
-                  "zh": "读不到 · 上次成功 12/12"
+                  "en": "can't read · last ok 12/12 10:30",
+                  "zh": "读不到 · 上次成功 12/12 10:30"
                 },
                 "nextStep": {
                   "en": "System Settings › Privacy \u0026 Security › Full Disk Access › ModelPlan",
@@ -43143,8 +43143,8 @@
               "needsUser": true,
               "peak": false,
               "spoken": {
-                "en": "Codex, quota can't be read. No permission to read",
-                "zh": "Codex，读不到额度。没有读取权限"
+                "en": "Codex, quota can't be read. System Settings › Privacy \u0026 Security › Full Disk Access › ModelPlan",
+                "zh": "Codex，读不到额度。系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan"
               }
             }
           ],
@@ -45713,13 +45713,13 @@
                 "zh": "4天后"
               },
               "spokenPlain": {
-                "en": "Codex, weekly quota, at this pace runs out in 1d 2h",
-                "zh": "Codex，周额度，按当前速度约 1天2时后用完"
+                "en": "Codex, weekly quota, runs out in 1d 2h",
+                "zh": "Codex，周额度，预计 1天2时后用完"
               },
               "peak": false,
               "spoken": {
-                "en": "Codex, weekly quota 34% left, at this pace runs out in 1d 2h",
-                "zh": "Codex，周额度剩 34%，按当前速度约 1天2时后用完"
+                "en": "Codex, weekly quota 34% left, runs out in 1d 2h",
+                "zh": "Codex，周额度剩 34%，预计 1天2时后用完"
               }
             },
             {
@@ -47095,13 +47095,13 @@
               "tile": "kept",
               "needsUser": true,
               "spokenPlain": {
-                "en": "Gemini CLI, weekly quota, resets in 4d. can't read, last read 09:20",
-                "zh": "Gemini CLI，周额度，4天后重置。读不到，上次成功 09:20"
+                "en": "Gemini CLI, weekly quota, resets in 4d. can't read · last ok 09:20",
+                "zh": "Gemini CLI，周额度，4天后重置。读不到 · 上次成功 09:20"
               },
               "peak": false,
               "spoken": {
-                "en": "Gemini CLI, weekly quota 34% left, resets in 4d. can't read, last read 09:20",
-                "zh": "Gemini CLI，周额度剩 34%，4天后重置。读不到，上次成功 09:20"
+                "en": "Gemini CLI, weekly quota 34% left, resets in 4d. can't read · last ok 09:20",
+                "zh": "Gemini CLI，周额度剩 34%，4天后重置。读不到 · 上次成功 09:20"
               }
             }
           ],
@@ -47445,8 +47445,8 @@
                   "zh": ""
                 },
                 "lastRead": {
-                  "en": "can't read · last ok 12/12",
-                  "zh": "读不到 · 上次成功 12/12"
+                  "en": "can't read · last ok 12/12 10:30",
+                  "zh": "读不到 · 上次成功 12/12 10:30"
                 },
                 "nextStep": {
                   "en": "Sign in to Gemini again",
@@ -47491,8 +47491,8 @@
               "needsUser": true,
               "peak": false,
               "spoken": {
-                "en": "Gemini CLI, quota can't be read. Sign-in expired",
-                "zh": "Gemini CLI，读不到额度。登录过期"
+                "en": "Gemini CLI, quota can't be read. Sign in to Gemini again",
+                "zh": "Gemini CLI，读不到额度。重新登录 Gemini 后再读"
               }
             }
           ],
@@ -48034,13 +48034,13 @@
               },
               "tile": "kept",
               "spokenPlain": {
-                "en": "Codex, weekly quota, resets in 4d. can't read, last read 09:20",
-                "zh": "Codex，周额度，4天后重置。读不到，上次成功 09:20"
+                "en": "Codex, weekly quota, resets in 4d. can't read · last ok 09:20",
+                "zh": "Codex，周额度，4天后重置。读不到 · 上次成功 09:20"
               },
               "peak": false,
               "spoken": {
-                "en": "Codex, weekly quota 34% left, resets in 4d. can't read, last read 09:20",
-                "zh": "Codex，周额度剩 34%，4天后重置。读不到，上次成功 09:20"
+                "en": "Codex, weekly quota 34% left, resets in 4d. can't read · last ok 09:20",
+                "zh": "Codex，周额度剩 34%，4天后重置。读不到 · 上次成功 09:20"
               }
             }
           ],
@@ -72106,13 +72106,13 @@
               },
               "tile": "kept",
               "spokenPlain": {
-                "en": "Codex, 5-hour quota, resets in 3h. can't read, last read 09:20",
-                "zh": "Codex，5时额度，3时后重置。读不到，上次成功 09:20"
+                "en": "Codex, 5-hour quota, resets in 3h. can't read · last ok 09:20",
+                "zh": "Codex，5时额度，3时后重置。读不到 · 上次成功 09:20"
               },
               "peak": false,
               "spoken": {
-                "en": "Codex, 5-hour quota 62% left, resets in 3h. can't read, last read 09:20",
-                "zh": "Codex，5时额度剩 62%，3时后重置。读不到，上次成功 09:20"
+                "en": "Codex, 5-hour quota 62% left, resets in 3h. can't read · last ok 09:20",
+                "zh": "Codex，5时额度剩 62%，3时后重置。读不到 · 上次成功 09:20"
               }
             }
           ],
@@ -74763,8 +74763,8 @@
                   "zh": ""
                 },
                 "lastRead": {
-                  "en": "can't read · last ok 12/14",
-                  "zh": "读不到 · 上次成功 12/14"
+                  "en": "can't read · last ok 12/14 23:30",
+                  "zh": "读不到 · 上次成功 12/14 23:30"
                 },
                 "nextStep": {
                   "en": "Sign in to Claude Code again",
@@ -74812,13 +74812,13 @@
               "tile": "kept",
               "needsUser": true,
               "spokenPlain": {
-                "en": "Claude Code, weekly quota, resets in 4d. can't read, last read yesterday 23:30",
-                "zh": "Claude Code，周额度，4天后重置。读不到，上次成功 昨天 23:30"
+                "en": "Claude Code, weekly quota, resets in 4d. can't read · last ok 12/14 23:30",
+                "zh": "Claude Code，周额度，4天后重置。读不到 · 上次成功 12/14 23:30"
               },
               "peak": false,
               "spoken": {
-                "en": "Claude Code, weekly quota 71% left, resets in 4d. can't read, last read yesterday 23:30",
-                "zh": "Claude Code，周额度剩 71%，4天后重置。读不到，上次成功 昨天 23:30"
+                "en": "Claude Code, weekly quota 71% left, resets in 4d. can't read · last ok 12/14 23:30",
+                "zh": "Claude Code，周额度剩 71%，4天后重置。读不到 · 上次成功 12/14 23:30"
               }
             },
             {
@@ -75144,8 +75144,8 @@
                   "zh": ""
                 },
                 "lastRead": {
-                  "en": "can't read · last ok 12/5",
-                  "zh": "读不到 · 上次成功 12/5"
+                  "en": "can't read · last ok 12/5 10:30",
+                  "zh": "读不到 · 上次成功 12/5 10:30"
                 },
                 "nextStep": {
                   "en": "Sign in to Cursor again",
@@ -75193,13 +75193,13 @@
               "tile": "kept",
               "needsUser": true,
               "spokenPlain": {
-                "en": "Cursor, monthly quota, resets in 12d. can't read, last read 10d ago 10:30",
-                "zh": "Cursor，月额度，12天后重置。读不到，上次成功 10 天前 10:30"
+                "en": "Cursor, monthly quota, resets in 12d. can't read · last ok 12/5 10:30",
+                "zh": "Cursor，月额度，12天后重置。读不到 · 上次成功 12/5 10:30"
               },
               "peak": false,
               "spoken": {
-                "en": "Cursor, monthly quota 40% left, resets in 12d. can't read, last read 10d ago 10:30",
-                "zh": "Cursor，月额度剩 40%，12天后重置。读不到，上次成功 10 天前 10:30"
+                "en": "Cursor, monthly quota 40% left, resets in 12d. can't read · last ok 12/5 10:30",
+                "zh": "Cursor，月额度剩 40%，12天后重置。读不到 · 上次成功 12/5 10:30"
               }
             },
             {
@@ -77324,13 +77324,13 @@
               "tile": "kept",
               "needsUser": true,
               "spokenPlain": {
-                "en": "Codex, 5-hour quota, resets in 3h. can't read, last read 09:20",
-                "zh": "Codex，5时额度，3时后重置。读不到，上次成功 09:20"
+                "en": "Codex, 5-hour quota, resets in 3h. can't read · last ok 09:20",
+                "zh": "Codex，5时额度，3时后重置。读不到 · 上次成功 09:20"
               },
               "peak": false,
               "spoken": {
-                "en": "Codex, 5-hour quota 62% left, resets in 3h. can't read, last read 09:20",
-                "zh": "Codex，5时额度剩 62%，3时后重置。读不到，上次成功 09:20"
+                "en": "Codex, 5-hour quota 62% left, resets in 3h. can't read · last ok 09:20",
+                "zh": "Codex，5时额度剩 62%，3时后重置。读不到 · 上次成功 09:20"
               }
             }
           ],
@@ -78605,13 +78605,13 @@
               "tile": "kept",
               "needsUser": true,
               "spokenPlain": {
-                "en": "Codex, 5-hour quota used up. can't read, last read 09:20",
-                "zh": "Codex，5时额度用完。读不到，上次成功 09:20"
+                "en": "Codex, 5-hour quota used up. can't read · last ok 09:20",
+                "zh": "Codex，5时额度用完。读不到 · 上次成功 09:20"
               },
               "peak": false,
               "spoken": {
-                "en": "Codex, 5-hour quota used up, back in 2h. can't read, last read 09:20",
-                "zh": "Codex，5时额度用完，2时后恢复。读不到，上次成功 09:20"
+                "en": "Codex, 5-hour quota used up, back in 2h. can't read · last ok 09:20",
+                "zh": "Codex，5时额度用完，2时后恢复。读不到 · 上次成功 09:20"
               }
             }
           ],
@@ -79887,13 +79887,13 @@
               "tile": "kept",
               "needsUser": true,
               "spokenPlain": {
-                "en": "Codex, weekly quota, resets in 4d. can't read, last read 09:20",
-                "zh": "Codex，周额度，4天后重置。读不到，上次成功 09:20"
+                "en": "Codex, weekly quota, resets in 4d. can't read · last ok 09:20",
+                "zh": "Codex，周额度，4天后重置。读不到 · 上次成功 09:20"
               },
               "peak": false,
               "spoken": {
-                "en": "Codex, weekly quota 71% left, resets in 4d. can't read, last read 09:20",
-                "zh": "Codex，周额度剩 71%，4天后重置。读不到，上次成功 09:20"
+                "en": "Codex, weekly quota 71% left, resets in 4d. can't read · last ok 09:20",
+                "zh": "Codex，周额度剩 71%，4天后重置。读不到 · 上次成功 09:20"
               }
             }
           ],
@@ -81168,13 +81168,13 @@
               "tile": "kept",
               "needsUser": true,
               "spokenPlain": {
-                "en": "Codex, 24-hour quota, resets in 5h. can't read, last read 09:20",
-                "zh": "Codex，24时额度，5时后重置。读不到，上次成功 09:20"
+                "en": "Codex, 24-hour quota, resets in 5h. can't read · last ok 09:20",
+                "zh": "Codex，24时额度，5时后重置。读不到 · 上次成功 09:20"
               },
               "peak": false,
               "spoken": {
-                "en": "Codex, 24-hour quota 40% left, resets in 5h. can't read, last read 09:20",
-                "zh": "Codex，24时额度剩 40%，5时后重置。读不到，上次成功 09:20"
+                "en": "Codex, 24-hour quota 40% left, resets in 5h. can't read · last ok 09:20",
+                "zh": "Codex，24时额度剩 40%，5时后重置。读不到 · 上次成功 09:20"
               }
             }
           ],
@@ -82162,13 +82162,13 @@
               },
               "tile": "kept",
               "spokenPlain": {
-                "en": "Claude Code, 5-hour quota, resets in 3h. can't read, last read 09:20",
-                "zh": "Claude Code，5时额度，3时后重置。读不到，上次成功 09:20"
+                "en": "Claude Code, 5-hour quota, resets in 3h. can't read · last ok 09:20",
+                "zh": "Claude Code，5时额度，3时后重置。读不到 · 上次成功 09:20"
               },
               "peak": false,
               "spoken": {
-                "en": "Claude Code, 5-hour quota 62% left, resets in 3h. can't read, last read 09:20",
-                "zh": "Claude Code，5时额度剩 62%，3时后重置。读不到，上次成功 09:20"
+                "en": "Claude Code, 5-hour quota 62% left, resets in 3h. can't read · last ok 09:20",
+                "zh": "Claude Code，5时额度剩 62%，3时后重置。读不到 · 上次成功 09:20"
               }
             },
             {
@@ -82369,13 +82369,13 @@
               },
               "tile": "kept",
               "spokenPlain": {
-                "en": "Codex, 5-hour quota, resets in 3h. can't read, last read 09:20",
-                "zh": "Codex，5时额度，3时后重置。读不到，上次成功 09:20"
+                "en": "Codex, 5-hour quota, resets in 3h. can't read · last ok 09:20",
+                "zh": "Codex，5时额度，3时后重置。读不到 · 上次成功 09:20"
               },
               "peak": false,
               "spoken": {
-                "en": "Codex, 5-hour quota 62% left, resets in 3h. can't read, last read 09:20",
-                "zh": "Codex，5时额度剩 62%，3时后重置。读不到，上次成功 09:20"
+                "en": "Codex, 5-hour quota 62% left, resets in 3h. can't read · last ok 09:20",
+                "zh": "Codex，5时额度剩 62%，3时后重置。读不到 · 上次成功 09:20"
               }
             }
           ],
@@ -83330,8 +83330,8 @@
                   "zh": ""
                 },
                 "lastRead": {
-                  "en": "can't read · last ok 12/12",
-                  "zh": "读不到 · 上次成功 12/12"
+                  "en": "can't read · last ok 12/12 10:30",
+                  "zh": "读不到 · 上次成功 12/12 10:30"
                 },
                 "nextStep": {
                   "en": "Sign in to Codex again",
@@ -83377,8 +83377,8 @@
               "needsUser": true,
               "peak": false,
               "spoken": {
-                "en": "Codex, quota can't be read. Sign-in expired",
-                "zh": "Codex，读不到额度。登录过期"
+                "en": "Codex, quota can't be read. Sign in to Codex again",
+                "zh": "Codex，读不到额度。重新登录 Codex 后再读"
               }
             }
           ],
@@ -84206,8 +84206,8 @@
                   "zh": ""
                 },
                 "lastRead": {
-                  "en": "can't read · last ok 12/11",
-                  "zh": "读不到 · 上次成功 12/11"
+                  "en": "can't read · last ok 12/11 10:30",
+                  "zh": "读不到 · 上次成功 12/11 10:30"
                 },
                 "nextStep": {
                   "en": "The provider denied the request; check the account's access there",
@@ -84253,8 +84253,8 @@
               "needsUser": true,
               "peak": false,
               "spoken": {
-                "en": "Claude Code, quota can't be read. No permission to read",
-                "zh": "Claude Code，读不到额度。没有读取权限"
+                "en": "Claude Code, quota can't be read. The provider denied the request; check the account's access there",
+                "zh": "Claude Code，读不到额度。服务商拒绝了请求，请到服务商处确认账号权限"
               }
             },
             {
@@ -84327,8 +84327,8 @@
                   "zh": ""
                 },
                 "lastRead": {
-                  "en": "can't read · last ok 12/12",
-                  "zh": "读不到 · 上次成功 12/12"
+                  "en": "can't read · last ok 12/12 10:30",
+                  "zh": "读不到 · 上次成功 12/12 10:30"
                 },
                 "nextStep": {
                   "en": "Sign in to Codex again",
@@ -84374,8 +84374,8 @@
               "needsUser": true,
               "peak": false,
               "spoken": {
-                "en": "Codex, quota can't be read. Sign-in expired",
-                "zh": "Codex，读不到额度。登录过期"
+                "en": "Codex, quota can't be read. Sign in to Codex again",
+                "zh": "Codex，读不到额度。重新登录 Codex 后再读"
               }
             },
             {
@@ -84448,8 +84448,8 @@
                   "zh": ""
                 },
                 "lastRead": {
-                  "en": "can't read · last ok 12/10",
-                  "zh": "读不到 · 上次成功 12/10"
+                  "en": "can't read · last ok 12/10 10:30",
+                  "zh": "读不到 · 上次成功 12/10 10:30"
                 },
                 "nextStep": {
                   "en": "Review this tool’s Keychain access in Subscriptions.",
@@ -84495,8 +84495,8 @@
               "needsUser": true,
               "peak": false,
               "spoken": {
-                "en": "Cursor, quota can't be read. Keychain access needed",
-                "zh": "Cursor，读不到额度。需要钥匙串访问权限"
+                "en": "Cursor, quota can't be read. Review this tool’s Keychain access in Subscriptions.",
+                "zh": "Cursor，读不到额度。在订阅管理中查看该工具的钥匙串访问权限"
               }
             },
             {
@@ -84569,8 +84569,8 @@
                   "zh": ""
                 },
                 "lastRead": {
-                  "en": "can't read · last ok 12/12",
-                  "zh": "读不到 · 上次成功 12/12"
+                  "en": "can't read · last ok 12/12 10:30",
+                  "zh": "读不到 · 上次成功 12/12 10:30"
                 },
                 "nextStep": {
                   "en": "Sign in to Kimi Code again",
@@ -84616,8 +84616,8 @@
               "needsUser": true,
               "peak": false,
               "spoken": {
-                "en": "Kimi Code, quota can't be read. Sign-in expired",
-                "zh": "Kimi Code，读不到额度。登录过期"
+                "en": "Kimi Code, quota can't be read. Sign in to Kimi Code again",
+                "zh": "Kimi Code，读不到额度。重新登录 Kimi Code 后再读"
               }
             }
           ],
@@ -85774,13 +85774,13 @@
               "tile": "kept",
               "needsUser": true,
               "spokenPlain": {
-                "en": "ZCode / GLM, weekly quota, resets in 4d. can't read, last read 09:20",
-                "zh": "ZCode / GLM，周额度，4天后重置。读不到，上次成功 09:20"
+                "en": "ZCode / GLM, weekly quota, resets in 4d. can't read · last ok 09:20",
+                "zh": "ZCode / GLM，周额度，4天后重置。读不到 · 上次成功 09:20"
               },
               "peak": false,
               "spoken": {
-                "en": "ZCode / GLM, weekly quota 40% left, resets in 4d. can't read, last read 09:20",
-                "zh": "ZCode / GLM，周额度剩 40%，4天后重置。读不到，上次成功 09:20"
+                "en": "ZCode / GLM, weekly quota 40% left, resets in 4d. can't read · last ok 09:20",
+                "zh": "ZCode / GLM，周额度剩 40%，4天后重置。读不到 · 上次成功 09:20"
               }
             }
           ],
@@ -86728,8 +86728,8 @@
                   "zh": ""
                 },
                 "lastRead": {
-                  "en": "can't read · last ok 12/12",
-                  "zh": "读不到 · 上次成功 12/12"
+                  "en": "can't read · last ok 12/12 10:30",
+                  "zh": "读不到 · 上次成功 12/12 10:30"
                 },
                 "nextStep": {
                   "en": "Replace the key or region in Settings",
@@ -86775,8 +86775,8 @@
               "needsUser": true,
               "peak": false,
               "spoken": {
-                "en": "ZCode / GLM, quota can't be read. Key no longer works",
-                "zh": "ZCode / GLM，读不到额度。密钥已失效"
+                "en": "ZCode / GLM, quota can't be read. Replace the key or region in Settings",
+                "zh": "ZCode / GLM，读不到额度。在设置中更换密钥或区域"
               }
             }
           ],
@@ -95684,13 +95684,13 @@
                 "zh": "6天后"
               },
               "spokenPlain": {
-                "en": "Codex, weekly quota, at this pace runs out in 17h",
-                "zh": "Codex，周额度，按当前速度约 17时后用完"
+                "en": "Codex, weekly quota, runs out in 17h",
+                "zh": "Codex，周额度，预计 17时后用完"
               },
               "peak": false,
               "spoken": {
-                "en": "Codex, weekly quota 47% left, at this pace runs out in 17h",
-                "zh": "Codex，周额度剩 47%，按当前速度约 17时后用完"
+                "en": "Codex, weekly quota 47% left, runs out in 17h",
+                "zh": "Codex，周额度剩 47%，预计 17时后用完"
               }
             }
           ],
@@ -99683,13 +99683,13 @@
                 "zh": "4天后"
               },
               "spokenPlain": {
-                "en": "Claude Code of the research group, weekly quota, at this pace runs out in 2d 5h",
-                "zh": "Claude Code of the research group，周额度，按当前速度约 2天5时后用完"
+                "en": "Claude Code of the research group, weekly quota, runs out in 2d 5h",
+                "zh": "Claude Code of the research group，周额度，预计 2天5时后用完"
               },
               "peak": false,
               "spoken": {
-                "en": "Claude Code of the research group, weekly quota 30% left, at this pace runs out in 2d 5h",
-                "zh": "Claude Code of the research group，周额度剩 30%，按当前速度约 2天5时后用完"
+                "en": "Claude Code of the research group, weekly quota 30% left, runs out in 2d 5h",
+                "zh": "Claude Code of the research group，周额度剩 30%，预计 2天5时后用完"
               }
             },
             {
@@ -100626,13 +100626,13 @@
                 "zh": "5天后"
               },
               "spokenPlain": {
-                "en": "Codex, weekly quota, at this pace runs out in 2d 4h",
-                "zh": "Codex，周额度，按当前速度约 2天4时后用完"
+                "en": "Codex, weekly quota, runs out in 2d 4h",
+                "zh": "Codex，周额度，预计 2天4时后用完"
               },
               "peak": false,
               "spoken": {
-                "en": "Codex, weekly quota 30% left, at this pace runs out in 2d 4h",
-                "zh": "Codex，周额度剩 30%，按当前速度约 2天4时后用完"
+                "en": "Codex, weekly quota 30% left, runs out in 2d 4h",
+                "zh": "Codex，周额度剩 30%，预计 2天4时后用完"
               }
             }
           ],

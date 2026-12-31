@@ -763,7 +763,6 @@
 - 放不下时：Spoken only; no width limit.
 - 出处：design v5
 - 引擎场景：strip_marks,network_kept,login_lost,spent_today
-- 代码与设计不同处：main uses "额度用完" and "旧读数 / Stale reading". [differs: native]
 
 ## 63. a11y-key-and-add
 

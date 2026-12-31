@@ -179,9 +179,9 @@ func (b *builder) view(list []member, slots int, draw func(member) wire.SurfaceR
 	return out
 }
 
-func (b *builder) base(m member, showBalance bool) wire.SurfaceRow {
+func (b *builder) base(m member, showBalance bool, speech *wire.SurfaceSpeech) wire.SurfaceRow {
 	row := wire.SurfaceRow{Kind: wire.SurfaceRowSubscription, MemberID: m.id, RowID: m.row.ID, VendorKey: m.row.VendorKey, Name: m.name,
-		Mark: wire.SurfaceMarkNone, Emphasis: wire.SurfaceEmphasisValue, RunningUntil: m.runningUntil, Peak: m.peak, Spoken: b.spoken(m, showBalance)}
+		Mark: wire.SurfaceMarkNone, Emphasis: wire.SurfaceEmphasisValue, RunningUntil: m.runningUntil, Peak: m.peak, Spoken: b.spoken(m, showBalance, speech)}
 	if m.reading {
 		row.Kind, row.MarkDimmed, row.Emphasis = wire.SurfaceRowReading, true, wire.SurfaceEmphasisNone
 	}
@@ -361,7 +361,7 @@ func (m member) balance() bool {
 }
 
 func (b *builder) glanceRow(m member) wire.SurfaceRow {
-	row := b.base(m, m.balance())
+	row := b.base(m, m.balance(), nil)
 	row.Plan, row.Lane = planLine(m), b.lane(m)
 	if m.window != nil {
 		row.Label, _ = m.words(*m.window)
@@ -387,7 +387,7 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 		short, long := b.lastOK(m)
 		row.Detail = short
 		if long != (rows.Text{}) {
-			row.Spoken = plus(b.spoken(m, false), wordf("。%s", ". %s", long), opensDeck)
+			row.Spoken = plus(b.spoken(m, false, nil), wordf("。%s", ". %s", long), opensDeck)
 		}
 	case m.left == nil:
 		row.Value, row.Emphasis = same("—"), wire.SurfaceEmphasisNone
@@ -638,7 +638,7 @@ func runningWords(m member) rows.Text {
 }
 
 // spoken is the whole row as one sentence for VoiceOver (prototype rowSay); without the main number when b is plain.
-func (b *builder) spoken(m member, showBalance bool) rows.Text {
+func (b *builder) spoken(m member, showBalance bool, speech *wire.SurfaceSpeech) rows.Text {
 	running, out := runningWords(m), m.name
 	switch {
 	case m.reading:
@@ -648,6 +648,9 @@ func (b *builder) spoken(m member, showBalance bool) rows.Text {
 	case m.headline() != nil:
 		out = plus(out, wordf("，%s", ", %s", m.headline().Text), running)
 	case m.State == rows.QuotaStateFailed && m.left == nil && !m.api():
+		if speech != nil && speech.NextStep != (rows.Text{}) {
+			return plus(out, wordf("，%s。%s", ", %s. %s", speech.State, speech.NextStep))
+		}
 		return plus(out, wordf("，读不到额度。%s", ", quota can't be read. %s", cause(m)))
 	case m.api() && b.plain:
 		out = plus(out, text("，按量付费", ", pay as you go"), running)
@@ -677,6 +680,8 @@ func (b *builder) spoken(m member, showBalance bool) rows.Text {
 			}
 			out = plus(out, wordf("，%s", ", %s", said))
 			switch {
+			case speech != nil && m.risk():
+				out = plus(out, wordf("，%s", ", %s", speech.Timing))
 			case m.risk() && m.forecast != m.window:
 				_, forecast := m.words(*m.forecast)
 				out = plus(out, wordf("，按当前速度，%s额度约 %s后用完", ", at this pace %s runs out in %s", forecast, b.span(m.runsOutAt)))
@@ -693,6 +698,9 @@ func (b *builder) spoken(m member, showBalance bool) rows.Text {
 		out = plus(out, running)
 	}
 	if m.old() {
+		if speech != nil {
+			return plus(out, wordf("。%s", ". %s", speech.LastRead))
+		}
 		_, long := b.readAt(m)
 		out = plus(out, wordf("。%s", ". %s", long))
 	}

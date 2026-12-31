@@ -103,12 +103,18 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 	balance := m.api() && m.account.Credits != nil && m.account.Credits.Balance != nil && *m.account.Credits.Balance >= 0
 	unreadable := failed && m.left == nil && !(balance && b.balanceKept(m))
 	showBalance := m.api() && (m.balance() || failed && balance)
-	row := b.base(m, showBalance && !unreadable)
+	var card *wire.SurfaceCard
+	var speech *wire.SurfaceSpeech
+	if !m.reading {
+		card = b.card(m)
+		speech = b.speech(m, twin, card)
+	}
+	row := b.base(m, showBalance && !unreadable, speech)
 	row.Plan = twin
 	if !m.reading {
-		row.Card = b.card(m)
+		row.Card = card
 		row.Refill = m.account.WidgetRefill
-		row.Speech = b.speech(m, twin, row.Card)
+		row.Speech = speech
 		if twin != (rows.Text{}) {
 			row.Spoken = plus(m.name, text("，", ", "), twin, text(strings.TrimPrefix(row.Spoken.ZH, m.name.ZH), strings.TrimPrefix(row.Spoken.EN, m.name.EN)))
 		}
@@ -141,7 +147,7 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 		caption(text("读不到", "No data"))
 		return row
 	}
-	row.SpokenPlain = b.spokenPlain(m)
+	row.SpokenPlain = b.spokenPlain(m, speech)
 	if twin != (rows.Text{}) {
 		plain := *row.SpokenPlain
 		*row.SpokenPlain = plus(m.name, text("，", ", "), twin, text(strings.TrimPrefix(plain.ZH, m.name.ZH), strings.TrimPrefix(plain.EN, m.name.EN)))
@@ -222,10 +228,10 @@ func (b *builder) widgetRest(list []member) wire.SurfaceRow {
 }
 
 // spokenPlain is the spoken text without the number of the tile, for a widget that hides percentages.
-func (b *builder) spokenPlain(m member) *rows.Text {
+func (b *builder) spokenPlain(m member, speech *wire.SurfaceSpeech) *rows.Text {
 	quiet := *b
 	quiet.plain = true
-	said := quiet.spoken(m, false)
+	said := quiet.spoken(m, false, speech)
 	b.next = quiet.next
 	return &said
 }
@@ -368,7 +374,9 @@ func (b *builder) speech(m member, tag rows.Text, c *wire.SurfaceCard) *wire.Sur
 	if m.old() {
 		_, s.LastRead = b.readAt(m)
 		if c.Cause != (rows.Text{}) {
-			s.LastRead = joined(" · ", text("读不到", "can't read"), c.LastOK)
+			// The card can shorten an earlier read to its date. VoiceOver also has room for the time.
+			_, lastOK := b.lastOK(m)
+			s.LastRead = joined(" · ", text("读不到", "can't read"), lastOK)
 		}
 	}
 	switch {
