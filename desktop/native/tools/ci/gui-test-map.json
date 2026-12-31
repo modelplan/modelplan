@@ -103,6 +103,7 @@
           "ResourceDockBridgeTests",
           "RingCardHostTimingTests",
           "RingCardTimingTests",
+          "SurfaceFiguresTests",
           "SurfaceRecoveryTests",
           "TEWidgetCardWordsTests",
           "WP15WidgetRingCardGUITests",
@@ -189,6 +190,7 @@
           "NotchStatusItemPlacementTests",
           "StatusItemAnchorTests",
           "StatusItemLaunchTests",
+          "SurfaceFiguresTests",
           "TEGlanceCloseFocusTests",
           "TEGlanceMountTests",
           "TEGlanceWindowTests",
@@ -244,6 +246,7 @@
           "SettingsWindowCaptureTests",
           "StatusHelpMenuTests",
           "StatusItemLaunchTests",
+          "SurfaceFiguresTests",
           "SurfaceRecoveryTests",
           "TEGlanceCloseFocusTests",
           "TEGlanceWindowTests",
@@ -343,6 +346,7 @@
           "SettingsWindowCaptureTests",
           "StatusHelpMenuTests",
           "StatusItemLaunchTests",
+          "SurfaceFiguresTests",
           "SurfaceRecoveryTests",
           "TEApprovedBehaviourTests",
           "TEGlanceCloseFocusTests",
@@ -413,6 +417,7 @@
           "RingCardTimingTests",
           "StatusItemLaunchTests",
           "SubscriptionMarksAreWhiteTests",
+          "SurfaceFiguresTests",
           "TEWidgetCardWordsTests",
           "TEWidgetSurfaceRuleTests",
           "TEWidgetTileFaceTests",
@@ -499,6 +504,7 @@
           "RingCardHostTimingTests",
           "RingCardTimingTests",
           "SubscriptionMarksAreWhiteTests",
+          "SurfaceFiguresTests",
           "SurfaceRecoveryTests",
           "TEWidgetCardWordsTests",
           "TEWidgetSurfaceRuleTests",
@@ -611,6 +617,7 @@
       "classes": {
         "app-integration": [
           "CockpitPluginBridgeTests",
+          "CommunityCockpitEntryTests",
           "DiagnosticsBundleTests",
           "DialogSheetTests",
           "FirstRunLaunchJourneyTests",
@@ -651,6 +658,7 @@
       "classes": {
         "app-integration": [
           "SettingsEntryJourneyTests",
+          "SurfaceFiguresTests",
           "TEGlanceCloseFocusTests",
           "TEGlanceFaceTests",
           "TEGlanceFinishTests",
@@ -667,6 +675,7 @@
       ],
       "classes": {
         "app-integration": [
+          "SurfaceFiguresTests",
           "SurfaceRecoveryTests",
           "TEGlanceFaceTests",
           "TEGlanceFinishTests",
@@ -675,6 +684,18 @@
           "TEWidgetTileFaceTests",
           "TEWidgetTileLayoutTests",
           "WP15WidgetRingCardGUITests"
+        ]
+      }
+    },
+    {
+      "area": "models-launch",
+      "paths": [
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{ModelsLaunchController,ModelsLaunchOverlay}.swift"
+      ],
+      "classes": {
+        "app-integration": [
+          "ModelsLaunchControllerTests",
+          "ModelsLaunchWindowTests"
         ]
       }
     },
