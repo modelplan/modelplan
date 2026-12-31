@@ -67,11 +67,7 @@ jobs:
           echo "STARTED=$(date +%s)" >> "$GITHUB_ENV"
           read -r head state draft pictures ref < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" \
             --jq '"\(.head.sha) \(.state) \(.draft) \([.labels[].name] | index("pictures") != null) \(.base.ref)"')
-          # The one comparison (#4330) is read before the checkout: main's copy, the head's until main has it.
-          check="$RUNNER_TEMP/mac-head.mjs"
-          fetch() { gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/scripts/mac-compile/head.mjs?ref=$1" > "$check"; }
-          fetch main || fetch "$SHA"
-          HEAD_NOW="$head" node "$check" start
+          [ "$head" = "$SHA" ] || { echo "::error::superseded, nothing built: PR #$PR is at $head, this run is for $SHA"; exit 1; }
           [ "$state" = open ] || { echo "::error::nothing built: PR #$PR is $state"; exit 1; }
           [ "$draft" = false ] || [ "$pictures" = true ] || [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] ||
             { echo "::error::nothing built: PR #$PR is back in draft"; exit 1; }
@@ -149,6 +145,9 @@ jobs:
           echo "partition=$partition" >> "$GITHUB_OUTPUT"
           # Bootstrap only: until the change that adds this job is on main, the scripts come from the head.
           [ -f "$trusted/scripts/mac-compile/pr.mjs" ] || git archive "$SHA" -- scripts | tar -x -C "$trusted"
+          # Until main has the head check of #4330, the head's. Only steps that hold no token run it.
+          check=scripts/mac-compile/head.mjs
+          if [ ! -f "$trusted/$check" ] && git cat-file -e "$SHA:$check"; then git archive "$SHA" -- "$check" | tar -x -C "$trusted"; fi
           # Until #3787 lands, only the head has a planner that reads scene files.
           list=desktop/native/tools/ci/design-captures.d
           if git cat-file -e "$MAIN:$list"; then
@@ -244,12 +243,12 @@ jobs:
       # #4330: the build can take an hour, so the head is asked again before the tests and before the captures. Only another
       # head stops the job: red, "superseded". The same step name as at the start: the gate and doneBy count no such job
       # as a result (macBuildJob). Every step that tests or captures waits for these two checks.
+      # Neither gets a token: the head's code has run by now and can rewrite the script, PATH and BASH_ENV. The head is read
+      # from the public repository without one.
       - name: Check that this is still the pull request's head
         id: tests_head
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node "$RUNNER_TEMP/mac-head.mjs" tests
+        run: node "$TRUSTED/scripts/mac-compile/head.mjs" tests
       # Every test step below runs after a good build even when an earlier one failed, so one run reports every part.
       - name: The integrated Community entry is built and linked (no launching or packaging)
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
@@ -336,9 +335,7 @@ jobs:
       - name: Check that this is still the pull request's head
         id: captures_head
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.captures.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node "$RUNNER_TEMP/mac-head.mjs" captures
+        run: node "$TRUSTED/scripts/mac-compile/head.mjs" captures
       # Design captures are a report with their own time limits (docs/design-captures.md).
       - name: Capture the declared scenarios
         id: capture

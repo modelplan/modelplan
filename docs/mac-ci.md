@@ -947,7 +947,9 @@ runs the pull request's own definition, with no secret and no self-hosted runner
    current and the pull request is open, and not back in draft unless the label `pictures` or a hand start asks for it.
    The head is asked again before the tests and before the captures (#4330). Only another head stops the job there, red
    and "superseded"; without an answer it goes on. A job stopped that way counts as no result, like one refused at the
-   start. `scripts/mac-compile/head.mjs` holds the comparison, which `plan` uses too.
+   start. `scripts/mac-compile/head.mjs` holds the comparison of these two checks and of `plan`. By then the head's code
+   has run and can change what a later step runs, so the two checks get no token and read the public repository with git.
+   The start check holds the token and runs no file; its comparison is its own line in the job.
    It builds and tests the exact pull request head merged into the base at job start, either `main` or the parent branch of a stack layer.
    It plans requested captures before the build. It builds once, runs the headless leg, the GUI classes that name a changed type (below) and the `desktop/native` checks
    and the tests of the touched packages, and then

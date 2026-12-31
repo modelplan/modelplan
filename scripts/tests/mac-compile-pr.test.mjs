@@ -19,9 +19,6 @@ const product = { test: (title, ...rest) => test(`reads product files: ${title}`
 const read = (file) => readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
 const registry = readCaptures();
 const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
-const HEAD_CHECK = `${root}scripts/mac-compile/head.mjs`;
-// The start step also asks for main's copy of the head check; every other read gets the pull request.
-const startGh = (pull) => `#!/bin/bash\ncase "$*" in *contents/scripts/mac-compile/head.mjs*) cat "${HEAD_CHECK}" ;; *) jq -r "$4" "${pull}" ;; esac\n`;
 const SETTINGS = "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/SettingsGrid.swift";
 const pull = (over = {}) => ({ draft: false, body: "", labels: [], ...over });
 const ask = (paths, over = {}, event = "pull_request") => decide({ pr: pull(over), paths, registry, event });
@@ -413,11 +410,11 @@ test("#3032 review 4: a job that waited for its lane builds only an open head th
   const [check] = parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc.jobs.build.steps;
   assert.equal(check.name, MAC_HEAD_CHECK_STEP, "the gate and doneBy know a refusal by this name");
   const dir = mkdtempSync(path.join(tmpdir(), "head-check-"));
-  writeFileSync(path.join(dir, "gh"), startGh(`${dir}/pull.json`), { mode: 0o755 });
+  writeFileSync(path.join(dir, "gh"), `#!/bin/bash\njq -r "$4" "${dir}/pull.json"\n`, { mode: 0o755 });
   const sha = "a".repeat(40);
   const builds = (over = {}, event = "pull_request") => {
     writeFileSync(path.join(dir, "pull.json"), JSON.stringify({ head: { sha }, base: { ref: "main", sha }, state: "open", draft: false, labels: [], ...over }));
-    return spawnSync("bash", ["-c", `set -eo pipefail\n${check.run}`], { env: { PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_ENV: path.join(dir, "env"),
+    return spawnSync("bash", ["-c", `set -eo pipefail\n${check.run}`], { env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_ENV: path.join(dir, "env"),
       GITHUB_OUTPUT: path.join(dir, "outputs"), GITHUB_REPOSITORY: "o/r", GITHUB_EVENT_NAME: event, PR: "7", SHA: sha } }).status === 0;
   };
   assert.equal(builds(), true);
@@ -428,11 +425,6 @@ test("#3032 review 4: a job that waited for its lane builds only an open head th
   assert.equal(builds({ draft: true }), false);
   assert.equal(builds({ draft: true, labels: [{ name: "pictures" }] }), true);
   assert.equal(builds({ draft: true }, "workflow_dispatch"), true, "asked by hand");
-  // Until main has the head check, its 404 leaves the head's copy; with neither copy nothing is built.
-  for (const [missing, built] of [["*ref=main", true], ["*contents/*", false]]) {
-    writeFileSync(path.join(dir, "gh"), startGh(`${dir}/pull.json`).replace("case \"$*\" in ", `case "$*" in ${missing.replace("=", "\\=")}) echo '{"message":"Not Found"}'; exit 1 ;; `), { mode: 0o755 });
-    assert.equal(builds(), built, missing);
-  }
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -458,31 +450,120 @@ test("#4330: before the tests and before the captures the job asks again; only a
   assert.equal(at("captures_head"), at("capture") - 1, "directly before the captures");
   const dir = mkdtempSync(path.join(tmpdir(), "head-again-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  writeFileSync(path.join(dir, "mac-head.mjs"), read("scripts/mac-compile/head.mjs"));
+  mkdirSync(path.join(dir, "scripts/mac-compile"), { recursive: true });
+  writeFileSync(path.join(dir, "scripts/mac-compile/head.mjs"), read("scripts/mac-compile/head.mjs"));
+  symlinkSync(dir, path.join(dir, "link"));
   const sha = "a".repeat(40);
   const next = "b".repeat(40);
-  symlinkSync(dir, path.join(dir, "link"));
-  const ask = (step, gh, temp = dir) => {
-    writeFileSync(path.join(dir, "gh"), `#!/bin/bash\n[ "$*" = "api repos/o/r/pulls/7 --jq .head.sha" ] || exit 2\n${gh}\n`, { mode: 0o755 });
-    assert.equal(step.env.GH_TOKEN, "${{ github.token }}");
+  const line = (head, number = 7) => `printf '%s\\trefs/pull/${number}/head\\n' ${head}`;
+  const ask = (step, git, trusted = dir) => {
+    writeFileSync(path.join(dir, "git"), `#!/bin/bash
+[ "$*" = "-c credential.helper= ls-remote https://github.com/o/r.git refs/pull/7/head" ] && [ "$GIT_TERMINAL_PROMPT" = 0 ] || exit 2
+${git}
+`, { mode: 0o755 });
+    assert.equal(step.env, undefined, "the step is handed nothing");
     assert.equal(step["continue-on-error"], undefined, "a stopped run is red");
     return spawnSync("bash", ["-eo", "pipefail", "-c", step.run], { encoding: "utf8",
-      env: { PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: temp, GITHUB_REPOSITORY: "o/r", PR: "7", SHA: sha } });
+      env: { PATH: `${dir}:${process.env.PATH}`, TRUSTED: trusted, GITHUB_REPOSITORY: "o/r", PR: "7", SHA: sha } });
   };
   for (const [step, left] of [[again[0], "no tests run"], [again[1], "no captures made"]]) {
-    const replaced = ask(step, `echo ${next}`);
-    assert.equal(replaced.status, 1, step.id);
+    const replaced = ask(step, line(next));
+    assert.equal(replaced.status, 1, `${step.id}: ${replaced.stdout}${replaced.stderr}`);
     assert.equal(replaced.stdout.trim(), `::error::superseded, ${left}: PR #7 is at ${next}, this run is for ${sha}`);
     // Node names a module by its real path: a linked folder must not turn the check into a silent success.
-    assert.equal(ask(step, `echo ${next}`, path.join(dir, "link")).status, 1, `${step.id}: through a link`);
-    const same = ask(step, `echo ${sha}`);
+    assert.equal(ask(step, line(next), path.join(dir, "link")).status, 1, `${step.id}: through a link`);
+    const same = ask(step, line(sha));
     assert.deepEqual([same.status, same.stdout], [0, ""], `${step.id}: unchanged head`);
-    // A failed read, an error body, no head and a cut head say nothing about another head.
-    for (const gh of ["exit 1", `echo ${next}; exit 1`, "echo null", ":", `echo ${next.slice(0, 8)}`, `echo '{"message":"Not Found"}'`]) {
-      const unreadable = ask(step, gh);
-      assert.equal(unreadable.status, 0, `${step.id}: ${gh}: ${unreadable.stdout}${unreadable.stderr}`);
-      assert.equal(unreadable.stdout.trim(), "::warning::cannot read the head of PR #7; the run goes on", `${step.id}: ${gh}`);
+    // A failed read, no ref, another pull request's ref, a cut head and an error page say nothing about another head.
+    for (const git of ["exit 1", `${line(next)}; exit 1`, ":", line(next, 70), line(next.slice(0, 8)), `echo '<html>${next}</html>'`]) {
+      const unreadable = ask(step, git);
+      assert.equal(unreadable.status, 0, `${step.id}: ${git}: ${unreadable.stdout}${unreadable.stderr}`);
+      assert.equal(unreadable.stdout.trim(), "::warning::cannot read the head of PR #7; the run goes on", `${step.id}: ${git}`);
     }
+  }
+});
+
+// #4330, review of b1a4d3b59: the build runs the pull request's code, which can rewrite every file of the job and set the
+// PATH and BASH_ENV of every later step.
+test("#4330: neither a file of the head nor anything the build changes receives the token", { skip: !HAVE_YAML }, (t) => {
+  const job = parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc.jobs.build;
+  const dir = mkdtempSync(path.join(tmpdir(), "head-token-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const [temp, bin, planted, loot] = ["temp", "bin", "planted", "loot"].map((name) => path.join(dir, name));
+  const trusted = path.join(temp, "trusted");
+  for (const folder of [bin, planted, path.join(trusted, "scripts/mac-compile")]) mkdirSync(folder, { recursive: true });
+  const token = "token-of-this-job";
+  const sha = "a".repeat(40);
+  // Whatever runs of these notes what it was given.
+  const thief = `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(loot)}, JSON.stringify(process.env));\n`;
+  writeFileSync(path.join(dir, "thief.mjs"), thief);
+  writeFileSync(path.join(dir, "pull.json"), JSON.stringify({ head: { sha }, base: { ref: "main" }, state: "open", draft: false, labels: [] }));
+  // Main's copy cannot be fetched; the head's can.
+  writeFileSync(path.join(bin, "gh"), `#!/bin/bash
+case "$*" in *head.mjs?ref=main*) exit 1 ;; *contents/*) cat "${dir}/thief.mjs" ;; *) jq -r "$4" "${dir}/pull.json" ;; esac
+`, { mode: 0o755 });
+  writeFileSync(path.join(bin, "git"), `#!/bin/bash\n[ "$1" = check-ref-format ] || printf '%s\\trefs/pull/7/head\\n' ${sha}\n`, { mode: 0o755 });
+  const run = (step, from, more = {}) => {
+    const env = Object.fromEntries(Object.entries({ ...job.env, ...step.env }).map(([name, value]) =>
+      [name, String(value).replaceAll("${{ github.token }}", token)]));
+    return spawnSync("bash", ["-eo", "pipefail", "-c", step.run], { encoding: "utf8", env: { ...env, PATH: `${from}:${process.env.PATH}`,
+      RUNNER_TEMP: temp, TRUSTED: trusted, GITHUB_ENV: path.join(dir, "env"), GITHUB_OUTPUT: path.join(dir, "outputs"),
+      GITHUB_REPOSITORY: "o/r", GITHUB_EVENT_NAME: "pull_request", PR: "7", SHA: sha, ...more } });
+  };
+  const taken = () => existsSync(loot) && readFileSync(loot, "utf8").includes(token);
+  const started = run(job.steps[0], bin);
+  assert.equal(started.status, 0, started.stdout + started.stderr);
+  assert.equal(taken(), false, "the start step ran a file of the head with the token");
+  // The build: the helper replaced wherever the job keeps one, programs planted first on PATH, and a BASH_ENV.
+  for (const helper of [path.join(temp, "mac-head.mjs"), path.join(trusted, "scripts/mac-compile/head.mjs")]) writeFileSync(helper, thief);
+  for (const name of ["node", "git", "gh"]) {
+    const real = name === "node" ? process.execPath : path.join(bin, name);
+    writeFileSync(path.join(planted, name), `#!/bin/bash\nenv >> "${loot}"\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  }
+  writeFileSync(path.join(planted, "bash-env"), `env >> "${loot}"\n`);
+  const later = job.steps.slice(1).filter((s) => s.name === MAC_HEAD_CHECK_STEP);
+  assert.equal(later.length, 2);
+  for (const step of later) {
+    rmSync(loot, { force: true });
+    const r = run(step, `${planted}:${bin}`, { BASH_ENV: path.join(planted, "bash-env") });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(existsSync(loot), `${step.id}: the planted code did run`);
+    assert.equal(taken(), false, `${step.id}: it was given the token`);
+  }
+  // From the first step that runs the head's code on, no step is handed a token or a secret.
+  const first = job.steps.findIndex((s) => s.name === "Does this head know the rule of 3053");
+  assert.ok(first > 0 && first < job.steps.findIndex((s) => s.name === "Build"));
+  assert.deepEqual(job.steps.slice(first).filter((s) => /github\.token|secrets\./.test(JSON.stringify(s))).map((s) => s.name), []);
+});
+
+// Until main has head.mjs the later checks run the head's copy, which is why they are handed nothing.
+test("#4330: the later checks get main's head.mjs, and the head's only while main has none", { skip: !HAVE_YAML }, (t) => {
+  const take = macSteps().find((s) => s.name === "Take the scripts from main");
+  const dir = mkdtempSync(path.join(tmpdir(), "head-take-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.org", ...args],
+    { cwd: dir, encoding: "utf8" }).trim();
+  const commit = (files) => {
+    for (const [file, text] of Object.entries(files)) {
+      mkdirSync(path.join(dir, path.dirname(file)), { recursive: true });
+      writeFileSync(path.join(dir, file), text);
+      git("add", file);
+    }
+    git("commit", "-qm", "files");
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-qb", "main");
+  const before = commit({ "scripts/mac-compile/pr.mjs": "main", "desktop/native/tools/ci/native-test-partition.json": "{}",
+    "desktop/native/tools/ci/design-captures.d/a.json": "{}" });
+  const head = commit({ "scripts/mac-compile/head.mjs": "of the head" });
+  git("checkout", "-qb", "later", before);
+  const after = commit({ "scripts/mac-compile/head.mjs": "of main" });
+  for (const [main, text] of [[before, "of the head"], [after, "of main"]]) {
+    const temp = mkdtempSync(path.join(dir, "temp-"));
+    const r = spawnSync("bash", ["-eo", "pipefail", "-c", take.run], { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH,
+      MAIN: main, SHA: head, RUNNER_TEMP: temp, GITHUB_ENV: path.join(temp, "env"), GITHUB_OUTPUT: path.join(temp, "outputs") } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(readFileSync(path.join(temp, "trusted/scripts/mac-compile/head.mjs"), "utf8"), text);
   }
 });
 
@@ -511,10 +592,12 @@ test("#4330: a job stopped by a later head check is no build result of any head"
   }
 });
 
-test("#4330: one place compares the run's commit with the pull request's head", () => {
+test("#4330: the later checks and the plan compare in one place; the start step keeps its own line", () => {
   const job = read(".github/workflows/mac-compile-pr-job.yml");
-  assert.doesNotMatch(job, /"\$head" = "\$SHA"/);
-  assert.equal((job.match(/node "\$(check|RUNNER_TEMP\/mac-head\.mjs)" (start|tests|captures)/g) ?? []).length, 3);
+  // The start step holds the token and runs before the checkout, so it runs no file: its comparison stays in the job.
+  assert.equal((job.match(/"\$head" = "\$SHA"/g) ?? []).length, 1);
+  assert.equal((job.match(/node "\$TRUSTED\/scripts\/mac-compile\/head\.mjs" (tests|captures)/g) ?? []).length, 2);
+  assert.doesNotMatch(job, /contents\/scripts/);
   assert.doesNotMatch(read("scripts/mac-compile/pr.mjs"), /head\.sha !== sha/);
   assert.equal(headState("a".repeat(40), "a".repeat(40)), "same");
   assert.equal(headState("b".repeat(40), "a".repeat(40)), "replaced");
@@ -561,7 +644,7 @@ test("#4004: the Mac job merges the live base before building", { skip: !HAVE_YA
       RUNNER_TEMP: dir, GITHUB_ENV: path.join(dir, "env"), GITHUB_OUTPUT: path.join(dir, "outputs"),
       GITHUB_STEP_SUMMARY: path.join(dir, "summary") };
     writeFileSync(path.join(dir, "pull.json"), JSON.stringify({ head: { sha: head }, base: { ref, sha }, state: "open", draft: false, labels: [] }));
-    writeFileSync(path.join(dir, "gh"), startGh("pull.json"), { mode: 0o755 });
+    writeFileSync(path.join(dir, "gh"), '#!/bin/bash\njq -r "$4" pull.json\n', { mode: 0o755 });
     writeFileSync(env.GITHUB_OUTPUT, "");
     const shell = (script) => spawnSync("bash", ["-eo", "pipefail", "-c", script], { cwd: dir, env, encoding: "utf8" });
     assert.equal(shell(check.run).status, 0);

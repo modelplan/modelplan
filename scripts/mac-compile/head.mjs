@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
-// #4330: the one place that compares a "mac pr" run's commit with the pull request's head. The plan (pr.mjs) uses it, and
-// the Mac job (mac-compile-pr-job.yml) at its start, before its tests and before its design captures. It has no imports:
-// the job reads this one file before its checkout.
+// #4330: compares a "mac pr" run's commit with the pull request's head, for the plan (pr.mjs) and for the Mac job
+// (mac-compile-pr-job.yml) before its tests and before its design captures. The job's start step holds a token and runs no
+// file, so it has a comparison of its own.
 //
-//   node head.mjs start              env HEAD_NOW: the head the job has just read. Anything but SHA refuses.
 //   node head.mjs tests | captures   reads the head. Only another full SHA refuses; without an answer the run goes on.
+//   env PR, SHA, GITHUB_REPOSITORY
 //
-//   env PR, SHA, GITHUB_REPOSITORY, GH_TOKEN (for gh)
+// The job runs this after the head's code, which can rewrite this file and PATH: it takes no credential and must not be
+// given one. It reads the public repository with git, not the REST API, whose anonymous limit hosted runners share.
 import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -22,23 +23,24 @@ export function headState(head, sha) {
 
 export const superseded = (number, head, sha, left) => `superseded, ${left}: PR #${number} is at ${head}, this run is for ${sha}`;
 
-const LEFT = { start: "nothing built", tests: "no tests run", captures: "no captures made" };
+const LEFT = { tests: "no tests run", captures: "no captures made" };
 
-// A failed or late read gives no head, whatever it printed.
+// A failed or late read gives no head, whatever it printed. So does an answer without this pull request's ref.
 function liveHead(repo, number) {
+  const ref = `refs/pull/${number}/head`;
   try {
-    return execFileSync("gh", ["api", `repos/${repo}/pulls/${number}`, "--jq", ".head.sha"],
-      { encoding: "utf8", timeout: READ_MS, stdio: ["ignore", "pipe", "inherit"] }).trim();
+    const out = execFileSync("git", ["-c", "credential.helper=", "ls-remote", `https://github.com/${repo}.git`, ref],
+      { encoding: "utf8", timeout: READ_MS, stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+    return out.split("\n").map((line) => line.split("\t")).find((fields) => fields[1] === ref)?.[0] ?? "";
   } catch { return ""; }
 }
 
 function main(point) {
-  const { PR, SHA, GITHUB_REPOSITORY, HEAD_NOW } = process.env;
+  const { PR, SHA, GITHUB_REPOSITORY } = process.env;
   if (!Object.hasOwn(LEFT, point ?? "")) throw new Error(`unknown head check '${point}'`);
-  const head = point === "start" ? HEAD_NOW ?? "" : liveHead(GITHUB_REPOSITORY, PR);
+  const head = liveHead(GITHUB_REPOSITORY, PR);
   const state = headState(head, SHA);
-  // At the start there is nothing to go on with: an unreadable head builds nothing.
-  if (state === "replaced" || (state !== "same" && point === "start")) {
+  if (state === "replaced") {
     console.log(`::error::${superseded(PR, head, SHA, LEFT[point])}`);
     process.exitCode = 1;
   } else if (state === "unreadable") console.log(`::warning::cannot read the head of PR #${PR}; the run goes on`);
