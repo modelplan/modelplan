@@ -1,25 +1,45 @@
 // SPDX-License-Identifier: MIT
-import { historyConsentOffer } from '../overlays/consent.js';
-import { unlistedHTML, unlistedNameHTML } from '../label.js';
-import { teWhereWords } from '../../../strings/te/where.js';
+import { historyConsentHTML } from '../overlays/consent.js';
 import { teModelWords } from '../../../strings/te/models.js';
 import { compare, compareModels } from '../overlays/comparison.js';
-import { historySettingsOffer, historyWaiting, providerHistoryNotice } from '../usage-data.js';
+import { historySettingsHTML, historyNoticeHTML } from '../usage-data.js';
+import { pagesFor } from '../../../display/pages.js';
 import { modelMap } from '../models.js';
-import { comparisonOf, entryLower, historyRead, modelUsage, unreadUnknown, unscoredCount } from '../models-entry.js';
+import { modelLegend } from '../../../display/models-page.js';
+import { earlierMarks, entryLower, fitEntry, missingScore, undrawnLine } from '../models-entry.js';
 import type { ModelsPage } from '../page.js';
 import { pageHeading } from '../page.js';
+import type { TE } from '../state.js';
 import { escapeHTML as html } from '../tape.js';
+
+/** The chart's focus over a repaint of the upper half: a level at once, a model's point when the whole screen stands. */
+export function keepChartFocus(c: TE) {
+  const focused = document.activeElement instanceof SVGElement && c.top.contains(document.activeElement)
+    ? document.activeElement.dataset : undefined;
+  const focusedLevel = focused?.level;
+  const focusedChartModel = focused?.role === 'te-model-point' ? focused.modelId : undefined;
+  return {
+    restoreLevel() {
+      if (focusedLevel) {
+        c.top.querySelector<SVGElement>(`[data-level="${CSS.escape(focusedLevel)}"]`)?.focus({ preventScroll: true });
+      }
+    },
+    repainted: () => c.modelChartRepainted?.(focusedChartModel),
+  };
+}
+
+export function fitModelsLower(c: TE) {
+  if (c.screenPage === 3) fitEntry(c.lower);
+}
 
 export function createModelsPage(): ModelsPage {
   let wireframe = false;
   let unfolded = false;
   return {
     id: 'models',
+    unpaged: true,
     get wireframe() { return wireframe; },
     render(c, v) {
-      const offer = historyConsentOffer(c, v.selected?.row.id);
-      if (offer) return { top: "", lower: offer, labels: "", heading: pageHeading(c, v), showsFailed: true };
       const words = teModelWords[v.appearance.locale];
       // Nothing subscribed (or still reading): there is nothing to compare, so the lower half is the Quota page's own block
       // (the empty state, or the waiting line), the upper half is blank and the title carries no legend or hint.
@@ -30,62 +50,49 @@ export function createModelsPage(): ModelsPage {
       // The knob unfolds the lit model. Held or dragged, it stays unfolded also at the current level: to compare by
       // holding, or to turn past it. Let go there, the view folds back (the 4 s delay is #2098 slice 3).
       unfolded = c.preview !== null || unfolded && (c.holdingDial || c.draggingDial);
-      const scoped = v.selected ? [v.selected] : v.rows;
-      const read = historyRead(v.model?.data, scoped);
-      const facts = { subscription: !!v.selected, unfolded, read,
-        ...modelUsage(v.model?.data, scoped, !!v.selected, c.tapeHome ?? c.range, v.now) };
-      // With nothing to draw, say why: the selected tool's history, or in All the tools still waiting for permission.
-      const waiting = historyWaiting(v.selected ? undefined : v.model?.data, v.rows, v.appearance.locale, v.selected ? [] : c.detected);
-      const keys = [...unreadUnknown(v.chartModels ?? v.models, v.model?.data, scoped, waiting.tools)];
-      const notice = v.models.length ? undefined : providerHistoryNotice(v.model?.data, v.selected, v.appearance.locale) ??
-        (keys.length ? undefined : waiting.notice || undefined);
+      const chart = pagesFor(v.model).chart(v, c.tapeHome ?? v.range, c.detected, {
+        wireframe, unfolded, showAll: c.showAllModels, comparisonID: c.modelComparison,
+      });
+      const { keys, facts, waiting, notice, toolUse, settingsNotice, key, unscored, missing, earlier, count, unscoredCount } = chart;
+      const offer = chart.offerHistory ? historyConsentHTML(v.appearance.locale) : '';
       // The offer to allow history stands in the chart's place; a plain sentence gives way to the chart of what is offered.
-      const settingsOffer = historySettingsOffer(notice, v.appearance.locale, ' data-role="te-effort-map" data-view="ladder"');
+      const settingsOffer = settingsNotice ? historySettingsHTML(settingsNotice, v.appearance.locale) : '';
       // Other tools' models keep their chart; the waiting tools are named in the strip under it.
-      const beside = waiting.notice && !notice ? `<p class="te-muted te-map-waiting" data-role="te-map-waiting">${waiting.markup}</p>` : '';
-      // With no key at all the flat chart still marks the model it compares from; pressing its point lights its key.
-      const strongest = !v.modelKey && !wireframe && !settingsOffer ? comparisonOf(keys, undefined, c.showAllModels, facts).base?.modelId : undefined;
-      const key = keys.find(entry => entry.model.id === (v.modelKey?.model.id ?? strongest)) ?? v.modelKey;
-      const map = modelMap(keys, key, v.preview, wireframe, v.appearance.locale, key ? undefined : notice, c.showAllModels, { ...facts, chartOnly: !v.modelKey, pressable: v.modelKey?.ladder?.efforts });
-      const unscored = !!key && key.model.efforts.length === 0;
-      const other = !map.wireframe && keys.find(entry => entry.model.id === c.modelComparison && entry !== key);
-      const comparison = key && other && !unscored ? compareModels(c, key, other, read) : undefined;
-      const marker = key?.unlisted ? teWhereWords[v.appearance.locale].unlistedModel : '';
+      const beside = chart.beside === 'tool' ? `<p class="te-muted te-map-waiting" title="${html(toolUse)}">${html(toolUse)}</p>` :
+        chart.beside === 'waiting' ? `<p class="te-muted te-map-waiting" data-role="te-map-waiting">${historyNoticeHTML(waiting)}</p>` : '';
+      const line = undrawnLine(missing, keys, v.appearance.locale);
+      const marks = earlierMarks(earlier, keys, v.appearance.locale);
+      // Reserve room in the upper glass before placing the points and labels.
+      const height = 192 - (line ? 24 : 0) - (settingsOffer ? 28 : 0) - (marks ? 24 : 0);
+      const map = modelMap(keys, key, v.preview, wireframe, v.appearance.locale, chart.emptyNotice, c.showAllModels,
+        facts, height, chart.comparison);
+      if (offer && !map.legend) return { top: '', lower: offer, labels: '', heading: pageHeading(c, v), showsFailed: true };
+      const comparison = key && chart.other && !map.wireframe && !unscored ? compareModels(c, key, chart.other, facts.read) : undefined;
       const entry = key && !map.wireframe && !facts.unfolded ?
-        entryLower(keys, key, c.showAllModels, { ...facts, chartOnly: !v.modelKey, threeD: map.threeD }, v.appearance.locale) : undefined;
-      // What hollow and solid say, beside the title, for as long as the flat chart draws rings, also with the knob
-      // turned. With no local history, whether a model was used is not known.
-      const usage = key && !map.wireframe ? comparisonOf(keys, key.model.id, c.showAllModels, facts) : undefined;
-      // Unfolded, the levels of one model are a line, not rings.
-      // Where history was read, a ring whose use a capped ranking hides does not stand for "not used".
-      const unknown = new Set(read ? keys.filter(entry => entry.useUnknown).map(entry => entry.model.id) : []);
-      const unfilled = usage?.points.filter(point => !point.used &&
-        (entry !== undefined || usage.mode !== 'levels' || point.modelId !== key!.model.id)) ?? [];
-      const rings = unfilled.some(point => !unknown.has(point.modelId));
-      const nothingUsed = usage?.mode === 'models' && !usage.usedCount && !unknown.size && (entry !== undefined || rings);
-      // While a tool waits for history permission, All does not say that nothing was used (#2709).
-      // In 3D the same place says what the open mark is.
+        entryLower(keys, key, c.showAllModels, { ...facts, threeD: map.threeD }, v.appearance.locale, chart.comparison) : undefined;
+      const legend = modelLegend(chart, map.wireframe, map.hasCatalogue, entry !== undefined);
+      const history = legend.history && map.legend ? notice ?? words.noHistory : undefined;
       const note = map.speedless ? '○ ' + words.noSpeed :
-        !rings && !nothingUsed || nothingUsed && read && waiting.tools.size ? undefined : !read ? words.noHistory :
-        nothingUsed ? words.noneUsed(words.ranges[c.tapeHome ?? c.range]) : words.ringNote;
-      const lower = comparison ?? (!key ? '' : marker ?
-        `<h2>${unlistedNameHTML(key.model.name, marker)}</h2><p>${unlistedHTML(marker)}</p><p>${html(words.noScores)}</p>` :
-        entry ?? compare(c, key, true, unscored ? words.noScores : map.hint));
-      const count = v.models.filter(entry => !entry.unused && !entry.chartExcluded).length;
+        !legend.showNote ? undefined : map.wireframe ? history : legend.history ? words.noHistory :
+        legend.nothingUsed ? words.noneUsed(words.ranges[c.tapeHome ?? c.range]) : words.ringNote;
+      const hint = map.wireframe ? `<span data-role="te-3d-hint">${html(key ? words.seeAll : words.singleOut)}</span>` : '';
+      const lower = offer || (comparison ?? (!key ? hint : unscored ? missingScore(chart.selected!, keys, v.appearance.locale) :
+        entry ?? compare(c, key, true, map.hint, hint)));
       // The number counts used models: with one not seen used drawn too, ringed or of unknown use, it says so, as the
       // points no longer add up to it.
-      const ringed = map.wireframe ? !!key?.unused : unfilled.length > 0;
-      // A used model with no published score has no point, so the count says how many the chart cannot draw.
-      const unplotted = unscoredCount(v.models);
-      // Beside the open-mark note there is room only for what the chart cannot draw, so the title stays whole (#3292).
-      const counted = unplotted ? map.speedless ? words.notScoredAlone(unplotted) :
-        words.usedCount(count - unplotted) + ' · ' + words.notScored(unplotted) :
-        ringed ? words.usedCount(count) : words.modelCount(count);
+      const counted = unscoredCount ? words.withoutScore(count, unscoredCount) :
+        missing.length || legend.ringed ? words.usedCount(count) : words.modelCount(count);
+      const counter = missing.length ?
+        `<button type="button" data-act="chart-more"><small data-role="te-model-count">${html(counted)}</small></button>` :
+        map.legend && count > 8 ? `<small data-role="te-model-count">${html(counted)}</small>` : '';
       return {
-        top: settingsOffer || map.html + beside, lower, labels: '', showsFailed: true,
-        overridesEffortPreview: comparison !== undefined,
+        top: settingsNotice && !map.legend ? historySettingsHTML(settingsNotice, v.appearance.locale, ' data-role="te-effort-map" data-view="ladder"') :
+          line + map.html + settingsOffer + marks + beside + (history && map.speedless && !beside ?
+          `<p class="te-muted te-map-waiting" data-role="te-history-note">${html(history)}</p>` : ''),
+        lower: settingsOffer && !v.modelKey && !map.wireframe ? '' : lower, labels: '', showsFailed: true,
+        overridesEffortPreview: unscored || comparison !== undefined,
         heading: pageHeading(c, v, map.wireframe ? words.view3D : undefined),
-        header: marker => `${note ? `<small class="te-entry-note" data-role="te-entry-note">${html(note)}</small>` : ''}<span class="te-map-header">${map.legend ? `<small>${map.legend}</small>` : ''}${map.legend && count > 8 ? `<small data-role="te-model-count">${counted}</small>` : ''}</span>${marker}`,
+        header: marker => `${note ? `<small class="te-entry-note" data-role="te-entry-note">${html(note)}</small>` : ''}<span class="te-map-header"${map.speedless && unscoredCount ? ' data-no-speed' : ''}>${map.legend ? `<small>${map.legend}</small>` : ''}${counter}</span>${marker}`,
       };
     },
     onReselect() { wireframe = !wireframe; },

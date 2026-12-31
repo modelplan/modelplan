@@ -37,7 +37,7 @@ const CAUSES = {
   // retired for the account and an option the installed tool rejects each say what they are (desktop/tests/shared/reader-causes.json).
   not_signed_in: 'causeSignIn', login_expired: 'causeSignIn', http_401: 'causeSignIn', unsupported_login: 'causeUnsupported',
   unsupported_client: 'causeRetired', option_rejected: 'causeIncompatible',
-  key_missing: 'causeKey', saved_key_refused: 'causeKeyRefused',
+  key_missing: 'causeKey', saved_key_refused: 'causeKeyRefused', key_save_unconfirmed: 'causeKeyUnconfirmed',
   keychain_unset: 'causeKeychain', keychain_denied: 'causeKeychain', keychain_canceled: 'causeKeychain', keychain_not_found: 'causeKeychain', keychain_unavailable: 'causeKeychain', keychain_confirmation_needed: 'causeKeychain',
   consent_required: 'causePermission', consent_denied: 'causePermission', consent_outdated: 'causePermission', consent_changed: 'causePermission', no_consent: 'causePermission', browser_session_consent_required: 'causePermission', privacy_blocked: 'causePermission',
   tool_not_found: 'causeInstall', runtime_missing: 'causeInstall', file_missing: 'causeInstall',
@@ -55,7 +55,7 @@ const TOOL_CAUSES = {
   copilot: {unsupported_login: 'causeSignIn'},
   cursor: {unsupported_login: 'causeSignIn'},
 };
-/** The reason key (`causeSignIn`, ...) a failure code shows; null when it has no short cause. Swift: AlertSentence.causeKey. */
+/** The reason key (`causeSignIn`, ...) a failure code shows; null when it has no short cause. */
 export function unreadableCauseKey(code, tool = null) {
   const id = typeof tool === 'string' ? tool.toLowerCase() : '';  // Swift lowercases the tool id the same way
   const own = id && Object.hasOwn(TOOL_CAUSES, id) && Object.hasOwn(TOOL_CAUSES[id], code) ? TOOL_CAUSES[id][code] : null;
@@ -70,10 +70,17 @@ export const isUnreadable = (code, tool = null) => !!code && !NOT_UNREADABLE.has
 /** D943: the tool is only read while its app runs, and the app is not open. No error, no reminder: Settings says to open it. */
 export const notOpen = (code, tool = null) => !!code && unreadableCauseKey(code, tool) === 'causeNotRunning';
 
+// The engine supplies a standalone sentence. Lowercase only its prose openings when
+// it follows the alert separator, leaving product names and acronyms intact.
+function inlineReason(reason) {
+  return { ...reason, en: reason.en.replace(/^(?:Add|Can't|Key|No|Not|Reader|Sign-in|Team|The|This)\b/, word => word.toLowerCase()) };
+}
+
 export function alertSentence(input) {
   if (input.kind === 'unreadableMany') { const s = both('unreadMany', () => ({n: String(input.count)})); return {form: 'unreadableMany', text: s, short: s}; }
   if (input.kind === 'unreadable') {
-    const head = both('unread', lang => ({s: name(input.subscription, lang)})), cause = input.cause === null ? null : unreadableCause(input.cause, input.tool ?? null);
+    const head = both('unread', lang => ({s: name(input.subscription, lang)}));
+    const cause = input.reason ? inlineReason(input.reason) : input.cause === null ? null : unreadableCause(input.cause, input.tool ?? null);
     return {form: 'unreadable', text: join(head, cause), short: head};
   }
   const usedUp = input.remaining <= 0, who = lang => ({s: name(input.subscription, lang), w: name(input.window, lang), r: String(Math.round(input.remaining))});

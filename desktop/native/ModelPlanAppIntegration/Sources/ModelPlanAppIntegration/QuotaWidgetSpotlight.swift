@@ -131,6 +131,7 @@ enum QuotaWidgetSpotlightEnd: Equatable { case timeout, input, withdrawn, unavai
     private(set) var shownCount = 0
     private(set) var lastFadeIn: TimeInterval?, lastFadeOut: TimeInterval?
     var timing = QuotaWidgetSpotlightTiming()
+    var holdNow: () -> ContinuousClock.Instant = { ContinuousClock.now }
     var makeSurface: @MainActor () -> any QuotaWidgetSpotlightSurface
     var makeInput: @MainActor () -> any QuotaWidgetSpotlightInput
     /// True from the request until it ends: the host keeps the widget expanded and holds hints back.
@@ -178,8 +179,8 @@ enum QuotaWidgetSpotlightEnd: Equatable { case timeout, input, withdrawn, unavai
             var shownTarget = found
             shownTarget.silhouette = silhouette?(found)
             self.present(shownTarget)
-            let end = ContinuousClock.now + .seconds(self.timing.hold)
-            while ContinuousClock.now < end, !Task.isCancelled, self.generation == current {
+            let end = self.holdNow() + .seconds(self.timing.hold)
+            while self.holdNow() < end, !Task.isCancelled, self.generation == current {
                 try? await Task.sleep(for: .seconds(min(self.timing.tick, self.timing.hold)))
                 guard self.generation == current, !Task.isCancelled else { return }
                 // The widget went away (turned off, cockpit, lifecycle): never dim around nothing.

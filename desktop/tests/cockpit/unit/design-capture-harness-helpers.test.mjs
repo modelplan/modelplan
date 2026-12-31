@@ -7,27 +7,30 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
+import { readCaptures } from '../../../../scripts/design-captures-plan.mjs';
 
 const TESTS = 'desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/';
 const PILOT = 'desktop/native/tools/ci/design-capture-pilot/';
 const root = new URL('../../../../', import.meta.url);
 const read = path => readFileSync(new URL(path, root), 'utf8');
-const registry = JSON.parse(read('desktop/native/tools/ci/design-capture-registry.json'));
+const registry = readCaptures();
 const sources = new Map([TESTS, PILOT].flatMap(dir => readdirSync(new URL(dir, root), { recursive: true })
   .filter(name => name.endsWith('.swift')).map(name => [dir + name, read(dir + name)])));
 
 // Helpers that staged files take from unstaged files in the head's integration test target.
 const onSubjectHeads = `
   CommunityCockpitEntryTests CommunityCockpitEntryTests.repoRoot
-  DesignCapture3051 DesignCapture3051.drawCauseCards DesignCapture3051.failureRows DesignCapture3051.providerID
+  DesignCapture3051 DesignCapture3051.drawCauseCards DesignCapture3051.failureRows
+  DesignCapture3051.providerID
   SettingsWindowCaptureTests SettingsWindowCaptureTests.drawKiroSettings
   RouteClient RouteClient.cockpit RouteClient.cockpitPending RouteClient.cockpitWaiter RouteClient.refresh RouteClient.stop
   RouteClient.suspendCockpit
   SettingsJourneyClient SettingsJourneyClient.cockpit SettingsJourneyClient.context SettingsJourneyClient.refresh
   SettingsJourneyClient.stop SettingsJourneyClient.store
   TEGlanceFaceTests TEGlanceFaceTests.drawCaptureScenes TEWidgetTileFaceTests TEWidgetTileFaceTests.drawCaptureScenes
+  WidgetTableRow WidgetTableRow.en WidgetTableRow.id WidgetTableRow.live WidgetTableRow.scene WidgetTableRow.zh
   WP15Engine WP15Engine.context WP15Engine.rows WP15Engine.start
-  WP15Engine.stop WP15Rows WP15Rows.Member WP15Rows.snapshot Member.name Member.ref Member.tight
+  WP15Engine.stop
   engineTile engineWidget expandedWidgetSettingsStore normalEntryTestEnvironment presentSyntheticHostCard
   publishLifecycleConsent teWidgetScene
 `.trim().split(/\s+/);
@@ -285,9 +288,16 @@ function hiddenSPI(scenario, files = sources, spi = spiDeclarations) {
   });
 }
 
+/** The `…ForChecks` methods of the product files that declare `@MainActor` types. */
+const mainActorChecks = new Set(readdirSync(new URL('desktop/native/', root), { recursive: true })
+  .filter(name => /^(?:[^/]+\/Sources\/|ModelPlanDock\/).*\.swift$/.test(name) && !name.includes('.build/'))
+  .map(name => read('desktop/native/' + name)).filter(text => text.includes('@MainActor'))
+  .flatMap(text => [...text.matchAll(/(?<!nonisolated (?:public )?(?:static )?)\bfunc (\w+ForChecks)\b/g)].map(found => found[1])));
+
 /**
- * Local functions inside a closure that call a method of the harness's own type and do not say `@MainActor`. The
- * compiler of the capture job does not give them the closure's actor, so that call does not compile.
+ * Local functions inside a closure that call a method of the harness's own type, or a `…ForChecks` method of a
+ * `@MainActor` view, and do not say `@MainActor`. The compiler does not give them the closure's actor, so that call
+ * does not compile (#3820).
  */
 function unisolated(list, methods = parse(list).members) {
   const out = [], closures = [];
@@ -304,7 +314,7 @@ function unisolated(list, methods = parse(list).members) {
     for (i = list.indexOf('{', i); i < list.length; i++) {
       if (list[i] === '{') depth++;
       else if (list[i] === '}' && !--depth) return false;
-      else if (list[i + 1] === '(' && list[i - 1] !== '.' && methods.has(list[i])) return true;
+      else if (list[i + 1] === '(' && (list[i - 1] === '.' ? mainActorChecks : methods).has(list[i])) return true;
     }
     return false;
   };
@@ -342,4 +352,7 @@ test('the SPI and main actor checks report what they are for (#3607)', () => {
   assert.deepEqual(unisolated(harness('run { a, b in func save() { write() }\n for x in a { @MainActor func kept() { write() } } }')), ['save']);
   assert.deepEqual(unisolated(harness('func press() { write() }\n for x in y { func step() { write() } }')), []);
   assert.deepEqual(unisolated(harness('run { a in func plain() { a.write() } }')), []);
+  assert.ok(mainActorChecks.has('teLinesForChecks'));
+  assert.deepEqual(unisolated(harness('run { card in func drawn() { card.teLinesForChecks("sign") } }')), ['drawn']);
+  assert.deepEqual(unisolated(harness('run { card in @MainActor func drawn() { card.teLinesForChecks("sign") } }')), []);
 });

@@ -16,20 +16,27 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appcontract"
+	"github.com/modelplan/modelplan/cli/internal/appserver"
+	"github.com/modelplan/modelplan/cli/internal/appserver/queries"
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/digest"
+	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/store"
 )
 
 func TestCockpitPublicationSourceRequiresVerifiedLocalCache(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	t.Setenv("MODELPLAN_CACHE", t.TempDir())
 	st, err := store.Open()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d, err := loadCockpitPublication(context.Background(), st); err != nil || d != nil {
+	if _, err := consent.EnsureStore(consent.Path()); err != nil {
+		t.Fatal(err)
+	}
+	if d, _, err := publication.LoadSharedWindows(st); !errors.Is(err, publication.ErrNoData) || d != nil {
 		t.Fatalf("empty cache: %+v %v", d, err)
 	}
 	f := newPublicationFixture(t, nil)
@@ -42,19 +49,22 @@ func TestCockpitPublicationSourceRequiresVerifiedLocalCache(t *testing.T) {
 	if err := st.SaveState(store.State{PublicationID: f.id, ManifestHash: publicationHash(f.manifest), Component: "client", ComponentHash: f.objectHash}); err != nil {
 		t.Fatal(err)
 	}
-	d, err := loadCockpitPublication(context.Background(), st)
+	d, _, err := publication.LoadSharedWindows(st)
 	if err != nil || d == nil || d.PublicationID != f.id || d.PublishedAt != "2026-10-24T12:00:00Z" || len(d.Models) != 2 {
 		t.Fatalf("verified source: %+v %v", d, err)
 	}
 	if err := os.WriteFile(st.ObjectPath(f.objectHash), []byte(`{"invalid":"tampered"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if d, err := loadCockpitPublication(context.Background(), st); err != nil || d != nil {
+	if d, _, err := publication.LoadSharedWindows(st); err == nil || d != nil {
 		t.Fatalf("tampered cache: %+v %v", d, err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := loadCockpitPublication(ctx, st); !errors.Is(err, context.Canceled) {
+	fence := consent.Capture().Fence()
+	stamp := appserver.Stamp{Epoch: fence.StoreEpoch, Generation: fence.Generation}
+	view := appserver.View{Stamp: stamp, Publication: d}
+	if _, err := (sharedCockpit{}).cockpitDetails(ctx, view, queries.CockpitAdmission{Stamp: stamp}, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancellation: %v", err)
 	}
 }
@@ -385,5 +395,16 @@ func TestPublishedCockpitModelCarriesAAScoreOnlyWhenPublished(t *testing.T) {
 	model.Efforts[0].AAScore = &nan
 	if got, ok := publishedCockpitModel(model); !ok || got.Efforts[0].AAScore != nil {
 		t.Fatalf("non-finite aaScore: %+v %v", got.Efforts, ok)
+	}
+}
+
+// A line or earlier score outside the wire bounds is left out; the model stays.
+func TestCockpitModelLeavesOutOversizedLineAndEarlierScore(t *testing.T) {
+	long := string(bytes.Repeat([]byte("x"), 129))
+	m := digest.Model{ID: "astra", Name: "Astra", DeveloperID: "openai", LineageID: long,
+		EarlierScore: &digest.EarlierScore{Version: long, AsOf: "2026-10-01", Ability: 41}}
+	got, ok := publishedCockpitModel(m)
+	if !ok || got.LineageID != nil || got.EarlierScore != nil {
+		t.Fatalf("got %+v, %v", got, ok)
 	}
 }

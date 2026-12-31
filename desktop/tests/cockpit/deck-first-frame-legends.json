@@ -1,0 +1,36 @@
+{
+  "en": [
+    {"partId":"key-close","text":"Close","icon":"close"},
+    {"partId":"key-all","text":"All"},
+    {"partId":"key-sub-1","text":"1","dimmed":true},
+    {"partId":"key-sub-2","text":"2","dimmed":true},
+    {"partId":"key-sub-3","text":"3","dimmed":true},
+    {"partId":"key-sub-4","text":"4","dimmed":true},
+    {"partId":"key-next","text":"Next","icon":"next"},
+    {"partId":"key-alert","text":"Alerts","icon":"alert"},
+    {"partId":"key-page-quota","text":"Quota","icon":"quota"},
+    {"partId":"key-page-usage","text":"Usage","icon":"usage"},
+    {"partId":"key-page-where","text":"Where","icon":"where"},
+    {"partId":"key-page-models","text":"Models","icon":"models"},
+    {"partId":"key-range-today","text":"Today"},
+    {"partId":"key-range-7d","text":"7d"},
+    {"partId":"key-range-30d","text":"30d"}
+  ],
+  "zh-CN": [
+    {"partId":"key-close","text":"收起","icon":"close"},
+    {"partId":"key-all","text":"全部"},
+    {"partId":"key-sub-1","text":"1","dimmed":true},
+    {"partId":"key-sub-2","text":"2","dimmed":true},
+    {"partId":"key-sub-3","text":"3","dimmed":true},
+    {"partId":"key-sub-4","text":"4","dimmed":true},
+    {"partId":"key-next","text":"翻页","icon":"next"},
+    {"partId":"key-alert","text":"提醒","icon":"alert"},
+    {"partId":"key-page-quota","text":"额度","icon":"quota"},
+    {"partId":"key-page-usage","text":"用量","icon":"usage"},
+    {"partId":"key-page-where","text":"去向","icon":"where"},
+    {"partId":"key-page-models","text":"模型","icon":"models"},
+    {"partId":"key-range-today","text":"今天"},
+    {"partId":"key-range-7d","text":"7天"},
+    {"partId":"key-range-30d","text":"30天"}
+  ]
+}

@@ -11,7 +11,7 @@ import ModelPlanWire
 
 /// #3151: the app's real entries (status menu, app menu, widget, Glance, Deck, "manage subscriptions", About, a notice and
 /// Diagnostics) open the new Settings window on their section, with no switch set. First run's entries are in
-/// G345FirstRunChooserJourneyTests. The TE subscription manager needs a verified bundle, so it is not built here.
+/// G345SettingsToolRowsJourneyTests.
 @MainActor final class SettingsEntryJourneyTests: XCTestCase {
     private func rows() throws -> WireRowsSnapshot {
         let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -29,12 +29,8 @@ import ModelPlanWire
                 applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
             settingsStore: store, createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment,
             makeClient: makeClient, activateSettings: {})
-        addTeardownBlock { @MainActor in
-            app.settingsHost.suspend()
-            await app.stopLifecycle()
-            await app.composition.stop()
-            app.composition.dock.close()
-        }
+        // Retire the app before a queued menu, Deck or Glance action can start a new request.
+        addTeardownBlock { @MainActor in await app.prepareForTermination() }
         await app.prepare()
         return app
     }
@@ -60,7 +56,7 @@ import ModelPlanWire
         XCTAssertNil(app.settingsHost.window)
     }
 
-    func testMenuWidgetDeckAndGlanceOpenTheNewWindow() async throws {
+    func testMenuWidgetAndDeckOpenTheNewWindow() async throws {
         let app = try await app()
         app.renderMenu()
         let menu = try XCTUnwrap(app.liveStatusMenu)
@@ -74,8 +70,16 @@ import ModelPlanWire
         try await expect("section-models", after: "app menu Settings…", in: app)
 
         try await reset(app)
+        let application = try XCTUnwrap(app.applicationMenu.items.first?.submenu)
+        application.performActionForItem(at: try XCTUnwrap(application.items.firstIndex { $0.title == "About ModelPlan" }))
+        try await expect("section-about", after: "app menu About", in: app)
+
+        try await reset(app)
         try XCTUnwrap(app.composition.dock.showSettings)()
         try await expect("section-models", after: "Quota Bar Settings", in: app)
+        try await reset(app)
+        try XCTUnwrap(app.composition.dock.showConsent)()
+        try await expect("section-subs", after: "Widget consent", in: app)
 
         let owner = try XCTUnwrap(CommunityCockpitApplicationFactory.ownerForChecks)
         let deck = SharedEngineCockpitConsole(owner: owner, composition: app.composition, isForeground: { true }, activate: {})
@@ -85,19 +89,45 @@ import ModelPlanWire
             (.openSettings, "section-models", "Settings"),
             (.openSettingsSubscriptions, "section-subs", "manage subscriptions"),
             (.openSettingsRow("supported"), "section-subs", "a subscription row"),
+            (.openSettingsRow("detected"), "section-subs", "a detected tool"),
+            (.openSettingsRow("codex"), "section-subs", "a reading problem"),
         ]
         for (intent, section, name) in intents {
             try await reset(app)
             deck.handle(intent)
             try await expect(section, after: "Deck: " + name, in: app)
         }
-        // The native Glance's one way into Settings is Add, which the factory wires to this.
-        try await reset(app)
-        try XCTUnwrap(owner.settingsSubscriptions)()
-        try await expect("section-subs", after: "Glance: add a subscription", in: app)
         try await reset(app)
         deck.handle(.openSettingsUpdate)
         try await expect("section-about", after: "Deck: update", in: app)
+    }
+
+    func testNativeGlanceAddOpensSubscriptions() async throws {
+        let app = try await app()
+        try await reset(app)
+        let glance = try XCTUnwrap(app.teGlanceContent as? TEGlanceNativeContent)
+        glance.perform(.addSubscription)
+        try await expect("section-subs", after: "Glance: add a subscription", in: app)
+        try await reset(app)
+        glance.perform(.manageSubscriptions)
+        try await expect("section-subs", after: "Glance: manage subscriptions", in: app)
+    }
+
+    func testQuotaBarOrderAndSettingsConnectUseTheSameWindow() async throws {
+        let app = try await app()
+        await app.settingsHost.present(paneID: "dock")
+        let window = try XCTUnwrap(app.settingsHost.window)
+        let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
+        func controls(_ view: NSView) -> [NSButton] {
+            (view as? NSButton).map { [$0] } ?? view.subviews.flatMap(controls)
+        }
+        let order = try XCTUnwrap(controls(frame.bodyView).first { $0.accessibilityLabel() == "Adjust the subscription order" })
+        order.performClick(nil)
+        try await expect("section-subs", after: "Quota Bar order", in: app)
+        let add = try XCTUnwrap(controls(frame.bodyView).first { $0.accessibilityIdentifier() == "subscriptions.connect" })
+        add.performClick(nil)
+        XCTAssertTrue(app.settingsHost.window === window)
+        XCTAssertEqual(frame.selectedSection, "section-subs")
     }
 
     func testANoticeOpensTheNewWindowOnDiagnostics() async throws {

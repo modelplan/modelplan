@@ -197,6 +197,7 @@
         "en": "Weekly",
         "zh": "周"
       },
+      "planIsAge": true,
       "label": {
         "en": "Weekly",
         "zh": "周"
@@ -341,6 +342,10 @@
   "single": {
     "memberId": "0123456789abcdef",
     "plan": {
+      "en": "Weekly",
+      "zh": "周"
+    },
+    "spokenRead": {
       "en": "Weekly",
       "zh": "周"
     },

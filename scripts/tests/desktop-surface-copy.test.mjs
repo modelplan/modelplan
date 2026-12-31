@@ -2,19 +2,17 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { roots } from '../desktop-surface-copy.mjs';
+
+export { roots };
 
 // Only terms that are wrong on every surface belong here. The state tables
 // and the individual copy tests own wording that depends on context or space.
 const forbidden = [
   /额度仪表|操控台|悬窗|额度挂件|发射场|注意灯|告警激活|主告警/,
-  /今日|预估|会话速率|重置卡|重置于|重置未知|预告/,
+  /今日|预估|会话速率|重置卡|重置于|重置未知|(?<!官方)预告/,
   /\b(?:Quota Widget|Window shutter|Master caution|Alert active|reset card)\b/i,
-];
-
-const roots = [
-  'desktop/cockpit/src', 'desktop/cockpit/web', 'desktop/cockpit/shared/runtime/strings',
-  'desktop/cockpit/study/rocket-r1/strings', 'desktop/native',
-  'cli/internal/surfaces', 'cli/internal/rows', 'desktop/tests/shared/states',
+  /型号|型號/,
 ];
 
 function copyFiles() {
@@ -74,6 +72,17 @@ test('#3497 the same rule rejects retired wording on every surface and accepts t
     assert.throws(() => checkCopy(file, source), error =>
       error.name === 'AssertionError' && error.message.includes(file), file);
     checkCopy(file, source.replace('今日', '今天').replace('Quota Widget', 'Quota Gauges'));
+  }
+  // The Glance table approves 官方预告 for a dated reset. The word alone stays refused.
+  checkCopy('cli/internal/surfaces/words.go', 'const label = "官方预告 周三 06:30 前重置"');
+  assert.throws(() => checkCopy('cli/internal/surfaces/words.go', 'const label = "重置预告"'), /预告/);
+});
+
+test('#4243 the app and the command line call a model 模型', () => {
+  for (const file of ['desktop/cockpit/src/strings/te/where.ts', 'desktop/native/Labels.swift',
+    'cli/internal/render/render.go', 'cli/cmd/modelplan/words.go', 'clients/swift/Words.swift']) {
+    assert.throws(() => checkCopy(file, 'const label = "未知型号"'), /型号/, file);
+    checkCopy(file, 'const label = "未知模型"');
   }
 });
 

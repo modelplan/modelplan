@@ -3,15 +3,17 @@ import { teParams } from '../../../generated/te-params.js';
 import { dialAngle, ladderAngles, scaleAngle } from './controls.js';
 import { COCKPIT_RANGES, nextCockpitRange } from '../../range.js';
 import type { CockpitRange } from '../../range.js';
-import { hiddenState } from '../../members.js';
+import { pagesFor } from '../../display/pages.js';
 import { teHardwareWords } from '../../strings/te/hardware.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { consentSources, consentTool, pendingTools } from './overlays/consent.js';
 import { PAGE_SIZE, type ModelKey } from './quota.js';
 import { gapStart } from './pages/quota.js';
-import { moveForm, snapshotGlass, wipePage } from './screen.js';
+import { snapshotGlass, wipePage } from './page-wipe.js';
+import { keepsCurrentPreview, moveForm } from './screen.js';
 import { after, focusElement } from './state.js';
 import { scrollWhere } from './where.js';
+import { chartControl, clearNavigation, followRow, rowKey, wireRows } from './navigation.js';
 import type { TE } from './state.js';
 import { keepTape, moveToEvent, pickRange, resetTape, stepTape } from './tape-input.js';
 import { tapeStep, type TapeNote } from './tape.js';
@@ -31,6 +33,38 @@ function crossesKnobCentre(from: KnobPoint, to: KnobPoint) {
 
 const navigationKeys = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', ' ', 'Enter']);
 
+// Keep an empty batch while the Deck closes so repaints cannot capture later arrivals.
+function acknowledgeAlerts(c: TE) {
+  if (!c.alerts) return;
+  if (c.openedAlertIDs?.length) c.heldAlertIDs = c.openedAlertIDs;
+  c.openedAlertIDs = [];
+  if (c.active) reportAlerts(c);
+}
+
+/** Sends the held batch once. The bridge and the host refuse it from a Deck that is not key, so it waits for that. */
+export function reportAlerts(c: TE) {
+  const ids = c.heldAlertIDs;
+  c.heldAlertIDs = null;
+  if (!ids) return;
+  const records = ids.filter(id => id.length === 32);
+  if (records.length) c.actions.acknowledgeUnread(records);
+  const offer = c.appearance.teUpdateReminder;
+  if (offer && !c.appearance.teUpdateRead && ids.includes(offer)) c.actions.action('teAcknowledgeUpdate', offer);
+}
+
+/** The user's own press ends the list: its opening batch is read. */
+export function closeAlerts(c: TE) {
+  acknowledgeAlerts(c);
+  c.alerts = c.alertsLeaving = false;
+  c.openedAlertIDs = null;
+}
+
+/** A clear ends the list: nothing is read, and a batch still waiting is forgotten. */
+export function dropAlerts(c: TE) {
+  c.alerts = c.alertsLeaving = false;
+  c.openedAlertIDs = c.heldAlertIDs = null;
+}
+
 export function select(c: TE, index: number) {
   // Every scope change ends a held knob gesture first, whichever key or action asked for it.
   c.endKnobDrag?.();
@@ -46,7 +80,7 @@ export function select(c: TE, index: number) {
   if (row.consent) { c.act('consent-review:' + row.row.id); return; }
   c.scope = row.id;
   if (c.root.dataset.tourStep === undefined) c.actions.action('scopeSelect', c.scope);
-  c.preview = null; c.more = false; c.alerts = false; resetTape(c);
+  c.preview = null; c.more = false; closeAlerts(c); resetTape(c);
   c.refresh();
 }
 export const dialModel = (c: TE) => c.models.find(entry => entry.model.id === c.modelID);
@@ -59,12 +93,12 @@ function previewEffort(c: TE, key: ModelKey | undefined, effort: string) {
   if (c.tapeOffset) resetTape(c, true);
   // The native knob gives its own haptic.
   if (!c.hardware && !c.appearance.reduceMotion && (c.appearance.teMotionOff || !c.reduced.matches)) c.actions.action('deckDetent');
-  c.preview = effort === key.base ? null : effort;
+  c.preview = effort === key.base && !keepsCurrentPreview(c, key) ? null : effort;
   // A wheel turn does not move browser focus. Keep Enter on the knob or its keyboard detent.
   if (c.preview && !c.hardware && !document.activeElement?.closest('[data-role=te-detent-key]')) {
     focusElement(c, c.get('te-dial'));
   }
-  c.alerts = false; c.more = false;
+  closeAlerts(c); c.more = false;
   c.refresh();
 }
 
@@ -83,8 +117,9 @@ export function inputOwner(c: TE) {
 }
 
 export function allowsAction(c: TE, action: string | undefined, button?: HTMLElement) {
-  if (!c.active) return false;
   const owner = inputOwner(c);
+  // The native Close key accepts first mouse even while another app is active.
+  if (!c.active) return !!c.hardware && action === 'close' && !owner;
   if (owner === 'tour') {
     // A knob detent and a level on the chart share an action: without a pressed control, the button is the one meant.
     const named = action ? '[data-act="' + CSS.escape(action) + '"]' : '';
@@ -92,14 +127,17 @@ export function allowsAction(c: TE, action: string | undefined, button?: HTMLEle
     return !!target && c.tour.allows(target);
   }
   return !owner || owner === 'alerts' &&
-    (action === 'alerts' || action === 'reminder-retry' || action === 'reminder-settings' ||
+    (action === 'member' || action === 'read-update' ||
+      action === 'alerts' || action === 'close' || action === 'reminder-retry' || action === 'reminder-settings' ||
       action !== undefined &&
-        (/^(?:[0-3]|all|next|page[0-3]|model3|quota-gap|chart-model:\d+)$/.test(action) ||
+        (/^(?:[0-3]|all|next|page[0-3]|model3|quota-gap|chart-more|chart-model:\d+)$/.test(action) ||
           action.startsWith('consent-review:') || action.startsWith('consent-disclosure:')));
 }
 
-export function act(c: TE, action: string, button?: HTMLButtonElement) {
+export function act(c: TE, action: string, button?: HTMLElement) {
   if (!allowsAction(c, action, button)) return;
+  if (button?.dataset.lead) followRow(c, button);
+  else if (!button || button.classList.contains('te-key')) clearNavigation(c);
   c.entryUntil = 0;
   const disabledKey = (action === 'next' ? c.get<HTMLButtonElement>('te-next') :
     /^[0-3]$/.test(action) ? c.subKeys[Number(action)] :
@@ -123,18 +161,25 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   const disclosure = action.startsWith('consent-disclosure:');
   const previousPage = c.screenPage, previousScope = c.scope, previousRange = c.range, previousWireframe = c.pages.models.wireframe;
   if (action === 'close') {
-    if (c.root.dataset.tourStep === undefined) moveForm(c, false);
+    if (c.root.dataset.tourStep === undefined) {
+      acknowledgeAlerts(c);
+      c.alertsLeaving = c.alerts;
+      moveForm(c, false);
+    }
     return;
   }
-  if (action === 'all' || action === 'next') {
+  const turnPage = action === 'next' || action === 'previous';
+  if (action === 'all' || turnPage) {
+    c.glanceOffset = undefined;
     // Q18: paging leaves a time being previewed where it is (TS §9 lists no path that ends a preview by paging).
-    if (action === 'next') c.gap = null; else resetTape(c);
+    if (turnPage) c.gap = null; else resetTape(c);
     c.scope = 'all';
     if (c.root.dataset.tourStep === undefined) c.actions.action('scopeSelect', 'all');
-    c.preview = null; c.more = false; c.alerts = false;
-    if (action === 'next') {
+    c.preview = null; c.more = false; closeAlerts(c);
+    if (turnPage) {
       const count = c.rows.every(row => row.consent) ? pendingTools(c).length : c.rows.length;
-      c.page = (c.page + 1) % Math.max(1, Math.ceil(count / PAGE_SIZE));
+      const pages = Math.max(1, Math.ceil(count / PAGE_SIZE));
+      c.page = (c.page + (action === 'next' ? 1 : pages - 1)) % pages;
     }
   } else if (COCKPIT_RANGES.includes(action as CockpitRange)) {
     const range = action as CockpitRange;
@@ -145,23 +190,31 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     if (c.screenPage === 3 && action === 'page3') c.pages.models.onReselect();
       else c.pages.models.onLeave();
     c.screenPage = Number(action.slice(-1));
-    resetTape(c); c.preview = null; c.more = false; c.alerts = false;
-  } else if (action === 'alerts') {
-    if (c.alerts) {
-      const ids = c.openedAlertIDs ?? [];
-      const records = ids.filter(id => id.length === 32);
-      if (records.length) c.actions.acknowledgeUnread(records);
-      const offer = c.appearance.teUpdateReminder;
-      if (offer && ids.includes(offer)) c.actions.action('teAcknowledgeUpdate', offer);
-    } else {
-      c.alertsOpener = button ?? c.get<HTMLButtonElement>('te-alert');
+    resetTape(c); c.preview = null; c.more = false; closeAlerts(c);
+    if (action === 'page1' && button?.dataset.role === 'quota-home-single-usage') {
+      const range = button.dataset.range;
+      if (range === 'today' || range === '7d') {
+        pickRange(c, range);
+        c.actions.action('rangeSelect', range);
+      }
     }
-    c.alerts = !c.alerts; c.preview = null; c.more = false;
+  } else if (action === 'alerts') {
+    if (c.alerts) closeAlerts(c);
+    else {
+      c.alerts = true;
+      c.alertsOpener = button?.tagName === 'BUTTON' ? button as HTMLButtonElement : c.get<HTMLButtonElement>('te-alert');
+    }
+    c.preview = null; c.more = false;
+  }
+  else if (action === 'read-update' && c.alerts && c.appearance.teUpdateReminder && !c.appearance.teUpdateRead) {
+    c.actions.action('teAcknowledgeUpdate', c.appearance.teUpdateReminder);
+    c.openedAlertIDs = c.openedAlertIDs?.filter(id => id !== c.appearance.teUpdateReminder) ?? null;
+    return;
   }
   else if (action === 'dial') c.preview = null;
   else if (c.alerts && (action === 'reminder-retry' || action === 'reminder-settings')) {
     const intent = action === 'reminder-retry' ? 'retryReadings' : 'openSettingsSubscriptions';
-    c.alerts = false;
+    closeAlerts(c);
     c.refresh();
     c.actions.action(intent);
     return;
@@ -171,7 +224,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     const general = button?.dataset.general !== undefined;
     // With something hidden the list is the answer, so no detected tool's own row is opened instead.
     const first = !c.rows.length && c.scope === 'all' &&
-      !(c.model && hiddenState(c.model.data, c.detected)) ? pendingTools(c)[0] : undefined;
+      !pagesFor(c.model).hidden(c.detected) ? pendingTools(c)[0] : undefined;
     const tool = general ? undefined : consentTool(c)?.id ?? selected?.row.id ?? first?.id;
     if (tool && c.detected.some(item => item.id === tool && item.detected)) c.actions.action('openSettingsRow', tool);
     else c.actions.action('openSettingsSubscriptions');
@@ -189,7 +242,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     c.consentFromKey = disclosure;
     // Entering a disclosure puts focus on its heading below.
     c.alertsOpener = undefined;
-    resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = '';
+    resetTape(c); c.preview = null; c.more = false; closeAlerts(c); c.modelID = '';
   }
   else if (action === 'history-consent') {
     const tool = selected?.row.id;
@@ -204,9 +257,14 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   }
   else if (action === 'permission') c.actions.action('openReaderPermissions');
   else if (action === 'tape-now') resetTape(c, true);
-  else if (action === 'tape-member') {
+  else if (action === 'member') {
     const index = c.rows.findIndex(row => row.id === button?.dataset.member);
     if (index < 0) return;
+    // A reminder speaks of a quota, so its name leads to Quota from every page.
+    if (c.alerts && c.lower.contains(button!) && c.screenPage !== 0) {
+      c.pages.models.onLeave();
+      c.screenPage = 0;
+    }
     c.page = Math.floor(index / PAGE_SIZE);
     select(c, index % PAGE_SIZE);
     return;
@@ -217,34 +275,44 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     const window = row?.windows.find(item => item.wire.id === button.dataset.gapWindow);
     if (!row || !window || gapStart(window, row, c.model?.now ?? Date.now()) === null || c.screenPage !== 0) return;
     c.gap = c.gap?.row === row.id && c.gap.window === window.wire.id ? null : { row: row.id, window: window.wire.id };
-    c.alerts = false; c.preview = null; c.more = false;
+    closeAlerts(c); c.preview = null; c.more = false;
   }
   else if (action === 'update' && c.appearance.teCanUpdate) c.actions.action('teCheckUpdates');
   else if (action === 'retry' && selected) c.actions.action('refreshMember', selected.id);
+  else if (action === 'chart-more' && c.screenPage === 3) {
+    c.more = c.more === 'chart' ? false : 'chart';
+    c.preview = null; closeAlerts(c);
+  }
   else if (action === 'model3' && c.models.length > 3) {
     c.more = c.screenPage !== 3 || !c.more;
     if (c.screenPage !== 3) c.pages.models.onLeave();
-    c.screenPage = 3; c.preview = null; c.alerts = false; resetTape(c);
+    c.screenPage = 3; c.preview = null; closeAlerts(c); resetTape(c);
   }
-  else if (action.startsWith('chart-model:')) {
-    const entry = c.chartModels[Number(action.slice('chart-model:'.length))];
-    if (entry) { c.modelID = c.pickedModelID = entry.model.id; c.alerts = false; c.more = false; c.preview = null; }
+  else if (action.startsWith('chart-model:') || action === 'chart-all') {
+    const entry = action === 'chart-all' ? undefined : c.chartModels[Number(action.slice('chart-model:'.length))];
+    const leave = c.screenPage === 3 && c.pages.models.wireframe &&
+      (!entry || entry.model.id === c.modelID && !button?.closest('[data-role=te-undrawn]'));
+    if (entry || leave) {
+      c.allModels3D = leave;
+      c.modelID = c.pickedModelID = leave ? '' : entry!.model.id;
+      closeAlerts(c); c.more = false; c.preview = null;
+    }
   }
   else if (/^model[0-2]$/.test(action) || action.startsWith('extra:')) {
-    const entry = c.models[action.startsWith('extra:') ? 3 + Number(action.slice(6)) : Number(action.slice(5))];
+    const entry = c.models[action.startsWith('extra:') ? (c.more === 'chart' ? 0 : 3) + Number(action.slice(6)) : Number(action.slice(5))];
     if (entry) { c.modelID = c.pickedModelID = entry.model.id; c.more = false; c.preview = null; }
   }
   // #2119: opening Models makes an automatic choice again.
   if (c.screenPage === 3 && previousPage !== 3 && !c.pickedModelID) c.modelID = '';
   keepTape(c);
-  const before = snapshotGlass(c, action === 'next');
+  const before = snapshotGlass(c, turnPage);
   c.refresh();
   if ((previousPage === 1 || c.screenPage === 1) && (c.screenPage !== previousPage || c.range !== previousRange)) {
     c.root.dispatchEvent(new Event('cockpit-deadline'));
   }
-  if ((action === 'next' || ((previousPage !== 0 || c.screenPage !== 0) &&
+  if ((turnPage || ((previousPage !== 0 || c.screenPage !== 0) &&
     (c.screenPage !== previousPage || c.range !== previousRange || c.scope !== previousScope || c.pages.models.wireframe !== previousWireframe) &&
-    c.screen.dataset.consent !== 'true'))) wipePage(c, before, action === 'next');
+    c.screen.dataset.consent !== 'true'))) wipePage(c, before, turnPage);
   if (action === 'alerts' && !c.alerts) {
     focusElement(c, c.get('te-alert'));
   } else if (disclosure || action.startsWith('consent-review:')) {
@@ -276,7 +344,7 @@ export function releaseKey(c: TE, button: HTMLButtonElement) {
 }
 
 function lcdRowKey(c: TE, target: Element): HTMLButtonElement | undefined {
-  if (target.closest('button, a, input, select, textarea, [data-act]')) return;
+  if (target.closest('button, a, input, select, textarea, [data-act], [data-lead]')) return;
   const slot = target.closest<HTMLElement>('[data-lcd-key]')?.dataset.lcdKey;
   if (slot !== undefined) return c.subKeys[Number(slot)];
 }
@@ -287,10 +355,14 @@ export type TEKey = Pick<KeyboardEvent, 'key' | 'metaKey' | 'altKey' | 'ctrlKey'
 export function keyInput(c: TE, event: TEKey, target: Element) {
   const owner = inputOwner(c);
   if (owner === 'help' || owner === 'tour' && !c.tour.allows(target)) return;
+  if (!event.metaKey && !event.altKey && !event.ctrlKey && owner !== 'tour' && rowKey(c, event, target)) {
+    event.preventDefault();
+    return;
+  }
   const leavesAlerts = !event.altKey && (event.metaKey ? /^[1-4]$/ : /^[0-4]$/).test(event.key);
   if (owner === 'alerts' && !leavesAlerts) {
     const key = event.key.toLowerCase();
-    if (event.metaKey && key === 'w') moveForm(c, false);
+    if (event.metaKey && key === 'w') c.act('close');
     else if (key === 'tab' && !event.metaKey && !event.altKey) {
       const stops = [...c.lower.querySelectorAll<HTMLButtonElement>('.te-reminder-action:not(:disabled)')];
       if (!c.hardware) stops.push(c.get<HTMLButtonElement>('te-alert'));
@@ -300,10 +372,8 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
       stops[next]?.focus({ preventScroll: true });
     }
     else if (!event.metaKey && !event.altKey && !event.repeat && key === 'l') c.act('alerts');
-    else if (!event.metaKey && key === 'escape') {
-      c.alerts = false;
-      c.refresh();
-    } else if (event.metaKey || key !== 'enter' && key !== ' ') return;
+    else if (!event.metaKey && key === 'escape') c.act('alerts');
+    else if (event.metaKey || key !== 'enter' && key !== ' ') return;
     else if (!(target instanceof HTMLButtonElement) && !event.repeat && key === 'enter') {
       const primary = c.lower.querySelector<HTMLButtonElement>('.te-reminder-action');
       if (primary?.dataset.act) c.act(primary.dataset.act);
@@ -333,7 +403,6 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
   if (key === 'escape') {
     if (c.preview) c.preview = null;
     else if (c.gap) c.gap = null;
-    else if (c.alerts) c.alerts = false;
     else if (c.tapeOffset || c.tapeHover !== null) resetTape(c, true);
     else if (c.scope.startsWith('consent:')) { c.act('all'); event.preventDefault(); return; }
     else if (c.more) c.more = false;
@@ -378,20 +447,7 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
     else return;
   }
   else if (event.altKey && key === 'arrowdown') c.act('next');
-  else if (key === 'arrowdown' || key === 'arrowup') {
-    if (c.screenPage === 0 && c.scope === 'all' && c.top.querySelector('[data-lcd-key]')) {
-      const keys = c.subKeys.filter(button => !button.disabled);
-      const index = keys.indexOf(target as HTMLButtonElement);
-      const next = index < 0 ? 0 : Math.max(0, Math.min(keys.length - 1, index + (key === 'arrowdown' ? 1 : -1)));
-      focusElement(c, keys[next]);
-      event.preventDefault();
-      return;
-    }
-    const position = c.rows.every(row => row.consent) ? pendingTools(c).findIndex(tool => 'consent:' + tool.id === c.scope) :
-      c.rows.findIndex(row => row.id === c.scope);
-    const index = position < 0 ? -1 : position - c.page * PAGE_SIZE;
-    select(c, Math.max(0, Math.min(PAGE_SIZE - 1, index + (key === 'arrowdown' ? 1 : -1))));
-  } else if (actionsByKey[key]) {
+  else if (actionsByKey[key]) {
     const action = actionsByKey[key];
     const button = c.root.querySelector<HTMLButtonElement>(`.te-key[data-act="${action}"]`);
     if (button) { pressKey(c, button); releaseKey(c, button); }
@@ -497,7 +553,7 @@ export function wireInput(c: TE) {
   const updateComparison = () => {
     const point = focused?.isConnected ? focused : settledHover?.isConnected ? settledHover : null;
     // Under Alerts a click selects the point; hover and focus start no comparison behind the list.
-    const key = point && !c.alerts && allowsAction(c, point.dataset.act) ?
+    const key = point && !c.pages.models.wireframe && !c.alerts && allowsAction(c, point.dataset.act) ?
       c.chartModels[Number(point.dataset.act?.slice('chart-model:'.length))] : undefined;
     if (key && key.model.id !== c.modelID) {
       restore?.cancel();
@@ -525,8 +581,10 @@ export function wireInput(c: TE) {
     }
     if (focused && !focused.isConnected) focused = null;
     if (focusedModel !== undefined) {
-      const point = c.top.querySelector<SVGElement>(`[data-role=te-model-point][data-model-id="${CSS.escape(focusedModel)}"]`);
-      if (point) point.focus({ preventScroll: true });
+      // In 3D the focused model can leave the chart with the press that lets it go. The arrows then go on from the chart's own Tab stop.
+      const point = c.top.querySelector<SVGElement>(`[data-role=te-model-point][data-model-id="${CSS.escape(focusedModel)}"]`) ??
+        c.top.querySelector<SVGElement>('svg[data-view=wireframe] [data-role=te-model-point][tabindex="0"]');
+      point?.focus({ preventScroll: true });
     }
     updateComparison();
   };
@@ -534,27 +592,72 @@ export function wireInput(c: TE) {
   // between neighbours the nearest point or text wins. A press on a drawn mark is that mark's own.
   const levelNear = (event: MouseEvent) => {
     const svg = c.top.querySelector<SVGSVGElement>('svg.te-effort-map');
-    if (!svg || !(event.target instanceof Element) || !svg.contains(event.target) || event.target.closest('[data-act]')) return;
-    let nearest: SVGElement | undefined, best = 12 * svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+    if (!svg || !(event.target instanceof Element) || !svg.contains(event.target)) return;
+    const direct = event.target.closest('[data-act]');
+    if (direct && direct !== svg) return;
+    // Rockets paint behind the series. Their noses belong to their own model even beyond the pole's hit area.
+    const rocket = event.target.closest<SVGElement>('[data-chart-model]');
+    if (rocket) return 'chart-model:' + rocket.dataset.chartModel;
+    const solid = svg.dataset.view === 'wireframe';
+    const radius = 12 * svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+    let nearest: SVGElement | undefined, best = solid ? Math.max(12, radius) : radius;
     for (const mark of svg.querySelectorAll<SVGElement>('[data-level], [data-role=te-model-point]')) {
-      for (const part of mark.querySelectorAll('circle, text')) {
+      for (const part of mark.querySelectorAll('circle, text, .te-pole')) {
         const { left, right, top, bottom } = part.getBoundingClientRect();
+        // A 3D pole is vertical. Its tip is the model's point, even when the rocket takes the place of a dot.
+        if (part.classList.contains('te-pole')) {
+          const away = Math.hypot(event.clientX - (left + right) / 2, event.clientY - top);
+          if (away <= best) { nearest = mark; best = away; }
+          continue;
+        }
         // A point is measured from its centre, so that the larger lit point has no larger claim; a text from its box.
         const away = part.tagName === 'circle' ? Math.hypot(event.clientX - (left + right) / 2, event.clientY - (top + bottom) / 2) :
           Math.hypot(Math.max(left - event.clientX, 0, event.clientX - right), Math.max(top - event.clientY, 0, event.clientY - bottom));
         if (away <= best) { nearest = mark; best = away; }
       }
     }
-    const action = nearest?.dataset.level ? nearest.dataset.act : undefined;
+    const action = solid ? nearest?.dataset.act : nearest?.dataset.level ? nearest.dataset.act : undefined;
     return action && allowsAction(c, action) ? action : undefined;
   };
+  // A scrolling session list handles its own wheel first. Each subscription step moves one bank.
+  c.top.addEventListener('wheel', event => {
+    if (event.defaultPrevented || inputOwner(c) || event.ctrlKey || !event.deltaY ||
+      Math.abs(event.deltaX) > Math.abs(event.deltaY) || !c.top.querySelector('[data-role=te-subscription-rail]')) return;
+    event.preventDefault();
+    if (event.deltaY < 0 ? c.page > 0 : (c.page + 1) * PAGE_SIZE < c.rows.length) {
+      c.act(event.deltaY < 0 ? 'previous' : 'next');
+    }
+  }, { signal, passive: false });
+  let chartPress: { pointer: number; x: number; y: number; moved: boolean } | undefined;
+  c.top.addEventListener('pointerdown', event => {
+    // Every new press starts a new record (#4159): a drag let go below the top of the glass gets no click that ends it.
+    chartPress = event.target instanceof Element && event.target.closest('svg[data-view=wireframe]') ?
+      { pointer: event.pointerId, x: event.clientX, y: event.clientY, moved: false } : undefined;
+  }, { signal });
+  c.root.addEventListener('pointercancel', event => {
+    if (chartPress?.pointer === event.pointerId) chartPress = undefined;
+  }, { signal });
+  c.root.addEventListener('pointermove', event => {
+    if (chartPress?.pointer === event.pointerId && Math.hypot(event.clientX - chartPress.x, event.clientY - chartPress.y) >= knob.dragStartPt) {
+      chartPress.moved = true;
+    }
+  }, { signal });
   c.top.addEventListener('click', event => {
+    if (event.detail && chartPress?.moved) {
+      event.stopPropagation();
+      chartPress = undefined;
+      return;
+    }
+    chartPress = undefined;
     const action = event.isTrusted ? levelNear(event) : undefined;
-    if (action) c.act(action);
+    if (action) {
+      event.stopPropagation();
+      c.act(action);
+    }
   }, { signal });
   c.top.addEventListener('pointermove', event => {
     const svg = c.top.querySelector<SVGSVGElement>('svg.te-effort-map');
-    svg?.toggleAttribute('data-near-level', !!levelNear(event));
+    svg?.toggleAttribute('data-near-level', svg.dataset.view !== 'wireframe' && !!levelNear(event));
   }, { signal });
   c.top.addEventListener('pointerover', event => {
     const point = chartPoint(event.target);
@@ -577,11 +680,14 @@ export function wireInput(c: TE) {
     hovered = settledHover = null;
     updateComparison();
   }, { signal });
+  const chartStop = (target: EventTarget | null) => target instanceof Element ? target.closest<SVGElement>(chartControl) : null;
   c.top.addEventListener('focusin', event => {
-    const point = chartPoint(event.target);
+    const control = chartStop(event.target);
+    if (!control) return;
+    c.top.querySelector(`${chartControl}[tabindex="0"]`)?.setAttribute('tabindex', '-1');
+    control.setAttribute('tabindex', '0');
+    const point = chartPoint(control);
     if (!point) return;
-    c.top.querySelector('[data-role=te-model-point][tabindex="0"]')?.setAttribute('tabindex', '-1');
-    point.setAttribute('tabindex', '0');
     focused = point;
     updateComparison();
   }, { signal });
@@ -591,23 +697,23 @@ export function wireInput(c: TE) {
     if (!focused) updateComparison();
   }, { signal });
   c.top.addEventListener('keydown', event => {
-    const point = chartPoint(event.target);
-    if (!point) return;
+    const control = chartStop(event.target);
+    if (!control) return;
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      c.act(point.dataset.act!);
+      c.act(control.dataset.act!);
     } else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
       event.preventDefault();
       c.root.dataset.kbdNav = '';
-      const points = [...c.top.querySelectorAll<SVGElement>('[data-role=te-model-point]')]
+      const controls = [...c.top.querySelectorAll<SVGElement>(chartControl)]
         .sort((a, b) => Number(a.dataset.cost) - Number(b.dataset.cost));
       const step = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1;
-      points[(points.indexOf(point) + step + points.length) % points.length]?.focus();
+      controls[(controls.indexOf(control) + step + controls.length) % controls.length]?.focus();
     }
   }, { signal });
   c.root.addEventListener('click', event => {
     if (!event.isTrusted || !(event.target instanceof Element)) return;
-    const button = event.target.closest<HTMLButtonElement>('[data-act]') ?? lcdRowKey(c, event.target);
+    const button = event.target.closest<HTMLButtonElement>('[data-act]:not([data-lead])') ?? lcdRowKey(c, event.target);
     if (button?.disabled || !button?.dataset.act || !allowsAction(c, button.dataset.act, button)) return;
     // D24 handles pointer selection on down. Keep the button's keyboard and AT click path.
     if (activatesOnPress(button) && event.detail !== 0) return;
@@ -635,7 +741,17 @@ export function wireInput(c: TE) {
     if (!c.active || !event.isTrusted || event.defaultPrevented || event.ctrlKey ||
       !(target instanceof Element) || (target !== document.body && !c.root.contains(target))) return;
     if (!event.metaKey && !event.altKey && navigationKeys.has(event.key)) c.root.dataset.kbdNav = '';
-    if (event.key === 'Tab' && inputOwner(c) !== 'alerts') return;
+    if (event.key === 'Tab' && inputOwner(c) !== 'alerts') {
+      if (!event.shiftKey && target.matches('[data-role=consent-title]')) {
+        // A managed consent has no primary key: its way to Settings takes Tab, never an unfocused Enter.
+        const primary = c.lower.querySelector<HTMLButtonElement>('[data-primary]:not(:disabled), [data-role=consent-title] ~ [data-act=subscriptions]:not(:disabled)');
+        if (primary) {
+          event.preventDefault();
+          focusElement(c, primary);
+        }
+      }
+      return;
+    }
     if (event.key === 'Escape' && drag) {
       cancelDrag(true);
       event.preventDefault();
@@ -884,7 +1000,7 @@ export function wireInput(c: TE) {
     const d = release()!;
     const held = c.holdingDial;
     c.holdingDial = false;
-    // A drag that ends on the current level leaves nothing to preview: paint the folded view.
+    // Repaint after releasing the web drag so a return to the current level folds now.
     if (held || d.moved) c.refresh();
     if (d.subject !== subject()) return;
     if (!held && !d.moved && radius(position(event, d)) <= knob.grabOuterPt) c.act('dial');
@@ -918,6 +1034,7 @@ const activatesOnPress = (button: HTMLButtonElement) =>
   ['te-range-key', 'te-page-key', 'te-next', 'te-alert'].includes(button.dataset.role ?? '');
 
 export function wireKeyPress(c: TE) {
+  wireRows(c);
   c.root.addEventListener('pointerdown', event => {
     if (!event.isTrusted || event.button !== 0 || !(event.target instanceof Element)) return;
     const button = event.target.closest<HTMLButtonElement>('button.te-key') ?? lcdRowKey(c, event.target);
@@ -968,7 +1085,7 @@ function wireKnobHint(c: TE, dial: HTMLButtonElement, canTurn: () => boolean) {
   const place = (heading: HTMLElement) => {
     // Keep right-aligned totals and notes in place, even if the hint must truncate.
     if (hint.parentElement !== heading) heading.append(hint);
-    const right = heading.classList.contains('te-run-out-conclusion') ? null : heading.querySelector('small:not([data-role=pace-lead])');
+    const right = heading.classList.contains('te-run-out-conclusion') ? null : heading.querySelector('small:not([hidden], [data-role=pace-lead])');
     hint.style.right = right ? (heading.offsetWidth - (right as HTMLElement).offsetLeft + 5) + 'px' : '0';
     hint.style.top = (7 - heading.offsetTop) + 'px';
   };

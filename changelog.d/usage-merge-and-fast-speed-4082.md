@@ -1,0 +1,1 @@
+Antigravity totals now keep the highest count for each token type, including cache reads, when records share a message ID. A dated step that repeats a generation’s usage under another step number counts once. Codex speed figures now count a turn as Fast when priority is set after the turn starts but before its first usage record.

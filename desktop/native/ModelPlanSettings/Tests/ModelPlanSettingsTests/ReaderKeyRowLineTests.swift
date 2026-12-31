@@ -174,6 +174,66 @@ import ModelPlanWire
         try XCTUnwrap(button.invoke, id)()
     }
 
+    func testHostedAddOffersDeepSeekKeyOnTheFirstPress() throws {
+        let view = try deepSeekPage(keySaved: false)
+        view.look = PlainHostedLook()
+        view.setManagement(["deepseek": .init(tool: "deepseek", details: [], actions: ["key", "paths"], notice: nil,
+                                              needsInspection: false, removed: false, pending: false, request: nil,
+                                              perform: { _, _ in })])
+        XCTAssertNil(element(view, "subscriptions.row.deepseek"))
+        view.toggleAvailableTools()
+        let row = try XCTUnwrap(element(view, "subscriptions.row.deepseek"))
+        XCTAssertEqual(text(row, "subscriptions.status.deepseek"), "No API key in use")
+        let add = try XCTUnwrap(element(row, "subscriptions.fix.deepseek") as? NSButton)
+        XCTAssertEqual(add.title, "Add key")
+        XCTAssertTrue(add.isEnabled)
+        try press(row, "subscriptions.fix.deepseek")
+        XCTAssertNotNil(element(view, "readerkey.deepseek.field"))
+        XCTAssertNil(element(view, "subscriptions.fix.deepseek"))
+    }
+
+    func testHostedDeepSeekRowContainsTheWrappedSaveResult() async throws {
+        let view = try deepSeekPage(keySaved: true)
+        view.look = PlainHostedLook()
+        view.toggleAvailableTools()
+        if element(view, "readerkey.deepseek") == nil { try press(view, "subscriptions.fix.deepseek") }
+        try await loadEntry(view, "deepseek")
+        // Give the field room for its 280 points but force the English result to wrap.
+        // As in the hosted pane, leave the stack free to grow vertically.
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 350, height: 900), styleMask: .titled,
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = try XCTUnwrap(window.contentView)
+        view.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.topAnchor.constraint(equalTo: host.topAnchor),
+            view.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            view.widthAnchor.constraint(equalTo: host.widthAnchor),
+        ])
+        let row = try XCTUnwrap(element(view, "subscriptions.row.deepseek"))
+        let entry = try XCTUnwrap(element(row, "readerkey.deepseek") as? ReaderKeyEntryView)
+        entry.entry.setTyped("synthetic")
+        host.layoutSubtreeIfNeeded()
+        let initialHeight = row.bounds.height
+        await entry.entry.save()
+        host.layoutSubtreeIfNeeded()
+        host.layoutSubtreeIfNeeded()
+
+        let result = try XCTUnwrap(element(entry, "readerkey.deepseek.result") as? NSTextField)
+        XCTAssertFalse(result.isHidden)
+        let box = result.convert(result.bounds, to: row)
+        let cell = try XCTUnwrap(result.cell)
+        let needed = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: box.width, height: 10_000))
+        let single = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: 10_000, height: 10_000))
+        let geometry = "row \(row.bounds), entry \(entry.frame), result \(box), needed \(needed)"
+        XCTAssertGreaterThan(needed.height, single.height, geometry)
+        XCTAssertGreaterThanOrEqual(box.height + 0.5, needed.height, geometry)
+        XCTAssertGreaterThan(row.bounds.height, initialHeight, geometry)
+        XCTAssertTrue(row.bounds.insetBy(dx: -1, dy: -1).contains(box), geometry)
+    }
+
     /// #3404: DeepSeek's open key field is its "Add key", and without a key it has no reading, so the key is not
     /// "optional". The collapsed list names accounts beside tools.
     func testAnOpenAPIAccountKeyFieldIsTheOnlyAddKey() async throws {
@@ -208,6 +268,44 @@ import ModelPlanWire
         try press(view, "subscriptions.notInstalled.toggle")
         view.apply(language: .chinese)
         XCTAssertNil(element(view, "subscriptions.row.deepseek"))
+    }
+
+    func testRemovalNoteFollowsEachProviderIntoTheCollapsedList() async throws {
+        for provider in ReaderKeyProvider.allCases {
+            let tool = provider.rawValue
+            let controller = controller()
+            let scope = tool + ".account_usage.api_key"
+            controller.receiveAcceptedFacts(try facts([(scope, tool, "api_key_api", "unset", false, false)]))
+            let view = SettingsScopeConsentView(controller: controller, language: .english, compactTools: true)
+            view.readerKeys = RemovableKeyBackend(present: true)
+            let added = SettingsSubscription(id: tool, name: provider.title, vendor: tool, source: .fresh, tool: tool)
+            view.setSubscriptionRows(.init(subscriptions: [added], orderedIDs: [tool], hiddenIDs: [], canSave: true))
+            let entryID = "readerkey." + tool
+            let rowID = "subscriptions.row." + tool
+            for _ in 0..<200 where element(view, entryID) == nil { try await Task.sleep(for: .milliseconds(10)) }
+            let entry = try XCTUnwrap(element(view, entryID) as? ReaderKeyEntryView, tool)
+            // AppKit may detach the hidden result, but it must stay in the key area's arranged views.
+            let result = try XCTUnwrap(entry.arrangedSubviews.first { $0.accessibilityIdentifier() == entryID + ".result" }, tool)
+            await entry.entry.remove()
+            let addedRow = try XCTUnwrap(element(view, rowID), tool)
+            XCTAssertTrue(result.superview === entry, tool)
+            XCTAssertTrue(element(addedRow, entryID + ".result") === result, tool)
+            XCTAssertEqual(text(addedRow, entryID + ".result"), "Key removed.", tool)
+
+            view.setSubscriptionRows(.init(subscriptions: [], orderedIDs: [], hiddenIDs: [], canSave: true))
+            let moved = try XCTUnwrap(element(view, rowID), tool)
+            XCTAssertEqual(text(moved, entryID + ".result"), "Key removed.", tool)
+            XCTAssertEqual(element(moved, entryID + ".field") != nil, provider.isAPIAccount, tool)
+            let movedResult = try XCTUnwrap(element(moved, entryID + ".result"), tool)
+            XCTAssertEqual(movedResult === result, provider.isAPIAccount, tool)
+            XCTAssertTrue(result.superview === entry, tool)
+            try press(view, "subscriptions.notInstalled.toggle")
+            XCTAssertNil(element(view, rowID), tool)
+            view.apply(language: .chinese)
+            try press(view, "subscriptions.notInstalled.toggle")
+            let reopened = try XCTUnwrap(element(view, rowID), tool)
+            XCTAssertEqual(text(reopened, entryID + ".result"), "密钥已移除。", tool)
+        }
     }
 
     /// #3404: "no longer detected" is said of a path with a saved choice; one nobody decided was never seen here.

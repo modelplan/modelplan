@@ -310,7 +310,7 @@ func buildCandidate(in Input, c *candidate) Row {
 	applyOutcome(&row, in, c, outcome)
 	if f.Latest == AttemptResultFailed {
 		exit := kiroExitFor(c.id, c.sources, outcome.Code, f.Failure)
-		row.Reason = attemptReason(c.id, outcome, f.Failure, exit)
+		row.Reason = attemptReason(c.id, outcome, f.Failure, exit, usesAPIKey(c.id, c.sources))
 		if exit != nil {
 			row.NextStep.Text = exit.nextStep()
 		}
@@ -334,6 +334,7 @@ func buildCandidate(in Input, c *candidate) Row {
 	if readBefore, ok := in.Established[c.id]; ok && mayPlace && !f.Declared && !f.Retired && !keepExpired {
 		row.Accounts, kept = keepPlaces(in, readBefore, row)
 	}
+	explainFailures(c.id, row.Accounts, c.sources)
 	if row.Reason.Code == CodeNotSignedIn {
 		// G3-38 (owner D52): a signed-out tool has no ring. Settings and the menu still say why.
 		row.Surfaces = []Surface{SurfaceMenu, SurfaceSettings}
@@ -358,7 +359,7 @@ func buildCandidate(in Input, c *candidate) Row {
 		}
 		latchInput := in
 		latchInput.Now = *row.ExpiresAt
-		row.StateAfterExpiry = &ExpiryState{State: latch.State, Reason: reasonForTool(c.id, latch), NextStep: nextStep(latchInput, c, latch)}
+		row.StateAfterExpiry = &ExpiryState{State: latch.State, Reason: reasonForTool(c.id, latch, usesAPIKey(c.id, c.sources)), NextStep: nextStep(latchInput, c, latch)}
 	}
 	if row.Kind == KindTool && freeGrok(row) {
 		// D322: a free Grok Build subscription ($0, no usage percentage) has no ring and no cockpit column
@@ -392,24 +393,25 @@ func keepPlaces(in Input, before Established, row Row) (out []Account, kept bool
 	unnamed := len(absent) == 0 // the reading before proved no account
 	refused := []Account{}      // failed reads that name no account and need the user
 	if len(row.Accounts) == 0 && needsUser(row.Reason.Code) {
-		refused = append(refused, placeholder(in, row.ID, nil, row.Reason.Code, before.ReadAt[""], nil))
+		refused = append(refused, placeholder(in, row.ID, nil, Failure{Code: row.Reason.Code, At: in.Now}, before.ReadAt[""], nil))
 	}
 	for _, a := range row.Accounts {
 		known := a.SubscriptionRef != nil && slices.Contains(absent, *a.SubscriptionRef)
 		if known {
 			absent = slices.DeleteFunc(absent, func(ref string) bool { return ref == *a.SubscriptionRef })
 		}
-		code := row.Reason.Code
+		// A failed read keeps its own time: a new one here would tell the app that another read was tried.
+		failed := Failure{Code: row.Reason.Code, At: in.Now}
 		if a.LastFailure != nil {
-			code = a.LastFailure.Code
+			failed = *a.LastFailure
 		}
 		switch {
-		case a.ValueState != ValueStateNone || !needsUser(code) || a.SubscriptionRef != nil && !known:
+		case a.ValueState != ValueStateNone || !needsUser(failed.Code) || a.SubscriptionRef != nil && !known:
 			out = append(out, a)
 		case known:
-			out, kept = append(out, placeholder(in, row.ID, a.SubscriptionRef, code, before.ReadAt[*a.SubscriptionRef], a.ObservedAt)), true
+			out, kept = append(out, placeholder(in, row.ID, a.SubscriptionRef, failed, before.ReadAt[*a.SubscriptionRef], a.ObservedAt)), true
 		default:
-			a.LastFailure = &Failure{Code: code, At: in.Now}
+			a.LastFailure = &failed
 			refused = append(refused, a)
 		}
 	}
@@ -417,12 +419,12 @@ func keepPlaces(in Input, before Established, row Row) (out []Account, kept bool
 	case len(refused) == 0:
 		return out, kept
 	case unnamed:
-		return append(out, placeholder(in, row.ID, nil, refused[0].LastFailure.Code, before.ReadAt[""], refused[0].ObservedAt)), true
+		return append(out, placeholder(in, row.ID, nil, *refused[0].LastFailure, before.ReadAt[""], refused[0].ObservedAt)), true
 	case len(absent) == 0: // every subscription that was read before is here, so these were never read
 		return append(out, refused...), kept
 	}
 	for i := range absent {
-		out = append(out, placeholder(in, row.ID, &absent[i], refused[0].LastFailure.Code, before.ReadAt[absent[i]], nil))
+		out = append(out, placeholder(in, row.ID, &absent[i], *refused[0].LastFailure, before.ReadAt[absent[i]], nil))
 	}
 	return out, true
 }
@@ -435,13 +437,13 @@ func needsUser(code Code) bool { return Describe(code).Class == ClassUserMustAct
 // carries the cause. Clients know it by its unknown route without a value and the failed verdict, which no other account
 // without a value has.
 // readAt and seen are the recorded and the reader's own time of the last good reading; the later one says how old it is.
-func placeholder(in Input, tool string, ref *string, code Code, readAt time.Time, seen *time.Time) Account {
+func placeholder(in Input, tool string, ref *string, failed Failure, readAt time.Time, seen *time.Time) Account {
 	last := observed(seen, in.Now)
 	if at := observed(knownTime(&readAt), in.Now); at != nil && !readAt.IsZero() && (last == nil || at.After(*last)) {
 		last = at
 	}
 	return Account{ObservedAt: last, Route: RouteUnknown, Plan: planValue(tool, "", ""), ValueState: ValueStateNone, Windows: []Window{}, SubscriptionRef: ref,
-		LastFailure: &Failure{Code: code, At: in.Now}, keepsPlace: true}
+		LastFailure: &failed, keepsPlace: true}
 }
 
 // unreadable: the row holds no value. G3-38 (D76): a subscription with no reading has no ring from
@@ -495,7 +497,7 @@ func earlier(a, b *time.Time) *time.Time {
 }
 func applyOutcome(row *Row, in Input, c *candidate, outcome Outcome) {
 	row.State = outcome.State
-	row.Reason = reasonForTool(c.id, outcome)
+	row.Reason = reasonForTool(c.id, outcome, usesAPIKey(c.id, c.sources))
 	row.NextStep = nextStep(in, c, outcome)
 	if outcome.Code == CodeNotSignedIn && row.NextStep != nil {
 		// One sentence pair across first run, Settings and the rows (G3-38): the Chinese line
@@ -504,36 +506,8 @@ func applyOutcome(row *Row, in Input, c *candidate, outcome Outcome) {
 	}
 }
 
-// toolStepText: a tool's own next-step sentence for a reason. D369: ZCode's QR-code sign-in was
-// found but its own consent is off, or the sign-in has ended (ModelPlan never renews it).
-func toolStepText(tool string, code Code) (Text, bool) {
-	if code == CodeKeychainNotFound && takesPastedKey(tool) {
-		return Text{EN: "Paste the key again in Settings", ZH: "在设置中重新粘贴密钥"}, true // P2-54
-	}
-	if notOpen(tool, code) {
-		name, _, _ := rowTitle(tool)
-		return Text{EN: "Open " + name.EN + " to read the quota", ZH: "打开 " + name.ZH + " 后读取额度"}, true
-	}
-	if tool != "zai" {
-		return Text{}, false
-	}
-	switch code {
-	case CodeConsentRequired:
-		return Text{EN: "ZCode sign-in found. Allow reading it in Settings to show its quota.", ZH: "已找到 ZCode 登录。在设置中允许读取后显示额度。"}, true
-	case CodeLoginExpired:
-		return Text{EN: "Sign in to ZCode again. ModelPlan reads it after you do.", ZH: "请重新登录 ZCode。登录后会自动读取。"}, true
-	case CodeKeychainUnset, CodeKeychainDenied, CodeKeychainCanceled, CodeKeychainConfirmationNeeded, CodeKeychainUnavailable:
-		// D380: ZCode 3.19+ keeps its sign-in key in the macOS Keychain.
-		return ZCodeKeychainText, true
-	case CodeUnsupportedLogin:
-		// Owner 11-22: a store ModelPlan cannot read automatically offers the pasted-key route.
-		return ZCodeUnreadableText, true
-	}
-	return Text{}, false
-}
-
-// ZCodeKeychainText (D380) and ZCodeUnreadableText (owner 11-22) are ZCode's own next steps. The
-// Swift copies in Settings, first run and the Dock card use the same words; a test pins them.
+// ZCodeKeychainText (D380) and ZCodeUnreadableText (owner 11-22) are ZCode's own next steps. The app
+// draws these words from the row; only its first-run page repeats the unreadable line, and a test pins that copy.
 var (
 	ZCodeKeychainText = Text{EN: "ZCode may keep its sign-in key in the Keychain. Allow ModelPlan to read it in Settings; when macOS asks, choose Always Allow.",
 		ZH: "ZCode 的登录密钥可能保存在钥匙串中。请在设置中允许 ModelPlan 读取；macOS 询问时请选择“始终允许”。"}
@@ -559,6 +533,9 @@ var actionTexts = map[Action]Text{
 
 // stepAction: an app that is only not open needs no action control and is never a tool that waits for the user.
 func stepAction(tool string, outcome Outcome) Action {
+	if tool == kiroTool && outcome.Code == CodeSchemaChanged {
+		return ActionUpdateCLI
+	}
 	if notOpen(tool, outcome.Code) {
 		return ActionNone
 	}
@@ -571,21 +548,11 @@ func nextStep(in Input, c *candidate, outcome Outcome) *NextStep {
 	}
 	step := &NextStep{Action: outcome.Action, Text: actionTexts[outcome.Action]}
 	if c != nil {
+		step.Text = causeStep(c.id, outcome.Code, usesAPIKey(c.id, c.sources))
 		step.Action = stepAction(c.id, outcome)
 		step.Hint = toolHint(c.id, outcome.Code)
 	}
-	if outcome.Code == CodeNoReader {
-		step.Text = Text{EN: "ModelPlan cannot read this tool yet", ZH: "还读不了这个工具"}
-	}
-	if c != nil {
-		if text, ok := toolStepText(c.id, outcome.Code); ok {
-			step.Text = text
-		}
-	}
-	if outcome.Code == CodeNoManualReading {
-		step.Text = Text{EN: "Add a manual reading in Settings", ZH: "在设置中填写手动读数"}
-	}
-	if outcome.Action == ActionRefresh {
+	if step.Action == ActionRefresh {
 		cooling := c.busy || c.keychain == CodeReaderBusy
 		for _, p := range c.profiles {
 			// A time bound does not prove every budget/busy hold cleared.

@@ -51,6 +51,8 @@ import XCTest
             XCTFail("Synthetic CLI failed: \(arguments.joined(separator: " "))")
             throw CocoaError(.fileReadUnknown)
         }
+        // --quiet, as the app itself asks: the account is read, nothing is printed and no later read is started.
+        if arguments.contains("--quiet") { return [:] }
         return try decode(output.fileHandleForReading.readDataToEndOfFile())
     }
 
@@ -85,7 +87,7 @@ import XCTest
             "expectGeneration": try XCTUnwrap(before["generation"] as? Int),
             "consentTextVersion": try XCTUnwrap(before["consentTextVersion"] as? Int), "allow": [scope], "deny": [String]()
         ])
-        _ = try await command(["quota", "--refresh-account", "--json", "--offline"], helper: helper, environment: environment)
+        _ = try await command(["quota", "--refresh-account", "--quiet"], helper: helper, environment: environment)
         let healthy = try decode(Data(contentsOf: snapshot))
         XCTAssertEqual(healthy["status"] as? String, "ok")
 
@@ -105,17 +107,16 @@ import XCTest
             app.composition.store.snapshot.rows?.projection.rows.first { $0.id == "codex" }
         }
         func items() throws -> [NSMenuItem] {
-            // MENU-50: the range's total line appears only with cockpit figures; these checks are about the other rows.
-            try XCTUnwrap(app.liveStatusMenu).items.filter { !$0.isSeparatorItem && $0.accessibilityIdentifier() != "status.rangeTotal" }
+            try XCTUnwrap(app.liveStatusMenu).items.filter { !$0.isSeparatorItem }
         }
         XCTAssertEqual(row()?.state, .fresh)
         XCTAssertEqual(row()?.accounts.first?.windows.first?.remainingPercent, 75)
         let editor = app.settingsHost.application.editor
         let english = try items().map(\.title)
-        XCTAssertEqual(english, ["Time range", "Open Deck", "Bring Deck Back", "Center", "Show Quota Bar", "Find Quota Bar", "Reset Position", "Settings…", "Help…", "Send Feedback…", "Quit ModelPlan"])
+        XCTAssertEqual(english, ["Open Deck", "Open Glance", "Show Quota Bar", "Settings…", "About ModelPlan", "Help…", "Send Feedback…", "Quit ModelPlan"])
         _ = try await editor.commit(SettingsB21Edit.language(.chinese))
         let chinese = try items().map(\.title)
-        XCTAssertEqual(chinese, ["时间段", "打开完整面板", "找回完整面板", "居中", "显示额度条", "找到额度条", "重置位置", "设置…", "帮助…", "发送反馈…", "退出 ModelPlan"])
+        XCTAssertEqual(chinese, ["打开完整面板", "打开速览", "显示额度条", "设置…", "关于 ModelPlan", "帮助…", "发送反馈…", "退出 ModelPlan"])
 
         // Backdate the synthetic fixture and reservation to exercise a second
         // real reader call without changing the production refresh interval.
@@ -128,7 +129,7 @@ import XCTest
         }
         try makeDue(healthy, seconds: 360)
         try Data().write(to: failed)
-        _ = try await command(["quota", "--refresh-account", "--json", "--offline"], helper: helper, environment: environment)
+        _ = try await command(["quota", "--refresh-account", "--quiet"], helper: helper, environment: environment)
         let failure = try decode(Data(contentsOf: snapshot))
         XCTAssertEqual(failure["status"] as? String, "error", "A real failed reader result must replace the cached success")
         let end = ContinuousClock.now + .seconds(5)
@@ -156,7 +157,7 @@ import XCTest
 
         try makeDue(failure, seconds: 3_600)
         try FileManager.default.removeItem(at: failed)
-        _ = try await command(["quota", "--refresh-account", "--json", "--offline"], helper: helper, environment: environment)
+        _ = try await command(["quota", "--refresh-account", "--quiet"], helper: helper, environment: environment)
         let recovery = ContinuousClock.now + .seconds(5)
         while row()?.state != .fresh && ContinuousClock.now < recovery {
             try await Task.sleep(for: .milliseconds(20))

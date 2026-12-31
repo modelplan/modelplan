@@ -742,6 +742,9 @@
             "$ref": "#/$defs/CockpitSubscription"
           },
           "type": "array"
+        },
+        "summaryMessage": {
+          "$ref": "#/$defs/DisplayMessage"
         }
       },
       "required": [
@@ -887,6 +890,42 @@
         "sessionCoverage",
         "resetEvents",
         "alerts"
+      ],
+      "type": "object"
+    },
+    "CockpitEarlierScore": {
+      "additionalProperties": false,
+      "properties": {
+        "ability": {
+          "type": "number"
+        },
+        "asOf": {
+          "maxLength": 10,
+          "minLength": 10,
+          "type": "string"
+        },
+        "effort": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "maxLength": 64
+        },
+        "version": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "asOf",
+        "ability",
+        "effort"
       ],
       "type": "object"
     },
@@ -1884,10 +1923,16 @@
     "CockpitPublicationModel": {
       "additionalProperties": false,
       "properties": {
+        "defaultSelected": {
+          "type": "boolean"
+        },
         "developerId": {
           "maxLength": 128,
           "minLength": 1,
           "type": "string"
+        },
+        "earlierScore": {
+          "$ref": "#/$defs/CockpitEarlierScore"
         },
         "efforts": {
           "items": {
@@ -1899,6 +1944,15 @@
         "id": {
           "maxLength": 128,
           "minLength": 1,
+          "type": "string"
+        },
+        "lineageId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "lineageStatus": {
+          "maxLength": 16,
           "type": "string"
         },
         "name": {
@@ -2683,7 +2737,16 @@
     "CockpitUsage": {
       "additionalProperties": false,
       "properties": {
+        "accountingVersion": {
+          "minimum": 1,
+          "type": "integer"
+        },
         "measure": {
+          "type": "string"
+        },
+        "pricingPublicationId": {
+          "maxLength": 128,
+          "minLength": 1,
           "type": "string"
         },
         "recent30d": {
@@ -2958,6 +3021,10 @@
           },
           "maxItems": 128,
           "type": "array"
+        },
+        "otherModels": {
+          "minimum": 0,
+          "type": "integer"
         },
         "otherProjects": {
           "minimum": 0,
@@ -3308,6 +3375,14 @@
         },
         "otherSessions": {
           "$ref": "#/$defs/CockpitUsageOther"
+        },
+        "otherSubscriptionProjects": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "otherUnboundModels": {
+          "minimum": 0,
+          "type": "integer"
         },
         "projectCount": {
           "type": "integer"
@@ -3758,7 +3833,8 @@
             "timeout",
             "error",
             "login_expired",
-            "temporarily_unavailable"
+            "temporarily_unavailable",
+            "save_unconfirmed"
           ],
           "type": "string"
         }
@@ -4000,6 +4076,95 @@
       ],
       "type": "object"
     },
+    "DisplayEventCandidate": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "dateOnly": {
+          "type": "boolean"
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "reset",
+            "restore",
+            "overage",
+            "forecast",
+            "announced",
+            "confirmed"
+          ],
+          "type": "string"
+        },
+        "priority": {
+          "maximum": 2,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "confirmed",
+            "estimated",
+            "announced"
+          ],
+          "type": "string"
+        },
+        "windowId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "status",
+        "priority",
+        "at",
+        "expiresAt"
+      ],
+      "type": "object"
+    },
+    "DisplayMessage": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "$ref": "#/$defs/DisplayMessageArgs"
+        },
+        "key": {
+          "enum": [
+            "summary.ready",
+            "summary.consentChanged",
+            "summary.readersOff",
+            "summary.noConsent",
+            "summary.noQuota",
+            "summary.reading",
+            "summary.action"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "args"
+      ],
+      "type": "object"
+    },
+    "DisplayMessageArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/Text"
+        },
+        "tools": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
     "Empty": {
       "additionalProperties": false,
       "properties": {},
@@ -4108,8 +4273,29 @@
     "Failure": {
       "additionalProperties": false,
       "properties": {
+        "action": {
+          "enum": [
+            "open_settings_consent",
+            "open_settings_keychain",
+            "open_tool",
+            "install_runtime",
+            "refresh",
+            "update_cli",
+            "none"
+          ],
+          "type": "string"
+        },
         "at": {
           "format": "date-time",
+          "type": "string"
+        },
+        "class": {
+          "enum": [
+            "reading",
+            "user_must_act",
+            "nothing_to_do",
+            "not_applicable"
+          ],
           "type": "string"
         },
         "code": {
@@ -4143,6 +4329,7 @@
             "catalogue_retired",
             "http_401",
             "saved_key_refused",
+            "key_save_unconfirmed",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",
@@ -4180,6 +4367,12 @@
             "no_dock_rows"
           ],
           "type": "string"
+        },
+        "nextStep": {
+          "$ref": "#/$defs/Text"
+        },
+        "text": {
+          "$ref": "#/$defs/Text"
         }
       },
       "required": [
@@ -4330,6 +4523,9 @@
     "HistoryImportSource": {
       "additionalProperties": false,
       "properties": {
+        "reason": {
+          "type": "string"
+        },
         "source": {
           "type": "string"
         },
@@ -4338,6 +4534,7 @@
             "imported",
             "skipped_no_consent",
             "nothing_found",
+            "incomplete",
             "off"
           ],
           "type": "string"
@@ -5563,6 +5760,13 @@
           "minItems": 2,
           "type": "array"
         },
+        "events": {
+          "items": {
+            "$ref": "#/$defs/DisplayEventCandidate"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
         "from": {
           "format": "date-time",
           "type": "string"
@@ -5857,6 +6061,10 @@
           ],
           "type": "string"
         },
+        "savedGeneration": {
+          "minimum": 0,
+          "type": "integer"
+        },
         "schemaVersion": {
           "maximum": 1,
           "minimum": 1,
@@ -5946,6 +6154,15 @@
     "Reason": {
       "additionalProperties": false,
       "properties": {
+        "class": {
+          "enum": [
+            "reading",
+            "user_must_act",
+            "nothing_to_do",
+            "not_applicable"
+          ],
+          "type": "string"
+        },
         "code": {
           "enum": [
             "ok",
@@ -5977,6 +6194,7 @@
             "catalogue_retired",
             "http_401",
             "saved_key_refused",
+            "key_save_unconfirmed",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",
@@ -6046,6 +6264,7 @@
             "catalogue_retired",
             "http_401",
             "saved_key_refused",
+            "key_save_unconfirmed",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",
@@ -6135,6 +6354,7 @@
             "cursor.account_usage.saved_login",
             "copilot.runtime_usage",
             "kimi.account_usage.saved_login",
+            "kimi.account_usage.api_key",
             "grok.account_usage.saved_login",
             "kiro.runtime_usage",
             "antigravity.runtime_usage",
@@ -7707,6 +7927,7 @@
             "catalogue_retired",
             "http_401",
             "saved_key_refused",
+            "key_save_unconfirmed",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",
@@ -8086,6 +8307,23 @@
       ],
       "type": "object"
     },
+    "SurfaceGlanceExpiry": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "glance": {
+          "$ref": "#/$defs/Surface"
+        }
+      },
+      "required": [
+        "at",
+        "glance"
+      ],
+      "type": "object"
+    },
     "SurfaceLane": {
       "additionalProperties": false,
       "properties": {
@@ -8195,7 +8433,8 @@
             "reading",
             "rest",
             "front",
-            "add"
+            "add",
+            "subscriptions"
           ],
           "type": "string"
         },
@@ -8237,6 +8476,9 @@
         },
         "plan": {
           "$ref": "#/$defs/Text"
+        },
+        "planIsAge": {
+          "type": "boolean"
         },
         "refill": {
           "$ref": "#/$defs/WidgetRefill"
@@ -8333,6 +8575,9 @@
         },
         "reserve": {
           "$ref": "#/$defs/SurfaceReserve"
+        },
+        "spokenRead": {
+          "$ref": "#/$defs/Text"
         },
         "windows": {
           "items": {
@@ -8526,6 +8771,12 @@
         },
         "glance": {
           "$ref": "#/$defs/Surface"
+        },
+        "glanceExpiries": {
+          "items": {
+            "$ref": "#/$defs/SurfaceGlanceExpiry"
+          },
+          "type": "array"
         },
         "nextChangeAt": {
           "format": "date-time",

@@ -7,6 +7,7 @@ enough of codesign, security, ditto, notarytool, stapler and spctl to check orde
 import base64
 import hashlib
 import importlib.util
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -387,6 +388,14 @@ class Keychain(unittest.TestCase):
     def test_intermediate_certificate_must_match_its_pin(self):
         with self.assertRaises(devid.StageError):
             devid.setup_keychain(trusted_env(), self.root, FakeMac(), fetch_ca=lambda: b'not the Apple intermediate')
+
+    def test_intermediate_download_retries_a_timeout_before_checking_the_pin(self):
+        with patch('time.sleep'), patch.object(devid, 'urlopen', side_effect=[
+                TimeoutError(), BytesIO(b'wrong intermediate')]) as open_url:
+            with self.assertRaisesRegex(devid.StageError, 'does not match its pin'):
+                devid.setup_keychain(trusted_env(), self.root, FakeMac())
+        self.assertEqual(open_url.call_count, 2)
+        self.assertFalse((self.root / devid.STATE).exists())
 
     def test_cleanup_restores_search_list_and_deletes_keychain(self):
         mac = FakeMac()
@@ -1003,9 +1012,9 @@ class WorkflowShape(unittest.TestCase):
             if name not in ('sign', 'feed'):
                 self.assertNotIn('environment:', text)
         # The Developer ID job never sees the update keys, and the feed job never sees a Developer ID or notary key.
-        # D665: the sign job also holds the private owner test repository's token, read only by the delivery step.
+        # D665, #4337: both hold the private repository's token, read only by the steps that write or take a private draft.
         self.assertEqual(set(re.findall(r'secrets\.([A-Z0-9_]+)', jobs['sign'])), set(devid.ALL_SECRETS) | {'OWNER_TEST_RELEASE_TOKEN'})
-        self.assertEqual(set(re.findall(r'secrets\.([A-Z0-9_]+)', jobs['feed'])), {'SPARKLE_ED25519_PRIVATE_KEY'})
+        self.assertEqual(set(re.findall(r'secrets\.([A-Z0-9_]+)', jobs['feed'])), {'SPARKLE_ED25519_PRIVATE_KEY', 'OWNER_TEST_RELEASE_TOKEN'})
         self.assertIn('needs: [candidate, build, sign]', jobs['feed'])
         self.assertIn('inputs.updater', re.search(r'^    if: (.*)$', jobs['feed'], re.M).group(1))
         self.assertIn('--draft', jobs['feed'])
@@ -1087,9 +1096,7 @@ class WorkflowShape(unittest.TestCase):
         """macrevb-1594-2 + D665: Actions artifacts and releases of this public repository are readable beyond the owner;
         the signed owner test package goes only to a draft release of the private repository OWNER_TEST_RELEASE_REPO."""
         steps = self.steps('sign')
-        uploads = [s for s in steps if 'actions/upload-artifact@' in s[0]]
-        self.assertEqual(len(uploads), 1)
-        self.assertEqual(uploads[0][1], '${{ !inputs.owner_test }}')
+        self.assertEqual([s for s in steps if 'upload-artifact' in s[2]], [])  # #4337: no signed file is ever an artifact
         deliver = [s for s in steps if 'private draft release' in s[0]]
         self.assertEqual(len(deliver), 1)
         head, condition, body = deliver[0]
@@ -1103,13 +1110,28 @@ class WorkflowShape(unittest.TestCase):
         self.assertEqual(re.findall(r'secrets\.([A-Z0-9_]+)', body), ['OWNER_TEST_RELEASE_TOKEN'])
         self.assertIn('          GH_TOKEN: ${{ secrets.OWNER_TEST_RELEASE_TOKEN }}\n', body)
         self.assertIn('          OWNER_TEST_RELEASE_REPO: ${{ vars.OWNER_TEST_RELEASE_REPO }}\n', body)
-        # The token is read by that one step only, and that step reads no other secret.
-        self.assertEqual(self.workflow.count('secrets.OWNER_TEST_RELEASE_TOKEN'), 1)
+        # #4337: besides that step only the release candidate's delivery reads the token here, and one step of the feed job.
+        holders = {job: [s[0] for s in self.steps(job) if 'secrets.OWNER_TEST_RELEASE_TOKEN' in s[2]] for job in ('sign', 'feed')}
+        self.assertEqual(holders, {'sign': ['name: Deliver the signed release candidate to a private draft (owner only)', deliver[0][0]],
+                                   'feed': ['name: Take exactly the proven candidate from the private draft']})
+        self.assertEqual(self.workflow.count('secrets.OWNER_TEST_RELEASE_TOKEN'), 3)
         self.assertLess(steps.index(deliver[0]), next(i for i, s in enumerate(steps) if 'Delete the temporary keychain' in s[0]))
         self.assertIn('\n      contents: read\n', self.jobs()['sign'])
         self.assertNotIn('contents: write', self.jobs()['sign'])
         self.assertIn('\n      contents: read\n', self.jobs()['build'])
         self.assertIn('OWNER_TEST_RELEASE_TOKEN', devid.TOKENS)
+
+    def test_4337_no_artifact_holds_a_signed_file(self):
+        """Artifacts of a public repository are readable for every signed-in user: the build job uploads before any
+        signature, and the feed job uploads the feeds, the digests and the receipt, never the archive."""
+        paths = {}
+        for job in self.jobs():
+            for head, _, chunk in self.steps(job):
+                if 'actions/upload-artifact@' in head:
+                    block = chunk.split('          path: ', 1)[1].split('          if-no-files-found:', 1)[0]
+                    paths.setdefault(job, []).extend(re.findall(r'runner\.temp \}\}/(\S+)', block))
+        self.assertEqual(paths, {'build': ['unsigned/ModelPlan-owner-test-parts.zip', 'unsigned/ModelPlan-arm64-unsigned.zip'],
+                                 'feed': ['update-artifact/appcast*.xml', 'update-artifact/SHA256SUMS', 'update-artifact/build-receipt.json']})
 
     def test_step_bodies_never_expand_a_possibly_empty_array(self):
         """macrevb-1594-1: the hosted runner's /bin/bash is 3.2, where an empty "${a[@]}" under set -u aborts."""

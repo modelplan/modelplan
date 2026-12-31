@@ -395,11 +395,13 @@ type codexbarEntry struct {
 	CursorState       string `json:"cursorState,omitempty"`
 	Region            string `json:"region,omitempty"`
 	KeyEnv            string `json:"keyEnv,omitempty"`
-	Provider          string `json:"provider"`
-	Source            string `json:"source,omitempty"` // CodexBar's: api | web | cli | oauth | local | …
-	Status            string `json:"status"`           // ok | estimated | error
-	Error             string `json:"error,omitempty"`
-	Plan              string `json:"plan,omitempty"`
+	// Per-reading proof for native environment keys when identity is off.
+	EnvironmentKeyCheck *nativeKeyCheck `json:"environmentKeyCheck,omitempty"`
+	Provider            string          `json:"provider"`
+	Source              string          `json:"source,omitempty"` // CodexBar's: api | web | cli | oauth | local | …
+	Status              string          `json:"status"`           // ok | estimated | error
+	Error               string          `json:"error,omitempty"`
+	Plan                string          `json:"plan,omitempty"`
 	// DetectedKeyRef (D90, owner 2026-11-14): the local reference (identity.go) of the GLM key detected on
 	// this Mac at this reading, "" when none. Compared with the entered key's reference; never a key.
 	DetectedKeyRef string `json:"detectedKeyRef,omitempty"`
@@ -933,7 +935,7 @@ func applyCodexBar(r *Report, p Paths, now time.Time) {
 		}
 		account := Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt,
 			Windows: e.Windows, Via: "codexbar", Subscription: e.binding("codexbar"), retained: e.Status != "ok",
-			expiredQuotaReading: expired}
+			readScope: e.Admission.ScopeID(), expiredQuotaReading: expired}
 		if ok && len(e.Windows) != 0 && !e.ObservedAt.After(now.Add(5*time.Minute)) {
 			r.Accounts = append(r.Accounts, account)
 		} else if expired && s.Status == "ok" {

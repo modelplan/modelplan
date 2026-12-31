@@ -37,7 +37,7 @@ test('a prompt hook, a SessionStart hook after compaction and a PreToolUse hook 
   assert.match(pin.version, /^\d+\.\d+\.\d+$/);
   assert.equal(pin.release, `https://github.com/modelplan/modelplan/releases/download/v${pin.version}`);
   for (const k of ['darwin_arm64', 'darwin_amd64', 'linux_arm64', 'linux_amd64']) assert.match(pin.sha256[k], /^[0-9a-f]{64}$/, k);
-  for (const f of ['fetch-cli.sh', 'find-cli.sh'])
+  for (const f of ['fetch-cli.sh', 'find-cli.sh', 'setup-lib.sh', 'setup-core.sh'])
     assert.equal(await readFile(join(root, 'hooks', f), 'utf8'), await readFile(join(root, '../codex/hooks', f), 'utf8'), `${f} is shared with the Codex plugin`);
   assert.equal(await readFile(join(root, 'cli-pin.json'), 'utf8'), await readFile(join(root, '../codex/cli-pin.json'), 'utf8'), 'both plugins pin the same CLI');
 });
@@ -80,6 +80,9 @@ test('not fetched yet: quiet, no question; a failed fetch says why, at most week
   await fetchFailed('download failed (curl: (6) Could not resolve host; network, proxy or GitHub unreachable)');
   const n = JSON.parse(sh('modelplan-quota-hints.sh'));
   assert.match(n.systemMessage, /没能下载插件配套的 modelplan CLI[\s\S]*download failed[\s\S]*\/modelplan:setup/);
+  const [zh, en] = n.systemMessage.split('\n');
+  assert.match(zh, /运行 \/modelplan:setup 重试。$/);
+  assert.match(en, /Run \/modelplan:setup to retry\.$/);
   assert.equal(n.hookSpecificOutput, undefined, 'shown to the user only; the model never hears of setup');
   assert.equal(sh('modelplan-quota-hints.sh'), '', 'not again within a week');
   assert.match(sh('setup-status.sh', ''), /^cli: fetch of the plugin's CLI [\d.]+ failed: download failed/m);

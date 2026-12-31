@@ -86,6 +86,22 @@ enum DockGripInk {
     /// element is under the pointer; repeated samples over one element stay silent there.
     public var onHelpPointerMoved: (() -> Void)?
     public private(set) var registeredGripRects: [CGRect] = []
+    private var gripTips: [NSView.ToolTipTag] = []
+    private var gripTip: String { locale.hasPrefix("zh") ? "拖动可移动额度条" : "Drag to move the Quota Bar" }
+
+    private func clearGripTips() {
+        for tag in gripTips { removeToolTip(tag) }
+        gripTips.removeAll()
+        for index in registeredGripRects.indices { nodes["grip.\(index)"]?.normalHelp = nil }
+    }
+
+    @objc public func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag,
+                           point: NSPoint, userData: UnsafeMutableRawPointer?) -> String {
+        guard view === self, gripTips.contains(tag), !failed, backgroundDragDelegate?.isBackgroundMoving != true else { return "" }
+        return gripTip
+    }
+
+    @_spi(DockResourceChecks) public var gripTipTagsForChecks: [NSView.ToolTipTag] { gripTips }
     /// The painted grip art for each registered grip; the focus/hover outline hugs it while the
     /// hit target (registeredGripRects) may be larger (R64 D-5).
     public private(set) var registeredGripArtRects: [CGRect] = []
@@ -108,7 +124,9 @@ enum DockGripInk {
         }
         let valid = pairs.map(\.0)
         guard registeredGripRects != valid || registeredGripArtRects != pairs.map(\.1) else { return }
+        clearGripTips()
         registeredGripRects = valid
+        gripTips = valid.map { addToolTip($0, owner: self, userData: nil) }
         registeredGripArtRects = pairs.map(\.1)
         hoveredGripIndex = nil
         focusedGripIndex = nil
@@ -241,7 +259,11 @@ enum DockGripInk {
             ?? keyboardTargetID.map { "subscription." + $0 }
         guard let key, let node = nodes[key] else { return false }
         if contextualHelpNode !== node { clearFocusedHelpExplanation() }
-        node.contextualHelp = text
+        if focusedGripIndex != nil, teFace != nil, let text, let help = node.normalHelp {
+            node.contextualHelp = help + "\n" + text
+        } else {
+            node.contextualHelp = text
+        }
         contextualHelpNode = text == nil ? nil : node
         return true
     }
@@ -503,7 +525,8 @@ enum DockGripInk {
                               tapeTime: Date? = nil, hoveredID: String? = nil,
                               font: (@MainActor (CGFloat, NSFont.Weight) -> NSFont)? = nil,
                               notices: [String: DockNotice] = [:],
-                              refills: [String: TEWidgetRefillFact] = [:], playsRefills: Bool = false) throws {
+                              refills: [String: TEWidgetRefillFact] = [:], playsRefills: Bool = false,
+                              refillStrip: DockSliverView? = nil) throws {
         guard tiles.facts.count == layout.tiles.count else { throw DockLogicError.invalidCatalogue }
         let shown = Set(tiles.subscriptionIDs)
         // Where a tile stands for the rest, the subscriptions without a tile are behind it.
@@ -516,7 +539,7 @@ enum DockGripInk {
         face.pointedID = tePointedID
         let running = teRefill // applyCommunity resets every motion
         try applyCommunity(rows.filter { shown.contains($0.subscriptionID) }, locale: locale, showsPercentages: showsPercentages, face: face)
-        admitTERefills(rows, face: face, facts: refills, plays: playsRefills, running: running)
+        admitTERefills(rows, face: face, facts: refills, plays: playsRefills, running: running, strip: refillStrip)
         registerGripRects([layout.dragStrip], art: [layout.grip])
         self.notices = notices.filter { readings[$0.key] != nil }
         #if DEBUG
@@ -604,7 +627,7 @@ enum DockGripInk {
     /// Offers every fact to the gate once, then starts at most one fill: the hovered tile, else one that was empty, else
     /// the topmost. Resets within 2 s count as one. A pass that leaves the filling bar's value alone lets it finish.
     private func admitTERefills(_ rows: [DockInstrumentReading], face: TEWidgetFace, facts: [String: TEWidgetRefillFact],
-                                plays: Bool, running: TERefill?) {
+                                plays: Bool, running: TERefill?, strip: DockSliverView?) {
         // A replacement can pass through an empty face; only another catalogue drops a subscription.
         if !rows.isEmpty {
             for id in Set(teDrawnCells.keys).subtracting(rows.map(\.subscriptionID)) {
@@ -620,7 +643,9 @@ enum DockGripInk {
             guard let cells = drawn ?? before else { continue }
             let replay = teRefillGate.offer(subscriptionID: id, fact: facts[id], displayedWindowID: row.selectedWindowID,
                 previousCells: before, newCells: drawn, visible: plays && !face.overflowIDs.contains(id),
-                reduceMotion: face.reduceMotion, now: face.now)
+                reduceMotion: face.reduceMotion, now: face.now) {
+                    strip?.flashRefill(id)
+                }
             teDrawnCells[id] = cells
             if let replay {
                 fills.append((id == face.hoveredID ? 0 : replay.from == 0 ? 1 : 2, TERefill(id: id, replay: replay, started: time)))
@@ -692,17 +717,28 @@ enum DockGripInk {
         if teFace != nil { needsDisplay = true }
     }
 
-    /// The collapsed strip's marks, one per cell that needs one, from the facts the cells are drawn from, so the two never
-    /// disagree. A failure has a mark only where the user has to act; the "+N" cell has none.
-    public func teStripMarks() -> [DockTEStrip.Mark] {
-        guard !failed, let teFace else { return [] }
+    /// The strip and the face share the same cell positions. The "+N" tile has no individual positions.
+    public func teStripCells() -> [String: ClosedRange<Double>] {
+        guard !failed, let teFace else { return [:] }
         let layout = teFace.layout, horizontal = layout.dragStrip.height > layout.dragStrip.width
         let length = horizontal ? layout.body.width : layout.body.height
-        return zip(teFace.tiles.facts, layout.tiles).compactMap { fact, tile in
-            guard case .subscription(let id) = fact.tile, let kind = fact.strip, !teFace.endedIDs.contains(id) else { return nil }
+        var cells: [String: ClosedRange<Double>] = [:]
+        for (fact, tile) in zip(teFace.tiles.facts, layout.tiles) {
+            guard case .subscription(let id) = fact.tile, !teFace.endedIDs.contains(id) else { continue }
             let from = (horizontal ? tile.minX : tile.minY) / length, through = (horizontal ? tile.maxX : tile.maxY) / length
+            cells[id] = Double(from)...Double(through)
+        }
+        return cells
+    }
+
+    /// A failure has a mark only where the user has to act.
+    public func teStripMarks() -> [DockTEStrip.Mark] {
+        guard let teFace else { return [] }
+        let cells = teStripCells()
+        return teFace.tiles.facts.compactMap { fact in
+            guard case .subscription(let id) = fact.tile, let kind = fact.strip, let cell = cells[id] else { return nil }
             return .init(subscriptionID: id, name: readings[id].map { $0.alias ?? $0.name } ?? fact.name, kind: kind,
-                         cell: Double(from)...Double(through))
+                         cell: cell)
         }
     }
 
@@ -863,6 +899,7 @@ enum DockGripInk {
         teFace = nil
         if !keepingRefreshHolds { readoutHolds = [:]; refreshSweepRing = nil; forgetTERefills() }
         setAccessibilityValue(nil)
+        clearGripTips()
         clearFocusedHelpExplanation(); resetVisuals(); focusedGripIndex = nil; registeredGripRects = []; registeredGripArtRects = []; community = false; failed = true
         restingInstrumentImage = nil
         imageUsesHoverViewport = false
@@ -871,7 +908,10 @@ enum DockGripInk {
         workingLayerParents.values.forEach { $0.removeFromSuperlayer() }; workingLayerParents = [:]
         needsDisplay = true
     }
-    public func dispose(){forgetTERefills();teFace=nil;ringPress=nil;readoutHolds=[:];refreshSweepRing=nil;onNozzlePosesChanged=nil;onEscape=nil;setAccessibilityValue(nil);clearFocusedHelpExplanation();onHelpFocusChanged=nil;onHelpPointerMoved=nil;registeredGripRects=[];registeredGripArtRects=[];appearanceNotices=[:];nozzleEventDelegate?.cancelNozzle();nozzleEventDelegate=nil;keyboardTargetID=nil;backgroundDragDelegate?.cancelBackgroundMove();backgroundDragDelegate=nil;permitsAction=nil;if let edgeTracking{removeTrackingArea(edgeTracking);self.edgeTracking=nil};clearObservers();resetVisuals();failed=true;workingLayerParents.values.forEach{$0.removeFromSuperlayer()};workingLayerParents=[:];nodes=[:];readings=[:];orderedIDs=[];image=nil;restingInstrumentImage=nil;backgroundImage=nil;alphaData=nil;setAccessibilityChildren([]);onAction=nil;teRestRequested=nil;onEmptyAction=nil;permitsEmptyAction=nil;onEmptyHover=nil;emptyHovered=false;onVisualReset=nil}
+    public func dispose(){
+        clearGripTips()
+        forgetTERefills();teFace=nil;ringPress=nil;readoutHolds=[:];refreshSweepRing=nil;onNozzlePosesChanged=nil;onEscape=nil;setAccessibilityValue(nil);clearFocusedHelpExplanation();onHelpFocusChanged=nil;onHelpPointerMoved=nil;registeredGripRects=[];registeredGripArtRects=[];appearanceNotices=[:];nozzleEventDelegate?.cancelNozzle();nozzleEventDelegate=nil;keyboardTargetID=nil;backgroundDragDelegate?.cancelBackgroundMove();backgroundDragDelegate=nil;permitsAction=nil;if let edgeTracking{removeTrackingArea(edgeTracking);self.edgeTracking=nil};clearObservers();resetVisuals();failed=true;workingLayerParents.values.forEach{$0.removeFromSuperlayer()};workingLayerParents=[:];nodes=[:];readings=[:];orderedIDs=[];image=nil;restingInstrumentImage=nil;backgroundImage=nil;alphaData=nil;setAccessibilityChildren([]);onAction=nil;teRestRequested=nil;onEmptyAction=nil;permitsEmptyAction=nil;onEmptyHover=nil;emptyHovered=false;onVisualReset=nil
+    }
     private func resetVisuals(keepingWorkingEffects:Bool=false){stopTERefill();teActivityTimer?.invalidate();teActivityTimer=nil;hotGlow?.removeFromSuperlayer();hotGlow=nil;hotNozzleForChecks=nil;hoveredGripIndex=nil;updateGripEmphasis();cancelRefreshSweep();setNozzlePoses([:]);noticePulseLayers.forEach { $0.removeAllAnimations(); $0.removeFromSuperlayer() }; noticePulseLayers=[]
         guard !keepingWorkingEffects else{return}
         onVisualReset?();for parent in workingLayerParents.values{parent.sublayers?.forEach{$0.removeFromSuperlayer()}}}
@@ -1105,7 +1145,8 @@ enum DockGripInk {
             let topKey = teFace.layout.topKey.offsetBy(dx: -hull.minX, dy: -hull.minY)
             let cells = teFace.layout.tiles.map { $0.offsetBy(dx: -hull.minX, dy: -hull.minY) }
             // With no window (drawn off screen) the context says how many device pixels a point has.
-            let plate = tePlate.image(.widget(dockedTo: teDockedSide), size: hull.size, radius: 9, dark: teFace.dark,
+            let plate = tePlate.image(.widget(dockedTo: teDockedSide, horizontal: teFace.layout.horizontal),
+                                      size: hull.size, radius: 9, dark: teFace.dark,
                                       scale: window?.backingScaleFactor ?? NSGraphicsContext.current?.cgContext.ctm.a ?? 1, keys: [topKey], cells: cells)
             #if DEBUG
             tePlateForChecks = plate
@@ -1325,6 +1366,11 @@ enum DockGripInk {
             node.setAccessibilityParent(self)
             node.setAccessibilityIdentifier("dock." + key)
             node.setAccessibilityLabel(locale.hasPrefix("zh") ? "移动额度条" : "Move Quota Bar")
+            if teFace != nil {
+                node.normalHelp = gripTip + (locale.hasPrefix("zh")
+                    ? "。按 Tab 聚焦握柄。也可在设置中用键盘更改位置。"
+                    : ". Press Tab to focus the grip. You can also change Position in Settings with the keyboard.")
+            }
             node.setAccessibilityFrameInParentSpace(accessibilityParentRect(rect))
             node.focus = { [weak self, weak node] focused in
                 guard let self, let node, self.nodes[key] === node else { return }
@@ -1365,12 +1411,16 @@ enum DockGripInk {
         edgeTracking=next;addTrackingArea(next);super.updateTrackingAreas()
     }
     public override func cursorUpdate(with event:NSEvent){
+        updateDragCursor(at: convert(event.locationInWindow, from: nil))
+    }
+    public func updateDragCursor(at point: CGPoint) {
         if backgroundDragDelegate?.isBackgroundMoving == true{NSCursor.closedHand.set()}
-        else if backgroundDragDelegate?.backgroundCanDrag(local:convert(event.locationInWindow,from:nil)) == true{NSCursor.openHand.set()}
+        else if isPainted(atLocal: point), backgroundDragDelegate?.backgroundCanDrag(local: point) == true{NSCursor.openHand.set()}
         else{NSCursor.arrow.set()}
     }
     public override func mouseMoved(with event:NSEvent){
         let p=convert(event.locationInWindow,from:nil)
+        if teFace != nil { updateDragCursor(at: p) }
         let grip = isPainted(atLocal: p) ? registeredGripRects.firstIndex { $0.contains(p) } : nil
         if hoveredGripIndex != grip { hoveredGripIndex = grip; updateGripEmphasis() }
         nozzleEventDelegate?.hoverNozzle(hoverUnitID(atLocal:p))
@@ -1427,7 +1477,7 @@ enum DockGripInk {
             NSCursor.arrow.set();return
         }
         backgroundDragDelegate?.endBackgroundMove(global:global)
-        NSCursor.arrow.set()
+        if teFace != nil { updateDragCursor(at: p) } else { NSCursor.arrow.set() }
     }
     /// Windowless checks drive the same press, drag and release path as the mouse handlers, with the
     /// screen point a native window would report. Returns whether the press was taken.

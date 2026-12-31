@@ -3,7 +3,7 @@ import { test, expect } from '../../../cockpit/node_modules/@playwright/test/ind
 import { readFileSync } from 'node:fs';
 import { PROVIDER_SCENARIOS } from '../fidelity/fixtures.mjs';
 import { assertChartOrder } from '../chart-order.mjs';
-import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
+import { appearance, commands, pageId, sampleWithDetails, shell, historyOfSessions } from '../fixture.mjs';
 import { withEffortComparisons } from '../te-comparison-fixture.mjs';
 import { teEdgeFixture, unconfirmedScenes } from '../te-edge-fixture.mjs';
 
@@ -457,6 +457,7 @@ function sixSubscriptionUsageSample() {
       source: 'kimi', model: 'model-b', effort: 'high', projectLabel: null,
       lastObservedAt: '2026-11-04T12:20:00Z', totalTokens: 4_000_000 },
   ];
+  data.history.usage = historyOfSessions(data.details.recentSessions).usage;
   data.details.peaks = [{ rowId: 'kimi', startsAt: '2026-11-04T12:00:00Z', endsAt: '2026-11-04T13:00:00Z', status: 'confirmed' }];
   return data;
 }
@@ -891,16 +892,19 @@ test('Usage ellipsizes a long model name within the signed grid and exposes its 
   const rows = page.locator('[data-role=te-usage-rows]');
   const rowHeader = rows.getByRole('rowheader', { name: fullName });
   const label = rowHeader.getByTitle(fullName, { exact: true });
-  await expect(rowHeader).toHaveAccessibleName(fullName);
+  await expect(rowHeader).toHaveAccessibleName(fullName + ' · Models');
   await expect(label).toHaveText(fullName);
   await expect(label).toHaveCSS('text-overflow', 'ellipsis');
   const widths = await label.evaluate(node => ({
     column: node.closest('.te-usage-row').firstElementChild.offsetWidth,
+    // The name shares the 112 points with the mark that shows where the row leads.
+    lead: node.closest('.te-lead-name').offsetWidth,
     available: node.clientWidth,
     text: node.scrollWidth,
   }));
   expect(widths.column).toBe(120);
-  expect(widths.available).toBe(112);
+  expect(widths.lead).toBe(112);
+  expect(widths.available).toBeGreaterThanOrEqual(104);
   expect(widths.text).toBeGreaterThan(widths.available);
 });
 

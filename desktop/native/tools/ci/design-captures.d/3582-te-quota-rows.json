@@ -1,0 +1,46 @@
+{
+  "id": "3582-te-quota-rows",
+  "surfaces": [
+    "desktop/native/ModelPlanTEShell/Sources/",
+    "desktop/native/ModelPlanCockpitShell/Sources/",
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture3582",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "rows-top-silver-en-US.png",
+    "rows-top-silver-zh-CN.png",
+    "rows-top-black-en-US.png",
+    "rows-top-black-zh-CN.png",
+    "rows-end-silver-en-US.png",
+    "rows-end-silver-zh-CN.png",
+    "rows-end-black-en-US.png",
+    "rows-end-black-zh-CN.png",
+    "rows-long-plan-silver-en-US.png",
+    "rows-long-plan-silver-zh-CN.png",
+    "rows-long-plan-black-en-US.png",
+    "rows-long-plan-black-zh-CN.png",
+    "rows-old-silver-en-US.png",
+    "rows-old-silver-zh-CN.png",
+    "rows-old-black-en-US.png",
+    "rows-old-black-zh-CN.png",
+    "rows-failed-silver-en-US.png",
+    "rows-failed-silver-zh-CN.png",
+    "rows-failed-black-en-US.png",
+    "rows-failed-black-zh-CN.png",
+    "rows-reading-silver-en-US.png",
+    "rows-reading-silver-zh-CN.png",
+    "rows-reading-black-en-US.png",
+    "rows-reading-black-zh-CN.png"
+  ],
+  "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+}

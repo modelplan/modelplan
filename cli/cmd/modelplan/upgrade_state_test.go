@@ -18,10 +18,8 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/speed"
 )
 
-// lastRelease is the newest release whose state is kept in testdata/upgrade (README.md there).
-const lastRelease = "v0.5.98"
-
-func TestUpgradeFixtureMatchesPinnedRelease(t *testing.T) {
+func pinnedUpgradeFixture(t *testing.T) string {
+	t.Helper()
 	b, err := os.ReadFile(filepath.Join("..", "..", "..", "claude-code", "cli-pin.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -32,10 +30,38 @@ func TestUpgradeFixtureMatchesPinnedRelease(t *testing.T) {
 	if err := json.Unmarshal(b, &pin); err != nil {
 		t.Fatal(err)
 	}
-	if lastRelease != "v"+pin.Version {
-		t.Fatalf("upgrade fixture %s, pinned CLI v%s", lastRelease, pin.Version)
+	if !regexp.MustCompile(`^\d+\.\d+\.\d+$`).MatchString(pin.Version) {
+		t.Fatalf("invalid pinned CLI version %q", pin.Version)
 	}
-	t.Logf("Upgrade fixture %s", lastRelease)
+	return filepath.Join("testdata", "upgrade", "v"+pin.Version)
+}
+
+func TestUpgradeFixtureMatchesPinnedRelease(t *testing.T) {
+	from := pinnedUpgradeFixture(t)
+	for _, folder := range []string{"config", "cache"} {
+		files, err := os.ReadDir(filepath.Join(from, folder))
+		if err != nil || len(files) == 0 {
+			t.Fatalf("missing upgrade fixture %s/%s: %v", from, folder, err)
+		}
+	}
+	t.Logf("Upgrade fixture %s", filepath.Base(from))
+}
+
+// Each capture has its own store epoch and grant date.
+func releasedConsent(t *testing.T) consent.State {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(pinnedUpgradeFixture(t), "config", "consent.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state consent.State
+	if err := json.Unmarshal(b, &state); err != nil {
+		t.Fatal(err)
+	}
+	if state.StoreEpoch == "" || state.Scopes[consent.ScopeClaudeLocalHistory].At.IsZero() {
+		t.Fatal("missing release store epoch or grant date")
+	}
+	return state
 }
 
 // releasedState puts the state the last release wrote into a fresh home and returns its config and
@@ -46,7 +72,7 @@ func releasedState(t *testing.T, edit func(string) string) (config, cache string
 	t.Setenv("MODELPLAN_HISTORY", "")
 	t.Setenv("MODELPLAN_CODEXBAR", "off")
 	config, cache = filepath.Join(home, ".config", "modelplan"), os.Getenv("MODELPLAN_CACHE")
-	from := filepath.Join("testdata", "upgrade", lastRelease)
+	from := pinnedUpgradeFixture(t)
 	for name, to := range map[string]string{"config": config, "cache": cache} {
 		if err := os.CopyFS(to, os.DirFS(filepath.Join(from, name))); err != nil {
 			t.Fatal(err)
@@ -130,18 +156,16 @@ func TestUpgradeReadsStateOfTheLastRelease(t *testing.T) {
 	assertReleasedSettings(t, config, cache)
 	assertReleasedHistory(t, cache)
 	code, out, errOut := consentRun([]string{"consent", "--json"}, "")
-	if code != 0 || !strings.Contains(out, "92b1473c9722eefdbdcdde8a2bec727c") {
+	if code != 0 || !strings.Contains(out, releasedConsent(t).StoreEpoch) {
 		t.Errorf("consent --json: %d %s %s", code, out, errOut)
 	}
 }
 
-// The first readings recorded after the upgrade add to the release's history and change no setting.
-func TestUpgradeKeepsStateOfTheLastReleaseWhenWriting(t *testing.T) {
-	// History has a retention period, so the fixture's dates move to today as a whole.
-	written := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
-	days := int(time.Since(written).Hours() / 24)
-	date := regexp.MustCompile(`\b2026-12-\d\d\b`)
-	config, cache := releasedState(t, func(s string) string {
+func shiftReleaseDates(t *testing.T, days int) func(string) string {
+	t.Helper()
+	// A word boundary after the day would miss the T in timestamps and window keys.
+	date := regexp.MustCompile(`\b\d{4}-\d{2}-\d{2}`)
+	return func(s string) string {
 		return date.ReplaceAllStringFunc(s, func(d string) string {
 			v, err := time.Parse(time.DateOnly, d)
 			if err != nil {
@@ -149,7 +173,23 @@ func TestUpgradeKeepsStateOfTheLastReleaseWhenWriting(t *testing.T) {
 			}
 			return v.AddDate(0, 0, days).Format(time.DateOnly)
 		})
-	})
+	}
+}
+
+func TestUpgradeShiftsDatesAndWindowKeysTogether(t *testing.T) {
+	const state = `{"day":"2026-12-25","resetAt":"2026-12-31T21:34:35Z","key":"window_tight|claude-code||weekly||2026-12-31T21:34:35Z","next":"2027-01-04T22:54:59Z"}`
+	const want = `{"day":"2027-02-23","resetAt":"2027-03-01T21:34:35Z","key":"window_tight|claude-code||weekly||2027-03-01T21:34:35Z","next":"2027-03-05T22:54:59Z"}`
+	if got := shiftReleaseDates(t, 60)(state); got != want {
+		t.Fatalf("shifted state: %s, want %s", got, want)
+	}
+}
+
+// The first readings recorded after the upgrade add to the release's history and change no setting.
+func TestUpgradeKeepsStateOfTheLastReleaseWhenWriting(t *testing.T) {
+	// History has a retention period, so the fixture's dates move to today as a whole.
+	written := releasedConsent(t).Scopes[consent.ScopeClaudeLocalHistory].At
+	days := int(time.Since(written).Hours() / 24)
+	config, cache := releasedState(t, shiftReleaseDates(t, days))
 	reset := time.Now().Add(100 * time.Hour).Unix()
 	reading := fmt.Sprintf(`{"session_id":"after-upgrade","model":{"id":"claude-opus-5-5"},"effort":{"level":"high"},"rate_limits":{"seven_day":{"used_percentage":5,"resets_at":%d}}}`, reset+400000)
 	started := startDetached

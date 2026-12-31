@@ -19,12 +19,18 @@ import WidgetKit
     struct Display {
         let surfaces: WireSurfaces
         let unread: Bool
+        var countsUsed = false
     }
     /// What the rows depend on in the store. A new value asks again; a new delivery also drops the rows.
     private struct Basis: Equatable { let delivery: EngineDeliveryContext; let rows: UInt64? }
     private struct Arrival { let requestID: WireRequestID; let reply: EngineReply<WireSurfaces> }
     /// `hidden` is what the user had hidden when this was asked.
-    private struct Accepted { let surfaces: WireSurfaces; let delivery: EngineDeliveryContext; let hidden: Set<String> }
+    private struct Accepted {
+        let surfaces: WireSurfaces
+        let delivery: EngineDeliveryContext
+        let hidden: Set<String>
+        let countsUsed: Bool
+    }
 
     /// `display` may read differently now.
     var onChange: (() -> Void)?
@@ -55,7 +61,10 @@ import WidgetKit
     /// Names the one request whose reply still counts.
     private var generation: UInt64 = 0
     private var requestTask: Task<Void, Never>?
+    private var retryTask: Task<Void, Never>?
+    /// The accepted answer owns this timer, even while a replacement is in flight.
     private var wakeTask: Task<Void, Never>?
+    private var appliedExpiries = 0
     /// The replies that arrived while a query of this feed was running.
     private var arrivals: [Arrival] = []
     private var running = 0
@@ -81,13 +90,16 @@ import WidgetKit
         attachment = store.attach(self)
     }
 
-    deinit { requestTask?.cancel(); wakeTask?.cancel(); previewTask?.cancel() }
+    deinit { requestTask?.cancel(); retryTask?.cancel(); wakeTask?.cancel(); previewTask?.cancel() }
 
     // MARK: What a face reads
 
     var display: Display {
         if !suspended, let delivery = liveDelivery {
-            if let accepted, accepted.delivery == delivery { return Display(surfaces: shown(accepted), unread: unread) }
+            if let accepted, accepted.delivery == delivery {
+                let glance = accepted.surfaces.glanceExpiries?.prefix(appliedExpiries).last?.glance
+                return Display(surfaces: shown(accepted, glance: glance), unread: unread, countsUsed: accepted.countsUsed)
+            }
             return Display(surfaces: failed ? WireOfflineSurfaces.unreadable : WireOfflineSurfaces.loading, unread: unread)
         }
         switch store.snapshot.connection {
@@ -107,17 +119,21 @@ import WidgetKit
     /// The rows without a subscription hidden since the answer. The widget keeps its other tiles; the Glance, whose sentence
     /// speaks of all of them, waits for the next answer. "+N" does not name the subscriptions it counts: one hidden since
     /// may be among them, so it goes until the next answer.
-    private func shown(_ answer: Accepted) -> WireSurfaces {
+    private func shown(_ answer: Accepted, glance replacement: WireSurface? = nil) -> WireSurfaces {
         let surfaces = answer.surfaces, loading = WireOfflineSurfaces.loading
+        let glance = replacement ?? surfaces.glance
         let hidden = preferences?.subscriptions.hiddenIDs ?? [], countIsKnown = hidden.isSubset(of: answer.hidden)
         func stays(_ row: WireSurfaceRow) -> Bool { row.kind == .rest ? countIsKnown : !hidden.contains(row.memberId) }
         func isWhole(_ surface: WireSurface) -> Bool { surface.rows.allSatisfy(stays) && surface.restRows.allSatisfy(stays) }
         let old = surfaces.widget, rows = old.rows.filter(stays)
-        if isWhole(surfaces.glance), isWhole(old) { return surfaces }
+        if replacement == nil, isWhole(glance), isWhole(old) { return surfaces }
         // No subscription is left: the next answer says what stands here.
-        let widget = rows.contains { !$0.memberId.isEmpty } ? try? WireSurface(state: old.state, title: old.title, range: old.range,
-            sentence: old.sentence, note: old.note, rows: rows, restRows: old.restRows.filter(stays), days: old.days) : nil
-        return (try? WireSurfaces(glance: isWhole(surfaces.glance) ? surfaces.glance : loading.glance, widget: widget ?? loading.widget,
+        var widget: WireSurface? = old
+        if !isWhole(old) {
+            widget = rows.contains { !$0.memberId.isEmpty } ? try? WireSurface(state: old.state, title: old.title, range: old.range,
+                sentence: old.sentence, note: old.note, rows: rows, restRows: old.restRows.filter(stays), days: old.days) : nil
+        }
+        return (try? WireSurfaces(glance: isWhole(glance) ? glance : loading.glance, widget: widget ?? loading.widget,
                                   nextChangeAt: surfaces.nextChangeAt, at: surfaces.at)) ?? loading
     }
 
@@ -256,7 +272,7 @@ import WidgetKit
     // MARK: Requests
 
     private func forget() {
-        accepted = nil
+        clearAnswer()
         if !closed { publishSystemWidget() }
         failed = false
         previewTask?.cancel()
@@ -264,13 +280,20 @@ import WidgetKit
         previewedRows = nil
     }
 
-    /// Retires the running request and the timer, then asks again when a face may have rows.
+    private func clearAnswer() {
+        wakeTask?.cancel()
+        wakeTask = nil
+        appliedExpiries = 0
+        accepted = nil
+    }
+
+    /// Retires the request and its retry, then asks again when a face may have rows.
     private func ask() {
         generation &+= 1
         requestTask?.cancel()
         requestTask = nil
-        wakeTask?.cancel()
-        wakeTask = nil
+        retryTask?.cancel()
+        retryTask = nil
         guard !closed, !suspended, wanted, preferences != nil, liveDelivery != nil else { return }
         let token = generation
         requestTask = Task { [weak self] in await self?.run(token) }
@@ -287,9 +310,11 @@ import WidgetKit
             guard reply.delivery == delivery, liveDelivery == delivery else { return }
             glanceOpening = false
             let surfaces = reply.envelope.data
-            accepted = Accepted(surfaces: surfaces, delivery: delivery, hidden: preferences.subscriptions.hiddenIDs)
+            clearAnswer()
+            accepted = Accepted(surfaces: surfaces, delivery: delivery, hidden: preferences.subscriptions.hiddenIDs,
+                                countsUsed: preferences.percentageMode == .used)
             failed = false
-            wake(at: surfaces.nextChangeAt, token: token)
+            wake(at: surfaces.nextChangeAt)
         } catch {
             guard token == generation else { return }
             requestTask = nil
@@ -300,7 +325,7 @@ import WidgetKit
             case .unsupportedCapability?: break
             default: askLater(Self.retryDelay, token: token)
             }
-            accepted = nil
+            clearAnswer()
             failed = true
         }
         publishSystemWidget()
@@ -336,7 +361,7 @@ import WidgetKit
                     let reply = try await self.send(try self.query(preferences, at: instant))
                     guard !Task.isCancelled, self.previewed == at, reply.delivery == delivery, self.liveDelivery == delivery else { return }
                     self.previewedRows = Accepted(surfaces: reply.envelope.data, delivery: delivery,
-                                                  hidden: preferences.subscriptions.hiddenIDs)
+                                                  hidden: preferences.subscriptions.hiddenIDs, countsUsed: preferences.percentageMode == .used)
                     self.previewExpired = false
                     self.onChange?()
                     return
@@ -364,25 +389,42 @@ import WidgetKit
             timeZone: TimeZone.current.identifier, glanceSlots: slots, glanceOpened: glanceOpened, at: at)
     }
 
-    /// Asks again at the first instant the rows read differently from the clock alone. At least a second apart, so an
-    /// instant that has already passed cannot turn into a busy loop.
-    private func wake(at stamp: WireTimestamp?, token: UInt64) {
-        guard let next = EngineResetTimestampContract.date(stamp) else { return }
-        askLater(.seconds(max(1, next.timeIntervalSince(now()))), token: token, clockDeadline: true)
-    }
-
-    private func askLater(_ wait: Duration, token: UInt64, clockDeadline: Bool = false) {
+    /// Apply all deadlines already reached, including those passed in transit. Only the query
+    /// is throttled to a second. Later expiries still have to fire while that query is pending.
+    private func wake(at stamp: WireTimestamp?) {
+        let instant = now()
+        var wait = EngineResetTimestampContract.date(stamp).map { max(1, $0.timeIntervalSince(instant)) }
+        let expiries = accepted?.surfaces.glanceExpiries ?? []
+        for expiry in expiries.dropFirst(appliedExpiries) {
+            guard let at = EngineResetTimestampContract.date(expiry.at) else { break }
+            let remaining = at.timeIntervalSince(instant)
+            if remaining > 0 {
+                wait = min(wait ?? remaining, remaining)
+                break
+            }
+            appliedExpiries += 1
+        }
+        guard let wait else { return }
         wakeTask = Task { [weak self, sleep] in
-            do { try await sleep(wait); try Task.checkCancellation() } catch { return }
-            guard let self, self.generation == token else { return }
-            self.ask()
-            guard clockDeadline else { return }
+            do { try await sleep(.seconds(wait)); try Task.checkCancellation() } catch { return }
+            guard let self else { return }
+            let before = self.appliedExpiries
+            self.wake(at: nil)
+            if self.requestTask == nil, self.retryTask == nil { self.ask() }
             // The old projection has expired. Show the current rows until the held instant has a fresh answer.
             let hadPreview = self.previewedRows != nil
             self.previewedRows = nil
             self.previewExpired = self.previewed != nil
             self.askPreview()
-            if hadPreview { self.onChange?() }
+            if hadPreview || self.appliedExpiries != before { self.onChange?() }
+        }
+    }
+
+    private func askLater(_ wait: Duration, token: UInt64) {
+        retryTask = Task { [weak self, sleep] in
+            do { try await sleep(wait); try Task.checkCancellation() } catch { return }
+            guard let self, self.generation == token else { return }
+            self.ask()
         }
     }
 }

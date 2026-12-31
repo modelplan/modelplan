@@ -1,0 +1,36 @@
+{
+  "id": "2487-te-usage",
+  "surfaces": [
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture2487Usage",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "usage-unpublished-silver-en-US.png",
+    "usage-unpublished-silver-zh-CN.png",
+    "usage-unpublished-black-en-US.png",
+    "usage-unpublished-black-zh-CN.png",
+    "usage-unconfirmed-mixed-silver-en-US.png",
+    "usage-unconfirmed-mixed-silver-zh-CN.png",
+    "usage-unconfirmed-mixed-black-en-US.png",
+    "usage-unconfirmed-mixed-black-zh-CN.png",
+    "usage-unconfirmed-only-silver-en-US.png",
+    "usage-unconfirmed-only-silver-zh-CN.png",
+    "usage-unconfirmed-only-black-en-US.png",
+    "usage-unconfirmed-only-black-zh-CN.png",
+    "usage-unconfirmed-all-silver-en-US.png",
+    "usage-unconfirmed-all-silver-zh-CN.png",
+    "usage-unconfirmed-all-black-en-US.png",
+    "usage-unconfirmed-all-black-zh-CN.png"
+  ],
+  "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+}

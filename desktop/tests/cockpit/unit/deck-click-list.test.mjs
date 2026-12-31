@@ -13,7 +13,9 @@ const matches = (row, scene) => new RegExp('^(?:' + row.scenes + ')$').test(scen
 /** Actions a part of the hull has in the native Deck, and the list's name for that part. */
 const hull = { close: 'key-close', all: 'key-all', next: 'key-next', alerts: 'key-alert', model3: 'key-model-more', page3: 'key-page-models', dial: 'knob-cap', effort: 'tier-L-lamp' };
 /** Actions the native Deck never shows. */
-const exempt = {};
+const exempt = {
+  previous: 'The wheel moves back one subscription page. There is no Previous button on the Deck.',
+};
 
 test('every action of the TE page has a click-list row or a stated exemption', () => {
   const source = readdirSync(skin, { recursive: true }).filter(name => name.endsWith('.ts'))
@@ -24,6 +26,14 @@ test('every action of the TE page has a click-list row or a stated exemption', (
     ...input.matchAll(/\baction\.startsWith\('([^':]+):'\)/g)].map(match => match[1]));
   assert.ok(actions.size > 20, 'the source still names its actions this way');
   const listed = new Set(list.rows.map(row => row.element.replace(/[:#].*/, '')));
+  // A numbered row keeps its physical name in the probe and names its shared action separately.
+  for (const row of list.rows.filter(row => row.action)) {
+    assert.match(row.element, /^row-\d+$/);
+    assert.equal(row.target, 'lcd');
+    assert.ok(actions.has(row.action), 'a row names an action that is gone');
+    assert.ok(row.expect?.tool, 'a member row selects its subscription');
+    listed.add(row.action);
+  }
   const missing = [...actions].filter(action => !listed.has(action) && !listed.has(hull[action]) && !exempt[action]);
   assert.deepEqual(missing, [], 'add a row (and a scene that shows it) to deck-click-list.json');
   assert.deepEqual(Object.keys(exempt).filter(action => !actions.has(action)), [], 'an exemption for an action that is gone');
@@ -37,6 +47,7 @@ test('the click list is consistent', () => {
     assert.equal(!row.expect, row.visibleChange.startsWith('None: '), row.element + ' either changes something or says that it does not');
   }
   for (const scene of list.scenes) {
+    assert.equal(scene.outOfView, undefined, scene.id + ' must walk clipped rows too');
     const elements = list.rows.filter(row => matches(row, scene)).map(row => row.element);
     assert.equal(new Set(elements).size, elements.length, scene.id + ' has one row for each element');
   }
@@ -44,4 +55,18 @@ test('the click list is consistent', () => {
   for (const page of ['quota', 'usage', 'where', 'models', 'alerts']) for (const view of ['all', 'tool-1'])
     for (const state of ['ready', 'stale', 'waiting', ...view === 'all' ? ['empty'] : []])
       assert.ok(list.scenes.some(scene => scene.id === [page, view, state].join('/')), [page, view, state].join('/'));
+});
+
+test('the large screen lists each subscription on Usage and Where and each alert separately', () => {
+  for (const scene of list.scenes.filter(scene => /^(usage|where)\/all\/(ready|stale|failed)/.test(scene.id))) {
+    const rows = list.rows.filter(row => matches(row, scene) && row.element.startsWith(scene.page + ':'));
+    const keys = list.rows.filter(row => matches(row, scene) && /^key-sub-[1-4]$/.test(row.element));
+    assert.deepEqual(rows.map(row => row.expect.tool).sort(), keys.map(row => row.expect.tool).sort(), scene.id);
+    assert.ok(rows.every(row => row.expect.page === (scene.page === 'usage' ? 'Usage' : 'Where')), scene.id);
+  }
+  for (const scene of list.scenes.filter(scene => scene.page === 'alerts' && scene.state === 'ready')) {
+    const alerts = list.rows.filter(row => matches(row, scene) && row.element.startsWith('alert:'));
+    assert.equal(alerts.length, 5, scene.id);
+    assert.ok(alerts.every(row => row.expect.page === 'Quota' && row.expect['lamp:key-alert'] === 'off'), scene.id);
+  }
 });

@@ -1,0 +1,32 @@
+{
+  "id": "3987-te-models-off-dock",
+  "surfaces": [
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCaptureModels3987",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "deck-models-off-dock-order-silver-en-US.png",
+    "deck-models-off-dock-order-silver-zh-CN.png",
+    "deck-models-off-dock-order-black-en-US.png",
+    "deck-models-off-dock-order-black-zh-CN.png",
+    "deck-models-off-dock-history-level-silver-en-US.png",
+    "deck-models-off-dock-history-level-silver-zh-CN.png",
+    "deck-models-off-dock-history-level-black-en-US.png",
+    "deck-models-off-dock-history-level-black-zh-CN.png",
+    "deck-models-off-dock-session-level-silver-en-US.png",
+    "deck-models-off-dock-session-level-silver-zh-CN.png",
+    "deck-models-off-dock-session-level-black-en-US.png",
+    "deck-models-off-dock-session-level-black-zh-CN.png"
+  ],
+  "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+}

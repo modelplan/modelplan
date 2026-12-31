@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/keychain"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
 )
@@ -36,7 +37,7 @@ func TestDoctorReadersProductionInventoryAndBudgets(t *testing.T) {
 	for id, setup := range productionLegacyTests {
 		setups[id] = setup
 	}
-	for id := range nativeReaders {
+	for id := range sharedReaders {
 		if setups[id] == nil {
 			t.Fatal("no diagnostic fixture", id)
 		}
@@ -51,7 +52,7 @@ func TestDoctorReadersProductionInventoryAndBudgets(t *testing.T) {
 			cache := t.TempDir()
 			paths := func() Paths { return ProductionPaths(cache, "1.0.0") }
 			rows := ReaderDiagnostics(paths(), at)
-			if len(rows) != len(nativeReaders)+len(localusage.HistoryProviders())+4 { // codex, claude:session, codex:history, claude:history
+			if len(rows) != len(nativeProviderIDs())+len(localusage.HistoryProviders())+4 { // codex, claude:session, codex:history, claude:history
 				t.Fatal("incomplete inventory", rows)
 			}
 			for _, tool := range localusage.HistoryProviders() {
@@ -99,7 +100,7 @@ func TestDoctorReadersProductionInventoryAndBudgets(t *testing.T) {
 				t.Fatal("refresh bypassed floor")
 			}
 			for _, mode := range []string{"off", "passive"} {
-				if mode == "passive" && nativeReaders[id].KeyEnv != "" {
+				if mode == "passive" && nativeFor(id).KeyEnv != "" {
 					continue
 				}
 				t.Setenv("MODELPLAN_READERS", mode)
@@ -203,7 +204,7 @@ func TestDoctorReadersIdentifiersNeverReachAnyField(t *testing.T) {
 						switch key {
 						case "provider":
 							id := value.(string)
-							if nativeReaders[id] == nil && id != "claude:session" && id != "codex" && id != "codex:history" && id != "claude:history" {
+							if nativeFor(id) == nil && id != "claude:session" && id != "codex" && id != "codex:history" && id != "claude:history" {
 								found := false
 								for _, tool := range localusage.HistoryProviders() {
 									if id == tool+":history" {
@@ -531,6 +532,120 @@ func TestDoctorReadersAntigravityHistoryOnly(t *testing.T) {
 }
 
 // #2145: a grant for local history does not grant either quota key path.
+func TestDoctorReadersOpenCodeStoreCacheOnly(t *testing.T) {
+	for _, identity := range []string{"on", "off"} {
+		t.Run(identity, func(t *testing.T) {
+			isolateHome(t)
+			t.Setenv("MODELPLAN_IDENTITY", identity)
+			t.Setenv("OPENCODE_API_KEY", "")
+			openCodeSavedLogin(t)
+			d529Grant(t, true)
+			ks := &keyServer{body: goOKBody}
+			useClient(t, ks.serve(t), "opencode.ai")
+			p := nativePaths(t)
+			if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "opencodego", Backend: BackendNative, Enabled: true}); err != nil {
+				t.Fatal(err)
+			}
+			read, copyHook := readOpenCodeGoStoredKey, detect.OpenCodeDBCopyHook
+			probeHook := detect.OpenCodeStoreProbeHook
+			t.Cleanup(func() {
+				readOpenCodeGoStoredKey, detect.OpenCodeDBCopyHook = read, copyHook
+				detect.OpenCodeStoreProbeHook = probeHook
+			})
+			reads, copies, probes := 0, 0, 0
+			readOpenCodeGoStoredKey = func() string {
+				reads++
+				return read()
+			}
+			detect.OpenCodeDBCopyHook = func() { copies++ }
+			detect.OpenCodeStoreProbeHook = func() { probes++ }
+			now := time.Now()
+			if err := RefreshNative(context.Background(), p, now); err != nil {
+				t.Fatal(err)
+			}
+			reads, copies, probes = 0, 0, 0
+			row := diagnosticRow(t, ReaderDiagnostics(p, now), "opencodego")
+			if reads != 0 || copies != 0 || probes != 0 {
+				t.Errorf("cache-only doctor: %d key reads, %d database copies, %d store probes", reads, copies, probes)
+			}
+			if row.Routes[1].Presence != "unknown" || row.State == "ok" || row.Windows == 0 {
+				t.Fatalf("unverified store reading: %+v", row)
+			}
+			reads, copies, probes = 0, 0, 0
+			if !hasOpenCodeGoAccount(Read(p, now)) || reads == 0 || copies == 0 || probes == 0 {
+				t.Fatal("quota report must verify the cached reading against the OpenCode store")
+			}
+			// The store survives sign-out. Doctor cannot distinguish the two
+			// states without opening the database.
+			removeOpenCodeGoEntry(t)
+			reads, copies, probes = 0, 0, 0
+			row = diagnosticRow(t, ReaderDiagnostics(p, now), "opencodego")
+			if reads != 0 || copies != 0 || probes != 0 || row.Routes[1].Presence != "unknown" || row.State == "ok" {
+				t.Fatalf("removed key: %+v, reads=%d copies=%d probes=%d", row, reads, copies, probes)
+			}
+			if hasOpenCodeGoAccount(Read(p, now)) {
+				t.Fatal("quota report retained a removed key's reading")
+			}
+		})
+	}
+}
+
+func TestDoctorReadersPastedGLMKeyCacheOnly(t *testing.T) {
+	isolateHome(t)
+	p := nativePaths(t)
+	ks := &keyServer{body: zaiOKBody}
+	useClient(t, ks.serve(t), "api.z.ai")
+	if err := SetManualKey(p.Cache, "zai", fakeZaiKey, "global"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := RefreshNative(context.Background(), p, now); err != nil {
+		t.Fatal(err)
+	}
+	read := readManualKeyFile
+	t.Cleanup(func() { readManualKeyFile = read })
+	reads := 0
+	readManualKeyFile = func(path string, limit int64) ([]byte, string) {
+		reads++
+		return read(path, limit)
+	}
+	row := diagnosticRow(t, ReaderDiagnostics(p, now), "zai")
+	if row.State != "ok" || row.Windows == 0 || reads != 0 {
+		t.Fatalf("cached reading: %+v, credential file reads: %d", row, reads)
+	}
+}
+
+func TestDoctorReadersRemovedKey(t *testing.T) {
+	for _, id := range []string{"zai", "opencodego"} {
+		t.Run(id, func(t *testing.T) {
+			isolateHome(t)
+			p := nativePaths(t)
+			ks := &keyServer{body: goOKBody}
+			if id == "zai" {
+				ks.body = zaiOKBody
+			}
+			useClient(t, ks.serve(t), "api.z.ai", "opencode.ai")
+			keyEnv := nativeFor(id).KeyEnv
+			t.Setenv(keyEnv, "synthetic-key")
+			if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: id, Backend: BackendNative, Enabled: true}); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now()
+			if err := RefreshNative(context.Background(), p, now); err != nil {
+				t.Fatal(err)
+			}
+			if row := diagnosticRow(t, ReaderDiagnostics(p, now), id); row.State != "ok" || row.Windows == 0 {
+				t.Fatalf("fixture needs a reading: %+v", row)
+			}
+			t.Setenv(keyEnv, "")
+			row := diagnosticRow(t, ReaderDiagnostics(p, now), id)
+			if row.State != "unavailable:no_key" || row.Cause != "no_key" || row.Admitted != "no" {
+				t.Fatalf("removed key: %+v", row)
+			}
+		})
+	}
+}
+
 func TestOpenCodeGoDiagnosticScopesAndNativeOff(t *testing.T) {
 	isolateHome(t)
 	t.Setenv("MODELPLAN_READERS", "")

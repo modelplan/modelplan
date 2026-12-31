@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://modelplan.ai/schema/app-cli/app-reset-preview.json",
+  "$comment": "SPDX-License-Identifier: MIT. Mac app file reset preview.",
+  "x-behavior": {
+    "network": "none",
+    "credentials": "no Keychain access",
+    "writes": "none",
+    "backgroundRefresh": "never",
+    "exitCodes": {
+      "0": "display paths, one per line, or empty if no files",
+      "1": "cannot plan the reset",
+      "2": "invalid arguments"
+    }
+  },
+  "type": "string",
+  "description": "Display-only paths. The app checks the exit status.",
+  "pattern": "^([^\\n]+\\n)*$"
+}

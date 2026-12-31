@@ -21,17 +21,21 @@ on:
         description: Full current PR head SHA; dispatch on the pull request's branch
         type: string
         required: true
+      diagnostic_reason:
+        description: Why a draft needs a Mac before Linux cli passes (recorded in the plan summary)
+        type: string
+        required: false
 permissions:
   contents: read
 # One running and one waiting run per pull request: a newer head replaces the waiting one, never the running one. A run
 # that will start no job (another label, a draft without "pictures") gets a group of its own, so it replaces nothing.
 concurrency:
-  group: mac-pr-${{ (github.event_name == 'workflow_dispatch' || (!github.event.pull_request.draft && github.event.action != 'labeled') || (github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'pictures') && (github.event.action != 'labeled' || github.event.label.name == 'pictures'))) && format('pr-{0}', github.event.pull_request.number || inputs.pr) || format('none-{0}', github.run_id) }}
+  group: mac-pr-${{ (github.event_name == 'workflow_dispatch' || (!github.event.pull_request.draft && github.event.action != 'labeled') || (contains(github.event.pull_request.labels.*.name, 'pictures') && (github.event.action != 'labeled' || github.event.label.name == 'pictures'))) && format('pr-{0}', github.event.pull_request.number || inputs.pr) || format('none-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
   plan:
-    if: ${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && ((!github.event.pull_request.draft && github.event.action != 'labeled') || (github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'pictures') && (github.event.action != 'labeled' || github.event.label.name == 'pictures'))))) }}
+    if: ${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && ((!github.event.pull_request.draft && github.event.action != 'labeled') || (contains(github.event.pull_request.labels.*.name, 'pictures') && (github.event.action != 'labeled' || github.event.label.name == 'pictures'))))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -66,21 +70,22 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           RUN_SHA: ${{ github.sha }}
+          DIAGNOSTIC_REASON: ${{ inputs.diagnostic_reason }}
         run: |
           set -eu
           [[ $SHA =~ ^[0-9a-f]{40}$ ]] || { echo "::error::need the full 40-character head SHA"; exit 1; }
           git fetch -q --no-tags --filter=blob:none origin "$SHA"
           # Bootstrap only: until the change that adds this plan is on main, the scripts come from the head.
-          [ -f scripts/mac-compile/pr.mjs ] || git checkout -q "$SHA" -- scripts desktop/native/tools/ci/design-capture-registry.json
+          [ -f scripts/mac-compile/pr.mjs ] || git checkout -q "$SHA" -- scripts desktop/native/tools/ci/design-captures.d
           node scripts/mac-compile/pr.mjs
 
   mac:
     needs: plan
     if: ${{ needs.plan.outputs.mac == 'true' }}
-    # #3032, #3163: one of the four pull request Mac lanes, the free one as plan read it; a priority:P0 pull request takes
-    # none, and anything but the four names takes the last lane (docs/mac-ci.md).
+    # #3032, #3163: one of the twenty pull request Mac lanes, a free one as plan read it; a priority:P0 pull request takes
+    # none, and anything but those names takes the lane 7-9 (docs/mac-ci.md).
     concurrency:
-      group: ${{ needs.plan.outputs.p0 == 'true' && format('mac-outside-lanes-pr-{0}', github.run_id) || contains(fromJSON('["mac-pr-lane-0-3","mac-pr-lane-2-3","mac-pr-lane-4-6","mac-pr-lane-7-9"]'), needs.plan.outputs.lane) && needs.plan.outputs.lane || 'mac-pr-lane-7-9' }}
+      group: ${{ needs.plan.outputs.p0 == 'true' && format('mac-outside-lanes-pr-{0}', github.run_id) || contains(fromJSON('["mac-pr-lane-0-3","mac-pr-lane-2-3","mac-pr-lane-4-6","mac-pr-lane-7-9","mac-pr-lane-extra-1","mac-pr-lane-extra-2","mac-pr-lane-extra-3","mac-pr-lane-extra-4","mac-pr-lane-extra-5","mac-pr-lane-extra-6","mac-pr-lane-extra-7","mac-pr-lane-extra-8","mac-pr-lane-extra-9","mac-pr-lane-extra-10","mac-pr-lane-extra-11","mac-pr-lane-extra-12","mac-pr-lane-extra-13","mac-pr-lane-extra-14","mac-pr-lane-extra-15","mac-pr-lane-extra-16"]'), needs.plan.outputs.lane) && needs.plan.outputs.lane || 'mac-pr-lane-7-9' }}
       queue: max
       cancel-in-progress: false
     permissions:
@@ -98,7 +103,7 @@ jobs:
 
   # The captures' own visible result. It is a report: red here fails neither the run nor any required check.
   captures:
-    name: design captures (report only)
+    name: ${{ needs.mac.outputs.missing_declaration == 'true' && 'design captures (report only) - no Design-captures line' || 'design captures (report only)' }}
     needs: [plan, mac]
     if: ${{ !cancelled() && needs.plan.outputs.captures == 'true' && needs.mac.result != 'skipped' }}
     continue-on-error: true
@@ -108,7 +113,13 @@ jobs:
     steps:
       - env:
           MADE: ${{ needs.mac.outputs.captures }}
-        run: '[ "$MADE" = made ] || { echo "::error::the design captures of this head were not made; see the Mac job"; exit 1; }'
+          MISSING: ${{ needs.mac.outputs.missing_declaration }}
+        run: |
+          if [ "$MISSING" = true ]; then
+            echo "::error::This PR has no Design-captures line. Add Design-captures: <id> or Visual-change: none when nothing visible changes. See docs/design-captures.md"
+            exit 1
+          fi
+          [ "$MADE" = made ] || { echo "::error::the design captures of this head were not made; see the Mac job"; exit 1; }
 
   # Red when the Mac job was needed and failed, was cancelled or did not run.
   result:

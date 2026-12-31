@@ -777,7 +777,7 @@ func TestManagedReaderSubscriptionBasisPairs(t *testing.T) {
 			}
 		})
 	}
-	for provider, reader := range nativeReaders {
+	for provider, reader := range sharedReaders {
 		if reader.Managed != nil && !covered[provider] {
 			t.Errorf("managed reader %s has no allocation/binding pair regression", provider)
 		}

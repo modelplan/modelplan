@@ -6,6 +6,7 @@ import { teTourWords } from '../../../strings/te/tour.js';
 import type { QuotaLocation } from '../../../first-run-detection.js';
 import { brand } from '../brand.js';
 import { consentScopesOf } from '../../../provider-facts.js';
+import { historyConsentPending } from '../../../display/pages.js';
 import { PAGE_SIZE } from '../quota.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html } from '../tape.js';
@@ -85,7 +86,7 @@ export function consentPanel(c: TE) {
     teConsentWords[c.appearance.locale].unknownSource;
   const settingsPrimary = !sources.length && !c.managedSubscriptions;
   // #2501: managed subscriptions consent in Settings, so the filled plate names it. It is not the primary: Enter opens nothing.
-  const plate = settingsPrimary ? ' data-primary' : c.managedSubscriptions ? '' : ' class="te-outline"';
+  const plate = settingsPrimary ? ' data-primary' : c.managedSubscriptions ? ' data-glass-stop' : ' class="te-outline"';
   const manage = `<button type="button"${plate} data-act="subscriptions">${c.managedSubscriptions ? teConsentWords[c.appearance.locale].allowInSettings :
     teCommonWords[c.appearance.locale].subscriptions}${settingsPrimary ? '<span aria-hidden="true"> ⏎</span>' : ''}</button>`;
   const confirm = sources.length ?
@@ -115,7 +116,11 @@ export function firstRunHTML(c: TE, firstRun: boolean, visiblePending: ReturnTyp
 }
 
 export function historyConsentOffer(c: TE, tool: string | undefined): string {
-  if (!tool || !c.detected.some(entry => entry.id === tool && entry.historyConsentPending)) return '';
-  const words = teConsentWords[c.appearance.locale];
-  return `<div class="te-focused-consent"><p>${words.historyNotAllowed}</p><button type="button" class="te-outline" data-act="history-consent">${words.allowHistory}</button></div>`;
+  if (!historyConsentPending(c.detected, tool)) return '';
+  return historyConsentHTML(c.appearance.locale);
+}
+
+export function historyConsentHTML(locale: keyof typeof teConsentWords) {
+  const words = teConsentWords[locale];
+  return `<div class="te-focused-consent"><p>${words.historyNotAllowed}</p><button type="button" class="te-outline" data-primary data-act="history-consent">${words.allowHistory}</button></div>`;
 }

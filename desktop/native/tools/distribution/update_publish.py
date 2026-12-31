@@ -16,7 +16,8 @@ their own Mac:
 
   check-upload  the draft files must be byte for byte the files of the owner-approved release run's own artifact
                 (--run-id; R1393-5): a draft editor can replace draft files, SHA256SUMS and the release body together,
-                but not a finished run's artifact. It checks the highest published build of each target feed (R1393-8); a
+                but not a finished run's artifact. #4337: that artifact holds the feeds and the digests, never the signed
+                archive, which every signed-in user could download. It checks the highest published build of each target feed (R1393-8); a
                 beta release replaces appcast-beta.xml only, so the stable offer stays (R1393-9). It prints the upload
                 order: archive first, then the feeds. It writes nothing to the update host. D770: a stable release
                 (appcast.xml) is refused unless the archive's own Info.plist keeps the cockpit entry closed; only the
@@ -32,7 +33,6 @@ After the upload, on any machine and daily in .github/workflows/macos-publicatio
 import argparse
 from datetime import datetime, timedelta, timezone
 import hashlib
-from http.client import HTTPException
 import importlib.util
 import json
 from pathlib import Path
@@ -44,7 +44,6 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 APP_ID = 'ai.modelplan.app'
@@ -247,8 +246,10 @@ def _gh(args):
 
 
 def approved_from_run(run_id, *, gh=_gh):
-    """#1393 P1-2: {file name: SHA-256} of the zip and feed files in the update artifact of a finished, successful
-    manual main run of the release workflow (both environments were owner-approved for it to succeed)."""
+    """#1393 P1-2: {file name: SHA-256} of the zip and feed files of a finished, successful manual main run of the release
+    workflow (both environments were owner-approved for it to succeed), from the SHA256SUMS in its update artifact.
+    #4337: the artifact holds the feeds but not the archive. Every update file it does hold must have its listed digest
+    (runs from before that change hold the archive too)."""
     if not re.fullmatch(r'[1-9][0-9]{0,19}', str(run_id)):
         raise PublishError('--run-id must be the numeric id of the release run')
     try:
@@ -267,43 +268,52 @@ def approved_from_run(run_id, *, gh=_gh):
             gh(['run', 'download', str(run_id), '-R', REPOSITORY, '-n', UPDATE_ARTIFACT, '-D', directory])
         except (subprocess.SubprocessError, OSError) as error:
             raise PublishError(f'the {UPDATE_ARTIFACT} artifact of run {run_id} could not be downloaded ({type(error).__name__})') from None
-        approved = {path.name: sha256(path) for path in Path(directory).iterdir()
-                    if path.is_file() and not path.is_symlink()
-                    and (ARCHIVE_NAME.fullmatch(path.name) or path.name in ('appcast.xml', 'appcast-beta.xml'))}
-    if not approved:
-        raise PublishError(f'run {run_id} has no update files in {UPDATE_ARTIFACT}')
+        feeds = ('appcast.xml', 'appcast-beta.xml')
+        held = {path.name: sha256(path) for path in Path(directory).iterdir()
+                if path.is_file() and not path.is_symlink() and (ARCHIVE_NAME.fullmatch(path.name) or path.name in feeds)}
+        sums = Path(directory) / 'SHA256SUMS'
+        if not held or sums.is_symlink() or not sums.is_file():
+            raise PublishError(f'run {run_id} has no update files with their SHA256SUMS in {UPDATE_ARTIFACT}')
+        approved = {}
+        for line in sums.read_text(encoding='utf-8').splitlines():
+            row = re.fullmatch(r'([0-9a-f]{64})  (\S+)', line)
+            if not row or row[2] in approved or not (ARCHIVE_NAME.fullmatch(row[2]) or row[2] in feeds):
+                raise PublishError(f'SHA256SUMS of run {run_id} is not a list of its update files')
+            approved[row[2]] = row[1]
+    if any(approved.get(name) != digest for name, digest in held.items()) or any(name in feeds and name not in held for name in approved):
+        raise PublishError(f'the update files of run {run_id} differ from its SHA256SUMS')
+    if sum(1 for name in approved if ARCHIVE_NAME.fullmatch(name)) != 1:
+        raise PublishError(f'SHA256SUMS of run {run_id} must name exactly one archive')
     return approved
+
+
+def _download(request, **options):
+    release = _release()
+    try:
+        return release.download(request, opener=urlopen, **options)
+    except release.DownloadError as error:
+        if error.code == 404:
+            return None
+        raise PublishError(str(error)) from None
 
 
 def fetch_public(url):
     """The live feed from the host, None for a 404; any other failure refuses. A one-off query string makes the CDN
     miss its cache (Cloudflare ignores a request's Cache-Control: no-cache), so the origin's current copy is read."""
     request = Request(f'{url}?check={secrets.token_hex(8)}', headers={'Cache-Control': 'no-cache', 'User-Agent': 'modelplan-update-check'})
-    try:
-        with urlopen(request, timeout=30) as response:
-            return response.read(4 * 1024 * 1024 + 1)
-    except HTTPError as error:
-        if error.code == 404:
-            return None
-        raise PublishError(f'{url} answered HTTP {error.code}') from None
-    except OSError as error:
-        raise PublishError(f'{url} could not be read ({type(error).__name__})') from None
+    return _download(request, timeout=30, limit=4 * 1024 * 1024 + 1)
 
 
 def live_archive_digest(url):
     """SHA-256 of the archive as users get it (README step 5), None for a 404; any other failure refuses."""
-    digest = hashlib.sha256()
-    try:
-        with urlopen(Request(url, headers={'User-Agent': 'modelplan-update-check'}), timeout=60) as response:
-            for block in iter(lambda: response.read(1 << 20), b''):
-                digest.update(block)
-    except HTTPError as error:
-        if error.code == 404:
-            return None
-        raise PublishError(f'{url} answered HTTP {error.code}') from None
-    except (OSError, HTTPException) as error:  # HTTPException: the connection ended before the whole archive arrived.
-        raise PublishError(f'{url} could not be read ({type(error).__name__})') from None
-    return digest.hexdigest()
+    def digest_response(response):
+        digest = hashlib.sha256()
+        for block in iter(lambda: response.read(1 << 20), b''):
+            digest.update(block)
+        return digest.hexdigest()
+
+    request = Request(url, headers={'User-Agent': 'modelplan-update-check'})
+    return _download(request, read=digest_response)
 
 
 def _time(value):

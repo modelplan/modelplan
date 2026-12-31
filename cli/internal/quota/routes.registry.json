@@ -383,13 +383,6 @@
           "ours": "cli/internal/quota/quota_native.go:1233"
         }
       ],
-      "openDeviations": [
-        {
-          "behaviour": "ZCODE_DATA_BASE_DIR not honoured (Token Monitor zcodeDiscovery.js:218-231 honours it)",
-          "where": "cli/internal/quota/zcode_login.go:52",
-          "decide": "#3346 (P3, beta.7)"
-        }
-      ],
       "replay": {
         "command": "cd cli && go test ./internal/quota -run 'TestD507RouteReplays/zcode.signin/' -count=1 && go test ./internal/quota -run 'TestB8Owner61EstablishedSubscriptionStaysVisible/1|TestReview1413KeychainFailureBeforeResolutionKeepsReading|TestReview1413GenerationRetryReachesTheExecutor/sign-in_reseal|TestReview1413SkippedSignInCauseWinsOverNoProviderFile|TestReview1413OldLoginReappearsAfterNewAccountReseal|TestReview1413ProjectionShowsOnlyItsOwnAccount' -count=1",
         "cases": [
@@ -763,7 +756,7 @@
       "reader": "antigravity",
       "scope": "antigravity.runtime_usage",
       "status": "pilot",
-      "summary": "Antigravity app or IDE language server before 2.34: --csrf_token and port from argv, listener owner checked, GetUserStatus per-model quota and model roster",
+      "summary": "Antigravity app or IDE language server: verified loopback listeners, RetrieveUserQuotaSummary grouped quota first, GetUserStatus for the plan or legacy per-model quota",
       "ours": [
         {
           "path": "cli/internal/quota/antigravity.go",
@@ -772,12 +765,17 @@
         },
         {
           "path": "cli/internal/quota/antigravity.go",
-          "lines": "451-506",
+          "lines": "438-604",
+          "covers": "fetchAntigravityEndpoint: grouped quota and optional plan (#3221 S2, TestAntigravityLanguageServerGroupedQuota)"
+        },
+        {
+          "path": "cli/internal/quota/antigravity.go",
+          "lines": "982-1072",
           "covers": "parseAntigravity: per-model windows, reported models"
         },
         {
           "path": "cli/internal/quota/antigravity.go",
-          "lines": "512-563",
+          "lines": "1073-1149",
           "covers": "listener verification"
         }
       ],
@@ -799,6 +797,11 @@
             "path": "src/shared/providers/antigravity/probe.js",
             "lines": "630-704",
             "covers": "collapsePools, endpointCandidates"
+          },
+          {
+            "path": "src/shared/providers/antigravity/probe.js",
+            "lines": "790-831",
+            "covers": "groupedQuotaFromCandidates: summary first, optional plan"
           }
         ]
       },
@@ -835,14 +838,13 @@
           "behaviour": "picker labels other than gemini-/claude-/gpt- names are never stored",
           "gap": "privacy",
           "reason": "labels are vendor or user text; only model-name slugs are kept (#1352)",
-          "ours": "cli/internal/quota/antigravity.go:451"
-        }
-      ],
-      "openDeviations": [
+          "ours": "cli/internal/quota/antigravity.go:982"
+        },
         {
-          "behaviour": "non-hub servers never ask RetrieveUserQuotaSummary, so one account shows pools or 5h/weekly depending on the app version",
-          "where": "cli/internal/quota/antigravity.go:311",
-          "decide": "#3221 (S2)"
+          "behaviour": "GetUserStatus per-model fallback on older servers without a usable summary",
+          "gap": "no_coverage",
+          "reason": "Keep readings on builds that only implement GetUserStatus (#3221 S2).",
+          "ours": "cli/internal/quota/antigravity.go:563"
         }
       ],
       "replay": {
@@ -934,8 +936,13 @@
       "ours": [
         {
           "path": "cli/internal/quota/codexaccount.go",
-          "lines": "857-1197",
+          "lines": "880-1220",
           "covers": "refreshCodexAccount: the source selection"
+        },
+        {
+          "path": "cli/internal/quota/codexaccount.go",
+          "lines": "2311-2355",
+          "covers": "whamUsageSnapshot: monthly credit limit (#3221 A3, TestCodexMonthlyCreditLimit)"
         }
       ],
       "authority": {
@@ -951,6 +958,11 @@
             "path": "Sources/CodexBarCore/Providers/Codex/CodexProviderDescriptor.swift",
             "lines": "492-529",
             "covers": "CodexOAuthFetchStrategy.shouldFallback: which OAuth failures move to the CLI"
+          },
+          {
+            "path": "Sources/CodexBarCore/Providers/Codex/CodexOAuth/CodexOAuthUsageFetcher.swift",
+            "lines": "1-100",
+            "covers": "resolvedIndividualLimit: root, rate_limit, spend_control"
           }
         ]
       },
@@ -967,6 +979,14 @@
               "covers": "fetch(source:): HTTP first, app-server on 401/403 or missing credentials"
             }
           ]
+        }
+      ],
+      "custom": [
+        {
+          "behaviour": "Keep the two admitted requests and read the monthly cap from wham/usage (#3221 O1).",
+          "gap": "privacy",
+          "reason": "Workspace balance and monthly spend controls would send the account ID in two additional URLs outside the saved-login request set. The existing grant covers usage and reset cards only.",
+          "ours": "cli/internal/quota/codex_oauth.go:295"
         }
       ],
       "replay": {
@@ -1075,6 +1095,10 @@
           {
             "path": "Sources/CodexBarCore/Providers/Codex/CodexProviderDescriptor.swift",
             "covers": "CodexCLIUsageStrategy: app-server rate limits"
+          },
+          {
+            "path": "Sources/CodexBarCore/UsageFetcher.swift",
+            "covers": "codexCreditLimit: one individualLimit per account (#3221 A3)"
           }
         ]
       },
@@ -1453,6 +1477,7 @@
         ]
       },
       "reader": "gemini",
+      "adapter": "gemini",
       "scope": "gemini.account_usage.saved_login",
       "status": "unmigrated",
       "upstream": [
@@ -1506,6 +1531,7 @@
         ]
       },
       "reader": "grok",
+      "adapter": "grok",
       "scope": "grok.account_usage.saved_login",
       "status": "unmigrated",
       "upstream": [
@@ -1547,8 +1573,7 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "reason": "Left out of the native journey until #3707: its first run also allows the API key, the unset key variable is recorded as the route, and the saved sign-in is not read. The Go journey, which allows this permission alone, runs goCases.",
-        "goCases": [
+        "cases": [
           { "fixture": "kimi-saved-login", "remainingPercent": 63,
             "omitted": { "keychain": "This route makes no Keychain request." },
             "steps": [
@@ -1558,6 +1583,7 @@
             ] }
         ]
       },
+      "adapter": "kimi",
       "reader": "kimi",
       "scope": "kimi.account_usage.saved_login",
       "status": "unmigrated",
@@ -1601,8 +1627,7 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "reason": "Left out of the native journey until #3707: the engine does not read a Kimi key on its own, so the native step's read does not happen. The Go journey, which asks for that read, runs goCases.",
-        "goCases": [
+        "cases": [
           { "fixture": "kimi-api-key", "remainingPercent": 63,
             "omitted": { "keychain": "This route makes no Keychain request." },
             "steps": [
@@ -1612,6 +1637,7 @@
             ] }
         ]
       },
+      "adapter": "kimi",
       "reader": "kimi",
       "scope": "kimi.account_usage.api_key",
       "status": "unmigrated",
@@ -1649,6 +1675,7 @@
     },
     {
       "id": "cursor.saved_login",
+      "adapter": "cursor",
       "candidate": {
         "required": false,
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
@@ -1717,6 +1744,7 @@
             ] }
         ]
       },
+      "adapter": "minimax",
       "reader": "minimax",
       "scope": "minimax.account_usage.api_key",
       "status": "unmigrated",
@@ -1762,6 +1790,7 @@
       "journey": {
         "reason": "The reader reports balance without quota windows. A journey needs a balance-card assertion."
       },
+      "adapter": "deepseek",
       "reader": "deepseek",
       "scope": "deepseek.account_usage.api_key",
       "status": "unmigrated",
@@ -1817,6 +1846,7 @@
             ] }
         ]
       },
+      "adapter": "opencodego",
       "reader": "opencodego",
       "scope": "opencodego.account_usage.api_key",
       "status": "unmigrated",
@@ -1870,6 +1900,7 @@
             ] }
         ]
       },
+      "adapter": "opencodego",
       "reader": "opencodego",
       "scope": "opencodego.account_usage.opencode_store",
       "status": "unmigrated",
@@ -1965,7 +1996,8 @@
           "A pool without a type reads as Usage, not as its display name as in Pulse. Kept: free vendor text is not an identity (#3171 K9).",
           "An expired subscription is named as such, where Pulse reports an unreadable reply. Kept: it tells the user what to act on (#3171 K10).",
           "The CLI is found on the process PATH, in the usual folders or by MODELPLAN_KIRO, not on the login shell's PATH as in CodexBar. Kept: the user's shell start files are not run (#3171 CodexBar C9).",
-          "The shared rhythm uses a five-minute floor and brings a read forward on network return only after a network failure or timeout. Kept: the floor limits CLI launches and a successful reading needs no recovery after a network interruption (#3166, #3219, #3345 K6)."
+          "The shared rhythm uses a five-minute floor and brings a read forward on network return only after a network failure or timeout. Kept: the floor limits CLI launches and a successful reading needs no recovery after a network interruption (#3166, #3219, #3345 K6).",
+          "#3221 C1: keep ACP launch without a vendor HEAD request. The offline sign-in tab was reported for CodexBar's CLI commands. The ACP case remains unverified because kiro-cli is unavailable on the Linux test host."
         ],
         "test": {
           "package": "./internal/quota",
@@ -2343,20 +2375,20 @@
         "TestCodexOAuthHandsOverToTheRuntime"
       ],
       "authority": {
-        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "commit": "4fe80b9893462a85ea3a472f76afdcba2d913a27",
         "licence": "MIT",
         "functions": [
           {
             "path": "Sources/CodexBarCore/Providers/Codex/CodexProviderDescriptor.swift",
             "symbol": "resolveStrategies",
-            "lines": "152-174",
-            "bodyHash": "sha256:2fece8262b384c469cb7073d169ffd456ebc1e9fa523df43b4bad5650a345954"
+            "lines": "152-166",
+            "bodyHash": "sha256:b844f646912aea189a077af86a95534654c2806de7d3274e320b2894c36b945a"
           },
           {
             "path": "Sources/CodexBarCore/Providers/Codex/CodexProviderDescriptor.swift",
             "symbol": "CodexOAuthFetchStrategy.shouldFallback",
-            "lines": "492-529",
-            "bodyHash": "sha256:3c87419173f0d1abc392d0a81200bfe5a7ff73a9ec2666e35282bb78d43282c3"
+            "lines": "404-421",
+            "bodyHash": "sha256:a595f4eac6e5e558caff844627ff6cd2aea46d00d818b4b8daa1bc7ee5f7a33b"
           }
         ]
       },
@@ -2444,20 +2476,20 @@
         "TestIssue3232RetainedLoginReadingStays"
       ],
       "authority": {
-        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "commit": "4fe80b9893462a85ea3a472f76afdcba2d913a27",
         "licence": "MIT",
         "functions": [
           {
             "path": "Sources/CodexBarCore/Providers/Claude/ClaudeProviderDescriptor.swift",
             "symbol": "resolveStrategies",
-            "lines": "292-351",
-            "bodyHash": "sha256:a2958daecb9a9177d7e825b98295727bcf96ef6a9e20eef1e3de18347b5bee9c"
+            "lines": "291-347",
+            "bodyHash": "sha256:ba6aded5e8054261c23dd7fe90212eb8901c270e0cbc9ffd1d8a55194f44c037"
           },
           {
             "path": "Sources/CodexBarCore/Providers/Claude/ClaudeOAuth/ClaudeOAuthCredentials.swift",
             "symbol": "Repository.loadRecord(",
-            "lines": "337-494",
-            "bodyHash": "sha256:c46e25d674b1bc61f844d45e3adbff90af8869d4b5b4e90adf156cf4cb27cdfa"
+            "lines": "390-536",
+            "bodyHash": "sha256:75978e497f142b1a2eba61960a516607c4ce3058a93f6444be5ce24fe5a9762d"
           }
         ]
       },
@@ -2465,14 +2497,14 @@
         {
           "app": "Pulse",
           "repo": "qunqin24/Pulse",
-          "commit": "7e248229aee22cab3c9c4001916b6afa43c53b77",
+          "commit": "64754ef541c2959e452a954d1290eaa4a437ae5a",
           "licence": "Apache-2.0",
           "functions": [
             {
               "path": "Sources/Pulse/Providers/ClaudeCodeUsageService.swift",
               "symbol": "fetch(source:",
-              "lines": "43-114",
-              "bodyHash": "sha256:7b677b7d64c8a43ffdc1aafdaee45c98dbbe58912de57572000938a2099e7d35"
+              "lines": "43-116",
+              "bodyHash": "sha256:30b1eb8025c5c192ee1849fc06d81e2c41557d15844bc8e0a87774ff82d57f2c"
             }
           ]
         },
@@ -2575,28 +2607,28 @@
         {
           "app": "Pulse",
           "repo": "qunqin24/Pulse",
-          "commit": "7e248229aee22cab3c9c4001916b6afa43c53b77",
+          "commit": "64754ef541c2959e452a954d1290eaa4a437ae5a",
           "licence": "Apache-2.0",
           "functions": [
             {
               "path": "Sources/Pulse/Providers/ZaiUsageService.swift",
               "symbol": "fetch",
-              "lines": "63-116",
-              "bodyHash": "sha256:284a8715aa311ffaaaf2b358c62d071d56762e111f702b792f9c823b05469341"
+              "lines": "78-124",
+              "bodyHash": "sha256:47bec557e904c93aa9dbb728093d340274487790789bc2edc55b90ac2eac7b51"
             }
           ]
         },
         {
           "app": "CodexBar",
           "repo": "steipete/CodexBar",
-          "commit": "a26ca57b518667a659d69524c473af2735069612",
+          "commit": "4fe80b9893462a85ea3a472f76afdcba2d913a27",
           "licence": "MIT",
           "functions": [
             {
               "path": "Sources/CodexBarCore/Providers/Zai/ZaiProviderDescriptor.swift",
               "symbol": "resolveStrategies",
-              "lines": "136-188",
-              "bodyHash": "sha256:9c5ebdf1e4ed7f3b46c6c5ee6cde0e8f2a09f1151b6b6bc389fcfde361fedc7a"
+              "lines": "125-171",
+              "bodyHash": "sha256:06ab3281d77544b8194aa4274422c279dde119e3124c3d04cc19ee8f506f49db"
             }
           ]
         }
@@ -2659,20 +2691,20 @@
         "TestCollectNeverAsksAgyWhenTheLanguageServerAnswers"
       ],
       "authority": {
-        "commit": "9c63e554b7e901b27e4487b86364e349fdf20455",
+        "commit": "e85e487dd0164c12887bb6eccbf4d4b418108592",
         "licence": "MIT",
         "functions": [
           {
             "path": "src/shared/providers/antigravity/limits.js",
             "symbol": "fetchAntigravityLimits",
-            "lines": "162-297",
-            "bodyHash": "sha256:2e03f3d00e89cd5582b73beb27696552032f2209408ddb7a7189e33d1a980cbd"
+            "lines": "165-308",
+            "bodyHash": "sha256:7d391af51d587a9539c009e9b5bdcee0c6013562134664e0177be21187d9ff00"
           },
           {
             "path": "src/shared/providers/antigravity/cliQuota.js",
             "symbol": "readAntigravityCliQuota",
-            "lines": "70-88",
-            "bodyHash": "sha256:5809890ec8324efc3f1c30925cdb705d57771685b2018023e0742be0c5f0d5fe"
+            "lines": "71-113",
+            "bodyHash": "sha256:262249c7f880dfad6b7264b7c0fac1ae92b6c6960633a7a00759d2a6a5429373"
           }
         ]
       },
@@ -2694,14 +2726,14 @@
         {
           "app": "CodexBar",
           "repo": "steipete/CodexBar",
-          "commit": "a26ca57b518667a659d69524c473af2735069612",
+          "commit": "4fe80b9893462a85ea3a472f76afdcba2d913a27",
           "licence": "MIT",
           "functions": [
             {
               "path": "Sources/CodexBarCore/Providers/Antigravity/AntigravityProviderDescriptor.swift",
               "symbol": "resolveStrategies",
-              "lines": "220-242",
-              "bodyHash": "sha256:cd281044b2527af2cf69ac6e08aa88d3bcdb4f4c853c20bb06791e47c5380e11"
+              "lines": "244-259",
+              "bodyHash": "sha256:fd0fdbf0ff44c7d2201f6733aaa102b908ce6efa4bd6ef91e87eed0e38de9ef9"
             }
           ]
         }
@@ -2709,7 +2741,7 @@
       "deviations": [
         {
           "behaviour": "the agy CLI is asked after the language servers, not first (Token Monitor default order), and only when they produced no figures",
-          "reason": "taken from Pulse, the secondary (CodexBar agrees): the running app is the verified source and agy is the fallback",
+          "reason": "Pulse puts the running app first because it identifies the open editor account. CodexBar now tries CLI, status line and offline store in that order",
           "decision": "D563"
         },
         {
@@ -2718,9 +2750,14 @@
           "decision": "D628"
         },
         {
-          "behaviour": "no OAuth-file or offline-store strategy (CodexBar)",
+          "behaviour": "no OAuth-file, status-line or offline-store strategy (CodexBar now omits OAuth)",
           "reason": "terms of service and broad credential discovery are out of v1",
           "decision": "D563"
+        },
+        {
+          "behaviour": "one agy reading without Token Monitor's separate login-email check or linked-account rows",
+          "reason": "the admitted quota commands carry no account identity and the reader has no linked-account scope",
+          "decision": "D628"
         }
       ]
     },
@@ -2751,14 +2788,14 @@
         "TestCursorSameExpiredBindingRetainsCaptureAndFloor"
       ],
       "authority": {
-        "commit": "7e248229aee22cab3c9c4001916b6afa43c53b77",
+        "commit": "64754ef541c2959e452a954d1290eaa4a437ae5a",
         "licence": "Apache-2.0",
         "functions": [
           {
             "path": "Sources/Pulse/Providers/CursorUsageService.swift",
             "symbol": "fetch",
             "lines": "30-94",
-            "bodyHash": "sha256:e7b9fe73a99f3fb472c2d026e1fb58f24fe6ca7ab50cecdcea7d2b16d4f8078b"
+            "bodyHash": "sha256:16f2ff2ba05775960c5298b0be836c89e105130225354729f04bb564bf1b6882"
           }
         ]
       },
@@ -2827,14 +2864,14 @@
         {
           "app": "Pulse",
           "repo": "qunqin24/Pulse",
-          "commit": "7e248229aee22cab3c9c4001916b6afa43c53b77",
+        "commit": "64754ef541c2959e452a954d1290eaa4a437ae5a",
           "licence": "Apache-2.0",
           "functions": [
             {
               "path": "Sources/Pulse/Providers/CopilotUsageService.swift",
               "symbol": "fetch",
               "lines": "19-60",
-              "bodyHash": "sha256:19afbbdf3dd353919f2ffd4e15a8b2981cbb5542f7d5dc2fb8c4552673ef15e0"
+            "bodyHash": "sha256:4514a9f36dd9342cd2b4671369562da330dbb3ff3a067e1a4559f8e63c9de727"
             }
           ]
         }
@@ -2876,14 +2913,14 @@
         "TestGeminiNoProjectEnumerationOrUnknownTierFallback"
       ],
       "authority": {
-        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "commit": "4fe80b9893462a85ea3a472f76afdcba2d913a27",
         "licence": "MIT",
         "functions": [
           {
             "path": "Sources/CodexBarCore/Providers/Gemini/GeminiProviderDescriptor.swift",
             "symbol": "resolveStrategies",
-            "lines": "77-89",
-            "bodyHash": "sha256:7df43a457b2371c476eff8694af8d0824a7a2b96742df07f3ce047e13d814770"
+            "lines": "78-95",
+            "bodyHash": "sha256:57b04b4ffa87fe906354ff91c51bc3c8efdfb095669e3c171b54a3269b8beb0d"
           }
         ]
       },
@@ -2891,14 +2928,14 @@
         {
           "app": "Pulse",
           "repo": "qunqin24/Pulse",
-          "commit": "7e248229aee22cab3c9c4001916b6afa43c53b77",
+          "commit": "64754ef541c2959e452a954d1290eaa4a437ae5a",
           "licence": "Apache-2.0",
           "functions": [
             {
               "path": "Sources/Pulse/Providers/Profiled/GeminiUsageService.swift",
               "symbol": "fetch",
               "lines": "42-93",
-              "bodyHash": "sha256:7118dab9c7427c5457554079eb4bf37648c2b571ef3ca1c99cce760bdf98199b"
+              "bodyHash": "sha256:62c6e1dca9c894a0c1c590b86dd62867bd42df595e03fc8aa1870b1132a09d4e"
             }
           ]
         }
@@ -2941,19 +2978,19 @@
         "TestKimiLoginUnsupportedModesMakeNoRequests"
       ],
       "authority": {
-        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "commit": "4fe80b9893462a85ea3a472f76afdcba2d913a27",
         "licence": "MIT",
         "functions": [
           {
             "path": "Sources/CodexBarCore/Providers/Kimi/KimiProviderDescriptor.swift",
             "symbol": "resolveStrategies",
-            "lines": "152-163",
-            "bodyHash": "sha256:8e1fde2a76a6470cde961c18700455fb48582c3d67973d750003055477dc0055"
+            "lines": "166-177",
+            "bodyHash": "sha256:9ad9fd72c88bb0f5ebd9805b6a8c9f0d64612214c5a9c4422b0f995ddebbea5d"
           },
           {
             "path": "Sources/CodexBarCore/Providers/Kimi/KimiProviderDescriptor.swift",
             "symbol": "KimiCodeAPIFallbackPolicy.shouldFallback",
-            "lines": "299-312",
+            "lines": "284-297",
             "bodyHash": "sha256:45fbe14c2af7c8c6551457b6b626b237f3cce4d3679e37838aa69cad91546bcd"
           }
         ]
@@ -2962,14 +2999,14 @@
         {
           "app": "Pulse",
           "repo": "qunqin24/Pulse",
-          "commit": "7e248229aee22cab3c9c4001916b6afa43c53b77",
+          "commit": "64754ef541c2959e452a954d1290eaa4a437ae5a",
           "licence": "Apache-2.0",
           "functions": [
             {
               "path": "Sources/Pulse/Providers/KimiCodeUsageService.swift",
               "symbol": "fetch",
               "lines": "30-68",
-              "bodyHash": "sha256:ba0535b80b862178ff1dd6663649307d85451291f77ef25fb9642768092620ba"
+              "bodyHash": "sha256:568ddf322def8877d02bc21724afee37b94be35d7cabf748a9b3c2efd69720d4"
             }
           ]
         }
@@ -3012,19 +3049,19 @@
         "TestAuditEMiniMaxAuthRejectionIsHTTP401"
       ],
       "authority": {
-        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "commit": "4fe80b9893462a85ea3a472f76afdcba2d913a27",
         "licence": "MIT",
         "functions": [
           {
             "path": "Sources/CodexBarCore/Providers/MiniMax/MiniMaxProviderDescriptor.swift",
             "symbol": "resolveStrategies",
-            "lines": "129-152",
-            "bodyHash": "sha256:93accf56f7ef16998b09197e77e656de34e59b3ded874ebdf6b57af31d9b4bbd"
+            "lines": "146-161",
+            "bodyHash": "sha256:5235c35a3fe1c75c9e381c3d02d09ce1ca2615822e52abc9118ca6287ba89fe2"
           },
           {
             "path": "Sources/CodexBarCore/Providers/MiniMax/MiniMaxProviderDescriptor.swift",
             "symbol": "MiniMaxAPIFetchStrategy.shouldFallback",
-            "lines": "182-192",
+            "lines": "188-198",
             "bodyHash": "sha256:4441de68efc2d30bd44c343af6a28ea96e40688e548c493b9880f14e641de6b1"
           }
         ]
@@ -3154,14 +3191,14 @@
         "TestKiroUsageOverACP"
       ],
       "authority": {
-        "commit": "7e248229aee22cab3c9c4001916b6afa43c53b77",
+        "commit": "64754ef541c2959e452a954d1290eaa4a437ae5a",
         "licence": "Apache-2.0",
         "functions": [
           {
             "path": "Sources/Pulse/Providers/KiroUsageService.swift",
             "symbol": "fetch",
             "lines": "13-46",
-            "bodyHash": "sha256:5701b1b05f507f3050a30afdd73565d856e0f0ddd085efd7609e7dcacd47c6eb"
+            "bodyHash": "sha256:33df31d21b485c8acd2417c5f1b9b53ab0dba2aa4acba4c2d26eaaa19dbb3d78"
           }
         ]
       },
@@ -3231,14 +3268,14 @@
         {
           "app": "CodexBar",
           "repo": "steipete/CodexBar",
-          "commit": "a26ca57b518667a659d69524c473af2735069612",
+          "commit": "4fe80b9893462a85ea3a472f76afdcba2d913a27",
           "licence": "MIT",
           "functions": [
             {
               "path": "Sources/CodexBarCore/Providers/Grok/GrokProviderDescriptor.swift",
               "symbol": "resolveStrategies",
-              "lines": "123-143",
-              "bodyHash": "sha256:f7f9011c40211abbaf8bb17509436180d065eb2dc1f100041b18e03ae387c6e0"
+              "lines": "141-162",
+              "bodyHash": "sha256:cef82dcebe864543b25c03e9395ce808fdb6949425821946f1cc0445691b543d"
             }
           ]
         }
@@ -3278,21 +3315,21 @@
         "TestDeepSeekNativeCacheProjectsABalanceAccountWithoutWindows"
       ],
       "authority": {
-        "commit": "fd98328a9063b2be1f6e2446ebdde201915cda26",
+        "commit": "64754ef541c2959e452a954d1290eaa4a437ae5a",
         "licence": "Apache-2.0",
         "functions": [
           {
             "path": "Sources/Pulse/Providers/DeepSeekUsageService.swift",
             "symbol": "fetch",
-            "lines": "49-78",
-            "bodyHash": "sha256:6bdb8299ad83f5213d05ca0f1c162a9d2fbd510edb4d907c57ba68c3f8e00cc6"
+            "lines": "34-72",
+            "bodyHash": "sha256:c7a58469e64e2dad39650fb7ebae7ce61d4914db43119a47fff3feaebf73e4cd"
           }
         ]
       },
       "alsoCovered": [],
       "deviations": [
         {
-          "behaviour": "no web-console sign-in route: Pulse falls back to the console when no key is entered or the key route fails",
+          "behaviour": "key only: Pulse also offers explicit console sign-in and automatic console fallback for a missing key or selected failures",
           "reason": "key-only native balance reader; console sign-in is not ported",
           "decision": "D543"
         }

@@ -1,0 +1,36 @@
+{
+  "id": "2487-te-alerts",
+  "surfaces": [
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture2487Alerts",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "alerts-unread-silver-en-US.png",
+    "alerts-unread-silver-zh-CN.png",
+    "alerts-unread-black-en-US.png",
+    "alerts-unread-black-zh-CN.png",
+    "alerts-acknowledged-silver-en-US.png",
+    "alerts-acknowledged-silver-zh-CN.png",
+    "alerts-acknowledged-black-en-US.png",
+    "alerts-acknowledged-black-zh-CN.png",
+    "menu-unread-silver-en-US.png",
+    "menu-unread-silver-zh-CN.png",
+    "menu-unread-black-en-US.png",
+    "menu-unread-black-zh-CN.png",
+    "menu-acknowledged-silver-en-US.png",
+    "menu-acknowledged-silver-zh-CN.png",
+    "menu-acknowledged-black-en-US.png",
+    "menu-acknowledged-black-zh-CN.png"
+  ],
+  "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+}

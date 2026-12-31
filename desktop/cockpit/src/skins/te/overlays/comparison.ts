@@ -2,7 +2,7 @@
 import { comparableAcrossModels, displayEffort, shortModelName } from '../../../../shared/runtime/model-display.js';
 import { modelNameHTML, unlistedHTML, unlistedNameHTML } from '../label.js';
 import { teWhereWords } from '../../../strings/te/where.js';
-import { teCommonWords } from '../../../strings/te/common.js';
+import { teCommonWords, tePageNames } from '../../../strings/te/common.js';
 import { teModelWords } from '../../../strings/te/models.js';
 import { effortMark } from '../dot.js';
 import { bar } from '../page.js';
@@ -37,12 +37,13 @@ export function abilityChange(change: number | null | undefined) {
   return `${sign}${Math.abs(change)}%`;
 }
 
-export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '') {
+export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '', chartHint = '') {
   const showing = c.preview && !c.holdingDial;
   const unused = unusedEffort(key);
   const baseEffort = key.base ?? unused;
   const effort = showing ? c.preview : baseEffort;
-  const recommended = !!key.base && !key.current && key.base === key.model.recommended;
+  const current = !!key.base && key.current === key.base && key.ladder?.current === key.base;
+  const recommended = !current && !!key.base && key.base === key.model.recommended;
   const targets = key.ladder?.targets ?? [];
   const baseline = targets.find(target => target.effort === baseEffort);
   const target = targets.find(target => target.effort === effort);
@@ -57,14 +58,14 @@ export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '') {
   const star = '<i class="star">★</i>';
   const baseStar = key.base && key.base === key.model.recommended ? star : '';
   const badgeStar = !showing && (recommended || markCurrent) ? baseStar : '';
-  const badgeText = showing ? teCommonWords[c.appearance.locale].previewBadge : recommended || unused ? '' : words.current;
+  const badgeText = showing ? teCommonWords[c.appearance.locale].previewBadge : current ? words.current : '';
   const badge = effort ? `<span class="te-badge">${badgeText}${badgeStar}${html(effortMark(effort))}</span> ` : '';
   const note = showing ? words.compareOnly : hint;
   const base = html(effortMark(baseEffort));
   const provisional = key.model.efforts.some(level => level.effort === baseEffort && !comparableAcrossModels(level));
-  const marker = recommended ? words.recommendedMark : unused ? '' : words.nowMark;
+  const marker = recommended ? words.recommendedMark : current ? words.nowMark : '';
   const basis = baseEffort ? words.vs + (recommended ? '★' : '') + base + (provisional ? words.provisional : '') + ' · ' : '';
-  return `<h2 class="te-compare-head">${badge}${modelNameHTML(key.model.name, c.models?.map(entry => entry.model.name) ?? [], 'span', 'te-compare-name')}${note ? `<small>${html(note)}</small>` : ''}</h2>
+  return `<h2 class="te-compare-head">${badge}${modelNameHTML(key.model.name, c.models?.map(entry => entry.model.name) ?? [], 'span', 'te-compare-name')}${note ? `<small>${html(note)}</small>` : ''}${chartHint}</h2>
       <div class="te-comparison">${measures.map(([label, result, cells, baseCells], index) => {
       const needle = baseCells > 0 ? baseCells - 1 : undefined;
       return `<div><span>${label}</span><strong data-role="comparison-value">${result}</strong>
@@ -111,7 +112,10 @@ export function compareModels(c: TE, selected: ModelKey, other: ModelKey, read =
 
 export function moreModelsHTML(c: TE) {
   const marker = teWhereWords[c.appearance.locale].unlistedModel;
-  return `<h2>${c.text('moreModels')}</h2>${c.models.slice(3).map((entry, index) =>
+  // The chart's overflow can include a name on one of the first three keys.
+  const choices = c.more === 'chart' ? c.models : c.models.slice(3);
+  const heading = c.more === 'chart' ? tePageNames[c.appearance.locale][3] : c.text('moreModels');
+  return `<h2>${heading}</h2>${choices.map((entry, index) =>
       `<button type="button" data-act="extra:${index}">${entry.unlisted ? unlistedNameHTML(entry.model.name, marker) + unlistedHTML(marker) :
         modelNameHTML(entry.model.name, c.models.map(key => key.model.name))}</button>`).join('')}`;
 }

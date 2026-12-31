@@ -10,6 +10,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/lineup"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -71,6 +72,16 @@ func Gain(from, to *Effort) *float64 {
 type HarnessEvidence struct {
 	RequiredEndpoints map[string]string `json:"requiredEndpoints"`
 }
+
+// EarlierScore is a model's last published score on a former benchmark version. It is not a current
+// score: nothing ranks, stars, defaults, compares or advises on it.
+type EarlierScore struct {
+	Version string  `json:"version"`
+	AsOf    string  `json:"asOf"`
+	Ability float64 `json:"ability"`
+	Effort  *string `json:"effort"` // native effort key; nil when the publication does not know it
+}
+
 type Model struct {
 	ID              string              `json:"id"`
 	Name            string              `json:"name"`
@@ -80,6 +91,11 @@ type Model struct {
 	HarnessIDs      map[string][]string `json:"harnessIds,omitempty"`
 	HarnessEvidence *HarnessEvidence    `json:"harnessEvidence"`
 	Efforts         []Effort            `json:"efforts"`
+	EarlierScore    *EarlierScore       `json:"-"` // client.data.earlierScores keyed by model ID
+	// The published selection results of the model's line, read by readLineage; empty or nil when not published.
+	LineageID       string `json:"-"`
+	LineageStatus   string `json:"-"` // current, older, preview or retired
+	DefaultSelected *bool  `json:"-"`
 	// Price and Evaluation are read by price.go (client-v1.6), never by the struct decoder.
 	Price            *Price            `json:"-"`
 	PricesByProvider map[string]*Price `json:"-"`
@@ -343,6 +359,8 @@ func parseData(plain json.RawMessage) (*Digest, error) {
 	if err := json.Unmarshal(data, &d.publication); err != nil {
 		return nil, err
 	}
+	d.readEarlierScores(seen)
+	readLineage(&d, data)
 	d.Source = ComponentClient
 	return &d, nil
 }
@@ -401,6 +419,31 @@ func sanitizeOptional(data json.RawMessage) json.RawMessage {
 		return data
 	}
 	return b
+}
+
+// readLineage reads the optional per-model selection results. A value that is null or of the wrong shape stays
+// unknown: it is never guessed, and the publication survives. The published models themselves are left as they are.
+func readLineage(d *Digest, data json.RawMessage) {
+	var raw struct {
+		Models []map[string]json.RawMessage `json:"models"`
+	}
+	if json.Unmarshal(data, &raw) != nil || len(raw.Models) != len(d.Models) {
+		return
+	}
+	for i, fields := range raw.Models {
+		m := &d.Models[i]
+		var id, status string
+		if json.Unmarshal(fields["lineageId"], &id) == nil {
+			m.LineageID = id
+		}
+		if json.Unmarshal(fields["lineageStatus"], &status) == nil && slices.Contains([]string{"current", "older", "preview", "retired"}, status) {
+			m.LineageStatus = status
+		}
+		var selected *bool
+		if json.Unmarshal(fields["defaultSelected"], &selected) == nil {
+			m.DefaultSelected = selected
+		}
+	}
 }
 
 // markChained flags every effort of a client-v1.7 or later projection so Gain reads the chain (an absent or

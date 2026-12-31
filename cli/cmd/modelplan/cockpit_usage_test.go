@@ -682,7 +682,7 @@ func TestCockpitUnlistedModelNamesStayInAdmittedSessions(t *testing.T) {
 		got.UnboundModels[0].ModelDisplay == nil || *got.UnboundModels[0].ModelDisplay != names[2] {
 		t.Fatalf("unbound observations: %+v", got.UnboundModels)
 	}
-	recent := cockpitRecentSessions(view.Ledger.Sessions, allowed, map[string]string{"codex": "codex", "claude-code": "claude-code"},
+	recent := cockpitWindowSessions(view.Ledger.Sessions, allowed, map[string]string{"codex": "codex", "claude-code": "claude-code"},
 		map[string]*wire.CockpitSubscriptionDetails{ref: {}}, false, nil, now)
 	if len(recent) != 3 || recent[0].ModelDisplay == nil || *recent[0].ModelDisplay != names[0] ||
 		recent[1].ModelDisplay != nil || recent[2].ModelDisplay == nil || *recent[2].ModelDisplay != names[2] {
@@ -749,12 +749,12 @@ func TestCockpitProjectStateByKind(t *testing.T) {
 	}
 }
 
-func TestEnrichRecentSessionsAddsTotalsAndNeverZero(t *testing.T) {
+func TestApplyRecentSessionTotalsAddsTotalsAndNeverZero(t *testing.T) {
 	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
 	v := usageFixture(now)
 	v.Ledger.Sessions[0].Days = append(v.Ledger.Sessions[0].Days, speed.SessionDay{Day: "2026-11-20", Model: "m", ObservedOutputTokens: 5}) // before token kinds
 	out := []wire.CockpitRecentSession{{SessionRef: "1111111111111111"}, {SessionRef: "2222222222222222"}, {SessionRef: "9999999999999999"}}
-	enrichRecentSessions(out, v, nil)
+	applyRecentSessionTotals(out, v.SessionTotals(nil))
 	if out[0].TotalTokens != nil || out[1].TotalTokens == nil || *out[1].TotalTokens != 1500 || out[2].TotalTokens != nil || out[1].CostUsd != nil {
 		t.Fatalf("%+v", out)
 	}
@@ -1088,6 +1088,45 @@ func TestCockpitUsageStaysWithinItsMessageBudget(t *testing.T) {
 		if scope.Models == nil || len(*scope.Models) != 1 || (*scope.Models)[0].Model != "public-model" ||
 			(*scope.Models)[0].Effort == nil || *(*scope.Models)[0].Effort != "high" {
 			t.Fatalf("the leading observed model was lost under the wire budget: %+v", scope.Models)
+		}
+	}
+}
+
+func TestCockpitUsageSignedOutSessionMatchesUnconfirmedBinding(t *testing.T) {
+	const current = "bbbbbbbbbbbbbbbb"
+	view := usageFixture(time.Date(2026, 12, 17, 12, 0, 0, 0, time.Local))
+	old, active := &view.Ledger.Sessions[0], &view.Ledger.Sessions[1]
+	old.SubscriptionRef = "aaaaaaaaaaaaaaaa"
+	active.SubscriptionRef = current
+	groups := map[string][]wire.CockpitAccount{current: nil}
+	usage := cockpitUsage(view, map[string]bool{"codex": true}, groups, true, nil, nil)
+	for _, w := range []wire.CockpitUsageWindow{usage.Today, usage.Recent7d, usage.Recent30d} {
+		if len(w.Sessions) != 2 || w.OtherSessions.Count != 0 {
+			t.Fatalf("expected both sessions without a cut: %+v", w)
+		}
+		unconfirmed := 0
+		for _, binding := range *w.Bindings {
+			if binding.SubscriptionRef == nil {
+				unconfirmed += binding.Sessions
+			}
+		}
+		if unconfirmed != 1 {
+			t.Fatalf("unconfirmed count: %d", unconfirmed)
+		}
+		byRef := map[string]wire.CockpitUsageSession{}
+		for _, session := range w.Sessions {
+			byRef[session.SessionRef] = session
+		}
+		if session, ok := byRef[old.Ref]; !ok || session.SubscriptionRef != nil {
+			t.Fatalf("expected the old session without an account: %+v", session)
+		}
+		if ref := byRef[active.Ref].SubscriptionRef; ref == nil || *ref != current {
+			t.Fatal("current session lost its account")
+		}
+		for _, project := range w.Projects {
+			if slices.Contains(project.SubscriptionRefs, old.SubscriptionRef) {
+				t.Fatal("project still refers to the signed-out account")
+			}
 		}
 	}
 }

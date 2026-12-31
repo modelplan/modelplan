@@ -22,6 +22,7 @@ type Publication struct {
 type publicationFields struct {
 	SelectionRevision json.RawMessage `json:"selectionRevision,omitempty"`
 	Models            json.RawMessage `json:"models"`
+	EarlierScores     json.RawMessage `json:"earlierScores,omitempty"`
 	Lineups           json.RawMessage `json:"lineups"`
 	SpeedTiers        json.RawMessage `json:"speedTiers"`
 	Resets            json.RawMessage `json:"resets"`

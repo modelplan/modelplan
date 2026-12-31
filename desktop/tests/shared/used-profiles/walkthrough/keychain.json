@@ -1,5 +1,5 @@
 {
-  "about": "The synthetic profile's invented readings plus one reader that needs Keychain access (#2587): a Claude Code settings file and no credential file. The walk presses Later on its first-run row. No account, credential or owner data.",
+  "about": "The synthetic profile's invented readings plus one reader that needs Keychain access (#2587): a Claude Code settings file and no credential file. Its first-run row waits and the walk allows nothing there. No account, credential or owner data.",
   "files": {
     "home/.config/modelplan/local.json": {
       "schemaVersion": 1,
@@ -76,6 +76,18 @@
           "resetsAt": "{{time:+240000s}}",
           "resetMode": "rolling",
           "limit": "main"
+        },
+        {
+          "kind": "weekly",
+          "windowMinutes": 10080,
+          "usedPercent": 80,
+          "observedAt": "{{time:-20s}}",
+          "resetsAt": "{{time:+240000s}}",
+          "resetMode": "rolling",
+          "limit": "GPT-5.3-Codex-Spark",
+          "modelIds": [
+            "gpt-5.3-codex-spark"
+          ]
         }
       ]
     },
@@ -88,10 +100,9 @@
       "skipFreshProfile": true,
       "only": [
         "first-run-window",
-        "keychain-later",
+        "keychain-waits",
         "first-run-done",
         "widget-found",
-        "tour-invite-skipped",
         "widget-rest",
         "tile-card-map"
       ],

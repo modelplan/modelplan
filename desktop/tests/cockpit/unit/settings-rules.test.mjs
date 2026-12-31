@@ -3,6 +3,7 @@
 // test reads the rule from the Swift source and runs its conditions against the states; rendering and clicks stay in
 // the native tests.
 import assert from 'node:assert/strict';
+import { causeWords } from '../quota-display-fixture.mjs';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
@@ -55,8 +56,8 @@ test('the login item says why it cannot be switched (#3387)', () => {
   assert.deepEqual(said('login'), [unavailable[1], unavailable[0]]);
   assert.deepEqual(said('notificationConsent'),
     ['Not available in this copy. Use Notifications in System Settings', '此副本不支持，请用系统设置里的通知']);
-  // The first-run journey, which only a Mac runs, expects the same English words.
-  const journey = native('ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/NormalEntryFirstRunWindowJourneyTests.swift');
+  // The Settings journey, which only a Mac runs, expects the same English words.
+  const journey = native('ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/NormalEntrySettingsJourneyTests.swift');
   for (const key of ['login', 'notificationConsent']) {
     assert.equal(found(journey, new RegExp(`\\.${key}: "([^"]+)",`)), said(key)[0], `${key} in the journey`);
   }
@@ -100,15 +101,24 @@ test('a path with nothing to select has no status line unless a choice is saved 
   assert.equal(drawn(false, 'unset'), true);
 });
 
-test('a disabled window link is dimmed once: only where it paints its own ink (#3404)', () => {
+test('AppKit dims the disabled licences link once (#3404)', () => {
   const swift = native('ModelPlanTEShell/Sources/ModelPlanTEShell/TEWindowText.swift');
   const link = swift.slice(swift.indexOf('final class TEWindowLink'));
-  const rule = found(link, /didSet \{ alphaValue = (.+); needsDisplay = true \}/).replace('P.disabledControlOpacity', 'dimmed');
-  const alpha = (isEnabled, drawn) => run(rule, { isEnabled, drawn, dimmed: 'dimmed' });
-  assert.equal(alpha(false, true), 'dimmed');
-  assert.equal(alpha(false, false), 1, "AppKit's link takes the system's disabled colour");
-  assert.equal(alpha(true, true), 1);
-  assert.equal(alpha(true, false), 1);
+  assert.match(link, /final class TEWindowLink: NSButton/);
+  assert.match(link, /setAccessibilityRole\(\.link\)/);
+  assert.doesNotMatch(link, /alphaValue|disabledControlOpacity|override (?:func draw|var isEnabled)/);
+  const page = native('ModelPlanTEShell/Sources/ModelPlanTEShell/TESettingsPage.swift');
+  assert.match(page, /if control is TEWindowReadout \{ control\.alphaValue =/);
+  assert.equal(page.match(/alphaValue/g).length, 1, 'only readouts get a separate opacity');
+
+  const about = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEAboutSection.swift');
+  const button = found(about, /notices\.isEnabled = (.+)/);
+  const row = found(about, /id: "licenses".*controls: \[notices\], enabled: (.+)\)\)/);
+  for (const isEmpty of [true, false]) {
+    const names = { c: { licenseNotices: { isEmpty } } };
+    assert.equal(run(button, names), !isEmpty);
+    assert.equal(run(row, names), !isEmpty);
+  }
 });
 
 test("an API account's key field is its one Add key, and is not optional (#3404)", () => {
@@ -116,13 +126,17 @@ test("an API account's key field is its one Add key, and is not optional (#3404)
   assert.equal(api, 'deepseek');
   const rule = found(settings('ReaderKeyEntryView.swift'), /title\.stringValue = ([\s\S]*?)\n {8}field\.placeholderString/)
     .replace(/SettingsWords\.text\(("[^"]*", "[^"]*"), language\)/g, '[$1]')
-    .replace('entry.provider.title.value(language)', 'providerName').replace('entry.provider.isAPIAccount', 'isAPIAccount');
-  const title = (provider, saved = false, inline = true) =>
-    run(rule, { providerName: provider, saved, inline, isAPIAccount: provider === api });
+    .replace('entry.provider.title.value(language)', 'providerName').replace('entry.provider.isAPIAccount', 'isAPIAccount')
+    .replace('ReaderKeyStatus.unconfirmedReason.value(language)', `[${found(settings('ReaderKey.swift'), /static let unconfirmedReason = SettingsText\(("[^"]*", "[^"]*")\)/)}]`);
+  const title = (provider, saved = false, inline = true, unconfirmed = false) =>
+    run(rule, { providerName: provider, saved, inline, unconfirmed, isAPIAccount: provider === api });
   assert.deepEqual(title('deepseek'), ['Add a key', '添加密钥']);
   assert.deepEqual(title('zai'), ['Add a key (optional)', '添加密钥（可选）']);
   assert.deepEqual(title('deepseek', true), ['A key is saved', '已保存密钥']);
   assert.equal(title('deepseek', false, false), 'deepseek');
+  // #4292: two keys wait, so the heading claims no saved key; the row and the Deck say the same words.
+  const reason = causeWords('zai', 'key_save_unconfirmed').text;
+  assert.deepEqual(title('zai', true, true, true), [reason.en, reason.zh]);
 
   const rows = settings('SubscriptionRowsView.swift');
   const stands = found(rows, /func keyFieldStandsIn\(for row: SubscriptionRow, entry: NSView\?\) -> Bool \{\n {8}(.+)\n/)
@@ -151,5 +165,28 @@ test('a row whose key was removed stays in view, and the list it moves to opens 
   assert.match(settings('ReaderKey.swift'), /if reply\.outcome == \.removed \{ typed = ""; onRemoved\?\(\) \}/);
   const view = settings('SettingsScopeConsentView.swift');
   assert.match(view, /self\?\.keyEntryOpen\.insert\(provider\.rawValue\); self\?\.removedKeyTools\.insert\(provider\.rawValue\)/);
-  assert.match(view, /if !moved\.isEmpty \{ notInstalledExpanded = true; removedKeyTools\.subtract\(moved\) \}/);
+  assert.match(view, /if !moved\.isEmpty \{ availableExpanded = true; notInstalledExpanded = true; removedKeyTools\.subtract\(moved\) \}/);
+});
+
+test('a removed key has a result on its row even when the field goes away (#3975)', () => {
+  const view = settings('SettingsScopeConsentView.swift');
+  const row = found(view, /(private func rowKeyEntry\([\s\S]*?\n    })/);
+  const rule = found(row, /guard (row\.section != \.notInstalled \|\| provider\.isAPIAccount) else/);
+  const missing = found(row, /guard row\.section != \.notInstalled[^\n]*\n\s*return (.+)/);
+  const entry = settings('ReaderKeyEntryView.swift');
+  assert.match(entry, /addArrangedSubview\(help\)\n\s*addArrangedSubview\(result\)/);
+  assert.doesNotMatch(entry, /removeArrangedSubview\(result\)|resultForRow/);
+  assert.match(row, /return \(entry, nil\)/);
+  const note = found(entry, /(func removalNote\([\s\S]*?\n    })/);
+  assert.match(note, /inlineEntries\[provider\]\?\.entry\.message, message == ReaderKeyOutcome\.removed\.message else \{ return nil \}/);
+  assert.match(note, /let label = SettingsHostedLabel\(wrappingLabelWithString: message\.value\(language\)\)/);
+  assert.match(note, /label\.setAccessibilityIdentifier\("readerkey\." \+ provider\.rawValue \+ "\.result"\)/);
+  assert.match(note, /look\?\.dress\(label, \.note\)\n\s*return label/);
+  assert.match(settings('SubscriptionRowsView.swift'), /if let removalNote \{\s*below\.addArrangedSubview\(removalNote\)/);
+  assert.match(settings('SubscriptionRowsView+Hosted.swift'), /if let removalNote \{ views\.append\(removalNote\) \}/);
+  for (const tool of ['zai', 'opencodego', 'deepseek']) {
+    const provider = { isAPIAccount: tool === 'deepseek' };
+    const field = run(rule.replace('!= .notInstalled', "!== 'notInstalled'"), { row: { section: 'notInstalled' }, provider });
+    if (!field) assert.equal(missing, '(nil, keySection?.removalNote(for: provider))', tool);
+  }
 });

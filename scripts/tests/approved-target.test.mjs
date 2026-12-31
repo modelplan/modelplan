@@ -11,8 +11,14 @@ import test, { after, before } from "node:test";
 import { hasDoneWhen, isExempt, isProduct, isTarget, onlyMarksRemoved, ownIssues } from "../approved-target.mjs";
 import { designTouch, needsCompile, parseDesignConf } from "../merge-gates/rules.mjs";
 import { decide } from "../mac-compile/pr.mjs";
+import { readCaptures } from "../design-captures-plan.mjs";
 import { summary } from "../data-sync.mjs";
 import { REVERT_BRANCH, renderIncident } from "../train/red.mjs";
+import { render as ownerReport, tellReports } from "../train/owner-evidence.mjs";
+import { renderBody as hostedReport } from "../merge-gates/post-merge.mjs";
+import { hostedIssue } from "../rerun-once.mjs";
+import { alertIssue, alertText } from "../ci-pool/deferrals.mjs";
+import { followupIssue } from "../pr-review/codex-loop.mjs";
 import { revertBody } from "../train/revert.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 
@@ -47,7 +53,9 @@ const TABLE = "desktop/tests/shared/states/quota.json";
 const PICTURE = "desktop/official-visuals/cockpit-baselines/behaviour/quota.png";
 const ADR = "docs/adr/0001-engine.md";
 const DESIGN = "docs/design-reference.md";
-const TARGETS = [TABLE, PICTURE, ADR, DESIGN];
+const REGISTRY = "cli/internal/quota/routes.registry.json";
+const DECISIONS = "scripts/required-route-decisions.json";
+const TARGETS = [TABLE, PICTURE, ADR, DESIGN, DECISIONS];
 const PRODUCT = ["cli/internal/quota/a.go", "desktop/cockpit/src/quota.ts", "clients/swift/Wire/Sources/A.swift"];
 
 // ---- a local GitHub ----
@@ -66,6 +74,12 @@ createServer((req, res) => {
     for (const [, kind, n] of query.matchAll(/\\b([pi])(\\d+):/g)) {
       const node = (kind === "p" ? world.pulls : world.issues)[n];
       repository[kind + n] = node ?? null;
+      // As GitHub: a reason is given only when asked, and a duplicate reads as not planned unless asked for by name.
+      const asked = /stateReason(\\(enableDuplicate:true\\))?/.exec(query);
+      for (const blocker of node?.blockedBy?.nodes ?? []) {
+        if (!asked) delete blocker.stateReason;
+        else if (!asked[1] && blocker.stateReason === "DUPLICATE") blocker.stateReason = "NOT_PLANNED";
+      }
       if (!node) errors.push({ type: "NOT_FOUND", path: ["repository", kind + n] });
     }
     if (status === "cut") return req.socket.destroy();
@@ -118,6 +132,8 @@ function fixture(t, { files = {}, rule = RULE } = {}) {
     ...(rule === null ? {} : { "scripts/approved-target.mjs": rule }),
     ...Object.fromEntries([...TARGETS, ...PRODUCT].map((path) => [path, `base of ${path}\n`])),
     [TABLE]: table(ROWS),
+    [REGISTRY]: '{"routes":[]}',
+    [DECISIONS]: read(DECISIONS),
     ...files,
   };
   put(Object.fromEntries(Object.entries(base).filter(([, content]) => content !== null)));
@@ -300,6 +316,17 @@ test("#3052: renames and deletions of targets count, from either side", (t) => {
   f.fails("renamed table without its mark", { "desktop/tests/shared/states/q.json": table(without(ROWS, "calm")), [TABLE]: null, ...code() });
 });
 
+test("#4504: a newly null mark needs one repair line, even in a target-only change", (t) => {
+  const rows = edit(ROWS, "old", { code_differs: null });
+  const f = fixture(t, { files: { [TABLE]: table(rows) } });
+  const changed = { [TABLE]: table(edit(rows, "calm", { code_differs: null })) };
+  for (const diff of [changed, { ...changed, ...code() }]) {
+    const log = f.fails("null mark", diff);
+    assert.equal(log.match(/code_differs is null\. Remove the key\./g)?.length, 1);
+  }
+  f.passes("old null retained", { [TABLE]: table(without(rows, "calm")), ...code() });
+});
+
 test("#3052: target files alone pass, however they change", (t) => {
   const f = fixture(t);
   f.passes("every target changed", { [TABLE]: table(edit(ROWS, "old", { en: "13m ago" })), [PICTURE]: "new picture\n", [ADR]: "new\n", [DESIGN]: "new\n" });
@@ -311,7 +338,7 @@ test("#3052: target files alone pass, however they change", (t) => {
     "desktop/tests/shared/states/quota-view.mjs": "view\n",
     "desktop/tests/cockpit/browser/quota-states.spec.mjs": "spec\n",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/WidgetStateTableTests.swift": "test\n",
-    "desktop/native/tools/ci/design-capture-registry.json": "{}\n",
+    "desktop/native/tools/ci/design-captures.d/example.json": "{}\n",
     "desktop/official-visuals/cockpit-baselines/README.md": "pictures\n",
     "desktop/cockpit/README.md": "cockpit\n",
     "source-policy.json": "{}\n",
@@ -482,6 +509,27 @@ test("#3052: an issue without an open milestone, or in Later, is red; in an open
   green("open", world({ issues: [issue(5, { milestone: { title: "Later fixes", state: "OPEN" } })] }));
 });
 
+const laterIncident = {
+  ...issue(5, { milestone: { title: "Later", state: "OPEN" } }),
+  author: { __typename: "Bot", login: "github-actions" },
+  labels: { nodes: [{ name: "train-red" }] },
+};
+
+test("#4095: a workflow train-red incident in Later is green", (t) => {
+  onPull(t).green("incident", world({ issues: [laterIncident] }));
+  assert.match(requests()[0].query, /labels\(first:\d+\)\{nodes\{name\}\}/);
+});
+
+test("#4095: an ordinary issue in Later is red even from the workflow", (t) => {
+  const ordinary = { ...laterIncident, labels: { nodes: [] } };
+  onPull(t).red("no incident label", world({ issues: [ordinary] }), /Issue #5 sits in "Later"/);
+});
+
+test("#4095: train-red in Later is red for another author", (t) => {
+  const other = { ...laterIncident, author: { __typename: "User", login: "someone" } };
+  onPull(t).red("another author", world({ issues: [other] }), /Issue #5 sits in "Later"/);
+});
+
 test("#3052: no done-when is red, text on the line or below it is green", (t) => {
   const { green, red } = onPull(t);
   red("none", world({ issues: [issue(5, { body: "Text." })] }), /Issue #5 has no done-when\. Add a "## Done when" section/);
@@ -499,6 +547,26 @@ test("#3052: a reopened blocker is red on the unchanged head, a closed one is gr
   red("one GitHub counts but does not show", world({ issues: [issue(5, { hidden: 1 })] }), /open blocker \(1 that cannot be named here\)/);
   const log = red("one of another repository", world({ issues: [issue(5, { blockers: [{ number: 6, state: "OPEN", repository: { nameWithOwner: "o/private" } }] })] }), /1 that cannot be named here/);
   assert.doesNotMatch(log, /private/);
+});
+
+const closed = (number, stateReason, more = {}) => ({ number, state: "CLOSED", stateReason, ...more });
+
+test("#4251: a blocker closed as not planned is red and names it", (t) => {
+  const { green, red } = onPull(t);
+  const blocked = (blockers, hidden) => world({ issues: [issue(5, { blockers, hidden })] });
+  red("not planned", blocked([closed(6, "NOT_PLANNED")]),
+    /Pull request #7: Issue #5 has a blocker closed as not planned \(#6\), so that work was not done\. Remove the "blocked by" link if it no longer holds/);
+  for (const [why, blocker] of [["completed", closed(6, "COMPLETED")], ["duplicate", closed(6, "DUPLICATE")], ["closed before reasons", closed(6, null)]]) {
+    green(why, blocked([blocker]));
+  }
+  red("reopened", blocked([{ number: 6, state: "OPEN", stateReason: "REOPENED" }]), /Issue #5 has an open blocker \(#6\)/);
+  const other = red("of another repository", blocked([closed(6, "NOT_PLANNED", { repository: { nameWithOwner: "o/private" } })]),
+    /closed as not planned \(1 that cannot be named here\)/);
+  assert.doesNotMatch(other, /private/);
+  // Each kind is told on its own, and neither hides or counts for the other.
+  const both = red("beside an open one that cannot be shown", blocked([closed(6, "NOT_PLANNED"), closed(8, "COMPLETED")], 1),
+    /Issue #5 has an open blocker \(1 that cannot be named here\)/);
+  assert.match(both, /closed as not planned \(#6\)/);
 });
 
 test("#3052: a GitHub that stays unreadable is red on a pull request and says so", (t) => {
@@ -574,6 +642,43 @@ test("#3052: ISSUE_CHECK=off also covers a rule that does not load", (t) => {
 // The bodies as their generators write them.
 const PIN = /gh pr create --head "\$b" .* --body "([^"]+)"/.exec(read(".github/workflows/codexbar-pin.yml"))?.[1].replaceAll("$V", "0.40.0");
 const SHA = "a".repeat(40);
+
+test("#3981: every automated issue passes the PR gate's Done when check", async (t) => {
+  const run = { id: 1, path: ".github/workflows/train.yml", head_sha: SHA, head_branch: "main", event: "push", status: "completed" };
+  const latest = { sha: SHA, run: 1, keys: ["gui"] };
+  const deferred = [{ pr: 2, sha: SHA, run: 1 }];
+  const bodies = {
+    "red main": renderIncident({ green: SHA, red: SHA, latest: SHA, run: 1, attempt: 1, failed: [{ key: "gui", cls: "product" }] }, REPO),
+    "owner evidence": ownerReport({ latest, since: 0, candidates: [] }, REPO),
+    "hosted legs": hostedReport([{ sha: SHA, workflow: "ci", job: "mac", conclusion: "failure", run_id: 1 }], REPO),
+    "hosted retry": hostedIssue({ ...run, run_attempt: 2 }, "retry limit").body,
+    "nightly GUI": alertIssue(deferred, alertText(deferred), 1).body,
+    "review follow-up": followupIssue(REPO, 2, { claim: "Missing check", path: "file.js", commentId: 3, sev: "P2" }).body,
+  };
+  const gh = {
+    all: async () => [],
+    post: async (path, issue) => { if (path === "/issues") bodies.performance = issue.body; },
+  };
+  const judge = async () => ({ train: { reports: [{ key: "perf", conclusion: "failure", runner: "mac", attempt: 1 }] } });
+  await tellReports({ gh, order: [SHA], trains: [run], judge, repo: REPO });
+  assert.ok(bodies.performance);
+
+  const { doc, error } = parseWorkflowYaml(read(".github/workflows/route-selectors-weekly.yml"));
+  assert.ok(doc, error);
+  const step = doc.jobs.compare.steps.find((s) => s.run?.includes("gh issue create"));
+  const dir = mkdtempSync(join(tmpdir(), "weekly-issue-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "report.txt"), "Selector changed");
+  const mock = 'gh() { if [[ "$2" == create ]]; then cat "$RUNNER_TEMP/body.md"; fi; }';
+  bodies.weekly = execFileSync("bash", ["-c", mock + "\n" + step.run], {
+    env: { PATH: process.env.PATH, RUNNER_TEMP: dir, CODE: "10", RUN_URL: "https://example.org/run" }, encoding: "utf8",
+  });
+
+  const rejected = Object.keys(bodies).filter((name) => !hasDoneWhen(bodies[name]));
+  assert.deepEqual(rejected, []);
+  assert.match(bodies["red main"], /## Done when\n+The repair is on main and the next train is green in the failed leg\./);
+});
+
 const GENERATED = [
   { ref: "data/sync-0.27.24-51789194923", bot: true, body: summary({ version: "0.27.24", previous: "0.27.10", changes: [{ name: "a.json", what: "2 values changed" }] }) },
   { ref: "deps/codexbar-v0.40.0", bot: true, body: PIN },
@@ -627,8 +732,12 @@ test("#3781: the author token's recorded train revert passes at its exact head o
     const accepted = f.step(event);
     assert.equal(accepted.status, 0, accepted.log);
     assert.match(accepted.log, /not asked, opened by a workflow of this repository/);
+    const off = f.step(event, { ISSUE_CHECK: "off" });
+    assert.equal(off.status, 0, off.log);
+    assert.match(off.log, /Approved target of #7: not asked, opened by a workflow of this repository/);
     serve(world({ pulls: [{ ...pr, headRefOid: SHA }], issues: [incident()] }));
     assert.equal(f.step(event).status, 1, "a later push requires the ordinary checks");
+    assert.match(f.step(event, { ISSUE_CHECK: "off" }).log, /changes the approved target/);
     for (const invalid of [incident({ revertPr: 8 }), incident({ revertHead: SHA }), incident({ revertHead: null }),
       { ...incident(), author: pr.author }]) {
       serve(world({ pulls: [pr], issues: [invalid] }));
@@ -649,6 +758,10 @@ test("#3645: a person on a train revert branch still needs both checks", (t) => 
   assert.equal(result.status, 1, result.log);
   assert.match(result.log, /names no issue/);
   assert.match(result.log, /changes the approved target/);
+  const off = f.step(pullEvent("Refs #5", from), { ISSUE_CHECK: "off" });
+  assert.equal(off.status, 1, off.log);
+  assert.match(off.log, /changes the approved target/);
+  assert.doesNotMatch(off.log, /names no issue/);
 });
 
 test("#3052: the workflows still open their pull requests from the exempt branches", () => {
@@ -674,6 +787,150 @@ test("#3052: both questions are answered in one run", (t) => {
   assert.equal(log.match(/::error/g).length, 3, log);
 });
 
+// #4329: the shipped step reads the base's rule, the two registries and the current body.
+const required = {
+  id: "reader.login", candidate: { required: true },
+  journey: { cases: [
+    { fixture: "file", remaining: { session: 75, weekly: 60 }, steps: [{ answer: "first" }, { answer: "again", state: "current" }] },
+    { fixture: "store", steps: [{ answer: "first" }] },
+  ] },
+};
+const registry = (...routes) => ({ [REGISTRY]: JSON.stringify({ routes }) });
+const proof = (route) => route && { required: route.candidate.required, cases: route.journey.cases };
+const decision = (after) => ({ id: required.id, before: proof(required), after: proof(after) });
+const citation = "Closes #5\nRoute decision: #42";
+const enforcing = (records = {}) => ({ [DECISIONS]: JSON.stringify({ enforce: true, ...records }) });
+
+test("#4329: the same head stays eligible while main introduces the evidence format", (t) => {
+  const [file, store] = required.journey.cases;
+  const changed = { ...required, journey: { cases: [{ ...file, remaining: { session: 74, weekly: 60 } }, store] } };
+  const records = { "#42": decision(changed) };
+  const f = fixture(t, { files: { ...registry(required), [DECISIONS]: JSON.stringify({ enforce: false, ...records }) } });
+  const main = f.git("rev-parse", "main");
+  f.git("update-ref", "refs/remotes/origin/main", main);
+  f.merge(registry(changed));
+  const headRefOid = f.git("rev-parse", "HEAD^2");
+  const replay = (body, event) => {
+    serve(world({ pulls: [{ ...pull(7, body), headRefOid }] }));
+    return f.step(event);
+  };
+  const group = { merge_group: { base_sha: main } };
+  for (const event of [pullEvent(), group]) {
+    const old = replay("Closes #5", event);
+    assert.equal(old.status, 0, old.log);
+    assert.match(old.log, /::warning .*reader\.login.*expected value/);
+    const ready = replay(citation, event);
+    assert.equal(ready.status, 0, ready.log);
+    assert.doesNotMatch(ready.log, /::warning .*reader\.login/);
+  }
+  const active = f.merge(enforcing(records));
+  f.git("update-ref", "refs/remotes/origin/main", active);
+  f.git("checkout", "-q", "-B", "queue", active);
+  f.git("merge", "-q", "--no-ff", "-m", "Merge pull request #7 from modelplan/claude/work", headRefOid);
+  for (const event of [pullEvent(), { merge_group: { base_sha: active } }]) {
+    assert.equal(replay("Closes #5", event).status, 1);
+    assert.equal(replay(citation, event).status, 0);
+  }
+});
+
+test("#4329: every loss needs the matching decision on main and a visible citation", (t) => {
+  const [file, store] = required.journey.cases;
+  const cases = (...cases) => ({ ...required, journey: { cases } });
+  const losses = [
+    [null, /removed or renamed/],
+    [{ ...required, id: "reader.other" }, /removed or renamed/],
+    [{ ...required, candidate: { required: false, reason: "optional" } }, /candidate.required/],
+    [cases(file), /case store missing/],
+    [cases({ ...file, steps: file.steps.slice(1) }, store), /case file lost a step/],
+    [cases({ ...file, steps: [{ ...file.steps[0], fallback: true }, file.steps[1]] }, store), /case file lost a step/],
+    [cases({ ...file, remaining: { session: 75 } }, store), /case file lost or changed an expected value/],
+    [cases({ ...file, steps: [file.steps[0], { answer: "again" }] }, store), /case file lost a step/],
+    [cases({ ...file, remaining: { session: 75, weekly: 61 } }, store), /case file lost or changed an expected value/],
+  ];
+  // A rename removes the old ID and adds a new one. Only the removal needs approval.
+  const records = Object.fromEntries(losses.map(([route], i) => [`#${42 + i}`, decision(route?.id === required.id ? route : null)]));
+  const f = fixture(t, { files: { ...registry(required), ...enforcing(records) } });
+  for (const [i, [route, message]] of losses.entries()) {
+    f.merge(route ? registry(route) : registry());
+    const check = (body) => {
+      serve(world({ pulls: [{ ...pull(7, body), headRefOid: f.git("rev-parse", "HEAD^2") }] }));
+      return f.step(pullEvent(citation));
+    };
+    const rejected = check("Closes #5");
+    assert.equal(rejected.status, 1, rejected.log);
+    assert.match(rejected.log, /reader\.login/);
+    assert.match(rejected.log, message);
+    const accepted = check(`Closes #5\nRoute decision: #${42 + i}`);
+    assert.equal(accepted.status, 0, accepted.log);
+  }
+  const headRefOid = f.git("rev-parse", "HEAD^2");
+  for (const body of [citation, "Closes #5\n<!-- Route decision: #50 -->", "Closes #5\nRoute decision: #500"]) {
+    serve(world({ pulls: [{ ...pull(7, body), headRefOid }] }));
+    assert.equal(f.step(pullEvent()).status, 1, body);
+  }
+  serve(world({ pulls: [{ ...pull(7, "Closes #5\nRoute decision: #50"), headRefOid: SHA }] }));
+  assert.equal(f.step(pullEvent()).status, 1, "a citation on a different head cannot authorise the change");
+});
+
+test("#4329: explicit false and omitted fallback both expect no fallback", (t) => {
+  const [file, store] = required.journey.cases;
+  const explicit = { ...required, journey: { cases: [
+    { ...file, steps: [{ ...file.steps[0], fallback: false }, file.steps[1]] }, store,
+  ] } };
+  for (const [before, after] of [[required, explicit], [explicit, required]]) {
+    const f = fixture(t, { files: { ...registry(before), ...enforcing() } });
+    f.passes("same fallback expectation", registry(after));
+  }
+});
+
+test("#4329: showing omitted failure and recovery keeps the existing session log proof", (t) => {
+  const route = JSON.parse(read(REGISTRY)).routes.find(({ id }) => id === "codex.session_logs");
+  const [original] = route.journey.cases;
+  const { failure, recovery, ...omitted } = original.omitted;
+  assert.ok(failure && recovery);
+  const f = fixture(t, { files: { ...registry(route), ...enforcing() } });
+  const extended = { ...original, omitted, steps: [
+    ...original.steps,
+    { answer: "unreachable", state: "failed-reading-no-action", remaining: { session: 39, weekly: 70 }, lastFailure: "network" },
+    { answer: "recovered", state: "current-one", remaining: { session: 38, weekly: 69 } },
+  ] };
+  const proposed = (c) => registry({ ...route, journey: { cases: [c] } });
+  f.passes("new coverage replaces its reasons", proposed(extended));
+  for (const changed of [
+    { ...extended, steps: extended.steps.slice(1) },
+    { ...extended, remaining: { session: 57 } },
+    { ...extended, steps: original.steps },
+    { ...extended, steps: extended.steps.slice(0, 2) },
+  ]) {
+    f.merge(proposed(changed));
+    const rejected = f.step(pullEvent());
+    assert.equal(rejected.status, 1, rejected.log);
+    assert.match(rejected.log, /codex\.session_logs: case codex-session-logs/);
+  }
+});
+
+test("#4329: additions, promotion, case reordering and extra assertions need no decision", (t) => {
+  const optional = { ...required, id: "reader.optional", candidate: { required: false } };
+  const f = fixture(t, { files: { ...registry(required, optional), ...enforcing() } });
+  const [file, store] = required.journey.cases;
+  const extended = { ...file, steps: [{ answer: "start" }, ...file.steps], remaining: { ...file.remaining, daily: 10 } };
+  f.passes("stronger proof", registry(
+    { ...required, journey: { cases: [store, extended, { fixture: "new" }] } },
+    { ...optional, candidate: { required: true } },
+    { ...required, id: "reader.new" },
+  ));
+});
+
+test("#4329: an absent or unreadable base refuses even an apparent addition", (t) => {
+  for (const content of [null, "{", "{}", '{"routes":[{}]}']) {
+    const f = fixture(t, { files: { [REGISTRY]: content } });
+    f.merge(registry(required));
+    const result = f.step(pullEvent(), { ISSUE_CHECK: "off" });
+    assert.equal(result.status, 1, result.log);
+    assert.match(result.log, /cannot read .*routes\.registry\.json at HEAD\^1/);
+  }
+});
+
 // ---- the merge group ----
 
 // Two queued pull requests: #7 for issue 5, then #8 for issue 6, on top of main.
@@ -688,6 +945,29 @@ function queued(t, { first = code(), second = { "cli/b.go": "b\n" } } = {}) {
   return { ...f, main, lower, run };
 }
 const pair = (over = {}) => world({ issues: [issue(5), issue(6)], pulls: [pull(7, "Closes #5"), pull(8, "Closes #6")], ...over });
+
+test("#4329: the merge group checks each member against its parent with decisions from main", (t) => {
+  const records = enforcing({ "#42": decision(null) });
+  const f = fixture(t, { files: { ...registry(required), ...enforcing() } });
+  const main = f.git("rev-parse", "main");
+  f.git("update-ref", "refs/remotes/origin/main", main);
+  const lower = f.merge(records);
+  f.git("branch", "lower", lower);
+  f.merge(registry(), {}, { number: 8, onto: "lower" });
+  const run = (first, second) => {
+    serve(pair({ pulls: [pull(7, first), { ...pull(8, second), headRefOid: f.git("rev-parse", "HEAD^2") }] }));
+    return f.step({ merge_group: { base_sha: main } });
+  };
+  const queued = run("Closes #5", citation);
+  assert.equal(queued.status, 1, queued.log);
+  assert.match(queued.log, /Pull request #8: reader\.login: required route removed/);
+  f.git("update-ref", "refs/remotes/origin/main", lower);
+  assert.equal(run(citation, "Closes #6").status, 1, "another member's citation cannot authorise the loss");
+  const accepted = run("Closes #5", citation);
+  assert.equal(accepted.status, 0, accepted.log);
+  serve(world({ errors: [refused(8)] }));
+  assert.equal(f.step({ merge_group: { base_sha: main } }).status, 1, "an unreadable body cannot authorise a loss");
+});
 
 test("#3052: an issue edited while the unchanged head waits in the queue turns its merge group red", (t) => {
   const { run } = queued(t);
@@ -790,6 +1070,14 @@ test("#3052: an error on an issue that is only mentioned costs no other issue it
   g.green("the event's old issue", world({ issues: [issue(5), issue(9)], errors: [refused(9)] }), "Closes #9");
 });
 
+test("#3613: an incomplete issue does not hide a closed issue in the same merge group read", (t) => {
+  const f = queued(t);
+  const result = f.run(pair({ issues: [{ ...issue(5), blockedBy: null }, issue(6, { state: "CLOSED" })] }));
+  assert.match(result.log, /::warning [^\n]*an incomplete answer for #5/);
+  assert.match(result.log, /::error [^\n]*Pull request #8: Issue #6 is closed/);
+  assert.equal(result.status, 1, result.log);
+});
+
 test("#3052: an error on the issue a body names is a failed read of that issue", (t) => {
   const f = queued(t);
   const passed = f.run(pair({ errors: [refused(5)] }));
@@ -827,6 +1115,9 @@ test("#3052: the start of work asks the same questions of an issue", (t) => {
   assert.equal(bad.status, 1);
   assert.equal(bad.log.match(/::error/g).length, 4, bad.log);
   assert.equal(start(world({ status: 500 }), "--issue", "5").status, 1);
+  const dropped = start(world({ issues: [issue(5, { blockers: [closed(6, "NOT_PLANNED")] })] }), "--issue", "5");
+  assert.equal(dropped.status, 1, dropped.log);
+  assert.match(dropped.log, /Issue #5 has a blocker closed as not planned \(#6\)/);
   // An error on the issue is a failed read, also when it takes the whole node: not "is not an issue".
   for (const state of [world({ errors: [refused(5)] }), world({ issues: [], errors: [{ type: "FORBIDDEN", path: ["repository", "i5"] }] })]) {
     const run = start(state, "--issue", "5");
@@ -862,7 +1153,7 @@ test("#3052: what counts as target and as product code", () => {
   // What only tests, lists or describes.
   for (const path of ["desktop/tests/cockpit/fixture.mjs", "desktop/native/ModelPlanSettings/Tests/A.swift", "desktop/native/ShellTests/A.swift",
     "desktop/native/ModelPlanCredentialAgent/tools/tests/a.py", "clients/swift/W/Tests/A.swift", "cli/internal/a_test.go",
-    "cli/internal/quota/testdata/a.json", ...LEDGERS, "desktop/native/tools/ci/design-capture-registry.json",
+    "cli/internal/quota/testdata/a.json", ...LEDGERS, "desktop/native/tools/ci/design-captures.d/example.json",
     "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift", "desktop/native/tools/ci/gui_test_selection.py",
     "desktop/native/tools/ci/native_test_partition.py", "desktop/native/tools/ci/test_native_test_partition.py",
     "desktop/official-visuals/cockpit-baselines/README.md", "desktop/cockpit/README.md", "desktop/README.md", "cli/README.md",
@@ -915,7 +1206,7 @@ test("#3052: a pull request of targets alone starts no Mac job, capture or desig
   assert.equal(mac([PICTURE, "desktop/official-visuals/theme.css"]), "mac=true", "other visuals still do");
   // #3032: the pull request Mac job (compile, tests, captures) starts on every pull request and decides for itself, so
   // its decision is read here, not the paths list of a trigger.
-  const registry = JSON.parse(read("desktop/native/tools/ci/design-capture-registry.json"));
+  const registry = readCaptures();
   const job = (paths, over = {}) => decide({ pr: { draft: false, labels: [], body: "", ...over }, paths, registry, event: "pull_request" });
   for (const paths of [TARGETS, ...TARGETS.map((path) => [path])]) {
     for (const over of [{}, { labels: [{ name: "pictures" }] }, { draft: true, labels: [{ name: "pictures" }] }]) {

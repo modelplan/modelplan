@@ -12,7 +12,7 @@
 
 `userStatus.cascadeModelConfigData.clientModelConfigs`: each model/pool's explicit remaining fraction and reset time. Convert a bounded fraction to used percentage; skip duplicate/invalid/past-reset entries. Duration/kind stays unknown. No Claude/Codex plan, membership, identity or shared account is inferred from model names.
 
-- Panel, pinned above: local language-server quota/status family, including a different quota-summary RPC; its extra endpoint is not added to ModelPlan's single GetUserStatus read.
+- Panel, pinned above: local language-server quota/status family, including a different quota-summary RPC; the summary supplies the grouped quota.
 - [CodexBar@ee890b5f](https://github.com/steipete/CodexBar/blob/ee890b5f392e70d6e20162d3e95cf9f1be265b60/Sources/CodexBarCore/Providers/Antigravity/AntigravityStatusProbe+LocalEndpoints.swift): alternate local endpoint/source selection. Its broader fallback/auth sources do not authorize a ModelPlan waterfall.
 - [Pulse@78eddaaf](https://github.com/qunqin24/Pulse/blob/78eddaaf9f19bc17c5a5446aee8d98724961b8f9/Docs/providers/antigravity.md): local quota summary and optional CLI fallback; documents why older `agy` print-mode slash commands could become paid prompts and why CLI logging matters. ModelPlan launches that CLI only as the fallback in the standalone `agy` row below (D563, widened by D628 and D634).
 
@@ -33,16 +33,17 @@
 ## Choice
 
 - R/runtime; standard pre-selection requires completed side-effect review. The compiled definition has `defaultCheck: true`, but no reviewed language-server version/hash or inner side-effect evidence is supplied here. Display: “Read by Antigravity's own runtime”.
-- Use the already-running same-user process, exact app marker, declared port and nonce; no app launch, browser scan, port probing or OAuth file read. The only fallback is the standalone `agy` CLI (row above), on any refresh where no language server produced figures, re-admitted before each launch.
+- Use the already-running same-user process, exact app marker, verified listener and nonce; no app launch, browser scan or OAuth file read. The only fallback is the standalone `agy` CLI (row above), on any refresh where no language server produced figures, re-admitted before each launch.
 - Licence: the existing Go implementation identifies independent contract use from the pinned Panel source. All three upstream licences remain attached to their own sources; this card copies no implementation or account fixture.
 
 ### Fixed request set and runtime side-effect review
 
 | Method | Peer | Path | Header names only | Body schema |
 | --- | --- | --- | --- | --- |
+| POST | `127.0.0.1`, exact verified process port | `/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary` | Content-Type, Connect-Protocol-Version, X-Codeium-Csrf-Token | Fixed `forceRefresh: true` |
 | POST | `127.0.0.1`, exact verified process port | `/exa.language_server_pb.LanguageServerService/GetUserStatus` | Content-Type, Connect-Protocol-Version, X-Codeium-Csrf-Token | Fixed metadata: ideName, extensionName, ideVersion, locale; no user input |
 
-HTTP is the default loopback scheme; a supplied verified TLS descriptor selects HTTPS. The body fields are compiled constants. The CSRF nonce is local connection metadata, used transiently; the owning app retains its vendor login. ModelPlan removes proxies for this verified local connection, disables redirects, binds the exact address and rechecks ownership after connecting before sending headers. One RPC per read, 20-second request timeout and 1-MiB response bound; no retry/fallback. Discovery uses bounded same-user process/listener metadata commands after admission, not a vendor call.
+The language server tries HTTPS then HTTP on verified loopback listeners. The body fields are compiled constants. The CSRF nonce is local connection metadata, used transiently; the owning app retains its vendor login. ModelPlan removes proxies for this verified local connection, disables redirects, binds the exact address and rechecks ownership after connecting before sending headers. Each verified endpoint gets a summary request first. A usable summary gets a one-second plan lookup. Older servers can report per-model quota through GetUserStatus when the summary is unavailable. Discovery uses bounded same-user process/listener metadata commands after admission, not a vendor call.
 
 Runtime version reviewed: **none installed or observed**. The Panel/source pins identify comparison code, not a tested Google executable. No official no-refresh flag was established for GetUserStatus. ModelPlan issues no login, session creation, generation or state-change method; whether this RPC can trigger vendor authentication renewal, config/credential writes, audit/state updates or paid calls inside the language server remains unknown. A loopback recording cannot prove zero vendor network activity.
 
@@ -63,7 +64,7 @@ The wrapper preserves a five-minute attempt floor, ten-minute success cadence an
 
 The runtime side-effect gap is P1 for coordinator routing. Local identity checks prove the peer, not what it does internally. No runtime safety qualification, live quota, native app prompt proof, device L2 or L3 is claimed by this card. Do not infer plan duration or shared subscription from returned model pools.
 
-D99: the model ids of `clientModelConfigs` in the same `GetUserStatus` reply are also reported (slugs only, no extra request).
+D99: on per-model fallback, the model ids of `clientModelConfigs` in the same `GetUserStatus` reply are also reported (slugs only, no extra request).
 
 ## D507 follow-ups
 

@@ -1,29 +1,29 @@
 // SPDX-License-Identifier: MIT
-import { effectiveAt } from '../../../calendar-data.js';
-import { cautionItems, type CautionItem } from '../../../caution.js';
+import { announcedDate, effectiveAt } from '../../../calendar-data.js';
+import { dayOffset } from '../../../calendar-time.js';
+import type { CautionItem } from '../../../caution.js';
+import { pagesFor } from '../../../display/pages.js';
 import { reminderUnreadIDs } from '../../../caution-ack.js';
 import { unreadableCause, unreadableCauseKey } from '../../../../shared/runtime/alert-sentence.js';
 import { tables } from '../../../../shared/runtime/i18n.js';
 import { relativeMoment } from '../../../../shared/runtime/mfd-pages/fmt.js';
-import { teCommonWords, teDuration } from '../../../strings/te/common.js';
+import { teCommonWords, teDuration, teFixedKeys } from '../../../strings/te/common.js';
 import { teEventMonthDay, teQuotaNoun, teQuotaWords } from '../../../strings/te/quota.js';
 import { teReminderWords } from '../../../strings/te/reminders.js';
 import { icon, print } from '../controls.js';
 import { readAt } from '../page.js';
+import { leadRow } from '../label.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html, HOUR, tapePlateTime } from '../tape.js';
 
 export function paintReminderKey(c: TE, now: number) {
-  const visibleMembers = c.managedSubscriptions ? new Set(c.rows.map(row => row.id)) : null;
-  const reminders = c.model ? cautionItems(c.model.data, now, c.redBelow, c.yellowBelow, true, (member, window) =>
-    c.rows.find(row => row.id === member)?.windows.find(entry => entry.wire.id === window)?.runOut ?? null)
-    .filter(item => item.topic !== 'advice' && (!visibleMembers || visibleMembers.has(item.member))) : [];
+  const reminders = pagesFor(c.model).alerts(c.rows, now, c.redBelow, c.yellowBelow, c.managedSubscriptions);
   const unreadIDs = reminderUnreadIDs(reminders.flatMap(item => item.unreadID ? [item.unreadID] : []), c.appearance.teUpdateRead ? undefined : c.appearance.teUpdateReminder);
   c.openedAlertIDs = c.alerts ? c.openedAlertIDs ?? unreadIDs : null;
   const unreadCount = unreadIDs.length, reminderKey = c.get<HTMLButtonElement>('te-alert');
   const reminderWords = teReminderWords[c.appearance.locale];
   const unreadLabel = unreadCount ? reminderWords.unread.replace('{n}', String(unreadCount)) : reminderWords.none;
-  const alertsLabel = print(c, reminderKey, { text: c.text('alerts'), icon: 'alert' }).text;
+  const alertsLabel = print(c, reminderKey, teFixedKeys[c.appearance.locale]['key-alert']).text;
   if (reminderKey.dataset.locale !== c.appearance.locale) {
     reminderKey.innerHTML = icon(6) + alertsLabel + '<i class="te-reminder-lamp" aria-hidden="true"></i>';
     reminderKey.dataset.locale = c.appearance.locale;
@@ -82,7 +82,9 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
     const forecast = item.quota?.runOutMinutes != null && item.quota.remaining > 0;
     let sentence = item.text[lang].replace(/。$/, '');
     const keychainBusy = item.failure?.code === 'keychain_temporarily_unavailable' ? item.failure : null;
-    if (keychainBusy) {
+    if (item.failure?.reason) {
+      sentence = words.keychainBusy.replace('{name}', item.failure.name[lang]).replace('{cause}', item.failure.reason[lang]);
+    } else if (keychainBusy) {
       sentence = words.keychainBusy.replace('{name}', keychainBusy.name[lang]).replace('{cause}', teQuotaWords[locale].keychainBusy);
     } else if (item.failure && unreadableCauseKey(item.failure.code, item.failure.tool)) {
       const { code, tool } = item.failure;
@@ -102,18 +104,17 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
       const { name: subscription, schedule, relative } = item.announced;
       // A quoted time is the published one. Only the middle of a range is rounded, as the tape and the calendar round it;
       // that, and a time published as approximate, is marked. A date-only schedule has no time to show; it may name
-      // several days (the last one counts whole), and the row shows the first, so more than one is marked too.
-      const from = Date.parse(schedule.from), point = Date.parse(schedule.through) === from;
-      const dated = schedule.precision === 'date';
-      const at = point && !dated ? from : relative?.middle ?? effectiveAt(schedule)!;
-      const about = dated ? new Date(from).toDateString() !== new Date(schedule.through).toDateString() :
-        !point || schedule.precision === 'approximate';
+      // the date is approximate when the window covers more than one local day. Its end is exclusive.
+      const from = Date.parse(schedule.from), through = Date.parse(schedule.through), point = through === from;
+      const date = announcedDate(schedule, now);
+      const at = date?.at ?? (point ? from : relative?.middle ?? effectiveAt(schedule)!);
+      const about = date ? through > from && dayOffset(from, through - 1) > 0 : !point || schedule.precision === 'approximate';
       if (relative) {
         const time = relativeMoment(at, { now, lang: locale });
         sentence = String(tables[locale][relative.key]).replace('{s}', subscription[lang])
           .replace('{at}', about ? words.about.replace('{time}', time) : time);
       } else {
-        const when = dated ? teEventMonthDay[locale](new Date(at)) : moment(at);
+        const when = date ? teEventMonthDay[locale](new Date(at)) : moment(at);
         sentence = (about ? words.announcedAbout : words.announced).replace('{name}', subscription[lang]).replace('{time}', when);
       }
     } else if (name && item.quota) {
@@ -151,8 +152,15 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
     const followup = item.settings ? reminderAction(c, retry ? 'reminder-retry' : 'reminder-settings') : '';
     const tip = item.tip ? ` title="${html(c.local(item.tip))}"` : '';
     const news = item.news ? ` data-news="${html(item.news)}"` : '';
-    return `<li${news} data-level="${item.level}" data-newest="${item === firstUnread}" data-unread="${unread}" data-forecast="${forecast}"${tip}>
-      <i aria-hidden="true">${forecast ? '!' : ''}</i><span>${html(sentence)}${last}${followup}</span>${date(item.at)}</li>`;
+    const member = c.rows.find(row => row.id === item.member && !row.consent);
+    const word = member && c.local(member.row.name);
+    const at = word ? sentence.indexOf(word) : -1;
+    const link = at >= 0 ? leadRow(item.stable, item.member) : '';
+    const text = link ? html(sentence.slice(0, at + word!.length)) + '<span class="te-lead-mark" aria-hidden="true"></span>' +
+      html(sentence.slice(at + word!.length)) : html(sentence);
+    const record = link && item.unreadID ? ` data-unread-id="${html(item.unreadID)}"` : '';
+    return `<li${news}${link}${record} data-level="${item.level}" data-newest="${item === firstUnread}" data-unread="${unread}" data-forecast="${forecast}"${tip}>
+      <i aria-hidden="true">${forecast ? '!' : ''}</i><span>${text}${last}${followup}</span>${date(item.at)}</li>`;
   }).join('');
 }
 
@@ -163,7 +171,8 @@ export function remindersHTML(c: TE, { reminders, unreadCount, unreadLabel }: Re
   const listed = reminders.filter(item => item.kind !== 'stale' || item.failure);
   const pendingRows = pending.map(tool =>
     `<li data-level="grey"><i aria-hidden="true"></i><span>${html(tool.name)} · ${c.text('waiting')}${reminderAction(c, 'reminder-settings')}</span></li>`).join('');
-  const update = c.appearance.teUpdateReminder ? `<li data-level="blue" data-unread="${!c.appearance.teUpdateRead}"><i aria-hidden="true"></i><span>${html(reminderWords.updateAvailable)}</span></li>` : '';
+  const update = c.appearance.teUpdateReminder ? `<li data-level="blue" data-unread="${!c.appearance.teUpdateRead}"><i aria-hidden="true"></i><span>${html(reminderWords.updateAvailable)}${c.appearance.teUpdateRead ? '' :
+    ` <button class="te-reminder-action" data-act="read-update" type="button">${reminderWords.markRead}</button>`}</span></li>` : '';
   return `<section data-role="te-reminder-list">${listed.length || pending.length || update ?
     `<h2>${c.text('alerts')} <span class="te-unread-count">${html(unreadCount ? unreadLabel : reminderWords.allRead)}</span>
       <small>${reminderWords.hide}</small></h2>
