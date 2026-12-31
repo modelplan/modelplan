@@ -49,9 +49,9 @@ const compileOk = { context: "mac-compile", state: "success" };
 const PORTED_BODY = "Reference: CodexBar@0827f30 Sources/a.swift\nPorted from:\n- CodexBar@0827f30 Sources/a.swift:f -> cli/internal/quota/kimi.go:g\nDeviations: none";
 const PORTED_REFS = { "CodexBar@0827f30 Sources/a.swift": "ok" };
 const evalPr = ({ comments = [], reviews = [], files = [file("scripts/tool.mjs")], p = pr(),
-  runs = greenCi.map((r) => ({ ...r, head_sha: p.head.sha })), statuses = [compileOk], verified = () => false, prove, portRefs = null, rawPort = false, designMode = "shadow", filesComplete = true } = {}) => {
+  runs = greenCi.map((r) => ({ ...r, head_sha: p.head.sha })), statuses = [compileOk], verified = () => false, prove, portRefs = null, rawPort = false, designMode = "shadow", filesComplete = true, notesMode } = {}) => {
   if (!rawPort && R.portTouch(R.prPaths(files)) && !R.parseReference(p.body).declared) { p = { ...p, body: `${p.body ?? ""}\n${PORTED_BODY}` }; portRefs ??= PORTED_REFS; }
-  return R.evaluatePr({ pr: p, items: R.feed(comments, reviews), files, runs, statuses, verifiedEdge: verified, proveMainMerges: prove, conf, portRefs, designMode, filesComplete });
+  return R.evaluatePr({ pr: p, items: R.feed(comments, reviews), files, runs, statuses, verifiedEdge: verified, proveMainMerges: prove, conf, portRefs, designMode, filesComplete, notesMode });
 };
 const evalPrBase = (o) => evalPr(o);
 // D243 (owner 2026-11-13): scenario evidence, Scenarios lines, trains, GLMREV and non-GPT verdict blocks are
@@ -9171,4 +9171,17 @@ test("#3594 and #3973: any block holds the head and only a final bare merge can 
   assert.equal(said(of("```", block, "> ```", merge)), "block");
   assert.equal(said(of("- ```", block, "```", merge)), "block");
   assert.equal(said(of("```", `VERDICT: block at ${OLD}`)), null);
+});
+
+test("release notes refusal is opt-in, recovers on a corrected body and yields to independent review", () => {
+  const check = (body, notesMode, extra = []) => evalPr({
+    p: pr({ body }), notesMode, comments: [comment(v("merge", H, "macrev2")), ...extra],
+  });
+  for (const mode of [undefined, "", "off", "true", "ON"]) assert.equal(check("", mode).state, R.SUCCESS);
+  assert.match(check("", "on").why, /Release notes declaration/);
+  const none = "Release notes: no visible change";
+  assert.equal(check(none, "on").state, R.SUCCESS);
+  const block = comment(`Independent review of ${H}\n\nThe new menu is visible.\n\nVERDICT: block at ${H}`);
+  assert.match(check(none, "on", [block]).why, /independent review says block/);
+  assert.equal(check("Release notes (en): The menu now shows usage.\nRelease notes (zh): 菜单现在显示用量。", "on").state, R.SUCCESS);
 });

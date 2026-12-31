@@ -93,6 +93,7 @@ export function buildBrief({ pr, d, lane, paths, stat, referenceMap = false, rul
     "- Earlier GLMREV or other reviewer findings below: fold every one you agree with into your own findings.",
     "- Verdict: block if and only if at least one P1/P2 finding (new, or an earlier one still open) remains; otherwise merge with any P3 items as follow-ups.",
     "",
+    "Check any release notes declaration against the full diff. Report a false no-visible-change claim or a materially misleading sentence in either language as P1.",
     "## Output",
     "Answer with the JSON object the output schema describes and nothing else. `file` is a repository path, `line` a line number at this head (0 if none). Keep each `detail` short and concrete: what is wrong, why it matters, and the fix. `earlier_findings` lists each earlier finding with its status, each with its severity (P1, P2 or P3, as the earlier review rated it unless you re-rate it by R8); empty on a complete review. `reference_check` and `requirements` are one or two sentences each, or \"not applicable\".",
     "`complete_review` is true only when you finished the whole review this brief asks for (every changed file, and on a delta review every earlier finding). If you could not, set it to false: then no verdict is posted for this head.",

@@ -18,6 +18,12 @@ Deviations: none
 <!-- reader files shared by several tools (listed under "shared" in scripts/merge-gates/reference-map.json) need no more; to bind one to a tool add: Tool: <tool>/<part>, e.g. Tool: kimi/quota. A brand-new tool: add its entry to reference-map.json first (docs/readers/integration-standard.md section 3a) -->
 <!-- or one line per deviation with its reason, e.g. "- no token refresh because the app never renews credentials" -->
 
+<!-- Choose one form. Replace the examples or delete the unused form.
+Release notes (en): Glance shows when the weekly quota was last read.
+Release notes (zh): 速览会显示每周额度的最后读取时间。
+Release notes: no visible change
+-->
+
 ## Checks
 
 - Which expected behaviour changed, and which tests, golden files or fixtures state it now ("none" when no behaviour changed):
