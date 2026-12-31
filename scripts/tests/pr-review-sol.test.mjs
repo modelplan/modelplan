@@ -1741,6 +1741,11 @@ test("app-review.mjs: re-reads the head, submits once as the App, checks the aut
     assert.notEqual((await run(appJob({ head: OLD }))).code, 0, "the job's head must be the step's reviewed head");
     assert.notEqual((await run(null)).code, 0, "no job file");
     assert.notEqual((await run(appJob(), { GH_TOKEN: "" })).code, 0, "no token");
+    const claude = appJob({ lane: "ghclaude", notesKey: "1".repeat(64) });
+    assert.equal((await run(claude)).code, 0);
+    assert.equal((await run({ ...claude, notesKey: "2".repeat(64) })).code, 0);
+    assert.equal((await run({ ...claude, notesKey: "2".repeat(64) })).code, 0);
+    assert.deepEqual(state.reviews.slice(1).map(r => R.appReviewVerdict(r).notesKey), ["1".repeat(64), "2".repeat(64)]);
     state.user = { login: "guanbear", id: 11829005, type: "User" };
     const wrong = await run(appJob({ verdict: "block" }));
     assert.notEqual(wrong.code, 0, "a review that did not come from the App bot user fails the step");
@@ -2227,6 +2232,82 @@ test("macrevb-1478-1: a status function in any letter case cannot let a pr-revie
   assert.deepEqual(workflowProblems(wf("needs.gate.outputs.pr != ''"), p), [], "inherited gate without a status function");
   // The real inherited-gate workflow stays accepted.
   assert.deepEqual(workflowProblems(readFileSync(join(root, PR_REVIEW_SOL_PATH), "utf8"), PR_REVIEW_SOL_PATH), []);
+});
+
+test("#4497: every review route requiring notes has a reachable producer", t => {
+  const jobs = parseWorkflowYaml(readFileSync(join(root, PR_REVIEW_SOL_PATH), "utf8")).doc.jobs;
+  const gateJobs = parseWorkflowYaml(readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8")).doc.jobs;
+  const step = (job, script) => job.steps.find(s => s.run === `node scripts/${script}.mjs`).env;
+  const gate = step(Object.values(gateJobs).find(j => j.steps.some(s => s.run === "node scripts/merge-gates/evaluate.mjs")), "merge-gates/evaluate");
+  const prep = step(jobs.review, "pr-review/sol-prepare");
+  const post = step(jobs.review, "pr-review/sol-post");
+  const claude = step(jobs["claude-prepare"], "pr-review/sol-prepare");
+  const native = step(jobs["claude-post"], "pr-review/claude-post");
+  const sweep = parseWorkflowYaml(readFileSync(join(root, ".github/workflows/codex-review.yml"), "utf8")).doc.jobs;
+  const sweepJob = Object.values(sweep).find(j => j.steps.some(s => s.run === "node scripts/pr-review/codex-request.mjs"));
+  assert.equal(step(sweepJob, "pr-review/codex-request").RELEASE_NOTES_MODE, "${{ vars.RELEASE_NOTES_MODE }}");
+  const original = process.env.RELEASE_NOTES_MODE;
+  t.after(() => {
+    if (original === undefined) delete process.env.RELEASE_NOTES_MODE;
+    else process.env.RELEASE_NOTES_MODE = original;
+  });
+  const p = pr({ body: "Release notes: no visible change" });
+  const github = { event_name: "workflow_run", repository: p.base.repo.full_name, ref: "refs/heads/main",
+    event: { workflow_run: { name: "ci", event: "pull_request", conclusion: "success", head_repository: p.head.repo,
+      pull_requests: [{ number: p.number }] } } };
+  const evaluate = (expression, vars) => new Function("vars", "github", "inputs", `return (${expression});`)(vars, github, {});
+  const bind = (env, vars) => Object.fromEntries(Object.entries(env).map(([name, value]) =>
+    [name, vars[/^\$\{\{ vars\.(\w+) \}\}$/.exec(value)?.[1]] ?? value]));
+  const ci = { path: ".github/workflows/ci.yml", status: "completed", conclusion: "success", head_sha: H,
+    repository: p.base.repo, head_repository: p.head.repo, head_branch: p.head.ref, event: "pull_request", pull_requests: [{ number: p.number }] };
+  for (const provider of ["codex", "claude"]) for (const scope of ["off", "minimal", "sensitive", "product", ""]) {
+    for (const mode of ["", "shadow", "count"]) for (const files of [t1n, t1, [{ filename: "scripts/tool.mjs" }]]) {
+      const label = [provider, scope || "default", mode || "off", files[0].filename].join("/");
+      const vars = { AUTO_REVIEW_PROVIDER: provider, LOCAL_REVIEW_SCOPE: scope, PR_REVIEW_SOL_MODE: mode,
+        CODEX_REVIEW_MODE: "on", RELEASE_NOTES_MODE: "on" };
+      const env = bind(gate, vars);
+      const localScope = R.parseLocalScope(env.LOCAL_REVIEW_SCOPE);
+      const input = { pr: p, files, items: [], head: H, checks: green, localScope };
+      const route = S.prRoute(p, files, [], true, localScope);
+      const lane = evaluate(jobs.review.env.LANE.slice(3, -2), vars);
+      process.env.RELEASE_NOTES_MODE = bind(prep, vars).RELEASE_NOTES_MODE;
+      const options = S.workflowSolOptions({ ...bind(jobs.review.env, vars), ...bind(prep, vars), LANE: lane }, p);
+      const check = items => R.evaluatePr({ ...input, items, notesMode: env.RELEASE_NOTES_MODE, codexDecides: true,
+        codex: { state: "pass" }, runs: [ci], statuses: [], verifiedEdge: () => false, conf: { include: [], exclude: [], pinonly: [] } });
+      assert.match(check([]).why, /review of release notes/, label);
+      const key = R.releaseNotesKey(p, "on");
+      let items;
+      if (route.localOnly) {
+        assert.equal(S.decideSol({ ...input, ...options }).review, false, label);
+        items = R.feed([comment(`REVIEWED-NOTES: ${key}\n${v("merge", H, "macrevb")}`)]);
+      } else if (provider === "claude" && R.claudeReviews(input)) {
+        assert.equal(S.decideSol({ ...input, ...options }).review, false, label);
+        assert.ok(evaluate(jobs["claude-prepare"].if, vars), label);
+        assert.equal(bind(claude, vars).RELEASE_NOTES_MODE, "on", label);
+        assert.equal(bind(native, vars).RELEASE_NOTES_MODE, "on", label);
+        assert.equal(native.NOTES_KEY, "${{ needs.claude-prepare.outputs.notes_key }}");
+        assert.equal(jobs["claude-prepare"].outputs.notes_key, "${{ steps.prep.outputs.notes_key }}");
+        const request = A.appReviewRequest({ pr: p.number, head: H, verdict: "merge", lane: "ghclaude", notesKey: key, comment: "https://github.com/x" });
+        items = R.feed([], [{ user: R.REVIEWER_APP, commit_id: H, submitted_at: at(), state: "APPROVED", body: request.body }]);
+      } else {
+        assert.ok(evaluate(jobs.resolve.if, vars), label);
+        const d = S.decideSol({ ...input, ...options });
+        assert.ok(d.review, `${label}: ${d.why}`);
+        const marker = notesMarker(p, d.connectorNotes);
+        process.env.RELEASE_NOTES_MODE = bind(post, vars).RELEASE_NOTES_MODE;
+        assert.equal(S.postProblem({ ...input, ...options, notesMarker: marker, tier: d.tier, cls: d.cls }), null, label);
+        const body = S.renderSolComment({ answer: { ok: true, verdict: "merge", body: `Record: ${H}\nok` },
+          head: H, lane: options.lane, tier: d.tier, mode: "full", base: BASE, meta: { notesMarker: marker } });
+        items = R.feed([comment(body)]);
+        if (mode !== "count" || route.connectorOnly) {
+          assert.equal(R.verdicts(items, H, []).size, 0, label);
+          assert.equal(S.decideSol({ ...input, ...options, items }).review, false, label);
+        }
+      }
+      assert.equal(check(items).state, R.SUCCESS, `${label}: ${check(items).why}`);
+    }
+  }
+  assert.equal(evaluate(jobs.resolve.if, { PR_REVIEW_SOL_MODE: "", RELEASE_NOTES_MODE: "off" }), false);
 });
 
 test("#4497: sensitive scope schedules a routine notes review after Codex completes", t => {

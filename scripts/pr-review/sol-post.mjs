@@ -27,7 +27,10 @@ const priorIds = read(join(dir, "prior-blockers")).split("\n").filter(Boolean);
 const answer = waiting || oversize || noVerdict ? null : parseAnswer(read(join(dir, "answer.md")), head, priorIds);
 // R18: an answer without a final VERDICT or record gives no verdict; the next trigger (or a dispatch) reviews again.
 if (answer && !answer.ok) fail(answer.why);
-const lane = postLane(env.LANE, provider);
+const notesMarker = read(join(dir, "reviewed-notes"));
+const notesOnly = env.LANE === "ghsolshadow" && notesMarker.startsWith("REVIEWED-NOTES-ONLY:");
+const reviewLane = notesOnly ? "ghsol" : env.LANE;
+const lane = postLane(reviewLane, provider);
 
 if (!env.GH_TOKEN) fail("PR_REVIEW_COMMENT_TOKEN is not set in the pr-review environment");
 const gh = client({ token: env.GH_TOKEN, repo: env.GITHUB_REPOSITORY });
@@ -54,8 +57,7 @@ if (dispatchedFallback && !fallbackMarked(comments, head)) {
   prAfter = await gh.get(`/pulls/${n}`);
 }
 const items = feed(comments, reviews);
-const notesMarker = read(join(dir, "reviewed-notes"));
-const check = { admittedDataSync, items, head, lane: env.LANE, posted: waiting || oversize ? null : lane, force: env.FORCE === "true", tier: Number(env.TIER), cls: env.CLS || null, files, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), codex: codexOn, localScope };
+const check = { admittedDataSync, items, head, lane: reviewLane, notesOnly, posted: waiting || oversize ? null : lane, force: env.FORCE === "true", tier: Number(env.TIER), cls: env.CLS || null, files, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), codex: codexOn, localScope };
 const late = postProblem({ pr, ...check, notesMarker }) ?? postProblem({ pr: prAfter, ...check, notesMarker });
 const tierNow = prRoute(pr, files, items, codexOn, localScope).tier;   // fresh, as postProblem used it
 if (late?.startsWith(SCOPE_CHANGED)) {

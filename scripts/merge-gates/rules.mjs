@@ -103,7 +103,8 @@ export function appReviewVerdict(r) {
   if (!want || !SHA.test(String(r.commit_id ?? ""))) return null;
   const m = APP_REVIEW_RE.exec(String(r.body ?? "").split("\n")[0].replace(/\r$/, ""));
   if (!m || m[1] !== want || m[2] !== r.commit_id || !APP_REVIEW_LANES.includes(`(${m[3]})`)) return null;
-  return { verdict: want, sha: r.commit_id, lane: `(${m[3]})` };
+  const notesKey = /^REVIEWED-NOTES: ([0-9a-f]{64})$/.exec(lines(r.body)[1])?.[1];
+  return { verdict: want, sha: r.commit_id, lane: `(${m[3]})`, ...(notesKey && { notesKey }) };
 }
 
 // #2791: the accounts whose native "changes requested" review stands: the trusted account and the reviewer App, nobody else
@@ -123,14 +124,15 @@ export function changesRequestedBy(reviews = [], head) {
 // submission time (a pending draft review) is not visible to anyone and never counts.
 // A counting native review from the reviewer App (appReviewVerdict) enters as an item whose body is exactly the equivalent
 // VERDICT line, so every rule that reads VERDICT lines (verdicts, carry, blocks) treats it as that lane's verdict; the
-// App's own text is never read. Its other reviews are dropped like any untrusted author's.
+// Only the fixed second-line notes digest may accompany that verdict.
 export function feed(comments = [], reviews = []) {
   const items = [
     ...comments.map((c, i) => ({ kind: "comment", user: c.user, body: c.body ?? "", at: c.created_at ?? "", i })),
     ...reviews.filter((r) => r.submitted_at).map((r, i) => {
       const app = isReviewerApp(r.user) ? appReviewVerdict(r) : null;
       return app
-        ? { kind: "review", user: r.user, app: true, body: `VERDICT: ${app.verdict} @ ${app.sha} ${app.lane}`, at: r.submitted_at, i: comments.length + i }
+        ? { kind: "review", user: r.user, app: true, body: `VERDICT: ${app.verdict} @ ${app.sha} ${app.lane}` +
+            (app.notesKey ? `\nREVIEWED-NOTES: ${app.notesKey}` : ""), at: r.submitted_at, i: comments.length + i }
         : { kind: "review", user: r.user, body: r.body ?? "", at: r.submitted_at, i: comments.length + i };
     }),
   ];
@@ -1659,6 +1661,8 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   const tier = rv.tier, route = { cls: rv.cls, why: rv.why };
   const lo = !!rv.localOnly, only = rv.connectorOnly ? "connector" : lo ? "local" : false;
   const claudeHead = claudeReviews({ pr, files, items, localScope });   // #2802, read before the fallback filters drop older items
+  const notesKey = releaseNotesKey(pr, notesMode, { generated: generated || dataSync });
+  const claudeNotes = claudeHead && notesKey && verdicts(items, head, [], notesKey).get(CLAUDE_LANE) === "merge";
   const claude = claudeHead ? verdicts(items, head, []).get(CLAUDE_LANE) : undefined;
   const exact = lo || rv.connectorOnly || rv.connectorFallback;   // D870: the local Sol verdict (and a clean connector result) are required at THIS head: nothing carries
   if (rv.connectorFallback) items = withoutPreFallbackVerdicts(items, head);
@@ -1676,8 +1680,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // (macrev2, macrevb or macrevd); tier 1 a Terra (macrevc, legacy macrev) or Sol one (owner D149). Owner 2026-11-04
   // tier split: on tier 2 a macrev (Terra) verdict is advice. A block from a counting GPT lane, or an unnamed one, at the
   // head (or a verified carried head) stops every tier, tier 0 included. GLM, (sonnet) and other lanes are input.
-  const notesKey = releaseNotesKey(pr, notesMode, { generated: generated || dataSync });
-  const allLanes = verdicts(items, head, carried, notesKey, rv.connectorOnly);
+  const allLanes = verdicts(items, head, carried, notesKey);
   if (fbGlm) allLanes.set(GLM_LANE, fbGlm);
   // WP4b: the Codex review is read from Codex's own records at THIS head (never carried, never from a comment line).
   allLanes.delete(CODEX_LANE);
@@ -1755,7 +1758,10 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
     // A connector result alone carries no statement. A trusted reviewer can
     // attest to the notes alongside it without changing the connector gate.
     const reviewers = rv.connectorOnly ? eligibleLanes(tier, glmTiers, route.cls) : eligible;
-    if (!merged(reviewers.filter(l => l !== CODEX_LANE))) {
+    // A scoped attestation can settle the declaration at this head only.
+    // It never supplies a code verdict or substitutes for a local review.
+    const solNotes = !lo && verdicts(items, head, [], notesKey, true).get("(ghsol)") === "merge";
+    if (!claudeNotes && !solNotes && !merged(reviewers.filter(l => l !== CODEX_LANE))) {
       missing.push(`review of release notes (REVIEWED-NOTES: ${notesKey})`);
     }
   }
