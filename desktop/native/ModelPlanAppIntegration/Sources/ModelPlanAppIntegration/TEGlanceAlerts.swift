@@ -6,8 +6,8 @@ import ModelPlanSettings
 import ModelPlanWire
 
 /// The unread alerts of the Glance, as its lower half lists them (`top-key-alerts` in
-/// desktop/tests/shared/states/glance.json). The engine says which quota windows are unread; the numbers are the ones the
-/// menu and the card show for the same window, in the words of `AlertSentence`.
+/// desktop/tests/shared/states/glance.json). The engine says which quota windows are unread. Their percentages
+/// follow the displayed Glance rows, in the words of `AlertSentence`.
 struct TEGlanceAlerts: Equatable {
     struct Row: Equatable {
         let id: String
@@ -25,6 +25,7 @@ struct TEGlanceAlerts: Equatable {
     let ids: [String]
     let update: UUID?
     let chinese: Bool
+    var hasNewerAlerts = false
 
     var count: Int { ids.count + (update == nil ? 0 : 1) }
     /// The alerts without a line of their own; with the rows they add up to the heading.
@@ -38,6 +39,7 @@ struct TEGlanceAlerts: Equatable {
     }
     /// What the Alerts key does while the list is open.
     var hint: String {
+        if hasNewerAlerts { return chinese ? "再按一次收起" : "Press again to close" }
         if count == 0 { return chinese ? "再按「提醒」收起" : "press Alerts again to close" }
         return chinese ? "再按「提醒」= 全部已读" : "press Alerts again = all read"
     }
@@ -56,7 +58,7 @@ struct TEGlanceAlerts: Equatable {
     ///   - runOuts: the estimated run-outs by subscription and window.
     ///   - names: what the rows above call each subscription.
     init(records: [WireUnreadRecord], hidden: Set<String>, update: TEUpdateAlert?, inputs: [DockInstrumentInput],
-         runOuts: [String: [String: Date]], names: [String: String], now: Date, chinese: Bool) {
+         runOuts: [String: [String: Date]], names: [String: String], now: Date, chinese: Bool, countsUsed: Bool = false) {
         // A hidden subscription has no row, so it has no alert here either (as in the menu bar).
         let unread = records.filter { !hidden.contains($0.subscriptionRef) }
         let sorted = unread.filter { $0.severity == .critical } + unread.filter { $0.severity != .critical }
@@ -67,7 +69,8 @@ struct TEGlanceAlerts: Equatable {
         for record in sorted {
             let input = inputs.first { $0.id == record.subscriptionRef }
             guard let name = names[record.subscriptionRef] ?? input?.duplicateDisplayName, !name.isEmpty else { continue }
-            let said = Self.say(record, input: input, runOut: runOuts[record.subscriptionRef]?[record.windowId], now: now, chinese: chinese)
+            let said = Self.say(record, input: input, runOut: runOuts[record.subscriptionRef]?[record.windowId],
+                                now: now, chinese: chinese, countsUsed: countsUsed)
             rows.append(Row(id: record.id, memberID: record.subscriptionRef, name: name, message: said.message, time: said.time))
         }
         // One that nobody can name is among the rest.
@@ -77,7 +80,7 @@ struct TEGlanceAlerts: Equatable {
     }
 
     private static func say(_ record: WireUnreadRecord, input: DockInstrumentInput?, runOut: Date?, now: Date,
-                            chinese: Bool) -> (message: String, time: String) {
+                            chinese: Bool, countsUsed: Bool) -> (message: String, time: String) {
         guard let input, let window = input.windows.first(where: { $0.id == record.windowId }),
               let remaining = DockInstrumentProjection.admittedRemaining(window, in: input, now: now) else {
             return (unreadable(chinese: chinese), "")
@@ -89,7 +92,8 @@ struct TEGlanceAlerts: Equatable {
         let language: SettingsLanguage = chinese ? .chinese : .english
         // The sentence begins with the subscription, which has a column of its own here.
         let sentence = AlertSentence.quota(subscription: SettingsText(input.name, input.name), window: SettingsText(window.label, window.label),
-                                           remaining: remaining, runOutMinutes: nil, resetMinutes: nil).short.value(language)
+                                           remaining: remaining, runOutMinutes: nil, resetMinutes: nil,
+                                           countsUsed: countsUsed).short.value(language)
         let message = String(sentence.dropFirst(input.name.count + 1))
         if remaining > 0, let minutes = ahead(runOut ?? window.runOutAt) {
             return (message, RunOutWording.narrow(AlertSentence.duration(minutes: minutes), english: !chinese))

@@ -2,13 +2,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { createServer, connect } from "node:net";
 import { spawn, spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { ROUTE_CAP, localRouteContracts, GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, teProtoDiffMode, withSnapshot, runBodyCheck } from "../preflight.mjs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { runStep, watchTestProgress, readerResults, READER_TESTS, ROUTE_CAP, localRouteContracts, GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, teProtoDiffMode, withSnapshot, runBodyCheck } from "../preflight.mjs";
 import { liveStateViolations } from "../test-live-state-lint.mjs";
 import { routeContracts } from "../merge-gates/route-contracts.mjs";
 import { copyTest, roots } from "../desktop-surface-copy.mjs";
@@ -90,7 +90,7 @@ test("a deleted Go package is skipped; surviving importers of it are checked", (
   const goImporters = { "internal/user": ["internal/old"], "internal/dep": ["internal/old"], "internal/other": [] };
   const c = selectChecks({ changed, goAvailable: true, goExistingDirs, goImporters });
   assert.deepEqual(c.find((x) => x.name.startsWith("go vet")).args, ["vet", "./internal/dep", "./internal/other", "./internal/user"]);
-  assert.deepEqual(c.find((x) => x.name.startsWith("go test")).args.slice(4), ["./internal/other", "./internal/user"]);
+  assert.deepEqual(c.filter((x) => x.name.startsWith("go test")).map((x) => x.args.at(-1)), ["./internal/other", "./internal/user"]);
   const only = selectChecks({ changed: ["cli/internal/old/a.go"], goAvailable: true, goExistingDirs: new Set(), goImporters: {} });
   assert.equal(only.find((x) => x.name === "go").kind, "note");
 });
@@ -98,7 +98,7 @@ test("a deleted Go package is skipped; surviving importers of it are checked", (
 test("go test runs -short with a per-package timeout and a long step cap", () => {
   const c = selectChecks({ changed: ["cli/internal/quota/a.go"], goAvailable: true });
   const t = c.find((x) => x.name.startsWith("go test"));
-  assert.deepEqual(t.args, ["test", ...GO_TEST_FLAGS, "./internal/quota"]);
+  assert.deepEqual(t.args, ["test", ...GO_TEST_FLAGS, "-json", "./internal/quota"]);
   assert.ok(GO_TEST_FLAGS.includes("-short") && GO_TEST_FLAGS.includes("-timeout"));
   assert.ok(t.timeoutMs > 600000 && t.perPackage);
 });
@@ -228,7 +228,7 @@ test("#4011: each copy root selects the test in preflight and in the PR checks s
   for (const [file, expected] of [
     ["cli/internal/surfaces/surfaces.go", [copyTest]],
     ["desktop/tests/shared/states/glance.json", [copyTest]],
-    ["cli/internal/surfaces-old/words.go", []],
+    ["cli-old/internal/surfaces/words.go", []],
   ]) {
     assert.deepEqual(scriptRuns([file], scripts, workflow), expected, file);
     // Supply a single-path Git diff to the shipped shell step and trace its test command.
@@ -309,6 +309,7 @@ test("#3314: Swift sources run the Swift-chosen texts check against the merge ba
 test("#2872: native test sources and the partition manifest run the partition check", () => {
   const name = "native test partition";
   selectsOnly(name, ["desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/XTests.swift",
+    "desktop/native/tools/ci/gui-left-out.json", "desktop/native/tools/ci/gui-unstable.json",
     "desktop/native/tools/ci/native-test-partition.json", "desktop/native/tools/ci/native_test_partition.py", "desktop/tests/cockpit/rocket-frozen.json"],
   ["README.md", "desktop/native/README.md", "desktop/native/tools/ci/gui-test-map.json", "desktop/cockpit/src/members.ts"]);
   const c = step(name, "desktop/native/tools/ci/native-test-partition.json");
@@ -447,6 +448,19 @@ test("a timed-out grouped run leaves no listener behind", async () => {
   assert.equal(r.timedOut, true);
   assert.ok(await until(async () => !(await listening(port))), "no listener after the timeout");
   rmSync(root, { recursive: true, force: true });
+});
+
+test("the watchdog extends only for completed Node test results, including split TAP lines", () => {
+  let refreshes = 0;
+  const progress = watchTestProgress({ refresh: () => refreshes++ });
+  progress("TAP version 13\n# Subtest: first\no");
+  assert.equal(refreshes, 0);
+  progress("k 1 - first\n# Subtest: second\n");
+  assert.equal(refreshes, 1);
+  progress("not ok 2 - second\n");
+  assert.equal(refreshes, 2);
+  progress("# pass 1\n# fail 1\n");
+  assert.equal(refreshes, 2);
 });
 
 test("runGrouped reports status and output of a normal run", async () => {
@@ -595,7 +609,7 @@ function routeRepo(t) {
   t.after(() => { for (const d of [dir, bin]) rmSync(d, { recursive: true, force: true }); });
   const source = fileURLToPath(new URL("../../", import.meta.url));
   const copy = (path) => { mkdirSync(dirname(join(dir, path)), { recursive: true }); cpSync(join(source, path), join(dir, path), { recursive: true }); };
-  for (const path of ["scripts/preflight.mjs", "scripts/desktop-surface-copy.mjs", "scripts/approved-target.mjs", "scripts/design-captures-plan.mjs", "desktop/native/tools/ci/design-capture-registry.json", "scripts/merge-gates", "scripts/ci-ok", "cli/internal/quota/routes.registry.json", "cli/go.mod",
+  for (const path of ["scripts/preflight.mjs", "scripts/desktop-surface-copy.mjs", "scripts/approved-target.mjs", "scripts/design-captures-plan.mjs", "desktop/native/tools/ci/design-captures.d", "scripts/merge-gates", "scripts/ci-ok", "cli/internal/quota/routes.registry.json", "cli/go.mod",
     ...new Set(routeContracts.flatMap(({ inputs }) => inputs))]) copy(path);
   for (const stub of ["scripts/check-source-policy.mjs", "scripts/changelog.mjs", "scripts/third-party-notices.py"]) writeFileSync(join(dir, stub), "");
   writeFileSync(join(bin, "go"), `#!/usr/bin/env node
@@ -605,14 +619,47 @@ if (a[0] === "test") console.log(JSON.stringify({ Action: "pass", Test: a[a.inde
   chmodSync(join(bin, "go"), 0o755);
   const env = { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` };
   delete env.PR_BODY_FILE;
+  delete env.NODE_TEST_CONTEXT;
   const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: dir, encoding: "utf8" });
   git("init", "-q");
   git("add", "-A");
   git("commit", "-qm", "base");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
-  const preflight = () => spawnSync(process.execPath, ["scripts/preflight.mjs"], { cwd: dir, env, encoding: "utf8" });
-  return { dir, git, preflight };
+  const preflight = (overrides = {}) => spawnSync(process.execPath, ["scripts/preflight.mjs"], { cwd: dir, env: { ...env, ...overrides }, encoding: "utf8" });
+  return { dir, git, preflight, bin };
 }
+
+function draftRepo(t) {
+  const { dir, git, preflight } = routeRepo(t);
+  writeFileSync(join(dir, "scripts/check-pr-body.mjs"), "");
+  git("add", "scripts/check-pr-body.mjs");
+  git("commit", "-qm", "body gate");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const body = join(dir, ".git/PR_BODY.md");
+  return { body, git, preflight };
+}
+
+test("#4216: preflight rejects an unknown capture in the actual draft even without a surface change", (t) => {
+  const { body, git, preflight } = draftRepo(t);
+  writeFileSync(body, "Visual-change: none\nDesign-captures: 2487-te-deck, unknown-scene");
+  const result = preflight({ PR_BODY_FILE: body });
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /FAIL  pr-format: Unknown design-capture scenario "unknown-scene"/);
+  assert.ok(!existsSync(join(dirname(body), "preflight", git("rev-parse", "HEAD").trim() + ".ok")));
+  writeFileSync(body, "Design-captures: 2487-te-deck\nDesign-captures: ");
+  const empty = preflight({ PR_BODY_FILE: body });
+  assert.equal(empty.status, 1, empty.stdout + empty.stderr);
+  assert.match(empty.stdout, /FAIL  pr-format: The Design-captures line lists no scenario/);
+});
+
+test("a PR body on main gets a separate snapshot of the same commit", (t) => {
+  const { body, git, preflight } = draftRepo(t);
+  writeFileSync(body, "Part of #3397, left: historical replays");
+  const result = preflight({ PR_BODY_FILE: body });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /PASS  pr body:/);
+  assert.ok(!git("worktree", "list").includes("/preflight/snap-"));
+});
 
 const replayFixture = (route) => route.inputs.find((path) => path.includes("/testdata/replay/"));
 const replayRoute = routeContracts.find((route) => route.inputs.filter((path) => path.includes("/testdata/replay/")).length > 1);
@@ -658,4 +705,456 @@ test("live-state lint rejects seeded network and remote-ref reads, accepts fixtu
   assert.equal(violations.length, 5, violations.join("\n"));
   assert.ok(violations.every((message) => /^seed\.test\.mjs:\d+:/.test(message)));
   assert.deepEqual(liveStateViolations("seed.test.mjs", fixture("valid")), []);
+});
+
+test("changed Deck pages select their browser state specs without direct imports", () => {
+  const spec = `${B}te-glance-states.spec.mjs`;
+  const c = selectChecks({ changed: ["desktop/cockpit/src/skins/te/glance.ts"], browserSpecs: { [spec]: "renders Glance" } });
+  assert.deepEqual(webkitArgs(c), ["browser/te-glance-states\\.spec\\.mjs$"]);
+});
+
+test("a quota change selects the state table among changed specs and builds once", () => {
+  const state = `${B}quota-states.spec.mjs`;
+  const changed = ["desktop/cockpit/src/strings/te/quota.ts", ...Object.keys(specs)];
+  const c = selectChecks({ changed, browserSpecs: { ...specs, [state]: "renders the Deck" } });
+  assert.ok(webkitArgs(c).includes("browser/quota-states\\.spec\\.mjs$"));
+  assert.equal(webkitArgs(c).length, WEBKIT_CAP);
+  assert.equal(names(c).filter((n) => n === "cockpit official build").length, 1);
+  assert.ok(!names(c).includes("cockpit compile") && !names(c).includes("cockpit wire check"));
+  assert.ok(names(c).indexOf("cockpit official build") < names(c).indexOf("cockpit language audit"));
+});
+
+test("reader changes verify both files in one quota package run", () => {
+  for (const dir of ["quota", "readers"]) {
+    const checks = selectChecks({ changed: [`cli/internal/${dir}/reader.go`], goAvailable: true });
+    const runs = checks.filter((c) => c.args?.at(-1) === "./internal/quota" && c.args[0] === "test");
+    assert.equal(runs.length, 1);
+    assert.ok(runs[0].reader && runs[0].args.includes("-json"));
+    assert.equal(runs[0].env.GOFLAGS, "");
+  }
+  const sources = {
+    [READER_TESTS[0]]: "func TestTable(t *testing.T) {}",
+    [READER_TESTS[1]]: "func TestRule(t *testing.T) {}",
+  };
+  const event = (Test, Action = "pass") => JSON.stringify({ Test, Action });
+  const output = [event("TestTable"), event("TestRule", "skip")].join("\n");
+  assert.deepEqual(readerResults(output, sources).map((r) => r.passed), [true, false]);
+  assert.ok(readerResults(output + "\n" + event("TestRule"), sources).every((r) => r.passed));
+  assert.ok(!readerResults(output, {})[0].passed);
+});
+
+for (const mode of ["incomplete", "timeout", "missing tool"]) {
+  test(`a previously passing head loses its stamp on ${mode}`, (t) => {
+    const { dir, git, preflight, bin } = routeRepo(t);
+    const path = join(dir, "scripts/preflight.mjs");
+    if (mode === "incomplete") {
+      writeFileSync(join(dir, "scripts", "passing.test.mjs"), "import test from 'node:test'; test('passes', () => {});");
+      writeFileSync(join(dir, "scripts", "probe.test.mjs"), "import test from 'node:test'; test.skip('probe', () => {});");
+    }
+    // Shorten the existing per-process timeout only in the disposable checkout.
+    if (mode === "timeout") writeFileSync(path, readFileSync(path, "utf8").replace("cmd: \"go\", args: [\"vet\"", "cmd: \"go\", timeoutMs: 1000, args: [\"vet\""));
+    writeFileSync(join(dir, "cli", "probe.go"), "package probe\n");
+    git("add", "-A");
+    git("commit", "-qm", "probe");
+    const stamp = join(dir, ".git", "preflight", git("rev-parse", "HEAD").trim() + ".ok");
+    if (mode === "incomplete") {
+      // An earlier successful run of the same HEAD must not survive an empty result.
+      mkdirSync(dirname(stamp), { recursive: true });
+      writeFileSync(stamp, "preflight v1\n");
+    } else {
+      const first = preflight();
+      assert.equal(first.status, 0, first.stdout + first.stderr);
+      assert.ok(existsSync(stamp));
+    }
+    if (mode === "missing tool") {
+      writeFileSync(join(bin, "go"), "#!/usr/bin/env node\nprocess.exit(1);\n");
+    } else if (mode === "timeout") {
+      writeFileSync(join(bin, "go"), "#!/usr/bin/env node\nif (process.argv[2] === 'vet') setInterval(() => {}, 1000);\n");
+    }
+    const result = preflight();
+    assert.notEqual(result.status, 0);
+    assert.match(result.stdout + result.stderr, /timed out|go is not on PATH|no passing tests reported/);
+    assert.ok(!existsSync(stamp));
+  });
+}
+
+test("a malformed registry invalidates the stamp before gate imports", (t) => {
+  const { dir, git, preflight } = routeRepo(t);
+  const stamp = join(dir, ".git", "preflight", git("rev-parse", "HEAD").trim() + ".ok");
+  const first = preflight();
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  assert.ok(existsSync(stamp));
+  writeFileSync(join(dir, "cli/internal/quota/routes.registry.json"), "{");
+  const result = preflight();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /routes.registry.json/);
+  assert.ok(!existsSync(stamp));
+});
+
+test("a missing jq refuses the stamp even when the capture file has passing tests", (t) => {
+  const { dir, git, preflight, bin } = routeRepo(t);
+  const file = "scripts/tests/design-captures-plan.test.mjs";
+  mkdirSync(dirname(join(dir, file)), { recursive: true });
+  // Exercise the shipped test and its actual integration skips in a disposable checkout.
+  symlinkSync(fileURLToPath(new URL("./design-captures-plan.test.mjs", import.meta.url)), join(dir, file));
+  git("add", file);
+  git("commit", "-qm", "capture checks");
+  const stamp = join(dir, ".git", "preflight", git("rev-parse", "HEAD").trim() + ".ok");
+  writeFileSync(join(bin, "jq"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const result = preflight();
+  assert.notEqual(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /design-captures-plan\.test\.mjs: skipped tests/);
+  assert.match(result.stdout, /# pass [1-9]/);
+  assert.match(result.stdout, /# skipped [1-9]/);
+  assert.ok(!existsSync(stamp));
+});
+
+test("the quota reader step runs nested cases despite an inherited Go skip filter", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "reader-filter-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const quota = join(dir, "cli/internal/quota");
+  mkdirSync(quota, { recursive: true });
+  writeFileSync(join(dir, "cli/go.mod"), "module example.test/fixture\n\ngo 1.20\n");
+  writeFileSync(join(quota, "reader.go"), "package quota\n");
+  writeFileSync(join(quota, READER_TESTS[0]), `package quota
+import "testing"
+func TestTable(t *testing.T) {}
+`);
+  writeFileSync(join(quota, READER_TESTS[1]), `package quota
+import "testing"
+func TestReadAgainKimiKey(t *testing.T) {
+  t.Run("refresh", func(t *testing.T) {})
+}
+`);
+  const checks = selectChecks({ changed: ["cli/internal/quota/reader.go"], goAvailable: true });
+  const step = checks.find((c) => c.reader);
+  const result = await runStep(dir, step, { ...process.env, GOWORK: "off", GOFLAGS: "-skip=^TestReadAgainKimiKey$/.*" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /"Action":"pass".*"Test":"TestReadAgainKimiKey\/refresh"/);
+});
+
+const quotaRenderer = "desktop/cockpit/src/skins/te/quota-home-usage.ts";
+function quotaStep() {
+  const spec = `${B}quota-states.spec.mjs`;
+  const checks = selectChecks({ changed: [quotaRenderer], browserSpecs: { [spec]: "clicks the Usage button" } });
+  assert.deepEqual(webkitArgs(checks), ["browser/quota-states\\.spec\\.mjs$"]);
+  return checks.find((c) => c.name === "webkit spec");
+}
+
+test("a renderer-only change selects the quota state spec and serves the snapshot bundle", async (t) => {
+  const step = quotaStep();
+  const dir = mkdtempSync(join(tmpdir(), "preflight-browser-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const old = join(dir, "old");
+  const official = join(dir, "desktop/cockpit/.tmp/official");
+  for (const root of [old, official]) mkdirSync(root, { recursive: true });
+  writeFileSync(join(old, "index.html"), '<button data-act="page1">Usage</button>');
+  writeFileSync(join(official, "index.html"), '<button disabled data-act="page1">Usage</button>');
+  const cli = join(dir, step.cwd, step.args[0]);
+  mkdirSync(dirname(cli), { recursive: true });
+  writeFileSync(cli, `
+    const { spawn } = require("node:child_process");
+    const server = spawn(process.execPath, [${JSON.stringify(SERVE)}], { stdio: "inherit" });
+    (async () => {
+      try {
+        const url = "http://127.0.0.1:" + process.env.COCKPIT_TEST_PORT;
+        for (let i = 0; i < 100; i++) {
+          const response = await fetch(url).catch(() => null);
+          if (!response) { await new Promise(r => setTimeout(r, 25)); continue; }
+          const text = await response.text();
+          if (text.includes("disabled")) throw Error("Usage button disabled");
+          return;
+        }
+        throw Error("server unavailable");
+      } finally { server.kill(); }
+    })().catch(e => { console.error(e.message); process.exitCode = 1; });
+  `);
+  const result = await runStep(dir, step, { ...process.env, COCKPIT_TEST_ROOT: old });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Usage button disabled/);
+});
+
+test("the Playwright watchdog follows completed tests and kills a stalled group", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "preflight-playwright-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const step = quotaStep();
+  const cli = join(dir, step.cwd, step.args[0]);
+  mkdirSync(dirname(cli), { recursive: true });
+  writeFileSync(cli, `
+    let count = 0;
+    const timer = setInterval(() => {
+      if (count === 5) {
+        if (!process.env.STALL) clearInterval(timer);
+        else console.log("  6 running");
+        return;
+      }
+      console.log("  ✓  " + (++count) + " [behaviour] › fixture (400ms)");
+    }, 400);
+  `);
+  step.timeoutMs = 1800;
+  const pass = await runStep(dir, step);
+  assert.equal(pass.status, 0, pass.stdout + pass.stderr);
+  assert.match(pass.stdout, /✓  5/);
+  const stalled = await runStep(dir, step, { ...process.env, STALL: "1" });
+  assert.equal(stalled.timedOut, true);
+  assert.match(stalled.stdout, /✓  5/);
+  assert.equal(stalled.status, null);
+});
+
+// Exercise the real CLI and stamp in a small checkout, without a compiler or browser.
+function cockpitRepo(t) {
+  const repo = routeRepo(t);
+  const { dir, git, bin } = repo;
+  const write = (file, text) => {
+    const path = join(dir, file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, text);
+  };
+  writeFileSync(join(bin, "npm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  for (const file of ["generate-wire.mjs", "sync-livery.mjs", "node_modules/typescript/bin/tsc"]) write("desktop/cockpit/" + file, "");
+  write("desktop/tests/cockpit/unit/host-strings.test.mjs", "import test from 'node:test'; test('audit', () => {});");
+  git("add", "-f", "desktop");
+  git("commit", "-qm", "cockpit fixture");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  return { ...repo, write };
+}
+
+test("#4216: a stack child checks merged sources under fresh main policy, with the #4123 skip", (t) => {
+  const { dir, git, write, preflight } = cockpitRepo(t);
+  const tools = "desktop/native/tools/ci";
+  const frozen = "desktop/tests/cockpit/rocket-frozen.json";
+  const testSources = "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests";
+  const swift = testSources + "/G1WidgetSettingsJourneysB.swift";
+  const name = "app-integration:G1WidgetSettingsJourneysB";
+  const commit = (message) => {
+    git("add", "-f", "desktop", "scripts");
+    git("commit", "-qm", message);
+  };
+  for (const file of ["scripts/check-i18n-pairs.mjs", "scripts/swift-texts.mjs", "desktop/tests/cockpit/unit/provider-literal-baseline.test.mjs"]) write(file, "");
+  write("scripts/tests/lbl-coverage.test.mjs", "import test from 'node:test'; test('labels', () => {});");
+  const partition = tools + "/native_test_partition.py";
+  write(partition, readFileSync(new URL("../../" + partition, import.meta.url)));
+  write(tools + "/native-test-partition.json", JSON.stringify({
+    schemaVersion: 1, packages: { "app-integration": { testSources, testModule: "ModelPlanAppIntegrationTests", headless: [] } },
+  }));
+  // The skipping test on 84d34732c, exempt on 4fab7748. On eed11d91 main
+  // removed both the exemption and the source. Exercise each change separately.
+  write(swift, `@MainActor final class G1WidgetSettingsJourneysB: XCTestCase {
+    func testG1_DOCK_3_1_04() async throws {
+        guard !NSScreen.screens.isEmpty else { throw XCTSkip("No native display available") }
+    }
+}`);
+  write(frozen, JSON.stringify({ browserSpecs: [], nativeGuiClasses: [name], nativeGuiReasons: { [name]: "legacy widget journeys" } }));
+  commit("base");
+  const base = git("rev-parse", "HEAD").trim();
+  git("branch", "-M", "main");
+  git("remote", "add", "origin", ".");
+  git("update-ref", "refs/remotes/origin/main", base);
+  git("switch", "-qc", "parent");
+  write("desktop/native/Parent.swift", "// parent");
+  commit("parent");
+  git("switch", "-qc", "child");
+  write(tools + "/gui-left-out.json", JSON.stringify({ schemaVersion: 1, skips: {}, buildFlags: {} }));
+  commit("list only");
+  assert.equal(git("diff", "--name-only", "parent", "child").trim(), tools + "/gui-left-out.json");
+  const repo = { full_name: "modelplan/modelplan" };
+  const pull = (number, ref, baseRef) => ({
+    number, state: "open",
+    head: { ref, repo, sha: git("rev-parse", ref).trim() },
+    base: { ref: baseRef },
+  });
+  const child = pull(2, "child", "parent");
+  write(".git/github.mjs", `
+    globalThis.fetch = async (url) => {
+      if (process.env.OFFLINE) throw new Error("offline");
+      const { pathname, searchParams } = new URL(url);
+      const pr = JSON.parse(process.env.PULL);
+      if (!pathname.endsWith("/pulls") || searchParams.get("state") !== "open" ||
+          searchParams.get("head") !== "modelplan:" + pr.head.ref) throw new Error("unexpected GitHub request");
+      return Response.json([pr]);
+    };
+  `);
+  const check = (pr, extra = {}) => preflight({
+    GITHUB_REPOSITORY: repo.full_name, NODE_OPTIONS: "--import=" + join(dir, ".git/github.mjs"),
+    PULL: JSON.stringify(pr), ...extra,
+  });
+  const before = check(child);
+  assert.equal(before.status, 0, before.stdout + before.stderr);
+  git("switch", "-q", "main");
+  write(frozen, JSON.stringify({ browserSpecs: [] }));
+  commit("remove exemption");
+  const policy = git("rev-parse", "HEAD").trim();
+  git("switch", "-q", "child");
+  const stale = check(child, { ROCKET_FROZEN_BASE_REF: base });
+  assert.equal(stale.status, 1, stale.stdout + stale.stderr);
+  assert.ok(stale.stdout.includes("native test partition: trusted main " + policy));
+  assert.match(stale.stdout, /G1WidgetSettingsJourneysB\/testG1_DOCK_3_1_04 can skip on the gui leg/);
+  assert.match(stale.stdout, new RegExp("2 changed file.* vs " + base.slice(0, 9)));
+  assert.ok(!existsSync(join(dir, ".git/preflight", git("rev-parse", "HEAD").trim() + ".ok")));
+  git("switch", "-q", "main");
+  git("rm", "-q", swift);
+  commit("remove the obsolete test");
+  git("switch", "-q", "child");
+  const stamp = join(dir, ".git/preflight", child.head.sha + ".ok");
+  const stacked = check(child);
+  assert.equal(stacked.status, 1, stacked.stdout + stacked.stderr);
+  assert.match(stacked.stdout, /G1WidgetSettingsJourneysB\/testG1_DOCK_3_1_04 can skip on the gui leg/);
+  assert.ok(!existsSync(stamp));
+  const merged = check(pull(2, "child", "main"));
+  assert.equal(merged.status, 0, merged.stdout + merged.stderr);
+  assert.match(merged.stdout, /PASS  native test partition/);
+  assert.ok(existsSync(stamp));
+  const offline = check(child, { OFFLINE: "1" });
+  assert.equal(offline.status, 1, offline.stdout + offline.stderr);
+  assert.match(offline.stdout, /Cannot determine the pull request base or parent from GitHub/);
+  assert.ok(!existsSync(stamp));
+  assert.ok(existsSync(join(dir, swift)));
+  assert.equal(git("status", "--porcelain"), "");
+
+  // The PR still reports the previous push throughout the local repair.
+  git("switch", "-q", "parent");
+  git("merge", "--no-edit", "main");
+  git("switch", "-q", "child");
+  const behind = check(child);
+  assert.equal(behind.status, 1, behind.stdout + behind.stderr);
+  assert.match(behind.stdout, /local head does not contain the current parent 'parent'; update the stack/);
+  git("merge", "--no-edit", "parent");
+  const local = git("rev-parse", "HEAD").trim();
+  assert.notEqual(local, child.head.sha);
+  const repaired = check(child);
+  assert.equal(repaired.status, 0, repaired.stdout + repaired.stderr);
+  assert.match(repaired.stdout, /PASS  native test partition/);
+  const repairedStamp = join(dir, ".git/preflight", local + ".ok");
+  assert.ok(existsSync(repairedStamp));
+  const missing = check({ ...child, base: { ref: "missing-parent" } });
+  assert.equal(missing.status, 1, missing.stdout + missing.stderr);
+  assert.match(missing.stdout, /Check the connection and stack, then rerun preflight/);
+  assert.ok(!existsSync(repairedStamp));
+
+  git("switch", "-qc", "proposal", "main");
+  write(swift, git("show", child.head.sha + ":" + swift));
+  write(frozen, JSON.stringify({ browserSpecs: [], nativeGuiClasses: [name], nativeGuiReasons: { [name]: "proposed exclusion" } }));
+  commit("propose a new exclusion");
+  const proposal = check(pull(3, "proposal", "main"));
+  assert.equal(proposal.status, 1, proposal.stdout + proposal.stderr);
+  assert.match(proposal.stdout, /G1WidgetSettingsJourneysB\/testG1_DOCK_3_1_04 can skip on the gui leg/);
+});
+
+test("te-params permits only the three prototype skips without TE_PROTO_DIR", async (t) => {
+  const { dir, write } = cockpitRepo(t);
+  const file = "desktop/tests/cockpit/unit/te-params.test.mjs";
+  const step = { cmd: "node", args: ["--test", file] };
+  const env = { ...process.env, NODE_TEST_CONTEXT: undefined, TE_PROTO_DIR: undefined };
+  // Script-only snapshots have no cockpit dependencies. Mirror the three declared TAP skips.
+  const fixture = `import test from "node:test";
+    test("local", () => {});
+    const skip = "no prototype (set TE_PROTO_DIR)";
+    test("first", { skip }, () => {});
+    test("second", { skip }, () => {});
+    test("third", { skip }, () => {});`;
+  write(file, fixture);
+  const result = await runStep(dir, step, env);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.notEqual((await runStep(dir, step, { ...env, TE_PROTO_DIR: dir })).status, 0);
+
+  // A missing tool must still fail even when the total skip count is the same.
+  write(file, fixture.replace('"third", { skip }', '"tool", { skip: "missing tool" }'));
+  const missing = await runStep(dir, step, env);
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stdout, /skipped tests/);
+});
+
+test("a schema change runs the real Deck scenes and shader without invoking Swift and refuses incomplete checks", (t) => {
+  const { dir, git, bin, write, preflight } = cockpitRepo(t);
+  const file = "desktop/tests/cockpit/unit/deck-light.test.mjs";
+  const scenes = "desktop/official-visuals/te-shell/Sources/ModelPlanTEShellVisuals";
+  for (const path of [file, "desktop/native/ModelPlanTEShell/Sources/ModelPlanTEShell/TEDeckLight.swift",
+    `${scenes}/TEShellVisuals.swift`, `${scenes}/Scenes/silver.scene.json`, `${scenes}/Scenes/black.scene.json`]) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    cpSync(fileURLToPath(new URL("../../" + path, import.meta.url)), join(dir, path));
+  }
+  const unit = dirname(file);
+  const probe = (name, body) => write(join(unit, name + ".test.mjs"), `
+    import test from "node:test";
+    test("ready", () => {});
+    if (process.env.DECK_NEGATIVE) { ${body} }
+  `);
+  probe("skipped", 'test.skip("skipped", () => {});');
+  probe("failing", 'test("failing", () => { throw new Error("mismatch"); });');
+  probe("incomplete", 'test("unfinished", { timeout: 50 }, () => new Promise(() => {}));');
+  write(join(unit, "missing.test.mjs"), `
+    import test from "node:test";
+    test("ready", { skip: !!process.env.DECK_NEGATIVE }, () => {});
+  `);
+  git("add", "desktop");
+  git("commit", "-qm", "Deck test");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  write("schema/fixture.json", "{}");
+  git("add", "schema");
+  git("commit", "-qm", "schema only");
+  const stamp = join(dir, ".git/preflight", git("rev-parse", "HEAD").trim() + ".ok");
+  const swift = join(bin, "swift-called");
+  writeFileSync(join(bin, "swift"), '#!/bin/sh\necho called > "$SWIFT_TRACE"\nexit 1\n', { mode: 0o755 });
+  const preload = join(bin, "platform.mjs");
+  writeFileSync(preload, 'Object.defineProperty(process, "platform", { value: "linux" });');
+  const env = { NODE_OPTIONS: `--import=${pathToFileURL(preload)}`, SWIFT_TRACE: swift };
+  assert.ok(!existsSync(stamp));
+  const linux = preflight(env);
+  assert.equal(linux.status, 0, linux.stdout + linux.stderr);
+  assert.ok(!existsSync(swift));
+  assert.ok(existsSync(stamp));
+  assert.ok(readFileSync(stamp, "utf8").includes(file));
+  writeFileSync(preload, `
+    import test from "node:test";
+    Object.defineProperty(process, "platform", { value: "darwin" });
+    if (process.argv[1]?.endsWith("/deck-light.test.mjs")) {
+      test("replay on Linux", { skip: "no Swift compiler on this Linux machine; the hosted Mac runs the class" }, () => {});
+    }
+  `);
+  // Keep the same schema-only head and exercise the exact retired skip on Darwin.
+  const negative = preflight({ ...env, DECK_NEGATIVE: "1" });
+  assert.notEqual(negative.status, 0);
+  assert.match(negative.stdout, /deck-light\.test\.mjs: skipped tests/);
+  assert.match(negative.stdout, /skipped\.test\.mjs: skipped tests/);
+  assert.match(negative.stdout, /missing\.test\.mjs: no passing tests reported/);
+  assert.match(negative.stdout, /not ok \d+ - failing[\s\S]*?mismatch/);
+  // Node can cancel the unfinished test when the event loop empties before its timeout.
+  assert.match(negative.stdout, /not ok \d+ - unfinished\n(?:(?!not ok )[^\n]*\n)*?\s*failureType: '(?:testTimeoutFailure|cancelledByParent)'/);
+  assert.ok(!existsSync(stamp));
+});
+
+test("a timed-out cockpit unit batch restores the official bundle before WebKit and withholds the stamp", (t) => {
+  const { dir, git, bin, write, preflight } = cockpitRepo(t);
+  const script = join(dir, "scripts/preflight.mjs");
+  writeFileSync(script, readFileSync(script, "utf8").replace("STEP_TIMEOUT_MS = 600000", "STEP_TIMEOUT_MS = 1500"));
+  write("desktop/cockpit/build.mjs", `
+    import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+    mkdirSync(".tmp/official", { recursive: true });
+    writeFileSync(".tmp/official/bundle-manifest.json", "{}");
+    appendFileSync(process.env.TRACE, "build\\n");
+  `);
+  write("desktop/tests/cockpit/unit/bundle.test.mjs", `
+    import test from "node:test";
+    import { rmSync } from "node:fs";
+    test("interrupted build", () => {
+      rmSync("desktop/cockpit/.tmp/official", { recursive: true });
+      setInterval(() => {}, 1000);
+      return new Promise(() => {});
+    });
+  `);
+  write("desktop/cockpit/node_modules/@playwright/test/cli.js", `
+    const fs = require("node:fs");
+    fs.readFileSync(".tmp/official/bundle-manifest.json");
+    fs.appendFileSync(process.env.TRACE, "webkit\\n");
+  `);
+  write("desktop/tests/cockpit/browser/probe.spec.mjs", "");
+  git("add", "-f", "desktop", "scripts/preflight.mjs");
+  git("commit", "-qm", "interrupted bundle");
+  mkdirSync(join(bin, "webkit-1"));
+  const trace = join(bin, "steps");
+  const result = preflight({ PLAYWRIGHT_BROWSERS_PATH: bin, TRACE: trace });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stdout, /FAIL  cockpit unit tests .*timed out/);
+  assert.equal(readFileSync(trace, "utf8"), "build\nbuild\nwebkit\n");
+  assert.ok(!existsSync(join(dir, ".git/preflight", git("rev-parse", "HEAD").trim() + ".ok")));
 });

@@ -3,7 +3,7 @@ export const teSubscriptionWords = {
   en: {
     move: 'Reorder {name}', alias: 'Edit alias…', detected: 'Found on this Mac, not connected',
     title: 'Subscriptions', add: 'Add…', back: 'Back', local: 'Use local sign-in', key: 'Paste an API key',
-    keyRefused: 'The saved key no longer works', replaceKey: 'Replace or remove key…',
+    keyRefused: 'Key no longer works', replaceKey: 'Replace or remove key…',
     localName: 'Local sign-in', keyName: 'API key', addTitle: 'Add a subscription', pickOne: 'Pick a provider', connect: 'Add {name}',
     chooseRoute: 'Choose how to read', added: 'Added', countOne: '{n} subscription', countMany: '{n} subscriptions',
     details: 'Click a row for details', noRoute: 'No quota route yet', noManualReading: 'No manual reading yet',
@@ -24,6 +24,7 @@ export const teSubscriptionWords = {
     quotaEndpoint: 'Quota endpoints: windows, remaining amounts, reset times',
     reads: 'Reads', keeps: 'Keeps', last: 'Last read', never: 'Never', dash: '—', metered: 'Pay as you go',
     secure: 'The API key you enter in the secure system field, kept in a restricted local file and used only for quota',
+    secureKeychain: 'The API key you enter in the secure system field, kept in the macOS Keychain and used only for quota',
     signIn: 'The sign-in on this Mac, to ask for the quota. Places: Reading paths and Forget…',
     storage: 'Windows, remaining amounts, reset times (without identity information)',
     limits: 'No upload of quota history or changes to your tool settings',
@@ -32,7 +33,7 @@ export const teSubscriptionWords = {
   'zh-CN': {
     move: '调整 {name} 的顺序', alias: '编辑别名…', detected: '本机找到，还没接入',
     title: '订阅', add: '接入…', back: '返回', local: '用本机登录', key: '粘贴 API 密钥',
-    keyRefused: '保存的密钥已失效', replaceKey: '更换或移除密钥…',
+    keyRefused: '密钥已失效', replaceKey: '更换或移除密钥…',
     localName: '本机登录', keyName: 'API 密钥', addTitle: '接入新订阅', pickOne: '选一家', connect: '接入 {name}',
     chooseRoute: '选择读取方式', added: '已接入', countOne: '{n} 个订阅', countMany: '{n} 个订阅',
     details: '点一行看详情', noRoute: '还没有读取额度的方式', noManualReading: '还没填手动读数',
@@ -53,6 +54,7 @@ export const teSubscriptionWords = {
     quotaEndpoint: '额度接口：窗口、余量、重置时间',
     reads: '读什么', keeps: '存什么', last: '上次读到', never: '不做什么', dash: '—', metered: '按量付费',
     secure: '系统安全输入的 API 密钥，存于本机受限文件，只用来问额度',
+    secureKeychain: '系统安全输入的 API 密钥，存在 macOS 钥匙串，只用来问额度',
     signIn: '本机的登录信息，用来查额度；位置见「读取路径与忘记权限…」',
     storage: '窗口、余量、重置时间（去掉身份信息）',
     limits: '不上传额度历史，不改任何工具的设置',

@@ -32,12 +32,12 @@ import ModelPlanWire
         try Data(contentsOf: repository().appendingPathComponent("schema/app-cli/captures/" + name))
     }
 
-    private func facts(tools: Bool) throws -> WireConsentFacts {
+    private func facts(tools: Bool, only: [(String, String, String, String)]? = nil) throws -> WireConsentFacts {
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: capture("WireConsentFacts.json")) as? [String: Any])
         let base = try XCTUnwrap((object["scopes"] as? [[String: Any]])?.first)
         let paths = [("codex.runtime_usage", "codex", "runtime_rpc", "unset"), ("claude.account_usage.saved_login", "claude", "saved_login_api", "unset"),
                      ("kiro.runtime_usage", "kiro", "runtime_rpc", "allowed"), ("antigravity.local_history", "antigravity", "local_log", "unset")]
-        object["scopes"] = (tools ? paths : []).map { id, tool, route, state -> [String: Any] in
+        object["scopes"] = (only ?? (tools ? paths : [])).map { id, tool, route, state -> [String: Any] in
             var scope = base
             scope["scope"] = id; scope["tool"] = tool; scope["route"] = route; scope["state"] = state; scope["detected"] = true
             scope["retired"] = false; scope["defaultCheck"] = false; scope["cleanupPending"] = false
@@ -89,10 +89,62 @@ import ModelPlanWire
         return ["file": file, "windowSizePoints": ["width": Double(bounds.width), "height": Double(bounds.height)]]
     }
 
+    /// #4290: the list with a tool whose key was refused, for the design captures. `rows` hold that tool's one row.
+    func drawRejectedKeyFirstRun(_ rows: WireRowsSnapshot, into folder: URL, dark: Bool, locale: String) async throws {
+        let row = try XCTUnwrap(rows.projection.rows.first)
+        let english = locale == "en-US"
+        let finish: TEWindowFrame.Finish = dark ? .black : .silver
+        let official = repository().appendingPathComponent("desktop/cockpit/.tmp/official")
+        let manifest = try Data(contentsOf: official.appendingPathComponent("bundle-manifest.json"))
+        let bundle = try VerifiedCockpitBundle(root: official, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
+        let layout = try TELayout.decode(Data(contentsOf: repository().appendingPathComponent("desktop/shared/te/layout/windows.layout.json")))
+        let surface = try XCTUnwrap(layout.surfaces.first { $0.id == "subscriptions" })
+        let application = NSApplication.shared
+        let appearance = application.appearance
+        defer { application.appearance = appearance }
+        application.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let file = "first-run-key-rejected-\(finish.rawValue)-\(locale).png"
+        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("first-run-capture-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: profile) }
+        let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: [locale])
+        _ = try await store.update {
+            $0.te.appearance = dark ? .night : .day
+            $0.motion = .on
+        }
+        let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true }, makeGrant: { intent in
+            try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic", expectGeneration: 1, consentTextVersion: 17,
+                      allow: intent.allowIDs, deny: intent.denyIDs, forget: intent.forgetIDs, keychain: nil)
+        })
+        entry.controller.receiveAcceptedFacts(try facts(tools: true, only: [(row.id + ".account_usage.api_key", row.id, "api_key_api", "allowed")]))
+        let settings = SettingsApplicationCoordinator(store: store, apply: { _ in })
+        await settings.reload()
+        var context = settings.editor.context
+        context.subscriptions = [SettingsSubscription(id: row.id, name: .init(row.name.en, row.name.zh), source: .unavailable,
+                                                      cause: ReaderCause(row.reason, nextStep: row.nextStep), tool: row.id)]
+        settings.editor.update(context: context)
+        let host = SettingsWindowHost(application: settings, canPresent: { true }, activate: {}, scopeConsentEntry: entry)
+        host.makeFirstRunWindow = { TEAuxiliaryPanel(bundle: bundle, surface: surface, kind: .firstRun) }
+        host.firstRunEngine = { .ready }
+        await host.prepareFirstRun()
+        XCTAssertTrue(host.showFirstRun(focus: nil), file)
+        let window = try XCTUnwrap(host.firstRunWindow, file)
+        defer { host.closeFirstRun() }
+        let web = try XCTUnwrap(webView(in: try XCTUnwrap(window.contentView, file)), file)
+        try await wait(for: "[data-first-row=\(row.id)] .te-first-cause", in: web, file)
+        let shown = try await web.callAsyncJavaScript("return document.querySelector('.te-first-cause').textContent",
+                                                      arguments: [:], in: nil, contentWorld: .page) as? String
+        XCTAssertEqual(shown, english ? row.reason.text.en : row.reason.text.zh, file)
+        _ = try await picture(window, web: web, file: file, into: folder)
+    }
+
     func testTheWindowShowsTheListOneConsentNoToolAndAFailedEngine() async throws {
         let folder = ProcessInfo.processInfo.environment["TEFIRSTRUN_WINDOW_OUTPUT"].map { URL(fileURLWithPath: $0, isDirectory: true) }
         if let folder { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
         let official = repository().appendingPathComponent("desktop/cockpit/.tmp/official")
+        // The GUI leg does not build the official cockpit; cockpit-spi-tests builds it and requires this test to pass.
+        guard folder != nil || FileManager.default.fileExists(atPath: official.appendingPathComponent("bundle-manifest.json").path) else {
+            throw XCTSkip("needs the canonical official cockpit build")
+        }
         let manifest = try Data(contentsOf: official.appendingPathComponent("bundle-manifest.json"))
         let bundle = try VerifiedCockpitBundle(root: official, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
         let layout = try TELayout.decode(Data(contentsOf: repository().appendingPathComponent("desktop/shared/te/layout/windows.layout.json")))
@@ -101,7 +153,6 @@ import ModelPlanWire
         let application = NSApplication.shared
         let appearance = application.appearance
         defer { application.appearance = appearance }
-        SettingsFramePreview.configureTypography()
         var images = [[String: Any]]()
         for finish in folder == nil ? [.silver] : TEWindowFrame.Finish.allCases {
             application.appearance = NSAppearance(named: finish == .black ? .darkAqua : .aqua)
@@ -128,7 +179,25 @@ import ModelPlanWire
                     await host.prepareFirstRun()
                     XCTAssertTrue(host.showFirstRun(focus: scene.focus), file)
                     let window = try XCTUnwrap(host.firstRunWindow, file)
-                    let web = try XCTUnwrap(window.contentView.flatMap(webView(in:)), file)
+                    XCTAssertFalse(window is NSPanel, file)
+                    XCTAssertFalse(window.styleMask.contains(.nonactivatingPanel), file)
+                    XCTAssertEqual(window.level, .normal, file)
+                    XCTAssertTrue(window.canBecomeKey, file)
+                    XCTAssertTrue(window.canBecomeMain, file)
+                    let frame = try XCTUnwrap(window.contentView as? TEWindowFrame, file)
+                    XCTAssertTrue(window.styleMask.contains(.titled), file)
+                    XCTAssertFalse(window.styleMask.contains(.fullSizeContentView), file)
+                    XCTAssertFalse(window.titlebarAppearsTransparent, file)
+                    XCTAssertEqual(window.titleVisibility, .visible, file)
+                    XCTAssertEqual(window.title, english ? "Set up ModelPlan" : "开始使用 ModelPlan", file)
+                    XCTAssertTrue(window.isOpaque, file)
+                    XCTAssertFalse(frame.subviews.contains { $0 is NSImageView }, file)
+                    XCTAssertTrue(window.titlebarAccessoryViewControllers.isEmpty, file)
+                    let web = try XCTUnwrap(webView(in: frame), file)
+                    let footer = try XCTUnwrap(frame.subviews.compactMap { $0 as? NSTextField }.first { !$0.isHidden }, file)
+                    XCTAssertTrue(frame.bounds.contains(web.frame), file)
+                    XCTAssertTrue(frame.bounds.contains(footer.frame), file)
+                    XCTAssertGreaterThan(footer.frame.minY, web.frame.maxY, file)
                     try await wait(for: scene.shows, in: web, file)
                     if let folder { images.append(try await picture(window, web: web, file: file, into: folder)) }
                     host.closeFirstRun()

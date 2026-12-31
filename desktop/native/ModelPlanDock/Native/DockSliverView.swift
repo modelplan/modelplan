@@ -98,8 +98,11 @@ public struct DockSliverResolvedColorSegment: Equatable {
     }
     public override init(frame:NSRect){super.init(frame:frame);wantsLayer=true;layer?.masksToBounds=true;setAccessibilityElement(false);setAccessibilityRole(.button);setAccessibilityEnabled(false)}
     required init?(coder:NSCoder){fatalError("init(coder:) is unsupported")}
-    public func apply(image:CGImage?,logicalSize:CGSize,scale:Int,accessibilityLabel:String,quotaReadings:[DockSliverQuotaInput]=[])throws{
+    public func clearPresentation() {
         self.image=nil;alpha=[];quotaDrawing=[];retainedBytes=0;failed=true;setAccessibilityElement(false);setAccessibilityLabel(nil);setAccessibilityEnabled(false);needsDisplay=true
+    }
+    public func apply(image:CGImage?,logicalSize:CGSize,scale:Int,accessibilityLabel:String,quotaReadings:[DockSliverQuotaInput]=[])throws{
+        clearPresentation()
         guard (1...2).contains(scale),logicalSize.width.isFinite,logicalSize.height.isFinite,
             logicalSize.width>0,logicalSize.height>0,logicalSize.width<=4096,logicalSize.height<=4096 else{throw DockArtworkError.invalidManifest}
         guard quotaReadings.count <= 256, Set(quotaReadings.map(\.subscriptionID)).count == quotaReadings.count,

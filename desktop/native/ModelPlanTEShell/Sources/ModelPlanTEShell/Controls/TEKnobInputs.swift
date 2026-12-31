@@ -25,7 +25,7 @@ public enum TEKnobInputs {
     let echoes = cause == .cancel || cause == .frame || batch.contains(.compareStarted) || batch.contains(.compareEnded)
     return batch.compactMap { event in
       switch event {
-      case .shown(let level): return echoes ? nil : turn(level.hardwareTier, cause, partId)
+      case .shown(let level): return echoes ? nil : turn(level, cause, partId)
       case .previewEnded: return echoes ? nil : .knobPreviewExit(.init(partId: partId))
       // A hold always ends, also when a frame or a cancel ended it.
       case .compareStarted: return .knobHold(.init(partId: partId, phase: .started))
@@ -36,12 +36,15 @@ public enum TEKnobInputs {
     }
   }
 
-  private static func turn(_ tier: HardwareTier, _ cause: Cause, _ partId: String) -> HardwareInputEvent {
+  private static func turn(_ level: TEEffortLevel, _ cause: Cause, _ partId: String) -> HardwareInputEvent {
+    let tier = level.hardwareTier
+    let index: Int? = if case .unmarked(let position, _, _) = level { position } else { nil }
     switch cause {
     case .drag(let pointerGen, let mode):
-      return .knobDrag(.init(partId: partId, pointerGen: pointerGen, mode: mode == .rim ? .rim : .capCentre, phase: .changed, tier: tier))
-    case .scroll(let source): return .knobScroll(.init(partId: partId, source: source, tier: tier))
-    case .step, .cancel, .frame: return .knobStep(.init(partId: partId, tier: tier))
+      return .knobDrag(.init(partId: partId, pointerGen: pointerGen, mode: mode == .rim ? .rim : .capCentre,
+                             phase: .changed, ladderIndex: index, tier: tier))
+    case .scroll(let source): return .knobScroll(.init(partId: partId, source: source, ladderIndex: index, tier: tier))
+    case .step, .cancel, .frame: return .knobStep(.init(partId: partId, ladderIndex: index, tier: tier))
     }
   }
 }
@@ -54,6 +57,7 @@ extension TEEffortLevel {
     case .high: return .h
     case .xhigh: return .xh
     case .max: return .max
+    case .unmarked: return .unmarked
     }
   }
 }

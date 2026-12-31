@@ -72,6 +72,13 @@ test('#2850 no TE string speaks of ranking stability', () => {
 });
 
 // Recovery time rounds up everywhere (#2850): the engine rounds it (surfaces.compact) and the widget writes that value.
+test('#4206 the Reminders list ends only where its opening batch is read or dropped', () => {
+  const folders = ['desktop/cockpit/src/skins/te/', 'desktop/cockpit/src/skins/te/pages/'];
+  const ends = folders.flatMap(folder => readdirSync(new URL(folder, root)).filter(name => name.endsWith('.ts'))
+    .flatMap(name => [...source(folder + name).matchAll(/\.alerts\s*=[^=;\n]*(?:=\s*)?false\b/g)].map(() => name)));
+  assert.deepEqual(ends, ['input.ts', 'input.ts'], 'close it with closeAlerts, a clear with dropAlerts');
+});
+
 test('#2850 the widget formats no recovery time of its own', () => {
   const shell = source('desktop/native/ModelPlanDock/Native/TEWidgetFace.swift');
   const app = 'desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/';

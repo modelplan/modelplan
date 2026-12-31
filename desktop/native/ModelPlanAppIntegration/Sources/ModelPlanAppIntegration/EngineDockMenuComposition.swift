@@ -251,6 +251,16 @@ public struct EngineMenuRefreshResult {
         settingsDidChange?(value)
         menuDidChange?()
     }
+    /// Issue #4289: the hover card's spend line, written as the Usage page writes these totals: an estimate at list prices
+    /// with its mark, the priced part when only a part has a price, and no amount when nothing has one.
+    nonisolated static func cardSpend(_ data: WireCockpitData?, ref: String, now: Date,
+                                      calendar: Calendar = .modelPlan) -> (today: String?, week: String?) {
+        func amount(_ range: CockpitRange) -> String? {
+            CockpitCostTotals.subscription(data, ref: ref, range: range, now: now, calendar: calendar)?
+                .estimatedUSD.flatMap(CockpitCostTotals.text)
+        }
+        return (amount(.today), amount(.sevenDays))
+    }
     /// The engine's winner while it still ranks first (the reply can be older than the seven-day window allows),
     /// and whether the ranking covered only part of that window.
     nonisolated static func primaryModel(_ model: WireCockpitMainModel, now: Date) -> (value: String, partial: Bool)? {
@@ -291,11 +301,7 @@ public struct EngineMenuRefreshResult {
             guard let sum = CockpitCostTotals.subscription(store?.snapshot.cockpit, ref: ref, range: .today, now: clock.now()) else { return nil }
             return (sum.tokens, sum.estimatedUSD.flatMap(CockpitCostTotals.text))
         }
-        dock.tePrimaryModel = { [weak store] ref, now in
-            guard let data = store?.snapshot.cockpit, data.subscriptions.contains(where: { $0.subscriptionRef == ref }),
-                  let model = data.details?.subscriptions.first(where: { $0.subscriptionRef == ref })?.mainModel else { return nil }
-            return Self.primaryModel(model, now: now)
-        }
+        adapter.cardSpend = { [weak store] ref, now in Self.cardSpend(store?.snapshot.cockpit, ref: ref, now: now) }
         dock.newsClock = adapter.newsClock
         _ = pairedProjection
         dock.teSurface = { [weak self] at in
@@ -463,7 +469,7 @@ public struct EngineMenuRefreshResult {
         Dictionary(uniqueKeysWithValues: presentedContent.snapshot.subscriptions.map { ($0.id, $0.isUnstable) })
     }
     func installResetEvents(settings: SettingsStore, live: Bool, isolatedLedger: URL? = nil,
-                            openNotice: @escaping @MainActor (WireDesktopNoticeForm, String) -> Void) {
+                            openNotice: @escaping @MainActor (WireDesktopNoticeForm, String, String?) -> Void) {
         let base: URL
         if let isolatedLedger {
             base = isolatedLedger.deletingLastPathComponent()

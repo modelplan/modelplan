@@ -32,8 +32,9 @@ import ModelPlanWire
         var webBuilds = 0
         host.makeTEWindow = { webBuilds += 1; return nil }
         await host.present(origin: .userInitiated)
+        await host.present(paneID: "subscriptions", origin: .userInitiated, subscriptionFocus: "codex")
         XCTAssertEqual(webBuilds, 0)
-        XCTAssertEqual(surface.shown, [nil])
+        XCTAssertEqual(surface.shown, [nil, "subscriptions"])
     }
 
     func testD771NativeCatalogueIncludesSettingsAndTEControls() throws {
@@ -87,7 +88,7 @@ import ModelPlanWire
             .init(id: "0000000000000012", name: .init("Codex", "Codex"), plan: "Team", source: .fresh, tool: "codex"),
             .init(id: "claude", name: .init("Claude Code", "Claude Code"), source: .stale, tool: "claude"),
             .init(id: "cursor", name: .init("Cursor", "Cursor"), source: .unavailable, isUnstable: true,
-                  causeCode: "file_unreadable", tool: "cursor"),
+                  cause: .words("file_unreadable", tool: "cursor"), tool: "cursor"),
         ]
         app.update(context: context)
         let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -410,7 +411,7 @@ import ModelPlanWire
         let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
             timestamp: 0, windowNumber: 0, context: nil, characters: ",", charactersIgnoringModifiers: ",",
             isARepeat: false, keyCode: 43))
-        let command = try XCTUnwrap(app.applicationMenu.items.first?.submenu?.items.first)
+        let command = try XCTUnwrap(app.applicationMenu.items.first?.submenu?.items.first { $0.keyEquivalent == "," })
         XCTAssertEqual(command.title, "Settings…")
         XCTAssertTrue(command.target === app.settingsHost)
         let shown = expectation(description: "Command-comma opened the shared Settings host")

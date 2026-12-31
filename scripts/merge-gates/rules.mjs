@@ -210,10 +210,10 @@ export const MAC_UNAFFECTED = Object.freeze([
 // scripts/tests/mac-compile-pr.test.mjs finds the reads and fails when this list differs from them.
 export const MAC_READS = Object.freeze([
   "desktop/cockpit/build.mjs",
-  "desktop/cockpit/prototype/prototype-theme.css",
   "desktop/cockpit/tools/te-proto-diff-scenes.mjs",
   "desktop/tests/cockpit/acceptance-fixture.mjs",
   "desktop/tests/cockpit/deck-click-fixture.mjs",
+  "desktop/tests/cockpit/deck-first-frame-legends.json",
   "desktop/tests/cockpit/fidelity/provider-surfaces.json",
   "desktop/tests/cockpit/fixture.mjs",
   "desktop/tests/cockpit/port.mjs",
@@ -223,6 +223,7 @@ export const MAC_READS = Object.freeze([
   "desktop/tests/cockpit/te-comparison-fixture.mjs",
   "desktop/tests/cockpit/te-edge-fixture.mjs",
   "desktop/tests/shared/alert-sentences.json",
+  "desktop/tests/shared/cause-words.json",
   "desktop/tests/shared/deck-quota-figures.js",
   "desktop/tests/shared/glance-scenes.json",
   "desktop/tests/shared/provider-surfaces.json",
@@ -230,6 +231,7 @@ export const MAC_READS = Object.freeze([
   "desktop/tests/shared/reserve-expiry.json",
   "desktop/tests/shared/run-out-wording.json",
   "desktop/tests/shared/seen-subscriptions.json",
+  "desktop/tests/shared/states/glance.json",
   "desktop/tests/shared/states/movements.json",
   "desktop/tests/shared/states/quota.json",
   "desktop/tests/shared/states/widget.json",
@@ -281,6 +283,26 @@ export function macBuildMatchesBase(job, base) {
   const records = (job.steps ?? []).filter((s) => s.name?.startsWith("Mac comparison base "));
   return /^(main|parent):[0-9a-f]{40}$/.test(base) && records.length === 1 && records[0].conclusion === "success"
     && records[0].name === `Mac comparison base ${base}`;
+}
+
+export const DECK_LIGHT_TESTS = "desktop/native/ModelPlanTEShell/Tests/ModelPlanTEShellTests/TEDeckLightTests.swift";
+export const deckLightChanged = paths => paths.includes(DECK_LIGHT_TESTS)
+  || paths.includes("desktop/native/ModelPlanTEShell/Sources/ModelPlanTEShell/TEDeckLight.swift");
+
+// #4129: the selected build must itself carry the hosted package result. A queued
+// job's labels alone can identify a hosted leg but cannot prove where it ran.
+export function deckLightProof({ run, job } = {}, { number, head, repo }, comparison) {
+  if (!run || !job || !macPrRunsOf([run], { number, head, repo }).length ||
+      job.run_id !== run.id || job.head_sha !== head || !MAC_BUILD_JOB.test(job.name) ||
+      job.status !== "completed" || job.conclusion !== "success" || !macBuildMatchesBase(job, comparison)) return false;
+  if (job.runner_group_name !== HOSTED_RUNNER_GROUP || !Array.isArray(job.labels) || !onHostedMac(job) ||
+      !job.labels.every(label => /^macos-/i.test(label))) return false;
+  if (job.runner_group_id != null && (!Number.isSafeInteger(job.runner_group_id) || job.runner_group_id < 0)) return false;
+  if (job.runner_id != null && (!Number.isSafeInteger(job.runner_id) || job.runner_id <= 0)) return false;
+  if (job.runner_name != null && (!/^GitHub Actions \d+$/.test(job.runner_name) ||
+      (job.runner_id != null && job.runner_name !== `GitHub Actions ${job.runner_id}`))) return false;
+  const steps = job.steps.filter(s => s.name === "Tests of the touched packages (Deck light v1)");
+  return steps.length === 1 && steps[0].status === "completed" && steps[0].conclusion === "success";
 }
 // The "mac pr" runs of this pull request at this head, newest first. The run title names both.
 export function macPrRunsOf(runs, { number, head, repo }) {
@@ -1307,7 +1329,7 @@ export function trainScenarioGap(pr, members) {
 
 // ---- CI at one commit (merge-when.sh) ----
 // (An import may sit anywhere at module top level; it is here, next to its only users, to keep the file's head stable.)
-import { HOSTED_MAC_LEGS, MAC_PR_WORKFLOW, hostedInfo, hostedJobIds, runWithoutHostedLegs, touchesWorkflows } from "./hosted.mjs";
+import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, MAC_PR_WORKFLOW, hostedInfo, hostedJobIds, onHostedMac, runWithoutHostedLegs, touchesWorkflows } from "./hosted.mjs";
 import { TRAIN, builtInTrainMode, nativeSmokeEvidence, runWithoutTrainLegs, sharedQueueScope, queueFamilyRuns, queueRequiredEvidence, queueSmokeLayout, trainBuiltRuns, trainJobIds, TRAIN_MARKER_STEP } from "./queue-mac.mjs";
 // runs: Actions workflow runs whose head_sha is the commit. A head sha is not unique to us: a fork can open a PR
 // with the same head and produce its own runs, which the head_sha listing returns too. So only runs that
@@ -1726,6 +1748,9 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (built && built.status !== "completed") return res(PENDING, say("waiting for the mac build and tests at this head"), { ...extra, checksInProgress: true });
   if (mac && built && !macBuildMatchesBase(built, macComparison(pr, macBase)))
     return res(PENDING, say("waiting for a mac pr build against the current comparison base; re-run mac pr"), extra);
+  if (deckLightChanged(paths) && !deckLightProof(macBuild ?? {}, { number: pr.number, head, repo: pr.head.repo?.full_name },
+      macComparison(pr, macBase)))
+    return res(PENDING, say("waiting for hosted Deck light v1 package tests at this head and comparison; re-run mac pr"), extra);
   // A success posted by a "mac pr" run is its early one: without that run's build-and-test job it proves nothing yet.
   const early = (s) => s.context === COMPILE_CONTEXT && (s.macPr || runs.some((r) =>
     String(r.path ?? "").split("@")[0] === MAC_PR_WORKFLOW && String(s.target_url ?? "").endsWith(`/actions/runs/${r.id}`)));
@@ -1883,11 +1908,12 @@ export const GUI_COVER_MARKER = "D547-v1";
 // retired baselines, until main's rules.mjs carries this exact line, i.e. until this evaluator judges its reports.
 export const VISUAL_DIFF_MARKER = "D489-v1";
 export const GUI_DEFER_JOB = "gui-defer";
-// Owner 2026-12-02 (gui-pool): in the merge queue native-owner-gui may be deferred to the nightly main GUI run when the owner
+// Owner 2026-12-02 (gui-pool): in the merge queue native-owner-gui may be deferred when the owner
 // GUI Macs started no GUI job for 30 minutes. desktop.yml's gui-owner-deferral job (and its recording step) then runs in place
 // of that leg; native-hosted must still be green. The marker lets desktop.yml defer only once main's gate can verify it.
 export const GUI_OWNER_DEFER_MARKER = "D530-v1";
 export const GUI_OWNER_DEFER_JOB = "gui-owner-deferral";
+// Historical step name is part of the gate record.
 export const GUI_OWNER_DEFER_STEP = "Owner GUI leg deferred to the nightly main GUI run";
 export const ownerLegDeferred = (jobs) => jobs.some((j) => j.name === GUI_OWNER_DEFER_JOB && j.conclusion === "success" && (j.steps ?? []).some((s) => s.name === GUI_OWNER_DEFER_STEP && s.conclusion === "success"));
 export const GUI_COVERED_STEP = "GUI covered by a later group";
@@ -1916,7 +1942,7 @@ export function coverGuiState(jobs) {
   if (!Array.isArray(jobs)) return { state: PENDING, why: "covering run's jobs not read" };
   if (!jobs.some((j) => j.name === "gui-scope" && j.conclusion === "success")) return { state: PENDING, why: "covering run has no successful gui-scope job" };
   // A covering run whose owner leg was validly deferred (recorded gui-owner-deferral, hosted half green) covers like the
-  // tail's own leg does: the nightly main GUI run stands in for the owner leg of every group that run covers.
+  // tail's own leg does. Owner evidence remains owed for a public release.
   const ownerSkipped = ownerLegDeferred(jobs);
   const leg = guiPoolState(jobs, { ownerSkipped });
   if (leg.missing) return { state: PENDING, why: "covering run's GUI leg has not run" };

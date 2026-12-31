@@ -210,6 +210,23 @@ const (
 	openCodeGoFromStore  = "store"  // the key OpenCode saved in its own store, under the store scope (D529)
 )
 
+// SelectedRoute follows the same source precedence as the native collector.
+func (openCodeGoAdapter) SelectedRoute(p Paths) string {
+	admission := admissionFor(p)
+	state, mode := admission.State(), admission.Mode()
+	if !state.AllowsScope(consent.ScopeOpenCodeGoAccountUsageAPIKey, mode) && !state.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode) {
+		return ""
+	}
+	switch openCodeGoSource(p, openCodeGoKeyEnv(p)) {
+	case openCodeGoFromManual, openCodeGoFromEnv:
+		return "opencodego.api_key"
+	case openCodeGoFromStore:
+		return "opencodego.opencode_store"
+	default:
+		return ""
+	}
+}
+
 // openCodeGoSource names the one source this read may send, or "" when none may be sent.
 //   - An entered key is the only key used (D90) and goes only under the key scope: allowing just the store
 //     scope never sends it, nor falls back to another key (macrevb-1388-2).
@@ -237,7 +254,7 @@ func openCodeGoSource(p Paths, keyEnv string) string {
 	// Route diagnostics also call this before consent. The refresh checks the
 	// actual file for errors and loads the key at the credential stage.
 	saved := ManualKeyPresence(p.Cache, toolid.OpenCodeGo)
-	if openCodeGoManualPresence(p.Cache, admission, saved) != "" {
+	if p.openCodeGoManualPresence(admission, saved) != "" {
 		if keyAllowed {
 			return openCodeGoFromManual
 		}
@@ -360,7 +377,7 @@ func openCodeGoCacheMatches(p Paths, x Selection, e codexbarEntry, check *native
 		}
 		// A key saved before generation counters has to match the actual
 		// request key. A later save or removal invalidates this reading.
-		if manualKeyGenerations(p.Cache)[x.Provider] != 0 {
+		if p.diagnosticsOnly || manualKeyGenerations(p.Cache)[x.Provider] != 0 {
 			return false
 		}
 		manual, ok, err := p.pastedKey(x.Provider)

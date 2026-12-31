@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/historysource"
 	"github.com/modelplan/modelplan/cli/internal/profile"
 	"github.com/modelplan/modelplan/cli/internal/providerdesc"
 )
@@ -113,16 +114,17 @@ var observedFiles = []string{
 	"pace-warning.lock", "effort-suggestion.lock", "advice-save-error.lock",
 	"deepseek-baseline.json",
 	"cycles.json", "pace.json", "pace-warning.json", "effort-suggestion.json", "advice.json", "advice-save-error.json",
-	"speed.json", "perf.json", "imported.json", "daily-long.json", "cleared.json", "accounting.json.gz",
+	"speed.json", "perf.json", "imported.json", "daily-long.json", "cleared.json", "accounting.json.gz", "import-subagents.json.gz",
 	"project-key", "project-worktrees.json", "project-roots.json", "manual-key-generations.json",
 	"native.json", "codexbar.json", "codex-account.json", "codex-cli.json", "claude-code.json", "subscriptions.json",
-	"manual-key-providers.json",
+	"manual-key-providers.json", "reminder-reads.json",
 	"observe-decisions.json", "zcode-login.json", "zcode-provider-keyless.json", "zai-deferred.json",
 	"zai-refused-keys.json", "x-subscription-attempt.json", "amp-v1.json", "antigravity-v1.json",
 	"copilot-v1.json", "kimi-attempt-v1.json", "zai-config-v1.json", "qwen-usage-gate-v1.json",
 	"amp.lock", "antigravity.lock", "copilot.lock", "zai.lock", "qwen-usage.lock", "blackbox.lock",
 	"native.lock.flock", "codexbar.lock.flock", "codex-account.lock.flock", "subscriptions.lock.flock",
 	"pace.lock.flock", "cycles.lock.flock", "speed.flock",
+	"qwen-usage.lock.flock", "history-opencode.lock.flock",
 }
 
 var observedVariable = regexp.MustCompile(`^(qwen-usage-v1-[0-9a-f]{64}\.json|\.(tmp|cycles|speed|advice|advice-error|history|qwen-usage|keys)-[0-9]+)$`)
@@ -205,6 +207,11 @@ func knownToolFile(dir, name string) bool {
 
 // historyRecord: the gate, lock and checkpoint of one local history reader (localusage).
 func historyRecord(tool, name string) bool {
+	if name == "history-"+tool+".lock.flock" {
+		// Qwen and OpenCode have their own lock names in observedFiles.
+		spec, ok := historysource.Lookup(tool)
+		return tool == "claude-projection" || ok && spec.Storage == "counts" && tool != "qwen"
+	}
 	hash, checkpoint := strings.CutPrefix(name, "history-v1-"+tool+"-")
 	return name == "history-"+tool+"-gate-v1.json" || name == "history-"+tool+".lock" || checkpoint && objectFile.MatchString(hash)
 }
@@ -298,7 +305,7 @@ func places(home string) (items []Item, otherCache string, err error) {
 		}
 	}
 	items = append(items, data)
-	// The Codex plugin's launcher looks for its Node setting under $XDG_CONFIG_HOME (codex/launch.cjs).
+	// The former Codex plugin launcher stored its Node setting under $XDG_CONFIG_HOME.
 	if x := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(x) && filepath.Join(x, "modelplan") != config {
 		items = append(items, Item{Kind: NodeSetting, Path: filepath.Join(x, "modelplan", "runtime.json")})
 	}

@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { QUEUE_WORKFLOWS, ciState, FAILURE } from "../merge-gates/rules.mjs";
+import { watchedBy } from "../merge-gates/mac-tail.mjs";
 import resultNames from "../ci-ok/results.json" with { type: "json" };
 import { HOSTED_MAC_LEGS, TRAIN_OWN_LEGS, TRAIN_OWN_SKIP } from "../merge-gates/hosted.mjs";
 
@@ -27,10 +28,10 @@ export const ALLOW = Object.freeze({
   "train.yml:select-fallback": TRAIN_WHY,
   "train.yml:fallback": TRAIN_WHY,
   "train.yml:native": TRAIN_WHY,
+  "train.yml:native-owner": TRAIN_WHY,
   "train.yml:native-headless": TRAIN_WHY,
   "train.yml:nongui-pool": "Selects the non-GUI runner for the post-merge train; the merge queue stays hosted",
   "train.yml:perf": TRAIN_WHY,
-  "train.yml:perf-hosted": TRAIN_WHY,
   "train.yml:hosted-mac-checks-v2": TRAIN_WHY,
   "train.yml:hosted-mac-evidence-v3": TRAIN_WHY,
   "train.yml:hosted-ci": TRAIN_WHY,
@@ -317,6 +318,24 @@ test("scope steps: watched and producer policy diffs run, unwatched diffs skip, 
     assert.equal(unwatched.status, 0, `${f}: unwatched diff succeeds`);
     assert.match(unwatched.out, /(run|hosted)=false/, `${f}: unwatched diff skips`);
     assert.doesNotMatch(unwatched.out, /(run|hosted)=true/, `${f}: unwatched diff does not run`);
+    if (f === "u4-swift-wire.yml") {
+      const scene = "schema/app-cli/surfaces/scenes.json";
+      assert.ok(paths.includes("schema/app-cli/surfaces/**"), "push watches the scene directory");
+      const tail = /^ {6}paths: (.+)$/m.exec(text)[1];
+      const watches = watchedBy(tail, ".github/workflows/u4-swift-wire.yml");
+      for (const file of [scene, "schema/app-cli/surfaces/nested/scene.json"]) {
+        assert.match(file, new RegExp(qp));
+        assert.ok(watches([file]), file);
+      }
+      assert.equal(watches(["schema/app-cli/surfaces-other/scenes.json"]), false);
+      commit(scene);
+      for (const event of ["pull_request", "merge_group"]) {
+        const result = run(base, event);
+        assert.equal(result.status, 0, event);
+        assert.match(result.out, /run=true/, event);
+      }
+      sh(repo, "git", "reset", "--hard", base);
+    }
     commit(sample(paths[0]));
     const watched = run(base);
     assert.equal(watched.status, 0, `${f}: watched diff succeeds`);
@@ -410,7 +429,7 @@ function legRuns(leg, event, { train = "on", ref = `modelplan/modelplan/${leg.wo
   return evalIf(expr, event) !== false;
 }
 const table = HOSTED_MAC_LEGS.filter((l) => !l.keepsPush);
-test("#2540, #3250: a normal main train requests six hosted Macs with no headless owner slot, an owner_gui train four", () => {
+test("#2540, #3250, #3757: a normal main train requests five hosted Macs with no headless owner slot, an owner_gui train four", () => {
   const train = jobs(readFileSync(join(dir, "train.yml"), "utf8"));
   const count = (inventory, ownerGui = false) => {
   const starts = [];
@@ -428,9 +447,9 @@ test("#2540, #3250: a normal main train requests six hosted Macs with no headles
       if (/^    uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@/m.test(job.text) &&
           /^      task: (?:native-headless|u11-native)$/m.test(job.text)) starts.push(name);
       // #3250: the native leg takes a hosted Mac unless the run was dispatched with owner_gui.
-      if (/ 'native' \|\| 'native-hosted-gui' \}\}$/m.test(job.text)) {
-        assert.match(job.text, /^      os: \$\{\{ inputs\.owner_gui && 'macos-latest' \|\| 'macos-15' \}\}$/m);
-        if (!ownerGui) starts.push(name);
+      if (!prefix && /^      task: native-hosted-gui$/m.test(job.text)) {
+        assert.match(job.text, /^      os: macos-15$/m);
+        starts.push(name);
       }
     }
   };
@@ -440,7 +459,7 @@ test("#2540, #3250: a normal main train requests six hosted Macs with no headles
   const four = ["hosted-mac-checks-v2", "hosted-mac-evidence-v3",
     "hosted-u11-native / native", "native-headless"].sort();
   for (const inventory of ["", "off", "on"]) {
-    assert.deepEqual(count(inventory), [...four, "native", "perf-hosted"].sort(), "a normal train never asks for the owner GUI Mac: " + inventory);
+    assert.deepEqual(count(inventory), [...four, "native"].sort(), "a normal train never asks for the owner GUI Mac: " + inventory);
     assert.deepEqual(count(inventory, true), four, "owner_gui: the owner GUI Mac runs native and perf: " + inventory);
   }
 });

@@ -354,10 +354,107 @@ func CodexSubscription(cache string, now time.Time) string {
 // CodexSessionBinding reads the reference and the earliest eligible turn from one snapshot.
 func CodexSessionBinding(cache string, now time.Time) (string, time.Time) {
 	s, ok := codexAccountBinding(cache)
-	if !ok || s.status != "ok" || now.Sub(s.observed) > accountKeep || IdentityOff() {
+	if !ok || s.evidence.Ref == "" || IdentityOff() {
 		return "", time.Time{}
 	}
-	return s.ref, s.since
+	admission := consent.Capture()
+	e := s.current(admission, CodexLoginGeneration(CodexHome()), now)
+	return e.Ref, e.Since
+}
+
+func (b codexBinding) current(admission consent.Admission, generation string, now time.Time) codexSessionEvidence {
+	e := b.evidence
+	if IdentityOff() || b.withheld || e.Ref == "" || e.Observed.IsZero() || e.Since.IsZero() ||
+		e.Since.After(e.Observed) || e.Observed.After(now) || now.Sub(e.Observed) >= accountKeep {
+		return codexSessionEvidence{}
+	}
+	if b.ref != "" && b.ref != e.Ref {
+		return codexSessionEvidence{}
+	}
+	allowed, _, revoked, _ := admission.ScopeGrant(consent.ScopeCodexRuntimeUsage)
+	if !allowed {
+		return codexSessionEvidence{}
+	}
+	// A legacy runtime success may identify its own account, but cannot
+	// establish continuity across a failure or a newer grant.
+	if b.status == "ok" && b.generation == "" && generation == codexLoginAbsent && b.route != "oauth" {
+		if revoked == 0 && (b.admission == nil || codexStampAllowed(admission.State(), b.admission)) {
+			return e
+		}
+	}
+	if generation == "" || b.generation != generation || e.Generation != generation {
+		return codexSessionEvidence{}
+	}
+	if b.status != "ok" && !b.retainsEvidence() {
+		return codexSessionEvidence{}
+	}
+	if !codexCaptureAllowed(admission, &accountSnap{Route: b.route, Admission: b.admission}) ||
+		!codexCaptureAllowed(admission, &accountSnap{Admission: e.Admission}) {
+		return codexSessionEvidence{}
+	}
+	return e
+}
+
+func (b codexBinding) retainsEvidence() bool {
+	return b.status == "error" && b.generation != codexLoginAbsent &&
+		(b.code == "schema_changed" || transientFailure(b.code))
+}
+
+// codexRenewalGap (#4238) is the longest time between two good readings that a rewritten sign-in
+// file may lie in without ending the verified period: 10 minutes 30 seconds, inclusive. That is one
+// missed reading: the ordinary interval, the first retry with its largest spread, and one read
+// timeout. Longer backoffs and sleep do not extend it.
+var codexRenewalGap = AccountEvery + transientRetries[0] + RetrySpread(transientRetries[0]) + accountTimeout
+
+// acrossRenewal is the evidence that can outlive a rewrite of Codex's sign-in file, as in a token
+// renewal: verified at most codexRenewalGap ago, under a file that was present then and at the last
+// attempt. It passes every check of current against its own generation. Only updateSessionBinding
+// may use it, which compares the account of the next good reading; every other reader goes through
+// current and has no account until then.
+//
+// Accepted: the file is not opened and nothing is inferred from use, so a change from account A to
+// B and back to A that no account reading saw within the gap looks like a renewal. The same holds
+// for a sign-out or an API key that no account reading saw. A reading that saw one leaves no
+// evidence, which ends the period at once.
+func (b codexBinding) acrossRenewal(admission consent.Admission, now time.Time) codexSessionEvidence {
+	if !b.fileSeen || !b.evidence.FileSeen || now.Sub(b.evidence.Observed) > codexRenewalGap {
+		return codexSessionEvidence{}
+	}
+	b.generation = b.evidence.Generation
+	return b.current(admission, b.generation, now)
+}
+
+func (s *accountSnap) updateSessionBinding(previous *accountSnap, admission consent.Admission, now time.Time) {
+	if IdentityOff() || s.Withheld || s.bindingConflict {
+		return
+	}
+	prior := previous.binding().current(admission, s.LoginGeneration, now)
+	attempt := s.binding()
+	renewed := false
+	if prior.Ref == "" && attempt.fileSeen {
+		prior = previous.binding().acrossRenewal(admission, now)
+		renewed = prior.Ref != ""
+	}
+	if s.Status == "ok" {
+		if s.SubscriptionRef != "" {
+			since := s.ObservedAt
+			if prior.Ref == s.SubscriptionRef && (renewed || prior.Generation == s.LoginGeneration) &&
+				attempt.current(admission, s.LoginGeneration, now).Ref != "" {
+				since = prior.Since
+			}
+			s.SessionBindingSince = &since
+		}
+		return
+	}
+	// The evidence keeps its own time and generation: a failed attempt verifies nothing.
+	attempt.evidence = prior
+	kept := attempt.current(admission, s.LoginGeneration, now)
+	if renewed {
+		kept = attempt.acrossRenewal(admission, now)
+	}
+	if kept.Ref != "" {
+		s.FailedReadBinding = &prior
+	}
 }
 
 func (s *accountSnap) sessionBindingStart() time.Time {
@@ -454,7 +551,7 @@ func zcodeSignInBinding(cache, home string, admission consent.Admission, claudeG
 	if r, decided := state.Tools["zai"]; decided && (!r.Allowed || zaiRecordHoldsRoute(r, refused, pasted)) {
 		return zcodeAccountBinding{}
 	}
-	if env := os.Getenv(nativeReaders["zai"].KeyEnv); keyAllowed && (env != "" && !refused.environment(env) && !claudeGivesWay || pasted()) {
+	if env := os.Getenv(nativeFor("zai").KeyEnv); keyAllowed && (env != "" && !refused.environment(env) && !claudeGivesWay || pasted()) {
 		return zcodeAccountBinding{}
 	}
 	stamp := zcodeMemoStamp(cache, ZCodeLoginDir(home))

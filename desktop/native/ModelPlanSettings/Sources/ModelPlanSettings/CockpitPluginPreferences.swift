@@ -58,8 +58,7 @@ public enum CockpitPluginCatalogue {
                                 summary: .init("Peaks and resets for the next 12 hours; open for 7 days.", "未来 12 小时的高峰和重置，点开看 7 天。"),
                                 symbol: "calendar", defaultEnabled: true, settings: [], frameworkOnly: true),
         // D324: the resource plugin, default on. The column samples every 2, 5 or 10 s while it is shown
-        // (ModelPlanResources ResourceCadence snaps other saved values to these); the widget and the hidden case
-        // have fixed cadences (10 s / 60 s) and are not settings.
+        // (ModelPlanResources ResourceCadence snaps other saved values to these). The ring alone uses 10 s.
         CockpitPluginDefinition(id: "resources", title: .init("Resources", "资源占用"),
                                 summary: .init("CPU, memory and disk of this Mac; sampled only while shown.", "显示这台 Mac 的 CPU、内存和磁盘，只在看得见时采样。"),
                                 symbol: "waveform.path.ecg.rectangle", defaultEnabled: true, settings: [

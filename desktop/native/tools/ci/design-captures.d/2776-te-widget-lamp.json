@@ -1,0 +1,28 @@
+{
+  "id": "2776-te-widget-lamp",
+  "surfaces": [],
+  "filter": "DesignCaptureWidget/testHostedDesignCapture2776WidgetLamp",
+  "harnessFiles": [
+    "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_WIDGET_UNREAD"
+  ],
+  "npmBuild": false,
+  "outputs": [
+    "widget-lamp-off-silver-1x.png",
+    "widget-lamp-off-silver-3x.png",
+    "widget-lamp-unread-silver-1x.png",
+    "widget-lamp-unread-silver-3x.png",
+    "widget-lamp-deck-open-silver-1x.png",
+    "widget-lamp-deck-open-silver-3x.png",
+    "widget-lamp-off-black-1x.png",
+    "widget-lamp-off-black-3x.png",
+    "widget-lamp-unread-black-1x.png",
+    "widget-lamp-unread-black-3x.png",
+    "widget-lamp-deck-open-black-1x.png",
+    "widget-lamp-deck-open-black-3x.png"
+  ],
+  "verifier": null
+}

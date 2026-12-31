@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/logo-512.png" alt="" width="72">
+<img src="desktop/official-visuals/readme/logo-512.webp" alt="" width="72">
 
 # ModelPlan
 
@@ -72,7 +72,7 @@
 </tr>
 </table>
 
-<!-- 27 秒主片随 beta.7 放在这里 -->
+<!-- 27 秒主片随 beta.8 放在这里 -->
 
 ### 三种形态，随你用
 

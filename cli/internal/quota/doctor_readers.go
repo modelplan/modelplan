@@ -20,6 +20,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/speed"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // ReaderRouteDiagnostic is a metadata-only projection of a compiled route.
@@ -340,7 +341,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 		}
 	}
 	rows := []ReaderDiagnostic{}
-	for id, n := range nativeReaders {
+	for id, n := range sharedReaders {
 		x := selected[id]
 		g, _ := p.ReaderAccessGrant(id)
 		_, managed := readerAllowed(p, id)
@@ -497,6 +498,11 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 				}
 			}
 			row.Refresh = zaiDiagnosticRefresh(p, zaiSource, row.Refresh, row.State)
+		}
+		// A store file can outlive its key. Keep the last reading's age and
+		// window count without claiming it is current.
+		if id == toolid.OpenCodeGo && row.State == "ok" && row.Routes[1].Admitted && row.Routes[1].Presence == "unknown" {
+			row.State = "stale"
 		}
 		rows = append(rows, row)
 	}
@@ -789,6 +795,9 @@ func OpenCodeGoRouteDiagnostics(p Paths) []ReaderRouteDiagnostic {
 		key.Presence = "unknown"
 	}
 	store := routeDiagnostic(admission, "stored-key", storeScope, storePresent)
+	if p.diagnosticsOnly && storePresent && hiddenOpenCodeGoProjection(p) == nil {
+		store.Presence = "unknown"
+	}
 	if mode == consent.Passive && store.Consent != "denied" {
 		store.Admitted, store.Reason = false, "privacy_passive"
 	}
@@ -807,7 +816,8 @@ func OpenCodeGoRouteDiagnostics(p Paths) []ReaderRouteDiagnostic {
 			fact.Admitted, fact.Reason = false, "native_off"
 		case mode == consent.Off:
 			fact.Admitted, fact.Reason = false, "privacy_off"
-		case selected && fact.Presence == "present" && ((fact.Route == "api-key" && (source == openCodeGoFromManual || source == openCodeGoFromEnv)) || (fact.Route == "stored-key" && source == openCodeGoFromStore)):
+		case selected && fact.Route == "stored-key" && storePresent && source == openCodeGoFromStore,
+			selected && fact.Route == "api-key" && fact.Presence == "present" && (source == openCodeGoFromManual || source == openCodeGoFromEnv):
 			fact.Admitted, fact.Reason = true, "ready"
 		case fact.Admitted:
 			fact.Admitted, fact.Reason = false, "not_selected"

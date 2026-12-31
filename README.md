@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/logo-512.png" alt="" width="72">
+<img src="desktop/official-visuals/readme/logo-512.webp" alt="" width="72">
 
 # ModelPlan
 
@@ -51,7 +51,7 @@ The recommended effort balances ability, cost and time. Turn the knob to compare
 <tr>
 <td width="50%" valign="top">
 
-<img src="desktop/official-visuals/readme/reset-en.webp" alt="A diamond on the time tape: announced reset Fri 16:00, unconfirmed" width="100%">
+<img src="desktop/official-visuals/readme/reset-en.webp" alt="A diamond on the time tape: announced reset Sat 16:00, unconfirmed" width="100%">
 
 ### Announced resets<br>show up on your panel
 
@@ -72,7 +72,7 @@ Switch between today, 7 days and 30 days. See usage by day, model, project and s
 </tr>
 </table>
 
-<!-- The 27 s film goes here with beta.7 -->
+<!-- The 27 s film goes here with beta.8 -->
 
 ### Three views
 

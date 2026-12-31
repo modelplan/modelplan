@@ -3,8 +3,8 @@ import Foundation
 import XCTest
 @testable import ModelPlanTEShell
 
-/// #2083: where the lamp over the Deck stands, and when the Deck is drawn for it. Values only: no window, no Metal, so
-/// desktop/tests/cockpit/unit/deck-light.test.mjs runs this file on Linux too.
+/// #2083: where the lamp over the Deck stands, and when the Deck is drawn for it. Values only: no window, no Metal.
+/// The hosted Mac runs this class. The Linux unit suite checks the scenes and shader in deck-light.test.mjs.
 final class TEDeckLightTests: XCTestCase {
   private typealias Light = TEDeckLight
   private let size = CGSize(width: 580, height: 528)

@@ -3,6 +3,7 @@ package speed
 
 import (
 	"context"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -77,4 +78,15 @@ func TestHistoryRegistry(t *testing.T) {
 		}
 	}
 	check("implemented activity signals", signals, activity)
+
+	// An empty home disables its root. In particular, a missing Codex home
+	// cannot fall through to the ZCode home, or enable a reference-only tool.
+	wantRoots := []liveRoot{
+		{filepath.Join("a", "projects"), "claude-code", true},
+		{"sessions", "codex", false},
+		{filepath.Join("b", "cli", "log"), "zcode", true},
+	}
+	if got := activityRoots("a", "", "b"); !slices.Equal(got, wantRoots) {
+		t.Errorf("activity roots = %v, want %v", got, wantRoots)
+	}
 }

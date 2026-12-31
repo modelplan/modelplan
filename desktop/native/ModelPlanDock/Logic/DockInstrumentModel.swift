@@ -216,8 +216,8 @@ public enum DockRestoreText {
 }
 
 public enum TEWidgetTime {
-    public static func lastRead(_ observed: Date, now: Date, chinese: Bool) -> String {
-        let calendar = Calendar.current
+    public static func lastRead(_ observed: Date, now: Date, chinese: Bool, calendar: Calendar = .modelPlan) -> String {
+        let calendar = Calendar.modelPlan(of: calendar)
         if calendar.isDate(observed, inSameDayAs: now) {
             let parts = calendar.dateComponents([.hour, .minute], from: observed)
             return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)

@@ -91,9 +91,11 @@ public struct CockpitShellLayout: Equatable, Sendable {
         rect.applying(.init(scaleX: scale, y: scale)).offsetBy(dx: 0, dy: frame.height - pageSize.height * scale)
     }
 
-    public func shellState(attached: Bool, scope: String = "all", range: CockpitRange = .initial, refreshing: Bool = false, busy: Bool = false, updateAvailable: Bool = false, scopeRevision: Int? = nil, readersOffText: [String: String]? = nil) -> CockpitShellState {
+    public func shellState(attached: Bool, scope: String = "all", range: CockpitRange = .initial, refreshing: Bool = false, busy: Bool = false,
+                           updateAvailable: Bool = false, scopeRevision: Int? = nil, glanceOffset: Int? = nil, readersOffText: [String: String]? = nil) -> CockpitShellState {
         .init(closed: false, attached: attached, forcedClosed: false,
-              tier: .tall, scope: scope, range: range, refreshing: refreshing, busy: busy, updateAvailable: updateAvailable, scopeRevision: scopeRevision, readersOffText: readersOffText)
+              tier: .tall, scope: scope, range: range, refreshing: refreshing, busy: busy, updateAvailable: updateAvailable,
+              scopeRevision: scopeRevision, glanceOffset: glanceOffset, readersOffText: readersOffText)
     }
     public func clamping(origin: CGPoint, usable: CGRect) -> CGRect {
         // D635: only the title strip is held on the display; the rest of the window may hang off its edges.
@@ -107,6 +109,8 @@ public struct CockpitShellLayout: Equatable, Sendable {
     /// P2-50: the Glance (expanded, or pulled down and let go), set by the console just before the open it asks for and
     /// consumed by that open.
     public var nextGlance: CockpitDeckPlacement.Entry?
+    /// The window consumes the arrival plan when it opens.
+    public var nextArrival: TEDeckArrival?
     /// P2-50: the Glance this open of the panel grew from; while it is set the attached panel keeps that place (rule 3).
     /// Cleared when the panel closes, is dragged or is put back. Never a record.
     public var glanceGrown: CGRect?
@@ -150,12 +154,24 @@ public struct CockpitShellLayout: Equatable, Sendable {
     /// connected displays; a test and the design capture give their own.
     public func deckPlace(fromGlance frame: CGRect, size: CockpitSize, anchor: CGRect?,
                           screens: @escaping @MainActor () -> [CockpitScreen] = { CockpitScreenSelection.system() }) -> CGPoint? {
-        let layout = CockpitWindowLayout(
+        layout(at: CGPoint(x: frame.midX, y: frame.midY), size: size, anchor: anchor, screens: screens)
+            .deckPlace(fromGlance: frame)
+    }
+
+    public func landing(at point: CGPoint, glance: CGRect?, size: CockpitSize, anchor: CGRect?,
+                        screens: @escaping @MainActor () -> [CockpitScreen] = { CockpitScreenSelection.system() }) -> CockpitDeckPlacement.Result? {
+        layout(at: point, size: size, anchor: anchor, screens: screens)
+            .openPlacement(glance.map(CockpitDeckPlacement.Entry.glanceExpand) ?? .open)?.1
+    }
+
+    private func layout(at point: CGPoint, size: CockpitSize, anchor: CGRect?,
+                        screens: @escaping @MainActor () -> [CockpitScreen]) -> CockpitWindowLayout {
+        CockpitWindowLayout(
             shellSession: self, screens: screens, anchor: { anchor },
-            statusScreen: { nil }, openPoint: { CGPoint(x: frame.midX, y: frame.midY) },
+            statusScreen: { CockpitScreenSelection.openScreen(point: point, anchor: anchor, screens: screens())?.frame },
+            openPoint: { point },
             size: { size }, usesTE: { true }, currentLayout: { nil }, windowFrame: { nil },
             placementOverride: { nil })
-        return layout.deckPlace(fromGlance: frame)
     }
 
     /// P2-50: the records of the connected `displays`.

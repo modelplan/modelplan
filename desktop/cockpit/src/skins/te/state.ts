@@ -22,8 +22,29 @@ export interface TE extends TapeState {
   readonly actions: CockpitActions;
   readonly abort: AbortController;
   readonly keyClick: ReturnType<typeof createTEKeyClick>;
-  /** IDs in the Alerts list on its opening paint. */
+  /** Unread IDs on the opening paint, before any later arrivals. */
   openedAlertIDs: string[] | null;
+  /** A closed list's opening batch that waits until the Deck may report it. */
+  heldAlertIDs: string[] | null;
+  /** Close has read the batch; the list stays on the glass only while the Deck fades out. */
+  alertsLeaving: boolean;
+  navigation?: {
+    row?: string;
+    back?: {
+      row: string;
+      screenPage: number;
+      page: number;
+      scope: string;
+      range: CockpitRange;
+      alerts: boolean;
+      openedAlertIDs: string[] | null;
+      modelID: string;
+      pickedModelID: string;
+      top: number;
+      lower: number;
+      listOffset: number;
+    };
+  };
   readonly reduced: MediaQueryList;
   readonly numbers: Map<string, { text: string; value: number; unit?: string; remaining: number; reset: number }>;
   readingContext?: string;
@@ -61,15 +82,18 @@ export interface TE extends TapeState {
   alertsOpener?: HTMLButtonElement;
   /** The open disclosure came from the white or number key, not from a row link. */
   consentFromKey?: boolean;
-  more: boolean;
+  more: boolean | 'chart';
   hostScope: string;
   hostScopeRevision: number;
+  glanceOffset?: number;
   /** The host's shell `busy` flag (native decides it: a slow read, or an engine restarting after a crash). Display only. */
   engineBusy: boolean;
   readersOffText?: ShellState['readersOffText'];
   modelID: string;
   /** #2119: the model the user pressed, kept while it is listed and over a close of the Deck; '' while the choice is automatic. */
   pickedModelID: string;
+  /** An explicit return to the whole 3D chart suppresses automatic selection until the next choice. */
+  allModels3D: boolean;
   /** #2119: until this performance.now() instant, arriving readings still decide an automatic choice: the Deck was just
    *  opened, and the host shows the reply it kept before it reads afresh. The user's first action ends it. */
   entryUntil: number;
@@ -125,7 +149,7 @@ export interface TE extends TapeState {
   hardware?: TEHardware;
   /** Set by the shell, so modules can ask for a repaint or an action without importing each other. */
   refresh: () => void;
-  act: (action: string, button?: HTMLButtonElement) => void;
+  act: (action: string, button?: HTMLElement) => void;
   readonly text: (key: keyof typeof teCopy.en) => string;
   readonly local: (value: { en: string; zh: string }) => string;
   readonly shortTime: (at: number) => string;
@@ -140,15 +164,14 @@ export function createTE(root: HTMLElement, actions: CockpitActions): TE {
     root, actions,
     abort: new AbortController(),
     keyClick: createTEKeyClick(),
-    openedAlertIDs: null,
     reduced: matchMedia('(prefers-reduced-motion: reduce)'),
     numbers: new Map(),
     legends: new Map(),
     keyPress: new WeakMap(),
     selfTestDone: false, appearance: undefined as unknown as Appearance, showUsed: false, showAllModels: false, redBelow: 15, yellowBelow: undefined,
     range: INITIAL_RANGE, model: null, detected: [], detectedIdle: false, detectedReading: false, managedSubscriptions: false, formMotion: undefined, screenMotion: undefined, screenPage: 0,
-    active: false, page: 0, scope: 'all', alerts: false, more: false, hostScope: 'all', hostScopeRevision: 0, engineBusy: false, gap: null,
-    modelID: '', pickedModelID: '', entryUntil: 0, preview: null, holdingDial: false, draggingDial: false, tapeOffset: 0, tapeHome: null, tapeDrag: null, tapeHover: null, tapeTimer: undefined,
+    active: false, page: 0, scope: 'all', alerts: false, openedAlertIDs: null, heldAlertIDs: null, alertsLeaving: false, more: false, hostScope: 'all', hostScopeRevision: 0, engineBusy: false, gap: null,
+    modelID: '', pickedModelID: '', allModels3D: false, entryUntil: 0, preview: null, holdingDial: false, draggingDial: false, tapeOffset: 0, tapeHome: null, tapeDrag: null, tapeHover: null, tapeTimer: undefined,
     tapeRest: undefined, tapeZoom: undefined, tapeGlide: undefined, tapeFrame: undefined, tapeNow: 0, tapeReadingAt: null, tapeLastRead: -Infinity, widgetTapeMinute: null, lockHint: '', lockHintTimer: undefined, note: null, noteTimer: undefined,
     rows: [], models: [], chartModels: [],
     screen: undefined as unknown as HTMLElement, top: undefined as unknown as HTMLElement, lower: undefined as unknown as HTMLElement,

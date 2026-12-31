@@ -3,7 +3,7 @@ import XCTest
 import ImageIO
 @testable import ModelPlanOfficialDock
 import CoreGraphics
-import ModelPlanDock
+import ModelPlanWire
 
 final class T2ResourceTests: XCTestCase {
     func testResourceLookupSupportsFlatAndNestedBundleLayouts() throws {
@@ -24,6 +24,7 @@ final class T2ResourceTests: XCTestCase {
     func testAcceptedOriginalLayersAreBundledHashVerifiedAndDecodable() throws {
         let records = try T2BundledArtwork.records()
         XCTAssertEqual(records.count, 22)
+        XCTAssertNotNil(records["te-widget-mark"])
         XCTAssertEqual(records.keys.filter { $0.hasSuffix(".webp") }.count, 16)
         XCTAssertEqual(records.keys.filter { $0.hasSuffix(".png") }.count, 5)
         for (name, record) in records {
@@ -44,29 +45,6 @@ final class T2ResourceTests: XCTestCase {
         var url = URL(fileURLWithPath: #filePath)
         for _ in 0..<levels { url.deleteLastPathComponent() }
         return url
-    }
-
-    /// DOCK-3.1-24: the ignition is the approved A5 art, unrecoloured and unfiltered. The skin names only the five
-    /// registered files, carries only the two registered shadow opacities, the cap is the night cap at every
-    /// size and for light and dark wallpaper alike, and the bundled bytes equal the canonical exports.
-    func testIgnitionArtIsUnrecolouredAndNightCapOnly() throws {
-        let records = try T2BundledArtwork.records()
-        let canonical = up(3).appendingPathComponent("runtime/ignition-a5")
-        for diameter in [CGFloat(36), 44, 52] {
-            let geometry = try T2Geometry.make(subscriptions: [.init(id: "member-a")], input: .init(coordinates: .init(edge: .right, width: 1470, height: 956, menuBarExclusion: 26), diameter: diameter))
-            let skin = try T2DockSkin.make(geometry: geometry, rows: [], showsPercentages: true)
-            XCTAssertEqual(skin.fixedLayers.map(\.resource), ["a5-outer-contact-shadow-56x56@3x.png", "a5-cap-night-idle-44x44@3x.png", "a5-inner-contact-shadow-52x52@3x.png", "a5-recessed-guard-52x52@3x.png"])
-            XCTAssertEqual(skin.fixedLayers.map(\.opacity), [0.30, nil, 0.33, nil], "no layer carries any other opacity")
-            for layer in skin.fixedLayers {
-                XCTAssertNotNil(records[layer.resource], "\(layer.resource) is registered")
-                XCTAssertFalse(layer.resource.contains("day"), "the cap is the night cap on light wallpaper too")
-            }
-        }
-        XCTAssertEqual(records.keys.filter { $0.hasPrefix("a5-cap") }.sorted(), ["a5-cap-night-idle-44x44@3x.png", "a5-cap-night-pressed-44x44@3x.png"])
-        for name in records.keys.filter({ $0.hasPrefix("a5-") }) {
-            let original = try Data(contentsOf: canonical.appendingPathComponent(name))
-            XCTAssertEqual(try T2BundledArtwork.data(name), original, "\(name) is byte-identical to runtime/ignition-a5")
-        }
     }
 
     private struct MarkManifest: Decodable { struct File: Decodable { let path: String }; let files: [String: File] }
@@ -98,8 +76,7 @@ final class T2ResourceTests: XCTestCase {
             let mark = try saturations(ofMark: key)
             XCTAssertLessThan(mark.colours.max() ?? 0, 0.1, "\(key) stays monochrome")
         }
-        let geometry = try T2Geometry.make(subscriptions: [.init(id: "member-a")], input: .init(coordinates: .init(edge: .right, width: 1470, height: 956, menuBarExclusion: 26), diameter: 44))
-        let glyphs = try XCTUnwrap(T2DockSkin.make(geometry: geometry, rows: [], showsPercentages: true).stations.first).glyphs
+        let glyphs = ProviderMarks.resources(zaiMarkEnabled: false)
         XCTAssertEqual(glyphs["gemini"], "logo-gemini"); XCTAssertEqual(glyphs["qwen"], "logo-qwen"); XCTAssertEqual(glyphs["minimax"], "logo-minimax")
     }
 }

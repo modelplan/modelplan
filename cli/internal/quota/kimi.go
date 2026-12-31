@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
 	"math"
@@ -40,12 +41,67 @@ var kimiReader = &nativeReader{
 }
 
 // KimiKeyEnv returns only the route name, and only for a non-blank key.
-// Used at grant time and to reject a competing login mode during a read.
+// Used at grant time, during route selection and to reject a competing login mode during a read.
 func KimiKeyEnv() string {
 	if strings.TrimSpace(os.Getenv(kimiKeyName)) == "" {
 		return ""
 	}
 	return kimiKeyName
+}
+
+const (
+	routeKimiAPIKey     = "kimi.api_key"
+	routeKimiSavedLogin = "kimi.saved_login"
+)
+
+type kimiAdapter struct{}
+
+func init() { registerReaderAdapter(kimiAdapter{}) }
+
+func (kimiAdapter) Vendor() string { return toolid.Kimi }
+
+func (kimiAdapter) Routes() []contract.Route {
+	route := func(priority int, id, permission string) contract.Route {
+		return contract.Route{Owner: toolid.Kimi, ID: id, Permission: permission,
+			Priority: priority, BudgetGroup: "kimi.account", FallbackOn: []string{"missing_credential"}}
+	}
+	return []contract.Route{
+		route(1, routeKimiAPIKey, consent.ScopeKimiAccountUsageAPIKey),
+		route(2, routeKimiSavedLogin, consent.ScopeKimiAccountUsageSavedLogin),
+	}
+}
+
+// The native planner selects the credential source before dispatch. A refused
+// saved login must never switch the read to the environment key.
+func (kimiAdapter) SelectedRoute(p Paths) string {
+	if legacyNativeReader(p, toolid.Kimi) {
+		return routeKimiAPIKey
+	}
+	if grant, ok := p.ReaderAccessGrant(toolid.Kimi); ok && grant.SavedLogin {
+		return routeKimiSavedLogin
+	}
+	return ""
+}
+
+func (kimiAdapter) Detect(context.Context) adapterTarget { return adapterTarget{} }
+func (kimiAdapter) Read() *nativeReader                  { return kimiReader }
+
+// The legacy selector chooses the key path even when the selected variable is empty.
+// Use the planner's presence flag so diagnostics never need to read a secret.
+func (a kimiAdapter) DiagnosticRoute(p Paths, keySet bool) string {
+	switch a.SelectedRoute(p) {
+	case routeKimiSavedLogin:
+		return "saved-login"
+	case routeKimiAPIKey:
+		if keySet {
+			return "detected-key"
+		}
+	}
+	return "none"
+}
+
+func (kimiAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+	return parseKimi(raw, now)
 }
 
 func kimiLoginFiles(profile ReaderProfile) []string {

@@ -35,6 +35,54 @@ function fixture({week=0,five=92,weekIn=440,fiveIn=189,forecast=null,cards=null,
 const shot=async(page,name)=>{if(process.env.MODELPLAN_SUBS_SHOTS)await page.locator('.mfd-screen,[data-role=screen]').first().screenshot({path:process.env.MODELPLAN_SUBS_SHOTS+'/'+name+'.png'}).catch(()=>{});};
 const box=(page,sel)=>page.locator(sel).first().boundingBox();
 
+// #3164 and #4094: exercise the actual chip inserted by the Deck, including an unbound account.
+const day=1440;
+for(const locale of ['en','zh-CN']){
+ const en=locale==='en';
+ const tomorrow=en?'1 reset expires in 1 day':'1 次重置1 天后到期';
+ const later=en?'1 reset expires in 4 days':'1 次重置4 天后到期';
+ const undated=en?'1 reset without an expiry':'1 次重置未注明到期时间';
+ for(const {name,dates,groups,first} of [
+  {name:'unbound Claude',dates:[day,day,4*day],groups:[en?'2 resets expire in 1 day':'2 次重置1 天后到期',later],first:2},
+  {name:'two dates',dates:[4*day,day],groups:[tomorrow,later],first:1},
+  {name:'dated and undated',dates:[day,null],groups:[tomorrow,undated],first:1},
+ ]){
+  test(`Reserve expiry parity: ${name} (${locale})`,async({page})=>{
+   const data=fixture({week:50});
+   const facts={state:'complete',count:dates.length,truncated:false,sources:[],items:dates.map((m,i)=>({
+    id:(i+1).toString(16).padStart(64,'0'),expiresAt:m===null?null:iso(m),
+   }))};
+   if(name==='unbound Claude'){
+    const row=visualFixture().data.projection.rows.find(r=>r.id==='claude');
+    const account=row.accounts[0];
+    account.subscriptionRef=null;account.accountLocator=null;account.observedAt=iso(-4);
+    facts.sources=[{source:'claude-account',observedAt:iso(-4)}];
+    account.resetCards=facts;
+    data.projection.rows=[row];data.subscriptions=[];data.details.subscriptions=[];delete data.history;
+   }else data.details.subscriptions[0].resetCards=facts;
+   await open(page,data,{locale});
+   const chip=page.locator('.sp-rs .pill.rc');
+   await expect(chip.locator('em')).toHaveText(en?`${first} expire${first===1?'s':''} 1d0h`:`${first} 次 1d0h 后到期`);
+   const total=en?`${dates.length} banked resets`:`额外重置 ${dates.length} 次`;
+   await expect(chip).toHaveAccessibleName([total,...groups].join(en?'; ':'，'));
+   const tip=page.locator('.mfd-screen .mfd-tip');
+   const lines=[groups[0]+' ●',groups[1]];
+   await chip.hover();
+   await expect(tip).toBeVisible();
+   await expect(tip.locator('span')).toHaveText(lines);
+   await page.mouse.move(0,0);
+   await expect(tip).toBeHidden();
+   await page.getByRole('button',{name:en?'Plans':'订阅',exact:true}).focus();
+   for(let i=0;i<12 && !(await chip.evaluate(el=>el===document.activeElement));i++)await page.keyboard.press('Tab');
+   await expect(chip).toBeFocused();
+   await expect(tip).toBeVisible();
+   await expect(tip.locator('span')).toHaveText(lines);
+   await page.keyboard.press('Tab');
+   await expect(tip).toBeHidden();
+  });
+ }
+}
+
 test('b8-owner-45 the owner case (weekly used up, credits): hero says used up once, reset said once per row, dots under every segment',async({page})=>{
  await open(page,fixture({week:0,credits:993,cards:[24*1440]}));await shot(page,'s1-used-up-en');
  const hero=page.locator('.sp-w.hero');await expect(hero.locator('.lbl')).toHaveText('Weekly');

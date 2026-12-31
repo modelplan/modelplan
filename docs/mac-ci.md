@@ -56,8 +56,8 @@ asks for `modelplan-mac-nongui` instead of the plain `modelplan-mac`, and refuse
 name contains `gui`. The GUI Mac also carries `modelplan-mac`, so the plain label used to send headless jobs
 there while GUI jobs waited. Only the non-GUI Macs carry `modelplan-mac-nongui`.
 
-D198 (2026-11-12) moved `native-headless` to GitHub-hosted macOS. The PR selector can now
-request the non-GUI pool for an admitted PR once the revised `trusted-mac.yml` pin is authorized.
+D198 (2026-11-12) moved `native-headless` to GitHub-hosted macOS. The non-GUI selector
+reserves owner capacity for protected main only (#4149).
 The selected pool does not change the task's job name, test partition or artifact collection.
 The D94 "Refuse the GUI Mac" step still applies, including its lending exception.
 
@@ -95,18 +95,19 @@ the full GUI leg hit its limit on hosted after large merges, so the GUI classes 
 | `mac-compile.yml` | `compile` | self-hosted | owner compile pool (D486), started by hand; pull requests compile in the one hosted Mac job (#3032) |
 | `mac-compile.yml` | `seed` | self-hosted | the build seed lives on the runner that wrote it; one leg per runner slot label |
 | `mac-compile-pr-job.yml` | `build` | hosted | one hosted Mac job per pull request head and comparison base: build, tests and captures (#3032) |
-| `desktop.yml` | `native-headless` | pooled | Hosted macos-latest first; an admitted run uses an idle non-GUI owner Mac only during a confirmed hosted shortage (#2430). Queue coverage and train routing stay as before. |
+| `desktop.yml` | `native-headless` | pooled | An admitted main dispatch prefers an idle non-GUI owner Mac in fresh inventory (#4211). Otherwise use hosted macos-latest. |
 | `desktop.yml` | `native-hosted` | hosted | D62 hosted GUI pool (macos-15 has a window server) |
 | `u11-native.yml` | `native` | hosted | 13 of 14 recent hosted runs passed in 18 min median (the one failure was a compile error) |
-| `u4b-engine-client.yml` | `transport` | pooled | Hosted macos-15 first; admitted branch dispatches and standalone main pushes use an idle non-GUI owner Mac only during a confirmed hosted shortage (#2430). Linux still covers PRs. |
-| `u6-engine-store-core.yml` | `sequences` | pooled | Hosted macos-15 first; admitted branch dispatches and standalone main pushes use an idle non-GUI owner Mac only during a confirmed hosted shortage (#2430). Linux still covers PRs. |
+| `u4b-engine-client.yml` | `transport` | pooled | Admitted dispatches and standalone pushes on protected main prefer an idle non-GUI owner Mac in fresh inventory (#4211). Otherwise use hosted macos-15. Linux still covers PRs. |
+| `u6-engine-store-core.yml` | `sequences` | pooled | Admitted dispatches and standalone pushes on protected main prefer an idle non-GUI owner Mac in fresh inventory (#4211). Otherwise use hosted macos-15. Linux still covers PRs. |
 
 The pooled jobs use `scripts/ci-pool/select.mjs` with repository-wide occupancy for
-`modelplan-mac-nongui`. They run hosted first, and also when the pool is full, discovery fails or owner
+`modelplan-mac-nongui`. They run hosted when the pool is full, discovery fails or owner
 admission is unavailable. D94 lending applies. The standalone Claude Code job stays hosted because
 the current pin supplies that task only inside the protected main train fallback. Linux PR coverage keeps its existing routes.
-After the #2459 pin rollout, protected main-train and admitted desktop PR or main-dispatch
-native-headless runs select the same non-GUI pool. A missing or stale owner
+The main train and desktop main dispatches select the same non-GUI pool for `native-headless`.
+All four callers require a push or dispatch on protected `refs/heads/main` for owner selection.
+Pull requests, merge groups and other branches stay hosted. A missing or stale owner
 selection uses hosted `macos-latest`; the train judge accepts headless evidence from either
 admitted pool. The merge-queue native-headless leg stays hosted.
 
@@ -119,13 +120,14 @@ numeric IDs of the runners that hold the compile seed slots.
 | Inventory | Decision |
 | --- | --- |
 | GUI or compile: a runner online with every required label, idle, and a slot free under the configured capacity | Owner pool |
-| Non-GUI: the same, and a confirmed shortage of hosted Macs | Owner pool; without the shortage, hosted |
+| Non-GUI: the same, on admitted main work | Owner pool |
 | Online but busy, or reserved by queued jobs | Occupied: hosted, also when hosted GUI capacity is full or the GUI partition differs from main |
 | Online, but a job waited longer than the fallback limit | Hosted. Occupied, unless a runner is idle and no job runs: then the pool takes no work and the run warns |
 | Offline, missing, wrong labels, unreadable, incomplete, or over 90 seconds old at the decision | Hosted, also when hosted capacity is full |
 
-A hosted shortage is confirmed when all five hosted Mac slots are running a job, or when GitHub reported in the last hour
-that a job of an active run was never assigned a hosted Mac. The compile pool keeps its own order (D486).
+The non-GUI selector checks owner capacity at the start of the run regardless of hosted load (#4211).
+The owner pool takes one job at a time. A queued or running owner job reserves that slot, including within the same run.
+The compile pool keeps its own order (D486).
 
 An online runner proves only that it is connected. The existing admission and GUI session rules still apply. A pool
 without jobs is not evidence of anything.
@@ -135,9 +137,13 @@ without jobs is not evidence of anything.
   waited for. With the switch on, a nightly run without any inventory also ends as not measured. With the
   switch off, and in the merge queue, no inventory is read and the leg waits as before.
 - **Credential.** The secret `RUNNER_INVENTORY_TOKEN` (fine-grained, organization permission "Self-hosted runners: read")
-  lives in the environment `runner-inventory`, which only `main` may use. One step reads it, and that step runs main's
-  `scripts/ci-pool/inventory.mjs`. `scripts/workflow-policy.mjs` (`runnerInventoryProblems`) rejects any other use. Pull
-  requests, merge groups and other branches skip the read, so their selectors pick hosted.
+  lives in the environment `runner-inventory`, which only `main` may use.
+  A called workflow receives an environment secret only when each called workflow declares it and each caller passes it.
+  The main train's non-GUI job passes it through `nongui-pool.yml` to `runner-inventory.yml`, and
+  `runner-inventory-proof.yml` passes it directly to `runner-inventory.yml`.
+  One step reads it, and that step runs main's `scripts/ci-pool/inventory.mjs`.
+  `scripts/workflow-policy.mjs` (`runnerInventoryProblems`) rejects any other use.
+  Pull requests, merge groups and other branches skip the read, so their selectors pick hosted.
 - **Lost inventory.** With the switch on, a read that failed, timed out or never started leaves a warning on the run (job
   `warn` in `runner-inventory.yml`). It fails nothing by itself: the selectors treat every owner pool as unavailable.
 - **Switch.** `MAC_POOL_INVENTORY=on` turns the read on for the selectors. Unset, automatic routing stays hosted. It does not
@@ -268,13 +274,14 @@ Rollback is to restore the main push trigger in `train.yml` and disable the cade
 
 The pinned `trusted-mac.yml` runs `native` and `perf` on the owner GUI Mac only for a train dispatched with `owner_gui`
 (see below) and `native-headless` on the ordinary owner Macs when available. When native-headless falls back to hosted, a
-normal train requests **six hosted Macs** and an `owner_gui` train four.
+normal train requests **five hosted Macs** and an `owner_gui` train four. The ordinary train schedules U11 and the
+hosted GUI leg in sequence.
 
 | Hosted jobs | Checks |
 | --- | --- |
 | `hosted-mac-checks-v2` on `macos-15` | Sequences, transport, pointer helper, engine Drive, fake credential contract, Swift decoder, universal helper, Dock host-port contracts, Claude Code, notices, cockpit SPI tests and official Dock geometry |
 | `hosted-mac-evidence-v3` on `macos-latest` | U10 candidate packaging, U14 macOS app evidence, packaged app smoke and the neutral build |
-| Separate hosted jobs | U11 native and native-headless (when the owner pool is unavailable) |
+| Separate hosted jobs | U11 native, hosted GUI (ordinary trains) and native-headless (when the owner pool is unavailable) |
 
 The two shared jobs run each check as its own named step, at the train commit, with its own timeout and artifacts.
 A failed check leaves its job red and later checks run. Both jobs reuse their checkout and reset it between checks.
@@ -314,8 +321,9 @@ ref exactly (expressions ignore case) and stops a hosted fallback.
 
 ### GUI legs without a GUI Mac (#2507)
 
-A normal train never asks for the owner GUI Mac (#3250): `train-native` and `train-perf` run on hosted Macs, whatever the
-runner inventory or `MAC_POOL_INVENTORY` say. The train has no pool choice and reads no inventory for these legs.
+A normal train never asks for the owner GUI Mac (#3250). Its hosted `train-native` starts after `hosted-u11-native`,
+even if U11 failed or got no runner. The owner route starts after the plan. Neither route reads inventory for these legs.
+At 04:41 UTC daily, `desktop-perf-daily.yml` dispatches `desktop.yml` with `perf=true` on the current `green` branch (#3757).
 
 A commit that is to be released needs the owner evidence. The input `owner_gui` of `train.yml` (default false) is the only way
 to that Mac: it sends both GUI legs of that one train there, and again in a rerun. A queued job waits for the Mac. While the
@@ -331,10 +339,11 @@ A release reservation (below) dispatches the same train. Recovery from hosted mi
 | Leg | On a hosted Mac | Owner evidence owed |
 | --- | --- | --- |
 | `train-native` | `native-hosted-gui` on `macos-15`: native XCTests, Settings, Dock, AppKit, window/input and primitive checks, and every app-integration GUI class except the two at the right | `D41KeychainJourneyTests` and `DockAccessibilityFrameTests` |
-| `train-perf` | `train-perf-hosted` on `macos-15`: the WP-17 measurement, a report | A passing measurement on owner hardware |
+| `train-perf` | Daily WP-17 report on `macos-15` outside the train | A passing measurement on owner hardware |
 
 The result of the performance measurement is a report on every pool (#3250): a failed, timed out or cancelled job fails no
-train and holds `green` back from no commit. A missing, skipped, unfinished, wrong-commit or wrong-runner job still does. A
+train and holds `green` back from no commit. Only the ordinary plan step permits an absent report. Owner trains and older
+trains still require the measurement job. A missing, skipped, unfinished, wrong-commit or wrong-runner required job fails the train. A
 failure is told in the train's summary and check, and the sweep below opens or updates one `TRAIN-PERF-FAILED` issue (label
 `train-perf-failed`). The measurement stays owed until an owner Mac measures a pass at that commit; `verify` marks a failed one
 `FAILED on owner hardware`.
@@ -355,6 +364,25 @@ as a failed `Set up runner` step with a skipped checkout. With the switch on, a 
 `requeue` job of `train-ok.yml` retries that leg once: `native-headless` on a hosted Mac, a GUI leg of an `owner_gui` train on
 the owner Mac again. Until then the leg is an infrastructure failure. A leg that failed after the checkout is a real failure: this retry never
 starts it, and no hosted pass replaces it.
+
+For `native-headless`, only the first train attempt can select the owner Mac. A retry uses hosted macOS even when
+the selector ran again. `retryTrainAcquisition` in `scripts/merge-gates/hosted-retry.mjs` handles the admission refusal.
+After ten minutes in the owner queue, the sweep cancels the first attempt and retries only `native-headless` on the same run
+if every other job has finished with success, skipped or neutral.
+If the owner Mac disappears without a failed step, the train counts the leg as not run and retries it once on hosted macOS before publication.
+The pinned workflow checks Xcode 26.6 build 17F113 before building. Free memory, free disk and toolchain admission before checkout
+require the trusted runner hook to refuse the job at `Set up runner` for the existing refusal path to apply.
+
+The `train-ok` summary lists each native-headless attempt with its assigned pool, selector reason, wait from
+job creation to start, runtime from start to completion and loss as classified by `headlessLoss`. Missing
+timestamps and unassigned jobs have unknown times. A hosted retry has its own line. An unreadable selector
+annotation leaves the reason unavailable and the verdict independent of reporting.
+
+The runner start hook is responsible for memory and disk checks. Mac maintenance must confirm its thresholds.
+The pinned Xcode check runs after checkout, so a wrong build fails the leg unless the hook refused it first.
+The ten-minute queue limit covers waiting for assignment. Once running, the pin gives native-headless 90 minutes
+on either pool. A separate pin PR would need an owner-only runtime limit tied to hosted duration and a distinct
+infrastructure result for a slow leg or wrong Xcode, with one hosted retry and preservation of failed tests.
 
 The `owner-evidence` job of `mac-compile-sweep.yml` (`scripts/train/owner-evidence.mjs`, every ten minutes) follows the
 open obligation: a train whose hosted GUI leg proved nothing, once that lasts two hours, or at once a release candidate reserved
@@ -403,7 +431,8 @@ For a macOS release, record the exact candidate SHA and its own current passing 
 commit may lie behind main's head, so landing does not pause for it. A newer `green` alone does not establish proof for the candidate.
 
 A red train (D587 WP3, `scripts/train/red.mjs`): the first red commit after `green` gets its failed legs rerun once
-on the same commit. A failure that does not reproduce is a flake and opens nothing. A failure is reproduced only when
+on the same commit. If the owner Mac is lost without a failed step and no other leg failed, the first test failure
+on the hosted retry still gets one ordinary rerun. A failure that does not reproduce is a flake and opens nothing. A failure is reproduced only when
 both attempts failed the same legs in the same step, each a product failure outside runner and toolchain setup. It is
 then attributed over the first-parent range from `green`: only when GitHub records every commit in it as a pull
 request merged into main as exactly that commit, every diff is readable, and exactly one of them changes anything
@@ -473,7 +502,7 @@ ordinary job and two per shared Mac job. Passed jobs carry into the new attempt.
 and cancellations without the acquisition annotation are ineligible for acquisition retry. Switch: `TRAIN_REQUEUE=off` stops it. A leg that an owner Mac
 already ran for this commit is not requeued: its owner result stays valid while other legs are retried.
 
-D857 keeps a hosted first attempt for every hosted macOS leg, including U11 on `macos-15`. After two confirmed misses
+D857 keeps a hosted first attempt for its allowlisted macOS legs, including U11 on `macos-15`. After two confirmed misses
 (the hosted acquisition annotation) on the same commit, the train can ask the
 pinned `trusted-mac.yml` for one run on `modelplan-mac-nongui`. The selector reads the history of that commit, including
 the job attempts of earlier main train runs. The pinned job checks protected main, the push or dispatch event, the
@@ -580,6 +609,8 @@ app on throwaway profiles and measures the values below. The `packaged-table` jo
 The nightly run measures the commit it was started on. A manual run takes two full commit SHAs: `sha` (empty is the
 commit it was started on) and `before_sha`, which is packaged and measured the same way for the Before column. Its default is
 `49e0083a918425575379e0bf71e7e2e0985a8765`, the last commit before the common reader scheduler (#1721); an empty value skips it.
+The measuring script always comes from the ref the run is started on, not from `sha`. To measure a branch with its own
+script, start the run on that branch and leave `sha` empty; the job says so when the two commits differ.
 
 The app contains the engine built from the same commit, not the released engine that the commit pins: the commits before
 and after the scheduler pin the same release, so packages built the usual way would compare one engine with itself.
@@ -903,8 +934,9 @@ runs the pull request's own definition, with no secret and no self-hosted runner
    nothing is passed over, and nothing older than a build that did not succeed is reused. When the newest build of the
    head failed, was stopped or still runs, such a later event builds nothing and its run is red.
    Captures that were tried are not made again by an event. To turn such a red run green, re-run that run once the run
-   it names has succeeded, or push: a re-run of a run that never built takes over a green build of the head (and builds
-   when there is none). A re-run of a run that built, and a hand start, build again.
+   it names has succeeded, or push. An automatic run that never built can take over a green build on retry.
+   A fresh hand start can reuse the same proof only if requested during the earlier run and the body has had no
+   edits since that run began. A retry of a dispatch that built or has unclear history requests a new build.
 
    For a pull request into `main`, the plan compares the head with its merge base with `origin/main`. For each
    layer above the bottom of a native stack on `main`, `readStackMembership` must identify the live direct parent and Git
@@ -915,6 +947,11 @@ runs the pull request's own definition, with no secret and no self-hosted runner
 2. **`mac / build`** (`macos-15` with the image's default Xcode, Swift 6.1, named in the run summary; only the main train, after
    the merge, judges the newest Xcode) checks again that the head is
    current and the pull request is open, and not back in draft unless the label `pictures` or a hand start asks for it.
+   The head is asked again before the tests and before the captures (#4330). Only another head stops the job there, red
+   and "superseded"; without an answer it goes on. A job stopped that way counts as no result, like one refused at the
+   start. `scripts/mac-compile/head.mjs` holds the comparison of these two checks and of `plan`. By then the head's code
+   has run and can change what a later step runs, so the two checks get no token and read the public repository with git.
+   The start check holds the token and runs no file; its comparison is its own line in the job.
    It builds and tests the exact pull request head merged into the base at job start, either `main` or the parent branch of a stack layer.
    It plans requested captures before the build. It builds once, runs the headless leg, the GUI classes that name a changed type (below) and the `desktop/native` checks
    and the tests of the touched packages, and then
@@ -990,11 +1027,23 @@ the workflow file on the branch itself; the owner compile Mac can also prove suc
 **Drafts.** A draft starts the job by itself only with the label `pictures` and a change under `desktop/native` or a
 declared capture.
 
+For a manual draft start, `plan` first decides whether a Mac is needed and checks for reuse. A new build requires
+`cli` to pass in the latest attempt of the newest `ci.yml` pull request run for this exact head, including for a
+stack child. The rest of CI may still be running. If the evidence is missing, running, failed or unreadable,
+`plan` fails before lane selection and publishes no compile status. Follow the Linux link, fix or retry CI as
+needed, then re-run the failed jobs after `cli` passes. If every earlier attempt failed in `plan` before the Mac
+started, the retry can reuse a successful automatic build for the same head and comparison, including one started
+by `ready_for_review` after the refusal. The usual body and capture checks apply. Reuse needs no Linux lookup or lane.
+Automatic starts and ready pull requests keep their usual rules.
+
 **Starting by hand.** For one head, dispatch on the pull request's own branch; a dispatch from `main` is refused:
 
 ```
 gh workflow run mac-compile-pr.yml -R modelplan/modelplan --ref <headRefName> -f pr=<n> -f sha=<headRefOid>
 ```
+
+For early diagnosis on a draft, add `-f diagnostic_reason="Investigate the native crash while cli runs"`.
+The plan summary records the reason. The usual Mac tests, required checks and merge rules still apply.
 
 **Waiting and cancelling.** One run per pull request waits while one runs; a newer head replaces the waiting one, and a
 running job is never cancelled by a push. A run that will start no job (another label, a draft without `pictures`) has a
@@ -1012,15 +1061,17 @@ end (a lost runner, a failed checkout), no status is posted.
 
 ## Pull request Mac lanes (#3032)
 
-Three hosted Mac jobs of pull requests share four lanes, so at most four of those run at once. Merge groups,
+Three hosted Mac jobs of pull requests share twenty lanes, so at most twenty of those run at once (four until
+2026-12-30, when the organization got the Enterprise limit of 50 hosted Macs). Merge groups,
 the train and `main` runs never wait for a lane. Other Mac jobs of pull requests are not in the lanes. The lanes are
-the concurrency groups `mac-pr-lane-0-3`, `mac-pr-lane-2-3`, `mac-pr-lane-4-6` and `mac-pr-lane-7-9`.
+the concurrency groups `mac-pr-lane-0-3`, `mac-pr-lane-2-3`, `mac-pr-lane-4-6` and `mac-pr-lane-7-9`, and
+`mac-pr-lane-extra-1` to `mac-pr-lane-extra-16`, which only `plan` gives out.
 
-**The `mac` job takes the free lane (#3163).** As its last step, `plan` reads each of the four lanes with
+**The `mac` job takes the free lane (#3163).** As its last step, `plan` reads each of the lanes with
 `GET /repos/{owner}/{repo}/actions/concurrency_groups/{name}` (5 s each; 404 means empty). Of the lanes with the fewest
 runs and jobs, running or waiting, it takes the one the run number picks (`run number % how many tie`) and gives it
 out as `lane`. When any read fails, `lane` follows the last digit of the pull request number (table below), and `plan`
-does not fail over it. The `mac` job uses `lane` only when it is one of the four names, and `mac-pr-lane-7-9`
+does not fail over it. The `mac` job uses `lane` only when it is one of those names, and `mac-pr-lane-7-9`
 otherwise: that is what happens while `main`'s `plan` script gives none, as on the pull request that adds it. The run's
 summary says which lane it took and why. A run that waits in a lane does not move to one that becomes free later. Two
 runs planned at the same moment can pick the same lane; then one waits.
@@ -1040,9 +1091,9 @@ The key `mac-pr-lane-0-3` keeps its old name on purpose, although the table give
 that one place and together never hold more places than meant.
 
 The updater compile is in the lanes since #3737: on 2026-12-26 it took a third of a Mac on average outside them, and one
-merge-group Mac job waited 46 minutes. This is a trial, measured on 2026-12-27. Go back to three lanes, with the updater
-compile inside, if any of these happens (remove `mac-pr-lane-2-3` from the `mac` group and from `plan`'s list in `scripts/mac-compile/pr.mjs`, and
-let the numbers ending in 0 to 3 share `mac-pr-lane-0-3` again in the digit rules):
+merge-group Mac job waited 46 minutes. Go back to four lanes at once (#4227; look at it until 2027-01-02) if any of these happens. Remove the
+`mac-pr-lane-extra-*` names from `plan`'s list in `scripts/mac-compile/pr.mjs` first: from then on no new run gets one.
+Then remove them from the `mac` group:
 
 - the median wait of merge-group Mac jobs is over 10 minutes;
 - one merge-group Mac job waits over 30 minutes;

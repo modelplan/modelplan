@@ -19,6 +19,7 @@ public struct StaticProviderDescriptor: Codable, Sendable {
     public let displayAliases: [String: String]?
     public let readDisclosure, firstRunDisclosure: StaticProviderText?
     public let id, en, zh, brandKey, logoKey: String
+    public let keyVariable: String?
     public let defaultMakers, aliases, historySources, countSources, consentScopes, routeIds, regions: [String]
     public let capabilities: [String: StaticProviderCapability]
 }
@@ -635,7 +636,8 @@ public enum GeneratedProviders {
         "titles": {
           "support": "unsupported"
         }
-      }
+      },
+      "keyVariable": "KIMI_CODE_API_KEY"
     },
     {
       "sessionDisplay": true,
@@ -737,7 +739,8 @@ public enum GeneratedProviders {
           "support": "partial",
           "limitation": "recorded_fields_only"
         }
-      }
+      },
+      "keyVariable": "Z_AI_API_KEY"
     },
     {
       "sessionDisplay": true,
@@ -904,7 +907,8 @@ public enum GeneratedProviders {
           "support": "partial",
           "limitation": "recorded_fields_only"
         }
-      }
+      },
+      "keyVariable": "OPENCODE_API_KEY"
     },
     {
       "sessionDisplay": false,
@@ -1283,7 +1287,8 @@ public enum GeneratedProviders {
         "titles": {
           "support": "unsupported"
         }
-      }
+      },
+      "keyVariable": "MINIMAX_CODING_API_KEY"
     },
     {
       "sessionDisplay": false,
@@ -1356,7 +1361,8 @@ public enum GeneratedProviders {
         "titles": {
           "support": "unsupported"
         }
-      }
+      },
+      "keyVariable": "DEEPSEEK_API_KEY"
     }
   ],
   "scopes": [
@@ -1737,63 +1743,63 @@ public enum GeneratedProviders {
     {
       "id": "gemini.saved_login",
       "owner": "gemini",
-      "adapter": "",
+      "adapter": "gemini",
       "scope": "gemini.account_usage.saved_login",
       "configSource": ""
     },
     {
       "id": "grok.saved_login",
       "owner": "grok",
-      "adapter": "",
+      "adapter": "grok",
       "scope": "grok.account_usage.saved_login",
       "configSource": ""
     },
     {
       "id": "kimi.saved_login",
       "owner": "kimi",
-      "adapter": "",
+      "adapter": "kimi",
       "scope": "kimi.account_usage.saved_login",
       "configSource": ""
     },
     {
       "id": "kimi.api_key",
       "owner": "kimi",
-      "adapter": "",
+      "adapter": "kimi",
       "scope": "kimi.account_usage.api_key",
       "configSource": ""
     },
     {
       "id": "cursor.saved_login",
       "owner": "cursor",
-      "adapter": "",
+      "adapter": "cursor",
       "scope": "cursor.account_usage.saved_login",
       "configSource": ""
     },
     {
       "id": "minimax.api_key",
       "owner": "minimax",
-      "adapter": "",
+      "adapter": "minimax",
       "scope": "minimax.account_usage.api_key",
       "configSource": ""
     },
     {
       "id": "deepseek.api_key",
       "owner": "deepseek",
-      "adapter": "",
+      "adapter": "deepseek",
       "scope": "deepseek.account_usage.api_key",
       "configSource": ""
     },
     {
       "id": "opencodego.api_key",
       "owner": "opencodego",
-      "adapter": "",
+      "adapter": "opencodego",
       "scope": "opencodego.account_usage.api_key",
       "configSource": ""
     },
     {
       "id": "opencodego.opencode_store",
       "owner": "opencodego",
-      "adapter": "",
+      "adapter": "opencodego",
       "scope": "opencodego.account_usage.opencode_store",
       "configSource": ""
     },

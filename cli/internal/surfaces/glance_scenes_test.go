@@ -53,6 +53,10 @@ func tableScenes() []scene {
 	}
 	done := reset("confirmed", "confirmed", now.Add(-time.Hour))
 	done.ConfirmedAt, done.ConfirmedAtBasis, done.ExpiresAt = in(-time.Hour), "publication", now.Add(day)
+	keptWeek := lasting("antigravity")
+	keptWeek.windows[1].ObservedAt = in(-read0920)
+	keptOfThree := lasting("claude")
+	keptOfThree.plan, keptOfThree.windows[1].ObservedAt = "max", in(-read0920)
 	older := reset("older", "confirmed", now.Add(-2*time.Hour))
 	older.PublishedAt = now.Add(-2 * time.Hour)
 	older.RowID, older.ConfirmedAt, older.ConfirmedAtBasis = "claude", in(-2*time.Hour), "publication"
@@ -86,6 +90,11 @@ func tableScenes() []scene {
 		{Name: "calm_six", input: six(lasting("zai"))},
 		{Name: "some_judged_six", input: six(sub{tool: "zai", windows: []rows.WindowInput{week(71, 4*day)}})},
 		{Name: "dense_old", input: append([]sub{aged(lasting("codex"), read0920)}, six(lasting("zai"))[1:]...)},
+		{Name: "dense_kept_week", input: []sub{lasting("codex"), aged(lasting("claude"), read0920),
+			lasting("gemini"), lasting("kimi"), keptWeek, lasting("zai")}},
+		// The same kept week with a plan line of its own to take (#4297).
+		{Name: "kept_week_three", input: []sub{func() sub { s := lasting("codex"); s.plan = "prolite"; return s }(), keptOfThree,
+			func() sub { s := lasting("gemini"); s.plan = "pro"; return s }()}},
 		{Name: "failed_kept", input: []sub{failed(lasting("codex"), rows.CodeTimeout, read0920), lasting("claude")}},
 		// Sign-ins that expired on earlier days, in seven rows: behind a dense name there is room for the date alone (#3320).
 		{Name: "dense_earlier_day", input: []sub{lasting("codex"),
@@ -103,6 +112,9 @@ func tableScenes() []scene {
 		// Each account was last read on its own day, which its "?" row names (#2990). The one the network fails has no row.
 		{Name: "causes", input: []sub{lost("zai", rows.CodeNetwork), lost("codex", rows.CodeLoginExpired),
 			aged(lost("claude", rows.CodeHTTP403), 4*day), aged(lost("cursor", rows.CodeKeychainDenied), 5*day), lost("kimi", rows.CodeHTTP401)}},
+		// A saved key that is refused, beside kept numbers and without any: the sentence must fit both places (#3313).
+		{Name: "saved_key_kept", input: []sub{failed(sub{tool: "zai", plan: "pro", key: true, windows: []rows.WindowInput{week(40, 4*day)}}, rows.CodeSavedKeyRefused, read0920), lasting("claude")}},
+		{Name: "saved_key_lost", input: []sub{lost("zai", rows.CodeSavedKeyRefused), lasting("claude")}},
 		{Name: "never_read", input: []sub{unreadable("codex", rows.CodeNetwork), lasting("claude")}},
 		{Name: "no_information", input: []sub{gone("codex", rows.CodeTimeout), lasting("claude")}},
 		{Name: "nothing_to_show", input: []sub{gone("codex", rows.CodeTimeout)}},

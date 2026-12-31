@@ -246,6 +246,35 @@
       ]
     },
     {
+      "file": "RowsDisplayEventCandidate.json",
+      "type": "RowsDisplayEventCandidate",
+      "optional": [
+        {
+          "field": "windowId",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "dateOnly",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "kind",
+        "status",
+        "priority",
+        "at",
+        "expiresAt"
+      ]
+    },
+    {
       "file": "RowsExpiryState.json",
       "type": "RowsExpiryState",
       "optional": [
@@ -266,7 +295,40 @@
     {
       "file": "RowsFailure.json",
       "type": "RowsFailure",
-      "optional": [],
+      "optional": [
+        {
+          "field": "class",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "text",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "action",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "nextStep",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "code",
         "at"
@@ -492,6 +554,14 @@
           "wrongType": true,
           "strict": false,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "events",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -536,6 +606,14 @@
       "file": "RowsReason.json",
       "type": "RowsReason",
       "optional": [
+        {
+          "field": "class",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
         {
           "field": "lastCause",
           "omission": true,
@@ -1229,6 +1307,14 @@
       "file": "WireCockpitData.json",
       "type": "WireCockpitData",
       "optional": [
+        {
+          "field": "summaryMessage",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
         {
           "field": "calculatedOn",
           "omission": true,
@@ -2455,7 +2541,24 @@
     {
       "file": "WireCockpitUsage.json",
       "type": "WireCockpitUsage",
-      "optional": [],
+      "optional": [
+        {
+          "field": "accountingVersion",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "pricingPublicationId",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "measure",
         "today",
@@ -2594,6 +2697,14 @@
       "optional": [
         {
           "field": "models",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "otherModels",
           "omission": true,
           "null": false,
           "wrongType": false,
@@ -2788,6 +2899,22 @@
         },
         {
           "field": "unboundModels",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "otherSubscriptionProjects",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "otherUnboundModels",
           "omission": true,
           "null": false,
           "wrongType": false,
@@ -3094,6 +3221,38 @@
       ]
     },
     {
+      "file": "WireDisplayMessage.json",
+      "type": "WireDisplayMessage",
+      "optional": [],
+      "required": [
+        "key",
+        "args"
+      ]
+    },
+    {
+      "file": "WireDisplayMessageArgs.json",
+      "type": "WireDisplayMessageArgs",
+      "optional": [
+        {
+          "field": "tools",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "action",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": []
+    },
+    {
       "file": "WireEmpty.json",
       "type": "WireEmpty",
       "optional": [],
@@ -3205,7 +3364,16 @@
     {
       "file": "WireHistoryImportSource.json",
       "type": "WireHistoryImportSource",
-      "optional": [],
+      "optional": [
+        {
+          "field": "reason",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "source",
         "status",
@@ -4117,6 +4285,14 @@
         },
         {
           "field": "vendorKey",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "planIsAge",
           "omission": true,
           "null": false,
           "wrongType": false,

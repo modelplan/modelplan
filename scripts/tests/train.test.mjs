@@ -6,7 +6,7 @@ import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { POLICY, runnerOk, trainVerdict, hostedLegs, nextGreen, statusFor, confirmNewest, GATES_APP_ID,
   allLegs, latestPerSha, publish, buildCheck, releaseProofOutputs, parseExternal, WALKTHROUGH_JOBS } from "../train/train.mjs";
 import { client } from "../merge-gates/github.mjs";
@@ -164,7 +164,7 @@ test("#1952: both shared Mac jobs report the first failed check and run all late
   const plan = parsed.doc.jobs;
   const groups = [SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE];
   const standalone = HOSTED_MAC_LEGS.filter((l) => !SHARED_MAC_LEGS[stem(l.workflow) + ":" + l.key]);
-  assert.deepEqual(Object.entries(plan).filter(([, j]) => j["runs-on"]?.startsWith("macos-")).map(([id]) => id), ["perf-hosted", ...groups]);
+  assert.deepEqual(Object.entries(plan).filter(([, j]) => j["runs-on"]?.startsWith("macos-")).map(([id]) => id), groups);
   for (const { workflow } of standalone) assert.equal(plan["hosted-" + stem(workflow)].uses, "./" + workflow);
   assert.equal(groups.length + standalone.length, 3);
   const actionDoc = (step) => parseWorkflowYaml(fs.readFileSync(new URL("../../" + step.uses.slice(2) + "/action.yml", import.meta.url), "utf8")).doc;
@@ -211,7 +211,7 @@ test("#2540: every Mac job of train.yml logs its free disk first and last, and t
   const { doc, error } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8"));
   assert.ok(doc, error);
   const macs = Object.entries(doc.jobs).filter(([, j]) => String(j["runs-on"]).startsWith("macos-"));
-  for (const id of ["perf-hosted", SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE]) assert.ok(macs.some(([name]) => name === id), id);
+  for (const id of [SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE]) assert.ok(macs.some(([name]) => name === id), id);
   const dir = fs.mkdtempSync(join(tmpdir(), "free-disk-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   // df as macOS prints it with -Pk: 1 KiB blocks, the free space in column 4.
@@ -698,15 +698,16 @@ test("D857: hosted-u11-native (macos-15) is the required initial U11 leg", () =>
 
 test("policy legs are exactly train.yml's trusted-mac calls, by the job names GitHub reports", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
-  const calls = [...text.matchAll(/\n  ([a-z0-9-]+):\n    name: (train-[a-z0-9-]+)\n    needs: (?:\[plan, nongui-pool\]|plan)\n(?:    if: [^\n]+\n)?    uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@([0-9a-f]{40})\n    with:\n      task: ([a-z0-9-]+|\$\{\{ [^\n]+ && 'native' \|\| 'native-hosted-gui' \}\})\n      os: ([a-z0-9.-]+|\$\{\{ [^\n]+ && 'macos-latest' \|\| 'macos-15' \}\})\n/g)];
+  const plan = parseWorkflowYaml(text).doc.jobs;
+  const calls = Object.entries(plan).filter(([id, job]) => id !== "fallback" && job.uses?.includes("/trusted-mac.yml@"));
   const named = { native: "native (macos-latest)", "native-headless": "native-headless (macos-latest)", perf: "perf (macos-latest)", transport: "transport", sequences: "sequences" };
-  const native = calls.find((m) => m[1] === "native");
-  assert.match(native[4], /&& 'native' \|\|/, "#2507: the owner task, or its hosted replacement");
-  assert.match(native[5], /&& 'macos-latest' \|\|/);
-  native[4] = "native"; native[5] = "macos-latest";
-  assert.deepEqual(calls.map((m) => m[2] + " / " + named[m[4]]).sort(), POLICY.legs.filter((l) => !SHARED_MAC_LEGS[l.key]).map((l) => l.job).sort());
-  for (const m of calls) assert.equal(m[5], "macos-latest", m[1]);
-  assert.equal(new Set(calls.map((m) => m[3])).size, 1, "one pin");
+  const owner = calls.filter(([id]) => id !== "native");
+  assert.deepEqual(owner.map(([, job]) => job.name + " / " + named[job.with.task]).sort(), POLICY.legs.filter((l) => !SHARED_MAC_LEGS[l.key]).map((l) => l.job).sort());
+  for (const [id, job] of owner) assert.equal(job.with.os, "macos-latest", id);
+  assert.equal(plan.native.name + " / " + plan.native.with.task + " (" + plan.native.with.os + ")",
+    POLICY.legs.find((l) => l.key === "native").hostedFallback.job);
+  for (const [, job] of calls) assert.match(job.uses, /^modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@[0-9a-f]{40}$/);
+  assert.equal(new Set(calls.map(([, job]) => job.uses)).size, 1, "one pin");
   const hostedCalls = [...text.matchAll(/\n  (hosted-[a-z0-9-]+):\n    name: \1\n    needs: plan\n(?:    if: [^\n]+\n)?    permissions:\n(?:      [a-z-]+: (?:read|write)\n)+    uses: \.\/(\.github\/workflows\/[a-z0-9-]+\.yml)\n/g)];
   const expectedCalls = new Set(HOSTED_MAC_LEGS.filter((l) => l.trainLinux || !SHARED_MAC_LEGS[stem(l.workflow) + ":" + l.key]).map((l) => l.workflow));
   assert.deepEqual(hostedCalls.map((m) => m[2]).sort(), [...expectedCalls].sort(), "train.yml calls each workflow with a separate hosted leg or remaining Linux checks");
@@ -714,10 +715,13 @@ test("policy legs are exactly train.yml's trusted-mac calls, by the job names Gi
   assert.equal(calls.length + hostedCalls.length + 3, (text.match(/\n    uses: /g) || []).length, "one pinned fallback call, one pool selector, and one inventory read");
   for (const w of HOSTED_WORKFLOWS) assert.match(fs.readFileSync(new URL("../../" + w, import.meta.url), "utf8"), /\non:\n(?:  #.*\n)*  workflow_call:\n/, w + " can be called");
   assert.match(text, /\n  plan:\n    if: \$\{\{ github\.repository == 'modelplan\/modelplan' && github\.ref == 'refs\/heads\/main' && github\.ref_protected && vars\.MAIN_TRAIN == 'on' \}\}\n/);
-  assert.doesNotMatch(text.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n"), /pull_request|merge_group|schedule|secrets\./);
+  const live = text.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+  assert.doesNotMatch(live, /pull_request|merge_group|schedule/);
+  assert.deepEqual(plan["nongui-pool"].secrets, { RUNNER_INVENTORY_TOKEN: "${{ secrets.RUNNER_INVENTORY_TOKEN }}" });
+  assert.deepEqual(live.match(/^.*secrets\..*$/gm), ["      RUNNER_INVENTORY_TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN }}"]);
   assert.match(text, /\npermissions:\n  contents: read\n/);
   // GUI share is never narrowed for the train.
-  assert.match(text, /'native-hosted-gui' \}\}\n      os: [^\n]+\n      gui_classes: full\n/);
+  for (const id of ["native", "native-owner"]) assert.equal(plan[id].with.gui_classes, "full");
 });
 
 test("train-ok.yml listens to the train and to every hosted-leg workflow, and runs main's script with only what it writes", () => {
@@ -927,6 +931,29 @@ const lineGit = (line) => ({
 });
 const pub = (gh, line, extra = {}) => publish({ gh, app: gh.app, git: lineGit(line), ...extra });
 
+test("#4211: train-ok reports the lost owner job and the hosted retry from their own attempts", async () => {
+  const first = run(A, { conclusion: "failure" });
+  const retry = { ...first, run_attempt: 2, conclusion: "success" };
+  const times = { created_at: "2026-01-01T00:00:00Z", started_at: "2026-01-01T00:00:10Z", completed_at: "2026-01-01T00:02:10Z" };
+  const initial = jobs(first, { "native-headless": { ...times, conclusion: "failure", steps: [] } });
+  initial.push({ name: "nongui-pool / pick", id: 88, run_attempt: 1, conclusion: "success" });
+  const current = jobs(retry, { "native-headless": { ...HOSTED, ...times, created_at: null } });
+  const gh = fakeGitHub({ trainRuns: [retry], jobsByRun: { [retry.id]: current }, green: G0 });
+  const { all, get } = gh;
+  gh.all = async (path) => path.endsWith("/attempts/1/jobs") ? initial : all(path);
+  gh.get = async (path) => path === "/check-runs/88/annotations"
+    ? [{ message: "Non-GUI selection: owner idle slot" }] : get(path);
+  let summary;
+  const result = await pub(gh, [A, G0], { summary: (text) => { summary = text; } });
+  assert.equal(result.next, A);
+  assert.ok(summary.includes(`train ${first.id}/1 native-headless pool=owner reason=owner idle slot wait=10s runtime=120s lost=yes`));
+  assert.ok(summary.includes(`train ${first.id}/2 native-headless pool=hosted reason=train retry uses hosted macOS wait=unknown runtime=120s lost=no`));
+  gh.get = get;
+  const again = await pub(gh, [A, G0], { summary: (text) => { summary = text; } });
+  assert.equal(again.records[0].state, "pass");
+  assert.match(summary, /pool=owner reason=selection unavailable wait=10s/);
+});
+
 test("canary: pushes A, B, C during a train: the latest pending (C) runs, B acquires nothing, green moves A -> C (by the gates App)", async () => {
   const ra = run(A), rb = run(B, { conclusion: "cancelled" }), rc = run(C);
   const gh = fakeGitHub({ trainRuns: [rc, rb, ra], jobsByRun: { [ra.id]: jobs(ra), [rc.id]: jobs(rc) }, green: G0 });
@@ -1098,6 +1125,33 @@ test("#2552: a rerun of the failed walkthrough job is judged with the jobs that 
     assert.equal((await check(attempt(1, [rerun], { conclusion: "failure" }), attempt(2, [rerun]))).ok, false, kept + " never ran");
     assert.equal((await check(first, [...attempt(2, [rerun]), ...attempt(2, [rerun])])).ok, false, "two records of the newest attempt");
     assert.equal((await check(first, attempt(undefined, [rerun]))).ok, false, "records that cannot be ordered");
+  }
+});
+
+test("#4229: build-check keeps five walks and geometry across an expired-parts retry and admits old runs", async () => {
+  const ra = run(A);
+  const { walkthrough } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8")).doc.jobs;
+  const legs = walkthrough.strategy.matrix.include.map(m => `walkthrough (${m.leg})`);
+  const check = (walk, records) => buildCheck({
+    gh: fakeGitHub({ trainRuns: [ra], jobsByRun: { [ra.id]: jobs(ra), [walk.id]: records }, green: A, runsById: { [walk.id]: walk } }),
+    git: lineGit([B, A, G0]), sha: A, walkthroughRun: String(walk.id),
+  });
+  for (const event of ["schedule", "workflow_dispatch"]) {
+    const walk = { ...walkOf(A), event, head_sha: event === "schedule" ? A : B, run_attempt: 1 };
+    const record = name => ({ ...walkJobs(walk)[2], name, run_attempt: 1 });
+    const old = [record("resolve"), record("notch-geometry"), ...legs.map(record)];
+    assert.equal((await check(walk, old)).ok, true, "completed pre-change run");
+    const first = [...old, record("package")];
+    const failed = first.find(j => j.name === "walkthrough (synthetic)");
+    failed.conclusion = "failure";
+    const retry = { ...walk, run_attempt: 2 };
+    assert.equal((await check(retry, first)).ok, false);
+    // The expired package is gone. Only the failed leg rebuilds locally on the second attempt.
+    const second = { ...failed, id: nextId++, run_attempt: 2, conclusion: "success" };
+    const accepted = await check(retry, [...first, second]);
+    assert.deepEqual(accepted.problems, []);
+    assert.equal(accepted.walkthrough.attempt, 2);
+    assert.equal((await check({ ...retry, conclusion: "failure" }, [...first, second])).ok, false);
   }
 });
 
@@ -2253,6 +2307,57 @@ test("#3422: the journey writes the lines the step reads, and both steps that ru
   assert.ok(swift.includes(provenLine("\\(route.id)", "\\(answer)", "\\(surface.rawValue)")));
   for (const path of ["../../" + JOURNEY_ACTION, "../../.github/workflows/desktop.yml"]) {
     assert.ok(checksSurfaces(fs.readFileSync(new URL(path, import.meta.url), "utf8")), path);
+  }
+});
+
+// The release step's own command on this checkout's registry and journey step, with GitHub's answers invented: the exit
+// status the workflow stops on, and what a person reads there.
+test("#3057: the release command refuses a candidate while its milestone has an open issue, and passes it once closed", (t) => {
+  const dir = fs.mkdtempSync(join(tmpdir(), "staged-candidate-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+  const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).stdout.trim();
+  const train = run(head);
+  const { routes } = JSON.parse(fs.readFileSync(new URL("../../" + REGISTRY, import.meta.url), "utf8"));
+  const log = routes.flatMap((r) => (r.journey.cases ?? []).flatMap((c) => linesOf(c))).join("\n");
+  const stub = join(dir, "github.mjs");
+  fs.writeFileSync(stub, `import fs from "node:fs";
+const world = JSON.parse(fs.readFileSync(process.env.STAGED_WORLD, "utf8"));
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+globalThis.fetch = async (url) => {
+  const at = new URL(url).pathname.replace(/^\\/repos\\/[^/]+\\/[^/]+/, "");
+  if (at === "/milestones") return json(world.milestones);
+  if (at === "/issues") return json(world.open);
+  if (/^\\/actions\\/workflows\\/[^/]+\\/runs$/.test(at)) return json({ total_count: 1, workflow_runs: [world.train] });
+  if (/^\\/actions\\/runs\\/\\d+\\/(attempts\\/\\d+\\/)?jobs$/.test(at)) return json({ total_count: world.jobs.length, jobs: world.jobs });
+  if (/^\\/actions\\/jobs\\/\\d+\\/logs$/.test(at)) return new Response(world.log);
+  return json({ message: "Not Found" }, 404);
+};
+`);
+  const records = sharedJobs(train);
+  const release = (open) => {
+    const world = join(dir, "world.json"), summary = join(dir, "summary");
+    const milestones = [{ number: 1, title: "beta.7", open_issues: open.length, closed_issues: 4 }];
+    fs.writeFileSync(world, JSON.stringify({ milestones, open, train, jobs: records, log }));
+    fs.writeFileSync(summary, "");
+    const r = spawnSync(process.execPath, ["--import", pathToFileURL(stub).href, join(root, "scripts/train/candidate-routes.mjs"),
+      "--sha", head, "--version", "1.0.0-beta.7"], { cwd: root, encoding: "utf8",
+      env: { PATH: process.env.PATH, STAGED_WORLD: world, GITHUB_TOKEN: "synthetic", GITHUB_STEP_SUMMARY: summary } });
+    return { status: r.status, out: r.stdout + r.stderr, summary: fs.readFileSync(summary, "utf8") };
+  };
+  const unproven = routes.filter((r) => !r.journey.cases?.length).map((r) => `- unproven: ${r.id}: no journey case`);
+  assert.ok(unproven.length, "the registry has a route without a journey case to name");
+
+  const refused = release([{ number: 41 }, { number: 42 }]);
+  assert.equal(refused.status, 1, refused.out);
+  assert.deepEqual(refused.out.split("\n").filter((l) => l.startsWith("::error::")), ["::error::milestone beta.7 has open issues: #41, #42"]);
+
+  const passed = release([]);
+  assert.equal(passed.status, 0, passed.out);
+  assert.doesNotMatch(passed.out, /::error::/);
+  assert.match(passed.out, new RegExp(`^Every required route is proven at ${head}: `, "m"));
+  for (const { out, summary } of [refused, passed]) {
+    for (const line of unproven) assert.ok(out.includes(line) && summary.includes(line), line);
   }
 });
 
