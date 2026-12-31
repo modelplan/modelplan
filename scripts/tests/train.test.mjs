@@ -1023,7 +1023,7 @@ const walkJobs = (walk, over = {}) => ["resolve", "walkthrough (dogfood-zh)", ..
   conclusion: "success", ...(name === "resolve" ? { runner_name: "GitHub Actions 2", labels: ["ubuntu-latest"] } : HOSTED15), ...(over[name] ?? {}) })).filter((j) => !j.absent);
 const walksOf = (...walks) => Object.fromEntries(walks.map((w) => [w.id, walkJobs(w)]));
 test("daily candidate binds every run and the owner delivery to the same subject", async () => {
-  const { candidate, proofFor } = await import("../train/daily-candidate.mjs");
+  const { candidate, proofFor, reusableChecks } = await import("../train/daily-candidate.mjs");
   const train = run(A);
   const walk = { ...walkOf(A), run_attempt: 1 };
   const perf = { ...walk, id: 78, path: ".github/workflows/desktop.yml", head_branch: "green", display_title: "Desktop performance " + A };
@@ -1054,6 +1054,24 @@ test("daily candidate binds every run and the owner delivery to the same subject
   }
   assert.equal(await proofFor(gh, A, "77", ""), null);
   assert.equal(await proofFor(gh, A, "", "78"), null);
+
+  // B3: the second day rediscovers the two jobs independently of the failed delivery.
+  const get = gh.get;
+  gh.get = path => path.includes("test-build-walkthrough.yml/runs?") ? { workflow_runs: [walk] }
+    : path.includes("desktop.yml/runs?") ? { workflow_runs: [perf] } : get(path);
+  owner.conclusion = "failure";
+  assert.equal(await ready(), null);
+  const retry = () => reusableChecks(gh, A, git);
+  assert.deepEqual(await retry(), { walk: 77, perf: 78 });
+  assert.equal(await proofFor(gh, A, "77", "78", git), proof);
+  measurement.conclusion = "failure";
+  assert.deepEqual(await retry(), { walk: 77 });
+  measurement.conclusion = "success";
+  walk.run_attempt = 2;
+  walk.conclusion = "cancelled";
+  assert.deepEqual(await retry(), { perf: 78 });
+  perf.head_sha = B;
+  assert.deepEqual(await retry(), {});
 });
 
 test("canary: a build needs a passing train at exactly its commit, green at or past it and the D553 walkthrough", async () => {
@@ -1212,10 +1230,11 @@ test("#2818: a walkthrough rerun after its jobs were read withholds the build", 
 
 test("the walkthrough run is titled after its subject, which build-check binds to the commit", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8");
-  assert.match(text, /\nrun-name: "Test build walkthrough \$\{\{ inputs\.ref \}\}"\n/);
-  assert.doesNotMatch(text, /\n  schedule:/);
-  assert.match(text, /SUBJECT_REF: \$\{\{ inputs\.ref \}\}/);
+  assert.match(text, /\nrun-name: "Test build walkthrough \$\{\{ inputs\.ref \|\| github\.sha \}\}"\n/);
+  assert.match(text, /\n  schedule:\n    - cron: "\d+ \d+ \* \* \*"\n  workflow_dispatch:\n/, "daily schedule plus the manual fallback");
+  assert.match(text, /SUBJECT_REF: \$\{\{ inputs\.ref \|\| github\.sha \}\}/, "the packaged object is the triggering commit");
   assert.match(text, /timeout-minutes: 45\n/);
+  assert.match(text, /event_name == 'schedule' && github\.ref == 'refs\/heads\/main'/);
 });
 
 test("canary: a newer run or a rerun at the commit appearing at any read before the write withholds success, green and the build (macrevb/macrevc-1543-1)", async () => {

@@ -325,7 +325,8 @@ ref exactly (expressions ignore case) and stops a hosted fallback.
 
 A normal train never asks for the owner GUI Mac (#3250). In every train the hosted `train-native` starts after
 `hosted-u11-native`, even if U11 failed or got no runner. The owner measurement starts after the plan. Neither leg reads inventory.
-The daily candidate dispatches `desktop.yml` with `perf=true` on `green` when it needs a hosted measurement.
+With the candidate switch off, `desktop-perf-daily.yml` dispatches `desktop.yml` with `perf=true` on
+`green` at 04:41 UTC when `MAIN_TRAIN=on` (#3757). With it on, the daily candidate owns the dispatch.
 
 A commit that is to be released needs the owner evidence. The input `owner_gui` of `train.yml` (default false) is the only way
 to that Mac: it adds the performance measurement there to that one train, and again in a rerun. The GUI tests stay on the hosted
@@ -455,7 +456,7 @@ the incident opens at once (#2555).
 
 Owner-approved train rule (2026-12-21), `scripts/train/busy.mjs`. If the API cannot be read, the job or the train runs as before.
 
-- **Scheduled macOS jobs.** The reader measurement and daily candidate wait for active main trains.
+- **Scheduled macOS jobs.** The reader measurement, scheduled walkthrough and daily candidate wait for active main trains.
   The daily walkthrough runs one leg at a time with geometry beside it. Manual main dispatches run all legs.
   The pull request Mac job does not wait: the merge gate needs its verdict.
 
@@ -539,7 +540,8 @@ verified commit, and builds use only that commit or hold.
 ## Test build walkthrough
 
 `test-build-walkthrough.yml` is a separate workflow on a hosted `macos-15`: it never uses the
-pinned reusable workflow or the dedicated group. The daily candidate and manual dispatches name the full
+pinned reusable workflow or the dedicated group. With the candidate switch off, its 10:17 UTC schedule
+walks the triggering main SHA. The daily candidate and manual dispatches name the full
 candidate SHA. The title binds the subject and build-check reads the jobs to prove the walk ran.
 It walks a packaged owner test app with synthetic
 data and uploads screenshots and a manifest (45-minute cap). See
@@ -552,11 +554,13 @@ Set `DAILY_CANDIDATE=enabled` to enable both schedules on protected main. At 10:
 workflow checks the first-parent green commit. It waits for another day while a main train is active.
 It dispatches only after an app change since the last complete owner build or published Mac release.
 App paths are desktop, CLI, Swift clients, app CLI schema and the Codex CLI pin. The native CLI pin must
-match the tagged tree exactly. The daily workflow measures on green unless the accepted train already
-has the hosted measurement. A move of green during dispatch cannot substitute another measurement.
+match the tagged tree exactly. The workflow revalidates recent successful walkthrough and desktop
+performance runs independently. A failed owner delivery can retry with both checks reused. A move
+of green during dispatch cannot substitute another measurement.
 
 The owner dispatch names the SHA, version and train, walkthrough and performance run attempts.
 The release job checks the evidence again before signing. Existing environment approvals apply.
+The shared release queue retains pending manual runs when the daily owner test arrives.
 Only a successful private owner delivery counts. A daily summary and 14-day readiness artifact report
 the newest complete candidate, missing evidence at green and the oldest first-parent app change
 since the highest published Mac build receipt. Ages use commit times. Without a published Mac release

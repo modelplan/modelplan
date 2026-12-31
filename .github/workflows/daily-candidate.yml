@@ -20,6 +20,7 @@ jobs:
       actions: read
     outputs:
       sha: ${{ steps.plan.outputs.sha }}
+      walk: ${{ steps.plan.outputs.walk }}
       perf: ${{ steps.plan.outputs.perf }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -46,6 +47,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ needs.plan.outputs.sha }}
+          WALK: ${{ needs.plan.outputs.walk }}
           PERF: ${{ needs.plan.outputs.perf }}
         run: |
           set -euo pipefail
@@ -56,9 +58,11 @@ jobs:
           fi
           [[ "$PERF" =~ ^[1-9][0-9]*$ ]]
           echo "perf=$PERF" >> "$GITHUB_OUTPUT"
-          walk=$(gh api "$endpoint/test-build-walkthrough.yml/dispatches" -F return_run_details=true -f ref=main -f "inputs[ref]=$SHA" -F 'inputs[daily]=true' -q .workflow_run_id)
-          [[ "$walk" =~ ^[1-9][0-9]*$ ]]
-          echo "walk=$walk" >> "$GITHUB_OUTPUT"
+          if [ -z "$WALK" ]; then
+            WALK=$(gh api "$endpoint/test-build-walkthrough.yml/dispatches" -F return_run_details=true -f ref=main -f "inputs[ref]=$SHA" -F 'inputs[daily]=true' -q .workflow_run_id)
+          fi
+          [[ "$WALK" =~ ^[1-9][0-9]*$ ]]
+          echo "walk=$WALK" >> "$GITHUB_OUTPUT"
 
   verify:
     needs: [plan, dispatch]

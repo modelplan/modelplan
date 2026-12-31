@@ -78,7 +78,7 @@ class OneAppTests(unittest.TestCase):
         self.assertNotIn('strategy:', package)
         self.assertNotIn('continue-on-error:', package + walk)
         self.assertIn('\n    needs: [resolve, package]\n', walk)
-        self.assertIn("\n    if: ${{ needs.package.result == 'success' }}\n", walk)
+        self.assertIn("\n    if: ${{ needs.resolve.outputs.busy != 'true' && needs.package.result == 'success' }}\n", walk)
         self.assertEqual(re.findall(r'(?m)^          - leg: (\S+)$', walk), [
             'synthetic', 'dogfood-zh', 'dogfood-en', 'dogfood-zh-black', 'dogfood-en-black', 'keychain',
         ])

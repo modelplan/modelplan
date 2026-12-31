@@ -1152,6 +1152,8 @@ export function macosReleaseProblems(text, path = "") {
     return problems;
   }
   if (onKeys(text).join(",") !== "workflow_dispatch") problems.push("macos-release.yml may start only from workflow_dispatch");
+  if (topLevelBlock(text, "concurrency")?.trimEnd() !== "concurrency:\n  group: macos-release\n  queue: max\n  cancel-in-progress: false")
+    problems.push("macos-release.yml must retain pending manual releases with queue: max");
   if (/self-hosted/.test(text)) problems.push("macos-release.yml runs on GitHub-hosted runners only");
   const parsed = parseWorkflowYaml(text);
   if (parsed.error) { problems.push(`macos-release.yml must parse as YAML: ${parsed.error}`); return problems; }
@@ -1567,7 +1569,7 @@ export function runnerInventoryProblems(text, path) {
 
 // The dispatch steps are the only Actions writers. Pin the whole job, including its inputs and dependencies.
 const DAILY_WRITERS = {
-  ".github/workflows/daily-candidate.yml": { dispatch: "e72613453015f3c0", owner: "16b6cd5bced545b2" },
+  ".github/workflows/daily-candidate.yml": { dispatch: "0a5f13dcfa98f1ad", owner: "16b6cd5bced545b2" },
   ".github/workflows/candidate-alarm.yml": { monitor: "6fa2d3d776bb5d59" },
 };
 function dailyProblems(text, path) {

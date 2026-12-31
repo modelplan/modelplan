@@ -29,29 +29,52 @@ function jobPassed(run, jobs, name, step) {
     job.steps?.filter(s => s.name === step && passed(s)).length === 1;
 }
 
-export async function performance(gh, sha, id, train) {
+export async function performance(gh, sha, id) {
   if (!/^[1-9]\d*$/.test(id)) return null;
   const run = await gh.get(runPath(id));
   if (String(run.id) !== String(id) || !passed(run) || run.head_sha !== sha || !Number.isSafeInteger(run.run_attempt)) return null;
-  const desktop = pathOf(run) === ".github/workflows/desktop.yml" && run.head_branch === "green" &&
-    run.event === "workflow_dispatch" && run.display_title === "Desktop performance " + sha;
-  const hostedTrain = pathOf(run) === ".github/workflows/train.yml" && run.head_branch === "main" &&
-    run.event === "workflow_dispatch" && attempt(run) === train;
-  if (!desktop && !hostedTrain) return null;
+  if (pathOf(run) !== ".github/workflows/desktop.yml" || run.head_branch !== "green" ||
+    run.event !== "workflow_dispatch" || run.display_title !== "Desktop performance " + sha) return null;
   const jobs = await gh.runJobs(run);
-  const name = desktop ? "perf" : "train-perf / perf (macos-15)";
   const step = "Measure the cockpit (cold start, attached and detached open/close, idle CPU)";
-  return jobPassed(run, jobs, name, step) ? attempt(run) : null;
+  return jobPassed(run, jobs, "perf", step) ? attempt(run) : null;
 }
 
 export async function proofFor(gh, sha, walkId, perfId, git = gitTools()) {
   const result = await buildCheck({ gh, git, sha, walkthroughRun: walkId });
   if (!result.ok || String(result.walkthrough.id) !== String(walkId)) return null;
   const train = trainAttempt(result);
-  const perf = await performance(gh, sha, perfId, train);
+  const perf = await performance(gh, sha, perfId);
   if (!perf) return null;
   const proof = [train, result.walkthrough.id + "-" + result.walkthrough.attempt, perf].join(".");
   return proofPattern.test(proof) ? proof : null;
+}
+
+// Each check can survive a failed delivery or a failed sibling. Titles only locate runs.
+export async function reusableChecks(gh, sha, git = gitTools()) {
+  const list = async (file, query, title) => {
+    const { workflow_runs: runs } = await gh.get("/actions/workflows/" + file + ".yml/runs?" + query + "&per_page=100");
+    return runs.filter(r => passed(r) && r.display_title === title + sha && Number.isSafeInteger(r.id) && r.id > 0);
+  };
+  const [walks, measurements] = await Promise.all([
+    list("test-build-walkthrough", "branch=main", "Test build walkthrough "),
+    list("desktop", "branch=green&head_sha=" + sha, "Desktop performance "),
+  ]);
+  const checks = {};
+  for (const run of walks) {
+    const result = await buildCheck({ gh, git, sha, walkthroughRun: String(run.id) });
+    if (result.ok && result.walkthrough.id === run.id && result.walkthrough.attempt === run.run_attempt) {
+      checks.walk = run.id;
+      break;
+    }
+  }
+  for (const run of measurements) {
+    if (await performance(gh, sha, run.id) === attempt(run)) {
+      checks.perf = run.id;
+      break;
+    }
+  }
+  return checks;
 }
 
 export function treeProblems(sha, version) {
@@ -182,21 +205,20 @@ async function main(mode, env) {
     if (missing.length || (previous && !gitTools().isAncestor(previous, sha)) || !changes(previous, sha).length ||
       owners.some(o => o.sha === sha && o.run.status !== "completed")) return;
     if ((await busy("busy", {}, { gh })).busy) return;
-    const id = train.train.train.run;
-    const hosted = await performance(gh, sha, id, trainAttempt(train));
+    const checks = await reusableChecks(gh, sha);
     out("sha", sha);
-    out("perf", hosted ? id : "");
+    out("walk", checks.walk ?? "");
+    out("perf", checks.perf ?? "");
     return;
   }
   if (mode !== "record") throw Error("Unknown mode");
   if (sha && ready?.sha !== sha) {
-    const previous = owners.find(o => o.sha === sha);
-    const ids = previous && proofPattern.exec(previous.proof);
-    const walk = env.WALK || ids?.[3];
-    const perf = env.PERF || ids?.[5];
+    const checks = train.ok ? await reusableChecks(gh, sha) : {};
+    const walk = env.WALK || checks.walk;
+    const perf = env.PERF || checks.perf;
     const check = walk && await buildCheck({ gh, git: gitTools(), sha, walkthroughRun: walk });
     if (!check?.walkthrough || check.problems.some(p => p.includes("walkthrough"))) missing.push("walkthrough");
-    if (!perf || !(await performance(gh, sha, perf, trainAttempt(train)))) missing.push("performance");
+    if (!perf || !(await performance(gh, sha, perf))) missing.push("performance");
     missing.push("owner package");
   }
   const result = record(state, Date.now());

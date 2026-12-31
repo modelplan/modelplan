@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { alarm, monitor } from "../train/candidate-alarm.mjs";
 import { record } from "../train/daily-candidate.mjs";
-import { workflowProblems } from "../workflow-policy.mjs";
+import { parseWorkflowYaml, workflowProblems } from "../workflow-policy.mjs";
 
 const hour = 3600000;
 const start = Date.UTC(2026, 0, 1);
@@ -13,6 +14,75 @@ const at = hours => start + hours * hour;
 const run = (id, workflow, time) => ({
   id, path: ".github/workflows/" + workflow + ".yml", event: "schedule", head_branch: "main",
   run_attempt: 1, head_sha: sha, status: "completed", created_at: new Date(time).toISOString(),
+});
+
+const workflow = name => parseWorkflowYaml(readFileSync(".github/workflows/" + name + ".yml", "utf8")).doc;
+
+test("B1: the original schedules and the candidate dispatch run each Mac check exactly once", () => {
+  const perf = workflow("desktop-perf-daily");
+  const walk = workflow("test-build-walkthrough");
+  const daily = workflow("daily-candidate");
+  assert.equal(perf.on.schedule[0].cron, "41 4 * * *");
+  assert.equal(walk.on.schedule[0].cron, "17 10 * * *");
+  for (const switchValue of [undefined, "enabled"]) {
+    const vars = { MAIN_TRAIN: "on", DAILY_CANDIDATE: switchValue };
+    const github = { repository: "modelplan/modelplan", ref: "refs/heads/main", ref_protected: true,
+      event_name: "schedule", run_attempt: 1, event: { schedule: "41 4 * * *" } };
+    const starts = job => new Function("github", "vars", "return " + job.if.slice(3, -2))(github, vars);
+    const dispatched = [];
+    if (starts(perf.jobs.dispatch)) dispatched.push("desktop");
+    github.event.schedule = "17 10 * * *";
+    if (starts(walk.jobs.resolve)) dispatched.push("test-build-walkthrough");
+    if (starts(daily.jobs.plan)) {
+      const result = dispatchChecks(daily, {});
+      assert.equal(result.status, 0, result.stderr);
+      dispatched.push(...result.stderr.trim().split("\n"));
+    }
+    assert.deepEqual(dispatched, ["desktop", "test-build-walkthrough"]);
+    github.event_name = "workflow_dispatch";
+    assert.ok(starts(walk.jobs.resolve), "manual walks still run");
+  }
+});
+
+function dispatchChecks(daily, inputs) {
+  const stub = `gh() {
+    case "$2" in
+      */desktop.yml/dispatches) echo desktop >&2; echo 78;;
+      */test-build-walkthrough.yml/dispatches) echo test-build-walkthrough >&2; echo 77;;
+      *) return 1;;
+    esac
+  }`;
+  return spawnSync("bash", ["-c", stub + "\n" + daily.jobs.dispatch.steps[0].run], {
+    encoding: "utf8", env: { SHA: sha, WALK: "", PERF: "", GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_OUTPUT: "/dev/null", ...inputs },
+  });
+}
+
+test("B3: after failed delivery the second day dispatches only missing checks", () => {
+  const daily = workflow("daily-candidate");
+  for (const [inputs, expected] of [
+    [{}, "desktop\ntest-build-walkthrough"],
+    [{ WALK: "77", PERF: "78" }, ""],
+    [{ WALK: "77" }, "desktop"],
+    [{ PERF: "78" }, "test-build-walkthrough"],
+  ]) {
+    const result = dispatchChecks(daily, inputs);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr.trim(), expected);
+  }
+});
+
+test("B2: a daily dispatch behind an approval and a pending manual release preserves the manual run", () => {
+  const path = ".github/workflows/macos-release.yml";
+  const text = readFileSync(path, "utf8");
+  const { concurrency } = workflow("macos-release");
+  assert.deepEqual(concurrency, { group: "macos-release", queue: "max", "cancel-in-progress": false });
+  const queue = [];
+  for (const run of ["awaiting approval", "manual", "daily"]) {
+    if (concurrency.queue !== "max" && queue.length === 2) queue.pop();
+    queue.push(run);
+  }
+  assert.deepEqual(queue, ["awaiting approval", "manual", "daily"]);
+  assert.ok(workflowProblems(text.replace("  queue: max\n", ""), path).some(p => p.includes("pending manual")));
 });
 
 test("the independent monitor sees a missed start, escalates once, recovers and reopens the same issue", async () => {
