@@ -288,7 +288,23 @@ func TestQuotaTimelineIsBoundedAndEndsConservatively(t *testing.T) {
 	}
 }
 
-// A row waiting for consent has no account, so it carries the verdict itself; every other row leaves it to its accounts.
+func TestConsentVerdictWithUnlistedAccounts(t *testing.T) {
+	for _, row := range []Row{
+		{State: StateNeedsConsent},
+		{Consent: ConsentDenied},
+		{Consent: ConsentUnset},
+		{Reason: Reason{Code: CodeConsentChanged}},
+	} {
+		_, account := q2Base()
+		row.Accounts = []Account{account}
+		all := []Row{row}
+		attachQuotaDisplays(all, q2Now)
+		if d := all[0].QuotaDisplay; len(d) != 1 || d[0].State != QuotaStateConsent || d[0].From != nil {
+			t.Errorf("missing tool consent verdict for %s/%s/%s: %+v", row.State, row.Consent, row.Reason.Code, d)
+		}
+	}
+}
+
 func TestQuotaDisplayOfARowWithoutAnAccount(t *testing.T) {
 	in := q1Input(q2Now, ProfileState{ToolID: "kimi", ProfileKey: "kimi"}, AccountInput{ToolID: "kimi", ProfileKey: "kimi"})
 	in.Consents[0].State = ConsentUnset

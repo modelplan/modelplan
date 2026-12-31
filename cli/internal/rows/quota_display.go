@@ -57,11 +57,11 @@ func (a Account) TrustedRunOutUntil(windowID string, now time.Time) *time.Time {
 	return nil
 }
 
-// attachQuotaDisplays gives every account its timeline, and a row without an account its own.
+// attachQuotaDisplays gives every account its timeline and keeps a tool verdict for consent even when no account is listed.
 func attachQuotaDisplays(all []Row, now time.Time) {
 	for i := range all {
 		row := &all[i]
-		if len(row.Accounts) == 0 {
+		if len(row.Accounts) == 0 || waitsForConsent(*row) {
 			row.QuotaDisplay = quotaTimeline(*row, Account{ValueState: ValueStateNone}, now)
 		}
 		for j := range row.Accounts {
