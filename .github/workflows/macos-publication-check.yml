@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       update_rehearsal_run:
-        description: "Rehearse the app update from public beta.3 to the signed files of this macos-release run ID (empty: the check)"
+        description: "Rehearse the app update from public beta.3 to the signed files of this macos-release.yml run ID (empty: the check)"
         type: string
         default: ""
 permissions:
