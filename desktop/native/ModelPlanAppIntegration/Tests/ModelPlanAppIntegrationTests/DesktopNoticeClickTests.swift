@@ -129,25 +129,24 @@ private let shownSubscription = "aaaaaaaaaaaaaaaa"
             XCTAssertEqual(opened, 0, response.name)
         }
     }
-
 }
 
 /// Shared notification fixture for the headless checks and the hosted window capture.
 @MainActor protocol NoticeClickJourney where Self: XCTestCase {}
 
-extension NoticeClickJourney {
-    fileprivate struct Running {
-        let app: EngineDockMenuApplication
-        let notifier: EngineDesktopNotifier
-        let deck: NoticeClickDeck, glance: NoticeClickGlance, settings: NoticeClickSettings
-        var scopes: () -> [TEDeckScope]
-        @MainActor func click(_ info: [AnyHashable: Any], action: String = UNNotificationDefaultActionIdentifier) async throws {
-            await notifier.receive(actionIdentifier: action, userInfo: info)
-            // Diagnostics opens in its own task.
-            try await Task.sleep(for: .milliseconds(100))
-        }
+private struct Running {
+    let app: EngineDockMenuApplication
+    let notifier: EngineDesktopNotifier
+    let deck: NoticeClickDeck, glance: NoticeClickGlance, settings: NoticeClickSettings
+    var scopes: () -> [TEDeckScope]
+    @MainActor func click(_ info: [AnyHashable: Any], action: String = UNNotificationDefaultActionIdentifier) async throws {
+        await notifier.receive(actionIdentifier: action, userInfo: info)
+        // Diagnostics opens in its own task.
+        try await Task.sleep(for: .milliseconds(100))
     }
+}
 
+extension NoticeClickJourney {
     /// The official edition with its TE surfaces, the one that has a Glance; `.neutral` is the Community build.
     fileprivate func startedApp(rows initial: WireRowsSnapshot? = nil, holdRows: Bool = false,
                                 edition: ProductionEdition = .official,
@@ -175,11 +174,17 @@ extension NoticeClickJourney {
         ]
         let wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
         let deck = NoticeClickDeck(), glance = NoticeClickGlance(), settings = NoticeClickSettings()
+        let makeSettingsSurface: (@MainActor (SettingsEditor) -> any SettingsWindowSurface)?
+        if picture == nil {
+            makeSettingsSurface = { _ in settings }
+        } else {
+            makeSettingsSurface = nil
+        }
         let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false,
             cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment, edition: edition, deadlineNow: { wall },
             makeClient: { _, store in NoticeClickEngine(store: store, rows: rows, holdRows: holdRows, scopes: permissions) },
-            makeSettingsSurface: picture == nil ? { _ in settings } : nil, makeConsole: { _ in deck },
+            makeSettingsSurface: makeSettingsSurface, makeConsole: { _ in deck },
             activateSettings: picture?.activate ?? {})
         addTeardownBlock { @MainActor in await app.stopLifecycle(); await app.composition.stop(); app.composition.dock.close() }
         if edition == .official {
