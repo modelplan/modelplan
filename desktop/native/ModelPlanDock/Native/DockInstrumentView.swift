@@ -525,7 +525,8 @@ enum DockGripInk {
                               tapeTime: Date? = nil, hoveredID: String? = nil,
                               font: (@MainActor (CGFloat, NSFont.Weight) -> NSFont)? = nil,
                               notices: [String: DockNotice] = [:],
-                              refills: [String: TEWidgetRefillFact] = [:], playsRefills: Bool = false) throws {
+                              refills: [String: TEWidgetRefillFact] = [:], playsRefills: Bool = false,
+                              refillStrip: DockSliverView? = nil) throws {
         guard tiles.facts.count == layout.tiles.count else { throw DockLogicError.invalidCatalogue }
         let shown = Set(tiles.subscriptionIDs)
         // Where a tile stands for the rest, the subscriptions without a tile are behind it.
@@ -538,7 +539,7 @@ enum DockGripInk {
         face.pointedID = tePointedID
         let running = teRefill // applyCommunity resets every motion
         try applyCommunity(rows.filter { shown.contains($0.subscriptionID) }, locale: locale, showsPercentages: showsPercentages, face: face)
-        admitTERefills(rows, face: face, facts: refills, plays: playsRefills, running: running)
+        admitTERefills(rows, face: face, facts: refills, plays: playsRefills, running: running, strip: refillStrip)
         registerGripRects([layout.dragStrip], art: [layout.grip])
         self.notices = notices.filter { readings[$0.key] != nil }
         #if DEBUG
@@ -626,7 +627,7 @@ enum DockGripInk {
     /// Offers every fact to the gate once, then starts at most one fill: the hovered tile, else one that was empty, else
     /// the topmost. Resets within 2 s count as one. A pass that leaves the filling bar's value alone lets it finish.
     private func admitTERefills(_ rows: [DockInstrumentReading], face: TEWidgetFace, facts: [String: TEWidgetRefillFact],
-                                plays: Bool, running: TERefill?) {
+                                plays: Bool, running: TERefill?, strip: DockSliverView?) {
         // A replacement can pass through an empty face; only another catalogue drops a subscription.
         if !rows.isEmpty {
             for id in Set(teDrawnCells.keys).subtracting(rows.map(\.subscriptionID)) {
@@ -642,7 +643,9 @@ enum DockGripInk {
             guard let cells = drawn ?? before else { continue }
             let replay = teRefillGate.offer(subscriptionID: id, fact: facts[id], displayedWindowID: row.selectedWindowID,
                 previousCells: before, newCells: drawn, visible: plays && !face.overflowIDs.contains(id),
-                reduceMotion: face.reduceMotion, now: face.now)
+                reduceMotion: face.reduceMotion, now: face.now) {
+                    strip?.flashRefill(id)
+                }
             teDrawnCells[id] = cells
             if let replay {
                 fills.append((id == face.hoveredID ? 0 : replay.from == 0 ? 1 : 2, TERefill(id: id, replay: replay, started: time)))
@@ -714,17 +717,28 @@ enum DockGripInk {
         if teFace != nil { needsDisplay = true }
     }
 
-    /// The collapsed strip's marks, one per cell that needs one, from the facts the cells are drawn from, so the two never
-    /// disagree. A failure has a mark only where the user has to act; the "+N" cell has none.
-    public func teStripMarks() -> [DockTEStrip.Mark] {
-        guard !failed, let teFace else { return [] }
+    /// The strip and the face share the same cell positions. The "+N" tile has no individual positions.
+    public func teStripCells() -> [String: ClosedRange<Double>] {
+        guard !failed, let teFace else { return [:] }
         let layout = teFace.layout, horizontal = layout.dragStrip.height > layout.dragStrip.width
         let length = horizontal ? layout.body.width : layout.body.height
-        return zip(teFace.tiles.facts, layout.tiles).compactMap { fact, tile in
-            guard case .subscription(let id) = fact.tile, let kind = fact.strip, !teFace.endedIDs.contains(id) else { return nil }
+        var cells: [String: ClosedRange<Double>] = [:]
+        for (fact, tile) in zip(teFace.tiles.facts, layout.tiles) {
+            guard case .subscription(let id) = fact.tile, !teFace.endedIDs.contains(id) else { continue }
             let from = (horizontal ? tile.minX : tile.minY) / length, through = (horizontal ? tile.maxX : tile.maxY) / length
+            cells[id] = Double(from)...Double(through)
+        }
+        return cells
+    }
+
+    /// A failure has a mark only where the user has to act.
+    public func teStripMarks() -> [DockTEStrip.Mark] {
+        guard let teFace else { return [] }
+        let cells = teStripCells()
+        return teFace.tiles.facts.compactMap { fact in
+            guard case .subscription(let id) = fact.tile, let kind = fact.strip, let cell = cells[id] else { return nil }
             return .init(subscriptionID: id, name: readings[id].map { $0.alias ?? $0.name } ?? fact.name, kind: kind,
-                         cell: Double(from)...Double(through))
+                         cell: cell)
         }
     }
 
