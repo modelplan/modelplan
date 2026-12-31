@@ -1406,9 +1406,7 @@ extension G1SettingsJourneys {
             (() => {
               const keys = document.querySelectorAll('[data-role=te-model-key]');
               return keys[1]?.getAttribute('aria-pressed') === 'true' &&
-                [['GLM-5.3-Flash', ''], ['Nova 4 Max', 'H']].every(([title, effort], index) => {
-                  const split = title.search(/[- ](?=[0-9])/);
-                  const words = [title.slice(0, split), title.slice(split + 1), effort];
+                [['GLM-5.3-Flash', 'GLM-5.3', 'Flash', ''], ['Nova 4 Max', 'Nova', '4 Max', 'H']].every(([title, ...words], index) => {
                   const parts = keys[index].querySelectorAll('.te-model-window > span:first-child, .te-model-bottom > *');
                   return keys[index].title === title && parts.length === 3 && words.every((word, i) =>
                     parts[i].textContent === word && parts[i].scrollWidth <= parts[i].clientWidth) &&

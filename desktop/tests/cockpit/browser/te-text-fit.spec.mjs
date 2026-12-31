@@ -2,6 +2,7 @@
 // #2232: text that did not fit its key or field. Each test fails on the layout it replaced.
 // For your own page: add a test here with open() and whole(), then `npm run test:webkit --prefix desktop/cockpit -- te-text-fit`.
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
+import { readFileSync } from 'node:fs';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
 import { PROVIDER_SCENARIOS } from '../fidelity/fixtures.mjs';
 import { teEdgeFixture, unpublishedNames } from '../te-edge-fixture.mjs';
@@ -99,11 +100,21 @@ for (const [locale, marker] of [['en', '· Unlisted'], ['zh-CN', '· 未收录']
     await open(page, { data: teEdgeFixture('models-key-break') }, { locale });
     await page.locator('[data-role=te-page-key][data-act=page3]').click();
     const keys = page.locator('[data-role=te-model-key]');
-    for (const [index, lines] of [['GLM', '5.3-Flash', ''], ['Nova', '4 Max', 'H']].entries()) {
+    const { deckPrint } = JSON.parse(readFileSync(new URL('../../../shared/te/params/params.json', import.meta.url), 'utf8'));
+    for (const [index, lines] of [['GLM-5.3', 'Flash', ''], ['Nova', '4 Max', 'H']].entries()) {
       const key = keys.nth(index);
       const parts = key.locator('.te-model-window > span:first-child, .te-model-bottom > *');
       await expect(parts).toHaveText(lines);
-      for (const part of await parts.all()) expect(await whole(part)).toBe(true);
+      const widths = await parts.evaluateAll((nodes, tracking) => nodes.map(node => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const width = range.getBoundingClientRect().width;
+        return { width, box: node.getBoundingClientRect().width, tracked: width + node.textContent.length * tracking };
+      }), deckPrint.modelInheritedTracking);
+      for (const { width, box } of widths) expect(width).toBeLessThanOrEqual(box);
+      const available = deckPrint.modelRight - deckPrint.modelLeft;
+      expect(widths[0].tracked).toBeLessThanOrEqual(available);
+      expect(widths[1].tracked + deckPrint.modelGap + widths[2].tracked).toBeLessThanOrEqual(available);
     }
     await expect(keys.nth(2)).toHaveAttribute('title', unpublishedNames[1]);
     await keys.nth(2).click();
