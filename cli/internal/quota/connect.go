@@ -552,7 +552,7 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 	}
 	observed := filepath.Join(p.Cache, "observed")
 	if _, err := os.Stat(observed); os.IsNotExist(err) {
-		if err := eraseReadSchedule(p.Cache, tool); err != nil {
+		if err := eraseReadSchedule(p.Cache, tool, scope); err != nil {
 			return err
 		}
 		if identity {
@@ -620,7 +620,7 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 			return err
 		}
 	}
-	if err := eraseReadSchedule(p.Cache, tool); err != nil {
+	if err := eraseReadSchedule(p.Cache, tool, scope); err != nil {
 		return err
 	}
 	if identity {
@@ -887,6 +887,9 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 	}
 	if name == "speed.json" || name == "daily-long.json" || name == "imported.json" {
 		keys = []string{"rows"}
+	}
+	if name == "daily-long.json" {
+		keys = append(keys, "subagents")
 	}
 	if name == "imported.json" {
 		keys = []string{"rows", "projects"} // the per-day project sums go with the rows (HIST-IMP-10)

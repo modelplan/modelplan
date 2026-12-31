@@ -74,6 +74,11 @@ import ModelPlanWire
         try await expect("section-appearance", after: "app menu Settings…", in: app)
 
         try await reset(app)
+        let application = try XCTUnwrap(app.applicationMenu.items.first?.submenu)
+        application.performActionForItem(at: try XCTUnwrap(application.items.firstIndex { $0.title == "About ModelPlan" }))
+        try await expect("section-about", after: "app menu About", in: app)
+
+        try await reset(app)
         try XCTUnwrap(app.composition.dock.showSettings)()
         try await expect("section-appearance", after: "Quota Bar Settings", in: app)
         try await reset(app)

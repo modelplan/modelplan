@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanDock
 import ModelPlanSettings
 import ModelPlanTEShell
 import ModelPlanWire
@@ -89,7 +90,7 @@ import ModelPlanWire
     static func readTime(_ date: Date) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = Calendar.current.isDateInToday(date) ? "HH:mm" : "M/d"
+        formatter.dateFormat = Calendar.modelPlan.isDateInToday(date) ? "HH:mm" : "M/d"
         return formatter.string(from: date)
     }
 

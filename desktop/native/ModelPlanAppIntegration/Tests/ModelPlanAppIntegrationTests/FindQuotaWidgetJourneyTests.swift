@@ -123,11 +123,8 @@ private actor D56SyntheticEngine: EngineClient {
         XCTAssertTrue(predicate(), "Expected state did not arrive within \(seconds) s", file: file, line: line)
     }
 
-    private func chooseFind(_ app: EngineDockMenuApplication, title: String = "Find Quota Bar") async throws {
-        try await wait { app.liveStatusMenu?.items.first { $0.title == title }?.isEnabled == true }
-        let item = try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == title }, "The status menu must offer \(title)")
-        XCTAssertEqual(item.keyEquivalent, "", "No shortcut hint on the item")
-        _ = try XCTUnwrap(item.target as? NSObject).perform(try XCTUnwrap(item.action), with: item)
+    private func chooseFind(_ app: EngineDockMenuApplication) async throws {
+        app.findQuotaWidget()
     }
 
     private func surface(_ app: EngineDockMenuApplication) throws -> DetachedQuotaWidgetSpotlightSurface {
@@ -148,7 +145,7 @@ private actor D56SyntheticEngine: EngineClient {
         try await wait { app.composition.dock.edgePresentation?.state == .expanded }
         try await Task.sleep(for: .seconds(1))
         XCTAssertEqual(app.composition.dock.edgePresentation?.state, .expanded, "the widget stays out after first run")
-        XCTAssertTrue(app.composition.dock.menu().items.contains { $0.title == "Auto-Collapse" && $0.state == .off },
+        XCTAssertTrue(app.composition.dock.menu().items.contains { $0.title == "Auto-collapse" && $0.state == .off },
                       "the widget menu shows the same setting")
         XCTAssertEqual(app.composition.dock.currentMenuBarPreferences?.autoHide, false)
     }
@@ -378,8 +375,8 @@ private actor D56SyntheticEngine: EngineClient {
         let dock = app.composition.dock
         try await wait { dock.edgePresentation?.state == .sliver }
         let menu = try XCTUnwrap(app.liveStatusMenu).items.filter { !$0.isSeparatorItem }.map(\.title)
-        let show = try XCTUnwrap(menu.firstIndex(of: "Show Quota Bar"))
-        XCTAssertEqual(menu[show + 1], "Find Quota Bar", "Find sits right after the Show switch")
+        XCTAssertTrue(menu.contains("Show Quota Bar"))
+        XCTAssertFalse(menu.contains("Find Quota Bar"))
         XCTAssertFalse(dock.menu().items.contains { $0.title == "Find Quota Bar" }, "MENU-11: the widget menu is unchanged")
         try await chooseFind(app)
         try await wait { app.spotlight.phase == .shown }

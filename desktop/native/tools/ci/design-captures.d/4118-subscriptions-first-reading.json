@@ -1,0 +1,22 @@
+{
+  "id": "4118-subscriptions-first-reading",
+  "surfaces": [],
+  "filter": "DesignCapture4042/testFirstReading",
+  "harnessFiles": [
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4042.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/CauseWordsTable.swift"
+  ],
+  "swiftFlags": [],
+  "npmBuild": false,
+  "outputs": [
+    "subscriptions-first-reading-closed-light-en.png",
+    "subscriptions-first-reading-closed-light-zh-CN.png",
+    "subscriptions-first-reading-closed-dark-en.png",
+    "subscriptions-first-reading-closed-dark-zh-CN.png",
+    "subscriptions-first-reading-open-light-en.png",
+    "subscriptions-first-reading-open-light-zh-CN.png",
+    "subscriptions-first-reading-open-dark-en.png",
+    "subscriptions-first-reading-open-dark-zh-CN.png"
+  ],
+  "verifier": null
+}

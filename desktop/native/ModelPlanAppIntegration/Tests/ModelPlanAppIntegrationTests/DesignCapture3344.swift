@@ -251,6 +251,11 @@ private actor RetryPictureEngine: EngineClient {
         frame.layoutSubtreeIfNeeded(); frame.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
         XCTAssertEqual(pictureNodes(app, "subscriptions.row.codex").count, 1, "\(file): one row for the tool")
+        if file.hasPrefix("settings-retry-unchecked-") {
+            XCTAssertEqual(pictureNodes(app, "subscriptions.fix.codex").count, 1, "\(file): Retry stays on the failed row")
+        } else {
+            XCTAssertTrue(pictureNodes(app, "subscriptions.status.codex").isEmpty, "\(file): the held press has only its notice")
+        }
         for id in ["subscriptions.status.codex", "subscriptions.notice.codex"] {
             for case let field as NSTextField in pictureNodes(app, id) {
                 let cell = try XCTUnwrap(field.cell)

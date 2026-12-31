@@ -136,6 +136,8 @@ type Event struct {
 	AnnouncedAt *time.Time          `json:"announcedAt,omitempty"`
 	Outlook     resetevents.Outlook `json:"outlook,omitempty"`
 	RecentPace  bool                `json:"-"` // weekly warning uses the published recent forecast
+	// DerivedAt: with AnnouncedAt, when the hint was derived; its days are named from this time.
+	DerivedAt time.Time `json:"-"`
 	// UsedPercent, DaysBegun, DaysTotal: the weekly pace warnings state the share used and the days
 	// begun of the window's days (the even share follows from them).
 	UsedPercent *float64 `json:"usedPercent,omitempty"`
@@ -359,6 +361,10 @@ func spendSurplus(a *quota.Account, w *quota.Window) bool {
 func accountEvents(a *quota.Account, d *digest.Digest, now time.Time, plan *Plan) []Event {
 	w := deciding(a)
 	if a.Headroom == "spend" {
+		// The window that decided there is room to spend needs a fresh reading itself (#4078).
+		if w == nil || !freshForSurplus(a, w, now) {
+			return nil
+		}
 		// Spending is allowed by every window; the hint is about whichever surplus resets first.
 		w = nil
 		for i := range a.Windows {
@@ -778,7 +784,7 @@ func announcedEvents(a *quota.Account, d *digest.Digest, local map[string]rows.R
 	public := &Public{ID: best.ID, Provider: best.Provider, EventType: best.EventType, Status: best.Status, URL: best.URL, When: best.Schedule.Label}
 	if tight {
 		hint := &events[0]
-		hint.AnnouncedAt, hint.Public = &t, public
+		hint.AnnouncedAt, hint.Public, hint.DerivedAt = &t, public, now
 		if hint.Type == WindowExhausted {
 			return events
 		}
@@ -810,7 +816,7 @@ func announcedEvents(a *quota.Account, d *digest.Digest, local map[string]rows.R
 	e.Suggest = cfg.up(d)
 	e.Speed = quotaSpeed(cfg, d, a.Source)
 	if tight {
-		e.AnnouncedAt, e.Outlook, e.RunsOutInMinutes = &t, resetevents.Lasts, w.RunsOutInMinutes
+		e.AnnouncedAt, e.Outlook, e.RunsOutInMinutes, e.DerivedAt = &t, resetevents.Lasts, w.RunsOutInMinutes, now
 		return []Event{e}
 	}
 	return append(events, e)

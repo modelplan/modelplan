@@ -6,7 +6,7 @@ import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { POLICY, runnerOk, trainVerdict, hostedLegs, nextGreen, statusFor, confirmNewest, GATES_APP_ID,
   allLegs, latestPerSha, publish, buildCheck, releaseProofOutputs, parseExternal, WALKTHROUGH_JOBS } from "../train/train.mjs";
 import { client } from "../merge-gates/github.mjs";
@@ -700,9 +700,9 @@ test("policy legs are exactly train.yml's trusted-mac calls, by the job names Gi
   const text = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
   const plan = parseWorkflowYaml(text).doc.jobs;
   const calls = Object.entries(plan).filter(([id, job]) => id !== "fallback" && job.uses?.includes("/trusted-mac.yml@"));
-  const named = { native: "native (macos-latest)", "native-headless": "native-headless (macos-latest)", perf: "perf (macos-latest)", transport: "transport", sequences: "sequences" };
+  const named = { "native-headless": "native-headless (macos-latest)", perf: "perf (macos-latest)", transport: "transport", sequences: "sequences" };
   const owner = calls.filter(([id]) => id !== "native");
-  assert.deepEqual(owner.map(([, job]) => job.name + " / " + named[job.with.task]).sort(), POLICY.legs.filter((l) => !SHARED_MAC_LEGS[l.key]).map((l) => l.job).sort());
+  assert.deepEqual(owner.map(([, job]) => job.name + " / " + named[job.with.task]).sort(), POLICY.legs.filter((l) => l.key !== "native" && !SHARED_MAC_LEGS[l.key]).map((l) => l.job).sort());
   for (const [id, job] of owner) assert.equal(job.with.os, "macos-latest", id);
   assert.equal(plan.native.name + " / " + plan.native.with.task + " (" + plan.native.with.os + ")",
     POLICY.legs.find((l) => l.key === "native").hostedFallback.job);
@@ -721,7 +721,7 @@ test("policy legs are exactly train.yml's trusted-mac calls, by the job names Gi
   assert.deepEqual(live.match(/^.*secrets\..*$/gm), ["      RUNNER_INVENTORY_TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN }}"]);
   assert.match(text, /\npermissions:\n  contents: read\n/);
   // GUI share is never narrowed for the train.
-  for (const id of ["native", "native-owner"]) assert.equal(plan[id].with.gui_classes, "full");
+  assert.equal(plan.native.with.gui_classes, "full");
 });
 
 test("train-ok.yml listens to the train and to every hosted-leg workflow, and runs main's script with only what it writes", () => {
@@ -2132,7 +2132,7 @@ async function routesAt({ milestones = [DONE], open = [], version = "1.2.3-beta.
 }
 
 test("#3147: a candidate passes when every required route has a case and the journeys ran green at its commit", async () => {
-  assert.deepEqual(await routesAt({}), { required: ["a.login", "b.key"], problems: [], unproven: ["c.history: no journey case"] });
+  assert.deepEqual(await routesAt({}), { required: ["a.login", "b.key"], problems: [], unproven: ["c.history: no journey case"], milestone: [] });
 });
 
 test("#3147: each required route without a case is named, whatever the train proved", async () => {
@@ -2310,16 +2310,67 @@ test("#3422: the journey writes the lines the step reads, and both steps that ru
   }
 });
 
-test("#3057: an open issue in the version's milestone refuses a candidate until it is closed", async () => {
-  const open = [{ number: 12 }, { number: 13, pull_request: {} }, { number: 14 }];
-  assert.deepEqual((await routesAt({ milestones: [{ ...DONE, title: "beta.5" }, { ...DONE, open_issues: 3 }], open })).problems, ["milestone beta.6 has open issues: #12, #14"]);
-  assert.deepEqual((await routesAt({ milestones: [{ ...DONE, title: "beta.5" }, DONE] })).problems, []);
-  // An open pull request is no open issue.
-  assert.deepEqual((await routesAt({ milestones: [{ ...DONE, open_issues: 1 }], open: [open[1]] })).problems, []);
+// The release step's own command on this checkout's registry and journey step, with GitHub's answers invented: the exit
+// status the workflow stops on, and what a person reads there.
+test("#4337: the release command passes a private candidate while its milestone has an open issue, and names what bars its publication", (t) => {
+  const dir = fs.mkdtempSync(join(tmpdir(), "staged-candidate-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+  const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).stdout.trim();
+  const train = run(head);
+  const { routes } = JSON.parse(fs.readFileSync(new URL("../../" + REGISTRY, import.meta.url), "utf8"));
+  const log = routes.flatMap((r) => (r.journey.cases ?? []).flatMap((c) => linesOf(c))).join("\n");
+  const stub = join(dir, "github.mjs");
+  fs.writeFileSync(stub, `import fs from "node:fs";
+const world = JSON.parse(fs.readFileSync(process.env.STAGED_WORLD, "utf8"));
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+globalThis.fetch = async (url) => {
+  const at = new URL(url).pathname.replace(/^\\/repos\\/[^/]+\\/[^/]+/, "");
+  if (at === "/milestones") return json(world.milestones);
+  if (at === "/issues") return json(world.open);
+  if (/^\\/actions\\/workflows\\/[^/]+\\/runs$/.test(at)) return json({ total_count: 1, workflow_runs: [world.train] });
+  if (/^\\/actions\\/runs\\/\\d+\\/(attempts\\/\\d+\\/)?jobs$/.test(at)) return json({ total_count: world.jobs.length, jobs: world.jobs });
+  if (/^\\/actions\\/jobs\\/\\d+\\/logs$/.test(at)) return new Response(world.log);
+  return json({ message: "Not Found" }, 404);
+};
+`);
+  const records = sharedJobs(train);
+  const release = (open) => {
+    const world = join(dir, "world.json"), summary = join(dir, "summary");
+    const milestones = [{ number: 1, title: "beta.7", open_issues: open.length, closed_issues: 4 }];
+    fs.writeFileSync(world, JSON.stringify({ milestones, open, train, jobs: records, log }));
+    fs.writeFileSync(summary, "");
+    const r = spawnSync(process.execPath, ["--import", pathToFileURL(stub).href, join(root, "scripts/train/candidate-routes.mjs"),
+      "--sha", head, "--version", "1.0.0-beta.7"], { cwd: root, encoding: "utf8",
+      env: { PATH: process.env.PATH, STAGED_WORLD: world, GITHUB_TOKEN: "synthetic", GITHUB_STEP_SUMMARY: summary } });
+    return { status: r.status, out: r.stdout + r.stderr, summary: fs.readFileSync(summary, "utf8") };
+  };
+  const unproven = routes.filter((r) => !r.journey.cases?.length).map((r) => `- unproven: ${r.id}: no journey case`);
+  assert.ok(unproven.length, "the registry has a route without a journey case to name");
+
+  const early = release([{ number: 41 }, { number: 42 }]), passed = release([]);
+  const barred = "Private candidate only, publication is refused until this is settled:\n- milestone beta.7 has open issues: #41, #42\n";
+  assert.ok(early.out.includes(barred) && early.summary.includes(barred), early.out);
+  assert.doesNotMatch(passed.out + passed.summary, /Private candidate only/);
+  for (const { status, out, summary } of [early, passed]) {
+    assert.equal(status, 0, out);
+    assert.doesNotMatch(out, /::error::/);
+    assert.match(out, new RegExp(`^Every required route is proven at ${head}: `, "m"));
+    for (const line of unproven) assert.ok(out.includes(line) && summary.includes(line), line);
+  }
 });
 
-test("#3057: a milestone that is missing, empty or not read completely refuses a candidate", async () => {
-  const at = (milestones, open = [], version = "1.2.3-beta.6") => routesAt({ milestones, open, version }).then((r) => r.problems);
+test("#3057: an open issue in the version's milestone bars publication until it is closed, and no longer the candidate", async () => {
+  const barred = async (world) => { const { problems, milestone } = await routesAt(world); assert.deepEqual(problems, []); return milestone; };
+  const open = [{ number: 12 }, { number: 13, pull_request: {} }, { number: 14 }];
+  assert.deepEqual(await barred({ milestones: [{ ...DONE, title: "beta.5" }, { ...DONE, open_issues: 3 }], open }), ["milestone beta.6 has open issues: #12, #14"]);
+  assert.deepEqual(await barred({ milestones: [{ ...DONE, title: "beta.5" }, DONE] }), []);
+  // An open pull request is no open issue.
+  assert.deepEqual(await barred({ milestones: [{ ...DONE, open_issues: 1 }], open: [open[1]] }), []);
+});
+
+test("#3057: a milestone that is missing, empty or not read completely bars publication", async () => {
+  const at = (milestones, open = [], version = "1.2.3-beta.6") => routesAt({ milestones, open, version }).then((r) => r.milestone);
   assert.deepEqual(await at([]), ["milestone beta.6 does not exist"]);
   assert.deepEqual(await at([DONE], [], "1.2.3-beta.7"), ["milestone beta.7 does not exist"]);
   assert.deepEqual(await at([DONE], [], "1.2.3"), ["milestone 1.2.3 does not exist"]);

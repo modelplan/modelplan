@@ -123,6 +123,8 @@ import ModelPlanWire
     private var mountedKeyEntries: Set<ReaderKeyProvider> = []
     /// Tools whose key was removed here and whose row has not yet moved into the collapsed list.
     private var removedKeyTools: Set<String> = []
+    /// Removed rows with a failed add whose list and details were already opened.
+    private var openedRefusals: Set<String> = []
     /// What the app can do for a row: visibility, order and the two fixes that need the engine.
     public var rowActions = SubscriptionRowActions()
     /// G8: the seams of the Settings `.restartTool` fix (the installed app and the quit/open operations). Production keeps the
@@ -944,6 +946,11 @@ import ModelPlanWire
                 notInstalledExpanded = true
             }
         }
+        // A refused re-add leaves the row in the closed list under Add: open that list and the row once, so the answer
+        // and the way to try again show. A later press closes them as usual.
+        let refused = Set(management.filter { $0.value.removed && $0.value.notice != nil }.keys)
+        for id in refused.subtracting(openedRefusals) { availableExpanded = true; expandedDetails.insert(id) }
+        openedRefusals = refused
         mountedKeyEntries = []
         // Saving the key can replace the detected tool's ID with an account ID.
         // Carry the open editor to its new row, once, so disclosure can still close it.
@@ -989,6 +996,10 @@ import ModelPlanWire
             guard let self else { return }; self.notInstalledExpanded.toggle(); self.render()
         }
         var notices = fixNotices
+        // #4290: where the key is set goes when the button that says it goes.
+        for row in model.added + model.detected where notices[row.id] == ReaderRowFix.keyPlace(tool: row.tool) {
+            if row.withCapabilityFix.fix?.target != .showKeyPlace && row.causeFix?.target != .showKeyPlace { notices[row.id] = nil }
+        }
         // The tools that are found but not added offer the same press. A held one says what it waits for, button or not.
         for row in model.added + model.detected where notices[row.id] == nil {
             if management[row.id]?.actions.contains("restore") == true { continue }
@@ -1042,7 +1053,7 @@ import ModelPlanWire
         case .checkUpdate: return rowActions.checkUpdate != nil
         case .addKey: return readerKeys != nil && ReaderKeyProvider(rawValue: row.tool) != nil
         case .installTool, .installNode, .explain: return SubscriptionFixLauncher.url(for: fix.target, tool: row.tool) != nil
-        case .openTool: return true
+        case .openTool, .showKeyPlace: return true
         case .restartTool: return restartAppURL(fix.appTool ?? row.tool) != nil
         case .openSettings: return true
         }
@@ -1079,6 +1090,7 @@ import ModelPlanWire
                 self.fixNotices[row.id] = notice; self.render()
             }
         case .openSettings: pathDetailsExpanded = true; render()
+        case .showKeyPlace: fixNotices[row.id] = ReaderRowFix.keyPlace(tool: row.tool); render()
         }
     }
 }

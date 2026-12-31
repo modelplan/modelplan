@@ -90,11 +90,13 @@ extension SubscriptionRowsView {
         let offered = keyFieldStandsIn(for: row, entry: entry) ? nil : fix
         let item = configuration.management[row.id]
         let open = configuration.expandedDetails.contains(row.id)
-        let primary = item?.actions.first { ["permissions", "update", "retry", "restore"].contains($0) }
+        // The app is closed, not a failed read. Keep management actions in the details.
+        let firstReading = row.isPending && row.showsStatus && row.fix?.isInformational == true
+        let primary = firstReading ? nil : item?.actions.first { ["permissions", "update", "retry", "restore"].contains($0) }
         // An API account awaiting a key has a neutral status, but its Add key button still needs a line.
-        let showStatus = row.needsAttention || row.isNeverRead || (row.isPending && row.fix?.isInformational == true)
+        let showStatus = row.needsAttention || row.isNeverRead || firstReading
             || (row.section == .notInstalled && offered != nil)
-        let line = capability?.line ?? (row.showsStatus && showStatus ? row.status : nil)
+        let line = capability?.line ?? (showStatus ? row.status : nil)
         let reason = item?.needsInspection == true ? item?.notice.map { SettingsText($0, $0) } : line
         // A paused row offers the step that clears its last cause. A transient failure only needs Retry.
         var causeFix: ConnectionButton?

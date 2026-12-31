@@ -229,7 +229,7 @@ test('Q-01 Q-04 Q-05 plan quota stays visible beside an exhausted specialty', as
     }
   }
   await page.keyboard.press('1');
-  await expect(page.locator(role('quota-home-window-scroll'))).toContainText('专项型号');
+  await expect(page.locator(role('quota-home-window-scroll'))).toContainText('专项模型');
 });
 
 // #3113: the picture of the plan's daily window kept in its column, with the model's daily window under Usage.
@@ -277,7 +277,7 @@ test('Q-25 retained numbers acquire the stale hint at ten minutes', async ({ pag
 // P2-46 design review: one blank model key, one reason, on the screen and in its title.
 for (const [locale, locked, slot, more] of [
   ['en', 'Shown after you allow reading', 'No model in this slot yet', 'No more models'],
-  ['zh-CN', '同意读取后才显示', '这个位置还没有型号', '没有更多型号'],
+  ['zh-CN', '同意读取后才显示', '这个位置还没有模型', '没有更多模型'],
 ]) {
   for (const [scenario, edit, reasons] of [
     ['consent', undefined, [locked, locked, locked, locked]],

@@ -100,6 +100,19 @@ final class DeclaredCapabilityTests: XCTestCase {
         XCTAssertEqual(whole.allow, grant.allow); XCTAssertEqual(whole.deny, grant.deny); XCTAssertEqual(whole.keychain?[scope], .allow)
     }
 
+    /// Issue #4292: only a client with pasted keys declares the outcome, and an engine that does not know it gets the old one.
+    func testAnUnconfirmedSaveIsSentOnlyWhereTheEngineTakesIt() throws {
+        let name = ProcessEngineClient.keySaveUnconfirmed
+        XCTAssertFalse(ProcessEngineClient.declaredCapabilities(withCredentials: true).contains(name))
+        XCTAssertTrue(ProcessEngineClient.declaredCapabilities(withCredentials: true, withReaderKeys: true).contains(name))
+        let result = try WireCredentialResult(operationId: "done", outcome: .saveUnconfirmed)
+        XCTAssertEqual(ProcessEngineClient.supported(result, by: [name]).outcome, .saveUnconfirmed)
+        let plain = ProcessEngineClient.supported(result, by: ["readerKeyVaultV1"])
+        XCTAssertEqual(plain.outcome, .interactionRequired); XCTAssertEqual(plain.operationId, "done")
+        let other = try WireCredentialResult(operationId: "other", outcome: .denied)
+        XCTAssertEqual(ProcessEngineClient.supported(other, by: []).outcome, .denied)
+    }
+
     func testDeclaredCapabilitiesHaveNoDuplicates() {
         let list = ProcessEngineClient.declaredCapabilities(withCredentials: true, withReaderKeys: true)
         XCTAssertEqual(list.count, Set(list).count)

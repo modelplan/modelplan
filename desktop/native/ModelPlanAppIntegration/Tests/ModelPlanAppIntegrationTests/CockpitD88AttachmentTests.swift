@@ -48,7 +48,6 @@ import XCTest
     (window.contentView?.subviews.first as? WKWebView)?.navigationDelegate = nil
     return window
   }
-  private func titles(_ page: CockpitWindowController) -> [String] { page.contextMenu()?.items.map(\.title) ?? [] }
   private func outside(_ fixture: Fixture) -> CGPoint { .init(x: fixture.usable.minX + 2, y: fixture.usable.minY + 2) }
 
   /// Attached: under the icon, the right-click menu is the app's own (Detach, never Reload), the key
@@ -60,7 +59,7 @@ import XCTest
     let home = try XCTUnwrap(fixture.home)
     XCTAssertTrue(fixture.page.isAttached)
     XCTAssertEqual(window.frame, home)
-    XCTAssertEqual(titles(fixture.page), ["Float as window"])
+    XCTAssertNil(fixture.page.contextMenu(), "only the host supplies a menu")
     let anchor = try XCTUnwrap(fixture.page.attachmentHintAnchor, "the detach key anchors the one-time hint")
     XCTAssertTrue(anchor.attached); XCTAssertTrue(window.frame.contains(anchor.frame))
     fixture.page.outsidePress(outside(fixture), eventType: .leftMouseDown)
@@ -88,7 +87,7 @@ import XCTest
     fixture.page.titleDrag(.ended, point: to)
     XCTAssertFalse(fixture.page.isAttached)
     XCTAssertEqual(changes, 1, "the drop reports the detach once")
-    XCTAssertEqual(titles(fixture.page), ["Attach to menu bar"])
+    XCTAssertTrue(fixture.page.isAwayFromMark)
     XCTAssertEqual(fixture.page.attachmentHintAnchor?.attached, false, "the put-back key anchors its hint")
     XCTAssertEqual(failures, [])
   }
@@ -104,26 +103,18 @@ import XCTest
     XCTAssertFalse(fixture.page.isAttached)
     XCTAssertGreaterThan(hypot(window.frame.minX - start.minX, window.frame.maxY - start.maxY), 40, "out of the catch zone")
     XCTAssertTrue(fixture.usable.contains(window.frame), "fully on screen")
-    XCTAssertEqual(titles(fixture.page), ["Attach to menu bar"])
+    XCTAssertTrue(fixture.page.isAwayFromMark)
     window.setFrame(start.offsetBy(dx: 0, dy: -100), display: true)
     fixture.page.outsidePress(outside(fixture), eventType: .leftMouseDown)
     XCTAssertNotNil(fixture.page.window, "a detached cockpit stays open on an outside click")
     fixture.page.setAttached(true) // the put-back key's intent
     XCTAssertTrue(fixture.page.isAttached, "the put-back key re-attaches")
     XCTAssertEqual(window.frame, home, "back under the icon")
-    XCTAssertEqual(titles(fixture.page), ["Float as window"])
-    // CI 11-10: the item's action resolved to NSObject's performSelector: and AppKit sent the item as a selector.
-    let detach = try XCTUnwrap(fixture.page.contextMenu())
-    XCTAssertEqual(detach.items.first?.action.map(NSStringFromSelector), "cockpitAttachmentItemChosen:")
-    detach.performActionForItem(at: 0)
-    XCTAssertFalse(fixture.page.isAttached, "the menu item detaches")
-    let putBack = try XCTUnwrap(fixture.page.contextMenu())
-    putBack.performActionForItem(at: 0)
-    XCTAssertTrue(fixture.page.isAttached, "and puts back")
+    XCTAssertFalse(fixture.page.isAwayFromMark)
     XCTAssertEqual(failures, [])
   }
 
-  /// G3-55 stays: WebKit's own items never show, and the app's menu (with Detach / Put back on top) comes from the controller.
+  /// WebKit's own items never show.
   func testD88RightClickMenuIsTheAppsOwnWithoutReload() throws {
     let view = CockpitWebView(frame: .zero, configuration: WKWebViewConfiguration())
     let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0,

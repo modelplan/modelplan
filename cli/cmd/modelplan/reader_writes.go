@@ -9,8 +9,10 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/store"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 )
 
@@ -86,6 +88,7 @@ func observeForAppIn(st *store.Store, inventory *logindex.Inventory) func(time.T
 			{Source: "codex", Outcome: observeCodexHome(st, codex, now, x)},
 			{Source: "claude", Outcome: observeClaude(st, now, x)},
 		}
+		catchUpSubagents(st, now, x.fence)
 		results = append(results, observeAgents(st, now)...)
 		// The live records are bound inside the commit, under the pass's fence (macrevb-1222-5).
 		return append(results, appserver.ObserveResult{Source: "live", Outcome: observeLiveLogs(st, codex, func() map[string]string { return cachedSubscriptions(st, now) }, now, x)})
@@ -105,6 +108,26 @@ func cachedSubscriptions(st *store.Store, now time.Time) map[string]string {
 	return refs
 }
 
+// catchUpSubagents reads, a batch each pass, the logs of Claude Code's subagents that were written
+// before the observer read them (#4282). A failure is no pass outcome: the next pass goes on.
+func catchUpSubagents(st *store.Store, now time.Time, fence consent.Fence) {
+	if !consent.Allowed("claude", consent.Local) || speed.Off() {
+		return
+	}
+	_ = consent.LocalWriteUnder("claude", fence, func() error {
+		_, err := speed.CatchUpSubagents(st.Dir, claudeHome(), now)
+		return err
+	})
+}
+
+func claudeHome() string {
+	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
+		return dir
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".claude")
+}
+
 // observeClaudeSpeed measures the active Claude Code logs, which the plugin hook does on each
 // turn. Without the plugin, nothing else records their sessions, project labels or Today totals.
 func observeClaudeSpeed(st *store.Store, now time.Time) appserver.ObserveOutcome {
@@ -118,14 +141,10 @@ func observeClaude(st *store.Store, now time.Time, x observeIndex) appserver.Obs
 	if speed.Off() {
 		return appserver.ObserveSkippedOff
 	}
-	home, _ := os.UserHomeDir()
-	claude := os.Getenv("CLAUDE_CONFIG_DIR")
-	if claude == "" {
-		claude = filepath.Join(home, ".claude")
-	}
+	claude := claudeHome()
 	var logs []string
 	for _, log := range x.activeLogs(claude, "", now) {
-		if log.Source == "claude-code" && !log.Sidechain {
+		if log.Source == toolid.ClaudeCodeSource {
 			logs = append(logs, log.Path)
 		}
 	}
@@ -137,6 +156,9 @@ func observeClaude(st *store.Store, now time.Time, x observeIndex) appserver.Obs
 	return x.memo.skipUnchanged("claude", st.Dir, x.fence, labels, quota.ClaudeSubscription(st.Dir), logs, observeSettle, now, func() appserver.ObserveOutcome {
 		outcome := appserver.ObserveSkippedNoLogs
 		for _, log := range logs {
+			if session := speed.ClaudeSessionOf(log); session != "" && slices.Contains(logs, session) {
+				continue // read with its session
+			}
 			beforeObserveCommit("claude")
 			next := observeOutcome(consent.LocalWriteUnder("claude", x.fence, func() error {
 				// Right before the open: the remembered path is still under the admitted root.
