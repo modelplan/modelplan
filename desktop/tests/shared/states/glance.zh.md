@@ -53,15 +53,16 @@
 
 ## 5. rows-2-4
 
-- 中文字样：额度 · 全部；5时 / 周；{t}后；都够用到下次重置（按当前速度）
-- 英文字样：Quota · All; 5h / Week; in {t}; All last to their reset (at current pace)
+- 中文字样：额度 · 全部；5时 / 周；{t}后重置；都够用到下次重置（按当前速度）
+- 英文字样：Quota · All; 5h / Week; Resets in {t}; All last to their reset (at current pace)
 - 情形：Two to four subscriptions
 - 要看到：One 48 px row each: name, plan (and reserve), 5h and week/month cells; conclusion; one lane each
 - 操作：Row opens the Deck on that subscription (D935)
 - 不能出现：usage column, paging
 - 放不下时：2-4 rows: name 112 px incl. arrow (x 30-142), plan 112 px under it; two 80 px cells at x 150 and 246. Name ends with an ellipsis; plan ellipsis; numbers and times never cut.
-- 出处：design v5
+- 出处：design v5; #4257
 - 引擎场景：calm
+- 代码与设计不同处：The cells give the time alone, "in {t}" / "{t}后" (#4257). [differs: engine]
 
 ## 6. rows-5-8
 
@@ -102,15 +103,16 @@
 
 ## 9. monthly-column-only
 
-- 中文字样：月；{t}后
-- 英文字样：Month; in {t}
+- 中文字样：月；{t}后重置
+- 英文字样：Month; Resets in {t}
 - 情形：All subscriptions monthly only
 - 要看到：One column headed Month; lanes on 30 days
 - 操作：Row opens the Deck on that subscription (D935)
 - 不能出现：5h and week columns, 7-day range
 - 放不下时：Header 40 px: title from x 30, column words at x 150 and 246; a column word is left out if the title reaches it; plan at right edge gives way to column words.
-- 出处：design v5
+- 出处：design v5; #4257
 - 引擎场景：months
+- 代码与设计不同处：The cells give the time alone, "in {t}" / "{t}后" (#4257). [differs: engine]
 
 ## 10. second-column-mixed
 
@@ -138,15 +140,16 @@
 
 ## 12. current
 
-- 中文字样：{t}后
-- 英文字样：in {t}
+- 中文字样：{t}后重置
+- 英文字样：Resets in {t}
 - 情形：Fresh reading under 10 minutes
-- 要看到：White main number, grey other, bar with time needle, time to reset
+- 要看到：White main number, grey other, bar with time needle, the time to reset with its word
 - 操作：Row opens the Deck on that subscription (D935)
-- 不能出现：none
+- 不能出现：use figures, speed
 - 放不下时：80 px cell, 10 px second line. Design has no fallback for 2-4 rows; code (fitGlance) takes a shorter form: words before the time drop first.
-- 出处：design v5
+- 出处：design v5; #4257
 - 引擎场景：normal
+- 代码与设计不同处：The cell gives the time alone, "in {t}" / "{t}后" (#4257). [differs: engine]
 
 ## 13. old
 
@@ -315,27 +318,29 @@
 
 ## 26. conclusion-run-out
 
-- 中文字样：按当前速度，{名称} 每周额度约 周五 15:30 用完
-- 英文字样：At this pace, {name} weekly runs out ~Fri 15:30
+- 中文字样：{名称} › 预计提前约 2 天用完
+- 英文字样：{name} › may run out ~2d early
 - 情形：A fresh window runs out before its reset
-- 要看到："!" on the cell; line with name, window, time, basis; comes first (D926)
+- 要看到："!" on the week figure, which names the window; one line with the name and how much earlier; it comes first (D926)
 - 操作：Name opens the Deck on it
-- 不能出现：calm sentence
+- 不能出现：window name and basis in the line, the calm sentence, use figures, speed
 - 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
-- 出处：design v5
+- 出处：design v5; #4257
 - 引擎场景：friday_risk
+- 代码与设计不同处：The line reads "按当前速度，{名称} 每周额度约 周五 15:30 用完" / "At this pace, {name} weekly runs out ~Fri 15:30" (#4257). [differs: engine]
 
 ## 27. used-up
 
 - 中文字样：用完；{t}后恢复；{名称} 周四 12:42 恢复
-- 英文字样：Used; back in {t}; {name} back Thu 12:42
+- 英文字样：Used; resets in {t}; {name} resets Thu 12:42
 - 情形：A plan window has 0 left
 - 要看到："用完", empty bar, time until it returns; line gives the return time
 - 操作：Row opens the Deck on that subscription (D935)
 - 不能出现：percentage, run-out warning
 - 放不下时：80 px cell, 10 px second line. Design has no fallback for 2-4 rows; code (fitGlance) takes a shorter form: words before the time drop first.
-- 出处：design v5
+- 出处：design v5; #4257; #4259
 - 引擎场景：thursday_return
+- 代码与设计不同处：English writes "back in {t}" and "{name} back Thu 12:42" (#4257). [differs: engine]
 
 ## 28. used-up-unknown-return
 
@@ -352,14 +357,15 @@
 ## 29. everything-used-up
 
 - 中文字样：{名称} 周四 12:42 恢复
-- 英文字样：{name} back Thu 12:42
+- 英文字样：{name} resets Thu 12:42
 - 情形：Every subscription has no usable quota; a return time is known
 - 要看到：All cells used up; line names the first to return
 - 操作：Name opens the Deck on it
 - 不能出现：percentages
 - 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
-- 出处：design v5
+- 出处：design v5; #4257; #4259
 - 引擎场景：thursday_return
+- 代码与设计不同处：English writes "{name} back Thu 12:42" (#4257). [differs: engine]
 
 ## 30. everything-used-up-unknown
 
