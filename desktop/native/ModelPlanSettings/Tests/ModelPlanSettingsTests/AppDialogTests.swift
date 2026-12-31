@@ -31,7 +31,7 @@ import XCTest
         XCTAssertNil(calling.attachedSheet)
     }
 
-    @MainActor private final class Seen { var opened = false, insideAJob = false, asked = 0 }
+    @MainActor private final class Seen { var opened = false, insideAJob = false, reset = false, asked = 0 }
 
     /// Ends the open modal session with `code`. Outside an event the loop looks at its answer only after the next one.
     private func answer(_ code: NSApplication.ModalResponse) {
@@ -70,6 +70,35 @@ import XCTest
         XCTAssertFalse(seen.insideAJob, "the question does not hold the job that asked it")
         XCTAssertEqual(response, .alertSecondButtonReturn)
         XCTAssertNil(NSApplication.shared.modalWindow)
+    }
+
+    func testAnOpenQuestionRecoversItsLevelAfterALateReset() async {
+        let alert = NSAlert()
+        alert.addButton(withTitle: "OK")
+        let seen = Seen()
+        let deadline = ContinuousClock.now + .seconds(20)
+        let look = Timer(timeInterval: 0.05, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                guard NSApp.modalWindow === alert.window else { return }
+                if alert.window.level == AppDialog.level {
+                    if seen.reset {
+                        self.answer(.alertFirstButtonReturn)
+                    } else {
+                        // Simulate a level change after the initial placement, without switching the user's app.
+                        seen.reset = true
+                        alert.window.level = .modalPanel
+                    }
+                } else if ContinuousClock.now >= deadline {
+                    // Only after a look: a first look that comes late still sees the level.
+                    self.answer(.abort)
+                }
+            }
+        }
+        RunLoop.main.add(look, forMode: .modalPanel)
+        defer { look.invalidate() }
+        let response = await AppDialog.response(to: alert, for: nil)
+        XCTAssertTrue(seen.reset, "The open question reached its intended level before the reset")
+        XCTAssertEqual(response, .alertFirstButtonReturn, "The question recovered its level while still modal")
     }
 
     func testAQuestionNoLongerWantedWhenItsTurnComesIsNotOpened() async {

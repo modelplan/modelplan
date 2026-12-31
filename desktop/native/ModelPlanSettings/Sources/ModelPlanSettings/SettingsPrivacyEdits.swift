@@ -47,6 +47,7 @@ public enum SettingsSystemPane: String, CaseIterable, Sendable {
 public enum SettingsUpdateState: String, Sendable { case unavailable, notChecked, checking, current, available, failed }
 public enum SettingsB22Action: Sendable {
     case clearAppCache, openLink(SettingsPublicLink), openSystemSettings(SettingsSystemPane), checkForUpdates, previewFirstRun, exportDiagnostics, showExportedDiagnostics
+    case requestNotificationPermission
 }
 
 /// One app-owned instance wraps the existing policy. It never requests permission or posts an OS notice.
@@ -65,6 +66,10 @@ public enum SettingsB22Action: Sendable {
         return policy.userSetOptIn(enabled, preferences: &before)
     }
     public func observeAuthorization(_ result: NotificationAuthorization) { policy.observeAuthorization(result) }
+    public func requestPermission(snapshot: SettingsSnapshot) -> NotificationPermissionEffect {
+        guard snapshot.preferences.notifications.optedIn else { return .none }
+        return policy.requestPermission()
+    }
     public func receivedAuthorization(_ result: NotificationAuthorization, request: UUID) { policy.receivedAuthorization(result, request: request) }
     public func delivery(for notice: SettingsNotice, snapshot: SettingsSnapshot, now: Date) -> NotificationDelivery? {
         policy.delivery(for: notice, preferences: snapshot.preferences, now: now)

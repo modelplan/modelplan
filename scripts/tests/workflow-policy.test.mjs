@@ -737,14 +737,18 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
   assert.match(macReader, /persist-credentials: false/);
   assert.match(macReader, /reader_perf\.py --dir/);
   assert.doesNotMatch(macReader, /--report-only|secrets\./);
-  // #2101: the packaged app is measured for a given commit on the same runners, read-only, and only collected so far.
+  // #4046: one packaged app on the same read-only runners, judged against its budgets.
   assert.match(macReader, /^permissions:\n  contents: read\nconcurrency:/m);
   assert.deepEqual([...new Set(macReader.match(/runs-on: .*/g))].sort(), ["runs-on: macos-15", "runs-on: ubuntu-latest"]);
   assert.equal(macReader.match(/permissions:/g).length, 2, "only train-idle has its own permissions");
-  assert.match(macReader, /before_sha:[\s\S]*?default: 49e0083a918425575379e0bf71e7e2e0985a8765\n/);
+  assert.deepEqual([...macReaderOn.matchAll(/^      ([a-z_]+):/gm)].map((m) => m[1]), ["sha"]);
+  assert.doesNotMatch(macReader, /matrix:|matrix\.|before_sha|BEFORE_SHA|baseline|--packaged-collect/);
+  assert.equal(macReader.match(/SUBJECT_SHA: \$\{\{ inputs\.sha \|\| github\.sha \}\}/g).length, 2);
   assert.match(macReader, /"\$SUBJECT_SHA" =~ \^\[0-9a-f\]\{40\}\$/);
   assert.match(macReader, /packaged_perf\.py measure/);
-  assert.match(macReader, /reader_perf\.py --dir "\$RUNNER_TEMP\/packaged-table" --packaged-collect/);
+  assert.match(macReader, /--out "\$RUNNER_TEMP\/packaged-values\/current\.json" --sha "\$SUBJECT_SHA"/);
+  assert.match(macReader, /reader_perf\.py --dir "\$RUNNER_TEMP\/packaged-table" --packaged-hosted/);
+  assert.match(macReader, /--packaged "\$values\/current\.json"/);
   for (const name of ["cockpit-pins", "cockpit-spi-tests", "app-smoke", "native-headless"])
     assert.match(job(name), /github\.event_name != 'schedule'/, name);
 
@@ -1800,6 +1804,9 @@ test("workflow policy: merge-gates.yml runs on GitHub-hosted runners only (#2737
   assert.deepEqual(workflowProblems(text, MERGE_GATES_PATH), []);
   assert.deepEqual(mergeGatesProblems(text), []);
   assert.doesNotMatch(text, /self-hosted|MERGE_GATES_RUNNER|runner_probe/);
+  const evaluator = parseWorkflowYaml(text).doc.jobs;
+  const step = Object.values(evaluator).flatMap(job => job.steps).find(s => s.run === "node scripts/merge-gates/evaluate.mjs");
+  assert.equal(step.env.RELEASE_NOTES_MODE, "${{ vars.RELEASE_NOTES_MODE }}");
   const RETIRED = `runs-on: \${{ github.ref == 'refs/heads/main' && vars.MERGE_GATES_RUNNER != 'hosted' && fromJSON('["self-hosted","Linux","ARM64","modelplan-gates"]') || 'ubuntu-latest' }}`;
   const variants = [
     text.replace("on:\n  issue_comment:", "on:\n  pull_request:\n  issue_comment:"),

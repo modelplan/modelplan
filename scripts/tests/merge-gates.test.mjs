@@ -11,6 +11,7 @@ import * as G from "../merge-gates/git.mjs";
 import { recordConflicts } from "../record-wire-conflicts.mjs";
 import * as C from "../merge-gates/codex.mjs";
 import { client } from "../merge-gates/github.mjs";
+import { comparePictures, designPictureReport, pictureReview, rowRevision, summarizePictures } from "../merge-gates/design-pictures.mjs";
 import { readQueueJobs, TRAIN_REQUIRED, SCOPE_DECISION, SHARED_SCOPE_OUTPUTS, SHARED_SCOPE_JOB, SHARED_SCOPE_SHA, SHARED_SCOPE_DECISION, WEBKIT_SHARDS } from "../merge-gates/queue-mac.mjs";
 import { META_TITLE, SCENE_TITLE, SCENES, VISUAL_JOB, VISUAL_WORKFLOW } from "../merge-gates/visual.mjs";
 import { HOSTED_ATTEMPTS, NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
@@ -49,9 +50,9 @@ const compileOk = { context: "mac-compile", state: "success" };
 const PORTED_BODY = "Reference: CodexBar@0827f30 Sources/a.swift\nPorted from:\n- CodexBar@0827f30 Sources/a.swift:f -> cli/internal/quota/kimi.go:g\nDeviations: none";
 const PORTED_REFS = { "CodexBar@0827f30 Sources/a.swift": "ok" };
 const evalPr = ({ comments = [], reviews = [], files = [file("scripts/tool.mjs")], p = pr(),
-  runs = greenCi.map((r) => ({ ...r, head_sha: p.head.sha })), statuses = [compileOk], verified = () => false, prove, portRefs = null, rawPort = false, designMode = "shadow", filesComplete = true } = {}) => {
+  runs = greenCi.map((r) => ({ ...r, head_sha: p.head.sha })), statuses = [compileOk], verified = () => false, prove, portRefs = null, rawPort = false, designMode = "shadow", filesComplete = true, notesMode } = {}) => {
   if (!rawPort && R.portTouch(R.prPaths(files)) && !R.parseReference(p.body).declared) { p = { ...p, body: `${p.body ?? ""}\n${PORTED_BODY}` }; portRefs ??= PORTED_REFS; }
-  return R.evaluatePr({ pr: p, items: R.feed(comments, reviews), files, runs, statuses, verifiedEdge: verified, proveMainMerges: prove, conf, portRefs, designMode, filesComplete });
+  return R.evaluatePr({ pr: p, items: R.feed(comments, reviews), files, runs, statuses, verifiedEdge: verified, proveMainMerges: prove, conf, portRefs, designMode, filesComplete, notesMode });
 };
 const evalPrBase = (o) => evalPr(o);
 // D243 (owner 2026-11-13): scenario evidence, Scenarios lines, trains, GLMREV and non-GPT verdict blocks are
@@ -453,6 +454,64 @@ test("#2526: an incomplete review of another head does not make the current one 
   for (const [why, old] of [["no head named", review("DESIGN: fail")], ["no verdict line", review("EVIDENCE: capture/123")],
     ["conflicting heads", review(`DESIGN: pass @ ${OLD}`, `DESIGN: fail @ ${H}`, "EVIDENCE: capture/123")],
     ["this head without evidence", review(`DESIGN: fail @ ${H}`)]]) assert.equal(decide(old), "ambiguous", why);
+});
+
+const designPicture = "glance-face/glance-face-one-silver-en.png";
+const designRow = "glance/rows-1";
+const revision = "1".repeat(64), digest = "2".repeat(64);
+const pictureLine = `PICTURE: ${designPicture} silver en ${designRow} ${revision} ${digest}`;
+const picturePass = (line = pictureLine) => comment(`## Design-conformance review\nDESIGN: pass @ ${OLD}\nEVIDENCE: pictures 42\n${line}`);
+
+test("#4099: only a trusted, picture-only pass can be compared, and an intervening fail stops reuse", () => {
+  const candidate = (...comments) => pictureReview(R.feed(comments), H);
+  const pass = picturePass();
+  const fail = comment(`Design-conformance review\nDESIGN: fail @ ${OLDER}\nEVIDENCE: wrong state`);
+  assert.deepEqual(candidate(pass).pictures.get(designPicture), { finish: "silver", language: "en", row: designRow, revision, digest });
+  assert.equal(candidate(pass, fail), null);
+  assert.equal(candidate({ ...pass, user: { login: "other", id: 2 } }), null);
+  for (const line of ["", pictureLine + "\n" + pictureLine, pictureLine + "\nChecked behaviour",
+    pictureLine.replace("silver en", "black en"), pictureLine.replace("silver en", "silver zh-CN"),
+    pictureLine.replace(revision, "missing"), pictureLine.replace(digest, "missing")]) {
+    assert.equal(candidate(picturePass(line)), null, line);
+  }
+  const behaviour = comment(`Design-conformance review\nDESIGN: pass @ ${OLD}\nEVIDENCE: keyboard navigation`);
+  assert.equal(candidate(behaviour), null);
+  const files = [file("desktop/official-visuals/dock/a.svg")];
+  const gate = comments => evalPr({ files, designMode: "enforce", comments: [comment(v("merge", H)), ...comments] });
+  assert.equal(gate([pass]).designDecision, "missing");
+  assert.equal(gate([pass, fail]).state, R.FAILURE);
+  const veto = comment(`Design-conformance review\nDESIGN: fail @ ${H}\nEVIDENCE: wrong state`);
+  assert.equal(gate([pass, veto]).designDecision, "fail");
+  assert.equal(gate([pass, comment(pass.body.replace(OLD, H))]).designDecision, "pass");
+});
+
+test("#4099: compare every picture and row, including changes to the request", () => {
+  const judged = pictureReview(R.feed([picturePass()]), H);
+  const capture = () => ({ scenes: new Map([["glance-face", "definition"]]),
+    pictures: new Map([[designPicture, digest]]), rows: new Map([[designRow, revision]]) });
+  const before = capture(), after = capture();
+  const compare = () => comparePictures(judged, before, after);
+  assert.deepEqual(compare(), { wouldSave: true, lookAgain: [] });
+  const extra = designPicture.replace("silver", "black");
+  after.pictures.set(extra, digest);
+  assert.deepEqual(compare().lookAgain, [extra]);
+  after.pictures.delete(extra);
+  after.pictures.delete(designPicture);
+  assert.deepEqual(compare().lookAgain, [designPicture]);
+  after.pictures.set(designPicture, revision);
+  assert.equal(compare().wouldSave, false);
+  after.pictures.set(designPicture, digest);
+  after.rows.set(designRow, digest);
+  assert.equal(compare().wouldSave, false);
+  after.rows.set(designRow, revision);
+  after.scenes.set("glance-face", "changed");
+  assert.equal(compare().wouldSave, false);
+  after.scenes.delete("glance-face");
+  assert.equal(compare().wouldSave, false);
+  const row = { id: "rows-1", action: "open" };
+  assert.equal(rowRevision([row], row.id), rowRevision([{ id: "other" }, row], row.id));
+  assert.notEqual(rowRevision([row], row.id), rowRevision([{ ...row, action: "close" }], row.id));
+  assert.equal(rowRevision([row, row], row.id), null);
 });
 
 test("design marker: paths, pin-only bundle updates, DESIGN lines only in design-conformance reviews (advisory, D243)", () => {
@@ -2098,8 +2157,8 @@ test("2338: five-minute event reuse yields to changed evidence and deferred work
       if (path.endsWith("/check-runs")) return { check_runs: checkRuns };
       if (path.endsWith("/status")) return { statuses: statuses.has(pulls[0].head.sha) ? [statuses.get(pulls[0].head.sha)] : [] };
     });
-    const batch = async (name = "workflow_run", wr = workflowRun) => {
-      const result = await replay(wr, name, undefined, evaluationFile);
+    const batch = async (name = "workflow_run", wr = workflowRun, env) => {
+      const result = await replay(wr, name, undefined, evaluationFile, env);
       assert.equal(result.code, 0, result.out);
       const { apiBudget, apiRequests } = apiReport(result.out);
       assert.equal(apiBudget.remaining, 5000);
@@ -2118,6 +2177,10 @@ test("2338: five-minute event reuse yields to changed evidence and deferred work
       assert.doesNotMatch(output, /"sha":.*"state":/, "no real evaluation or publication");
     }
     assert.ok(conditional.some((r) => r.path === "/issues/7/comments" && r.matched));
+    const armed = await batch(undefined, undefined, { RELEASE_NOTES_MODE: "on" });
+    assert.doesNotMatch(armed, skipped, "enabling release notes invalidates the cached verdict");
+    assert.match(armed, /Release notes declaration missing or invalid/);
+    assert.doesNotMatch(await batch(), skipped, "disabling release notes also invalidates the verdict");
     setReleases(() => releasedBy("REL_CACHE"));
     assert.doesNotMatch(await batch(), skipped, "a release with identical PR metadata invalidates cached evidence");
     assert.match(statuses.get(first).target_url, /#release-REL_CACHE$/);
@@ -3099,6 +3162,116 @@ function repo() {
   return { dir, g, put, sha: () => g("rev-parse", "HEAD"), done: () => rmSync(dir, { recursive: true, force: true }) };
 }
 const MAINREF = "refs/remotes/origin/main";
+
+test("#4099: both complete Mac archives and the commit's actual state row must prove the picture pass", async t => {
+  const r = repo();
+  t.after(r.done);
+  const scene = "desktop/native/tools/ci/design-captures.d/glance-face.json";
+  const table = "desktop/tests/shared/states/glance.json";
+  const row = { id: "rows-1", action: "open" };
+  const name = designPicture.split("/")[1];
+  for (const path of [scene, table]) mkdirSync(dirname(join(r.dir, path)), { recursive: true });
+  r.put(scene, JSON.stringify({ id: "glance-face", default: true, surfaces: [], filter: "Test/testOne",
+    harnessFiles: [], swiftFlags: [], npmBuild: false, outputs: [name], verifier: null }));
+  r.put(table, JSON.stringify([row]));
+  r.g("add", "."); r.g("commit", "-qm", "reviewed");
+  const old = r.sha();
+  r.g("commit", "--allow-empty", "-qm", "next");
+  const head = r.sha();
+  const zip = (...paths) => execFileSync("python3", ["-I", "-S", "-c", String.raw`
+import io, sys, zipfile
+buf = io.BytesIO()
+with zipfile.ZipFile(buf, 'w') as archive:
+    for name in sys.argv[1:]:
+        archive.writestr(name, b'\x89PNG\r\n\x1a\nfixture')
+sys.stdout.buffer.write(buf.getvalue())
+`, ...paths]);
+  const hash = bytes => createHash("sha256").update(bytes).digest("hex");
+  const archive = zip(designPicture);
+  let current = archive;
+  const build = (sha, id) => ({
+    run: run(R.MAC_PR_WORKFLOW, "success", id, "completed", { head_sha: sha, run_attempt: 1, display_title: `mac pr #7 @ ${sha}` }),
+    job: { name: "mac / build", run_id: id, run_attempt: 1, head_sha: sha, status: "completed", conclusion: "success",
+      steps: [{ name: "The captures are made and kept", conclusion: "success" },
+        { name: `Mac comparison base main:${old}`, conclusion: "success" }] },
+  });
+  const previous = build(old, 42), macBuild = build(head, 43);
+  const gh = {
+    get: async path => { assert.equal(path, "/actions/runs/42"); return previous.run; },
+    runJobs: async () => [previous.job],
+    pages: async path => {
+      const id = Number(path.split("/")[3]);
+      const sha = id === 42 ? old : head;
+      return { complete: true, items: [{ id, name: `design-captures-pr-7-${sha}`, expired: false,
+        digest: `sha256:${hash(id === 42 ? archive : current)}` }] };
+    },
+    downloadArtifact: async id => id === 42 ? archive : current,
+  };
+  const p = pr({ head: { ...pr().head, sha: head }, body: "Design-captures: glance-face" });
+  const line = pictureLine.replace(revision, rowRevision([row], row.id)).replace(digest, hash(Buffer.from("\x89PNG\r\n\x1a\nfixture", "latin1")));
+  const pass = picturePass(line);
+  const report = (...comments) => designPictureReport({ gh, cwd: r.dir, pr: p, files: [], items: R.feed([pass, ...comments]), macBuild, macBase: old });
+  pass.body = pass.body.replace(OLD, old);
+  assert.equal((await report()).wouldSave, true);
+  const fail = await report(comment(`Design-conformance review\nDESIGN: fail @ ${head}\nEVIDENCE: fault wrong state`));
+  assert.equal(fail.fault, true);
+  assert.equal(fail.wouldSave, false);
+  assert.equal(fail.wouldPassFailure, true);
+  const fault = comment(`Design-conformance review\nDESIGN: fail @ ${head}\nEVIDENCE: fault wrong state`);
+  const pages = gh.pages;
+  gh.pages = async path => {
+    const list = await pages(path);
+    list.items[0].expired = true;
+    return list;
+  };
+  const expired = await report(fault);
+  gh.pages = pages;
+  const download = gh.downloadArtifact;
+  gh.downloadArtifact = async () => { throw new Error("unreadable archive"); };
+  const unreadable = await report(fault);
+  gh.downloadArtifact = download;
+  const start = Date.parse("2027-01-01T00:00:00Z");
+  const record = (look, offset) => ({ pr: 7, head, at: new Date(start + offset).toISOString(), ...look });
+  for (const missing of [expired, unreadable]) {
+    assert.equal(missing.decision, "fail");
+    assert.equal(missing.fault, true);
+    assert.equal(missing.wouldSave, false);
+    assert.deepEqual(summarizePictures([record(missing, 1)], start).confirmedFaults, [`7@${head}`]);
+    const summary = summarizePictures([record(await report(), 0), record(missing, 1)], start);
+    assert.deepEqual(summary.wouldPassFailure, [`7@${head}`]);
+    assert.deepEqual(summary.confirmedFaults, [`7@${head}`]);
+  }
+  current = zip();
+  assert.deepEqual((await report()).lookAgain, [designPicture]);
+  current = zip(designPicture, "extra/added.png");
+  assert.deepEqual((await report()).lookAgain, ["extra/added.png"]);
+  current = archive;
+  macBuild.job.run_attempt = 2;
+  assert.equal((await report()).wouldSave, false);
+  macBuild.job.run_attempt = 1;
+  macBuild.job.steps[0].conclusion = "skipped";
+  assert.equal((await report()).wouldSave, false);
+});
+
+test("#4099: artifact download preserves binary bytes and uses only a numeric artifact id", async t => {
+  const bytes = Buffer.from([0, 255, 128, 10]);
+  const fetch = t.mock.method(globalThis, "fetch", async () => new Response(bytes));
+  const gh = client({ repo: "modelplan/modelplan" });
+  assert.deepEqual(await gh.downloadArtifact(42), bytes);
+  assert.equal(fetch.mock.calls[0].arguments[0], "https://api.github.com/repos/modelplan/modelplan/actions/artifacts/42/zip");
+  await assert.rejects(gh.downloadArtifact("../other"), /invalid artifact id/);
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("#4099: the two-week report counts heads once and keeps a later failure visible", () => {
+  const start = Date.parse("2027-01-01T00:00:00Z");
+  const look = { pr: 7, at: new Date(start).toISOString(), head: H, wouldSave: true, decision: "missing" };
+  const records = [look, look, { ...look, decision: "pass" }, { ...look, head: OLD },
+    { ...look, head: OLD, decision: "fail", wouldSave: false, wouldPassFailure: true, fault: true },
+    { ...look, head: OLDER, at: new Date(start + 14 * 86400000).toISOString() }];
+  assert.deepEqual(summarizePictures(records, start), { wouldSave: 1, confirmed: 1, awaitingReview: 0,
+    wouldPassFailure: [`7@${OLD}`], confirmedFaults: [`7@${OLD}`] });
+});
 
 test("wire conflict recorder captures the unmerged index and distinguishes inherited overlap", () => {
   const generated = [
@@ -9171,4 +9344,38 @@ test("#3594 and #3973: any block holds the head and only a final bare merge can 
   assert.equal(said(of("```", block, "> ```", merge)), "block");
   assert.equal(said(of("- ```", block, "```", merge)), "block");
   assert.equal(said(of("```", `VERDICT: block at ${OLD}`)), null);
+});
+
+test("release notes refusal is opt-in, recovers on a corrected body and yields to independent review", () => {
+  const none = "Release notes: no visible change";
+  const marker = `REVIEWED-NOTES: ${R.releaseNotesKey(pr({ body: none }), "on")}`;
+  const check = (body, notesMode, extra = []) => evalPr({
+    p: pr({ body }), notesMode, comments: [comment(`${marker}\n${v("merge", H, "macrev2")}`), ...extra],
+  });
+  for (const mode of [undefined, "", "off", "true", "ON"]) assert.equal(check("", mode).state, R.SUCCESS);
+  assert.match(check("", "on").why, /Release notes declaration/);
+  assert.equal(check(none, "on").state, R.SUCCESS);
+  const block = comment(`Independent review of ${H}\n\nThe new menu is visible.\n\nVERDICT: block at ${H}`);
+  assert.match(check(none, "on", [block]).why, /independent review says block/);
+  assert.equal(check("Release notes (en): The menu now shows usage.\nRelease notes (zh): 菜单现在显示用量。", "on").state, R.PENDING);
+});
+
+test("#4497: a same-head review follows the normalized statement through edits and restoration", () => {
+  const en = "Release notes (en): The menu now shows usage.";
+  const zh = "Release notes (zh): 菜单现在显示用量。";
+  const approved = `${en}\n${zh}`;
+  const edited = "Release notes: no visible change";
+  const merge = v("merge", H, "macrev2");
+  const review = body => comment(`REVIEWED-NOTES: ${R.releaseNotesKey(pr({ body }), "on")}\n${merge}`);
+  const check = (body, comments = [review(approved)]) => evalPr({ p: pr({ body }), comments, notesMode: "on" });
+  assert.equal(check(approved).state, R.SUCCESS);
+  assert.equal(check(edited).state, R.PENDING);
+  assert.equal(check(approved).state, R.SUCCESS);
+  assert.equal(check(`Other text\n${zh}  \r\n${en}\r\n`).state, R.SUCCESS);
+  assert.equal(check(approved.replace("用量", "日期")).state, R.PENDING);
+  assert.equal(check(approved, [comment(merge)]).state, R.PENDING);
+  assert.equal(check(approved, [review(approved), comment(merge)]).state, R.SUCCESS);
+  assert.equal(check(edited, [review(approved), comment(merge)]).state, R.PENDING);
+  assert.equal(check(edited, [review(approved), review(edited)]).state, R.SUCCESS);
+  assert.equal(check(edited, [review(edited), comment(v("block", H, "macrev2"))]).state, R.FAILURE);
 });

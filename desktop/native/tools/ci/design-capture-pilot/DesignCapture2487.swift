@@ -131,6 +131,7 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture3582() async throws { try await edgeCaptures("quota-rows") }
     func testHostedDesignCaptureQuotaPaygSpend() async throws { try await edgeCaptures("quota-payg") }
     func testHostedDesignCapture3691() async throws { try await edgeCaptures("no-usage-source") }
+    func testHostedDesignCapture3798() async throws { try await edgeCaptures("refill") }
     func testHostedDesignCapture3775UsageShare() async throws { try await edgeCaptures("usage-share") }
     func testHostedDesignCapture3593() async throws { try await edgeCaptures("kiro-format") }
     func testHostedDesignCapture3593Kept() async throws { try await edgeCaptures("kiro-kept") }
@@ -190,6 +191,15 @@ extension G1SettingsJourneys {
                 } else if area == "quota-rows" {
                     for variant in ["rows-top", "rows-long-plan", "rows-old", "rows-failed", "rows-reading"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                    }
+                } else if area == "refill" {
+                    // The long name is pictured in English only. One picture that fails must not lose the others.
+                    for variant in locale == "en-US" ? ["refill", "refill-long-name"] : ["refill"] {
+                        do {
+                            images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                        } catch {
+                            XCTFail("deck-\(variant)-\(suffix).png: \(error)")
+                        }
                     }
                 } else if area == "usage-share" {
                     for variant in ["share-no-record", "share-local-count", "share-unassigned"] {
@@ -300,19 +310,49 @@ extension G1SettingsJourneys {
             let scenario = "about-automatic-off-\(state.rawValue)-\(suffix)"
             images.append(try await capture.capture(window, scenario: scenario, locale: locale, scale: 2))
         }
+        // A restart retains the date and may also retain an offer, but has no result for that check.
+        for offered in [false, true] {
+            try await editor.store.update { $0.automaticUpdates = !offered }
+            await editor.reload()
+            var context = editor.context
+            context.updateState = .notChecked
+            context.lastUpdateCheckDate = today
+            context.availableUpdateVersion = offered ? "1.0.5" : nil
+            editor.update(context: context)
+            about.layoutSubtreeIfNeeded()
+            let attempt = language == .english ? "Update check tried today at 10:12" : "今天 10:12 试过检查更新"
+            let offer = language == .english ? "Version 1.0.5 is available" : "新版本 1.0.5 可安装"
+            let note = offered ? offer + " · " + attempt : attempt
+            XCTAssertTrue(flatten(about).compactMap { $0 as? NSTextField }.contains { $0.stringValue == note }, note)
+            let name = offered ? "about-automatic-off-offered" : "about-restart-tried"
+            images.append(try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale, scale: 2))
+        }
         await app.settingsHost.present(paneID: "diagnostics", origin: .userInitiated)
         let diagnostics = try XCTUnwrap(app.settingsHost.window)
         let frame = try XCTUnwrap(diagnostics.contentView as? TEWindowFrame)
         XCTAssertEqual(frame.selectedSection, "section-diag")
         diagnostics.center()
-        for (name, count) in [("diagnostics-deck-refresh-all", 3), ("diagnostics-single-refresh", 1)] {
-            let result = SettingsText("Refresh started: \(count)", "开始刷新 \(count) 项")
+        let skipped = EngineDockMenuApplication.MemberRefreshBatch()
+        skipped.skipped(.engineUnavailable)
+        skipped.skipped(.hiddenOrUnavailable)
+        skipped.skipped(.changed)
+        let results: [(String, SettingsText)] = [
+            ("diagnostics-deck-refresh-all", .init("Refresh started: 3", "开始刷新 3 项")),
+            ("diagnostics-single-refresh", .init("Refresh started: 1", "开始刷新 1 项")),
+            ("diagnostics-deck-refresh-skipped", skipped.result),
+        ]
+        for (name, result) in results {
             var context = editor.context
             context.refreshHistory = [.init(at: today, result: result)]
             editor.update(context: context)
             frame.layoutSubtreeIfNeeded()
             let labels = flatten(frame).compactMap { $0.accessibilityLabel() }
             XCTAssertEqual(labels.filter { $0.contains(result.value(language)) }.count, 1)
+            if name == "diagnostics-deck-refresh-skipped" {
+                let status = try XCTUnwrap(flatten(frame).compactMap { $0 as? NSTextField }
+                    .first { $0.stringValue == result.value(language) })
+                XCTAssertLessThanOrEqual(try XCTUnwrap(status.cell).cellSize.width, status.bounds.width)
+            }
             images.append(try await capture.capture(diagnostics, scenario: "\(name)-\(suffix)", locale: locale, scale: 2))
         }
         return images
@@ -351,6 +391,8 @@ extension G1SettingsJourneys {
       const now = Date.parse(clock);
       const at = minutes => new Date(now + minutes * 60000).toISOString();
       if (scene === 'extreme' || scene === 'none') return teEdgeFixture('models-' + scene, clock);
+      // The refill's data lives in the fixture module, so that the browser spec plays the same (#3798).
+      if (scene.startsWith('refill')) return teEdgeFixture(scene, clock, scene.endsWith('-long-name') ? { id: vendor, name: title } : null);
 
       const data = teEdgeFixture('deck', clock);
       const rows = data.projection.rows;
@@ -514,8 +556,10 @@ extension G1SettingsJourneys {
           { en: process.argv[5], zh: process.argv[6] }, causes)));
         """
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        let vendor = name == "no-usage-source" ? SettingsConnectionTool.kiro.rawValue : ReaderKeyProvider.zai.rawValue
-        let title = SettingsScopeConsentView.toolName(vendor)
+        let longName: SettingsConnectionTool? = name.hasSuffix("-long-name") ? .copilot : nil
+        let vendor = longName?.rawValue
+            ?? (name == "no-usage-source" ? SettingsConnectionTool.kiro.rawValue : ReaderKeyProvider.zai.rawValue)
+        let title = longName.map { SettingsText($0.title, $0.title) } ?? SettingsScopeConsentView.toolName(vendor)
         process.arguments = ["node", "--input-type=module", "-e", script, module.absoluteString, name, clock,
                              vendor, title.english, title.chinese, words.path]
         process.standardOutput = pipe
@@ -652,7 +696,8 @@ extension G1SettingsJourneys {
             mcp["resetsAt"] = stamp(12 * 86400)
             mcp["current"] = !kept && !oldWindow
             if oldWindow { mcp["observedAt"] = stamp(-720) }
-            if let count { mcp["mcpRemaining"] = count }
+            // The shared window can already carry a count. nil removes it for the percentage-only scene.
+            mcp["mcpRemaining"] = count
             windows.append(mcp)
             account["windows"] = windows
             let windowStates = windows.map { window in
@@ -710,7 +755,7 @@ extension G1SettingsJourneys {
             || area.hasPrefix("mcp-") || area.hasPrefix("unread-")
             || area == "unconfirmed"
         let review = area.hasPrefix("quota-all-") || area.hasPrefix("quota-payg-") || area.hasPrefix("rows-")
-            || area == "no-usage-source" || area == "quota-counted-used"
+            || area == "no-usage-source" || area == "quota-counted-used" || area.hasPrefix("refill")
         var fixture: WireCockpitData
         if review { fixture = try reviewFixture(area, clock: clock) }
         else if quota { fixture = try quotaFixture(area, clock: clock, given: given) }
@@ -728,8 +773,11 @@ extension G1SettingsJourneys {
         let owner = CockpitConsoleOwner(bundle: root, settingsStore: app.settingsHost.application.editor.store)
         owner.verifiedBundle = bundle
         owner.appearance = .init(theme: dark ? .night : .day, locale: locale == "en-US" ? .en : .zhCN,
-                                 profile: .full, reduceMotion: true, showUsedPercent: area == "quota-counted-used",
+                                 profile: .full, reduceMotion: !area.hasPrefix("refill"), showUsedPercent: area == "quota-counted-used",
                                  size: .percent100, skin: dark ? .teBlack : .teSilver,
+                                 // A hosted Mac has Reduce Motion on, which the page follows: the refill is motion, so
+                                 // its scene says what Settings says when a person chose motion (#2608).
+                                 teMotionOff: area.hasPrefix("refill"),
                                  teCanUpdate: app.updateService != nil)
         owner.hasSubscriptions = { true }
         /// Where the menu-bar icon stands, and with it the opening place under it (`deck-light` alone).
@@ -822,7 +870,8 @@ extension G1SettingsJourneys {
             if dateReset {
                 try await waitDOM("document.documentElement.lang === '\(locale == "en-US" ? "en" : "zh-CN")'")
             }
-            _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
+            let held = area.hasPrefix("refill") ? "a.playState === 'paused' && a.effect?.target?.matches('.te-dot')" : "false"
+            _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => !(\(held)) && Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
             try await edgeLampsSettled(window, mount, web, scenario: "\(name)-\(suffix)", hullCovered: hullCovered,
                                        holdingComparison: holdingComparison, allowUnsettled: dateReset)
             let captureScale: CGFloat = area == "no-usage-source" || area == "unsubscribed-counts" ? 2 : scale
@@ -1108,6 +1157,14 @@ extension G1SettingsJourneys {
             if name.hasPrefix("mcp-single") {
                 try await press("key-sub-1")
                 try await waitDOM("[...document.querySelectorAll('.te-window-row [role=rowheader]')].some(el => el.textContent.includes('MCP'))")
+                if name == "mcp-single-percentage" {
+                    // A count inherited from the shared fixture also contains "MCP".
+                    try await waitDOM("""
+                    [...document.querySelectorAll('.te-window-row')].some(row =>
+                      row.querySelector('[role=rowheader] b')?.textContent.trim() === 'MCP' &&
+                      row.querySelector('[role=cell]')?.textContent.includes('%'))
+                    """)
+                }
             } else {
                 try await waitDOM("!!document.querySelector('[data-role=te-screen] [data-role=quota-value]')")
             }
@@ -1147,6 +1204,27 @@ extension G1SettingsJourneys {
             try await press("key-page-usage")
             try await waitDOM("document.querySelector('[data-role=te-usage-rows]')?.textContent.includes('Aurora Frontier Research Preview Extended 2026')")
             images.append(try await image(first))
+        case "refill", "refill-long-name":
+            try await press("key-sub-1")
+            try await waitDOM("document.querySelector('[data-remaining=\"7\"] .te-bar .lit') !== null")
+            // Hold the real one-second display while the bar settles and the window is photographed.
+            _ = try await web.callAsyncJavaScript("""
+                const animate = Element.prototype.animate;
+                Element.prototype.animate = function (frames, options) {
+                  const animation = animate.call(this, frames, options);
+                  if (this.matches('.te-dot') && options.duration === 1000) animation.pause();
+                  return animation;
+                };
+                return true;
+                """, arguments: [:], in: nil, contentWorld: .page)
+            fixture = try reviewFixture(area == "refill" ? "refilled" : "refilled-long-name", clock: clock)
+            coordinator.refresh()
+            try await waitDOM("document.querySelector('.te-dot svg text[y=\"56\"]')?.textContent === 'FULL'")
+            if area == "refill-long-name" {
+                try await waitDOM("document.querySelector('.te-dot svg text.name')?.textContent === 'GitHub Copilot'")
+            }
+            // At 2x the display's 1.33 pt and 0.86 pt dots can be read.
+            images.append(try await image("deck-" + area, scale: 2))
         case let name where name.contains("-unconfirmed-"):
             let scenes = try JSONDecoder().decode([String: EdgeUnconfirmedScene].self, from: edgeOutput(["unconfirmed-scenes"]))
             let scene = try XCTUnwrap(scenes[name], name)
@@ -1968,11 +2046,11 @@ extension G1SettingsJourneys {
         while let last = await difference() {
             if ContinuousClock.now >= end {
                 // One redraw request, only to name the cause: the capture fails either way.
-                let draws = mount.metal.drawCount
+                let draws = mount.metal.drawCount, owed = mount.metal.redraw.isOwed
                 mount.metal.needsDisplay = true
                 try await Task.sleep(for: .seconds(1))
                 let after = await difference() == nil ? "agree" : "still differ"
-                XCTFail("\(scenario): lamps not settled after \(seconds) s: \(last). Hull draws: \(draws); after one more redraw request: \(mount.metal.drawCount), lamps \(after)")
+                XCTFail("\(scenario): lamps not settled after \(seconds) s: \(last). Hull draws: \(draws), isOwed: \(owed); after one more redraw request: \(mount.metal.drawCount), lamps \(after)")
                 if allowUnsettled { return }
                 throw HostedDesignCapture.CaptureError.invalidImage
             }
