@@ -76,6 +76,18 @@
           "resetsAt": "{{time:+240000s}}",
           "resetMode": "rolling",
           "limit": "main"
+        },
+        {
+          "kind": "weekly",
+          "windowMinutes": 10080,
+          "usedPercent": 80,
+          "observedAt": "{{time:-20s}}",
+          "resetsAt": "{{time:+240000s}}",
+          "resetMode": "rolling",
+          "limit": "GPT-5.3-Codex-Spark",
+          "modelIds": [
+            "gpt-5.3-codex-spark"
+          ]
         }
       ]
     },
