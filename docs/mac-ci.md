@@ -275,10 +275,9 @@ as `GITHUB_TOKEN`. Run `GITHUB_REPOSITORY=modelplan/modelplan node scripts/train
 repository root. Cancelled attempts with zero jobs cannot clear that finding. A nonzero exit is a finding. The AO check does not dispatch or cancel trains and needs no coordinator cron entry.
 Rollback is to restore the main push trigger in `train.yml` and disable the cadence dispatch.
 
-The pinned `trusted-mac.yml` runs `native` and `perf` on the owner GUI Mac only for a train dispatched with `owner_gui`
-(see below) and `native-headless` on the ordinary owner Macs when available. When native-headless falls back to hosted, a
-normal train requests **five hosted Macs** and an `owner_gui` train four. The ordinary train schedules U11 and the
-hosted GUI leg in sequence.
+The pinned `trusted-mac.yml` runs `perf` on the owner GUI Mac only for a train dispatched with `owner_gui` (see below) and
+`native-headless` on the ordinary owner Macs when available. When native-headless falls back to hosted, every train requests
+**five hosted Macs**. It schedules U11 and the hosted GUI leg in sequence.
 
 | Hosted jobs | Checks |
 | --- | --- |
@@ -324,13 +323,14 @@ ref exactly (expressions ignore case) and stops a hosted fallback.
 
 ### GUI legs without a GUI Mac (#2507)
 
-A normal train never asks for the owner GUI Mac (#3250). Its hosted `train-native` starts after `hosted-u11-native`,
-even if U11 failed or got no runner. The owner route starts after the plan. Neither route reads inventory for these legs.
+A normal train never asks for the owner GUI Mac (#3250). In every train the hosted `train-native` starts after
+`hosted-u11-native`, even if U11 failed or got no runner. The owner measurement starts after the plan. Neither leg reads inventory.
 At 04:41 UTC daily, `desktop-perf-daily.yml` dispatches `desktop.yml` with `perf=true` on the current `green` branch (#3757).
 
 A commit that is to be released needs the owner evidence. The input `owner_gui` of `train.yml` (default false) is the only way
-to that Mac: it sends both GUI legs of that one train there, and again in a rerun. A queued job waits for the Mac. While the
-commit is the head of main:
+to that Mac: it adds the performance measurement there to that one train, and again in a rerun. The GUI tests stay on the hosted
+Mac (#4336), so no train proves a class listed in `ownerGui`: while that list is not empty, a public release stays refused. A
+queued job waits for the Mac. While the commit is the head of main:
 
 ```sh
 gh workflow run train.yml --ref main -f owner_gui=true -f expected_sha=<sha>
