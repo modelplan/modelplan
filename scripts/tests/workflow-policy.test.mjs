@@ -3050,6 +3050,25 @@ test("D648: in train-ok.yml only red and requeue hold actions: write; requeue ho
   }
 });
 
+test("#4505: only the pinned publisher may use the storage keys", () => {
+  const path = ".github/workflows/macos-update-publish.yml";
+  const real = fs.readFileSync(path, "utf8");
+  assert.deepEqual(workflowProblems(real, path), []);
+  for (const changed of [
+    real.replace("contents: read", "contents: write"),
+    real.replace("refs/heads/main", "refs/heads/feature"),
+    real.replace("workflow_dispatch:", "pull_request:"),
+    real.replace("persist-credentials: false", "persist-credentials: true"),
+    real.replace("Check publication", "Check publication\n        env: { EXTRA: ${{ secrets.R2_UPDATES_SECRET_ACCESS_KEY }} }"),
+  ]) {
+    assert.notEqual(changed, real);
+    assert.ok(macosReleaseProblems(changed, path).length);
+  }
+  for (const key of ["R2_UPDATES_ACCESS_KEY_ID", "R2_UPDATES_SECRET_ACCESS_KEY"]) {
+    assert.ok(macosReleaseProblems("env: { KEY: ${{ secrets." + key + " }} }", ".github/workflows/other.yml").length);
+  }
+});
+
 test("D531: only the feed job of macos-release.yml names the macos-update environment or the Sparkle key", () => {
   const real = fs.readFileSync(MACOS_RELEASE_PATH, "utf8");
   for (const b of [

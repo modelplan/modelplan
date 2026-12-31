@@ -421,6 +421,127 @@ class ApprovalFromRun(unittest.TestCase):
         with self.assertRaises(SystemExit):
             publish.main(['check-upload', '--draft', str(self.draft)])
 
+    def test_publication_requires_the_exact_pass_and_public_prerelease(self):
+        record = f'pass:123:{self.approved[self.archive]}'
+        version = '1.0.10-beta.1'
+        release = dict(draft=False, prerelease=True, published_at='2027-01-01', tag_name=f'macos-v{version}-b10')
+
+        def gh(args):
+            if args[0] == 'release':
+                self.assertEqual(args[2], release['tag_name'])
+                target = Path(args[args.index('-D') + 1])
+                for name, data in self.files.items():
+                    (target / name).write_bytes(data)
+                (target / self.archive).write_bytes(self.zip)
+                return ''
+            if 'releases/tags/' in args[1]:
+                return json.dumps(release)
+            return self.gh(args)
+
+        def prepare(proof=record, display=version):
+            return publish.prepare_publication('123', display, self.root / 'public', proof, gh=gh,
+                                               fetch_live=lambda url: self.helper.draft(9, 'beta')[0].joinpath(
+                                                   'appcast-beta.xml').read_bytes())
+
+        for bad in (None, '', record.replace('pass', 'fail'), record.replace('123', '124'), record[:-1] + 'z'):
+            with self.assertRaisesRegex(publish.PublishError, 'rehearsal'):
+                prepare(bad)
+        with self.assertRaisesRegex(publish.PublishError, 'version'):
+            prepare(display='1.0.10-beta.2')
+        for field, value in [('draft', True), ('prerelease', False), ('published_at', None)]:
+            with patch.dict(release, {field: value}), self.assertRaisesRegex(publish.PublishError, 'prerelease'):
+                prepare()
+        self.assertEqual(prepare(), self.approved)
+
+
+class Upload(unittest.TestCase):
+    def setUp(self):
+        self.helper = CheckUpload()
+        self.helper.setUp()
+        self.addCleanup(self.helper.doCleanups)
+        self.directory, approved = self.helper.draft(10, 'stable')
+        steps = self.helper.check(self.directory, approved, first=('appcast.xml', 'appcast-beta.xml'))
+        self.plan = {step['file'].name: approved[step['file'].name] for step in steps}
+        self.archive = next(iter(self.plan))
+        self.objects = {}
+        self.events = []
+
+    def store(self, operation, *args):
+        if operation == 'list-objects-v2':
+            return {'Contents': [{'Key': key} for key in self.objects]}
+        self.assertEqual(operation, 'put-object')
+        key = args[args.index('--key') + 1]
+        if key.endswith('.zip'):
+            self.assertEqual(args[args.index('--if-none-match') + 1], '*')
+            self.assertNotIn(key, self.objects)
+        self.events.append('put ' + key)
+        self.objects[key] = Path(args[args.index('--body') + 1]).read_bytes()
+
+    def read(self, url):
+        key = url.removeprefix('https://updates.modelplan.ai/')
+        self.events.append('read ' + key)
+        return self.objects[key]
+
+    def upload(self, mode='publish'):
+        publish.upload(self.directory, self.plan, mode, store=self.store,
+                       archive_digest=lambda url: sha(self.read(url)), fetch_live=self.read)
+
+    def test_archive_public_digest_precedes_each_feed_and_retry_never_replaces_the_zip(self):
+        self.upload()
+        self.assertEqual(self.events, [
+            'put macos/' + self.archive, 'read macos/' + self.archive,
+            'put macos/appcast.xml', 'read macos/appcast.xml',
+            'put macos/appcast-beta.xml', 'read macos/appcast-beta.xml',
+        ])
+        self.events.clear()
+        self.upload()
+        self.assertEqual(self.events[0], 'read macos/' + self.archive)
+        self.assertNotIn('put macos/' + self.archive, self.events)
+
+    def test_archive_collision_or_wrong_public_bytes_stop_before_the_feed(self):
+        key = 'macos/' + self.archive
+        self.objects[key] = b'unrelated'
+        with self.assertRaisesRegex(publish.PublishError, 'public archive digest'):
+            self.upload()
+        self.assertEqual(self.events, ['read ' + key])
+        self.assertEqual(self.objects, {key: b'unrelated'})
+        self.objects.clear()
+        with patch.object(self, 'read', return_value=b'wrong'), self.assertRaises(publish.PublishError):
+            self.upload()
+        self.assertEqual(set(self.objects), {key})
+
+    def test_changed_local_byte_refuses_before_any_write(self):
+        path = self.directory / 'appcast.xml'
+        path.write_bytes(path.read_bytes() + b'!')
+        with self.assertRaisesRegex(publish.PublishError, 'changed'):
+            self.upload()
+        self.assertEqual(self.events, [])
+
+    def test_rehearsal_and_fault_use_only_the_test_prefix(self):
+        with patch.dict('os.environ', GITHUB_RUN_ID='123'):
+            with self.assertRaisesRegex(publish.PublishError, 'before the feeds'):
+                self.upload('rehearsal-fault')
+            self.assertEqual(set(self.objects), {'rehearsal/123/' + self.archive})
+            self.upload('rehearsal')
+        self.assertEqual(set(self.objects), {'rehearsal/123/' + name for name in self.plan})
+
+    def test_bad_feed_readback_stops_the_next_feed(self):
+        read = self.read
+        with patch.object(self, 'read', side_effect=lambda url: read(url) if url.endswith('.zip') else b'wrong'):
+            with self.assertRaisesRegex(publish.PublishError, 'appcast.xml'):
+                self.upload()
+        self.assertNotIn('macos/appcast-beta.xml', self.objects)
+
+    def test_retry_skips_only_identical_live_feeds(self):
+        self.helper.host[FEED] = (self.directory / 'appcast.xml').read_bytes()
+        old, _ = self.helper.draft(9, 'beta')
+        self.helper.host[BETA_FEED] = (old / 'appcast-beta.xml').read_bytes()
+        steps = publish.check_upload(self.directory, self.plan, self.helper.host.get, resume=True)
+        self.assertEqual([step['file'].name for step in steps], [self.archive, 'appcast-beta.xml'])
+        self.helper.host[FEED] = self.helper.host[FEED].replace(b'Fixes.', b'Other.')
+        with self.assertRaisesRegex(publish.PublishError, 'newer'):
+            publish.check_upload(self.directory, self.plan, self.helper.host.get, resume=True)
+
 
 class Publication(unittest.TestCase):
     """#2755: one record per signed build; a build stuck past its deadline is reported. Fixtures stand in for GitHub and

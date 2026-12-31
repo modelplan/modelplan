@@ -16,12 +16,11 @@ It prints PRs needing manual review and writes paired paragraphs in merge order.
 evidence, an existing file or an empty draft stops the command. Check the text and fill gaps
 before approval. PR bodies can change after merge. The draft uses their current text.
 
-Publishing checklist (paste into the GitHub release body under the notes; manual for now, CR-1796701374):
+Publishing checklist for the GitHub release body
 
 - [ ] the release run id recorded (the approval is that run's artifact, never this release body; R1393-5)
 - [ ] `build-receipt.json`: notarized, stapled, Developer ID Application, ai.modelplan.app, this version and build
-- [ ] `update_publish.py check-upload --run-id <id>` passed right before the upload (the run's own bytes,
-      no newer live feed replaced, beta never in `appcast.xml`)
-- [ ] zip name not yet in the bucket; zip uploaded first; public zip digest matches
-- [ ] only the feed file(s) check-upload listed uploaded, last; public digests match after up to 5 minutes
-- [ ] draft release published
+- [ ] GitHub prerelease published
+- [ ] Update rehearsal passed for the archive digest in the run artifact
+- [ ] `macos-update-publish.yml` approved for this version and run
+- [ ] Public archive and selected feeds verified by the publisher

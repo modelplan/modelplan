@@ -1116,6 +1116,10 @@ export function reviewLabelProblems(text) {
 // boundary is the environment itself (owner as required reviewer, deployment ref main). macrevb-1550-2: these rules read
 // the parsed YAML (scalar, block-object and inline-object `environment` forms alike); the text rules stay as a fallback.
 export const MACOS_RELEASE_PATH = ".github/workflows/macos-release.yml";
+// #4505: a second, read-only dispatch shares macos-update. Pin the entire workflow,
+// including the trigger, checkout, permission scope, step order and secret bindings.
+export const MACOS_PUBLISH_PATH = ".github/workflows/macos-update-publish.yml";
+const MACOS_PUBLISH_SHA256 = "d26fedde8a3170a2db9aebcbb80024d08dc03dd5f3e5a63870762d1672b6becc";
 export const RELEASE_ENVIRONMENTS = {
   // D665, #4337: OWNER_TEST_RELEASE_TOKEN writes the owner test package and the signed release candidate to drafts in the
   // private repository; only the two delivery steps of the sign job read it (ownerTestHandoffProblems, signedFileProblems).
@@ -1128,7 +1132,7 @@ export const RELEASE_ENVIRONMENTS = {
 const RELEASE_ENV_WORD = () => new RegExp(`(?<![\\w.-])(?:${Object.keys(RELEASE_ENVIRONMENTS).join("|")})(?![\\w-]|\\.ya?ml)`, "i");
 // #1393 pre-review P1-3: a reusable workflow outside this gate can request a release environment itself, so other
 // workflows may neither hand a called workflow inherited secrets nor name a release secret (secrets match case-insensitively).
-const RELEASE_SECRET_WORD = () => new RegExp(`\\b(?:${Object.values(RELEASE_ENVIRONMENTS).flatMap((r) => r.secrets).join("|")})\\b`, "i");
+const RELEASE_SECRET_WORD = () => new RegExp(`\\b(?:${Object.values(RELEASE_ENVIRONMENTS).flatMap((r) => r.secrets).join("|")}|R2_UPDATES_ACCESS_KEY_ID|R2_UPDATES_SECRET_ACCESS_KEY)\\b`, "i");
 const INHERIT_SECRETS = /(?:^|[\s{,"'])secrets["']?\s*:\s*["']?inherit\b/im;
 const SECRET_REF = /\bsecrets\b/;
 const SECRET_NAMES = /\bsecrets\s*(?:\.\s*([A-Za-z0-9_]+)|\[\s*'([^']+)'\s*\])/g;
@@ -1140,6 +1144,10 @@ function secretUses(node, path = [], out = []) {
   return out;
 }
 export function macosReleaseProblems(text, path = "") {
+  if (path === MACOS_PUBLISH_PATH) {
+    return createHash("sha256").update(text).digest("hex") === MACOS_PUBLISH_SHA256
+      ? [] : ["macos-update-publish.yml changed the pinned publication workflow (#4505)"];
+  }
   const problems = [];
   // P2-6: NFKC folds compatibility spellings (U+017F long s and the like) before the case-insensitive match.
   const live = [text, decodedVariant(text)].flatMap((t) => [t, t.normalize("NFKC")]).flatMap((t) => t.split("\n")).filter((l) => !/^\s*#/.test(l)).join("\n");

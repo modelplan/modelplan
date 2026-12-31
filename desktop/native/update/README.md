@@ -54,7 +54,7 @@ of the feeds it writes; the GitHub releases keep every build.
    owner approval again) is the publishing step: it refuses an unfinished milestone, takes exactly the proven file, signs it
    with `SPARKLE_ED25519_PRIVATE_KEY`, adds it to the feed and leaves a draft GitHub release with the zip,
    the feed file(s) (`appcast-beta.xml`, and `appcast.xml` for stable), `SHA256SUMS` and the build receipt.
-3. Publish the reviewed draft by hand, as below.
+3. Publish the reviewed GitHub prerelease, rehearse the update and approve the publisher as below.
 4. The workflow runs only from main; tags never reach its jobs (a tag would choose the workflow code that checks it).
 
 ### Private signed candidate (#4337)
@@ -130,40 +130,30 @@ owner test machine reinstalls the previous owner test draft.
 The gear on the cockpit shows a small blue lamp while a found update waits (D532 option B); pressing it opens
 Settings > About, where "Check for updates" shows Sparkle's window. A scheduled find never opens a window by itself.
 
-## Publishing a reviewed draft (manual for now, CR-1796701374)
+## Publishing an approved update
 
 The release run stops at a draft GitHub release with `ModelPlan-<version>-<build>-arm64.zip`, the feed file(s)
 (`appcast-beta.xml`; for stable also `appcast.xml`), `SHA256SUMS` and `build-receipt.json`. The same files except the
 archive are the run's `modelplan-macos-update-signed` artifact (kept 90 days); its `SHA256SUMS` names the archive's digest
-(#4337). CI uploads nothing to the update host. The owner does
-it by hand, in this order:
+(#4337). Use the finished run's summary and artifact for review. Check the receipt for Developer ID signing,
+notarization, stapling, version, build and channel. Publish the reviewed draft as a GitHub prerelease.
 
-1. Review the run you approved (its summary lists the files and digests). The approval is that run: anyone with write
-   access can replace the draft's files, its `SHA256SUMS` and its release body together, but nobody can replace a
-   finished run's artifact (R1393-5). Never take digests from the release body.
-2. Download the draft files into an empty folder. In `build-receipt.json` check `notarized: true`, `stapled: true`,
-   `signing: Developer ID Application`, `bundleIdentifier: ai.modelplan.app`, the version and build, and `cockpitEntry`
-   with `updateChannel` (`open` only on `beta`, D770). Optional: unzip,
-   then `spctl -a -vv ModelPlan.app` must print `source=Notarized Developer ID`.
-3. Right before uploading, from a main checkout with `gh` signed in:
-   `python3 desktop/native/tools/distribution/update_publish.py check-upload --draft <folder> --run-id <run id>`.
-   It checks that the run is a successful manual `main` run of `macos-release.yml`, downloads that run's artifact and
-   refuses, before anything is written, when a draft file differs from it, when the channel's highest published build
-   is equal to or higher than this draft (R1393-8), when a beta draft carries
-   `appcast.xml`, when a stable draft (`appcast.xml`) carries an archive whose Info.plist does not keep the cockpit
-   entry closed (D770), or when a live feed cannot be read. It reads the live feeds past the CDN cache. Add
-   `--first-publication appcast.xml` (or `appcast-beta.xml`) only for a feed that has never been published. It prints
-   the files to upload, in order; upload exactly those and nothing else. A stable release leaves `appcast-beta.xml`
-   out of the list if its build is equal to or lower than the highest build published on beta.
-4. Make sure `macos/<zip name>` does not exist yet in the `modelplan-updates` bucket (archives are never replaced),
-   then upload the zip first (`Content-Type: application/zip`; the host's rule serves it immutable for a year).
-5. `curl -fsS https://updates.modelplan.ai/macos/<zip name> | shasum -a 256` must print the zip's digest from the run.
-6. Only then upload the listed feed file(s) under `macos/` (`Content-Type: application/xml`; cached 5 minutes).
-7. After up to 5 minutes, `curl -fsS https://updates.modelplan.ai/macos/<feed file> | shasum -a 256` must print each
-   feed's digest from the run.
-8. Publish the GitHub draft release (the archive of every build and the "install previous" mirror).
+1. Rehearse the update from the last public version using the public archive. Only after a pass, record
+   `pass:<release run ID>:<archive SHA-256>` in the `macos-update` environment variable `MACOS_UPDATE_REHEARSAL`.
+   Use the digest of the tested file. Clear the record on failure.
+2. Dispatch `macos-update-publish.yml` on `main` with the finished release run ID, display version and mode.
+   Check the run and version before approving the `macos-update` deployment. Restrict this environment to
+   `main` with a required owner review. Set `R2_UPDATES_ACCOUNT_ID` there and keep
+   `R2_UPDATES_ACCESS_KEY_ID` and `R2_UPDATES_SECRET_ACCESS_KEY` as environment secrets for `modelplan-updates`.
+3. For the two upload rehearsals use `rehearsal` and `rehearsal-fault`. Each uses its own
+   `rehearsal/<publisher run ID>/` prefix. The fault must stop after reading the archive and before any feed write.
+   Use `publish` for the approved live update.
 
-9. Run `python3 desktop/native/tools/distribution/update_publish.py publication`: every step of this build must be `done`.
+The job runs `check-upload` against the public prerelease and the successful release run's artifact. It checks
+the live build numbers past the cache and keeps a newer beta offer when publishing stable. It creates the archive
+only if absent and compares its public SHA-256 with the run before writing any feed. It reads each feed back past
+the cache. A retry reuses an identical archive and skips exact live feeds. A different archive or a different
+equal or higher build on the target channel stops publication. The live job finishes with `publication`.
 
 ### Publication record and check (#2755)
 
@@ -203,8 +193,7 @@ done.
 - When the artifact expires (90 days; 30 for runs before this check existed) or is deleted, the digests are gone, and
   the record is replaced by a note that the build can no longer be checked. The successful `feed` job still says that
   the run made a signed build, even when the artifact is no longer listed.
-- The check has a read-only token (`contents: read`, `actions: read`). It uploads and publishes nothing; steps 1 to 8 stay
-  manual and authorized by the owner.
+- The check has a read-only token (`contents: read`, `actions: read`). The owner approves the separate publisher.
 
 ## Rolling back
 

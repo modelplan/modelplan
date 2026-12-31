@@ -249,12 +249,31 @@ class UpdateWorkflowShapeTests(unittest.TestCase):
         self.assertNotIn('gh release create "macos-v$VERSION" ', self.feed)
 
     def test_draft_only_one_release_per_feed_and_no_upload(self):
-        """CR-1796701374: the feed job writes a one-release appcast and a draft; CI uploads nothing."""
+        """The signing workflow stops at the draft. Only the separate publisher can upload."""
         self.assertIn('--draft', self.feed)
         for gone in ('previous-appcast', '--previous', '--bootstrap', 'update_publish.py upload', 'R2_UPDATES', '\n  publish:'):
             self.assertNotIn(gone, self.text)
         for publisher in ('wrangler', 'aws s3', 'rclone', 'git push'):
             self.assertNotIn(publisher, self.text)
+
+    def test_4505_only_the_approved_upload_step_receives_storage_keys(self):
+        root = Path(__file__).resolve().parents[4]
+        workflow = (root / '.github/workflows/macos-update-publish.yml').read_text()
+        self.assertIn('environment: macos-update', workflow)
+        self.assertIn('permissions:\n  contents: read\n  actions: read\n', workflow)
+        self.assertNotIn('write', workflow)
+        self.assertNotIn('upload-artifact', workflow)
+        self.assertIn("github.ref == 'refs/heads/main'", workflow)
+        self.assertIn("github.repository == 'modelplan/modelplan'", workflow)
+        self.assertIn("github.event_name == 'workflow_dispatch'", workflow)
+        before, upload = workflow.split('      - name: Upload and verify the archive before the feeds')
+        upload, after = upload.split('      - name: Check publication')
+        self.assertIn('update_publish.py check-upload', before)
+        self.assertIn('update_publish.py upload', upload)
+        self.assertIn('update_publish.py publication', after)
+        self.assertNotIn('secrets.', before + after)
+        self.assertNotIn('GH_TOKEN', upload)
+        self.assertEqual(upload.count('secrets.R2_UPDATES_'), 2)
 
 if __name__ == '__main__':
     unittest.main()
