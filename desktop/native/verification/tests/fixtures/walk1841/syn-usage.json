@@ -1,1 +1,1445 @@
-{"windows":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"frame":[1400,66,64,18],"role":"AXStaticText","value":"ModelPlan"}],"frame":[1400,59,63,17],"role":"AXGroup"}],"frame":[1400,59,120,24],"label":"ModelPlan","role":"AXGroup"},{"children":[{"frame":[1528,55,81,24],"label":"Today","role":"AXCheckBox","subrole":"AXToggle","title":"Today","value":"0"},{"frame":[1609,55,82,24],"label":"7 days","role":"AXCheckBox","subrole":"AXToggle","title":"7 days","value":"1"},{"frame":[1690,55,82,24],"label":"30 days","role":"AXCheckBox","subrole":"AXToggle","title":"30 days","value":"0"}],"frame":[1528,55,244,24],"role":"AXGroup","subrole":"AXApplicationGroup"},{"frame":[1824,55,76,24],"role":"AXButton","title":"Close"},{"frame":[1360,87,76,40],"role":"AXCheckBox","subrole":"AXToggle","title":"All","value":"1"},{"frame":[1360,135,76,40],"label":"1 · Codex","role":"AXCheckBox","subrole":"AXToggle","title":"1 · Codex","value":"0"},{"frame":[1360,183,76,40],"label":"2 · Unknown plan","role":"AXCheckBox","subrole":"AXToggle","title":"2 · Unknown plan","value":"0"},{"frame":[1360,231,76,40],"label":"3 · Unknown plan","role":"AXCheckBox","subrole":"AXToggle","title":"3 · Unknown plan","value":"0"},{"frame":[1360,279,76,40],"label":"4 · Unknown plan","role":"AXCheckBox","subrole":"AXToggle","title":"4 · Unknown plan","value":"0"},{"frame":[1360,327,76,40],"role":"AXButton","title":"Next"},{"frame":[1360,407,76,40],"help":"4 unread","label":"Alerts · 4 unread","role":"AXCheckBox","subrole":"AXToggle","title":"Alerts · 4 unread","value":"0"},{"children":[{"children":[{"children":[{"frame":[1478,136,44,18],"role":"AXStaticText","value":"Codex"},{"frame":[1478,160,22,14],"role":"AXStaticText","value":"Plus"}],"frame":[1478,135,88,39],"role":"AXCell"},{"frame":[1340,35,0,0],"role":"AXCell"},{"children":[{"frame":[1695,140,52,14],"role":"AXStaticText","value":"No record"}],"frame":[1695,135,108,19],"role":"AXCell"},{"frame":[1340,35,0,0],"role":"AXCell"}],"frame":[1478,131,413,48],"role":"AXRow"},{"children":[{"children":[{"frame":[1478,184,97,18],"role":"AXStaticText","value":"Unknown plan"},{"frame":[1478,208,73,14],"role":"AXStaticText","value":"Unknown plan"}],"frame":[1478,183,96,39],"role":"AXCell"},{"frame":[1340,35,0,0],"role":"AXCell"},{"children":[{"frame":[1695,188,52,14],"role":"AXStaticText","value":"No record"}],"frame":[1695,183,108,19],"role":"AXCell"},{"frame":[1340,35,0,0],"role":"AXCell"}],"frame":[1478,179,413,48],"role":"AXRow"},{"children":[{"children":[{"frame":[1478,232,97,18],"role":"AXStaticText","value":"Unknown plan"},{"frame":[1478,256,73,14],"role":"AXStaticText","value":"Unknown plan"}],"frame":[1478,231,96,39],"role":"AXCell"},{"frame":[1340,35,0,0],"role":"AXCell"},{"children":[{"frame":[1695,236,52,14],"role":"AXStaticText","value":"No record"}],"frame":[1695,231,108,19],"role":"AXCell"},{"frame":[1340,35,0,0],"role":"AXCell"}],"frame":[1478,227,413,48],"role":"AXRow"},{"children":[{"children":[{"frame":[1478,280,97,18],"role":"AXStaticText","value":"Unknown plan"},{"frame":[1478,304,73,14],"role":"AXStaticText","value":"Unknown plan"}],"frame":[1478,279,96,39],"role":"AXCell"},{"frame":[1340,35,0,0],"role":"AXCell"},{"children":[{"frame":[1695,284,52,14],"role":"AXStaticText","value":"No record"}],"frame":[1695,279,108,19],"role":"AXCell"},{"frame":[1340,35,0,0],"role":"AXCell"}],"frame":[1478,275,413,48],"role":"AXRow"},{"children":[{"children":[{"frame":[1478,136,44,18],"role":"AXStaticText","value":"Codex"},{"frame":[1478,160,22,14],"role":"AXStaticText","value":"Plus"}],"frame":[1478,135,88,39],"role":"AXCell"},{"children":[{"frame":[1478,184,97,18],"role":"AXStaticText","value":"Unknown plan"},{"frame":[1478,208,73,14],"role":"AXStaticText","value":"Unknown plan"}],"frame":[1478,183,96,39],"role":"AXCell"},{"children":[{"frame":[1478,232,97,18],"role":"AXStaticText","value":"Unknown plan"},{"frame":[1478,256,73,14],"role":"AXStaticText","value":"Unknown plan"}],"frame":[1478,231,96,39],"role":"AXCell"},{"children":[{"frame":[1478,280,97,18],"role":"AXStaticText","value":"Unknown plan"},{"frame":[1478,304,73,14],"role":"AXStaticText","value":"Unknown plan"}],"frame":[1478,279,96,39],"role":"AXCell"}],"frame":[1478,135,96,183],"role":"AXColumn"},{"children":[{"frame":[1340,35,0,0],"role":"AXCell"},{"frame":[1340,35,0,0],"role":"AXCell"},{"frame":[1340,35,0,0],"role":"AXCell"},{"frame":[1340,35,0,0],"role":"AXCell"}],"frame":[1340,35,0,0],"role":"AXColumn"},{"children":[{"children":[{"frame":[1695,140,52,14],"role":"AXStaticText","value":"No record"}],"frame":[1695,135,108,19],"role":"AXCell"},{"children":[{"frame":[1695,188,52,14],"role":"AXStaticText","value":"No record"}],"frame":[1695,183,108,19],"role":"AXCell"},{"children":[{"frame":[1695,236,52,14],"role":"AXStaticText","value":"No record"}],"frame":[1695,231,108,19],"role":"AXCell"},{"children":[{"frame":[1695,284,52,14],"role":"AXStaticText","value":"No record"}],"frame":[1695,279,108,19],"role":"AXCell"}],"frame":[1695,135,108,163],"role":"AXColumn"},{"children":[{"frame":[1340,35,0,0],"role":"AXCell"},{"frame":[1340,35,0,0],"role":"AXCell"},{"frame":[1340,35,0,0],"role":"AXCell"},{"frame":[1340,35,0,0],"role":"AXCell"}],"frame":[1340,35,0,0],"role":"AXColumn"},{"frame":[1340,35,0,0],"role":"AXGroup","subrole":"AXEmptyGroup"}],"frame":[1448,91,448,232],"label":"Usage · All 5","role":"AXTable"},{"children":[{"frame":[1478,331,88,18],"role":"AXStaticText","value":"7 days · daily"},{"frame":[1826,332,65,15],"role":"AXStaticText","value":"All 5 · tokens"}],"frame":[1478,331,413,18],"role":"AXHeading","title":"7 days · daily All 5 · tokens","value":"2"},{"children":[{"frame":[1478,357,99,14],"role":"AXStaticText","value":"No recorded usage"}],"frame":[1478,357,413,14],"role":"AXGroup"},{"frame":[1360,455,76,40],"role":"AXCheckBox","subrole":"AXToggle","title":"Quota","value":"0"},{"frame":[1444,455,76,40],"role":"AXCheckBox","subrole":"AXToggle","title":"Usage","value":"1"},{"frame":[1528,455,76,40],"role":"AXCheckBox","subrole":"AXToggle","title":"Where","value":"0"},{"frame":[1612,455,76,40],"role":"AXCheckBox","subrole":"AXToggle","title":"Models","value":"0"},{"frame":[1360,503,76,40],"role":"AXCheckBox","subrole":"AXToggle","value":"0"},{"frame":[1444,503,76,40],"role":"AXCheckBox","subrole":"AXToggle","value":"0"},{"frame":[1528,503,76,40],"role":"AXCheckBox","subrole":"AXToggle","value":"0"},{"frame":[1612,503,76,40],"help":"More models","role":"AXCheckBox","subrole":"AXToggle","title":"More","value":"0"},{"frame":[1696,455,76,88],"label":"Model","role":"AXGroup","subrole":"AXEmptyGroup","title":"Model"},{"frame":[1800,467,80,80],"label":"Effort preview","role":"AXButton","title":"Effort preview"},{"frame":[1784,514,33,31],"label":"L","role":"AXCheckBox","subrole":"AXToggle","title":"L","value":"0"},{"frame":[1784,468,33,31],"label":"M","role":"AXCheckBox","subrole":"AXToggle","title":"M","value":"0"},{"frame":[1824,445,32,31],"label":"H","role":"AXCheckBox","subrole":"AXToggle","title":"H","value":"0"},{"frame":[1863,468,33,31],"label":"XH","role":"AXCheckBox","subrole":"AXToggle","title":"XH","value":"0"},{"frame":[1863,514,33,31],"label":"MAX","role":"AXCheckBox","subrole":"AXToggle","title":"MAX","value":"0"}],"frame":[1340,35,580,528],"hasSelection":false,"label":"ModelPlan Cockpit","role":"AXWebArea"}],"frame":[1340,35,580,528],"role":"AXScrollArea"}],"frame":[1340,35,580,528],"role":"AXGroup"}],"frame":[1340,35,580,528],"role":"AXGroup"}],"frame":[1340,35,580,528],"role":"AXWindow","subrole":"AXUnknown","title":"ModelPlan"}]}
+{
+ "extras": {
+  "children": [
+   {
+    "children": [
+     {
+      "children": [
+       {
+        "frame": [
+         0,
+         1080,
+         0,
+         0
+        ],
+        "id": "status.openDeck",
+        "role": "AXMenuItem",
+        "title": "Open Deck"
+       },
+       {
+        "frame": [
+         0,
+         1080,
+         0,
+         0
+        ],
+        "id": "status.openGlance",
+        "role": "AXMenuItem",
+        "title": "Open Glance"
+       },
+       {
+        "frame": [
+         0,
+         1080,
+         0,
+         0
+        ],
+        "id": "status.showQuotaWidget",
+        "role": "AXMenuItem",
+        "title": "Show Quota Bar"
+       },
+       {
+        "frame": [
+         0,
+         1080,
+         0,
+         0
+        ],
+        "role": "AXMenuItem"
+       },
+       {
+        "frame": [
+         0,
+         1080,
+         0,
+         0
+        ],
+        "id": "selectedPresentation:",
+        "role": "AXMenuItem",
+        "title": "Settings\u2026"
+       },
+       {
+        "frame": [
+         0,
+         1080,
+         0,
+         0
+        ],
+        "id": "selectedPresentation:",
+        "role": "AXMenuItem",
+        "title": "About ModelPlan"
+       },
+       {
+        "frame": [
+         0,
+         1080,
+         0,
+         0
+        ],
+        "id": "status.help",
+        "role": "AXMenuItem",
+        "title": "Help\u2026"
+       },
+       {
+        "frame": [
+         0,
+         1080,
+         0,
+         0
+        ],
+        "id": "status.sendFeedback",
+        "role": "AXMenuItem",
+        "title": "Send Feedback\u2026"
+       },
+       {
+        "frame": [
+         0,
+         1080,
+         0,
+         0
+        ],
+        "role": "AXMenuItem"
+       },
+       {
+        "frame": [
+         0,
+         1080,
+         0,
+         0
+        ],
+        "id": "terminate:",
+        "role": "AXMenuItem",
+        "title": "Quit ModelPlan"
+       }
+      ],
+      "frame": [
+       0,
+       1080,
+       0,
+       0
+      ],
+      "role": "AXMenu"
+     }
+    ],
+    "frame": [
+     1664,
+     0,
+     22,
+     24
+    ],
+    "help": "ModelPlan",
+    "role": "AXMenuBarItem",
+    "subrole": "AXMenuExtra"
+   }
+  ],
+  "frame": [
+   1664,
+   0,
+   22,
+   24
+  ],
+  "role": "AXMenuBar"
+ },
+ "windows": [
+  {
+   "children": [
+    {
+     "frame": [
+      0,
+      542,
+      56,
+      56
+     ],
+     "id": "dock.subscription.aaaaaaaaaaaaaaaa",
+     "label": "Codex, weekly quota 41% left, resets in 2d 18h",
+     "role": "AXButton"
+    },
+    {
+     "frame": [
+      0,
+      600,
+      56,
+      56
+     ],
+     "id": "dock.subscription.declared:synthetic-critical#manual",
+     "label": "Unknown plan, 5-hour quota 12% left, resets in 38m",
+     "role": "AXButton"
+    },
+    {
+     "frame": [
+      0,
+      658,
+      56,
+      56
+     ],
+     "id": "dock.subscription.declared:synthetic-empty#manual",
+     "label": "Unknown plan \u00b7 2, 5-hour quota used up, back in 23m",
+     "role": "AXButton"
+    },
+    {
+     "frame": [
+      0,
+      716,
+      56,
+      56
+     ],
+     "id": "dock.subscription.declared:synthetic-mid#manual",
+     "label": "Unknown plan \u00b7 3, 5-hour quota 50% left, resets in 1h 33m",
+     "role": "AXButton"
+    },
+    {
+     "frame": [
+      0,
+      780,
+      56,
+      56
+     ],
+     "id": "dock.subscription.declared:synthetic-ok#manual",
+     "label": "Unknown plan \u00b7 4, 5-hour quota 80% left, resets in 1h 58m",
+     "role": "AXButton"
+    },
+    {
+     "frame": [
+      8,
+      836,
+      40,
+      8
+     ],
+     "help": "Drag to move the Quota Bar. Press Tab to focus the grip. You can also change Position in Settings with the keyboard.",
+     "id": "dock.grip.0",
+     "label": "Move Quota Bar",
+     "role": "AXGroup"
+    },
+    {
+     "frame": [
+      3,
+      519,
+      50,
+      20
+     ],
+     "id": "dock.ignition",
+     "label": "Close Deck",
+     "role": "AXButton"
+    }
+   ],
+   "frame": [
+    0,
+    516,
+    56,
+    328
+   ],
+   "role": "AXWindow",
+   "subrole": "AXSystemDialog"
+  },
+  {
+   "children": [
+    {
+     "frame": [
+      1359,
+      46,
+      34,
+      34
+     ],
+     "role": "AXImage"
+    },
+    {
+     "children": [
+      {
+       "children": [
+        {
+         "children": [
+          {
+           "children": [
+            {
+             "children": [
+              {
+               "children": [
+                {
+                 "children": [
+                  {
+                   "children": [
+                    {
+                     "children": [
+                      {
+                       "frame": [
+                        1478,
+                        133,
+                        44,
+                        18
+                       ],
+                       "role": "AXStaticText",
+                       "value": "Codex"
+                      }
+                     ],
+                     "frame": [
+                      1376,
+                      82,
+                      152,
+                      70
+                     ],
+                     "label": "Codex \u00b7 Usage",
+                     "role": "AXLink",
+                     "title": "Codex \u00b7 Usage"
+                    },
+                    {
+                     "frame": [
+                      1478,
+                      158,
+                      22,
+                      14
+                     ],
+                     "role": "AXStaticText",
+                     "value": "Plus"
+                    }
+                   ],
+                   "frame": [
+                    1376,
+                    82,
+                    222,
+                    90
+                   ],
+                   "role": "AXCell"
+                  },
+                  {
+                   "frame": [
+                    1442,
+                    81,
+                    0,
+                    0
+                   ],
+                   "role": "AXCell"
+                  },
+                  {
+                   "children": [
+                    {
+                     "frame": [
+                      1694,
+                      136,
+                      52,
+                      14
+                     ],
+                     "role": "AXStaticText",
+                     "value": "No record"
+                    }
+                   ],
+                   "frame": [
+                    1694,
+                    127,
+                    96,
+                    23
+                   ],
+                   "role": "AXCell"
+                  },
+                  {
+                   "frame": [
+                    1442,
+                    81,
+                    0,
+                    0
+                   ],
+                   "role": "AXCell"
+                  }
+                 ],
+                 "frame": [
+                  1376,
+                  77,
+                  514,
+                  98
+                 ],
+                 "role": "AXRow"
+                },
+                {
+                 "children": [
+                  {
+                   "children": [
+                    {
+                     "children": [
+                      {
+                       "frame": [
+                        1478,
+                        181,
+                        97,
+                        18
+                       ],
+                       "role": "AXStaticText",
+                       "value": "Unknown plan"
+                      }
+                     ],
+                     "frame": [
+                      1376,
+                      130,
+                      205,
+                      70
+                     ],
+                     "label": "Unknown plan \u00b7 Usage",
+                     "role": "AXLink",
+                     "title": "Unknown plan \u00b7 Usage"
+                    },
+                    {
+                     "frame": [
+                      1478,
+                      206,
+                      73,
+                      14
+                     ],
+                     "role": "AXStaticText",
+                     "value": "Unknown plan"
+                    }
+                   ],
+                   "frame": [
+                    1376,
+                    130,
+                    222,
+                    90
+                   ],
+                   "role": "AXCell"
+                  },
+                  {
+                   "frame": [
+                    1442,
+                    81,
+                    0,
+                    0
+                   ],
+                   "role": "AXCell"
+                  },
+                  {
+                   "children": [
+                    {
+                     "frame": [
+                      1694,
+                      184,
+                      68,
+                      14
+                     ],
+                     "role": "AXStaticText",
+                     "value": "Not provided"
+                    },
+                    {
+                     "frame": [
+                      1694,
+                      206,
+                      68,
+                      14
+                     ],
+                     "role": "AXStaticText",
+                     "value": "Not reported"
+                    }
+                   ],
+                   "frame": [
+                    1694,
+                    175,
+                    96,
+                    45
+                   ],
+                   "role": "AXCell"
+                  },
+                  {
+                   "frame": [
+                    1442,
+                    81,
+                    0,
+                    0
+                   ],
+                   "role": "AXCell"
+                  }
+                 ],
+                 "frame": [
+                  1376,
+                  125,
+                  514,
+                  98
+                 ],
+                 "role": "AXRow"
+                },
+                {
+                 "children": [
+                  {
+                   "children": [
+                    {
+                     "children": [
+                      {
+                       "frame": [
+                        1478,
+                        229,
+                        97,
+                        18
+                       ],
+                       "role": "AXStaticText",
+                       "value": "Unknown plan"
+                      }
+                     ],
+                     "frame": [
+                      1376,
+                      178,
+                      205,
+                      70
+                     ],
+                     "label": "Unknown plan \u00b7 Usage",
+                     "role": "AXLink",
+                     "title": "Unknown plan \u00b7 Usage"
+                    },
+                    {
+                     "frame": [
+                      1478,
+                      254,
+                      73,
+                      14
+                     ],
+                     "role": "AXStaticText",
+                     "value": "Unknown plan"
+                    }
+                   ],
+                   "frame": [
+                    1376,
+                    178,
+                    222,
+                    90
+                   ],
+                   "role": "AXCell"
+                  },
+                  {
+                   "frame": [
+                    1442,
+                    81,
+                    0,
+                    0
+                   ],
+                   "role": "AXCell"
+                  },
+                  {
+                   "children": [
+                    {
+                     "frame": [
+                      1694,
+                      232,
+                      68,
+                      14
+                     ],
+                     "role": "AXStaticText",
+                     "value": "Not provided"
+                    },
+                    {
+                     "frame": [
+                      1694,
+                      254,
+                      68,
+                      14
+                     ],
+                     "role": "AXStaticText",
+                     "value": "Not reported"
+                    }
+                   ],
+                   "frame": [
+                    1694,
+                    223,
+                    96,
+                    45
+                   ],
+                   "role": "AXCell"
+                  },
+                  {
+                   "frame": [
+                    1442,
+                    81,
+                    0,
+                    0
+                   ],
+                   "role": "AXCell"
+                  }
+                 ],
+                 "frame": [
+                  1376,
+                  173,
+                  514,
+                  98
+                 ],
+                 "role": "AXRow"
+                },
+                {
+                 "children": [
+                  {
+                   "children": [
+                    {
+                     "children": [
+                      {
+                       "frame": [
+                        1478,
+                        277,
+                        97,
+                        18
+                       ],
+                       "role": "AXStaticText",
+                       "value": "Unknown plan"
+                      }
+                     ],
+                     "frame": [
+                      1376,
+                      226,
+                      205,
+                      70
+                     ],
+                     "label": "Unknown plan \u00b7 Usage",
+                     "role": "AXLink",
+                     "title": "Unknown plan \u00b7 Usage"
+                    },
+                    {
+                     "frame": [
+                      1478,
+                      302,
+                      73,
+                      14
+                     ],
+                     "role": "AXStaticText",
+                     "value": "Unknown plan"
+                    }
+                   ],
+                   "frame": [
+                    1376,
+                    226,
+                    222,
+                    90
+                   ],
+                   "role": "AXCell"
+                  },
+                  {
+                   "frame": [
+                    1442,
+                    81,
+                    0,
+                    0
+                   ],
+                   "role": "AXCell"
+                  },
+                  {
+                   "children": [
+                    {
+                     "frame": [
+                      1694,
+                      280,
+                      68,
+                      14
+                     ],
+                     "role": "AXStaticText",
+                     "value": "Not provided"
+                    },
+                    {
+                     "frame": [
+                      1694,
+                      302,
+                      68,
+                      14
+                     ],
+                     "role": "AXStaticText",
+                     "value": "Not reported"
+                    }
+                   ],
+                   "frame": [
+                    1694,
+                    271,
+                    96,
+                    45
+                   ],
+                   "role": "AXCell"
+                  },
+                  {
+                   "frame": [
+                    1442,
+                    81,
+                    0,
+                    0
+                   ],
+                   "role": "AXCell"
+                  }
+                 ],
+                 "frame": [
+                  1376,
+                  221,
+                  514,
+                  98
+                 ],
+                 "role": "AXRow"
+                },
+                {
+                 "children": [
+                  {
+                   "children": [
+                    {
+                     "children": [
+                      {
+                       "frame": [
+                        1478,
+                        133,
+                        44,
+                        18
+                       ],
+                       "role": "AXStaticText",
+                       "value": "Codex"
+                      }
+                     ],
+                     "frame": [
+                      1376,
+                      82,
+                      152,
+                      70
+                     ],
+                     "label": "Codex \u00b7 Usage",
+                     "role": "AXLink",
+                     "title": "Codex \u00b7 Usage"
+                    },
+                    {
+                     "frame": [
+                      1478,
+                      158,
+                      22,
+                      14
+                     ],
+                     "role": "AXStaticText",
+                     "value": "Plus"
+                    }
+                   ],
+                   "frame": [
+                    1376,
+                    82,
+                    222,
+                    90
+                   ],
+                   "role": "AXCell"
+                  },
+                  {
+                   "children": [
+                    {
+                     "children": [
+                      {
+                       "frame": [
+                        1478,
+                        181,
+                        97,
+                        18
+                       ],
+                       "role": "AXStaticText",
+                       "value": "Unknown plan"
+                      }
+                     ],
+                     "frame": [
+                      1376,
+                      130,
+                      205,
+                      70
+                     ],
+                     "label": "Unknown plan \u00b7 Usage",
+                     "role": "AXLink",
+                     "title": "Unknown plan \u00b7 Usage"
+                    },
+                    {
+                     "frame": [
+                      1478,
+                      206,
+                      73,
+                      14
+                     ],
+                     "role": "AXStaticText",
+                     "value": "Unknown plan"
+                    }
+                   ],
+                   "frame": [
+                    1376,
+                    130,
+                    222,
+                    90
+                   ],
+                   "role": "AXCell"
+                  },
+                  {
+                   "children": [
+                    {
+                     "children": [
+                      {
+                       "frame": [
+                        1478,
+                        229,
+                        97,
+                        18
+                       ],
+                       "role": "AXStaticText",
+                       "value": "Unknown plan"
+                      }
+                     ],
+                     "frame": [
+                      1376,
+                      178,
+                      205,
+                      70
+                     ],
+                     "label": "Unknown plan \u00b7 Usage",
+                     "role": "AXLink",
+                     "title": "Unknown plan \u00b7 Usage"
+                    },
+                    {
+                     "frame": [
+                      1478,
+                      254,
+                      73,
+                      14
+                     ],
+                     "role": "AXStaticText",
+                     "value": "Unknown plan"
+                    }
+                   ],
+                   "frame": [
+                    1376,
+                    178,
+                    222,
+                    90
+                   ],
+                   "role": "AXCell"
+                  },
+                  {
+                   "children": [
+                    {
+                     "children": [
+                      {
+                       "frame": [
+                        1478,
+                        277,
+                        97,
+                        18
+                       ],
+                       "role": "AXStaticText",
+                       "value": "Unknown plan"
+                      }
+                     ],
+                     "frame": [
+                      1376,
+                      226,
+                      205,
+                      70
+                     ],
+                     "label": "Unknown plan \u00b7 Usage",
+                     "role": "AXLink",
+                     "title": "Unknown plan \u00b7 Usage"
+                    },
+                    {
+                     "frame": [
+                      1478,
+                      302,
+                      73,
+                      14
+                     ],
+                     "role": "AXStaticText",
+                     "value": "Unknown plan"
+                    }
+                   ],
+                   "frame": [
+                    1376,
+                    226,
+                    222,
+                    90
+                   ],
+                   "role": "AXCell"
+                  }
+                 ],
+                 "frame": [
+                  1376,
+                  82,
+                  222,
+                  234
+                 ],
+                 "role": "AXColumn"
+                },
+                {
+                 "children": [
+                  {
+                   "frame": [
+                    1442,
+                    81,
+                    0,
+                    0
+                   ],
+                   "role": "AXCell"
+                  },
+                  {
+                   "frame": [
+                    1442,
+                    81,
+                    0,
+                    0
+                   ],
+                   "role": "AXCell"
+                  },
+                  {
+                   "frame": [
+                    1442,
+                    81,
+                    0,
+                    0
+                   ],
+                   "role": "AXCell"
+                  },
+                  {
+                   "frame": [
+                    1442,
+                    81,
+                    0,
+                    0
+                   ],
+                   "role": "AXCell"
+                  }
+                 ],
+                 "frame": [
+                  1442,
+                  81,
+                  0,
+                  0
+                 ],
+                 "role": "AXColumn"
+                },
+                {
+                 "children": [
+                  {
+                   "children": [
+                    {
+                     "frame": [
+                      1694,
+                      136,
+                      52,
+                      14
+                     ],
+                     "role": "AXStaticText",
+                     "value": "No record"
+                    }
+                   ],
+                   "frame": [
+                    1694,
+                    127,
+                    96,
+                    23
+                   ],
+                   "role": "AXCell"
+                  },
+                  {
+                   "children": [
+                    {
+                     "frame": [
+                      1694,
+                      184,
+                      68,
+                      14
+                     ],
+                     "role": "AXStaticText",
+                     "value": "Not provided"
+                    },
+                    {
+                     "frame": [
+                      1694,
+                      206,
+                      68,
+                      14
+                     ],
+                     "role": "AXStaticText",
+                     "value": "Not reported"
+                    }
+                   ],
+                   "frame": [
+                    1694,
+                    175,
+                    96,
+                    45
+                   ],
+                   "role": "AXCell"
+                  },
+                  {
+                   "children": [
+                    {
+                     "frame": [
+                      1694,
+                      232,
+                      68,
+                      14
+                     ],
+                     "role": "AXStaticText",
+                     "value": "Not provided"
+                    },
+                    {
+                     "frame": [
+                      1694,
+                      254,
+                      68,
+                      14
+                     ],
+                     "role": "AXStaticText",
+                     "value": "Not reported"
+                    }
+                   ],
+                   "frame": [
+                    1694,
+                    223,
+                    96,
+                    45
+                   ],
+                   "role": "AXCell"
+                  },
+                  {
+                   "children": [
+                    {
+                     "frame": [
+                      1694,
+                      280,
+                      68,
+                      14
+                     ],
+                     "role": "AXStaticText",
+                     "value": "Not provided"
+                    },
+                    {
+                     "frame": [
+                      1694,
+                      302,
+                      68,
+                      14
+                     ],
+                     "role": "AXStaticText",
+                     "value": "Not reported"
+                    }
+                   ],
+                   "frame": [
+                    1694,
+                    271,
+                    96,
+                    45
+                   ],
+                   "role": "AXCell"
+                  }
+                 ],
+                 "frame": [
+                  1694,
+                  127,
+                  96,
+                  189
+                 ],
+                 "role": "AXColumn"
+                },
+                {
+                 "children": [
+                  {
+                   "frame": [
+                    1442,
+                    81,
+                    0,
+                    0
+                   ],
+                   "role": "AXCell"
+                  },
+                  {
+                   "frame": [
+                    1442,
+                    81,
+                    0,
+                    0
+                   ],
+                   "role": "AXCell"
+                  },
+                  {
+                   "frame": [
+                    1442,
+                    81,
+                    0,
+                    0
+                   ],
+                   "role": "AXCell"
+                  },
+                  {
+                   "frame": [
+                    1442,
+                    81,
+                    0,
+                    0
+                   ],
+                   "role": "AXCell"
+                  }
+                 ],
+                 "frame": [
+                  1442,
+                  81,
+                  0,
+                  0
+                 ],
+                 "role": "AXColumn"
+                },
+                {
+                 "frame": [
+                  1442,
+                  81,
+                  0,
+                  0
+                 ],
+                 "role": "AXGroup",
+                 "subrole": "AXEmptyGroup"
+                }
+               ],
+               "frame": [
+                1448,
+                87,
+                448,
+                236
+               ],
+               "label": "Usage \u00b7 All 5",
+               "role": "AXTable"
+              },
+              {
+               "children": [
+                {
+                 "frame": [
+                  1478,
+                  326,
+                  44,
+                  18
+                 ],
+                 "role": "AXStaticText",
+                 "value": "7 days"
+                },
+                {
+                 "frame": [
+                  1867,
+                  329,
+                  23,
+                  14
+                 ],
+                 "role": "AXStaticText",
+                 "value": "All 5"
+                }
+               ],
+               "frame": [
+                1478,
+                276,
+                412,
+                70
+               ],
+               "role": "AXHeading",
+               "title": "7 days All 5",
+               "value": "2"
+              },
+              {
+               "children": [
+                {
+                 "frame": [
+                  1478,
+                  350,
+                  99,
+                  14
+                 ],
+                 "role": "AXStaticText",
+                 "value": "No recorded usage"
+                }
+               ],
+               "frame": [
+                1478,
+                350,
+                413,
+                14
+               ],
+               "role": "AXGroup"
+              }
+             ],
+             "frame": [
+              1444,
+              83,
+              456,
+              360
+             ],
+             "role": "AXGroup"
+            },
+            {
+             "frame": [
+              1696,
+              451,
+              76,
+              88
+             ],
+             "label": "Model",
+             "role": "AXGroup",
+             "subrole": "AXEmptyGroup",
+             "title": "Model"
+            }
+           ],
+           "frame": [
+            1442,
+            81,
+            460,
+            460
+           ],
+           "hasSelection": false,
+           "label": "ModelPlan Cockpit",
+           "role": "AXWebArea"
+          }
+         ],
+         "frame": [
+          1442,
+          81,
+          460,
+          460
+         ],
+         "role": "AXScrollArea"
+        }
+       ],
+       "frame": [
+        1442,
+        81,
+        460,
+        460
+       ],
+       "role": "AXGroup"
+      }
+     ],
+     "frame": [
+      1442,
+      81,
+      460,
+      460
+     ],
+     "role": "AXGroup"
+    },
+    {
+     "frame": [
+      1824,
+      51,
+      76,
+      24
+     ],
+     "id": "key-close",
+     "label": "Close",
+     "role": "AXButton",
+     "value": "0"
+    },
+    {
+     "frame": [
+      1360,
+      83,
+      76,
+      40
+     ],
+     "id": "key-all",
+     "label": "All",
+     "role": "AXButton",
+     "value": "1"
+    },
+    {
+     "frame": [
+      1360,
+      131,
+      76,
+      40
+     ],
+     "id": "key-sub-1",
+     "label": "1 openai",
+     "role": "AXButton",
+     "value": "0"
+    },
+    {
+     "frame": [
+      1360,
+      179,
+      76,
+      40
+     ],
+     "id": "key-sub-2",
+     "label": "2 Un",
+     "role": "AXButton",
+     "value": "0"
+    },
+    {
+     "frame": [
+      1360,
+      227,
+      76,
+      40
+     ],
+     "id": "key-sub-3",
+     "label": "3 Un",
+     "role": "AXButton",
+     "value": "0"
+    },
+    {
+     "frame": [
+      1360,
+      275,
+      76,
+      40
+     ],
+     "id": "key-sub-4",
+     "label": "4 Un",
+     "role": "AXButton",
+     "value": "0"
+    },
+    {
+     "frame": [
+      1360,
+      323,
+      76,
+      40
+     ],
+     "id": "key-next",
+     "label": "Next",
+     "role": "AXButton",
+     "value": "0"
+    },
+    {
+     "frame": [
+      1360,
+      403,
+      76,
+      40
+     ],
+     "id": "key-alert",
+     "label": "Alerts",
+     "role": "AXButton",
+     "value": "0"
+    },
+    {
+     "frame": [
+      1360,
+      451,
+      76,
+      40
+     ],
+     "id": "key-page-quota",
+     "label": "Quota",
+     "role": "AXButton",
+     "value": "0"
+    },
+    {
+     "frame": [
+      1444,
+      451,
+      76,
+      40
+     ],
+     "id": "key-page-usage",
+     "label": "Usage",
+     "role": "AXButton",
+     "value": "1"
+    },
+    {
+     "frame": [
+      1528,
+      451,
+      76,
+      40
+     ],
+     "id": "key-page-where",
+     "label": "Where",
+     "role": "AXButton",
+     "value": "0"
+    },
+    {
+     "frame": [
+      1612,
+      451,
+      76,
+      40
+     ],
+     "id": "key-page-models",
+     "label": "Models",
+     "role": "AXButton",
+     "value": "0"
+    },
+    {
+     "frame": [
+      1360,
+      499,
+      76,
+      40
+     ],
+     "help": "No model in this slot yet",
+     "id": "key-model-1",
+     "label": "Models 1",
+     "role": "AXButton",
+     "value": "0"
+    },
+    {
+     "frame": [
+      1444,
+      499,
+      76,
+      40
+     ],
+     "help": "No model in this slot yet",
+     "id": "key-model-2",
+     "label": "Models 2",
+     "role": "AXButton",
+     "value": "0"
+    },
+    {
+     "frame": [
+      1528,
+      499,
+      76,
+      40
+     ],
+     "help": "No model in this slot yet",
+     "id": "key-model-3",
+     "label": "Models 3",
+     "role": "AXButton",
+     "value": "0"
+    },
+    {
+     "frame": [
+      1612,
+      499,
+      76,
+      40
+     ],
+     "help": "No more models",
+     "id": "key-model-more",
+     "label": "More models",
+     "role": "AXButton",
+     "value": "0"
+    },
+    {
+     "frame": [
+      1787.511754155159,
+      442.5,
+      120.55691313743591,
+      96.5
+     ],
+     "help": "No tiers to compare for this model",
+     "id": "knob",
+     "label": "Tier knob",
+     "role": "AXIncrementor",
+     "value": "Shown after you allow reading"
+    },
+    {
+     "frame": [
+      1528,
+      51,
+      244,
+      24
+     ],
+     "id": "range-lever",
+     "label": "Time range",
+     "role": "AXSlider",
+     "value": "7d"
+    }
+   ],
+   "frame": [
+    1340,
+    31,
+    580,
+    528
+   ],
+   "role": "AXWindow",
+   "subrole": "AXUnknown",
+   "title": "ModelPlan"
+  },
+  {
+   "frame": [
+    1293,
+    -16,
+    674,
+    622
+   ],
+   "role": "AXWindow",
+   "subrole": "AXSystemDialog"
+  }
+ ]
+}

@@ -1,0 +1,1 @@
+Glance now shows Chinese alert durations and weekday names consistently, keeps the same strip times in both languages, and makes announced resets and keyboard focus easier to see. An empty alert list leaves the lamp dark, and an empty conclusion has no divider (#3337).

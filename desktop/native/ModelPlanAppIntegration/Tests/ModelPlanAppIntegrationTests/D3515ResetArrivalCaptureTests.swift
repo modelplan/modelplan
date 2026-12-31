@@ -133,13 +133,13 @@ import ModelPlanWire
         }
     }
 
-    // MARK: - Rocket reset news (#3956)
+    // MARK: - Deck and calendar reset news (#3956)
 
     func testD3515ConfirmedResetNewsKeepsWaitingAccounts() throws {
         let noon = try XCTUnwrap(Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date()))
         let scene = D3494Scene(now: noon)
         for state in ["both-waiting", "two-same-plan"] {
-            let data = try rocketData(scene, state: state)
+            let data = try calendarScene(scene, state: state).data
             XCTAssertEqual(data.subscriptions.map(\.subscriptionRef), [Self.a, Self.b], state)
             let events = try XCTUnwrap(data.details?.resetEvents)
             XCTAssertEqual(events.count, 1, state)
@@ -189,21 +189,21 @@ import ModelPlanWire
                 for state in ["not-arrived", "arrived", "cannot-tell", "both-waiting", "two-same-plan",
                               "confirmed-yesterday", "two-accounts", "two-accounts-banked", "timed"] {
                     let scene = D3494Scene(now: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)))
-                    let data = try rocketData(scene, state: state)
-                    try await captureRocket(data, state: state, owner: owner, bundle: bundle,
-                                            out: out, suffix: "-\(finish.name)-\(locale).png")
+                    let input = try calendarScene(scene, state: state)
+                    try await captureCalendar(input.data, json: input.json, state: state, owner: owner, bundle: bundle,
+                                              out: out, suffix: "-\(finish.name)-\(locale).png")
                 }
             }
         }
     }
 
-    private func rocketData(_ scene: D3494Scene, state: String) throws -> WireCockpitData {
+    private func calendarScene(_ scene: D3494Scene, state: String) throws -> (data: WireCockpitData, json: Data) {
         let midnight = Calendar.current.startOfDay(for: scene.now)
         if state == "timed" {
             let start = max(-600, midnight.timeIntervalSince(scene.now))
             let event = scene.event(Self.reset, "announced", published: start, through: 600,
                 arrivals: [scene.arrived(Self.a, at: start), scene.answer(Self.b, "not_arrived")])
-            return try cockpit(scene, event)
+            return try cockpitReply(scene, event)
         }
         let offset = state == "confirmed-yesterday" ? midnight.timeIntervalSince(scene.now) - 1 :
             max(-120, midnight.timeIntervalSince(scene.now))
@@ -227,11 +227,11 @@ import ModelPlanWire
         event["confirmedAtBasis"] = "published"
         if differentPlans { event.removeValue(forKey: "planIds") }
         let single = answers.count == 1
-        return try cockpit(scene, event, without: single ? Self.b : nil, differentPlans: differentPlans)
+        return try cockpitReply(scene, event, without: single ? Self.b : nil, differentPlans: differentPlans)
     }
 
-    private func captureRocket(_ data: WireCockpitData, state: String, owner: CockpitConsoleOwner,
-                               bundle: VerifiedCockpitBundle, out: URL, suffix: String) async throws {
+    private func captureCalendar(_ data: WireCockpitData, json: Data, state: String, owner: CockpitConsoleOwner,
+                                 bundle: VerifiedCockpitBundle, out: URL, suffix: String) async throws {
         let page = owner.makePage(context: try CockpitEngineContext(sessionID: UUID(), storeEpoch: "test", generation: 1),
                                   verified: bundle)
         defer { page.discard() }
@@ -247,22 +247,43 @@ import ModelPlanWire
         let window = try XCTUnwrap(page.window)
         window.center()
         window.makeKeyAndOrderFront(nil)
-        try await wait("a rendered Rocket page") { rendered }
+        try await wait("a rendered Deck") { rendered }
         let web = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? WKWebView }.first)
         let two = state == "both-waiting" || state.hasPrefix("two-") || state == "timed"
-        try await checkRocket(web, selector: ".eng-keys [data-role=scope-key][data-sub]", count: two ? 2 : 1)
-        try await checkRocket(web, selector: ".pg-overview .mfd-alerts li.al-blue", count: state == "arrived" ? 0 : 1)
+        try await checkRocket(web, selector: "[data-role=te-subscription]:enabled", count: two ? 2 : 1)
+        try await press(web: web, window: window, selector: "[data-role=te-alert]")
+        try await checkRocket(web, selector: "[data-role=te-reminder-list]", count: 1)
+        try await checkRocket(web, selector: "[data-role=te-reminder-list] [data-news]", count: state == "arrived" ? 0 : 1)
         if ["not-arrived", "arrived", "both-waiting", "two-same-plan"].contains(state) {
             try await picture(window, to: out.appendingPathComponent("band-" + state + suffix))
         }
         if state == "two-same-plan" { return }
 
-        try await press(web: web, window: window, selector: "[data-mfd='page:calendar']")
+        // The Deck no longer mounts a calendar tab. Render the component with the
+        // same verified bundle and the same decoded display, without a new route.
+        _ = try await web.callAsyncJavaScript("""
+            const { calendarModel } = await import('./src/calendar-model.js')
+            const { paintCalendarPage } = await import('./src/calendar-page.js')
+            const { setLanguage } = await import('./shared/runtime/i18n.js')
+            const data = JSON.parse(payload)
+            setLanguage(locale)
+            const root = document.querySelector('#cockpit')
+            const panel = document.createElement('div')
+            panel.style.cssText = 'position:fixed;inset:0;margin:auto;width:380px;height:310px;background:#0d1015;z-index:10000'
+            panel.style.setProperty('--f-lcd',getComputedStyle(root).getPropertyValue('--f-lcd'))
+            root.after(panel)
+            const options = {locale,range:'today',filter:null,filterName:null,day:0,pickDay:()=>draw()}
+            function draw(){paintCalendarPage(panel,calendarModel(data,Date.now()),options)}
+            window.drawRange = range => {options.range=range;draw()}
+            await document.fonts.load('10px "JetBrains Mono"')
+            draw()
+            """, arguments: ["payload": String(decoding: json, as: UTF8.self),
+                            "locale": suffix.contains("zh-CN") ? "zh-CN" : "en"], in: nil, contentWorld: .page)
         try await checkRocket(web, selector: ".cal-page[data-view=today]", count: 1)
         if state == "timed" {
             try await checkRocket(web, selector: ".ag-rc.official", count: 2)
             try await picture(window, to: out.appendingPathComponent("calendar-today-timed" + suffix))
-            page.updateRange(.sevenDays)
+            _ = try await web.evaluateJavaScript("window.drawRange('7d')")
             try await checkRocket(web, selector: ".cal-page[data-view='7d'] .w7-rc.official", count: 2)
             try await picture(window, to: out.appendingPathComponent("calendar-7d-timed" + suffix))
             try await press(web: web, window: window, selector: ".w7-dh[data-day='0']")
@@ -287,7 +308,7 @@ import ModelPlanWire
         }
         if state == "two-accounts" {
             for range in [CockpitRange.sevenDays, .thirtyDays] {
-                page.updateRange(range)
+                _ = try await web.evaluateJavaScript("window.drawRange('\(range.rawValue)')")
                 try await checkRocket(web, selector: ".cal-page[data-view=\"\(range.rawValue)\"] .official", count: chips)
                 try await picture(window, to: out.appendingPathComponent("calendar-\(range.rawValue)-" + state + suffix))
             }
@@ -297,7 +318,8 @@ import ModelPlanWire
     private func checkRocket(_ web: WKWebView, selector: String, count: Int) async throws {
         let end = ContinuousClock.now.advanced(by: .seconds(10))
         repeat {
-            let found = try await web.evaluateJavaScript("document.querySelectorAll('\(selector)').length") as? Int
+            let found = try await web.callAsyncJavaScript("return document.querySelectorAll(selector).length",
+                arguments: ["selector": selector], in: nil, contentWorld: .page) as? Int
             if found == count { return }
             try await Task.sleep(for: .milliseconds(30))
         } while ContinuousClock.now < end
@@ -305,7 +327,7 @@ import ModelPlanWire
         throw CancellationError()
     }
 
-    // The calendar key and day headers accept only a trusted press at the live element's centre.
+    // The Alerts key and day headers accept only a trusted press at the live element's centre.
     private func press(web: WKWebView, window: NSWindow, selector: String) async throws {
         let centre = try await web.evaluateJavaScript("""
             (() => {
@@ -371,7 +393,7 @@ import ModelPlanWire
             } else {
                 XCTAssertEqual(week.remainingFraction, 0.8, state.name)
                 let headline = try XCTUnwrap(content.rows.first { $0.id == "te.conclusion" })
-                XCTAssertEqual(headline.value, language == .english ? "Quota available" : "现在有额度可用", state.name)
+                XCTAssertEqual(headline.value, language == .english ? "Can't tell yet if it will last" : "暂时无法估算", state.name)
                 if state.name != "confirmed-cannot-tell" {
                     XCTAssertEqual(said.detail, language == .english ? "This Mac now reads the new weekly period"
                                                                     : "本机已读到新的每周周期", state.name)
@@ -430,6 +452,11 @@ import ModelPlanWire
     /// alerts and history.
     private func cockpit(_ scene: D3494Scene, _ event: [String: Any], without: String? = nil,
                          differentPlans: Bool = false) throws -> WireCockpitData {
+        try cockpitReply(scene, event, without: without, differentPlans: differentPlans).data
+    }
+
+    private func cockpitReply(_ scene: D3494Scene, _ event: [String: Any], without: String? = nil,
+                              differentPlans: Bool = false) throws -> (data: WireCockpitData, json: Data) {
         let capture = Self.repository().appendingPathComponent("schema/app-cli/captures/WireCockpitData.json")
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
         var projection = try XCTUnwrap(try scene.reply([event], without: without)["projection"] as? [String: Any])
@@ -453,9 +480,10 @@ import ModelPlanWire
         for key in ["subscriptions", "sessions", "alerts", "forecasts", "recentSessions", "peaks"] { details[key] = [Any]() }
         root["details"] = details
         root.removeValue(forKey: "history")
-        let data = try WireDecoder.decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: root))
+        let json = try JSONSerialization.data(withJSONObject: root)
+        let data = try WireDecoder.decode(WireCockpitData.self, from: json)
         XCTAssertEqual(data.projection.invalidRowCount, 0, "the synthetic row was refused")
-        return data
+        return (data, json)
     }
 
     /// A hosted runner cannot activate an app, and the page acts only for a visible key window of an active one: until the
@@ -464,7 +492,7 @@ import ModelPlanWire
         func answer(_ owner: AnyClass, _ getter: Selector, with block: Any) throws {
             let method = try XCTUnwrap(class_getInstanceMethod(owner, getter))
             let original = method_setImplementation(method, imp_implementationWithBlock(block))
-            addTeardownBlock { @MainActor in _ = method_setImplementation(method, original) }
+            tearDownOnMain { _ = method_setImplementation(method, original) }
         }
         let yes: @convention(block) (AnyObject) -> Bool = { _ in true }
         let visible: @convention(block) (AnyObject) -> UInt = { _ in NSWindow.OcclusionState.visible.rawValue }

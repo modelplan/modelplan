@@ -673,7 +673,11 @@ extension NativeDeckInputTests {
         events.removeAll()
         deck.input.hoverTier(at: printed)
         XCTAssertTrue(events.isEmpty)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        // The hint comes from a 0.35 s timer; a busy Mac runs it late (#4477).
+        let hinted = Date().addingTimeInterval(10)
+        while events.isEmpty, Date() < hinted {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
         XCTAssertEqual(events, [.lockedKeyHint(.init(partId: "knob-tier-max"))])
     }
 

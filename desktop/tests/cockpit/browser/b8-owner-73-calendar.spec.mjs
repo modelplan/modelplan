@@ -3,10 +3,10 @@
 // (never a cut "官方重"), with the D466 dot (hollow = announced, solid = confirmed); the legend has its own row; the day and
 // week views run on a scrollable 24 h axis with a line and a label for every hour.
 import {test,expect} from '../../../cockpit/node_modules/@playwright/test/index.mjs';
-import {appearance,commands,pageId,shell,excludePortholeFlicker} from '../fixture.mjs';
+import {appearance,commands,pageId,shell} from '../fixture.mjs';
+import {keyNews,mountCalendar} from '../calendar-fixture.mjs';
 import {visualFixture} from '../visual-fixture.mjs';
 
-test.beforeEach(async({page})=>excludePortholeFlicker(page));
 const local=(d,h,m=0,mo=11)=>new Date(2026,mo,d,h,m).getTime(),NOW=local(2,20,54),iso=t=>new Date(t).toISOString();
 const PLUGINS={version:1,entries:[{id:'calendar',enabled:true,pinned:false},{id:'resources',enabled:true,pinned:false}],settings:{}};
 const event=(rowId,id,status,extra)=>({version:1,id,rowId,provider:'openai',kind:'direct_reset',status,publishedAt:iso(local(2,12,44)),expiresAt:iso(local(9,0)),source:{kind:'publication',publicationId:'0123456789abcdef01234567'},...extra});
@@ -33,8 +33,7 @@ async function open(page,{locale='zh-CN',range='7d'}={}){
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('plugins',{plugins:PLUGINS}))).toBe(true);
  expect(await receive(send('display',{data:data()}))).toBe(true);
- await page.locator('.mfd-pk [data-role=page-key][data-mfd="page:calendar"]').click();
- const cal=page.locator('.pg-calendar .cal-page');await expect(cal).toHaveAttribute('data-view',range);
+ const cal=await mountCalendar(page,data(),locale,range);await expect(cal).toHaveAttribute('data-view',range);
  return {cal};
 }
 async function loadOnly(page,events){
@@ -46,6 +45,8 @@ async function loadOnly(page,events){
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  const d=data();d.details.resetEvents=events(d.projection.rows[0].id);
  expect(await receive(send('display',{data:d}))).toBe(true);
+ await page.locator('[data-role=te-alert]').click();
+ return keyNews(page,d);
 }
 const whole=e=>e.scrollWidth<=e.clientWidth+1;
 
@@ -95,15 +96,16 @@ test('b8-owner-73 '+range+': a line and a label for every hour on a scrollable a
 
 test('b8-owner-73 dot: the key shows ONE dot for the newest phase; an older confirmed event does not turn a newer announcement solid',async({page})=>{
  // B is a newer announcement; X is an older, still-live confirmed event (before the fix any confirmed event made the dot solid).
- await loadOnly(page,id=>[event(id,'x','confirmed',{publishedAt:iso(local(2,4,0)),confirmedAt:iso(local(2,4,44)),confirmedAtBasis:'published'}),
+ const phase=await loadOnly(page,id=>[event(id,'x','confirmed',{publishedAt:iso(local(2,4,0)),confirmedAt:iso(local(2,4,44)),confirmedAtBasis:'published'}),
   event(id,'b','announced',{publishedAt:iso(local(2,12,44)),schedule:{from:iso(local(3,16,0)),through:iso(local(3,16,0)),precision:'deadline'}})]);
- await expect(page.locator('[data-role=quota-panel] .ek .ek-news')).toHaveCount(1);
- await expect(page.locator('[data-role=quota-panel] .ek .ek-news')).toHaveClass(/hollow/);
+ expect(phase).toBe('announced');
+ await expect(page.locator('[data-news="b#announced"]')).toHaveCount(1);
 });
 
 test('b8-owner-73 dot: a confirmation that names its announcement is the one solid dot',async({page})=>{
- await loadOnly(page,id=>[event(id,'a','announced',{publishedAt:iso(local(2,9,0)),schedule:{from:iso(local(2,20,0)),through:iso(local(2,20,0)),precision:'deadline'}}),
+ const phase=await loadOnly(page,id=>[event(id,'a','announced',{publishedAt:iso(local(2,9,0)),schedule:{from:iso(local(2,20,0)),through:iso(local(2,20,0)),precision:'deadline'}}),
   event(id,'c','confirmed',{confirms:'a',publishedAt:iso(local(2,20,40)),confirmedAt:iso(local(2,20,40)),confirmedAtBasis:'published'})]);
- await expect(page.locator('[data-role=quota-panel] .ek .ek-news')).toHaveCount(1);
- await expect(page.locator('[data-role=quota-panel] .ek .ek-news')).toHaveClass(/solid/);
+ expect(phase).toBe('confirmed');
+ await expect(page.locator('[data-news]')).toHaveCount(1);
+ await expect(page.locator('[data-news="c#confirmed"]')).toHaveCount(1);
 });

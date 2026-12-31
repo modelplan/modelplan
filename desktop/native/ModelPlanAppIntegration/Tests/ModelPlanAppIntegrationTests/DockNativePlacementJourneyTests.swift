@@ -64,7 +64,7 @@ import ModelPlanSettings
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let topology = Topology()
         let app = try await make(root, topology)
-        addTeardownBlock { @MainActor in
+        tearDownOnMain {
             await app.stopNativeDockJourney()
             EngineRowsEntry.nativeJourneyProfile = nil
             try FileManager.default.removeItem(at: root)
@@ -93,7 +93,7 @@ import ModelPlanSettings
     func testFullscreenSettingReachesTheRunningPanel() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let app = try await make(root, Topology())
-        addTeardownBlock { @MainActor in
+        tearDownOnMain {
             await app.stopNativeDockJourney()
             EngineRowsEntry.nativeJourneyProfile = nil
             try FileManager.default.removeItem(at: root)
@@ -119,7 +119,7 @@ import ModelPlanSettings
         let topology = Topology()
         topology.adjoining = true
         let app = try await make(root, topology) { $0.dockEdge = .right }
-        addTeardownBlock { @MainActor in
+        tearDownOnMain {
             await app.stopNativeDockJourney()
             EngineRowsEntry.nativeJourneyProfile = nil
             try FileManager.default.removeItem(at: root)
@@ -145,7 +145,7 @@ import ModelPlanSettings
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let topology = Topology()
         let first = try await make(root, topology)
-        addTeardownBlock { @MainActor in
+        tearDownOnMain {
             await first.stopNativeDockJourney()
             EngineRowsEntry.nativeJourneyProfile = nil
             try FileManager.default.removeItem(at: root)
@@ -156,7 +156,7 @@ import ModelPlanSettings
         try await chooseShowQuotaWidget(first, checked: true)
         await first.stopNativeDockJourney()
         let second = try await make(root, topology)
-        addTeardownBlock { @MainActor in await second.stopNativeDockJourney() }
+        tearDownOnMain { await second.stopNativeDockJourney() }
         launch(second)
         try await checkEngine(second)
         XCTAssertFalse(second.composition.dock.nativePanel?.isVisible == true)

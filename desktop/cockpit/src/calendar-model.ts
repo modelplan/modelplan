@@ -14,7 +14,6 @@ import {currentWindow} from './prototype-data-adapter.js';
 import {newsClock,newsMark,pendingRetired} from './news-clock.js';
 import {addDays,startOfDay} from './calendar-time.js';
 import {arrivalTime,matchesReset,memberArrival,withoutConfirmedAnnouncements} from './reset-events.js';
-import {accountLabel} from './account-line.js';
 import {stateOf} from './reset-evidence.js';
 import {undated,type ResetStage,type AccountNote} from './reset-lifecycle.js';
 import {planWidePeakRowID} from './provider-facts.js';
@@ -58,13 +57,29 @@ const ms=(v:string|null|undefined)=>{const t=v?Date.parse(v):NaN;return Number.i
 const item=(x:Partial<CalItem>&Pick<CalItem,'sub'|'kind'|'at'>):CalItem=>({end:null,allDay:false,tentative:false,status:null,news:false,mark:null,label:null,projected:false,until:null,stage:null,note:null,undated:false,also:[],who:null,sharedNews:false,...x});
 export const covers=(x:CalItem,sub:number)=>x.sub===sub||x.also.includes(sub);
 
+// The plan must be a whole word in the name. CJK names can join words without spaces.
+function saysPlan(name:string,plan:string):boolean{
+ const hay=name.toLowerCase(),needle=plan.toLowerCase();
+ const word=/[\p{L}\p{N}]/u,cjk=/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+ const open=(c:string,edge:string)=>!c||!word.test(c)||cjk.test(c)||cjk.test(edge);
+ for(let i=hay.indexOf(needle);i>=0;i=hay.indexOf(needle,i+1)){
+  const before=hay.slice(0,i).at(-1)??'',after=hay.slice(i+needle.length)[0]??'';
+  if(open(before,needle[0]!)&&open(after,needle.at(-1)!))return true;
+ }
+ return false;
+}
+
 /** Every time item of the user's own subscriptions from `now` on (and today's earlier all-day items), `horizon` days ahead. */
 export function calendarModel(data:WireCockpitData,now:number,horizon=31):CalModel {
  // No transport cap here: the fixed page reads every admitted subscription (macrev2-1291-7).
  const members=cockpitMembers(data),shaped=calendarFromCockpit(data,now,false,startOfDay(now)),end=addDays(startOfDay(now),horizon);
  const subs:CalSub[]=members.map((m,i)=>({key:m.key,name:shaped.subs[i]?.name??m.row.name,colour:shaped.subs[i]?.colour??UI_TOKEN.ink2,rules:m.row.id===planWidePeakRowID||m.row.id.startsWith('declared:')}));
  const accountName=(sub:number,locale:'en'|'zh-CN')=>{
-  const names=members.map(({row,account})=>accountLabel((locale==='en'?row.name.en:row.name.zh).split(' / ')[0]!,account,locale));
+  const names=members.map(({row,account})=>{
+   const lang=locale==='en'?'en':'zh';
+   const name=row.name[lang].split(' / ')[0]!,plan=account.plan.name?.[lang].trim();
+   return plan&&!saysPlan(name,plan)?name+' '+plan:name;
+  });
   const name=names[sub]!;
   return names.filter(n=>n===name).length>1?name+' '+(sub+1):name;
  };
