@@ -1106,7 +1106,7 @@ struct WidgetTableRow: Decodable {
             input.working = .init(subscriptionID: input.id, bindingVerified: true, fresh: true,
                                   observedOutput: true, expiresAt: wall.addingTimeInterval(240))
         }
-        return DockContentRow(input: input, reason: "", nextStep: "", plan: "Pro", originalObservedAt: wall)
+        return DockContentRow(input: input, reason: "", nextStep: "", originalObservedAt: wall, plan: "Pro")
     }
 
     private func suppliedScenes() throws -> [SuppliedScene] {
