@@ -572,10 +572,10 @@ function starts({ event_name = "workflow_run", schedule, workflow_run = mergeEve
   return expression(workflow("train-cadence.yml").jobs.dispatch.if, { github, vars });
 }
 
-test("#2804: a ci run of a push to main, the three-hour schedule and a manual start run the one job", () => {
+test("#2955: a ci run of a push to main, the hourly schedule and a manual start run the one job", () => {
   const { on, jobs, permissions, concurrency } = workflow("train-cadence.yml");
   assert.deepEqual(Object.keys(on), ["schedule", "workflow_run", "workflow_dispatch"]);
-  assert.deepEqual(on.schedule, [{ cron: "17 */3 * * *" }]);
+  assert.deepEqual(on.schedule, [{ cron: "17 * * * *" }]);
   assert.deepEqual(on.workflow_run, { workflows: ["ci"], types: ["completed"], branches: ["main"] });
   assert.equal(workflow("ci.yml").name, "ci");
   assert.deepEqual(Object.keys(jobs), ["dispatch"]);
@@ -588,7 +588,8 @@ test("#2804: a ci run of a push to main, the three-hour schedule and a manual st
   assert.equal(starts(), true);
   // #3336: the push run repeats no job of the merge group, so it ends as skipped.
   assert.equal(starts({ workflow_run: mergeEvent({ conclusion: "skipped" }) }), true);
-  assert.equal(starts({ event_name: "schedule", schedule: "17 */3 * * *" }), true);
+  assert.equal(starts({ event_name: "schedule", schedule: "17 * * * *" }), true);
+  assert.equal(starts({ event_name: "schedule", schedule: "17 */3 * * *" }), false);
   assert.equal(starts({ event_name: "workflow_dispatch" }), true);
 });
 

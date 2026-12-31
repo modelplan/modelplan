@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -75,8 +75,22 @@ async function copyOfRepo(t) {
   for (const file of copied) await put(root, file, await readFile(path.join(repo, file)));
   // Stands in for the step that downloads the published archives and hashes their helpers.
   await put(root, `${native}/tools/distribution/cli-pin-source-hashes.py`, `print('{"arm64": "${"5".repeat(64)}", "x86_64": "${"6".repeat(64)}"}')\n`);
-  const sums = Object.entries(archives).map(([k, s]) => `${s}  modelplan_${k}.tar.gz`).join("\n");
-  await put(root, "release-stub.mjs", `globalThis.fetch = async () => new Response(${JSON.stringify(sums)});\n`);
+  const helper = "modelplan_linux_amd64/modelplan";
+  await put(root, helper, "#!/bin/sh\necho released-state\n");
+  await chmod(path.join(root, helper), 0o755);
+  const archive = spawnSync("tar", ["-czf", "-", helper], { cwd: root });
+  assert.equal(archive.status, 0);
+  const linux_amd64 = createHash("sha256").update(archive.stdout).digest("hex");
+  const sums = Object.entries({ ...archives, linux_amd64 }).map(([k, s]) => `${s}  modelplan_${k}.tar.gz`).join("\n");
+  await put(root, "release-stub.mjs", `
+    globalThis.fetch = async url => new Response(url.endsWith("/checksums.txt")
+      ? ${JSON.stringify(sums)} : Buffer.from("${archive.stdout.toString("base64")}", "base64"));
+  `);
+  await put(root, "cli/cmd/modelplan/testdata/upgrade/generate.sh", `set -eu
+mkdir -p "$2/config" "$2/cache"
+"$1" > "$2/config/consent.json"
+"$1" > "$2/cache/state.json"
+`);
   return root;
 }
 
@@ -170,4 +184,29 @@ test("a pin without --native needs no native evidence", async t => {
   const root = await copyOfRepo(t);
   const run = pin(root);
   assert.equal(run.status, 0, run.stdout + run.stderr);
+  const fixture = path.join(root, "cli/cmd/modelplan/testdata/upgrade/v9.9.9");
+  assert.equal(await readFile(path.join(fixture, "config/consent.json"), "utf8"), "released-state\n");
+  assert.equal(await readFile(path.join(fixture, "cache/state.json"), "utf8"), "released-state\n");
+  const before = await snapshot(root);
+  assert.equal(pin(root).status, 0);
+  assert.deepEqual(await snapshot(root), before);
+});
+
+test("a bad archive or a failed capture leaves pins and fixtures untouched", async t => {
+  const root = await copyOfRepo(t);
+  const generator = "cli/cmd/modelplan/testdata/upgrade/generate.sh";
+  await put(root, generator, 'mkdir "$2"\ntouch "$2/partial"\nexit 1\n');
+  const before = await snapshot(root);
+  assert.equal(pin(root).status, 1);
+  assert.deepEqual(await snapshot(root), before);
+  const stub = path.join(root, "release-stub.mjs");
+  await put(root, "release-stub.mjs", (await readFile(stub, "utf8")) + `
+    const original = globalThis.fetch;
+    globalThis.fetch = url => url.endsWith(".tar.gz") ? new Response("corrupt") : original(url);
+  `);
+  const corrupt = await snapshot(root);
+  const run = pin(root);
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /checksum mismatch/);
+  assert.deepEqual(await snapshot(root), corrupt);
 });

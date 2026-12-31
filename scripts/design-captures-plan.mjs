@@ -130,7 +130,7 @@ export function plan(body, registry, paths = [], main) {
   const parsed = parseDeclaration(body, registry, main);
   if (parsed.error) return parsed;
   const missing = missingDeclaration(body, paths, registry);
-  if (missing) return { error: missing };
+  if (missing) return { error: missing, missingDeclaration: true };
   return { scenarios: parsed.ids.map((id) => ({ ...registry.scenarios[id], id })), npm: parsed.ids.some((id) => registry.scenarios[id].npmBuild) };
 }
 
@@ -144,6 +144,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const paths = process.env.CHANGED_FILES ? fs.readFileSync(process.env.CHANGED_FILES, "utf8").split("\n").filter(Boolean) : [];
   const result = plan(process.env.PR_BODY ?? "", registry, paths, main);
   if (result.error) {
+    if (result.missingDeclaration && process.env.GITHUB_OUTPUT) {
+      fs.appendFileSync(process.env.GITHUB_OUTPUT, "missing_declaration=true\n");
+    }
     console.log(`::error::${result.error}`);
     process.exit(1);
   }
