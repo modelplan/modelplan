@@ -3189,15 +3189,31 @@ async function advanceComparisonDelay(page, duration, elapsed = duration) {
 }
 
 test('#4062 the count and overflow open Models from Alerts', async ({ page }) => {
-  await openOwnerModels(page, teEdgeFixture('models-undrawn-overflow'));
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+  });
+  const data = teEdgeFixture('models-undrawn-overflow');
+  const row = data.projection.rows[0], account = row.accounts[0], id = 'a'.repeat(32);
+  const weekly = account.windows.find(window => window.role === 'weekly');
+  weekly.remainingPercent = 8;
+  data.subscriptions[0].accounts[0].account = structuredClone(account);
+  data.projection.unread.records.push({ id, source: row.id, subscriptionRef: account.subscriptionRef, windowId: weekly.id,
+    severity: 'critical', expiresAt: weekly.validUntil });
+  await openOwnerModels(page, data);
   await page.locator('[data-act=page3]').press('Enter');
   const alerts = page.locator('[data-role=te-reminder-list]');
   const list = page.locator('.te-lower');
+  const read = () => page.evaluate(() => globalThis.sent.filter(message => message.action === 'unreadAck').map(message => message.ids));
+  let presses = 0;
   for (const link of [page.locator('[data-role=te-model-count]'), page.locator('[data-role=te-undrawn] [data-act=chart-more]')]) {
     await page.keyboard.press('l');
     await expect(alerts).toHaveCount(1);
     await link.click();
     await expect(alerts).toHaveCount(0);
+    // #4206: this press ends the list like every other, so what it showed is read.
+    presses += 1;
+    await expect.poll(read).toEqual(Array(presses).fill([id]));
     await expect(list.locator('h2')).toHaveText('Models');
     await expect(list.locator('[data-act^="extra:"]')).toHaveCount(9);
     await page.keyboard.press('Escape');

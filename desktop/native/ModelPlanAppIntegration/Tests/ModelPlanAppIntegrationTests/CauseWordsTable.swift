@@ -13,14 +13,18 @@ struct CauseWords: Decodable {
         var cause: ReaderCause { .init(code: code, kind: RowsClass(rawValue: `class`), reason: text.text, nextStep: nextStep.text) }
     }
     let causes: [Entry]
+    /// What differs when a tool that also has a sign-in was read with a key (#4290).
+    let keyRouteCauses: [Entry]
 
-    static let entries: [Entry] = {
+    static var entries: [Entry] { table?.causes ?? [] }
+    static var keyRouteEntries: [Entry] { table?.keyRouteCauses ?? [] }
+    private static let table: CauseWords? = {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../tests/shared/cause-words.json").standardizedFileURL
         guard let value = try? JSONDecoder().decode(CauseWords.self, from: Data(contentsOf: url)) else {
-            XCTFail("no words at \(url.path)"); return []
+            XCTFail("no words at \(url.path)"); return nil
         }
-        return value.causes
+        return value
     }()
     static func of(_ tool: String) -> [Entry] { entries.filter { $0.tools.contains(tool) } }
 }

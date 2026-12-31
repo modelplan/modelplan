@@ -211,7 +211,7 @@ import ModelPlanEngineStore
         var style = DockCardStyle()
         style.width = 240
         style.teFont = StaticDockPreviewHost.teWidgetFont
-        for entry in CauseWords.entries {
+        for entry in CauseWords.entries + CauseWords.keyRouteEntries {
             for language in [SettingsLanguage.english, .chinese] {
                 let cause = entry.cause
                 let message = "\(entry.tools) \(entry.code) \(language)"
@@ -240,6 +240,10 @@ import ModelPlanEngineStore
                 for line in lines {
                     XCTAssertLessThanOrEqual(line.width, 212, message + " " + line.text)
                     XCTAssertFalse(line.text.hasSuffix("…"), message)
+                }
+                // #4290: what to do about a refused key stands on one card line, so the region it names is not wrapped away.
+                if ["Key rejected", "GLM key rejected", "Key no longer works"].contains(entry.text.en) {
+                    XCTAssertEqual(lines.count, 1, message + "\n" + lines.map { "\($0.width) \($0.text)" }.joined(separator: "\n"))
                 }
                 if entry.tools.contains("gemini") && entry.code == "login_expired" && language == .english {
                     XCTAssertEqual(step, "Sign in to Gemini again")

@@ -222,7 +222,7 @@ import ModelPlanWire
             credentialReader: SecurityItemReader())
         NSApplication.shared.delegate = app
         // D57: once the run loop is up, ask the person to remove a pre-rename app that is still running.
-        Task { @MainActor in LegacyAppNotice.presentIfNeeded() }
+        Task { @MainActor in await LegacyAppNotice.presentIfNeeded() }
         withExtendedLifetime(app) { NSApplication.shared.run() }
     }
 

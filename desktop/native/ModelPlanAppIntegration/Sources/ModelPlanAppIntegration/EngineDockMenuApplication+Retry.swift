@@ -1,10 +1,101 @@
 // SPDX-License-Identifier: MIT
 import ModelPlanDock
+import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanSettings
 import ModelPlanWire
 
 extension EngineDockMenuApplication {
+    /// #3344: "Retry" on one tool's row. It starts a read, or the row says at once why not and when the engine asks again.
+    func retryReading(_ tool: String) {
+        let reason = lifecycleState?.reason.rawValue ?? "unmanaged"
+        DiagnosticsLog.shared.info("retry", "pressed reason=\(reason)")
+        sendOrHoldRetries([tool])
+        // No reader, or nothing from it: start it again. The held press goes out when it is back.
+        if let state = lifecycleState, state.osGateOpen, case .unavailable = state.presentation { lifecycleCoordinator?.retryPending() }
+    }
+
+    private func sendOrHoldRetries(_ tools: Set<String>) {
+        if let state = lifecycleState, state.presentation != .ready { holdRetries(tools, state) }
+        else { refreshRetries(tools) }
+    }
+
+    /// Keeps the presses until the app is ready and says on each row what that waits for. A closed OS gate (sleep, lock,
+    /// no display) is one more wait: the press goes out once, when the gate is open and the reader is back (#4053).
+    func holdRetries(_ tools: Set<String>, _ state: AppLifecycleState) {
+        DiagnosticsLog.shared.info("retry", "held reason=\(state.reason.rawValue)")
+        waitingRetries.formUnion(tools)
+        let note = RetryNotice.waiting(Self.retryWait(state.reason))
+        for tool in tools { scopeConsentEntry.controller.setRetryNotice(note, tool: tool) }
+    }
+
+    private static func retryWait(_ reason: AppLifecycleState.Reason) -> RetryNotice.Wait {
+        switch reason {
+        case .preparing, .engineStarting, .ready, .terminating: return .readerStart
+        case .awaitingRows: return .readings
+        case .awaitingConsent: return .permissionCheck
+        // A closed OS gate stops the reader.
+        case .engineUnavailable, .paused: return .reader
+        case .consentUnavailable: return .failedPermissionCheck
+        case .rowsUnavailable: return .failedReadings
+        }
+    }
+
+    func refreshRetries(_ tools: Set<String>) {
+        let controller = scopeConsentEntry.controller
+        let delivery = lifecycleState?.delivery, closures = gateClosures
+        var running: [String: RetryNotice] = [:]
+        for tool in tools { running[tool] = controller.beginRetry(tool: tool) }
+        // Asked right before the request leaves: the hidden list goes out first, and the app can move on meanwhile.
+        let proceed: @MainActor () -> Bool = { [weak self] in
+            guard let self, !self.terminating else {
+                DiagnosticsLog.shared.info("retry", "dropped stopped")
+                return false
+            }
+            // The app moved on before the request: the press waits again, or goes to the reader that is there now.
+            guard !self.lifecyclePaused, self.gateClosures == closures, self.lifecycleState?.delivery == delivery else {
+                DiagnosticsLog.shared.info("retry", self.gateClosures == closures ? "deferred delivery" : "deferred gate")
+                self.sendOrHoldRetries(tools)
+                return false
+            }
+            DiagnosticsLog.shared.info("retry", "request")
+            return true
+        }
+        DiagnosticsLog.shared.info("retry", "queued")
+        Task { [weak self] in
+            DiagnosticsLog.shared.info("retry", "task")
+            guard let self else {
+                DiagnosticsLog.shared.info("retry", "dropped stopped")
+                return
+            }
+            await self.composition.refresh(proceed: proceed, onResult: { result in
+                guard !self.terminating else {
+                    DiagnosticsLog.shared.info("retry", "dropped stopped")
+                    return
+                }
+                // The reader was stopped or replaced while it had the request, so the next one has not been asked.
+                guard self.gateClosures == closures, self.lifecycleState?.delivery == delivery else {
+                    DiagnosticsLog.shared.info("retry", self.gateClosures == closures ? "deferred delivery" : "deferred gate")
+                    return self.sendOrHoldRetries(tools)
+                }
+                switch result {
+                case .success(let reply):
+                    for tool in tools {
+                        let scope = reply.scheduled.first { $0.scope == tool + ".runtime_usage" }
+                        let decision = scope.map { $0.disabledReason?.rawValue ?? "scheduled" } ?? "missing"
+                        DiagnosticsLog.shared.info("retry", "reply runtime=\(DiagnosticsLog.safeID(decision))")
+                        controller.setRetryNotice(RetryNotice.reply(reply.scheduled, tool: tool), tool: tool, continuing: running[tool])
+                    }
+                case .failure:
+                    DiagnosticsLog.shared.info("retry", "failed")
+                    // The reader went down with the request: the press waits for it, and no row says it did not answer.
+                    if self.lifecyclePaused { return self.sendOrHoldRetries(tools) }
+                    for tool in tools { controller.setRetryNotice(.unanswered, tool: tool) }
+                }
+            })
+        }
+    }
+
     func installRetryNotices() {
         // D41 and D380: a Keychain card asks for access. Other cards request a foreground read.
         composition.dock.cardActionRequested = { [weak self] id in

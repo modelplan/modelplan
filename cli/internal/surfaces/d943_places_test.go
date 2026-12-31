@@ -46,6 +46,7 @@ type placeInput struct {
 	before     bool
 	kept       time.Duration // the last reading still runs this long; zero: there is none
 	paused     bool          // no read of this tool ever succeeded, and automatic reading has stopped (#3001)
+	apiKey     bool          // the read went out with a key, for a tool that also has a sign-in (#4290)
 	want       string
 }
 
@@ -95,6 +96,9 @@ func placeProjection(tool string, c placeInput) rows.Projection {
 		input.Accounts = []rows.AccountInput{account}
 	}
 	input.Profiles = []rows.ProfileState{profile}
+	if c.apiKey {
+		input.Sources = []rows.SourceState{{ToolID: tool, Source: tool, APIKey: true}}
+	}
 	if c.before {
 		input.Established = map[string]rows.Established{tool: {SubscriptionRefs: []string{ref}, ReadAt: map[string]time.Time{ref: *in(-6 * 24 * hour)}}}
 	}
@@ -137,8 +141,14 @@ func placeOf(t *testing.T, where, form string, list []wire.SurfaceRow, tool stri
 
 // askingCause is the cause that a kept reading behind "?" names: the engine's words for the tool (#3313).
 func askingCause(tool string, code rows.Code) rows.Text {
-	if tool == "zai" && code == rows.CodeHTTP401 {
-		return text("GLM 密钥被拒绝", "GLM key rejected")
+	// A tool that is only read with a key says that the key was rejected (#4290).
+	if code == rows.CodeHTTP401 {
+		switch tool {
+		case "zai":
+			return text("GLM 密钥被拒绝", "GLM key rejected")
+		case "minimax", "opencodego", "deepseek":
+			return text("密钥被拒绝", "Key rejected")
+		}
 	}
 	return rows.Describe(code).Text
 }

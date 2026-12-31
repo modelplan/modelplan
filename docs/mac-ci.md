@@ -609,6 +609,8 @@ app on throwaway profiles and measures the values below. The `packaged-table` jo
 The nightly run measures the commit it was started on. A manual run takes two full commit SHAs: `sha` (empty is the
 commit it was started on) and `before_sha`, which is packaged and measured the same way for the Before column. Its default is
 `49e0083a918425575379e0bf71e7e2e0985a8765`, the last commit before the common reader scheduler (#1721); an empty value skips it.
+The measuring script always comes from the ref the run is started on, not from `sha`. To measure a branch with its own
+script, start the run on that branch and leave `sha` empty; the job says so when the two commits differ.
 
 The app contains the engine built from the same commit, not the released engine that the commit pins: the commits before
 and after the scheduler pin the same release, so packages built the usual way would compare one engine with itself.
