@@ -90,9 +90,9 @@ def package_facts(info, codesign, gatekeeper):
     return facts
 
 
-def package_problems(facts, committed_key, owner_test=False):
+def package_problems(facts, committed_key):
     want = {"bundleID": BUNDLE_ID, "signedID": BUNDLE_ID, "key": committed_key, "feed": CONFIGURED_FEED,
-            "channel": "beta", "notarized": True, "ownerTest": owner_test}
+            "channel": "beta", "notarized": True, "ownerTest": False}
     problems = ["%s is %r" % (name, facts.get(name)) for name, value in want.items() if facts.get(name) != value]
     if not str(facts.get("authority")).startswith("Developer ID Application:") or facts.get("team") in (None, "not set"):
         problems.append("not signed with a Developer ID Application certificate")
@@ -119,9 +119,8 @@ def verify_sums(folder):
         name = name.strip().lstrip("*")
         if Path(name).name != name:
             raise Stop("SHA256SUMS names a path")
-        # The signed candidate waits under its build name; the run's sums already name it as the feed does.
-        if not (folder / name).exists() and name.startswith("ModelPlan-") and (folder / "ModelPlan-arm64.zip").exists():
-            shutil.copyfile(folder / "ModelPlan-arm64.zip", folder / name)
+        if not (folder / name).exists():
+            raise Stop(name + " is missing")
         if hashlib.sha256((folder / name).read_bytes()).hexdigest() != digest:
             raise Stop(name + " differs from SHA256SUMS")
         digests[name] = digest
@@ -762,15 +761,14 @@ class Rehearsal:
         self.row("the published version is the newest", state == "current", state)
 
     def run(self, old, new):
-        """`old` and `new`: {app, feed, archive, offer}. The update comes first, so its answer is there within minutes.
-        A start without a feed of its own (an owner test package) walks the update alone; the refusals need two feeds."""
+        """`old` and `new`: {app, feed, archive, offer}. The update comes first, so its answer is there within minutes."""
         old_app, new_app = old["app"], new["app"]
         old_facts, new_facts = self.result["packages"]["start"], self.result["packages"]["target"]
         old_offer, new_offer = old["offer"], new["offer"]
         snapshots = self.out.parent / "snapshots"
         snapshots.mkdir()
         self.case = "prepare-start"
-        self.feed.offer(self.case, old["feed"] or new["feed"], old["archive"])
+        self.feed.offer(self.case, old["feed"], old["archive"])
         self.prepare(old_app, snapshots / "start.tar")
 
         def begin(case, app, snapshot, feed, archive, cut=False):
@@ -832,7 +830,7 @@ class Rehearsal:
             begin("lower-archive", new_app, "target.tar", edited_feed(old["feed"], build="99999999"), old["archive"])
             self.refused(new_facts, old_offer["archive"], "downgrade")
 
-        for case in (update, wrong_signature, no_feed, cut_download, withdrawn, lower) if old["feed"] else (update,):
+        for case in (update, wrong_signature, no_feed, cut_download, withdrawn, lower):
             try:
                 case()
             except (Stop, walkthrough.WalkthroughError, subprocess.SubprocessError, OSError, ValueError, KeyError) as error:
@@ -840,21 +838,21 @@ class Rehearsal:
                 self.shot("stopped")
 
 
-def published(folder, unpacked, owner_test=False):
-    """The files of one release as its run made them: {feed, archive, app, digests, offer}. An owner test package has no feed."""
+def target_problems(build, above, withheld):
+    """A real rehearsal takes only a build that may be published and that is newer than every package people have."""
+    problems = [] if int(build) > above else ["build %s is not higher than %d, the newest owner test package" % (build, above)]
+    return problems + ["build %s is withheld" % build for entry in withheld if str(entry["build"]) == build]
+
+
+def published(folder, unpacked):
+    """The files of one release as its run made them: {feed, archive, app, digests, offer}."""
     folder = Path(folder)
     digests = verify_sums(folder)
-    feed = offer = None
-    if owner_test:
-        archive = folder / "ModelPlan-owner-test-arm64.zip"
-    else:
-        feed = (folder / "appcast-beta.xml").read_bytes()
-        offer = feed_offer(feed)
-        archive = folder / offer["archive"]
-        if "appcast-beta.xml" not in digests or archive.stat().st_size != offer["length"]:
-            raise Stop("the feed and the archive of %s do not belong together" % offer["build"])
-    if archive.name not in digests:
-        raise Stop(archive.name + " has no digest")
+    feed = (folder / "appcast-beta.xml").read_bytes()
+    offer = feed_offer(feed)
+    archive = folder / offer["archive"]
+    if not {"appcast-beta.xml", archive.name} <= set(digests) or archive.stat().st_size != offer["length"]:
+        raise Stop("the feed and the archive of %s do not belong together" % offer["build"])
     subprocess.run(["ditto", "-x", "-k", str(archive), str(unpacked)], check=True)
     return {"feed": feed, "archive": archive, "app": Path(unpacked) / "ModelPlan.app", "digests": digests, "offer": offer}
 
@@ -863,7 +861,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--start", type=Path, required=True, help="published files of the installed older version")
     parser.add_argument("--start-build", required=True, help="the build number the older version must have")
-    parser.add_argument("--owner-test", action="store_true", help="--start is an owner test package: no feed, the update case alone")
+    parser.add_argument("--above", type=int, default=0, help="the target's build must be higher than this one")
     parser.add_argument("--target", type=Path, help="signed files of the higher build; without it only the start is checked")
     parser.add_argument("--helper", type=Path, required=True, help="the built walkthrough_input.swift")
     parser.add_argument("--work", type=Path, required=True, help="a new folder; only its out/ is evidence")
@@ -872,8 +870,6 @@ def main(argv=None):
         parser.error("this replaces the app and its data: it runs only on a throwaway hosted Mac")
     out = args.work / "out"
     out.mkdir(parents=True)
-    if args.owner_test and not args.target:
-        parser.error("an owner test package needs a --target")
     ca, leaf, key = make_certificate(args.work)
     feed = Feed(out / "requests.jsonl", leaf, key)
     host = walkthrough.Host(str(args.helper))
@@ -881,17 +877,20 @@ def main(argv=None):
     feed.key = rehearsal.key
     result = rehearsal.result
     try:
-        old = published(args.start, args.work / "old", args.owner_test)
+        old = published(args.start, args.work / "old")
         new = published(args.target, args.work / "new") if args.target else None
         committed = (HERE.parents[1] / "update/sparkle-public-key.txt").read_text().strip()
         rehearsal.case = "packages"
         for role, files in (("start", old), ("target", new)) if new else (("start", old),):
             facts = result["packages"][role] = read_package(files["app"])
-            problems = package_problems(facts, committed, args.owner_test and role == "start")
-            if files["offer"] and facts["build"] != files["offer"]["build"]:
+            problems = package_problems(facts, committed)
+            if facts["build"] != files["offer"]["build"]:
                 problems.append("its feed names build " + files["offer"]["build"])
             if role == "start" and facts["build"] != args.start_build:
                 problems.append("it is not build " + args.start_build)
+            if role == "target":
+                withheld = json.loads((HERE.parents[1] / "tools/distribution/withheld-builds.json").read_text(encoding="utf-8"))
+                problems += target_problems(facts["build"], args.above, withheld)
             rehearsal.row(role + " package", not problems, "; ".join(problems) or "build %s" % facts["build"])
             result["digests"].update({role + " " + name: digest for name, digest in files["digests"].items()})
             if problems:

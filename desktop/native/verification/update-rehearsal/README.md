@@ -5,30 +5,23 @@ Walks one app update from an installed older version (#4346): find, offer, downl
 replaces the app and its data, so it refuses every Mac but a throwaway GitHub-hosted one. It signs, uploads and publishes
 nothing.
 
-## The two parts
-
-**Start check**, here, with public files only: the profile, the way to About and the use of a saved key, on public beta.3.
+## Run it
 
 ```sh
-gh workflow run macos-publication-check.yml -R modelplan/modelplan --ref <branch> -f update_rehearsal_start=true
+gh workflow run macos-publication-check.yml -R modelplan/modelplan --ref <branch> -f update_rehearsal_run=<release run id>
 ```
 
-**The whole rehearsal** needs the signed candidate and, for the second start, the newest owner test package. Both wait in
-private drafts (#4337), and no workflow of this repository but `macos-release.yml` may read those. So it runs beside them,
-on a hosted Mac of the repository that holds them, with that repository's own token, from an exact commit of this one:
+It starts from public beta.3 and takes the feed and the digests from the run's `modelplan-macos-update-signed` artifact,
+which exists after the `feed` job. Since #4337 that artifact holds no archive. The job then takes the archive from the
+run's GitHub release, by the artifact's digest. Its token only reads, so it does not see a draft: the release must be
+published, and the job stops with a message when it is not. Publishing the GitHub release offers the build to no app; only
+the feed on the update host does. A withheld build, or one not higher than the newest owner test package, is refused. A
+replaced candidate needs a new rehearsal: its digests are in the summary.
 
-```sh
-rehearse.py --helper H --work W --target T --start S --start-build 8230                # public beta.3, all cases
-rehearse.py --helper H --work W --target T --start O --start-build <build> --owner-test # owner test package, the update
-```
+`-f update_rehearsal_start=true` instead checks the start alone, with public files: the profile, the way to About and the
+use of a saved key.
 
-- `T`: `ModelPlan-arm64.zip` of the private candidate, with `appcast-beta.xml` and `SHA256SUMS` of the release run's
-  `modelplan-macos-update-signed` artifact. That artifact cannot be replaced, so its digest decides which archive is taken.
-  It exists only after the `feed` job, which makes the update signature.
-- `S`: the files of the public beta.3 release. `O`: the files of the owner test draft.
-- `H`: `swiftc -O desktop/native/verification/walkthrough/walkthrough_input.swift -o H`. `W`: a folder that does not exist.
-
-Only `W/out` is evidence. A replaced candidate needs a new rehearsal: the digests are in the summary.
+The update from the newest owner test package (build 14010) is not part of this: it is the owner's own test on a real Mac.
 
 ## How it works
 

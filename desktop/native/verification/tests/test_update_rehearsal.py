@@ -58,23 +58,20 @@ class Packages(unittest.TestCase):
         self.assertTrue(self.problems(signed="Identifier=ai.modelplan.app\nTeamIdentifier=not set\n"))
         self.assertTrue(self.problems(gate=""))
 
-    def test_an_owner_test_package_is_taken_only_as_one(self):
-        facts = rehearse.package_facts({**self.INFO, "ModelPlanOwnerTestBuild": True}, self.SIGNED, self.GATE)
-        self.assertEqual(rehearse.package_problems(facts, KEY, owner_test=True), [])
-        self.assertEqual(len(rehearse.package_problems(facts, KEY)), 1)
-        self.assertEqual(len(rehearse.package_problems({**facts, "ownerTest": False}, KEY, owner_test=True)), 1)
+    def test_an_owner_test_package_is_refused(self):
+        self.assertEqual(self.problems({"ModelPlanOwnerTestBuild": True}), ["ownerTest is True"])
 
-    def test_the_private_candidate_is_taken_under_its_feed_name_and_by_its_digest(self):
+    def test_a_missing_archive_stops_the_run(self):
         with tempfile.TemporaryDirectory() as folder:
-            Path(folder, "ModelPlan-arm64.zip").write_bytes(b"one")
-            digest = rehearse.hashlib.sha256(b"one").hexdigest()
-            Path(folder, "SHA256SUMS").write_text(digest + "  ModelPlan-1.0.0-beta.7-15000-arm64.zip\n")
-            self.assertEqual(rehearse.verify_sums(folder), {"ModelPlan-1.0.0-beta.7-15000-arm64.zip": digest})
-        with tempfile.TemporaryDirectory() as folder:
-            Path(folder, "ModelPlan-arm64.zip").write_bytes(b"other")
-            Path(folder, "SHA256SUMS").write_text(digest + "  ModelPlan-1.0.0-beta.7-15000-arm64.zip\n")
-            with self.assertRaises(rehearse.Stop):
+            Path(folder, "SHA256SUMS").write_text("0" * 64 + "  ModelPlan-1.0.0-beta.7-15000-arm64.zip\n")
+            with self.assertRaisesRegex(rehearse.Stop, "15000-arm64.zip is missing"):
                 rehearse.verify_sums(folder)
+
+    def test_a_withheld_or_too_low_target_is_refused(self):
+        withheld = json.loads((ROOT / "desktop/native/tools/distribution/withheld-builds.json").read_text())
+        self.assertEqual(rehearse.target_problems("15000", 14010, withheld), [])
+        self.assertEqual(len(rehearse.target_problems("14010", 14010, withheld)), 1)
+        self.assertEqual(rehearse.target_problems("9237", 0, withheld), ["build 9237 is withheld"])
 
     def test_a_package_without_feed_carries_no_updater(self):
         info = {k: v for k, v in self.INFO.items() if not k.startswith("SU")}
@@ -268,13 +265,13 @@ class Fence(unittest.TestCase):
 
     def test_the_job_starts_only_by_hand_and_holds_no_secret(self):
         job = WORKFLOW.split("\n  update-rehearsal:\n", 1)[1]
-        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.update_rehearsal_start }}", job)
+        self.assertIn("github.event_name == 'workflow_dispatch' && (inputs.update_rehearsal_start || inputs.update_rehearsal_run != '') }}", job)
         self.assertIn("runs-on: macos-15\n", job)
         self.assertNotRegex(job, r"secrets\.|self-hosted|environment:")
-        self.assertIn("!inputs.update_rehearsal_start }}", WORKFLOW.split("\n  update-rehearsal:\n", 1)[0])
-        walk = job.split("- name: Check the start\n", 1)[1].split("- name:", 1)[0]
+        self.assertIn("!inputs.update_rehearsal_start && inputs.update_rehearsal_run == '' }}", WORKFLOW.split("\n  update-rehearsal:\n", 1)[0])
+        walk = job.split("- name: Rehearse\n", 1)[1].split("- name:", 1)[0]
         self.assertNotIn("GH_TOKEN", walk)
-        self.assertNotIn("run download", job, "no signed file that is not public")
+        self.assertIn("--above 14010", walk)
 
     def test_the_summary_has_one_line_per_row(self):
         text = rehearse.summary({"rows": [{"case": "a", "row": "b", "status": "pass", "detail": "x|y\nz"}], "stopped": "why"})
