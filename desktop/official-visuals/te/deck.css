@@ -662,6 +662,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-entry-pair > [data-role=te-pair-figure]:nth-of-type(2) { left:150px }
 .te-deck .te-entry-pair > [data-role=te-pair-figure]:nth-of-type(3) { left:246px }
 .te-deck .te-entry-pair > [data-role=te-pair-figure]:nth-of-type(4) { left:342px }
+/* #4159: the pair's columns are 96 px apart, not the table's 120, and their titles share the left edge of figure and bars. */
+.te-deck .te-entry-pair .te-entry-columns span:nth-child(2) { left:246px }
+.te-deck .te-entry-pair .te-entry-columns span:nth-child(3) { left:342px }
 .te-deck [data-role=te-pair-figure] b { position:absolute; left:0; top:48px; font:600 19px/22px var(--te-font) }
 .te-deck [data-role=te-pair-figure] i { position:absolute; left:0; top:73px; height:4px; background:#f0f0ec }
 .te-deck [data-role=te-pair-figure] i.base { top:86px; background:#6a6a67 }
