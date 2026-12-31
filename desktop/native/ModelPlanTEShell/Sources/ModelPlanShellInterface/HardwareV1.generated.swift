@@ -319,6 +319,30 @@ public struct HardwareLockedKeyHint: Codable, Equatable, Sendable {
   }
 }
 
+public enum HardwareKnobFace: String, Codable, Equatable, Sendable {
+  case knob
+  case button
+}
+
+public enum HardwareLaunchDisplayState: String, Codable, Equatable, Sendable {
+  case normal
+  case preparing
+  case waiting
+  case three
+  case two
+  case one
+}
+
+public struct HardwareLaunchDisplay: Codable, Equatable, Sendable {
+  public let display: HardwareLaunchDisplayState
+
+  public init(
+    display: HardwareLaunchDisplayState
+  ) {
+    self.display = display
+  }
+}
+
 public enum HardwareInputEvent: Codable, Equatable, Sendable {
   case commit(HardwareCommit)
   case cancel(HardwareCancel)
@@ -333,9 +357,10 @@ public enum HardwareInputEvent: Codable, Equatable, Sendable {
   case key(HardwareKey)
   case focusChanged(HardwareFocusChanged)
   case lockedKeyHint(HardwareLockedKeyHint)
+  case launchDisplay(HardwareLaunchDisplay)
 
   private enum CodingKeys: String, CodingKey { case kind }
-  private enum Kind: String, Codable { case commit, cancel, knobStep, knobDrag, knobScroll, tapeScroll, knobHold, knobPreviewExit, knobEndStop, slider, key, focusChanged, lockedKeyHint }
+  private enum Kind: String, Codable { case commit, cancel, knobStep, knobDrag, knobScroll, tapeScroll, knobHold, knobPreviewExit, knobEndStop, slider, key, focusChanged, lockedKeyHint, launchDisplay }
 
   public init(from decoder: Decoder) throws {
     let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -353,6 +378,7 @@ public enum HardwareInputEvent: Codable, Equatable, Sendable {
     case .key: self = .key(try HardwareKey(from: decoder))
     case .focusChanged: self = .focusChanged(try HardwareFocusChanged(from: decoder))
     case .lockedKeyHint: self = .lockedKeyHint(try HardwareLockedKeyHint(from: decoder))
+    case .launchDisplay: self = .launchDisplay(try HardwareLaunchDisplay(from: decoder))
     }
   }
 
@@ -397,6 +423,9 @@ public enum HardwareInputEvent: Codable, Equatable, Sendable {
       try payload.encode(to: encoder)
     case let .lockedKeyHint(payload):
       try fields.encode(Kind.lockedKeyHint, forKey: .kind)
+      try payload.encode(to: encoder)
+    case let .launchDisplay(payload):
+      try fields.encode(Kind.launchDisplay, forKey: .kind)
       try payload.encode(to: encoder)
     }
   }
@@ -585,6 +614,7 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
   public let previewTier: HardwareTier?
   public let recommendedTier: HardwareTier?
   public let fallbackTier: HardwareTier?
+  public let knobFace: HardwareKnobFace?
   public let sliderPosition: Int?
   public let sliderPreview: Int?
   public let a11ySummary: String
@@ -603,6 +633,7 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
     previewTier: HardwareTier? = nil,
     recommendedTier: HardwareTier? = nil,
     fallbackTier: HardwareTier? = nil,
+    knobFace: HardwareKnobFace? = nil,
     sliderPosition: Int? = nil,
     sliderPreview: Int? = nil,
     a11ySummary: String,
@@ -620,6 +651,7 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
     self.previewTier = previewTier
     self.recommendedTier = recommendedTier
     self.fallbackTier = fallbackTier
+    self.knobFace = knobFace
     self.sliderPosition = sliderPosition
     self.sliderPreview = sliderPreview
     self.a11ySummary = a11ySummary

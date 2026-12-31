@@ -126,7 +126,16 @@ export interface HardwareLockedKeyHint {
   readonly partId: string;
 }
 
-export type HardwareInputEvent = HardwareCommit | HardwareCancel | HardwareKnobStep | HardwareKnobDrag | HardwareKnobScroll | HardwareTapeScroll | HardwareKnobHold | HardwareKnobPreviewExit | HardwareKnobEndStop | HardwareSlider | HardwareKey | HardwareFocusChanged | HardwareLockedKeyHint;
+export type HardwareKnobFace = "knob" | "button";
+
+export type HardwareLaunchDisplayState = "normal" | "preparing" | "waiting" | "three" | "two" | "one";
+
+export interface HardwareLaunchDisplay {
+  readonly kind: "launchDisplay";
+  readonly display: HardwareLaunchDisplayState;
+}
+
+export type HardwareInputEvent = HardwareCommit | HardwareCancel | HardwareKnobStep | HardwareKnobDrag | HardwareKnobScroll | HardwareTapeScroll | HardwareKnobHold | HardwareKnobPreviewExit | HardwareKnobEndStop | HardwareSlider | HardwareKey | HardwareFocusChanged | HardwareLockedKeyHint | HardwareLaunchDisplay;
 
 export interface HardwareFocusExit {
   readonly kind: "focusExit";
@@ -197,6 +206,7 @@ export interface HardwareFrame {
   readonly previewTier?: HardwareTier;
   readonly recommendedTier?: HardwareTier;
   readonly fallbackTier?: HardwareTier;
+  readonly knobFace?: HardwareKnobFace;
   readonly sliderPosition?: number;
   readonly sliderPreview?: number;
   readonly a11ySummary: string;
@@ -685,6 +695,41 @@ export const definitions: Readonly<Record<string, Schema>> = {
       }
     }
   },
+  "HardwareKnobFace": {
+    "type": "string",
+    "enum": [
+      "knob",
+      "button"
+    ]
+  },
+  "HardwareLaunchDisplayState": {
+    "type": "string",
+    "enum": [
+      "normal",
+      "preparing",
+      "waiting",
+      "three",
+      "two",
+      "one"
+    ]
+  },
+  "HardwareLaunchDisplay": {
+    "type": "object",
+    "required": [
+      "kind",
+      "display"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "kind": {
+        "const": "launchDisplay"
+      },
+      "display": {
+        "$ref": "#/$defs/HardwareLaunchDisplayState",
+        "description": "What the small display shows while the knob is the launch button; three, two and one are the countdown."
+      }
+    }
+  },
   "HardwareInputEvent": {
     "oneOf": [
       {
@@ -725,6 +770,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       {
         "$ref": "#/$defs/HardwareLockedKeyHint"
+      },
+      {
+        "$ref": "#/$defs/HardwareLaunchDisplay"
       }
     ]
   },
@@ -1012,6 +1060,10 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "fallbackTier": {
         "$ref": "#/$defs/HardwareTier",
         "description": "Published resting detent when there is no current or recommended tier."
+      },
+      "knobFace": {
+        "$ref": "#/$defs/HardwareKnobFace",
+        "description": "The face the knob should take: button while a 3D view that can be launched is shown. Omitted means knob. A shell that cannot launch keeps the knob."
       },
       "sliderPosition": {
         "type": "integer",
