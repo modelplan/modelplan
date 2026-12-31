@@ -949,6 +949,36 @@ func TestCodexSessionBindingOutlivesWindowsButNotVerification(t *testing.T) {
 	}
 }
 
+func withdrawCodexConsent(t *testing.T, cache string) {
+	t.Helper()
+	s, err := consent.EnsureStore(consent.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := consent.Grant{RequestID: "withdraw", ExpectStoreEpoch: s.StoreEpoch, ExpectGeneration: s.Generation, ConsentTextVersion: consent.TextVersion, Deny: []string{consent.ScopeCodexRuntimeUsage}}
+	hooks := consent.GrantHooks{Cleanup: func(scope string, forget bool) error {
+		return EraseScope(Paths{Cache: cache}, scope, forget)
+	}}
+	if _, err := consent.ApplyGrant(consent.Path(), request, hooks); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func regrantCodexConsent(t *testing.T) {
+	t.Helper()
+	s, err := consent.EnsureStore(consent.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := consent.Grant{RequestID: "regrant", ExpectStoreEpoch: s.StoreEpoch, ExpectGeneration: s.Generation, ConsentTextVersion: consent.TextVersion, Allow: []string{consent.ScopeCodexRuntimeUsage}}
+	hooks := consent.GrantHooks{Admit: func(consent.ScopeDefinition) (consent.Record, error) {
+		return consent.Record{ReaderID: "native:codex", Backend: "native"}, nil
+	}}
+	if receipt, err := consent.ApplyGrant(consent.Path(), request, hooks); err != nil || len(receipt.CleanupPending) != 0 {
+		t.Fatalf("regrant: %v %+v", err, receipt)
+	}
+}
+
 func TestCodexSessionBindingEndsAfterFailure(t *testing.T) {
 	for _, boundary := range []string{"signed out", "login changed", "different account", "consent withdrawn", "hidden", "expired", "unknown login", "identity off", "conflicting identity"} {
 		t.Run(boundary, func(t *testing.T) {
@@ -1005,17 +1035,7 @@ func TestCodexSessionBindingEndsAfterFailure(t *testing.T) {
 					t.Fatal("expected failed reading")
 				}
 			case "consent withdrawn":
-				s, err := consent.EnsureStore(consent.Path())
-				if err != nil {
-					t.Fatal(err)
-				}
-				request := consent.Grant{RequestID: "withdraw", ExpectStoreEpoch: s.StoreEpoch, ExpectGeneration: s.Generation, ConsentTextVersion: consent.TextVersion, Deny: []string{consent.ScopeCodexRuntimeUsage}}
-				hooks := consent.GrantHooks{Cleanup: func(scope string, forget bool) error {
-					return EraseScope(Paths{Cache: cache}, scope, forget)
-				}}
-				if _, err := consent.ApplyGrant(consent.Path(), request, hooks); err != nil {
-					t.Fatal(err)
-				}
+				withdrawCodexConsent(t, cache)
 			case "hidden":
 				if err := RefreshCodexAccount(hiding(cache, ref), cache, good, at); err != nil || !loadAccount(cache).Withheld {
 					t.Fatal("expected hidden snapshot")
@@ -1029,17 +1049,7 @@ func TestCodexSessionBindingEndsAfterFailure(t *testing.T) {
 				}
 			}
 			if boundary == "consent withdrawn" {
-				s, err := consent.EnsureStore(consent.Path())
-				if err != nil {
-					t.Fatal(err)
-				}
-				request := consent.Grant{RequestID: "regrant", ExpectStoreEpoch: s.StoreEpoch, ExpectGeneration: s.Generation, ConsentTextVersion: consent.TextVersion, Allow: []string{consent.ScopeCodexRuntimeUsage}}
-				hooks := consent.GrantHooks{Admit: func(consent.ScopeDefinition) (consent.Record, error) {
-					return consent.Record{ReaderID: "native:codex", Backend: "native"}, nil
-				}}
-				if receipt, err := consent.ApplyGrant(consent.Path(), request, hooks); err != nil || len(receipt.CleanupPending) != 0 {
-					t.Fatalf("regrant: %v %+v", err, receipt)
-				}
+				regrantCodexConsent(t)
 				if got := CodexSubscription(cache, at); got != "" {
 					t.Fatalf("regrant revived %q", got)
 				}
