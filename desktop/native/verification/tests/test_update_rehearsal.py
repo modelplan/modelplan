@@ -103,6 +103,10 @@ class UpdateWindow(unittest.TestCase):
         self.assertEqual(rehearse.update_window(window("Check for updates")), (None, []))
         self.assertEqual(rehearse.update_window({}), (None, []))
 
+    def test_the_apps_own_question_after_a_cut_off_run_is_seen(self):
+        self.assertTrue(rehearse.unexpected_quit(window("ModelPlan quit unexpectedly last time. Send feedback?")))
+        self.assertFalse(rehearse.unexpected_quit(window("Install Update")))
+
     def test_an_error_over_the_offer_is_an_error(self):
         tree = {"windows": window("Install Update")["windows"] + window("Update Error!", "why")["windows"]}
         self.assertEqual(rehearse.update_window(tree), ("error", ["Update Error!", "why"]))

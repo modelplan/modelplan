@@ -280,6 +280,10 @@ def require_redirect(real):
 STATES = (("error", "Update Error!"), ("current", "You’re up to date!"), ("ready", "Install and Relaunch"), ("offer", "Install Update"))
 
 
+def unexpected_quit(tree):
+    return any("quit unexpectedly" in str(node.get("value")) for node, _ in walkthrough.nodes(tree))
+
+
 def update_window(tree):
     """(state, words) of the update window, or (None, [])."""
     for state, words in STATES:
@@ -331,6 +335,7 @@ class Rehearsal:
     def __init__(self, host, feed, out, home):
         self.host, self.feed, self.out, self.home = host, feed, Path(out), Path(home)
         self.case, self.pid, self.shots, self.key = "", None, 0, "rehearsal-" + secrets.token_hex(16)
+        self.forced = False  # the last quit needed a signal, so the app's "quit unexpectedly" question is this script's doing
         self.result = {"rows": [], "packages": {}, "digests": {}}
 
     def row(self, row, ok, detail=""):
@@ -397,7 +402,13 @@ class Rehearsal:
         while time.time() < deadline:
             tree = self.tree()
             on = lambda target: walkthrough.resolve(tree, target)
-            if on("ax:firstRun.done"):
+            if unexpected_quit(tree):
+                quiet = 0
+                if not self.forced:
+                    self.shot("quit-unexpectedly")
+                    self.row("the app was not cut off", False, "it says that it quit unexpectedly last time")
+                self.press("Not Now")
+            elif on("ax:firstRun.done"):
                 quiet = 0
                 if on("ax:scope.firstRun.pickOne"):
                     self.click("ax^:scope.firstRun.tool.", 2)
@@ -419,6 +430,18 @@ class Rehearsal:
         return node and node["frame"]
 
     def quit(self):
+        """Through the menu, as a person quits; a signal only when that fails."""
+        self.pid = next(iter(self.pids()), None)
+        if self.pid:
+            try:
+                self.press("Cancel Update")  # an update error still on screen holds the menu
+                self.click("status-item", 5, "rightclick")
+                self.press("Quit ModelPlan")
+            except (Stop, walkthrough.WalkthroughError):
+                pass
+            self.forced = not self.until(lambda: not self.pids(), 15)
+            if self.forced:
+                print("%s | the menu did not quit the app; using a signal" % self.case, flush=True)
         for sign in (signal.SIGTERM, signal.SIGKILL):
             for pid in self.pids():
                 try:
@@ -578,6 +601,8 @@ class Rehearsal:
         self.pid = started[0]
         facts = read_package(APP)
         self.row("the new build is installed", facts == target, "build %s, notarized %s" % (facts["build"], facts["notarized"]))
+        self.forced = False
+        self.settle()
         after_place = self.widget()
         time.sleep(15)  # the first start of the new build moves its stores
         self.shot("after-update")
