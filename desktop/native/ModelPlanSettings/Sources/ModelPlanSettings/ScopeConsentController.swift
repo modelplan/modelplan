@@ -20,13 +20,20 @@ public enum ScopeConsentAttempt: Sendable, Equatable { case notSent, rejected, s
 /// Why a detected tool cannot be read, from the engine's accepted rows (G3-38, D52).
 public enum ScopeToolBlock: Sendable, Equatable { case notSignedIn, unsupportedLogin }
 /// D369: ZCode's QR-code / OAuth sign-in scope.
-enum ZCodeSavedLogin { static let scope = "zai.account_usage.saved_login" }
+enum ZCodeSavedLogin {
+    static let descriptor = GeneratedProviders.catalogue.scopes.first { $0.conditionalKeychain && $0.separateOptIn == true }!
+    static let scope = descriptor.id
+}
 /// D529: the OpenCode Go key OpenCode saved in its own credential store, read only after its own consent.
-enum OpenCodeStoredKey { static let scope = "opencodego.account_usage.opencode_store" }
+enum OpenCodeStoredKey {
+    static let descriptor = GeneratedProviders.catalogue.scopes.first { $0.externalKeyStore == true }!
+    static let scope = descriptor.id
+}
 /// b9-owner-105 (owner 2026-12-04, revising D35): reading Codex's saved sign-in is its own opt-in extension of the
 /// Codex runtime scope; an older runtime-only allow never covers it (macrev2-1493-1).
 enum CodexSavedLogin {
-    static let scope = "codex.account_usage.saved_login"
+    static let descriptor = GeneratedProviders.catalogue.scopes.first { $0.separateOptIn == true && $0.defaultCheck }!
+    static let scope = descriptor.id
     /// Shown verbatim in both languages: the file read and the only host the sign-in is sent to.
     static let authFile = "~/.codex/auth.json", host = "chatgpt.com"
 }
@@ -170,7 +177,6 @@ public struct FirstRunTool: Sendable, Equatable {
         switch phase { case .sending, .waitingForFacts: return false; default: return true }
     }
     public var canInspect: Bool { commands.isReady && inspectionToken == nil && activeRequestToken == nil }
-    private var claudeRowState: RowsState?
     /// G3-67: the engine's own consent per tool row, from the accepted rows; nil until the first rows are accepted.
     private var rowConsent: [String: RowsConsent]?
     public func canChoose(_ id: String) -> Bool {
@@ -295,7 +301,6 @@ public struct FirstRunTool: Sendable, Equatable {
     public func receiveAcceptedRows(_ value: WireRowsSnapshot) {
         rowsRevision &+= 1
         rowsSummary = value.projection.rowsSummary
-        claudeRowState = value.projection.rows.first { $0.id == "claude" }?.state
         var consents: [String: RowsConsent] = [:]
         for row in value.projection.rows where row.kind == .tool { consents[row.id] = row.consent }
         rowConsent = consents
@@ -388,47 +393,34 @@ public struct FirstRunTool: Sendable, Equatable {
     public func clearAcceptedPrivateState() {
         lastIntentRequestID = nil; pluginToken = nil; pluginPhase = .idle; expectedPluginTool = nil; completedPluginRequestID = nil; pendingPluginResults = []
         activeRequestToken = nil; inspectionToken = nil; diagnosticsToken = nil; diagnosticsSummary = nil;diagnosticsPresentation=nil; notice = .none
-        facts = nil; rowsSummary = nil; claudeRowState = nil; rowConsent = nil; selectedIDs = []; phase = .idle
+        facts = nil; rowsSummary = nil; rowConsent = nil; selectedIDs = []; phase = .idle
         rowCodes = [:]; rowStates = [:]; rowCauses = [:]; rowLocalUsage = [:]; lastQuotaAttempt = [:]
         newestReading = ""
         // A held note is the app's own word about a press it still has, not something read: it stays until the app drops it.
         retryNotices = retryNotices.filter { $0.value.notice.isHeld }
         failedWithoutAccount = []; changed()
     }
-    /// D41: Claude Code's saved-login path, when it is here and usable.
-    private var claudeSavedLogin: WireConsentScope? {
-        facts?.scopes.first {
-            $0.tool == "claude" && $0.route == .savedLoginApi && $0.detected && !$0.retired && $0.disabledReason == nil && !$0.cleanupPending
-        }
-    }
+    private static let defaultKeychain = GeneratedProviders.catalogue.scopes.first { $0.conditionalKeychain && $0.defaultCheck }!
     /// D41: the standing state after Later or a refusal. It is shown, never prompted.
     public var needsKeychainAccess: Bool {
-        guard let scope = claudeSavedLogin, scope.keychain != .allow else { return false }
-        return scope.keychain == .deny || claudeRowState == .needsKeychain
-    }
-    /// D380: ZCode's saved-login path (its QR sign-in), when it is here and allowed. ZCode 3.19+ keeps the store's
-    /// key in the Keychain; the engine's row says needs-Keychain only for such a store, so a v1 store asks nothing.
-    private var zcodeSavedLogin: WireConsentScope? {
-        facts?.scopes.first {
-            $0.tool == "zai" && $0.route == .savedLoginApi && $0.detected && !$0.retired && $0.disabledReason == nil && !$0.cleanupPending
-        }
+        needsKeychainAccess(tool: Self.defaultKeychain.owner)
     }
     /// D380: the ZCode row needs the Keychain choice (unset, refused, or the prompt was not answered).
     public var needsZCodeKeychainAccess: Bool {
-        guard let scope = zcodeSavedLogin, scope.state == .allowed else { return false }
-        return rowStates["zai"] == .needsKeychain
+        needsKeychainAccess(tool: ZCodeSavedLogin.descriptor.owner)
     }
     /// Which tool's Keychain button a press belongs to: Claude Code (D41) or ZCode (D380).
     public func needsKeychainAccess(tool: String) -> Bool {
-        switch tool {
-        case "claude": return needsKeychainAccess
-        case "zai", "zcode", "glm": return needsZCodeKeychainAccess
-        default: return false
+        guard let scope = keychainScope(tool: tool) else { return false }
+        let waiting = rowStates[scope.tool] == .needsKeychain
+        if Self.conditionalKeychainScopes.contains(scope.scope) {
+            return scope.state == .allowed && waiting
         }
+        return scope.keychain != .allow && (scope.keychain == .deny || waiting)
     }
     /// D41: the button is the consent, so no second confirmation. The engine's foreground read
     /// after this grant is what makes macOS show its dialog; nothing else may trigger it.
-    public func allowKeychain() async { await allowKeychain(tool: "claude") }
+    public func allowKeychain() async { await allowKeychain(tool: Self.defaultKeychain.owner) }
     /// D380: the same single consent for ZCode's key. The button is the consent; the engine's foreground read
     /// after this grant is the only thing that may make macOS show its dialog, and the user's own answer there
     /// ("Always Allow") is what lets later background reads work. Nothing here pre-approves or bypasses it.
@@ -438,7 +430,13 @@ public struct FirstRunTool: Sendable, Equatable {
         phase = .confirmation(value)
         await confirm(value.id)
     }
-    private func keychainScope(tool: String) -> WireConsentScope? { ["zai", "zcode", "glm"].contains(tool) ? zcodeSavedLogin : claudeSavedLogin }
+    private func keychainScope(tool: String) -> WireConsentScope? {
+        guard let descriptor = GeneratedProviders.catalogue.keychainScope(for: tool) else { return nil }
+        return facts?.scopes.first {
+            $0.tool == descriptor.owner && $0.scope == descriptor.id && $0.route == .savedLoginApi &&
+                $0.detected && !$0.retired && $0.disabledReason == nil && !$0.cleanupPending
+        }
+    }
     /// macrevb-1390-5: the row's Allow reading button is enabled only when the same path its press grants is there.
     public func canAllowKeychain(tool: String) -> Bool { canMutate && keychainScope(tool: tool) != nil }
     public func isAllowed(_ id: String) -> Bool { facts?.scopes.first { $0.scope == id }?.state == .allowed }
@@ -465,7 +463,7 @@ public struct FirstRunTool: Sendable, Equatable {
     /// decision yet and on by the compiled policy (defaultCheck). Browser sessions always ask first.
     public func isOnByDefault(_ id: String) -> Bool {
         guard let scope = facts?.scopes.first(where: { $0.scope == id }) else { return false }
-        return id != "antigravity.local_history" && scope.state == .unset && scope.defaultCheck && scope.route.isKnown && scope.route != .knownUnknown &&
+        return !Self.independentHistoryScopes.contains(id) && scope.state == .unset && scope.defaultCheck && scope.route.isKnown && scope.route != .knownUnknown &&
             scope.route != .browserSession && !scope.retired && scope.disabledReason == nil
     }
     /// Whether ModelPlan reads this path now: explicitly allowed or on by default.
@@ -503,7 +501,9 @@ public struct FirstRunTool: Sendable, Equatable {
         guard tool != "all", let facts else { return [] }
         // D564: granting Codex runtime can also enable its default saved-login read.
         // Settings discloses both paths and offers the saved-login choice.
-        if tool == "codex", !facts.scopes.contains(where: { $0.scope == CodexSavedLogin.scope && $0.state == .denied }) {
+        if let login = GeneratedProviders.catalogue.scopes.first(where: {
+            $0.owner == tool && $0.defaultCheck && !$0.requires.isEmpty
+        }), !facts.scopes.contains(where: { $0.scope == login.id && $0.state == .denied }) {
             return []
         }
         let reconnecting = allPathsDenied(forTool: tool)
@@ -715,9 +715,10 @@ public struct FirstRunTool: Sendable, Equatable {
     /// b8-owner-37 exception: when the engine's row says the sign-in is the route it waits on and the user has not
     /// refused it (`savedLoginFollowsTool`), the tool's own tick or switch stands for it; a refusal is never overridden.
     /// D529: reading OpenCode's stored OpenCode Go key is its own opt-in too, asked once on detection.
-    public static let separateOptInScopes: Set<String> = ["gemini.account_usage.token_refresh", ZCodeSavedLogin.scope, OpenCodeStoredKey.scope, CodexSavedLogin.scope]
+    public static let separateOptInScopes = Set(GeneratedProviders.catalogue.scopes.filter { $0.separateOptIn == true }.map(\.id))
+    private static let independentHistoryScopes = Set(GeneratedProviders.catalogue.scopes.filter { $0.independentHistory == true }.map(\.id))
     /// D380: Keychain-capable scopes whose Keychain read depends on the tool's own store format (ZCode 3.19+ only).
-    public static let conditionalKeychainScopes: Set<String> = ["zai.account_usage.saved_login"]
+    public static let conditionalKeychainScopes = Set(GeneratedProviders.catalogue.scopes.filter { $0.conditionalKeychain && $0.separateOptIn == true }.map(\.id))
     /// G3-45: each detected tool once, in the engine's order. Browser-session paths stay out:
     /// they ask on their own at first need (FR-9-05), never through this one consent.
     public var firstRunTools: [FirstRunTool] {
@@ -756,7 +757,7 @@ public struct FirstRunTool: Sendable, Equatable {
     /// allowed the tool reads credentials: the switch shows On, and its one confirmed Off refuses that path too.
     public func isToolReading(_ tool: String) -> Bool {
         guard let entry = firstRunTools.first(where: { $0.tool == tool }), entry.canRead else { return false }
-        if tool == "opencodego", isAllowed(OpenCodeStoredKey.scope) { return true }
+        if tool == OpenCodeStoredKey.descriptor.owner, isAllowed(OpenCodeStoredKey.scope) { return true }
         if entry.scopes.contains(where: { isReading($0) }) { return true }
         // macrevb-1390-3: an allowed ZCode sign-in reads too (the row's Allow reading grants only that path), so the switch
         // shows On and its press sends Off, which refuses every allowed path including this one.
@@ -770,8 +771,10 @@ public struct FirstRunTool: Sendable, Equatable {
     /// The usage tab and the 7/30-day views come only from that path, and a tool row that shows On gives no other way
     /// to grant it, so Settings offers it on the row. A path the user refused is not offered again.
     public func undecidedHistoryScope(forTool tool: String) -> WireConsentScope? {
-        guard canMutate, isToolReading(tool) || tool == "antigravity" else { return nil }
-        return facts?.scopes.first { $0.tool == tool && ($0.route == .localLog || $0.route == .localSqlite) && $0.state == .unset
+        guard canMutate else { return nil }
+        let reading = isToolReading(tool)
+        return facts?.scopes.first { $0.tool == tool && (reading || Self.independentHistoryScopes.contains($0.scope))
+            && ($0.route == .localLog || $0.route == .localSqlite) && $0.state == .unset
             && $0.detected && !$0.retired && $0.disabledReason == nil && !$0.cleanupPending }
     }
     @discardableResult public func requestAllowHistory(forTool tool: String) -> ScopeConsentConfirmation? {
@@ -845,7 +848,7 @@ public struct FirstRunTool: Sendable, Equatable {
     /// D529: an OpenCode Go row that reads nothing for want of a key, while OpenCode's own store has one and that path was
     /// never decided, offers to read it. A refusal is remembered (never offered again); Settings › Data & Privacy withdraws.
     public func openCodeStoredKeyOffer(forTool tool: String) -> WireConsentScope? {
-        guard canMutate, tool == "opencodego" else { return nil }
+        guard canMutate, tool == OpenCodeStoredKey.descriptor.owner else { return nil }
         if let route = facts?.readerRoutes?.first(where: { $0.scope == OpenCodeStoredKey.scope }) {
             guard route.presence == "present", route.reason == "consent_required", !route.admitted else { return nil }
         } else {
@@ -855,10 +858,11 @@ public struct FirstRunTool: Sendable, Equatable {
             && $0.detected && !$0.retired && $0.disabledReason == nil && !$0.cleanupPending }
     }
     public func openCodeAPIKeyOffer(forTool tool: String) -> WireConsentScope? {
-        let id = "opencodego.account_usage.api_key"
-        guard tool == "opencodego", canChoose(id), let route = facts?.readerRoutes?.first(where: { $0.scope == id }),
+        guard tool == OpenCodeStoredKey.descriptor.owner,
+              let id = GeneratedProviders.catalogue.scopes.first(where: { $0.owner == tool && $0.route == "api_key_api" })?.id,
+              canChoose(id), let route = facts?.readerRoutes?.first(where: { $0.scope == id }),
               route.presence == "present", route.reason == "consent_required", !route.admitted else { return nil }
-        return facts?.scopes.first { $0.scope == id && $0.state == .unset }
+        return facts?.scopes.first { $0.tool == tool && $0.scope == id && $0.state == .unset }
     }
     @discardableResult public func requestOpenCodeAPIKey(forTool tool: String) -> ScopeConsentConfirmation? {
         guard let scope = openCodeAPIKeyOffer(forTool: tool) else { return nil }

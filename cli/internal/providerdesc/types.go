@@ -20,7 +20,25 @@ type LocalizedText struct {
 	ZH string `json:"zh"`
 }
 
+// NativePresentation holds surface-specific wording and fixed locations, never live account facts.
+type NativePresentation struct {
+	ReaderName        string         `json:"readerName,omitempty"`
+	ScopeTitle        string         `json:"scopeTitle,omitempty"`
+	SubscriptionTitle string         `json:"subscriptionTitle,omitempty"`
+	AppName           string         `json:"appName,omitempty"`
+	InstallURL        string         `json:"installURL,omitempty"`
+	HelpURL           string         `json:"helpURL,omitempty"`
+	CLIName           string         `json:"cliName,omitempty"`
+	PeakSchedule      bool           `json:"peakSchedule,omitempty"`
+	HistoryPath       string         `json:"historyPath,omitempty"`
+	RuntimeSource     *LocalizedText `json:"runtimeSource,omitempty"`
+	SavedLoginSource  *LocalizedText `json:"savedLoginSource,omitempty"`
+	MissingKey        *LocalizedText `json:"missingKey,omitempty"`
+	UnsupportedLogin  *LocalizedText `json:"unsupportedLogin,omitempty"`
+}
+
 type ProviderDescriptor struct {
+	Native             *NativePresentation   `json:"native,omitempty"`
 	SessionDisplay     bool                  `json:"sessionDisplay"`
 	FirstRunTitle      bool                  `json:"firstRunTitle"`
 	DisplayAliases     map[string]string     `json:"displayAliases,omitempty"`
@@ -43,6 +61,9 @@ type ProviderDescriptor struct {
 }
 
 type Scope struct {
+	SeparateOptIn       bool   `json:"separateOptIn,omitempty"`
+	IndependentHistory  bool   `json:"independentHistory,omitempty"`
+	ExternalKeyStore    bool   `json:"externalKeyStore,omitempty"`
 	ID                  string `json:"id"`
 	Owner               string `json:"owner"`
 	Class               string `json:"class"`

@@ -1,6 +1,14 @@
 [
   {
     "id": "claude",
+    "native": {
+      "readerName": "Claude",
+      "appName": "Claude",
+      "savedLoginSource": {
+        "en": "Claude login in the macOS Keychain or .credentials.json in the Claude profile",
+        "zh": "macOS 钥匙串中的 Claude 登录，或 Claude 配置目录中的 .credentials.json"
+      }
+    },
     "en": "Claude Code",
     "zh": "Claude Code",
     "brandKey": "claude",
@@ -23,6 +31,19 @@
   },
   {
     "id": "codex",
+    "native": {
+      "readerName": "Codex",
+      "appName": "Codex",
+      "installURL": "https://developers.openai.com/codex/cli",
+      "runtimeSource": {
+        "en": "Codex local app server (account/rateLimits/read)",
+        "zh": "Codex 本机服务的额度接口（account/rateLimits/read）"
+      },
+      "savedLoginSource": {
+        "en": "Quota token in ~/.codex/auth.json",
+        "zh": "~/.codex/auth.json 里的额度令牌"
+      }
+    },
     "en": "Codex",
     "zh": "Codex",
     "brandKey": "openai",
@@ -40,6 +61,7 @@
   },
   {
     "id": "cursor",
+    "native": { "readerName": "Cursor", "appName": "Cursor" },
     "en": "Cursor",
     "zh": "Cursor",
     "brandKey": "cursor",
@@ -64,6 +86,14 @@
   },
   {
     "id": "copilot",
+    "native": {
+      "readerName": "Copilot",
+      "helpURL": "https://docs.github.com/copilot",
+      "runtimeSource": {
+        "en": "GitHub Copilot local quota endpoint (account.getQuota)",
+        "zh": "GitHub Copilot 本机服务的额度接口（account.getQuota）"
+      }
+    },
     "en": "GitHub Copilot",
     "zh": "GitHub Copilot",
     "brandKey": "copilot",
@@ -84,6 +114,15 @@
   },
   {
     "id": "gemini",
+    "native": {
+      "readerName": "Gemini",
+      "appName": "Gemini",
+      "scopeTitle": "Gemini",
+      "savedLoginSource": {
+        "en": "~/.gemini/oauth_creds.json",
+        "zh": "~/.gemini/oauth_creds.json"
+      }
+    },
     "en": "Gemini CLI",
     "zh": "Gemini CLI",
     "brandKey": "",
@@ -97,6 +136,7 @@
   },
   {
     "id": "grok",
+    "native": { "readerName": "Grok", "appName": "Grok", "subscriptionTitle": "Grok" },
     "en": "Grok Build",
     "zh": "Grok Build",
     "brandKey": "",
@@ -114,6 +154,7 @@
   },
   {
     "id": "kimi",
+    "native": { "readerName": "Kimi", "appName": "Kimi", "scopeTitle": "Kimi", "subscriptionTitle": "Kimi" },
     "en": "Kimi Code",
     "zh": "Kimi Code",
     "brandKey": "kimi",
@@ -132,6 +173,26 @@
   },
   {
     "id": "zai",
+    "native": {
+      "readerName": "Z.ai",
+      "appName": "ZCode",
+      "scopeTitle": "ZCode",
+      "subscriptionTitle": "ZCode",
+      "peakSchedule": true,
+      "historyPath": "~/.zcode/cli/db/db.sqlite",
+      "savedLoginSource": {
+        "en": "~/.zcode/v2/ (settings, config and credentials); macOS Keychain if bound",
+        "zh": "~/.zcode/v2/（设置、配置与登录文件）；绑定时会用 macOS 钥匙串"
+      },
+      "missingKey": {
+        "en": "No GLM key found, so it is not read yet. Sign in to ZCode, or add a key below.",
+        "zh": "没有找到 GLM 密钥，所以暂未读取。请在 ZCode 里登录，或在下面添加密钥。"
+      },
+      "unsupportedLogin": {
+        "en": "Can't read the ZCode sign-in automatically · Paste a Zhipu / Z.ai API key to read the quota",
+        "zh": "无法自动读取 ZCode 登录 · 可粘贴智谱 / Z.ai 的 API key 读取额度"
+      }
+    },
     "en": "ZCode / GLM",
     "zh": "ZCode / GLM",
     "brandKey": "glm",
@@ -158,6 +219,7 @@
   },
   {
     "id": "qwen",
+    "native": { "readerName": "Qwen" },
     "en": "Qwen",
     "zh": "Qwen",
     "brandKey": "",
@@ -171,6 +233,14 @@
   },
   {
     "id": "opencodego",
+    "native": {
+      "readerName": "OpenCode",
+      "appName": "OpenCode",
+      "missingKey": {
+        "en": "No OpenCode Go key found, so it is not read yet. Set OPENCODE_API_KEY, or add a key below.",
+        "zh": "没有找到 OpenCode Go 密钥，所以暂未读取。请设置 OPENCODE_API_KEY 环境变量，或在下面添加密钥。"
+      }
+    },
     "en": "OpenCode Go",
     "zh": "OpenCode Go",
     "brandKey": "opencode",
@@ -194,6 +264,15 @@
   },
   {
     "id": "kiro",
+    "native": {
+      "readerName": "Kiro",
+      "installURL": "https://kiro.dev/cli/",
+      "helpURL": "https://kiro.dev/docs/cli/",
+      "runtimeSource": {
+        "en": "Kiro local usage endpoint (_kiro/account/getUsage)",
+        "zh": "Kiro 本机服务的用量接口（_kiro/account/getUsage）"
+      }
+    },
     "en": "Kiro",
     "zh": "Kiro",
     "brandKey": "",
@@ -218,6 +297,7 @@
   },
   {
     "id": "amp",
+    "native": { "readerName": "Amp", "subscriptionTitle": "amp" },
     "en": "Amp",
     "zh": "Amp",
     "brandKey": "",
@@ -229,6 +309,7 @@
   },
   {
     "id": "droid",
+    "native": { "subscriptionTitle": "droid" },
     "en": "Droid",
     "zh": "Droid",
     "brandKey": "",
@@ -240,6 +321,15 @@
   },
   {
     "id": "antigravity",
+    "native": {
+      "readerName": "Antigravity",
+      "appName": "Antigravity",
+      "cliName": "agy CLI",
+      "runtimeSource": {
+        "en": "Antigravity language server at 127.0.0.1 or the local Antigravity CLI",
+        "zh": "Antigravity 本机语言服务（127.0.0.1）或本机 CLI"
+      }
+    },
     "en": "Antigravity",
     "zh": "Antigravity",
     "brandKey": "",
@@ -251,6 +341,7 @@
   },
   {
     "id": "minimax",
+    "native": { "readerName": "MiniMax" },
     "en": "MiniMax",
     "zh": "MiniMax",
     "brandKey": "",
@@ -269,6 +360,13 @@
   },
   {
     "id": "deepseek",
+    "native": {
+      "subscriptionTitle": "DeepSeek",
+      "missingKey": {
+        "en": "No DeepSeek API key found, so it is not read yet. Add a key below, or set DEEPSEEK_API_KEY.",
+        "zh": "没有找到 DeepSeek API 密钥，所以暂未读取。请在下面添加密钥，或设置 DEEPSEEK_API_KEY 环境变量。"
+      }
+    },
     "en": "DeepSeek API",
     "zh": "DeepSeek API",
     "brandKey": "",

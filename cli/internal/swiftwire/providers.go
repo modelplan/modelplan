@@ -84,6 +84,13 @@ func ProviderOutputs(root string) (map[string][]byte, error) {
 		if p.ReadDisclosure != nil && (p.ReadDisclosure.EN == "" || p.ReadDisclosure.ZH == "") || p.FirstRunDisclosure != nil && (p.FirstRunDisclosure.EN == "" || p.FirstRunDisclosure.ZH == "") {
 			return nil, fmt.Errorf("incomplete disclosure %s", p.ID)
 		}
+		if n := p.Native; n != nil {
+			for _, text := range []*providerdesc.LocalizedText{n.RuntimeSource, n.SavedLoginSource, n.MissingKey, n.UnsupportedLogin} {
+				if text != nil && (text.EN == "" || text.ZH == "") {
+					return nil, fmt.Errorf("incomplete native presentation %s", p.ID)
+				}
+			}
+		}
 	}
 	set := func(p *providerdesc.ProviderDescriptor, key string, support providerdesc.Support, limitation string) {
 		p.Capabilities[key] = providerdesc.Capability{Support: support, Limitation: limitation}
@@ -119,6 +126,11 @@ func ProviderOutputs(root string) (map[string][]byte, error) {
 			return nil, fmt.Errorf("unknown scope owner %s", d.ID)
 		}
 		scope := providerdesc.Scope{ID: d.ID, Owner: p.ID, Class: d.Class, Route: d.Route, DefaultCheck: d.DefaultCheck, ConditionalKeychain: d.Keychain, Requires: d.Requires}
+		// Settings choices are separate from the engine's default admission policy.
+		scope.ExternalKeyStore = d.ID == consent.ScopeOpenCodeGoAccountUsageOpenCodeStore
+		scope.IndependentHistory = d.ID == consent.ScopeAntigravityLocalHistory
+		scope.SeparateOptIn = scope.ExternalKeyStore || d.ID == consent.ScopeGeminiAccountUsageTokenRefresh ||
+			d.ID == consent.ScopeZaiAccountUsageSavedLogin || d.ID == consent.ScopeCodexAccountUsageSavedLogin
 		if _, dup := scopes[d.ID]; dup {
 			return nil, fmt.Errorf("duplicate scope %s", d.ID)
 		}
@@ -201,7 +213,14 @@ public struct StaticProviderText: Codable, Sendable {
     public let en, zh: String
 }
 
+public struct StaticNativePresentation: Codable, Sendable {
+    public let readerName, scopeTitle, subscriptionTitle, appName, installURL, helpURL, cliName, historyPath: String?
+    public let peakSchedule: Bool?
+    public let runtimeSource, savedLoginSource, missingKey, unsupportedLogin: StaticProviderText?
+}
+
 public struct StaticProviderDescriptor: Codable, Sendable {
+    public let native: StaticNativePresentation?
     public let sessionDisplay, firstRunTitle: Bool
     public let displayAliases: [String: String]?
     public let readDisclosure, firstRunDisclosure: StaticProviderText?
@@ -212,10 +231,12 @@ public struct StaticProviderDescriptor: Codable, Sendable {
 }
 
 public struct StaticProviderScope: Codable, Sendable {
+    public let separateOptIn, independentHistory, externalKeyStore: Bool?
     public let id, owner, className, route, requires: String
     public let defaultCheck, conditionalKeychain: Bool
     enum CodingKeys: String, CodingKey {
         case id, owner, route, requires, defaultCheck, conditionalKeychain
+        case separateOptIn, independentHistory, externalKeyStore
         case className = "class"
     }
 }
@@ -229,6 +250,20 @@ public struct StaticProviderCatalogue: Codable, Sendable {
     public let providers: [StaticProviderDescriptor]
     public let scopes: [StaticProviderScope]
     public let routes: [StaticProviderRoute]
+
+    public func provider(id: String) -> StaticProviderDescriptor? {
+        providers.first { $0.id == id }
+    }
+
+    public func provider(idOrAlias: String) -> StaticProviderDescriptor? {
+        providers.first { $0.id == idOrAlias || $0.aliases.contains(idOrAlias) }
+    }
+
+    public func keychainScope(for tool: String) -> StaticProviderScope? {
+        guard let owner = provider(idOrAlias: tool)?.id else { return nil }
+        return scopes.first { $0.owner == owner && $0.conditionalKeychain &&
+            ($0.owner == tool || $0.separateOptIn == true) }
+    }
 }
 
 public enum GeneratedProviders {

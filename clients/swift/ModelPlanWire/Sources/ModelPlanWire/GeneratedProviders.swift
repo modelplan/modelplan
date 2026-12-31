@@ -14,7 +14,14 @@ public struct StaticProviderText: Codable, Sendable {
     public let en, zh: String
 }
 
+public struct StaticNativePresentation: Codable, Sendable {
+    public let readerName, scopeTitle, subscriptionTitle, appName, installURL, helpURL, cliName, historyPath: String?
+    public let peakSchedule: Bool?
+    public let runtimeSource, savedLoginSource, missingKey, unsupportedLogin: StaticProviderText?
+}
+
 public struct StaticProviderDescriptor: Codable, Sendable {
+    public let native: StaticNativePresentation?
     public let sessionDisplay, firstRunTitle: Bool
     public let displayAliases: [String: String]?
     public let readDisclosure, firstRunDisclosure: StaticProviderText?
@@ -25,10 +32,12 @@ public struct StaticProviderDescriptor: Codable, Sendable {
 }
 
 public struct StaticProviderScope: Codable, Sendable {
+    public let separateOptIn, independentHistory, externalKeyStore: Bool?
     public let id, owner, className, route, requires: String
     public let defaultCheck, conditionalKeychain: Bool
     enum CodingKeys: String, CodingKey {
         case id, owner, route, requires, defaultCheck, conditionalKeychain
+        case separateOptIn, independentHistory, externalKeyStore
         case className = "class"
     }
 }
@@ -42,6 +51,20 @@ public struct StaticProviderCatalogue: Codable, Sendable {
     public let providers: [StaticProviderDescriptor]
     public let scopes: [StaticProviderScope]
     public let routes: [StaticProviderRoute]
+
+    public func provider(id: String) -> StaticProviderDescriptor? {
+        providers.first { $0.id == id }
+    }
+
+    public func provider(idOrAlias: String) -> StaticProviderDescriptor? {
+        providers.first { $0.id == idOrAlias || $0.aliases.contains(idOrAlias) }
+    }
+
+    public func keychainScope(for tool: String) -> StaticProviderScope? {
+        guard let owner = provider(idOrAlias: tool)?.id else { return nil }
+        return scopes.first { $0.owner == owner && $0.conditionalKeychain &&
+            ($0.owner == tool || $0.separateOptIn == true) }
+    }
 }
 
 public enum GeneratedProviders {
@@ -51,6 +74,14 @@ public enum GeneratedProviders {
   "schemaRevision": 1,
   "providers": [
     {
+      "native": {
+        "readerName": "Claude",
+        "appName": "Claude",
+        "savedLoginSource": {
+          "en": "Claude login in the macOS Keychain or .credentials.json in the Claude profile",
+          "zh": "macOS 钥匙串中的 Claude 登录，或 Claude 配置目录中的 .credentials.json"
+        }
+      },
       "sessionDisplay": true,
       "firstRunTitle": true,
       "readDisclosure": {
@@ -142,6 +173,19 @@ public enum GeneratedProviders {
       }
     },
     {
+      "native": {
+        "readerName": "Codex",
+        "appName": "Codex",
+        "installURL": "https://developers.openai.com/codex/cli",
+        "runtimeSource": {
+          "en": "Codex local app server (account/rateLimits/read)",
+          "zh": "Codex 本机服务的额度接口（account/rateLimits/read）"
+        },
+        "savedLoginSource": {
+          "en": "Quota token in ~/.codex/auth.json",
+          "zh": "~/.codex/auth.json 里的额度令牌"
+        }
+      },
       "sessionDisplay": true,
       "firstRunTitle": true,
       "readDisclosure": {
@@ -231,6 +275,10 @@ public enum GeneratedProviders {
       }
     },
     {
+      "native": {
+        "readerName": "Cursor",
+        "appName": "Cursor"
+      },
       "sessionDisplay": true,
       "firstRunTitle": true,
       "readDisclosure": {
@@ -314,6 +362,14 @@ public enum GeneratedProviders {
       }
     },
     {
+      "native": {
+        "readerName": "Copilot",
+        "helpURL": "https://docs.github.com/copilot",
+        "runtimeSource": {
+          "en": "GitHub Copilot local quota endpoint (account.getQuota)",
+          "zh": "GitHub Copilot 本机服务的额度接口（account.getQuota）"
+        }
+      },
       "sessionDisplay": true,
       "firstRunTitle": true,
       "regions": [
@@ -393,6 +449,15 @@ public enum GeneratedProviders {
       }
     },
     {
+      "native": {
+        "readerName": "Gemini",
+        "scopeTitle": "Gemini",
+        "appName": "Gemini",
+        "savedLoginSource": {
+          "en": "~/.gemini/oauth_creds.json",
+          "zh": "~/.gemini/oauth_creds.json"
+        }
+      },
       "sessionDisplay": true,
       "firstRunTitle": true,
       "regions": [
@@ -473,6 +538,11 @@ public enum GeneratedProviders {
       }
     },
     {
+      "native": {
+        "readerName": "Grok",
+        "subscriptionTitle": "Grok",
+        "appName": "Grok"
+      },
       "sessionDisplay": true,
       "firstRunTitle": true,
       "readDisclosure": {
@@ -556,6 +626,12 @@ public enum GeneratedProviders {
       }
     },
     {
+      "native": {
+        "readerName": "Kimi",
+        "scopeTitle": "Kimi",
+        "subscriptionTitle": "Kimi",
+        "appName": "Kimi"
+      },
       "sessionDisplay": true,
       "firstRunTitle": true,
       "regions": [
@@ -640,6 +716,26 @@ public enum GeneratedProviders {
       "keyVariable": "KIMI_CODE_API_KEY"
     },
     {
+      "native": {
+        "readerName": "Z.ai",
+        "scopeTitle": "ZCode",
+        "subscriptionTitle": "ZCode",
+        "appName": "ZCode",
+        "peakSchedule": true,
+        "historyPath": "~/.zcode/cli/db/db.sqlite",
+        "savedLoginSource": {
+          "en": "~/.zcode/v2/ (settings, config and credentials); macOS Keychain if bound",
+          "zh": "~/.zcode/v2/（设置、配置与登录文件）；绑定时会用 macOS 钥匙串"
+        },
+        "missingKey": {
+          "en": "No GLM key found, so it is not read yet. Sign in to ZCode, or add a key below.",
+          "zh": "没有找到 GLM 密钥，所以暂未读取。请在 ZCode 里登录，或在下面添加密钥。"
+        },
+        "unsupportedLogin": {
+          "en": "Can't read the ZCode sign-in automatically · Paste a Zhipu / Z.ai API key to read the quota",
+          "zh": "无法自动读取 ZCode 登录 · 可粘贴智谱 / Z.ai 的 API key 读取额度"
+        }
+      },
       "sessionDisplay": true,
       "firstRunTitle": true,
       "firstRunDisclosure": {
@@ -743,6 +839,9 @@ public enum GeneratedProviders {
       "keyVariable": "Z_AI_API_KEY"
     },
     {
+      "native": {
+        "readerName": "Qwen"
+      },
       "sessionDisplay": true,
       "firstRunTitle": true,
       "regions": [],
@@ -817,6 +916,14 @@ public enum GeneratedProviders {
       }
     },
     {
+      "native": {
+        "readerName": "OpenCode",
+        "appName": "OpenCode",
+        "missingKey": {
+          "en": "No OpenCode Go key found, so it is not read yet. Set OPENCODE_API_KEY, or add a key below.",
+          "zh": "没有找到 OpenCode Go 密钥，所以暂未读取。请设置 OPENCODE_API_KEY 环境变量，或在下面添加密钥。"
+        }
+      },
       "sessionDisplay": true,
       "firstRunTitle": true,
       "displayAliases": {
@@ -911,6 +1018,15 @@ public enum GeneratedProviders {
       "keyVariable": "OPENCODE_API_KEY"
     },
     {
+      "native": {
+        "readerName": "Kiro",
+        "installURL": "https://kiro.dev/cli/",
+        "helpURL": "https://kiro.dev/docs/cli/",
+        "runtimeSource": {
+          "en": "Kiro local usage endpoint (_kiro/account/getUsage)",
+          "zh": "Kiro 本机服务的用量接口（_kiro/account/getUsage）"
+        }
+      },
       "sessionDisplay": false,
       "firstRunTitle": true,
       "readDisclosure": {
@@ -989,6 +1105,10 @@ public enum GeneratedProviders {
       }
     },
     {
+      "native": {
+        "readerName": "Amp",
+        "subscriptionTitle": "amp"
+      },
       "sessionDisplay": false,
       "firstRunTitle": true,
       "regions": [],
@@ -1061,6 +1181,9 @@ public enum GeneratedProviders {
       }
     },
     {
+      "native": {
+        "subscriptionTitle": "droid"
+      },
       "sessionDisplay": false,
       "firstRunTitle": true,
       "regions": [],
@@ -1133,6 +1256,15 @@ public enum GeneratedProviders {
       }
     },
     {
+      "native": {
+        "readerName": "Antigravity",
+        "appName": "Antigravity",
+        "cliName": "agy CLI",
+        "runtimeSource": {
+          "en": "Antigravity language server at 127.0.0.1 or the local Antigravity CLI",
+          "zh": "Antigravity 本机语言服务（127.0.0.1）或本机 CLI"
+        }
+      },
       "sessionDisplay": false,
       "firstRunTitle": true,
       "regions": [
@@ -1214,6 +1346,9 @@ public enum GeneratedProviders {
       }
     },
     {
+      "native": {
+        "readerName": "MiniMax"
+      },
       "sessionDisplay": false,
       "firstRunTitle": true,
       "regions": [
@@ -1291,6 +1426,13 @@ public enum GeneratedProviders {
       "keyVariable": "MINIMAX_CODING_API_KEY"
     },
     {
+      "native": {
+        "subscriptionTitle": "DeepSeek",
+        "missingKey": {
+          "en": "No DeepSeek API key found, so it is not read yet. Add a key below, or set DEEPSEEK_API_KEY.",
+          "zh": "没有找到 DeepSeek API 密钥，所以暂未读取。请在下面添加密钥，或设置 DEEPSEEK_API_KEY 环境变量。"
+        }
+      },
       "sessionDisplay": false,
       "firstRunTitle": true,
       "regions": [
@@ -1412,6 +1554,7 @@ public enum GeneratedProviders {
       "requires": ""
     },
     {
+      "separateOptIn": true,
       "id": "codex.account_usage.saved_login",
       "owner": "codex",
       "class": "credential",
@@ -1457,6 +1600,7 @@ public enum GeneratedProviders {
       "requires": ""
     },
     {
+      "separateOptIn": true,
       "id": "gemini.account_usage.token_refresh",
       "owner": "gemini",
       "class": "credential",
@@ -1547,6 +1691,7 @@ public enum GeneratedProviders {
       "requires": ""
     },
     {
+      "independentHistory": true,
       "id": "antigravity.local_history",
       "owner": "antigravity",
       "class": "local",
@@ -1574,6 +1719,7 @@ public enum GeneratedProviders {
       "requires": ""
     },
     {
+      "separateOptIn": true,
       "id": "zai.account_usage.saved_login",
       "owner": "zai",
       "class": "credential",
@@ -1601,6 +1747,8 @@ public enum GeneratedProviders {
       "requires": ""
     },
     {
+      "separateOptIn": true,
+      "externalKeyStore": true,
       "id": "opencodego.account_usage.opencode_store",
       "owner": "opencodego",
       "class": "credential",
