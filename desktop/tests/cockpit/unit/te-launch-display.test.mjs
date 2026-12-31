@@ -55,7 +55,11 @@ test('the value replaces the ordinary display until the shell sets it back to no
 });
 
 test('the page asks for the button only while a 3D view is drawn', () => {
-  const deck = (screenPage, wireframe, drawn) => ({ screenPage, pages: { models: { wireframe } }, top: { querySelector: () => drawn ? {} : null } });
+  const deck = (screenPage, wireframe, drawn, over) => ({
+    screenPage, pages: { models: { wireframe } }, top: { querySelector: () => drawn ? {} : null }, root: { hasAttribute: name => name === over } });
   assert.equal(knobFace(deck(3, true, true)), 'button');
+  // Alerts, the keyboard help and the tour lock the part: a locked button would still look like one that can be pressed.
+  assert.equal(knobFace({ ...deck(3, true, true), alerts: true }), 'knob');
+  for (const over of ['data-keyboard-help-open', 'data-tour-step']) assert.equal(knobFace(deck(3, true, true, over)), 'knob');
   for (const other of [deck(3, true, false), deck(3, false, true), deck(1, true, true)]) assert.equal(knobFace(other), 'knob');
 });

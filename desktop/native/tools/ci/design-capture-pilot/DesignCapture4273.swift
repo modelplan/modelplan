@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// #4273: the knob, its lowest point, the standing launch button and the Reduce Motion fade, in the whole official Deck.
+// #4273: the knob on its way down and at its lowest, the launch button ready, held, pressed and without its picture, the
+// 3D view under Alerts and after a preview, and the Reduce Motion fade, in the whole official Deck.
 // The shell gets a clock that stands still, so each picture shows the named moment. The app has no host that can launch
 // yet, so the scene says yes in its place. Staged by the Design-captures registry into the integration target.
 import AppKit
@@ -83,14 +84,26 @@ extension G1SettingsJourneys {
         mount.launch.canLaunch = true
         mount.launch.pictureReady = true
         let models = try XCTUnwrap(mount.input.parts["key-page-models"])
+        let alerts = try XCTUnwrap(mount.input.parts["key-alert"])
+        let knob = try XCTUnwrap(mount.input.parts["knob"])
 
+        /// Waits for the page's own finite motion to end.
+        func settle() async throws {
+            _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
+        }
+        /// Moves the shell's clock and waits for a picture of that moment.
+        func advance(_ ms: Double) async throws {
+            let draws = mount.metal.drawCount
+            clock.advance(ms)
+            try await g1Wait("the shell of \(suffix) after \(ms) ms") { mount.metal.drawCount > draws }
+        }
         /// Waits for the page to draw this chart in this finish, and for its own finite motion to end.
         func chart(_ view: String) async throws {
             let state = "document.querySelector('[data-role=te-effort-map]')?.dataset.view === '\(view)' && document.querySelector('[data-role=te-deck]')?.dataset.finish === '\(finish)'"
             try await g1Wait("the \(view) chart of \(suffix)", seconds: 20) {
                 (try? await web.evaluateJavaScript(state)) as? Bool == true
             }
-            _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
+            try await settle()
         }
         /// The words that the small display shows.
         func display(_ words: String) async throws {
@@ -104,33 +117,86 @@ extension G1SettingsJourneys {
             result["teFinish"] = finish
             return result
         }
-        func press() async throws {
-            try await g1Wait("the Models key of \(suffix)", seconds: 30) { mount.input.canUse(models) && !page.engineBusy }
-            XCTAssertTrue(models.accessibilityPerformPress())
+        func press(_ key: DeckPartView) async throws {
+            try await g1Wait("the \(key.id) key of \(suffix)", seconds: 30) { mount.input.canUse(key) && !page.engineBusy }
+            XCTAssertTrue(key.accessibilityPerformPress())
         }
 
-        try await press()
+        try await press(models)
         try await chart("ladder")
         clock.advance(2_000) // the lamps of the keys have settled
         XCTAssertFalse(mount.metal.showsLaunchButton)
         var images: [[String: Any]] = []
         if !reduced { images.append(try await picture("knob")) }
-        try await press()
+        try await press(models)
         try await chart("wireframe")
         try await g1Wait("the change to begin") { mount.metal.showsLaunchButton }
         XCTAssertEqual(mount.metal.launchDisplay, .normal)
         let words = locale == "en-US" ? "Launch" : "按下 发射"
-        // Without Reduce Motion: just after the faces changed, everything at its lowest. With it: the button half faded in.
-        clock.advance(reduced ? 105 : 186)
+        // Without Reduce Motion: the knob partway down, then just after the faces changed, everything at its lowest. With
+        // it: the button half faded in.
+        if !reduced {
+            try await advance(100)
+            XCTAssertEqual(mount.metal.launchDisplay, .normal)
+            images.append(try await picture("sinking"))
+        }
+        clock.advance(reduced ? 105 : 86)
         try await display(words)
         XCTAssertEqual(mount.metal.launchPrint, 0)
         images.append(try await picture(reduced ? "reduce-motion" : "lowest"))
         guard !reduced else { return images }
-        let draws = mount.metal.drawCount
-        clock.advance(420 - 186)
-        try await g1Wait("the standing button") { mount.metal.drawCount > draws }
+        try await advance(420 - 186)
         XCTAssertEqual(mount.metal.launchDisplay, .waiting)
         images.append(try await picture("waiting"))
+
+        // The cap held down, then one second after the press counted.
+        let center = CGPoint(x: knob.bounds.midX, y: knob.bounds.midY)
+        mount.input.begin(knob, at: center)
+        try await advance(500)
+        images.append(try await picture("held"))
+        mount.input.end(knob, at: center)
+        try await advance(1_000)
+        try await display(words)
+        XCTAssertEqual(mount.metal.launchDisplay, .waiting)
+        images.append(try await picture("pressed"))
+
+        // Alerts over the 3D view: the button cannot be pressed there, so the knob is back.
+        try await press(alerts)
+        try await g1Wait("the knob under Alerts") { !mount.metal.showsLaunchButton }
+        try await advance(2_000)
+        XCTAssertEqual(mount.metal.launchDisplay, .normal)
+        let list = "!!document.querySelector('[data-role=te-reminder-list]') && document.querySelector('[data-role=te-dot] text')?.textContent !== '\(words)'"
+        try await g1Wait("the reminders of \(suffix)", seconds: 20) { (try? await web.evaluateJavaScript(list)) as? Bool == true }
+        try await settle()
+        images.append(try await picture("alerts"))
+        try await press(alerts)
+        try await g1Wait("the button after Alerts") { mount.metal.showsLaunchButton }
+        try await advance(2_000)
+        try await display(words)
+
+        // A level previewed in the flat view, then the 3D view: the preview has ended.
+        try await press(models)
+        try await chart("ladder")
+        try await g1Wait("the knob in the flat view") { !mount.metal.showsLaunchButton }
+        try await advance(2_000)
+        try await g1Wait("the knob of \(suffix)") { mount.input.canUse(knob) && !page.engineBusy }
+        XCTAssertTrue(knob.accessibilityPerformDecrement())
+        try await g1Wait("the previewed level") { mount.lastFrame?.previewTier != nil }
+        try await press(models)
+        try await chart("wireframe")
+        try await g1Wait("the button after a preview") { mount.metal.showsLaunchButton }
+        try await advance(2_000)
+        try await display(words)
+        XCTAssertNil(mount.lastFrame?.previewTier)
+        images.append(try await picture("preview"))
+
+        // The host can launch and has no picture yet.
+        let draws = mount.metal.drawCount
+        mount.launch.pictureReady = false
+        try await g1Wait("the dark button") { mount.metal.drawCount > draws }
+        try await display(locale == "en-US" ? "Preparing" : "准备中")
+        XCTAssertEqual(mount.metal.launchDisplay, .preparing)
+        images.append(try await picture("preparing"))
         return images
     }
 }

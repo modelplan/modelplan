@@ -6,7 +6,7 @@ import { teHardwareWords } from '../../strings/te/hardware.js';
 import { ladderAngles } from './controls.js';
 import { effortMark } from './dot.js';
 import { allowsAction, dialModel, inputOwner, keyInput, lockedKeyReason, modelsWaiting, showLockedKeyHint } from './input.js';
-import { knobFace, setLaunchDisplay } from './launch-display.js';
+import { knobFace, launchShown, setLaunchDisplay } from './launch-display.js';
 import { glassTab } from './navigation.js';
 import type { TE } from './state.js';
 import { leverPosition } from './tape-push.js';
@@ -283,7 +283,13 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       }
       case 'focusChanged': focusPart = event.partId; unconfirmed = undefined; return true;
       case 'knobEndStop': return true;
-      case 'launchDisplay': if (setLaunchDisplay(c, event.display)) c.refresh(); return true;
+      case 'launchDisplay':
+        if (setLaunchDisplay(c, event.display)) {
+          // The knob that ends a preview is gone, and the small display no longer shows it.
+          if (launchShown(c)) c.preview = null;
+          c.refresh();
+        }
+        return true;
     }
   }
 

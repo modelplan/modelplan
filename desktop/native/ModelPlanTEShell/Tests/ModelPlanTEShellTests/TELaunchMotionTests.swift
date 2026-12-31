@@ -79,20 +79,29 @@ final class TELaunchMotionTests: XCTestCase {
 
   func testAPressDuringTheRiseWaitsUntilTheButtonStands() {
     let pressed = turning().capPressed(at: 300)
-    XCTAssertNil(pressed.settled(at: 419).launchedAt)
-    XCTAssertEqual(pressed.settled(at: 700).launchedAt, 420, "it counts at the end of the rise, also when seen later")
-    XCTAssertEqual(pressed.frame(.black, at: 420, reduced: false).display, .three)
+    XCTAssertNil(pressed.settled(at: 419).pressedAt)
+    XCTAssertEqual(pressed.settled(at: 700).pressedAt, 420, "it counts at the end of the rise, also when seen later")
+    XCTAssertEqual(pressed.frame(.black, at: 420, reduced: false).display, .waiting)
     // Models takes the press back with the button.
-    XCTAssertNil(pressed.reversed(at: 350, reduced: false).settled(at: 5000).launchedAt)
+    XCTAssertNil(pressed.reversed(at: 350, reduced: false).settled(at: 5000).pressedAt)
   }
 
-  func testAPressOfTheStandingButtonCountsOnceAndAtOnce() {
-    let pressed = turning().capPressed(at: 900)
-    XCTAssertEqual(pressed.launchedAt, 900)
-    XCTAssertEqual(pressed.capPressed(at: 950), pressed)
-    XCTAssertEqual(pressed.frame(.silver, at: 900, reduced: false).arcs, 1)
-    XCTAssertFalse(pressed.isBreathing(at: 900, reduced: false))
-    XCTAssertNil(Motion().capPressed(at: 10).launchedAt, "the knob is no button")
+  func testAPressOfTheStandingButtonCountsAtOnceAndLeavesItReady() {
+    let still = turning()
+    var pressed = still.capPressed(at: 900)
+    XCTAssertEqual(pressed.pressedAt, 900)
+    XCTAssertTrue(pressed.takePress())
+    XCTAssertFalse(pressed.takePress(), "one press is reported once")
+    XCTAssertEqual(pressed.capPressed(at: 950).pressedAt, 950)
+    // No countdown exists yet: a press starts none and says nothing of a cancel.
+    for reduced in [false, true] {
+      for ms in [900.0, 1900, 2900, 4300] {
+        XCTAssertEqual(pressed.frame(.silver, at: ms, reduced: reduced), still.frame(.silver, at: ms, reduced: reduced), "\(ms) ms")
+        XCTAssertEqual(pressed.frame(.silver, at: ms, reduced: reduced).display, .waiting)
+      }
+    }
+    XCTAssertTrue(pressed.isBreathing(at: 900, reduced: false))
+    XCTAssertNil(Motion().capPressed(at: 10).pressedAt, "the knob is no button")
   }
 
   func testALatePictureStandsDarkThenLightsWithinItsOwnTime() {
@@ -101,11 +110,11 @@ final class TELaunchMotionTests: XCTestCase {
     XCTAssertEqual(state.frame(.silver, at: 700, reduced: false).arcs, 0)
     var ignored = state.capPressed(at: 700)
     ignored.setReady(since: 800)
-    XCTAssertNil(ignored.settled(at: 900).launchedAt, "the dark button does nothing")
+    XCTAssertNil(ignored.settled(at: 900).pressedAt, "the dark button does nothing")
     state = state.capPressed(at: 100)
-    XCTAssertNil(state.settled(at: 799).launchedAt)
+    XCTAssertNil(state.settled(at: 799).pressedAt)
     state.setReady(since: 800)
-    XCTAssertEqual(state.settled(at: 800).launchedAt, 800, "the kept press counts when the picture is there")
+    XCTAssertEqual(state.settled(at: 800).pressedAt, 800, "the kept press counts when the picture is there")
 
     var quiet = turning(ready: nil)
     quiet.setReady(since: 800)
@@ -193,6 +202,41 @@ final class TELaunchMotionTests: XCTestCase {
     XCTAssertFalse(animator.takeLaunch())
     animator.pressLaunch()
     XCTAssertTrue(animator.takeLaunch())
+  }
+
+  func testANewViewWithTheSameFaceDropsThePressAndTheChangeOfTheOldOne() throws {
+    let clock = TEManualClock()
+    let animator = TEShellAnimator(clock: clock)
+    animator.setLaunchReady(true)
+    animator.setLaunchButton(true)
+    clock.advance(300)
+    animator.pressLaunch()
+    animator.setLaunchButton(true, animated: false)
+    XCTAssertEqual(animator.nextFrame()?.launch?.turn, 1, "the new view shows its face at once")
+    XCTAssertFalse(animator.isLaunchMoving)
+    clock.advance(1000)
+    _ = animator.nextFrame()
+    XCTAssertFalse(animator.takeLaunch(), "the press belonged to the old view")
+
+    // The button stands and waits for its picture: nothing moves, but a kept press is still the old view's.
+    animator.setLaunchButton(false, animated: false)
+    animator.setLaunchReady(false)
+    animator.setLaunchButton(true)
+    clock.advance(300)
+    animator.pressLaunch()
+    clock.advance(700)
+    _ = animator.nextFrame()
+    animator.setLaunchButton(true, animated: false)
+    animator.setLaunchReady(true)
+    _ = animator.nextFrame()
+    XCTAssertFalse(animator.takeLaunch())
+
+    // Without a change or a press the breath goes on.
+    clock.advance(1500)
+    let arcs = try XCTUnwrap(animator.nextFrame()?.launch).arcs
+    animator.setLaunchButton(true, animated: false)
+    clock.advance(1)
+    XCTAssertEqual(try XCTUnwrap(animator.nextFrame()?.launch).arcs, arcs, accuracy: 0.01)
   }
 
   func testAReversalInsideTheAnimatorHasNoJump() throws {

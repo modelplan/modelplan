@@ -117,7 +117,6 @@ public final class TEShellAnimator {
   private var disabledLampParents: Set<String> = []
   private var blankKeys: Set<String> = []
   private var launch = TELaunchMotion()
-  private var launchReported = false
   /// The time of the last sampled frame. What still moves is judged from it, so the end of a change is always drawn.
   private var sampledMs = 0.0
   /// The arcs breathe between the levels of the finish.
@@ -232,17 +231,17 @@ public final class TEShellAnimator {
   public var showsLaunchButton: Bool { launch.towardsButton }
 
   /// Turns to the button or back to the knob; a change on its way is reversed from its present depth. `animated` false
-  /// puts the face there at once (a new view, a cleared shell).
+  /// puts the face there at once and drops a press that still waits (a new view, a cleared shell).
   public func setLaunchButton(_ button: Bool, animated: Bool = true) {
-    guard button != launch.towardsButton || (!animated && launch.isMoving(at: clock.nowMs, reduced: reduceMotion)) else { return }
     let nowMs = clock.nowMs, ready = launch.isReady
+    let unfinished = launch.isMoving(at: nowMs, reduced: reduceMotion) || launch.hasPress
+    guard button != launch.towardsButton || (!animated && unfinished) else { return }
     if animated {
       launch = launch.reversed(at: nowMs, reduced: reduceMotion)
     } else {
       launch = button ? .standing(at: nowMs) : .init()
       if ready { launch.setReady(since: nowMs - TELaunchMotion.Tune.lampsOn) }
     }
-    launchReported = false
   }
 
   /// The 3D picture can be launched. Until then the button stands dark.
@@ -255,11 +254,7 @@ public final class TEShellAnimator {
   public func pressLaunch() { launch = launch.capPressed(at: clock.nowMs) }
 
   /// True once for every press that counted.
-  func takeLaunch() -> Bool {
-    guard launch.launchedAt != nil, !launchReported else { return false }
-    launchReported = true
-    return true
-  }
+  func takeLaunch() -> Bool { launch.takePress() }
 
   private func sampleLaunch(at nowMs: Double) -> TELaunchMotion.Frame? {
     launch = launch.settled(at: nowMs)

@@ -2,6 +2,7 @@
 import type { HardwareKnobFace, HardwareLaunchDisplayState } from '../../../generated/hardware.js';
 import { teLaunchWords } from '../../strings/te/launch.js';
 import type { TE } from './state.js';
+import { inputOwner } from './input.js';
 import { escapeHTML } from './label.js';
 
 // #4273: the native knob rises as the launch button over the 3D view. The shell owns the change and its clock and says what
@@ -42,6 +43,9 @@ export function setLaunchDisplay(c: TE, state: HardwareLaunchDisplayState) {
   return true;
 }
 
+/** The button's face is on the shell: there is no knob to turn. */
+export const launchShown = (c: TE) => shown.has(c);
+
 /** Draws the launch button's display in place of the ordinary one. False: the ordinary one is due. */
 export function paintLaunchDisplay(c: TE, dot: HTMLElement) {
   const state = shown.get(c);
@@ -56,6 +60,7 @@ export function paintLaunchDisplay(c: TE, dot: HTMLElement) {
   return true;
 }
 
-/** The face the page asks for: the button only while a 3D view with something to launch is on the glass. */
+/** The face the page asks for: the button only while a 3D view with something to launch is on the glass, and nothing over
+ *  it (Alerts, the keyboard help, the tour) locks the part. */
 export const knobFace = (c: TE): HardwareKnobFace =>
-  c.screenPage === 3 && c.pages.models.wireframe && c.top.querySelector('svg[data-role="te-effort-map"][data-view="wireframe"]') ? 'button' : 'knob';
+  !inputOwner(c) && c.screenPage === 3 && c.pages.models.wireframe && c.top.querySelector('svg[data-role="te-effort-map"][data-view="wireframe"]') ? 'button' : 'knob';

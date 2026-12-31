@@ -720,7 +720,10 @@ static float3 turnKnob(thread Ctx& C, float3 plate, float3 hull, float2 q, float
   // The cap: always here, always this size.
   float reach = mix(23.25, 23.21, turned);
   if (rho < reach + 1. / uDpr) {
-    float3 cap = turned > 0. ? launchCap(C, q, rho, grain, sunk) : knobCap(C, q, rho, rad, grain);
+    // A pressed button goes down by the travel of its shadow and darkens like the knob's own cap.
+    float held = turned * uKnob.w;
+    float3 cap = turned > 0. ? launchCap(C, q, rho, grain, max(sunk, P[91] * held)) : knobCap(C, q, rho, rad, grain);
+    cap *= 1. - P[37] * held;
     cap *= 1. - P[146] * sunk;
     cap = mix3(cap, dark, P[144] * sunk * wellShade(C, q, capAt));
     // The opening casts a crescent across the upper left. Its offset moves

@@ -61,7 +61,8 @@ public struct TELaunchMotion: Equatable, Sendable {
   private var readyAt = Double.infinity
   private var lampsFrom = 0.0
   private var held = false
-  public private(set) var launchedAt: Double?
+  /// The time of a press that counted, until the animator reports it.
+  private(set) var pressedAt: Double?
   private var initialLight: Levels?
   private var initialPrint: Double?
 
@@ -151,18 +152,27 @@ public struct TELaunchMotion: Equatable, Sendable {
     next.towardsButton = there
     next.reduced = reduced
     next.held = false
-    next.launchedAt = nil
+    next.pressedAt = nil
     if there { next.lampsFrom = next.since + way.total }
     return next
   }
 
   /// A press of the cap. While the button rises the press waits; the standing button takes it at once, and the dark
-  /// one, without its picture, does nothing.
+  /// one, without its picture, does nothing. The button stays ready: a countdown and its cancel do not exist yet (#4126).
   func capPressed(at t: Double) -> TELaunchMotion {
     var now = settled(at: t)
-    guard now.towardsButton, now.launchedAt == nil else { return now }
-    if t < now.arrival { now.held = true } else if t >= now.readyAt { now.launchedAt = t }
+    guard now.towardsButton else { return now }
+    if t < now.arrival { now.held = true } else if t >= now.readyAt { now.pressedAt = t }
     return now
+  }
+
+  /// A press waits, or counted and is not reported yet.
+  var hasPress: Bool { held || pressedAt != nil }
+
+  /// True once for a press that counted.
+  mutating func takePress() -> Bool {
+    defer { pressedAt = nil }
+    return pressedAt != nil
   }
 
   /// The 3D picture is ready since `t`, or not yet (nil).
@@ -175,7 +185,7 @@ public struct TELaunchMotion: Equatable, Sendable {
     guard held, t >= due else { return self }
     var next = self
     next.held = false
-    next.launchedAt = due
+    next.pressedAt = due
     return next
   }
 
@@ -192,7 +202,6 @@ public struct TELaunchMotion: Equatable, Sendable {
 
   func lampLevel(_ finish: Finish, at t: Double) -> Double {
     guard showsButton(at: t), t >= readyAt else { return 0 }
-    if let launchedAt, t >= launchedAt { return 1 }
     let elapsed = t - since, initial = initialLight?[finish] ?? 0
     if !towardsButton {
       let end = max(Tune.lampsOff, offset)
@@ -214,7 +223,6 @@ public struct TELaunchMotion: Equatable, Sendable {
 
   func frame(_ finish: Finish, at t: Double, reduced: Bool) -> Frame {
     let now = settled(at: t)
-    let launched = now.launchedAt.map { t >= $0 } ?? false
     var frame = Frame(turn: now.turn(at: t), button: now.showsButton(at: t), fade: nil, print: now.print(at: t),
                       arcs: now.lampLevel(finish, at: t), display: .normal)
     if reduced {
@@ -226,9 +234,9 @@ public struct TELaunchMotion: Equatable, Sendable {
       frame.fade = fade
       frame.turn = frame.button ? 1 : 0
       frame.print = frame.button ? 0 : fade
-      frame.arcs = !frame.button || t < now.readyAt ? 0 : launched ? 1 : Self.breath(finish, 0)
+      frame.arcs = !frame.button || t < now.readyAt ? 0 : Self.breath(finish, 0)
     }
-    if frame.button { frame.display = launched ? .three : t >= now.readyAt ? .waiting : .preparing }
+    if frame.button { frame.display = t >= now.readyAt ? .waiting : .preparing }
     return frame
   }
 
@@ -238,9 +246,9 @@ public struct TELaunchMotion: Equatable, Sendable {
     return towardsButton && !reduced && readyAt.isFinite && readyAt > arrival && t < readyAt + Tune.lampsOn
   }
 
-  /// The standing button breathes until it is pressed.
+  /// The button with its picture breathes.
   func isBreathing(at t: Double, reduced: Bool) -> Bool {
-    towardsButton && !reduced && t >= readyAt && settled(at: t).launchedAt == nil
+    towardsButton && !reduced && t >= readyAt
   }
 
   /// The knob at rest: the shell draws what it always drew.

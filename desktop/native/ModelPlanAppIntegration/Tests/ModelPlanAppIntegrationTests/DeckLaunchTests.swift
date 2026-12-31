@@ -15,9 +15,10 @@ import XCTest
     }
     private final class SilentHost: DeckLaunchDelegate {}
 
-    private func frame(_ face: HardwareKnobFace? = .button, preview: HardwareTier? = nil, view: Int = 1) -> HardwareFrame {
+    private func frame(_ face: HardwareKnobFace? = .button, preview: HardwareTier? = nil, view: Int = 1,
+                       lock: HardwareInputLock? = nil) -> HardwareFrame {
         .init(context: "launch", viewRevision: view, lamps: [], disabled: [], currentTier: .h, previewTier: preview,
-              recommendedTier: .m, knobFace: face, sliderPosition: 1, a11ySummary: "Models")
+              recommendedTier: .m, knobFace: face, sliderPosition: 1, a11ySummary: "Models", inputLock: lock)
     }
 
     private func withDeck(locale: CockpitAppearance.Locale = .en, _ run: (NativeDeckMount, DeckPartView, Host) throws -> Void) throws {
@@ -98,19 +99,63 @@ import XCTest
         }
     }
 
-    func testAPressCallsTheHostOnceOnReleaseAndSendsThePageNoTier() throws {
+    func testEveryPressCallsTheHostOnReleaseAndLeavesTheButtonReady() throws {
+        for (locale, value) in [(CockpitAppearance.Locale.en, "Ready"), (.zhCN, "可以发射")] {
+            try withButton(locale: locale) { deck, knob, host in
+                var events = [HardwareInputEvent]()
+                deck.onInput = { events.append($0.event) }
+                let center = CGPoint(x: knob.bounds.midX, y: knob.bounds.midY)
+                for press in 1...2 {
+                    deck.input.begin(knob, at: center)
+                    XCTAssertEqual(host.presses, press - 1)
+                    deck.input.end(knob, at: center)
+                    XCTAssertEqual(host.presses, press)
+                    XCTAssertEqual(deck.metal.launchDisplay, .waiting, "no countdown that nothing runs, press \(press)")
+                    XCTAssertEqual(knob.accessibilityValue() as? String, value, "press \(press)")
+                }
+                XCTAssertEqual(events, [], "the page hears of no tier and of no other display")
+            }
+        }
+    }
+
+    /// The page asks for the knob while Alerts lock the part (te-hardware.spec.mjs).
+    func testALockedPartDoesNotSayThatItCanLaunch() throws {
         try withButton { deck, knob, host in
-            var events = [HardwareInputEvent]()
-            deck.onInput = { events.append($0.event) }
+            var displays = [HardwareLaunchDisplayState]()
+            deck.onInput = { if case .launchDisplay(let next) = $0.event { displays.append(next.display) } }
+            deck.apply(frame(nil, lock: .init(reason: "Reminders are open", allowedParts: ["key-alert"])))
+            XCTAssertEqual(knob.accessibilityRole(), .incrementor)
+            XCTAssertEqual(knob.accessibilityLabel(), TEControlStrings.knobLabel(.en))
+            XCTAssertNotEqual(knob.accessibilityValue() as? String, "Ready")
+            XCTAssertFalse(knob.isAccessibilityEnabled())
+            XCTAssertFalse(knob.accessibilityPerformPress())
+            wait("the knob's face") { displays == [.normal] }
+            XCTAssertEqual(host.presses, 0)
+            deck.apply(frame())
+            wait("the button again") { displays == [.normal, .waiting] }
+            XCTAssertEqual(knob.accessibilityValue() as? String, "Ready")
+        }
+    }
+
+    func testANewViewWithTheSameFaceStartsWithoutThePressAndTheChangeOfTheOldOne() throws {
+        try withDeck { deck, knob, host in
+            deck.launch.canLaunch = true
+            deck.launch.pictureReady = true
+            deck.apply(frame(nil))
+            deck.apply(frame())
+            XCTAssertTrue(knob.accessibilityPerformPress())
+            deck.apply(frame(view: 2))
+            XCTAssertEqual(deck.metal.launchDisplay, .waiting, "the new view shows its face at once")
+            RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+            XCTAssertEqual(host.presses, 0, "the press was made on the old view")
+            // A pointer that went down in the old view does not launch the new one.
             let center = CGPoint(x: knob.bounds.midX, y: knob.bounds.midY)
             deck.input.begin(knob, at: center)
+            deck.apply(frame(view: 3))
+            deck.input.end(knob, at: center)
             XCTAssertEqual(host.presses, 0)
-            deck.input.end(knob, at: center)
+            XCTAssertTrue(knob.accessibilityPerformPress())
             XCTAssertEqual(host.presses, 1)
-            XCTAssertEqual(events, [.launchDisplay(.init(display: .three))])
-            deck.input.begin(knob, at: center)
-            deck.input.end(knob, at: center)
-            XCTAssertEqual(host.presses, 1, "a launch that counted is not started again")
         }
     }
 
@@ -232,7 +277,7 @@ import XCTest
             let silent = SilentHost()
             deck.launch.delegate = silent
             XCTAssertTrue(knob.accessibilityPerformPress())
-            XCTAssertEqual(deck.metal.launchDisplay, .three)
+            XCTAssertEqual(deck.metal.launchDisplay, .waiting)
             deck.clear()
             XCTAssertEqual(deck.metal.launchDisplay, .normal)
             XCTAssertFalse(deck.metal.showsLaunchButton)

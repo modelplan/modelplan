@@ -24,7 +24,9 @@ import ModelPlanShellInterface
   private weak var shell: (any HardwareShell)?
   private var view: CockpitBridgeState.HardwareView?
   /// `confirms`: the `focusChanged` that answers a directive of the page, not a move by the user.
-  private struct Input { let event: HardwareInputEvent; var confirms = false }
+  /// `made`: its place in the order in which the shell made its inputs.
+  private struct Input { let event: HardwareInputEvent; var confirms = false; var made = 0 }
+  private var made = 0
   /// Calls still in flight and accepted terminations whose frame has not arrived, by host sequence.
   private var calling: [UInt64: Input] = [:]
   /// Inputs that no frame has answered and that the page has not refused.
@@ -95,7 +97,8 @@ import ModelPlanShellInterface
     }
     sync()
     flush()
-    let made = Input(event: input.event, confirms: confirms(input.event))
+    made += 1
+    let made = Input(event: input.event, confirms: confirms(input.event), made: made)
     let isCurrent = view == .init(context: input.context, viewRevision: input.viewRevision)
     if owed.isEmpty, isCurrent, submit(made) { return }
     CockpitFailureLog.record("hardware-input skipped ready=\(bridge.ready) blocked=\(bridge.blocked) outstanding=\(delivery.outstanding)")
@@ -219,8 +222,8 @@ import ModelPlanShellInterface
       owed.removeAll { $0.event.isFocusChange }
       owed.append(input)
     case .launchDisplay:
-      // A newer value on its way to the page wins.
-      guard !calling.values.contains(where: { $0.event.isLaunchDisplay }) else { return }
+      // The newest value wins, on its way to the page or still owed. An older one on its way does not replace this one.
+      guard !(calling.values + owed).contains(where: { $0.event.isLaunchDisplay && $0.made > input.made }) else { return }
       owed.removeAll { $0.event.isLaunchDisplay }
       owed.append(input)
     case .cancel(let cancel): owe(cancel)

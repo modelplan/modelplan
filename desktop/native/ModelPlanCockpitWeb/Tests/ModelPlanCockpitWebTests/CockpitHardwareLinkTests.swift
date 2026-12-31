@@ -650,6 +650,22 @@ import XCTest
     XCTAssertEqual(rig.shell.frames.last?.knobFace, .button)
   }
 
+  /// An older value on its way to the page does not hide a newer one that found no room, and does not come back over it
+  /// when its call fails.
+  func testANewerSmallDisplayIsKeptWhileAnOlderOneIsStillOnItsWay() throws {
+    for olderFails in [false, true] {
+      let rig = try Rig()
+      if olderFails { rig.shell.make(.launchDisplay(.init(display: .preparing))) }
+      for gen in 1...31 { rig.shell.press(gen) }
+      if !olderFails { rig.shell.make(.launchDisplay(.init(display: .preparing))) }
+      for display in [HardwareLaunchDisplayState.waiting, .normal] { rig.shell.make(.launchDisplay(.init(display: display))) }
+      if olderFails { rig.calls[0].complete(.failed) }
+      rig.answerAll(from: olderFails ? 1 : 0)
+      let displays = rig.calls.indices.compactMap { rig.event($0)?["display"] as? String }
+      XCTAssertEqual(displays, ["preparing", "normal"], "the older call fails: \(olderFails)")
+    }
+  }
+
   // MARK: the end of a trackpad gesture on the tape (it has no pointer number)
 
   private func tape(_ phase: HardwareTapeScrollPhase, _ delta: Int = 0) -> HardwareInputEvent {

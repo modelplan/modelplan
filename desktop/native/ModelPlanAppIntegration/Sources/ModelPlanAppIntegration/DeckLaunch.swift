@@ -6,7 +6,8 @@ import ModelPlanTEShell
 /// The host's side of the launch button.
 @MainActor protocol DeckLaunchDelegate: AnyObject {
     /// The standing button was pressed. A press during the rise arrives here once it
-    /// stands with its picture; a press of the dark button does nothing.
+    /// stands with its picture; a press of the dark button does nothing. The button stays ready, so every press of it
+    /// arrives here.
     func deckLaunchPressed()
 }
 
@@ -39,26 +40,25 @@ extension DeckLaunchDelegate {
 
     private func hostChanged() {
         guard let frame = deck.lastFrame else { return }
-        turn(animated: true)
+        turn(sameView: true)
         deck.input.update(frame, previous: frame, again: true)
     }
 
-    /// The mount has a new frame. A new view has no picture to move from: it opens with its own face.
+    /// The mount has a new frame. A new view has no picture to move from: it opens with its own face, and no change or
+    /// press of the old view goes on in it.
     func frameApplied(previous: HardwareFrame?) {
         let sameView = previous?.context == deck.lastFrame?.context && previous?.viewRevision == deck.lastFrame?.viewRevision
         if !sameView { told = .normal }
-        turn(animated: sameView)
+        turn(sameView: sameView)
         tellPage()
     }
 
-    private func turn(animated: Bool) {
+    private func turn(sameView: Bool) {
         let button = showsButton
         let changes = button != deck.metal.showsLaunchButton
-        if changes {
-            deck.dismissKnobHint()
-            deck.input.knobFaceChanges()
-        }
-        deck.metal.setLaunchButton(button, ready: pictureReady, animated: animated || !changes)
+        if changes { deck.dismissKnobHint() }
+        if changes || button && !sameView { deck.input.knobFaceChanges() }
+        deck.metal.setLaunchButton(button, ready: pictureReady, animated: sameView)
     }
 
     func press() {

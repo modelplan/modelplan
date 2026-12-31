@@ -130,7 +130,7 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     sampleFrame()
   }
 
-  /// The small display's value changed: on the frame that exchanges the faces, when the picture gets ready, or by a press.
+  /// The small display's value changed: on the frame that exchanges the faces, or when the picture gets ready.
   public var onLaunchDisplay: ((HardwareLaunchDisplayState) -> Void)?
   /// A press of the standing launch button counted.
   public var onLaunch: (() -> Void)?

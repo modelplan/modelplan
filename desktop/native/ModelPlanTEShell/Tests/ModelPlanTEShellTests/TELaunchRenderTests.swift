@@ -9,8 +9,9 @@ import XCTest
 final class TELaunchRenderTests: XCTestCase {
   private let rest = TELaunchMotion.Frame(turn: 0, button: false, fade: nil, print: 1, arcs: 0, display: .normal)
 
-  private func frame(_ launch: TELaunchMotion.Frame?) -> TEShellAnimator.Frame {
-    var frame = TEShellAnimator.Frame.rest
+  private func frame(_ launch: TELaunchMotion.Frame?, held: Bool = false) -> TEShellAnimator.Frame {
+    var frame = TEShellAnimator.Frame(lamps: [:], pressDepth: held ? ["knob": 1] : [:], knobAngle: nil, leverPosition: nil,
+                                      focus: nil, visibleLamps: nil, disabledLampParents: [])
     frame.launch = launch
     return frame
   }
@@ -36,6 +37,9 @@ final class TELaunchRenderTests: XCTestCase {
   func testTravelZeroIsTheRestingKnobAndTheChangeStaysInsideItsPlace() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device on this runner") }
     let renderer = try TEShellRenderer(device: device)
+    let desktop = (0..<5).reduce(URL(fileURLWithPath: #filePath)) { url, _ in url.deletingLastPathComponent() }
+    let deck = try XCTUnwrap(TELayout.decode(Data(contentsOf: desktop.appendingPathComponent("shared/te/layout/deck.layout.json")))
+      .surfaces.first { $0.id == "range-lever" })
     for theme in TEShellScene.themes {
       let scene = try TEShellScene.bundled(theme)
       func draw(_ launch: TELaunchMotion.Frame?) throws -> TEShellImage { try renderer.render(scene, frame: frame(launch), layout: nil) }
@@ -64,6 +68,13 @@ final class TELaunchRenderTests: XCTestCase {
         let change = differs(knob, image)
         XCTAssertGreaterThan(change.inside, 1000, "\(theme) \(name)")
         XCTAssertEqual(change.outside, 0, "\(theme) \(name): only the knob's place changes")
+      }
+      // The held cap is darker over its whole face, and most at its lit upper lip.
+      let standing = TELaunchMotion.Frame(turn: 1, button: true, fade: nil, print: 0, arcs: 0.88, display: .waiting)
+      let up = try renderer.render(scene, frame: frame(standing), layout: deck)
+      let down = try renderer.render(scene, frame: frame(standing, held: true), layout: deck)
+      for (x, y, least) in [(496.0, 472.0, 6), (488, 460, 6), (504, 484, 6), (487.5, 451.5, 12)] {
+        XCTAssertGreaterThanOrEqual(pixel(up, x, y)[0] - pixel(down, x, y)[0], least, "\(theme): held at \(x), \(y)")
       }
       // The cap is darkest at its lowest point and back in the light as the button.
       XCTAssertLessThan(pixel(lowest, 496, 472)[0] + 25, pixel(button, 496, 472)[0], theme)
