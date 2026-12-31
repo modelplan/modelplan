@@ -16,7 +16,7 @@ import { parseInventory, poolState, poolUnavailable } from "../ci-pool/select.mj
 import { client } from "../merge-gates/github.mjs";
 import { recentTrain } from "./cadence.mjs";
 import { trainRuns } from "./requeue.mjs";
-import { DEFERRED_CONTEXT, evaluateSha, gitTools, latestPerSha, matchesRequestedSha, POLICY, readGreen } from "./train.mjs";
+import { DEFERRED_CONTEXT, evaluateSha, gitTools, latestPerSha, matchesRequestedSha, owedKeys, POLICY, readGreen } from "./train.mjs";
 
 const GUI_LABEL = "modelplan-mac-gui";
 export const LABEL = "train-owner-deferred";
@@ -29,7 +29,7 @@ const OWNER_KEYS = POLICY.legs.filter((l) => l.hostedFallback).map((l) => l.key)
 const CANDIDATE_RE = /^train-ok candidate ([0-9a-f]{40})$/;
 const TRAINS = "/actions/workflows/" + POLICY.workflow.split("/").pop();
 const unproven = (e) => (e?.train.unproven ?? []).length > 0;
-const owed = (e) => (e?.train.deferred ?? []).length > 0;
+const owed = (e) => owedKeys(e?.train).length > 0;
 
 // A full train whose GUI legs passed, on owner hardware or on a hosted Mac that proved its whole share, covers every older
 // commit. The hosted measurement is a report and covers its leg whatever it says.
@@ -168,7 +168,7 @@ export async function runOwnerEvidence({ gh, git, inventory, repo, now = Date.no
     const run = latestPerSha(await gh.all(TRAINS + "/runs?branch=main&head_sha=" + sha, "workflow_runs", 100)).get(sha);
     if (run?.status !== "completed") continue;
     const e = await judge(sha, run);
-    if (owed(e)) candidates.push({ sha, run: run.id, keys: e.train.deferred, at: Date.parse(run.updated_at) });
+    if (owed(e)) candidates.push({ sha, run: run.id, keys: owedKeys(e.train), at: Date.parse(run.updated_at) });
   }
 
   const open = (await gh.all("/issues?state=open&labels=" + LABEL, null, 100)).filter((i) => !i.pull_request && i.user?.id === BOT_ID);
