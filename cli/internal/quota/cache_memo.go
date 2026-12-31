@@ -81,6 +81,7 @@ type codexBinding struct {
 	ref                             string
 	admission                       *consent.CaptureStamp
 	withheld                        bool
+	fileSeen                        bool
 }
 
 func (s *accountSnap) binding() codexBinding {
@@ -90,10 +91,11 @@ func (s *accountSnap) binding() codexBinding {
 	b := codexBinding{
 		status: s.Status, code: s.ErrorCode, generation: s.LoginGeneration, route: s.Route,
 		ref: s.SubscriptionRef, admission: s.Admission, withheld: s.Withheld,
+		fileSeen: s.LoginFileSeen,
 	}
 	if s.Status == "ok" {
 		b.evidence = codexSessionEvidence{
-			Ref: s.SubscriptionRef, Generation: s.LoginGeneration,
+			Ref: s.SubscriptionRef, Generation: s.LoginGeneration, FileSeen: s.LoginFileSeen,
 			Observed: s.ObservedAt, Since: s.sessionBindingStart(),
 			Admission: s.Admission,
 		}

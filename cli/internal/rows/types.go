@@ -196,13 +196,14 @@ type Credits struct {
 	DisplayUntil *time.Time `json:"displayUntil,omitempty" null:"forbidden"`
 }
 
-// Failure is how the last read of one account ended. Class, Text and NextStep (causeFactsV1, #3313) are the words of its
+// Failure is how the last read of one account ended. Class, Action, Text and NextStep (causeFactsV1, #3313) describe its
 // cause for this tool, the same as on a row without a reading.
 type Failure struct {
 	Code     Code      `json:"code"`
 	At       time.Time `json:"at"`
 	Class    Class     `json:"class,omitempty" null:"forbidden"`
 	Text     *Text     `json:"text,omitempty" null:"forbidden"`
+	Action   Action    `json:"action,omitempty" null:"forbidden"`
 	NextStep *Text     `json:"nextStep,omitempty" null:"forbidden"`
 }
 
@@ -247,8 +248,12 @@ type Window struct {
 	// OneTime: a grant that never refills, with or without a known expiry. It is never the plan's limit.
 	OneTime bool `json:"-"`
 
-	expiredValue bool   `json:"-"` // A known percentage was dropped at DisplayUntil.
-	limitName    string `json:"-"` // The reader's own name for the limit: orders unnamed limits, never leaves the engine.
+	expiredValue bool `json:"-"` // A known percentage was dropped at DisplayUntil.
+	// ReadScope is the consent scope of this reading, "" when unknown. What is derived from the reading
+	// (the reminder acknowledgements) is erased with that scope. It never leaves the engine.
+	ReadScope string `json:"-"`
+
+	limitName string `json:"-"` // The reader's own name for the limit: orders unnamed limits, never leaves the engine.
 }
 
 // WindowForecast is the quota engine's outlook for one window. RunsOutAt is set only

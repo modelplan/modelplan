@@ -164,6 +164,8 @@ type CreditsInput struct {
 // applies allow-lists and generic fallbacks before forming any exported field.
 type WindowInput struct {
 	Source WindowSource
+	// ReadScope is the consent scope this reading was taken under; "" when the producer cannot tell.
+	ReadScope string
 	// ModelIDs is explicit provider scope; nil means plan-wide.
 	ModelIDs []string
 	// ScopeName names an unreviewed model scope. Only its safe form is ever shown (SafeScopeName).

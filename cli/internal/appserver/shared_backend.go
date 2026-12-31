@@ -592,7 +592,11 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 	// otherwise identical backend view look changed to rows subscribers.
 	report.EvaluatedAt = time.Time{}
 	facts.FirstRunUsage = firstRunUsage(facts.Scopes)
-	return View{Publication: published, PublicationState: publicationStatus, QuotaReport: report, PublicModels: publicModels, PublicCheckedAt: publicCheckedAt, PublicSpeedTiers: publicSpeedTiers, PublicMultipliers: publicMultipliers, Stamp: stampOf(admission.Fence()), Projection: projection, ActivityObserved: b.config.Activity != nil, ResetEvents: resetEvents, DroppedResetConfirmations: droppedResetConfirmations, Consent: facts, Scopes: scopes, Diagnostics: diagnostics, Health: health, accountTodayDeadline: todayDeadline, quotaProjectedAt: in.Now}
+	var unreadCache string
+	if !b.config.ReadOnly {
+		unreadCache = p.Cache
+	}
+	return View{unreadCache: unreadCache, Publication: published, PublicationState: publicationStatus, QuotaReport: report, PublicModels: publicModels, PublicCheckedAt: publicCheckedAt, PublicSpeedTiers: publicSpeedTiers, PublicMultipliers: publicMultipliers, Stamp: stampOf(admission.Fence()), Projection: projection, ActivityObserved: b.config.Activity != nil, ResetEvents: resetEvents, DroppedResetConfirmations: droppedResetConfirmations, Consent: facts, Scopes: scopes, Diagnostics: diagnostics, Health: health, accountTodayDeadline: todayDeadline, quotaProjectedAt: in.Now}
 }
 
 func (b *SharedBackend) paths(admission consent.Admission) quota.Paths {

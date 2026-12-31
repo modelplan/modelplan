@@ -170,6 +170,16 @@ struct WidgetTableRow: Decodable {
         }
     }
 
+    /// The card with spend amounts says them as estimates and draws each line whole; no output directory is needed.
+    func testThePaidSpendCardSaysItsEstimatesOnOneLineEach() async throws {
+        let scene = try XCTUnwrap(suppliedScenes().first { $0.name == "paid-spend" })
+        for (_, language) in Self.locales {
+            try await withSuppliedCard(scene, appearance: .day, language: language) { card in
+                try self.assertPaidSpend(card, language: language)
+            }
+        }
+    }
+
     /// Needs no output directory: the capture's pictures are exactly the registry's outputs, every scene states.json names
     /// is pictured, and the engine rows of every scene decode with nothing refused or dropped. It draws nothing.
     func testCaptureListMatchesTheRegistryAndEveryEngineScene() throws {
@@ -326,13 +336,7 @@ struct WidgetTableRow: Decodable {
                                 let basis = scene.name == "kept-balance"
                                     ? (english ? "Last known reading · 01:17" : "上次读数 · 01:17")
                                     : (english ? "Pay as you go · No reset" : "按量付费 · 没有重置")
-                                for (id, text) in [("te.conclusion", title), ("te.basis", basis)] {
-                                    let field = try XCTUnwrap(fields.first { $0.stringValue == text }, text)
-                                    let lines = host.card.teLinesForChecks(id)
-                                    XCTAssertEqual(lines.map(\.text), [text])
-                                    XCTAssertLessThanOrEqual(try XCTUnwrap(lines.first).width, field.bounds.width - 4, text)
-                                    XCTAssertTrue(host.card.bounds.contains(field.frame), text)
-                                }
+                                try self.assertOneLineEach(host.card, [("te.conclusion", title), ("te.basis", basis)])
                             } else if scene.name == "overage" {
                                 XCTAssertEqual(host.card.bounds.height, 60)
                             } else if scene.name == "reset-on-account" {
@@ -357,6 +361,7 @@ struct WidgetTableRow: Decodable {
                     shots.append(Shot(file: name, take: { out in
                         try await self.withSuppliedCard(scene, appearance: finish.appearance, language: language) { card in
                             if scene.name == "reading" { XCTAssertEqual(card.bounds.height, 60) }
+                            if scene.name == "paid-spend" { try self.assertPaidSpend(card, language: language) }
                             try self.write(try self.draw(card: card), to: out.appendingPathComponent(name))
                         }
                     }))
@@ -701,10 +706,10 @@ struct WidgetTableRow: Decodable {
 
     static func providerID(for code: String) throws -> String {
         switch code {
-        case "schema_changed": return "kiro"
+        case "schema_changed", "option_rejected": return "kiro"
         case "unsupported_client": return "gemini"
         case "keychain_denied", "saved_key_refused": return "zai"
-        case "network", "file_unreadable": return "codex"
+        case "network", "file_unreadable", "parse_error": return "codex"
         case "login_expired": return "gemini"
         default: throw CocoaError(.coderInvalidValue)
         }
@@ -806,13 +811,9 @@ struct WidgetTableRow: Decodable {
                 if sub.value == "none" { row["surfaces"] = ["menu", "settings"] }
                 let kind = try XCTUnwrap(words["class"]), said = try XCTUnwrap(words["text"]), step = try XCTUnwrap(words["nextStep"])
                 row["reason"] = ["code": code, "class": kind, "text": said]
-                let action = code == "keychain_denied" ? "open_settings_keychain"
-                    : code == "schema_changed" ? "update_cli"
-                    : code == "saved_key_refused" ? "open_settings_consent"
-                    : code == "unsupported_client" ? "none"
-                    : code == "login_expired" ? "open_tool" : "refresh"
+                let action = try XCTUnwrap(words["action"] as? String)
                 row["nextStep"] = ["action": action, "text": step, "availableAt": NSNull(), "disabledReason": NSNull()]
-                account["lastFailure"] = ["code": code, "at": stamp(-60), "class": kind, "text": said, "nextStep": step]
+                account["lastFailure"] = ["code": code, "at": stamp(-60), "class": kind, "text": said, "action": action, "nextStep": step]
             }
             row["accounts"] = sub.value == "none" ? [[String: Any]]() : [account]
             rows.append(row)
@@ -926,6 +927,26 @@ struct WidgetTableRow: Decodable {
         }
     }
 
+    /// Each of these texts is one field of the card, on one line that fits it.
+    private func assertOneLineEach(_ card: DockCardView, _ expected: [(id: String, text: String)]) throws {
+        let fields = card.subviews.compactMap { $0 as? NSTextField }
+        for (id, text) in expected {
+            let field = try XCTUnwrap(fields.first { $0.stringValue == text }, text)
+            let lines = card.teLinesForChecks(id)
+            XCTAssertEqual(lines.map(\.text), [text])
+            XCTAssertLessThanOrEqual(try XCTUnwrap(lines.first).width, field.bounds.width - 4, text)
+            XCTAssertTrue(card.bounds.contains(field.frame), text)
+        }
+    }
+
+    private func assertPaidSpend(_ card: DockCardView, language: SettingsLanguage) throws {
+        let english = language == .english
+        try assertOneLineEach(card, [
+            ("te.conclusion", english ? "Today ≈$3.4" : "今天 ≈$3.4"),
+            ("te.basis", english ? "7 days ≈$1.2k · pay as you go" : "7天 ≈$1.2k · 按量付费，没有额度"),
+        ])
+    }
+
     // MARK: - Cards no engine row reaches
 
     private struct SuppliedScene {
@@ -934,7 +955,7 @@ struct WidgetTableRow: Decodable {
         var subscription: SettingsSubscription? = nil
     }
 
-    /// Consent and reading in progress have no subscription to hover.
+    /// Consent and reading in progress have no subscription to hover, and no engine row leads to the spend lines.
     private func suppliedScenes() throws -> [SuppliedScene] {
         let asks = DockInstrumentInput(id: "asks", name: "Codex", windows: [])
         let loadingInput = DockInstrumentInput(id: "loading", name: "Codex", windows: [
@@ -946,7 +967,46 @@ struct WidgetTableRow: Decodable {
             SuppliedScene(name: "consent", row: DockContentRow(input: asks, reason: "Reading permission required", nextStep: ""),
                           subscription: SettingsSubscription(id: "asks", name: .init("Codex", "Codex"), source: .denied)),
             SuppliedScene(name: "reading", row: loadingRow),
+            SuppliedScene(name: "paid-spend", row: try paidSpendRow()),
         ]
+    }
+
+    /// A pay-as-you-go account without a wallet balance. The engine gives such an account no reading, so its card is
+    /// supplied here. The amounts are those the app writes for these cost days: 3.4 today, 1,200 in seven days.
+    private func paidSpendRow() throws -> DockContentRow {
+        let ref = Self.ref(0)
+        var root = try XCTUnwrap(json("schema/app-cli/captures/WireCockpitData.json") as? [String: Any])
+        var history = try XCTUnwrap(root["history"] as? [String: Any])
+        var cost = try XCTUnwrap(history["cost"] as? [String: Any])
+        var subscriptions = try XCTUnwrap(history["subscriptions"] as? [[String: Any]])
+        var sources = try XCTUnwrap(subscriptions.first?["sources"] as? [[String: Any]])
+        sources[0]["source"] = "deepseek"
+        subscriptions[0]["sources"] = sources
+        subscriptions[0]["subscriptionRef"] = ref
+        let day = ISO8601DateFormatter()
+        day.formatOptions = [.withFullDate]
+        day.timeZone = .current
+        func bucket(_ at: Date, _ usd: Double) -> [String: Any] {
+            ["at": day.string(from: at), "source": "deepseek", "estimatedUsd": usd, "pricedTokens": 1_000, "unpricedTokens": 0]
+        }
+        cost["basis"] = "api-list-price"
+        cost["currency"] = "USD"
+        cost["daily"] = [bucket(wall, 3.4), bucket(wall.addingTimeInterval(-2 * 86_400), 1_196.6)]
+        history["coverage"] = "local-history"
+        history["cost"] = cost
+        history["subscriptions"] = subscriptions
+        root["history"] = history
+        let data = try JSONDecoder().decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: root))
+        let spend = EngineDockMenuComposition.cardSpend(data, ref: ref, now: wall)
+
+        var input = DockInstrumentInput(id: ref, name: "DeepSeek API", windows: [])
+        input.vendorResourceKey = "deepseek"
+        input.dataState = .fresh
+        var row = DockContentRow(input: input, reason: "", nextStep: "", originalObservedAt: wall.addingTimeInterval(-120))
+        row.payAsYouGo = true
+        row.paidToday = spend.today
+        row.paidWeek = spend.week
+        return row
     }
 
     private func withSuppliedCard(_ scene: SuppliedScene, appearance: SettingsTheme, language: SettingsLanguage,

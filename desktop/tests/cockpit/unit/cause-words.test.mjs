@@ -60,11 +60,11 @@ for(const [kind,recovery,mark,action] of [
   const reason={code:'other',class:kind,text};
   const row={id:'codex',state:kind==='not_applicable'?'needs_action':'failed',reason,nextStep:{action:recovery,text:step}};
   for(const kept of [false,true]){
-   const account={lastFailure:{...reason,nextStep:step},valueState:kept?'retained':'none'};
+   const account={lastFailure:{...reason,action:recovery,nextStep:step},valueState:kept?'retained':'none'};
    const selected={row,account,failed:!kept,stale:kept,observed:NaN,windows:kept?[{remaining:34}]:[],
     display:{state:kept?'stale':'failed'}};
    const html=unread(c,selected,0);
-   assert.equal(html.includes('te-badge'),mark,html);
+   assert.equal(html.includes('te-badge'),mark&&(!kept||kind==='user_must_act'),html);
    assert.equal(html.match(/data-primary data-act="([^"]+)"/)?.[1],action,html);
    assert.ok(html.includes('Next step'),html);
    if(recovery==='update_cli'){

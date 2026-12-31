@@ -1088,6 +1088,7 @@ func AppendManagedRows(in *rows.Input, p Paths) {
 						f.FreshUntil = readerTime(a.ObservedAt.Add(staleAfter))
 						f.WithinFreshness = in.Now.Before(*f.FreshUntil)
 					}
+					a.readScope = e.Admission.ScopeID()
 					in.Accounts = append(in.Accounts, managedRowsAccount(provider, joinKey, a, p.Cache, in.Now, in.IdentityOff))
 				}
 			}
@@ -1198,7 +1199,7 @@ func managedRowsAccount(provider, key string, a *Account, cache string, now time
 		if provider == "claude" && !displayWindowCurrent(w, a.ObservedAt, now) {
 			continue
 		}
-		v := rows.WindowInput{Source: rows.WindowSourceSavedLogin, Kind: w.Kind, Limit: w.Limit, ModelIDs: w.ModelIDs, ScopeName: w.ScopeName, OtherModel: w.OtherModel, Pool: windowPool(a.Pool, w), ResetMode: w.ResetMode, OneTime: w.OneTime(), ExpiresAt: w.ExpiresAt, RemainingPercent: w.RemainingForDisplay(), MCPRemaining: w.MCPRemaining, ResetsAt: w.ResetsAt, ObservedAt: readerTime(w.ObservedAt), Forecast: w.RunOutForecast(),
+		v := rows.WindowInput{Source: rows.WindowSourceSavedLogin, ReadScope: a.readScope, Kind: w.Kind, Limit: w.Limit, ModelIDs: w.ModelIDs, ScopeName: w.ScopeName, OtherModel: w.OtherModel, Pool: windowPool(a.Pool, w), ResetMode: w.ResetMode, OneTime: w.OneTime(), ExpiresAt: w.ExpiresAt, RemainingPercent: w.RemainingForDisplay(), MCPRemaining: w.MCPRemaining, ResetsAt: w.ResetsAt, ObservedAt: readerTime(w.ObservedAt), Forecast: w.RunOutForecast(),
 			KeepUntil: retentionCeiling(quotaWindowObservedAt(w, a.ObservedAt))} // Q1: same ceiling visibleQuotaWindows applied above
 		if w.WindowMinutes > 0 && !w.DurationUnreported {
 			seconds := int64(w.WindowMinutes) * 60
@@ -1448,6 +1449,7 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 		if e.Account != nil && captureAllowed(p, provider, e.Admission, false) {
 			a := *e.Account
 			a.Beta = true
+			a.readScope = e.Admission.ScopeID()
 			// macrevb-1356-5: after a failed read the account shows its last good reading, marked retained (stale).
 			a.retained = managedReadingRetained(e)
 			a.ReportedModels = append([]string(nil), e.ReportedModels...)

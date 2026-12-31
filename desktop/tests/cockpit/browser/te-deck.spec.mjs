@@ -3600,6 +3600,22 @@ test.describe('#2087 Deck page details', () => {
       }
     });
 
+    test(`Deck help stays open across a new reading in ${locale}`, async ({ page }) => {
+      const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
+      const data = readings();
+      expect(await receive('display', { data })).toBe(true);
+      // The native Quota Bar Help command sends this synthetic key to the Deck.
+      await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
+      const help = page.locator('dialog.te-keyboard-help[open]');
+      await expect(help.locator('h2')).toHaveText(locale === 'en' ? 'Keyboard shortcuts' : '按键说明');
+
+      data.projection.rows[0].accounts[0].windows[0].remainingPercent = 65;
+      expect(await receive('display', { data })).toBe(true);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await expect(help).toBeVisible();
+      await expect(help.getByRole('button')).toBeFocused();
+    });
+
     test(`key help fits inside the main glass in ${locale}`, async ({ page }) => {
       await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
       await page.keyboard.press('?');

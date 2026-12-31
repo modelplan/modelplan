@@ -292,8 +292,10 @@ type Account struct {
 	// standsFor: the profile whose retained login reading this one stands in for (#3232).
 	signedInAs claudeAccountKeys
 	standsFor  string
-	Harness    *Harness `json:"harness,omitempty"`
-	Windows    []Window `json:"windows"`
+	// readScope: the consent scope of the capture, when the reader's cache names it. Memory only.
+	readScope string
+	Harness   *Harness `json:"harness,omitempty"`
+	Windows   []Window `json:"windows"`
 	// RevisionWindows preserves the source facts behind clock-projected Windows.
 	// Snapshot revisions use these to remain stable when a reset hides a window.
 	RevisionWindows []Window `json:"-"`
@@ -444,11 +446,11 @@ type Paths struct {
 	ReaderAccess                *ReaderAccess             // explicit shared-consent admission for saved-login readers
 	// ProjectionHidden is the app session's live do-not-read list. It restricts
 	// login checks during projection while leaving the cached account visible.
-	ProjectionHidden func(id string) bool
-	ZCodeNoProviderFile         bool                      // ZCode is present on the default route but keeps no provider file (G3-21)
-	ZCodeKeychainPending        string                    // D380: ZCode's Keychain-bound sign-in awaits the Keychain choice ("unset" | "denied")
-	ZCodeLoginConsent           bool                      // ZCode's sign-in is there but its saved-login scope is undecided (D369)
-	ZCodeLoginDenied            bool                      // ZCode's sign-in is there but the user denied its saved-login scope
+	ProjectionHidden     func(id string) bool
+	ZCodeNoProviderFile  bool   // ZCode is present on the default route but keeps no provider file (G3-21)
+	ZCodeKeychainPending string // D380: ZCode's Keychain-bound sign-in awaits the Keychain choice ("unset" | "denied")
+	ZCodeLoginConsent    bool   // ZCode's sign-in is there but its saved-login scope is undecided (D369)
+	ZCodeLoginDenied     bool   // ZCode's sign-in is there but the user denied its saved-login scope
 	// ZCodeLoginRoute (b8-owner-61, doctor only): which branch of applyZCodeLogin decided the sign-in
 	// route, a fixed name ("selected", "login_file_missing:setting.json", "login_stamp_unkeyed", ...).
 	// "selected_unresolved": selected, but the projection could not name the account of the sealed
@@ -727,7 +729,7 @@ func decideSessionReport(previous displayReading, attempt displayAttempt, now ti
 			// current is false for numbers of another or an unknown account, repeated under this one.
 			take = current
 			if ev.Dropped && !fresh {
-				later := w.ResetsAt != nil && (ev.DroppedReset == nil || w.ResetsAt.After(*ev.DroppedReset)) && !sameCycle(w.ResetsAt, ev.DroppedReset)
+				later := w.ResetsAt != nil && (ev.DroppedReset == nil || w.ResetsAt.After(*ev.DroppedReset)) && !SameCycle(w.ResetsAt, ev.DroppedReset)
 				take = take && (said == saidRepeat && report.Since.After(ev.Since) || said == saidFirstSight && later && !expired(w.ResetsAt, now))
 			}
 			if !take {
@@ -1029,7 +1031,7 @@ func recentRate(w *Window, now time.Time) {
 		base = unknownCycleBase(w)
 	} else {
 		for _, s := range w.recent {
-			if sameCycle(s.ResetsAt, w.ResetsAt) && !s.At.After(w.ObservedAt) && w.ObservedAt.Sub(s.At) <= recentLook && s.At.Before(base.At) {
+			if SameCycle(s.ResetsAt, w.ResetsAt) && !s.At.After(w.ObservedAt) && w.ObservedAt.Sub(s.At) <= recentLook && s.At.Before(base.At) {
 				base = s
 			}
 		}
@@ -1067,13 +1069,13 @@ func unknownCycleBase(w *Window) Sample {
 	return base
 }
 
-// sameOrUnknownCycle is sameCycle, and also two readings that both lack a reset time.
+// sameOrUnknownCycle is SameCycle, and also two readings that both lack a reset time.
 func sameOrUnknownCycle(a, b *time.Time) bool {
-	return (a == nil && b == nil) || sameCycle(a, b)
+	return (a == nil && b == nil) || SameCycle(a, b)
 }
 
-// sameCycle: two readings name the same reset, within the jitter of a computed reset time.
-func sameCycle(a, b *time.Time) bool {
+// SameCycle: two readings name the same reset, within the jitter of a computed reset time.
+func SameCycle(a, b *time.Time) bool {
 	if a == nil || b == nil {
 		return false
 	}
@@ -1085,7 +1087,7 @@ func sameCycle(a, b *time.Time) bool {
 // the existing cycle's jitter tolerance.
 func ObservedCycleReset(previous, next *time.Time, observedAt time.Time) bool {
 	return previous != nil && next != nil && !observedAt.Before(*previous) &&
-		next.After(observedAt) && !sameCycle(previous, next)
+		next.After(observedAt) && !SameCycle(previous, next)
 }
 
 // History keeps a sparse day for the full-day rate and a dense hour for bursts.
