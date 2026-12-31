@@ -239,6 +239,7 @@ jobs:
           GPT_REQUESTED: ${{ steps.prep.outputs.gpt }}
           CODEX_REVIEW_MODE: ${{ vars.CODEX_REVIEW_MODE }}
           LOCAL_REVIEW_SCOPE: ${{ vars.LOCAL_REVIEW_SCOPE }}
+          RELEASE_NOTES_MODE: ${{ vars.RELEASE_NOTES_MODE }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           REVIEWER_APP_PRS: ${{ vars.REVIEWER_APP_PRS }}
         run: node scripts/pr-review/sol-post.mjs

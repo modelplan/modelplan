@@ -748,7 +748,7 @@ export const REVIEW_LANES = Object.freeze([...SOL_LANES, ...TERRA_LANES, GLM_LAN
 // "VERDICT: merge|block @ <40 hex> (<lane>)" on its own line, case-insensitive, in trusted comments and
 // reviews. Counts for the head or a carried head; per lane the latest wins. A lane name is lower-case letters,
 // digits and inner hyphens; any other parenthesised suffix leaves the verdict unnamed.
-export function verdicts(items, head, carried, notesKey = null) {
+export function verdicts(items, head, carried, notesKey = null, connectorOnly = false) {
   // A verdict on the current head always beats a carried one from the same lane, whatever the posting order: a
   // delayed review of an older head must not override an explicit block of this head (macrevc-946-1).
   const at = new Set([head, ...carried]);
@@ -759,7 +759,7 @@ export function verdicts(items, head, carried, notesKey = null) {
       if (!m) continue;
       const sha = m[2].toLowerCase();
       if (!at.has(sha)) continue;
-      if (m[1].toLowerCase() === "merge" && !reviewedNotes(x.body, notesKey)) continue;
+      if (m[1].toLowerCase() === "merge" && !reviewedNotes(x.body, notesKey, connectorOnly)) continue;
       const lane = m[3] ? `(${m[3].toLowerCase()})` : "(unnamed)";
       if (lane === CLAUDE_LANE && (x.app !== true || sha !== head)) continue;   // never from a comment, never carried
       (sha === head ? own : lanes).set(lane, m[1].toLowerCase());
@@ -1315,11 +1315,14 @@ export function releaseNotesKey(pr, mode, options) {
   return createHash("sha256").update(JSON.stringify(notes)).digest("hex");
 }
 
-export function reviewedNotes(body, key) {
-  if (!key) return true;
+export function reviewedNotes(body, key, connectorOnly = false) {
   const review = lines(body);
-  const markers = review.filter(line => line.startsWith("REVIEWED-NOTES:"));
-  return markers.length === 1 && markers[0] === `REVIEWED-NOTES: ${key}`
+  const markers = review.filter(line => /^REVIEWED-NOTES(?:-ONLY)?:/.test(line));
+  const scoped = markers.some(line => line.startsWith("REVIEWED-NOTES-ONLY:"));
+  if (scoped && !connectorOnly) return false;
+  if (!key) return !scoped;
+  const prefix = scoped ? "REVIEWED-NOTES-ONLY" : "REVIEWED-NOTES";
+  return markers.length === 1 && markers[0] === `${prefix}: ${key}`
     && review.filter(line => /^VERDICT: (merge|block) @ /i.test(line)).length === 1;
 }
 
@@ -1674,7 +1677,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // tier split: on tier 2 a macrev (Terra) verdict is advice. A block from a counting GPT lane, or an unnamed one, at the
   // head (or a verified carried head) stops every tier, tier 0 included. GLM, (sonnet) and other lanes are input.
   const notesKey = releaseNotesKey(pr, notesMode, { generated: generated || dataSync });
-  const allLanes = verdicts(items, head, carried, notesKey);
+  const allLanes = verdicts(items, head, carried, notesKey, rv.connectorOnly);
   if (fbGlm) allLanes.set(GLM_LANE, fbGlm);
   // WP4b: the Codex review is read from Codex's own records at THIS head (never carried, never from a comment line).
   allLanes.delete(CODEX_LANE);

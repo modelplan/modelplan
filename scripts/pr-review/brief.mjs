@@ -15,14 +15,15 @@ export function releaseNotesReview(pr, mode = process.env.RELEASE_NOTES_MODE) {
     `Release notes (en): ${notes.en}\nRelease notes (zh): ${notes.zh}`)];
 }
 
-export function notesMarker(pr) {
+export function notesMarker(pr, connectorNotes = false) {
   const key = releaseNotesKey(pr, process.env.RELEASE_NOTES_MODE);
-  return key ? `REVIEWED-NOTES: ${key}` : "";
+  const prefix = connectorNotes ? "REVIEWED-NOTES-ONLY" : "REVIEWED-NOTES";
+  return key ? `${prefix}: ${key}` : "";
 }
 
-export function currentVerdicts(verdicts, pr, head) {
+export function currentVerdicts(verdicts, pr, head, connectorOnly = false) {
   const key = releaseNotesKey(pr, process.env.RELEASE_NOTES_MODE);
-  return verdicts.filter(v => v.sha === head && (v.verdict === "block" || reviewedNotes(v.body, key)));
+  return verdicts.filter(v => v.sha === head && (v.verdict === "block" || reviewedNotes(v.body, key, connectorOnly)));
 }
 
 export const COUNTING_LANE = "gh-terra";

@@ -54,8 +54,9 @@ if (dispatchedFallback && !fallbackMarked(comments, head)) {
   prAfter = await gh.get(`/pulls/${n}`);
 }
 const items = feed(comments, reviews);
+const notesMarker = read(join(dir, "reviewed-notes"));
 const check = { admittedDataSync, items, head, lane: env.LANE, posted: waiting || oversize ? null : lane, force: env.FORCE === "true", tier: Number(env.TIER), cls: env.CLS || null, files, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), codex: codexOn, localScope };
-const late = postProblem({ pr, ...check }) ?? postProblem({ pr: prAfter, ...check });
+const late = postProblem({ pr, ...check, notesMarker }) ?? postProblem({ pr: prAfter, ...check, notesMarker });
 const tierNow = prRoute(pr, files, items, codexOn, localScope).tier;   // fresh, as postProblem used it
 if (late?.startsWith(SCOPE_CHANGED)) {
   // The prepared scope no longer fits the trusted tier: post a non-counting notice once, never a verdict.
@@ -107,14 +108,15 @@ const why = postWhy({ quota: read(join(dir, "why")), note: read(join(dir, "note"
 const meta = { why, model: read(join(dir, "model")).trim() || env.MODEL, effort: provider === "openai" ? env.EFFORT : "default", seconds: read(join(dir, "seconds")).trim() || "?", usage, omittedDiffs: read(join(dir, "diff-omitted")).split("\n").filter(Boolean), runUrl: env.RUN_URL };
 // Shadow runs log how the lane that counts has judged this head so far (D352: compare on three PRs before cutover).
 const agreeNow = isShadowLane(lane) ? agreement([...items, { kind: "comment", user: TRUSTED, body: `VERDICT: ${answer.verdict} @ ${head} (${lane})`, at: "~" }], head, lane, tierNow, parseGlmTiers(env.REVIEW_GLM_TIERS)) : null;
-meta.notesMarker = read(join(dir, "reviewed-notes"));
+meta.notesMarker = notesMarker;
 const body = renderSolComment({ answer, head, lane, mode: env.MODE, base: env.BASE, tier: tierNow, meta, agree: agreeNow?.text ?? "" });
 if (secretHits(body)) fail("the comment looks like it contains a credential");
 const posted = await gh.post(`/issues/${n}/comments`, { body });
 // WP4 (D552): when vars.REVIEWER_APP_PRS selects this PR, hand the posted verdict to the next steps, which mint the
 // reviewer App's token and submit the same verdict as a native review bound to this head (app-review.mjs). Only a posted
 // verdict is handed over: waiting, oversize, no-verdict and late runs never reach here.
-if (appReviewSelected(env.REVIEWER_APP_PRS, n)) {
+// The App's native verdict carries only the head and cannot express this scope.
+if (!notesMarker.startsWith("REVIEWED-NOTES-ONLY:") && appReviewSelected(env.REVIEWER_APP_PRS, n)) {
   writeFileSync(join(dir, "app-review.json"), JSON.stringify({ pr: n, head, verdict: answer.verdict, lane, comment: String(posted?.html_url ?? "") }));
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, "app_review=true\n");
 }

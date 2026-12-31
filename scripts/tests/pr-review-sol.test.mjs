@@ -11,7 +11,8 @@ import * as S from "../pr-review/sol.mjs";
 import * as P from "../pr-review/providers.mjs";
 import * as C from "../merge-gates/codex.mjs";
 import * as RW from "../merge-gates/review-watch.mjs";
-import { PR_REVIEW_SOL_PATH, prReviewSolProblems, requiresMainGate, reviewerCredentialProblems, workflowProblems } from "../workflow-policy.mjs";
+import { PR_REVIEW_SOL_PATH, parseWorkflowYaml, prReviewSolProblems, requiresMainGate, reviewerCredentialProblems, workflowProblems } from "../workflow-policy.mjs";
+import { notesMarker } from "../pr-review/brief.mjs";
 import * as A from "../pr-review/app.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -2226,6 +2227,67 @@ test("macrevb-1478-1: a status function in any letter case cannot let a pr-revie
   assert.deepEqual(workflowProblems(wf("needs.gate.outputs.pr != ''"), p), [], "inherited gate without a status function");
   // The real inherited-gate workflow stays accepted.
   assert.deepEqual(workflowProblems(readFileSync(join(root, PR_REVIEW_SOL_PATH), "utf8"), PR_REVIEW_SOL_PATH), []);
+});
+
+test("#4497: the workflow prepares and posts a replacement for a changed declaration", t => {
+  const workflow = parseWorkflowYaml(readFileSync(join(root, PR_REVIEW_SOL_PATH), "utf8")).doc.jobs.review;
+  const original = process.env.RELEASE_NOTES_MODE;
+  t.after(() => {
+    if (original === undefined) delete process.env.RELEASE_NOTES_MODE;
+    else process.env.RELEASE_NOTES_MODE = original;
+  });
+  const step = name => {
+    const env = workflow.steps.find(s => s.run === `node scripts/pr-review/sol-${name}.mjs`).env;
+    process.env.RELEASE_NOTES_MODE = env.RELEASE_NOTES_MODE === "${{ vars.RELEASE_NOTES_MODE }}" ? "on" : "";
+  };
+  const before = pr({ body: "Release notes: no visible change" });
+  const edited = pr({ body: "Release notes (en): Shows dates.\nRelease notes (zh): 显示日期。" });
+  step("prepare");
+  const items = R.feed([comment(`${notesMarker(before)}\n${v("merge", H, "ghsol")}`)]);
+  const input = { pr: edited, items, files: t1, lane: S.SOL_LANE, head: H, checks: green };
+  assert.equal(S.decideSol(input).review, true);
+  const marker = notesMarker(edited);
+  step("post");
+  assert.equal(S.postProblem({ ...input, notesMarker: marker }), null);
+  assert.match(S.postProblem({ ...input, pr: before }), /already has a verdict/);
+});
+
+test("#4497: connector-only heads can obtain a notes review while the connector still decides", t => {
+  const original = process.env.RELEASE_NOTES_MODE;
+  t.after(() => {
+    if (original === undefined) delete process.env.RELEASE_NOTES_MODE;
+    else process.env.RELEASE_NOTES_MODE = original;
+  });
+  const input = { pr: pr({ body: "Release notes: no visible change" }), files: t1n, items: [],
+    lane: S.SOL_LANE, head: H, checks: green, codex: true, localScope: "off" };
+  process.env.RELEASE_NOTES_MODE = "off";
+  assert.equal(S.decideSol(input).review, false);
+  assert.match(S.postProblem(input), /connector decides/);
+  process.env.RELEASE_NOTES_MODE = "on";
+  const d = S.decideSol(input);
+  assert.equal(d.review, true);
+  assert.deepEqual(d.providers, ["openai"]);
+  assert.equal(d.since, null);
+  const prompt = S.buildSolPrompt({ ...input, d: { ...d, mode: "full", base: BASE }, diff: "", stat: "" });
+  assert.match(prompt, /review only the release notes/i);
+  const marker = notesMarker(input.pr, d.connectorNotes);
+  assert.equal(S.postProblem({ ...input, notesMarker: marker }), null);
+  assert.match(S.postProblem(input), /connector decides/);
+  assert.equal(S.decideSol({ ...input, localScope: "product" }).review, false);
+  const body = S.renderSolComment({ answer: { ok: true, verdict: "merge", body: `Record: ${H}\nok` },
+    head: H, lane: S.SOL_LANE, mode: "full", base: BASE, tier: d.tier, meta: { notesMarker: marker } });
+  const items = R.feed([comment(body)]);
+  const gate = (codex, reviews = items) => R.evaluatePr({ ...input, items: reviews, codex, notesMode: "on",
+    runs: [], statuses: [], verifiedEdge: () => false, conf: { include: [], exclude: [], pinonly: [] } });
+  assert.equal(gate({ state: "pass" }, []).state, R.PENDING);
+  assert.equal(gate({ state: "pass" }).state, R.SUCCESS);
+  assert.equal(gate({ state: "pending" }).state, R.PENDING);
+  assert.equal(gate({ state: "block" }).state, R.FAILURE);
+  assert.equal(R.verdicts(items, H, []).size, 0);
+  assert.equal(S.decideSol({ ...input, localScope: null, codex: false, items }).review, true);
+  assert.match(S.postProblem({ ...input, localScope: null, notesMarker: marker }), /scope changed/);
+  assert.equal(S.decideSol({ ...input, items }).review, false);
+  assert.match(S.postProblem({ ...input, items, notesMarker: marker }), /already has a verdict/);
 });
 
 test("WP4b pr-review-sol.yml passes the Codex mode and the event to the prepare step only", () => {
