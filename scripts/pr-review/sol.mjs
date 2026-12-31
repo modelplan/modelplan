@@ -107,7 +107,10 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
   const paths = prPaths(files);
   const dispatchedFallback = codex && dispatched && fallbackHead === head;
   const { tier, cls, codexDecided, localOnly, connectorOnly, connectorFallback } = prRoute(pr, files, items, codex, localScope, dispatchedFallback);
-  const connectorNotes = connectorOnly && !outside && lane === SOL_LANE && !!notesMarker(pr);
+  // Even a clean Codex result cannot attest to the declaration. On the
+  // legacy route the usual full review can supply both verdict and notes.
+  const needsNotes = tier !== 0 && !outside && lane === SOL_LANE && !!notesMarker(pr);
+  const connectorNotes = connectorOnly && needsNotes;
   if (connectorOnly && !outside && !connectorNotes) return skip("the connector decides this head before fallback");
   if (connectorFallback) items = withoutPreFallbackVerdicts(items, head);
   else if (codexDecided && cls === NORMAL) items = withoutStaleGlm(items, head);   // D567: the fallback review runs fresh   // D482: the gate's own tier and class (R13 floor, IMPORTANT at least tier 1)
@@ -120,7 +123,7 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
   // D870: where the local Sol verdict is required (localScope), the hosted reviewer never reviews the head and its (ghsol) or (ghglm) verdict
   // would not count: the connector reviews it, and the local lane decides alongside it (after the connector's own timeout, alone).
   if (localOnly && !outside) return skip("local Sol review required: the hosted reviewer does not review this head");
-  if (!connectorNotes && codex && (cls === NORMAL || codexDecided) && (tier === 1 || tier === 2) && !dispatched && !fallbackMarked(comments, head) && !watchFallback && !outside)
+  if (!needsNotes && codex && (cls === NORMAL || codexDecided) && (tier === 1 || tier === 2) && !dispatched && !fallbackMarked(comments, head) && !watchFallback && !outside)
     return skip("routine head: the official Codex review decides it (GLM only after the Codex fallback)");
   // Owner D374 (11-21): a ready PR is reviewed once ci.yml passes at the head, native or not. The mac-compile success
   // no longer gates the review; the merge gate (rules.mjs evaluatePr) still requires it for a native head before merge.

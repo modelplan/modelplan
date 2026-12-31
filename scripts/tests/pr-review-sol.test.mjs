@@ -2229,6 +2229,69 @@ test("macrevb-1478-1: a status function in any letter case cannot let a pr-revie
   assert.deepEqual(workflowProblems(readFileSync(join(root, PR_REVIEW_SOL_PATH), "utf8"), PR_REVIEW_SOL_PATH), []);
 });
 
+test("#4497: sensitive scope schedules a routine notes review after Codex completes", t => {
+  const vars = { CODEX_REVIEW_MODE: "on", LOCAL_REVIEW_SCOPE: "sensitive", RELEASE_NOTES_MODE: "on" };
+  const stepEnv = (path, script) => {
+    const jobs = parseWorkflowYaml(readFileSync(join(root, path), "utf8")).doc.jobs;
+    const step = Object.values(jobs).flatMap(job => job.steps).find(s => s.run === `node scripts/${script}.mjs`);
+    const env = {};
+    for (const [name, value] of Object.entries(vars)) {
+      assert.equal(step.env[name], `\${{ vars.${name} }}`, `${script} must receive ${name}`);
+      env[name] = value;
+    }
+    return { codex: env.CODEX_REVIEW_MODE === "on", localScope: R.parseLocalScope(env.LOCAL_REVIEW_SCOPE),
+      notesMode: env.RELEASE_NOTES_MODE, event: step.env.EVENT === "${{ github.event_name }}" ? "workflow_run" : undefined };
+  };
+  const original = process.env.RELEASE_NOTES_MODE;
+  t.after(() => {
+    if (original === undefined) delete process.env.RELEASE_NOTES_MODE;
+    else process.env.RELEASE_NOTES_MODE = original;
+  });
+  const p = pr({ body: "Release notes: no visible change" });
+  const comments = [cxDone(H)];
+  const codex = C.codexReview({ head: H, comments, reviewComments: [], threads: [] });
+  assert.equal(codex.state, "pass");
+  assert.equal(C.codexNext({ pr: p, comments, routine: true, ciGreen: true, codex }).action, "none");
+  const input = { pr: p, files: t1n, items: R.feed(comments), head: H, lane: S.SOL_LANE, checks: green };
+  const gateEnv = stepEnv(".github/workflows/merge-gates.yml", "merge-gates/evaluate");
+  const gate = items => R.evaluatePr({ ...input, ...gateEnv, items, codex, codexDecides: gateEnv.codex,
+    runs: [{ path: ".github/workflows/ci.yml", status: "completed", conclusion: "success", head_sha: H,
+      head_repository: p.head.repo, head_branch: p.head.ref, event: "pull_request", pull_requests: [{ number: p.number }] }],
+    statuses: [], verifiedEdge: () => false, conf: { include: [], exclude: [], pinonly: [] } });
+  const pending = gate(input.items);
+  assert.equal(pending.state, R.PENDING);
+  assert.match(pending.why, /review of release notes/);
+  const prep = stepEnv(PR_REVIEW_SOL_PATH, "pr-review/sol-prepare");
+  process.env.RELEASE_NOTES_MODE = prep.notesMode;
+  assert.equal(prep.event, "workflow_run");
+  const d = S.decideSol({ ...input, ...prep, dispatched: prep.event === "workflow_dispatch", comments });
+  assert.equal(d.review, true, d.why);
+  assert.equal(d.cls, R.NORMAL);
+  assert.equal(d.tier, 1);
+  assert.ok(!d.connectorNotes);
+  const marker = notesMarker(p, d.connectorNotes);
+  const post = stepEnv(PR_REVIEW_SOL_PATH, "pr-review/sol-post");
+  process.env.RELEASE_NOTES_MODE = post.notesMode;
+  const posting = { ...input, ...post, notesMarker: marker, tier: d.tier, cls: d.cls };
+  assert.equal(S.postProblem(posting), null);
+  const body = S.renderSolComment({ answer: { ok: true, verdict: "merge", body: `Record: ${H}\nok` },
+    head: H, lane: S.SOL_LANE, mode: "full", base: BASE, tier: d.tier, meta: { notesMarker: marker } });
+  const items = R.feed([...comments, comment(body)]);
+  assert.equal(gate(items).state, R.SUCCESS);
+  assert.equal(S.decideSol({ ...input, ...prep, items }).review, false);
+  assert.match(S.postProblem({ ...posting, items }), /already has a verdict/);
+  assert.equal(S.decideSol({ ...input, ...prep, lane: S.SOL_SHADOW_LANE }).review, false);
+  assert.equal(S.decideSol({ ...input, ...prep, files: t1 }).review, false);
+  const tier2 = S.decideSol({ ...input, ...prep, files: [{ filename: "cli/internal/quota/x.go" }] });
+  assert.equal(tier2.review, true);
+  assert.equal(tier2.tier, 2);
+  assert.equal(tier2.cls, R.NORMAL);
+  assert.equal(S.decideSol({ ...input, ...prep, pr: pr({ body: "" }) }).review, false);
+  assert.equal(S.decideSol({ ...input, ...prep, checks: { ci: false } }).review, false);
+  process.env.RELEASE_NOTES_MODE = "off";
+  assert.equal(S.decideSol({ ...input, ...prep }).review, false);
+});
+
 test("#4497: the workflow prepares and posts a replacement for a changed declaration", t => {
   const workflow = parseWorkflowYaml(readFileSync(join(root, PR_REVIEW_SOL_PATH), "utf8")).doc.jobs.review;
   const original = process.env.RELEASE_NOTES_MODE;
