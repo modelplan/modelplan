@@ -186,7 +186,7 @@ extension NoticeClickJourney {
             makeClient: { _, store in NoticeClickEngine(store: store, rows: rows, holdRows: holdRows, scopes: permissions) },
             makeSettingsSurface: makeSettingsSurface, makeConsole: { _ in deck },
             activateSettings: picture?.activate ?? {})
-        addTeardownBlock { @MainActor in await app.stopLifecycle(); await app.composition.stop(); app.composition.dock.close() }
+        tearDownOnMain { await app.stopLifecycle(); await app.composition.stop(); app.composition.dock.close() }
         if edition == .official {
             app.usesPackagedTEDeck = true
             app.teGlance = glance
@@ -243,7 +243,7 @@ extension NoticeClickJourney {
         let before = try scene.rows([], week: (-120, -180), without: other)
         let running = try await startedApp(rows: before, edition: .neutral, picture: (language, dark, activate))
         let app = running.app
-        addTeardownBlock { @MainActor in app.settingsHost.suspend() }
+        tearDownOnMain { app.settingsHost.suspend() }
         XCTAssertFalse(app.cockpitEntryEnabled)
         let content = try await resetContent(running, after: scene.rows([], without: other))
         XCTAssertEqual(content.userInfo["subscription"] as? String, "0123456789abcdef")

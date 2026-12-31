@@ -611,7 +611,8 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
   // must never change the published verdict or the withdrawal of a pass.
   if (result.design?.length) {
     try {
-      const report = await designPictureReport({ gh, cwd, pr, files, items: feed(comments, []), macBuild, macBase });
+      const report = await designPictureReport({ gh, cwd, pr, files, items: feed(comments, []), macBuild, macBase,
+        onUnreadable: invalidateEvidence });
       if (report) log({ designPictures: { pr: number, head, at: new Date(now).toISOString(), ...report } });
     } catch {
       invalidateEvidence?.();

@@ -373,7 +373,7 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         let codex = [login, history, runtime]
         entry.acceptedFacts(try .init(consentTextVersion: 17, scopes: codex))
         let page = try SubscriptionPage(manager, entry: entry)
-        addTeardownBlock { @MainActor in page.close() }
+        tearDownOnMain { page.close() }
         for row in context.subscriptions { XCTAssertNotNil(page.find("subscriptions.row." + row.id)) }
         XCTAssertNotNil(page.find("scope.notice.codexSavedLogin"))
         XCTAssertEqual(entry.controller.settingsTools.map(\.tool), ["codex"])
@@ -442,7 +442,7 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         let (manager, entry, client) = try await Self.manager(.denied, directory: root, cleanupPending: true)
         try await manager.editor.commit(TESurfaceEdit.removedSubscription("codex", true))
         let page = try SubscriptionPage(manager, entry: entry)
-        addTeardownBlock { @MainActor in page.close() }
+        tearDownOnMain { page.close() }
         let id = "0000000000000011"
         XCTAssertTrue(try page.words(id).contains(SettingsScopeConsentView.cleanupPendingLine.english))
         try page.press("details." + id)
@@ -1164,7 +1164,7 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         let (panel, entry, client) = try await Self.manager(.allowed)
         defer { client.finishInspection() }
         let page = try SubscriptionPage(panel, entry: entry, windowForChecks: Self.window())
-        addTeardownBlock { @MainActor in page.close() }
+        tearDownOnMain { page.close() }
         @MainActor final class Calls { var made: [String] = [] }
         let id = "0000000000000011", calls = Calls()
         page.preview.reveal(id)
@@ -1241,7 +1241,7 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         XCTAssertEqual(tools.first?["notice"] as? String, "Not running; will send")
         XCTAssertEqual(tools.first?["actions"] as? [String], [])
         let page = try SubscriptionPage(panel, entry: entry)
-        addTeardownBlock { @MainActor in page.close() }
+        tearDownOnMain { page.close() }
         XCTAssertTrue(try page.words("codex").contains("Not running; will send"))
         XCTAssertNil(page.find("subscriptions.retry.codex"))
         XCTAssertNil(page.find("subscriptions.status.codex"))

@@ -2139,7 +2139,6 @@ struct StatusNoticePresentation {
                 hidden: composition.latestSettings?.snapshot.preferences.subscriptions.hiddenIDs ?? [])
             let unread = teUpdateReminder != nil || alerts > 0
             composition.dock.teUnread = unread
-            composition.dock.teUnreadCount = alerts
             configureStatusImage(button, te: usesTEMenuBar, unread: unread)
             button.contentTintColor = nil
         }

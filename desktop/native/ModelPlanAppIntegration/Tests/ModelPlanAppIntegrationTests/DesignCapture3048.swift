@@ -146,7 +146,7 @@ private enum CardSlidePlace: String, CaseIterable { case right, left, floating }
             #selector(getter: NSWorkspace.accessibilityDisplayShouldReduceMotion)))
         let off: @convention(block) (AnyObject) -> Bool = { _ in false }
         let original = method_setImplementation(method, imp_implementationWithBlock(off))
-        addTeardownBlock { @MainActor in _ = method_setImplementation(method, original) }
+        tearDownOnMain { _ = method_setImplementation(method, original) }
     }
 
     /// Three subscriptions; the second one has a five-hour quota beside the weekly one, so its card is taller.
