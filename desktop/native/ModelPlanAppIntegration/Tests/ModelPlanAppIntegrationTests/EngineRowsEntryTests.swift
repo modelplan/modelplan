@@ -372,7 +372,9 @@ private actor RowsEntryClient: EngineClient {
         let store = EngineStore(), source = EngineDockMenuProvider(store: store)
         let adapter = EngineDockContentProvider(source: source)
         let fake = RowsEntryClient(store: store, rows: fixture); _ = try await fake.start()
-        let content = adapter.makeContent(.init(snapshot: nil, diagnostics: .init(), now: Date()))
+        // A fixed clock: the reading above is current until 2027-01-01, whatever day the test runs.
+        let live = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
+        let content = adapter.makeContent(.init(snapshot: nil, diagnostics: .init(), now: live))
         XCTAssertEqual(content.snapshot.inputs.first?.windows.first?.remainingPercent, 73)
         XCTAssertEqual(content.snapshot.inputs.first?.dataState, .fresh)
         // macrev2-403-6: model-scoped windows are Other, not the general menu quota.
