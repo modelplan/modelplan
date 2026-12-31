@@ -346,9 +346,13 @@ func (b *builder) cell(m member, w *rows.Window) *wire.SurfaceCell {
 		out.Detail = wait
 	}
 	out.DetailShort = joined(" ", name, metered, brief)
-	if b.dense && spent && !w.Full && !w.OneTime && !ahead && name == (rows.Text{}) {
-		// A named window keeps its name and "?". Without a name there is room to say what is unknown.
-		out.DetailShort = text("未知", "unknown")
+	if spent && !w.Full && !w.OneTime && !ahead {
+		// Keep the window name when there is only room for the missing-value mark.
+		if name != (rows.Text{}) {
+			out.DetailShort = joined(" ", name, same("—"))
+		} else if b.dense {
+			out.DetailShort = text("未知", "unknown")
+		}
 	}
 	out.Detail = joined(" · ", name, out.Detail)
 	if w.OneTime {
@@ -453,6 +457,8 @@ func (b *builder) tooltip(m member, row wire.SurfaceRow) *rows.Text {
 		out = text("今天 · 按量付费，没有额度", "today · pay as you go, no quota")
 	case m.overage() && !m.old():
 		out = row.Detail
+	case b.dense && m.displayUsedUp() && m.returnsAt == nil && !m.old():
+		out = joined(" · ", b.spoken(m, false), read)
 	case m.ReadingUsable && m.returnsAt != nil && !m.old():
 		out = joined(" · ", b.returns(&m), read)
 	default:

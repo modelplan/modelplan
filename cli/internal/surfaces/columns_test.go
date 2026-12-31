@@ -86,7 +86,7 @@ func TestWeekAndMonthShareTheSecondColumn(t *testing.T) {
 		{"the month runs out first", week(20, 3*day), runsOut(month(60, 9*day), day), "60% | 月 · 9天后 | 月 9天", "60% | mo · in 9d | mo 9d", true},
 		{"the week is used up", week(0, 3*day), month(5, 9*day), "用完 | 3天后恢复 | 3天", "Used | back in 3d | 3d", false},
 		{"both used up, the later return decides", week(0, 3*day), month(0, 9*day), "用完 | 月 · 9天后恢复 | 月 9天", "Used | mo · back in 9d | mo 9d", true},
-		{"an unknown return is the latest", week(0, 3*day), noReset, "用完 | 月 · 恢复时间未知 | 月 ?", "Used | mo · unknown | mo ?", true},
+		{"an unknown return is the latest", week(0, 3*day), noReset, "用完 | 月 · 恢复时间未知 | 月 —", "Used | mo · unknown | mo —", true},
 	} {
 		glance := at(project(plan("kimi", five(90, 2*hour), c.week, c.month), gravity), now).Glance
 		row := named(t, glance, "Kimi Code")

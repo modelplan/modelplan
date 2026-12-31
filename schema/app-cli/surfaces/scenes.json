@@ -117819,8 +117819,8 @@
                 ]
               },
               "tooltip": {
-                "en": "Codex · last ok 10:29",
-                "zh": "Codex · 上次成功 10:29"
+                "en": "Codex, 5-hour quota used up, time unknown · last ok 10:29",
+                "zh": "Codex，5时额度用完，时间未知 · 上次成功 10:29"
               }
             },
             {
@@ -117982,8 +117982,8 @@
                   "zh": "月 · 恢复时间未知"
                 },
                 "detailShort": {
-                  "en": "mo ?",
-                  "zh": "月 ?"
+                  "en": "mo —",
+                  "zh": "月 —"
                 },
                 "mark": "none",
                 "emphasis": "detail",
@@ -118005,8 +118005,8 @@
                 "resets": []
               },
               "tooltip": {
-                "en": "Grok Build · last ok 10:29",
-                "zh": "Grok Build · 上次成功 10:29"
+                "en": "Grok Build, monthly quota used up, time unknown · last ok 10:29",
+                "zh": "Grok Build，月额度用完，时间未知 · 上次成功 10:29"
               }
             },
             {

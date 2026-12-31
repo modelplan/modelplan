@@ -152,10 +152,20 @@ func TestGlanceTableUsedUpUnknownReturn(t *testing.T) {
 			t.Errorf("%s: compact return %+v", name, cell.DetailShort)
 		}
 	}
-	dense := sceneNamed(t, "dense_used_up_unknown").Surfaces.Glance
-	month := drawnRow(t, dense, "grok").Long
-	if month.Value != want[0] || month.DetailShort != text("月 ?", "mo ?") {
+	surfaces := sceneNamed(t, "dense_used_up_unknown").Surfaces
+	grok := drawnRow(t, surfaces.Glance, "grok")
+	month := grok.Long
+	if month.Value != want[0] || month.Detail != text("月 · 恢复时间未知", "mo · unknown") || month.DetailShort != text("月 —", "mo —") {
 		t.Errorf("unknown monthly return: %+v", month)
+	}
+	sentence := text("Grok Build，月额度用完，时间未知", "Grok Build, monthly quota used up, time unknown")
+	tip := joined(" · ", sentence, text("上次成功 10:29", "last ok 10:29"))
+	if grok.Tooltip == nil || *grok.Tooltip != tip || grok.Spoken != plus(sentence, opensDeck) {
+		t.Errorf("unknown monthly return: tooltip %+v, spoken %+v", grok.Tooltip, grok.Spoken)
+	}
+	card := drawnRow(t, surfaces.Widget, "grok").Card
+	if card == nil || len(card.Windows) != 1 || card.Windows[0].Detail != want[1] {
+		t.Errorf("unknown monthly return on the card: %+v", card)
 	}
 }
 
