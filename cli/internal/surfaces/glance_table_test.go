@@ -150,6 +150,32 @@ func TestGlanceTableUsedUpUnknownReturn(t *testing.T) {
 	}
 }
 
+func TestGlanceUsedUpWhenCountingUsed(t *testing.T) {
+	used := tableFacts(t, "used-up", "", "{t}", "2天")[0]
+	for _, name := range []string{"glance_used_four", "glance_used_eight"} {
+		row := drawnRow(t, sceneNamed(t, name).Surfaces.Glance, "codex")
+		cell := row.Long
+		if row.Value != used || cell.Value != used || row.Unit != (rows.Text{}) || cell.Unit != (rows.Text{}) ||
+			cell.Bar.Lit != 0 || cell.Mark == wire.SurfaceMarkWarning {
+			t.Errorf("%s: %+v", name, row)
+		}
+		if name == "glance_used_eight" {
+			back := tableFacts(t, "used-up", "", "{t}后恢复", "2天后恢复", "back in {t}", "back in 2d")[1]
+			if cell.Detail != back || cell.DetailShort != back {
+				t.Errorf("%s: %+v, want %+v", name, cell, back)
+			}
+		}
+	}
+}
+
+func TestGlanceFailedReadingEarlierDay(t *testing.T) {
+	const id = "failed-reading-earlier-day"
+	row := drawnRow(t, sceneNamed(t, "unreadable").Surfaces.Glance, "claude")
+	plan, tip := tableFacts(t, id, "")[0], tableFacts(t, id, "tooltip")[0]
+	glanceRow(t, id).holds(row.Plan == plan && row.Tooltip != nil && *row.Tooltip == tip,
+		"plan %+v, tooltip %+v, want %+v and %+v", row.Plan, row.Tooltip, plan, tip)
+}
+
 func TestGlanceTableEverythingUsedUp(t *testing.T) {
 	spent := func(tool string, reset time.Duration) sub {
 		return sub{tool: tool, windows: []rows.WindowInput{five(0, reset), week(40, 6*day)}}

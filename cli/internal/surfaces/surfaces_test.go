@@ -1209,7 +1209,7 @@ func TestUsedBasisCountsUp(t *testing.T) {
 	if row := s.Glance.Rows[0]; row.Value.ZH != "38" || row.Bar.Lit != 8 {
 		t.Errorf("claude: %+v %+v", row.Value, row.Bar)
 	}
-	if row := s.Glance.Rows[1]; row.Value.ZH != "100" || row.Unit.ZH != "%" || row.Detail.ZH != "1天2时后恢复" {
+	if row := s.Glance.Rows[1]; row.Value != text("用完", "Used") || row.Unit != (rows.Text{}) || row.Detail.ZH != "1天2时后恢复" {
 		t.Errorf("codex: %+v", row)
 	}
 }
@@ -1518,9 +1518,10 @@ func TestTheFirstRunListsTheSignInsThatWaitForPermission(t *testing.T) {
 	unset := func(tool string) sub { return sub{tool: tool, consent: rows.ConsentUnset} }
 	first := at(project(unset("codex"), unset("zai"), sub{tool: "claude", consent: rows.ConsentDenied}), now)
 	ids := []string{}
+	panel := tableFacts(t, "top-key-full-panel", "")[0]
 	for _, row := range first.Glance.Rows {
 		ids = append(ids, row.MemberID)
-		if row.Plan != text("等你同意 · 在完整面板里看要读什么", "waiting for consent · open the Deck to see what is read") || row.Value != text("还没读", "not read yet") {
+		if row.Plan != wordf("等你同意 · 在%s里看要读什么", "waiting for consent · open %s to see what is read", panel) || row.Value != text("还没读", "not read yet") {
 			t.Errorf("waiting row: %+v", row)
 		}
 	}

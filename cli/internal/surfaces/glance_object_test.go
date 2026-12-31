@@ -216,6 +216,15 @@ func TestGlanceTableLanesRest(t *testing.T) {
 	})
 	got, want = restLine(unjudged), facts(3, 2)[1]
 	row.holds(got == want, "some last: %+v, want %+v", got, want)
+	one := six(func(i int, s *sub) {
+		if i >= 4 {
+			s.windows = []rows.WindowInput{week(71, 4*day)}
+		}
+	})
+	want = facts(3, 1)[1]
+	want.EN = strings.Replace(want.EN, " last ", " lasts ", 1)
+	got = restLine(one)
+	row.holds(got == want, "one lasts: %+v, want %+v", got, want)
 	// Five run out: the three earliest have a lane, two more change.
 	changing := six(func(i int, s *sub) {
 		if i > 0 {

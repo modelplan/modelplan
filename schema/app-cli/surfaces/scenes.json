@@ -9549,8 +9549,8 @@
                 "zh": "Claude Code"
               },
               "plan": {
-                "en": "Can't read · last yesterday 23:30",
-                "zh": "读不到 · 上次 昨天 23:30"
+                "en": "Can't read · last 12/14",
+                "zh": "读不到 · 上次 12/14"
               },
               "label": {
                 "en": "5h",
@@ -10499,7 +10499,7 @@
                 "zh": "Codex"
               },
               "plan": {
-                "en": "waiting for consent · open the Deck to see what is read",
+                "en": "waiting for consent · open Full panel to see what is read",
                 "zh": "等你同意 · 在完整面板里看要读什么"
               },
               "label": {
@@ -10530,7 +10530,7 @@
                 "zh": "Codex，等你同意，还没读任何数据，按回车打开完整面板并选中"
               },
               "tooltip": {
-                "en": "waiting for consent · open the Deck to see what is read",
+                "en": "waiting for consent · open Full panel to see what is read",
                 "zh": "等你同意 · 在完整面板里看要读什么"
               }
             },
@@ -10545,7 +10545,7 @@
                 "zh": "ZCode / GLM"
               },
               "plan": {
-                "en": "waiting for consent · open the Deck to see what is read",
+                "en": "waiting for consent · open Full panel to see what is read",
                 "zh": "等你同意 · 在完整面板里看要读什么"
               },
               "label": {
@@ -10576,7 +10576,7 @@
                 "zh": "ZCode / GLM，等你同意，还没读任何数据，按回车打开完整面板并选中"
               },
               "tooltip": {
-                "en": "waiting for consent · open the Deck to see what is read",
+                "en": "waiting for consent · open Full panel to see what is read",
                 "zh": "等你同意 · 在完整面板里看要读什么"
               }
             },
@@ -10590,7 +10590,7 @@
                 "zh": "Antigravity"
               },
               "plan": {
-                "en": "waiting for consent · open the Deck to see what is read",
+                "en": "waiting for consent · open Full panel to see what is read",
                 "zh": "等你同意 · 在完整面板里看要读什么"
               },
               "label": {
@@ -10621,7 +10621,7 @@
                 "zh": "Antigravity，等你同意，还没读任何数据，按回车打开完整面板并选中"
               },
               "tooltip": {
-                "en": "waiting for consent · open the Deck to see what is read",
+                "en": "waiting for consent · open Full panel to see what is read",
                 "zh": "等你同意 · 在完整面板里看要读什么"
               }
             }
@@ -26346,19 +26346,19 @@
                 "zh": ""
               },
               "value": {
-                "en": "100",
-                "zh": "100"
+                "en": "Used",
+                "zh": "用完"
               },
               "unit": {
-                "en": "%",
-                "zh": "%"
+                "en": "",
+                "zh": ""
               },
               "detail": {
                 "en": "back in 1d 2h",
                 "zh": "1天2时后恢复"
               },
               "mark": "none",
-              "emphasis": "value",
+              "emphasis": "detail",
               "bar": {
                 "lit": 0,
                 "needle": 0.1548
@@ -26389,12 +26389,12 @@
               },
               "long": {
                 "value": {
-                  "en": "100",
-                  "zh": "100"
+                  "en": "Used",
+                  "zh": "用完"
                 },
                 "unit": {
-                  "en": "%",
-                  "zh": "%"
+                  "en": "",
+                  "zh": ""
                 },
                 "detail": {
                   "en": "back in 1d 2h",
@@ -26405,7 +26405,7 @@
                   "zh": "2天"
                 },
                 "mark": "none",
-                "emphasis": "value",
+                "emphasis": "detail",
                 "bar": {
                   "lit": 0,
                   "needle": 0.1548
@@ -27054,12 +27054,12 @@
                       "zh": "周"
                     },
                     "value": {
-                      "en": "100",
-                      "zh": "100"
+                      "en": "Used",
+                      "zh": "用完"
                     },
                     "unit": {
-                      "en": "%",
-                      "zh": "%"
+                      "en": "",
+                      "zh": ""
                     },
                     "detail": {
                       "en": "back in 1d 2h",
@@ -27078,7 +27078,7 @@
                       "zh": ""
                     },
                     "mark": "none",
-                    "emphasis": "value",
+                    "emphasis": "detail",
                     "bar": {
                       "lit": 0,
                       "needle": 0.1548
@@ -28754,19 +28754,19 @@
                 "zh": ""
               },
               "value": {
-                "en": "100",
-                "zh": "100"
+                "en": "Used",
+                "zh": "用完"
               },
               "unit": {
-                "en": "%",
-                "zh": "%"
+                "en": "",
+                "zh": ""
               },
               "detail": {
                 "en": "back in 1d 2h",
                 "zh": "1天2时后恢复"
               },
               "mark": "none",
-              "emphasis": "value",
+              "emphasis": "detail",
               "bar": {
                 "lit": 0,
                 "needle": 0.1548
@@ -28797,12 +28797,12 @@
               },
               "long": {
                 "value": {
-                  "en": "100",
-                  "zh": "100"
+                  "en": "Used",
+                  "zh": "用完"
                 },
                 "unit": {
-                  "en": "%",
-                  "zh": "%"
+                  "en": "",
+                  "zh": ""
                 },
                 "detail": {
                   "en": "back in 1d 2h",
@@ -28813,7 +28813,7 @@
                   "zh": "2天"
                 },
                 "mark": "none",
-                "emphasis": "value",
+                "emphasis": "detail",
                 "bar": {
                   "lit": 0,
                   "needle": 0.1548
@@ -29455,12 +29455,12 @@
                       "zh": "周"
                     },
                     "value": {
-                      "en": "100",
-                      "zh": "100"
+                      "en": "Used",
+                      "zh": "用完"
                     },
                     "unit": {
-                      "en": "%",
-                      "zh": "%"
+                      "en": "",
+                      "zh": ""
                     },
                     "detail": {
                       "en": "back in 1d 2h",
@@ -29479,7 +29479,7 @@
                       "zh": ""
                     },
                     "mark": "none",
-                    "emphasis": "value",
+                    "emphasis": "detail",
                     "bar": {
                       "lit": 0,
                       "needle": 0.1548
@@ -31948,19 +31948,19 @@
                 "zh": ""
               },
               "value": {
-                "en": "100",
-                "zh": "100"
+                "en": "Used",
+                "zh": "用完"
               },
               "unit": {
-                "en": "%",
-                "zh": "%"
+                "en": "",
+                "zh": ""
               },
               "detail": {
                 "en": "back in 1d 2h",
                 "zh": "1天2时后恢复"
               },
               "mark": "none",
-              "emphasis": "value",
+              "emphasis": "detail",
               "bar": {
                 "lit": 0,
                 "needle": 0.1548
@@ -31991,23 +31991,23 @@
               },
               "long": {
                 "value": {
-                  "en": "100",
-                  "zh": "100"
+                  "en": "Used",
+                  "zh": "用完"
                 },
                 "unit": {
-                  "en": "%",
-                  "zh": "%"
+                  "en": "",
+                  "zh": ""
                 },
                 "detail": {
-                  "en": "in 2d",
-                  "zh": "2天后"
+                  "en": "back in 2d",
+                  "zh": "2天后恢复"
                 },
                 "detailShort": {
-                  "en": "2d",
-                  "zh": "2天"
+                  "en": "back in 2d",
+                  "zh": "2天后恢复"
                 },
                 "mark": "none",
-                "emphasis": "value",
+                "emphasis": "detail",
                 "bar": {
                   "lit": 0,
                   "needle": 0.1548
@@ -32967,12 +32967,12 @@
                       "zh": "周"
                     },
                     "value": {
-                      "en": "100",
-                      "zh": "100"
+                      "en": "Used",
+                      "zh": "用完"
                     },
                     "unit": {
-                      "en": "%",
-                      "zh": "%"
+                      "en": "",
+                      "zh": ""
                     },
                     "detail": {
                       "en": "back in 1d 2h",
@@ -32991,7 +32991,7 @@
                       "zh": ""
                     },
                     "mark": "none",
-                    "emphasis": "value",
+                    "emphasis": "detail",
                     "bar": {
                       "lit": 0,
                       "needle": 0.1548
@@ -67572,7 +67572,7 @@
             }
           ],
           "lanesRest": {
-            "en": "1 of the other 3 last to their reset",
+            "en": "1 of the other 3 lasts to their reset",
             "zh": "其余 3 个里，1 个够用到下次重置"
           }
         },

@@ -235,7 +235,7 @@ func TestFiveRowsSayWhenTheMainNumberIsBack(t *testing.T) {
 		{"Codex", [2]string{"82% |  | ", "82% |  | "}, [2]string{"64% | 5天后 | 5天", "64% | in 5d | 5d"}},
 		{"Claude Code", [2]string{"62% | 3时后 | 3时", "62% | in 3h | 3h"}, [2]string{"71% |  | ", "71% |  | "}},
 		{"Kimi Code", [2]string{"90% |  | ", "90% |  | "}, [2]string{"20% | 月 · 10天后 | 月 10天", "20% | mo · in 10d | mo 10d"}},
-		{"Grok Build", [2]string{"none", "none"}, [2]string{"用完 | 月 · 13天后恢复 | 月 13天", "Used | mo · back in 13d | mo 13d"}},
+		{"Grok Build", [2]string{"none", "none"}, [2]string{"用完 | 月 · 13天后恢复 | 13天后恢复", "Used | mo · back in 13d | back in 13d"}},
 	} {
 		row := named(t, glance, c.name)
 		if short, long := said(row.Short), said(row.Long); short != c.short || long != c.long {

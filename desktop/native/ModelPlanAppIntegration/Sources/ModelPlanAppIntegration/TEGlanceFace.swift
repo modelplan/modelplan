@@ -384,10 +384,13 @@ import ModelPlanWire
         let tagRoom = min(ink.width(tag, size: 11), 76)
         let markRoom = dense && asks ? (tag.isEmpty ? 10 : badge) : 0
         let besideName = markRoom > 0 || !tag.isEmpty
-        let nameRoom = besideName ? room - markRoom - tagRoom - 5 : room
+        // The chevron starts four points after the tag and its stroke ends just under eight points after it.
+        let keepArrow = dense && !row.memberId.isEmpty && !tag.isEmpty && (old || row.planIsAge == true)
+        let arrowRoom: CGFloat = keepArrow ? 8 : 0
+        let nameRoom = besideName ? room - markRoom - tagRoom - 5 - arrowRoom : room
         // Old twins have no plan to tell them apart: the number the engine puts behind the second name stays whole, and
         // a name of the user's own keeps its end.
-        let oldTwin = besideName && (old || asks) && isTwin(row)
+        let oldTwin = besideName && (old || asks || row.planIsAge == true) && isTwin(row)
         var shown = name, number = ""
         if oldTwin, ink.width(name, size: 14, bold: true) > nameRoom,
            let suffix = name.range(of: " · [0-9]+$", options: .regularExpression) {
@@ -411,8 +414,9 @@ import ModelPlanWire
                                 color: old || row.planIsAge == true ? TEQuotaInk.muted : TEQuotaInk.light, cut: .middle)
             }
         }
-        // The name takes the arrow's room first; the whole row opens the Deck either way.
-        if !row.memberId.isEmpty || settingsLink, end + 10 <= Self.left + room { ink.chevron(x: end + 4, baseline: base, lit: lit) }
+        if !row.memberId.isEmpty || settingsLink, keepArrow || end + 10 <= Self.left + room {
+            ink.chevron(x: end + 4, baseline: base, lit: lit)
+        }
         // A long cause leaves 12 pt before the short cell's column. The wider of the two languages decides for both.
         let longCause = !dense && asks
             && max(ink.width(row.plan.en, size: 11), ink.width(row.plan.zh, size: 11)) > room - badge - 12
@@ -424,8 +428,20 @@ import ModelPlanWire
             let planWidth: CGFloat = hasNumbers(row) || !local(row.detail).isEmpty ? 118 : Self.right - Self.left
             let width = wideCause ? Self.long - Self.left : longCause ? planWidth - 12 : planWidth
             if asks { ink.badge("?", x: Self.left, baseline: y + 42.25) }
-            ink.text(plan, x: Self.left + badge, baseline: y + 42.25, width: width - badge, size: 11,
-                     color: row.emphasis == .plan ? TEQuotaInk.light : TEQuotaInk.muted, cut: old && !asks ? .middle : .end)
+            let color = row.emphasis == .plan ? TEQuotaInk.light : TEQuotaInk.muted
+            let available = width - badge
+            // A failed read can carry a full clock. Leave the date and time together and shorten the cause first.
+            if old, !asks, ink.width(plan, size: 11) > available,
+               let split = plan.range(of: chinese ? " · 上次 " : " · last ") {
+                let time = String(plan[split.upperBound...])
+                let timeWidth = ink.width(time, size: 11)
+                let used = ink.text(String(plan[..<split.lowerBound]), x: Self.left, baseline: y + 42.25,
+                                    width: available - timeWidth - 4, size: 11, color: color)
+                ink.text(time, x: Self.left + used + 4, baseline: y + 42.25, width: timeWidth, size: 11, color: color)
+            } else {
+                ink.text(plan, x: Self.left + badge, baseline: y + 42.25, width: available, size: 11,
+                         color: color, cut: old && !asks ? .middle : .end)
+            }
         }
         if !settingsLink { drawReading(row, at: y, alone: alone, hideShortTime: wideCause, ink) }
     }

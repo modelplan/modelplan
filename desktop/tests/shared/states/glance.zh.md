@@ -198,7 +198,7 @@
 - 不能出现：Question mark and run-out warning
 - 放不下时：The plan and reset time fit on the same line without truncation.
 - 出处：#3745
-- 引擎场景：failed_kept
+- 引擎场景：unreadable
 
 ## 17. failed-reading-user-must-act
 

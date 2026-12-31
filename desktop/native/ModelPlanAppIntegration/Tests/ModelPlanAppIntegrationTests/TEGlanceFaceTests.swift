@@ -669,7 +669,16 @@ import XCTest
                                 $0.frame.minX >= x && $0.frame.minX < x + 80 && $0.frame.midY >= top && $0.frame.midY < top + pitch
                             }
                             let value = chinese ? cell.value.zh : cell.value.en
-                            XCTAssertEqual(lines.prefix(2).map(\.text), [value, "%"])
+                            let unit = chinese ? cell.unit.zh : cell.unit.en
+                            let expected = unit.isEmpty ? [value] : [value, unit]
+                            XCTAssertEqual(lines.prefix(expected.count).map(\.text), expected)
+                            if unit.isEmpty {
+                                XCTAssertEqual(value, chinese ? "用完" : "Used")
+                                XCTAssertFalse(lines.contains { $0.text == "%" })
+                                if count == 8 {
+                                    XCTAssertTrue(lines.contains { $0.text == (chinese ? "2天后恢复" : "back in 2d") })
+                                }
+                            }
                             XCTAssertEqual(lines.first?.white, cell.emphasis == .value)
                             XCTAssertEqual(lines.contains { $0.text == "!" }, cell.mark == .warning)
                             XCTAssertTrue(lines.allSatisfy { !$0.cut && $0.frame.maxX <= x + 80 }, row.name.en)
@@ -754,9 +763,28 @@ import XCTest
         XCTAssertEqual(surface.rows.map { $0.mark == .question }, [false, true])
         XCTAssertEqual(texts(drawn).filter { $0 == "?" }.count, 1)
         XCTAssertEqual(surface.rows.filter { $0.mark == .question }.map { $0.plan.en }, ["Sign-in expired"])
-        XCTAssertEqual(surface.rows.filter { $0.mark == .none }.map { $0.plan.en }, ["Can't read · last yesterday 23:30"])
+        XCTAssertEqual(surface.rows.filter { $0.mark == .none }.map { $0.plan.en }, ["Can't read · last 12/14"])
         let lane = channels(drawn, 110, 292.5)
         XCTAssertTrue(zip(lane, [106, 106, 102]).allSatisfy { abs($0 - $1) <= 2 }, "a kept lane is grey, not \(lane)")
+    }
+
+    func testFailedReadShortensTheCauseBeforeTheClock() throws {
+        let (scene, now) = try Self.shows("failed-reading-earlier-day")
+        let index = try XCTUnwrap(scene.rows.firstIndex { $0.mark == .none })
+        let surface = try Self.edited(scene) { rows in
+            rows[index]["plan"] = Self.text("Can't read · last yesterday 23:30", "读不到 · 上次 昨天 23:30")
+        }
+        for chinese in [false, true] {
+            let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "failed-clock")
+            let stamp = chinese ? "昨天 23:30" : "yesterday 23:30"
+            let time = try XCTUnwrap(drawn.lines.first { $0.text.hasSuffix(stamp) && !$0.cut })
+            XCTAssertFalse(time.cut)
+            XCTAssertLessThanOrEqual(time.frame.maxX, 148.1)
+            if time.text == stamp {
+                let cause = try XCTUnwrap(drawn.lines.first { $0.text == (chinese ? "读不到" : "Can't read") })
+                XCTAssertLessThan(cause.frame.maxX, time.frame.minX)
+            }
+        }
     }
 
     /// With two rows and with eight. The engine asks on the second of the two; no row of the eight asks, so one is made to.
@@ -973,6 +1001,38 @@ import XCTest
                 XCTAssertEqual(line != nil, expected, language)
                 XCTAssertNotEqual(line?.cut, true, language)
             }
+        }
+    }
+
+    func testEightRowsKeepTheNumberAgeAndArrowBesideAShortenedTwin() throws {
+        let (scene, now) = try Self.glance("eight")
+        let surface = try Self.edited(scene) { rows in
+            rows[1]["rowId"] = rows[0]["rowId"]
+            rows[1]["vendorKey"] = rows[0]["vendorKey"]
+            rows[1]["name"] = Self.text("A very long subscription name · 2", "很长的订阅名称需要缩短 · 2")
+            rows[1]["plan"] = Self.text("old 09:20", "旧 09:20")
+            rows[1]["planIsAge"] = true
+            rows[1]["emphasis"] = "value"
+            var week = try XCTUnwrap(rows[1]["long"] as? [String: Any])
+            week["emphasis"] = "none"
+            rows[1]["long"] = week
+        }
+        for chinese in [true, false] {
+            let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "eight-kept-twin")
+            let lines = drawn.lines.filter { $0.frame.midY > 64 && $0.frame.midY < 88 && $0.frame.minX < 148 }
+            let name = try XCTUnwrap(lines.first)
+            XCTAssertTrue(name.cut)
+            XCTAssertGreaterThan(name.frame.width, TEQuotaInk().width("…", size: 14, bold: true))
+            let number = try XCTUnwrap(lines.first { $0.text == "· 2" })
+            let age = try XCTUnwrap(lines.first { $0.text == (chinese ? "旧 09:20" : "old 09:20") })
+            XCTAssertFalse(number.cut || age.cut)
+            XCTAssertLessThan(name.frame.maxX, number.frame.minX)
+            XCTAssertLessThan(number.frame.maxX, age.frame.minX)
+            XCTAssertLessThanOrEqual(age.frame.maxX + 8, 148.1)
+            let tip = stride(from: age.frame.maxX + 6, through: age.frame.maxX + 8, by: 0.5).map { x in
+                red(drawn, x, 76.5 - 4.8)
+            }
+            XCTAssertGreaterThan(tip.max() ?? 0, 90)
         }
     }
 

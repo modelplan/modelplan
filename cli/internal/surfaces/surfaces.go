@@ -218,7 +218,7 @@ func (b *builder) bar(w *rows.Window) *wire.SurfaceBar {
 // reading is one window in words: its number or "used up", and what happens to it next.
 func (b *builder) reading(w *rows.Window) (value, unit, detail rows.Text) {
 	spent := *w.RemainingPercent <= 0
-	if spent && !w.Full && b.in.Params.Basis != wire.SurfaceBasisUsed {
+	if spent && !w.Full {
 		return text("用完", "Used"), rows.Text{}, b.usedBack(w.ResetsAt)
 	}
 	value, unit = b.number(w)
@@ -232,8 +232,6 @@ func (b *builder) reading(w *rows.Window) (value, unit, detail rows.Text) {
 			until = wordf("%s后恢复", "resets in %s", b.span(at))
 		}
 		detail = wordf("超额按量 · %s", "Overage · %s", until)
-	case spent:
-		detail = b.back(w.ResetsAt)
 	default:
 		detail = b.after(w.ResetsAt)
 	}
@@ -347,7 +345,12 @@ func (b *builder) cell(m member, w *rows.Window) *wire.SurfaceCell {
 	case b.dense:
 		out.Detail = wait
 	}
-	out.Detail, out.DetailShort = joined(" · ", name, out.Detail), joined(" ", name, metered, brief)
+	out.DetailShort = joined(" ", name, metered, brief)
+	if b.dense && spent && !w.Full && !w.OneTime {
+		// The dense return is already rounded to one unit. Keep the return words when the window name gives way.
+		out.DetailShort = out.Detail
+	}
+	out.Detail = joined(" · ", name, out.Detail)
 	if w.OneTime {
 		out.DetailShort = wait
 	}
@@ -375,7 +378,7 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 	case m.reading:
 		row.Plan = text("读取中", "reading")
 	case m.waiting:
-		row.Plan = text("等你同意 · 在完整面板里看要读什么", "waiting for consent · open the Deck to see what is read")
+		row.Plan = text("等你同意 · 在完整面板里看要读什么", "waiting for consent · open Full panel to see what is read")
 		row.Value, row.Emphasis = text("还没读", "not read yet"), wire.SurfaceEmphasisPlan
 	case m.api() && m.balance():
 		row.Value, row.Detail = same(rows.Money(*m.account.Credits, false)), text("余额", "balance")
@@ -409,6 +412,10 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 		row.Mark, row.Plan, row.Emphasis = wire.SurfaceMarkQuestion, cause(m), wire.SurfaceEmphasisNone
 	} else if m.old() && row.Mark != wire.SurfaceMarkQuestion {
 		row.Plan, _ = b.readAt(m)
+		if at := m.readTime(); m.keptAfterFailure() && at != nil && b.daysSince(*at) > 0 {
+			// failed-reading-earlier-day: the date fits beside the reset, the tooltip keeps the clock.
+			row.Plan = wordf("读不到 · 上次 %s", "Can't read · last %s", b.timeOrDate(*at))
+		}
 		row.Emphasis = wire.SurfaceEmphasisNone
 	}
 	// From five rows there is no plan line: a kept reading says "old" and when it was read, behind the name (D946). With two
@@ -703,7 +710,7 @@ func (b *builder) spoken(m member, showBalance bool) rows.Text {
 func (b *builder) quotaSaid(name rows.Text, w *rows.Window) rows.Text {
 	value, unit := b.number(w)
 	switch {
-	case *w.RemainingPercent <= 0 && !w.Full && b.in.Params.Basis != wire.SurfaceBasisUsed:
+	case *w.RemainingPercent <= 0 && !w.Full:
 		return wordf("%s额度用完", "%s quota used up", name)
 	case b.in.Params.Basis == wire.SurfaceBasisUsed:
 		return wordf("%s额度已用 %s", "%s quota %s used", name, plus(value, unit))
