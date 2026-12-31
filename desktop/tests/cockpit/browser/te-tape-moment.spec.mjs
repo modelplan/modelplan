@@ -271,12 +271,15 @@ for (const words of LOCALES) {
       }
     }
     // Back within a quota that is billed beyond its limit. The line as drawn keeps the verb, however short it gets, for one
-    // subscription and for All, and ends before "Back to now".
+    // subscription and for All, and ends before "Back to now". All's line keeps the subscription's name whole: "Preview"
+    // gives way before it.
     for (const scope of [{ scope: 'codex' }, {}]) {
       await open(page, scene(billed(after(52 * 60)), scope), locale);
       await choose(page, 52);
       await expect(line(page)).toHaveAttribute('title', new RegExp(words.back.billed.replace(/[()]/g, '\\$&')));
       await expect.poll(() => flat(line(page))).toContain(words.restore);
+      // The text of a cut name is still whole in the element: its box says whether it is drawn whole.
+      if (!scope.scope) expect(await line(page).locator('.te-tape-event-name').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
       await expectWhole(page);
       const end = await line(page).evaluate(node => {
         const range = document.createRange();

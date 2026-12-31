@@ -62,6 +62,8 @@ export const MOMENT_SCENES = {
   'return-all': { what: () => scene(usedUp()), events: 1, line: ['Codex week resets', 'Codex 周额度恢复'] },
   'return-billed': { what: () => scene(billed(), { scope: 'codex' }), key: 'key-sub-1', events: 1,
     line: ['5-hour resets within quota (pay-as-you-go now)', '5 小时额度恢复（现在按量付费）'] },
+  'return-billed-all': { what: () => scene(billed()), events: 1,
+    line: ['5-hour resets within quota (pay-as-you-go now)', '5 小时额度恢复（现在按量付费）'] },
   'return-long-name': { what: () => longName(scene(usedUp())), events: 1, cut: true,
     line: ['week resets', '周额度恢复'] },
   'cut-name': { what: () => longName(scene(usual(), { forecasts })), hours: 16, cut: true,
