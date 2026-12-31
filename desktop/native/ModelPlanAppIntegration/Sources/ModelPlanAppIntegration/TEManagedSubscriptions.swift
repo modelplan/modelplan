@@ -179,7 +179,8 @@ import ModelPlanWire
                 : row.keyRefused && row.reason != "saved_key_refused" ? ReaderKeyStatus.refusedLine.value(language) : nil
             let history = scopes(row.tool).contains(where: { $0.scope == "zai.local_history" }) ? "~/.zcode/cli/db/db.sqlite" : nil
             let lastRead = row.last.isEmpty || row.dismissed ? nil : text("Last read ", "上次读到 ") + row.last
-            var details = row.keptForPress ? [] : [account, location, row.localLocation, storage, savedKey, row.reasonLabel, lastRead, history]
+            let reason = row.hidden ? nil : row.reasonLabel
+            var details = row.keptForPress ? [] : [account, location, row.localLocation, storage, savedKey, reason, lastRead, history]
                 .compactMap { $0 }.filter { !$0.isEmpty } + row.routeFacts
             var request: UUID?
             if case .confirmation(let value) = entry.controller.phase {

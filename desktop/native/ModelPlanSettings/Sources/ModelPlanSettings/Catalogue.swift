@@ -3,7 +3,7 @@ import Foundation
 import ModelPlanWire
 
 public struct SettingsText: Equatable, Sendable {
-    public static let hiddenReadingPaused = SettingsText("Hidden · reading paused", "已隐藏 · 已停止读取")
+    public static let hiddenReadingPaused = SettingsText("Hidden · quota reading paused", "已隐藏 · 已停止读取额度")
     public let english: String, chinese: String
     public init(_ english: String, _ chinese: String) { self.english = english; self.chinese = chinese }
     public func value(_ language: SettingsLanguage) -> String { language == .english ? english : chinese }

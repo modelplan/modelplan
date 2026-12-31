@@ -619,8 +619,8 @@ import ModelPlanWire
 
     func testDiagnosticsReadsHiddenAsNotReadAndFailureAsItsCause() {
         let hidden = SettingsSubscription(id: "kimi", name: .init("Kimi", "Kimi"), vendor: "kimi", source: .fresh, tool: "kimi")
-        XCTAssertEqual(TEDiagnosticsSection.state(hidden, hidden: true, language: .chinese), "隐藏 · 不读")
-        XCTAssertEqual(TEDiagnosticsSection.state(hidden, hidden: true, language: .english), "Hidden · reading paused")
+        XCTAssertEqual(TEDiagnosticsSection.state(hidden, hidden: true, language: .chinese), "已隐藏 · 已停止读取额度")
+        XCTAssertEqual(TEDiagnosticsSection.state(hidden, hidden: true, language: .english), "Hidden · quota reading paused")
         XCTAssertEqual(TEDiagnosticsSection.state(hidden, hidden: false, language: .chinese), "正常")
         XCTAssertEqual(TEDiagnosticsSection.state(hidden, hidden: false, language: .english), "OK")
         let signedOut = SettingsSubscription(id: "kimi", name: .init("Kimi", "Kimi"), vendor: "kimi",

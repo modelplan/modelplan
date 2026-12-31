@@ -368,13 +368,23 @@ import AppKit
         return header
     }
 
+    private static let pausedQuota = CapabilityCell(capability: .quota, mark: .none, word: .init("—", "—"),
+                                                    isProblem: false, detail: .hiddenReadingPaused)
+
+    /// The row, expanded details and copied diagnostics share the displayed states.
+    private func shownCapability(_ row: SubscriptionRow, _ capability: CapabilityStatus) -> CapabilityStatus {
+        guard configuration.look != nil, row.position != nil, !row.visible else { return capability }
+        let cells = capability.cells.map { $0.capability == .quota ? Self.pausedQuota : $0 }
+        let quotaProblem = capability.cells.contains { $0.capability == .quota && $0.isProblem }
+        return CapabilityStatus(cells: cells, line: .hiddenReadingPaused, fix: nil,
+                                diagnosis: quotaProblem ? nil : capability.diagnosis)
+    }
+
     /// The three aligned cells of an added row: a dot (filled fine, hollow a problem, half an old reading) and a few words.
     func capabilityCells(_ row: SubscriptionRow) -> [NSView] {
         guard let capability = row.capability else { return [] }
-        return capability.cells.map { reading in
-            // Hiding a subscription pauses quota reads. Local usage and session facts still apply.
-            let paused = configuration.look != nil && !row.visible && reading.capability == .quota
-            let cell = paused ? CapabilityCell(capability: .quota, mark: .none, word: .init("—", "—"), isProblem: false) : reading
+        return shownCapability(row, capability).cells.map { cell in
+            let paused = cell == Self.pausedQuota
             let word = NSTextField(labelWithString: text(cell.tableWord))
             word.font = .systemFont(ofSize: 11); word.lineBreakMode = .byTruncatingTail
             word.textColor = cell.isProblem ? .labelColor : .secondaryLabelColor
@@ -393,7 +403,7 @@ import AppKit
             stack.translatesAutoresizingMaskIntoConstraints = false
             stack.widthAnchor.constraint(equalToConstant: capabilityWidth(cell.capability)).isActive = true
             stack.setAccessibilityIdentifier("subscriptions.cap." + cell.capability.rawValue + "." + row.id)
-            stack.setAccessibilityLabel(text(cell.capability.title) + ": " + text(cell.tableWord))
+            stack.setAccessibilityLabel(paused ? text(.hiddenReadingPaused) : text(cell.capability.title) + ": " + text(cell.tableWord))
             stack.toolTip = text(cell.detail ?? cell.word)   // the column is narrow; a long word is truncated in the cell but whole here
             if let detail = cell.detail { stack.setAccessibilityHelp(text(detail)) }
             return stack
@@ -401,7 +411,8 @@ import AppKit
     }
 
     /// Expanded details: each part with its state, the diagnosis code, Copy diagnostics and Report issue (D533).
-    func detailsBlock(_ row: SubscriptionRow, capability: CapabilityStatus, prefix: String) -> NSView {
+    func detailsBlock(_ row: SubscriptionRow, capability original: CapabilityStatus, prefix: String) -> NSView {
+        let capability = shownCapability(row, original)
         let block = NSStackView(); block.orientation = .vertical; block.alignment = .leading; block.spacing = 2
         block.setAccessibilityIdentifier(prefix + "detailsBlock." + row.id)
         for cell in capability.cells {

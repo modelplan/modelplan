@@ -829,7 +829,7 @@ private actor SettingsSceneEngine: EngineClient {
                         try await editor.commit(SettingsB21Edit.visible(id, false))
                         try await self.wait("the hidden subscription shows its status and Restore") {
                             let label = self.control("subscriptions.status." + id, in: frame) as? NSTextField
-                            return label?.stringValue == (english ? "Hidden · reading paused" : "已隐藏 · 已停止读取")
+                            return label?.stringValue == (english ? "Hidden · quota reading paused" : "已隐藏 · 已停止读取额度")
                                 && self.control("subscriptions.restore." + id, in: frame) != nil
                         }
                     }, file: "settings-subs-hidden-" + suffix, into: folder))
