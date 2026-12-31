@@ -647,7 +647,7 @@ import ModelPlanWire
         let controller = entry.controller
         if action == "confirm" || action.hasPrefix("confirm-") {
             guard let pending, pending.id == id, row.actions.contains(pending.action) else { return }
-            let expected = ["revoke", "remove"].contains(pending.action) ? "confirm" : "confirm-" + pending.action
+            let expected = pending.action == "revoke" ? "confirm" : "confirm-" + pending.action
             guard action == expected else { return }
             self.pending = nil
             Task { [weak window] in
