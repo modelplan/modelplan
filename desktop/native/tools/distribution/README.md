@@ -22,7 +22,8 @@ the CI build; ad-hoc signing is not Developer ID signing or notarization.
 `check_cli_pin_consistency.py` guards the App/CLI pair. With `--force` it
 requires the native pin (`desktop/native/consent-cli-pin.json`, or `--pin`) to be
 a valid release at least `EngineRowsEntry.minimumAppServerVersion`, its
-`v<version>` tag to exist, and the commit's `cli/` tree to equal that tag. With
+`v<version>` tag to exist, and the commit's `cli/` files to match that tag
+except for `*_test.go` files and `testdata/` directories at any depth. With
 `--app` it inspects a packaged App: `Contents/Helpers/modelplan` must match its
 recorded hash in `Contents/Resources/modelplan.sha256` and Info.plist, any
 declared `ModelPlanHelperVersion`/source hashes must equal the pin, and the
@@ -238,13 +239,11 @@ test build 10 to build 11 may ask once.
 
 ## Historical routines
 
-`release.py` retains older signing, notarization and appcast helper routines for
-historical compatibility. The Developer ID release calls only `fetch-cli`,
-`check-archive`, `fetch-sparkle` and `sign_archive` (feed job); the rest, including the
-ad-hoc beta appcast stages, has no caller (removal is a follow-up). Their presence is
-not an update service or authorization to sign, notarize or publish. Real
-release decisions, trusted-candidate verification, user consent and owner
-approval remain separate gates.
+The Developer ID workflow uses `release.py` for `fetch-cli`, `check-archive` and
+`fetch-sparkle`. The signing job calls `refresh_helper_identity` and the feed job
+calls `sign_archive`. The older signing, notarization and appcast helpers remain
+for historical compatibility. Release decisions, trusted-candidate verification,
+user consent and owner approval remain separate gates.
 
 For local synthetic checks run:
 

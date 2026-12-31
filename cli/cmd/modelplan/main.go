@@ -601,7 +601,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}, func(view advice) {
 			if c.json {
 				// A withdrawal during contention must discard this output too.
-				_ = view.state.WaitForSave(st.Dir)
+				_ = waitForAdviceSave(view.state, st.Dir)
 			}
 		})
 		if c.json {

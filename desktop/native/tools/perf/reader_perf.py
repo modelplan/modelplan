@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 
+from packaged_fixtures import UNMEASURED_TOOLS
 from perf_report import REQUIRED, IDLE_SECONDS, fmt, stats, write_summary
 
 TOOLS = ("antigravity", "claude", "codex", "copilot", "kiro", "zai")
@@ -252,16 +253,19 @@ def summarize(current: dict, baseline: dict | None, idle_seconds: int = IDLE_SEC
     return checks, render_checks(checks, f"WP-17 {platform} reader and engine measurements")
 
 
-def render_checks(checks: list[dict], title: str) -> str:
+def render_checks(checks: list[dict], title: str, *, show_before: bool = True) -> str:
+    heading = " Before |" if show_before else ""
+    alignment = "---:|" if show_before else ""
     lines = [f"## {title}", "",
-             "| Measurement | Before | Measured | Budget | Status |",
-             "|---|---:|---:|---:|---|"]
+             f"| Measurement |{heading} Measured | Budget | Status |",
+             f"|---|{alignment}---:|---:|---|"]
     for item in checks:
         before, measured = item["before"], item["measured"]
         old = before if isinstance(before, str) else fmt(before)
         value = measured if isinstance(measured, str) else fmt(measured)
         operator = "=" if item["rule"] == "exact" else "≤"
-        lines.append(f"| {item['measurement']} | {old} | {value} | {operator} {item['budget']} | {item['status']} |")
+        previous = f" {old} |" if show_before else ""
+        lines.append(f"| {item['measurement']} |{previous} {value} | {operator} {item['budget']} | {item['status']} |")
     return "\n".join(lines) + "\n"
 
 
@@ -278,7 +282,7 @@ def compare_package(current: dict, baseline: dict | None = None) -> tuple[list[d
             status = "missing"
         checks.append({"measurement": label, "before": old, "measured": value if valid else None,
                        "budget": limit, "rule": "at most", "status": status})
-    return checks, render_checks(checks, "WP-17 packaged Mac app measurements")
+    return checks, render_checks(checks, "WP-17 packaged Mac app measurements", show_before=baseline is not None)
 
 
 def missing_reasons(current: dict, baseline: dict | None) -> str:
@@ -307,8 +311,12 @@ def main() -> int:
     parser.add_argument("--report-only", action="store_true")
     parser.add_argument("--packaged-collect", action="store_true",
                         help="with --packaged: print the table without judging it, while the budgets await first numbers")
+    parser.add_argument("--packaged-hosted", action="store_true",
+                        help="check one hosted package, allowing only the documented fixture gaps")
     parser.add_argument("--meta", nargs="*", default=[])
     args = parser.parse_args()
+    if args.packaged_hosted and (not args.packaged or args.baseline_packaged or args.packaged_collect or args.report_only):
+        parser.error("--packaged-hosted requires --packaged alone")
     if args.packaged:
         if args.engine or args.scheduler or args.baseline_engine or args.baseline_scheduler:
             parser.error("package comparison and fixture measurements are separate modes")
@@ -324,14 +332,27 @@ def main() -> int:
         checks, table = compare_package(current, baseline)
         table += missing_reasons(current, baseline)
         meta = dict(item.split("=", 1) for item in args.meta)
-        table += (f"\nBefore commit: {meta.get('baselineSha', 'open')}  \n"
-                  f"After commit: {meta.get('sha', 'open')}\n")
+        if baseline is not None:
+            table += f"\nBefore commit: {meta.get('baselineSha', 'open')}  \n"
+            table += f"After commit: {meta.get('sha', 'open')}\n"
+        else:
+            table += f"\nCommit: {meta.get('sha', 'open')}\n"
         result = {"schema": 2, "meta": meta,
                   "baseline": baseline, "current": current, "budgetCheck": checks}
         args.dir.mkdir(parents=True, exist_ok=True)
         write_summary(args.dir, "packaged-reader-perf-summary", result, table)
         print(table, end="")
         if args.packaged_collect:
+            return 0
+        if args.packaged_hosted:
+            reasons = current.get("notMeasured")
+            for key, check in zip(PACKAGE_LIMITS, checks):
+                if check["status"] == "within":
+                    continue
+                tool = key.removeprefix("requestsPerHour.")
+                if (key in current or tool not in UNMEASURED_TOOLS or
+                        not isinstance(reasons, dict) or reasons.get(key) != UNMEASURED_TOOLS[tool]):
+                    return 1
             return 0
         return int(any(c["status"] == "missing" or
                        (c["status"] == "over" and not args.report_only) for c in checks))

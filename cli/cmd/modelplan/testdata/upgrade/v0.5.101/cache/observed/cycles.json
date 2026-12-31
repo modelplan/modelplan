@@ -1,0 +1,46 @@
+{
+ "schemaVersion": 1,
+ "cycles": [
+  {
+   "source": "claude-code",
+   "kind": "five_hour",
+   "windowMinutes": 300,
+   "resetsAt": "2026-12-31T07:48:19Z",
+   "firstAt": "2026-12-31T05:48:19Z",
+   "firstUsed": 12,
+   "lastAt": "2026-12-31T05:48:19Z",
+   "lastUsed": 39,
+   "spent": [
+    {
+     "model": "claude-opus-5-5",
+     "effort": "high",
+     "points": 27
+    }
+   ],
+   "feeds": [
+    "local_history"
+   ],
+   "lastObservedAt": "2026-12-31T05:48:19.216094819Z"
+  },
+  {
+   "source": "claude-code",
+   "kind": "weekly",
+   "windowMinutes": 10080,
+   "resetsAt": "2027-01-04T22:54:59Z",
+   "firstAt": "2026-12-31T05:48:19Z",
+   "firstUsed": 12,
+   "lastAt": "2026-12-31T05:48:19Z",
+   "lastUsed": 39,
+   "spent": [
+    {
+     "model": "claude-opus-5-5",
+     "effort": "high",
+     "points": 27
+    }
+   ],
+   "feeds": [
+    "local_history"
+   ]
+  }
+ ]
+}

@@ -128,6 +128,19 @@ test("goPackageLines keeps per-package results and timeouts only", () => {
   assert.deepEqual(goPackageLines(out).map((l) => l.split(/\s/)[0]), ["ok", "panic:", "FAIL", "---", "?"]);
 });
 
+test("the quota package reports named failures even before the JSON log tail", () => {
+  const out = [
+    { Action: "fail", Test: "TestReadAgainKimiKey/the_network_returns" },
+    { Action: "fail", Test: "TestReadAgainKimiKey" },
+    ...Array(45).fill({ Action: "pass", Test: "TestOther" }),
+    { Action: "fail", Package: "quota" },
+  ].map((event) => JSON.stringify(event)).join("\n");
+  assert.deepEqual(goPackageLines(out, true), [
+    "--- FAIL: TestReadAgainKimiKey/the_network_returns",
+    "--- FAIL: TestReadAgainKimiKey",
+  ]);
+});
+
 test("skill source or packaged copy changes run the skill copy check; other changes do not", () => {
   for (const f of ["skills/model-plan/SKILL.md", "claude-code/skills/model-plan/reference.md", "codex/skills/setup/SKILL.md", "scripts/package-skill.mjs"]) {
     const c = selectChecks({ changed: [f] }).find((x) => x.name === "skill copies");
@@ -283,15 +296,26 @@ const skipped = (name, changed, options, why) => {
   assert.match(c.note, why);
 };
 
-test("#2872: provider literal inputs run the inventory and shrink-only baseline against the merge base", () => {
+test("#3476: provider literals run once against the merge base, including for Go-only changes", () => {
   const name = "provider literal inventory";
+  const provider = "desktop/tests/cockpit/unit/provider-literal-baseline.test.mjs";
   selectsOnly(name, ["desktop/cockpit/src/members.ts", "desktop/native/Sources/A/b.swift", "cli/internal/quota/a.go", "cli/cmd/provider-inventory/main.go",
-    "cli/go.mod", "desktop/tests/cockpit/unit/provider-literal-baseline.json", "desktop/tests/cockpit/unit/provider-id-inventory.json", ".github/workflows/repo-checks.yml"],
+    "cli/go.mod", provider, "desktop/tests/cockpit/unit/provider-id-inventory.json", ".github/workflows/repo-checks.yml"],
   ["README.md", "cli/cmd/modelplan/main.go", "cli/internal/quota/testdata/replay/a.json", "desktop/cockpit/web/cockpit.css", "desktop/native/README.md"]);
   const c = step(name, "cli/internal/quota/a.go", { base: "abc123" });
-  assert.deepEqual([c.cmd, ...c.args], ["node", "desktop/tests/cockpit/unit/provider-literal-baseline.test.mjs", "--check-inventory"]);
+  assert.deepEqual([c.cmd, ...c.args], ["node", provider, "--check-inventory"]);
   assert.deepEqual(c.env, { PROVIDER_LITERAL_BASE: "abc123" });
-  assert.ok(workflowText("repo-checks.yml").includes([c.cmd, ...c.args].join(" ")), "repo-checks.yml runs the same command");
+  const workflow = workflowText("repo-checks.yml");
+  assert.doesNotMatch(workflow, /provider-literal-baseline|--check-inventory/);
+  const suite = workflow.split(/^ {6}- /m).find((part) => part.includes("npm test --prefix desktop/cockpit"));
+  assert.match(suite, /PROVIDER_LITERAL_BASE: .*HEAD\^1/);
+  assert.match(suite, /PROVIDER_LITERAL_CHECK_INVENTORY: '1'/);
+  for (const file of [provider, "desktop/native/Sources/A/b.swift", "schema/example.json"]) {
+    const checks = selectChecks({ changed: [file], cockpitTests: [A, provider], goAvailable: true, base: "abc123" });
+    const runs = checks.filter((check) => check.args?.includes(provider));
+    assert.deepEqual(names(runs), ["cockpit unit tests (whole suite)"]);
+    assert.deepEqual(runs[0].env, { TZ: "UTC", PROVIDER_LITERAL_BASE: "abc123", PROVIDER_LITERAL_CHECK_INVENTORY: "1" });
+  }
   skipped(name, "cli/internal/quota/a.go", { goAvailable: false }, /go, which is not on PATH/);
 });
 
@@ -355,10 +379,11 @@ test("#2933: repo checks runs the whole cockpit unit suite, once, and preflight 
   assert.doesNotMatch(workflowText("u11-cockpit.yml"), /npm test --prefix desktop\/cockpit/);
   const cockpitTests = [A, "desktop/tests/cockpit/unit/d516-glossary.test.mjs", "desktop/tests/cockpit/unit/calendar.test.mjs"];
   for (const f of ["desktop/native/Sources/A/b.swift", "desktop/shared/te/params/params.json", "schema/app-cli/x.json", "testdata/x/y.json"]) {
-    const c = selectChecks({ changed: [f], cockpitTests, cockpitDepsInstalled: false });
+    const c = selectChecks({ changed: [f], cockpitTests, cockpitDepsInstalled: false, base: "abc123" });
     assert.deepEqual(names(c).filter((n) => n.startsWith("cockpit")),
       ["cockpit dependencies", "cockpit wire check", "cockpit livery check", "cockpit compile", "cockpit language audit", "cockpit unit tests (whole suite)"], f);
     assert.deepEqual(c.find((x) => x.name === "cockpit unit tests (whole suite)").args, ["--test", cockpitTests[2], cockpitTests[1]], f);
+    assert.equal(c.find((x) => x.name === "cockpit unit tests (whole suite)").env.PROVIDER_LITERAL_BASE, "abc123");
   }
   for (const f of ["cli/cmd/modelplan/main.go", "cli/internal/rows/testdata/x.json", "docs/desktop/x.md"]) {
     assert.ok(!names(selectChecks({ changed: [f], cockpitTests })).includes("cockpit compile"), f);
@@ -609,6 +634,7 @@ function routeRepo(t) {
   t.after(() => { for (const d of [dir, bin]) rmSync(d, { recursive: true, force: true }); });
   const source = fileURLToPath(new URL("../../", import.meta.url));
   const copy = (path) => { mkdirSync(dirname(join(dir, path)), { recursive: true }); cpSync(join(source, path), join(dir, path), { recursive: true }); };
+  copy("scripts/controller-size.mjs");
   for (const path of ["scripts/preflight.mjs", "scripts/desktop-surface-copy.mjs", "scripts/approved-target.mjs", "scripts/design-captures-plan.mjs", "desktop/native/tools/ci/design-captures.d", "scripts/merge-gates", "scripts/ci-ok", "cli/internal/quota/routes.registry.json", "cli/go.mod",
     ...new Set(routeContracts.flatMap(({ inputs }) => inputs))]) copy(path);
   for (const stub of ["scripts/check-source-policy.mjs", "scripts/changelog.mjs", "scripts/third-party-notices.py"]) writeFileSync(join(dir, stub), "");
@@ -918,6 +944,69 @@ function cockpitRepo(t) {
   git("update-ref", "refs/remotes/origin/main", "HEAD");
   return { ...repo, write };
 }
+
+test("#4504: preflight refuses both faults before a push and records an offline issue check", (t) => {
+  const { dir, git, write, preflight } = cockpitRepo(t);
+  const folder = "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration";
+  const host = folder + "/StaticDockPreviewHost.swift";
+  const engine = folder + "/EngineDockMenuApplication.swift";
+  const table = "desktop/tests/shared/states/quota.json";
+  const commit = (message) => {
+    git("add", "-f", "desktop", "scripts");
+    git("commit", "-qm", message);
+  };
+  for (const file of ["scripts/check-i18n-pairs.mjs", "scripts/swift-texts.mjs", "desktop/tests/cockpit/unit/provider-literal-baseline.test.mjs"]) write(file, "");
+  write("scripts/tests/lbl-coverage.test.mjs", "import test from 'node:test'; test('labels', () => {});");
+  const size = "scripts/tests/controller-size.test.mjs";
+  write("desktop/native/tools/ci/native_test_partition.py", "");
+  write(size, readFileSync(new URL("../../" + size, import.meta.url)));
+  write(host, "one\n");
+  write(engine, "one\n");
+  write(table, '[{"id":"row","code_differs":"old"}]');
+  commit("base");
+  write("scripts/check-pr-body.mjs", "");
+  commit("body check fixture");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const base = git("rev-parse", "HEAD").trim();
+  for (const path of [host, engine]) {
+    const check = selectChecks({ changed: [path], base }).find((c) => c.name === "controller size");
+    assert.equal(check.env.CONTROLLER_SIZE_BASE, base);
+  }
+  write(host, "one\ntwo\n");
+  write(table, '[{"id":"row","code_differs":null}]');
+  commit("both faults");
+  const red = preflight({ CONTROLLER_SIZE_BASE: "HEAD" });
+  assert.equal(red.status, 1, red.stdout + red.stderr);
+  assert.match(red.stdout, /StaticDockPreviewHost.swift grew from 1 to 2 lines/);
+  assert.match(red.stdout, /code_differs is null\. Remove the key\./);
+  write(host, "one\n");
+  write(table, '[{"id":"row"}]');
+  commit("remove the key");
+  const body = join(dir, ".git/PR_BODY.md");
+  writeFileSync(body, "Closes #4504\n\nVisual-change: none\n");
+  const offline = preflight({ PR_BODY_FILE: body, GITHUB_TOKEN: "", GH_TOKEN: "" });
+  assert.equal(offline.status, 1, offline.stdout + offline.stderr);
+  assert.match(offline.stdout, /SKIP  approved target.*no GITHUB_TOKEN/);
+  assert.doesNotMatch(offline.stdout, /PASS  approved target/);
+  assert.match(offline.stderr, /0 check\(s\) failed, 1 skipped/);
+  assert.ok(!existsSync(join(dir, ".git/preflight", git("rev-parse", "HEAD").trim() + ".ok")));
+
+  // The parent grew the host. Only the child diff counts against that parent.
+  git("branch", "-M", "main");
+  git("switch", "-qc", "parent", base);
+  write(host, "one\ntwo\n");
+  commit("parent");
+  git("switch", "-qc", "child");
+  write(engine, "changed\n");
+  commit("child");
+  git("remote", "add", "origin", ".");
+  write(".git/github.mjs", `
+    globalThis.fetch = async () => Response.json([{ head: { ref: "child" }, base: { ref: "parent" } }]);
+  `);
+  const stacked = preflight({ NODE_OPTIONS: "--import=" + join(dir, ".git/github.mjs") });
+  assert.equal(stacked.status, 0, stacked.stdout + stacked.stderr);
+  assert.match(stacked.stdout, /PASS  controller size/);
+});
 
 test("#4216: a stack child checks merged sources under fresh main policy, with the #4123 skip", (t) => {
   const { dir, git, write, preflight } = cockpitRepo(t);
