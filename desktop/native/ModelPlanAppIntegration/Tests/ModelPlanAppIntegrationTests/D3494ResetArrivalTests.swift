@@ -2,7 +2,7 @@
 import AppKit
 import Foundation
 import XCTest
-import ModelPlanDock
+@_spi(DockResourceChecks) import ModelPlanDock
 import ModelPlanWire
 import ModelPlanSettings
 import ModelPlanEngineClient

@@ -336,9 +336,8 @@ struct WidgetTableRow: Decodable {
                                 XCTAssertGreaterThan(plan.attributedStringValue.size().width, plan.bounds.width - 4)
                             } else if scene.name == "prepaid" || scene.name == "kept-balance" {
                                 let title = english ? "$18.46 Wallet balance" : "$18.46 钱包余额"
-                                let time = TEWidgetTime.lastRead(self.wall.addingTimeInterval(-4_800), now: self.wall, chinese: !english)
                                 let basis = scene.name == "kept-balance"
-                                    ? (english ? "Last read " : "上次读数 ") + time
+                                    ? (english ? "Last read 01:17" : "上次读数 01:17")
                                     : (english ? "Pay as you go · No reset" : "按量付费 · 没有重置")
                                 try self.assertOneLineEach(host.card, [("te.conclusion", title), ("te.basis", basis)])
                             } else if scene.name == "overage" {
