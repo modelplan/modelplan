@@ -259,14 +259,14 @@ lacks or shares with the GUI Mac's session.
 
 The protected-main `train-cadence.yml` dispatches `train.yml` if main has moved since the last train request. The
 `ci` run of a push to main starts it (that run skips every job while the train is on, #3336), and so does 17 minutes
-past every third UTC hour, because GitHub schedule delivery is unreliable (#2481, #2804). It can also be started
+past every UTC hour, because GitHub schedule delivery is unreliable (#2481, #2804, #2955). It can also be started
 manually. Every start reads main's current head. The train runs every leg on one commit at a time. Only main's protected ref joins the serialized train group.
 
 One admission rule (`recentTrain` in `scripts/train/cadence.mjs`) holds for every trigger and for a candidate
 reservation: no new train within three hours of the last one. A waiting request counts from when it was made, and a
 rerun from its own start. A run cancelled before any job, a run with a skipped plan and a dispatch that main had left do
 not count. If the recent trains cannot be read, no train starts. A held merge or tick dispatches nothing: the next one
-reads main again. A held reservation fails and has to be made again.
+reads main again. A held reservation fails. The recovery procedure is below.
 
 The cadence run fails if main changed and no train has started for four hours. The AO automation is the missed-tick
 check that does not depend on GitHub starting a run. Configure the AO check to run hourly in a reviewed
@@ -440,7 +440,8 @@ then attributed over the first-parent range from `green`: only when GitHub recor
 request merged into main as exactly that commit, every diff is readable, and exactly one of them changes anything
 outside `docs/` and root markdown is that PR the culprit. Two candidates, a direct push, an unreadable diff,
 infrastructure or a mix stay with the fixer. One `train-red` issue per red range records it; it closes when `green`
-passes the red. All of this runs only with `TRAIN_RED_INCIDENT=on` (unset: no rerun, no incident, no revert). The incident shows leg keys,
+passes the red, but not while an open pull request names it as its issue (`Closes` or `Part of`): the merge queue would
+refuse that repair, so the issue stays open with nothing added to it (#4281). All of this runs only with `TRAIN_RED_INCIDENT=on` (unset: no rerun, no incident, no revert). The incident shows leg keys,
 classes and failing step names. A failed shared step identifies its check. Because the API reports one result covering
 setup, the workload and uploads, that result alone cannot authorize an automatic revert. With `TRAIN_RED_INCIDENT=on` and `TRAIN_REVERT=on` (environment `train-revert`, secret `TRAIN_REVERT_TOKEN`) a culprit gets one
 revert PR (`scripts/train/revert.mjs`), unarmed, through the normal review and checks. The writer re-reads green, the
@@ -945,7 +946,13 @@ runs the pull request's own definition, with no secret and no self-hosted runner
    must prove that the head contains the parent's current commit. Only the changed paths use that parent. The plan
    reads Rocket exclusions from `origin/main` so an exclusion takes effect after merge (D709). An unreadable or
    unproven stack stops the plan. For any other base the remedy is still “base is not main: retarget it to main, then re-run this run”.
-   A base change starts nothing, so re-run `mac pr` after a retarget or a parent rewind.
+   A base change fires no event in `mac pr`. A landing on `main` that moves the merge base of a ready pull request into
+   `main` (a pull request it contains landed) starts it by itself (#4305): `mac-pr-moved-base.yml` runs on each push to
+   `main` and dispatches `mac pr` for that head, unless a run for the current base exists, runs or is still to plan, or
+   the head never had a run. A re-run of failed jobs keeps its earlier plan and is judged by it. The planner plans and dedupes that start like one by hand; an earlier build of the old base
+   runs to its end first. GitHub creates no `workflow_run` run for a run that the workflow token started, so the merge
+   gate reads its result with its next batch, and `rerun once` does not retry it. Re-run `mac pr` by hand after a
+   retarget that no landing on `main` caused, or a parent rewind.
 2. **`mac / build`** (`macos-15` with the image's default Xcode, Swift 6.1, named in the run summary; only the main train, after
    the merge, judges the newest Xcode) checks again that the head is
    current and the pull request is open, and not back in draft unless the label `pictures` or a hand start asks for it.
@@ -1209,6 +1216,11 @@ train can reserve a full rerun at that exact commit; a rerun keeps the inputs of
 train. A candidate with no original train that is no longer main cannot be dispatched
 at a different ref.
 
+If the reservation is refused, the only way to start a new train for the candidate is to dispatch
+`gh workflow run train.yml --ref main -f expected_sha=<full SHA> -f owner_gui=true` by hand.
+Keep landing paused and wait for the three-hour window to clear. The candidate must still be the
+head of protected main. The plan stops before any leg if main has moved.
+
 Wait for `node scripts/train/train.mjs verify --sha <full SHA>` to succeed before
 starting a build or release. A test build also requires
 `node scripts/train/train.mjs build-check --sha <full SHA> --walkthrough-run <id>`.
@@ -1216,5 +1228,8 @@ The Mac release candidate job independently verifies the exact full train and gr
 evidence; the private owner test build and the CLI release pass `--allow-owed` and name what was not run (#3053, #3440).
 A train dispatched with `owner_gui=true` produces that evidence (see "GUI legs without a GUI Mac"); the refusal of `verify` prints the command (#3250).
 Every `train.mjs verify` step passes `INVENTORY_SWITCH`, so it accepts exactly the trains that the publisher accepts (#2751).
+Before enabling `MAC_POOL_INVENTORY=on`, include both manual commands in the live proofs of #2751.
+With the switch on, prefix each manual `verify` and `build-check` command above with `INVENTORY_SWITCH=on`
+so both count the same owner fallback evidence as the publisher.
 A red train receives immediate investigation through the existing red procedure.
 The serialized queue retains waiting candidates and acquisition retries.
