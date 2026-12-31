@@ -48,6 +48,8 @@ public struct DockContentRow: Sendable {
     var walletObservedAt: Date?
     var paidToday: String?
     var paidWeek: String?
+    /// The card can show this account's priced history even when the engine has no balance.
+    var spendOnly = false
     /// #2392: the confirmed refill of the shown window, as the engine reports it.
     var widgetRefill: TEWidgetRefillFact?
     /// D466: this subscription's published peak windows (empty when the producer sends none); `hasPeakRules` is whether it

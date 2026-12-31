@@ -185,10 +185,16 @@ enum HostVerifiedWindowError: Error, Equatable {
             rows[input.id]?.mayRunOverWindowIDs = row.mayRunOverWindowIDs.intersection(shownIDs)
             rows[input.id]?.lastingWindowIDs = row.lastingWindowIDs.intersection(provenIDs)
             rows[input.id]?.widgetRefill = row.widgetRefill.flatMap { provenIDs.contains($0.windowID) ? $0 : nil }
-            rows[input.id]?.payAsYouGo = admitted && row.payAsYouGo
+            // A missing balance leaves the quota unavailable. Admit only the matching
+            // account's spend, separately from the wallet and the quota proofs.
+            let spendOnly = row.spendOnly && subscriptions[input.id].map {
+                !$0.isUnstable && $0.payAsYouGo && $0.source == .unavailable
+            } == true
+            rows[input.id]?.spendOnly = spendOnly
+            rows[input.id]?.payAsYouGo = (admitted || spendOnly) && row.payAsYouGo
             rows[input.id]?.walletObservedAt = admitted ? row.walletObservedAt : nil
-            rows[input.id]?.paidToday = admitted ? row.paidToday : nil
-            rows[input.id]?.paidWeek = admitted ? row.paidWeek : nil
+            rows[input.id]?.paidToday = admitted || spendOnly ? row.paidToday : nil
+            rows[input.id]?.paidWeek = admitted || spendOnly ? row.paidWeek : nil
         }
         let snapshot = CommunityDockSnapshot(inputs: inputs, subscriptions: original.subscriptions,
             presentationRows: rows, unavailableReason: original.unavailableReason,
