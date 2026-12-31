@@ -31,7 +31,9 @@ private actor SettingsSceneEngine: EngineClient {
     func history(_ request: WireHistoryQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
     func cockpit(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
     func publication(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
-    func pluginInstall(_ request: WirePluginInstallParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func pluginInstall(_ request: WirePluginInstallParams, timeout: Duration?) async throws -> EngineRequestCompletion {
+        .init(requestID: .string("scene-plugin"))
+    }
     func diagnostics(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
 }
 
@@ -683,6 +685,22 @@ private actor SettingsSceneEngine: EngineClient {
         }, file: file, into: folder)
     }
 
+    private func showInstalledCodex(_ app: EngineDockMenuApplication, frame: NSView, english: Bool) async throws {
+        let entry = app.scopeConsentEntry
+        try await wait("the plugin controls are ready") { entry.controller.canRequestPlugin }
+        entry.controller.requestPluginInstall(.codex)
+        guard case .confirmation(let id, .codex) = entry.controller.pluginPhase else {
+            return XCTFail("The synthetic plugin confirmation was unavailable")
+        }
+        await entry.controller.confirmPluginInstall(id)
+        let result = try WirePluginInstallResult(schemaVersion: 1, tool: .codex, status: .installed,
+            commands: [["one"], ["two"]], completed: 2, docs: "https://example.invalid")
+        entry.acceptedPluginResult(requestID: .string("scene-plugin"), result: result)
+        let row = try XCTUnwrap(control("scope.row.plugin.codex", in: frame))
+        XCTAssertTrue(says(english ? "Installed. Open Codex and allow the ModelPlan hook to get quota hints."
+            : "已安装。打开 Codex，允许 ModelPlan 的钩子，就会有额度提醒。", in: row))
+    }
+
     func testCaptureSettingsWindowWhenRequested() async throws {
         guard let destination = ProcessInfo.processInfo.environment["TESETTINGS_WINDOW_OUTPUT"] else {
             throw XCTSkip("Set TESETTINGS_WINDOW_OUTPUT to capture the Settings window")
@@ -739,6 +757,11 @@ private actor SettingsSceneEngine: EngineClient {
                         nineSubscriptions: true, file: "settings-subs-nine-\(suffix)", into: folder))
                 }
                 app.settingsHost.suspend()
+                let installed = try await launch(scenes, finish: finish, english: english)
+                images.append(try await picture(installed, pane: "subscriptions", key: "section-subs", scenes: scenes,
+                    prepare: { frame in try await self.showInstalledCodex(installed, frame: frame, english: english) },
+                    file: "settings-subs-codex-installed-" + suffix, into: folder))
+                installed.settingsHost.suspend()
                 let broken = try await launch(causes, finish: finish, english: english)
                 images.append(try await picture(broken, pane: "subscriptions", key: "section-subs", scenes: causes,
                     file: "settings-subs-causes-\(suffix)", into: folder))

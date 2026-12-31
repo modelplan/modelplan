@@ -11,7 +11,8 @@ public enum ScopeConsentPhase: Sendable {
     case idle, confirmation(ScopeConsentConfirmation), sending, waitingForFacts
 }
 public enum ScopePluginPhase: Sendable {
-    case idle, confirmation(id: UUID, tool: WirePluginTool), sending, unverified, result(WirePluginInstallStatus)
+    case idle, confirmation(id: UUID, tool: WirePluginTool), sending, unverified
+    case result(tool: WirePluginTool, status: WirePluginInstallStatus)
 }
 public enum ScopeConsentNotice: Sendable { case none, outcomeUnknown, committedAwaitingFacts, requestFailed, checking, waitingForFacts, cleanupPending }
 /// What one confirmed grant attempt did, whatever the UI shows afterwards (a privacy clear can reset
@@ -130,7 +131,7 @@ public struct FirstRunTool: Sendable, Equatable {
             guard pluginToken == token else { return }
             pluginToken = nil; completedPluginRequestID = completion.requestID
             if let match = pendingPluginResults.first(where: { $0.0 == completion.requestID }) {
-                pluginPhase = .result(match.1)
+                pluginPhase = .result(tool: tool, status: match.1)
             } else { pluginPhase = .unverified }
             pendingPluginResults = []; changed()
         } catch {
@@ -144,7 +145,7 @@ public struct FirstRunTool: Sendable, Equatable {
         guard result.tool == expectedPluginTool else { return }
         if let completedPluginRequestID {
             guard requestID == completedPluginRequestID else { return }
-            pluginPhase = .result(result.status); changed()
+            pluginPhase = .result(tool: result.tool, status: result.status); changed()
         } else if pluginToken != nil, pendingPluginResults.count < 16 {
             pendingPluginResults.append((requestID, result.status))
         }
