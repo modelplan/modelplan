@@ -390,11 +390,16 @@ struct WidgetTableRow: Decodable {
                                 XCTAssertEqual(name.bounds.width - 4, 120)
                                 XCTAssertGreaterThan(name.attributedStringValue.size().width, 120)
                                 XCTAssertGreaterThan(plan.attributedStringValue.size().width, plan.bounds.width - 4)
-                            } else if scene.name == "prepaid" || scene.name == "kept-balance" {
+                            } else if scene.name == "prepaid" || scene.name.hasPrefix("kept-balance") {
                                 let title = english ? "$18.46 Wallet balance" : "$18.46 钱包余额"
-                                let basis = scene.name == "kept-balance"
-                                    ? (english ? "Last read 01:17" : "上次读数 01:17")
-                                    : (english ? "Pay as you go · No reset" : "按量付费 · 没有重置")
+                                let basis: String
+                                switch scene.name {
+                                case "kept-balance": basis = english ? "Last read 01:17" : "上次读数 01:17"
+                                case "kept-balance-recent": basis = english ? "read 25 min ago" : "25 分钟前读到"
+                                case "kept-balance-yesterday": basis = english ? "Last read yesterday" : "上次读数 昨天"
+                                case "kept-balance-dated": basis = english ? "Last read 12/18" : "上次读数 12/18"
+                                default: basis = english ? "Pay as you go · No reset" : "按量付费 · 没有重置"
+                                }
                                 try self.assertOneLineEach(host.card, [("te.conclusion", title), ("te.basis", basis)])
                             } else if scene.name == "overage" {
                                 XCTAssertEqual(host.card.bounds.height, 60)
@@ -439,6 +444,16 @@ struct WidgetTableRow: Decodable {
                         try await self.withSuppliedCard(scene, appearance: finish.appearance, language: language) { card in
                             if scene.name == "reading" { XCTAssertEqual(card.bounds.height, 60) }
                             if scene.name == "paid-spend" { try self.assertPaidSpend(card, language: language) }
+                            if scene.name == "daily-only" || scene.name == "named-window" {
+                                let english = language == .english
+                                let title = scene.name == "daily-only"
+                                    ? (english ? "Daily quota available" : "日额度可用")
+                                    : (english ? "MCP quota available" : "MCP可用")
+                                try self.assertOneLineEach(card, [
+                                    ("te.conclusion", title),
+                                    ("legend.quota", english ? "quota left 34%" : "额度剩 34%"),
+                                ])
+                            }
                             try self.write(try self.draw(card: card), to: out.appendingPathComponent(name))
                         }
                     }))
@@ -549,6 +564,10 @@ struct WidgetTableRow: Decodable {
 
     /// Each card is the first subscription of its rows.
     private func cardScenes() throws -> [WidgetScene] {
+        func keptBalance(age: TimeInterval) -> Sub {
+            Sub(provider: ReaderKeyProvider.deepseek.rawValue, windows: [], state: "stale",
+                value: "retained", age: age, failure: "network", balance: 18.46, currency: "USD")
+        }
         let cards: [(String, Rows)] = [
             ("current", .table("card-current")),
             ("deck-overlap", .table("card-current")),
@@ -568,8 +587,10 @@ struct WidgetTableRow: Decodable {
             ("reserve", .table("card-reserve")),
             ("overage", .table("card-overage")),
             ("prepaid", .table("card-prepaid")),
-            ("kept-balance", .subs([Sub(provider: ReaderKeyProvider.deepseek.rawValue, windows: [], state: "stale",
-                                        value: "retained", age: 4_800, failure: "network", balance: 18.46, currency: "USD")])),
+            ("kept-balance", .subs([keptBalance(age: 4_800)])),
+            ("kept-balance-recent", .subs([keptBalance(age: 1_500)])),
+            ("kept-balance-yesterday", .subs([keptBalance(age: 86_400)])),
+            ("kept-balance-dated", .subs([keptBalance(age: 3 * 86_400)])),
             ("monthly-only", .table("card-monthly-only")),
             ("long-names", .table("card-long-names")),
             ("peak", .table("card-peak")),
@@ -593,12 +614,13 @@ struct WidgetTableRow: Decodable {
             p.te.appearance = appearance; p.showPercentages = true
             for _ in 0..<16 { p.onboarding.next() }
         }
-        // Put the kept wallet's 80-minute-old observation at 01:17 local time. The lost sign-in last succeeded three
-        // days before the scene's instant: a fixed day makes its card say 12/18.
+        // On December 21 at 02:37 local time, the 80-minute-old balance was read at 01:17
+        // and the three-day-old balance on December 18. The lost sign-in uses the same day.
         let wall: Date
         switch scene.name {
-        case "kept-balance":
-            wall = try XCTUnwrap(Calendar.current.date(bySettingHour: 2, minute: 37, second: 0, of: self.wall))
+        case "kept-balance", "kept-balance-recent", "kept-balance-yesterday", "kept-balance-dated":
+            wall = try XCTUnwrap(Calendar(identifier: .gregorian).date(from: DateComponents(
+                year: 2039, month: 12, day: 21, hour: 2, minute: 37)))
         case "failed-must-act-no-reading":
             wall = try XCTUnwrap(Calendar(identifier: .gregorian).date(from: DateComponents(
                 year: 2039, month: 12, day: 21, hour: 10, minute: 40)))
@@ -1129,7 +1151,15 @@ struct WidgetTableRow: Decodable {
         var subscription: SettingsSubscription? = nil
     }
 
-    /// Consent and reading in progress have no subscription to hover, and no engine row leads to the spend lines.
+    /// Supply the single window to the host so the card picks it and draws the large bar.
+    private func singleWindowRow(id: String, period: DockQuotaPeriod, label: String, duration: TimeInterval) -> DockContentRow {
+        let window = DockQuotaWindowInput(id: id, period: period, label: label, remainingPercent: 34,
+                                          resetsAt: wall.addingTimeInterval(duration / 2), durationSeconds: duration)
+        var input = DockInstrumentInput(id: id, name: "Codex", windows: [window])
+        input.dataState = .fresh
+        return DockContentRow(input: input, reason: "", nextStep: "", originalObservedAt: wall, plan: "Pro")
+    }
+
     private func suppliedScenes() throws -> [SuppliedScene] {
         let asks = DockInstrumentInput(id: "asks", name: "Codex", windows: [])
         let loadingInput = DockInstrumentInput(id: "loading", name: "Codex", windows: [
@@ -1142,6 +1172,8 @@ struct WidgetTableRow: Decodable {
                           subscription: SettingsSubscription(id: "asks", name: .init("Codex", "Codex"), source: .denied)),
             SuppliedScene(name: "reading", row: loadingRow),
             SuppliedScene(name: "paid-spend", row: try paidSpendRow()),
+            SuppliedScene(name: "daily-only", row: singleWindowRow(id: "day", period: .day, label: "Day", duration: 86_400)),
+            SuppliedScene(name: "named-window", row: singleWindowRow(id: "mcp", period: .other, label: "MCP", duration: 259_200)),
         ]
     }
 
