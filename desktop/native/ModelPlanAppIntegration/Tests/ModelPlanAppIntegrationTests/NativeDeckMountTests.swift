@@ -1278,20 +1278,25 @@ extension NativeDeckMountTests {
                     controls.draw(controls.bounds)
                     NSGraphicsContext.restoreGraphicsState()
                     let pixels = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
-                    let rows = boxes.map { box in
+                    let inkPixels = boxes.map { box in
                         let baseline = controls.pageKeyBaseline(in: box, context: ctx) * CGFloat(scale)
                         XCTAssertEqual(baseline, baseline.rounded())
                         // Start in the gap after the icon, as in the handover test.
                         let start = (Int(box.minX) + (english ? 24 : 34)) * scale
                         let end = Int(box.maxX) * scale
-                        return (Int(box.minY) * scale..<Int(box.maxY) * scale).map { y in
-                            (start..<end).reduce(0) { sum, x in
-                                sum + Int(pixels[(y * width + x) * 4 + 3])
+                        // Compare positions, since compositing the bitmap can change alpha
+                        // even when the same pixels carry ink in the direct drawing.
+                        var positions: [CGPoint] = []
+                        let top = Int(box.minY) * scale
+                        for y in top..<Int(box.maxY) * scale {
+                            for x in start..<end where pixels[(y * width + x) * 4 + 3] != 0 {
+                                positions.append(CGPoint(x: x - start, y: y - top))
                             }
                         }
+                        return positions
                     }
-                    XCTAssertGreaterThan(rows[0].reduce(0, +), 0)
-                    XCTAssertEqual(rows[0], rows[1], "English=\(english) dark=\(dark) \(scale)x")
+                    XCTAssertFalse(inkPixels[0].isEmpty)
+                    XCTAssertEqual(inkPixels[0], inkPixels[1], "English=\(english) dark=\(dark) \(scale)x")
                 }
             }
         }
