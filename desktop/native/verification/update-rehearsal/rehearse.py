@@ -244,7 +244,7 @@ def make_certificate(folder):
 
 
 def sudo(*command, **options):
-    return subprocess.run(["sudo", "-n", *map(str, command)], check=True, capture_output=True, text=True, **options)
+    return subprocess.run(["sudo", "-n", *map(str, command)], check=True, capture_output=True, text=True, timeout=60, **options)
 
 
 def redirect_host(authority, folder):
@@ -259,7 +259,6 @@ def redirect_host(authority, folder):
     sudo("tee", "-a", "/etc/hosts", input="\n127.0.0.1 %s\n::1 %s\n" % (HOST, HOST))
     sudo("dscacheutil", "-flushcache")
     sudo("killall", "-HUP", "mDNSResponder")
-    sudo("security", "authorizationdb", "write", "com.apple.trust-settings.admin", "allow")
     sudo("security", "add-trusted-cert", "-d", "-r", "trustRoot", "-k", "/Library/Keychains/System.keychain", authority)
     return real
 
