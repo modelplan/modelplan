@@ -1,0 +1,1 @@
+{"schemaVersion":1,"cycles":[{"source":"claude-code","kind":"five_hour","windowMinutes":300,"resetsAt":"2026-12-31T22:19:52Z","last":"2026-12-31T20:19:52Z","used":39,"feeds":["local_history"]},{"source":"claude-code","kind":"weekly","windowMinutes":10080,"resetsAt":"2027-01-05T13:26:32Z","last":"2026-12-31T20:19:52Z","used":39,"feeds":["local_history"]}]}

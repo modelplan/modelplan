@@ -310,10 +310,11 @@ import WebKit
         var lamps = frame.lamps.filter { !$0.partId.hasPrefix("tier-lamp-") }
         // The scale fades with the knob; its lamps and pointer do not change on the way.
         let hasScale = input.knob.enabled || launch.showsButton
+        let showsPreview = hasScale || input.knob.previewActive
         for level in TEEffortLevel.allCases {
             let code = level.code
             let current = frame.currentTier?.rawValue == code
-            let preview = hasScale && frame.previewTier?.rawValue == code && input.knob.offered.contains(level)
+            let preview = showsPreview && frame.previewTier?.rawValue == code && input.knob.offered.contains(level)
             lamps.append(.init(partId: "tier-lamp-" + code.lowercased(),
                                state: current ? .orange : (preview ? .white : .off)))
         }

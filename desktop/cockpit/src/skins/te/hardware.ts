@@ -264,7 +264,9 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       case 'knobHold': hold(event.phase === 'started'); return true;
       case 'knobPreviewExit':
         hold(false);
+        // The shell's clock has ended it for good, so it also ends in a page that is not key, is covered or shows an overlay.
         if (c.preview && available(dial)) c.act('dial');
+        else if (c.preview) { c.preview = null; c.refresh(); }
         return true;
       case 'tapeScroll': c.nativeTapeScroll?.(event); return true;
       case 'slider': {

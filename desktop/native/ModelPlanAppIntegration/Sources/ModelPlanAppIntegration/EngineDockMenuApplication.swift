@@ -32,7 +32,7 @@ struct StatusNoticePresentation {
     public let foundationStore: SettingsStore
     private let contextSource: EngineSettingsContext
     private let appBundleURL: URL
-    private let edition: ProductionEdition
+    let edition: ProductionEdition
     private var lastAboutConnectionReady = false
     private var forecastCheckedSession: String?
     private var status: NSStatusItem?
@@ -346,7 +346,7 @@ struct StatusNoticePresentation {
     private(set) var setupLaunched = false
     /// The launch opens the OS gate before the saved setup mark is read. Until it is, `setupActive` cannot tell a first
     /// run from a set-up profile, so the Quota Gauges wait.
-    private var onboardingUnresolved = false
+    private(set) var onboardingUnresolved = false
     /// The launch's setup: if the saved mark says the first run was not shown, its page starts here, before the engine.
     func beginSetupAtLaunch() async {
         guard !terminating, settings.editor.snapshot?.preferences.onboarding.completed == false else { return }
@@ -448,7 +448,6 @@ struct StatusNoticePresentation {
     var teUpdateReminder: UUID? { updateReminder.unreadID }
     var teUpdateAlert: TEUpdateAlert? { updateReminder.alert }
     var onTEReminderChange: (() -> Void)?
-
     func acknowledgeTEUpdate(_ id: UUID) {
         guard updateReminder.acknowledge(id) else { return }
         if let build = updateReminder.acknowledgedBuild { updateReadMemory?.save(build) }
@@ -528,6 +527,7 @@ struct StatusNoticePresentation {
         var environment = SettingsEnvironment(); environment.v1NormalEntry = true
         settings = SettingsApplicationCoordinator(store: settingsStore, context: contextSource.make(engineReady: false), environment: environment) { composition.applySettings($0) }
         super.init()
+        scopeConsentEntry.view.showsDeckColumns = editionHasDeck
         let readMemory = AppUpdateReadMemory(url: settingsStore.directory.appendingPathComponent("app-update-read.json"))
         updateReadMemory = readMemory
         updateReminder.acknowledgedBuild = readMemory.load()
@@ -780,7 +780,7 @@ struct StatusNoticePresentation {
     private func revealDesktopNoticeIfReady() {
         guard let (form, subscription, locator) = pendingDesktopNotice, !terminating, !firstRunHoldsLaunch,
               let lifecycle = lifecycleState, settingsAvailable else { return }
-        if lifecyclePaused, form != .diagnostics {
+        if lifecyclePaused, form != .diagnostics, !noticeNeedsNoReading(form) {
             // Only an overview can open without readings. Keep a named click until the
             // current delivery arrives or the engine reports that it cannot read.
             guard form == .deck, cockpitEntryEnabled, !onboardingUnresolved else { return }
@@ -794,7 +794,7 @@ struct StatusNoticePresentation {
             selectTEDeckScope?(.all)
             return
         }
-        if form == .deck, !subscription.isEmpty {
+        if form == .deck, editionHasDeck, !subscription.isEmpty {
             let snapshot = composition.store.snapshot
             guard let delivery = snapshot.delivery, snapshot.acceptedRows?.delivery == delivery,
                   composition.client.isCurrent(delivery) else { return }
@@ -1997,14 +1997,14 @@ struct StatusNoticePresentation {
         return TEGlanceWindow(environment: environment)
     }
     private func makeTEEntry() -> TEEntryCoordinator {
-        var performers = placePerformers()
+        var performers = editionPerformers()
         performers.closeDeck = { [weak self] in
             self?.heldDeckArrival = nil
             self?.setDeckArrival?(nil)
             self?.console?.requestClose()
             self?.refreshStatusTooltip()
         }
-        return TEEntryCoordinator(glanceAvailable: teGlance != nil, performers: performers,
+        return TEEntryCoordinator(glanceAvailable: teGlance != nil, deckAvailable: editionHasDeck, performers: performers,
                                   doubleClickMs: { 300 }, deckFacts: { [weak self] in
             guard let self else { return .closed }
             guard let console = self.console, console.isShowing else { return .closed }

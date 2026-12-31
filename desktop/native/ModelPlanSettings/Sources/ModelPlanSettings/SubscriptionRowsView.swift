@@ -42,6 +42,7 @@ import AppKit
         var handlers: Handlers
         /// A row the host wants the user to see (a widget card's reason links here).
         var highlightedID: String?
+        var showsDeckColumns = true
         var management: [String: SettingsScopeConsentView.SubscriptionManagement] = [:]
         /// Row, action and window go to the host that owns the row when the button is pressed.
         var manage: @MainActor (String, String, NSWindow) -> Void = { _, _, _ in }
@@ -167,8 +168,12 @@ import AppKit
         let showAvailable = configuration.look == nil || configuration.availableExpanded || configuration.management.isEmpty
         // In the new window "My subscriptions" is the page group's own title.
         if configuration.look == nil { heading(.init("My subscriptions", "我的订阅"), id: "subscriptions.added.heading") }
-        note(.init("The order sets the Quota Bar rings and the Deck columns. An alias changes only the displayed name.",
-                   "顺序同时决定额度条的圈和完整面板的列。别名只改显示名。"), id: "subscriptions.added.note")
+        let orderNote: SettingsText = configuration.showsDeckColumns
+            ? .init("The order sets the Quota Bar rings and the Deck columns. An alias changes only the displayed name.",
+                    "顺序同时决定额度条的圈和完整面板的列。别名只改显示名。")
+            : .init("The order sets the Quota Bar rings. An alias changes only the displayed name.",
+                    "顺序决定额度条的圈。别名只改显示名。")
+        note(orderNote, id: "subscriptions.added.note")
         if model.added.contains(where: { $0.capability != nil }) { fullWidth(capabilityHeader()) }
         if model.added.isEmpty {
             let message: SettingsText = showAvailable && !model.detected.isEmpty
