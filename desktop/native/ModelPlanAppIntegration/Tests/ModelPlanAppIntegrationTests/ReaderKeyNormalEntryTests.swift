@@ -301,10 +301,21 @@ private actor KeyEngine: EngineClient {
     /// #4269: "Test and add" of a first key whose answer is lost goes on to the step that says the key is there, with
     /// Use and Remove, and not to a result that says it was not saved. The site chosen for the paste stays chosen.
     func testTESubscriptionsOffersTheKeyThatALostFirstSaveLeft() async throws {
+        try await withLostFirstSaveSheet()
+    }
+
+    func withLostFirstSaveSheet(language requestedLanguage: SettingsLanguage? = nil,
+                                capture: ((NSWindow) async throws -> Void)? = nil) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-lost-first-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let (manager, entry, _) = try teSubscriptions(facts: zcodeFacts(key: .unset, history: .allowed), root: root)
         entry.readerKeys = await lostFirstSaveBackend()
+        if let language = requestedLanguage {
+            try await manager.editor.store.update {
+                $0.language = language
+                $0.followsSystemLanguage = false
+            }
+        }
         await manager.editor.reload()
         let page = try SubscriptionPage(manager, entry: entry)
         defer { page.close() }
@@ -326,6 +337,13 @@ private actor KeyEngine: EngineClient {
             XCTAssertTrue(titles.contains(title.value(language)), title.english)
         }
         XCTAssertEqual(offer.compactMap { $0 as? NSPopUpButton }.first?.indexOfSelectedItem, 1)
+        if let capture {
+            XCTAssertEqual(language, requestedLanguage)
+            XCTAssertTrue(titles.contains(SettingsText("Cancel", "取消").value(language)))
+            XCTAssertEqual(offer.compactMap { $0 as? NSPopUpButton }.first?.titleOfSelectedItem,
+                           ReaderKeyRegion.china.title.value(language))
+            try await capture(XCTUnwrap(page.window.attachedSheet))
+        }
     }
 
     /// #4292: two keys wait. The sheet asks for no third one, only for their removal, and Return presses nothing.
