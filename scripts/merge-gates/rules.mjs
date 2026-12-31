@@ -1913,9 +1913,6 @@ export function guiLegState(jobs, { cover = null, groupSha = null, runId = null,
 // green (coverGuiState); a main without this line makes gui-defer answer own=true, so no group skips native-headless
 // before main can verify its cover.
 export const GUI_COVER_MARKER = "D547-v1";
-// D489 rollout: the visual job (desktop/tests/cockpit/visual-diff.mjs) stays strict, failing on any changed pixel like the
-// retired baselines, until main's rules.mjs carries this exact line, i.e. until this evaluator judges its reports.
-export const VISUAL_DIFF_MARKER = "D489-v1";
 export const GUI_DEFER_JOB = "gui-defer";
 // Owner 2026-12-02 (gui-pool): in the merge queue native-owner-gui may be deferred when the owner
 // GUI Macs started no GUI job for 30 minutes. desktop.yml's gui-owner-deferral job (and its recording step) then runs in place

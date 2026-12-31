@@ -1585,7 +1585,7 @@ test("CI duplicate cancellation #1965: the PR evaluator reads strict visual evid
     const note = (title, value) => ({ title, message: JSON.stringify(value), annotation_level: "notice" });
     const report = [note(META_TITLE, { v: 1, base, head: first, subject: first, areas: {} }),
       ...SCENES.map((scene) => note(SCENE_TITLE, { v: 1, scene, size: [636, 951], pixels: 0, boxes: [] }))];
-    let annotations = [], candidates = [green, cancelled];
+    let annotations = report.slice(0, 1), candidates = [green, cancelled];
     intercept((path, query) => {
       if (path === "/actions/runs" && query.get("head_sha") === first) return { workflow_runs: [anchor, ...candidates] };
       if (path === "/actions/runs/21/jobs") return { jobs: [{ id: 51, name: VISUAL_JOB, status: "completed", conclusion: "success" }] };
@@ -1601,6 +1601,8 @@ test("CI duplicate cancellation #1965: the PR evaluator reads strict visual evid
     assert.ok(requests.includes("/check-runs/51/annotations"));
     assert.match(statuses.get(first).description, /visual/);
     annotations = report;
+    await check(R.SUCCESS);
+    annotations = [];   // #2524: the job records no comparison, so none is asked for
     await check(R.SUCCESS);
     candidates = [cancelled];
     await check(R.FAILURE);
@@ -6897,7 +6899,8 @@ test("#2564: a green head is evaluated again after title/body/base or skin-split
       if (path === `/commits/${first}/status`) return { statuses: [statuses.get(first)].filter(Boolean) };
       if (path === "/actions/runs" && query.get("head_sha") === first) return { workflow_runs: [headRun, visual] };
       if (path === "/actions/runs/21/jobs") return { jobs: [{ id: 51, name: VISUAL_JOB, status: "completed", conclusion: "success" }] };
-      if (path === "/check-runs/51/annotations") return [];
+      // An incomplete comparison: nothing on an ordinary PR, a failure on a content/skin split.
+      if (path === "/check-runs/51/annotations") return [{ title: META_TITLE, annotation_level: "notice", message: "{}" }];
       if (path === `/commits/${group}`) return { parents: [{ sha: base }, { sha: first }] };
     });
     const go = () => replay(probe, "workflow_run", undefined, evaluationFile);

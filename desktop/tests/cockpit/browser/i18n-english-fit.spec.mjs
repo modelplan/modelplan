@@ -11,7 +11,10 @@ async function open(page,{pseudo=false,locale='en'}={}) {
  if(pseudo)await page.route('**/src/strings/te/common.js',async route=>{
   const response=await route.fetch();
   const source=await response.text();
-  await route.fulfill({response,body:source+'\ntePageNames.en = '+JSON.stringify(PAGES.map(pseudoLong))+'; teShellKeyWords.en.where = tePageNames.en[2];'});
+  // The module prints the fixed keys once, as it loads (#4268), so the longer names go in before that.
+  const print='const fixedKeys = ';
+  if(source.split(print).length!==2)throw new Error('pseudo-long: the fixed key print in strings/te/common.js changed');
+  await route.fulfill({response,body:source.replace(print,'tePageNames.en = '+JSON.stringify(PAGES.map(pseudoLong))+'; teShellKeyWords.en.where = tePageNames.en[2];\n'+print)});
  });
  await page.addInitScript(()=>{window.webkit={messageHandlers:{cockpit:{postMessage(){}}}};});
  await page.clock.setFixedTime(new Date('2026-11-04T12:00:00Z'));

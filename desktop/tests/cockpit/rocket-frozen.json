@@ -10,18 +10,6 @@
     "air-1470x956"
   ],
   "gates": {
-    "d489": {
-      "workflow": ".github/workflows/u11-cockpit.yml",
-      "job": "visual",
-      "scenes": [
-        "full-day-en",
-        "full-day-zh-CN",
-        "full-night-en",
-        "full-night-zh-CN"
-      ],
-      "areas": "desktop/tests/cockpit/visual-areas.json",
-      "policy": "D681 report-only for ordinary PRs; zero changed pixels required for a content/skin split"
-    },
     "officialDockGeometry": {
       "workflow": ".github/workflows/official-dock.yml",
       "policy": "Existing geometry check; scheduling is outside steps 1 and 2"

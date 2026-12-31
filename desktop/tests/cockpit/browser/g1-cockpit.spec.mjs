@@ -131,6 +131,8 @@ test('CKP-MOT-03 Reduce Motion keeps the subscription keys in place',async({page
  const {send,receive}=await open(page);
  const key=page.locator('[data-role=te-subscription]').first();
  await expect(key).toBeVisible();
+ // The Deck scales in when it opens: a box read during that shows the opening, not the key's place.
+ await page.locator('[data-role=te-deck]').evaluate(deck=>Promise.all(deck.getAnimations().map(animation=>animation.finished)));
  const before=await key.boundingBox();
  expect(await receive(send('appearance',{...appearance,reduceMotion:true}))).toBe(true);
  await expect.poll(()=>key.boundingBox()).toEqual(before);

@@ -211,11 +211,36 @@ test("bindGroup: report head is the group commit and base the queue branch's mer
   ]) { assert.equal(r.state, "failure", why); assert.match(r.why, /^visual report is for another comparison/, why); }
 });
 
-test("rollout marker: rules.mjs carries the exact line the visual job looks for on main", async () => {
-  const { readFileSync } = await import("node:fs");
-  const text = readFileSync(new URL("../merge-gates/rules.mjs", import.meta.url), "utf8");
-  assert.ok(text.split("\n").includes(`export const VISUAL_DIFF_MARKER = "${R.VISUAL_DIFF_MARKER}";`));
-  assert.equal(R.VISUAL_DIFF_MARKER, "D489-v1", "desktop/tests/cockpit/visual-diff.mjs MARKER_LINE names this value");
+// #2524: the Rocket scenes are gone and the visual job records no comparison. A run without one asks for none, also on a
+// content/skin split; a comparison that is there, in part or unreadable, is judged as before, and so is every other check.
+test("#2524: a content/skin split PR and its merge group pass when the visual job recorded no comparison", () => {
+  const skipped = note("TE captures skipped", "TE captures skipped: PR head is from before #2442");
+  for (const none of [[], [skipped]]) {
+    const r = evalWith(splitPr(), { annotations: none });
+    assert.equal(r.state, R.SUCCESS, r.why);
+    assert.equal(r.visual.strict, true, "the PR still counts as a split");
+    assert.equal(r.picture, null, "no comparison: whether a picture changed is unknown");
+  }
+  for (const [why, annotations] of [["unreadable list", undefined], ["meta record only", [meta()]], ["one scene missing", record().slice(0, 4)], ["changed pixels", gripChange]])
+    assert.equal(evalWith(splitPr(), { annotations }).state, R.FAILURE, why);
+  const failedRun = R.evaluatePr({ pr: splitPr(), items: R.feed([], []), files: [{ filename: "desktop/cockpit/src/cockpit.css" }],
+    runs: [runs[0], { ...runs[1], conclusion: "failure" }], statuses: [compileOk], verifiedEdge: () => false, conf,
+    visual: { run: { ...runs[1], conclusion: "failure" } } });
+  assert.equal(failedRun.state, R.FAILURE, "a split still needs its U11 cockpit run green");
+
+  const M = "d".repeat(40), split = { declared: [], present: false, accepted: false, strict: true };
+  const qr = (path, id, head_sha, base) => runOf(path, id, { head_sha, head_branch: `gh-readonly-queue/main/pr-${id}-${base}`, event: "merge_group", pull_requests: [] });
+  const headRuns = R.QUEUE_WORKFLOWS.map((p, i) => qr(p, i + 1, H, M)), memberRun = qr(V.VISUAL_WORKFLOW, 101, M, BASE);
+  const step = (n, sha) => ({ pr: n, sha, prResult: { state: R.SUCCESS, why: "ok", hostedExempt: true, visual: split }, mergeProof: { ok: true } });
+  const headRun = headRuns.find((r) => r.path === V.VISUAL_WORKFLOW);
+  const group = ({ own = [], earlier = [], ownJob = job, queueRuns = headRuns } = {}) => R.evaluateGroup({ steps: [step(1, M), step(2, H)], queueRuns, groupSha: H,
+    visual: { run: headRun, job: ownJob, annotations: own }, visualRequired: true,
+    members: [{ pr: 1, sha: M, visual: { run: memberRun, job, annotations: earlier }, visualRequired: true }] });
+  assert.equal(group().state, R.SUCCESS, group().why);
+  assert.equal(group({ own: [meta()] }).state, R.FAILURE, "an incomplete comparison of the group");
+  assert.equal(group({ earlier: [meta()] }).state, R.FAILURE, "an incomplete comparison of an earlier entry");
+  assert.equal(group({ ownJob: { name: "visual", conclusion: "skipped" } }).state, R.FAILURE, "a required visual job that did not run");
+  assert.notEqual(group({ queueRuns: headRuns.filter((r) => r !== headRun) }).state, R.SUCCESS, "the group's own U11 cockpit run is still required");
 });
 
 // macrevb-1320-3: a merge group never reuses a PR visual report. Replay: the PR passed against base A; main moved to B (an
