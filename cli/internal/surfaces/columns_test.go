@@ -211,6 +211,15 @@ func TestMCPCallsLeftAreOnNeitherSurface(t *testing.T) {
 	}
 }
 
+func TestWidgetWithOnlyAnMCPCount(t *testing.T) {
+	widget := at(project(plan("zai", mcp(5, 9*day))), now).Widget
+	tile := widget.Rows[0]
+	if tile.Tile != wire.SurfaceTileNothing || tile.Value != same("—") || tile.Label != (rows.Text{}) ||
+		tile.Spoken != text("ZCode / GLM，还没有读数", "ZCode / GLM, no reading yet") || widget.Sentence != (rows.Text{}) {
+		t.Errorf("count alone: tile %+v, sentence %+v", tile, widget.Sentence)
+	}
+}
+
 func TestFailedSignInWithOnlyAnMCPCountIsNotCalm(t *testing.T) {
 	count := plan("zai", mcp(5, 9*day))
 	count.failed = "login_expired"
