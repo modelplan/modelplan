@@ -9,7 +9,7 @@
 - 英文字样：Full panel
 - 情形：Any Glance state
 - 要看到：Key with mark and word, same word whether the Deck is open or not; its small screen shows where the Deck will land
-- 操作：Opens the Deck; the Glance goes (⏎ / ⌘↩)
+- 操作：完整面板 / Full panel P18
 - 不能出现：none
 - 放不下时：Key 76 x 24 px: mark + word centred; 4 px gap in English (design), mark never dropped.
 - 出处：decision (D935)
@@ -21,7 +21,7 @@
 - 英文字样：% used
 - 情形：Percentages count what is used and at least one is visible
 - 要看到：One label in the header for all percentages; each bar still shows what is left
-- 操作：Same as the corresponding subscription rows
+- 操作：Subscription P13
 - 不能出现：Label when percentages count what is left or there are no percentages
 - 放不下时：Header x 132-184 pt, right aligned. Window headings, percentages and ! keep their places with four and eight rows.
 - 出处：#3896
@@ -33,7 +33,7 @@
 - 英文字样：{n} unread alerts / No unread alerts; press Alerts again = all read / press Alerts again to close
 - 情形：Alerts key pressed
 - 要看到：Unread count line and up to four alerts in place of the strip
-- 操作：Alert row opens its subscription; key again closes
+- 操作：Subscription P13 · Alerts key again
 - 不能出现：conclusion, strip
 - 放不下时：Four 20 px rows; subscription name 70 px, message ellipsis, time right-aligned.
 - 出处：design v5
@@ -45,7 +45,7 @@
 - 英文字样：Quota · {name}; Week / 5h / Month; every 7d / every 5h / every 30d; Spare resets {n}×; exp. {t}
 - 情形：Exactly one subscription with a readable value
 - 要看到：Name and plan in header; one row per window (week, 5h, third) with %, bar, time, period, pace; reserve row; conclusion; lanes per window
-- 操作：Any row opens the Deck on it
+- 操作：Subscription P13
 - 不能出现：second column headings, usage rows
 - 放不下时：48 px rows, four fit; label 112 px, value at x 150, pace note x 246-330 (two lines in code).
 - 出处：design v5
@@ -57,7 +57,7 @@
 - 英文字样：Quota · All; 5h / Week; Resets in {t}; All last to their reset (at current pace)
 - 情形：Two to four subscriptions
 - 要看到：One 48 px row each: name, plan (and reserve), 5h and week/month cells; conclusion; one lane each
-- 操作：Row opens the Deck on that subscription (D935)
+- 操作：Subscription P13
 - 不能出现：usage column, paging
 - 放不下时：2-4 rows: name 112 px incl. arrow (x 30-142), plan 112 px under it; two 80 px cells at x 150 and 246. Name ends with an ellipsis; plan ellipsis; numbers and times never cut.
 - 出处：design v5; #4257
@@ -70,7 +70,7 @@
 - 英文字样：Quota · All {n}; The other {n} last to their reset
 - 情形：Five to eight subscriptions
 - 要看到：Dense rows (32 px for 5-6, 24 px for 7-8), no plan line; return time at bar end of the main cell; three lanes and one rest line
-- 操作：Row opens the Deck on that subscription (D935)
+- 操作：Subscription P13
 - 不能出现：plan line, paging, lanes beyond three
 - 放不下时：5+ rows: name 108 px (82 with a twin tag, tag ends at x 134); cells 80 px. The bar-end time goes first ("in"/"后" word, then the whole time), never the number.
 - 出处：design v5
@@ -82,7 +82,7 @@
 - 英文字样：Quota · All {n}; {n} more
 - 情形：Nine or more subscriptions
 - 要看到：Seven dense rows; last row counts and names the rest (" ?", " used", " !"). (v5 holds an older last-row wording, "另外 N 个在完整面板里"; the dense layout in effect says "另外 N 个")
-- 操作：Last row opens the Deck (page 2)
+- 操作：+N P14
 - 不能出现：rows 8 and beyond, paging
 - 放不下时：One 10 px line x 30-330: "N more" (max 90 px) then names with ellipsis; names are cut first.
 - 出处：design v5
@@ -107,7 +107,7 @@
 - 英文字样：Month; Resets in {t}
 - 情形：All subscriptions monthly only
 - 要看到：One column headed Month; lanes on 30 days
-- 操作：Row opens the Deck on that subscription (D935)
+- 操作：Subscription P13
 - 不能出现：5h and week columns, 7-day range
 - 放不下时：Header 40 px: title from x 30, column words at x 150 and 246; a column word is left out if the title reaches it; plan at right edge gives way to column words.
 - 出处：design v5; #4257
@@ -120,7 +120,7 @@
 - 英文字样：Week / Month; mo · in {t}
 - 情形：Weekly and monthly subscriptions together, or month is what stops one
 - 要看到：Second column headed both; a monthly value is prefixed
-- 操作：Row opens the Deck on that subscription (D935)
+- 操作：Subscription P13
 - 不能出现：the week of a subscription whose month is tighter
 - 放不下时：5+ rows: name 108 px (82 with a twin tag, tag ends at x 134); cells 80 px. The bar-end time goes first ("in"/"后" word, then the whole time), never the number.
 - 出处：design v5
@@ -144,7 +144,7 @@
 - 英文字样：Resets in {t}
 - 情形：Fresh reading under 10 minutes
 - 要看到：White main number, grey other, bar with time needle, the time to reset with its word
-- 操作：Row opens the Deck on that subscription (D935)
+- 操作：Subscription P13
 - 不能出现：use figures, speed
 - 放不下时：80 px cell, 10 px second line. Design has no fallback for 2-4 rows; code (fitGlance) takes a shorter form: words before the time drop first.
 - 出处：design v5; #4257
@@ -157,7 +157,7 @@
 - 英文字样：{n}m ago / last 09:20
 - 情形：Last valid reading 10 minutes old or more, last read not failed
 - 要看到：Grey numbers, age in place of plan, grey lane; no "!"
-- 操作：Row opens the Deck on that subscription (D935)
+- 操作：Subscription P13
 - 不能出现：run-out warning, running lamp, lane pattern (announced mark and peak hatching stay)
 - 放不下时：2-4 rows: name 112 px incl. arrow (x 30-142), plan 112 px under it; two 80 px cells at x 150 and 246. Name ends with an ellipsis; plan ellipsis; numbers and times never cut.
 - 出处：design v5
@@ -169,7 +169,7 @@
 - 英文字样：old 09:20
 - 情形：Old or kept reading in 5+ rows
 - 要看到：Grey numbers; no plan line to carry the age
-- 操作：Row opens the Deck on that subscription (D935)
+- 操作：Subscription P13
 - 不能出现：bar-end time of the kept window
 - 放不下时：behind the name; the name gives way first, never the time
 - 出处：coordinator 2026-12-24 (D946)
@@ -183,7 +183,7 @@
 - 悬停全句（英文）：Can't reach the service · last ok 09:20
 - 情形：Read before; timeout, offline or vendor format; last reading still valid; tool need not be touched
 - 要看到：Grey numbers with the old mark; no "?"
-- 操作：Row opens the Deck on that subscription (D935)
+- 操作：Subscription P13
 - 不能出现："?" mark, run-out warning
 - 放不下时：2-4 rows: name 112 px incl. arrow (x 30-142), plan 112 px under it; two 80 px cells at x 150 and 246. Name ends with an ellipsis; plan ellipsis; numbers and times never cut.
 - 出处：design v5; coordinator 2026-12-24 (D946)
@@ -197,7 +197,7 @@
 - 悬停全句（英文）：Can't reach the service · last ok 12/14 23:30
 - 情形：Two to four rows, a failed read with a valid reading from an earlier day and no action needed
 - 要看到：The date beside the last-read label, the reset time beside it and the full timestamp in the tooltip
-- 操作：Row opens the Deck on that subscription (D935)
+- 操作：Subscription P13
 - 不能出现：Question mark and run-out warning
 - 放不下时：The plan and reset time fit on the same line without truncation.
 - 出处：#3745
@@ -209,7 +209,7 @@
 - 英文字样：? Sign-in expired
 - 情形：Read before; sign-in expired or permission lost; last reading still valid
 - 要看到：grey numbers stay; "?" before the plan line; time of the last good read in the tooltip and spoken text
-- 操作：Row opens the Deck on that subscription (D935)
+- 操作：Subscription P13
 - 不能出现：run-out warning, pace note
 - 放不下时：From x 150 to the glass edge (~180 px; design caps the cause at 160 px with an ellipsis); second line 10 px.
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
@@ -221,7 +221,7 @@
 - 英文字样：? Sign-in expired; last ok 12/18
 - 情形：Read before; nothing still valid; user must act
 - 要看到：cause in the cell area, second line the last good read. Same pattern: 没有读取权限 / No permission to read; 需要钥匙串权限 / Keychain needed. A deliberate sign-out is hidden, an expired sign-in is not
-- 操作：Row opens the Deck on that subscription (D935)
+- 操作：Subscription P13
 - 不能出现：numbers, bars, times, lane values
 - 放不下时：From x 150 to the glass edge (~180 px; design caps the cause at 160 px with an ellipsis); second line 10 px.
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
@@ -270,7 +270,7 @@
 - 英文字样：Nothing can be read now
 - 情形：Every shown row only has kept readings from failed reads
 - 要看到：Grey rows; one line
-- 操作：Row opens the Deck on that subscription (D935)
+- 操作：Subscription P13
 - 不能出现：run-out and reset conclusions
 - 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
 - 出处：design v5
@@ -286,7 +286,7 @@
 - 没有当前读数时（英文）：No current reading
 - 情形：Some rows are not current; all current ones last
 - 要看到：Count of those that can be read
-- 操作：Row opens the Deck on that subscription (D935)
+- 操作：Subscription P13
 - 不能出现：basis when no room
 - 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
 - 出处：design v5; coordinator 2026-12-24 (D946)
@@ -298,7 +298,7 @@
 - 英文字样：{name} lasts to its next reset; the rest can't be read
 - 情形：Only one subscription can be read and its quotas last to the next reset
 - 要看到：The name of the readable subscription
-- 操作：Name opens the Deck on it
+- 操作：Subscription P13
 - 不能出现：Count of readable subscriptions
 - 放不下时：The name can end in an ellipsis. The rest of the sentence stays whole.
 - 出处：#3745
@@ -322,7 +322,7 @@
 - 英文字样：{name} › may run out ~2d early
 - 情形：A fresh window runs out before its reset
 - 要看到："!" on the week figure, which names the window; one line with the name and how much earlier; it comes first (D926)
-- 操作：Name opens the Deck on it
+- 操作：Subscription P13
 - 不能出现：window name and basis in the line, the calm sentence, use figures, speed
 - 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
 - 出处：design v5; #4257
@@ -335,7 +335,7 @@
 - 英文字样：Used; resets in {t}; {name} resets Thu 12:42
 - 情形：A plan window has 0 left
 - 要看到："用完", empty bar, time until it returns; line gives the return time
-- 操作：Row opens the Deck on that subscription (D935)
+- 操作：Subscription P13
 - 不能出现：percentage, run-out warning
 - 放不下时：80 px cell, 10 px second line. Design has no fallback for 2-4 rows; code (fitGlance) takes a shorter form: words before the time drop first.
 - 出处：design v5; #4257; #4259
@@ -360,7 +360,7 @@
 - 英文字样：{name} resets Thu 12:42
 - 情形：Every subscription has no usable quota; a return time is known
 - 要看到：All cells used up; line names the first to return
-- 操作：Name opens the Deck on it
+- 操作：Subscription P13
 - 不能出现：percentages
 - 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
 - 出处：design v5; #4257; #4259
@@ -373,7 +373,7 @@
 - 英文字样：Nothing available · return unknown
 - 情形：Everything used up, no return time known
 - 要看到：All used up; one line
-- 操作：Row opens the Deck on that subscription (D935)
+- 操作：Subscription P13
 - 不能出现：name, times
 - 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
 - 出处：coordinator 2026-12-24 (D946)
@@ -385,7 +385,7 @@
 - 英文字样：$3.40 today / today · pay as you go, no quota
 - 情形：Pay-per-use account with spend history
 - 要看到：Today's spend, no bars
-- 操作：Row opens the Deck on that subscription (D935)
+- 操作：Subscription P13
 - 不能出现：bars, reset
 - 放不下时：2-4 rows: name 112 px incl. arrow (x 30-142), plan 112 px under it; two 80 px cells at x 150 and 246. Name ends with an ellipsis; plan ellipsis; numbers and times never cut.
 - 出处：design v5
@@ -399,7 +399,7 @@
 - 悬停全句（英文）：Overage · resets in 2h
 - 情形：Plan window exhausted, extra use billed
 - 要看到：0% and a paid note with return time
-- 操作：Row opens the Deck on that subscription (D935)
+- 操作：Subscription P13
 - 不能出现："用完"
 - 放不下时：80 px cell, 10 px second line. Design has no fallback for 2-4 rows; code (fitGlance) takes a shorter form: words before the time drop first.
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
@@ -413,7 +413,7 @@
 - 悬停全句（英文）：Wallet balance
 - 情形：Account with a prepaid wallet balance
 - 要看到：Amount and wallet label
-- 操作：Row opens the Deck on that subscription (D935)
+- 操作：Subscription P13
 - 不能出现：bars, reset times, spend
 - 放不下时：Amount in the second column; label below (2-4 rows) or in the 5h column (5+, code). Long amounts drop cents, then go compact; never cut.
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
@@ -425,7 +425,7 @@
 - 英文字样：{name} announced reset by Wed 06:30 (if it covers your account)
 - 情形：Tight quota with an announced reset within 24 hours, before its own reset and not yet arrived on this account
 - 要看到：Name, announced deadline and conditional coverage
-- 操作：Name opens the Deck on it
+- 操作：Subscription P13
 - 不能出现：ordinary run-out conclusion
 - 放不下时：One 300 px line. Name max 140 px (ellipsis). The time is never cut.
 - 出处：#3793
@@ -437,7 +437,7 @@
 - 英文字样：announced reset Fri 20:42 (unconfirmed)
 - 情形：Official reset announced, unconfirmed; no run-out or return ahead
 - 要看到：Diamond on the lane; line with name and time
-- 操作：Name opens the Deck on it
+- 操作：Subscription P13
 - 不能出现：calm sentence
 - 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
 - 出处：design v5
@@ -449,7 +449,7 @@
 - 英文字样：extra reset {time} (confirmed)
 - 情形：Announced extra reset confirmed
 - 要看到：Line with time
-- 操作：Name opens the Deck on it
+- 操作：Subscription P13
 - 不能出现："unconfirmed"
 - 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
 - 出处：decision (owner 2026-12-24, quota table)
@@ -521,7 +521,7 @@
 - 英文字样：{start of name}…
 - 情形：Name wider than its column
 - 要看到：Name cut with ellipsis; twins get a short tag
-- 操作：Row opens the Deck on that subscription (D935)
+- 操作：Subscription P13
 - 不能出现：end of name; arrow (code) before name text
 - 放不下时：2-4 rows: name 112 px incl. arrow (x 30-142), plan 112 px under it; two 80 px cells at x 150 and 246. Name ends with an ellipsis; plan ellipsis; numbers and times never cut.
 - 出处：design v5
