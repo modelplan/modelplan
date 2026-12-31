@@ -158,6 +158,42 @@ struct WidgetTableRow: Decodable {
         try writeStates(to: out.appendingPathComponent("states.json"))
     }
 
+    func testHostedDesignCaptureSpendWithoutBalance() async throws {
+        // Exercise the same rendering and line checks in the headless suite.
+        let out = ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_OUT"].map {
+            URL(fileURLWithPath: $0, isDirectory: true)
+        }
+        if let out {
+            try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        }
+        let name = "spend-no-balance"
+        let scene = WidgetScene(name: name, rows: .engine("spent_today"))
+        let member = try XCTUnwrap(teWidgetScene("spent_today").rows.first { $0.tile == .nothing }).memberId
+        for finish in Self.finishes {
+            for (locale, language) in Self.locales {
+                for peak in [false, true] {
+                    let suffix = peak ? "-peak" : ""
+                    let file = "card-\(name)\(suffix)-\(finish.name)-\(locale).png"
+                    try await withApp(scene, appearance: finish.appearance, size: .medium, language: language) { app in
+                        let until = peak ? self.wall.addingTimeInterval(3600) : nil
+                        try await Self.deliverSpend(to: app, at: self.wall, peakUntil: until)
+                        let host = app.composition.dock
+                        try presentSyntheticHostCard(host, id: member)
+                        let content = try XCTUnwrap(host.cardContent(for: member))
+                        XCTAssertEqual(content.plan, "API")
+                        XCTAssertTrue(content.sourceAndAge.isEmpty)
+                        XCTAssertTrue(content.actionLabel.isEmpty)
+                        XCTAssertFalse(content.teDimmed)
+                        XCTAssertEqual(content.rows.contains { $0.id == "te.peak" }, peak)
+                        try self.assertPaidSpend(host.card, language: language)
+                        let image = try self.draw(card: host.card)
+                        if let out { try self.write(image, to: out.appendingPathComponent(file)) }
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: - The checks that run in every test run
 
     /// The peak card's row comes from the cockpit's reply, which only the app can be given; no output directory is needed.
@@ -204,6 +240,10 @@ struct WidgetTableRow: Decodable {
         var pictured = Set(WidgetTableRow.captureRows.filter { !$0.isEmpty })
         for scene in captures {
             switch scene.rows {
+            case .engine(let name):
+                let (rows, finished) = try WidgetTableRow.live(name, at: wall)
+                XCTAssertEqual(rows.projection.invalidRowCount, 0, name)
+                XCTAssertFalse(finished.widget.rows.isEmpty, name)
             case .table(let id):
                 pictured.insert(id)
                 let (rows, finished) = try WidgetTableRow.live(WidgetTableRow.scene(id), at: wall, cardFixture: scene.name)
@@ -382,7 +422,7 @@ struct WidgetTableRow: Decodable {
             }
         }
 
-        // Cards no engine row reaches, and the empty widget's card: each is what the host builds, drawn by the card view.
+        // Supplied rows and the empty widget's card: each is what the host builds, drawn by the card view.
         for finish in Self.finishes {
             for (locale, language) in Self.locales {
                 for scene in try suppliedScenes() {
@@ -450,6 +490,7 @@ struct WidgetTableRow: Decodable {
 
     private enum Rows {
         case table(String)
+        case engine(String)
         /// Subscriptions with a reading.
         case subs([Sub])
         /// One row without an account, as the engine sends it for a tool it did not read.
@@ -559,6 +600,8 @@ struct WidgetTableRow: Decodable {
         let rows: WireRowsSnapshot
         let finished: WireSurfaces?
         switch scene.rows {
+        case .engine(let name):
+            (rows, finished) = try WidgetTableRow.live(name, at: wall)
         case .table(let id):
             let live = try WidgetTableRow.live(WidgetTableRow.scene(id), at: wall, cardFixture: scene.name)
             rows = live.0
@@ -632,8 +675,7 @@ struct WidgetTableRow: Decodable {
     /// peak that ends when the finished card says, then the same rows once more, and wait for the card's row.
     private func deliverPeak(to app: EngineDockMenuApplication) async throws {
         let row = try peakCardRow()
-        let store = app.composition.store, stamp = ISO8601DateFormatter()
-        let delivery = try XCTUnwrap(store.snapshot.delivery)
+        let stamp = ISO8601DateFormatter()
         var value = try XCTUnwrap(json("schema/app-cli/captures/WireCockpitData.json") as? [String: Any])
         var details = try XCTUnwrap(value["details"] as? [String: Any])
         for key in ["subscriptions", "sessions", "alerts", "forecasts", "recentSessions"] { details[key] = [Any]() }
@@ -642,19 +684,25 @@ struct WidgetTableRow: Decodable {
                              "endsAt": try XCTUnwrap(row.card?.peakUntil?.rawValue)]]
         value["details"] = details
         let cockpit = try WireDecoder.decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: value))
-        await store.consume(.response(requestID: .string("synthetic-peak"), .cockpit(try EngineReply(
-            envelope: .init(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
-                consentGeneration: delivery.floor.generation, data: cockpit), delivery: delivery))))
         let rows = try WidgetTableRow.live(WidgetTableRow.scene("card-peak"), at: wall, later: true).0
-        await store.consume(.rowsChanged(try EngineReply(
-            envelope: .init(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
-                consentGeneration: delivery.floor.generation, data: rows), delivery: delivery),
-            invalidRowCount: rows.projection.invalidRowCount))
+        try await Self.deliver(cockpit, rows: rows, to: app)
         for _ in 0..<500 {
             let card = try app.composition.dock.cardContent(for: row.memberId, at: wall)
             if card?.rows.contains(where: { $0.id == "te.peak" }) == true { break }
             try await Task.sleep(for: .milliseconds(10))
         }
+    }
+
+    private static func deliver(_ cockpit: WireCockpitData, rows: WireRowsSnapshot, to app: EngineDockMenuApplication) async throws {
+        let store = app.composition.store
+        let delivery = try XCTUnwrap(store.snapshot.delivery)
+        await store.consume(.response(requestID: .string("synthetic-peak"), .cockpit(try EngineReply(
+            envelope: .init(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
+                consentGeneration: delivery.floor.generation, data: cockpit), delivery: delivery))))
+        await store.consume(.rowsChanged(try EngineReply(
+            envelope: .init(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
+                consentGeneration: delivery.floor.generation, data: rows), delivery: delivery),
+            invalidRowCount: rows.projection.invalidRowCount))
     }
 
     private func assertPeakRow(_ host: StaticDockPreviewHost, language: SettingsLanguage) throws {
@@ -708,6 +756,10 @@ struct WidgetTableRow: Decodable {
 
     /// A checked-in JSON file, by its path from the repository root.
     private func json(_ path: String) throws -> Any {
+        try Self.fixture(path)
+    }
+
+    private static func fixture(_ path: String) throws -> Any {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../" + path).standardizedFileURL
         return try JSONSerialization.jsonObject(with: Data(contentsOf: file))
@@ -1060,7 +1112,7 @@ struct WidgetTableRow: Decodable {
         ])
     }
 
-    // MARK: - Cards no engine row reaches
+    // MARK: - Cards with supplied presentation rows
 
     private struct SuppliedScene {
         let name: String
@@ -1084,11 +1136,33 @@ struct WidgetTableRow: Decodable {
         ]
     }
 
-    /// A pay-as-you-go account without a wallet balance. The engine gives such an account no reading, so its card is
-    /// supplied here. The amounts are those the app writes for these cost days: 3.4 today, 1,200 in seven days.
-    private func paidSpendRow() throws -> DockContentRow {
+    /// Deliver the priced history and any confirmed peak before the next rows, as for the peak card.
+    static func deliverSpend(to app: EngineDockMenuApplication, at wall: Date, peakUntil: Date?) async throws {
+        let data = try spendData(at: wall, peakUntil: peakUntil)
+        let rows = try WidgetTableRow.live("spent_today", at: wall, later: true).0
+        try await deliver(data, rows: rows, to: app)
+        for _ in 0..<500 {
+            let card = try app.composition.dock.cardContent(for: Self.ref(0), at: wall)
+            if card?.rows.first?.value.contains("≈$3.4") == true,
+               card?.rows.contains(where: { $0.id == "te.peak" }) == (peakUntil != nil) { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("The hover card did not receive the spend and peak facts")
+    }
+
+    /// The same cost days for both the engine scene and the supplied row.
+    private static func spendData(at wall: Date, peakUntil: Date? = nil) throws -> WireCockpitData {
         let ref = Self.ref(0)
-        var root = try XCTUnwrap(json("schema/app-cli/captures/WireCockpitData.json") as? [String: Any])
+        var root = try XCTUnwrap(fixture("schema/app-cli/captures/WireCockpitData.json") as? [String: Any])
+        var details = try XCTUnwrap(root["details"] as? [String: Any])
+        for key in ["subscriptions", "sessions", "alerts", "forecasts", "recentSessions", "peaks"] { details[key] = [Any]() }
+        if let peakUntil {
+            let stamp = ISO8601DateFormatter()
+            details["peaks"] = [["rowId": "deepseek", "status": "confirmed",
+                                 "startsAt": stamp.string(from: wall.addingTimeInterval(-3600)),
+                                 "endsAt": stamp.string(from: peakUntil)]]
+        }
+        root["details"] = details
         var history = try XCTUnwrap(root["history"] as? [String: Any])
         var cost = try XCTUnwrap(history["cost"] as? [String: Any])
         var subscriptions = try XCTUnwrap(history["subscriptions"] as? [[String: Any]])
@@ -1109,7 +1183,12 @@ struct WidgetTableRow: Decodable {
         history["cost"] = cost
         history["subscriptions"] = subscriptions
         root["history"] = history
-        let data = try JSONDecoder().decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: root))
+        return try JSONDecoder().decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: root))
+    }
+
+    private func paidSpendRow() throws -> DockContentRow {
+        let ref = Self.ref(0)
+        let data = try Self.spendData(at: wall)
         let spend = EngineDockMenuComposition.cardSpend(data, ref: ref, now: wall)
 
         var input = DockInstrumentInput(id: ref, name: "DeepSeek API", windows: [])
