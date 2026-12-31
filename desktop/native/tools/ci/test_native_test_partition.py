@@ -391,14 +391,15 @@ class CheckTests(unittest.TestCase):
         pkg = MANIFEST["packages"]["app-integration"]
         cases = set()
         partition.skip_problems(ROOT, pkg, partition.source_classes(ROOT, pkg), official_tests=cases)
-        # These captures only run with an explicit output directory. The General capture also builds its own page.
+        # These captures only run with an explicit output directory.
         captures = {
             "NativeDeckMountTests/testMountedOfficialPage",
             "D3515ResetArrivalCaptureTests/testCaptureTheResetArrivalDeck",
-            "TEGeneralSectionTests/testCaptureGeneralWhenRequested",
         }
+        general = "TEGeneralSectionTests/testCaptureGeneralWhenRequested"
+        self.assertNotIn(general, cases)
         self.assertTrue(captures <= cases)
-        for capture in captures:
+        for capture in captures | {general}:
             self.assertIn("opt-in", pkg["allowedSkips"][capture]["reason"])
         cases -= captures
         self.assertIn("D726ReaderRouteJourneys/testD726_ConsentToRealReaderCardByRoute", cases)
