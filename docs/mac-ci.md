@@ -946,7 +946,13 @@ runs the pull request's own definition, with no secret and no self-hosted runner
    must prove that the head contains the parent's current commit. Only the changed paths use that parent. The plan
    reads Rocket exclusions from `origin/main` so an exclusion takes effect after merge (D709). An unreadable or
    unproven stack stops the plan. For any other base the remedy is still “base is not main: retarget it to main, then re-run this run”.
-   A base change starts nothing, so re-run `mac pr` after a retarget or a parent rewind.
+   A base change fires no event in `mac pr`. A landing on `main` that moves the merge base of a ready pull request into
+   `main` (a pull request it contains landed) starts it by itself (#4305): `mac-pr-moved-base.yml` runs on each push to
+   `main` and dispatches `mac pr` for that head, unless a run for the current base exists, runs or is still to plan, or
+   the head never had a run. The planner plans and dedupes that start like one by hand; an earlier build of the old base
+   runs to its end first. GitHub creates no `workflow_run` run for a run that the workflow token started, so the merge
+   gate reads its result with its next batch, and `rerun once` does not retry it. Re-run `mac pr` by hand after a
+   retarget that no landing on `main` caused, or a parent rewind.
 2. **`mac / build`** (`macos-15` with the image's default Xcode, Swift 6.1, named in the run summary; only the main train, after
    the merge, judges the newest Xcode) checks again that the head is
    current and the pull request is open, and not back in draft unless the label `pictures` or a hand start asks for it.

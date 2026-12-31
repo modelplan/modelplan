@@ -10,6 +10,7 @@ import { distributionTest } from "../ci-ok/mac-inputs.mjs";
 import { touchesSmokeScope } from "../merge-gates/queue-mac.mjs";
 import { buildPlan, CAPTURE_STEP, CAPTURES_DONE_STEP, decide, doneBy, jobRows, SHARED_SCRATCH, takesNoLane } from "../mac-compile/pr.mjs";
 import { headState } from "../mac-compile/head.mjs";
+import { buildsFor, checkoutGit, startMovedBases } from "../mac-pr-moved-base.mjs";
 import { FILE_LIST_LIMIT, MAC_BUILD_JOB, MAC_HEAD_CHECK_STEP, MAC_READS, evaluatePr, feed, macAffected, macBuildJob, needsCompile, needsMac, parseDesignConf, prPaths } from "../merge-gates/rules.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 import { readCaptures } from "../design-captures-plan.mjs";
@@ -847,4 +848,149 @@ test("#3053: the GUI classes run in the one Mac job and block; the result line s
   assert.equal(result("failure", "").status, 0, "the verdict step above is already red");
   assert.match(result("skipped", "").stdout, /no Mac job in this run/);
   rmSync(dir, { recursive: true, force: true });
+});
+
+// #4305: #3891 at 6e64375f was built against main:765aee0e. #4266, which it contains, landed at 17:08:25Z while that build
+// still ran, and its merge base moved to 4f0759ce. The SHAs, run ids, jobs and times are the recorded ones.
+const MOVED = (() => {
+  const repo = "modelplan/modelplan", sha = "6e64375f271887002e0150b0812695ec2cf1b9b3";
+  const before = "fc81ecc6fb3538f4dd162f37da7d98f771681cb8";
+  const oldBase = "765aee0eeedb6608d97023d4bcd854b10dd45d1c", newBase = "4f0759ce23c0aec004f6a55cd09443a8b7084fe5";
+  const pushedAt = Date.parse("2026-12-30T17:08:25Z");
+  const run = (id, over = {}) => ({ id, run_attempt: 1, status: "completed", conclusion: "success", head_sha: sha,
+    head_repository: { full_name: repo }, path: ".github/workflows/mac-compile-pr.yml", display_title: `mac pr #3891 @ ${sha}`, ...over });
+  const going = (id, over = {}) => run(id, { status: "in_progress", conclusion: null, ...over });
+  const plan = (started_at, over = {}) => ({ name: "plan", run_attempt: 1, status: "completed", conclusion: "success", started_at, ...over });
+  const build = (base, over = {}) => ({ name: "mac / build", run_attempt: 1, status: "completed", conclusion: "success",
+    steps: [{ name: `Mac comparison base main:${base}`, status: "completed", conclusion: "success" }], ...over });
+  const building = (base) => build(base, { status: "in_progress", conclusion: null });
+  const pr = (over = {}) => ({ number: 3891, state: "open", draft: false, body: "", labels: [],
+    head: { sha, ref: "codex/right-click-menus", repo: { full_name: repo } }, base: { ref: "main" }, ...over });
+  const paths = ["desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CockpitContextMenu.swift"];
+  const replay = async ({ pulls = [pr()], live, runs, changed = paths, was = oldBase, refuse = [] }) => {
+    const calls = [], posts = [], logs = [];
+    const gh = {
+      all: async (url) => {
+        calls.push(url);
+        if (url === "/pulls?state=open&base=main") return pulls;
+        return runs.find(([r]) => url === `/actions/runs/${r.id}/jobs?filter=all`)[1];
+      },
+      get: async (url) => {
+        calls.push(url);
+        const one = /^\/pulls\/(\d+)$/.exec(url);
+        if (one) return live ?? pulls.find((p) => p.number === Number(one[1]));
+        assert.equal(url, `/actions/workflows/mac-compile-pr.yml/runs?head_sha=${sha}&per_page=100`);
+        return { workflow_runs: runs.map(([r]) => r) };
+      },
+      post: async (url, body) => {
+        if (refuse.includes(Number(body.inputs.pr))) throw new Error("HTTP 422\nno such ref");
+        posts.push([url, body]);
+      },
+    };
+    const repoGit = {
+      base: (main) => (main === "origin/main" ? newBase : was),
+      changed: (base, head) => { assert.deepEqual([base, head], [newBase, sha]); return changed; },
+    };
+    const work = startMovedBases({ gh, repo, before, pushedAt, repoGit, registry, log: (line) => logs.push(line) });
+    return { work, calls, posts, logs };
+  };
+  const started = async (over) => {
+    const r = await replay(over);
+    await r.work;
+    return r.posts;
+  };
+  return { repo, sha, oldBase, newBase, pushedAt, run, going, plan, build, building, pr, replay, started };
+})();
+
+test("#4305 replay: #3891 gets one start after #4266 landed", async () => {
+  const { sha, oldBase, run, going, plan, build, building, pr, started } = MOVED;
+  const one = [["/actions/workflows/mac-compile-pr.yml/dispatches", { ref: pr().head.ref, inputs: { pr: "3891", sha } }]];
+  // As it was at 17:08: the build of the old base was running.
+  assert.deepEqual(await started({ runs: [[going(52791742927), [plan("2026-12-30T17:00:58Z"), building(oldBase)]]] }), one);
+  // And as it was at 18:50: it had ended green, and the gate waited.
+  assert.deepEqual(await started({ runs: [[run(52791742927), [plan("2026-12-30T17:00:58Z"), build(oldBase)]]] }), one);
+  // A run that planned before the landing and still waits for its lane read the old main.
+  assert.deepEqual(await started({ runs: [[going(52791742927), [plan("2026-12-30T17:00:58Z")]]] }), one);
+  assert.deepEqual(await started({ runs: [
+    [run(2, { conclusion: "failure" }), [plan("2026-12-30T17:09:00Z", { conclusion: "failure" })]],
+    [run(1), [plan("2026-12-30T17:00:58Z"), build(oldBase)]]] }), one, "a run that built nothing covers nothing");
+});
+
+test("#4305: no second start for a run that exists or is running on the current base", async () => {
+  const { oldBase, newBase, run, going, plan, build, building, started } = MOVED;
+  const old = [run(52791742927), [plan("2026-12-30T17:00:58Z"), build(oldBase)]];
+  const none = async (jobs, over, why) => assert.deepEqual(await started({ runs: [[over, jobs], old] }), [], why);
+  await none([plan("2026-12-30T19:38:43Z"), build(newBase)], run(52824844872), "it exists");
+  await none([plan("2026-12-30T19:38:43Z"), build(newBase, { conclusion: "failure" })], run(2, { conclusion: "failure" }), "it failed: that is its result");
+  await none([plan("2026-12-30T17:09:00Z"), building(newBase)], going(2), "it builds");
+  await none([], going(2, { status: "pending" }), "it waits behind the running one and has planned nothing");
+  await none([plan("2026-12-30T17:08:30Z", { status: "queued", conclusion: null })], going(2, { status: "queued" }), "its plan has not started");
+  await none([plan("2026-12-30T17:08:40Z")], going(2), "planned after the landing, waiting for its lane");
+  // The base did not move with this landing: nothing is read about the pull request.
+  const still = await MOVED.replay({ runs: [old], was: newBase });
+  await still.work;
+  assert.deepEqual([still.posts, still.calls], [[], ["/pulls?state=open&base=main"]]);
+});
+
+test("#4305: only a ready pull request of this repository that needs a Mac and was built at this head is started", async () => {
+  const { oldBase, run, plan, build, pr, started, replay } = MOVED;
+  const runs = [[run(1), [plan("2026-12-30T17:00:58Z"), build(oldBase)]]];
+  assert.deepEqual(await started({ runs, pulls: [pr({ draft: true })] }), []);
+  assert.deepEqual(await started({ runs, pulls: [pr({ head: { ...pr().head, repo: { full_name: "fork/x" } } })] }), []);
+  assert.deepEqual(await started({ runs, changed: ["desktop/cockpit/src/calendar-data.ts"] }), []);
+  assert.deepEqual(await started({ runs: [] }), [], "a head that never had a run");
+  for (const over of [{ draft: true }, { state: "closed" }, { head: { ...pr().head, sha: "a".repeat(40) } }, { base: { ref: "other" } }])
+    assert.deepEqual(await started({ runs, live: pr(over) }), [], "changed since the list was read");
+  // One refused start does not hide the others, and the job ends red.
+  const two = await replay({ runs: [[run(1, { display_title: `mac pr #3891 @ ${MOVED.sha}` }), runs[0][1]],
+    [run(2, { display_title: `mac pr #4193 @ ${MOVED.sha}` }), runs[0][1]]], pulls: [pr(), pr({ number: 4193 })], refuse: [3891] });
+  await assert.rejects(two.work, /not checked or not started: #3891; re-run/);
+  assert.deepEqual(two.posts.map(([, body]) => body.inputs.pr), ["4193"]);
+  assert.ok(two.logs.some((line) => line === "::warning title=mac pr moved base::#3891: HTTP 422 no such ref"));
+});
+
+test("#4305: a re-run is judged by its own attempt, and a skipped plan is no run", () => {
+  const { oldBase, newBase, going, plan, build, pushedAt } = MOVED;
+  const covers = (jobs, over) => buildsFor(going(1, over), jobs, `main:${newBase}`, pushedAt);
+  const again = plan("2026-12-30T17:09:00Z", { run_attempt: 2, status: "queued", conclusion: null });
+  assert.equal(covers([plan("2026-12-30T17:00:58Z"), build(oldBase), again], { run_attempt: 2 }), true);
+  assert.equal(covers([plan("2026-12-30T17:09:00Z", { conclusion: "skipped" })]), false);
+});
+
+test("#4305: the landing of a contained pull request moves the merge base in Git, another landing does not", (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "moved-base-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { encoding: "utf8" }).trim();
+  const commit = (name) => { writeFileSync(path.join(dir, name), name); git("add", "."); git("commit", "-qm", name); return git("rev-parse", "HEAD"); };
+  git("init", "-q", "-b", "main");
+  const start = commit("start");
+  git("checkout", "-qb", "parent");
+  const parent = commit("parent");
+  git("checkout", "-qb", "child");
+  const child = commit("child");
+  git("checkout", "-q", "main");
+  const other = commit("other");
+  git("merge", "-q", "--no-ff", "-m", "land parent", "parent");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const repoGit = checkoutGit(dir);
+  assert.equal(repoGit.base(start, child), start);
+  assert.equal(repoGit.base(other, child), start, "a landing that the head does not contain leaves the base");
+  assert.equal(repoGit.base("origin/main", child), parent);
+  assert.deepEqual(repoGit.changed(parent, child), ["child"]);
+});
+
+test("#4305: each push to main starts it, from main's copy, one at a time", { skip: !HAVE_YAML }, () => {
+  const doc = parseWorkflowYaml(read(".github/workflows/mac-pr-moved-base.yml")).doc;
+  assert.deepEqual(doc.on, { push: { branches: ["main"] } });
+  assert.deepEqual(doc.permissions, {});
+  assert.deepEqual(doc.concurrency, { group: "mac-pr-moved-base", queue: "max", "cancel-in-progress": false });
+  assert.deepEqual(Object.keys(doc.jobs), ["start"]);
+  assert.deepEqual(doc.jobs.start.permissions, { contents: "read", "pull-requests": "read", actions: "write" });
+  const [checkout, , run] = doc.jobs.start.steps;
+  assert.deepEqual([checkout.with.ref, checkout.with["fetch-depth"], checkout.with["persist-credentials"]], ["main", 0, false]);
+  assert.equal(run.env.BEFORE, "${{ github.event.before }}");
+  assert.equal(run.run, "node scripts/mac-pr-moved-base.mjs");
+  // What it starts takes a start by hand with these inputs.
+  const inputs = parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc.on.workflow_dispatch.inputs;
+  assert.deepEqual(Object.keys(inputs).filter((name) => inputs[name].required), ["pr", "sha"]);
 });
