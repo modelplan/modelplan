@@ -10,7 +10,7 @@ import { retryJobs } from "../merge-gates/hosted-retry.mjs";
 import { trainRuns, WORKFLOW_API } from "./requeue.mjs";
 import { awaitTrain } from "./await-train.mjs";
 import { isHostedFallback, matchesRequestedSha, POLICY, TRAIN_OK_WORKFLOW } from "./train.mjs";
-import { SHARED_MAC_GROUP_NAMES } from "./shared-mac.mjs";
+import { SHARED_MAC_CURRENT } from "./shared-mac.mjs";
 
 const PUBLISHER_API = "/actions/workflows/" + TRAIN_OK_WORKFLOW.split("/").pop();
 // A publisher that failed, was cancelled or only requeued a train gets one more start per finished attempt, not one per sweep.
@@ -36,7 +36,7 @@ export function publishersOf(train, publishers) {
 // GitHub lists a job only after the jobs it needs have ended, so a job that is not listed has not passed.
 const nativeLeg = POLICY.legs.find((leg) => leg.key === "native");
 const REQUIRED = [(j) => j.name === nativeLeg.job || isHostedFallback(nativeLeg, j),
-  ...["hosted-mac-checks", "hosted-mac-evidence"].map((group) => (j) => j.name.startsWith(group) && SHARED_MAC_GROUP_NAMES.includes(j.name))];
+  ...SHARED_MAC_CURRENT.map((group) => (j) => j.name === group)];
 const allListed = (jobs) => REQUIRED.every((match) => jobs.some((j) => match(j) && j.conclusion !== "skipped"));
 
 // #4149: cancel only when the queued headless leg is the sole job a rerun would repeat.
