@@ -2,19 +2,26 @@ name: macOS publication check
 # #2755: a signed update can wait as a draft, or the live feed can still serve the previous build, while every check is
 # green. Daily, read-only: prints one publication record per signed build and fails when a step is past its deadline
 # (desktop/native/update/README.md). It uploads and publishes nothing; publication stays a manual step of the owner.
+# #4346: a dispatch with update_rehearsal_run walks one app update on a throwaway hosted Mac instead, from public beta.3
+# to that run's signed files (desktop/native/verification/update-rehearsal/README.md). It is read-only here too.
 on:
   schedule:
     - cron: "37 7 * * *"
   workflow_dispatch:
+    inputs:
+      update_rehearsal_run:
+        description: "Rehearse the app update from public beta.3 to the signed files of this macos-release run ID (empty: the check)"
+        type: string
+        default: ""
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: macos-publication-check
+  group: macos-publication-check${{ inputs.update_rehearsal_run && '-rehearsal' || '' }}
   cancel-in-progress: false
 jobs:
   check:
-    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' }}
+    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && inputs.update_rehearsal_run == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -28,3 +35,41 @@ jobs:
         run: |
           set -euo pipefail
           python3 desktop/native/tools/distribution/update_publish.py publication | tee -a "$GITHUB_STEP_SUMMARY"
+  update-rehearsal:
+    if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && inputs.update_rehearsal_run != '' }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      # The only step with the workflow token. The older version comes from its public release, never from the live host.
+      - name: Fetch the public older version and the signed files of the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.update_rehearsal_run }}
+          START: macos-v1.0.0-beta.3-b8230
+        run: |
+          set -euo pipefail
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          facts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" --jq '[(.path | split("@")[0]), .event, .head_branch, .conclusion, .head_repository.full_name] | join(" ")')
+          [ "$facts" = ".github/workflows/macos-release.yml workflow_dispatch main success $GITHUB_REPOSITORY" ] || { echo "::error::run $RUN is no successful release run of main"; exit 1; }
+          gh release download "$START" -R "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/start"
+          gh run download "$RUN" -R "$GITHUB_REPOSITORY" --name modelplan-macos-update-signed --dir "$RUNNER_TEMP/target"
+      - name: Build the input helper
+        run: swiftc -O desktop/native/verification/walkthrough/walkthrough_input.swift -o "$RUNNER_TEMP/walkthrough_input"
+      - name: Rehearse the update
+        run: |
+          python3 desktop/native/verification/update-rehearsal/rehearse.py --start "$RUNNER_TEMP/start" --target "$RUNNER_TEMP/target" \
+            --helper "$RUNNER_TEMP/walkthrough_input" --work "$RUNNER_TEMP/rehearsal"
+      - name: Summarise
+        if: always()
+        run: cat "$RUNNER_TEMP/rehearsal/out/SUMMARY.md" >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: update-rehearsal-${{ inputs.update_rehearsal_run }}-${{ github.run_attempt }}
+          # Evidence only: never a package, a profile or the certificate's keys.
+          path: ${{ runner.temp }}/rehearsal/out/
+          if-no-files-found: warn
+          retention-days: 30
