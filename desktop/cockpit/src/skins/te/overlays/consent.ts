@@ -54,14 +54,19 @@ function sourceLabel(c: TE, tool: string, source: QuotaLocation, compact: boolea
   return compact && login?.short ? login.short : login?.file;
 }
 
-export function consentLocationsHTML(c: TE, tool: string) {
+export function consentLocationsHTML(c: TE, tool: string, showUnknown = true) {
   const labels = detectedLocations(c, tool).map(location => {
     const label = sourceLabel(c, tool, location, true);
     return label ? `<small title="${html(sourceLabel(c, tool, location, false) ?? label)}">${html(label)}</small>` : '';
   });
+  const locations = labels.join('');
+  return locations || (showUnknown ? unknownLocation(c) : '');
+}
+
+function unknownLocation(c: TE) {
   const words = teConsentWords[c.appearance.locale];
   // The short form fits a row (one 11 pt line, no ellipsis); the full sentence stays in the tooltip and the consent panel.
-  return labels.join('') || `<small title="${html(words.unknownSource)}">${words.unknownSourceShort}</small>`;
+  return `<small title="${html(words.unknownSource)}">${words.unknownSourceShort}</small>`;
 }
 
 export function focusedConsentHTML(c: TE) {
@@ -102,6 +107,16 @@ export function consentPanel(c: TE) {
       </dl>${actions}`;
 }
 
+/** A detection alone can lack a location. An engine consent row already tells us what is pending. */
+function firstRunBanner(c: TE, tool: string) {
+  const locations = consentLocationsHTML(c, tool, false);
+  if (!locations) {
+    return c.rows.some(row => row.consent && row.row.id === tool) ? c.text('waiting') : unknownLocation(c);
+  }
+  const words = teConsentWords[c.appearance.locale];
+  return words.signInFound + (c.appearance.teTour ? '' : ' · ' + words.planUnread) + locations;
+}
+
 /** First run: the detected tools that still wait for consent. */
 export function firstRunHTML(c: TE, firstRun: boolean, visiblePending: ReturnType<typeof pendingTools>) {
   if (!firstRun) return '';
@@ -109,7 +124,7 @@ export function firstRunHTML(c: TE, firstRun: boolean, visiblePending: ReturnTyp
   const rows = visiblePending.map((tool, index) => {
     return `<div class="te-first-row" role="row" data-lcd-key="${index}"><i class="te-home-tick" data-role="quota-home-tick" aria-hidden="true"></i>${brand(tool.id, tool.name)}
       <button type="button" data-act="consent-review:${html(tool.id)}">${nameHTML(tool.name)}</button>
-      <span>${teConsentWords[c.appearance.locale].signInFound}${(tourFirst ? '' : ' · ' + teConsentWords[c.appearance.locale].planUnread) + consentLocationsHTML(c, tool.id)}</span></div>`;
+      <span>${firstRunBanner(c, tool.id)}</span></div>`;
   }).join('');
   return rows + (tourFirst && visiblePending.length < 4 ? `<p class="te-tour-add">${teTourWords[c.appearance.locale].addHint}</p>` : '');
 }

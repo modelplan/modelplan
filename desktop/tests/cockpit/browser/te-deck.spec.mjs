@@ -1450,6 +1450,7 @@ test('D692: a consent state shows no quota and clear erases the previous deliver
   expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
   const row = page.getByRole('row').filter({ hasText: 'Pending Test' });
   await expect(row).toContainText(/waiting for consent|等你同意/i);
+  await expect(row.locator('.te-consent-link small')).toHaveCount(0);
   await expect(row.locator('[data-role=quota-value]')).toHaveCount(0);
   // #3329: this consent row, where the user decides, names the reading place.
   expect(await receive('detected', { tools: [{ id: 'test-consent', name: 'Pending Test', detected: true, quotaLocations: ['runtime'] }] })).toBe(true);
@@ -1529,7 +1530,8 @@ test('Build 15: first-run LCD rows share the number-key centres and open only di
 test('TE-03: detection alone offers a keyboard handoff to Subscriptions without a read', async ({ page }, testInfo) => {
   const { receive } = await open(page);
   expect(await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: true }] })).toBe(true);
-  await expect(page.getByRole('row')).toContainText(/Codex\s*Sign-in found · waiting for consent/);
+  await expect(page.getByRole('row')).toContainText('Source not identified');
+  await expect(page.getByRole('row')).not.toContainText(/Sign-in found|waiting for consent/i);
   await expect(page.locator('[data-role=quota-value]')).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('te-detection-1x.png'), scale: 'css' });
   await page.getByRole('row').getByRole('button', { name: 'Codex', exact: true }).press('Enter');
@@ -1541,6 +1543,23 @@ test('TE-03: detection alone offers a keyboard handoff to Subscriptions without 
   expect(await page.evaluate(start => window.sent.slice(start).map(({ action, key }) => ({ action, key })), before))
     .toEqual([{ action: 'openSettingsRow', key: 'codex' }]);
   await expect(page.locator('[data-role=quota-value]')).toHaveCount(0);
+});
+
+test('#4486: the first-run row distinguishes detection alone from pending consent', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const pending = { ...data.projection.rows[0], consent: 'unset', state: 'needs_consent', accounts: [] };
+  const tool = { id: pending.id, name: pending.name.en, detected: true };
+  expect(await receive('detected', { tools: [tool] })).toBe(true);
+  const banner = page.locator('.te-first-row > span');
+  await expect(banner).toHaveText('Source not identified');
+  expect(await receive('display', { data: { ...data, projection: { ...data.projection, rows: [pending] } } })).toBe(true);
+  await expect(banner).toHaveText('Waiting for consent');
+  expect(await receive('appearance', { ...appearance, locale: 'zh-CN', reduceMotion: true })).toBe(true);
+  await expect(banner).toHaveText('等你同意');
+  expect(await receive('detected', { tools: [{ ...tool, quotaLocations: ['runtime'] }] })).toBe(true);
+  await expect(banner).toContainText('等你同意');
+  await expect(banner.locator('small')).toHaveText('该工具的本机运行时接口');
 });
 
 test('TE-04: an app-owned Quota Gauges selection supersedes a local consent selection', async ({ page }) => {
