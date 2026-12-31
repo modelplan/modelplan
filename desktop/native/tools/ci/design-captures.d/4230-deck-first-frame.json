@@ -5,14 +5,20 @@
   ],
   "filter": "DesignCapture4230/testHostedDesignCapture4230FirstFrame",
   "harnessFiles": [
-    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4230.swift"
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4230.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift"
   ],
   "swiftFlags": [
     "-DMODELPLAN_TEST_ONLY_SPI"
   ],
   "npmBuild": true,
   "outputs": [
-    "frames.json"
+    "frames.json",
+    "names-silver-en.png",
+    "names-silver-zh-CN.png",
+    "names-black-en.png",
+    "names-black-zh-CN.png"
   ],
   "verifier": null
 }

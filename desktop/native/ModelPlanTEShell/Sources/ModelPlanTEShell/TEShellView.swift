@@ -24,7 +24,7 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     set { animator.models3DSeen = newValue }
   }
   public var onFirstModels3D: (() -> Void)?
-  private var frameState = TEShellAnimator.Frame.rest
+  private(set) var frameState = TEShellAnimator.Frame.rest
   private var ticker: Timer?
   private var tickerInterval = 0.0
   private(set) var redraw = TEShellRedraw()

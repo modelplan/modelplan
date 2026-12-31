@@ -207,7 +207,7 @@ func (v PerfView) Hourly() []Hourly {
 	if !v.OK {
 		return []Hourly{}
 	}
-	return hourlyRows(v.Ledger.Hourly, v.Now)
+	return hourlyRows(v.withSubagentHours(), v.Now)
 }
 
 // HourlyDays is the hourly view over the last n local days (today included), n between 1 and HourlyKeepDays.
@@ -215,7 +215,7 @@ func (v PerfView) HourlyDays(n int) []Hourly {
 	if !v.OK {
 		return []Hourly{}
 	}
-	return hourlyDays(v.Ledger.Hourly, v.Now, min(max(n, 1), HourlyKeepDays))
+	return hourlyDays(v.withSubagentHours(), v.Now, min(max(n, 1), HourlyKeepDays))
 }
 
 // TodayTotal remains source-attributed, not proof of historic subscription ownership.

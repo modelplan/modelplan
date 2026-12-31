@@ -100,11 +100,19 @@ const b11Ref = "fedcba9876543210"
 // b11RouteHome is a home signed in to ZCode on one route, with ZCode's local history allowed, a GLM endpoint and a
 // verified reading of b11Ref at now. put writes a file as of half an hour before.
 func b11RouteHome(t *testing.T, route, region string, now time.Time) (home, cache string, put func(path, body string)) {
+	return b11RouteBase(t, route, region, now, "")
+}
+
+func b11RouteBase(t *testing.T, route, region string, now time.Time, base string) (home, cache string, put func(path, body string)) {
 	t.Helper()
 	home = setupQueryHome(t)
+	t.Setenv("ZCODE_DATA_BASE_DIR", base)
+	if base == "" {
+		base = home
+	}
 	cache = filepath.Join(home, "cache")
 	before := now.Add(-30 * time.Minute) // ZCode's own files are older than its work
-	dir := filepath.Join(home, ".zcode", "v2")
+	dir := filepath.Join(base, ".zcode", "v2")
 	put = func(path, body string) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -138,7 +146,7 @@ func b11RouteHome(t *testing.T, route, region string, now time.Time) (home, cach
 		}
 		put(filepath.Join(dir, "provider_config.json"), fmt.Sprintf(`{"schemaVersion":1,"config":{"providerConfigRules":{"providerRules":[{"providerId":"glm-plan","templateId":%q,"enabled":true,"config":{"access":{"type":"zhipu-coding-plan-api-key","apiKey":"synthetic-canary"}}}]},"modelConfigRules":{"providerModelRules":[],"manualProviderModelRules":[]},"defaultModelSelection":{"providerId":"glm-plan","modelId":"glm-5"}}}`, template))
 	}
-	put(filepath.Join(home, ".zcode", "cli", "config.json"), `{"model":{"main":"glm/glm-5.4"},"provider":{"glm":{"options":{"baseURL":"https://api.z.ai/api/coding/paas/v4"}}}}`)
+	put(filepath.Join(base, ".zcode", "cli", "config.json"), `{"model":{"main":"glm/glm-5.4"},"provider":{"glm":{"options":{"baseURL":"https://api.z.ai/api/coding/paas/v4"}}}}`)
 	s, err := consent.EnsureStore(consent.Path())
 	if err != nil {
 		t.Fatal(err)
