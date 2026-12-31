@@ -67,7 +67,11 @@ jobs:
           echo "STARTED=$(date +%s)" >> "$GITHUB_ENV"
           read -r head state draft pictures ref < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" \
             --jq '"\(.head.sha) \(.state) \(.draft) \([.labels[].name] | index("pictures") != null) \(.base.ref)"')
-          [ "$head" = "$SHA" ] || { echo "::error::superseded, nothing built: PR #$PR is at $head, this run is for $SHA"; exit 1; }
+          # The one comparison (#4330) is read before the checkout: main's copy, the head's until main has it.
+          check="$RUNNER_TEMP/mac-head.mjs"
+          fetch() { gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/scripts/mac-compile/head.mjs?ref=$1" > "$check"; }
+          fetch main || fetch "$SHA"
+          HEAD_NOW="$head" node "$check" start
           [ "$state" = open ] || { echo "::error::nothing built: PR #$PR is $state"; exit 1; }
           [ "$draft" = false ] || [ "$pictures" = true ] || [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] ||
             { echo "::error::nothing built: PR #$PR is back in draft"; exit 1; }
@@ -237,9 +241,18 @@ jobs:
         run: |
           printf '%s\n' "$PLAN" > "$RUNNER_TEMP/mac-pr-plan.tsv"
           bash "$TRUSTED/scripts/mac-compile/run.sh" "$RUNNER_TEMP/mac-pr-plan.tsv" "$RUNNER_TEMP/mac-pr" "$SHA"
-      # Every step below runs after a good build even when an earlier one failed, so one run reports every part.
-      - name: The integrated Community entry is built and linked (no launching or packaging)
+      # #4330: the build can take an hour, so the head is asked again before the tests and before the captures. Only another
+      # head stops the job: red, "superseded". The same step name as at the start: the gate and doneBy count no such job
+      # as a result (macBuildJob). Every step that tests or captures waits for these two checks.
+      - name: Check that this is still the pull request's head
+        id: tests_head
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node "$RUNNER_TEMP/mac-head.mjs" tests
+      # Every test step below runs after a good build even when an earlier one failed, so one run reports every part.
+      - name: The integrated Community entry is built and linked (no launching or packaging)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
         run: |
           set -euo pipefail
           bin="$HEADLESS_SCRATCH/debug"
@@ -247,12 +260,12 @@ jobs:
           test -x "$bin/ModelPlanCommunityApp" || { echo "::error::ModelPlanCommunityApp was not linked in $bin"; exit 1; }
           ls -l "$bin/ModelPlanCommunityApp"
       - name: Native test partition rules
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
         env:
           ROCKET_FROZEN_BASE_REF: ${{ steps.merge.outputs.main }}
         run: python3 desktop/native/tools/ci/native_test_partition.py check
       - name: App integration tests, headless leg (classes in native-test-partition.json; no window server)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
         timeout-minutes: 30
         env:
           ROCKET_FROZEN_BASE_REF: ${{ steps.merge.outputs.main }}
@@ -276,7 +289,7 @@ jobs:
       # ends by itself within 5 minutes and names what did not fit; the limit here is only for a script that does not.
       - name: App integration tests, GUI classes that name a changed type
         id: gui
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
         timeout-minutes: 7
         env:
           BASE: ${{ steps.base.outputs.base }}
@@ -290,25 +303,25 @@ jobs:
           unset GH_TOKEN
           bash desktop/native/tools/ci/pr-gui-classes.sh
       - name: Field bridge protocol checks (synthetic page adapter)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
         run: node --test desktop/native/ModelPlanField/WebTests/field-bridge.test.mjs
       - name: Dock logic unit checks
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
         run: swift run --package-path desktop/native --scratch-path "$HEADLESS_SCRATCH" --skip-build ModelPlanDockLogicChecks
       - name: Native contract suite
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
         run: swift run --package-path desktop/native --scratch-path "$HEADLESS_SCRATCH" --skip-build ModelPlanContractChecks
       - name: Frozen CLI desktop contract v1 goldens
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
         run: swift run --package-path desktop/native --scratch-path "$HEADLESS_SCRATCH" --skip-build ModelPlanContractV1Checks "$GITHUB_WORKSPACE/testdata/contract-v1"
       - name: Common-run-loop deadline check
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
         run: swift run --package-path desktop/native --scratch-path "$HEADLESS_SCRATCH" --skip-build ModelPlanRunLoopChecks
       - name: Synthetic fixture integrity
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
         run: python3 desktop/native/tools/check-fixture-manifests.py
       - name: Tests of the touched packages (Deck light v1)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
         timeout-minutes: 45
         env:
           PHASE: test
@@ -320,10 +333,16 @@ jobs:
           PACKAGE_MINUTES: "45"
         run: bash "$TRUSTED/scripts/mac-compile/run.sh" "$RUNNER_TEMP/mac-pr-plan.tsv" "$RUNNER_TEMP/mac-pr" "$SHA"
 
+      - name: Check that this is still the pull request's head
+        id: captures_head
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.captures.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node "$RUNNER_TEMP/mac-head.mjs" captures
       # Design captures are a report with their own time limits (docs/design-captures.md).
       - name: Capture the declared scenarios
         id: capture
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.captures.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.captures.outcome == 'success' && steps.tests_head.outcome != 'failure' && steps.captures_head.outcome != 'failure' }}
         continue-on-error: true
         timeout-minutes: 23
         env:

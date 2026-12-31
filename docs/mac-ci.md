@@ -945,6 +945,9 @@ runs the pull request's own definition, with no secret and no self-hosted runner
 2. **`mac / build`** (`macos-15` with the image's default Xcode, Swift 6.1, named in the run summary; only the main train, after
    the merge, judges the newest Xcode) checks again that the head is
    current and the pull request is open, and not back in draft unless the label `pictures` or a hand start asks for it.
+   The head is asked again before the tests and before the captures (#4330). Only another head stops the job there, red
+   and "superseded"; without an answer it goes on. A job stopped that way counts as no result, like one refused at the
+   start. `scripts/mac-compile/head.mjs` holds the comparison, which `plan` uses too.
    It builds and tests the exact pull request head merged into the base at job start, either `main` or the parent branch of a stack layer.
    It plans requested captures before the build. It builds once, runs the headless leg, the GUI classes that name a changed type (below) and the `desktop/native` checks
    and the tests of the touched packages, and then
