@@ -169,7 +169,8 @@ extension NativeDeckMountTests {
                         XCTFail("Missing \(event) for \(skin) under \(system)")
                         throw CancellationError()
                     }
-                    await Task.yield()
+                    // A sleep, not a yield: a spinning main actor competes with the page it is waiting for (#4477).
+                    try await Task.sleep(for: .milliseconds(10))
                 }
             }
 
@@ -208,9 +209,12 @@ extension NativeDeckMountTests {
             func hideForReopen() async throws {
                 first.keepClearedPageAfterClose = true
                 coordinator.requestClose()
-                try await waitFor("hidden page") { !coordinator.presented }
+                // The coordinator leaves `presented` when the clear has ended: by the page's receipt, or with the page gone.
+                try await waitFor("hidden page, its clear ended") { !coordinator.presented && !first.isClearingAfterClose }
                 XCTAssertTrue(owner.currentPage === first)
-                XCTAssertFalse(try XCTUnwrap(first.window).isVisible)
+                let window = try XCTUnwrap(first.window, "The app threw the hidden page away instead of keeping it: see the "
+                    + "page-failure log line (clearDeadline: the page sent no clear receipt within the app's 2 s)")
+                XCTAssertFalse(window.isVisible)
             }
 
             // Exercise both the retained window and the next open after releasing it.
