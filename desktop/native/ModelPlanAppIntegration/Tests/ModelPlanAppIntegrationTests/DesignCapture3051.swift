@@ -158,7 +158,7 @@ struct WidgetTableRow: Decodable {
         try writeStates(to: out.appendingPathComponent("states.json"))
     }
 
-    /// The four cards of an MCP count, in a scene of their own: #3051's pictures fill the whole capture step. Without an
+    /// The five cards of an MCP count, in a scene of their own: #3051's pictures fill the whole capture step. Without an
     /// output directory it checks the list and does not skip, because the Mac job takes its allowed skips from main.
     func testHostedDesignCapture4164CountCards() async throws {
         let shots = try cardShots(countCardScenes())
@@ -216,6 +216,35 @@ struct WidgetTableRow: Decodable {
         for (_, language) in Self.locales {
             try await withApp(scene, appearance: .day, size: .medium, language: language) { app in
                 try self.assertPeakRow(app.composition.dock, language: language)
+            }
+        }
+    }
+
+    /// A call count alone: the card says when it was read, under "No quota reading" and, two hours old, under
+    /// "Last reading". No output directory is needed.
+    func testTheCountOnlyCardSaysWhenItWasRead() async throws {
+        try await assertCountCard("count-only") { english in
+            (english ? "No quota reading" : "还没有额度读数", english ? "read 1 min ago" : "1 分钟前读到")
+        }
+    }
+
+    func testTheOldCountOnlyCardIsDatedAsTheLastReading() async throws {
+        try await assertCountCard("count-only-old") { english in
+            let clock = TEWidgetTime.lastRead(self.wall.addingTimeInterval(-7_200), now: self.wall, chinese: !english)
+            return (english ? "Last reading" : "上次读数", (english ? "last " : "上次 ") + clock)
+        }
+    }
+
+    private func assertCountCard(_ name: String, _ lines: (Bool) -> (String, String)) async throws {
+        let scene = try XCTUnwrap(countCardScenes().first { $0.name == name })
+        let member = try scene.cardMember()
+        for (_, language) in Self.locales {
+            let (title, basis) = lines(language == .english)
+            try await withApp(scene, appearance: .day, size: .medium, language: language) { app in
+                let card = try XCTUnwrap(app.composition.dock.cardContent(for: member, at: self.wall))
+                XCTAssertEqual(card.rows.first { $0.id == "te.conclusion" }?.value, title)
+                XCTAssertEqual(card.rows.first { $0.id == "te.basis" }?.value, basis)
+                XCTAssertEqual(card.rows.first { $0.label == "MCP" }?.value, "3")
             }
         }
     }
@@ -428,6 +457,10 @@ struct WidgetTableRow: Decodable {
                                     if scene.name == "count-only" {
                                         let title = card.rows.first { $0.id == "te.conclusion" }?.value
                                         XCTAssertEqual(title, language == .english ? "No quota reading" : "还没有额度读数")
+                                    } else if scene.name == "count-only-old" {
+                                        let title = card.rows.first { $0.id == "te.conclusion" }?.value
+                                        XCTAssertEqual(title, language == .english ? "Last reading" : "上次读数")
+                                        XCTAssertEqual(count.value, "3")
                                     } else {
                                         let english = language == .english
                                         let readAt = self.wall.addingTimeInterval(-900)
@@ -604,6 +637,7 @@ struct WidgetTableRow: Decodable {
     private func countCardScenes() -> [WidgetScene] {
         let cards: [(String, Rows)] = [
             ("count-only", .engine("count-only")),
+            ("count-only-old", .engine("count-only-old")),
             ("count-only-failed", .engine("count-only-failed")),
             ("count-tightest", .engine("mcp")),
             ("count-used-up", .engine("count-used-up")),

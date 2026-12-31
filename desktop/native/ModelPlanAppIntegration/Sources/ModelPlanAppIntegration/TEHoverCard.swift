@@ -223,7 +223,11 @@ extension StaticDockPreviewHost {
             }
         } else {
             conclusion = english ? "No quota reading" : "还没有额度读数"
-            reason = row.reason
+            // A call count alone is dated: "Reading available" would deny the line above it (#3278).
+            reason = shown.windows.contains { $0.mcpRemaining != nil }
+                ? observed.flatMap { Self.teReadingAge(observedAt: $0, now: now, english: english) }
+                    ?? WidgetCardText.updated(.unknown).value(preferences.language)
+                : row.reason
         }
         var details = [String: String]()
         if !loading {

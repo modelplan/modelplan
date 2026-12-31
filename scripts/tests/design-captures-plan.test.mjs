@@ -420,7 +420,7 @@ test("the count card scenario names its own test, and every picture that test wr
   const [type, method] = s.filter.split("/");
   assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);
   const cards = [...harness.matchAll(/^ {12}\("([a-z-]+)", \.engine\(/gm)].map((m) => m[1]);
-  assert.deepEqual(cards, ["count-only", "count-only-failed", "count-tightest", "count-used-up"]);
+  assert.deepEqual(cards, ["count-only", "count-only-old", "count-only-failed", "count-tightest", "count-used-up"]);
   assert.deepEqual([...s.outputs].sort(), cards.flatMap((card) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `card-states-${card}-${finish}-${locale}.png`))).sort());
 });

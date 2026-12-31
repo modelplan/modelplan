@@ -77,9 +77,10 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
   const last = Number.isFinite(selected.observed) ? `<small>${html(words.lastOk + readAt(c, selected.observed, now))}</small>` : '';
   const quiet = keptAfterFailure(selected) && !asks;
   const note = kept && !quiet ? words.greyedUntilRead : '';
-  // A kept MCP count says nothing about the plan. Keep the engine's notice beside the recovery instructions.
+  // A kept MCP count says nothing about the plan. Keep the engine's notice beside the recovery instructions; a quiet
+  // kept failure asks nothing and gets no additional line.
   const notice = selected.display.availabilityNotice;
-  const showNotice = notice && !selected.display.balance && onlyMcpCount(selected);
+  const showNotice = !quiet && notice && !selected.display.balance && onlyMcpCount(selected);
   // D943 specifies the explanation for expired numbers even when the engine supplies a provider step.
   const expired = !kept && signIn;
   const hint = expired ? words.expiredUntilSignIn : stepHint;
