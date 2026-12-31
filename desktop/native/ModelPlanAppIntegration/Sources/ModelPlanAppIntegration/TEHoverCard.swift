@@ -125,7 +125,9 @@ extension StaticDockPreviewHost {
             } else {
                 kept = headline?.kept == true ? headline?.text : nil
             }
-            let lastOK = observed.flatMap { $0 <= now ? TEWidgetTime.lastRead($0, now: now, chinese: !english) : nil }
+            // #3820: a failed read with no quota keeps no observation; its date comes from the failure.
+            let lastOK = (observed ?? row.cardFailure?.lastSuccessfulReadAt)
+                .flatMap { $0 <= now ? TEWidgetTime.lastRead($0, now: now, chinese: !english) : nil }
             lastOKText = lastOK.map { (english ? "last ok " : "上次成功 ") + $0 }
             if let cause {
                 (conclusion, reason, step) = teFailureLines(row, cause: cause, kept: kept, lastOK: lastOKText,
