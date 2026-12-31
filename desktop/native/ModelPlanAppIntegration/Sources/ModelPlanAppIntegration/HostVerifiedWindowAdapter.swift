@@ -2,6 +2,7 @@
 import Foundation
 import ModelPlanDock
 import ModelPlanSettings
+import ModelPlanWire
 
 /// A value-only copy of a proof from one accepted Provider projection.
 struct HostVerifiedWindowFact: Equatable, Sendable {
@@ -153,8 +154,8 @@ enum HostVerifiedWindowError: Error, Equatable {
                 !$0.isUnstable && ($0.source == .fresh || $0.source == .stale)
             } ?? false
             let unproved = input.dataState == .unavailable && subscriptions[input.id]?.source == .fresh
-            let reason = unproved ? (language == "en" ? "Reading unavailable" : "读数不可用") : row.reason
-            let nextStep = unproved ? (language == "en" ? "Check Settings" : "请检查设置") : row.nextStep
+            let reason = unproved ? "" : row.reason
+            let nextStep = unproved ? "" : row.nextStep
             rows[input.id] = .init(input: input, reason: reason, nextStep: nextStep,
                 originalObservedAt: admitted ? row.originalObservedAt : nil,
                 plan: admitted ? row.plan : "", sourceName: admitted ? row.sourceName : "",
@@ -172,8 +173,32 @@ enum HostVerifiedWindowError: Error, Equatable {
                 // A forecast is about a current reading only.
                 runOutTimes: row.runOutTimes.filter { provenIDs.contains($0.key) },
                 fullWindowIDs: row.fullWindowIDs.intersection(provenIDs))
-            rows[input.id]?.actionLabel = row.actionLabel
-            rows[input.id]?.failureCause = row.failureCause
+            // A finished line is indivisible. Reject the whole card if any value in it has
+            // lost its proof. Matching the member alone would allow a previous account's text.
+            let unstable = subscriptions[input.id].map { $0.isUnstable && ($0.source == .fresh || $0.source == .stale) } ?? false
+            if let card = row.surfaceCard, !unproved || unstable,
+               (admitted || card.windows.isEmpty && card.balance.en.isEmpty && card.balance.zh.isEmpty &&
+                card.hoverReserve == nil && card.reserve == nil && card.today.en.isEmpty && card.today.zh.isEmpty &&
+                card.sevenDays.en.isEmpty && card.sevenDays.zh.isEmpty),
+               card.windows.allSatisfy({ window in
+                   guard let id = window.windowId, window.hover != nil, shownIDs.contains(id),
+                         let value = input.windows.first(where: { $0.id == id })?.remainingPercent else { return false }
+                   return window.remainingFraction == value / 100
+               }), card.mainWindowId.map({ main in card.windows.contains { $0.windowId == main } }) ?? true {
+                rows[input.id]?.surfaceCard = card
+                rows[input.id]?.actionLabel = row.actionLabel
+                rows[input.id]?.admittedMenuLine = language == "en" ? card.menuLine.en : card.menuLine.zh
+                if let main = card.mainWindowId, shownIDs.contains(main) {
+                    rows[input.id]?.heldMenuLine = language == "en" ? card.heldMenuLine.en : card.heldMenuLine.zh
+                }
+                // The preview may change a number, but cannot introduce a window that this
+                // same subscription's live answer did not prove.
+                if admitted, let preview = row.previewCard,
+                   preview.windows.allSatisfy({ $0.hover != nil && $0.windowId.map(shownIDs.contains) == true }),
+                   preview.mainWindowId.map({ main in preview.windows.contains { $0.windowId == main } }) ?? true {
+                    rows[input.id]?.previewCard = preview
+                }
+            }
             rows[input.id]?.expiryTimes = row.expiryTimes.filter { shownIDs.contains($0.key) && $0.value > now }
             // b8-owner-65: an announced official reset is public, like the reset notice above: kept without quota proof.
             rows[input.id]?.officialResets = row.officialResets
@@ -205,15 +230,8 @@ enum HostVerifiedWindowError: Error, Equatable {
             guard let state = states[original.id] else { return nil }
             var signal = original; signal.dataState = provenMembers.contains(original.id) ? state : .unavailable; return signal
         }
-        // Rebuild menu text from the same proof-checked values, never the raw
-        // preformatted Provider lines that bypass this projection.
-        let lines = inputs.map { input -> String in
-            let reading = try? DockInstrumentProjection.evaluate(input, now: now)
-            let step = subscriptions[input.id]?.cause == nil ? nil : rows[input.id]?.nextStep
-            return [reading?.alias ?? reading?.name ?? input.name, reading?.readout ?? "--", rows[input.id]?.reason, step]
-                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-        }
-        return .init(snapshot: snapshot, menuStatusLines: lines.isEmpty ? content.emptyText.map { [$0] } : lines,
+        let lines = inputs.compactMap { rows[$0.id]?.admittedMenuLine }
+        return .init(snapshot: snapshot, menuStatusLines: lines.isEmpty ? (content.emptyText.map { [$0] } ?? []) : lines,
                      emptyText: content.emptyText, signals: signals, recomputeDeadline: content.recomputeDeadline)
     }
     /// `content`, `deadline` and `proofs` must be mapped synchronously from the

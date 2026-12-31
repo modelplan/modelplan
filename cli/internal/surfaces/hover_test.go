@@ -1,0 +1,508 @@
+// SPDX-License-Identifier: MIT
+package surfaces
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/providerdesc"
+	"github.com/modelplan/modelplan/cli/internal/rows"
+)
+
+// The existing headless card tests use synthetic subscriptions with their
+// own IDs. They need the same finished cards as the app, even when their
+// test engine only delivers a rows snapshot.
+func hoverCards() map[string]*wire.SurfaceCard {
+	cards := nativeCards()
+	add := func(name string, s sub) {
+		if s.tool == "" {
+			s.tool = "codex"
+		}
+		s.plan = "pro"
+		p := project(s)
+		p.Rows[0].Accounts[0].Plan.Name = &rows.Name{EN: "Pro", ZH: "Pro"}
+		if s.reserve != 0 {
+			p.Rows[0].Name = rows.Name{EN: "Tight", ZH: "Tight"}
+		}
+		cards[name] = provedAt(p, now).Widget.Rows[0].Card
+	}
+	pair := func(name string, short, long rows.WindowInput) {
+		add(name, sub{windows: []rows.WindowInput{short, long}, reserve: 1, lapses: in(30 * hour)})
+	}
+	session, weekly := five(9, 2*hour), week(42, 58*hour)
+	early := runsOut(session, 40*time.Minute)
+	pair("tight", early, weekly)
+	pair("overage", full(five(0, hour)), week(100, 58*hour))
+	previewHour := project(sub{tool: "codex", windows: []rows.WindowInput{early, weekly}})
+	cards["previewHour"] = provedAt(previewHour, now, func(q *Input) { q.Params.At = in(hour) }).Widget.Rows[0].Card
+	pair("current", session, weekly)
+	across := project(sub{tool: "codex", windows: []rows.WindowInput{five(5, 2*hour), week(20, 58*hour)}})
+	cards["acrossReset"] = provedAt(across, now).Widget.Rows[0].Card
+	cards["afterReset"] = provedAt(across, now, func(q *Input) { q.Params.At = in(3 * hour) }).Widget.Rows[0].Card
+	clock := project(sub{tool: "codex", windows: []rows.WindowInput{week(34, hour)}, age: 20 * time.Minute, failed: "network"})
+	clock.Rows[0].Accounts[0].Windows[0].Source = ptr(rows.WindowSourceRuntime)
+	clock.Rows[0].Accounts[0].Windows[0].ObservedAt = in(-70 * time.Minute)
+	cards["keptWindowClock"] = provedAt(clock, now).Widget.Rows[0].Card
+	pair("spent", early, week(0, 58*hour))
+	pair("spentUnknown", early, noReset(week(0, 58*hour)))
+	pair("paidSpent", full(five(0, hour)), week(0, 58*hour))
+	pair("paidSpentUnknown", full(five(0, hour)), noReset(week(0, 58*hour)))
+	weeklyEarly := runsOut(week(8, 58*hour), 20*time.Minute)
+	pair("paidEarly", full(five(0, hour)), weeklyEarly)
+	pair("bothEarly", early, weeklyEarly)
+	preview := project(sub{tool: "codex", windows: []rows.WindowInput{early, weeklyEarly}})
+	cards["preview"] = provedAt(preview, now, func(q *Input) { q.Params.At = in(10 * time.Minute) }).Widget.Rows[0].Card
+	pair("daysEarly", session, runsOut(week(8, 74*hour), 2*hour))
+	pair("lasts", judged(session), judged(weekly))
+	pair("oneLasts", judged(session), weekly)
+	pair("shortSpent", five(0, 2*hour), noReset(weekly))
+	pair("bothSpent", five(0, 2*hour), week(0, 58*hour))
+	pair("bothSpentUnknown", five(0, 2*hour), noReset(week(0, 58*hour)))
+	add("old-at-zero", sub{age: 30 * time.Minute, windows: []rows.WindowInput{week(0, 100*hour)}})
+	add("keptRecent", sub{age: 30 * time.Minute, windows: []rows.WindowInput{week(63, 125*hour)}})
+	add("keptOld", sub{age: 3 * hour, windows: []rows.WindowInput{week(63, 125*hour)}})
+	add("expired", sub{age: 6 * hour, windows: []rows.WindowInput{five(30, -hour)}})
+	add("noReset", sub{age: 2 * hour, windows: []rows.WindowInput{noReset(five(30, hour))}})
+	add("expiredReserve", sub{windows: []rows.WindowInput{early, weekly}, reserve: 1, lapses: in(-hour)})
+	add("reset-on-account", sub{windows: []rows.WindowInput{week(80, 100*hour)}})
+	add("tableWeekly", sub{windows: []rows.WindowInput{judged(week(34, 102*hour))}})
+	long := project(sub{tool: "claude", windows: []rows.WindowInput{runsOut(week(30, 96*hour), 12*hour), five(62, 3*hour)}})
+	long.Rows[0].Name = rows.Name{EN: "Claude Code of the research group", ZH: "研究小组的 Claude Code 工具"}
+	long.Rows[0].Accounts[0].Plan.Name = &rows.Name{EN: "Enterprise Business Unlimited", ZH: "企业无限订阅计划"}
+	cards["long-names"] = provedAt(long, now).Widget.Rows[0].Card
+	pLasts := project(sub{tool: "codex", running: true, windows: []rows.WindowInput{judged(week(64, 99*hour)), judged(five(82, 2*hour))}})
+	pLasts.Rows[0].Accounts[0].Plan.Name = &rows.Name{EN: "Pro 100", ZH: "Pro 100"}
+	cards["lastsCapture"] = provedAt(pLasts, now).Widget.Rows[0].Card
+	add("tableMonthly", sub{windows: []rows.WindowInput{judged(month(60, 12*day))}})
+	add("tableSeveral", sub{windows: []rows.WindowInput{five(0, 2*hour), week(40, 102*hour), month(50, 289*hour)}})
+	for name, age := range map[string]time.Duration{"tableWallet": time.Minute, "walletTen": 10 * time.Minute, "walletOld": 25 * time.Minute, "walletFailed": 80 * time.Minute} {
+		s := sub{tool: "deepseek", age: age, balance: ptr(12.50), keepUntil: in(day)}
+		if name == "walletFailed" {
+			s.failed = "network"
+		}
+		add(name, s)
+	}
+	add("old-two-plans", sub{age: 25 * time.Minute, windows: []rows.WindowInput{week(34, 100*hour)}})
+	// The reset capture labels the two synthetic windows "week" and "five".
+	// Use those identifiers before projecting the cards.
+	for name, windows := range map[string][]rows.WindowInput{
+		"arrivalWeek": {week(80, 3*day)},
+		"arrivalBoth": {week(80, 3*day), five(80, 5*hour-time.Minute)},
+		"arrivalFive": {five(80, 5*hour-time.Minute)},
+	} {
+		p := project(plan("codex", windows...))
+		renameWindows(&p.Rows[0].Accounts[0], map[rows.Role]string{rows.RoleSession: "five", rows.RoleWeekly: "week"})
+		cards[name] = provedAt(p, now, func(q *Input) { q.Zone = time.FixedZone("noon", 9*3600+1800) }).Widget.Rows[0].Card
+		if name == "arrivalWeek" {
+			// An extra pool carries a reading but cannot stand in for the plan.
+			p.Rows[0].Accounts[0].Windows[0].LimitKey = "week"
+			b := &builder{in: Input{Now: now, Zone: time.UTC, Params: params(), Projection: p}}
+			m := b.members()[0]
+			m.window, m.Headline = nil, nil
+			cards["arrivalExtra"] = b.card(m)
+		}
+	}
+	for _, w := range []rows.WindowInput{week(0, 80*time.Minute), five(0, 80*time.Minute)} {
+		if w.Kind == "weekly" {
+			w.ResetsAt = in(58 * hour)
+		}
+		add(w.Kind+"Spent", sub{windows: []rows.WindowInput{w}})
+		add(w.Kind+"Unknown", sub{windows: []rows.WindowInput{noReset(w)}})
+		w.RemainingPercent, w.ResetsAt = ptr(8.0), in(2*hour)
+		out := 80 * time.Minute
+		if w.Kind == "weekly" {
+			w.ResetsAt, out = in(3*day), day
+		}
+		add(w.Kind+"Early", sub{windows: []rows.WindowInput{runsOut(w, out)}})
+	}
+	for _, scene := range scenes() {
+		switch scene.Name {
+		case "waiting":
+			b := &builder{in: Input{Projection: scene.Projection, Now: now, Params: params(), Zone: time.UTC}}
+			cards[scene.Name] = b.card(b.members()[0])
+		case "spent_today":
+			for _, row := range scene.Surfaces.Widget.Rows {
+				if row.MemberID == "0000000000000001" {
+					cards[scene.Name] = row.Card
+				}
+			}
+		}
+	}
+	wallet := project(sub{tool: "deepseek", age: 80 * time.Minute, failed: "network", balance: ptr(18.46), keepUntil: in(day)})
+	// The calendar and capture tests use the priced part of their own daily buckets.
+	paid := project(sub{tool: "deepseek", key: true}, sub{tool: "deepseek", balance: ptr(18.46)})
+	ref := *paid.Rows[0].Accounts[0].SubscriptionRef
+	for name, week := range map[string]float64{"spent_capture": 1200, "spent_partial": 3.4} {
+		cards[name] = provedAt(paid, now, func(q *Input) {
+			q.SpentToday = map[string]float64{ref: 3.4}
+			q.SpentSevenDays = map[string]float64{ref: week}
+		}).Widget.Rows[0].Card
+	}
+	cards["spent_none"] = provedAt(paid, now).Widget.Rows[0].Card
+	cards["kept-balance"] = provedAt(wallet, now, func(q *Input) { q.Zone = time.FixedZone("wallet capture", 7*60) }).Widget.Rows[0].Card
+	add("models", sub{tool: "antigravity", windows: []rows.WindowInput{model("Flash", 80), judged(model("Pro", 20))}})
+	add("modelsOld", sub{tool: "antigravity", age: 30 * time.Minute, windows: []rows.WindowInput{model("Flash", 80), model("Pro", 20)}})
+	empty := &builder{in: Input{Now: now, Zone: time.UTC, Params: params()}}
+	cards["modelsNone"] = empty.card(member{name: same("Models")})
+	// The menu-withdrawal fixture gives its card a distinctive sentence
+	// so retained menu items can be checked after the clear.
+	cards["privateMenu"] = empty.card(member{name: text("引擎行", "Engine-only row"),
+		row: rows.Row{Reason: rows.Reason{Text: text("引擎原因", "Engine-only reason")}}})
+	cards["expiredMenu"] = empty.card(member{name: same("Codex"),
+		row: rows.Row{Reason: rows.Reason{Text: text("引擎到期原因", "Engine expiry reason")}}})
+	first := project(sub{tool: "codex", windows: []rows.WindowInput{week(60, 3*day)}})
+	first.Rows[0].State, first.Rows[0].Reason = rows.StatePending, rows.Reason{Code: rows.CodeNotReadYet, Text: text("还没读过", "Waiting for the first reading")}
+	unread := &first.Rows[0].Accounts[0]
+	unread.ValueState, unread.ObservedAt, unread.Windows, unread.QuotaDisplay = rows.ValueStateNone, nil, nil, []rows.QuotaDisplay{{State: rows.QuotaStateNone}}
+	cards["loading"] = provedAt(first, now, func(q *Input) { q.Params.Seen = &[]string{*unread.SubscriptionRef} }).Widget.Rows[0].Card
+	// The window has passed its reset and a banked reset its end; the credit balance stays, marked as old.
+	lapsed := project(sub{tool: "codex", age: 6 * hour, windows: []rows.WindowInput{five(42.5, -hour)}, credits: credits(12.5, "credits", "")})
+	lapsed.Rows[0].State, lapsed.Rows[0].Accounts[0].ValueState = rows.StateStale, rows.ValueStateRetained
+	lapsed.Rows[0].Accounts[0].ResetCards = &rows.ResetCards{State: rows.ResetCardComplete, Count: ptr(1), EarliestExpiresAt: in(-hour)}
+	cards["keptCredits"] = provedAt(lapsed, now).Widget.Rows[0].Card
+	for name, s := range map[string]sub{
+		"unknown":          {windows: []rows.WindowInput{early, weekly}},
+		"paidEarlyUnknown": {windows: []rows.WindowInput{full(five(0, hour)), weeklyEarly}},
+		"bothEarlyUnknown": {windows: []rows.WindowInput{early, weeklyEarly}},
+	} {
+		s.tool = "codex"
+		p := project(s)
+		b := &builder{in: Input{Projection: p, Now: now, Params: params(), Zone: time.UTC}}
+		m := b.members()[0]
+		for i := range m.account.Windows {
+			w := &m.account.Windows[i]
+			if name == "unknown" && w.Role == rows.RoleSession || name != "unknown" && w.Role == rows.RoleWeekly {
+				w.ResetsAt = nil
+			}
+		}
+		cards[name] = b.card(m)
+		if name == "bothEarlyUnknown" {
+			b.in.Now = *in(10 * time.Minute)
+			cards["previewUnknown"] = b.card(b.previewed(m, now))
+		}
+	}
+	flash, pro := model("Flash", 80), model("Pro", 0)
+	flash.ResetsAt, pro.ResetsAt = in(58*hour), in(58*hour)
+	p := project(sub{tool: "antigravity", windows: []rows.WindowInput{flash, pro}})
+	cards["modelsSpent"] = provedAt(p, now).Widget.Rows[0].Card
+	for name, delay := range map[string]time.Duration{"modelsBefore": 57 * hour, "modelsAfter": 59 * hour} {
+		cards[name] = provedAt(p, now, func(q *Input) { q.Params.At = in(delay) }).Widget.Rows[0].Card
+	}
+	// A full set of failure cards accompanies the shared bilingual cause list.
+	// These synthetic rows have one weekly reading, just like CauseWordsTests.
+	for _, provider := range providerdesc.All().Providers {
+		for _, code := range rows.ReaderFailures() {
+			outcome, ok := rows.MapSignal(rows.SignalError, code)
+			if !ok || outcome.Code == rows.CodePolicyPending {
+				continue
+			}
+			p := placeProjection(provider.ID, placeInput{code: code, consent: rows.ConsentAllowed, before: true, kept: hour})
+			row := p.Rows[0]
+			last := row.Accounts[0].LastFailure
+			if last == nil || last.Text == nil {
+				continue
+			}
+			key := "cause:" + string(last.Code) + ":" + last.Text.EN
+			if cards[key] != nil {
+				continue
+			}
+			// The native cause fixture observes the week at 23:00 UTC on the previous day.
+			b := &builder{in: Input{Now: time.Date(2026, 11, 16, 1, 0, 0, 0, time.UTC), Zone: time.UTC, Params: params()}}
+			m := b.membersForCause(row)
+			cards[key] = b.card(m)
+			m.left, m.window, m.Windows, m.account.Windows = nil, nil, nil, nil
+			m.account.ObservedAt = nil
+			cards["bare:"+key] = b.card(m)
+			if last.Code == rows.CodeKeychainDenied && provider.ID == "claude" {
+				m := b.membersForCause(row)
+				m.row.State, m.row.Reason.Text = rows.StateNeedsKeychain, *last.Text
+				m.row.Reason.Code = rows.CodeKeychainDenied
+				m.row.NextStep = &rows.NextStep{Text: *last.NextStep}
+				cards["claudeKeychain"] = b.card(m)
+				m.row.Reason.Code = rows.CodeKeychainUnset
+				cards["keychainAfterTimeout"] = b.card(m)
+			}
+		}
+	}
+	for key, card := range cards {
+		if card == nil {
+			panic("missing test projection: " + key)
+		}
+	}
+	return cards
+}
+
+// The hover headline uses the same rounded gap as the engine's quota headline.
+func TestHoverEarlyGapAndReadingAgeWords(t *testing.T) {
+	for _, tc := range []struct {
+		gap    time.Duration
+		en, zh string
+	}{
+		{20 * time.Minute, "20 min", "20 分钟"},
+		{5 * hour, "5 h", "5 小时"},
+		{day, "1 day", "1 天"},
+		{3 * day, "3 days", "3 天"},
+	} {
+		card := at(project(plan("codex", runsOut(week(34, 4*day), 4*day-tc.gap))), now).Widget.Rows[0].Card
+		want := text("! 周额度预计早用完约 "+tc.zh, "! Weekly out ~"+tc.en+" early")
+		if card.Conclusion != want {
+			t.Errorf("%s: got %+v, want %+v", tc.gap, card.Conclusion, want)
+		}
+	}
+	reset := at(project(plan("codex", runsOut(week(34, day), day))), now).Widget.Rows[0].Card
+	if strings.HasPrefix(reset.Conclusion.EN, "! ") {
+		t.Errorf("a run-out at reset is not early: %+v", reset.Conclusion)
+	}
+	old := at(project(sub{tool: "codex", age: 25 * time.Minute, windows: []rows.WindowInput{week(34, day)}}), now).Widget.Rows[0].Card
+	if old.Basis != text("25 分钟前读到", "read 25 min ago") {
+		t.Errorf("reading age: %+v", old.Basis)
+	}
+}
+
+func TestHoverKeepsDuplicateNamesAndTheAccountsOwnReadingTime(t *testing.T) {
+	p := project(
+		sub{tool: "codex", age: 37 * time.Minute, windows: []rows.WindowInput{week(75, day)}},
+		sub{tool: "codex", age: 23 * time.Minute, windows: []rows.WindowInput{week(55, day)}},
+	)
+	row := &p.Rows[0]
+	row.Name = rows.Name{ZH: "工具", EN: "Tool"}
+	row.Accounts[0].Windows[0].Source = ptr(rows.WindowSourceRuntime)
+	row.Accounts[0].Windows[0].ObservedAt = in(-11 * time.Minute)
+	row.Accounts[1].Windows[0].Source = nil
+	row.Accounts[1].Windows[0].ObservedAt = in(-37 * time.Minute)
+	s := provedAt(p, now, func(q *Input) {
+		q.Params.Aliases = []wire.SurfaceAlias{{MemberID: *row.Accounts[1].SubscriptionRef, Alias: " Work "}}
+	})
+	first, second := s.Widget.Rows[0].Card, s.Widget.Rows[1].Card
+	if first.Name != text("工具", "Tool") || second.Name != text("工具 · Work", "Tool · Work") ||
+		first.Basis != text("11 分钟前读到", "read 11 min ago") || second.Basis != text("23 分钟前读到", "read 23 min ago") {
+		t.Fatalf("first %+v, second %+v", first, second)
+	}
+}
+
+func TestUnverifiedMembersHaveCardsWithoutFigures(t *testing.T) {
+	p := project(
+		sub{tool: "codex", windows: []rows.WindowInput{week(70, day)}},
+		sub{tool: "codex", windows: []rows.WindowInput{week(20, day)}, credits: credits(15, "credits", "")},
+		sub{tool: "codex", windows: []rows.WindowInput{week(30, day)}, reserve: 1},
+		sub{tool: "codex", windows: []rows.WindowInput{week(40, day)}},
+	)
+	a := p.Rows[0].Accounts
+	a[1].SubscriptionRef, a[2].SubscriptionRef, a[3].SubscriptionRef = nil, nil, nil
+	a[3].Route = rows.RouteRuntimeRPC
+	s := provedAt(p, now)
+	for i, tile := range s.Widget.Rows {
+		c := tile.Card
+		if i == 0 || i == 3 {
+			if c == nil || len(c.Windows) != 1 {
+				t.Fatalf("member %d lost its own reading: %+v", i, c)
+			}
+			continue
+		}
+		if c == nil || len(c.Windows) != 0 || c.MainWindowID != "" || c.HoverReserve != nil || c.Reserve != nil ||
+			c.Balance != (rows.Text{}) || c.LastOK != (rows.Text{}) || c.Basis != (rows.Text{}) ||
+			c.Conclusion != text("还没有额度读数", "No quota reading") || strings.Contains(c.MenuLine.EN, "%") {
+			t.Fatalf("member %d: %+v", i, c)
+		}
+	}
+}
+
+func TestTwoAccountsOfOneToolKeepTheirOwnReasonInBothLanguages(t *testing.T) {
+	p := project(
+		sub{tool: "codex", age: 2 * hour, windows: []rows.WindowInput{week(34, day)}, failed: "network"},
+		sub{tool: "codex", age: 2 * hour, windows: []rows.WindowInput{week(84, day)}, failed: "login_expired"},
+	)
+	if len(p.Rows) != 1 || len(p.Rows[0].Accounts) != 2 {
+		t.Fatal("expected one provider with two accounts")
+	}
+	s := at(p, now, func(q *Input) {
+		q.Params.Basis = wire.SurfaceBasisUsed
+		q.Params.Order = []string{*p.Rows[0].Accounts[1].SubscriptionRef, *p.Rows[0].Accounts[0].SubscriptionRef}
+	})
+	for i, tile := range s.Widget.Rows {
+		account := p.Rows[0].Accounts[1-i]
+		want := *account.LastFailure.Text
+		other := *p.Rows[0].Accounts[i].LastFailure.Text
+		glance := s.Glance.Rows[i]
+		c := tile.Card
+		if tile.MemberID != *account.SubscriptionRef || glance.MemberID != tile.MemberID ||
+			tile.Reason == nil || *tile.Reason != want || glance.Reason == nil || *glance.Reason != want ||
+			c == nil || c.Reason != want || c.Cause != want || !strings.Contains(c.MenuLine.EN, want.EN) ||
+			!strings.Contains(c.MenuLine.ZH, want.ZH) || strings.Contains(c.MenuLine.EN, other.EN) || strings.Contains(c.MenuLine.ZH, other.ZH) {
+			t.Fatalf("%s: Deck %+v, widget %+v, Glance %+v", tile.MemberID, want, tile, glance)
+		}
+	}
+}
+
+func (b *builder) membersForCause(row rows.Row) member {
+	w := week(34, day)
+	w.ResetsAt = ptr(b.in.Now.Add(day))
+	p := projectAt(b.in.Now, sub{tool: "codex", windows: []rows.WindowInput{w}, age: 2 * hour, failed: "network"})
+	b.in.Projection = p
+	m := b.members()[0]
+	m.account.LastFailure = row.Accounts[0].LastFailure
+	m.row, m.State = row, rows.QuotaStateFailed
+	m.name = text(row.Name.ZH, row.Name.EN)
+	return m
+}
+
+func TestOverflowCardsKeepTheirOwnMenuAndWindow(t *testing.T) {
+	var members []sub
+	for i := 1; i <= 12; i++ {
+		members = append(members, sub{tool: "codex", ref: fmt.Sprintf("%016x", i), windows: []rows.WindowInput{week(float64(i), day)}})
+	}
+	p := project(members...)
+	widget := at(p, now).Widget
+	if len(widget.Rows) != MaxSlots || widget.Rows[MaxSlots-1].Kind != wire.SurfaceRowRest || len(widget.RestRows) != 5 {
+		t.Fatalf("visible %d, behind +N %d", len(widget.Rows), len(widget.RestRows))
+	}
+	for i, row := range widget.RestRows {
+		n := i + MaxSlots
+		if row.MemberID != members[n-1].ref || row.Card == nil || !strings.Contains(row.Card.MenuLine.EN, fmt.Sprintf("%d%%", n)) ||
+			len(row.Card.Windows) != 1 || *row.Card.Windows[0].RemainingFraction != float64(n)/100 {
+			t.Fatalf("row %d: %+v", n, row)
+		}
+	}
+}
+
+func TestHoverAndMenuUseTheSameSubscriptionAsTheTileGlanceAndDeck(t *testing.T) {
+	// The Deck reads the row and the account's verdict. The two compact
+	// faces may draw a number instead of the sentence, but the reason and
+	// the two languages must still belong to that same account.
+	for _, tc := range []struct {
+		name  string
+		sub   sub
+		state rows.QuotaState
+		tile  wire.SurfaceTile
+	}{
+		{"current", plan("codex", week(34, day)), rows.QuotaStateNormal, wire.SurfaceTileNormal},
+		{"early", plan("codex", runsOut(week(34, day), hour)), rows.QuotaStateRunsOut, wire.SurfaceTileNormal},
+		{"spent", plan("codex", week(0, day)), rows.QuotaStateUsedUp, wire.SurfaceTileUsedUp},
+		{"overage", plan("codex", full(week(0, day))), rows.QuotaStateNormal, wire.SurfaceTilePaidUse},
+		{"stale", sub{tool: "codex", windows: []rows.WindowInput{week(34, day)}, age: 2 * hour}, rows.QuotaStateStale, wire.SurfaceTileKept},
+		{"kept", sub{tool: "codex", windows: []rows.WindowInput{week(34, day)}, age: 2 * hour, failed: "network"}, rows.QuotaStateStale, wire.SurfaceTileKept},
+		{"action", sub{tool: "codex", windows: []rows.WindowInput{week(34, day)}, age: 2 * hour, failed: "login_expired"}, rows.QuotaStateFailed, wire.SurfaceTileKept},
+		{"unreadable", sub{tool: "codex", before: true, failed: "login_expired"}, rows.QuotaStateFailed, wire.SurfaceTileUnreadable},
+		{"unreadable permission", sub{tool: "codex", before: true, failed: "file_unreadable"}, rows.QuotaStateFailed, wire.SurfaceTileUnreadable},
+		{"keychain", sub{tool: "claude", before: true, failed: "keychain_denied"}, rows.QuotaStateFailed, wire.SurfaceTileUnreadable},
+		{"no reset", plan("codex", noReset(week(0, day))), rows.QuotaStateUsedUp, wire.SurfaceTileUsedUp},
+		{"daily", plan("codex", window("daily", day, 60, hour)), rows.QuotaStateNormal, wire.SurfaceTileNormal},
+		{"monthly", plan("cursor", month(30, 3*day)), rows.QuotaStateNormal, wire.SurfaceTileNormal},
+		{"weekly and session", codexOut, rows.QuotaStateUsedUp, wire.SurfaceTileUsedUp},
+		{"model only", plan("antigravity", model("Flash", 80), model("Pro", 20)), rows.QuotaStateNormal, wire.SurfaceTileNothing},
+		{"model spent", plan("antigravity", model("Flash", 80), model("Pro", 0)), rows.QuotaStateNormal, wire.SurfaceTileNothing},
+		{"MCP only", plan("zai", mcp(0, 3*day)), rows.QuotaStateNormal, wire.SurfaceTileNothing},
+		{"MCP count remaining", plan("zai", mcp(40, 3*day)), rows.QuotaStateNormal, wire.SurfaceTileNothing},
+		{"MCP failed", sub{tool: "zai", windows: []rows.WindowInput{mcp(40, 3*day)}, failed: "login_expired"}, rows.QuotaStateFailed, wire.SurfaceTileUnreadable},
+		{"MCP expired", sub{tool: "zai", windows: []rows.WindowInput{mcp(40, 3*day)}, age: 2 * hour}, rows.QuotaStateStale, wire.SurfaceTileNothing},
+		{"spare reset only", sub{tool: "codex", reserve: 1, lapses: in(day)}, rows.QuotaStateNone, wire.SurfaceTileNothing},
+		{"credits only", sub{tool: "codex", credits: credits(20, "credits", "")}, rows.QuotaStateNormal, wire.SurfaceTileNothing},
+		{"MCP beside quota", plan("zai", mcp(0, 3*day), week(60, day)), rows.QuotaStateNormal, wire.SurfaceTileNormal},
+		{"wallet", wallet, rows.QuotaStateNormal, wire.SurfaceTileAmount},
+		{"empty wallet", sub{tool: "deepseek", balance: ptr(0.0)}, rows.QuotaStateUsedUp, wire.SurfaceTileAmount},
+		{"old wallet", sub{tool: "deepseek", age: 2 * hour, balance: ptr(18.46), keepUntil: in(day)}, rows.QuotaStateStale, wire.SurfaceTileKept},
+		{"kept wallet", sub{tool: "deepseek", age: 2 * hour, balance: ptr(18.46), keepUntil: in(day), failed: "network"}, rows.QuotaStateStale, wire.SurfaceTileKept},
+		{"expired window", sub{tool: "codex", age: 6 * hour, windows: []rows.WindowInput{five(30, -hour)}}, rows.QuotaStateNone, wire.SurfaceTileNothing},
+		{"expired wallet", sub{tool: "deepseek", age: 2 * hour, balance: ptr(18.46), keepUntil: in(-hour)}, rows.QuotaStateNone, wire.SurfaceTileNothing},
+		{"pay as you go", sub{tool: "deepseek", key: true}, rows.QuotaStateNone, wire.SurfaceTileNothing},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := project(tc.sub)
+			s := at(p, now)
+			row := p.Rows[0]
+			if tc.name == "pay as you go" {
+				// This existing scene has today's spend beside another
+				// account of the same provider that has a wallet.
+				scene := sceneNamed(t, "spent_today")
+				s = scene.Surfaces
+				row = scene.Projection.Rows[slices.IndexFunc(scene.Projection.Rows, func(r rows.Row) bool {
+					return r.ID == tc.sub.tool
+				})]
+			}
+			account := row.Accounts[0]
+			deck := account.QuotaDisplay[0]
+			find := func(form string, list []wire.SurfaceRow) wire.SurfaceRow {
+				i := slices.IndexFunc(list, func(r wire.SurfaceRow) bool { return r.MemberID == *account.SubscriptionRef })
+				if i < 0 {
+					t.Fatalf("%s: missing %s", form, *account.SubscriptionRef)
+				}
+				return list[i]
+			}
+			tile, glance := find("widget", s.Widget.Rows), find("Glance", s.Glance.Rows)
+			c := tile.Card
+			if deck.State != tc.state || tile.Tile != tc.tile || c == nil || tile.MemberID != glance.MemberID || tile.MemberID != *account.SubscriptionRef {
+				t.Fatalf("Deck %+v, widget %+v, Glance %+v", deck, tile, glance)
+			}
+			main := deck.LimitingWindowID
+			if tc.tile == wire.SurfaceTilePaidUse {
+				main = deck.Cells[1].WindowID
+			}
+			if deck.Headline != nil {
+				main = deck.Headline.WindowID
+			}
+			if c.MainWindowID != main || c.Conclusion.EN == "" || c.Conclusion.ZH == "" {
+				t.Fatalf("card %+v, Deck %+v", c, deck)
+			}
+			reason := row.Reason.Text
+			if tc.sub.failed != "" {
+				reason = *account.LastFailure.Text
+				if c.Cause != reason || tile.Speech.NextStep != c.NextStep || glance.Tooltip == nil ||
+					!strings.Contains(glance.Tooltip.EN, reason.EN) || !strings.Contains(glance.Tooltip.ZH, reason.ZH) ||
+					(c.Balance == (rows.Text{}) && (!strings.Contains(c.Conclusion.EN+c.Basis.EN, reason.EN) || !strings.Contains(c.Conclusion.ZH+c.Basis.ZH, reason.ZH))) {
+					t.Fatalf("failure %+v, card %+v, tooltip %+v", reason, c, glance.Tooltip)
+				}
+			}
+			if tile.Reason == nil || glance.Reason == nil || *tile.Reason != reason || *glance.Reason != reason || c.Reason != reason {
+				t.Fatalf("Deck %+v, widget %+v, Glance %+v, hover %+v", reason, tile.Reason, glance.Reason, c.Reason)
+			}
+			if !strings.Contains(c.MenuLine.EN, reason.EN) || !strings.Contains(c.MenuLine.ZH, reason.ZH) {
+				t.Fatalf("menu %+v, reason %+v", c.MenuLine, reason)
+			}
+		})
+	}
+	// A missing subscription has no menu or card. The first-run Glance can
+	// still explain the consent request, but it has no account to open.
+	for _, tc := range []struct {
+		name    string
+		deck    rows.QuotaState
+		tile    wire.SurfaceTile
+		glance  wire.SurfaceState
+		waiting bool
+	}{
+		{"waiting", rows.QuotaStateConsent, wire.SurfaceTileAdd, wire.SurfaceConsent, true},
+		{"loading", rows.QuotaStateNone, wire.SurfaceTileReading, wire.SurfaceLoading, false},
+		{"nothing_to_show", rows.QuotaStateNone, wire.SurfaceTileAdd, wire.SurfaceEmpty, false},
+		{"all_hidden", rows.QuotaStateNormal, wire.SurfaceTileAdd, wire.SurfaceEmpty, false},
+		{"empty", "", wire.SurfaceTileAdd, wire.SurfaceEmpty, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scene := sceneNamed(t, tc.name)
+			s := scene.Surfaces
+			if s.Glance.State != tc.glance || len(s.Widget.Rows) != 1 || s.Widget.Rows[0].Tile != tc.tile ||
+				s.Widget.Rows[0].Card != nil || len(s.Widget.RestRows) != 0 {
+				t.Fatalf("widget %+v, Glance %+v", s.Widget, s.Glance)
+			}
+			for _, row := range scene.Projection.Rows {
+				timeline := row.QuotaDisplay
+				if len(row.Accounts) != 0 {
+					timeline = row.Accounts[0].QuotaDisplay
+				}
+				if len(timeline) == 0 || timeline[0].State != tc.deck {
+					t.Fatalf("%s: Deck %+v", row.ID, timeline)
+				}
+				i := slices.IndexFunc(s.Glance.Rows, func(r wire.SurfaceRow) bool { return r.RowID == row.ID })
+				if tc.waiting {
+					if i < 0 || s.Glance.Rows[i].Reason == nil || *s.Glance.Rows[i].Reason != row.Reason.Text {
+						t.Fatalf("%s: Deck %+v, Glance %+v", row.ID, row.Reason, s.Glance.Rows)
+					}
+				} else if i >= 0 {
+					t.Fatalf("%s: unexpected Glance row", row.ID)
+				}
+			}
+		})
+	}
+}

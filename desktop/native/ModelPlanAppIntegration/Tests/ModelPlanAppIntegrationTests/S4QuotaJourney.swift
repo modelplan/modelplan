@@ -339,6 +339,7 @@ actor S4RowsClient: EngineClient {
             deliveries.append(id)
             titles.append(title)
         }
+        try teAnswerCards(entry.composition)
         await entry.prepare();await entry.composition.start()
         defer { entry.composition.dock.close() }
         guard case .available(let decoded)=entry.composition.rowEvents else { throw Failure(description:"normal entry must admit the explicit reset event fixture") }
@@ -589,12 +590,13 @@ actor S4RowsClient: EngineClient {
         try require(reading.inner?.windowID.hasSuffix("five") == true,"D399: inner must use the shortest general window")
         try require(input.windows.filter{["model","review","unknown"].contains($0.id)}.allSatisfy{!$0.isGeneral},"scoped, special and unknown limits must stay out of general windows")
         try require(input.windows.first(where:{$0.id.hasSuffix("month")})?.period == .month,"monthly role must survive")
+        try teAnswerAgain(entry.composition, ["native-roles"])
         guard let card=try entry.composition.dock.cardContent(for:input.id) else { throw Failure(description:"normal card missing") }
         try require(card.rows.first(where:{$0.id == "quota:five"})?.detail.hasPrefix("in ") == true,"card must carry the reported relative reset")
         try require(card.rows.contains{$0.id == "quota:extra" && $0.kind == .extraQuota && $0.value == "1%"},"extra quota belongs in the card only")
         let afterReset=Date(timeIntervalSince1970:4_102_444_800) // 2100-01-01
         let expired=try entry.composition.dock.cardContent(for:input.id,at:afterReset)
-        try require(expired?.rows.first(where:{$0.id == "quota:five"})?.detail == "","relative reset text must use presentation time, not cached projection time: no reset text once the reset has passed (WP-15, V1-FINAL §0)")
+        try require(expired == nil,"the card must be withdrawn when its window proofs expire, including the cached reset text")
         var old=SettingsPreferences();old.subscriptionSettings["codex"] = .init(alias:"Saved",percentagePin:.week)
         old.subscriptions = .init(order:["codex"],hiddenIDs:["codex"])
         let migrated=entry.composition.accountMembers.migratingRowPreferences(old)
@@ -665,6 +667,7 @@ actor S4RowsClient: EngineClient {
         // D40 / DOCK-3.5-01: the first of a shared name stays plain, the next is " · 2".
         try require(content.snapshot.inputs.map(\.name) == ["synthetic","synthetic · 2"],"each duplicate-account nozzle needs its tag")
         try require(content.snapshot.subscriptions.map(\.id) == ["0123456789abcdef","fedcba9876543210"],"Settings catalogue must use the same member keys")
+        try teAnswerAgain(entry.composition, ["native-members", "native-members:2"])
         guard let firstCard=try entry.composition.dock.cardContent(for:"0123456789abcdef"),
               let secondCard=try entry.composition.dock.cardContent(for:"fedcba9876543210") else { throw Failure(description:"normal Dock must expose the actual member card content") }
         try require(firstCard.plan == "synthetic","card must carry the reported plan name")
@@ -675,6 +678,7 @@ actor S4RowsClient: EngineClient {
         try require(secondCard.rows.contains{$0.kind == .reserve && reserveParts($0).contains("Credits 7")},"second card needs its own reported credits")
         try require(firstCard.name == "synthetic" && secondCard.name == "synthetic · 2","duplicate cards are told apart by number without an alias")
         try await store.update { $0.subscriptionSettings["fedcba9876543210"] = SubscriptionSetting(alias:"Work") };await entry.prepare()
+        try teAnswerAgain(entry.composition, ["native-members-aliased", "native-members-aliased:2"])
         try require(try entry.composition.dock.cardContent(for:"fedcba9876543210")?.name == "synthetic · Work","a duplicate with an alias shows the alias instead of the number")
         try require(try entry.composition.dock.cardContent(for:"0123456789abcdef")?.name == "synthetic","the alias belongs to its own subscription only")
         try require(!secondCard.rows.contains{$0.kind == .reserve && reserveParts($0).contains("Credits 43")},"source totals must not leak across members")
@@ -708,6 +712,7 @@ actor S4RowsClient: EngineClient {
         let entry=EngineRowsEntry.make(configuration:.init(executableURL:URL(fileURLWithPath:"/synthetic/never-launched"),applicationVersion:"s4",allowedEnvironment:[:],offline:true,readOnly:true),settingsStore:store,createsNativePanels:false,makeClient:{_,store in S4RowsClient(store:store,rows:rows)},activateSettings:{})
         await entry.prepare();await entry.composition.start()
         defer { entry.composition.dock.close() }
+        try teAnswerAgain(entry.composition, ["native-no-reading"])
         guard let input=entry.composition.presentedContent.snapshot.inputs.first,
               let card=try entry.composition.dock.cardContent(for:input.id) else { throw Failure(description:"unknown-facts member/card missing") }
         try require(card.plan.isEmpty && !card.rows.contains{$0.kind == .reserve},"unavailable plan/reserve must stay absent, not become zero or an inferred current value")
@@ -754,12 +759,14 @@ actor S4RowsClient: EngineClient {
         try require(inputs.compactMap(\.duplicateAccountTag) == [1,2,3,4],"official appearance must receive structured duplicate tags without parsing names")
         let readings=try inputs.map { try DockInstrumentProjection.evaluate($0,now:Date()) }
         try require(readings.map(\.remainingPercent) == [70,nil,nil,40],"colliding unbound nozzles must remain visible with values withheld; independently proved members keep their own values")
+        try teAnswerAgain(entry.composition, ["native-collisions", "native-collisions:2", "native-collisions:3", "native-collisions:4"])
         func requireWithheld(_ values:[DockInstrumentInput]) throws {
             for input in values where ["codex#saved_login_api#1","codex#saved_login_api#2"].contains(input.id) {
                 let reading=try DockInstrumentProjection.evaluate(input,now:Date())
                 try require(reading.remainingPercent == nil && reading.readout == "--" && reading.status == .unknown,"unverified nozzle must use the existing unknown treatment")
                 try require(input.windows.allSatisfy{$0.remainingPercent == nil},"no window may borrow another member's numeric value")
                 guard let card=try entry.composition.dock.cardContent(for:input.id) else { throw Failure(description:"withheld member must still expose its card") }
+                try require(card.rows.first?.value == "No quota reading" && card.teMainRowID == nil && card.teLegend == nil,"unverified members need the engine's unknown reading without a fuel bar")
                 try require(card.rows.filter{$0.kind == .quota || $0.kind == .extraQuota}.allSatisfy{$0.value == "--" && $0.remainingFraction == nil},"unverified card must not disclose numeric quota")
                 try require(!card.rows.contains{$0.kind == .reserve || $0.kind == .statistic},"unverified card must not borrow other numeric facts")
             }
@@ -833,6 +840,7 @@ actor S4RowsClient: EngineClient {
         defer { removeScratch(directory) }
         let store=try SettingsStore(url:directory.appendingPathComponent("settings.json"))
         let entry=EngineRowsEntry.make(configuration:.init(executableURL:URL(fileURLWithPath:"/synthetic/never-launched"),applicationVersion:"s4",allowedEnvironment:[:],offline:true,readOnly:true),settingsStore:store,createsNativePanels:false,makeClient:{_,store in S4RowsClient(store:store,rows:rows)},activateSettings:{})
+        try teAnswerCards(entry.composition, ["native-language", "native-language:2", "native-language:3"])
         await entry.prepare();await entry.composition.start()
         defer { entry.composition.dock.close() }
         for language in [SettingsLanguage.chinese,.english,.chinese] {

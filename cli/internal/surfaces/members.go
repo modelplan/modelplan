@@ -42,13 +42,15 @@ type Input struct {
 
 // member is one subscription as every row, the sentence and the spoken text read it, so they cannot disagree.
 type member struct {
-	id      string
-	reading bool // an allowed tool whose first read runs; it has no subscription yet
-	waiting bool // a first run's sign-in that waits for permission; the Glance alone lists it
-	seat    int  // the row's place in the projection
-	name    rows.Text
-	row     rows.Row
-	account rows.Account
+	id       string
+	reading  bool // an allowed tool whose first read runs; it has no subscription yet
+	waiting  bool // a first run's sign-in that waits for permission; the Glance alone lists it
+	seat     int  // the row's place in the projection
+	name     rows.Text
+	cardName rows.Text // the card keeps the tool beside a duplicate's alias
+	unstable bool      // a numbered, unverified route cannot prove any account facts
+	row      rows.Row
+	account  rows.Account
 	rows.QuotaDisplay
 	// window is the one drawn: the limiting one, or the first with a value when none limits. left is what remains of it.
 	window      *rows.Window
@@ -58,6 +60,8 @@ type member struct {
 	short, long *rows.Window
 	// countOnly: the reading holds ZCode's MCP call count and no quota of the plan, so nothing is known about the plan.
 	countOnly bool
+	// withheld: the reading has windows that the native host cannot prove, so the card does not list them.
+	withheld bool
 	// blocker is the exhausted plan-wide window that clears last. If any blocker has no future reset, there is no
 	// known return (D26 7.4). The displayed window can differ from the blocker during a hold.
 	blocker      *rows.Window
@@ -135,11 +139,15 @@ func (b *builder) members() []member {
 				continue
 			}
 			taken[id] = true
-			candidates = append(candidates, member{id: id, seat: seat, row: row, account: a, QuotaDisplay: b.verdict(a.QuotaDisplay)})
+			candidates = append(candidates, member{id: id, seat: seat, row: row, account: a, QuotaDisplay: b.verdict(a.QuotaDisplay),
+				unstable: a.SubscriptionRef == nil && counts[base] > 1})
 		}
 	}
 	// Subscriptions that share a name are numbered before any is left out, so a number never moves to another one.
-	sharing := map[rows.Name]int{}
+	totals, sharing := map[rows.Name]int{}, map[rows.Name]int{}
+	for _, m := range candidates {
+		totals[m.row.Name]++
+	}
 	out := []member{}
 	for _, m := range candidates {
 		m.name = rows.Text{EN: m.row.Name.EN, ZH: m.row.Name.ZH}
@@ -147,9 +155,14 @@ func (b *builder) members() []member {
 			tag := " · " + strconv.Itoa(sharing[m.row.Name])
 			m.name.EN, m.name.ZH = m.name.EN+tag, m.name.ZH+tag
 		}
+		m.cardName = m.name
 		for _, alias := range b.in.Params.Aliases {
 			if text := strings.TrimSpace(alias.Alias); alias.MemberID == m.id && text != "" {
 				m.name = same(text)
+				m.cardName = m.name
+				if totals[m.row.Name] > 1 {
+					m.cardName = joined(" · ", rows.Text{ZH: m.row.Name.ZH, EN: m.row.Name.EN}, m.name)
+				}
 			}
 		}
 		if !b.shows(m) {
@@ -344,6 +357,22 @@ func (m member) plan() (out []*rows.Window) {
 		}
 	}
 	return out
+}
+
+// counts lists ZCode's MCP counts that are shown with a value: details of the hover card alone, never a quota.
+func (m member) counts() (out []*rows.Window) {
+	for i := range m.account.Windows {
+		w := &m.account.Windows[i]
+		if mcpCount(*w) && w.RemainingPercent != nil && m.display(w) != nil {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// kept: the window's own verdict is a reading from before.
+func kept(d *rows.QuotaWindowDisplay) bool {
+	return d.State == rows.QuotaStateStale || d.State == rows.QuotaStateFailed
 }
 
 // monthlyOnly: the plan has monthly quotas and no other, so seven days would show nothing of it.

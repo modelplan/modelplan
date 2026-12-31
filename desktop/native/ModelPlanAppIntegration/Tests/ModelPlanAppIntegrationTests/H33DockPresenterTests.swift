@@ -34,8 +34,8 @@ import ModelPlanSettings
         XCTAssertTrue(model(value, consent: try consent(["codex"], mode: "off")).inputs.isEmpty)
         let admitted = model(value, consent: try consent(["codex"]))
         let row = try XCTUnwrap(admitted.presentationRows.values.first)
-        XCTAssertTrue(row.reason.contains("Waiting for first reading"))
-        XCTAssertTrue(row.input.alias?.contains("Codex") == true)
+        XCTAssertTrue(row.reason.isEmpty)
+        XCTAssertEqual(row.input.name, "Codex")
         XCTAssertFalse(row.reason.contains("not detected"))
         XCTAssertTrue(admitted.subscriptions.isEmpty)
     }
@@ -43,9 +43,9 @@ import ModelPlanSettings
         let value = try snapshot(connections: [["id": "claude-code", "authorization": ["status": "not-applicable", "via": "status-line"]]],
             sources: [["source": "native:claude", "status": "consent_required"]])
         let row = try XCTUnwrap(model(value).presentationRows.values.first)
-        XCTAssertTrue(row.nextStep.contains("Allow Keychain"))
-        XCTAssertTrue(row.input.alias?.contains("Claude Code") == true)
-        XCTAssertTrue(row.input.alias?.contains("Keychain") == true)
+        XCTAssertTrue(row.nextStep.isEmpty)
+        XCTAssertEqual(row.input.name, "Claude Code")
+        XCTAssertNil(row.input.alias)
         XCTAssertTrue(row.input.windows.isEmpty)
     }
     func testAnyAccountSuppressesDuplicateButRetainsNativeSourceReasonAndMembership() throws {
@@ -57,9 +57,9 @@ import ModelPlanSettings
             let result = model(value, consent: try consent(["claude"]))
             XCTAssertEqual(result.inputs.count, 1)
             XCTAssertEqual(result.subscriptions.count, bound ? 1 : 0)
-            XCTAssertTrue(result.inputs[0].alias?.contains("Claude Code") == true)
+            XCTAssertEqual(result.inputs[0].name, "Claude Code")
             let row = try XCTUnwrap(result.presentationRows[result.inputs[0].id])
-            XCTAssertTrue(row.nextStep.contains("Keychain"))
+            XCTAssertTrue(row.nextStep.isEmpty)
         }
     }
     func testEveryEmptyReasonHasSettingsNextStep() throws {
@@ -135,7 +135,7 @@ import ModelPlanSettings
                 let result = model(value, consent: try consent(["claude"]))
                 let row = try XCTUnwrap(result.presentationRows.values.first)
                 XCTAssertFalse(row.reason.contains("Waiting"), "native failure must beat the legacy missing state")
-                XCTAssertTrue(row.reason.contains("unavailable"))
+                XCTAssertTrue(row.reason.isEmpty)
                 let host = StaticDockPreviewHost(currentDate: { self.now }, createsNativePanels: false)
                 defer { host.close() }
                 let root = FileManager.default.temporaryDirectory.appendingPathComponent("native-failure-host-" + UUID().uuidString)
@@ -152,7 +152,7 @@ import ModelPlanSettings
                 XCTAssertFalse(menu.contains(failure))
                 try presentSyntheticHostCard(host, id: row.input.id)
                 func labels(_ view: NSView) -> [NSTextField] { (view as? NSTextField).map { [$0] } ?? view.subviews.flatMap(labels) }
-                XCTAssertTrue(labels(host.card).contains { $0.stringValue.contains("Reading unavailable") })
+                XCTAssertFalse(labels(host.card).contains { $0.stringValue.contains("Reading unavailable") })
                 XCTAssertFalse(labels(host.card).contains { $0.stringValue.contains(failure) })
                 XCTAssertNil(host.nativePanel)
             }
@@ -209,21 +209,21 @@ import ModelPlanSettings
         XCTAssertEqual(result.inputs.count, 5)
         XCTAssertEqual(Set(result.inputs.map(\.name)), Set(["Grok", "Antigravity", "MiniMax", "Qwen", "Amp"]))
         let grok = try XCTUnwrap(result.presentationRows.values.first { $0.input.name == "Grok" })
-        XCTAssertTrue(grok.reason.contains("unavailable")); XCTAssertTrue(grok.nextStep.contains("Settings"))
-        XCTAssertTrue(result.presentationRows.values.allSatisfy { !$0.reason.isEmpty && !$0.nextStep.isEmpty })
+        XCTAssertTrue(grok.reason.isEmpty); XCTAssertTrue(grok.nextStep.isEmpty)
+        XCTAssertTrue(result.presentationRows.values.allSatisfy { $0.reason.isEmpty && $0.nextStep.isEmpty })
         XCTAssertTrue(result.subscriptions.isEmpty)
     }
     func testH37KeychainAndPendingExpiredSchemaStatesKeepTheirSpecificGuidance() throws {
         for code in ["keychain_choice_needed", "keychain_denied"] {
             let value = try snapshot(connections: [["id": "claude-code", "quota": ["status": "no", "nextStep": "Open Claude Keychain choice"]]], sources: [["source": "native:claude", "status": "unavailable", "reason": code]])
             let row = try XCTUnwrap(model(value).presentationRows.values.first)
-            XCTAssertTrue(row.reason.contains("Keychain")); XCTAssertEqual(row.nextStep, "Open Claude Keychain choice")
+            XCTAssertTrue(row.reason.isEmpty); XCTAssertTrue(row.nextStep.isEmpty)
         }
         for status in ["expired", "unsupported_schema", "not-enabled", "no-reading", "not read yet"] {
             let value = try snapshot(sources: [["source": "native:grok", "status": status]])
             let row = try XCTUnwrap(model(value, consent: try consent(["grok"])).presentationRows.values.first)
-            if ["expired", "unsupported_schema"].contains(status) { XCTAssertFalse(row.reason.contains("Waiting")) }
-            else { XCTAssertTrue(row.reason.contains("Waiting")) }
+            XCTAssertTrue(row.reason.isEmpty, status)
+            XCTAssertTrue(row.nextStep.isEmpty, status)
         }
     }
 
@@ -265,11 +265,11 @@ import ModelPlanSettings
         let pending = try snapshot(connections: [["id": "grok", "authorization": ["status": "yes"],
             "quota": ["status": "no", "reason": "not read yet", "nextStep": "Wait for the first Grok reading"]]])
         let row = try XCTUnwrap(model(pending, consent: try consent(["grok"])).presentationRows.values.first)
-        XCTAssertTrue(row.reason.contains("Waiting")); XCTAssertEqual(row.nextStep, "Wait for the first Grok reading")
+        XCTAssertTrue(row.reason.isEmpty); XCTAssertTrue(row.nextStep.isEmpty)
         let failure = try snapshot(connections: [["id": "grok", "quota": ["status": "no-reading", "reason": "missing"]]],
             sources: [["source": "native:grok", "status": "unavailable", "reason": "timeout"]])
         let failed = try XCTUnwrap(model(failure, consent: try consent(["grok"])).presentationRows.values.first)
-        XCTAssertFalse(failed.reason.contains("Waiting")); XCTAssertTrue(failed.reason.contains("unavailable"))
+        XCTAssertTrue(failed.reason.isEmpty); XCTAssertTrue(failed.nextStep.isEmpty)
     }
     func testH37NativeOnlyFirstFailureReachesActualHostCardAndSettingsAction() async throws {
         _ = NSApplication.shared
@@ -286,15 +286,14 @@ import ModelPlanSettings
         var diagnostics = StoreDiagnostics(); diagnostics.personal = nil
         host.updateDockConsent(try consent(["grok"])); host.render(snapshot: value, diagnostics: diagnostics); host.setPresentationAllowed(true)
         let row = try XCTUnwrap(model(value, consent: try consent(["grok"])).inputs.first)
-        XCTAssertEqual(row.name, "Grok"); XCTAssertTrue(row.alias?.contains("Grok") == true)
+        XCTAssertEqual(row.name, "Grok"); XCTAssertNil(row.alias)
         let menu = host.menu().items.map(\.title).joined(separator: " ")
         XCTAssertFalse(menu.contains("Grok")); XCTAssertTrue(menu.contains("设置"))
         try presentSyntheticHostCard(host, id: row.id)
         func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
         let labels = views(host.card).compactMap { $0 as? NSTextField }
-        XCTAssertEqual(labels.filter { $0.stringValue.contains("Reading unavailable") }.count, 1, "the card has one cause line")
-        // WP-15 DOCK-3.8-53 adds one next-step line; the separate Settings action remains available.
-        XCTAssertEqual(labels.filter { $0.stringValue.contains("Check reader status in Settings") }.count, 1)
+        XCTAssertFalse(labels.contains { $0.stringValue.contains("Reading unavailable") })
+        XCTAssertFalse(labels.contains { $0.stringValue.contains("Check reader status in Settings") })
         let button = try XCTUnwrap(views(host.card).compactMap { $0 as? NSButton }.first { $0.accessibilityIdentifier() == "dock.card.enter" })
         XCTAssertEqual(button.title, "设置")
         _ = (try XCTUnwrap(button.target as? NSObject)).perform(try XCTUnwrap(button.action), with: button)
@@ -319,21 +318,21 @@ import ModelPlanSettings
         var diagnostics = StoreDiagnostics(); diagnostics.personal = nil
         host.updateDockConsent(try consent(["codex"])); host.render(snapshot: value, diagnostics: diagnostics); host.setPresentationAllowed(true)
         let row = try XCTUnwrap(model(value, consent: try consent(["codex"])).inputs.first)
-        XCTAssertTrue(model(value, consent: try consent(["codex"])).presentationRows.values.allSatisfy { $0.reason.contains("Reading unavailable") && !$0.reason.contains("Node.js") })
+        XCTAssertTrue(model(value, consent: try consent(["codex"])).presentationRows.values.allSatisfy { $0.reason.isEmpty })
         try presentSyntheticHostCard(host, id: row.id)
         func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
         let labels = views(host.card).compactMap { $0 as? NSTextField }
-        XCTAssertTrue(labels.contains { $0.stringValue.contains("读取暂不可用") })
+        XCTAssertFalse(labels.contains { $0.stringValue.contains("读取暂不可用") })
         XCTAssertFalse(labels.contains { $0.stringValue.contains("Node.js") })
     }
     func testAFeedWithoutTheEnginesWordsHasOneLineForEveryCode() throws {
         for code in ["not_found", "timeout", "rpc_error", "closed"] {
             let value = try snapshot(sources: [["source": "codex-account", "status": "error", "errorCode": code]])
             let row = try XCTUnwrap(model(value, consent: try consent(["codex"])).presentationRows.values.first)
-            XCTAssertTrue(row.reason.contains("Reading unavailable"), "\(code): \(row.reason)")
+            XCTAssertTrue(row.reason.isEmpty, "\(code): \(row.reason)")
         }
         let generic = try snapshot(sources: [["source": "native:grok", "status": "error", "reason": "reader_error"]])
-        XCTAssertTrue(try XCTUnwrap(model(generic, consent: try consent(["grok"])).presentationRows.values.first).reason.contains("Reading unavailable"))
+        XCTAssertTrue(try XCTUnwrap(model(generic, consent: try consent(["grok"])).presentationRows.values.first).reason.isEmpty)
     }
 
     func testH37ActualHumanSourceReasonsDoNotOverrideMachineStatusOnHost() async throws {
@@ -346,8 +345,8 @@ import ModelPlanSettings
             let value = try snapshot(sources: [["source": "native:" + provider, "status": status, "reason": human]])
             let result = model(value, consent: try consent([provider]))
             let row = try XCTUnwrap(result.presentationRows.values.first)
-            XCTAssertTrue(row.reason.contains(expected))
-            if provider == "claude" { XCTAssertEqual(row.nextStep, human) }
+            XCTAssertTrue(row.reason.isEmpty)
+            XCTAssertTrue(row.nextStep.isEmpty)
             let host = StaticDockPreviewHost(currentDate: { self.now }, createsNativePanels: false)
             defer { host.close() }
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("human-source-" + UUID().uuidString)
@@ -361,7 +360,7 @@ import ModelPlanSettings
             XCTAssertFalse(host.menu().items.contains { $0.title.contains(expected) })
             try presentSyntheticHostCard(host, id: row.input.id)
             func text(_ v: NSView) -> [String] { (v as? NSTextField).map { [$0.stringValue] } ?? v.subviews.flatMap(text) }
-            XCTAssertTrue(text(host.card).contains { $0.contains(expected) })
+            XCTAssertFalse(text(host.card).contains { $0.contains(expected) || $0.contains(human) })
             XCTAssertNil(host.nativePanel)
         }
     }

@@ -8003,7 +8003,6 @@
           "items": {
             "$ref": "#/$defs/SurfaceRow"
           },
-          "maxItems": 8,
           "type": "array"
         },
         "rows": {
@@ -8116,13 +8115,58 @@
     "SurfaceCard": {
       "additionalProperties": false,
       "properties": {
+        "actionLabel": {
+          "$ref": "#/$defs/Text"
+        },
         "balance": {
+          "$ref": "#/$defs/Text"
+        },
+        "basis": {
           "$ref": "#/$defs/Text"
         },
         "cause": {
           "$ref": "#/$defs/Text"
         },
+        "conclusion": {
+          "$ref": "#/$defs/Text"
+        },
+        "dimmed": {
+          "type": "boolean"
+        },
+        "dimmedHeadline": {
+          "type": "boolean"
+        },
+        "guidance": {
+          "$ref": "#/$defs/Text"
+        },
+        "headerAge": {
+          "$ref": "#/$defs/Text"
+        },
+        "heldMenuLine": {
+          "$ref": "#/$defs/Text"
+        },
+        "heldNote": {
+          "$ref": "#/$defs/Text"
+        },
+        "hoverReserve": {
+          "$ref": "#/$defs/SurfaceReserve"
+        },
+        "keptReason": {
+          "$ref": "#/$defs/Text"
+        },
         "lastOk": {
+          "$ref": "#/$defs/Text"
+        },
+        "legendQuota": {
+          "$ref": "#/$defs/Text"
+        },
+        "legendTime": {
+          "$ref": "#/$defs/Text"
+        },
+        "mainWindowId": {
+          "type": "string"
+        },
+        "menuLine": {
           "$ref": "#/$defs/Text"
         },
         "name": {
@@ -8138,6 +8182,12 @@
         "plan": {
           "$ref": "#/$defs/Text"
         },
+        "readingState": {
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/Text"
+        },
         "reserve": {
           "$ref": "#/$defs/SurfaceReserve"
         },
@@ -8145,6 +8195,9 @@
           "$ref": "#/$defs/Text"
         },
         "sevenDays": {
+          "$ref": "#/$defs/Text"
+        },
+        "stateLabel": {
           "$ref": "#/$defs/Text"
         },
         "today": {
@@ -8155,9 +8208,29 @@
             "$ref": "#/$defs/SurfaceWindow"
           },
           "type": "array"
+        },
+        "wrapBasis": {
+          "type": "boolean"
         }
       },
       "required": [
+        "headerAge",
+        "heldNote",
+        "readingState",
+        "reason",
+        "guidance",
+        "actionLabel",
+        "keptReason",
+        "legendQuota",
+        "legendTime",
+        "stateLabel",
+        "dimmed",
+        "dimmedHeadline",
+        "wrapBasis",
+        "heldMenuLine",
+        "conclusion",
+        "basis",
+        "menuLine",
         "name",
         "plan",
         "windows",
@@ -8264,6 +8337,29 @@
       "required": [
         "at",
         "glance"
+      ],
+      "type": "object"
+    },
+    "SurfaceHoverLine": {
+      "additionalProperties": false,
+      "properties": {
+        "age": {
+          "$ref": "#/$defs/Text"
+        },
+        "detail": {
+          "$ref": "#/$defs/Text"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "value": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [
+        "name",
+        "value",
+        "detail"
       ],
       "type": "object"
     },
@@ -8423,6 +8519,9 @@
         "planIsAge": {
           "type": "boolean"
         },
+        "reason": {
+          "$ref": "#/$defs/Text"
+        },
         "refill": {
           "$ref": "#/$defs/WidgetRefill"
         },
@@ -8492,6 +8591,22 @@
         "emphasis",
         "peak",
         "spoken"
+      ],
+      "type": "object"
+    },
+    "SurfaceSecondLine": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "text": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [
+        "kind",
+        "text"
       ],
       "type": "object"
     },
@@ -8640,6 +8755,9 @@
         "detail": {
           "$ref": "#/$defs/Text"
         },
+        "detailOnly": {
+          "type": "boolean"
+        },
         "emphasis": {
           "enum": [
             "value",
@@ -8648,6 +8766,9 @@
             "none"
           ],
           "type": "string"
+        },
+        "hover": {
+          "$ref": "#/$defs/SurfaceHoverLine"
         },
         "mark": {
           "enum": [
@@ -8670,6 +8791,14 @@
         "period": {
           "$ref": "#/$defs/Text"
         },
+        "remainingFraction": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "second": {
+          "$ref": "#/$defs/SurfaceSecondLine"
+        },
         "tooltip": {
           "$ref": "#/$defs/Text"
         },
@@ -8678,6 +8807,9 @@
         },
         "value": {
           "$ref": "#/$defs/Text"
+        },
+        "windowId": {
+          "type": "string"
         }
       },
       "required": [

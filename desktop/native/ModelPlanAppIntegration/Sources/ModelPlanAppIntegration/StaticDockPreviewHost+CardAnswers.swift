@@ -43,26 +43,6 @@ extension StaticDockPreviewHost {
         return lines
     }
 
-    // D41: keep the Keychain action even when an unreadable card has no retry.
-    func cardActionLabel(_ row: DockContentRow, failed: Bool, language: SettingsLanguage) -> String {
-        let readAgain = WidgetCardText.readAgain.value(language)
-        if failed && row.actionLabel.isEmpty && row.allowsRetry { return readAgain }
-        if !failed && row.actionLabel == readAgain { return "" }
-        return row.actionLabel
-    }
-
-    /// The provider's keptLine includes the account age. The glass card uses the cause
-    /// itself and the selected window's clock so the reading is dated only once.
-    func teFailureLines(_ row: DockContentRow, cause: ReaderCause, kept: String?, lastOK: String?,
-                        language: SettingsLanguage) -> (String, String, String) {
-        let message = cause.reason.value(language) + (lastOK.map { " · " + $0 } ?? "")
-        if cause.kind == .userMustAct || cause.kind == .notApplicable {
-            return ("? " + message, "", row.nextStep)
-        }
-        if let kept { return (kept, message, row.nextStep) }
-        return (message, "", row.nextStep)
-    }
-
     func teCardLines(conclusion: String, reason: String, step: String, failureID: String?,
                      language: SettingsLanguage) -> [DockCardRow] {
         var lines = [DockCardRow(id: "te.conclusion", kind: .event, label: "", value: conclusion)]

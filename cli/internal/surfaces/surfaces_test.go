@@ -40,6 +40,7 @@ type sub struct {
 	failed     string
 	balance    *float64
 	keepUntil  *time.Time
+	credits    *rows.CreditsInput // the credits of a plan, beside its quotas
 	reserve    int
 	lapses     *time.Time // when the first banked reset lapses
 	running    bool
@@ -136,6 +137,9 @@ func projectAt(clock time.Time, subs ...sub) rows.Projection {
 		if s.balance != nil {
 			account.Route = rows.RouteAPIKeyAPI
 			account.Credits = &rows.CreditsInput{Balance: s.balance, Unit: "money", Currency: "USD", ObservedAt: observed, KeepUntil: s.keepUntil}
+		}
+		if s.credits != nil {
+			account.Credits = s.credits
 		}
 		if s.reserve > 0 {
 			account.ResetCards = &rows.ResetCards{State: rows.ResetCardPartial, Count: &s.reserve, Truncated: true,
@@ -379,7 +383,7 @@ func noticeScenes() []noticeScene {
 // The golden file is what the native drawing and the web page are held to, in both languages.
 func TestScenesMatchTheGoldenFile(t *testing.T) {
 	got, err := json.MarshalIndent(map[string]any{"version": 1, "now": now, "timeZone": "Asia/Shanghai",
-		"scenes": scenes(), "noticeScenes": noticeScenes(), "glanceExpiry": expiryReply(),
+		"scenes": scenes(), "hoverCards": hoverCards(), "noticeScenes": noticeScenes(), "glanceExpiry": expiryReply(),
 		"walletExpiry":         BuildQuery(walletExpiryInput()),
 		"glanceExpiryPictures": expiryPictures()}, "", "  ")
 	if err != nil {

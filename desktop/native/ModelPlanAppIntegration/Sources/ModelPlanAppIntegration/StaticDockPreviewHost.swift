@@ -206,6 +206,7 @@ struct DockHelpInteraction: Equatable {
     /// #3272: the engine's finished widget rows, now or for the instant the Deck's time strip previews: which tiles there
     /// are, their order and what stands on them. Without an engine's answer, "reading" or "cannot be read".
     var teSurface: @MainActor (Date?) -> WireSurface = { _ in WireOfflineSurfaces.loading.widget }
+    var teDockRows: @MainActor () -> [WireSurfaceRow] = { [] }
     public var showConsole: (() -> Void)?
     /// D204 (G3-94): the ignition's own press, with the screen point it came from. Nil falls back to `showConsole`.
     public var pressIgnition: ((CGPoint) -> Void)?
@@ -658,9 +659,9 @@ struct DockHelpInteraction: Equatable {
     private var panelCollectionBehavior: NSWindow.CollectionBehavior {
         preferences.showOverFullscreen || spotlightHold ? [.canJoinAllSpaces, .fullScreenAuxiliary] : [.canJoinAllSpaces]
     }
-    private var effectiveYellowBelow: Double { Double(application?.effective.yellowBelow ?? QuotaColour.defaultYellow) }
-    private var effectiveRedBelow: Double { Double(application?.effective.redBelow ?? SettingsPreferences().redBelow) }
-    private var memberSafePreferences: SettingsPreferences {
+    var effectiveYellowBelow: Double { Double(application?.effective.yellowBelow ?? QuotaColour.defaultYellow) }
+    var effectiveRedBelow: Double { Double(application?.effective.redBelow ?? SettingsPreferences().redBelow) }
+    var memberSafePreferences: SettingsPreferences {
         preferences.withoutUnstableMemberChoices(model?.subscriptions ?? [])
     }
     private var catalogueKey = ""
@@ -1723,7 +1724,8 @@ struct DockHelpInteraction: Equatable {
         let now = currentDate()
         let facts = CommunityReaderFactsBinding.make(snapshot: snapshot, diagnostics: diagnostics, capabilities: readerCapabilities)
         let content = contentProvider.makeContent(.init(snapshot: snapshot, diagnostics: diagnostics,
-            now: now, readerFacts: facts, canonicalConsent: dockConsent))
+            now: now, readerFacts: facts, canonicalConsent: dockConsent,
+            language: preferences.language, surfaceRows: snapshot == nil ? [] : teDockRows()))
         let next = content.snapshot
         let passPreferences = preferences.withoutUnstableMemberChoices(next.subscriptions)
         contentMenuStatusLines = content.menuStatusLines
@@ -2906,6 +2908,11 @@ struct DockHelpInteraction: Equatable {
                 dismissLabel: EngineRowsText.contextClose.value(preferences.language), redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, at: now)
             return cockpitEntryEnabled ? pluginContent : Self.withoutCockpitRow(pluginContent)
         }
+        if usesTEWidget {
+            return try teCardContent(for: model?.presentationRows[id], previewing: teTapePreview != nil,
+                                     now: now, language: preferences.language, revision: application?.snapshot.revision ?? 0,
+                                     links: { currentCardSourceLinks(for: id, at: now) })
+        }
         var projected = memberSafePreferences.applying(to: input)
         projected.name = projected.duplicateDisplayName
         let language = preferences.language, english = language == .english
@@ -2920,13 +2927,6 @@ struct DockHelpInteraction: Equatable {
                 links: currentCardSourceLinks(for: id, at: now), enterLabel: enterLabel, dismissLabel: dismissLabel,
                 cockpitLabel: cockpitFooter(for: id, language: language), cockpitTarget: projected.name,
                 redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, at: now)
-        }
-        if usesTEWidget {
-            projected.working = workingSignals[id] ?? projected.working
-            return try teCardContent(projected.forWidgetDial(), row: row, now: now, english: english,
-                                     model: model, teTapePreview: teTapePreview, preferences: preferences,
-                                     application: application, effectiveRedBelow: effectiveRedBelow,
-                                     effectiveYellowBelow: effectiveYellowBelow, currentCardSourceLinks: currentCardSourceLinks)
         }
         let selected = try DockInstrumentProjection.evaluate(projected, now: now, redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow).selectedWindowID
         let loading = row.cardReadingState == .loading, unreadable = row.cardReadingState == .error
@@ -2952,16 +2952,15 @@ struct DockHelpInteraction: Equatable {
         }
         // D514 (owner 2026-11-30): the card has no bottom alert sentence any more. The run-out estimate is said once, in the
         // quota row's second line (red), and the clock-time form sits under 接下来; the used-up line stays (the D65 line).
-        let action = cardActionLabel(row, failed: unreadable, language: language)
         var content = try DockCardProjection.content(input: projected, selectedWindowID: selected,
                 revision: application?.snapshot.revision ?? 0, plan: row.plan,
                 sourceAndAge: loading ? WidgetCardText.reading.value(language) : row.cardUpdatedText(at: now, language: language, selectedWindowID: selected),
                 stateLabel: "",
                 windowDetails: loading ? [:] : row.cardRowDetails(at: now, language: language),
-                windowSecondLines: loading ? [:] : row.cardRowSecondLines(at: now, language: language),
+                windowSecondLines: row.cardRowSecondLines(language: language),
                 additionalRows: additional,
                 links: currentCardSourceLinks(for: id, at: now),
-                enterLabel: enterLabel, dismissLabel: dismissLabel, actionLabel: action,
+                enterLabel: enterLabel, dismissLabel: dismissLabel, actionLabel: row.actionLabel,
                 cockpitLabel: cockpitFooter(for: id, language: language), cockpitTarget: projected.name,
                 redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, at: now)
         content.sourceAndAgeDimmed = !loading && row.cardAgeOverAnHour(at: now, selectedWindowID: selected)

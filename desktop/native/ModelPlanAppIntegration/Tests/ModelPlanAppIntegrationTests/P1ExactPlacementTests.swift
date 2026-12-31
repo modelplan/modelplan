@@ -328,19 +328,22 @@ private actor P1SyntheticEngine: EngineClient {
     func testNormalEntryCardLeavesAndCardBodyDoesNotPin() async throws {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("card-journey-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
-        let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
-        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: capture))
+        let rows = try HostPairedProjectionTests.rows(weekly: 75)
+        let wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2027-06-01T00:00:00Z"))
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
         _ = try await store.update { p in p.autoHide = false; for _ in 0..<16 { p.onboarding.next() } }
         let screen = DockDisplayArea(id: "primary", frame: CGRect(x: 0, y: 0, width: 1440, height: 900), visibleFrame: CGRect(x: 0, y: 80, width: 1440, height: 820))
         var pointer = CGPoint(x: 1400, y: 450), cardFrame: CGRect?
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false, bundleURL: profile.appendingPathComponent("Synthetic.app"),
             dockEnvironment: { .init(displays: [screen], layouts: [], primaryDisplayID: "primary", pointer: pointer, cardFrame: cardFrame) },
+            deadlineNow: { wall },
             makeClient: { _, target in P1SyntheticEngine(store: target, rows: rows) }, makeSettingsSurface: { _ in P1NoWindowSurface() }, activateSettings: {})
         protect(app); await app.prepare()
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
         for _ in 0..<1000 { if !app.lifecyclePaused { break }; try await Task.sleep(for: .milliseconds(10)) }
         let host = app.composition.dock
+        try teAnswerCards(app.composition, ["native-deadline"])
+        host.refreshDockContent()
         let placement = try XCTUnwrap(host.edgePresentation?.placement)
         let id = try XCTUnwrap(host.interactionEnvironment().catalogue.first)
         pointer = CGPoint(x: placement.frame.midX, y: placement.frame.midY)

@@ -229,6 +229,8 @@ private actor CarryEngine: EngineClient {
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
         app.allowDockPresentation()
         let dock = app.composition.dock, view = dock.dockView
+        try teAnswerCards(app.composition, ["native-carry:2", "native-carry", "native-carry:3"])
+        dock.refreshDockContent()
         for _ in 0..<1000 {
             if !app.lifecyclePaused, view.interactionTargets(edge: .right).count == 3, view.window != nil { break }
             try await Task.sleep(for: .milliseconds(10))

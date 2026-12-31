@@ -17,6 +17,49 @@ import ModelPlanWire
 @_spi(DockResourceChecks) @testable import ModelPlanAppIntegration
 
 /// The same table lookup for the tile, card, strip and VoiceOver tests and their captures.
+/// Read the Go answer even for a synthetic subscription without a live query.
+func teHoverCard(_ name: String) throws -> WireSurfaceCard {
+    struct Cards: Decodable { let hoverCards: [String: WireSurfaceCard] }
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .appendingPathComponent("../../../../../schema/app-cli/surfaces/scenes.json").standardizedFileURL
+    let cards = try JSONDecoder().decode(Cards.self, from: Data(contentsOf: url))
+    return try XCTUnwrap(cards.hoverCards[name], name)
+}
+
+func teCardRow(_ card: WireSurfaceCard, id: String, tool: String) throws -> WireSurfaceRow {
+    let empty = try RowsText(en: "", zh: "")
+    return try WireSurfaceRow(reason: card.reason, card: card, kind: .subscription, memberId: id, rowId: tool,
+        markDimmed: false, name: card.name, plan: card.plan, label: empty, labelLong: empty,
+        value: empty, unit: empty, detail: empty, mark: .none, emphasis: .value, peak: false, spoken: empty)
+}
+
+/// An engine card for every subscription of a synthetic client that answers no `surfaces/query`, for tests of the card's
+/// window, notices and actions. A card with quota lines stands only while the host proves or keeps those windows.
+@MainActor func teAnswerCards(_ composition: EngineDockMenuComposition, _ names: [String] = ["spent_today"]) throws {
+    let cards = try names.map { try teHoverCard($0) }
+    composition.contentProvider.surfaceRows = { [weak composition] in
+        let members = composition?.accountMembers.members ?? []
+        return members.enumerated().compactMap { index, member in
+            try? teCardRow(cards[index % cards.count], id: member.id, tool: member.rowID)
+        }
+    }
+}
+
+/// The engine's next answer for the same rows, at a later or a previewed instant. The app reads an answer again without new
+/// rows through the pass that a language change also takes, so this takes that pass and ends in the language it began with.
+@MainActor func teAnswerAgain(_ composition: EngineDockMenuComposition, _ names: [String], previews: [String] = []) throws {
+    try teAnswerCards(composition, names)
+    let cards = try previews.map { try teHoverCard($0) }
+    composition.contentProvider.previewRows = { [weak composition] in
+        zip(composition?.accountMembers.members ?? [], cards).compactMap { member, card in
+            try? teCardRow(card, id: member.id, tool: member.rowID)
+        }
+    }
+    let language = composition.language
+    composition.setLanguage(language == "en" ? "zh" : "en")
+    composition.setLanguage(language)
+}
+
 struct WidgetTableRow: Decodable {
     let id: String, zh: String, en: String, code_differs: String?
     let scenes: [String]
@@ -170,7 +213,7 @@ struct WidgetTableRow: Decodable {
         }
     }
 
-    /// The card with spend amounts says them as estimates and draws each line whole; no output directory is needed.
+    /// The card with spend amounts says them as estimates and draws each line whole.
     func testThePaidSpendCardSaysItsEstimatesOnOneLineEach() async throws {
         let scene = try XCTUnwrap(suppliedScenes().first { $0.name == "paid-spend" })
         for (_, language) in Self.locales {
@@ -585,6 +628,25 @@ struct WidgetTableRow: Decodable {
                 return WP15Engine(store: store, rows: rows, finished: finished)
             }, activateSettings: {})
         app.composition.dock.teStatedRowsForChecks = nil
+        if case .table(let id) = scene.rows, let surface = finished?.widget,
+           ["lasts", "long-names"].contains(scene.name) {
+            let member = try scene.cardMember()
+            let source = try XCTUnwrap(surface.rows.first { $0.memberId == member }, id)
+            let fixture = scene.name == "lasts" ? "lastsCapture" : scene.name
+            let card = try teCardRow(teHoverCard(fixture), id: member, tool: source.rowId)
+            app.composition.contentProvider.surfaceRows = { [card] }
+        } else if case .subs = scene.rows, scene.empty == nil, let first = subs.first {
+            let key: String
+            if let failure = first.failure, scene.name != "kept-balance" {
+                let words = try engineWords(failure, tool: first.provider)
+                let cause = try XCTUnwrap(words["text"] as? [String: String])
+                key = "cause:" + failure + ":" + (try XCTUnwrap(cause["en"]))
+            } else {
+                key = scene.name
+            }
+            let card = try teCardRow(teHoverCard(key), id: Self.ref(0), tool: first.provider)
+            app.composition.contentProvider.surfaceRows = { [card] }
+        }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         var failure: Error?
         do {
@@ -932,7 +994,7 @@ struct WidgetTableRow: Decodable {
             input.dataState = .unavailable
             var card = DockContentRow(input: input, reason: cause.reason.value(language),
                                       nextStep: cause.stepBesideReason?.value(language) ?? "", cardReadingState: .error)
-            card.failureCause = cause
+            card.surfaceCard = try teHoverCard("bare:cause:" + row.reason.code.rawValue + ":" + row.reason.text.en)
             try await withSuppliedCard(SuppliedScene(name: name, row: card), appearance: finish, language: language) { view in
                 try write(try draw(card: view), to: folder.appendingPathComponent("\(name)-\(suffix)"))
             }
@@ -982,12 +1044,12 @@ struct WidgetTableRow: Decodable {
     private func assertPaidSpend(_ card: DockCardView, language: SettingsLanguage) throws {
         let english = language == .english
         try assertOneLineEach(card, [
-            ("te.conclusion", english ? "Today ≈$3.4" : "今天 ≈$3.4"),
+            ("te.conclusion", english ? "Today ≈$3.40" : "今天 ≈$3.40"),
             ("te.basis", english ? "7 days ≈$1.2k · pay as you go" : "7天 ≈$1.2k · 按量付费，没有额度"),
         ])
     }
 
-    // MARK: - Cards no engine row reaches
+    // MARK: - Cards supplied by synthetic scenes
 
     private struct SuppliedScene {
         let name: String
@@ -995,58 +1057,28 @@ struct WidgetTableRow: Decodable {
         var subscription: SettingsSubscription? = nil
     }
 
-    /// Consent and reading in progress have no subscription to hover, and no engine row leads to the spend lines.
+    /// Consent and reading in progress have no subscription to hover.
     private func suppliedScenes() throws -> [SuppliedScene] {
         let asks = DockInstrumentInput(id: "asks", name: "Codex", windows: [])
         let loadingInput = DockInstrumentInput(id: "loading", name: "Codex", windows: [
             DockQuotaWindowInput(id: "week", period: .week, label: "Week", remainingPercent: nil, resetsAt: nil,
                                  durationSeconds: 604_800)])
-        let loadingRow = DockContentRow(input: loadingInput, reason: "", nextStep: "", plan: "Pro", cardReadingState: .loading)
+        var loadingRow = DockContentRow(input: loadingInput, reason: "", nextStep: "", plan: "Pro", cardReadingState: .loading)
+        loadingRow.surfaceCard = try teHoverCard("loading")
+        var consent = DockContentRow(input: asks, reason: "Reading permission required", nextStep: "")
+        consent.surfaceCard = try teHoverCard("waiting")
+        var paid = DockInstrumentInput(id: Self.ref(0), name: "DeepSeek API", windows: [])
+        paid.vendorResourceKey = "deepseek"
+        paid.dataState = .fresh
+        var spend = DockContentRow(input: paid, reason: "", nextStep: "", originalObservedAt: wall.addingTimeInterval(-120))
+        spend.surfaceCard = try teHoverCard("spent_capture")
 
         return [
-            SuppliedScene(name: "consent", row: DockContentRow(input: asks, reason: "Reading permission required", nextStep: ""),
+            SuppliedScene(name: "consent", row: consent,
                           subscription: SettingsSubscription(id: "asks", name: .init("Codex", "Codex"), source: .denied)),
             SuppliedScene(name: "reading", row: loadingRow),
-            SuppliedScene(name: "paid-spend", row: try paidSpendRow()),
+            SuppliedScene(name: "paid-spend", row: spend),
         ]
-    }
-
-    /// A pay-as-you-go account without a wallet balance. The engine gives such an account no reading, so its card is
-    /// supplied here. The amounts are those the app writes for these cost days: 3.4 today, 1,200 in seven days.
-    private func paidSpendRow() throws -> DockContentRow {
-        let ref = Self.ref(0)
-        var root = try XCTUnwrap(json("schema/app-cli/captures/WireCockpitData.json") as? [String: Any])
-        var history = try XCTUnwrap(root["history"] as? [String: Any])
-        var cost = try XCTUnwrap(history["cost"] as? [String: Any])
-        var subscriptions = try XCTUnwrap(history["subscriptions"] as? [[String: Any]])
-        var sources = try XCTUnwrap(subscriptions.first?["sources"] as? [[String: Any]])
-        sources[0]["source"] = "deepseek"
-        subscriptions[0]["sources"] = sources
-        subscriptions[0]["subscriptionRef"] = ref
-        let day = ISO8601DateFormatter()
-        day.formatOptions = [.withFullDate]
-        day.timeZone = .current
-        func bucket(_ at: Date, _ usd: Double) -> [String: Any] {
-            ["at": day.string(from: at), "source": "deepseek", "estimatedUsd": usd, "pricedTokens": 1_000, "unpricedTokens": 0]
-        }
-        cost["basis"] = "api-list-price"
-        cost["currency"] = "USD"
-        cost["daily"] = [bucket(wall, 3.4), bucket(wall.addingTimeInterval(-2 * 86_400), 1_196.6)]
-        history["coverage"] = "local-history"
-        history["cost"] = cost
-        history["subscriptions"] = subscriptions
-        root["history"] = history
-        let data = try JSONDecoder().decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: root))
-        let spend = EngineDockMenuComposition.cardSpend(data, ref: ref, now: wall)
-
-        var input = DockInstrumentInput(id: ref, name: "DeepSeek API", windows: [])
-        input.vendorResourceKey = "deepseek"
-        input.dataState = .fresh
-        var row = DockContentRow(input: input, reason: "", nextStep: "", originalObservedAt: wall.addingTimeInterval(-120))
-        row.payAsYouGo = true
-        row.paidToday = spend.today
-        row.paidWeek = spend.week
-        return row
     }
 
     private func withSuppliedCard(_ scene: SuppliedScene, appearance: SettingsTheme, language: SettingsLanguage,

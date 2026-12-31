@@ -35,12 +35,14 @@ public struct EngineMenuRefreshResult {
     private static let teWidgetKeyEncoder: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = .sortedKeys; return e }()
     /// Repaints the widget when its rows changed. An answer that changes nothing costs no pass.
     private func teSurfacesChanged() {
-        let key = try? Self.teWidgetKeyEncoder.encode(teSurfaces.widget)
+        let key = try? Self.teWidgetKeyEncoder.encode([teSurfaces.widget.rows, teSurfaces.widget.restRows,
+                                                      teSurfaces.dockRows, teSurfaces.previewCards])
         guard key != teWidgetKey else { return }
         teWidgetKey = key
         // Between a withdrawal and the next install, and while suspended, the next install reads the rows.
         guard !deadlineLifecycleSuspended, admittedCache.isAdmissible(at: deadlineWall()) else { return }
-        dock.refreshDockContent()
+        // Rebind the answer to the current proof before either the menu or the card can see it.
+        if !refreshCurrentPresentation(at: deadlineWall()) { dock.refreshDockContent() }
     }
     private let admittedCache = HostPairedContentCache()
     private var deadlineLifecycleSuspended = false
@@ -245,21 +247,12 @@ public struct EngineMenuRefreshResult {
         latestSettings = value
         setLanguage(preferences.language.rawValue)
         teSurfaces.configure(preferences)
-        teSurfaces.setWidget(wanted: preferences.showDock)
+        // The status menu also needs the subscription lines when the Dock is hidden.
+        teSurfaces.setWidget(wanted: true)
         dock.apply(value)
         desktopNotifier?.update(value.snapshot.preferences)
         settingsDidChange?(value)
         menuDidChange?()
-    }
-    /// Issue #4289: the hover card's spend line, written as the Usage page writes these totals: an estimate at list prices
-    /// with its mark, the priced part when only a part has a price, and no amount when nothing has one.
-    nonisolated static func cardSpend(_ data: WireCockpitData?, ref: String, now: Date,
-                                      calendar: Calendar = .modelPlan) -> (today: String?, week: String?) {
-        func amount(_ range: CockpitRange) -> String? {
-            CockpitCostTotals.subscription(data, ref: ref, range: range, now: now, calendar: calendar)?
-                .estimatedUSD.flatMap(CockpitCostTotals.text)
-        }
-        return (amount(.today), amount(.sevenDays))
     }
     /// The engine's winner while it still ranks first (the reply can be older than the seven-day window allows),
     /// and whether the ranking covered only part of that window.
@@ -301,7 +294,9 @@ public struct EngineMenuRefreshResult {
             guard let sum = CockpitCostTotals.subscription(store?.snapshot.cockpit, ref: ref, range: .today, now: clock.now()) else { return nil }
             return (sum.tokens, sum.estimatedUSD.flatMap(CockpitCostTotals.text))
         }
-        adapter.cardSpend = { [weak store] ref, now in Self.cardSpend(store?.snapshot.cockpit, ref: ref, now: now) }
+        adapter.surfaceRows = { [weak self] in self?.teSurfaces.dockRows ?? [] }
+        dock.teDockRows = adapter.surfaceRows
+        adapter.previewRows = { [weak self] in self?.teSurfaces.previewCards ?? [] }
         dock.newsClock = adapter.newsClock
         _ = pairedProjection
         dock.teSurface = { [weak self] at in

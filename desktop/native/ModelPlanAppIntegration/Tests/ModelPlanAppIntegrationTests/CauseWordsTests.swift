@@ -73,6 +73,20 @@ import ModelPlanEngineStore
         await store.consume(.connection(.ready(context))); await store.consume(.context(context))
         await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
             consentGeneration: 7, data: rows), delivery: context), invalidRowCount: 0))
+        let cards = try rows.projection.rows.map { row -> WireSurfaceRow in
+            let account = try XCTUnwrap(row.accounts.first)
+            let id = try XCTUnwrap(account.subscriptionRef)
+            let last = try XCTUnwrap(account.lastFailure)
+            let words = try XCTUnwrap(last.text)
+            let key: String
+            if row.state == .needsKeychain {
+                key = last.code.rawValue == "timeout" ? "keychainAfterTimeout" : "claudeKeychain"
+            } else {
+                key = "cause:" + last.code.rawValue + ":" + words.en
+            }
+            return try teCardRow(teHoverCard(key), id: id, tool: row.id)
+        }
+        provider.surfaceRows = { cards }
         return provider
     }
 
@@ -110,6 +124,96 @@ import ModelPlanEngineStore
         }
     }
 
+    func testRetainedFailureStateSurvivesEnglishCopyChanges() throws {
+        let wall = now
+        let host = StaticDockPreviewHost(currentDate: { wall }, createsNativePanels: false, usesTEWidget: true)
+        defer { host.close() }
+        let reply = SettingsText("Retry reply", "重试答复")
+        host.retryAnswer = { _ in reply }
+        for scene in ["login_kept", "network_kept"] {
+            let surface = try teWidgetScene(scene)
+            let tile = try XCTUnwrap(surface.rows.first)
+            let original = try XCTUnwrap(tile.card)
+            let revised = "A different explanation"
+            let changed = try editedTEWidget(surface) { rows in
+                var card = try XCTUnwrap(rows[0]["card"] as? [String: Any])
+                for field in ["cause", "conclusion", "basis", "keptReason", "menuLine"] {
+                    var words = try XCTUnwrap(card[field] as? [String: String])
+                    words["en"] = try XCTUnwrap(words["en"]).replacingOccurrences(of: original.cause.en, with: revised)
+                    card[field] = words
+                }
+                rows[0]["card"] = card
+            }
+            let answer = try XCTUnwrap(changed.rows.first?.card)
+            XCTAssertEqual(answer.cause.en, revised)
+            XCTAssertEqual(answer.cause.zh, original.cause.zh)
+            XCTAssertEqual(answer.readingState, DockCardReadingState.errorLastGood.rawValue)
+            let input = DockInstrumentInput(id: tile.memberId, name: tile.name.en, windows: [])
+            let row = DockContentRow(input: input, reason: "", nextStep: "")
+            for language in SettingsLanguage.allCases {
+                let before = try host.teCardContent(original, row: row, now: wall, language: language, revision: 1, links: [])
+                let after = try host.teCardContent(answer, row: row, now: wall, language: language, revision: 1, links: [])
+                XCTAssertEqual(after.rows.map(\.id), before.rows.map(\.id))
+                XCTAssertTrue(after.teDimmed)
+                XCTAssertEqual(after.teMainRowID, before.teMainRowID)
+                XCTAssertEqual(after.teWrapBasis, before.teWrapBasis)
+                XCTAssertEqual(after.teLastOK, language == .english ? original.lastOk.en : original.lastOk.zh)
+                XCTAssertEqual(after.actionLabel, before.actionLabel)
+                XCTAssertEqual(after.rows.first { $0.id == "te.retryAnswer" }?.value, reply.value(language))
+                let step = language == .english ? original.guidance.en : original.guidance.zh
+                XCTAssertTrue(after.rows.contains { $0.value == step })
+                XCTAssertTrue(after.rows.contains { $0.kind == .quota && $0.value == "34%" })
+                if language == .english {
+                    XCTAssertTrue(after.rows.contains { $0.value.contains(revised) })
+                } else {
+                    XCTAssertEqual(after.rows.map(\.value), before.rows.map(\.value))
+                }
+            }
+        }
+    }
+
+    func testHoverRetryFollowsTheReadingStateInBothLanguages() throws {
+        let wall = now
+        let host = StaticDockPreviewHost(currentDate: { wall }, createsNativePanels: false, usesTEWidget: true)
+        defer { host.close() }
+        let retry = SettingsText("Retry reply", "重试答复")
+        for (scene, state) in [("login_kept", DockCardReadingState.errorLastGood), ("old_week", .stale)] {
+            let surface = try teWidgetScene(scene)
+            let tile = try XCTUnwrap(surface.rows.first)
+            let original = try XCTUnwrap(tile.card)
+            XCTAssertEqual(original.readingState, state.rawValue)
+            // Keep the finished lines intact while making the cause field
+            // misleading in each locale. Only the state may control the reply.
+            let changed = try editedTEWidget(surface) { rows in
+                var card = try XCTUnwrap(rows[0]["card"] as? [String: Any])
+                card["cause"] = state == .errorLastGood ? ["en": "", "zh": ""] : ["en": "Old", "zh": "旧"]
+                rows[0]["card"] = card
+            }
+            let answer = try XCTUnwrap(changed.rows.first?.card)
+            let input = DockInstrumentInput(id: tile.memberId, name: tile.name.en, windows: [])
+            let row = DockContentRow(input: input, reason: "", nextStep: "")
+            host.retryAnswer = { $0 == tile.memberId ? retry : nil }
+            for language in SettingsLanguage.allCases {
+                let card = try host.teCardContent(answer, row: row, now: wall, language: language, revision: 1, links: [])
+                let reply = card.rows.first { $0.id == "te.retryAnswer" }?.value
+                if state == .errorLastGood {
+                    let english = language == .english
+                    let title = english ? "? Sign-in expired · last ok 09:20" : "? 登录过期 · 上次成功 09:20"
+                    XCTAssertEqual(card.rows.first { $0.id == "te.conclusion" }?.value, title)
+                    XCTAssertEqual(card.rows.first { $0.id == "te.basis" }?.value,
+                                   english ? "Sign in to Gemini again" : "重新登录 Gemini 后再读")
+                    XCTAssertEqual(card.actionLabel, english ? "Read again" : "重新读取")
+                    XCTAssertEqual(reply, retry.value(language))
+                    XCTAssertTrue(card.teDimmed)
+                    XCTAssertTrue(card.rows.contains { $0.kind == .quota && $0.value == "34%" })
+                } else {
+                    XCTAssertNil(reply)
+                    XCTAssertTrue(card.actionLabel.isEmpty)
+                }
+            }
+        }
+    }
+
     func testKeptActionAndKeychainCardsShowTheCauseClockAndStep() async throws {
         for (tool, code, state, action) in [
             ("gemini", "unsupported_client", "needs_action", "none"),
@@ -133,7 +237,8 @@ import ModelPlanEngineStore
                 let coordinator = SettingsApplicationCoordinator(store: store) { host.apply($0) }
                 await coordinator.reload(); host.setPresentationAllowed(true); host.refreshDockContent()
                 let card = try XCTUnwrap(host.cardContent(for: ref, at: wall))
-                let clock = TEWidgetTime.lastRead(wall.addingTimeInterval(-7200), now: wall, chinese: language == .chinese)
+                let observed = try XCTUnwrap(EngineResetTimestampContract.date(rows.projection.rows.first?.accounts.first?.observedAt))
+                let clock = TEWidgetTime.lastRead(observed, now: wall, chinese: language == .chinese)
                 let title = "? " + entry.text.text.value(language) + (language == .english ? " · last ok " : " · 上次成功 ") + clock
                 XCTAssertEqual(card.rows.first { $0.id == "te.conclusion" }?.value, title, state)
                 XCTAssertEqual(card.rows.first { $0.id == "te.basis" }?.value, entry.cause.stepBesideReason?.value(language), state)
@@ -219,15 +324,10 @@ import ModelPlanEngineStore
                 let input = DockInstrumentInput(id: "step", name: "Tool", windows: [])
                 let row = DockContentRow(input: input, reason: cause.reason.value(language), nextStep: step,
                                          cardReadingState: .errorLastGood)
-                let clock = language == .english ? "last ok 09:20" : "上次成功 09:20"
-                let (title, reason, instruction) = host.teFailureLines(row, cause: cause, kept: "Weekly was 34%",
-                                                                       lastOK: clock, language: language)
-                let rows = host.teCardLines(conclusion: title, reason: reason, step: instruction,
-                                            failureID: input.id, language: language)
-                var card = DockCardContent(subscriptionID: input.id, name: input.name, rows: rows)
-                card.teLastOK = clock
-                card.teWrapBasis = true
+                let answer = try teHoverCard("cause:" + entry.code + ":" + entry.text.en)
+                let card = try host.teCardContent(answer, row: row, now: now, language: language, revision: 1, links: [])
                 try view.apply(card, style: style)
+                let reason = language == .english ? answer.basis.en : answer.basis.zh
                 let id = reason.isEmpty ? "te.basis" : "te.step"
                 let fields = view.subviews.compactMap { $0 as? NSTextField }
                 let field = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text." + id }, message)

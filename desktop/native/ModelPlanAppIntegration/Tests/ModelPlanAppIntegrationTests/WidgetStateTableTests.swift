@@ -15,11 +15,11 @@ import ModelPlanWire
 /// name (desktop/tests/shared/glance-scenes.json). Headless: no window.
 /// Reference: Pulse (qunqin24/Pulse) for the ring, the hover card and the auto-hide strip.
 @MainActor final class WidgetStateTableTests: XCTestCase {
-    /// A Wednesday at 10:40 local time. The lost sign-in scene last succeeded three days earlier, on December 18.
+    /// The engine scene clock, expressed in the test machine’s local time.
     private let now: Date = {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
-        return calendar.date(from: DateComponents(year: 2039, month: 12, day: 21, hour: 10, minute: 40))!
+        return calendar.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 10, minute: 30))!
     }()
     private let languages: [SettingsLanguage] = [.english, .chinese]
     /// The widget strings read last, shown when a check fails.
@@ -67,6 +67,40 @@ import ModelPlanWire
         let sceneless = try table().filter { $0.code_differs?.contains("no scene yet") == true }.map(\.id)
         XCTAssertEqual(Set(ids), listed.union(sceneless))
         XCTAssertTrue(Self.covered.isDisjoint(with: Self.leftOut.keys))
+    }
+
+    /// The host withholds a whole card, with its menu line, when it cannot prove one window of it. So the engine may list
+    /// only windows that the provider's own admission (a current proof, or a retained window) accepts, in every scene.
+    func testTheHostProvesEveryWindowTheEngineListsInEveryScene() async throws {
+        struct Scenes: Decodable {
+            struct Scene: Decodable { let name: String }
+            let scenes: [Scene]
+        }
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/surfaces/scenes.json").standardizedFileURL
+        let names = try JSONDecoder().decode(Scenes.self, from: Data(contentsOf: url)).scenes.map(\.name)
+        let read = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        var checked = 0
+        for name in names {
+            let (rows, finished) = try WidgetTableRow.live(name, at: read)
+            let store = EngineStore(), provider = EngineDockContentProvider(source: EngineDockMenuProvider(store: store))
+            let context = EngineDeliveryContext(sessionID: "synthetic", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)
+            await store.consume(.connection(.ready(context))); await store.consume(.context(context))
+            await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
+                consentGeneration: 1, data: rows), delivery: context), invalidRowCount: rows.projection.invalidRowCount))
+            let pair = provider.makeContentAndDeadline(.init(snapshot: nil, diagnostics: .init(), now: read))
+            for tile in finished.widget.rows + finished.widget.restRows {
+                guard let card = tile.card else { continue }
+                let proved = Set(pair.verifiedWindows.filter { $0.memberID == tile.memberId }.map(\.windowID)
+                    + pair.retainedWindows.filter { $0.memberID == tile.memberId }.map(\.windowID))
+                let listed = card.windows.compactMap(\.windowId)
+                XCTAssertEqual(listed.count, card.windows.count, name)
+                XCTAssertEqual(Set(listed).subtracting(proved), [], "\(name) \(tile.memberId)")
+                if let main = card.mainWindowId { XCTAssertTrue(listed.contains(main), "\(name) \(tile.memberId)") }
+                checked += listed.count
+            }
+        }
+        XCTAssertGreaterThan(checked, 100)
     }
 
     // MARK: - Widget cells
@@ -267,9 +301,9 @@ import ModelPlanWire
                 .init(.month, left: 50, resetIn: 1_040_400),
             ])
             let wallet = Sub(name: "Wallet", windows: [], balance: 12.5)
-            for (id, sub) in [("card-current", weekly), ("card-monthly-only", monthly),
-                              ("card-all-windows", several), ("card-prepaid", wallet)] {
-                let scene = try await launch([sub], language: language)
+            for (id, sub, key) in [("card-current", weekly, "tableWeekly"), ("card-monthly-only", monthly, "tableMonthly"),
+                                   ("card-all-windows", several, "tableSeveral"), ("card-prepaid", wallet, "tableWallet")] {
+                let scene = try await launch([sub], language: language, card: key)
                 let content = try XCTUnwrap(scene.app.composition.dock.cardContent(for: ref(0), at: now))
                 let fields = text(content).components(separatedBy: "\n").map { plain($0) }
                 if id == "card-all-windows" {
@@ -301,10 +335,10 @@ import ModelPlanWire
                 (Sub(name: "Wallet", windows: [], state: "stale", value: "retained", age: 1_500, balance: 12.5),
                  english ? "read 25 min ago" : "25 分钟前读到"),
                 (Sub(name: "Wallet", windows: [], state: "failed", value: "retained", age: 4_800,
-                     failure: "network", balance: 12.5), "09:20")
+                     failure: "network", balance: 12.5), "09:10")
             ]
-            for (sub, age) in cases {
-                let scene = try await launch([sub], language: language)
+            for ((sub, age), key) in zip(cases, ["walletTen", "walletOld", "walletFailed"]) {
+                let scene = try await launch([sub], language: language, card: key)
                 let content = try XCTUnwrap(scene.app.composition.dock.cardContent(for: ref(0), at: now))
                 let heading = try XCTUnwrap(content.rows.first { $0.id == "te.conclusion" })
                 XCTAssertTrue(heading.value.contains("12.50"))
@@ -399,7 +433,7 @@ import ModelPlanWire
     func testFailedCardTimesTheKeptWindowRatherThanTheAccountOrAttempt() async throws {
         let sub = Sub(name: "Codex", windows: [.init(.week, left: 34, resetIn: 3600)],
                       state: "stale", value: "retained", age: 20 * 60, failure: "network", windowAge: 70 * 60)
-        let scene = try await launch([sub], language: .english)
+        let scene = try await launch([sub], language: .english, card: "keptWindowClock")
         let content = try XCTUnwrap(scene.app.composition.dock.cardContent(for: ref(0), at: now))
         let view = try render(content)
         let message = view.paintedLinesForChecks
@@ -760,9 +794,11 @@ import ModelPlanWire
     }
 
     /// The table examples and wallet regression vary the readings independently of the shared engine scenes.
-    private func launch(_ subs: [Sub], language: SettingsLanguage) async throws -> Scene {
+    private func launch(_ subs: [Sub], language: SettingsLanguage, card: String) async throws -> Scene {
         let rows = try snapshot(subs)
-        return try await launch("example", rows: rows, finished: nil, language: language, autoHide: false)
+        let row = try XCTUnwrap(rows.projection.rows.first)
+        let answer = try teCardRow(teHoverCard(card), id: ref(0), tool: row.id)
+        return try await launch("example", rows: rows, finished: nil, language: language, autoHide: false, supplied: answer)
     }
 
     /// Deliver the projection and the surface together, with the clock shifted to the test instant.
@@ -773,7 +809,7 @@ import ModelPlanWire
     }
 
     private func launch(_ id: String, rows: WireRowsSnapshot, finished: WireSurfaces?,
-                        language: SettingsLanguage, autoHide: Bool) async throws -> Scene {
+                        language: SettingsLanguage, autoHide: Bool, supplied: WireSurfaceRow? = nil) async throws -> Scene {
         let shown = finished?.widget.rows.filter { $0.kind == .subscription }.map(\.memberId) ?? []
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("state-table-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -793,6 +829,7 @@ import ModelPlanWire
             makeClient: { _, store in WP15Engine(store: store, rows: rows, finished: finished) }, activateSettings: {})
         addTeardownBlock { @MainActor in app.composition.dock.close(); await app.composition.stop() }
         if finished != nil { app.composition.dock.teStatedRowsForChecks = nil }
+        if let supplied { app.composition.contentProvider.surfaceRows = { [supplied] } }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let dock = app.composition.dock
         if let finished {

@@ -514,7 +514,9 @@ actor SettingsJourneyClient: EngineClient {
         // leaves the official nozzle unable to dispatch its card action.
         app.allowDockPresentation(); await app.composition.start()
         defer { app.composition.dock.close() }
+        try teAnswerCards(app.composition, ["native-expired-five"])
         let dock = app.composition.dock
+        dock.refreshDockContent()
         XCTAssertEqual(app.settingsHost.application.editor.snapshot?.preferences.language, .chinese)
         XCTAssertTrue(dock.interactionEnvironment().active)
         XCTAssertTrue(dock.interactionEnvironment().parentExpanded)
@@ -542,11 +544,11 @@ actor SettingsJourneyClient: EngineClient {
         }
         // Line 1 carries the plan. The expired quota's observation is on the grey line.
         XCTAssertEqual(try field("plan"), "synthetic")
-        XCTAssertEqual(try field("te.basis"), "5 分钟前读到", "Fresh Chinese entry must render the actual card age in Chinese")
+        XCTAssertEqual(try field("te.basis"), "没有返回额度时段 · 5 分钟前读到", "Fresh Chinese entry must render the actual card age in Chinese")
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.english))
         XCTAssertFalse(dock.card.isHidden, "The hovered card must survive the language change")
         XCTAssertEqual(try field("plan"), "synthetic")
-        XCTAssertEqual(try field("te.basis"), "read 5 min ago", "The same reading age must follow an explicit English choice")
+        XCTAssertEqual(try field("te.basis"), "No usage windows were reported · read 5 min ago", "The same reading age must follow an explicit English choice")
         await app.composition.stop()
     }
 }

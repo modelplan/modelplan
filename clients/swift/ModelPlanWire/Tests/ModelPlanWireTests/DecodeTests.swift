@@ -649,7 +649,27 @@ extension DecodeTests {
                 }
                 XCTAssertFalse(isGlance && surface.state == .loading && !surface.rows.isEmpty, scene.name)
                 XCTAssertLessThanOrEqual(surface.rows.count, 8, scene.name)
-                XCTAssertTrue(surface.restRows.isEmpty, scene.name)
+                // The Glance never has a second page. The widget sends each subscription behind its last tile "+N", so that
+                // it has its own card and menu line.
+                let behind = surface.restRows
+                if isGlance {
+                    XCTAssertTrue(behind.isEmpty, scene.name)
+                } else {
+                    XCTAssertEqual(surface.rows.filter { $0.kind == .rest }.count, behind.isEmpty ? 0 : 1, scene.name)
+                }
+                if !behind.isEmpty {
+                    XCTAssertEqual(surface.rows.last?.kind, .rest, scene.name)
+                    XCTAssertEqual(surface.rows.last?.value.en, "+\(behind.count)", scene.name)
+                    XCTAssertEqual(surface.rows.last?.value.zh, "+\(behind.count)", scene.name)
+                    let shown = surface.rows.dropLast().map(\.memberId) + behind.map(\.memberId)
+                    XCTAssertFalse(shown.contains(""), scene.name)
+                    XCTAssertEqual(Set(shown).count, shown.count, scene.name + " sends a subscription twice")
+                }
+                for row in behind {
+                    XCTAssertEqual(row.kind, .subscription, scene.name)
+                    XCTAssertFalse(row.card?.menuLine.en.isEmpty ?? true, scene.name)
+                    XCTAssertFalse(row.card?.menuLine.zh.isEmpty ?? true, scene.name)
+                }
                 for row in surface.rows + surface.restRows {
                     XCTAssertFalse(row.spoken.en.isEmpty || row.spoken.zh.isEmpty, scene.name)
                     XCTAssertTrue(row.kind.isKnown, scene.name)

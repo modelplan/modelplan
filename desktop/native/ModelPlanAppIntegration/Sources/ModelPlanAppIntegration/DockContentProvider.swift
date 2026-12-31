@@ -2,6 +2,8 @@
 import Foundation
 import ModelPlanCore
 import ModelPlanDock
+import ModelPlanSettings
+import ModelPlanWire
 
 /// Existing read-only inputs for the default adapter. An engine-backed provider
 /// may ignore these and read its already-admitted state; it must not run commands.
@@ -11,8 +13,13 @@ public struct DockContentContext: Sendable {
     public let now: Date
     public let readerFacts: [CommunityReaderFacts]
     public let canonicalConsent: ConsentPreview?
+    public let surfaceRows: [WireSurfaceRow]
+    public let language: SettingsLanguage?
     public init(snapshot: JoinedSnapshot?, diagnostics: StoreDiagnostics, now: Date,
-                readerFacts: [CommunityReaderFacts] = [], canonicalConsent: ConsentPreview? = nil) {
+                readerFacts: [CommunityReaderFacts] = [], canonicalConsent: ConsentPreview? = nil,
+                language: SettingsLanguage? = nil, surfaceRows: [WireSurfaceRow] = []) {
+        self.language = language
+        self.surfaceRows = surfaceRows
         self.snapshot = snapshot; self.diagnostics = diagnostics; self.now = now
         self.readerFacts = readerFacts; self.canonicalConsent = canonicalConsent
     }
@@ -54,8 +61,11 @@ public struct DockContent: Sendable {
 @MainActor public final class LegacyDockContentProvider: DockContentProvider {
     public init() {}
     public func makeContent(_ context: DockContentContext) -> DockContent {
-        .init(snapshot: .init(snapshot: context.snapshot, diagnostics: context.diagnostics,
-                             now: context.now, readerFacts: context.readerFacts,
-                             canonicalConsent: context.canonicalConsent))
+        let snapshot = CommunityDockSnapshot(snapshot: context.snapshot, diagnostics: context.diagnostics,
+            now: context.now, readerFacts: context.readerFacts, canonicalConsent: context.canonicalConsent,
+            language: context.language, surfaceRows: context.surfaceRows)
+        return .init(snapshot: snapshot, menuStatusLines: snapshot.inputs.compactMap {
+            snapshot.presentationRows[$0.id]?.admittedMenuLine
+        })
     }
 }

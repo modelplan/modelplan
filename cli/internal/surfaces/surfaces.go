@@ -35,6 +35,8 @@ type builder struct {
 	plain bool
 	// Expiry pictures can stay on screen indefinitely, so they use absolute read times.
 	fixedReadTimes bool
+	// Preview builders keep the clock of the original query.
+	live *builder
 }
 
 // reach is how far ahead the strip and the sentence look.
@@ -85,7 +87,7 @@ func build(in Input, withExpiries bool) wire.Surfaces {
 	tiles := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return m.waiting })
 	widget := wire.Surface{State: stateOf(tiles), Title: text("额度条", "Quota Bar"), Sentence: b.tucked(tiles, expired), Note: updates, Days: []wire.SurfaceDay{}}
 	widget.Unread = b.unread()
-	widget.Rows, widget.RestRows = b.widgetRows(tiles), []wire.SurfaceRow{}
+	widget.Rows, widget.RestRows = b.widgetRows(tiles)
 	if state == wire.SurfaceConsent {
 		glance.Days = []wire.SurfaceDay{} // nothing is read, so there is no strip (consent-first-run)
 	}
@@ -184,6 +186,9 @@ func (b *builder) base(m member, showBalance bool) wire.SurfaceRow {
 		Mark: wire.SurfaceMarkNone, Emphasis: wire.SurfaceEmphasisValue, RunningUntil: m.runningUntil, Peak: m.peak, Spoken: b.spoken(m, showBalance)}
 	if m.reading {
 		row.Kind, row.MarkDimmed, row.Emphasis = wire.SurfaceRowReading, true, wire.SurfaceEmphasisNone
+	} else {
+		reason := m.reason()
+		row.Reason = &reason
 	}
 	return row
 }
@@ -522,6 +527,13 @@ func planName(m member) rows.Text {
 
 // failure is what the last read of a subscription ended with, in the engine's words for its tool (rows/causes.go): the
 // account's own failure, else the row's reason and step.
+func (m member) reason() rows.Text {
+	if m.State == rows.QuotaStateFailed || m.keptAfterFailure() {
+		return cause(m)
+	}
+	return m.row.Reason.Text
+}
+
 func failure(m member) rows.Failure {
 	// A row that needs the Keychain waits for the user whatever its account's last read said, like its class.
 	if last := m.account.LastFailure; m.row.State != rows.StateNeedsKeychain && last != nil && last.Text != nil {
