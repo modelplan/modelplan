@@ -146,14 +146,14 @@ export const resetEvent = (status, at, { rowId = 'codex' } = {}) => ({ version: 
 export const weekdayPeaks = (rowId, status = 'published') => ['23', '24', '25', '28', '29', '30'].map(day =>
   ({ rowId, status, startsAt: `2026-12-${day}T10:00:00Z`, endsAt: `2026-12-${day}T18:00:00Z` }));
 
-/** Opens the Deck's Quota page and delivers one scene. `receive` sends further messages. */
-export async function openDeck(page, what, locale, { expect }) {
+/** Opens the Deck's Quota page and delivers one scene. `receive` sends further messages. `query` adds to the page's address. */
+export async function openDeck(page, what, locale, { expect, query = '' }) {
   await page.clock.setFixedTime(new Date(what.now));
   await page.addInitScript(() => {
     window.sent = [];
     window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
   });
-  await page.goto('/?skin=te&form=deck&pageId=' + pageId);
+  await page.goto('/?skin=te&form=deck&pageId=' + pageId + query);
   const send = commands();
   const receive = async (type, payload) => expect(await page.evaluate(raw => window.modelPlanCockpit.receive(raw)
     ? null : window.modelPlanCockpit.reject(), send(type, payload)), type + ' rejected').toBeNull();

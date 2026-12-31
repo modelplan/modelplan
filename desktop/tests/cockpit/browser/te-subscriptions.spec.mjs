@@ -741,6 +741,64 @@ for (const [locale, label] of [['en', 'Replace or remove key…'], ['zh-CN', '�
   });
 }
 
+// #4292: two saved keys wait for the user. The row names that, never the Keychain, and its key opens the sheet at once.
+for (const [locale, reason, label, step] of [
+  ['en', 'Key save not confirmed', 'Remove saved keys…', 'Remove both keys in Settings, then paste your key again'],
+  ['zh-CN', '密钥保存未确认', '移除已存密钥…', '在设置中移除两个密钥，再重新粘贴']]) {
+  test(`an unconfirmed key save has its own reason and an uncut row key (${locale})`, async ({ page }) => {
+    await page.addInitScript(() => {
+      window.sent = [];
+      window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+    });
+    await openReview(page, locale, [reviewTool('zai', { status: 'failed', reason: 'key_save_unconfirmed', reasonLabel: reason,
+      reasonClass: 'user_must_act', keyUnconfirmed: true, routes: ['key'], actions: ['move', 'alias', 'key', 'paths', 'dismiss'] })]);
+    const status = page.locator('.te-sub-status');
+    await expect(status).toContainText(reason);
+    await expect(status).toContainText('?');
+    await expect(status).not.toContainText(/Keychain|钥匙串/);
+    const key = page.locator('.te-sub-row-action button');
+    await expect(key).toHaveText(label);
+    expect(await key.evaluate(node => [node.scrollWidth <= node.clientWidth, node.scrollHeight <= node.clientHeight]))
+      .toEqual([true, true]);
+    await key.press('Enter');
+    expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'zai', value: 'key' });
+    await page.locator('button[data-sub-action=expand]').press('Enter');
+    await expect(page.locator('.te-sub-disclosure dl')).toContainText(reason);
+  });
+  for (const theme of ['day', 'night']) {
+    test(`an unconfirmed key save is whole in the manager, closed and opened (${locale}, ${theme})`, async ({ page }) => {
+      const tool = reviewTool('zai', { name: 'GLM Coding Plan', status: 'failed', reason: 'key_save_unconfirmed', reasonLabel: reason,
+        reasonStep: step, reasonClass: 'user_must_act', keyUnconfirmed: true, savedInKeychain: true, routes: ['key'], activeRoute: 'key',
+        last: 'Dec 30, 14:20', actions: ['move', 'alias', 'key', 'paths', 'remove', 'dismiss'] });
+      await openReview(page, locale, []);
+      for (const opened of [false, true]) {
+        expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value),
+          { ...reviewState(locale, [tool]), theme, ...(opened ? { subscriptionFocus: 'zai' } : {}) })).toBe(true);
+        await expect(page.locator('.te-sub-manage-row')).toHaveAttribute('data-expanded', String(opened));
+        await page.evaluate(() => document.fonts.ready);
+        const seen = await page.evaluate(({ opened, reason }) => {
+          const line = opened ? [...document.querySelectorAll('.te-sub-disclosure dl > div')]
+            .find(node => node.querySelector('dd').textContent.trim() === reason) : null;
+          const nodes = [document.querySelector('.te-sub-status > span'), document.querySelector('.te-sub-row-action button'),
+            ...(line ? line.children : [])];
+          const inside = nodes.every(node => {
+            const range = document.createRange(); range.selectNodeContents(node);
+            const text = range.getBoundingClientRect(), box = node.getBoundingClientRect();
+            return node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight && box.width > 0 &&
+              text.left >= box.left - 1 && text.right <= box.right + 1 && box.left >= 0 && box.top >= 0 &&
+              box.right <= innerWidth && box.bottom <= innerHeight;
+          });
+          const boxes = [document.querySelector('.te-sub-name'), ...nodes].map(node => node.getBoundingClientRect());
+          const apart = boxes.every((x, index) => boxes.slice(index + 1).every(y =>
+            x.left >= y.right || y.left >= x.right || x.top >= y.bottom || y.top >= x.bottom));
+          return { parts: nodes.length, inside, apart };
+        }, { opened, reason });
+        expect(seen).toEqual({ parts: opened ? 4 : 2, inside: true, apart: true });
+      }
+    });
+  }
+}
+
 // Ruling on the design check at fa876a0d: the key that opens the removal sheet says more is to come.
 for (const [locale, label] of [['en', 'Remove…'], ['zh-CN', '移除…']]) {
   test(`the row key that opens the removal sheet carries an ellipsis (${locale})`, async ({ page }) => {

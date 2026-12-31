@@ -11,7 +11,9 @@ import type { CockpitRange } from '../range.js';
 import { localCountWindows, subscriptionUsageModelRows, usageSourceBindings } from './usage-data.js';
 
 export interface ModelKey {
-  model: Pick<WireCockpitPublicationModel, 'id' | 'name' | 'efforts' | 'recommended'>;
+  // The line and the earlier score are the publication's optional metadata about the model, never part of its ladder.
+  model: Pick<WireCockpitPublicationModel, 'id' | 'name' | 'efforts' | 'recommended' |
+    'lineageId' | 'lineageStatus' | 'defaultSelected' | 'earlierScore'>;
   /** The effort the model ran at last; null when nothing dates one. Only this is ever marked as current. */
   current: string | null;
   /** The comparison baseline, if available. A ladder can have detents without a baseline. */

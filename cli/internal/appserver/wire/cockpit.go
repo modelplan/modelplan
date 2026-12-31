@@ -304,6 +304,21 @@ type CockpitPublicationModel struct {
 	DeveloperID string                     `json:"developerId" schema:"minLength=1,maxLength=128"`
 	Recommended string                     `json:"recommended" schema:"maxLength=64"`
 	Efforts     []CockpitPublicationEffort `json:"efforts" schema:"maxItems=32"`
+	// The published line of the model, for naming a newer one of the same line. Each is absent when the publication
+	// has no value.
+	LineageID       *string `json:"lineageId,omitempty" null:"forbidden" schema:"minLength=1,maxLength=128"`
+	LineageStatus   *string `json:"lineageStatus,omitempty" null:"forbidden" schema:"maxLength=16"`
+	DefaultSelected *bool   `json:"defaultSelected,omitempty" null:"forbidden"`
+	// EarlierScore is the published client data.earlierScores record of this model; absent when there is none.
+	EarlierScore *CockpitEarlierScore `json:"earlierScore,omitempty" null:"forbidden"`
+}
+
+// CockpitEarlierScore is a model's last published score on a former benchmark version. It is not a current score.
+type CockpitEarlierScore struct {
+	Version string  `json:"version" schema:"minLength=1,maxLength=64"`
+	AsOf    string  `json:"asOf" schema:"minLength=10,maxLength=10"`
+	Ability float64 `json:"ability"`
+	Effort  *string `json:"effort" null:"coalesced" schema:"maxLength=64"`
 }
 type CockpitPlanModels struct {
 	PlanID     string   `json:"planId" schema:"minLength=1,maxLength=128"`

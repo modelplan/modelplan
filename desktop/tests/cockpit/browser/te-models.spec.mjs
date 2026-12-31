@@ -2539,18 +2539,41 @@ for (const locale of ['en', 'zh-CN']) {
     await expect(list.locator('h2')).toHaveText(locale === 'en' ? 'More models' : '更多模型');
     await page.keyboard.press('Escape');
     await expectChartScale(page.locator('svg.te-effort-map'), 168);
-    for (const state of ['successor', 'earlier-score']) {
+    for (const state of ['successor', 'earlier-score', 'earlier-score-successor']) {
       await page.evaluate(modelsScoreScene, { data, state, locale, now: Date.parse(edgeClock) });
       await expect(page.locator('.te-screen-title [data-role=te-entry-note]')).toHaveCount(1);
-      if (state === 'successor') {
+      if (state !== 'earlier-score') {
         await expect(page.locator('.te-lower button[data-act^="chart-model:"]')).toHaveText('Astra 6.3');
-      } else {
+      }
+      if (state !== 'successor') {
         const mark = page.locator('.te-earlier-scores circle');
         await expect(mark).toBeVisible();
         await expect(mark).toHaveAttribute('fill', 'none');
         await expect(mark).toHaveAttribute('stroke-dasharray', '2.4 2.31');
         await expectChartScale(page.locator('svg.te-effort-map'), 168);
         await expect(page.locator('.te-lower')).toContainText('2026-10-01');
+      }
+      if (state === 'earlier-score-successor') {
+        await expect(page.locator('.te-lower p.te-muted')).toHaveText(locale === 'en' ?
+          'Cost, speed, effort level and the former recommendation were not published.' : '未公布成本、速度、档位和当时的推荐档。');
+        // The most the lower area holds: each line whole, below the one before it and inside the screen, and the
+        // earlier-score name clear of the chart.
+        expect(await page.locator('.te-lower').evaluate(lower => {
+          const screen = lower.getBoundingClientRect();
+          let bottom = screen.top;
+          const whole = [...lower.children].every(line => {
+            const box = line.getBoundingClientRect();
+            const fits = box.top >= bottom - .5 && box.bottom <= screen.bottom + .5 && box.left >= screen.left - .5 &&
+              box.right <= screen.right + .5 && line.scrollWidth <= line.clientWidth;
+            bottom = box.bottom;
+            return fits;
+          });
+          const link = lower.querySelector('button');
+          const names = document.querySelector('.te-earlier-scores').getBoundingClientRect();
+          const chart = document.querySelector('[data-role=te-effort-map]').getBoundingClientRect();
+          return { whole, scrolls: lower.scrollHeight > lower.clientHeight, linkCut: link.scrollWidth > link.clientWidth,
+            covers: names.top < chart.bottom - .5 && names.bottom > chart.top + .5 };
+        })).toEqual({ whole: true, scrolls: false, linkCut: false, covers: false });
       }
     }
   });
@@ -3189,15 +3212,31 @@ async function advanceComparisonDelay(page, duration, elapsed = duration) {
 }
 
 test('#4062 the count and overflow open Models from Alerts', async ({ page }) => {
-  await openOwnerModels(page, teEdgeFixture('models-undrawn-overflow'));
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+  });
+  const data = teEdgeFixture('models-undrawn-overflow');
+  const row = data.projection.rows[0], account = row.accounts[0], id = 'a'.repeat(32);
+  const weekly = account.windows.find(window => window.role === 'weekly');
+  weekly.remainingPercent = 8;
+  data.subscriptions[0].accounts[0].account = structuredClone(account);
+  data.projection.unread.records.push({ id, source: row.id, subscriptionRef: account.subscriptionRef, windowId: weekly.id,
+    severity: 'critical', expiresAt: weekly.validUntil });
+  await openOwnerModels(page, data);
   await page.locator('[data-act=page3]').press('Enter');
   const alerts = page.locator('[data-role=te-reminder-list]');
   const list = page.locator('.te-lower');
+  const read = () => page.evaluate(() => globalThis.sent.filter(message => message.action === 'unreadAck').map(message => message.ids));
+  let presses = 0;
   for (const link of [page.locator('[data-role=te-model-count]'), page.locator('[data-role=te-undrawn] [data-act=chart-more]')]) {
     await page.keyboard.press('l');
     await expect(alerts).toHaveCount(1);
     await link.click();
     await expect(alerts).toHaveCount(0);
+    // #4206: this press ends the list like every other, so what it showed is read.
+    presses += 1;
+    await expect.poll(read).toEqual(Array(presses).fill([id]));
     await expect(list.locator('h2')).toHaveText('Models');
     await expect(list.locator('[data-act^="extra:"]')).toHaveCount(9);
     await page.keyboard.press('Escape');

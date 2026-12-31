@@ -609,6 +609,8 @@ app on throwaway profiles and measures the values below. The `packaged-table` jo
 The nightly run measures the commit it was started on. A manual run takes two full commit SHAs: `sha` (empty is the
 commit it was started on) and `before_sha`, which is packaged and measured the same way for the Before column. Its default is
 `49e0083a918425575379e0bf71e7e2e0985a8765`, the last commit before the common reader scheduler (#1721); an empty value skips it.
+The measuring script always comes from the ref the run is started on, not from `sha`. To measure a branch with its own
+script, start the run on that branch and leave `sha` empty; the job says so when the two commits differ.
 
 The app contains the engine built from the same commit, not the released engine that the commit pins: the commits before
 and after the scheduler pin the same release, so packages built the usual way would compare one engine with itself.
@@ -945,6 +947,11 @@ runs the pull request's own definition, with no secret and no self-hosted runner
 2. **`mac / build`** (`macos-15` with the image's default Xcode, Swift 6.1, named in the run summary; only the main train, after
    the merge, judges the newest Xcode) checks again that the head is
    current and the pull request is open, and not back in draft unless the label `pictures` or a hand start asks for it.
+   The head is asked again before the tests and before the captures (#4330). Only another head stops the job there, red
+   and "superseded"; without an answer it goes on. A job stopped that way counts as no result, like one refused at the
+   start. `scripts/mac-compile/head.mjs` holds the comparison of these two checks and of `plan`. By then the head's code
+   has run and can change what a later step runs, so the two checks get no token and read the public repository with git.
+   The start check holds the token and runs no file; its comparison is its own line in the job.
    It builds and tests the exact pull request head merged into the base at job start, either `main` or the parent branch of a stack layer.
    It plans requested captures before the build. It builds once, runs the headless leg, the GUI classes that name a changed type (below) and the `desktop/native` checks
    and the tests of the touched packages, and then

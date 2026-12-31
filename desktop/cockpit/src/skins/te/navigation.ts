@@ -61,13 +61,12 @@ export function clearNavigation(c: TE) {
 }
 
 export function followRow(c: TE, row: HTMLElement) {
-  const { screenPage, page, scope, alerts, openedAlertIDs, modelID, pickedModelID } = c;
+  const { screenPage, page, scope, alerts, modelID, pickedModelID } = c;
   const range = c.monthRange?.home ?? c.tapeHome ?? c.range;
   c.navigation = { back: {
-    row: row.dataset.lead!, screenPage, page, scope, range, alerts, openedAlertIDs, modelID, pickedModelID,
+    row: row.dataset.lead!, screenPage, page, scope, range, alerts, openedAlertIDs: alerts ? [] : null, modelID, pickedModelID,
     top: c.top.scrollTop, lower: c.lower.scrollTop, listOffset: scrollingList(c)?.scrollTop ?? 0,
   } };
-  if (row.dataset.unreadId) c.actions.acknowledgeUnread([row.dataset.unreadId]);
   if (row.dataset.model) c.modelID = c.pickedModelID = row.dataset.model;
 }
 

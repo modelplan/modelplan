@@ -32,12 +32,12 @@ import ModelPlanWire
         try Data(contentsOf: repository().appendingPathComponent("schema/app-cli/captures/" + name))
     }
 
-    private func facts(tools: Bool) throws -> WireConsentFacts {
+    private func facts(tools: Bool, only: [(String, String, String, String)]? = nil) throws -> WireConsentFacts {
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: capture("WireConsentFacts.json")) as? [String: Any])
         let base = try XCTUnwrap((object["scopes"] as? [[String: Any]])?.first)
         let paths = [("codex.runtime_usage", "codex", "runtime_rpc", "unset"), ("claude.account_usage.saved_login", "claude", "saved_login_api", "unset"),
                      ("kiro.runtime_usage", "kiro", "runtime_rpc", "allowed"), ("antigravity.local_history", "antigravity", "local_log", "unset")]
-        object["scopes"] = (tools ? paths : []).map { id, tool, route, state -> [String: Any] in
+        object["scopes"] = (only ?? (tools ? paths : [])).map { id, tool, route, state -> [String: Any] in
             var scope = base
             scope["scope"] = id; scope["tool"] = tool; scope["route"] = route; scope["state"] = state; scope["detected"] = true
             scope["retired"] = false; scope["defaultCheck"] = false; scope["cleanupPending"] = false
@@ -87,6 +87,54 @@ import ModelPlanWire
         NSGraphicsContext.restoreGraphicsState()
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent(file))
         return ["file": file, "windowSizePoints": ["width": Double(bounds.width), "height": Double(bounds.height)]]
+    }
+
+    /// #4290: the list with a tool whose key was refused, for the design captures. `rows` hold that tool's one row.
+    func drawRejectedKeyFirstRun(_ rows: WireRowsSnapshot, into folder: URL, dark: Bool, locale: String) async throws {
+        let row = try XCTUnwrap(rows.projection.rows.first)
+        let english = locale == "en-US"
+        let finish: TEWindowFrame.Finish = dark ? .black : .silver
+        let official = repository().appendingPathComponent("desktop/cockpit/.tmp/official")
+        let manifest = try Data(contentsOf: official.appendingPathComponent("bundle-manifest.json"))
+        let bundle = try VerifiedCockpitBundle(root: official, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
+        let layout = try TELayout.decode(Data(contentsOf: repository().appendingPathComponent("desktop/shared/te/layout/windows.layout.json")))
+        let surface = try XCTUnwrap(layout.surfaces.first { $0.id == "subscriptions" })
+        let application = NSApplication.shared
+        let appearance = application.appearance
+        defer { application.appearance = appearance }
+        application.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let file = "first-run-key-rejected-\(finish.rawValue)-\(locale).png"
+        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("first-run-capture-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: profile) }
+        let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: [locale])
+        _ = try await store.update {
+            $0.te.appearance = dark ? .night : .day
+            $0.motion = .on
+        }
+        let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true }, makeGrant: { intent in
+            try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic", expectGeneration: 1, consentTextVersion: 17,
+                      allow: intent.allowIDs, deny: intent.denyIDs, forget: intent.forgetIDs, keychain: nil)
+        })
+        entry.controller.receiveAcceptedFacts(try facts(tools: true, only: [(row.id + ".account_usage.api_key", row.id, "api_key_api", "allowed")]))
+        let settings = SettingsApplicationCoordinator(store: store, apply: { _ in })
+        await settings.reload()
+        var context = settings.editor.context
+        context.subscriptions = [SettingsSubscription(id: row.id, name: .init(row.name.en, row.name.zh), source: .unavailable,
+                                                      cause: ReaderCause(row.reason, nextStep: row.nextStep), tool: row.id)]
+        settings.editor.update(context: context)
+        let host = SettingsWindowHost(application: settings, canPresent: { true }, activate: {}, scopeConsentEntry: entry)
+        host.makeFirstRunWindow = { TEAuxiliaryPanel(bundle: bundle, surface: surface, kind: .firstRun) }
+        host.firstRunEngine = { .ready }
+        await host.prepareFirstRun()
+        XCTAssertTrue(host.showFirstRun(focus: nil), file)
+        let window = try XCTUnwrap(host.firstRunWindow, file)
+        defer { host.closeFirstRun() }
+        let web = try XCTUnwrap(webView(in: try XCTUnwrap(window.contentView, file)), file)
+        try await wait(for: "[data-first-row=\(row.id)] .te-first-cause", in: web, file)
+        let shown = try await web.callAsyncJavaScript("return document.querySelector('.te-first-cause').textContent",
+                                                      arguments: [:], in: nil, contentWorld: .page) as? String
+        XCTAssertEqual(shown, english ? row.reason.text.en : row.reason.text.zh, file)
+        _ = try await picture(window, web: web, file: file, into: folder)
     }
 
     func testTheWindowShowsTheListOneConsentNoToolAndAFailedEngine() async throws {
