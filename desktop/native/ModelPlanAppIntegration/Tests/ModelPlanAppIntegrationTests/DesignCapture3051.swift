@@ -322,6 +322,10 @@ struct WidgetTableRow: Decodable {
                                 XCTAssertTrue(fields.contains { $0.stringValue == (language == .english ? "quota left \(quota)%" : "额度剩 \(quota)%") })
                             }
                             let english = language == .english
+                            if ["current", "monthly-only", "all-windows", "long-names", "peak", "reserve",
+                                "reset-on-account"].contains(scene.name) {
+                                try self.assertCannotTell(host.card, language: language)
+                            }
                             if scene.name == "failed-must-act-no-reading" {
                                 let painted = host.card.subviews.flatMap { [$0] + $0.subviews }
                                     .compactMap { $0 as? NSTextField }.filter { !$0.isHidden }
@@ -333,14 +337,12 @@ struct WidgetTableRow: Decodable {
                             }
                             if scene.name == "current" || scene.name == "monthly-only" {
                                 let monthly = scene.name == "monthly-only"
-                                let title = monthly ? (english ? "Monthly quota available" : "月额度可用")
-                                    : (english ? "Weekly quota available" : "周额度可用")
                                 let reading = try XCTUnwrap(host.dockView.presentedReadingsForChecks[member])
                                 let window = monthly ? "monthly:2592000:main:main" : "weekly:604800:main:main"
                                 XCTAssertEqual(reading.selectedWindowID, window)
                                 let reset = try XCTUnwrap(reading.selectedResetAt)
                                 let basis = TEWidgetCardWords.reset(reset, now: self.wall, chinese: !english)
-                                try self.assertOneLineEach(host.card, [("te.conclusion", title), ("te.basis", basis)])
+                                try self.assertOneLineEach(host.card, [("te.basis", basis)])
                                 let bar = try XCTUnwrap(host.card.subviews.first {
                                     $0.accessibilityIdentifier() == "dock.card.quota.quota:" + window
                                 })
@@ -404,18 +406,11 @@ struct WidgetTableRow: Decodable {
                         try await self.withSuppliedCard(scene, appearance: finish.appearance, language: language) { card in
                             if scene.name == "reading" { XCTAssertEqual(card.bounds.height, 60) }
                             if scene.name == "paid-spend" { try self.assertPaidSpend(card, language: language) }
-                            let english = language == .english
-                            switch scene.name {
-                            case "fallback-five-hour":
-                                try self.assertOneLineEach(card, [("te.conclusion", english ? "5-hour quota available" : "5时额可用")])
-                            case "fallback-daily":
-                                try self.assertOneLineEach(card, [("te.conclusion", english ? "Daily quota available" : "日额度可用")])
-                            case "fallback-named":
-                                try self.assertOneLineEach(card, [
-                                    ("te.conclusion", english ? "Claude quota available" : "Claude可用"),
-                                    ("running", english ? "running" : "运行中"),
-                                ])
-                            default: break
+                            if scene.name.hasPrefix("fallback-") {
+                                try self.assertCannotTell(card, language: language)
+                            }
+                            if scene.name == "fallback-named" {
+                                try self.assertOneLineEach(card, [("running", language == .english ? "running" : "运行中")])
                             }
                             try self.write(try self.draw(card: card), to: out.appendingPathComponent(name))
                         }
@@ -1066,6 +1061,12 @@ struct WidgetTableRow: Decodable {
                           to: folder.appendingPathComponent("card-\(name)-\(dark ? "black" : "silver")-\(locale).png"))
             }
         }
+    }
+
+    private func assertCannotTell(_ card: DockCardView, language: SettingsLanguage) throws {
+        let title = language == .english ? "Can't tell yet if it will last" : "暂时无法估算"
+        try assertOneLineEach(card, [("te.conclusion", title)])
+        XCTAssertLessThanOrEqual(try XCTUnwrap(card.teLinesForChecks("te.conclusion").first).width, 212)
     }
 
     /// Each of these texts is one field of the card, on one line that fits it.

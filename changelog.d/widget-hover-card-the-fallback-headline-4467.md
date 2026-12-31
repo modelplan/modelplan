@@ -1,1 +1,1 @@
-The widget hover card now names the available quota window when there is no forecast.
+When there is no forecast, the widget hover card now says it is too early to tell whether the quota will last.

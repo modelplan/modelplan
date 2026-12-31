@@ -277,7 +277,7 @@ import ModelPlanEngineStore
         _ = try await notifications(1)
         let arrival = try card(app, a, first)
         let known = try XCTUnwrap(app.composition.dock.cardContent(for: a))
-        XCTAssertEqual(known.rows.first { $0.id == "te.conclusion" }?.value, "Weekly quota available")
+        XCTAssertEqual(known.rows.first { $0.id == "te.conclusion" }?.value, "Can't tell yet if it will last")
         XCTAssertEqual(known.teMainRowID, "quota:week")
         XCTAssertEqual(known.teLegend?.quota, "quota left 80%")
         XCTAssertEqual(known.teLegend?.time, "time left 43%")
