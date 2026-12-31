@@ -8,7 +8,7 @@ import { teConsentWords } from '../../strings/te/consent.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
 import { tePayAsYouGo } from '../../strings/te/quota.js';
 import { teTourWords } from '../../strings/te/tour.js';
-import { paintDial, paintDot, paintFinish, paintKeys, paintNav, synchronizeActivityLamps } from './controls.js';
+import { paintDial, paintDot, paintFinish, paintKeys, paintNav, titleSign, synchronizeActivityLamps } from './controls.js';
 import { emptyState } from './overlays/empty.js';
 import { readersOffMessage } from './pages/quota.js';
 import { fitEntry, fitModelsHeader } from './models-entry.js';
@@ -210,7 +210,11 @@ export function refresh(c: TE, deliveredAt: number) {
     [...(paged ? [c.text('quotaAll') + ' · ' + stamp] : []), pageName + ' · ' + stamp, stamp])]);
   const titleHTML = nameHTML(heading, 'b').replace('<b ', () =>
     forms ? `<b data-forms="${html(forms)}"${named ? ` data-name="${html(named)}"` : ''} ` : '<b ');
-  const topHTML = `<header class="te-screen-title">${back}${titleHTML}${position}${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
+  // #4063: a title that names one of the four pages carries that page's sign. The tour's "First run" names no page, and the
+  // empty state's title starts at the screen's own edge, where there is no column for a sign.
+  const welcome = firstRun && !!c.appearance.teTour && !waitingHeading;
+  const sign = emptyQuota || welcome ? '' : titleSign(c.screenPage);
+  const topHTML = `<header class="te-screen-title">${back}${sign}${titleHTML}${position}${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
       ${pageView?.labels ?? quotaView.labels}
       ${emptyQuota ? emptyState(c) : detectedHTML || rowsHTML || (c.rows.length && !offersHistory && !focusedTool ? `<p>${c.text('noReadings')}</p>` : '')}
       ${paged ? rail('te-subscription-rail', c.rows.length, start, end) : ''}`;

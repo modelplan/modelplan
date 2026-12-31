@@ -234,6 +234,35 @@ class CheckUpload(unittest.TestCase):
         self.publish(*self.draft(31, 'stable'))
         self.assertEqual((self.offered(FEED), self.offered(BETA_FEED)), (['31'], ['31']))
 
+    def test_4337_withdrawal_is_practised_on_copies_of_both_feeds(self):
+        """A published stable build is taken out of copies of both feeds with the withdraw command itself: gone from both,
+        its number kept, the live files untouched, the same number refused and a higher one offered afterwards."""
+        first, first_ok = self.draft(30, 'stable')
+        self.publish(first, first_ok, first=('appcast.xml', 'appcast-beta.xml'))
+        live = dict(self.host)
+        copies = self.root / 'copies'; copies.mkdir()
+        after = {}
+        for name, url in feed_module.feed_files(FEED, 'stable'):
+            copy, out = copies / name, copies / f'withdrawn-{name}'
+            copy.write_bytes(live[url])
+            feed_module.main(['withdraw', '--feed', url, '--previous', str(copy), '--version', '30', '--output', str(out)])
+            self.assertEqual(copy.read_bytes(), live[url])
+            after[url] = out.read_bytes()
+        self.assertEqual(set(after), {FEED, BETA_FEED})
+        self.assertEqual((self.host, self.offered(FEED), self.offered(BETA_FEED)), (live, ['30'], ['30']))
+        # From here on the copies stand in for the host.
+        self.host.update(after)
+        for url in after:
+            self.assertEqual(self.offered(url), [])
+            self.assertEqual(feed_module.parse_feed(after[url], url).find('channel').findtext(feed_module.HIGHEST_BUILD), '30')
+        for channel in ('stable', 'beta'):
+            with self.subTest(channel=channel), self.assertRaisesRegex(publish.PublishError, 'not higher than build 30'):
+                publish.check_build(30, channel, self.host.get, feed=FEED)
+        with self.assertRaisesRegex(publish.PublishError, 'records build 30'):
+            self.check(first, first_ok)
+        self.publish(*self.draft(31, 'stable'))
+        self.assertEqual((self.offered(FEED), self.offered(BETA_FEED)), (['31'], ['31']))
+
     def test_an_unreadable_live_feed_is_not_taken_for_a_first_publication(self):
         out, approved = self.draft(10, 'beta')
         with self.assertRaisesRegex(publish.PublishError, 'first-publication'):
@@ -309,6 +338,10 @@ class ApprovalFromRun(unittest.TestCase):
         self.draft, approved = self.helper.draft(10, 'beta')
         self.files = {name: (self.draft / name).read_bytes() for name in approved}
         self.files['build-receipt.json'] = b'{}'
+        self.archive = next(name for name in approved if name.endswith('.zip'))
+        self.files['SHA256SUMS'] = (self.draft / 'SHA256SUMS').read_bytes()
+        self.zip = self.files.pop(self.archive)  # #4337: the artifact names the archive's digest, never holds it
+        self.approved = approved
         self.run_info = {'path': '.github/workflows/macos-release.yml', 'head_branch': 'main', 'event': 'workflow_dispatch',
                          'status': 'completed', 'conclusion': 'success', 'repository': {'full_name': 'modelplan/modelplan'}}
         self.calls = []
@@ -327,9 +360,41 @@ class ApprovalFromRun(unittest.TestCase):
 
     def test_digests_are_the_run_artifact_files(self):
         approved = publish.approved_from_run('123', gh=self.gh)
-        self.assertEqual(approved, {name: sha(data) for name, data in self.files.items() if name.endswith(('.zip', '.xml'))})
+        self.assertEqual(approved, self.approved)
+        self.assertEqual(approved[self.archive], sha(self.zip))
         publish.check_upload(self.draft, approved, lambda url: None, feed=FEED, download_base=BASE,
                              first_publication={'appcast-beta.xml'})
+
+    def test_4337_one_changed_byte_of_the_proven_archive_is_refused(self):
+        approved = publish.approved_from_run('123', gh=self.gh)
+        archive = self.draft / self.archive
+        archive.write_bytes(self.zip[:-1] + bytes([self.zip[-1] ^ 1]))
+        with self.assertRaisesRegex(publish.PublishError, f'{self.archive} differs from the digest approved'):
+            publish.check_upload(self.draft, approved, lambda url: None, feed=FEED, download_base=BASE,
+                                 first_publication={'appcast-beta.xml'})
+
+    def test_4337_a_run_from_before_the_private_candidate_still_reads_and_a_wrong_list_is_refused(self):
+        self.files[self.archive] = self.zip  # what earlier runs left in the artifact
+        self.assertEqual(publish.approved_from_run('123', gh=self.gh), self.approved)
+        sums = self.files['SHA256SUMS']
+        lines = sums.splitlines(keepends=True)
+        for why, files in {
+            'another archive': {self.archive: self.zip + b'x'},
+            'another feed': {'appcast-beta.xml': b'<rss/>'},
+            'an extra feed': {'appcast.xml': b'<rss/>'},
+            'no feed': {'appcast-beta.xml': None},
+            'no list': {'SHA256SUMS': None},
+            'an empty list': {'SHA256SUMS': b''},
+            'no archive line': {'SHA256SUMS': b''.join(l for l in lines if b'.zip' not in l), self.archive: None},
+            'a name twice': {'SHA256SUMS': sums + lines[0]},
+            'a foreign name': {'SHA256SUMS': sums + b'0' * 64 + b'  ../x\n'},
+        }.items():
+            with self.subTest(why=why):
+                saved = dict(self.files)
+                self.files = {name: data for name, data in dict(saved, **files).items() if data is not None}
+                with self.assertRaises(publish.PublishError):
+                    publish.approved_from_run('123', gh=self.gh)
+                self.files = saved
 
     def test_a_draft_whose_files_and_release_body_were_edited_together_is_refused(self):
         approved = publish.approved_from_run('123', gh=self.gh)
@@ -383,8 +448,11 @@ class Publication(unittest.TestCase):
     def gh(self, args):
         if args[0] == 'run':
             self.assertEqual(args[1], 'download')
-            for name, data in self.runs[int(args[2])].items():
-                (Path(args[args.index('-D') + 1]) / name).write_bytes(data)
+            target, files = Path(args[args.index('-D') + 1]), self.runs[int(args[2])]
+            for name, data in files.items():
+                if not name.endswith('.zip'):  # #4337: only the archive's digest is in the artifact
+                    (target / name).write_bytes(data)
+            (target / 'SHA256SUMS').write_text(''.join(f'{sha(data)}  {name}\n' for name, data in files.items()))
             return ''
         self.assertEqual((args[0], len(args)), ('api', 2), 'only plain GET requests')
         path = args[1].removeprefix('repos/modelplan/modelplan/')

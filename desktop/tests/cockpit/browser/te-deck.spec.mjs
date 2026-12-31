@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { assertChartOrder } from '../chart-order.mjs';
-import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
+import { appearance, commands, historyOfSessions, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 import { withEffortComparisons } from '../te-comparison-fixture.mjs';
 import { cutLines } from '../text-fit.mjs';
 
@@ -1719,6 +1719,7 @@ test('TE Quota names the full six subscriptions while its rows and tape are page
   }
   data.details.recentSessions.push({ ...data.details.recentSessions[0], sessionRef: '00000000000000a2',
     subscriptionRef: data.subscriptions.at(-1).subscriptionRef, model: 'model-b', effort: 'high', totalTokens: 3000 });
+  data.history = historyOfSessions(data.details.recentSessions);
   expect(await receive('display', { data })).toBe(true);
 
   const header = page.locator('.te-screen-title');

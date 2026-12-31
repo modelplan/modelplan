@@ -856,7 +856,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 /* When Where has both kinds of overflow, keep the subscription marks above the session rail. */
 .te-deck .te-row-rail:has(+ .te-row-rail) { top:4px; height:32px }
 .te-deck .te-row-position { white-space:nowrap; margin-left:6px }
-.te-deck .te-stacked-range > b { align-self:flex-start; margin-top:5px }
+.te-deck .te-stacked-range > :is(b,.te-title-sign) { align-self:flex-start; margin-top:5px }
 .te-deck .te-stacked-range > .te-row-position:first-of-type { position:absolute; left:24px; bottom:5px; margin:0 }
 .te-deck [data-role=te-subscription-position], .te-deck [data-snapshot-role=te-subscription-position] { margin-right:auto }
 .te-deck :is(.te-screen-title,.te-snapshot-screen-title):has(.te-row-position) .te-home-plan { flex-shrink:1; margin-left:auto }
@@ -918,7 +918,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-map-header small { color:var(--te-muted); font:500 11px/1.2 var(--te-font); white-space:nowrap }
 .te-deck [data-models=true] .te-screen-title:has(.te-map-header button) > b { flex:none; text-overflow:clip }
 .te-deck .te-screen-title[data-wrap-legend] { align-items:flex-start; padding-top:3px }
-.te-deck .te-screen-title[data-wrap-legend] :is(b,small.te-entry-note) { margin-top:4px }
+.te-deck .te-screen-title[data-wrap-legend] :is(b,small.te-entry-note,.te-title-sign) { margin-top:4px }
 .te-deck .te-screen-title[data-wrap-legend] .te-map-header > small { position:absolute; left:24px; bottom:3px }
 .te-deck :is(.te-map-header,.te-earlier-scores,[data-role=te-undrawn]) button {
   color:var(--te-ink); background:transparent; font:500 11px/1.2 var(--te-font);
@@ -1322,6 +1322,11 @@ button.te-first-open { cursor:pointer }
 .te-deck .te-screen-title [data-back]:hover { background:rgb(255 255 255 / 7.5%); color:white }
 .te-deck .te-screen-title [data-back]:active { background:rgb(255 255 255 / 17%) }
 .te-deck .te-screen-title:has([data-back])::before { display:none }
+/* #4063: the sign of the page's key in the column of the brand marks (x 8-22), in the ink of the title. Without a top of its
+   own it takes the title's place across the bar, and its box is one title line high, so both share a middle line. */
+.te-deck .te-title-sign { position:absolute; left:2px; display:flex; align-items:center; justify-content:center; width:14px; height:1.2em; pointer-events:none }
+/* The way back takes its place. */
+.te-deck button + .te-title-sign { display:none }
 .te-deck .te-where-model > .te-name { max-width:88px }
 /* Two series, told apart by shape and not by shade, which Increase Contrast removes: the account's bars are filled, the
    unconfirmed ones are outlined, and each key is drawn as its bars are. */

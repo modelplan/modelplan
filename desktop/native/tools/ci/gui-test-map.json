@@ -676,6 +676,19 @@
           "WP15WidgetRingCardGUITests"
         ]
       }
+    },
+    {
+      "area": "reader-key-vault",
+      "paths": [
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{AppServerReaderKeyBackend,ReaderKeyVault}.swift"
+      ],
+      "classes": {
+        "app-integration": [
+          "ReaderKeyNormalEntryTests",
+          "ReaderKeyVaultTests",
+          "TEManagedSubscriptionsTests"
+        ]
+      }
     }
   ]
 }

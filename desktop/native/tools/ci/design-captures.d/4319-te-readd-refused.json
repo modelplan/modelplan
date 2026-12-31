@@ -1,0 +1,22 @@
+{
+  "id": "4319-te-readd-refused",
+  "surfaces": [
+    "desktop/native/ModelPlanSettings/Sources/"
+  ],
+  "filter": "DesignCapture4319/testHostedDesignCapture4319RefusedReAdd",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture4319.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/TEManagedSubscriptionsTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/NormalEntrySettingsJourneyTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/NormalEntryTestSupport.swift"
+  ],
+  "swiftFlags": [],
+  "npmBuild": false,
+  "outputs": [
+    "readd-refused-silver-en.png",
+    "readd-refused-silver-zh.png",
+    "readd-refused-black-en.png",
+    "readd-refused-black-zh.png"
+  ],
+  "verifier": null
+}

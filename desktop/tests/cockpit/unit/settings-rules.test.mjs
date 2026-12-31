@@ -3,6 +3,7 @@
 // test reads the rule from the Swift source and runs its conditions against the states; rendering and clicks stay in
 // the native tests.
 import assert from 'node:assert/strict';
+import { causeWords } from '../quota-display-fixture.mjs';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
@@ -125,13 +126,17 @@ test("an API account's key field is its one Add key, and is not optional (#3404)
   assert.equal(api, 'deepseek');
   const rule = found(settings('ReaderKeyEntryView.swift'), /title\.stringValue = ([\s\S]*?)\n {8}field\.placeholderString/)
     .replace(/SettingsWords\.text\(("[^"]*", "[^"]*"), language\)/g, '[$1]')
-    .replace('entry.provider.title.value(language)', 'providerName').replace('entry.provider.isAPIAccount', 'isAPIAccount');
-  const title = (provider, saved = false, inline = true) =>
-    run(rule, { providerName: provider, saved, inline, isAPIAccount: provider === api });
+    .replace('entry.provider.title.value(language)', 'providerName').replace('entry.provider.isAPIAccount', 'isAPIAccount')
+    .replace('ReaderKeyStatus.unconfirmedReason.value(language)', `[${found(settings('ReaderKey.swift'), /static let unconfirmedReason = SettingsText\(("[^"]*", "[^"]*")\)/)}]`);
+  const title = (provider, saved = false, inline = true, unconfirmed = false) =>
+    run(rule, { providerName: provider, saved, inline, unconfirmed, isAPIAccount: provider === api });
   assert.deepEqual(title('deepseek'), ['Add a key', '添加密钥']);
   assert.deepEqual(title('zai'), ['Add a key (optional)', '添加密钥（可选）']);
   assert.deepEqual(title('deepseek', true), ['A key is saved', '已保存密钥']);
   assert.equal(title('deepseek', false, false), 'deepseek');
+  // #4292: two keys wait, so the heading claims no saved key; the row and the Deck say the same words.
+  const reason = causeWords('zai', 'key_save_unconfirmed').text;
+  assert.deepEqual(title('zai', true, true, true), [reason.en, reason.zh]);
 
   const rows = settings('SubscriptionRowsView.swift');
   const stands = found(rows, /func keyFieldStandsIn\(for row: SubscriptionRow, entry: NSView\?\) -> Bool \{\n {8}(.+)\n/)

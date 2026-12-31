@@ -47,9 +47,9 @@ public enum FeedbackCopy {
     public static let export = SettingsText("Export Diagnostics…", "导出诊断包…")
     public static let dismiss = SettingsText("Not Now", "不用了")
 
-    /// The one-time prompt after an unexpected quit.
-    @MainActor public static func presentCrashPrompt(language: SettingsLanguage) -> CrashPromptChoice {
-        NSApplication.shared.activate()
+    /// The one-time prompt after an unexpected quit. It opens by itself, so the app works on while it is open (#4053).
+    @MainActor public static func presentCrashPrompt(language: SettingsLanguage,
+                                                     ifStill wanted: @escaping @MainActor @Sendable () -> Bool) async -> CrashPromptChoice {
         let alert = NSAlert()
         alert.icon = NSApplication.shared.applicationIconImage
         alert.messageText = crashQuestion.value(language)
@@ -57,7 +57,7 @@ public enum FeedbackCopy {
         alert.addButton(withTitle: send.value(language))
         alert.addButton(withTitle: export.value(language))
         alert.addButton(withTitle: dismiss.value(language))
-        switch AppDialog.run(alert) {
+        switch await AppDialog.response(to: alert, for: nil, ifStill: wanted) {
         case .alertFirstButtonReturn: return .send
         case .alertSecondButtonReturn: return .exportDiagnostics
         default: return .dismiss
