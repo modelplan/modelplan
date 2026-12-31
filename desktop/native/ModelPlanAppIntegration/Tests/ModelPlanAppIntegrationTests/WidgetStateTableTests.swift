@@ -34,7 +34,7 @@ import ModelPlanWire
     private static let covered: Set<String> = [
         "tile-current-s-m", "tile-current-l", "tile-counted-used", "tile-run-out", "tile-used-up", "tile-used-up-unknown", "tile-old",
         "tile-failed-must-act-no-reading", "tile-failed-must-act-kept-reading", "tile-failed-nothing-to-show",
-        "tile-no-consent", "tile-overage", "tile-prepaid", "tile-monthly-only", "widget-one", "widget-many",
+        "tile-no-consent", "tile-overage", "tile-prepaid", "tile-prepaid-old", "tile-monthly-only", "widget-one", "widget-many",
         "widget-overflow", "widget-twins", "widget-none", "widget-reading", "card-current", "card-all-windows",
         "widget-all-hidden", "card-reserve", "card-run-out", "card-used-up", "card-used-up-unknown", "card-old",
         "card-failed-no-action-kept", "card-failed-must-act-kept", "card-failed-must-act-no-reading", "card-overage",
@@ -86,6 +86,22 @@ import ModelPlanWire
                                layout: TEWidgetLayout(side: side, count: surface.rows.count), dark: true, locale: chinese ? "zh-Hans" : "en",
                                topMark: nil, now: now, deckOpen: false, font: StaticDockPreviewHost.teWidgetFont)
         return try painted(view)
+    }
+
+    func testKeptWalletTile() throws {
+        let id = "tile-prepaid-old"
+        XCTAssertEqual(try WidgetTableRow.scene(id), "wallet_kept")
+        let wallet = try editedTEWidget(scene("tile-prepaid")) { rows in
+            let current = try XCTUnwrap(rows.first { $0["tile"] as? String == "amount" })
+            rows = [current.merging(["tile": "kept", "emphasis": "none", "value": ["en": "¥12.50", "zh": "¥12.50"],
+                                     "label": ["en": "old", "zh": "旧"], "detail": ["en": "", "zh": ""]]) { _, new in new }]
+        }
+        for language in languages {
+            let lines = try painted(wallet, language)
+            XCTAssertTrue(lines.contains(plain("¥12.50")))
+            XCTAssertTrue(lines.contains(language == .english ? "old" : "旧"))
+            check(id, language, try allLines(lines, id, language))
+        }
     }
 
     func testTheTilesOfTheEnginesScenes() throws {
@@ -259,6 +275,40 @@ import ModelPlanWire
             let balance = try XCTUnwrap(wallet.surface.rows.first?.card?.balance.en)
             XCTAssertTrue(text(walletCard).contains(balance))
             check("card-prepaid", language, try contains(text(walletCard), "card-prepaid", language))
+        }
+    }
+
+    func testSpendWithoutABalanceUsesOnlyThatAccountsHistory() async throws {
+        let (rows, finished) = try WidgetTableRow.live("spent_today", at: now)
+        let account = try XCTUnwrap(finished.widget.rows.first { $0.tile == .nothing })
+        let wallet = try XCTUnwrap(finished.widget.rows.first { $0.tile == .amount })
+        for language in languages {
+            let scene = try await launch("spent_today", rows: rows, finished: finished, language: language, autoHide: false)
+            let composition = scene.app.composition
+            let before = try XCTUnwrap(composition.dock.cardContent(for: account.memberId, at: now))
+            XCTAssertFalse(text(before).contains("≈$"))
+
+            let until = now.addingTimeInterval(3600)
+            try await DesignCapture3051.deliverSpend(to: scene.app, at: now, peakUntil: until)
+            // The scene supplies the engine rows. The separately delivered cockpit history
+            // supplies the estimates, including a different amount for the wallet account.
+            composition.contentProvider.cardSpend = { ref, _ in
+                ref == account.memberId ? ("≈$3.4", "≈$21") : ("≈$9", "≈$90")
+            }
+            composition.resumeDeadlines()
+            let card = try XCTUnwrap(composition.dock.cardContent(for: account.memberId, at: now))
+            let english = language == .english
+            XCTAssertEqual(card.rows.first?.value, english ? "Today ≈$3.4" : "今天 ≈$3.4")
+            XCTAssertEqual(card.rows.first { $0.id == "te.basis" }?.value,
+                           english ? "7 days ≈$21 · pay as you go" : "7天 ≈$21 · 按量付费，没有额度")
+            let peak = try XCTUnwrap(card.rows.first { $0.id == "te.peak" })
+            XCTAssertEqual(peak.label, english ? "Peak" : "高峰")
+            XCTAssertEqual(peak.value, TEWidgetCardWords.peakNow(until: until, chinese: !english))
+            XCTAssertFalse(card.teDimmed)
+            XCTAssertEqual(composition.presentedContent.snapshot.presentationRows[account.memberId]?.input.dataState, .unavailable)
+            let balance = try XCTUnwrap(composition.dock.cardContent(for: wallet.memberId, at: now))
+            XCTAssertTrue(text(balance).contains("$18.46"))
+            XCTAssertFalse(text(balance).contains("≈$"))
         }
     }
 
