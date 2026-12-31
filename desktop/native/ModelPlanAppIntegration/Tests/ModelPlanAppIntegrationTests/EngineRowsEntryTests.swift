@@ -53,14 +53,6 @@ private actor RowsEntryClient: EngineClient {
     func pluginInstall(_ request: WirePluginInstallParams, timeout: Duration?) async throws -> EngineRequestCompletion { .init(requestID: .string("synthetic-plugin")) }
     func diagnostics(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
 }
-@MainActor private final class EntrySettingsSurface: SettingsWindowSurface {
-    var shown = 0
-    private var waiter: CheckedContinuation<Void, Never>?
-    func prepare() async {}
-    func show(paneID: String?) { shown += 1; waiter?.resume(); waiter = nil }
-    func hide() {}
-    func waitForShow() async { if shown > 0 { return }; await withCheckedContinuation { waiter = $0 } }
-}
 @MainActor private final class EntryConsoleSurface: EngineRowsConsoleSurface {
     var shown = 0
     var lastRows: [String] = []
@@ -266,14 +258,20 @@ private actor RowsEntryClient: EngineClient {
         var projection = try XCTUnwrap(object["projection"] as? [String: Any])
         var rows = try XCTUnwrap(projection["rows"] as? [[String: Any]])
         rows[0]["surfaces"] = ["dock", "menu"]
-        rows[0]["expiresAt"] = "2027-01-01T00:00:00Z" // This scenario is live; the separate expiry scenario advances beyond it.
+        rows[0]["expiresAt"] = "2099-01-01T00:00:00Z" // This scenario is live on the real clock; the separate expiry scenario advances beyond it.
         rows[0]["name"] = ["en": "Engine-only row", "zh": "引擎行"]
         rows[0]["reason"] = ["code": "ok", "text": ["en": "Engine-only reason", "zh": "引擎原因"]]
         projection["rows"] = rows; object["projection"] = projection
         let fixture = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: object))
-        let settingsSurface = EntrySettingsSurface()
+        let settingsSurface = TestSettingsSurface()
         var consoleSurface: EntryConsoleSurface?
-        var activationCount = 0
+        // One press shows Settings once and activates the app twice: before the window, and one turn after it, when
+        // showing it has made the app a regular one (SettingsWindowHost.present). The press ends with the second.
+        let onePress = ["activate", "show", "activate"]
+        var settingsEvents: [String] = []
+        let pressEnded = XCTestExpectation(description: "the Settings press ran to its end")
+        pressEnded.expectedFulfillmentCount = onePress.count
+        settingsSurface.onShow = { settingsEvents.append("show"); pressEnded.fulfill() }
         let settingsStore = try SettingsStore(url: profile.appendingPathComponent("settings.json"))
         try await settingsStore.update { $0.language = .english }
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
@@ -281,14 +279,17 @@ private actor RowsEntryClient: EngineClient {
             makeClient: { _, store in RowsEntryClient(store: store, rows: fixture) },
             makeSettingsSurface: { _ in settingsSurface },
             makeConsole: { let surface = EntryConsoleSurface($0); consoleSurface = surface; return surface },
-            activateSettings: { activationCount += 1 })
+            activateSettings: { settingsEvents.append("activate"); pressEnded.fulfill() })
         XCTAssertNotNil(app.composition.dock.showSettings, "Normal Dock Settings must not be a nil action")
         XCTAssertNotNil(app.composition.dock.showConsole, "Normal Dock Console must not be a nil action")
         await app.prepare()
         XCTAssertTrue(app.dockHelpInstalled, "normal entry installs the real Help presenter and Dock binding")
         await app.composition.start()
-        app.composition.dock.showSettings?(); await settingsSurface.waitForShow()
-        XCTAssertEqual(settingsSurface.shown, 1); XCTAssertEqual(activationCount, 1)
+        XCTAssertEqual(settingsEvents, [], "The start of the app neither shows Settings nor activates for it")
+        app.composition.dock.showSettings?()
+        await fulfillment(of: [pressEnded], timeout: 10)
+        XCTAssertEqual(settingsSurface.shown.count, 1, "One press shows Settings once")
+        XCTAssertEqual(settingsEvents, onePress, "One press shows Settings once, between its two activations")
         app.composition.dock.showConsole?(); XCTAssertEqual(consoleSurface?.shown, 1)
         XCTAssertEqual(consoleSurface?.lastRows, ["codex"])
         XCTAssertEqual(app.composition.provider.dockContent.dockRows.map(\.id), ["codex"])
@@ -352,6 +353,7 @@ private actor RowsEntryClient: EngineClient {
         XCTAssertTrue(clearObservedBeforeReturn)
         XCTAssertTrue(app.composition.provider.dockContent.dockRows.isEmpty)
         await app.composition.stop()
+        XCTAssertEqual(settingsEvents, onePress, "Nothing after the press shows Settings or activates for it again")
     }
     func testFreshGeneratedWindowReachesDockInputAndMenuReading() async throws {
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
