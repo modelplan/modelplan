@@ -309,6 +309,36 @@ for (const [cause, kept] of [[retired, false], [longest, false], [retired, true]
   });
 }
 
+// #4292: GLM was read with the earlier key, so its last figures stay beside the reason, the step and the button.
+for (const [locale, language] of [['en', 'en'], ['zh-CN', 'zh']]) {
+  test('#4292 an unconfirmed key save names itself and its step on the Deck, uncut, ' + locale, async ({ page }) => {
+    const cause = causeWords('zai', 'key_save_unconfirmed');
+    const what = scene([sub('zai', { name: 'GLM', ref: '0000000000000036', failure: 'key_save_unconfirmed', observed: after(-80) }), sub('claude')]);
+    const row = what.data.projection.rows[0];
+    row.reason = { code: 'key_save_unconfirmed', class: 'user_must_act', text: cause.text };
+    row.nextStep = { action: 'open_settings_consent', text: cause.nextStep };
+    await page.setViewportSize({ width: 580, height: 528 });
+    await openDeck(page, what, locale, { expect });
+    const deck = page.locator('[data-role=te-deck]');
+    await deck.locator('.te-quota-home-row').filter({ hasText: 'GLM' }).click();
+    const lower = deck.locator('.te-lower');
+    await expect(lower.locator('h2')).toContainText(cause.text[language]);
+    await expect(lower.locator('p').last()).toHaveText(cause.nextStep[language]);
+    await expect(lower.locator('.te-badge')).toHaveText('?');
+    await expect(lower).not.toContainText(/Keychain|钥匙串/);
+    await expect(lower.locator('[data-act=retry]')).toHaveCount(0);
+    await expect(lower.locator('[data-primary][data-act=subscriptions]')).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    expect(await lower.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return [...node.querySelectorAll('h2, h2 small, p, button')].every(part => {
+        const own = part.getBoundingClientRect();
+        return own.right <= box.right && own.bottom <= box.bottom;
+      }) && node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight;
+    })).toBe(true);
+  });
+}
+
 // #2883: the update cause and its step must fit alongside the date and button.
 for (const locale of ['en', 'zh-CN']) {
   const language = locale === 'en' ? 'en' : 'zh';

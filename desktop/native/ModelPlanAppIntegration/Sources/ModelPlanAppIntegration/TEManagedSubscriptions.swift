@@ -11,7 +11,7 @@ import ModelPlanWire
         let last: String, age: String, reason: String, reasonLabel: String, activeRoute: String?, localLocation: String?
         let reasonStep: String?, reasonClass: String?
         let metered: Bool, quotaConsent: String?
-        let attached: Bool, detected: Bool, dismissed: Bool, hidden: Bool, canChangeVisibility: Bool, isDeclared: Bool, keyRefused: Bool
+        let attached: Bool, detected: Bool, dismissed: Bool, hidden: Bool, canChangeVisibility: Bool, isDeclared: Bool, keyRefused: Bool, keyUnconfirmed: Bool
         let routes: [String], actions: [String], routeFacts: [String]
         let savedInKeychain: Bool?
         let notice: String?
@@ -36,6 +36,7 @@ import ModelPlanWire
             if let activeRoute { result["activeRoute"] = activeRoute }
             if let localLocation { result["localLocation"] = localLocation }
             if keyRefused { result["keyRefused"] = true }
+            if keyUnconfirmed { result["keyUnconfirmed"] = true }
             if let savedInKeychain { result["savedInKeychain"] = savedInKeychain }
             if let quotaConsent { result["quotaConsent"] = quotaConsent }
             if let notice { result["notice"] = notice }
@@ -170,10 +171,11 @@ import ModelPlanWire
             let location = row.activeRoute == "key" ? text("API key", "API 密钥") : row.location
             let storage = row.routes.contains("key") ? storageDescription(row.savedInKeychain ?? (entry.readerKeys?.savesInKeychain == true)) : nil
             // A second route can still supply a reading while the saved key needs replacing.
-            let refused = row.keyRefused && row.reason != "saved_key_refused" ? ReaderKeyStatus.refusedLine.value(language) : nil
+            let savedKey = row.keyUnconfirmed && row.reason != "key_save_unconfirmed" ? ReaderKeyStatus.unconfirmedReason.value(language)
+                : row.keyRefused && row.reason != "saved_key_refused" ? ReaderKeyStatus.refusedLine.value(language) : nil
             let history = scopes(row.tool).contains(where: { $0.scope == "zai.local_history" }) ? "~/.zcode/cli/db/db.sqlite" : nil
             let lastRead = row.last.isEmpty || row.dismissed ? nil : text("Last read ", "上次读到 ") + row.last
-            var details = row.keptForPress ? [] : [account, location, row.localLocation, storage, refused, row.reasonLabel, lastRead, history]
+            var details = row.keptForPress ? [] : [account, location, row.localLocation, storage, savedKey, row.reasonLabel, lastRead, history]
                 .compactMap { $0 }.filter { !$0.isEmpty } + row.routeFacts
             var request: UUID?
             if case .confirmation(let value) = entry.controller.phase {
@@ -355,7 +357,12 @@ import ModelPlanWire
                 if local || asked != nil { routes.append("local") }
                 if key { routes.append("key") }
                 let status: String
-                let cause = found?.causeCode ?? ""
+                // #4292: the app holds two pasted keys and cannot tell which one counts. An earlier reading, or an older
+                // engine, names only that it was given no key.
+                let unconfirmedKey = key && ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.leavesSaveUnconfirmed($0) == true } ?? false
+                let readCause = found?.causeCode ?? ""
+                let namesPair = unconfirmedKey && ["keychain_not_found", "saved_key_refused"].contains(readCause)
+                let cause = namesPair ? "key_save_unconfirmed" : readCause
                 // #3001: a paused tool keeps the step of the cause its last read ended with.
                 let fixCause = cause == "never_read" ? found?.lastCauseCode ?? cause : cause
                 let readRoute = found?.readRoute
@@ -376,7 +383,7 @@ import ModelPlanWire
                 else if found?.source == .denied || tool?.detected == true { status = "waiting" }
                 else { status = "not-found" }
                 // #2986: the saved key was refused, also when another allowed source supplies the reading.
-                let keyRefused = key && (cause == "saved_key_refused" ||
+                let keyRefused = key && !unconfirmedKey && cause != "key_save_unconfirmed" && (cause == "saved_key_refused" ||
                     ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.savedKeyRefused($0) == true } ?? false)
                 var actions: [String] = []
                 if found?.isUnstable == false && !declared { actions += ["move", "alias"] }
@@ -384,7 +391,7 @@ import ModelPlanWire
                     if (status == "waiting" || status == "stopped" || (!firstRun && !attached)) && !mayRead &&
                         (firstRun ? asked != nil : local) && removal != .cleanupPending { actions.append("allow") }
                     let foundKey = ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.offersFoundKey($0) == true } ?? false
-                    if key && (removed || foundKey || !admitted.contains(where: { $0.route == .apiKeyApi }) || fixCause == "key_missing" || fixCause == "file_linked" || keyRefused) {
+                    if key && (removed || foundKey || unconfirmedKey || cause == "key_save_unconfirmed" || !admitted.contains(where: { $0.route == .apiKeyApi }) || fixCause == "key_missing" || fixCause == "file_linked" || keyRefused) {
                         actions.append("key")
                     }
                     if controller.undecidedHistoryScope(forTool: toolID) != nil { actions.append("history") }
@@ -401,7 +408,7 @@ import ModelPlanWire
                     else if ["schema_changed", "parse_error", "update_required"].contains(fixCause) {
                         if editor.context.capabilities.updateServiceAvailable { actions.append("update") }
                     } else if found?.cause?.kind != .notApplicable && !cause.hasPrefix("keychain_") &&
-                                cause != "saved_key_refused" && controller.onRetryTool != nil { actions.append("retry") }
+                                !["saved_key_refused", "key_save_unconfirmed"].contains(cause) && controller.onRetryTool != nil { actions.append("retry") }
                     // #3001: "Try again" lifts the pause, whatever else the cause offers.
                     if cause == "never_read", !actions.contains("retry"), controller.onRetryTool != nil { actions.append("retry") }
                 }
@@ -417,7 +424,7 @@ import ModelPlanWire
                 let observed = found?.observedAt
                 // The engine cannot know why the app gave no key; a build without a signature says who keeps it.
                 let signedAppKey = cause == "keychain_not_found" && ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.leavesKeyToSignedApp($0) == true } ?? false
-                let label: String = signedAppKey ? ReaderKeyStatus.keptBySignedAppLine.value(language)
+                let label: String = namesPair ? ReaderKeyStatus.unconfirmedReason.value(language) : signedAppKey ? ReaderKeyStatus.keptBySignedAppLine.value(language)
                     : found?.cause?.reason.value(language) ?? ""
                 let activeRoute = readRoute == .apiKeyApi ? "key" : source == nil ? nil : "local"
                 let alias = editor.snapshot?.preferences.subscriptionSettings[rowID]?.alias
@@ -433,11 +440,11 @@ import ModelPlanWire
                            age: observed.map { CommunityObservationAge.cardText(observedAt: $0, now: Date(), english: language == .english) } ?? "",
                            reason: cause.isEmpty && tool?.block == .notSignedIn ? "not_signed_in" : cause,
                            reasonLabel: label, activeRoute: activeRoute, localLocation: localLocation,
-                           reasonStep: signedAppKey ? nil : found?.cause?.stepBesideReason?.value(language),
+                           reasonStep: signedAppKey || namesPair ? nil : found?.cause?.stepBesideReason?.value(language),
                            reasonClass: found?.cause?.kind?.rawValue,
                            metered: found?.payAsYouGo == true, quotaConsent: quotaConsent,
                            attached: attached, detected: tool?.detected == true, dismissed: isDismissed, hidden: isHidden, canChangeVisibility: canChangeVisibility,
-                           isDeclared: declared, keyRefused: keyRefused, routes: routes, actions: actions, routeFacts: (controller.facts?.readerRoutes ?? []).filter { $0.scope.hasPrefix(toolID + ".") }.map { SettingsScopeConsentView.routeDiagnosticLine($0).value(language) },
+                           isDeclared: declared, keyRefused: keyRefused, keyUnconfirmed: unconfirmedKey || cause == "key_save_unconfirmed", routes: routes, actions: actions, routeFacts: (controller.facts?.readerRoutes ?? []).filter { $0.scope.hasPrefix(toolID + ".") }.map { SettingsScopeConsentView.routeDiagnosticLine($0).value(language) },
                            savedInKeychain: ReaderKeyProvider(rawValue: toolID).flatMap { entry.readerKeys?.savedInKeychain($0) },
                            notice: notice, keptForPress: keptForPress, permissionNotice: permission != nil, notSaved: firstRun && status == "waiting" && controller.isQuotaNotSaved(toolID))
             }
@@ -749,8 +756,17 @@ import ModelPlanWire
             }
         case "key":
             guard let provider = ReaderKeyProvider(rawValue: tool), let backend = entry.readerKeys else { return }
-            guard backend.offersFoundKey(provider) else { showKeyEntry(provider, backend: backend, refused: row.keyRefused, window: window); break }
-            showFoundKey(provider, backend: backend, window: window)
+            guard row.keyUnconfirmed || backend.leavesSaveUnconfirmed(provider) else {
+                showKeyStep(provider, backend: backend, refused: row.keyRefused, window: window); break
+            }
+            // #4292: the engine's record may decide the pair by now, so it is compared again before a sheet opens.
+            Task { @MainActor [weak self, weak window] in
+                let status = await backend.status(provider)
+                guard let self, let window, self.entry.readerKeys === backend, window.isVisible, window.attachedSheet == nil else { return }
+                if status.saveUnconfirmed { self.showUnconfirmedKey(provider, backend: backend, window: window) }
+                else { self.showKeyStep(provider, backend: backend, refused: status.refused, window: window) }
+                self.refresh?()
+            }
         case "permissions":
             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") { openPermissions(url) }
         case "retry": controller.onRetryTool?(tool)
@@ -811,6 +827,48 @@ import ModelPlanWire
         }
     }
 
+    /// What a key step did, or why it did nothing.
+    static func keyResultAlert(_ message: SettingsText, language: SettingsLanguage) -> NSAlert {
+        let result = NSAlert()
+        result.messageText = message.value(language)
+        return result
+    }
+    private func showResult(of key: ReaderKeyEntry, window: NSWindow?) async {
+        guard let message = key.message, let window, window.isVisible else { return }
+        _ = await Self.keyResultAlert(message, language: language).beginSheetModal(for: window)
+    }
+
+    private func showKeyStep(_ provider: ReaderKeyProvider, backend: any ReaderKeyBackend, refused: Bool, window: NSWindow) {
+        if backend.offersFoundKey(provider) { showFoundKey(provider, backend: backend, window: window) }
+        else { showKeyEntry(provider, backend: backend, refused: refused, window: window) }
+    }
+
+    /// #4292: two keys wait and neither is used. Only removing both goes on from here, so nothing asks for another
+    /// key, and no button is the default: Return must not delete them.
+    static func unconfirmedKeyAlert(_ provider: ReaderKeyProvider, language: SettingsLanguage) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = provider.title.value(language)
+        alert.informativeText = ReaderKeyStatus.unconfirmedLine.value(language)
+        alert.addButton(withTitle: SettingsText("Remove", "移除").value(language)).keyEquivalent = ""
+        alert.addButton(withTitle: SettingsText("Cancel", "取消").value(language)).keyEquivalent = "\u{1b}"
+        alert.window.defaultButtonCell = nil
+        return alert
+    }
+    private func showUnconfirmedKey(_ provider: ReaderKeyProvider, backend: any ReaderKeyBackend, window: NSWindow) {
+        Self.unconfirmedKeyAlert(provider, language: language).beginSheetModal(for: window) { [weak self, weak window] reply in
+            guard reply == .alertFirstButtonReturn else { return }
+            Task { @MainActor in
+                guard let self, self.entry.readerKeys === backend, window?.isVisible == true else { return }
+                let key = ReaderKeyEntry(provider: provider, backend: backend)
+                await key.load()
+                // Only the pair the sheet was about: a key that was confirmed since is left alone.
+                if key.status.saveUnconfirmed { await key.remove() }
+                await self.showResult(of: key, window: window)
+                self.refresh?()
+            }
+        }
+    }
+
     /// P2-54: a save ended between the Keychain and the engine's record. The user decides about the key it left.
     private func showFoundKey(_ provider: ReaderKeyProvider, backend: any ReaderKeyBackend, window: NSWindow) {
         guard window.attachedSheet == nil else { return }
@@ -838,11 +896,7 @@ import ModelPlanWire
                 if key.status.foundInKeychain {
                     if reply == .alertFirstButtonReturn { await key.useFound() } else { await key.remove() }
                 }
-                if let message = key.message, let window, window.isVisible {
-                    let result = NSAlert()
-                    result.messageText = message.value(self.language)
-                    _ = await result.beginSheetModal(for: window)
-                }
+                await self.showResult(of: key, window: window)
                 self.refresh?()
             }
         }
@@ -857,7 +911,7 @@ import ModelPlanWire
     private func showKeyEntry(_ provider: ReaderKeyProvider, backend: any ReaderKeyBackend, refused: Bool, window: NSWindow) {
         let alert = NSAlert()
         alert.messageText = provider.title.value(language)
-        let reason = refused ? ReaderKeyStatus.refusedLine.value(language) : provider.help.value(language)
+        let reason = (refused ? ReaderKeyStatus.refusedLine : provider.help).value(language)
         alert.informativeText = reason + "\n\n" + storageDescription(backend.savesInKeychain)
         let stack = NSStackView()
         stack.orientation = .vertical
@@ -884,13 +938,15 @@ import ModelPlanWire
                     guard let self, self.entry.readerKeys === backend, window?.isVisible == true else { return }
                     let key = ReaderKeyEntry(provider: provider, backend: backend)
                     await key.load()
-                    // Only the key the sheet was about: one that works again is left alone.
-                    if key.status.refused { await key.remove() }
-                    if let message = key.message, let window, window.isVisible {
-                        let result = NSAlert()
-                        result.messageText = message.value(self.language)
-                        _ = await result.beginSheetModal(for: window)
+                    if key.status.saveUnconfirmed, let window, window.isVisible {
+                        // Two keys wait now, and this sheet spoke of one.
+                        self.showUnconfirmedKey(provider, backend: backend, window: window)
+                        self.refresh?()
+                        return
                     }
+                    // Only the key the sheet was about: one that works again is left alone.
+                    if key.status.refused && !key.status.saveUnconfirmed { await key.remove() }
+                    await self.showResult(of: key, window: window)
                     self.refresh?()
                 }
                 return
@@ -909,9 +965,7 @@ import ModelPlanWire
                 let message = key.message
                 key.dismiss()
                 if let message, let window, window.isVisible {
-                    let result = NSAlert()
-                    result.messageText = message.value(self.language)
-                    _ = await result.beginSheetModal(for: window)
+                    _ = await Self.keyResultAlert(message, language: self.language).beginSheetModal(for: window)
                 }
                 self.refresh?()
             }

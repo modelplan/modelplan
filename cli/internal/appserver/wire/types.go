@@ -494,8 +494,12 @@ type ReaderKeyResult struct {
 	OtherKeyFound bool `json:"otherKeyFound"`
 	// Refused (#2986): the provider refused the key saved now. It stays saved until it is replaced or removed, also
 	// while another source supplies the reading. Absent: not refused, or an engine that does not say.
-	Refused bool             `json:"refused,omitempty" null:"forbidden"`
-	Outcome ReaderKeyOutcome `json:"outcome"`
+	Refused bool `json:"refused,omitempty" null:"forbidden"`
+	// SavedGeneration (#4292): the count of the last save the engine recorded for this entry; 0 without an entry or a
+	// count. It changes with every recorded save, also of the same region, so an app that lost the reply to a save
+	// compares it with the value before. Absent: the record cannot be read, or an engine that does not say.
+	SavedGeneration *uint64          `json:"savedGeneration,omitempty" null:"forbidden"`
+	Outcome         ReaderKeyOutcome `json:"outcome"`
 }
 
 // HistoryImportStartParams starts the local usage-history import (metadata only, from the

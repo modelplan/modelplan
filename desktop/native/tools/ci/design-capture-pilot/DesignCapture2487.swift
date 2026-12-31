@@ -551,10 +551,11 @@ extension G1SettingsJourneys {
                      "parse-kept": "parse_error", "parse-kept-no-updater": "parse_error",
                      "retired-kept": "unsupported_client", "option-rejected-kept": "option_rejected",
                      "unread-retired": "unsupported_client", "unread-retired-kept": "unsupported_client",
-                     "unread-keychain": "keychain_denied", "unread-network": "network"]
+                     "unread-keychain": "keychain_denied", "unread-network": "network",
+                     "unconfirmed": "key_save_unconfirmed"]
         var rows: [[String: Any]]
         if given != nil || codes[area] != nil {
-            let kept = area.contains("-kept") || codes[area] == "network"
+            let kept = area.contains("-kept") || ["network", "key_save_unconfirmed"].contains(codes[area] ?? "")
             let snapshot = try given ?? causeRows(XCTUnwrap(codes[area]), kept: kept)
             let encoded = try JSONEncoder().encode(snapshot.projection.rows)
             rows = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [[String: Any]])
@@ -701,6 +702,7 @@ extension G1SettingsJourneys {
                      "unsubscribed-counts": "local-counts-unsubscribed"][area] ?? area
         let quota = area.hasPrefix("kiro-") || area.hasPrefix("parse-") || area == "retired-kept" || area == "option-rejected-kept"
             || area.hasPrefix("mcp-") || area.hasPrefix("unread-")
+            || area == "unconfirmed"
         let review = area.hasPrefix("quota-all-") || area.hasPrefix("quota-payg-") || area.hasPrefix("rows-")
             || area == "no-usage-source" || area == "quota-counted-used"
         var fixture: WireCockpitData
@@ -1056,7 +1058,7 @@ extension G1SettingsJourneys {
                 """)
             images.append(try await image("deck-" + area))
         case "kiro-format-update", "kiro-format-no-updater", "unread-retired", "unread-retired-kept",
-             "unread-keychain", "unread-network":
+             "unread-keychain", "unread-network", "unconfirmed":
             try await press("key-sub-1")
             // The empty-state page also has a heading and a button, so Kiro waits for its own cause.
             let heading = area.hasPrefix("kiro-") ? "h2.te-update-cause" : "h2"

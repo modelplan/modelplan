@@ -3833,7 +3833,8 @@
             "timeout",
             "error",
             "login_expired",
-            "temporarily_unavailable"
+            "temporarily_unavailable",
+            "save_unconfirmed"
           ],
           "type": "string"
         }
@@ -4328,6 +4329,7 @@
             "catalogue_retired",
             "http_401",
             "saved_key_refused",
+            "key_save_unconfirmed",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",
@@ -6059,6 +6061,10 @@
           ],
           "type": "string"
         },
+        "savedGeneration": {
+          "minimum": 0,
+          "type": "integer"
+        },
         "schemaVersion": {
           "maximum": 1,
           "minimum": 1,
@@ -6188,6 +6194,7 @@
             "catalogue_retired",
             "http_401",
             "saved_key_refused",
+            "key_save_unconfirmed",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",
@@ -6257,6 +6264,7 @@
             "catalogue_retired",
             "http_401",
             "saved_key_refused",
+            "key_save_unconfirmed",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",
@@ -7919,6 +7927,7 @@
             "catalogue_retired",
             "http_401",
             "saved_key_refused",
+            "key_save_unconfirmed",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",
