@@ -872,7 +872,9 @@ import ModelPlanWire
     }
 
     /// P2-54: a save ended between the Keychain and the engine's record. The user decides about the key it left.
-    private func showFoundKey(_ provider: ReaderKeyProvider, backend: any ReaderKeyBackend, window: NSWindow) {
+    /// `picked`: the site chosen for the paste that left it (#4269).
+    private func showFoundKey(_ provider: ReaderKeyProvider, backend: any ReaderKeyBackend, window: NSWindow,
+                              picked: ReaderKeyRegion? = nil) {
         guard window.attachedSheet == nil else { return }
         let alert = NSAlert()
         alert.messageText = provider.title.value(language)
@@ -880,6 +882,7 @@ import ModelPlanWire
         let region = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 280, height: 26), pullsDown: false)
         if provider.hasRegion {
             region.addItems(withTitles: ReaderKeyRegion.allCases.map { $0.title.value(language) })
+            if let picked, let index = ReaderKeyRegion.allCases.firstIndex(of: picked) { region.selectItem(at: index) }
             alert.accessoryView = region
         }
         alert.addButton(withTitle: text("Use this key", "使用这个密钥"))
@@ -966,8 +969,13 @@ import ModelPlanWire
                 if key.canSave { await key.save() }
                 let message = key.message
                 key.dismiss()
-                if let message, let window, window.isVisible {
-                    _ = await Self.keyResultAlert(message, language: self.language).beginSheetModal(for: window)
+                if let window, window.isVisible {
+                    if let message {
+                        _ = await Self.keyResultAlert(message, language: self.language).beginSheetModal(for: window)
+                    } else if key.status.foundInKeychain {
+                        // #4269: the pasted key is there and not in use. Its own step says that and offers both buttons.
+                        self.showFoundKey(provider, backend: backend, window: window, picked: key.region)
+                    }
                 }
                 self.refresh?()
             }
