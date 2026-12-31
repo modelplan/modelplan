@@ -112,7 +112,7 @@ export function judgeCommits(base, head, cwd = process.cwd()) {
 // They carry no issue and are asked neither question. pr: {ref, own, bot}: the head branch, whether it is in this
 // repository, and whether the workflow bot opened the pull request (unknown is not the bot).
 export function isExempt({ ref, own, bot }) {
-  return own === true && bot === true && /^(train-revert\/pr-|data\/sync-|deps\/codexbar-v)/.test(ref);
+  return own === true && bot === true && /^(train-revert\/pr-|data\/sync-)/.test(ref);
 }
 
 // The train opens its revert with an author token. Its incident, created by the workflow bot,
