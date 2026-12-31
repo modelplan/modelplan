@@ -121,6 +121,15 @@ class UpdateWindow(unittest.TestCase):
         self.assertEqual(rehearse.update_window(window("Check for updates")), (None, []))
         self.assertEqual(rehearse.update_window({}), (None, []))
 
+    def test_the_check_button_is_found_by_title_or_label_when_it_is_on_screen(self):
+        def tree(**node):
+            return {"windows": [{"role": "AXWindow", "children": [{"role": "AXButton", "frame": [1, 1, 9, 9], **node}]}]}
+        for words in rehearse.CHECK_TITLES:
+            self.assertTrue(rehearse.button_named(tree(title=words), words))
+            self.assertTrue(rehearse.button_named(tree(label=words), words))
+        self.assertIsNone(rehearse.button_named(tree(title="Install…", frame=[0, 0, 0, 0]), "Install…"))
+        self.assertIsNone(rehearse.button_named(tree(title="Install…", role="AXStaticText"), "Install…"))
+
     def test_the_apps_own_question_after_a_cut_off_run_is_seen(self):
         self.assertTrue(rehearse.unexpected_quit(window("ModelPlan quit unexpectedly last time. Send feedback?")))
         self.assertFalse(rehearse.unexpected_quit(window("Install Update")))

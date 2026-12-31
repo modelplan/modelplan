@@ -50,7 +50,8 @@ CONSENT = ".config/modelplan/consent.json"
 PROFILE = ("Library/Application Support/ModelPlan", "Library/Caches/modelplan", "Library/Caches/" + BUNDLE_ID,
            "Library/HTTPStorages/" + BUNDLE_ID, "Library/Preferences/%s.plist" % BUNDLE_ID, "Library/Logs/ModelPlan",
            ".config/modelplan", ".codex", ".zcode")
-CHECK_TITLES = ("Check for updates", "Check for Updates", "Install…")  # beta.3; newer builds, before and after a find
+# beta.3; newer builds before a find; newer builds after one (the key's title, then its label)
+CHECK_TITLES = ("Check for updates", "Check for Updates", "Install…", "Install the new version")
 SPARKLE = "{%s}" % update_feed.NS
 SEED = {
     "declared": [{"planId": "synthetic-ok", "remainingPercent": 80, "resetMinutes": 120}],
@@ -320,6 +321,11 @@ def require_redirect(real):
 STATES = (("error", "Update Error!"), ("current", "You’re up to date!"), ("ready", "Install and Relaunch"), ("offer", "Install Update"))
 
 
+def button_named(tree, words):
+    return next((node for node, _ in walkthrough.nodes(tree) if node.get("role") == "AXButton"
+                 and words in (node.get("title"), node.get("label")) and walkthrough.visible(node)), None)
+
+
 def unexpected_quit(tree):
     return any("quit unexpectedly" in str(node.get("value")) for node, _ in walkthrough.nodes(tree))
 
@@ -446,8 +452,7 @@ class Rehearsal:
         return done
 
     def button(self, title):
-        return any(node.get("role") == "AXButton" and node.get("title") == title and walkthrough.visible(node)
-                   for node, _ in walkthrough.nodes(self.tree()))
+        return button_named(self.tree(), title)
 
     def launch(self):
         subprocess.run(["open", str(APP)], check=True)
@@ -533,6 +538,8 @@ class Rehearsal:
             raise Stop(self.case + ": Settings did not open")
         if walkthrough.resolve(self.tree(), "ax:section-about"):
             self.host.helper("press", self.pid, "id", "section-about")
+            if not self.until(lambda: any(self.button(t) for t in CHECK_TITLES), 8):
+                self.click("ax:section-about", 5)
         else:
             about, side = self.find("ax:settings.pane.about", 10), self.find("ax:settings.sidebar", 5)
             if not (about and side):
@@ -545,7 +552,11 @@ class Rehearsal:
             self.shot("no-check-button")
             raise Stop(self.case + ": About has no Check for updates")
         pressed = time.time()
-        self.press(title)
+        node = self.button(title)
+        if node.get("title") == title:
+            self.press(title)
+        else:  # a drawn key may carry the words as its label only
+            self.host.helper("click", *walkthrough.centre(node["frame"]))
         found = self.answer(100)  # a host that does not answer is given up after the system's 60 seconds
         self.waited = round(time.time() - pressed)
         return found
