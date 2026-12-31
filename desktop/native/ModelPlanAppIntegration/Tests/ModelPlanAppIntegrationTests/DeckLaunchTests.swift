@@ -21,9 +21,11 @@ import XCTest
               recommendedTier: .m, knobFace: face, sliderPosition: 1, a11ySummary: "Models", inputLock: lock)
     }
 
-    private func withDeck(locale: CockpitAppearance.Locale = .en, _ run: (NativeDeckMount, DeckPartView, Host) throws -> Void) throws {
+    private func withDeck(locale: CockpitAppearance.Locale = .en, clock: TEControlClock = TESystemClock(),
+                          _ run: (NativeDeckMount, DeckPartView, Host) throws -> Void) throws {
         _ = NSApplication.shared
-        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: locale, profile: .full, skin: .teSilver))
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: locale, profile: .full, skin: .teSilver),
+                                       clock: clock)
         let window = NSWindow(contentRect: deck.surfaceBounds, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
@@ -156,6 +158,32 @@ import XCTest
             XCTAssertEqual(host.presses, 0)
             XCTAssertTrue(knob.accessibilityPerformPress())
             XCTAssertEqual(host.presses, 1)
+        }
+    }
+
+    func testClearingOrReplacingTheViewDropsAPressDueBeforeTheNextTick() throws {
+        for replace in [false, true] {
+            let clock = TEManualClock()
+            try withDeck(clock: clock) { deck, knob, host in
+                deck.launch.canLaunch = true
+                deck.launch.pictureReady = true
+                deck.apply(frame(nil))
+                deck.apply(frame())
+                clock.advance(300)
+                XCTAssertTrue(knob.accessibilityPerformPress())
+                XCTAssertEqual(host.presses, 0)
+                // Arrival is at 420 ms. The first sample after that must belong to the new view.
+                clock.advance(121)
+                if replace {
+                    deck.apply(frame(view: 2))
+                    XCTAssertEqual(deck.metal.launchDisplay, .waiting)
+                } else {
+                    deck.clear()
+                    XCTAssertEqual(deck.metal.launchDisplay, .normal)
+                    XCTAssertFalse(deck.metal.showsLaunchButton)
+                }
+                XCTAssertEqual(host.presses, 0, "the old press must not count on repaint, replacing: \(replace)")
+            }
         }
     }
 

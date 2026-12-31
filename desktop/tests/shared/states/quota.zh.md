@@ -9,7 +9,7 @@
 - 英文字样：Quota · All; 5h / Week / Will it last?; in 2h
 - 情形：All view; fresh readings
 - 要看到：Name with " ›", plan; 5h and long-window remaining % with bar and, under the bar, the time to reset alone; a fourth column headed "Will it last?" with one statement per row (rows all-*), the same under every range; there is no dash under the provider mark at rest. When the pointer is over the row or its key, or when either has focus, a short dash lights up under the mark to identify the numbered key for that row.
-- 操作：Row opens that subscription
+- 操作：Subscription › P10
 - 不能出现：Usage column, token figures, the caption of a tool without usage data
 - 出处：design v5; #4205
 - 代码与设计不同处：The fourth column is still usage over 7 days (#4205).
@@ -20,7 +20,7 @@
 - 英文字样：Should last until the reset
 - 情形：All view; the subscription lasts to its reset
 - 要看到：Column 4 says it in muted type, on one line in Chinese and on two in English
-- 操作：Row opens that subscription
+- 操作：Subscription › P10
 - 不能出现："!" beside a window
 - 出处：#4205
 - 代码与设计不同处：There is no column "Will it last?" (#4205).
@@ -31,7 +31,7 @@
 - 英文字样：May run out; ~2d early · weekly
 - 情形：All view; a window runs out about two days before its reset
 - 要看到：Column 4 in two lines: the statement, then how much earlier, the window, and that it is an estimate; "!" beside the window that runs out early
-- 操作：Row opens that subscription
+- 操作：Subscription › P10
 - 不能出现：a second statement
 - 出处：#4205
 - 代码与设计不同处：There is no column "Will it last?" (#4205).
@@ -42,7 +42,7 @@
 - 英文字样：May run out; ~18h early · weekly
 - 情形：All view; a window runs out some hours before its reset
 - 要看到：As all-early, in hours. Where the Chinese line is too wide, 约 goes, never the unit
-- 操作：Row opens that subscription
+- 操作：Subscription › P10
 - 不能出现：a second statement
 - 出处：#4205
 - 代码与设计不同处：There is no column "Will it last?" (#4205).
@@ -53,7 +53,7 @@
 - 英文字样：Used up; Resets in 2h
 - 情形：All view; a plan window has 0 left
 - 要看到：Column 4; one statement per row, the first that applies of used up, one model used up, early, cannot tell, lasts
-- 操作：Row opens that subscription
+- 操作：Subscription › P10
 - 不能出现：the other statements
 - 出处：#4205
 - 代码与设计不同处：There is no column "Will it last?" (#4205).
@@ -64,7 +64,7 @@
 - 英文字样：1 model used up; Resets in 2h
 - 情形：All view; the quota of one model has 0 left
 - 要看到：Column 4
-- 操作：Row opens that subscription
+- 操作：Subscription › P10
 - 不能出现：the other statements
 - 出处：#4205
 - 代码与设计不同处：There is no column "Will it last?" (#4205).
@@ -75,7 +75,7 @@
 - 英文字样：Now pay as you go; Resets in 2h
 - 情形：All view; a plan window is used up and extra use is billed
 - 要看到：Column 4
-- 操作：Row opens that subscription
+- 操作：Subscription › P10
 - 不能出现：the other statements
 - 出处：#4205
 - 代码与设计不同处：There is no column "Will it last?" (#4205).
@@ -86,7 +86,7 @@
 - 英文字样：Can't tell yet
 - 情形：All view; too little is read to say whether the quota lasts
 - 要看到：Column 4
-- 操作：Row opens that subscription
+- 操作：Subscription › P10
 - 不能出现："!", the statement that it lasts
 - 出处：#4205
 - 代码与设计不同处：There is no column "Will it last?" (#4205).
@@ -97,7 +97,7 @@
 - 英文字样：（这个状态不显示字）
 - 情形：All view; the subscription cannot be read
 - 要看到：Column 4 is empty; the reason stays in the row
-- 操作：Row opens that subscription
+- 操作：Subscription › P10
 - 不能出现：every statement of column 4
 - 出处：#4205
 - 代码与设计不同处：The fourth column shows usage for such a row (#4205).
@@ -315,7 +315,7 @@
 - 英文字样：{name} › weekly quota runs out ~Fri 15:30 (at this pace)
 - 情形：A fresh window will run out before its reset; All view
 - 要看到："!" on the window; over the time strip one line with the name and " ›", the window, the estimated time and the basis
-- 操作：Name opens that subscription
+- 操作：Subscription › P10
 - 不能出现：calm sentence
 - 出处：design v5; #4205
 - 代码与设计不同处：The line reads "At this pace, {name} weekly runs out ~Fri 15:30" (#4205).
@@ -442,7 +442,7 @@
 - 英文字样：Nothing can be read now
 - 情形：Every listed subscription only has kept readings from failed reads
 - 要看到：Grey rows; bottom line says nothing can be read
-- 操作：Row opens that subscription
+- 操作：Subscription › P10
 - 不能出现：run-out and reset conclusions
 - 出处：design v5
 
@@ -564,7 +564,7 @@
 - 英文字样：Used; in 2h; wait for the reset; {name} weekly resets Thu 12:42
 - 情形：A plan window has 0 left
 - 要看到："用完", empty bar; under the bar the time alone; column 4 says it (row all-used-up); the line gives the return time
-- 操作：Name in line opens it
+- 操作：Subscription › P10
 - 不能出现：percentage, run-out warning
 - 出处：design v5; #4205
 - 代码与设计不同处：Code on main differs: under the bar it writes "Resets in 2h" for the time alone; the line reads "{name} back Thu 12:42" / "{名称} 四 12:42 恢复" (no window name, a one-character Chinese weekday) (#4205).
@@ -586,7 +586,7 @@
 - 英文字样：pay as you go, no quota; Today; 7d; estimate, list price
 - 情形：Pay-per-use API account, no quota
 - 要看到：Today and 7-day spend; no reset
-- 操作：Row opens it
+- 操作：Subscription › P10
 - 不能出现：bars, percentages, reset
 - 出处：design v5
 - 代码与设计不同处：Code differs: it shows wallet balance and no spend (see prepaid-balance).
@@ -607,7 +607,7 @@
 - 英文字样：¥12.50 Wallet balance; Pay as you go; No reset cycle
 - 情形：Account with a prepaid wallet balance
 - 要看到：Balance; pay as you go; no reset
-- 操作：Row opens it
+- 操作：Subscription › P10
 - 不能出现：bars, reset times, spend
 - 出处：owner 2026-12-24
 - 代码与设计不同处：Code on main differs: the opened page shows local spend, or "No record", in place of the balance. The last words are "No reset" / "没有重置" ("Pay as you go · No reset" / "按量付费 · 没有重置" on the opened page).
@@ -618,7 +618,7 @@
 - 英文字样：Month; every 30d
 - 情形：Only monthly quota
 - 要看到：Month column and column 4 only; 30-day range on that page
-- 操作：Row opens it
+- 操作：Subscription › P10
 - 不能出现：5h and week columns
 - 出处：design v5; #4205
 - 代码与设计不同处：Code on main differs: English writes "Every 30 days"; the second column is usage (#4205).
@@ -629,7 +629,7 @@
 - 英文字样：Week / Month; mo · in 12d
 - 情形：Weekly and monthly subscriptions together
 - 要看到：Second column headed both; monthly cell prefixed
-- 操作：Row opens it
+- 操作：Subscription › P10
 - 不能出现：none
 - 出处：design v5
 
@@ -700,7 +700,7 @@
 - 英文字样：Lasts to the reset
 - 情形：Exactly one subscription, All view on Deck
 - 要看到：All list with one row; single-subscription sentence
-- 操作：Row opens it
+- 操作：Subscription › P10
 - 不能出现：paging
 - 出处：design v5
 - 代码与设计不同处：Code titles a single-subscription list as "额度 · {name}" rather than "额度 · 全部". With a reset ahead the bottom line names it ("Codex 周额 日 10:40 重置"), not "够用到下次重置".
@@ -711,7 +711,7 @@
 - 英文字样：Quota · All; All last to their reset
 - 情形：Two to four subscriptions
 - 要看到：One row each; strip lanes
-- 操作：Row opens it
+- 操作：Subscription › P10
 - 不能出现：paging
 - 出处：design v5
 - 代码与设计不同处：Code on main differs: the bottom line names the next event ("{name} weekly resets Sun 10:40") or says "No known changes in the next 7 days" (see conclusion-calm).
@@ -733,6 +733,6 @@
 - 英文字样：{start of name}…
 - 情形：Name wider than its column
 - 要看到：Name cut with ellipsis; times are never cut; twins add a short tag
-- 操作：Row opens it
+- 操作：Subscription › P10
 - 不能出现：end of name; secondary grey text when no room
 - 出处：design v5

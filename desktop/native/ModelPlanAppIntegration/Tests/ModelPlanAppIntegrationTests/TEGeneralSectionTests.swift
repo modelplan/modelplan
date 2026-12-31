@@ -109,6 +109,7 @@ import ModelPlanWire
         _ = key.sendAction(key.action, to: key.target)
         section.page.layoutSubtreeIfNeeded()
         XCTAssertTrue(words(in: section.page).contains(SettingsLoginGuidance.howTo.english), "\(words(in: section.page))")
+        XCTAssertTrue(section.page.controls.contains { $0.accessibilityLabel() == "Hide steps" })
     }
 
     func testRockerAndLanguageChangesAreSavedAtOnce() async throws {
@@ -142,7 +143,7 @@ import ModelPlanWire
         try XCTUnwrap(window.contentView).addSubview(section.page)
         section.page.layoutSubtreeIfNeeded()
         let record = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSButton }.first {
-            ["打开完整面板", "Open the Deck"].contains($0.accessibilityLabel() ?? "")
+            ["录制打开完整面板的快捷键", "Record shortcut for Open the Deck"].contains($0.accessibilityLabel() ?? "")
         })
         _ = record.sendAction(record.action, to: record.target)
         XCTAssertEqual(section.recording, .openCockpit)
@@ -154,6 +155,51 @@ import ModelPlanWire
         return try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.control, .option], timestamp: 0,
             windowNumber: window.windowNumber, context: nil, characters: "k", charactersIgnoringModifiers: "k",
             isARepeat: false, keyCode: 40))
+    }
+
+    func testAssignedShortcutCanBeReplacedThroughTheKeyLoop() async throws {
+        for (language, clearOpen, clearFind, recordOpen) in [
+            (SettingsLanguage.english, "Clear shortcut for Open the Deck", "Clear shortcut for Find the Quota Bar",
+             "Record shortcut for Open the Deck"),
+            (.chinese, "清除打开完整面板的快捷键", "清除找到额度条的快捷键", "录制打开完整面板的快捷键")
+        ] {
+            let editor = try await editor()
+            try await speak(editor, language)
+            let original = ShortcutChord("M", modifiers: [.control, .option])
+            let other = ShortcutChord("J", modifiers: [.control, .option])
+            try await editor.commit(SettingsB21Edit.shortcut(.openCockpit, original))
+            try await editor.commit(SettingsB21Edit.shortcut(.toggleDock, other))
+            let section = TEGeneralSection(editor: editor, finish: .silver)
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 456, height: 400), styleMask: [.titled],
+                                  backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            let page = section.page
+            page.frame = try XCTUnwrap(window.contentView).bounds
+            window.contentView?.addSubview(page)
+            page.layoutSubtreeIfNeeded()
+            page.linkKeyViews(after: nil, before: nil)
+
+            let popup = try XCTUnwrap(page.controls.first { $0 is NSPopUpButton })
+            let clear = try XCTUnwrap(popup.nextKeyView as? NSButton)
+            XCTAssertEqual(clear.accessibilityLabel(), clearOpen)
+            XCTAssertEqual(clear.nextKeyView?.accessibilityLabel(), clearFind)
+            XCTAssertTrue(window.makeFirstResponder(clear))
+            clear.performClick(nil)
+            try await waitUntil { editor.snapshot?.preferences.openShortcut.isUnassigned == true }
+
+            page.layoutSubtreeIfNeeded()
+            let newPopup = try XCTUnwrap(page.controls.first { $0 is NSPopUpButton })
+            let record = try XCTUnwrap(newPopup.nextKeyView as? NSButton)
+            XCTAssertEqual(record.accessibilityLabel(), recordOpen)
+            XCTAssertTrue(window.firstResponder === record)
+            record.performClick(nil)
+            XCTAssertEqual(section.recording, .openCockpit)
+            XCTAssertNil(section.capture(try chord(in: window)))
+            let replacement = ShortcutChord("K", modifiers: [.control, .option])
+            try await waitUntil { editor.snapshot?.preferences.openShortcut == replacement }
+            XCTAssertEqual(editor.snapshot?.preferences.dockShortcut, other)
+        }
     }
 
     func testShortcutRecordingTakesKeysOfItsOwnWindowOnly() async throws {
@@ -535,20 +581,37 @@ import ModelPlanWire
         }
     }
 
+    func testManualOfferIncludesItsCheckDate() async throws {
+        let editor = try await editor()
+        try await editor.commit(SettingsB21Edit.automaticUpdates(false))
+        var context = editor.context
+        context.capabilities.updateServiceAvailable = true
+        context.updateState = .available
+        context.availableUpdateVersion = "1.0.5"
+        context.lastUpdateCheckDate = Date()
+        editor.update(context: context)
+        for language in [SettingsLanguage.english, .chinese] {
+            try await speak(editor, language)
+            let date = context.updateCheckDateText(language: language, automatic: false)
+            XCTAssertFalse(date.isEmpty)
+            XCTAssertTrue(shown(TEAboutSection(editor: editor, finish: .silver)).contains { $0.hasSuffix(" · " + date) })
+        }
+    }
+
     func testAboutNotCheckedShowsTheKnownCheckDate() async throws {
         let editor = try await editor()
         try await editor.store.update { $0.automaticUpdates = true }
         await editor.reload()
         let today = try XCTUnwrap(Calendar.current.date(bySettingHour: 10, minute: 12, second: 0, of: Date()))
         let older = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -6, to: today))
-        for (language, todayNote, olderStart, never) in [(SettingsLanguage.chinese, "今天 10:12 检查过", "", "尚未检查"),
-                                                         (.english, "Checked today at 10:12", "Last checked ", "Not checked")] {
+        for (language, todayNote, olderStart, never) in [(SettingsLanguage.chinese, "今天 10:12 试过检查更新", "上次尝试检查更新 ", "尚未检查"),
+                                                         (.english, "Update check tried today at 10:12", "Update check last tried ", "Not checked")] {
             try await speak(editor, language)
             let day = DateFormatter()
             day.locale = Locale(identifier: language == .english ? "en_US_POSIX" : "zh_CN")
             let sameYear = Calendar.current.isDate(older, equalTo: Date(), toGranularity: .year)
             day.dateFormat = language == .english ? (sameYear ? "MMM d" : "MMM d, yyyy") : (sameYear ? "M月d日" : "yyyy年M月d日")
-            let olderNote = olderStart + day.string(from: older) + (language == .english ? "" : " 检查过")
+            let olderNote = olderStart + day.string(from: older)
             for (date, note) in [(today, todayNote), (older, olderNote), (nil, never)] as [(Date?, String)] {
                 var context = editor.context
                 context.capabilities.updateServiceAvailable = true
@@ -707,7 +770,7 @@ import ModelPlanWire
     func testDiagnosticsHelpNamesWhereRetryIsAndWhichAppNeedsTheDiskAccess() async throws {
         let editor = try await editor()
         for (language, disk, signin) in [
-            (SettingsLanguage.chinese, "ModelPlan 要它才能读 Antigravity 的本机记录", "在那个工具里重新登录，再到订阅管理里点“重试”"),
+            (SettingsLanguage.chinese, "ModelPlan 要它才能读 Antigravity 的本机记录", "在那个工具里重新登录，再到订阅里点“重试”"),
             (.english, "ModelPlan needs it to read Antigravity's local records",
              "Sign in again in that tool, then press Retry in Subscriptions")] {
             try await speak(editor, language)
@@ -722,7 +785,7 @@ import ModelPlanWire
         func labels(_ view: NSView) -> [String] {
             [view.accessibilityLabel()].compactMap { $0 } + view.subviews.flatMap { labels($0) }
         }
-        for (language, summary) in [(SettingsLanguage.chinese, "一台看得见额度、转得动档位的小仪器"),
+        for (language, summary) in [(SettingsLanguage.chinese, "一台看得见额度、能比较档位的小仪器"),
                                     (.english, "A small instrument for seeing quota and comparing tiers")] {
             try await speak(editor, language)
             let section = TEAboutSection(editor: editor, finish: .silver)
@@ -942,6 +1005,7 @@ import ModelPlanWire
             let link = try XCTUnwrap(section.page.controls.compactMap { $0 as? TEWindowLink }
                 .first { $0.title.hasPrefix("Third-party notices") })
             XCTAssertEqual(link.isEnabled, !notices.isEmpty)
+            XCTAssertEqual(link.attributedTitle.attribute(.underlineStyle, at: 0, effectiveRange: nil) == nil, notices.isEmpty)
             XCTAssertEqual(link.alphaValue, 1, "AppKit handles disabled text")
         }
     }
@@ -1115,6 +1179,20 @@ import ModelPlanWire
                     XCTAssertEqual(frame.bounds.height, max(window.contentMinSize.height, section.page.contentHeight), accuracy: 0.5)
                 }
                 try capture(name)
+                if name == "general" {
+                    let chord = try XCTUnwrap(editor.snapshot?.preferences.openShortcut)
+                    var refused = context
+                    refused.shortcutObservations = [.init(action: .openCockpit, chord: chord, registration: .denied)]
+                    editor.update(context: refused)
+                    section.page.layoutSubtreeIfNeeded()
+                    frame.setBodyHeight(section.page.contentHeight, reduceMotion: true)
+                    frame.layoutSubtreeIfNeeded()
+                    try capture("general-refused")
+                    editor.update(context: context)
+                    section.page.layoutSubtreeIfNeeded()
+                    frame.setBodyHeight(section.page.contentHeight, reduceMotion: true)
+                    frame.layoutSubtreeIfNeeded()
+                }
                 if name == "general", !english {
                     let popup = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSPopUpButton }.first)
                     let rocker = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSSegmentedControl }.first)

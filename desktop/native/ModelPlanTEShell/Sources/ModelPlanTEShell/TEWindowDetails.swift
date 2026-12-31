@@ -117,7 +117,7 @@ private typealias P = WindowDesign.Page
         let icon = NSImageView()
         row.mark?.isTemplate = true // A white mark, shown in the label colour.
         icon.image = row.mark
-        icon.imageScaling = .scaleProportionallyDown
+        icon.imageScaling = .scaleProportionallyUpOrDown
         icon.setAccessibilityElement(false)
         time.alignment = .right
         let method = systemLabel(row.method, size: NSFont.smallSystemFontSize, color: .secondaryLabelColor)
@@ -140,7 +140,11 @@ private typealias P = WindowDesign.Page
       let height = NSFont.smallSystemFontSize + CGFloat(D.rowPad) / 2
       let y = (line.bounds.height - height) / 2
       for (view, width) in zip(line.subviews, widths) {
-        view.frame = NSRect(x: x, y: y, width: width, height: height)
+        if view is NSImageView {
+          view.frame = NSRect(x: x, y: (line.bounds.height - width) / 2, width: width, height: width)
+        } else {
+          view.frame = NSRect(x: x, y: y, width: width, height: height)
+        }
         x += width + CGFloat(P.controlGap)
       }
       let rest = line.subviews.dropFirst(widths.count)

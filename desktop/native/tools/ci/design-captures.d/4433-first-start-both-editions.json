@@ -1,0 +1,29 @@
+{
+  "id": "4433-first-start-both-editions",
+  "surfaces": [
+    "desktop/native/ModelPlanSettings/Sources/",
+    "desktop/native/ModelPlanTEShell/Sources/"
+  ],
+  "filter": "DesignCaptureWidget/testHostedDesignCapture4433FirstStart",
+  "harnessFiles": [
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4433.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SettingsWindowCaptureTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"
+  ],
+  "swiftFlags": [],
+  "npmBuild": false,
+  "outputs": [
+    "first-start-official-widget-left-display.png",
+    "first-start-official-widget-left-2x.png",
+    "first-start-official-general.png",
+    "first-start-official-appearance.png",
+    "first-start-official-quota-bar.png",
+    "first-start-neutral-widget-right-display.png",
+    "first-start-neutral-widget-right-2x.png",
+    "first-start-neutral-general.png",
+    "first-start-neutral-appearance.png",
+    "first-start-neutral-quota-bar.png"
+  ],
+  "verifier": null
+}

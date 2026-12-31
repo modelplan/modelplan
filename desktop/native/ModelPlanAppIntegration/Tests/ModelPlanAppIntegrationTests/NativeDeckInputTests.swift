@@ -675,7 +675,11 @@ extension NativeDeckInputTests {
         events.removeAll()
         deck.input.hoverTier(at: printed)
         XCTAssertTrue(events.isEmpty)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        // The first hover's timer must stay cancelled. Only the second hover can send this hint.
+        let deadline = Date().addingTimeInterval(5)
+        while events.isEmpty, Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
         XCTAssertEqual(events, [.lockedKeyHint(.init(partId: "knob-tier-max"))])
     }
 

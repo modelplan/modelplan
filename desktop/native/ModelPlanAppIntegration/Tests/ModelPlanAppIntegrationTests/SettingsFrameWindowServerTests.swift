@@ -205,16 +205,22 @@ import ModelPlanWire
     func testARefusedRowChangeOnSubscriptionsIsSaidInTheSameLine() async throws {
         let (app, _, frame, ids) = try await subscriptions(maximumHeight: 600)
         try refuseWrites()
-        let toggle = try XCTUnwrap(find("subscriptions.visible." + ids[0], in: frame.bodyView) as? NSSwitch)
+        let id = try XCTUnwrap(ids.last)
+        let toggle = try XCTUnwrap(find("subscriptions.visible." + id, in: frame.bodyView) as? NSSwitch)
+        toggle.scrollToVisible(toggle.bounds)
+        XCTAssertTrue(inSight(toggle, frame))
         XCTAssertTrue(toggle.sendAction(toggle.action, to: toggle.target))
         try await wait("the window says so") {
             frame.statusText == "Could not save this change. The saved settings are retained."
         }
         XCTAssertNil(find("settings.status", in: frame.bodyView), "no second line inside the page")
+        frame.layoutSubtreeIfNeeded()
+        let footer = try XCTUnwrap(find("settings.status", in: frame))
+        XCTAssertTrue(frame.bounds.contains(frame.convert(footer.bounds, from: footer)))
         try await wait("the switch shows the saved value") {
-            (self.find("subscriptions.visible." + ids[0], in: frame.bodyView) as? NSSwitch)?.state == .on
+            (self.find("subscriptions.visible." + id, in: frame.bodyView) as? NSSwitch)?.state == .on
         }
-        XCTAssertEqual(app.editor.snapshot?.preferences.subscriptions.hiddenIDs.contains(ids[0]), false)
+        XCTAssertEqual(app.editor.snapshot?.preferences.subscriptions.hiddenIDs.contains(id), false)
     }
 
     private func application() throws -> SettingsApplicationCoordinator {

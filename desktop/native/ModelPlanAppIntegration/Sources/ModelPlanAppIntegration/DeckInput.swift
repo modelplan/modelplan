@@ -226,10 +226,14 @@ private extension HardwareKnobStop {
         guard level != hoveredMissingTier else { return }
         hoveredMissingTier = level
         tierHintTimer?.invalidate()
+        tierHintTimer = nil
         guard let level else { return }
-        tierHintTimer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { [weak self] _ in
+        // AppKit can still be tracking the pointer after a press. Use the same run-loop modes as the controls.
+        let timer = Timer(timeInterval: 0.35, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.showLockHint(missing: level) }
         }
+        tierHintTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
     private var suspended = false
     private var hasSheet: Bool { deck.window?.hasDeckInputSheet == true }
@@ -379,6 +383,7 @@ private extension HardwareKnobStop {
     }
 
     func clear() {
+        hoverTier(at: nil)
         tapeContact = false
         cancel(.formChanged)
         timer?.invalidate()
@@ -844,7 +849,7 @@ private extension HardwareKnobStop {
             // Escape and command keys even if a stale native responder still holds focus.
             if !command && key != "Escape" { return !inLCD }
             guard down else { return true }
-            if key == "Escape" || command && ["w", "1", "2", "3", "4", "Enter"].contains(key) {
+            if TESurfaceRule.overlayShortcut(key, command: command, tour: false) {
                 send(.key(.init(key: key, code: key, modifiers: pressedModifiers, isRepeat: event.isARepeat)))
                 return true
             }
@@ -855,7 +860,7 @@ private extension HardwareKnobStop {
             refresh()
             return true
         }
-        if down, deck.lastFrame?.tour != nil, key == "Escape" || command {
+        if down, deck.lastFrame?.tour != nil, TESurfaceRule.overlayShortcut(key, command: command, tour: true) {
             if key == "Escape", held != nil { cancel(.escape) }
             send(.key(.init(key: key, code: key, modifiers: pressedModifiers, isRepeat: event.isARepeat)))
             return true
@@ -906,10 +911,7 @@ private extension HardwareKnobStop {
             send(.key(.init(key: "?", code: "Slash", modifiers: [.shift], isRepeat: event.isARepeat)))
             return true
         }
-        let shortcuts = ["0", "1", "2", "3", "4", "q", "w", "e", "t", "l"]
-        let navigation = ["Enter", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]
-        guard down, shortcuts.contains(key) || navigation.contains(key) else { return false }
-        if command && !["w", "Enter", "1", "2", "3", "4"].contains(key) { return false }
+        guard down, TESurfaceRule.pageShortcut(key, command: command) else { return false }
         let code = Int(key) != nil ? "Digit" + key : key.count == 1 ? "Key" + key.uppercased() : key
         send(.key(.init(key: key, code: code, modifiers: pressedModifiers,
                         isRepeat: event.isARepeat)))

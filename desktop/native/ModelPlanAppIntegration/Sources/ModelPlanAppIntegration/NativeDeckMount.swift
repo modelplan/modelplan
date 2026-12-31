@@ -255,6 +255,8 @@ import WebKit
     func moveLight(to lamp: TEDeckLight.Lamp, _ motion: TEDeckLight.Motion) { metal.moveLight(to: lamp, motion) }
 
     func clear() {
+        // Cancelling input repaints the old frame. Drop its queued press before that can sample the clock.
+        launch.clear()
         input.clear()
         lastFrame = nil
         tourOverlay.tour = nil
@@ -266,7 +268,6 @@ import WebKit
         controls.recommendedTier = nil
         controls.disabled = TEControlLayer.disabledWithoutFrame
         paintWithoutFrame()
-        launch.clear()
     }
 
     /// The plate without a frame: every lamp is off, and the lens of Next is dimmed as in the page's own frame.
@@ -280,6 +281,7 @@ import WebKit
     func apply(_ frame: HardwareFrame) {
         let previous = lastFrame
         if let previous, previous.context != frame.context || previous.viewRevision != frame.viewRevision {
+            launch.clear()
             input.clear()
             controls.printed = nil
         }
