@@ -311,14 +311,16 @@ extension SubscriptionRowsView {
         let item = configuration.management[row.id]
         let add = button(.init("Add", "添加"), id: "subscriptions.add." + row.id,
                          enabled: configuration.canMutate && row.canAdd && item?.needsInspection != true && item?.pending != true &&
-                            (item == nil || item?.actions.contains("allow") == true),
-                         help: .init("Fix the problem shown first, then add it.", "请先解决上面提到的问题，再添加。")) {
+                            (item == nil || item?.addAction != nil),
+                         help: item?.pending == true
+                            ? .init("Confirm or cancel the question below.", "请先在下面确认或取消。")
+                            : .init("Fix the problem shown first, then add it.", "请先解决上面提到的问题，再添加。")) {
             [handlers = configuration.handlers] in handlers.add(row.tool)
         }
         add.setAccessibilityLabel(language == .english ? "Add \(row.name.english)" : "添加 \(row.name.chinese)")
         let below = hostedBelow(row, look: look, fix: fixButton(row, prefix: "subscriptions."))
         _ = hostedShell(row, look: look, name: hostedLabel(row, text(row.name), look: look),
-                        controls: item?.removed == true ? [] : [add], below: below)
+                        controls: item?.removed == true && item?.addAction != "add-history" ? [] : [add], below: below)
     }
 
     func hostedNotInstalledRow(_ row: SubscriptionRow, look: any SettingsHostedLook) {

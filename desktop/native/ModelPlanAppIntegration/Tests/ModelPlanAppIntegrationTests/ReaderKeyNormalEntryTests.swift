@@ -260,7 +260,7 @@ private actor KeyEngine: EngineClient {
         let (manager, entry, client) = try teSubscriptions(facts: zcodeFacts(key: .unset, history: .allowed), root: root)
         await manager.editor.reload()
         let page = try SubscriptionPage(manager, entry: entry)
-        defer { page.close() }
+        addTeardownBlock { @MainActor in page.close() }
         page.preview.reveal("zai")
         try page.press("key.zai")
         let sheet = try XCTUnwrap(page.window.attachedSheet)
@@ -370,7 +370,7 @@ private actor KeyEngine: EngineClient {
         let row = try zcodeRow(manager), actions = try XCTUnwrap(row["actions"] as? [String])
         await manager.editor.reload()
         let page = try SubscriptionPage(manager, entry: entry)
-        defer { page.close() }
+        addTeardownBlock { @MainActor in page.close() }
         page.preview.reveal("zai")
         try page.press("key.zai")
         let sheet = try XCTUnwrap(page.window.attachedSheet)
@@ -403,7 +403,7 @@ private actor KeyEngine: EngineClient {
         XCTAssertTrue(try XCTUnwrap(row["actions"] as? [String]).contains("history"))
         await manager.editor.reload()
         let page = try SubscriptionPage(manager, entry: entry)
-        defer { page.close() }
+        addTeardownBlock { @MainActor in page.close() }
         let window = page.window
         page.preview.reveal("zai")
         XCTAssertNil(page.find("subscriptions.confirm.zai"))
@@ -476,7 +476,7 @@ private actor KeyEngine: EngineClient {
             detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
         entry.acceptedFacts(try WireConsentFacts(consentTextVersion: 17, scopes: [fact]))
         let page = try SubscriptionPage(panel, entry: entry)
-        defer { page.close() }
+        addTeardownBlock { @MainActor in page.close() }
         func sent(_ expected: [String]) async throws {
             for _ in 0..<200 {
                 if owner.appearance.hiddenMembers == expected { return }
@@ -566,12 +566,12 @@ private actor KeyEngine: EngineClient {
         let manager = TEManagedSubscriptions(entry: entry, editor: editor, focus: id)
         let page = try SubscriptionPage(manager, entry: entry)
         let window = page.window
-        XCTAssertNil(page.find("subscriptions.remove." + id))
-        try page.press("details." + id)
-        defer {
+        addTeardownBlock { @MainActor in
             if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .alertThirdButtonReturn) }
             page.close()
         }
+        XCTAssertNil(page.find("subscriptions.remove." + id))
+        try page.press("details." + id)
 
         func isHidden() -> Bool { editor.snapshot?.preferences.subscriptions.hiddenIDs.contains(id) == true }
         func until(_ predicate: () -> Bool) async throws {
@@ -634,13 +634,13 @@ private actor KeyEngine: EngineClient {
         await manager.editor.reload()
         let page = try SubscriptionPage(manager, entry: entry)
         let window = page.window
-        try page.press("connect")
-        try page.press("details.claude")
-        XCTAssertNil(page.find("subscriptions.key.claude"))
-        defer {
+        addTeardownBlock { @MainActor in
             if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
             page.close()
         }
+        try page.press("connect")
+        try page.press("details.claude")
+        XCTAssertNil(page.find("subscriptions.key.claude"))
         func openSheet() throws -> NSWindow {
             try page.press("allow.claude")
             return try XCTUnwrap(window.attachedSheet)
@@ -731,9 +731,9 @@ private actor KeyEngine: EngineClient {
         // SET-9-41: open the app's own Settings window (the production rows layout, with the production row actions) and drive
         // the key entry there, not a standalone consent view.
         let before = Set(NSApplication.shared.windows.map(ObjectIdentifier.init))
+        addTeardownBlock { @MainActor in app.settingsHost.suspend() }
         await app.settingsHost.present(paneID: "subscriptions", origin: .userInitiated)
         let window = try XCTUnwrap(NSApplication.shared.windows.first { !before.contains(ObjectIdentifier($0)) && $0.isVisible }, "Settings opens")
-        addTeardownBlock { @MainActor in window.close() }
         let pane = try XCTUnwrap(window.contentView)
         // The detected tools are behind the page's Add control. Wait for the engine's
         // accepted facts before opening it, then use the row's own secure key action.

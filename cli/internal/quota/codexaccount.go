@@ -484,10 +484,21 @@ func awaitingFirstRead(s *accountSnap) bool {
 	return s == nil || s.Status != "ok" && s.FirstFailures > 0 && s.FirstFailures <= len(firstReadRetries)
 }
 
+func (s *accountSnap) retryOnAccountInterval() bool {
+	if s == nil || s.Status == "ok" {
+		return false
+	}
+	code := s.failureCode()
+	return code == "rpc_error" || code == "timeout"
+}
+
 // accountFailureWait is how long the recorded failure holds the next read back.
 func accountFailureWait(s *accountSnap) time.Duration {
 	if s != nil && s.Status != "ok" && s.FirstFailures > 0 && s.FirstFailures <= len(firstReadRetries) {
 		return firstReadRetries[s.FirstFailures-1]
+	}
+	if s.retryOnAccountInterval() {
+		return AccountEvery
 	}
 	if s != nil && s.Status != "ok" && transientFailure(s.failureCode()) {
 		n := min(max(failureStreak(s), 1), len(transientRetries))
@@ -496,9 +507,8 @@ func accountFailureWait(s *accountSnap) time.Duration {
 	return accountRetryAfter
 }
 
-// transientRetries (owner bad case 2026-11-28): a failure that clears on its own is asked again
-// soon and then less often, ending at the ordinary wait. CodexBar retries every failure on its
-// normal timer (Sources/CodexBar/Settings/SettingsStore.swift:9-34, five minutes by default).
+// RPC errors and timeouts follow the normal account interval (#4489).
+// Other transient failures retry less often until they reach the ordinary wait.
 var transientRetries = []time.Duration{5 * time.Minute, 10 * time.Minute, 20 * time.Minute, accountRetryAfter}
 
 // RetrySpread is the most the scheduler adds to a retry's wait, to spread the requests.
@@ -2395,10 +2405,11 @@ func creditCards(count int, expiries []*time.Time) []Card {
 // The independent attempt file survives Forget and is checked inside the
 // existing provider lock by explicit CLI and app-server refreshes alike.
 func codexRefreshNext(cache string) (time.Time, error) {
-	next, err := loadReaderAttempt(cache, "codex")
+	budget, err := readReaderAttempt(cache, "codex")
 	if err != nil {
-		return next, err
+		return time.Time{}, err
 	}
+	next := budget.NextAttemptAt
 	state, _ := consent.Current()
 	if snapshot := loadCurrentAccount(cache, state); snapshot != nil {
 		wait := AccountEvery
@@ -2406,6 +2417,11 @@ func codexRefreshNext(cache string) (time.Time, error) {
 			wait = accountFailureWait(snapshot)
 		}
 		until := snapshot.ObservedAt.Add(wait)
+		// A previous version saved a longer local backoff for this same failed read.
+		if snapshot.retryOnAccountInterval() &&
+			budget.AttemptAt != nil && budget.AttemptAt.Equal(snapshot.ObservedAt) && budget.ServerUntil == nil {
+			next = until
+		}
 		if until.After(next) {
 			next = until
 		}
@@ -2443,7 +2459,7 @@ func whamMainSnapshot(body []byte, now time.Time) *rlSnapshot {
 	return whamUsageSnapshot(body, now, false)
 }
 
-func whamUsageSnapshot(body []byte, now time.Time, balanceOnly bool) *rlSnapshot {
+func whamUsageSnapshot(body []byte, now time.Time, savedLogin bool) *rlSnapshot {
 	var b struct {
 		codexIndividualLimit
 		PlanType  *string        `json:"plan_type"`
@@ -2461,26 +2477,37 @@ func whamUsageSnapshot(body []byte, now time.Time, balanceOnly bool) *rlSnapshot
 	}
 	limit := "codex"
 	snap := whamSnapshot(b.RateLimit, limit, now)
-	if snap == nil {
-		if !balanceOnly || b.Credits == nil {
-			return nil
-		}
-		snap = &rlSnapshot{LimitID: &limit}
+	if snap == nil && !savedLogin {
+		return nil
 	}
-	snap.PlanType = b.PlanType
 	// The account's spent markers sit beside rate_limit; they mark its group.
 	var spend struct {
 		codexIndividualLimit
 		Reached json.RawMessage `json:"reached"`
 	}
 	_ = json.Unmarshal(b.SpendControl, &spend) // another shape marks nothing
-	snap.IndividualLimit = b.raw()
-	if snap.IndividualLimit == nil && b.RateLimit != nil {
-		snap.IndividualLimit = b.RateLimit.raw()
+	monthly := b.raw()
+	if monthly == nil && b.RateLimit != nil {
+		monthly = b.RateLimit.raw()
 	}
-	if snap.IndividualLimit == nil {
-		snap.IndividualLimit = spend.raw()
+	if monthly == nil {
+		monthly = spend.raw()
 	}
+	if snap == nil {
+		// A monthly cap can stand alone only when both interval windows are absent.
+		// Keep the existing balance-only path independent of the cap.
+		if b.Credits == nil {
+			if b.RateLimit != nil && (!whamWindowAbsent(b.RateLimit.Primary) || !whamWindowAbsent(b.RateLimit.Secondary)) {
+				return nil
+			}
+			if _, ok := codexMonthlyWindow(monthly, now); !ok {
+				return nil
+			}
+		}
+		snap = &rlSnapshot{LimitID: &limit}
+	}
+	snap.PlanType = b.PlanType
+	snap.IndividualLimit = monthly
 	snap.SpendControlReached, snap.RateLimitReachedType = spend.Reached, b.ReachedType
 	if c := b.Credits; c != nil {
 		snap.Credits = &rlCredits{HasCredits: c.HasCredits, Unlimited: c.Unlimited, Balance: c.Balance}
@@ -2501,9 +2528,13 @@ func whamSnapshot(rl *whamRateLimit, limit string, now time.Time) *rlSnapshot {
 	return &rlSnapshot{LimitID: &limit, Primary: primary, Secondary: secondary}
 }
 
+func whamWindowAbsent(raw json.RawMessage) bool {
+	return len(raw) == 0 || string(raw) == "null"
+}
+
 // whamWindow reads one wham/usage window: nil, true for an absent window; nil, false for a malformed one.
 func whamWindow(raw json.RawMessage, now time.Time) (*rlWindow, bool) {
-	if len(raw) == 0 || string(raw) == "null" {
+	if whamWindowAbsent(raw) {
 		return nil, true
 	}
 	var w struct {

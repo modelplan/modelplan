@@ -42,6 +42,39 @@ successful capture, these are missing:
 - Admission of the comment token for this use in `scripts/workflow-policy.mjs`: the gate counts only the trusted
   account's comment.
 
+### Picture-only reviews and the two-week report
+
+For a review based entirely on pictures, use the following format in a trusted PR comment.
+Replace the placeholders and repeat the last line for every PNG in the complete artifact.
+
+```text
+## Design-conformance review
+DESIGN: pass @ <full head SHA>
+EVIDENCE: pictures <mac pr run number>
+PICTURE: <scene>/<file.png> <finish> <language> <table>/<row-id> <row SHA-256> <PNG SHA-256>
+```
+
+Use the scene directory and filename from the artifact, the finish (`silver`, `black`, `light` or
+`dark`) and the language (`en` or `zh-CN`). The filename must identify both, with `en-US` and
+`zh` also accepted for the respective languages. The table is the filename without `.json`
+under `desktop/tests/shared/states/`. The revision is the lowercase SHA-256 of the UTF-8
+`JSON.stringify` of the one row with that id at the reviewed commit. Hash the original PNG
+bytes, including metadata. For a behaviour review or mixed evidence, use the ordinary
+`EVIDENCE:` description. A fail that identifies a real fault can use `EVIDENCE: fault <description>`.
+
+The gate checks the latest earlier review on this PR against both heads' capture runs.
+It checks the requested scenes, each scene definition and all declared PNGs against the
+uploaded files. A missing, extra or changed picture or a changed row calls for a new look.
+A failed review requires a fresh pass on the next head. During the trial the exact-head
+decision still governs every PR, including when `DESIGN_VERDICT_MODE` is `enforce`.
+
+For the first 14 days after rollout, collect the `designPictures` JSON lines from gate logs.
+Pipe them to `node scripts/merge-gates/design-picture-summary.mjs <UTC rollout timestamp>`.
+The report counts each PR head once. `wouldSave` includes confirmed passes and heads still
+awaiting review. `wouldPassFailure` lists matching heads that failed their own look.
+`confirmedFaults` identifies the failures explicitly marked as faults. Review the remaining
+failures before deciding whether to enable reuse. The maintainer decides after the trial.
+
 ## Choosing scenarios
 
 A change of a surface that no scenario shows brings its own scenario in the same pull request and declares it.
@@ -100,7 +133,8 @@ and builds the TE shell package for the second one.
 Each scene lists the source directories it shows in `surfaces`. A PR that changes a file there needs a
 `Design-captures:` line, or a `Visual-change: none` line when nothing
 visible changes. With neither, `node scripts/preflight.mjs` fails on the body draft, and in the `mac pr` run the
-declaration step reports it, after the build. The message names the directories and the ids. No capture is a required
+declaration step reports the directories and ids before the build. The PR's capture report shows
+“no Design-captures line” in the check name and explains how to fix it. No capture is a required
 check, so this does not block a merge. Cockpit web sources, the Dock, and the menu-bar and other
 `ModelPlanAppIntegration` sources are not listed.
 

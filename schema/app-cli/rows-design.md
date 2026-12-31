@@ -339,6 +339,18 @@ No compatibility is kept with released app builds before the official release (o
 1. **Can an allowed tool lose its row?** No. Persisted grants are candidates even when undetected or retired (membership rule 2). An invariant test covers every state.
 2. **Can a revoked tool's readings reappear?** No. A denied tool or one with pending cleanup exports no accounts. The app also rejects snapshots older than the committed floor.
 3. **Success, then a failed refresh 5 minutes later?** The account becomes `retained` with `lastFailure`, so the row is `stale` (#9). It is not shown as fresh.
+
+   Keep an unread quota reminder lit while the same reading is shown. A failed refresh gives no evidence that the remaining share improved. The retained figure still shows its age. Only a current reading can start a reminder.
+
+   | State on a verified subscription | Unread reminder |
+   | --- | --- |
+   | First failed refresh | Keep the same ID, severity and deadline for the retained window. |
+   | Repeated failure | Keep the original deadline. Acknowledged reminders stay read. |
+   | Window resets meanwhile | End at reset or the reading’s display deadline, whichever comes first. An official reset that arrived on this account ends reminders from earlier readings immediately. |
+   | Signed out | End the account’s reminders immediately. Require a fresh reading after sign-in. |
+
+   A forecast reminder also ends when its original verdict expires. A newer successful reading applies the usual thresholds immediately.
+
 4. **Two accounts, one current and one retained?** The row is `stale`. Each account carries its own `valueState`, and the menu minimum skips the retained account's windows.
 5. **Keychain unset but a credentials file works?** The row stays `fresh`. `needs_keychain` appears only when the read is actually blocked (#5).
 6. **Unsupported tool?** Missing or retired tools take priority (#3). Otherwise `unsupported` (#4) comes before the pending check (#8), so it is never pending forever.

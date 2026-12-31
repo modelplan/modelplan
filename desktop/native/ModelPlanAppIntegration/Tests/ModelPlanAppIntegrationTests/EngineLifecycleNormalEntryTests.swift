@@ -683,6 +683,8 @@ private actor LifecycleEngine: EngineClient {
             dockEnvironment: { .init(displays: [display], layouts: [], primaryDisplayID: "synthetic", pointer: .zero) },
             activateSettings: {})
         addTeardownBlock { @MainActor in
+            app.settingsHost.suspend()
+            app.settingsHost.closeFirstRun()
             await app.stopLifecycle()
             app.composition.dock.close()
             try? FileManager.default.removeItem(at: root)

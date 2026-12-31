@@ -23,7 +23,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
   c.refresh = () => {
     c.root.toggleAttribute('data-alerts-open', c.alerts);
     inputOwnerChanged();
-    refresh(c, c.model?.deliveredAt ?? NaN);
+    refresh(c);
     if (!c.alerts && c.alertsOpener) {
       const opener = c.alertsOpener;
       c.alertsOpener = undefined;
