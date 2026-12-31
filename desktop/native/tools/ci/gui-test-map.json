@@ -658,6 +658,7 @@
       ],
       "classes": {
         "app-integration": [
+          "DesignCapture3048",
           "SettingsEntryJourneyTests",
           "SurfaceFiguresTests",
           "TEGlanceCloseFocusTests",
