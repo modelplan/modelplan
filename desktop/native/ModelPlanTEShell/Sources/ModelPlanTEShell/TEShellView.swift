@@ -272,6 +272,8 @@ public final class TEShellView: MTKView, MTKViewDelegate {
   private(set) var presentation: (time: Double, angle: Double, keyDepth: Double)?
   public var displayedKnobAngle: Double? { presentation?.angle ?? frameState.knobAngle }
   public private(set) var drawCount = 0
+  /// The cap actually encoded in the last draw, even when the display reports no timestamp.
+  private(set) var submittedKeyDepth = 0.0
   public func draw(in view: MTKView) {
     guard !refusesDrawable, let pass = currentRenderPassDescriptor, let drawable = currentDrawable,
           let cb = renderer.queue.makeCommandBuffer() else {
@@ -290,6 +292,7 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     let number = redraw.submitted()
     let angle = frameState.knobAngle ?? 0
     let keyDepth = moving ? (frameState.pressDepth[TEKeyTravel.pilot] ?? 0) : 0
+    submittedKeyDepth = keyDepth
     drawable.addPresentedHandler { [weak self] shown in
       let time = shown.presentedTime
       guard time > 0 else {

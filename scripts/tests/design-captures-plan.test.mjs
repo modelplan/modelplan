@@ -1453,7 +1453,14 @@ test("the live Usage press covers every stage with the lamp off and on (#4342)",
   assert.match(press, /shell\.drawCount > draws/);
   assert.match(press, /shown\.time > before/);
   assert.match(press, /abs\(shown\.keyDepth - depth\) < 0\.000001/);
-  assert.match(press, /shell\.redraw\.isOwed, let light = try\? await shadowOnScreen\(\)/);
+  assert.match(press, /abs\(shell\.submittedKeyDepth - depth\) < 0\.000001/);
+  assert.match(press, /XCTAssertEqual\(shell\.submittedKeyDepth, depth, accuracy: 0\.000001/);
+  assert.doesNotMatch(press, /shell\.redraw\.isOwed, let light/);
+  assert.match(press, /guard let light = try\? await shadowOnScreen\(\)/);
+  assert.match(press, /heldLight = try await shadowOnScreen\(\)/);
+  assert.match(press, /TEKeyTravel\.pose\(sampled\)\.cast/);
+  assert.match(press, /shot\["keyDepth"\] = shell\.submittedKeyDepth/);
+  assert.match(press, /\(depth == 0 \|\| change > 2\)/);
   assert.match(press, /captureSingleWindow\(window, scale: scale\)/);
   assert.match(press, /abs\(\(light - restLight\) - change\) <= 1/);
   assert.match(press, /image\("usage-rest-.*scale: 2\)/);

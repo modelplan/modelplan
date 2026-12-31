@@ -1296,6 +1296,7 @@ extension G1SettingsJourneys {
                 images.append(rest)
                 let restCast = try shadowInShell()
                 let restLight = try await shadowOnScreen()
+                var heldLight: Double?
                 let clock = TEManualClock(startMs: systemClock.nowMs)
                 shell.animator.clock = clock
                 // The page key commits on down. Hold delivery to the page for this
@@ -1315,26 +1316,34 @@ extension G1SettingsJourneys {
                     // A frozen clock supplies no later change to wake a paused MTKView.
                     if shell.redraw.isOwed { shell.draw() }
                     CATransaction.flush()
-                    let cast = try shadowInShell()
+                    // The manual clock stays here through the wait and the photograph.
+                    // On the return, use both live endpoints to account for the display's
+                    // colour conversion. The shader blends the two receiver images by cast.
+                    let change: Double
+                    if let heldLight {
+                        change = (heldLight - restLight) * (1 - Double(TEKeyTravel.pose(sampled).cast))
+                    } else {
+                        change = try shadowInShell() - restCast
+                    }
                     try await g1Wait("Usage \(state) presented on \(page), sampled \(sampled), draws before \(draws)") {
-                        guard shell.drawCount > draws, abs((shell.frameState.pressDepth[key.id] ?? 0) - depth) < 0.000001
-                        else { return false }
+                        guard shell.drawCount > draws,
+                              abs((shell.frameState.pressDepth[key.id] ?? 0) - depth) < 0.000001,
+                              abs(shell.submittedKeyDepth - depth) < 0.000001 else { return false }
                         if let shown = shell.presentation, shown.time > before {
                             return abs(shown.keyDepth - depth) < 0.000001
                         }
-                        // A zero timestamp leaves the submitted frame owed. Do not
-                        // mistake an in-flight command or an old drawable for a new one.
-                        guard shell.redraw.isOwed, let light = try? await shadowOnScreen() else { return false }
-                        // Compare changes from the two resting images to cancel the display's colour conversion.
-                        let change = cast - restCast
+                        // A retry clears isOwed on submission. The window can show the
+                        // requested frame before or after that flag changes.
+                        guard let light = try? await shadowOnScreen() else { return false }
                         return (depth == 0 || change > 2) && abs((light - restLight) - change) <= 1
                     }
                     let current = mount.lastFrame?.lamps.first { $0.partId == key.id + "-lamp" }
                     XCTAssertEqual(current?.state.rawValue, lamp)
                     var shot = try await capture.capture(window, scenario: "usage-\(state)-\(page)-\(suffix)",
                                                          locale: locale, scale: 2, activate: false)
+                    XCTAssertEqual(shell.submittedKeyDepth, depth, accuracy: 0.000001, "Usage \(state) through capture")
                     shot["teFinish"] = rest["teFinish"]
-                    shot["keyDepth"] = sampled
+                    shot["keyDepth"] = shell.submittedKeyDepth
                     shot["usageLamp"] = current?.state.rawValue
                     images.append(shot)
                 }
@@ -1342,6 +1351,7 @@ extension G1SettingsJourneys {
                 XCTAssertEqual(mount.input.keys.heldControl, key.id)
                 try await photograph("half-down", after: 29, depth: 0.5)
                 try await photograph("held", after: 29, depth: 1)
+                heldLight = try await shadowOnScreen()
                 mount.input.end(key, at: point)
                 try await photograph("half-up", after: 25, depth: 0.3247183)
                 try await photograph("released", after: 21, depth: 0)
