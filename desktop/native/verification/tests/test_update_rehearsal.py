@@ -125,6 +125,8 @@ class Kept(unittest.TestCase):
 
     def test_the_widget_may_not_move(self):
         self.assertTrue(rehearse.same_place([0, 100, 50, 50], [1, 100, 50, 50]))
+        self.assertTrue(rehearse.same_place([0, 643, 56, 140], [0, 639, 56, 148]), "taller around the same centre")
+        self.assertFalse(rehearse.same_place([0, 643, 56, 140], [1864, 643, 56, 140]), "the other edge")
         self.assertFalse(rehearse.same_place([0, 100, 50, 50], [0, 140, 50, 50]))
         self.assertFalse(rehearse.same_place(None, [0, 0, 1, 1]))
 

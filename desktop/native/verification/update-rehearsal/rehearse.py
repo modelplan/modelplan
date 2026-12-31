@@ -309,7 +309,10 @@ def key_result(moves, item, file_has_key):
 
 
 def same_place(before, after, slack=2):
-    return bool(before and after) and all(abs(a - b) <= slack for a, b in zip(before, after))
+    """Edge, width and centre along the edge, as the walkthrough's restart check: a new build may draw the widget taller."""
+    def place(frame):
+        return frame[0], frame[2], frame[1] + frame[3] / 2
+    return bool(before and after) and all(abs(a - b) <= slack for a, b in zip(place(before), place(after)))
 
 
 def leaks(folder, secret):
@@ -427,7 +430,7 @@ class Rehearsal:
         raise Stop(self.case + ": the widget did not appear")
 
     def widget(self):
-        node = self.find(walkthrough.WIDGET_TILES, 45)
+        node = self.find("window-of:" + walkthrough.WIDGET_TILES, 45)
         return node and node["frame"]
 
     def quit(self):
@@ -620,7 +623,7 @@ class Rehearsal:
         self.row("settings are kept", not changed, "changed: " + ", ".join(changed) if changed else "%d values" % len(before["settings"]["settings"]))
         self.row("the widget keeps its place", same_place(place, after_place), "%s -> %s" % (place, after_place))
         self.row("reading permissions are kept", before["consent"] == after["consent"],
-                 "changed: " + ", ".join(sorted(k for k in before["consent"] if after["consent"].get(k) != before["consent"][k])) or "same record")
+                 "same record" if before["consent"] == after["consent"] else "the record differs")
         self.row("imported history is kept", before["history"] is not None and before["history"] == after["history"], "store %s" % ("unchanged" if before["history"] == after["history"] else "differs"))
         self.row("the saved key is kept", *key_result(target["knowsKeychainItem"], after["keyItem"], after["keyInFile"]))
         self.row("Open at Login is kept", before["loginItem"] == after["loginItem"], "registered: %s" % after["loginItem"])
