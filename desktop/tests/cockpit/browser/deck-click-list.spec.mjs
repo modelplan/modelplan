@@ -68,20 +68,26 @@ async function openDeck(page, state) {
 
   /** The glass and the frame as the list's `expect` names them, and what can be clicked. */
   async function read() {
-    const { targets, hidden, shown } = JSON.parse(await page.evaluate(probe));
+    const { targets, hidden, shown, leads, back, focus, offsets } = JSON.parse(await page.evaluate(probe));
     const { frame, host } = await page.evaluate(() => {
       const quiet = ['scopeSelect', 'rangeSelect', 'deckTape', 'deckDetent', 'unreadAck'];
       const actions = window.posted.filter(message => message.type === 'action' && !quiet.includes(message.action));
       return { frame: window.posted.filter(message => message.type === 'hardwareFrame').at(-1).frame,
         host: actions.map(({ action, key, sources }) => [action, key, ...sources ?? []].filter(Boolean).join(' ')).join(', ') };
     });
-    return { frame, targets, hidden, shown: { ...shown, host, range: String(frame.sliderPosition), tier: frame.currentTier ?? '', preview: frame.previewTier ?? '',
+    return { frame, targets, hidden, leads, back, focus, offsets, shown: { ...shown, host, range: String(frame.sliderPosition), tier: frame.currentTier ?? '', preview: frame.previewTier ?? '',
       ...Object.fromEntries(frame.lamps.map(lamp => ['lamp:' + lamp.partId.replace(/-lamp$/, ''), lamp.state])) } };
   }
   async function click(row) {
     const { event, target, element } = row;
     if (target === 'lcd') {
-      const point = (await read()).targets.find(item => item.element === element);
+      let glass = await read();
+      if (glass.hidden.includes(element) && glass.leads[element]) {
+        await page.locator('[data-lead]').evaluateAll((rows, id) =>
+          rows.find(row => row.dataset.lead === id).scrollIntoView({ block: 'nearest', inline: 'nearest' }), glass.leads[element]);
+        glass = await read();
+      }
+      const point = glass.targets.find(item => item.element === element);
       expect(point, element + ' is on the glass').toBeTruthy();
       if (row.action === 'member') {
         expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('[data-lead]')?.dataset.member, point)).toBeTruthy();
@@ -130,21 +136,33 @@ for (const scene of scenes) {
     const start = await deck.enter(scene);
     const listed = rowsOf(scene);
     // Both ways: a clickable part or glass element without a row fails, and so does a row without its element.
-    // `outOfView` names what the glass squeezes or cuts off there, which depends on the font; anything else must be reachable.
-    const cut = scene.outOfView ?? [];
+    // A clipped row still needs a listed click and a real hit point after scrolling.
     expect(listed.map(row => row.element).sort())
-      .toEqual([...hardwareOf(start.frame), ...start.targets.map(item => item.element).filter(name => !cut.includes(name))].sort());
-    expect(start.hidden.filter(name => !cut.includes(name)), 'a control that cannot be reached is named on its scene').toEqual([]);
+      .toEqual([...hardwareOf(start.frame), ...start.targets.map(item => item.element), ...start.hidden].sort());
+    expect(start.hidden.filter(name => !start.leads[name]), 'a control that cannot be reached').toEqual([]);
+    expect(start.back).toBe('');
     for (const row of listed) await test.step(`${row.element}: ${row.visibleChange}`, async () => {
       const before = await deck.enter(scene);
       expect.soft(before.shown, `${row.element}: the scene is the same again`).toEqual(start.shown);
       await deck.click(row);
-      const after = (await deck.read()).shown;
+      const destination = await deck.read();
+      const after = destination.shown;
       if (!row.expect || row.dead) { expect.soft(after, `${row.element}: nothing changes`).toEqual(before.shown); return; }
       const wanted = Object.fromEntries(Object.entries(row.expect).map(([key, value]) =>
         [key, value === '*' && after[key] !== before.shown[key] ? after[key] : value]));
       expect.soft(picked(after, Object.keys(wanted)), `${row.element}: ${row.visibleChange}`).toEqual(wanted);
       expect.soft(picked(before.shown, Object.keys(wanted)), `${row.element}: the change was not there before`).not.toEqual(wanted);
+      if (before.leads[row.element]) {
+        const scope = scene.view === 'all' ? 'All' : before.shown.tool;
+        const origin = scene.page === 'alerts' || scene.id.endsWith('+alerts') ? 'Alerts' : before.shown.page + ' · ' + scope;
+        expect(destination.back).toBe('Back to ' + origin);
+        await deck.click({ target: 'lcd', element: 'back' });
+        const returned = await deck.read();
+        const restored = ['page', 'tool', 'bank', 'range', 'lamp:key-alert'];
+        expect(returned.back).toBe('');
+        expect(returned.focus).toBe(before.leads[row.element]);
+        expect(picked(returned.shown, restored)).toEqual(picked(before.shown, restored));
+      }
     });
   });
 }

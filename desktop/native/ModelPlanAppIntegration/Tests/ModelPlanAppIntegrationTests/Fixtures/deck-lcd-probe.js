@@ -7,17 +7,23 @@
   const screens = [root.querySelector('[data-role=te-screen]'), root.querySelector('[data-role=te-dot]')].filter(Boolean);
   // What the page itself, HTML or the pointer's shape presents as clickable. An element needs no data-act to be found.
   const markup = 'button, a[href], input, select, textarea, summary, label, [role=button], [role=link], [role=tab], [role=switch], ' +
-    '[role=checkbox], [role=menuitem], [onclick], [data-act], [data-lcd-key], [data-role=quota-tape]:not([data-read-only])';
+    '[role=checkbox], [role=menuitem], [onclick], [data-act], [data-lcd-key], [data-lead], [data-back], [data-role=quota-tape]:not([data-read-only])';
   // A spoken name activates its enclosing row, which already owns the pointer target.
-  const clickable = element => !element.hasAttribute('data-lead-action') && !element.disabled && element.getAttribute('aria-disabled') !== 'true' &&
+  const clickable = element => !element.hasAttribute('data-lead-action') && !element.matches('[data-lead] button[data-act=page1]') &&
+    !element.disabled && element.getAttribute('aria-disabled') !== 'true' &&
     (element.matches(markup) || getComputedStyle(element).cursor === 'pointer' &&
       getComputedStyle(element.parentElement).cursor !== 'pointer');
   const owner = element => { while (element && !clickable(element)) element = element.parentElement; return element; };
   const name = element => {
-    const { act, lcdKey, member, gapRow, gapWindow, role } = element.dataset;
+    const { act, lcdKey, member, gapRow, gapWindow, role, lead } = element.dataset;
+    if (element.hasAttribute('data-back')) return 'back';
+    if (role === 'quota-home-single-usage') return 'page1';
     if (act === 'quota-gap') return act + ':' + gapRow + ':' + gapWindow;
     if (act) return act + (member ? ':' + member : '');
     if (lcdKey !== undefined) return 'row-' + (Number(lcdKey) + 1);
+    if (lead && element.matches('.te-usage-row')) return 'usage:' + (member ?? element.dataset.model);
+    if (lead && element.matches('.te-where-session')) return 'where:' + (member ?? element.dataset.model);
+    if (lead && element.matches('.te-reminders li')) return 'alert:' + member;
     return role ?? element.tagName.toLowerCase() + (element.className ? '.' + String(element.className).split(' ')[0] : '');
   };
   const glass = screens.map(screen => screen.getBoundingClientRect());
@@ -44,13 +50,14 @@
       if (hit && screens.some(screen => screen.contains(hit)) && owner(hit) === element) return { x, y };
     }
   };
-  const seen = new Map(), hidden = [];
+  const seen = new Map(), hidden = [], leads = {};
   const targets = screens.flatMap(screen => [...screen.querySelectorAll('*')]).flatMap(element => {
     if (!clickable(element)) return [];
     // Unreachable ones are numbered too, so `outOfView` can name one of two like-named elements.
     const base = name(element), count = (seen.get(base) ?? 0) + 1;
     seen.set(base, count);
     const numbered = count === 1 ? base : base + '#' + count, at = point(element);
+    if (element.dataset.lead) leads[numbered] = element.dataset.lead;
     if (!at) { hidden.push(numbered); return []; }
     return [{ element: numbered, ...at }];
   });
@@ -72,5 +79,8 @@
   const shown = { page, tool, view, panel, bank: text(top.querySelector('[data-role=page-index]')),
     subject: text(lower.querySelector('[data-role=consent-title], .te-compare-head')),
     plate: text(lower.querySelector('.te-tape-plate')), model: text(root.querySelector('[data-role=te-dot]')) };
-  return JSON.stringify({ targets, hidden, shown });
+  const back = top.querySelector('[data-back]')?.title ?? '';
+  const focus = document.activeElement?.dataset.lead ?? '';
+  const offsets = [top, lower, ...top.querySelectorAll('.te-home-window-scroll, .te-where-sessions')].map(node => node.scrollTop);
+  return JSON.stringify({ targets, hidden, shown, leads, back, focus, offsets });
 })()

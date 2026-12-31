@@ -6,10 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -67,7 +70,7 @@ func TestUnreadForecastExpiresWithQuotaDisplay(t *testing.T) {
 		ValueState:      rows.ValueStateCurrent,
 		ObservedAt:      &now,
 		Windows: []rows.Window{{
-			ID: "weekly", Current: true, ValidUntil: &reset, ResetsAt: &reset, RemainingPercent: &remaining,
+			ID: "weekly", Current: true, ObservedAt: &now, ValidUntil: &reset, ResetsAt: &reset, RemainingPercent: &remaining,
 			Forecast: &rows.WindowForecast{Basis: "recent-rate", RunsOutAt: &runOut},
 		}},
 		QuotaDisplay: []rows.QuotaDisplay{
@@ -85,9 +88,17 @@ func TestUnreadForecastExpiresWithQuotaDisplay(t *testing.T) {
 	}
 	var ledger unreadLedger
 	ledger.update(now, records)
+	kept := &projection.Rows[0].Accounts[0]
+	kept.ValueState = rows.ValueStateRetained
+	kept.LastFailure = &rows.Failure{Code: rows.CodeTimeout, At: now.Add(time.Minute)}
+	kept.Windows[0].Current = false
+	kept.QuotaDisplay = nil
+	ledger.update(kept.LastFailure.At, projectUnread(projection, kept.LastFailure.At))
+	requireD667Windows(t, ledger.snapshot(kept.LastFailure.At), "weekly")
 	if got := ledger.snapshot(staleAt); len(got.Records) != 0 {
 		t.Fatalf("expired verdict still has an unread reminder: %+v", got)
 	}
+	*kept = account
 	ledger.update(staleAt, projectUnread(projection, staleAt))
 	if got := ledger.snapshot(staleAt); len(got.Records) != 0 {
 		t.Fatalf("stale verdict re-created an unread reminder: %+v", got)
@@ -535,6 +546,168 @@ func TestUnreadRestart(t *testing.T) {
 	grant(true)
 	_, state = open()
 	requireD667Windows(t, state, "weekly")
+}
+
+func TestUnreadFailedRefresh(t *testing.T) {
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	fresh, reset := now.Add(10*time.Minute), now.Add(time.Hour)
+	ref, remaining := "0123456789abcdef", 15.0
+	account := rows.Account{SubscriptionRef: &ref, ValueState: rows.ValueStateCurrent, ObservedAt: &now,
+		Windows: []rows.Window{{ID: "weekly", Current: true, RemainingPercent: &remaining, ObservedAt: &now,
+			ValidUntil: &fresh, ResetsAt: &reset, DisplayUntil: &reset}}}
+	view := View{Projection: rows.Projection{Rows: []rows.Row{{
+		ID: "codex", Kind: rows.KindTool, State: rows.StateFresh, Consent: rows.ConsentAllowed,
+		Surfaces: []rows.Surface{rows.SurfaceDock}, Accounts: []rows.Account{account},
+	}}}}
+	s := Server{clientCapabilities: map[string]bool{CapabilityUnreadRecordsV1: true}}
+	s.updateUnreadLocked(view, now)
+	first := s.unread.snapshot(now)
+	requireD667Windows(t, first, "weekly")
+	if !first.Records[0].ExpiresAt.Equal(reset) {
+		t.Fatal("critical reminder must follow the display deadline")
+	}
+	row := &view.Projection.Rows[0]
+	kept := &row.Accounts[0]
+	row.State = rows.StateStale
+	kept.ValueState = rows.ValueStateRetained
+	kept.Windows[0].Current = false
+	kept.LastFailure = &rows.Failure{Code: rows.CodeTimeout}
+	for _, delay := range []time.Duration{5 * time.Minute, 15 * time.Minute} {
+		at := now.Add(delay)
+		kept.LastFailure.At = at
+		if s.updateUnreadLocked(view, at) || !reflect.DeepEqual(s.unread.snapshot(at), first) {
+			t.Fatalf("failure after %v changed the reminder", delay)
+		}
+		failure := kept.LastFailure
+		kept.LastFailure = nil
+		retry := at.Add(time.Minute)
+		if s.updateUnreadLocked(view, retry) || !reflect.DeepEqual(s.unread.snapshot(retry), first) {
+			t.Fatalf("pending retry after %v changed the reminder", delay)
+		}
+		kept.LastFailure = failure
+	}
+	afterFailure := s.unread
+	at := now.Add(20 * time.Minute)
+	kept.LastFailure = nil
+	kept.Windows[0].ObservedAt = &fresh
+	s.updateUnreadLocked(view, at)
+	requireD667Windows(t, s.unread.snapshot(at))
+	kept.Windows[0].ObservedAt = &now
+	s.unread = unreadLedger{entries: maps.Clone(afterFailure.entries)}
+	if !s.unread.acknowledge(at, []string{first.Records[0].ID}) {
+		t.Fatal("could not acknowledge the reminder during retry")
+	}
+	s.updateUnreadLocked(view, at)
+	requireD667Windows(t, s.unread.snapshot(at))
+	s.unread = unreadLedger{}
+	s.updateUnreadLocked(view, at)
+	requireD667Windows(t, s.unread.snapshot(at))
+
+	s.unread = afterFailure
+	s.updateUnreadLocked(view, reset)
+	requireD667Windows(t, s.unread.snapshot(reset))
+	kept.LastFailure = &rows.Failure{Code: rows.CodeTimeout, At: at}
+	s.unread = afterFailure
+	kept.Windows[0].DisplayUntil = &at
+	s.updateUnreadLocked(view, at)
+	requireD667Windows(t, s.unread.snapshot(at))
+	kept.Windows[0].DisplayUntil = &reset
+	s.unread = afterFailure
+	view.ResetEvents = &[]rows.ResetEvent{{RowID: row.ID, Arrivals: []rows.ResetArrival{
+		{SubscriptionRef: ref, State: "arrived", ArrivedAt: &fresh},
+	}}}
+	s.updateUnreadLocked(view, at)
+	requireD667Windows(t, s.unread.snapshot(at))
+	view.ResetEvents = nil
+	s.unread = afterFailure
+	kept.LastFailure.Code = rows.CodeNotSignedIn
+	s.updateUnreadLocked(view, at)
+	requireD667Windows(t, s.unread.snapshot(at))
+	kept.LastFailure.Code = rows.CodeNetwork
+	s.updateUnreadLocked(view, at)
+	requireD667Windows(t, s.unread.snapshot(at))
+
+	s.unread = afterFailure
+	kept.LastFailure = nil
+	s.updateUnreadLocked(view, at)
+	requireD667Windows(t, s.unread.snapshot(at), "weekly")
+	kept.ValueState = rows.ValueStateCurrent
+	kept.Windows[0].Current = true
+	kept.Windows[0].ObservedAt, kept.Windows[0].ValidUntil = &at, &reset
+	remaining = 50
+	s.updateUnreadLocked(view, at)
+	requireD667Windows(t, s.unread.snapshot(at))
+}
+
+func TestUnreadSkippedSnapshots(t *testing.T) {
+	now := time.Now()
+	expired, future := now.Add(-time.Minute), now.Add(time.Hour)
+	ref, unverified := "0123456789abcdef", "unknown"
+	low, negative, high, zero := 15.0, -1.0, 101.0, 0.0
+	tests := []struct {
+		name   string
+		change func(*rows.Row, *rows.Account, *rows.Window)
+	}{
+		{"denied", func(r *rows.Row, _ *rows.Account, _ *rows.Window) { r.Consent = rows.ConsentDenied }},
+		{"declared", func(r *rows.Row, _ *rows.Account, _ *rows.Window) { r.Kind = rows.KindDeclared }},
+		{"missing source", func(r *rows.Row, _ *rows.Account, _ *rows.Window) { r.ID = "" }},
+		{"long source", func(r *rows.Row, _ *rows.Account, _ *rows.Window) { r.ID = strings.Repeat("a", 33) }},
+		{"outside Dock", func(r *rows.Row, _ *rows.Account, _ *rows.Window) { r.Surfaces = nil }},
+		{"never read", func(r *rows.Row, a *rows.Account, _ *rows.Window) {
+			r.State, r.Reason.Code = rows.StatePending, rows.CodeNotReadYet
+			a.ValueState, a.Windows = rows.ValueStateNone, nil
+		}},
+		{"no value", func(_ *rows.Row, a *rows.Account, _ *rows.Window) { a.ValueState = rows.ValueStateNone }},
+		{"missing subscription", func(_ *rows.Row, a *rows.Account, _ *rows.Window) { a.SubscriptionRef = nil }},
+		{"unverified", func(_ *rows.Row, a *rows.Account, _ *rows.Window) { a.SubscriptionRef = &unverified }},
+		{"signed out", func(r *rows.Row, a *rows.Account, _ *rows.Window) {
+			r.Reason.Code, a.ValueState = rows.CodeNotSignedIn, rows.ValueStateRetained
+		}},
+		{"non-failure outcome", func(_ *rows.Row, a *rows.Account, _ *rows.Window) {
+			a.ValueState, a.LastFailure = rows.ValueStateRetained, &rows.Failure{Code: rows.CodeNotSignedIn}
+		}},
+		{"missing window", func(_ *rows.Row, a *rows.Account, _ *rows.Window) { a.Windows = nil }},
+		{"missing remaining", func(_ *rows.Row, _ *rows.Account, w *rows.Window) { w.RemainingPercent = nil }},
+		{"noncurrent window", func(_ *rows.Row, _ *rows.Account, w *rows.Window) { w.Current = false }},
+		{"missing validity", func(_ *rows.Row, _ *rows.Account, w *rows.Window) { w.ValidUntil = nil }},
+		{"expired validity", func(_ *rows.Row, _ *rows.Account, w *rows.Window) { w.ValidUntil = &expired }},
+		{"missing window ID", func(_ *rows.Row, _ *rows.Account, w *rows.Window) { w.ID = "" }},
+		{"long window ID", func(_ *rows.Row, _ *rows.Account, w *rows.Window) { w.ID = strings.Repeat("a", 129) }},
+		{"expired display", func(_ *rows.Row, _ *rows.Account, w *rows.Window) { w.DisplayUntil = &now }},
+		{"expired reset", func(_ *rows.Row, _ *rows.Account, w *rows.Window) { w.ResetsAt = &now }},
+		{"retained without deadline", func(_ *rows.Row, a *rows.Account, w *rows.Window) {
+			a.ValueState = rows.ValueStateRetained
+			w.DisplayUntil, w.ValidUntil = nil, nil
+		}},
+		{"retained without observation", func(_ *rows.Row, a *rows.Account, w *rows.Window) {
+			a.ValueState, w.ObservedAt = rows.ValueStateRetained, nil
+		}},
+		{"retained future observation", func(_ *rows.Row, a *rows.Account, w *rows.Window) {
+			a.ValueState, w.ObservedAt = rows.ValueStateRetained, &future
+		}},
+		{"negative", func(_ *rows.Row, _ *rows.Account, w *rows.Window) { w.RemainingPercent = &negative }},
+		{"over 100", func(_ *rows.Row, _ *rows.Account, w *rows.Window) { w.RemainingPercent = &high }},
+		{"NaN", func(_ *rows.Row, _ *rows.Account, w *rows.Window) {
+			nan := math.NaN()
+			w.RemainingPercent = &nan
+		}},
+		{"full with zero remaining", func(_ *rows.Row, _ *rows.Account, w *rows.Window) {
+			w.Full, w.RemainingPercent = true, &zero
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			window := rows.Window{ID: "weekly", Current: true, RemainingPercent: &low, ObservedAt: &now,
+				ValidUntil: &future, DisplayUntil: &future}
+			account := rows.Account{SubscriptionRef: &ref, ValueState: rows.ValueStateCurrent, Windows: []rows.Window{window}}
+			row := rows.Row{ID: "codex", Kind: rows.KindTool, Consent: rows.ConsentAllowed, State: rows.StateFresh,
+				Surfaces: []rows.Surface{rows.SurfaceDock}, Accounts: []rows.Account{account}}
+			test.change(&row, &row.Accounts[0], &row.Accounts[0].Windows[0])
+			if got := projectUnread(rows.Projection{Rows: []rows.Row{row}}, now); len(got) != 0 {
+				t.Fatalf("unexpected observations: %+v", got)
+			}
+		})
+	}
 }
 
 func TestUnreadPause(t *testing.T) {
