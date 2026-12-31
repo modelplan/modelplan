@@ -323,6 +323,7 @@ public struct EngineMenuRefreshResult {
             self.deadlineDriver.close()
         }
         admittedCache.fallbackText = { [weak self] in self?.fallbackStatusText }
+        admittedCache.heldShowUsedPercent = { [weak self] in self?.adapter.percentageMode == .used }
         admittedCache.isCurrent = { [weak self] in
             guard let self else { return false }
             return self.pairedProjection.isCurrent(self.pairedProjection.generation)

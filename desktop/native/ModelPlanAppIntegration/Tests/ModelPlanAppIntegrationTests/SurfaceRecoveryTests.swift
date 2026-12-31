@@ -300,6 +300,35 @@ private actor RestartingEngine: EngineClient {
         }
     }
 
+    func testHeldTooltipFollowsCountingChangesUntilTheOriginalDeadline() async throws {
+        let r = try await start(try HostPairedProjectionTests.rows(weekly: 43, includeSession: false,
+            weeklyDeadline: "2026-12-02T00:05:00Z"))
+        let composition = r.app.composition
+        let editor = r.app.settingsHost.application.editor
+        _ = try await editor.commit(SettingsB21Edit.menuDisplay(.tightest))
+        _ = try await editor.commit(SettingsB20Edit.percentageMode(.used))
+        await r.engine.lose()
+        XCTAssertTrue(composition.holdsReading)
+        XCTAssertEqual(composition.menuPresentation.title, "57%")
+        XCTAssertTrue(composition.menuPresentation.detail.contains("Used 57%"))
+
+        let start = r.clock.now
+        r.clock.now = start.addingTimeInterval(240)
+        _ = try await editor.commit(SettingsB20Edit.percentageMode(.remaining))
+        let remaining = composition.menuPresentation
+        XCTAssertEqual(remaining.title, "43%")
+        XCTAssertTrue(remaining.detail.contains("Remaining 43%"), remaining.detail)
+        XCTAssertFalse(remaining.detail.contains("Used 57%"))
+        XCTAssertEqual(states(r.app), [.stale])
+        XCTAssertEqual(shown(r.app), [43])
+
+        r.clock.now = start.addingTimeInterval(300)
+        composition.refreshHeldReading()
+        XCTAssertFalse(composition.holdsReading)
+        XCTAssertTrue(shown(r.app).isEmpty)
+        XCTAssertFalse(composition.menuPresentation.detail.contains("43%"))
+    }
+
     func testExpiredHeldWindowIsWithdrawn() async throws {
         let r = try await start(try HostPairedProjectionTests.rows(weekly: 75, fiveHour: 40,
             weeklyDeadline: "2026-12-02T00:05:00Z", accountFreshUntil: "2027-01-01T00:00:00Z")), app = r.app

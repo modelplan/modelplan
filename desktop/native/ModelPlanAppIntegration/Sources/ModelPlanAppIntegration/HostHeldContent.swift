@@ -34,11 +34,12 @@ enum HostHeldContent {
     }
 
     /// Nil when no window is left to show.
-    static func make(_ content: DockContent, now: Date) -> DockContent? {
+    static func make(_ content: DockContent, now: Date, showUsedPercent: Bool? = nil) -> DockContent? {
         let original = content.snapshot
         var live: [String: Set<String>] = [:]
         let inputs = original.inputs.map { source -> DockInstrumentInput in
-            let next = bounded(source, now: now)
+            var next = bounded(source, now: now)
+            next.input.showUsedPercent = showUsedPercent ?? source.showUsedPercent
             if !next.live.isEmpty { live[source.id, default: []].formUnion(next.live) }
             return next.input
         }

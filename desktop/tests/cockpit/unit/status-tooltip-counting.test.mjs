@@ -38,3 +38,13 @@ test('status tooltip uses the selected share and its bilingual label (#4375)', (
     assert.equal(label(used, english) + ' ' + percent(used, 43) + '%', expected);
   }
 });
+
+test('held tooltip reads the current counting mode on each bounded projection (#4375)', () => {
+  const composition = source('EngineDockMenuComposition');
+  const cache = source('HostPairedProjection');
+  const held = source('HostHeldContent');
+  assert.match(composition, /admittedCache\.heldShowUsedPercent = \{ \[weak self\] in self\?\.adapter\.percentageMode == \.used \}/);
+  assert.match(cache, /HostHeldContent\.make\(value, now: now, showUsedPercent: heldShowUsedPercent\?\(\)\)/);
+  assert.match(held, /var next = bounded\(source, now: now\)\s+next\.input\.showUsedPercent = showUsedPercent \?\? source\.showUsedPercent/);
+  assert.match(held, /EngineMenuBarTitle\.menuReadout\(reading, input: input\)/);
+});
