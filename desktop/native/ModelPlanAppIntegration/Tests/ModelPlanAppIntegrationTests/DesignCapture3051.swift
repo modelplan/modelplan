@@ -242,17 +242,37 @@ struct WidgetTableRow: Decodable {
     // The wallet uses the same failed account and finished tile as the hover card.
     func drawKeptBalance(into folder: URL) async throws {
         let scene = try XCTUnwrap(cardScenes().first { $0.name == "kept-balance" })
+        guard case .subs(let subs) = scene.rows else { throw CocoaError(.coderInvalidValue) }
+        var rejected = try XCTUnwrap(subs.first)
+        rejected.failure = "http_401"
+        rejected.staleRow = true
+        let mustAct = WidgetScene(name: scene.name, rows: .subs([rejected]))
+        let second = Sub(provider: rejected.provider, plan: "Max", windows: [], balance: 27.50, currency: "USD")
+        let twins = WidgetScene(name: scene.name, rows: .subs(subs + [second]))
+        let variants = [
+            ("kept-balance", scene, true),
+            ("kept-balance-hidden", scene, false),
+            ("kept-balance-must-act", mustAct, true),
+            ("kept-balance-must-act-hidden", mustAct, false),
+            ("kept-balance-twins", twins, true),
+        ]
         for (sizeName, size) in Self.sizes {
             for finish in Self.finishes {
                 for (locale, language) in Self.locales {
-                    try await withApp(scene, appearance: finish.appearance, size: size, language: language) { app in
-                        let view = app.composition.dock.dockView
-                        let words = try XCTUnwrap(view.teTileWordsForChecks(Self.ref(0)))
-                        XCTAssertTrue(words.contains("$18.46"))
-                        XCTAssertTrue(words.contains(language == .english ? "old" : "旧"))
-                        XCTAssertTrue(words.contains(language == .english ? "Balance" : "余额"))
-                        let file = "widget-\(sizeName)-kept-balance-\(finish.name)-\(locale.prefix(2)).png"
-                        try write(try draw(view), to: folder.appendingPathComponent(file))
+                    for (name, variant, showPercentages) in variants {
+                        let file = "widget-\(sizeName)-\(name)-\(finish.name)-\(locale.prefix(2)).png"
+                        try await withApp(variant, appearance: finish.appearance, size: size, language: language,
+                                          showPercentages: showPercentages) { app in
+                            let view = app.composition.dock.dockView
+                            let words = try XCTUnwrap(view.teTileWordsForChecks(Self.ref(0)))
+                            let twin = name == "kept-balance-twins"
+                            XCTAssertEqual(words.contains("$18.46"), showPercentages, file)
+                            XCTAssertEqual(words.contains("?"), name.hasPrefix("kept-balance-must-act"), file)
+                            XCTAssertEqual(words.contains("Pro"), twin, file)
+                            XCTAssertEqual(words.contains(language == .english ? "old" : "旧"), !twin || size != .small, file)
+                            XCTAssertTrue(words.contains(language == .english ? "Balance" : "余额"), file)
+                            try write(try draw(view), to: folder.appendingPathComponent(file))
+                        }
                     }
                 }
             }
@@ -505,13 +525,14 @@ struct WidgetTableRow: Decodable {
 
     /// The app on the right edge with the scene's rows, through its normal entry, once the widget shows them.
     private func withApp(_ scene: WidgetScene, appearance: SettingsTheme, size: SettingsSize, language: SettingsLanguage,
+                         showPercentages: Bool = true,
                          _ body: @MainActor (EngineDockMenuApplication) async throws -> Void) async throws {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("design-3051-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: profile) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
         _ = try await settings.update { p in
             p.showDock = true; p.dockEdge = .right; p.size = size; p.language = language
-            p.te.appearance = appearance; p.showPercentages = true
+            p.te.appearance = appearance; p.showPercentages = showPercentages
             for _ in 0..<16 { p.onboarding.next() }
         }
         // Put the kept wallet's 80-minute-old observation at 01:17 local time.
@@ -641,9 +662,11 @@ struct WidgetTableRow: Decodable {
             if let balance = sub.balance {
                 let amount = String(format: "$%.2f", balance)
                 let kept = sub.value == "retained"
+                let act = kept && sub.failure == "http_401"
                 return try engineTile(Self.ref(index), kept ? .kept : .amount, vendor: vendor, plan: plan,
                                       label: kept ? ("旧", "old") : ("余额", "Balance"),
-                                      value: (amount, amount), under: ("余额", "Balance"), spoken: (name, name))
+                                      value: (amount, amount), under: ("余额", "Balance"),
+                                      mark: act ? .question : .none, needsUser: act ? true : nil, spoken: (name, name))
             }
             if window?.full == true, let back = sub.back {
                 return try engineTile(Self.ref(index), .paidUse, vendor: vendor, plan: plan, label: ("恢复", "back"),
