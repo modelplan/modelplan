@@ -1,7 +1,7 @@
 # Design captures
 
-The last steps of the [pull request Mac job](mac-ci.md#pull-request-mac-job-3032) (`mac-compile-pr.yml`) render the
-production windows of a pull request head on hosted macOS and upload the images as the artifact
+Right after the build, before its tests, the [pull request Mac job](mac-ci.md#pull-request-mac-job-3032)
+(`mac-compile-pr.yml`) renders the production windows of a pull request head on hosted macOS and upload the images as the artifact
 `design-captures-pr-<pr>-<full head sha>` (14 days). They reuse the job's one build; a scenario with its own compile
 flags builds apart. Captures are a report: a failed declaration, capture or upload fails neither the `mac / build` job
 nor the run, and no capture changes the `mac-compile` verdict. The job `design captures (report only)` of the run turns
@@ -29,6 +29,17 @@ request; a running one finishes. Other labels start and replace nothing. No pers
 - **No automatic retry.** Re-run the failed jobs, or dispatch the workflow by hand.
 
 ## Design review
+
+**The pictures can be read while the tests run.** The artifact is in GitHub's REST API as soon as the step
+`The captures are made and kept` of the job `mac / build` has succeeded; the run does not have to end:
+
+```
+gh api "repos/{owner}/{repo}/actions/artifacts?name=design-captures-pr-<pr>-<sha>" --jq '.artifacts[0].id'
+gh api "repos/{owner}/{repo}/actions/artifacts/<id>/zip" > pictures.zip
+```
+
+Start the look on that step or on the artifact, not on the end of the run. A head whose tests fail later keeps its
+pictures and its verdict: both belong to that commit.
 
 Nothing in Actions starts the design review (`Design-conformance review`, the comment `modelplan-gates` reads) after a
 capture. It is written outside Actions, so somebody still starts it for each head. To start it from the end of a

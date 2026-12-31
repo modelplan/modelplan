@@ -1446,6 +1446,7 @@ for (const [how, exit] of [["passes", 0], ["fails", 1]]) {
     const restored = run(byId("restore").run);
     assert.equal(restored.status, 0, restored.out);
     assert.deepEqual(snapshot(), before);
+    assert.match(fs.readFileSync(path.join(dir, "env"), "utf8"), /MAC_STOP=true\nMAC_STOP=\n$/, "the tests may run again");
     assert.equal(fs.existsSync(path.join(dir, "build-aside")), false);
     assert.match(fs.readFileSync(path.join(dir, "pkill"), "utf8"), /-KILL -f \S+\/\(mac-pr\|design-capture-build\)\//);
     if (exit === 0) assert.ok(fs.existsSync(path.join(dir, "design-captures/settings-general/settings-general.png")), "the pictures stay");
@@ -1462,4 +1463,12 @@ test("#4098: a copy that cannot be made leaves the build alone, and no capture o
   assert.deepEqual(snapshot(), before);
   for (const id of ["capture", "restore"]) assert.match(byId(id).if, /steps\.aside\.outcome == 'success'/, id);
   assert.ok(!byId("restore").if.includes("steps.capture."), "a failed or stopped capture is put back too");
+});
+
+test("#4098: a build that cannot be put back keeps the tests from running", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+  const { dir, run, byId, stub } = asideRun(t);
+  assert.equal(run(byId("aside").run).status, 0);
+  stub("mv", "exit 1");
+  assert.notEqual(run(byId("restore").run).status, 0);
+  assert.match(fs.readFileSync(path.join(dir, "env"), "utf8"), /MAC_STOP=true\n$/);
 });

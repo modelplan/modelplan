@@ -406,6 +406,24 @@ test("#3032 review 3: captures are a report with their own result and time; comp
   assert.deepEqual([red("made"), red("not-made"), red("")], [0, 1, 1]);
 });
 
+test("#4098: the pictures are uploaded and the build is put back before the first test step", { skip: !HAVE_YAML }, () => {
+  const steps = parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc.jobs.build.steps;
+  const build = steps.findIndex((s) => s.id === "build");
+  const restore = steps.findIndex((s) => s.id === "restore");
+  const uploads = steps.flatMap((s, i) => (s.uses?.startsWith("actions/upload-artifact@") ? [i] : []));
+  // The capture's own "swift test" is not a test of the change.
+  const tests = steps.flatMap((s, i) => (i > build && s.id !== "capture"
+    && /\bswift (test|run)\b|\bnode --test\b|pr-gui-classes\.sh|native_test_partition\.py|mac-compile\/run\.sh|check-fixture/.test(s.run ?? "") ? [i] : []));
+  assert.ok(tests.length >= 8, "the scan sees the tests");
+  assert.equal(uploads.length, 2);
+  assert.ok(build < Math.min(...uploads) && Math.max(...uploads) < restore && restore < Math.min(...tests), "build, pictures, put back, tests");
+  // Nothing tests a tree that was not put back: the restore says so until its last line.
+  for (const i of tests) assert.match(steps[i].if, /env\.MAC_STOP != 'true'/, steps[i].name);
+  const lines = steps[restore].run.trim().split("\n");
+  assert.equal(lines.find((line) => !line.startsWith("#")), 'echo "MAC_STOP=true" >> "$GITHUB_ENV"');
+  assert.equal(lines.at(-1), 'echo "MAC_STOP=" >> "$GITHUB_ENV"');
+});
+
 test("#3032 review 4: a job that waited for its lane builds only an open head that still asks for it", { skip: !HAVE_YAML }, () => {
   const [check] = parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc.jobs.build.steps;
   assert.equal(check.name, MAC_HEAD_CHECK_STEP, "the gate and doneBy know a refusal by this name");
@@ -587,7 +605,6 @@ test("#3053: the GUI classes run in the one Mac job and block; the result line s
   const step = steps.find((s) => s.id === "gui");
   assert.match(step.run, /bash desktop\/native\/tools\/ci\/pr-gui-classes\.sh$/m);
   assert.equal(step["continue-on-error"], undefined, "a red GUI class blocks");
-  assert.ok(steps.indexOf(step) < steps.findIndex((s) => s.id === "capture"));
   assert.equal(called.jobs.build.outputs.gui, "${{ steps.gui.outputs.line }}");
   // The app compiles the pins in, and the tests start this CLI: both are made before the build, and none may fail quietly.
   const at = (name) => steps.findIndex((s) => s.name === name);

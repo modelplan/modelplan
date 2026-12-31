@@ -946,9 +946,9 @@ runs the pull request's own definition, with no secret and no self-hosted runner
    the merge, judges the newest Xcode) checks again that the head is
    current and the pull request is open, and not back in draft unless the label `pictures` or a hand start asks for it.
    It builds and tests the exact pull request head merged into the base at job start, either `main` or the parent branch of a stack layer.
-   It plans requested captures before the build. It builds once, runs the headless leg, the GUI classes that name a changed type (below) and the `desktop/native` checks
-   and the tests of the touched packages, and then
-   makes the [design captures](design-captures.md) when the pull request needs them. Compile, contract checks and tests
+   It plans requested captures before the build. It builds once, makes and uploads the [design captures](design-captures.md)
+   when the pull request needs them, and then runs the headless leg, the GUI classes that name a changed type (below), the
+   `desktop/native` checks and the tests of the touched packages. Compile, contract checks and tests
    block. Captures are a report: none of their steps fails this job, and they have 45 minutes of their own on top of the
    90 for compile and tests. Only a build that cannot be put back after them is red ([why](#pictures-beside-tests-4098)).
 3. **`mac / verdict`** (Linux, the only job with `statuses: write`, runs no repository code) watches the `Build` step
@@ -962,7 +962,10 @@ first copies aside what later steps build and run: the checkout, `$RUNNER_TEMP/m
 the two CLIs and the test runner's preferences. They are APFS clones with the original times. After the pictures and
 their upload, the job ends any process that still runs from a scratch, moves the copies back and deletes what the pictures
 left. This also happens after a capture that failed or was stopped. When the copy cannot be made, no pictures are made;
-when it cannot be put back, the job is red. Other files under the runner's home (the SwiftPM and npm caches) are not
+when it cannot be put back, no test runs and the job is red.
+
+The order is: build, pictures and their upload, put back, tests. So the [design look](design-captures.md#design-review) can
+start while the tests run. Other files under the runner's home (the SwiftPM and npm caches) are not
 copied.
 
 **GUI classes in this job (#3053).** Directly after the headless leg, on the same build,

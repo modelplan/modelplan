@@ -59,7 +59,7 @@ python3 "$select_py" batches --only "$only" --unstable-ref "$main" > "$dir/batch
 [ -s "$dir/batches.txt" ] && [ -n "$(cat "$dir/batches.txt")" ] || exit 0 # every selected class is listed as unstable
 
 # A hosted display is 1024 x 768 points; with the system Dock on it nine cockpit window tests skip (#3053). It comes back
-# afterwards, so the design captures see the screen they always saw.
+# afterwards, so later steps see the screen as it was.
 if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
   dock_hidden=1
   defaults write com.apple.dock autohide -bool true
