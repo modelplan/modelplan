@@ -454,6 +454,9 @@ func ObserveLive(cache string, logs []LiveLog, labels bool, subscriptions map[st
 				for j := range l.Live {
 					if l.Live[j].Key == fileKey(log.Path) && l.Live[j].Source == log.Source && sameEpoch(l.Live[j].GrantEpoch, currentEpoch(l.admission, log.Source)) {
 						v := verdicts[0].TurnActivity
+						if !now.Before(v.ExpiresAt) {
+							v.Phase = "finished"
+						}
 						l.Live[j].Activity = &v
 					}
 				}

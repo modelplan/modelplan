@@ -5,15 +5,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/modelplan/modelplan/cli/internal/idlework"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/confine"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/idlework"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
@@ -40,7 +42,8 @@ type SessionActivity struct {
 	// or seen there by this observer before. Zero when neither: a later record of the turn is no start.
 	// A binding that began later than this, or an unknown start, never takes the turn (b11-owner-4
 	// ZC-1, ZC-5).
-	StartedAt time.Time
+	StartedAt       time.Time
+	claudeTurnEnded bool
 }
 type activityCache struct {
 	modified time.Time
@@ -100,6 +103,7 @@ func (o *ActivityObserver) ObserveAdmitted(ctx context.Context, admit func() boo
 	verdicts := []SessionActivity{}
 	turns := []zcodeTurn{}
 	unread := false
+	remaining := maxLive
 	out := []SessionActivity{}
 	for i, log := range logs {
 		if i >= maxLive || ctx.Err() != nil {
@@ -110,21 +114,23 @@ func (o *ActivityObserver) ObserveAdmitted(ctx context.Context, admit func() boo
 			continue
 		}
 		seen[log.Path] = true
-		cached, ok := o.cache[log.Path]
-		if !ok || !cached.modified.Equal(fi.ModTime()) || cached.size != fi.Size() {
-			if !admit() {
-				return nil
-			}
-			tail, tailTurns, err := readActivityTail(log, fi, now)
-			if err != nil {
-				delete(o.cache, log.Path)
-				unread = unread || log.Source == "zcode"
-				continue
-			}
-			cached = activityCache{fi.ModTime(), fi.Size(), tail, tailTurns}
-			o.cache[log.Path] = cached
+		cached, admitted := o.activityFor(log, fi, now, admit)
+		if !admitted {
+			return nil
 		}
-		verdicts = append(verdicts, cached.verdicts...)
+		if cached == nil {
+			unread = unread || log.Source == "zcode"
+			continue
+		}
+		for _, v := range cached.verdicts {
+			// A child can start or finish without changing the parent's cache key.
+			if v.claudeTurnEnded && remaining > 0 && claudeSubagentOf(log.Source, log.Path) == "" {
+				if !o.claudeSubagentActivity(log.Path, fi.ModTime(), now, admit, seen, &remaining, &v) {
+					return nil
+				}
+			}
+			verdicts = append(verdicts, v)
+		}
 		turns = append(turns, cached.turns...)
 	}
 	zcode, remembered := zcodeVerdicts(turns, o.turns, unread, now, allowZCode)
@@ -398,7 +404,27 @@ func turnActivity(phase string, at time.Time) TurnActivity {
 	return TurnActivity{phase, at, at.Add(grace)}
 }
 
-// readActivityTail reduces a log's tail to its verdict, or for ZCode's shared log to its turns.
+// activityFor shares the same cache and live consent check for selected logs and
+// subagents. A failed read is retried next time. Withdrawal cancels the sample.
+func (o *ActivityObserver) activityFor(log LiveLog, fi os.FileInfo, now time.Time, admit func() bool) (*activityCache, bool) {
+	cached, ok := o.cache[log.Path]
+	if ok && cached.modified.Equal(fi.ModTime()) && cached.size == fi.Size() {
+		return &cached, true
+	}
+	if !admit() {
+		return nil, false
+	}
+	tail, turns, err := readActivityTail(log, fi, now)
+	if err != nil {
+		delete(o.cache, log.Path)
+		return nil, true
+	}
+	cached = activityCache{fi.ModTime(), fi.Size(), tail, turns}
+	o.cache[log.Path] = cached
+	return &cached, true
+}
+
+// readActivityTail returns the raw verdict before expiry, or the turns of ZCode's shared log.
 func readActivityTail(log LiveLog, fi os.FileInfo, now time.Time) ([]SessionActivity, []zcodeTurn, error) {
 	f, err := openLog(log.Path)
 	if err != nil {
@@ -492,9 +518,7 @@ func readActivityTail(log LiveLog, fi os.FileInfo, now time.Time) ([]SessionActi
 			continue
 		}
 		v := SessionActivity{TurnActivity: turnActivity(phase, at), Source: log.Source, SessionKey: key}
-		if !now.Before(v.ExpiresAt) {
-			v.Phase = "finished"
-		}
+		v.claudeTurnEnded = log.Source == toolid.ClaudeCodeSource && l.Type == "assistant" && phase == "finished"
 		old, exists := sessions[key]
 		if !exists || old.Phase == "finished" && v.Phase != "finished" {
 			sessions[key] = v
@@ -512,6 +536,115 @@ func readActivityTail(log LiveLog, fi os.FileInfo, now time.Time) ([]SessionActi
 		out = append(out, v)
 	}
 	return out, zcodeTurns(zrecs), nil
+}
+
+// TokenMonitor@b8252c95 sessionLive.js RUNNING_WINDOW_MS. The parent keeps its
+// original record time for binding, even when the child's write extends activity.
+const claudeSubagentWindow = 10 * time.Minute
+
+// claudeSubagentActivity returns false only on withdrawal. Bound directory entries
+// across the sample, including non-logs, and read at most one liveTail per candidate.
+func (o *ActivityObserver) claudeSubagentActivity(parent string, written, now time.Time, admit func() bool, seen map[string]bool, remaining *int, v *SessionActivity) bool {
+	if !strings.HasSuffix(parent, ".jsonl") {
+		return true
+	}
+	session := strings.TrimSuffix(parent, ".jsonl")
+	dir := filepath.Join(session, "subagents")
+	for _, root := range HistoryRoots() {
+		rel, ok := confine.Within(root, dir)
+		if !ok || filepath.Base(root) != "projects" {
+			continue
+		}
+		if !admit() {
+			return false
+		}
+		if !checkedLogParents(dir, root, map[string]bool{}) {
+			return true
+		}
+		if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+			return true
+		}
+		r, err := os.OpenRoot(root)
+		if err != nil {
+			return true
+		}
+		defer r.Close()
+		d, err := r.Open(rel)
+		if err != nil {
+			return true
+		}
+		defer d.Close()
+		if !admit() {
+			return false
+		}
+		entries, _ := d.ReadDir(min(*remaining, 16))
+		*remaining -= len(entries)
+		idlework.Entries(len(entries))
+		for _, entry := range entries {
+			if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".jsonl") {
+				continue
+			}
+			fi, err := entry.Info()
+			if err != nil || !fi.ModTime().After(written) || !recentClaudeSubagent(fi.ModTime(), now) {
+				continue
+			}
+			path := filepath.Join(dir, entry.Name())
+			seen[path] = true
+			child := LiveLog{Path: path, Source: v.Source, Sidechain: true}
+			cached, admitted := o.activityFor(child, fi, now, admit)
+			if !admitted {
+				return false
+			}
+			if cached == nil || len(cached.verdicts) != 1 {
+				continue
+			}
+			phase := cached.verdicts[0].Phase
+			if phase != "model" && phase != "tool" {
+				continue
+			}
+			if !admit() {
+				return false
+			}
+			if !claudeSubagentFinished(path) {
+				v.Phase = phase
+				v.ExpiresAt = fi.ModTime().Add(claudeSubagentWindow)
+				written = fi.ModTime()
+			}
+		}
+		return true
+	}
+	return true
+}
+
+func recentClaudeSubagent(written, now time.Time) bool {
+	return !written.After(now) && now.Sub(written) < claudeSubagentWindow
+}
+
+// TokenMonitor sessionMetadata.js subagentWorkingAfter treats absent or unreadable
+// metadata as inconclusive. Only a bounded, explicit completion overrides the tail.
+func claudeSubagentFinished(path string) bool {
+	meta := strings.TrimSuffix(path, ".jsonl") + ".meta.json"
+	fi, err := os.Lstat(meta)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > 16<<10 {
+		return false
+	}
+	f, err := openLog(meta)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(fi, opened) {
+		return false
+	}
+	idlework.Open()
+	b, err := io.ReadAll(io.LimitReader(f, 16<<10))
+	idlework.Read(len(b))
+	defer clear(b)
+	var state struct {
+		Finished bool `json:"finished"`
+	}
+	return err == nil && json.Unmarshal(b, &state) == nil && state.Finished
 }
 
 // ExistingActivityBindings deliberately excludes Live's historical source-level
