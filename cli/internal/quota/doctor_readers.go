@@ -695,10 +695,6 @@ func routeDiagnostic(admission consent.Admission, route, scope string, present b
 	case !state.AllowsScope(scope, mode):
 		if mode == consent.Passive && state.AllowsScope(scope, consent.Automatic) {
 			fact.Reason = "privacy_passive"
-		} else if !present && (route == "saved-login" || route == "stored-key") {
-			// These locations have presence evidence before consent. Other routes
-			// may still be unprobed until the user allows the read.
-			fact.Reason = "not_detected"
 		} else {
 			fact.Reason = "consent_required"
 		}
