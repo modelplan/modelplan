@@ -179,7 +179,7 @@ export const teGlanceConclusion = {
 /** #4237: what holds at a chosen moment. An overflowing line leaves out a plan-wide `window` first, then takes the `Short`
  *  form, which still gives the reset time; an expected run-out reads "likely out" there, and "likely used up" in the hover
  *  title and in speech. English writes "resets" for every return of quota, so the events of the chosen moment that
- *  otherwise say "back" have their words here too. */
+ *  otherwise say "back" have their words here too, with the `window` that returns (#4311). */
 export const teMomentWords = {
   en: {
     used: (window: string, reset: string) => [[window, 'used up'].filter(Boolean).join(' '), reset && 'resets ' + reset].filter(Boolean).join(', '),
@@ -187,9 +187,10 @@ export const teMomentWords = {
     expected: (window: string, reset: string) => [window, 'likely used up', reset && 'until ' + reset].filter(Boolean).join(' '),
     expectedShort: (reset: string) => ['likely out', reset && 'until ' + reset].filter(Boolean).join(' '),
     peak: (hours: string) => hours ? 'peak hours ' + hours : 'peak hours',
-    restore: 'resets',
-    overage: 'resets within quota (pay-as-you-go now)',
-    overageShort: 'resets within quota (PAYG now)',
+    peakShort: (hours: string) => hours ? 'peak ' + hours : 'peak',
+    restore: (window: string) => [window, 'resets'].filter(Boolean).join(' '),
+    overage: (window: string) => [window, 'resets within quota (pay-as-you-go now)'].filter(Boolean).join(' '),
+    overageShort: (window: string) => [window, 'resets within quota (PAYG now)'].filter(Boolean).join(' '),
   },
   'zh-CN': {
     used: (window: string, reset: string) => [teZhQuota(window, '额度') + '已用完', reset && reset + ' 恢复'].filter(Boolean).join('，'),
@@ -198,11 +199,21 @@ export const teMomentWords = {
       [`预计${/^[\dA-Za-z]/.test(window) ? ' ' : ''}${teZhQuota(window, '额度')}已用完`, reset && reset + ' 恢复'].filter(Boolean).join('，'),
     expectedShort: (reset: string) => reset ? '预计' + reset + ' 才恢复' : '预计已用完',
     peak: (hours: string) => hours ? '高峰时段 ' + hours : '高峰时段',
-    restore: '',
-    overage: '',
-    overageShort: '',
+    peakShort: (hours: string) => hours ? '高峰时段 ' + hours : '高峰时段',
+    restore: (window: string) => teZhQuota(window, '额度') + '恢复',
+    overage: (window: string) => window ? teZhQuota(window, '额度') + '恢复（现在按量付费）' : '恢复额度（现在按量付费）',
+    overageShort: (window: string) => window ? teZhQuota(window, '额度') + '恢复（现在按量付费）' : '恢复额度（现在按量付费）',
   },
 } as const;
+
+/** #4311: the window in a return of quota at a chosen moment: "Week resets", "周额度恢复". The engine calls a week "Weekly" and a
+ *  month "Monthly"; a line that goes on after a subscription's name (`inside`) starts them small. */
+export function teReturnWindow(locale: 'en' | 'zh-CN', window: Parameters<typeof teWindowWord>[1], inside: boolean): string {
+  if (locale === 'zh-CN') return window.label.zh === '每周' ? '周' : window.label.zh === '每月' ? teMonth['zh-CN'] : window.label.zh;
+  const { en } = window.label;
+  const word = en === 'Weekly' ? 'Week' : en === 'Monthly' ? teMonth.en : window.durationSeconds === 18_000 && en === '5 hours' ? '5-hour' : en;
+  return inside && /^(Week|Month)\b/.test(word) ? word.charAt(0).toLowerCase() + word.slice(1) : word;
+}
 
 /** How a forecast line opens: what it assumes comes first (#3192). */
 export const teForecastLead = { en: 'At this pace, ', 'zh-CN': '按当前速度，' } as const;
