@@ -118,6 +118,11 @@ registered ids. An empty line fails too.
 | `3048-te-card-slide` | the TE widget with its hover card beside it as it slides from the first cell to the second (whose card is taller): at rest, just after the change, halfway and at rest there; docked right, docked left and floating; silver and black, en and zh-CN, 2x, with both frames in `frames.json`. The card's shadow is not drawn. Only for a PR that contains #3142 | none |
 | `te-reader-key-unconfirmed` | a pasted GLM key whose save was not confirmed: the key sheet, the dialog after a refused paste, the Subscriptions row, its key entry (as it opens, after a press of Test, with a typed key, after a refused paste and after a Save whose reply was lost) and the Deck; silver and black, en-US and zh-CN. The app's own backend holds two synthetic keys in memory | `verify_reader_key_unconfirmed.py`: the entry's sentences are not cut and lie inside the entry |
 
+The `te-community-reset-click` scenario runs `DesignCaptureCommunityResetClick/testHostedDesignCaptureCommunityResetClick`.
+It sends a single-account reset notification through the Community build's default click action and captures the
+resulting Subscriptions window at 2x. The eight pictures cover readings ready and unavailable, silver and black,
+and English and Simplified Chinese.
+
 The `2487-*` and `2400-*` scenarios read `desktop/tests/cockpit/te-edge-fixture.mjs` from the PR, so merge a main that contains it
 before you declare one.
 
