@@ -16,7 +16,6 @@
   "npmBuild": true,
   "outputs": [
     "manifest.json",
-    "contact-sheet.html",
     "deck-waiting-usage-silver-en-US.png",
     "deck-waiting-usage-silver-zh-CN.png",
     "deck-waiting-usage-black-en-US.png",

@@ -12,7 +12,6 @@
   "npmBuild": true,
   "outputs": [
     "manifest.json",
-    "contact-sheet.html",
     "deck-range-week-1x-silver-en-US.png",
     "deck-range-week-1x-silver-zh-CN.png",
     "deck-range-week-1x-black-en-US.png",

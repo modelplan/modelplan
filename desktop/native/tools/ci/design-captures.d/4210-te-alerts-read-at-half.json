@@ -18,7 +18,6 @@
   "npmBuild": true,
   "outputs": [
     "manifest.json",
-    "contact-sheet.html",
     "alerts-half-read-silver-en-US.png",
     "alerts-half-read-silver-zh-CN.png",
     "alerts-half-read-black-en-US.png",

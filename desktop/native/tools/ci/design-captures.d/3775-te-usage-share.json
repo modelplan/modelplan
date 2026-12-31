@@ -22,7 +22,6 @@
   "npmBuild": true,
   "outputs": [
     "manifest.json",
-    "contact-sheet.html",
     "deck-share-no-record-silver-en-US.png",
     "deck-share-no-record-silver-zh-CN.png",
     "deck-share-no-record-black-en-US.png",

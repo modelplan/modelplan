@@ -17,7 +17,6 @@
   "npmBuild": true,
   "outputs": [
     "manifest.json",
-    "contact-sheet.html",
     "alerts-keychain-busy-silver-en-US.png",
     "alerts-keychain-busy-silver-zh-CN.png",
     "alerts-keychain-busy-black-en-US.png",

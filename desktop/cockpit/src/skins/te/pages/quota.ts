@@ -13,6 +13,7 @@ import { pagesFor } from '../../../display/pages.js';
 import { unread } from '../overlays/empty.js';
 import { bar, keptAfterFailure, observe, percent, rowBrand } from '../page.js';
 import type { TEPage } from '../page.js';
+import { quotaHeading, quotaTitleForms } from './quota-lines.js';
 import { columnCells, columnRead, displayedWindow, lapsesAt, longColumn, monthlyQuota, PAGE_SIZE, planWide } from '../quota.js';
 import { availableAt, detailWindows, gapCoverage, gapStart, meteredAt, overviewSlots } from '../../../display/quota-preview.js';
 export { gapStart } from '../../../display/quota-preview.js';
@@ -472,6 +473,8 @@ export function createQuotaPage(): TEPage {
       const reading = selected && c.readingIndicator ?
         `<small class="te-home-plan" role="status">${teEdgeWords[c.appearance.locale].busy}</small>` : '';
       return {
+        get heading() { return quotaHeading(c, v); },
+        titleForms: (heading, paged) => quotaTitleForms(c, v, heading, paged),
         labels: v.rows.length > 0 && !v.selected && !v.firstRun && !v.focusedTool ?
           `<div class="te-column-labels te-quota-home-labels"><span></span><small>${columnRead(v.visible, 0, columnCells) ? c.text('fiveHours') : ''}</small><small>${teLongColumn[v.appearance.locale][longColumn(v.visible, columnCells)]}</small>
             <small data-role="quota-home-usage-header">${tePageNames[v.appearance.locale][1]} · ${teRangeNames[v.appearance.locale][c.tapeHome ?? v.range]}</small></div>` : '',

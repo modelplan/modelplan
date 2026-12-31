@@ -18,7 +18,6 @@
   "npmBuild": true,
   "outputs": [
     "manifest.json",
-    "contact-sheet.html",
     "deck-models-nine-used-silver-en-US.png",
     "deck-models-nine-used-silver-zh-CN.png",
     "deck-models-nine-used-black-en-US.png",

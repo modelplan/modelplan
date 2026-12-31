@@ -3,6 +3,8 @@ import AppKit
 import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock
 import ModelPlanSettings
+import ModelPlanEngineClient
+import ModelPlanEngineStore
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
@@ -32,7 +34,7 @@ import ModelPlanWire
     private static let covered: Set<String> = [
         "tile-current-s-m", "tile-current-l", "tile-counted-used", "tile-run-out", "tile-used-up", "tile-used-up-unknown", "tile-old",
         "tile-failed-must-act-no-reading", "tile-failed-must-act-kept-reading", "tile-failed-nothing-to-show",
-        "tile-no-consent", "tile-overage", "tile-prepaid", "tile-monthly-only", "widget-one", "widget-many",
+        "tile-no-consent", "tile-overage", "tile-prepaid", "tile-prepaid-old", "tile-monthly-only", "widget-one", "widget-many",
         "widget-overflow", "widget-twins", "widget-none", "widget-reading", "card-current", "card-all-windows",
         "widget-all-hidden", "card-reserve", "card-run-out", "card-used-up", "card-used-up-unknown", "card-old",
         "card-failed-no-action-kept", "card-failed-must-act-kept", "card-failed-must-act-no-reading", "card-overage",
@@ -47,6 +49,7 @@ import ModelPlanWire
         "tile-running": "lamp only",
         "tile-orange-line": "pixels only, with the Deck open",
         "key-unread": "lamp colour only",
+        "key-held-preview": "the time varies with the local clock; testD678TapePreviewChangesTilesAndRestoresLiveReadings checks the held instant and both readings",
         "card-peak": "peak facts come from a publication this fixture does not load",
         "card-permission-system": "the fixture has no file permission failure",
         "card-permission-keychain": "the fixture has no Keychain permission failure",
@@ -83,6 +86,22 @@ import ModelPlanWire
                                layout: TEWidgetLayout(side: side, count: surface.rows.count), dark: true, locale: chinese ? "zh-Hans" : "en",
                                topMark: nil, now: now, deckOpen: false, font: StaticDockPreviewHost.teWidgetFont)
         return try painted(view)
+    }
+
+    func testKeptWalletTile() throws {
+        let id = "tile-prepaid-old"
+        XCTAssertEqual(try WidgetTableRow.scene(id), "wallet_kept")
+        let wallet = try editedTEWidget(scene("tile-prepaid")) { rows in
+            let current = try XCTUnwrap(rows.first { $0["tile"] as? String == "amount" })
+            rows = [current.merging(["tile": "kept", "emphasis": "none", "value": ["en": "¥12.50", "zh": "¥12.50"],
+                                     "label": ["en": "old", "zh": "旧"], "detail": ["en": "", "zh": ""]]) { _, new in new }]
+        }
+        for language in languages {
+            let lines = try painted(wallet, language)
+            XCTAssertTrue(lines.contains(plain("¥12.50")))
+            XCTAssertTrue(lines.contains(language == .english ? "old" : "旧"))
+            check(id, language, try allLines(lines, id, language))
+        }
     }
 
     func testTheTilesOfTheEnginesScenes() throws {
@@ -257,6 +276,40 @@ import ModelPlanWire
         }
     }
 
+    func testSpendWithoutABalanceUsesOnlyThatAccountsHistory() async throws {
+        let (rows, finished) = try WidgetTableRow.live("spent_today", at: now)
+        let account = try XCTUnwrap(finished.widget.rows.first { $0.tile == .nothing })
+        let wallet = try XCTUnwrap(finished.widget.rows.first { $0.tile == .amount })
+        for language in languages {
+            let scene = try await launch("spent_today", rows: rows, finished: finished, language: language, autoHide: false)
+            let composition = scene.app.composition
+            let before = try XCTUnwrap(composition.dock.cardContent(for: account.memberId, at: now))
+            XCTAssertFalse(text(before).contains("≈$"))
+
+            let until = now.addingTimeInterval(3600)
+            try await DesignCapture3051.deliverSpend(to: scene.app, at: now, peakUntil: until)
+            // The scene supplies the engine rows. The separately delivered cockpit history
+            // supplies the estimates, including a different amount for the wallet account.
+            composition.contentProvider.cardSpend = { ref, _ in
+                ref == account.memberId ? ("≈$3.4", "≈$21") : ("≈$9", "≈$90")
+            }
+            composition.resumeDeadlines()
+            let card = try XCTUnwrap(composition.dock.cardContent(for: account.memberId, at: now))
+            let english = language == .english
+            XCTAssertEqual(card.rows.first?.value, english ? "Today ≈$3.4" : "今天 ≈$3.4")
+            XCTAssertEqual(card.rows.first { $0.id == "te.basis" }?.value,
+                           english ? "7 days ≈$21 · pay as you go" : "7天 ≈$21 · 按量付费，没有额度")
+            let peak = try XCTUnwrap(card.rows.first { $0.id == "te.peak" })
+            XCTAssertEqual(peak.label, english ? "Peak" : "高峰")
+            XCTAssertEqual(peak.value, TEWidgetCardWords.peakNow(until: until, chinese: !english))
+            XCTAssertFalse(card.teDimmed)
+            XCTAssertEqual(composition.presentedContent.snapshot.presentationRows[account.memberId]?.input.dataState, .unavailable)
+            let balance = try XCTUnwrap(composition.dock.cardContent(for: wallet.memberId, at: now))
+            XCTAssertTrue(text(balance).contains("$18.46"))
+            XCTAssertFalse(text(balance).contains("≈$"))
+        }
+    }
+
     // The shared engine scenes have different readings. Keep the table examples as separate checks.
     func testCardExamplesWithTheTableReadings() async throws {
         for language in languages {
@@ -393,7 +446,214 @@ import ModelPlanWire
             XCTAssertTrue(lost.rows.first?.value.hasPrefix("? ") == true, lostView.paintedLinesForChecks)
             XCTAssertFalse(lost.rows.contains { $0.kind == .quota || $0.kind == .extraQuota }, lostView.paintedLinesForChecks)
             check(gone.id, language, try contains(text(lost), gone.id, language), card: lostView)
+
+            // The engine can drop the last observation on a subsequent failure of the same account.
+            let missing = try withoutObservation(gone.rows)
+            try await deliver(missing, to: gone.app)
+            let dropped = try card(gone)
+            check(gone.id, language, try contains(text(dropped), gone.id, language), card: try render(dropped))
+            let row = try XCTUnwrap(gone.app.composition.presentedContent.snapshot.presentationRows[dropped.subscriptionID])
+            XCTAssertNil(row.originalObservedAt)
+            XCTAssertNil(try DockInstrumentProjection.evaluate(row.input, now: now).remainingPercent)
+
+            let first = try await launch(gone.id, language: language, initialRows: missing)
+            let firstCard = try card(first)
+            XCTAssertNil(first.app.composition.presentedContent.snapshot.presentationRows[firstCard.subscriptionID]?.cardFailure?.lastSuccessfulReadAt)
+            XCTAssertFalse(text(firstCard).contains(language == .english ? "last ok" : "上次成功"))
+            XCTAssertEqual(firstCard.rows.first?.value, language == .english ? "? Sign-in expired" : "? 登录过期")
         }
+    }
+
+    /// #3820: the card of a lost sign-in keeps the date of its last successful read while the subscription stays: through a
+    /// restart of the reading service, reads that are waiting or that take it off the widget, and a quit and reopen of the
+    /// app. A removed subscription, withdrawn consent and cleared data drop it. The app has the record of subscriptions read on this Mac, as the live one does.
+    func testTheLastReadDateOutlivesRestartsAndWaitingReads() async throws {
+        let id = "card-failed-must-act-no-reading"
+        let unchanged: (inout [String: Any], inout [String: Any]) -> Void = { _, _ in }
+        let unobserved: (inout [String: Any], inout [String: Any]) -> Void = { _, account in
+            account.removeValue(forKey: "observedAt")
+        }
+        let waiting: (inout [String: Any], inout [String: Any]) -> Void = { row, account in
+            row["state"] = "pending"
+            row["reason"] = ["code": "not_read_yet", "class": "nothing_to_do",
+                             "text": ["en": "Waiting for the first reading", "zh": "还没读过"]] as [String: Any]
+            row["nextStep"] = ["action": "none",
+                               "text": ["en": "Wait for the next reading", "zh": "等下一次读取"]] as [String: Any]
+            for key in ["observedAt", "lastFailure", "quotaDisplay"] { account.removeValue(forKey: key) }
+        }
+        for language in languages {
+            let file = savedRecord()
+            let first = try await launch(id, language: language, seen: DockSeenSubscriptionsStore(url: file))
+            let store = first.app.composition.store
+            let context = try XCTUnwrap(store.snapshot.delivery)
+            let account = try XCTUnwrap(first.rows.projection.rows.first?.accounts.first)
+            let read = try XCTUnwrap(EngineResetTimestampContract.date(account.observedAt))
+            let missing = try withoutObservation(first.rows)
+            var sequence = missing.sequence
+            XCTAssertEqual(cardDate(first.app), read)
+
+            // One pass while the service restarts, then a failed read that brought no observation.
+            await store.consume(.connection(.restarting(attempt: 1, delay: .seconds(1))))
+            XCTAssertNotEqual(first.app.composition.provider.dockContent.status, .ready)
+            _ = cardDate(first.app)
+            await store.consume(.connection(.ready(context)))
+            sequence += 1
+            try await deliver(edited(first.rows, sequence: sequence, unobserved), to: first.app)
+            XCTAssertEqual(cardDate(first.app), read, "kept while the reading service restarts")
+
+            // A good read, a waiting row with no observation, then the failed read.
+            sequence += 1
+            try await deliver(edited(first.rows, sequence: sequence, unchanged), to: first.app)
+            XCTAssertEqual(cardDate(first.app), read)
+            sequence += 1
+            try await deliver(edited(first.rows, sequence: sequence, waiting), to: first.app)
+            _ = cardDate(first.app)
+            sequence += 1
+            try await deliver(edited(first.rows, sequence: sequence, unobserved), to: first.app)
+            XCTAssertEqual(cardDate(first.app), read, "kept across a waiting read")
+
+            // The engine takes a subscription it cannot read off the widget (G3-38): a waiting read, a failed one, a
+            // profile without a reading, which names no subscription, and a tool that lists no account at all.
+            let offWidget: (inout [String: Any], inout [String: Any]) -> Void = { row, account in
+                waiting(&row, &account)
+                row["surfaces"] = ["menu", "settings"]
+            }
+            let failedOffWidget: (inout [String: Any], inout [String: Any]) -> Void = { row, account in
+                offWidget(&row, &account)
+                row["state"] = "failed"
+                row["reason"] = ["code": "network", "text": ["en": "Network error", "zh": "网络错误"]] as [String: Any]
+            }
+            let unnamedOffWidget: (inout [String: Any], inout [String: Any]) -> Void = { row, account in
+                offWidget(&row, &account)
+                account.removeValue(forKey: "subscriptionRef")
+            }
+            let noAccount: ([[String: Any]]) -> [[String: Any]] = { _ in [] }
+            let gaps: [(String, (inout [String: Any], inout [String: Any]) -> Void, (([[String: Any]]) -> [[String: Any]])?)] = [
+                ("a waiting read", offWidget, nil), ("a failed read", failedOffWidget, nil),
+                ("a profile without a reading", unnamedOffWidget, nil), ("a tool without accounts", offWidget, noAccount),
+            ]
+            for (what, gap, listing) in gaps {
+                sequence += 1
+                try await deliver(edited(first.rows, sequence: sequence, gap, listing: listing), to: first.app)
+                _ = cardDate(first.app)
+                sequence += 1
+                try await deliver(edited(first.rows, sequence: sequence, unobserved), to: first.app)
+                XCTAssertEqual(cardDate(first.app), read, "kept across \(what) off the widget")
+            }
+
+            // Another subscription beside one the tool cannot name: the dated one may be that one.
+            sequence += 1
+            try await deliver(edited(first.rows, sequence: sequence, unchanged, listing: { accounts in
+                var other = accounts[0], unnamed = accounts[0]
+                other["subscriptionRef"] = "0000000000000002"
+                unnamed.removeValue(forKey: "subscriptionRef")
+                return [other, unnamed]
+            }), to: first.app)
+            _ = cardDate(first.app)
+            sequence += 1
+            try await deliver(edited(first.rows, sequence: sequence, unobserved), to: first.app)
+            XCTAssertEqual(cardDate(first.app), read, "kept beside an account without a name")
+
+            // The quit: the engine stops and the views are cleared. The saved date stays.
+            await store.consume(.clearPrivateViews(.init(revision: 2, reason: .stopped, previous: context,
+                                                         nextFloor: context.floor)))
+            _ = cardDate(first.app)
+
+            let reopened = try await launch(id, language: language, initialRows: missing,
+                                            seen: DockSeenSubscriptionsStore(url: file))
+            let shown = try card(reopened)
+            check(id, language, try contains(text(shown), id, language), card: try render(shown))
+            XCTAssertEqual(cardDate(reopened.app), read, "kept across a quit and reopen")
+
+            let never = try await launch(id, language: language, initialRows: missing,
+                                         seen: DockSeenSubscriptionsStore(url: savedRecord()))
+            XCTAssertNil(cardDate(never.app), "a subscription never read on this Mac has no date")
+            XCTAssertFalse(text(try card(never)).contains(language == .english ? "last ok" : "上次成功"))
+
+            // A removed subscription: another one stands in its place for a pass.
+            sequence += 1
+            try await deliver(edited(first.rows, sequence: sequence) { _, account in
+                account["subscriptionRef"] = "0000000000000002"
+            }, to: reopened.app)
+            _ = cardDate(reopened.app)
+            sequence += 1
+            try await deliver(edited(first.rows, sequence: sequence, unobserved), to: reopened.app)
+            XCTAssertNil(cardDate(reopened.app), "a removed subscription loses its date")
+
+            // Withdrawn consent.
+            sequence += 1
+            try await deliver(edited(first.rows, sequence: sequence, unchanged), to: reopened.app)
+            XCTAssertEqual(cardDate(reopened.app), read)
+            sequence += 1
+            // The engine lists no account for a tool without consent.
+            try await deliver(edited(first.rows, sequence: sequence, { row, _ in row["consent"] = "denied" },
+                                     listing: { _ in [] }), to: reopened.app)
+            _ = cardDate(reopened.app)
+            sequence += 1
+            try await deliver(edited(first.rows, sequence: sequence, unobserved), to: reopened.app)
+            XCTAssertNil(cardDate(reopened.app), "withdrawn consent drops the date")
+
+            // Cleared data: the record goes, and the date with it.
+            sequence += 1
+            try await deliver(edited(first.rows, sequence: sequence, unchanged), to: reopened.app)
+            XCTAssertEqual(cardDate(reopened.app), read)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+            let current = try XCTUnwrap(reopened.app.composition.store.snapshot.delivery)
+            await reopened.app.composition.store.consume(.clearPrivateViews(.init(revision: 2, reason: .generationAdvanced,
+                previous: current, nextFloor: nil)))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "cleared data drops the saved date")
+        }
+    }
+
+    /// #3820: the saved record keeps the tool that listed each subscription, so a list without one removes its date right
+    /// after a reopen too: a saved date, a reopen, a list without the subscription, then the subscription back and failed.
+    /// A list that only leaves it unnamed keeps the date.
+    func testASubscriptionRemovedWhileTheAppWasClosedComesBackWithoutItsDate() async throws {
+        let id = "card-failed-must-act-no-reading"
+        for language in languages {
+            for removed in [false, true] {
+                let file = savedRecord()
+                let first = try await launch(id, language: language, seen: DockSeenSubscriptionsStore(url: file))
+                let read = try XCTUnwrap(cardDate(first.app))
+                let context = try XCTUnwrap(first.app.composition.store.snapshot.delivery)
+                await first.app.composition.store.consume(.clearPrivateViews(.init(revision: 2, reason: .stopped,
+                    previous: context, nextFloor: context.floor)))
+
+                let listed = try edited(first.rows, sequence: first.rows.sequence + 1) { _, account in
+                    if removed { account["subscriptionRef"] = "0000000000000002" }
+                    else { account.removeValue(forKey: "subscriptionRef") }
+                }
+                let reopened = try await launch(id, rows: listed, finished: nil, language: language, autoHide: false,
+                                                seen: DockSeenSubscriptionsStore(url: file))
+                _ = cardDate(reopened.app)
+                try await deliver(edited(first.rows, sequence: first.rows.sequence + 2) { _, account in
+                    account.removeValue(forKey: "observedAt")
+                }, to: reopened.app)
+                XCTAssertEqual(cardDate(reopened.app), removed ? nil : read,
+                               removed ? "removed while the app was closed" : "an unnamed account proves nothing")
+            }
+        }
+    }
+
+    private func savedRecord() -> URL {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("last-read-" + UUID().uuidString + ".json")
+        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+        return file
+    }
+
+    /// One projection pass of the app's content provider, and the date it gives the lost card.
+    private func cardDate(_ app: EngineDockMenuApplication) -> Date? {
+        let content = app.composition.contentProvider.makeContent(.init(snapshot: nil, diagnostics: .init(), now: now))
+        return content.snapshot.presentationRows[ref(0)]?.cardFailure?.lastSuccessfulReadAt
+    }
+
+    /// The rows delivered again in the same consent scope.
+    private func deliver(_ rows: WireRowsSnapshot, to app: EngineDockMenuApplication) async throws {
+        XCTAssertEqual(rows.projection.invalidRowCount, 0)
+        let store = app.composition.store
+        let context = try XCTUnwrap(store.snapshot.delivery)
+        await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: context.sessionID,
+            storeEpoch: context.floor.storeEpoch, consentGeneration: 1, data: rows), delivery: context), invalidRowCount: 0))
     }
 
     func testFailedCardTimesTheKeptWindowRatherThanTheAccountOrAttempt() async throws {
@@ -615,6 +875,26 @@ import ModelPlanWire
         var view: DockInstrumentView { app.composition.dock.dockView }
     }
 
+    private func withoutObservation(_ rows: WireRowsSnapshot) throws -> WireRowsSnapshot {
+        try edited(rows, sequence: rows.sequence + 1) { _, account in account.removeValue(forKey: "observedAt") }
+    }
+
+    /// The rows with the first tool row and its first account edited; `listing` then replaces the accounts it lists.
+    private func edited(_ rows: WireRowsSnapshot, sequence: UInt64,
+                        _ edit: (inout [String: Any], inout [String: Any]) -> Void,
+                        listing: (([[String: Any]]) -> [[String: Any]])? = nil) throws -> WireRowsSnapshot {
+        var root = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(rows)) as? [String: Any])
+        var projection = try XCTUnwrap(root["projection"] as? [String: Any])
+        var tools = try XCTUnwrap(projection["rows"] as? [[String: Any]])
+        var accounts = try XCTUnwrap(tools[0]["accounts"] as? [[String: Any]])
+        edit(&tools[0], &accounts[0])
+        tools[0]["accounts"] = listing?(accounts) ?? accounts
+        projection["rows"] = tools
+        root["projection"] = projection
+        root["sequence"] = sequence
+        return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
+    }
+
     private func ref(_ index: Int) -> String { String(format: "%016x", index + 1) }
 
     private func windowID(_ period: Period) -> String {
@@ -766,14 +1046,17 @@ import ModelPlanWire
     }
 
     /// Deliver the projection and the surface together, with the clock shifted to the test instant.
-    private func launch(_ id: String, language: SettingsLanguage, autoHide: Bool = false) async throws -> Scene {
+    private func launch(_ id: String, language: SettingsLanguage, autoHide: Bool = false,
+                        initialRows: WireRowsSnapshot? = nil, seen: DockSeenSubscriptionsStore? = nil) async throws -> Scene {
         let name = try WidgetTableRow.scene(id)
         let (rows, finished) = try WidgetTableRow.live(name, at: now)
-        return try await launch(id, rows: rows, finished: finished, language: language, autoHide: autoHide)
+        return try await launch(id, rows: initialRows ?? rows, finished: finished, language: language, autoHide: autoHide,
+                                seen: seen)
     }
 
     private func launch(_ id: String, rows: WireRowsSnapshot, finished: WireSurfaces?,
-                        language: SettingsLanguage, autoHide: Bool) async throws -> Scene {
+                        language: SettingsLanguage, autoHide: Bool,
+                        seen: DockSeenSubscriptionsStore? = nil) async throws -> Scene {
         let shown = finished?.widget.rows.filter { $0.kind == .subscription }.map(\.memberId) ?? []
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("state-table-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -792,6 +1075,12 @@ import ModelPlanWire
             deadlineElapsed: { clock.elapsed }, deadlineScheduling: timer,
             makeClient: { _, store in WP15Engine(store: store, rows: rows, finished: finished) }, activateSettings: {})
         addTeardownBlock { @MainActor in app.composition.dock.close(); await app.composition.stop() }
+        if let seen {
+            // As the live app installs the record of subscriptions read on this Mac.
+            app.composition.contentProvider.seenSubscriptions = seen
+            let binding = SeenSubscriptionsBinding(store: app.composition.store, seen: seen)
+            addTeardownBlock { @MainActor in binding.stop() }
+        }
         if finished != nil { app.composition.dock.teStatedRowsForChecks = nil }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let dock = app.composition.dock

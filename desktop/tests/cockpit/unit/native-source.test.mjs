@@ -86,6 +86,17 @@ test('the copied count-only capture wait matches the Swift source (#2400)', () =
   assert.equal(/edgeCountsShown = """\n([\s\S]*?)\n"""/.exec(harness)?.[1], edgeCountsShown);
 });
 
+test('#3820 the first failed sign-in returns the bilingual cause without a last-read date', () => {
+  const card = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEHoverCard.swift');
+  assert.match(card, /let lastOK = \(observed \?\? row\.cardFailure\?\.lastSuccessfulReadAt\)\s*\.flatMap/);
+  assert.match(card, /lastOKText = lastOK\.map \{ \(english \? "last ok " : "上次成功 "\) \+ \$0 \}/);
+  const answers = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/StaticDockPreviewHost+CardAnswers.swift');
+  const failure = answers.match(/func teFailureLines\([\s\S]*?\n    \}/)?.[0];
+  assert.ok(failure);
+  assert.match(failure, /let message = cause\.reason\.value\(language\) \+ \(lastOK\.map \{ " · " \+ \$0 \} \?\? ""\)/);
+  assert.match(failure, /return \("\? " \+ message, "", row\.nextStep\)/);
+});
+
 test('the copied short answers to Retry match the Swift source (#3344)', () => {
   const swift = native('ModelPlanSettings/Sources/ModelPlanSettings/RetryNotice.swift');
   const answers = [...swift.matchAll(/short: \.init\("([^"]+)", "([^"]+)"\)/g)].map(match => match.slice(1).map(text => text.replace('\\(at)', '{at}')));

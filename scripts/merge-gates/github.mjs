@@ -37,6 +37,21 @@ const pause = (ms, signal) => new Promise((ok, no) => {
   signal?.addEventListener("abort", () => { clearTimeout(timer); no(signal.reason); }, { once: true });
 });
 
+// #4281: a read whose connection dropped is asked again, with the three tries and waits of #4276
+// (tools/u14/engine_drive/release.py). fetch and a body reader report a dropped connection as one of these two TypeErrors,
+// and the time limit of one try as a TimeoutError. An HTTP answer is no dropped connection, and a write is never asked again.
+export const DROP_WAITS = Object.freeze([2000, 6000]);
+export const isDropped = (e) => e?.name === "TimeoutError" || (e?.name === "TypeError" && /^(?:fetch failed|terminated)$/.test(e.message));
+export async function askAgain(read) {
+  for (let drops = 0; ; drops++) {
+    try { return await read(); }
+    catch (e) {
+      if (drops >= DROP_WAITS.length || !isDropped(e)) throw e;
+      await pause(DROP_WAITS[drops]);
+    }
+  }
+}
+
 // #2425: an answer that may be asked for again with If-None-Match. A full last page is not kept: a new page after it changes its
 // Link header, but perhaps not its ETag.
 const LIST_KEYS = ["jobs", "workflow_runs", "check_runs", "statuses"];
@@ -64,12 +79,15 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
   const jobMemo = new Map();
   const jobFlight = new Map();
   const jobUses = new Map();
-  async function request(method, path, body, retry, etag) {
+  async function request(method, path, body, retry, etag, archive = false) {
     const url = path.startsWith("http") ? path : `${api}/repos/${repo}${path}`;
     const endpoint = requestCounts && new URL(url).pathname.replace(/^\/repos\/[^/]+\/[^/]+/, "");
     const family = requestCounts && (ENDPOINT_FAMILIES.find(([, match]) => match.test(endpoint))?.[0] ?? "other");
-    for (let attempt = 0, waited = false; ; attempt++) {
-      const kept = method === "GET" && !etag ? etags?.get(url) : undefined;
+    // #4281: only a read (a GET, a GraphQL query) is asked again after a dropped connection, and not by a caller that asks
+    // for one try. An abort of the guard is its own limit, not a drop.
+    const read = retry && (method === "GET" || /^\s*query\b/.test(body?.query ?? ""));
+    for (let attempt = 0, drops = 0, waited = false; ; ) {
+      const kept = method === "GET" && !etag && !archive ? etags?.get(url) : undefined;
       const tag = etag ?? kept?.etag;
       const requestHeaders = tag ? { ...headers, "if-none-match": tag } : headers;
       const requestBody = body ? JSON.stringify(body) : undefined;
@@ -77,10 +95,29 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
       const mayWait = (ms) => guard?.mayWait(method, path, ms) ?? true;
       stats.requests++;
       if (family) requestCounts.set(family, (requestCounts.get(family) ?? 0) + 1);
-      const r = await fetch(url, { method, headers: requestHeaders, body: requestBody, signal });
+      let r, answer = "";
+      try {
+        r = await fetch(url, { method, headers: requestHeaders, body: requestBody, signal });
+        if (archive && r.ok) {
+          // Fetch drops Authorization on the cross-origin redirect to artifact storage.
+          const chunks = [];
+          let size = 0;
+          for await (const chunk of r.body) {
+            size += chunk.length;
+            if (size > 64 * 1024 * 1024) throw new Error("capture archive too large");
+            chunks.push(chunk);
+          }
+          return Buffer.concat(chunks, size);
+        }
+        if (r.ok && r.status !== 204) answer = await r.text();
+      } catch (e) {
+        if (!read || signal?.aborted || drops >= DROP_WAITS.length || !isDropped(e) || !mayWait(DROP_WAITS[drops])) throw e;
+        await pause(DROP_WAITS[drops++], signal);
+        continue;
+      }
       if (retry && r.status >= 500 && attempt < 2 && mayWait(2000 * (attempt + 1))) {
         onRetry?.(r.status);
-        await pause(2000 * (attempt + 1), signal);
+        await pause(2000 * ++attempt, signal);
         continue;
       }
       noteBudget(budgets, r.headers);
@@ -98,6 +135,7 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
             waited = true;
             onRetry?.(r.status);
             await pause((secs + 1) * 1000, signal);
+            attempt++;
             continue;
           }
           const resetAt = secs == null ? null : new Date(Date.now() + secs * 1000).toISOString();
@@ -106,13 +144,12 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
         throw new Error(`${method} ${path}: HTTP ${r.status} ${text}${rateLimitNote(r.headers)}`);
       }
       // An empty body (a 201/202 with no content) is accepted, as 204 is; a non-empty one must be JSON.
-      const text = r.status === 204 ? "" : await r.text();
       let json;
-      try { json = text.trim() ? JSON.parse(text) : null; }
+      try { json = answer.trim() ? JSON.parse(answer) : null; }
       catch { throw new Error(`${method}: HTTP ${r.status} returned invalid JSON`); }
       const link = r.headers.get("link") ?? "", received = r.headers.get("etag");
       if (method === "GET" && etags) {
-        if (received && json && reusable(json, link)) etags.set(url, { etag: received, link, text });
+        if (received && json && reusable(json, link)) etags.set(url, { etag: received, link, text: answer });
         else etags.delete(url);
       }
       return { json, status: r.status, link, etag: received };
@@ -130,6 +167,19 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
       observe?.({ method, path, body, response });
     }
     return response;
+  }
+  // Only the immutable archive bytes are read here. The caller observes the run's
+  // artifact list separately and checks its digest before using the bytes.
+  async function downloadArtifact(id) {
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error("invalid artifact id");
+    const path = `/actions/artifacts/${id}/zip`;
+    try {
+      const work = request("GET", path, undefined, false, undefined, true);
+      guard?.track?.(work);
+      return await work;
+    } finally {
+      guard?.after("GET", path);
+    }
   }
   const revalidate = (path, etag) => request("GET", path, undefined, false, etag);
   // Immutable reads (a commit by sha, a file at a sha, annotations) are fetched once per process.
@@ -207,12 +257,12 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
   // (GET /actions/runs?head_sha=, every run of that commit at once), and a GET by id for a run that listing lacks. Returns
   // the uses whose run no longer names that completed attempt, and drops their kept lists; the caller then evaluates again
   // on fresh reads (group-pass.mjs greenOnCurrentAttempts). A failed read throws and leaves every use to be confirmed again.
-  async function confirmJobAttempts() {
+  async function confirmJobAttempts({ byId = false } = {}) {
     const uses = [...jobUses.entries()];
     if (!uses.length) return [];
     const before = stats.requests;
     const now = new Map();
-    const shas = [...new Set(uses.map(([, u]) => u.sha).filter(Boolean))];
+    const shas = byId ? [] : [...new Set(uses.map(([, u]) => u.sha).filter(Boolean))];
     for (const list of await Promise.all(shas.map((sha) => all(`/actions/runs?head_sha=${sha}`, "workflow_runs", 1000)))) for (const r of list) now.set(r.id, r);
     const missing = [...new Set(uses.map(([, u]) => u.id).filter((id) => !now.has(id)))];
     for (const [id, r] of await Promise.all(missing.map(async (id) => [id, await get(`/actions/runs/${id}`)]))) now.set(id, r);
@@ -237,5 +287,5 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
     if (!json?.data) throw new Error(`GraphQL: HTTP ${status} returned no data`);
     return json?.data;
   }
-  return { get, revalidate, pages, all, runJobs, confirmJobAttempts, post, patch, graphql, rateLimit, stats };
+  return { get, revalidate, pages, all, runJobs, confirmJobAttempts, post, patch, graphql, rateLimit, stats, downloadArtifact };
 }
