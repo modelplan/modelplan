@@ -291,6 +291,20 @@ class CandidateCommandTests(SyntheticRepo, unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn('stale engine pin exception', result.stderr)
 
+    def test_fixture_only_repin_requires_clearing_the_old_exception(self):
+        fixture = self.repo / 'cli/testdata/upgrade/v0.5.52/state.json'
+        fixture.parent.mkdir(parents=True)
+        fixture.write_text('{}')
+        self.commit()
+        self.write_exception(changed_paths=[str(fixture.relative_to(self.repo))])
+        result = self.run_gate('--force')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('stale engine pin exception', result.stderr)
+        (self.repo / module.EXCEPTION).write_text('null\n')
+        self.commit()
+        result = self.run_gate('--force')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_exception_must_match_pin_and_paths_and_describe_missing_fixes(self):
         self.change_cli()
         for overrides, message in (

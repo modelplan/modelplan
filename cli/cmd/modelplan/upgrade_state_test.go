@@ -177,8 +177,8 @@ func shiftReleaseDates(t *testing.T, days int) func(string) string {
 }
 
 func TestUpgradeShiftsDatesAndWindowKeysTogether(t *testing.T) {
-	const state = `{"day":"2026-12-25","resetAt":"2026-12-31T21:34:35Z","key":"window_tight|claude-code||weekly||2026-12-31T21:34:35Z"}`
-	const want = `{"day":"2027-02-23","resetAt":"2027-03-01T21:34:35Z","key":"window_tight|claude-code||weekly||2027-03-01T21:34:35Z"}`
+	const state = `{"day":"2026-12-25","resetAt":"2026-12-31T21:34:35Z","key":"window_tight|claude-code||weekly||2026-12-31T21:34:35Z","next":"2027-01-04T22:54:59Z"}`
+	const want = `{"day":"2027-02-23","resetAt":"2027-03-01T21:34:35Z","key":"window_tight|claude-code||weekly||2027-03-01T21:34:35Z","next":"2027-03-05T22:54:59Z"}`
 	if got := shiftReleaseDates(t, 60)(state); got != want {
 		t.Fatalf("shifted state: %s, want %s", got, want)
 	}
