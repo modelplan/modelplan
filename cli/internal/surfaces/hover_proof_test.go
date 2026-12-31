@@ -181,6 +181,22 @@ func TestASecondAllowanceKeepsItsNameOnTheCard(t *testing.T) {
 	}
 }
 
+func TestHoverShowsMCPCallsOnlyUntilReset(t *testing.T) {
+	w := mcp(5, hour)
+	w.MCPRemaining = ptr(int64(3))
+	p := project(plan("zai", w))
+	for ahead, want := range map[time.Duration]string{0: "3", 30 * time.Minute: "3", 2 * hour: "100%"} {
+		card := at(p, now, func(q *Input) {
+			if ahead > 0 {
+				q.Params.At = in(ahead)
+			}
+		}).Widget.Rows[0].Card
+		if len(card.Windows) != 1 || card.Windows[0].Hover.Value != same(want) {
+			t.Errorf("in %v: want %s, got %+v", ahead, want, card.Windows)
+		}
+	}
+}
+
 func TestAnMCPCountAloneStartsAgainOnAPreview(t *testing.T) {
 	p := project(sub{tool: "zai", windows: []rows.WindowInput{mcp(0, hour)}})
 	for ahead, want := range map[time.Duration][2]string{0: {"used", "in 1h"}, 30 * time.Minute: {"used", "in 30m"}, 2 * hour: {"100%", ""}} {

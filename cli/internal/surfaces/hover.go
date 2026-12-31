@@ -232,7 +232,9 @@ func (b *builder) hoverWindow(m member, w *rows.Window, window *wire.SurfaceWind
 			line.Name = text("日额", "Daily")
 		}
 	}
-	if *w.RemainingPercent <= 0 && !w.Full && window.Unit == (rows.Text{}) {
+	if mcpCount(*w) && w.MCPRemaining != nil {
+		line.Value = same(strconv.FormatInt(*w.MCPRemaining, 10))
+	} else if *w.RemainingPercent <= 0 && !w.Full && window.Unit == (rows.Text{}) {
 		line.Value = text("用完", "used")
 	}
 	if w.OneTime && w.ExpiresAt != nil && w.ExpiresAt.After(b.in.Now) {

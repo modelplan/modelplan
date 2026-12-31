@@ -1019,6 +1019,9 @@ public enum EngineDeadlineFacts {
                     projected.validity = .retained(observedAt: kept.observedAt, until: kept.until)
                     keptReading = true
                 }
+                if window.limitKey == "mcp", let count = window.mcpRemaining, count >= 0 {
+                    projected.mcpRemaining = count
+                }
                 input.windows.append(projected)
             }
         func rank(_ period:DockQuotaPeriod) -> Int {

@@ -91,6 +91,7 @@ func (b *builder) previewed(m member, now time.Time) member {
 			}
 			left := 100.0
 			w.RemainingPercent, w.ResetsAt = &left, nil
+			w.MCPRemaining = nil
 			m.display(w).State = rows.QuotaStateNormal
 			if w.ID == said.WindowID {
 				said.State = rows.QuotaStateNormal
@@ -104,6 +105,7 @@ func (b *builder) previewed(m member, now time.Time) member {
 		switch {
 		case w.ResetsAt != nil && !w.ResetsAt.After(b.in.Now):
 			left, w.ResetsAt, w.Full = 100, nil, false
+			w.MCPRemaining = nil
 			d.State, d.RunsOutAt = rows.QuotaStateNormal, nil
 		case d.State == rows.QuotaStateRunsOut && d.RunsOutAt != nil && d.RunsOutAt.After(b.in.Now):
 			left *= d.RunsOutAt.Sub(b.in.Now).Seconds() / d.RunsOutAt.Sub(now).Seconds()

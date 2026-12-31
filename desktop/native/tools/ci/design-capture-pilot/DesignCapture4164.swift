@@ -117,11 +117,14 @@ extension G1SettingsJourneys {
         let row = try XCTUnwrap(data.projection.rows.first { $0.id == ReaderKeyProvider.zai.rawValue })
         let notice = try XCTUnwrap(row.accounts.first?.quotaDisplay?.first?.availabilityNotice)
         let title = locale == "en-US" ? notice.heading.en : notice.heading.zh
+        let selectedTitle = locale == "en-US" ? notice.heading.en : "暂不清楚额度是否可用"
         let whole = "document.querySelector('.te-quota-conclusion')"
-        let shown = "\(whole)?.textContent.includes('\(title)') && \(whole).scrollWidth <= \(whole).clientWidth"
+        func shown(_ heading: String) -> String {
+            "\(whole)?.textContent.includes('\(heading)') && \(whole).scrollWidth <= \(whole).clientWidth"
+        }
         if picture == "failed" {
             try await press("key-sub-1")
-            try await waitDOM("document.querySelector('.te-lower')?.textContent.includes('\(title)') && !!document.querySelector('.te-cause-text') && !!document.querySelector('.te-lower [data-primary]') && " + selected)
+            try await waitDOM("document.querySelector('.te-lower')?.textContent.includes('\(selectedTitle)') && !!document.querySelector('.te-cause-text') && !!document.querySelector('.te-lower [data-primary]') && " + selected)
             return [try await image(prefix + picture)]
         }
         try await waitDOM("document.querySelectorAll('.te-reading').length === \(data.projection.rows.count)")
@@ -129,12 +132,12 @@ extension G1SettingsJourneys {
             // The overview names the expired subscription in the heading.
             try await waitDOM("!!document.querySelector('.te-notice-conclusion') && !!document.querySelector('.te-reading.stale')")
         } else {
-            try await waitDOM(shown)
+            try await waitDOM(shown(title))
         }
         let overview = try await image(prefix + picture)
         if picture != "alone-overview" { return [overview] }
         try await press("key-sub-1")
-        try await waitDOM(selected + " && " + shown)
+        try await waitDOM(selected + " && " + shown(selectedTitle))
         return [overview, try await image(prefix + "alone-selected")]
     }
 
