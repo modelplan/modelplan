@@ -143,7 +143,7 @@ for (const [locale, text] of Object.entries(words)) {
     }
   });
 
-  test('#2991 the line under the Usage chart names the tools left out of the total and never cuts a name: ' + locale, async ({ browser }) => {
+  async function checkUsageNames(browser, peak) {
     const en = locale === 'en', name = id => en ? 'Not counted: ' + id : '未计入：' + id;
     for (const [states, want] of [
       [{ antigravity: 'not_counted' }, name('antigravity')],
@@ -153,7 +153,7 @@ for (const [locale, text] of Object.entries(words)) {
       // Two long names do not fit beside each other; their number does.
       [{ antigravity: 'not_counted', grok: 'not_counted', long: ' with a very long name of its own' }, en ? 'Not counted: 2 tools' : '未计入：2 个工具'],
       [{ antigravity: 'consent_required', grok: 'not_counted' }, (en ? 'Allow history: antigravity' : '历史待授权：antigravity') + ' · ' + name('grok')],
-    ]) for (const peak of [true, false]) {
+    ]) {
       const page = await browser.newPage({ timezoneId: 'UTC', viewport: { width: 580, height: 528 } });
       try {
         const data = sixData(peak), { long, ...tools } = states;
@@ -177,5 +177,12 @@ for (const [locale, text] of Object.entries(words)) {
         expect(at, want).toEqual({ cut: 0, inside: true, covers: 0 });
       } finally { await page.close(); }
     }
-  });
+  }
+
+  for (const peak of [true, false]) {
+    const variant = peak ? 'with peak' : 'without peak';
+    test('#2991 the line under the Usage chart names the tools left out of the total and never cuts a name: ' + locale + ' ' + variant, async ({ browser }) => {
+      await checkUsageNames(browser, peak);
+    });
+  }
 }
