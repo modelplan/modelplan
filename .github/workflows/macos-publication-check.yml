@@ -4,7 +4,8 @@ name: macOS publication check
 # (desktop/native/update/README.md). It uploads and publishes nothing; publication stays a manual step of the owner.
 # #4346: a dispatch with update_rehearsal_run walks the app update on a throwaway hosted Mac instead, from public beta.3 to
 # the signed files of that release run; update_rehearsal_start checks the start alone
-# (desktop/native/verification/update-rehearsal/README.md). Both only read, with this workflow's own permissions.
+# (desktop/native/verification/update-rehearsal/README.md). Both only read. GitHub shows a draft release only to a token with
+# contents: write, so the rehearsal job has that permission and only its fetching step is given the token (the checkout does not keep it).
 on:
   schedule:
     - cron: "37 7 * * *"
@@ -44,13 +45,16 @@ jobs:
     if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && (inputs.update_rehearsal_start || inputs.update_rehearsal_run != '') }}
     runs-on: macos-15
     timeout-minutes: 90
+    permissions:
+      contents: write   # to read the draft; nothing here writes
+      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      # The only step with the workflow token. The older version comes from its public release, never from the live host. The
+      # The only step that is given the token. The older version comes from its public release, never from the live host. The
       # run's artifact cannot be replaced: it gives the feed and the digests. Since #4337 it holds no archive; then the archive
-      # comes from the run's GitHub release, which this token sees only once that is published. A draft stops the job.
+      # comes from the run's GitHub release, while that is still a draft, and must have the digest that the artifact names.
       - name: Fetch the public older version and the signed files of the run
         env:
           GH_TOKEN: ${{ github.token }}
@@ -69,7 +73,8 @@ jobs:
           [ -f "$target/$archive" ] && exit 0
           tag="macos-v${BASH_REMATCH[1]}-b${BASH_REMATCH[2]}"
           gh release download "$tag" -R "$GITHUB_REPOSITORY" --dir "$target" --pattern "$archive" \
-            || { echo "::error::the artifact of run $RUN holds no archive (#4337) and release $tag is not published, so $archive cannot be read; nothing was tested"; exit 1; }
+            || { echo "::error::the artifact of run $RUN holds no archive (#4337) and release $tag has none that can be read; nothing was tested"; exit 1; }
+          (cd "$target" && awk -v f="$archive" '$2 == f' SHA256SUMS | shasum -a 256 -c -) || { echo "::error::$archive of release $tag is not the file that run $RUN signed; nothing was tested"; exit 1; }
       - name: Build the input helper
         run: swiftc -O desktop/native/verification/walkthrough/walkthrough_input.swift -o "$RUNNER_TEMP/walkthrough_input"
       - name: Rehearse

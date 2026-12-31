@@ -136,7 +136,7 @@ The release run stops at a draft GitHub release with `ModelPlan-<version>-<build
 (`appcast-beta.xml`; for stable also `appcast.xml`), `SHA256SUMS` and `build-receipt.json`. The same files except the
 archive are the run's `modelplan-macos-update-signed` artifact (kept 90 days); its `SHA256SUMS` names the archive's digest
 (#4337). CI uploads nothing to the update host. The owner does
-it by hand, in this order (#4346): GitHub prerelease, update rehearsal, update host. Until the feed on the update host
+it by hand, in this order (#4346): update rehearsal, GitHub prerelease, update host. Until the feed on the update host
 changes, no installed app is offered the build.
 
 1. Review the run you approved (its summary lists the files and digests). The approval is that run: anyone with write
@@ -146,16 +146,16 @@ changes, no installed app is offered the build.
    `signing: Developer ID Application`, `bundleIdentifier: ai.modelplan.app`, the version and build, and `cockpitEntry`
    with `updateChannel` (`open` only on `beta`, D770). Optional: unzip,
    then `spctl -a -vv ModelPlan.app` must print `source=Notarized Developer ID`.
-3. Check, publish on GitHub, rehearse, check again:
+3. Check, rehearse, publish on GitHub, check again:
    - Run the check below. It must pass before anything becomes public.
+   - Rehearse the update of a beta to this run while its release is still a draft, and go on only when it passed
+     ([how](../verification/update-rehearsal/README.md)). If it fails, publish and upload nothing and decide about the
+     build; a new candidate needs a new rehearsal.
    - Publish the draft of a beta as a prerelease and never as the latest release, because `install.sh` takes the CLI from
      the latest one. The run's draft carries neither mark, so set both in the same command:
      `gh release edit macos-v<version>-b<build> -R modelplan/modelplan --draft=false --prerelease --latest=false`.
      `gh api repos/modelplan/modelplan/releases/latest -q .tag_name` must still print a CLI version (`v...`).
      (A stable release leaves out `--prerelease` and keeps `--latest=false`.)
-   - Rehearse the update of a beta to this run, and go on only when it passed
-     ([how](../verification/update-rehearsal/README.md)). If it fails, upload nothing, set the release back to a draft
-     (`--draft=true`) and decide about the build; a new candidate needs a new rehearsal.
    - Right before uploading, run the check again. It compares the folder with the run, so it does not matter that the
      release is no longer a draft.
 

@@ -13,10 +13,10 @@ gh workflow run macos-publication-check.yml -R modelplan/modelplan --ref <branch
 
 It starts from public beta.3 and takes the feed and the digests from the run's `modelplan-macos-update-signed` artifact,
 which exists after the `feed` job. Since #4337 that artifact holds no archive. The job then takes the archive from the
-run's GitHub release, by the artifact's digest. Its token only reads, so it does not see a draft: the release must be
-published, and the job stops with a message when it is not. Publishing the GitHub release offers the build to no app; only
-the feed on the update host does. The order of a publication is in [the update README](../../update/README.md): GitHub
-prerelease, this rehearsal, then the update host. A withheld build, or one not higher than the newest owner test package, is refused. A
+run's GitHub release, while that is still a draft, and stops when its digest is not the one the artifact names. GitHub
+shows a draft only to a token with `contents: write`, so this job has it; only the fetching step is given the token
+(the checkout does not keep it), and nothing writes with it. The order of a publication is in [the update README](../../update/README.md): this rehearsal,
+GitHub prerelease, then the update host. A withheld build, or one not higher than the newest owner test package, is refused. A
 replaced candidate needs a new rehearsal: its digests are in the summary.
 
 `-f update_rehearsal_start=true` instead checks the start alone, with public files: the profile, the way to About and the
