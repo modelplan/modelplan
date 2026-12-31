@@ -8,8 +8,9 @@ concurrency:
   group: daily-candidate
   cancel-in-progress: false
 env:
-  VERSION: ${{ vars.DAILY_CANDIDATE_VERSION }}
+  VERSION: 1.0.0-beta.8
   INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }}
+  RELEASE_STOP: ${{ vars.RELEASE_STOP }}
 jobs:
   plan:
     if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.ref_protected && vars.DAILY_CANDIDATE == 'enabled' && github.run_attempt == 1 }}
@@ -18,10 +19,10 @@ jobs:
     permissions:
       contents: read
       actions: read
+      issues: read
     outputs:
       sha: ${{ steps.plan.outputs.sha }}
       walk: ${{ steps.plan.outputs.walk }}
-      perf: ${{ steps.plan.outputs.perf }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -41,23 +42,16 @@ jobs:
       actions: write
     outputs:
       walk: ${{ steps.start.outputs.walk }}
-      perf: ${{ steps.start.outputs.perf }}
     steps:
       - id: start
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ needs.plan.outputs.sha }}
           WALK: ${{ needs.plan.outputs.walk }}
-          PERF: ${{ needs.plan.outputs.perf }}
         run: |
           set -euo pipefail
           [[ "$SHA" =~ ^[a-f0-9]{40}$ ]]
           endpoint="repos/$GITHUB_REPOSITORY/actions/workflows"
-          if [ -z "$PERF" ]; then
-            PERF=$(gh api "$endpoint/desktop.yml/dispatches" -F return_run_details=true -f ref=green -F 'inputs[perf]=true' -q .workflow_run_id)
-          fi
-          [[ "$PERF" =~ ^[1-9][0-9]*$ ]]
-          echo "perf=$PERF" >> "$GITHUB_OUTPUT"
           if [ -z "$WALK" ]; then
             WALK=$(gh api "$endpoint/test-build-walkthrough.yml/dispatches" -F return_run_details=true -f ref=main -f "inputs[ref]=$SHA" -F 'inputs[daily]=true' -q .workflow_run_id)
           fi
@@ -83,10 +77,9 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           SHA: ${{ needs.plan.outputs.sha }}
           WALK: ${{ needs.dispatch.outputs.walk }}
-          PERF: ${{ needs.dispatch.outputs.perf }}
         run: node scripts/train/daily-candidate.mjs verify
 
-  owner:
+  delivery:
     needs: [plan, dispatch, verify]
     if: ${{ needs.verify.outputs.proof != '' }}
     runs-on: ubuntu-latest
@@ -106,20 +99,21 @@ jobs:
           set -euo pipefail
           [[ "$SHA" =~ ^[a-f0-9]{40}$ && "$WALK" =~ ^[1-9][0-9]*$ && "$PROOF" =~ ^[0-9.-]+$ ]]
           run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/macos-release.yml/dispatches" \
-            -F return_run_details=true -f ref=main -F 'inputs[owner_test]=true' -F 'inputs[updater]=true' \
+            -F return_run_details=true -f ref=main -F 'inputs[updater]=true' \
             -f 'inputs[channel]=beta' -f "inputs[version]=$VERSION" -f "inputs[expected_sha]=$SHA" \
             -f "inputs[walkthrough_run]=$WALK" -f "inputs[daily_proof]=$PROOF" -q .workflow_run_id)
           [[ "$run" =~ ^[1-9][0-9]*$ ]]
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
   record:
-    needs: [plan, dispatch, verify, owner]
+    needs: [plan, dispatch, verify, delivery]
     if: ${{ !cancelled() && needs.plan.result != 'skipped' && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && github.ref_protected && vars.DAILY_CANDIDATE == 'enabled' && github.run_attempt == 1 }}
     runs-on: ubuntu-latest
     timeout-minutes: 255
     permissions:
       contents: read
       actions: read
+      issues: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -129,8 +123,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           WALK: ${{ needs.dispatch.outputs.walk }}
-          PERF: ${{ needs.dispatch.outputs.perf }}
-          OWNER: ${{ needs.owner.outputs.run }}
+          DELIVERY: ${{ needs.delivery.outputs.run }}
         run: node scripts/train/daily-candidate.mjs record
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

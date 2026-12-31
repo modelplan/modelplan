@@ -56,6 +56,21 @@ class CLIPinConsistencyTests(SyntheticRepo, unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'differs'):
             module.assert_pin_matches(self.repo)
 
+    def test_repin_ignores_tests_and_upgrade_fixtures_only(self):
+        (self.repo / 'cli/source_test.go').write_text('test\n')
+        fixture = self.repo / 'cli/cmd/modelplan/testdata/upgrade/v0.5.52/state.json'
+        fixture.parent.mkdir(parents=True)
+        fixture.write_text('{}')
+        self.commit()
+        module.assert_pin_matches(self.repo)
+
+        product = self.repo / 'cli/cmd/modelplan/testdata_extra/embedded.json'
+        product.parent.mkdir()
+        product.write_text('{}')
+        self.commit()
+        with self.assertRaisesRegex(ValueError, r'changed paths \(1\):\ncli/cmd/modelplan/testdata_extra/embedded.json'):
+            module.assert_pin_matches(self.repo)
+
     def test_missing_tag_and_invalid_pin_fail_closed(self):
         self.pin.write_text(json.dumps({'version': '0.5.53'}))
         with self.assertRaisesRegex(ValueError, 'tag'):
@@ -266,17 +281,33 @@ class CandidateCommandTests(SyntheticRepo, unittest.TestCase):
         self.assertIn('New provider fix', result.stdout)
         self.assertEqual(self.run_gate('--release-candidate', '--exact').returncode, 1)
         self.assertEqual(self.run_gate('--release-candidate', '--exact', '--commit', self.base).returncode, 0)
+        reviewed = self.git('rev-parse', 'HEAD').strip()
         # Even edits to the same changed path invalidate the reviewed tree.
         (self.repo / 'cli/source.go').write_text('another engine fix\n')
         self.commit()
         result = self.run_gate('--release-candidate')
         self.assertEqual(result.returncode, 1)
         self.assertIn('stale engine pin exception', result.stderr)
+        self.assertEqual(self.run_gate('--release-candidate', '--commit', reviewed).returncode, 0)
         (self.repo / 'cli/source.go').write_text('one\n')
         self.commit()
         result = self.run_gate('--release-candidate')
         self.assertEqual(result.returncode, 1)
         self.assertIn('stale engine pin exception', result.stderr)
+
+    def test_fixture_only_repin_requires_clearing_the_old_exception(self):
+        fixture = self.repo / 'cli/testdata/upgrade/v0.5.52/state.json'
+        fixture.parent.mkdir(parents=True)
+        fixture.write_text('{}')
+        self.commit()
+        self.write_exception(changed_paths=[str(fixture.relative_to(self.repo))])
+        result = self.run_gate('--force')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('stale engine pin exception', result.stderr)
+        (self.repo / module.EXCEPTION).write_text('null\n')
+        self.commit()
+        result = self.run_gate('--force')
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_exception_must_match_pin_and_paths_and_describe_missing_fixes(self):
         self.change_cli()

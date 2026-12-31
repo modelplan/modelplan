@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: MIT
 import { execFileSync } from "node:child_process";
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { client } from "../merge-gates/github.mjs";
 import { onHostedMac } from "../merge-gates/hosted.mjs";
 import { main as busy } from "./busy.mjs";
-import { buildCheck, gitTools, readGreen, runnerOk, verify } from "./train.mjs";
+import { buildCheck, fullProof, gitTools, readGreen, verify } from "./train.mjs";
+import { commitRoutes, REGISTRY } from "./candidate-routes.mjs";
+import { checkReleaseStop, releaseStopOn } from "./release-stop.mjs";
 
 const shaPattern = /^[a-f0-9]{40}$/;
-const versionPattern = /^\d+\.\d+\.\d+-beta\.\d+$/;
-const proofPattern = /^([1-9]\d*)-([1-9]\d*)\.([1-9]\d*)-([1-9]\d*)\.([1-9]\d*)-([1-9]\d*)$/;
-const ownerTitle = /^Owner test ([a-f0-9]{40}) (\d+\.\d+\.\d+-beta\.\d+) ([\d.-]+)$/;
+const versionPattern = /^1\.0\.0-beta\.8$/;
+const proofPattern = /^([1-9]\d*)-([1-9]\d*)\.([1-9]\d*)-([1-9]\d*)$/;
+const candidateTitle = /^Daily candidate ([a-f0-9]{40}) (1\.0\.0-beta\.8) ([\d.-]+)$/;
 const appPaths = ["desktop/", "cli/", "clients/swift/", "schema/app-cli/", "codex/cli-pin.json"];
 const hour = 3600000;
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
@@ -25,41 +28,24 @@ function jobPassed(run, jobs, name, step) {
   const job = found[0];
   return found.length === 1 && passed(job) && job.run_id === run.id && job.run_attempt === run.run_attempt &&
     job.head_sha === run.head_sha && onHostedMac(job) && !!job.runner_name &&
-    (name === "sign" || runnerOk(job, "hosted-gui")) &&
     job.steps?.filter(s => s.name === step && passed(s)).length === 1;
 }
 
-export async function performance(gh, sha, id) {
-  if (!/^[1-9]\d*$/.test(id)) return null;
-  const run = await gh.get(runPath(id));
-  if (String(run.id) !== String(id) || !passed(run) || run.head_sha !== sha || !Number.isSafeInteger(run.run_attempt)) return null;
-  if (pathOf(run) !== ".github/workflows/desktop.yml" || run.head_branch !== "green" ||
-    run.event !== "workflow_dispatch" || run.display_title !== "Desktop performance " + sha) return null;
-  const jobs = await gh.runJobs(run);
-  const step = "Measure the cockpit (cold start, attached and detached open/close, idle CPU)";
-  return jobPassed(run, jobs, "perf", step) ? attempt(run) : null;
-}
-
-export async function proofFor(gh, sha, walkId, perfId, git = gitTools()) {
+export async function proofFor(gh, sha, walkId, git = gitTools()) {
   const result = await buildCheck({ gh, git, sha, walkthroughRun: walkId });
-  if (!result.ok || String(result.walkthrough.id) !== String(walkId)) return null;
+  if (!result.ok || !fullProof(result.train.train) || String(result.walkthrough.id) !== String(walkId)) return null;
   const train = trainAttempt(result);
-  const perf = await performance(gh, sha, perfId);
-  if (!perf) return null;
-  const proof = [train, result.walkthrough.id + "-" + result.walkthrough.attempt, perf].join(".");
+  const proof = [train, result.walkthrough.id + "-" + result.walkthrough.attempt].join(".");
   return proofPattern.test(proof) ? proof : null;
 }
 
-// Each check can survive a failed delivery or a failed sibling. Titles only locate runs.
+// A walkthrough can survive a failed delivery. Titles only locate runs.
 export async function reusableChecks(gh, sha, git = gitTools()) {
   const list = async (file, query, title) => {
     const { workflow_runs: runs } = await gh.get("/actions/workflows/" + file + ".yml/runs?" + query + "&per_page=100");
     return runs.filter(r => passed(r) && r.display_title === title + sha && Number.isSafeInteger(r.id) && r.id > 0);
   };
-  const [walks, measurements] = await Promise.all([
-    list("test-build-walkthrough", "branch=main", "Test build walkthrough "),
-    list("desktop", "branch=green&head_sha=" + sha, "Desktop performance "),
-  ]);
+  const walks = await list("test-build-walkthrough", "branch=main", "Test build walkthrough ");
   const checks = {};
   for (const run of walks) {
     const result = await buildCheck({ gh, git, sha, walkthroughRun: String(run.id) });
@@ -68,27 +54,33 @@ export async function reusableChecks(gh, sha, git = gitTools()) {
       break;
     }
   }
-  for (const run of measurements) {
-    if (await performance(gh, sha, run.id) === attempt(run)) {
-      checks.perf = run.id;
-      break;
-    }
-  }
   return checks;
 }
 
-export function treeProblems(sha, version) {
+export function treeProblems(sha, version, notes = {}) {
   const missing = [];
+  if (!versionPattern.test(version)) missing.push("version 1.0.0-beta.8");
+  try {
+    const main = JSON.parse(readFileSync(new URL("../../" + REGISTRY, import.meta.url), "utf8"));
+    const show = (at, path) => git("show", at + ":" + path);
+    missing.push(...commitRoutes({ show, main, sha }).routes.problems);
+  } catch { missing.push("required routes"); }
   try {
     execFileSync("python3", ["desktop/native/tools/distribution/check_cli_pin_consistency.py",
-      "--release-candidate", "--exact", "--commit", sha], { stdio: "ignore" });
+      "--release-candidate", "--commit", sha], { stdio: "ignore" });
   } catch { missing.push("CLI pin"); }
   for (const language of ["en", "zh"]) {
     const file = "desktop/native/update/notes/" + version + "." + language + ".md";
     try {
-      if (!versionPattern.test(version) || !git("show", sha + ":" + file)) missing.push("notes " + language);
+      if (!versionPattern.test(version)) throw Error("Invalid version");
+      const bytes = execFileSync("git", ["show", sha + ":" + file], { stdio: ["ignore", "pipe", "ignore"] });
+      if (!bytes.toString().trim()) throw Error("Empty notes");
+      notes[language] = createHash("sha256").update(bytes).digest("hex");
     } catch { missing.push("notes " + language); }
   }
+  try {
+    if (!git("show", sha + ":desktop/native/update/sparkle-public-key.txt")) missing.push("Sparkle public key");
+  } catch { missing.push("Sparkle public key"); }
   return missing;
 }
 
@@ -119,10 +111,10 @@ function changes(base, head) {
     });
 }
 
-async function ownerRuns(gh, history) {
+async function deliveryRuns(gh, history) {
   const runs = await gh.all("/actions/workflows/macos-release.yml/runs?branch=main&event=workflow_dispatch", "workflow_runs", 1000);
   return runs.flatMap(run => {
-    const match = ownerTitle.exec(run.display_title);
+    const match = candidateTitle.exec(run.display_title);
     if (!match || !proofPattern.test(match[3]) || pathOf(run) !== ".github/workflows/macos-release.yml" ||
       run.event !== "workflow_dispatch" || run.head_branch !== "main" || !history.includes(match[1]) ||
       !shaPattern.test(run.head_sha)) return [];
@@ -131,15 +123,16 @@ async function ownerRuns(gh, history) {
   }).sort((a, b) => history.indexOf(a.sha) - history.indexOf(b.sha) || b.run.id - a.run.id);
 }
 
-export async function candidate(gh, owners, { checkTree = treeProblems, git = gitTools() } = {}) {
-  for (const { run, sha, version, proof } of owners) {
-    if (!passed(run) || !proofPattern.test(proof) || checkTree(sha, version).length) continue;
+export async function candidate(gh, deliveries, { checkTree = treeProblems, git = gitTools() } = {}) {
+  for (const { run, sha, version, proof } of deliveries) {
+    const notes = {};
+    if (!passed(run) || !proofPattern.test(proof) || checkTree(sha, version, notes).length) continue;
     const jobs = await gh.runJobs(run);
-    if (!jobPassed(run, jobs, "sign", "Deliver the owner test package to the private draft release (owner only)")) continue;
-    const [, , , walk, , perf] = proofPattern.exec(proof);
-    if (await proofFor(gh, sha, walk, perf, git) !== proof) continue;
+    if (!jobPassed(run, jobs, "sign", "Deliver the signed release candidate to a private draft (owner only)")) continue;
+    const [, , , walk] = proofPattern.exec(proof);
+    if (await proofFor(gh, sha, walk, git) !== proof) continue;
     const current = await gh.get(runPath(run.id));
-    if (passed(current) && current.head_sha === run.head_sha && current.display_title === run.display_title && attempt(current) === attempt(run)) return { sha, version, proof, owner: attempt(run) };
+    if (passed(current) && current.head_sha === run.head_sha && current.display_title === run.display_title && attempt(current) === attempt(run)) return { sha, version, proof, delivery: attempt(run), notes };
   }
   return null;
 }
@@ -147,26 +140,37 @@ export async function candidate(gh, owners, { checkTree = treeProblems, git = gi
 async function snapshot(gh, env) {
   const history = git("rev-list", "--first-parent", env.GITHUB_SHA).split("\n");
   const sha = await readGreen(gh);
-  const owners = await ownerRuns(gh, history);
-  const ready = await candidate(gh, owners);
+  const deliveries = await deliveryRuns(gh, history);
+  const ready = await candidate(gh, deliveries);
   const base = await published(gh, history);
   const oldest = changes(base, env.GITHUB_SHA).at(-1);
   if (!shaPattern.test(sha) || !history.includes(sha)) {
-    return { sha: null, ready, oldest, missing: ["train", "walkthrough", "performance", "CLI pin", "notes en", "notes zh", "owner package"] };
+    return { sha: null, ready, oldest, missing: ["train", "walkthrough", "performance", "CLI pin", "notes en", "notes zh", "release candidate"] };
   }
-  const train = await verify({ gh, git: gitTools(), sha, allowOwed: true });
   const missing = treeProblems(sha, env.VERSION);
-  if (!train.ok) missing.push("train");
-  return { sha, ready, oldest, train, missing, owners, base };
+  const train = missing.length ? null : await verify({ gh, git: gitTools(), sha });
+  if (train && !train.ok) missing.push("full train", ...train.owed);
+  if (train && releaseStopOn(env.RELEASE_STOP)) {
+    const stop = await checkReleaseStop({ gh, git: gitTools(), sha, version: env.VERSION, proof: async () => train });
+    missing.push(...stop.problems);
+  }
+  return { sha, ready, oldest, train, missing, deliveries, base };
 }
 
-async function waitFor(gh, id, limit) {
+export async function waitFor(gh, id, limit, report = console.error, pause = sleep) {
   if (!/^[1-9]\d*$/.test(id)) return false;
   const until = Date.now() + limit;
+  const reported = new Set();
   while (Date.now() < until) {
     const run = await gh.get(runPath(id));
+    const jobs = await gh.runJobs(run);
+    for (const job of jobs) {
+      if (job.status !== "completed" || !["failure", "timed_out", "cancelled", "startup_failure"].includes(job.conclusion) || reported.has(job.id)) continue;
+      reported.add(job.id);
+      report("::error::Run " + id + " job " + job.id + " " + job.name.replace(/[\r\n]/g, " ") + " " + job.conclusion);
+    }
     if (run.status === "completed") return passed(run);
-    await sleep(60000);
+    await pause(30000);
   }
   return false;
 }
@@ -185,41 +189,44 @@ async function main(mode, env) {
   const gh = client({ token: env.GITHUB_TOKEN, repo: env.GITHUB_REPOSITORY });
   const out = (key, value) => appendFileSync(env.GITHUB_OUTPUT, key + "=" + value + "\n");
   if (mode === "check") {
-    const proof = await proofFor(gh, env.EXPECTED_SHA, env.WALKTHROUGH_RUN, proofPattern.exec(env.DAILY_PROOF)?.[5]);
-    if (!proof || proof !== env.DAILY_PROOF || env.OWNER_TEST !== "true") throw Error("Daily evidence changed");
+    const proof = await proofFor(gh, env.EXPECTED_SHA, env.WALKTHROUGH_RUN);
+    if (!proof || proof !== env.DAILY_PROOF || env.OWNER_TEST !== "false" || !versionPattern.test(env.VERSION)) throw Error("Daily evidence changed");
+    const [train, walk] = proof.split(".");
+    out("train", train.replace("-", "/"));
+    out("walkthrough", walk.replace("-", "/"));
     return;
   }
   if (mode === "verify") {
-    const done = await Promise.all([waitFor(gh, env.WALK, 3 * hour), waitFor(gh, env.PERF, 3 * hour)]);
-    if (!done.every(Boolean)) throw Error("Walkthrough or performance incomplete");
-    const proof = await proofFor(gh, env.SHA, env.WALK, env.PERF);
+    if (!await waitFor(gh, env.WALK, 3 * hour)) throw Error("Walkthrough incomplete");
+    const proof = await proofFor(gh, env.SHA, env.WALK);
     if (!proof || treeProblems(env.SHA, env.VERSION).length) throw Error("Missing daily evidence");
     out("proof", proof);
     return;
   }
-  if (mode === "record" && env.OWNER) await waitFor(gh, env.OWNER, 4 * hour);
+  if (mode === "record" && env.DELIVERY) await waitFor(gh, env.DELIVERY, 4 * hour);
   const state = await snapshot(gh, env);
-  const { sha, ready, missing, train, owners, base } = state;
+  const { sha, ready, missing, train, deliveries, base } = state;
   if (mode === "plan") {
     const previous = ready?.sha ?? base;
-    if (missing.length || (previous && !gitTools().isAncestor(previous, sha)) || !changes(previous, sha).length ||
-      owners.some(o => o.sha === sha && o.run.status !== "completed")) return;
+    if (missing.length) {
+      appendFileSync(env.GITHUB_STEP_SUMMARY, "Missing at green " + missing.join(", ") + "\n");
+      return;
+    }
+    if ((previous && !gitTools().isAncestor(previous, sha)) || !changes(previous, sha).length ||
+      deliveries.some(d => d.sha === sha && d.run.status !== "completed")) return;
     if ((await busy("busy", {}, { gh })).busy) return;
     const checks = await reusableChecks(gh, sha);
     out("sha", sha);
     out("walk", checks.walk ?? "");
-    out("perf", checks.perf ?? "");
     return;
   }
   if (mode !== "record") throw Error("Unknown mode");
-  if (sha && ready?.sha !== sha) {
-    const checks = train.ok ? await reusableChecks(gh, sha) : {};
+  if (sha && ready?.sha !== sha && train?.ok && !missing.length) {
+    const checks = await reusableChecks(gh, sha);
     const walk = env.WALK || checks.walk;
-    const perf = env.PERF || checks.perf;
     const check = walk && await buildCheck({ gh, git: gitTools(), sha, walkthroughRun: walk });
     if (!check?.walkthrough || check.problems.some(p => p.includes("walkthrough"))) missing.push("walkthrough");
-    if (!perf || !(await performance(gh, sha, perf))) missing.push("performance");
-    missing.push("owner package");
+    missing.push("release candidate");
   }
   const result = record(state, Date.now());
   writeFileSync("readiness.json", JSON.stringify(result.data, null, 2));

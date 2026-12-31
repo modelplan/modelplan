@@ -1322,11 +1322,7 @@ test("#3757: only the ordinary plan excuses the absent report and the release st
   assert.deepEqual([miss.state, miss.failed.map((f) => f.cls)], ["unverified", ["not-acquired"]]);
 });
 
-test("#3757: the daily dispatch uses the desktop measurement on green", () => {
-  const daily = parseWorkflowYaml(read(".github/workflows/desktop-perf-daily.yml")).doc;
-  assert.deepEqual(daily.on, { schedule: [{ cron: "41 4 * * *" }] });
-  const job = daily.jobs.dispatch;
-  assert.deepEqual(job.permissions, { contents: "read", actions: "write" });
+test("#3757: the manual desktop measurement remains available alongside train proof", () => {
   const desktop = parseWorkflowYaml(read(".github/workflows/desktop.yml")).doc;
   assert.equal(desktop.on.workflow_dispatch.inputs.perf.type, "boolean");
   assert.equal(desktop.jobs.perf.if, "${{ github.event_name == 'workflow_dispatch' && inputs.perf }}");
@@ -1334,17 +1330,7 @@ test("#3757: the daily dispatch uses the desktop measurement on green", () => {
   const harness = desktop.jobs.perf.steps.map((s) => s.run).join("\n");
   assert.match(harness, /testWP17CockpitMeasurement.*passed/);
   assert.match(harness, /perf_report\.py --dir/);
-  const script = `gh() {
-    if [[ "$2" = repos/modelplan/modelplan/git/ref/heads/green ]]; then echo "$GREEN"; else echo "$@"; fi
-  }
-  ${job.steps[0].run}`;
-  const dispatch = (GREEN) => spawnSync("bash", ["-e", "-c", script], {
-    encoding: "utf8", env: { GREEN, GITHUB_REF: "refs/heads/main", GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_SHA: B },
-  });
-  const result = dispatch(A);
-  assert.equal(result.status, 0);
-  assert.equal(result.stdout.trim().split("\n").at(-1), "api --method POST repos/modelplan/modelplan/actions/workflows/desktop.yml/dispatches -f ref=green -F inputs[perf]=true");
-  assert.equal(dispatch("").status, 1);
+  assert.doesNotMatch(read(".github/workflows/daily-candidate.yml"), /desktop.yml\/dispatches/);
 });
 
 test("#2507: the sweep runs the obligation check with the workflow token only", () => {

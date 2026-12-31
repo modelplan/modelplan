@@ -6,7 +6,7 @@
 //   - any list above that was not read completely.
 // Everything else still open in the milestone of the version is only listed.
 // With the switch off nothing here is read and the answer is today's (candidate-routes.mjs milestoneProblems).
-// Nothing calls this yet: the wiring follows #4337, and the switch waits until beta.7 is published.
+// Daily planning reuses the full train verdict when the switch is on. The switch waits until beta.7 is published.
 import { describe, verify } from "./train.mjs";
 
 export const STOP_LABEL = "release-stop";

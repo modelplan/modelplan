@@ -9,7 +9,7 @@
 //   node scripts/train/candidate-routes.mjs --sha <sha> --version <x.y.z-beta.N>     GITHUB_TOKEN; exit 0 only without a problem
 import { appendFileSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { client } from "../merge-gates/github.mjs";
+import { askAgain, client } from "../merge-gates/github.mjs";
 import { optionalReason, REGISTRY, surfaceProof, SURFACES } from "./journey-surfaces.mjs";
 import { gitTools, verify } from "./train.mjs";
 
@@ -25,6 +25,7 @@ export const checksSurfaces = (step) => step.split("\n").some((line) => SURFACE_
 // Why the journeys did not run green in this train, or null. The train's own rules judge skipped, missing and foreign records.
 export function journeyProblem(train, action) {
   if (!action.split("\n").some((line) => line.trim().startsWith(JOURNEY_CHECK))) return "its train step does not check that the journeys ran";
+  if (!train) return null;
   const failed = train.failed.find((f) => f.key === JOURNEY_LEG);
   if (failed) return "the journey step did not pass: " + failed.why;
   const leg = train.legs.find((l) => l.key === JOURNEY_LEG);
@@ -68,13 +69,15 @@ export async function milestoneProblems({ gh, version }) {
   } catch (e) { return say("cannot be read: " + String(e?.message ?? e).split("\n")[0]); }
 }
 
-async function readJourneyLog(id) {
+export async function readJourneyLog(id) {
   const repo = process.env.GITHUB_REPOSITORY || "modelplan/modelplan";
-  const response = await fetch(`https://api.github.com/repos/${repo}/actions/jobs/${id}/logs`, {
-    headers: { authorization: `Bearer ${process.env.GITHUB_TOKEN}`, "user-agent": "modelplan-candidate-routes" },
+  return askAgain(async () => {
+    const response = await fetch(`https://api.github.com/repos/${repo}/actions/jobs/${id}/logs`, {
+      headers: { authorization: `Bearer ${process.env.GITHUB_TOKEN}`, "user-agent": "modelplan-candidate-routes" },
+    });
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    return response.text();
   });
-  if (!response.ok) throw new Error("HTTP " + response.status);
-  return response.text();
 }
 
 // The train records a successful step even when an optional surface was absent. Read the physical job
@@ -93,13 +96,18 @@ async function optionalSurfaces(candidate, train, readLog) {
   return [...missing, ...unproven];
 }
 
+export function commitRoutes({ show, main, sha, train }) {
+  const action = show(sha, JOURNEY_ACTION);
+  const candidate = JSON.parse(show(sha, REGISTRY));
+  const journey = journeyProblem(train, action);
+  const routes = routeProblems({ main, candidate, journey, action });
+  return { routes, candidate, action, journey };
+}
+
 export async function checkCandidate({ gh, git, show, main, sha, version, readLog = readJourneyLog }) {
   const milestone = await milestoneProblems({ gh, version });
   const { train } = await verify({ gh, git, sha });
-  const action = show(sha, JOURNEY_ACTION);
-  const candidate = JSON.parse(show(sha, REGISTRY));
-  const journey = journeyProblem(train.train, action);
-  const routes = routeProblems({ main, candidate, journey, action });
+  const { routes, candidate, action, journey } = commitRoutes({ show, main, sha, train: train.train });
   if (!journey && checksSurfaces(action)) {
     routes.unproven.push(...await optionalSurfaces(candidate, train.train, readLog));
   }

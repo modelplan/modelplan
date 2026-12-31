@@ -737,14 +737,18 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
   assert.match(macReader, /persist-credentials: false/);
   assert.match(macReader, /reader_perf\.py --dir/);
   assert.doesNotMatch(macReader, /--report-only|secrets\./);
-  // #2101: the packaged app is measured for a given commit on the same runners, read-only, and only collected so far.
+  // #4046: one packaged app on the same read-only runners, judged against its budgets.
   assert.match(macReader, /^permissions:\n  contents: read\nconcurrency:/m);
   assert.deepEqual([...new Set(macReader.match(/runs-on: .*/g))].sort(), ["runs-on: macos-15", "runs-on: ubuntu-latest"]);
   assert.equal(macReader.match(/permissions:/g).length, 2, "only train-idle has its own permissions");
-  assert.match(macReader, /before_sha:[\s\S]*?default: 49e0083a918425575379e0bf71e7e2e0985a8765\n/);
+  assert.deepEqual([...macReaderOn.matchAll(/^      ([a-z_]+):/gm)].map((m) => m[1]), ["sha"]);
+  assert.doesNotMatch(macReader, /matrix:|matrix\.|before_sha|BEFORE_SHA|baseline|--packaged-collect/);
+  assert.equal(macReader.match(/SUBJECT_SHA: \$\{\{ inputs\.sha \|\| github\.sha \}\}/g).length, 2);
   assert.match(macReader, /"\$SUBJECT_SHA" =~ \^\[0-9a-f\]\{40\}\$/);
   assert.match(macReader, /packaged_perf\.py measure/);
-  assert.match(macReader, /reader_perf\.py --dir "\$RUNNER_TEMP\/packaged-table" --packaged-collect/);
+  assert.match(macReader, /--out "\$RUNNER_TEMP\/packaged-values\/current\.json" --sha "\$SUBJECT_SHA"/);
+  assert.match(macReader, /reader_perf\.py --dir "\$RUNNER_TEMP\/packaged-table" --packaged-hosted/);
+  assert.match(macReader, /--packaged "\$values\/current\.json"/);
   for (const name of ["cockpit-pins", "cockpit-spi-tests", "app-smoke", "native-headless"])
     assert.match(job(name), /github\.event_name != 'schedule'/, name);
 
@@ -2157,9 +2161,9 @@ product.test("#4229: all walkthrough legs require the one verified package of th
   const sha = "${{ needs.resolve.outputs.sha }}";
   assert.equal(build.strategy, undefined);
   assert.equal(build.if, geometry.if);
-  assert.equal(build.if, "${{ needs.resolve.outputs.busy != 'true' }}");
+  assert.equal(build.if, undefined);
   assert.deepEqual(walk.needs, ["resolve", "package"]);
-  assert.equal(walk.if, "${{ needs.resolve.outputs.busy != 'true' && needs.package.result == 'success' }}");
+  assert.equal(walk.if, "${{ needs.package.result == 'success' }}");
   assert.equal(walk.name, "walkthrough (${{ matrix.leg }})");
   assert.equal(walk.strategy.matrix.include.length, 6);
   const script = fs.readFileSync(new URL("../../desktop/native/verification/walkthrough/build-parts.sh", import.meta.url), "utf8");
@@ -2550,10 +2554,10 @@ test("test-build-walkthrough: the daily dispatch and a branch's dispatch are thr
   const parsed = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8"));
   assert.ok(parsed.doc, parsed.error ?? "no parsed document");
   const limit = parsed.doc.jobs.walkthrough.strategy["max-parallel"];
-  assert.equal(limit, "${{ (github.event_name == 'schedule' || inputs.daily) && 1 || github.ref == 'refs/heads/main' && 256 || 2 }}");
+  assert.equal(limit, "${{ inputs.daily && 1 || github.ref == 'refs/heads/main' && 256 || 2 }}");
   // ==, && and || on these strings and numbers mean the same in a workflow expression and in JavaScript.
   const legs = new Function("github", "inputs", `return ${limit.slice(3, -2)}`);
-  for (const [event_name, ref, most, daily] of [["schedule", "refs/heads/main", 1], ["workflow_dispatch", "refs/heads/main", 1, true], ["workflow_dispatch", "refs/heads/main", 256],
+  for (const [event_name, ref, most, daily] of [["workflow_dispatch", "refs/heads/main", 1, true], ["workflow_dispatch", "refs/heads/main", 256],
     ["workflow_dispatch", "refs/heads/claude/a-branch", 2], ["workflow_dispatch", "refs/heads/main-2", 2]])
     assert.equal(legs({ event_name, ref }, { daily }), most, `${event_name} on ${ref}; 256 is the most legs a matrix can have`);
   assert.equal(parsed.doc.jobs["notch-geometry"].needs, "resolve", "geometry runs beside the legs");
@@ -3107,7 +3111,7 @@ test("D665 (sealed-owner-test): no dependency install beside a secret, owner tes
   assert.deepEqual(macosReleaseProblems(real, MACOS_RELEASE_PATH), []);
   // The owner test package carries the updater (gear lamp, D625) when updater is on; the feed job still never runs for it.
   assert.match(real, /\n {10}MODELPLAN_SPARKLE: \$\{\{ inputs\.updater && '1' \|\| '0' \}\}\n/);
-  assert.match(real, /\n  feed:\n[^]*?\n    if: \$\{\{[^\n]*&& inputs\.updater && !inputs\.owner_test \}\}\n/);
+  assert.match(real, /\n  feed:\n[^]*?\n    if: \$\{\{[^\n]*&& inputs\.updater && !inputs\.owner_test && inputs\.daily_proof == '' \}\}\n/);
   // Every upload is release-only except the one owner test parts upload, which follows the parts check in the build job.
   const uploads = real.split("\n").filter((l) => /^\s+- uses: actions\/upload-artifact@/.test(l));
   const releaseOnlyUploads = real.match(/- uses: actions\/upload-artifact@[^\n]*\n(?: {8}#[^\n]*\n)* {8}if: \$\{\{ !inputs\.owner_test \}\}\n/g) ?? [];
@@ -3186,7 +3190,7 @@ test("D665 (sealed-owner-test): no dependency install beside a secret, owner tes
     real.replace(signStart, signStart + "      - name: early\n        if: ${{ inputs.owner_test }}\n        env:\n          T: ${{ secrets.OWNER_TEST_RELEASE_TOKEN }}\n        run: true\n"),
   ]) { assert.notEqual(b, real); assert.ok(has(b, /OWNER_TEST_RELEASE_TOKEN only in the env/), b.length); }
   // (5) An owner test receipt cannot reach the feed job: it must not run for owner_test, and it may download no artifact.
-  const feedIf = "&& inputs.updater && !inputs.owner_test }}\n";
+  const feedIf = "&& inputs.updater && !inputs.owner_test && inputs.daily_proof == '' }}\n";
   assert.ok(real.includes(feedIf));
   for (const b of [
     real.replace(feedIf, "&& inputs.updater }}\n"),

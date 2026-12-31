@@ -77,7 +77,9 @@ def assert_pin_matches(repo, pin=None, *, exact=False, commit="HEAD"):
         raise ValueError('pinned CLI release tag is unavailable')
     pin_commit = resolved.stdout.strip()
     tree = git(repo, 'rev-parse', '--verify', commit + ':cli')
-    diff = git(repo, 'diff', '--name-only', '-z', '--no-renames', pin_commit, commit, '--', 'cli/')
+    # Keep the full tree identity for reviewed exceptions, but compare shipped paths only.
+    diff = git(repo, 'diff', '--name-only', '-z', '--no-renames', pin_commit, commit, '--', 'cli/',
+               ':(exclude,glob)cli/**/*_test.go', ':(exclude,glob)cli/**/testdata/**')
     if tree.returncode or diff.returncode:
         raise ValueError('cannot compare candidate CLI with pinned tag')
     paths = sorted(diff.stdout.split('\0')[:-1])
@@ -92,7 +94,7 @@ def assert_pin_matches(repo, pin=None, *, exact=False, commit="HEAD"):
               'with pin_commit, candidate_cli_tree, changed_paths (all paths sorted), '
               'reason and missing_claimed_fixes.')
     try:
-        record = read_exception(repo)
+        record = read_exception(repo, commit)
     except ValueError as error:
         raise ValueError(f'{error}\n{summary}\n{action}') from error
     if record is None or exact:
@@ -111,14 +113,14 @@ def assert_pin_matches(repo, pin=None, *, exact=False, commit="HEAD"):
             'missing claimed fixes:\n' + '\n'.join(fixes))
 
 
-def read_exception(repo):
+def read_exception(repo, commit='HEAD'):
     """Only a record committed with the candidate can authorize its older engine."""
-    entry = git(repo, 'ls-tree', 'HEAD', '--', EXCEPTION)
+    entry = git(repo, 'ls-tree', commit, '--', EXCEPTION)
     if entry.returncode:
         raise ValueError('cannot inspect engine pin exception')
     if not entry.stdout:
         return None
-    record = git(repo, 'show', f'HEAD:{EXCEPTION}')
+    record = git(repo, 'show', f'{commit}:{EXCEPTION}')
     if record.returncode:
         raise ValueError('cannot read engine pin exception')
     try:
@@ -252,8 +254,8 @@ def main():
         if not enforce and not requires_check(args.repo, json.loads(args.event.read_text()), args.merge):
             print('not a release candidate or native CLI pin change')
             return 0
-        if args.commit != 'HEAD' and (not args.exact or args.pin or not re.fullmatch(r'[a-f0-9]{40}', args.commit)):
-            raise ValueError('--commit requires --exact, a full SHA and the committed pin')
+        if args.commit != 'HEAD' and (args.pin or not re.fullmatch(r'[a-f0-9]{40}', args.commit)):
+            raise ValueError('--commit requires a full SHA and the committed pin')
         print(assert_pin_matches(args.repo, args.pin, exact=args.exact, commit=args.commit))
         return 0
     except (ValueError, OSError, json.JSONDecodeError) as error:

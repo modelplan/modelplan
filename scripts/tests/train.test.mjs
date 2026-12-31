@@ -169,8 +169,8 @@ test("#1952: both shared Mac jobs report the first failed check and run all late
   assert.equal(groups.length + standalone.length, 3);
   const actionDoc = (step) => parseWorkflowYaml(fs.readFileSync(new URL("../../" + step.uses.slice(2) + "/action.yml", import.meta.url), "utf8")).doc;
   for (const job of groups) {
-    assert.deepEqual([0, 1, -1].map((i) => plan[job].steps.at(i).name), ["Free disk at start", "Check out train actions at this commit", "Free disk at end"]);
-    const checks = plan[job].steps.slice(2, -1);
+    assert.equal(plan[job].steps[0].name, "Check out train actions at this commit");
+    const checks = plan[job].steps.slice(1);
     assert.deepEqual(checks.slice(0, job === SHARED_MAC_CHECKS ? 2 : 1).map((s) => s.name),
       job === SHARED_MAC_CHECKS ? ["cockpit-spi-tests", "geometry"] : ["app-smoke"]);
     const members = Object.entries(SHARED_MAC_LEGS).filter(([, l]) => l.job === job);
@@ -207,36 +207,16 @@ test("#1952: both shared Mac jobs report the first failed check and run all late
   }
 });
 
-test("#2540: every Mac job of train.yml logs its free disk first and last, and the reading cannot fail the job", (t) => {
+test("#2955: after train 51501671534 recorded the readings for #2540, the Mac jobs omit disk telemetry", () => {
   const { doc, error } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8"));
   assert.ok(doc, error);
   const macs = Object.entries(doc.jobs).filter(([, j]) => String(j["runs-on"]).startsWith("macos-"));
   for (const id of [SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE]) assert.ok(macs.some(([name]) => name === id), id);
-  const dir = fs.mkdtempSync(join(tmpdir(), "free-disk-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  // df as macOS prints it with -Pk: 1 KiB blocks, the free space in column 4.
-  const fake = (name, body) => {
-    fs.mkdirSync(join(dir, name));
-    fs.writeFileSync(join(dir, name, "df"), "#!/bin/bash\n" + body, { mode: 0o755 });
-    return join(dir, name) + ":" + process.env.PATH;
-  };
-  const good = fake("good", `[ "$*" = "-Pk $GITHUB_WORKSPACE" ] || exit 9
-echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
-echo "/dev/disk3s5 335544320 293601280 41943040 88% /System/Volumes/Data"
-`);
-  const bad = fake("bad", "exit 1\n");
-  const sh = (step, PATH, summary) => spawnSync("bash", ["-e", "-c", step.run], { encoding: "utf8", env: { PATH, GITHUB_WORKSPACE: dir, GITHUB_STEP_SUMMARY: summary } });
-  for (const [id, job] of macs) for (const [at, step] of [["start", job.steps[0]], ["end", job.steps.at(-1)]]) {
-    const label = id + " " + at, summary = join(dir, id + at), line = "Free disk at " + at + ": 40.0 GiB of 320.0 GiB\n";
-    assert.equal(step.name, "Free disk at " + at, label);
-    assert.equal(step.if, at === "end" ? "${{ always() }}" : undefined, label + " also reads after a failed check");
-    assert.equal(step["continue-on-error"], true, label);
-    assert.equal(step["timeout-minutes"], 1, label);
-    const ok = sh(step, good, summary);
-    assert.deepEqual([ok.status, ok.stdout, fs.readFileSync(summary, "utf8")], [0, line, line], label);
-    assert.equal(sh(step, bad, summary).status, 0, label + " without a reading");
-    const unwritable = sh(step, good, join(dir, "missing", "summary"));
-    assert.deepEqual([unwritable.status, unwritable.stdout], [0, line], label + " without a summary file");
+  for (const [id, job] of macs) {
+    for (const step of job.steps) {
+      assert.doesNotMatch(step.name ?? "", /free disk/i, id);
+      assert.doesNotMatch(step.run ?? "", /\bdf -Pk\b/, id);
+    }
   }
 });
 
@@ -443,8 +423,6 @@ function workload(step) {
 }
 
 const macExceptions = new Map([
-  ["Free disk at start", "Train disk telemetry on the assigned machine."],
-  ["Free disk at end", "Train disk telemetry after the last check."],
   ["Train legs run on the owner Macs only, for main's train.yml only (D587)", "Protected main admission."],
   ["Verify the exact main train caller before checkout", "Protected main admission."],
   ["Infrastructure admission for the main train", "Owner fallback admission after a hosted capacity miss."],
@@ -1022,29 +1000,29 @@ const walkOf = (s) => ({ id: 77, path: ".github/workflows/test-build-walkthrough
 const walkJobs = (walk, over = {}) => ["resolve", "walkthrough (dogfood-zh)", ...WALKTHROUGH_JOBS].map((name) => ({ id: nextId++, name, run_id: walk.id, head_sha: walk.head_sha, status: "completed",
   conclusion: "success", ...(name === "resolve" ? { runner_name: "GitHub Actions 2", labels: ["ubuntu-latest"] } : HOSTED15), ...(over[name] ?? {}) })).filter((j) => !j.absent);
 const walksOf = (...walks) => Object.fromEntries(walks.map((w) => [w.id, walkJobs(w)]));
-test("daily candidate binds every run and the owner delivery to the same subject", async () => {
+test("daily candidate binds every run and the private delivery to the same subject", async () => {
   const { candidate, proofFor, reusableChecks } = await import("../train/daily-candidate.mjs");
   const train = run(A);
   const walk = { ...walkOf(A), run_attempt: 1 };
-  const perf = { ...walk, id: 78, path: ".github/workflows/desktop.yml", head_branch: "green", display_title: "Desktop performance " + A };
-  const proof = train.id + "-1.77-1.78-1";
-  const version = "1.0.0-beta.5";
-  const owner = { ...walk, id: 79, path: ".github/workflows/macos-release.yml", display_title: "Owner test " + A + " " + version + " " + proof };
-  const runsById = { 77: walk, 78: perf, 79: owner };
-  const gh = fakeGitHub({ trainRuns: [train], jobsByRun: { [train.id]: jobs(train), ...walksOf(walk) }, green: A, runsById });
+  const proof = train.id + "-1.77-1";
+  const version = "1.0.0-beta.8";
+  const owner = { ...walk, id: 79, path: ".github/workflows/macos-release.yml", display_title: "Daily candidate " + A + " " + version + " " + proof };
+  const runsById = { 77: walk, 79: owner };
+  const trainJobs = jobs(train);
+  const measurement = trainJobs.find(j => j.name === POLICY.legs.find(l => l.key === "perf").job);
+  const gh = fakeGitHub({ trainRuns: [train], jobsByRun: { [train.id]: trainJobs, ...walksOf(walk) }, green: A, runsById });
   const job = (run, name, step) => ({ ...run, ...HOSTED15, name, run_id: run.id, steps: [{ name: step, status: "completed", conclusion: "success" }] });
-  const measurement = job(perf, "perf", "Measure the cockpit (cold start, attached and detached open/close, idle CPU)");
-  const delivery = job(owner, "sign", "Deliver the owner test package to the private draft release (owner only)");
-  gh.runJobs = async run => run.id === 78 ? [measurement] : [delivery];
+  const delivery = job(owner, "sign", "Deliver the signed release candidate to a private draft (owner only)");
+  gh.runJobs = async run => run.id === 79 ? [delivery] : trainJobs;
   const owners = [{ run: owner, sha: A, proof, version }];
   const git = lineGit([A, G0]);
   const ready = () => candidate(gh, owners, { git, checkTree: () => [] });
-  assert.equal(await proofFor(gh, A, "77", "78", git), proof);
-  assert.deepEqual(await ready(), { sha: A, version, proof, owner: "79-1" });
+  assert.equal(await proofFor(gh, A, "77", git), proof);
+  assert.deepEqual(await ready(), { sha: A, version, proof, delivery: "79-1", notes: {} });
   assert.equal(await candidate(gh, owners, { git, checkTree: () => ["notes zh"] }), null);
   for (const [item, change] of [
-    [perf, { head_sha: B }], [perf, { run_attempt: 2 }], [walk, { display_title: "Test build walkthrough " + B }],
-    [measurement, { steps: [] }], [measurement, { labels: ["self-hosted", "macos-15"] }],
+    [train, { run_attempt: 2 }], [walk, { display_title: "Test build walkthrough " + B }],
+    [measurement, { conclusion: "failure" }], [measurement, { labels: ["self-hosted", "macos-15"] }],
     [delivery, { conclusion: "skipped" }], [owner, { conclusion: "failure" }],
   ]) {
     const original = { ...item };
@@ -1052,25 +1030,22 @@ test("daily candidate binds every run and the owner delivery to the same subject
     assert.equal(await ready(), null, JSON.stringify(change));
     Object.assign(item, original);
   }
-  assert.equal(await proofFor(gh, A, "77", ""), null);
-  assert.equal(await proofFor(gh, A, "", "78"), null);
+  assert.equal(await proofFor(gh, A, "", git), null);
 
-  // B3: the second day rediscovers the two jobs independently of the failed delivery.
+  // B3: the second day rediscovers the walkthrough independently of the failed delivery.
   const get = gh.get;
   gh.get = path => path.includes("test-build-walkthrough.yml/runs?") ? { workflow_runs: [walk] }
-    : path.includes("desktop.yml/runs?") ? { workflow_runs: [perf] } : get(path);
+    : get(path);
   owner.conclusion = "failure";
   assert.equal(await ready(), null);
   const retry = () => reusableChecks(gh, A, git);
-  assert.deepEqual(await retry(), { walk: 77, perf: 78 });
-  assert.equal(await proofFor(gh, A, "77", "78", git), proof);
+  assert.deepEqual(await retry(), { walk: 77 });
+  assert.equal(await proofFor(gh, A, "77", git), proof);
   measurement.conclusion = "failure";
   assert.deepEqual(await retry(), { walk: 77 });
   measurement.conclusion = "success";
   walk.run_attempt = 2;
   walk.conclusion = "cancelled";
-  assert.deepEqual(await retry(), { perf: 78 });
-  perf.head_sha = B;
   assert.deepEqual(await retry(), {});
 });
 
@@ -1231,10 +1206,10 @@ test("#2818: a walkthrough rerun after its jobs were read withholds the build", 
 test("the walkthrough run is titled after its subject, which build-check binds to the commit", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8");
   assert.match(text, /\nrun-name: "Test build walkthrough \$\{\{ inputs\.ref \|\| github\.sha \}\}"\n/);
-  assert.match(text, /\n  schedule:\n    - cron: "\d+ \d+ \* \* \*"\n  workflow_dispatch:\n/, "daily schedule plus the manual fallback");
+  assert.match(text, /\non:\n  workflow_dispatch:\n/, "one dispatch entry for daily and manual walks");
   assert.match(text, /SUBJECT_REF: \$\{\{ inputs\.ref \|\| github\.sha \}\}/, "the packaged object is the triggering commit");
   assert.match(text, /timeout-minutes: 45\n/);
-  assert.match(text, /event_name == 'schedule' && github\.ref == 'refs\/heads\/main'/);
+  assert.match(text, /github.repository == 'modelplan\/modelplan' && github.event_name == 'workflow_dispatch'/);
 });
 
 test("canary: a newer run or a rerun at the commit appearing at any read before the write withholds success, green and the build (macrevb/macrevc-1543-1)", async () => {

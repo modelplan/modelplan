@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { alarm, monitor, watchdog } from "../train/candidate-alarm.mjs";
-import { record } from "../train/daily-candidate.mjs";
+import { record, treeProblems, waitFor } from "../train/daily-candidate.mjs";
 import { parseWorkflowYaml, workflowProblems } from "../workflow-policy.mjs";
 
 const hour = 3600000;
@@ -19,19 +19,17 @@ const run = (id, workflow, time) => ({
 
 const workflow = name => parseWorkflowYaml(readFileSync(".github/workflows/" + name + ".yml", "utf8")).doc;
 
-test("B1: the original schedules and the candidate dispatch run each Mac check exactly once", () => {
-  const perf = workflow("desktop-perf-daily");
+test("B1: only the enabled candidate schedules a walkthrough", () => {
   const walk = workflow("test-build-walkthrough");
   const daily = workflow("daily-candidate");
-  assert.equal(perf.on.schedule[0].cron, "41 4 * * *");
-  assert.equal(walk.on.schedule[0].cron, "17 10 * * *");
+  assert.equal(walk.on.schedule, undefined);
+  assert.equal(daily.on.schedule[0].cron, "17 10 * * *");
   for (const switchValue of [undefined, "enabled"]) {
     const vars = { MAIN_TRAIN: "on", DAILY_CANDIDATE: switchValue };
     const github = { repository: "modelplan/modelplan", ref: "refs/heads/main", ref_protected: true,
       event_name: "schedule", run_attempt: 1, event: { schedule: "41 4 * * *" } };
     const starts = job => new Function("github", "vars", "return " + job.if.slice(3, -2))(github, vars);
     const dispatched = [];
-    if (starts(perf.jobs.dispatch)) dispatched.push("desktop");
     github.event.schedule = "17 10 * * *";
     if (starts(walk.jobs.resolve)) dispatched.push("test-build-walkthrough");
     if (starts(daily.jobs.plan)) {
@@ -39,7 +37,7 @@ test("B1: the original schedules and the candidate dispatch run each Mac check e
       assert.equal(result.status, 0, result.stderr);
       dispatched.push(...result.stderr.trim().split("\n"));
     }
-    assert.deepEqual(dispatched, ["desktop", "test-build-walkthrough"]);
+    assert.deepEqual(dispatched, switchValue ? ["test-build-walkthrough"] : []);
     github.event_name = "workflow_dispatch";
     assert.ok(starts(walk.jobs.resolve), "manual walks still run");
   }
@@ -48,23 +46,20 @@ test("B1: the original schedules and the candidate dispatch run each Mac check e
 function dispatchChecks(daily, inputs) {
   const stub = `gh() {
     case "$2" in
-      */desktop.yml/dispatches) echo desktop >&2; echo 78;;
       */test-build-walkthrough.yml/dispatches) echo test-build-walkthrough >&2; echo 77;;
       *) return 1;;
     esac
   }`;
   return spawnSync("bash", ["-c", stub + "\n" + daily.jobs.dispatch.steps[0].run], {
-    encoding: "utf8", env: { SHA: sha, WALK: "", PERF: "", GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_OUTPUT: "/dev/null", ...inputs },
+    encoding: "utf8", env: { SHA: sha, WALK: "", GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_OUTPUT: "/dev/null", ...inputs },
   });
 }
 
 test("B3: after failed delivery the second day dispatches only missing checks", () => {
   const daily = workflow("daily-candidate");
   for (const [inputs, expected] of [
-    [{}, "desktop\ntest-build-walkthrough"],
-    [{ WALK: "77", PERF: "78" }, ""],
-    [{ WALK: "77" }, "desktop"],
-    [{ PERF: "78" }, "test-build-walkthrough"],
+    [{}, "test-build-walkthrough"],
+    [{ WALK: "77" }, ""],
   ]) {
     const result = dispatchChecks(daily, inputs);
     assert.equal(result.status, 0, result.stderr);
@@ -76,7 +71,11 @@ test("B2: a daily dispatch behind an approval and a pending manual release prese
   const path = ".github/workflows/macos-release.yml";
   const text = readFileSync(path, "utf8");
   const { concurrency } = workflow("macos-release");
-  assert.deepEqual(concurrency, { group: "macos-release", queue: "max", "cancel-in-progress": false });
+  const group = new Function("inputs", "return " + concurrency.group.slice(3, -2));
+  assert.equal(group({ daily_proof: "" }), "macos-release");
+  assert.equal(group({ daily_proof: "1-1.2-1" }), "macos-release-daily");
+  assert.equal(concurrency.queue, "max");
+  assert.equal(concurrency["cancel-in-progress"], false);
   const queue = [];
   for (const run of ["awaiting approval", "manual", "daily"]) {
     if (concurrency.queue !== "max" && queue.length === 2) queue.pop();
@@ -84,6 +83,25 @@ test("B2: a daily dispatch behind an approval and a pending manual release prese
   }
   assert.deepEqual(queue, ["awaiting approval", "manual", "daily"]);
   assert.ok(workflowProblems(text.replace("  queue: max\n", ""), path).some(p => p.includes("pending manual")));
+  assert.ok(workflowProblems(text.replace(" && inputs.daily_proof == ''", ""), path).some(p => p.includes("private draft")));
+});
+
+test("daily delivery requests the updater on a beta release and stops before publication", () => {
+  const daily = workflow("daily-candidate");
+  const script = daily.jobs.delivery.steps[0].run;
+  const stub = 'gh() { echo "$@" >&2; echo 79; }';
+  const result = spawnSync("bash", ["-c", stub + "\n" + script], {
+    encoding: "utf8", env: { SHA: sha, WALK: "77", PROOF: "1-1.77-1", VERSION: daily.env.VERSION,
+      GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_OUTPUT: "/dev/null" },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.stderr, /owner_test/);
+  for (const input of ["updater]=true", "channel]=beta", "version]=1.0.0-beta.8", "daily_proof]=1-1.77-1"]) {
+    assert.ok(result.stderr.includes(input));
+  }
+  const release = workflow("macos-release");
+  assert.equal(release.on.workflow_dispatch.inputs.owner_test.default, false);
+  assert.match(release.jobs.feed.if, /inputs.daily_proof == ''/);
 });
 
 test("the independent monitor sees a missed start, escalates once, recovers and reopens the same issue", async () => {
@@ -186,6 +204,25 @@ test("the scheduled writers reject PR triggers, missing switches and changes to 
       text.replace("github.token", "secrets.KEY"),
       text.replace("actions: read", "actions: write"),
     ]) assert.ok(workflowProblems(changed, path).length);
-    if (id === "daily-candidate") assert.ok(workflowProblems(text.replace("owner_test]=true", "owner_test]=false"), path).length);
+    if (id === "daily-candidate") assert.ok(workflowProblems(text.replace("updater]=true", "owner_test]=true"), path).length);
   }
+});
+
+test("commit refusals list all missing evidence together", () => {
+  const missing = treeProblems(sha, "1.0.0-beta.7");
+  assert.deepEqual(missing, ["version 1.0.0-beta.8", "required routes", "CLI pin", "notes en", "notes zh", "Sparkle public key"]);
+});
+
+test("a red job is reported while the run is still in progress", async () => {
+  const reports = [];
+  const gh = {
+    get: async () => ({ status: "in_progress" }),
+    runJobs: async () => [{ id: 8, name: "synthetic", status: "completed", conclusion: "failure" }],
+  };
+  const pause = async () => {
+    assert.deepEqual(reports, ["::error::Run 77 job 8 synthetic failure"]);
+    gh.get = async () => ({ status: "completed", conclusion: "failure" });
+  };
+  assert.equal(await waitFor(gh, "77", 1000, message => reports.push(message), pause), false);
+  assert.equal(reports.length, 1);
 });
