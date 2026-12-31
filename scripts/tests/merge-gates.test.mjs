@@ -4796,12 +4796,14 @@ test("hosted GUI leg disabled in an older manifest: the gate counts no class as 
   assert.equal(R.ownerGuiList({ hostedGuiLeg: "disabled", packages: { a: { ownerGui: ["X"] } } }), null, "unknown ownerGui: the pair stays required");
   assert.deepEqual(R.ownerGuiList({ packages: { a: { ownerGui: ["X"] }, b: {} } }), ["X"], "switch absent: the old list");
   const real = JSON.parse(readFileSync(new URL("../../desktop/native/tools/ci/native-test-partition.json", import.meta.url), "utf8"));
-  assert.deepEqual(R.ownerGuiList(real), ["D41KeychainJourneyTests", "DockAccessibilityFrameTests"]);
+  assert.deepEqual(R.ownerGuiList(real), [], "#4336: every GUI class runs on a hosted Mac");
   const noOwner = [gjob("gui-scope"), gjob("native-hosted (macos-15) / native-hosted-gui (macos-15)"), gjob("native-owner-gui (${{ matrix.os }})", "skipped")];
   const runs = [...greenCi, guiRun("success", 50, "completed", { jobs: noOwner, guiRecord: ringRecord, guiAbsent: "none" })];
   assert.equal(evalGui({ runs, ownerGui: R.ownerGuiList({ ...real, hostedGuiLeg: "disabled" }) }).state, R.FAILURE, "a hosted leg that ran nothing covers no GUI class");
   assert.match(ringRecord, /DockAccessibilityFrameTests/, "this record names an owner class");
-  assert.equal(evalGui({ runs, ownerGui: R.ownerGuiList(real) }).state, R.FAILURE, "so a run without the owner leg, also a gui_pool=hosted-only one (#3053), does not cover it");
+  assert.equal(evalGui({ runs, ownerGui: R.ownerGuiList(real) }).state, R.SUCCESS, "it is a hosted class now, so the hosted leg covers it");
+  const again = { packages: { a: { ownerGui: ["DockAccessibilityFrameTests"] } } };
+  assert.equal(evalGui({ runs, ownerGui: R.ownerGuiList(again) }).state, R.FAILURE, "an owner class again: a run without the owner leg, also a gui_pool=hosted-only one (#3053), does not cover it");
 });
 
 test("D481: a ready PR whose paths map to GUI classes waits for an exact-head PR GUI run of them", () => {

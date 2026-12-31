@@ -60,6 +60,11 @@ reads, in a fresh `HOME` (`CFFIXED_USER_HOME` too):
 `synthetic.json` holds the invented values. No credential exists in the profile, so no reader can reach a provider,
 and the runner's Keychain is empty. Never put real readings here.
 
+The Codex account is the only verified one in `synthetic.json`, and only a verified account can give an unread reminder.
+Its model limit at 20 % is the unread reminder that `j-alert-open` waits for; its weekly 41 % is listed as read and stays
+the figure on the tile. `test_the_walked_homes_agree_with_the_reminder_limit` in `tests/test_walkthrough.py` asks the
+engine of the checkout for both, so a changed limit or changed data fails before landing.
+
 Before the walk the tool runs `modelplan sync`, because the app's normal entry does not fetch public data by
 itself (see `publication-fresh-profile` below). That is the only network use, and it is public data.
 
@@ -185,6 +190,8 @@ its evidence even on failure. The `notch-geometry` job is described below.
   to show the published name with that effort, and sends a scroll event across the Deck's detent threshold.
   It requires that model's localized Preview label and a changed Deck capture. The step names no model: the live
   publication decides which models have effort levels, and the Deck selects the running one by itself (#2495).
+  Last, `d-freshen` renews the observation times of the seeded Codex reading (nothing else in it), because the runner has
+  no `codex` command and the engine's own read, due five minutes after them, fails and ends its unread reminders (#4347).
 - A 30-day Codex history over four models and four project paths, imported before launch with
   `modelplan history --import --first-run --offline` (the first-run import path). The manifest checks that the CLI
   imported Codex turns.

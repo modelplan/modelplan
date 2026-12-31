@@ -17,3 +17,5 @@ export const localToolNames=(locale:'en'|'zh-CN'):readonly string[]=>providers
 export const keyToolNames=(locale:'en'|'zh-CN'):readonly string[]=>providers
   .filter(provider=>provider.consentScopes.some(scope=>scope.endsWith('.account_usage.api_key'))).map(provider=>locale==='en'?provider.en:provider.zh);
 export const consentScopesOf=(tool:string):readonly string[]=>providers.find(provider=>provider.id===tool)?.consentScopes??[];
+/** #4290: whether a tool is read with a key. */
+export const readWithKey=(tool:string):boolean=>consentScopesOf(tool).some(scope=>scope.endsWith('.account_usage.api_key'));

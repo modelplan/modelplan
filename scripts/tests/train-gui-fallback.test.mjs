@@ -71,12 +71,13 @@ test("#2507: full hosted capacity never sends a train to the owner pool", () => 
 });
 
 test("#2507: a required owner GUI leg never queues on Macs that the inventory shows to be gone", async (t) => {
-  const dir = fs.mkdtempSync(join(tmpdir(), "owner-gone-")), out = join(dir, "out");
+  const dir = fs.mkdtempSync(join(tmpdir(), "owner-gone-")), out = join(dir, "out"), partition = join(dir, "partition.json");
+  fs.writeFileSync(partition, JSON.stringify({ packages: { a: { ownerGui: ["OwnerOnlyTests"] } } }));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   t.mock.method(globalThis, "fetch", async () => ({ ok: true, json: async () => ({ workflow_runs: [], total_count: 0 }) }));
   const dispatch = async (inventory, over = {}) => {
     fs.writeFileSync(out, "");
-    await selectPool({ LABEL: GUI, OWNER_VALUE: "owner-mac", OWNER_GUI_ELIGIBLE: "true", OWNER_GUI_RUNNER_MODE: "self-hosted", GUI_CLASSES: "full", EVENT_NAME: "workflow_dispatch", GITHUB_REPOSITORY: "o/r", GITHUB_OUTPUT: out, RUNNER_INVENTORY: inventory && JSON.stringify(inventory), ...over });
+    await selectPool({ LABEL: GUI, OWNER_VALUE: "owner-mac", OWNER_GUI_ELIGIBLE: "true", OWNER_GUI_RUNNER_MODE: "self-hosted", GUI_CLASSES: "full", PARTITION_MANIFEST: partition, EVENT_NAME: "workflow_dispatch", GITHUB_REPOSITORY: "o/r", GITHUB_OUTPUT: out, RUNNER_INVENTORY: inventory && JSON.stringify(inventory), ...over });
     const text = fs.readFileSync(out, "utf8"), value = (key) => new RegExp(`^${key}=(.*)$`, "m").exec(text)?.[1];
     return [value("pool"), value("owner_gui"), value("owner_gone")];
   };
@@ -128,10 +129,41 @@ test("#3382: the nightly runs only hosted GUI classes and a public release still
   const mixed = owner.map((job) => job.name === POLICY.legs[0].job ? native : job);
   const release = await verify({ gh: github({ trains: [r], jobs: { [r.id]: mixed }, green: A }), git: line(A, G), sha: A });
   assert.equal(release.train.state, "pass");
-  assert.equal(release.ok, false);
-  const { ownerGui } = JSON.parse(read("desktop/native/tools/ci/native-test-partition.json")).packages["app-integration"];
-  assert.equal(release.owed.length, ownerGui.length);
-  for (const name of ownerGui) assert.ok(release.owed.some((item) => item.includes(name)), name);
+  assert.deepEqual([release.ok, release.owed], [true, []], "#4336: a proven hosted GUI leg that left nothing out owes nothing");
+  assert.ok(!describe(release.train).includes("owed"));
+});
+
+test("#4336: a commit owes the GUI classes that its own partition kept off the hosted leg, whatever main's policy says now", async () => {
+  const r = trainRun(A);
+  const native = jobsOf(r, "hosted", { proven: true }).find((job) => job.name === POLICY.legs[0].hostedFallback.job);
+  const mixed = jobsOf(r, "owner").map((job) => job.name === POLICY.legs[0].job ? native : job);
+  const at = (ownerGui, jobs = mixed) => verify({ gh: github({ trains: [r], jobs: { [r.id]: jobs }, green: A }), git: { ...line(A, G), ownerGui }, sha: A });
+  const older = await at(() => ["DockAccessibilityFrameTests (signature)"]);
+  assert.deepEqual([older.ok, older.owed], [false, ["native: DockAccessibilityFrameTests (signature)"]], "a train from before the move is no proof of the class");
+  assert.match(describe(older.train), /owed before a public release: native$/);
+  for (const unread of [() => null, undefined]) {
+    const result = await at(unread);
+    assert.equal(result.ok, false);
+    assert.match(result.owed.join("\n"), /partition cannot be read/);
+  }
+  assert.equal((await at(() => ["DockAccessibilityFrameTests (signature)"], jobsOf(r, "owner"))).ok, true, "the owner's Mac runs the whole share");
+});
+
+test("#4336: the partition of a commit is read from that commit", () => {
+  const dir = fs.mkdtempSync(join(tmpdir(), "owner-gui-"));
+  try {
+    const git = (...a) => { const s = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a], { cwd: dir, encoding: "utf8" }); assert.equal(s.status, 0, s.stderr); return s.stdout.trim(); };
+    const file = join(dir, "desktop/native/tools/ci/native-test-partition.json");
+    fs.mkdirSync(join(file, ".."), { recursive: true });
+    git("init", "-q");
+    const commit = (text) => { fs.writeFileSync(file, text); git("add", "."); git("commit", "-qm", "x"); return git("rev-parse", "HEAD"); };
+    const manifest = (pkg, more = {}) => JSON.stringify({ ...more, packages: { "app-integration": pkg } });
+    const old = commit(manifest({ ownerGui: ["KeyTests"], ownerGuiReasons: { KeyTests: "second display" } }));
+    const unlisted = commit(manifest({})), broken = commit("{"), off = commit(manifest({ ownerGui: [] }, { hostedGuiLeg: "disabled" })), now = commit(manifest({ ownerGui: [] }));
+    const read = gitTools(dir).ownerGui;
+    assert.deepEqual([read(old), read(now)], [["KeyTests (second display)"], []]);
+    assert.deepEqual([unlisted, broken, off, "f".repeat(40)].map(read), [null, null, null, null], "never read as an empty list");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 // --- proof -------------------------------------------------------------------------------------------------------------
@@ -270,7 +302,7 @@ function github({ trains, jobs, green = G, issues = [], candidates = [], head = 
     patch: async (path, body) => { writes.push([path, body]); },
   };
 }
-const line = (...shas) => ({ firstParent: () => shas, isAncestor: () => true, tree: () => "t", guiClasses: () => ["SomeGuiTests"] });
+const line = (...shas) => ({ firstParent: () => shas, isAncestor: () => true, tree: () => "t", guiClasses: () => ["SomeGuiTests"], ownerGui: () => [] });
 
 test("#2507: the publisher posts a separate train-deferred result, neutral train-ok, and leaves green alone", async () => {
   const r = trainRun(A);
@@ -278,7 +310,7 @@ test("#2507: the publisher posts a separate train-deferred result, neutral train
   const out = await publish({ gh, app: null, git: line(A, G), now: NOW });
   assert.equal(out.next, null);
   assert.deepEqual(gh.writes.map(([path, c]) => [path, c.name, c.conclusion]), [["/check-runs", "train-deferred", "success"], ["/check-runs", "train-ok", "neutral"]]);
-  for (const [, check] of gh.writes) for (const text of ["D41KeychainJourneyTests", "DockAccessibilityFrameTests", "holds no record that they ran", "performance budgets", "SomeGuiTests"]) assert.ok(check.output.summary.includes(text), text);
+  for (const [, check] of gh.writes) for (const text of ["holds no record that they ran", "performance budgets", "SomeGuiTests"]) assert.ok(check.output.summary.includes(text), text);
   assert.equal(deferredEvidence({ sha: A, train: judge(r, jobsOf(r, "owner")) }, line(A)), "");
 });
 
@@ -326,11 +358,13 @@ test("#3053: a full hosted pass moves green; a missing or failed class, an exit 
 test("#3053: the pass names what was not run, and only that", async () => {
   const r = trainRun(A), v = judge(r, jobsOf(r, "hosted", { proven: true }));
   assert.deepEqual([v.state, v.deferred, v.unproven, v.failed], ["pass", ["native", "perf"], [], []]);
-  assert.ok(describe({ state: v.state, train: v }).endsWith("; owed before a public release: native, perf"));
+  assert.ok(describe({ state: v.state, train: v }).endsWith("; owed before a public release: native, perf"), "a partition that nobody read is not an empty one");
+  v.ownerGui = [];
+  assert.ok(describe({ state: v.state, train: v }).endsWith("; owed before a public release: perf"));
   assert.ok(describe({ state: v.state, train: v }).length <= 139);
   const text = deferredEvidence({ sha: A, train: v }, line(A));
-  for (const name of ["NOT RUN", "D41KeychainJourneyTests", "DockAccessibilityFrameTests", "performance budgets"]) assert.ok(text.includes(name), name);
-  for (const name of ["SomeGuiTests", "every other"]) assert.ok(!text.includes(name), name);
+  for (const name of ["NOT RUN", "performance budgets"]) assert.ok(text.includes(name), name);
+  for (const name of ["SomeGuiTests", "every other", "- native: "]) assert.ok(!text.includes(name), name);
 });
 
 test("#3053, #3250: the measurement never passes or fails a train, on either pool", () => {
@@ -381,9 +415,9 @@ test("#3053, #3440: owed owner evidence stops a public app release, not a privat
     const result = await verify({ gh: github({ trains: [r], jobs: { [r.id]: jobsOf(r, over.mode ?? "hosted", over) }, green: A }), git: line(A, G), sha: A, allowOwed });
     return [result.ok, result.owed.length];
   };
-  assert.deepEqual(await check({ proven: true }), [false, 3]);
-  assert.deepEqual(await check({ proven: true }, true), [true, 3], "it names the two owner classes and the budgets");
-  assert.deepEqual(await check({}, true), [false, 4], "a hosted leg without proof permits nothing");
+  assert.deepEqual(await check({ proven: true }), [false, 1]);
+  assert.deepEqual(await check({ proven: true }, true), [true, 1], "it names the budgets");
+  assert.deepEqual(await check({}, true), [false, 2], "a hosted leg without proof permits nothing");
   assert.deepEqual(await check({ mode: "owner" }), [true, 0]);
   const flag = (file) => read(".github/workflows/" + file).split("\n").filter((l) => /train\.mjs verify/.test(l)).map((l) => l.includes("--allow-owed"));
   assert.deepEqual([flag("release.yml"), flag("desktop.yml")], [[true], [true]], "macos-release.yml: workflow-policy.test.mjs");
@@ -398,6 +432,45 @@ test("#3394: reservation accepts a proven historical candidate despite a failed 
   assert.deepEqual([release.ok, release.owed], [true, []]);
   assert.deepEqual(await reserveCandidate({ gh, sha: A }), { run: null, why: "candidate already has full proof" });
   assert.deepEqual(gh.writes, []);
+});
+
+test("#4336: a candidate proven by the hosted GUI leg and the own measurement is not reserved again, at main's head or behind it", async () => {
+  const r = trainRun(A, { event: "workflow_dispatch", ...ago(2 * WINDOW_MS) });
+  // The release train: the GUI leg on a hosted Mac, the measurement on the project's own Mac.
+  const release = ({ perf = {}, proven = true } = {}) => {
+    const native = jobsOf(r, "hosted", { proven }).find((job) => job.name === POLICY.legs[0].hostedFallback.job);
+    return jobsOf(r, "owner", { perf }).map((job) => job.name === POLICY.legs[0].job ? native : job);
+  };
+  const reserve = async (head, jobs, ownerGui) => {
+    const gh = github({ trains: [r], jobs: { [r.id]: jobs }, head, green: head }), git = { ...line(head, A, G), ownerGui };
+    const plan = await reserveCandidate({ gh, git, sha: A, now: NOW });
+    assert.equal(plan.why === "candidate already has full proof", (await verify({ gh, git, sha: A })).ok, "the reservation and verify agree");
+    return [plan, gh.writes];
+  };
+  const dispatch = [["/actions/workflows/train.yml/dispatches", { ref: "main", inputs: { expected_sha: A, owner_gui: "true" } }]];
+  for (const head of [A, B]) {
+    const asked = [];
+    assert.deepEqual(await reserve(head, release(), (sha) => { asked.push(sha); return []; }), [{ run: null, why: "candidate already has full proof" }, []]);
+    assert.deepEqual(new Set(asked), new Set([A]), "the candidate's own partition decides, not main's");
+    assert.deepEqual(await reserve(head, jobsOf(r, "owner"), undefined), [{ run: null, why: "candidate already has full proof" }, []], "an owner run needs no partition");
+    const unproven = {
+      "no measurement": [jobsOf(r, "hosted", { proven: true }), () => []],
+      "a failed measurement": [release({ perf: { conclusion: "failure" } }), () => []],
+      "a skipped measurement": [release({ perf: { conclusion: "skipped" } }), () => []],
+      "a GUI leg without proof": [release({ proven: false }), () => []],
+      "a class left to the owner": [release(), () => ["KeyTests (second display)"]],
+      "an unreadable partition": [release(), () => null],
+      "no partition reader": [release(), undefined],
+    };
+    for (const [name, [jobs, ownerGui]] of Object.entries(unproven)) {
+      const [plan, writes] = await reserve(head, jobs, ownerGui);
+      if (head === A) assert.deepEqual([plan.dispatch, writes], [true, dispatch], name);
+      else { assert.match(plan.why, /requires the current main head/, name); assert.deepEqual(writes, [], name); }
+    }
+  }
+  // An older candidate's partition is readable only in a checkout with history.
+  const { steps } = parseWorkflowYaml(read(".github/workflows/train-ok.yml")).doc.jobs.requeue;
+  assert.equal(steps.find((s) => s.uses?.startsWith("actions/checkout@")).with["fetch-depth"], 0);
 });
 
 test("#3053: owner evidence is owed per release candidate, never per train", async () => {
@@ -1106,7 +1179,7 @@ test("#3250: a failed measurement opens one issue, updates it for a newer failur
   assert.deepEqual(await tell([], { perf: {} }), [], "a pass tells nothing");
 });
 
-test("#3250: an owner failure of an owner_gui train gets the usual rerun, which goes to the owner Mac again", async () => {
+test("#3250: a GUI test that failed on the owner Mac in a train from before #4336 gets the usual rerun", async () => {
   const r = trainRun(A, { conclusion: "failure" }), jobs = jobsOf(r, "owner", { native: FAILED_TEST });
   const gh = github({ trains: [r], jobs: { [r.id]: jobs } }), { all } = gh;
   gh.all = async (path, ...rest) => (path.startsWith("/issues?") ? [] : all(path, ...rest));
@@ -1123,42 +1196,79 @@ function evaluate(expression, { MAC_POOL_INVENTORY, pool, result, attempt, owner
   return new Function("needs", "vars", "github", "inputs", "cancelled", "return " + js)(needs, { MAC_POOL_INVENTORY }, { run_attempt: "2" }, { owner_gui }, () => false);
 }
 
-test("#3250: only owner_gui takes the owner GUI Mac; no train waits for an inventory", () => {
+test("#3250, #4336: every train runs the hosted GUI leg; owner_gui adds only the measurement on the owner GUI Mac", () => {
   const { jobs } = parseWorkflowYaml(read(".github/workflows/train.yml")).doc;
   assert.equal(jobs["gui-inventory"], undefined);
   assert.equal(jobs["gui-pool"], undefined);
   assert.deepEqual(jobs.native.needs, ["plan", "hosted-u11-native"]);
-  assert.equal(jobs["native-owner"].needs, "plan");
+  assert.equal(jobs["native-owner"], undefined);
+  assert.deepEqual(Object.keys(jobs).filter((name) => JSON.stringify([jobs[name].if, jobs[name].with, jobs[name].steps]).includes("inputs.owner_gui")), ["plan", "perf"]);
+  assert.deepEqual(Object.keys(jobs).filter((name) => ["native", "native-owner-gui"].includes(jobs[name].with?.task)), [], "no GUI test leg asks for the owner GUI Mac");
   assert.equal(jobs.perf.needs, "plan");
-  for (const name of ["native", "native-owner", "perf"]) {
+  for (const name of ["native", "perf"]) {
     assert.ok(jobs["start-train-ok"].needs.includes(name));
     assert.ok(jobs[name].if.startsWith("${{ !cancelled() && needs.plan.result == 'success'"), name);
     assert.doesNotMatch(JSON.stringify([jobs[name].if, jobs[name].with]), /gui-pool|gui-inventory|MAC_POOL_INVENTORY/, name);
   }
   const marker = jobs.plan.steps.find((s) => s.name === POLICY.legs.find((l) => l.key === "perf").ordinaryPlanStep);
   const route = (state) => {
-    const calls = [jobs.native, jobs["native-owner"]].filter((job) => evaluate(job.if, state));
-    assert.equal(calls.length, 1);
-    const [native] = calls;
+    const { native } = jobs;
+    assert.equal(evaluate(native.if, state), true);
     assert.equal(native.name, "train-native");
     assert.equal(native.uses, jobs.perf.uses);
     assert.equal(native.with.gui_classes, "full");
     return { task: native.with.task, os: native.with.os, perf: !!evaluate(jobs.perf.if, state), ordinary: !!evaluate(marker.if, state) };
   };
   const hosted = { task: "native-hosted-gui", os: "macos-15", perf: false, ordinary: true };
-  const owner = { task: "native", os: "macos-latest", perf: true, ordinary: false };
+  const release = { ...hosted, perf: true, ordinary: false };
   // Every former answer: owner, hosted, empty and failed, with the switch off and on, in a first attempt and a rerun.
   for (const MAC_POOL_INVENTORY of [undefined, "", "off", "on"]) for (const [pool, result] of [["owner", "success"], ["hosted", "success"], ["", "success"], ["", "failure"], ["", "skipped"]])
     for (const attempt of ["1", "2"]) {
       for (const u11 of ["success", "failure", "cancelled", "skipped"]) {
         const state = { MAC_POOL_INVENTORY, pool, result, attempt, u11 };
         assert.deepEqual(route({ ...state, owner_gui: false }), hosted, JSON.stringify(state));
-        assert.deepEqual(route({ ...state, owner_gui: true }), owner, JSON.stringify(state));
+        assert.deepEqual(route({ ...state, owner_gui: true }), release, JSON.stringify(state));
       }
     }
   const r = trainRun(A);
-  assert.equal(judge(r, jobsOf(r, "owner")).state, "pass", "the owner jobs of an owner_gui train are full proof");
+  assert.equal(judge(r, jobsOf(r, "owner")).state, "pass", "a train from before #4336 that ran both legs on the owner Mac is still full proof");
   assert.equal(judge(r, jobsOf(r, "hosted", { proven: true })).state, "pass", "a proven hosted train passes and keeps the owner evidence owed");
+});
+
+test("#4336: a release train needs the proven hosted GUI leg and a pass of the owner's measurement", async () => {
+  const [native, perf] = ["native", "perf"].map((key) => POLICY.legs.find((l) => l.key === key));
+  const plan = { steps: [{ name: perf.ordinaryPlanStep, conclusion: "skipped" }] };
+  const check = async (change = (jobs) => jobs, over = {}) => {
+    const r = trainRun(A, { event: "workflow_dispatch" });
+    const gui = jobsOf(r, "hosted", { proven: true, ...over }).find((j) => j.name === native.hostedFallback.job);
+    const jobs = change(jobsOf(r, "owner", { plan, ...over }).map((j) => (j.name === native.job ? gui : j)));
+    return verify({ gh: github({ trains: [r], jobs: { [r.id]: jobs }, green: A }), git: line(A, G), sha: A });
+  };
+  const without = (name) => (jobs) => jobs.filter((j) => j.name !== name);
+  const passed = await check();
+  assert.deepEqual([passed.ok, passed.owed, passed.train.state], [true, [], "pass"]);
+  assert.deepEqual(passed.train.train.legs.filter((l) => ["native", "perf"].includes(l.key)).map((l) => [l.key, l.conclusion, l.runner.split(" [")[0]]),
+    [["native", "success", HOSTED.runner_name], ["perf", "success", OWNER.runner_name]]);
+  const missing = (key) => [["fail"], [[key, "missing"]]], refusals = {
+    "measurement missing": [await check(without(perf.job)), ...missing("perf")],
+    "measurement skipped": [await check(undefined, { perf: { conclusion: "skipped", runner_name: "" } }), ...missing("perf")],
+    "measurement on a hosted Mac": [await check(undefined, { perf: HOSTED }), ["fail"], [["perf", "infrastructure"]]],
+    "GUI leg missing": [await check(without(native.hostedFallback.job)), ...missing("native")],
+    "GUI leg skipped": [await check(undefined, { native: { conclusion: "skipped", runner_name: "" } }), ...missing("native")],
+    "GUI leg failed": [await check(undefined, { native: FAILED_TEST }), ["fail"], [["native", "product"]]],
+    "GUI leg cancelled": [await check(undefined, { native: { conclusion: "cancelled" } }), ["fail"], [["native", "infrastructure"]]],
+    "GUI leg without its proof step": [await check(undefined, { proven: false }), ["deferred"], []],
+  };
+  for (const [name, [result, [state], failed]] of Object.entries(refusals)) {
+    assert.equal(result.ok, false, name);
+    assert.deepEqual([result.train.state, result.train.train.failed.map((f) => [f.key, f.cls])], [state, failed], name);
+  }
+  // The measurement is a report: a failure keeps the train green, but the release stays refused.
+  for (const over of [FAILED_TEST, { conclusion: "timed_out" }, { conclusion: "cancelled" }]) {
+    const result = await check(undefined, { perf: over });
+    assert.deepEqual([result.ok, result.train.state], [false, "pass"], over.conclusion);
+    assert.match(result.owed.join("\n"), /^perf: the authoritative WP-17 performance budgets[^\n]*$/, over.conclusion);
+  }
 });
 
 test("#3757: only the ordinary plan excuses the absent report and the release still needs owner proof", async () => {

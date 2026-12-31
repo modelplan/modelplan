@@ -32,8 +32,9 @@ import ModelPlanSettings
         lookup(legacyBundleIdentifier)
     }
 
-    /// Shows the notice once per launch when an old app is running. Never blocks launch on failure.
-    public static func presentIfNeeded(language: SettingsLanguage? = nil, running: [String?]? = nil) {
+    /// Shows the notice once per launch when an old app is running. Never blocks launch on failure, nor the
+    /// app's work while it is open (#4053).
+    public static func presentIfNeeded(language: SettingsLanguage? = nil, running: [String?]? = nil) async {
         guard let first = (running ?? runningLegacyNames()).first else { return }
         let language = language ?? SettingsLanguage.resolve(preferredLanguages: Locale.preferredLanguages)
         let text = message(legacyName: first, language: language)
@@ -43,7 +44,6 @@ import ModelPlanSettings
         alert.informativeText = text.body
         alert.alertStyle = .informational
         alert.addButton(withTitle: language == .chinese ? "好" : "OK")
-        NSApplication.shared.activate()
-        AppDialog.run(alert)
+        _ = await AppDialog.response(to: alert, for: nil)
     }
 }
