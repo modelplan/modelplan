@@ -22,6 +22,7 @@ const chain = { codex: { five: after(60), week: after(120) } };
 const billed = (reset = after(13 * 1440)) => [sub('codex', { windows: [win('five', { left: 0, full: true, reset }), win('week')] }),
   sub('claude')];
 const LONG = 'Codex Research and Development Team Account for the Northern Region';
+const LONG_ZH = '北方区域研发与发展团队共享账户以及备用订阅的很长名称';
 const longName = () => [sub('codex', { name: LONG })];
 /** A scene whose first subscription has a limit of one model beside its plan's windows, as the engine sends it: used up
  *  until Friday 15:30, or with `left` of it until `reset`. */
@@ -40,7 +41,7 @@ const six = () => ['codex', 'claude', 'cursor', 'gemini', 'kimi', 'antigravity']
 const openPeak = startsAt => scene(usual(), { scope: 'claude', peaks: [{ rowId: 'claude', status: 'published', startsAt, endsAt: null }] });
 const LOCALES = [
   { locale: 'en', preview: 'Preview', quota: 'Quota', all: 'All', thu: 'Thu 12:40', fri: 'Fri 10:40', sat: 'Sat 10:40',
-    row: { used: 'Used', likely: 'Likely out' },
+    row: { used: 'Used', likely: 'Likely out', wait: 'Wait for the reset' },
     back: { one: 'Week resets', all: 'Codex week resets', billed: '5-hour resets within quota (pay-as-you-go now)' },
     used: { one: 'Used up, resets Fri 15:30', oneFull: 'Weekly used up, resets Fri 15:30', all: 'Codex used up until Fri 15:30',
       allFull: 'Codex weekly used up, resets Fri 15:30' },
@@ -62,7 +63,7 @@ const LOCALES = [
     peak: { one: 'Peak hours 10:00–18:00', tentative: 'Peak hours 10:00–18:00 (tentative)', all: 'Claude Code peak hours 10:00–18:00' },
     reset: /^Resets in /, returns: /Resets in /, restore: 'resets', hover: 'Week · Available', atRest: /^In / },
   { locale: 'zh-CN', preview: '预演', quota: '额度', all: '全部', thu: '周四 12:40', fri: '周五 10:40', sat: '周六 10:40',
-    row: { used: '用完', likely: '预计已用完' },
+    row: { used: '用完', likely: '预计已用完', wait: '等它恢复' },
     back: { one: '周额度恢复', all: 'Codex 周额度恢复', billed: '5 小时额度恢复（现在按量付费）' },
     used: { one: '已用完，周五 15:30 恢复', oneFull: '每周额度已用完，周五 15:30 恢复', all: 'Codex 已用完，周五 15:30 恢复',
       allFull: 'Codex 每周额度已用完，周五 15:30 恢复' },
@@ -227,11 +228,16 @@ for (const words of LOCALES) {
   test(`a row is as certain as the line: used up, or only likely (${locale})`, async ({ page }) => {
     const readings = page.locator('.te-top [data-role=reading-number]');
     const saying = word => readings.evaluateAll((nodes, text) => nodes.filter(node => node.textContent === text).length, word);
-    for (const options of [{}, { scope: 'codex' }, { showUsed: true }]) {
+    // One subscription's page has two row layouts, without and with the usage rows.
+    for (const options of [{}, { scope: 'codex' }, { scope: 'codex', history: true }, { showUsed: true }]) {
       await open(page, scene(usual(), { forecasts, ...options }), locale);
       await choose(page, 48);
       await expect.poll(() => saying(words.row.likely)).toBe(1);
       expect(await saying(words.row.used)).toBe(0);
+      if (options.history) await expect(page.locator('.te-home-single')).toHaveCount(1);
+      // The subscription's own page has a note beside the reading: nothing is waited for on a forecast alone.
+      const waiting = page.locator('.te-top').getByText(words.row.wait, { exact: true });
+      if (options.scope) await expect(waiting).toHaveCount(0);
       const cell = readings.filter({ hasText: words.row.likely });
       expect(await cell.evaluate(node => { const box = node.closest('.te-reading-clip');
         return box.scrollWidth <= box.clientWidth; })).toBe(true);
@@ -240,6 +246,7 @@ for (const words of LOCALES) {
       await choose(page, 26);
       await expect.poll(() => saying(options.showUsed ? '100%' : words.row.used)).toBeGreaterThan(0);
       expect(await saying(words.row.likely)).toBe(0);
+      if (options.scope) await expect(waiting).toHaveCount(1);
     }
     // A limit of one model has a row beside the plan's, and its own certainty.
     await open(page, withModel(single({ forecasts: modelForecast }), 'Fable', modelLeft()), locale);
@@ -270,11 +277,11 @@ for (const words of LOCALES) {
   });
 
   test(`a cut name leaves no gap before its "›" (${locale})`, async ({ page }) => {
-    // One name of many words and one without a space: the "…" falls inside a word of each at some width.
-    for (const name of [LONG, 'CodexResearchAndDevelopmentTeamAccountForTheNorthernRegion']) {
+    // A name of many words, one without a space and a Chinese one: the "…" falls inside a word of each at some width.
+    for (const name of [LONG, 'CodexResearchAndDevelopmentTeamAccountForTheNorthernRegion', LONG_ZH]) {
       await open(page, scene([sub('codex', { name }), sub('claude')], { forecasts }), locale);
       await choose(page, 48);
-      await expect.poll(() => drawnName(page)).toMatch(/^Codex.*…$/);
+      await expect.poll(() => drawnName(page)).toMatch(name === LONG_ZH ? /^北方.*…$/ : /^Codex.*…$/);
       // The "…" itself keeps a point of side bearing, and a box of a part of a pixel adds one.
       await expect.poll(() => nameGap(page)).toBeLessThanOrEqual(3);
     }

@@ -146,7 +146,8 @@ export function quotaPace(c: TE, window: QuotaWindow, row: QuotaRow, now: number
   const duration = (window.wire.durationSeconds ?? 0) * 1000;
   if (remaining === null || !(until > 0 && until <= duration)) return '';
   const words = teQuotaWords[c.appearance.locale];
-  if (remaining === 0) return words.waitForReset;
+  // #4311: only a window read as empty is waited for; one that is only forecast to be empty says so in its number.
+  if (remaining === 0) return readEmpty(window) ? words.waitForReset : '';
   // A trusted early run-out replaces the comparison with the one number the conclusion line also states.
   if (window.runOut && !c.tapeOffset) {
     const locale = c.appearance.locale;
