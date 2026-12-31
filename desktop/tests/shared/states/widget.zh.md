@@ -557,7 +557,6 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24)
 - 引擎场景：wallet_only
-- 代码与设计不同处：#3779 (#3816): The wallet row lacks the wallet balance and no-reset wording. [differs: native]
 
 ## 47. card-monthly-only
 

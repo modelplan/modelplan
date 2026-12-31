@@ -46,9 +46,7 @@ async function teaches(d, form) {
 /* ---------- the states ---------- */
 
 const CHANGE = '#4222';
-const WORD = '#4243';
 const both = change => ({ en: change, 'zh-CN': change });
-const zh = change => ({ 'zh-CN': change });
 /** One thing a state must do. `differs` names the languages where the app does not do it yet, and who will change that. */
 const check = (name, run, differs = {}) => ({ name, run, differs });
 
@@ -62,7 +60,7 @@ const without = id => [
   check('the words', async d => {
     await open(d, id === 'models-empty' ? emptyRange() : unscored());
     await d.says(words(id, d.locale)[0]);
-  }, zh(WORD)),
+  }),
 ];
 
 const STATES = {

@@ -254,7 +254,9 @@ import ModelPlanWire
             let walletCard = try card(wallet)
             let balance = try XCTUnwrap(wallet.surface.rows.first?.card?.balance.en)
             XCTAssertTrue(text(walletCard).contains(balance))
-            check("card-prepaid", language, try contains(text(walletCard), "card-prepaid", language))
+            // The table's amount is an example. The engine's scene has another one, painted as the engine wrote it.
+            check("card-prepaid", language,
+                  try contains(text(walletCard), "card-prepaid", language, instead: ("¥12.50", balance)))
         }
     }
 
@@ -378,7 +380,7 @@ import ModelPlanWire
                 XCTAssertFalse(sample.isEmpty, message)
                 XCTAssertNotEqual(clock, TEWidgetTime.lastRead(attempt, now: now, chinese: !english), message)
                 XCTAssertEqual(kept.teLastOK, expected, message)
-                check(id, language, try contains(text(kept), id, language, clock: (sample, expected)), card: view)
+                check(id, language, try contains(text(kept), id, language, instead: (sample, expected)), card: view)
 
                 XCTAssertTrue(kept.teDimmed, message)
                 XCTAssertEqual(kept.teLegend?.quota, english ? "quota left 34%" : "额度剩 34%", message)
@@ -529,11 +531,11 @@ import ModelPlanWire
 
     /// Every part is in one line or field of the text, by one of its alternatives.
     private func contains(_ haystack: String, _ id: String, _ language: SettingsLanguage,
-                          clock: (sample: String, shifted: String)? = nil) throws -> Bool {
+                          instead: (sample: String, shown: String)? = nil) throws -> Bool {
         let pieces = haystack.components(separatedBy: "\n").map { plain($0) }
         return try parts(id, language).allSatisfy { alternatives in
             alternatives.contains { word in
-                let expected = clock.map { word.replacingOccurrences(of: $0.sample, with: $0.shifted) } ?? word
+                let expected = instead.map { word.replacingOccurrences(of: $0.sample, with: $0.shown) } ?? word
                 return pieces.contains { $0.contains(plain(expected)) }
             }
         }
