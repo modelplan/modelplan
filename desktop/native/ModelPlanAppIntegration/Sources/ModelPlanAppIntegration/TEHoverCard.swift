@@ -199,6 +199,9 @@ extension StaticDockPreviewHost {
             }
             if lasts {
                 conclusion = english ? "\(openingName(window)) lasts to its reset" : "\(quotaName(window))够用到下次重置"
+            } else if let window, !quotaName(window).isEmpty {
+                let name = window.period == .other ? window.label : openingName(window)
+                conclusion = english ? "\(name) quota available" : "\(name)可用"
             } else {
                 conclusion = english ? "Quota available" : "现在有额度可用"
             }

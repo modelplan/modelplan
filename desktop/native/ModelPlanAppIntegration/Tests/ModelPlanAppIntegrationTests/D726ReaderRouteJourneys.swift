@@ -571,9 +571,12 @@ private actor JourneyCredentialAgent: CredentialAgent {
             // A current reading says that quota is available or lasts, or, when it is used faster than its window
             // passes, when it runs out.
             let pattern = NSRegularExpression.escapedPattern(for: leastName)
+            let otherLabel = shown.card.rows.first { $0.id == shown.card.teMainRowID }?.label ?? ""
+            let available = otherLabel.isEmpty ? "Quota available"
+                : "(5-hour|Weekly|Daily|Monthly|\(NSRegularExpression.escapedPattern(for: otherLabel))) quota available"
             let current = perModelOnly
                 ? "^(\(pattern) (lasts to its reset|\(leastLeft)% left)|! \(pattern) out ~.+ early)$"
-                : "^(Quota available|(5-hour|Weekly|Daily|Monthly|Extra) lasts to its reset"
+                : "^(\(available)|(5-hour|Weekly|Daily|Monthly|Extra) lasts to its reset"
                     + "|! (5-hour|Weekly|Daily|Monthly|Extra) out ~.+ early|Est\\. out in .+)$"
             XCTAssertNotNil(conclusion.range(of: current, options: .regularExpression),
                             name + " must read as a current reading: " + conclusion)

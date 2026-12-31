@@ -541,7 +541,7 @@ actor WP15Engine: EngineClient {
             XCTAssertEqual(content.teMainRowID, main)
             XCTAssertEqual(content.teLegend?.quota, "quota left \(percentage)%")
             XCTAssertEqual(content.teLegend?.time, "time left \(timeLeft)%")
-            XCTAssertEqual(content.rows.first?.value, "Quota available")
+            XCTAssertEqual(content.rows.first?.value, main == five ? "5-hour quota available" : "Weekly quota available")
             XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value,
                            TEWidgetCardWords.reset(deadline, now: instant, chinese: false))
             let window = try XCTUnwrap(content.rows.first { $0.id == main })
@@ -713,7 +713,7 @@ actor WP15Engine: EngineClient {
             let (app, _) = try await launch([.tight], language: language, sessionForecastKnown: false)
             let en = language == .english
             let content = try card(app, .tight)
-            XCTAssertEqual(content.rows.first?.value, en ? "Quota available" : "现在有额度可用", "no forecast is no claim")
+            XCTAssertEqual(content.rows.first?.value, en ? "5-hour quota available" : "5时额可用", "no forecast is no claim")
             XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value,
                            TEWidgetCardWords.reset(base.addingTimeInterval(7200), now: base, chinese: !en))
             XCTAssertEqual(content.teLegend?.time, en ? "time left 40%" : "本周期时间剩 40%")
@@ -783,7 +783,7 @@ actor WP15Engine: EngineClient {
                 let content = try card(app, member)
                 let lasts = windows.count == 2
                 XCTAssertEqual(content.rows.first?.value, lasts ? (en ? "5-hour lasts to its reset" : "5时额够用到下次重置")
-                               : (en ? "Quota available" : "现在有额度可用"))
+                               : (en ? "5-hour quota available" : "5时额可用"))
                 XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value,
                                TEWidgetCardWords.reset(base.addingTimeInterval(7200), now: base, chinese: !en))
                 XCTAssertEqual(content.teLegend?.quota, en ? "quota left 9%" : "额度剩 9%")
@@ -821,6 +821,29 @@ actor WP15Engine: EngineClient {
         await coordinator.reload(); host.setPresentationAllowed(true); host.refreshDockContent()
         host.setTETapePreview(preview)
         return try XCTUnwrap(host.cardContent(for: row.input.id, at: wall))
+    }
+
+    func testTECardNamesTheWindowWithoutAForecast() async throws {
+        let cases: [(DockQuotaPeriod, String, String, String)] = [
+            (.week, "", "Weekly quota available", "周额度可用"),
+            (.fiveHour, "", "5-hour quota available", "5时额可用"),
+            (.day, "", "Daily quota available", "日额度可用"),
+            (.month, "", "Monthly quota available", "月额度可用"),
+            (.other, "MCP", "MCP quota available", "MCP可用"),
+            (.other, "", "Quota available", "现在有额度可用"),
+        ]
+        for language in [SettingsLanguage.english, .chinese] {
+            for (period, label, en, zh) in cases {
+                let window = DockQuotaWindowInput(id: "w", period: period, label: label, remainingPercent: 34,
+                                                  resetsAt: base.addingTimeInterval(3600), durationSeconds: nil)
+                var input = DockInstrumentInput(id: "named", name: "Named", windows: [window])
+                input.dataState = .fresh
+                let row = DockContentRow(input: input, reason: "", nextStep: "", plan: "Pro")
+                let card = try await suppliedCard(row, language: language)
+                XCTAssertEqual(card.teMainRowID, "quota:w")
+                XCTAssertEqual(card.rows.first?.value, language == .english ? en : zh)
+            }
+        }
     }
 
     /// #2088 design changes 5 and 8: the headline names the window in both languages, and an unknown reset says which
