@@ -286,6 +286,7 @@ extension CommunityCockpitEntryTests {
             allowedEnvironment: environment, offline: true, readOnly: true), settingsStore: settings,
             createsNativePanels: false, bundleURL: app, cockpitEntryEnabled: true, edition: edition)
         await entry.prepare()
+        addTeardownBlock { @MainActor in entry.settingsHost.suspend() }
         await entry.composition.start()
         entry.composition.dock.setPresentationAllowed(true)
         for _ in 0..<1500 where entry.composition.store.snapshot.delivery == nil { try await Task.sleep(for: .milliseconds(10)) }

@@ -112,10 +112,18 @@ import XCTest
             "level=\(level.map(String.init) ?? "unknown") sameProcess=\(sameProcess)"
     }
 
+    private func windowFailure(_ detail: String) -> String {
+        let windows = NSApp.windows.filter(\.isVisible).map { window in
+            "window=\(window.windowNumber) class=\(type(of: window)) title=\(window.title.debugDescription) " +
+                "level=\(window.level.rawValue) frame=\(window.frame)"
+        }.joined(separator: "\n")
+        return "\(detail)\nVisible windows:\n\(windows)"
+    }
+
     // Only post on an isolated hosted runner with existing consent and a verified destination.
     private func checkClick(_ point: NSPoint, on window: NSWindow, clicks: () -> Int) async throws {
         let number = front(at: point)
-        XCTAssertEqual(number, window.windowNumber, describe(number))
+        XCTAssertEqual(number, window.windowNumber, windowFailure(describe(number)))
         guard number == window.windowNumber, NSApp.isActive, window.isOnActiveSpace,
               ProcessInfo.processInfo.environment["RUNNER_ENVIRONMENT"] == "github-hosted",
               CGPreflightPostEventAccess() else {
@@ -131,7 +139,7 @@ import XCTest
         do {
             try await waitForAppKit("WindowServer to deliver the click") { clicks() == before + 1 }
         } catch {
-            XCTFail("Click at \(point): \(describe(front(at: point)))")
+            XCTFail(windowFailure("Click at \(point): \(describe(front(at: point)))"))
             throw error
         }
         print("Models probe: OS click received")
@@ -180,7 +188,7 @@ import XCTest
             let detail = describe(number)
             print("Models probe: blocked at \(point) by \(detail)")
             let unexpected = number != planted?.windowNumber && NSApp.window(withWindowNumber: number) != nil
-            XCTAssertFalse(unexpected, "Unexpected test window: \(detail)")
+            XCTAssertFalse(unexpected, windowFailure("Unexpected test window: \(detail)"))
         }
         for distance in stride(from: 8, through: Int(width / 2), by: 8) {
             for offset in [-distance, distance] {
@@ -190,8 +198,8 @@ import XCTest
                 if clear(center) { return center }
             }
         }
-        return try XCTUnwrap(nil as NSPoint?, "No clear pair on this display at \(usual): \(describe(front(at: usual))), " +
-            "beside it: \(describe(front(at: outside)))")
+        return try XCTUnwrap(nil as NSPoint?, windowFailure(
+            "No clear pair on this display at \(usual): \(describe(front(at: usual))), beside it: \(describe(front(at: outside)))"))
     }
 
     private func exercise(_ screen: NSScreen, fullScreen: Bool, plantWindow: Bool = false) async throws {
@@ -287,7 +295,7 @@ import XCTest
                     return self.front(at: center) == host.windowNumber && !panelNumbers.contains(where: listed.contains)
                 }
             } catch {
-                XCTFail("After \(reason) at \(center): \(describe(front(at: center)))")
+                XCTFail(windowFailure("After \(reason) at \(center): \(describe(front(at: center)))"))
                 throw error
             }
             print("Models probe: closed via \(reason)")
