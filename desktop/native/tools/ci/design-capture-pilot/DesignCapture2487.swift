@@ -1147,6 +1147,24 @@ extension G1SettingsJourneys {
             try await press("key-page-usage")
             try await waitDOM("document.querySelector('[data-role=te-usage-rows]')?.textContent.includes('Aurora Frontier Research Preview Extended 2026')")
             images.append(try await image(first))
+            fixture = try edgeData("usage-unlisted-effort", clock: clock)
+            coordinator.refresh()
+            let detail = locale == "en-US" ? "H · Unlisted" : "H · 未收录"
+            try await waitDOM("""
+            (() => {
+              const rows = Array.from(document.querySelectorAll('[data-role=te-usage-rows] .te-usage-row'));
+              return ['Nova', 'Aurora Frontier Research Preview Extended 2026'].every((title, index) => {
+                const row = rows.find(row => row.querySelector('.te-name')?.textContent === title);
+                const name = row?.querySelector('.te-name');
+                const marker = row?.querySelector('.te-unlisted');
+                const tokens = row?.querySelector('.te-value');
+                return marker?.textContent === '\(detail)' && tokens &&
+                  (name.scrollWidth > name.clientWidth) === (index === 1) &&
+                  marker.scrollWidth <= marker.clientWidth && marker.getBoundingClientRect().right <= tokens.getBoundingClientRect().left;
+              });
+            })()
+            """)
+            images.append(try await image("usage-unlisted-effort"))
         case let name where name.contains("-unconfirmed-"):
             let scenes = try JSONDecoder().decode([String: EdgeUnconfirmedScene].self, from: edgeOutput(["unconfirmed-scenes"]))
             let scene = try XCTUnwrap(scenes[name], name)
@@ -1369,6 +1387,34 @@ extension G1SettingsJourneys {
             try await waitDOM("Array.from(document.querySelectorAll('[data-act^=\"extra:\"] .te-unlisted')).length === 1")
             images.append(try await image("deck-models-unlisted-more"))
             try await press("key-model-more")
+            fixture = try edgeData("models-key-break", clock: clock)
+            coordinator.refresh()
+            try await waitDOM("document.querySelector('[data-role=te-model-key][data-act=model2]')?.title === 'Aurora Frontier Research Preview Extended 2026'")
+            try await press("key-model-3")
+            let unlistedMarker = locale == "en-US" ? "· Unlisted" : "· 未收录"
+            try await waitDOM("""
+            (() => {
+              const dot = document.querySelector('.te-dot');
+              const caption = dot?.querySelector('text.name');
+              return caption?.textContent.endsWith('…') && caption.getComputedTextLength() <= 58 &&
+                dot.querySelector('text.note')?.textContent === '\(unlistedMarker)' && !dot.querySelector('circle.on');
+            })()
+            """)
+            images.append(try await image("deck-models-unlisted-long"))
+            try await press("key-model-2")
+            try await waitDOM("""
+            (() => {
+              const keys = document.querySelectorAll('[data-role=te-model-key]');
+              return keys[1]?.getAttribute('aria-pressed') === 'true' &&
+                [['GLM', '5.3-Flash', ''], ['Nova', '4 Max', 'H']].every((words, index) => {
+                  const parts = keys[index].querySelectorAll('.te-model-window > span:first-child, .te-model-bottom > *');
+                  return parts.length === 3 && words.every((word, i) =>
+                    parts[i].textContent === word && parts[i].scrollWidth <= parts[i].clientWidth) &&
+                    parts[1].getBoundingClientRect().right <= parts[2].getBoundingClientRect().left;
+                });
+            })()
+            """)
+            images.append(try await image("deck-models-key-break"))
             fixture = try edgeData("models-provisional", clock: clock)
             coordinator.refresh()
             try await waitDOM("document.querySelector('[data-role=te-model-key][title=\"Model 1\"]') !== null")

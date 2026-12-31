@@ -705,7 +705,7 @@ for (const empty of [false, true]) {
   test(`the models verifier rejects ${empty ? "an empty" : "a missing"} manifest and all pictures reach the partial upload`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
     const id = "2525-te-models";
     const pictures = registry.scenarios[id].outputs.filter((name) => name.endsWith(".png"));
-    assert.equal(pictures.length, 176);
+    assert.equal(pictures.length, 184);
     for (const locale of ["en-US", "zh-CN"]) {
       for (const state of ["pending", "successor", "earlier-score", "earlier-score-successor", "undrawn-3d"])
         assert.ok(pictures.includes(`deck-models-${state}-silver-${locale}.png`));
@@ -1345,13 +1345,18 @@ test("#3720 captures Usage All without a total in three ranges, both finishes an
 test("the edge-case verifier takes the records-without-an-account pictures at 2x and every other at 1x (#3293)", (t) => {
   const id = "2487-te-usage";
   const names = registry.scenarios[id].outputs.filter((name) => name.endsWith(".png"));
-  const verify = (scaleOf) => {
+  for (const finish of ["silver", "black"]) {
+    for (const locale of ["en-US", "zh-CN"]) {
+      assert.ok(names.includes(`usage-unlisted-effort-${finish}-${locale}.png`));
+    }
+  }
+  const verify = (scaleOf, missing) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "verify2487-"));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     const output = path.join(root, id);
     fs.mkdirSync(output);
     const captures = names.map((name) => {
-      fs.writeFileSync(path.join(output, name), name);
+      if (name !== missing) fs.writeFileSync(path.join(output, name), name);
       const scale = scaleOf(name);
       return { scenarioID: name.slice(0, -4), headSHA: "head", runAttempt: 1, locale: name.endsWith("zh-CN.png") ? "zh-CN" : "en-US",
         displayScale: scale, teFinish: name.includes("-black-") ? "black" : "silver", windowSizePoints: { width: 580, height: 528 },
@@ -1366,6 +1371,7 @@ test("the edge-case verifier takes the records-without-an-account pictures at 2x
   const asked = (name) => name.includes("-unconfirmed-") ? 2 : 1;
   const passed = verify(asked);
   assert.equal(passed.status, 0, passed.stderr);
+  assert.match(verify(asked, "usage-unlisted-effort-black-zh-CN.png").stderr, /directory does not match the registered inventory/);
   for (const wrong of [() => 1, () => 2]) assert.match(verify(wrong).stderr, /capture metadata does not match/);
 });
 

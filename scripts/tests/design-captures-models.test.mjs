@@ -11,7 +11,7 @@ const states = [
   'nine-used', 'overflow', 'ninth-selected', 'show-all', 'five-used-rings',
   'preview-max', 'compare-hover-preview', 'compare-hover',
   'compare-ring-focus', 'ring-selected', '3d', 'capped', 'compare-close',
-  'long-name', 'unlisted', 'unlisted-more', 'provisional', 'recommended', 'empty-range', 'unscored-range', 'no-chart',
+  'long-name', 'unlisted', 'unlisted-more', 'unlisted-long', 'key-break', 'provisional', 'recommended', 'empty-range', 'unscored-range', 'no-chart',
   'mixed-history', 'two-accounts-one-history',
   'outside-tier-entry', 'outside-tier-preview', 'outside-tier-3d', 'below-low-tier-preview',
   'combined-reasons', 'wide-gain', 'no-speed',
