@@ -145,6 +145,21 @@ class CheckTests(unittest.TestCase):
             entry: {"leg": "gui", "reason": "opt-in proof directory required"},
         }), [])
 
+    def test_a_main_actor_teardown_block_does_not_use_xctests_own_method(self):
+        source = """
+        final class Fast: XCTestCase {
+            // addTeardownBlock { @MainActor in app.close() }
+            func testLocalFixture() { %s }
+        }
+        """
+        for block in ("addTeardownBlock { @MainActor in app.close() }", "addTeardownBlock {\n @MainActor [weak app] in app?.close() }",
+                      "addTeardownBlock { await MainActor.run { page.close() } }"):
+            errors = self.run_check(source % block)
+            self.assertEqual(len(errors), 1, block)
+            self.assertIn("Tests/Fast.swift: write tearDownOnMain", errors[0])
+        for block in ("tearDownOnMain { app.close() }", "addTeardownBlock { try? files.removeItem(at: root) }"):
+            self.assertEqual(self.run_check(source % block), [], block)
+
     def test_skip_reached_through_helpers_in_the_same_target(self):
         source = """
         final class Fast: XCTestCase {

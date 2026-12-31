@@ -28,7 +28,7 @@ extension StaticDockPreviewHost {
         let loading = row.cardReadingState == .loading
         // The provider attaches the member's failure even when a retained reading is stale.
         let cause = row.failureCause
-        let failed = row.cardReadingState == .error || row.cardReadingState == .errorLastGood
+        let failed = (row.cardReadingState == .error && !row.spendOnly) || row.cardReadingState == .errorLastGood
             || (row.cardReadingState == .stale && cause != nil && cause?.code != "ok")
         let showWallet = !failed || (row.cardReadingState != .error && cause?.code == "network")
         let awaitingConsent = model?.subscriptions.contains { $0.id == input.id && $0.source == .denied } == true
@@ -240,7 +240,7 @@ extension StaticDockPreviewHost {
             ($0.kind == .notice && $0.id.hasPrefix("reset-event:")) || (!loading && !failed && $0.kind == .reserve)
         }
         // A kept reading of a failed read still has a hatched bar, so its card names the peak too.
-        if !loading, row.cardReadingState != .error, let peak = row.peaks.first(where: {
+        if !loading, row.cardReadingState != .error || row.spendOnly, let peak = row.peaks.first(where: {
             !$0.tentative && $0.from <= at && ($0.to.map { at < $0 } ?? true)
         }) {
             footer.append(.init(id: "te.peak", kind: .reserve, label: english ? "Peak" : "高峰",
@@ -262,7 +262,7 @@ extension StaticDockPreviewHost {
         let running = liveReading && live.isWorking && tape == nil
         var content = try DockCardProjection.content(input: shown, selectedWindowID: mainID,
             revision: application?.snapshot.revision ?? 0, plan: row.payAsYouGo ? "API" : row.plan,
-            sourceAndAge: stale || (failed && cause?.code != "ok") ? "" : loading ? WidgetCardText.reading.value(preferences.language)
+            sourceAndAge: row.spendOnly || stale || (failed && cause?.code != "ok") ? "" : loading ? WidgetCardText.reading.value(preferences.language)
                 : row.cardUpdatedText(at: now, language: preferences.language, selectedWindowID: mainID),
             stateLabel: running ? (english ? "running" : "运行中") : "",
             windowDetails: details,

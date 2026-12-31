@@ -83,9 +83,11 @@ func build(in Input, withExpiries bool) wire.Surfaces {
 	glance.RestRows = []wire.SurfaceRow{} // no page turning (D925): the last row names the others and opens the Deck
 	// The first run's waiting rows are the Glance's alone: the widget has no tile for a tool without permission (D943).
 	tiles := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return m.waiting })
-	widget := wire.Surface{State: stateOf(tiles), Title: text("额度条", "Quota Bar"), Sentence: b.tucked(tiles, expired), Note: updates, Days: []wire.SurfaceDay{}}
+	widget := wire.Surface{State: stateOf(tiles), Title: text("额度条", "Quota Bar"), Note: updates, Days: []wire.SurfaceDay{}}
 	widget.Unread = b.unread()
-	widget.Rows, widget.RestRows = b.widgetRows(tiles), []wire.SurfaceRow{}
+	widget.Rows, tiles = b.widgetRows(tiles)
+	widget.RestRows = []wire.SurfaceRow{}
+	widget.Sentence = tucked(tiles, widget.Unread, expired)
 	if state == wire.SurfaceConsent {
 		glance.Days = []wire.SurfaceDay{} // nothing is read, so there is no strip (consent-first-run)
 	}
@@ -935,7 +937,7 @@ func (b *builder) calm(list []member) (sentence, note rows.Text) {
 }
 
 // tucked follows the widget state with the unread count, marks in cell order and any expiry notice.
-func (b *builder) tucked(list []member, expired rows.Text) rows.Text {
+func tucked(list []member, open int, expired rows.Text) rows.Text {
 	out := rows.Text{}
 	add := func(said rows.Text) {
 		if out != (rows.Text{}) {
@@ -943,7 +945,7 @@ func (b *builder) tucked(list []member, expired rows.Text) rows.Text {
 		}
 		out = plus(out, said)
 	}
-	if open := b.unread(); open > 0 {
+	if open > 0 {
 		add(wordf("%s 条未读", "%s unread", same(strconv.Itoa(open))))
 	}
 	for _, m := range list {
@@ -964,10 +966,10 @@ func (b *builder) tucked(list []member, expired rows.Text) rows.Text {
 	return out
 }
 
-// unread counts the ledger's records still open at Now; the sentence changes when the first one expires.
+// Only visible subscriptions' open records contribute to the strip and its next change.
 func (b *builder) unread() (open int) {
 	for _, record := range b.in.Unread {
-		if record.ExpiresAt.After(b.in.Now) {
+		if record.ExpiresAt.After(b.in.Now) && !slices.Contains(b.in.Params.Hidden, record.SubscriptionRef) {
 			open++
 			b.wake(record.ExpiresAt)
 		}

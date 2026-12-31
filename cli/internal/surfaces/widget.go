@@ -18,13 +18,14 @@ import (
 
 // widgetRows are the tiles in their order. A subscription has a tile while there is something of it to show (D942, D943):
 // one that waits for consent and a tool that was never read have none.
-func (b *builder) widgetRows(list []member) []wire.SurfaceRow {
+// The second result is the members with individual cells, in the order the strip speaks them.
+func (b *builder) widgetRows(list []member) ([]wire.SurfaceRow, []member) {
 	shown := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return m.reading })
 	if len(shown) == 0 {
 		if i := slices.IndexFunc(list, func(m member) bool { return m.reading }); i >= 0 {
-			return []wire.SurfaceRow{b.widgetRow(list[i], rows.Text{})}
+			return []wire.SurfaceRow{b.widgetRow(list[i], rows.Text{})}, nil
 		}
-		return []wire.SurfaceRow{b.noTile()}
+		return []wire.SurfaceRow{b.noTile()}, nil
 	}
 	ahead := b
 	if at := b.in.Params.At; at != nil && at.After(b.in.Now) {
@@ -42,13 +43,14 @@ func (b *builder) widgetRows(list []member) []wire.SurfaceRow {
 	}
 	words := twinWords(shown, b.in.Params.Aliases)
 	out := []wire.SurfaceRow{}
-	for i, m := range shown[:front(shown, MaxSlots)] {
+	cells := shown[:front(shown, MaxSlots)]
+	for i, m := range cells {
 		out = append(out, drawn[i].widgetRow(m, words[m.id]))
 	}
 	if len(out) < len(shown) {
 		out = append(out, b.widgetRest(shown[len(out):]))
 	}
-	return out
+	return out, cells
 }
 
 // noTile stands where no subscription has a tile: "+ Add", or "—" while every one that could be shown is hidden.

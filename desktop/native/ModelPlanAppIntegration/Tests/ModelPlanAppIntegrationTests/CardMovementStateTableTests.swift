@@ -122,7 +122,7 @@ private enum CardMovementPlace { case right, left, floating }
             #selector(getter: NSWorkspace.accessibilityDisplayShouldReduceMotion)))
         let off: @convention(block) (AnyObject) -> Bool = { _ in false }
         let original = method_setImplementation(method, imp_implementationWithBlock(off))
-        addTeardownBlock { @MainActor in _ = method_setImplementation(method, original) }
+        tearDownOnMain { _ = method_setImplementation(method, original) }
     }
 
     /// The TE widget, on the right edge unless `place` says else, with three cells and no card.
@@ -157,7 +157,7 @@ private enum CardMovementPlace { case right, left, floating }
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
         app.allowDockPresentation()
         let dock = app.composition.dock, view = dock.dockView
-        addTeardownBlock { @MainActor in await app.stopLifecycle(); dock.close() }
+        tearDownOnMain { await app.stopLifecycle(); dock.close() }
         for _ in 0..<1000 {
             if !app.lifecyclePaused, view.interactionTargets(edge: .right).count == 3, view.window != nil { break }
             try await Task.sleep(for: .milliseconds(10))

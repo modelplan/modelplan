@@ -57,10 +57,11 @@ import ModelPlanWire
     private func wait(for selector: String, in web: WKWebView, _ what: String) async throws {
         let deadline = ContinuousClock.now + .seconds(20)
         var shown = false
-        while !shown, ContinuousClock.now < deadline {
+        while true {
             shown = (try? await web.callAsyncJavaScript("await document.fonts.ready; return document.querySelector(selector) !== null",
                 arguments: ["selector": selector], in: nil, contentWorld: .page)) as? Bool ?? false
-            if !shown { try await Task.sleep(for: .milliseconds(50)) }
+            if shown || ContinuousClock.now >= deadline { break }
+            try await Task.sleep(for: .milliseconds(50))
         }
         XCTAssertTrue(shown, "\(what): the page shows \(selector)")
         try await Task.sleep(for: .milliseconds(200))
@@ -125,10 +126,10 @@ import ModelPlanWire
         let host = SettingsWindowHost(application: settings, canPresent: { true }, activate: {}, scopeConsentEntry: entry)
         host.makeFirstRunWindow = { TEAuxiliaryPanel(bundle: bundle, surface: surface, kind: .firstRun) }
         host.firstRunEngine = { .ready }
+        tearDownOnMain { host.closeFirstRun() }
         await host.prepareFirstRun()
         XCTAssertTrue(host.showFirstRun(focus: nil), file)
         let window = try XCTUnwrap(host.firstRunWindow, file)
-        defer { host.closeFirstRun() }
         let web = try XCTUnwrap(webView(in: try XCTUnwrap(window.contentView, file)), file)
         try await wait(for: "[data-first-row=\(row.id)] .te-first-cause", in: web, file)
         let shown = try await web.callAsyncJavaScript("return document.querySelector('.te-first-cause').textContent",
@@ -176,6 +177,7 @@ import ModelPlanWire
                     let host = SettingsWindowHost(application: settings, canPresent: { true }, activate: {}, scopeConsentEntry: entry)
                     host.makeFirstRunWindow = { TEAuxiliaryPanel(bundle: bundle, surface: surface, kind: .firstRun) }
                     host.firstRunEngine = { scene.engine }
+                    tearDownOnMain { host.closeFirstRun() }
                     await host.prepareFirstRun()
                     XCTAssertTrue(host.showFirstRun(focus: scene.focus), file)
                     let window = try XCTUnwrap(host.firstRunWindow, file)

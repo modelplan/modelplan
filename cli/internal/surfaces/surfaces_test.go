@@ -1246,6 +1246,28 @@ func TestRunningLampEnds(t *testing.T) {
 	}
 }
 
+// D905: recent activity alone cannot light the Glance lamp on a kept reading.
+func TestGlanceHidesRunningLampOnOldAndFailedReadings(t *testing.T) {
+	old, failed := codexOK, codexOK
+	old.age = 45 * time.Minute
+	failed.failed = string(rows.CodeLoginExpired)
+	for name, input := range map[string]sub{"old": old, "failed": failed} {
+		t.Run(name, func(t *testing.T) {
+			p := project(input)
+			if len(p.Rows[0].Accounts[0].Activity) == 0 {
+				t.Fatal("expected recent activity on the account")
+			}
+			row := at(p, now).Glance.Rows[0]
+			if row.Bar == nil || row.Emphasis != wire.SurfaceEmphasisNone {
+				t.Fatalf("expected kept numbers: %+v", row)
+			}
+			if row.RunningUntil != nil {
+				t.Errorf("Glance lamp lit until %v", row.RunningUntil)
+			}
+		})
+	}
+}
+
 func TestPeakMarksTheHoursOfTheProvider(t *testing.T) {
 	peak := func(in *Input) {
 		in.Peaks = []wire.CockpitPeak{{RowID: "zai", StartsAt: now.Add(time.Hour), EndsAt: ptr(now.Add(2 * time.Hour))}}
@@ -1375,6 +1397,52 @@ func TestP234TuckedStripSaysUnreadRecords(t *testing.T) {
 	s := at(project(claudeOK), now, func(in *Input) { in.Unread = []wire.UnreadRecord{record(time.Hour)} })
 	if s.NextChangeAt == nil || s.NextChangeAt.After(now.Add(time.Hour)) {
 		t.Errorf("next change %v", s.NextChangeAt)
+	}
+}
+
+func TestTuckedStripExcludesHiddenUnreadRecords(t *testing.T) {
+	records := []wire.UnreadRecord{
+		{SubscriptionRef: "0000000000000001", ExpiresAt: now.Add(hour)},
+		{SubscriptionRef: "0000000000000002", ExpiresAt: now.Add(hour)},
+	}
+	for _, c := range []struct {
+		hidden []string
+		count  int
+		want   rows.Text
+	}{
+		{[]string{records[0].SubscriptionRef}, 1, text("1 条未读", "1 unread")},
+		{[]string{records[0].SubscriptionRef, records[1].SubscriptionRef}, 0, rows.Text{}},
+	} {
+		widget := at(project(codexOK, claudeOK), now, func(in *Input) {
+			in.Params.Hidden = c.hidden
+			in.Unread = records
+		}).Widget
+		if widget.Unread != c.count || widget.Sentence != c.want {
+			t.Errorf("hidden %v: got %d and %+v, want %d and %+v", c.hidden, widget.Unread, widget.Sentence, c.count, c.want)
+		}
+	}
+}
+
+func TestTuckedStripSpeaksOnlyMarksWithIndividualCells(t *testing.T) {
+	subs := make([]sub, MaxSlots+1)
+	order := make([]string, len(subs))
+	for i := range subs {
+		subs[i] = codexOK
+		order[i] = fmt.Sprintf("%016x", i+1)
+	}
+	subs[MaxSlots-1], subs[MaxSlots] = codexOut, codexOut
+	widget := func() wire.Surface {
+		return at(project(subs...), now, func(in *Input) { in.Params.Order = order }).Widget
+	}
+	overflow := widget()
+	if len(overflow.Rows) != MaxSlots || overflow.Rows[MaxSlots-1].Kind != wire.SurfaceRowRest || overflow.Sentence != (rows.Text{}) {
+		t.Fatalf("only overflow members are used up: got %d cells and %+v", len(overflow.Rows), overflow.Sentence)
+	}
+	subs[MaxSlots-2] = codexOut
+	visible := widget()
+	name := visible.Rows[MaxSlots-2].Name
+	if want := text(name.ZH+" 已用完", name.EN+" used up"); visible.Sentence != want {
+		t.Errorf("last individual cell: got %+v, want %+v", visible.Sentence, want)
 	}
 }
 

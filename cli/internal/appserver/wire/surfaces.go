@@ -55,7 +55,7 @@ type SurfaceGlanceExpiry struct {
 }
 
 type Surface struct {
-	// Unread counts open reminders on the widget, including when its strip is tucked away.
+	// Unread counts open reminders for subscriptions that are not hidden, including when the strip is tucked away.
 	Unread int          `json:"unread,omitempty" null:"forbidden" schema:"minimum=0"`
 	State  SurfaceState `json:"state"`
 	Title  rows.Text    `json:"title"`

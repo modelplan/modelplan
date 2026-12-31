@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { action, needsOrder } from "../issue-order.mjs";
+import { hasDoneWhen } from "../approved-target.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 
 const labels = (...names) => names.map(name => ({ name }));
@@ -30,6 +31,18 @@ test("one engine and a populated section, or a reason on its own line", () => {
 test("an empty section or a removed heading needs an order", () => {
   for (const body of [null, "## Done when\n- [ ]\n## Root\nText", "## Done when\n  ", "- [ ] The check passes"]) {
     assert.equal(action({ ...complete, body }), "add");
+  }
+});
+
+test("#4496: the label and the gate agree on visible acceptance text", () => {
+  for (const [section, filled] of [
+    ["<!-- explain the result -->", false],
+    ["```text\n- [ ] Example only\n```", false],
+    ["<!-- hint -->\n- [ ] The check passes", true]
+  ]) {
+    const body = `## Done when\n${section}\n## Root\nOther text`;
+    assert.equal(hasDoneWhen(body), filled);
+    assert.equal(needsOrder({ ...complete, body }), !filled);
   }
 });
 
@@ -73,5 +86,6 @@ test("manual and event runs share one issue key and a job with only issues write
   assert.equal(doc.concurrency.group, "issue-order-" + step.env.ISSUE_NUMBER);
   assert.equal(step.env.WORKFLOW_SHA, "${{ github.workflow_sha }}");
   assert.match(step.run, /\$WORKFLOW_SHA\/scripts\/issue-order\.mjs/);
+  assert.match(step.run, /\$WORKFLOW_SHA\/scripts\/approved-target\.mjs/);
   assert.doesNotMatch(step.run, /\$\{\{/);
 });
