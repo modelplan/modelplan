@@ -33,6 +33,35 @@ const words = {
   'zh-CN': { tiers: ['低', '中', '高', '超高', '最高'], star: '推荐档', unlisted: ' · 未收录' },
 };
 
+test('#2490 the latest key breaks before its first numbered word once the font is ready', async t => {
+  const original = globalThis.document;
+  const style = globalThis.getComputedStyle;
+  t.after(() => {
+    globalThis.document = original;
+    globalThis.getComputedStyle = style;
+  });
+  let resolveFonts;
+  const ready = new Promise(resolve => { resolveFonts = resolve; });
+  let keyPaints = 0;
+  globalThis.getComputedStyle = () => ({ getPropertyValue: () => 'sans-serif' });
+  globalThis.document = {
+    fonts: { status: 'loading', ready },
+    createElement: () => ({ getContext() {
+      keyPaints++;
+      return { measureText: text => ({ width: text.length * 4 }) };
+    } }),
+  };
+  const entry = key('Alpha', 'high');
+  const { paint, prints } = deck('en', [entry]);
+  entry.model.name = 'GLM-5.3-Flash';
+  paint();
+  assert.equal(keyPaints, 2);
+  resolveFonts();
+  await ready;
+  assert.match(prints()[0], /<span>GLM<\/span>.*\s+.*<span>5.3-Flash<\/span>/);
+  assert.equal(keyPaints, 3);
+});
+
 for (const [locale, { tiers, star, unlisted }] of Object.entries(words)) {
   test(`#2505 a model key says its current effort and the recommendation it shows (${locale})`, () => {
     const { names, prints } = deck(locale, [key('Alpha', 'high'), key('Beta', 'medium'), key('Gamma', null, 'xhigh')]);
@@ -52,6 +81,14 @@ for (const [locale, { tiers, star, unlisted }] of Object.entries(words)) {
     entry.current = 'max';
     paint();
     assert.equal(names()[0], `Alpha · ${tiers[4]}`);
+  });
+
+  test(`#3581 the key names a published tier without a detent (${locale})`, () => {
+    const entry = key('Alpha', 'extra');
+    entry.model.efforts.push({ effort: 'extra' });
+    const { names, prints } = deck(locale, [entry]);
+    assert.match(prints()[0], /<b>EXTR<\/b>/);
+    assert.equal(names()[0], 'Alpha · EXTR');
   });
 
   test(`#2505 keys that show no effort gain nothing (${locale})`, () => {

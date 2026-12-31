@@ -29,6 +29,7 @@ export function appJobProblem(job) {
   if (!SHA.test(String(job.head ?? ""))) return "bad head";
   if (job.verdict !== "merge" && job.verdict !== "block") return "bad verdict";
   if (!LANE.test(String(job.lane ?? ""))) return "bad lane";
+  if (job.notesKey !== undefined && !/^[0-9a-f]{64}$/.test(job.notesKey)) return "bad notes key";
   if (!/^https:\/\/github\.com\/[^\s]+$/.test(String(job.comment ?? ""))) return "bad comment url";
   return null;
 }
@@ -44,6 +45,7 @@ export function appReviewRequest(job, runUrl = "") {
   const event = !counting ? "COMMENT" : job.verdict === "merge" ? "APPROVE" : "REQUEST_CHANGES";
   const body = [
     `REVIEWER-APP: ${job.verdict} @ ${job.head} ${lane}`,
+    ...(job.notesKey ? [`REVIEWED-NOTES: ${job.notesKey}`] : []),
     "",
     `Review record (findings and the VERDICT line): ${job.comment}`,
     ...(/^https:\/\/github\.com\/[^\s]+$/.test(runUrl) ? [`Run: ${runUrl}`] : []),

@@ -82,6 +82,27 @@ import ModelPlanWire
         }
     }
 
+    func testAlreadyOnCanAskWithoutSavingAgain() async throws {
+        let editor = try await editor(.notDetermined, on: true)
+        let snapshot = try XCTUnwrap(editor.snapshot)
+        var intents: [SettingsHostIntent] = []
+        editor.onHostRequest = { intents.append($0.intent) }
+        let section = TENotificationsSection(editor: editor, finish: .silver)
+        let ask = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSButton }.first { $0.title == "Ask for permission" })
+        _ = ask.sendAction(ask.action, to: ask.target)
+        XCTAssertEqual(intents, [.requestNotificationPermission])
+        XCTAssertEqual(editor.snapshot?.revision, snapshot.revision)
+        let consumer = SettingsNotificationConsumer()
+        guard case .requestAuthorization = consumer.requestPermission(snapshot: snapshot) else {
+            return XCTFail("Expected one permission request")
+        }
+        XCTAssertEqual(consumer.requestPermission(snapshot: snapshot), .none)
+        var context = editor.context
+        context.notificationAuthorization = .authorized
+        editor.update(context: context)
+        XCTAssertFalse(section.page.controls.contains { $0 === ask })
+    }
+
     func testTurningTheSwitchOnAsksTheHostAndTheKindsAreSaved() async throws {
         let editor = try await editor(.notDetermined, on: false)
         var intents = [SettingsHostIntent]()

@@ -409,10 +409,10 @@ export const teParams = {
     modelStarY: 26.8,
     starRatio: 0.382,
     tierTracking: 0.4,
-    tierX: [458.5, 458.5, 500.5, 542, 542],
+    tierX: [456.5, 456.5, 496.5, 538, 538],
     tierBaseline: [496.1, 455.1, 424.5, 455.1, 496.1],
     tierAlign: [1, 1, 0.5, 0, 0],
-    tierStarX: [446, 443, 510, 562, 553.5],
+    tierStarX: [444, 441, 506, 558, 549.5],
     tierStarY: [493.8, 452.8, 421.8, 452.8, 483.5],
     tierStarRadius: 5.26,
     silver: {

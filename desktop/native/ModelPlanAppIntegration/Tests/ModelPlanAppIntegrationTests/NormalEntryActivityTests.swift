@@ -382,6 +382,8 @@ private actor ActivityJourneyEngine: EngineClient {
         try await engine.publish(fixture(phase: nil, sequence: 3, tool: "zai", ref: second))
         try await wait("account B") { app.composition.dock.interactionEnvironment().catalogue == [self.second] }
         try await Task.sleep(for: .milliseconds(300))
+        // The widget paints after the catalogue names the account; a busy Mac does this late (#4477).
+        try await wait("account B painted") { host.paintedSubscriptionIDsForChecks.last?.contains(self.second) == true }
         XCTAssertEqual(try dockVisible(app), [second])
         XCTAssertTrue(host.paintedSubscriptionIDsForChecks.last?.contains(second) == true)
         try await waitSaved("B never saved hidden", app) { $0 == [self.first, "zai#unknown"] }

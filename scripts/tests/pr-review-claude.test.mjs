@@ -265,6 +265,27 @@ const gate = ({ comments = [], reviews = [], codex = connector({ sha: null }), p
   return { state: r.state, why: r.why.split("; ")[0], all: r.why };
 };
 
+test("#4497: Claude's native approval follows the declaration through edits and restoration", () => {
+  const pr = prOf({ body: "Release notes: no visible change" });
+  const edited = { ...pr, body: "Release notes (en): Shows dates.\nRelease notes (zh): 显示日期。" };
+  const notesKey = R.releaseNotesKey(pr, "on");
+  const request = appReviewRequest({ pr: 7, head: H, verdict: "merge", lane: "ghclaude", comment: "https://github.com/x", notesKey });
+  const reviews = [appReview("merge", { body: request.body })];
+  const items = R.feed([], reviews);
+  const check = (p, extra = {}) => gate({ pr: p, reviews, notesMode: "on", ...extra });
+  assert.equal(check(pr).state, R.SUCCESS);
+  assert.equal(check(edited).state, R.PENDING);
+  assert.equal(check(pr).state, R.SUCCESS);
+  assert.equal(check(pr, { reviews: [appReview("merge")] }).state, R.PENDING);
+  assert.equal(check(pr, { reviews: [], comments: [trusted(`REVIEWED-NOTES: ${notesKey}\nVERDICT: merge @ ${H} (ghclaude)`)] }).state, R.PENDING);
+  assert.equal(check(pr, { codex: { state: "unreadable", why: "unreadable" } }).state, R.PENDING);
+  assert.equal(check(edited, { reviews: [appReview("block")] }).state, R.FAILURE);
+  for (const [p, needed] of [[pr, false], [edited, true]]) {
+    assert.equal(decide({ pr: p, items, notesMode: "on" }).review, needed);
+    assert.equal(C.claudeNext({ pr: p, repo, items, notesMode: "on", ciSucceededAt: "2026-12-23T00:20:00Z", runs: [], now: NOW }).action, needed ? "start" : "none");
+  }
+});
+
 test("gate: a Claude merge or a connector pass at the exact head admits; a block of either or an open connector finding stops", () => {
   const merge = { reviews: [appReview("merge")] }, block = { reviews: [appReview("block")] };
   assert.equal(gate(merge).state, R.SUCCESS);
@@ -479,6 +500,8 @@ test("requests: with claude the connector is never asked for Claude's heads, sen
   const used = [1, 2, 3].map(() => attempt({ created_at: "2026-12-23T00:15:00Z" }));
   assert.deepEqual(await sweep("claude", { ...day, runs: [...day.runs, ...used] }, late), [], "three attempts since the ready ci run");
   assert.deepEqual(await sweep("claude", { reviews: [appReview("block")] }, late), []);
+  const notes = prOf({ body: "Release notes: no visible change" });
+  assert.deepEqual(await sweep("claude", { pr: notes, reviews: [appReview("merge")] }, { ...late, RELEASE_NOTES_MODE: "on" }), again);
   assert.deepEqual(await sweep("claude", { run: runOf({ conclusion: "failure" }) }, late), []);
   assert.deepEqual(await sweep("claude", {}, { PR_INPUT: "7", TRIGGER_SHA: H }), [], "the ci completion starts the jobs itself");
   // Unset, codex and anything else: today's requests for both kinds of head.
@@ -650,6 +673,10 @@ test("prepare: the Sol packet plus referenced files at the exact head; symlinks,
     assert.equal(meta.head, o.head);
     assert.ok(meta.paths.includes("src/a.mjs") && meta.paths.includes("src/b.mjs"));
   }
+  state.pr.body = "Release notes: no visible change";
+  const reviewed = await prepare({ RELEASE_NOTES_MODE: "on" });
+  assert.equal(reviewed.outputs.notes_key, R.releaseNotesKey(state.pr, "on"));
+  assert.match(readFileSync(join(reviewed.bundle, "request.md"), "utf8"), /Release notes: no visible change/);
   const refused = async (why, change, env) => {
     const before = { files: undefined, reviews: undefined, ...state };
     Object.assign(state, change);
@@ -752,6 +779,14 @@ test("post: one inert comment per head and the App's job file; a failure leaves 
   const request = appReviewRequest(handed, "https://github.com/x");
   assert.deepEqual([request.event, request.commit_id, request.body.split("\n")[0]], ["REQUEST_CHANGES", H, `REVIEWER-APP: block @ ${H} (ghclaude)`]);
   assert.ok(!request.body.includes("HOSTILEMARK"), "no model text in the App's review");
+  state.pr.body = "Release notes: no visible change";
+  const key = R.releaseNotesKey(state.pr, "on");
+  const notesEnv = { RELEASE_NOTES_MODE: "on", NOTES_KEY: key };
+  assert.equal(await post(ok, notesEnv), "POSTED");
+  assert.equal(JSON.parse(readFileSync(job, "utf8")).notesKey, key);
+  state.pr.body = "Release notes (en): Shows dates.\nRelease notes (zh): 显示日期。";
+  assert.equal(await post({ ...ok, answer: answer() }, notesEnv), "NOTES_STALE");
+  state.pr = prOf();
   const failed = async (code, ...args) => {
     assert.equal(await post(...args), code);
     assert.deepEqual(state.posted.map((p) => [p.method, p.path]), [["POST", "/issues/7/comments"]]);

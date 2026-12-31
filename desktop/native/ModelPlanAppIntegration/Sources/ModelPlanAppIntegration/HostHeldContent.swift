@@ -34,11 +34,12 @@ enum HostHeldContent {
     }
 
     /// Nil when no window is left to show.
-    static func make(_ content: DockContent, now: Date) -> DockContent? {
+    static func make(_ content: DockContent, now: Date, showUsedPercent: Bool? = nil) -> DockContent? {
         let original = content.snapshot
         var live: [String: Set<String>] = [:]
         let inputs = original.inputs.map { source -> DockInstrumentInput in
-            let next = bounded(source, now: now)
+            var next = bounded(source, now: now)
+            next.input.showUsedPercent = showUsedPercent ?? source.showUsedPercent
             if !next.live.isEmpty { live[source.id, default: []].formUnion(next.live) }
             return next.input
         }
@@ -58,6 +59,7 @@ enum HostHeldContent {
                 fullWindowIDs: row.fullWindowIDs.intersection(shown))
             next.expiryTimes = row.expiryTimes.filter { shown.contains($0.key) && $0.value > now }
             next.failureCause = row.failureCause
+            next.cardFailure = row.cardFailure
             next.officialResets = row.officialResets
             // Published peaks are public and carry their own times (#3143).
             next.peaks = row.peaks
@@ -74,7 +76,8 @@ enum HostHeldContent {
         let lines = inputs.map { input -> String in
             let reading = try? DockInstrumentProjection.evaluate(input, now: now)
             let step = failures.contains(input.id) ? rows[input.id]?.nextStep : nil
-            return [reading?.alias ?? reading?.name ?? input.name, reading?.readout ?? "--", rows[input.id]?.reason, step]
+            let number = EngineMenuBarTitle.menuReadout(reading, input: input)
+            return [reading?.alias ?? reading?.name ?? input.name, number, rows[input.id]?.reason, step]
                 .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         }
         let signals = content.signals.map { original -> DockSubscriptionSignal in

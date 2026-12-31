@@ -23,7 +23,7 @@ import ModelPlanCommunityHost
         guard let host, !host.showFirstRun(focus: focus) else { return }
         let focus = focus
         // Nothing of the page is on screen: the flow must not count Settings as an open first run.
-        Task { await host.present(paneID: "subscriptions", origin: .userInitiated, teSubscriptionsAllowed: false, subscriptionFocus: focus) }
+        Task { await host.present(paneID: "subscriptions", origin: .userInitiated, subscriptionFocus: focus) }
         onClosed?()
     }
     func hide() { host?.closeFirstRun() }
@@ -57,6 +57,8 @@ import ModelPlanCommunityHost
     private var presentedThisLaunch = false
     /// The page is up now.
     public private(set) var isPresentingSetup = false
+    /// An interrupted page still awaits the user's close after it returns.
+    var awaitingSetupClose: Bool { (isPresentingSetup || interrupted) && surface is FirstRunClosing }
     /// Sleep or a lock took an open page away; the user did not close it, so it comes back.
     private(set) var interrupted = false
     /// Called when the user closes the page.
