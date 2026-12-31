@@ -472,7 +472,6 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge). Keep the full cause and last successful read. If needed, move the time phrase as a unit to the next line before the fix.
 - 出处：decision (Quota table, owner 2026-12-24); layout design v5; #4195
 - 引擎场景：login_lost
-- 代码与设计不同处：#3779: last successful date needs an observation on the failed account. [differs: native]
 
 ## 40. card-permission-system
 
