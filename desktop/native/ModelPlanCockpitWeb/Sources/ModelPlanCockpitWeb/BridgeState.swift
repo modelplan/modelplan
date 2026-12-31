@@ -452,7 +452,7 @@ public final class CockpitBridgeState {
   public private(set) var clearedAwaitingFloor = false
   /// macrevb-1810-1 (F05): the view a pending clear replaced (nil once its receipt arrives).
   private struct PreClearView: Equatable { let sessionID: UUID, storeEpoch: String, generation: UInt64, revision: UInt64 }
-  private var preClear: PreClearView?
+  private var preClear: (view: PreClearView, dismissed: Bool)?
   public static let requiredCapabilities: Set<String> = ["appearanceUpdates", "shellState", "shellActions"]
   public private(set) var readyCapabilities: Set<String> = []
   public private(set) var appearanceVersion: Int?
@@ -783,7 +783,7 @@ public final class CockpitBridgeState {
     return try envelope(
       "visibility", extra: ["visible": value.visible, "occluded": value.occluded, "key": value.key])
   }
-  public func clear(adopting next: CockpitEngineContext? = nil) throws -> String {
+  public func clear(adopting next: CockpitEngineContext? = nil, dismissed: Bool = false) throws -> String {
     guard loaded, viewRevision < UInt64.max else { throw CockpitBridgeError.unavailable }
     let nextFloorKnown = next != nil
     let next = next ?? context
@@ -797,7 +797,8 @@ public final class CockpitBridgeState {
     }
     authoritative = nextFloorKnown
     // macrevb-1810-1: the view this clear replaces; until its receipt a dismissal from exactly this view is still taken.
-    preClear = PreClearView(sessionID: context.sessionID, storeEpoch: context.storeEpoch, generation: context.generation, revision: viewRevision)
+    let userClose = dismissed && nextFloorKnown && next == context && !blocked
+    preClear = (PreClearView(sessionID: context.sessionID, storeEpoch: context.storeEpoch, generation: context.generation, revision: viewRevision), userClose)
     context = next
     viewRevision += 1
     blocked = true
@@ -808,7 +809,7 @@ public final class CockpitBridgeState {
     historyConsentIDs.removeAll()
     latestDisplayRequest = nil; cancelDeadlineReports()
     pending.removeAll()
-    return try envelope("clear", receipt: "cleared")
+    return try envelope("clear", extra: userClose ? ["dismissed": true] : [:], receipt: "cleared")
   }
   public func unload() -> String? {
     let message = try? envelope("unload")
@@ -928,8 +929,12 @@ public final class CockpitBridgeState {
     guard let head = pageHeader(m) else { throw CockpitBridgeError.invalidMessage }
     let id = head.id, sequence = head.sequence, type = head.type, current = isCurrent(head)
     // macrevb-1810-1: an older view counts only while its clear is pending, and only the exact view that clear replaced.
-    let preClearView = blocked && preClear == PreClearView(sessionID: head.sessionID, storeEpoch: head.storeEpoch, generation: head.generation, revision: head.revision)
-    guard current || (dismissal && preClearView) else { throw CockpitBridgeError.invalidMessage }
+    let preClearView = blocked && preClear?.view == PreClearView(sessionID: head.sessionID, storeEpoch: head.storeEpoch, generation: head.generation, revision: head.revision)
+    // Only a user dismissal can report the opening batch from the view
+    // being cleared. A privacy barrier never grants this exception.
+    let reminderClose = preClearView && preClear?.dismissed == true && type == "action" &&
+      (m["action"] as? String == "unreadAck" || m["action"] as? String == "teAcknowledgeUpdate")
+    guard current || reminderClose || (dismissal && preClearView) else { throw CockpitBridgeError.invalidMessage }
     // The page emits rendered before its deadline report, but transport may
     // deliver the report and a later action first. Admit only the matching,
     // still-current rendered receipt in the proven gap; never roll back the
@@ -989,7 +994,7 @@ public final class CockpitBridgeState {
       // A page can stop its plugins or restore the widget's live readings when it loses focus.
       let resetsTape = action == "deckTape" && m["key"] as? String == "now"
       // F05: blocked pages get no visibility updates. A visible native Deck accepts Close before it becomes key.
-      let canDismiss = dismissal && (blocked || (nativeDeck && visibility.visible && !visibility.occluded))
+      let canDismiss = reminderClose || (dismissal && (blocked || (nativeDeck && visibility.visible && !visibility.occluded)))
       guard Set(m.keys) == base.union(extra), ready, !blocked || canDismiss,
         running ? pluginsSent : visibility.active || resetsTape || canDismiss, !pluginEdit || pluginsSent, !pluginClose || pluginsSent, !newsLook || newsSent
       else { throw CockpitBridgeError.invalidMessage }

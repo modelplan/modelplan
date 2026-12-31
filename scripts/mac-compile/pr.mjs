@@ -18,6 +18,7 @@ import { git as runGit, isAncestor, parents } from "../merge-gates/git.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { readStackMembership } from "../merge-gates/native-stacks.mjs";
 import { ANCHOR_WORKFLOW, DECK_LIGHT_TESTS, MAC_PR_WORKFLOW, deckLightChanged, deckLightProof, macAffected, macBuildJob, macBuildMatchesBase, macComparison, macPrRunsOf, needsMac, prRunScope } from "../merge-gates/rules.mjs";
+import { headState, superseded } from "./head.mjs";
 import { forHosted, HOSTED_NEVER_RUN, LIMITED_PACKAGE, NEVER_RUN, plan, ROOT, testCases, toTsv, withTestTargets } from "./plan.mjs";
 
 // desktop/native and ModelPlanAppIntegration build into one scratch (the app depends on the root package), so the root
@@ -149,8 +150,8 @@ async function requireLinux(gh, repo, pr) {
 export async function comparisonBase(pr, { gh, repo, number, sha }) {
   if (pr.state !== "open" || pr.head.repo?.full_name !== repo)
     throw new Error(`PR #${number} is not an open pull request from a branch of ${repo}`);
-  if (pr.head.sha !== sha)
-    throw new Error(`superseded, nothing built: PR #${number} is at ${pr.head.sha}, this run is for ${sha}`);
+  if (headState(pr.head.sha, sha) !== "same")
+    throw new Error(superseded(number, pr.head.sha, sha, "nothing built"));
   if (pr.base.ref === "main") return git("merge-base", "origin/main", sha).trim();
 
   const membership = await readStackMembership({ gh, repo, pr });
