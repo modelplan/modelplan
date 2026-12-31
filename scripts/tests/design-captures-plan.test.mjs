@@ -100,6 +100,24 @@ test("#4230 captures both Deck windows from release, with a timing record even f
   assert.doesNotMatch(swift, /HostedDesignCapture\(/);
 });
 
+test("#4248 captures the readers-off Settings pages and status menu in both finishes and languages", () => {
+  const result = plan("Design-captures: 4248-te-readers-off-native", registry);
+  assert.equal(result.error, undefined);
+  const [scene] = result.scenarios;
+  assert.equal(scene.filter, "SettingsWindowCaptureTests/testHostedDesignCapture4248");
+  const harness = fs.readFileSync(new URL("../../" + scene.harnessFiles[0], import.meta.url), "utf8");
+  assert.ok(harness.includes("extension SettingsWindowCaptureTests"));
+  assert.ok(harness.includes("func testHostedDesignCapture4248()"));
+  const surfaces = ["settings-diag", "settings-subscriptions", "status-menu"];
+  const expected = [];
+  for (const finish of ["silver", "black"]) {
+    for (const locale of ["en-US", "zh-CN"]) {
+      for (const surface of surfaces) expected.push(`${surface}-readers-off-${finish}-${locale}.png`);
+    }
+  }
+  assert.deepEqual(scene.outputs, expected);
+});
+
 test("registry validation rejects unsafe or malformed entries", () => {
   const entry = registry.scenarios["settings-general"];
   const make = (patch) => ({ default: "x", scenarios: { x: { ...entry, ...patch } } });
@@ -404,14 +422,16 @@ test("the widget state scenario names a test of its harness, and every picture t
   const widgets = [...harness.matchAll(/WidgetScene\(name: "([a-z-]+)"([^\n]*(?:\n {24}[^\n]*)?)/g)];
   const cards = [...harness.matchAll(/^ {12}\("([a-z-]+)", \.(?:table|subs)\(/gm), ...harness.matchAll(/SuppliedScene\(name: "([a-z-]+)"/g)].map((m) => m[1]);
   const emptyCards = widgets.filter((m) => m[2].includes("emptyCard: true")).map((m) => m[1]);
+  // The cards with a saved date after a longer cause.
+  const dated = [...harness.matchAll(/LostCard\(name: "([a-z-]+)"/g)].map((m) => m[1]);
   // The card of an empty widget is named after its scene, like every other card.
   assert.equal(harness.split('"card-states-\\(scene.name)-\\(finish.name)-\\(locale).png"').length - 1, 3);
-  assert.deepEqual([widgets.length, cards.length, emptyCards.length], [11, 22, 6]);
+  assert.deepEqual([widgets.length, cards.length, dated.length, emptyCards.length], [11, 23, 2, 6]);
   const of = (first, ...lists) => lists.reduce((names, list) => names.flatMap((name) => list.map((part) => `${name}-${part}`)), [first]).map((name) => `${name}.png`);
   const finishes = ["silver", "black"], locales = ["en-US", "zh-CN"];
   assert.deepEqual([...s.outputs].sort(), [
     ...of("widget-states", widgets.map((m) => m[1]), finishes, ["small", "medium", "large"], locales),
-    ...of("card-states", [...cards, ...emptyCards], finishes, locales),
+    ...of("card-states", [...cards, ...dated, ...emptyCards], finishes, locales),
     "states.json",
   ].sort());
 });
@@ -932,6 +952,7 @@ test("the job's declaration step fails before any capture on a missing declarati
       env: { PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r", PR: "7", SHA: "HEAD", ...stepEnv(dir) } });
     assert.equal(r.status, status, body + r.stdout + r.stderr);
     assert.equal(/^::error::This PR changes .*Design-captures: <id>/m.test(r.stdout), body === "Visual-change: deck", r.stdout);
+    assert.equal(fs.readFileSync(output, "utf8").includes("missing_declaration=true"), body === "Visual-change: deck");
     assert.equal(fs.readFileSync(output, "utf8").includes("plan="), status === 0);
   }
 });

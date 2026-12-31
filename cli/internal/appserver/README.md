@@ -6,12 +6,6 @@ stdin/stdout pipes. It starts before ordinary command/store initialization. The
 transport owns the pipes, handshake, session envelopes, request deadlines,
 cancellation, row subscription sequencing and bounded outbound queues.
 
-The production constructor currently uses `UnavailableBackend`: it performs no
-home, credential or network I/O, reports `consent_unavailable` health, exposes
-readers-off rows and advertises only rows and diagnostics. Consent and credential
-production wiring awaits the shared U2 schema-2 implementation. A grant is not
-reported as committed by this placeholder. This stage does not complete U3.
-
 ## Wire contract
 
 `wire` is the source of truth for JSON names, optional fields, nullability,
