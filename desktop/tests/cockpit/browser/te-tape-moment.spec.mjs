@@ -270,10 +270,21 @@ for (const words of LOCALES) {
         await expectWhole(page);
       }
     }
-    // Back within a quota that is billed beyond its limit.
-    await open(page, scene(billed(after(52 * 60)), { scope: 'codex' }), locale);
-    await choose(page, 52);
-    await expect(line(page)).toHaveAttribute('title', new RegExp(words.back.billed.replace(/[()]/g, '\\$&')));
+    // Back within a quota that is billed beyond its limit. The line as drawn keeps the verb, however short it gets, for one
+    // subscription and for All, and ends before "Back to now".
+    for (const scope of [{ scope: 'codex' }, {}]) {
+      await open(page, scene(billed(after(52 * 60)), scope), locale);
+      await choose(page, 52);
+      await expect(line(page)).toHaveAttribute('title', new RegExp(words.back.billed.replace(/[()]/g, '\\$&')));
+      await expect.poll(() => flat(line(page))).toContain(words.restore);
+      await expectWhole(page);
+      const end = await line(page).evaluate(node => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return range.getBoundingClientRect().right;
+      });
+      expect(end).toBeLessThanOrEqual((await page.locator('.te-tape-back').boundingBox()).x);
+    }
   });
 
   test(`a cut name leaves no gap before its "›" (${locale})`, async ({ page }) => {

@@ -328,7 +328,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
     event?.kind === 'overage' ? (chosen ? chosen.overageShort('') : events.overageShort(when())) + pageNote :
     event?.kind === 'announced' ? events.announcedShort(when()) + pageNote : '';
   // #2501: a billed quota's line has one more step, for when the short form would still cut the subscription's name.
-  const tight = event?.kind === 'overage' ? events.overageTight(when()) + pageNote : '';
+  const tight = event?.kind === 'overage' ? (chosen ? chosen.overageTight() : events.overageTight(when())) + pageNote : '';
   // #2919: what the preview's announced line may still give up, in this order (fitQuotaConclusion). The title keeps all.
   const announced = event?.kind !== 'announced' ? '' : ' data-announced' + (c.tapeOffset ?
     ` data-unpaged="${html(events.announcedShort(''))}" data-brief="${html(events.announcedBrief)}"` : '');

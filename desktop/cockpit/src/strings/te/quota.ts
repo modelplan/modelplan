@@ -191,6 +191,8 @@ export const teMomentWords = {
     restore: (window: string) => [window, 'resets'].filter(Boolean).join(' '),
     overage: (window: string) => [window, 'resets within quota (pay-as-you-go now)'].filter(Boolean).join(' '),
     overageShort: (window: string) => [window, 'resets within quota (PAYG now)'].filter(Boolean).join(' '),
+    // The last step of a billed line: the verb stays, where the line at rest says "PAYG until {time}".
+    overageTight: () => 'resets (PAYG now)',
   },
   'zh-CN': {
     used: (window: string, reset: string) => [teZhQuota(window, '额度') + '已用完', reset && reset + ' 恢复'].filter(Boolean).join('，'),
@@ -203,6 +205,7 @@ export const teMomentWords = {
     restore: (window: string) => teZhQuota(window, '额度') + '恢复',
     overage: (window: string) => window ? teZhQuota(window, '额度') + '恢复（现在按量付费）' : '恢复额度（现在按量付费）',
     overageShort: (window: string) => window ? teZhQuota(window, '额度') + '恢复（现在按量付费）' : '恢复额度（现在按量付费）',
+    overageTight: () => '恢复（按量中）',
   },
 } as const;
 
