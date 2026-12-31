@@ -345,13 +345,13 @@
 - 中文字样：预计够用到重置；4天6时后重置 · 二 14:00；额度剩 34%；本周期时间剩 61%
 - 英文字样：Should last until the reset; resets in 4d 6h · Tue 14:00; quota left 34%; time left 61%
 - 情形：Hover on a fresh cell
-- 要看到：Name, plan; the headline says whether it lasts; time to reset and clock; large bar with legend; other windows. With no forecast, use the window name and availability alone, e.g. Weekly quota available / 周额度可用, 5-hour quota available / 5时额可用, Daily quota available / 日额度可用. Use the supplied label for other named windows and Quota available / 现在有额度可用 only when unnamed.
+- 要看到：Name, plan; the headline says whether it lasts; time to reset and clock; large bar with legend; other windows. With no forecast: card-cannot-tell
 - 操作：Click card: same as clicking the cell
 - 不能出现：7-day band, advice, model, a claim that quota lasts without a forecast
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…". Card header: name up to 120 pt, "运行中" keeps its place at the right, the plan gets the rest and is cut first.
 - 出处：design v5; #4257; #4195
 - 引擎场景：normal
-- 代码与设计不同处：#4257: the headline names the window, "lasts to its reset", and the second line says 恢复 in Chinese; #3779 (#3816): shorter quota and time labels. #4195: the fallback omits the window. [differs: native]
+- 代码与设计不同处：#4257: the headline names the window, "lasts to its reset", and the second line says 恢复 in Chinese; #3779 (#3816): shorter quota and time labels. [differs: native]
 
 ## 30. card-reset-within-a-day
 
@@ -373,7 +373,7 @@
 - 操作：none
 - 不能出现："!", the statement that it lasts
 - 出处：#4257
-- 代码与设计不同处：no scene yet; #4257: the card says "Quota available". [differs: native]
+- 代码与设计不同处：no scene yet; #4257: the card says "Quota available". The #4195 wording, which names the window instead ("Weekly quota available"), gives way to this row. [differs: native]
 
 ## 32. card-model-used-up
 
@@ -576,13 +576,13 @@
 - 中文字样：预计够用到重置；12天后重置 · 12/28 10:00
 - 英文字样：Should last until the reset; resets in 12d · Dec 28 10:00
 - 情形：Only monthly quota
-- 要看到：Month headline and bar; no other rows. Without a forecast the headline is Monthly quota available / 月额度可用.
+- 要看到：Month headline and bar; no other rows. With no forecast: card-cannot-tell
 - 操作：Click: Deck on it
 - 不能出现：5h and week rows
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：design v5; #4257; #4195
 - 引擎场景：monthly_only
-- 代码与设计不同处：#4257: the headline names the window, "lasts to its reset"; #3779 (#3816): shorter reset wording. #4195: the fallback omits the month. [differs: native]
+- 代码与设计不同处：#4257: the headline names the window, "lasts to its reset"; #3779 (#3816): shorter reset wording. [differs: native]
 
 ## 49. card-announced-reset
 
