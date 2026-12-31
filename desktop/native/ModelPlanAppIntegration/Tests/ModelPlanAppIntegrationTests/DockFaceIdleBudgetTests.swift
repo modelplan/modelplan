@@ -160,7 +160,7 @@ import ModelPlanWire
                 XCTAssertFalse(card.rows.contains { $0.id == "te.availability" }, "no seven-day strip")
             }
             try checkForecast(percent: "42%", minutes: 40, timeLeft: 35)
-            XCTAssertEqual(try dock.cardContent(for: control)?.rows.first?.value, "Quota available")
+            XCTAssertEqual(try dock.cardContent(for: control)?.rows.first?.value, "5-hour quota available")
             dock.setTETapePreview(wall.addingTimeInterval(20 * 60))
             try checkForecast(percent: "21%", minutes: 20, timeLeft: 34)
             dock.setTETapePreview(wall.addingTimeInterval(60 * 60))

@@ -224,8 +224,10 @@ import ModelPlanWire
                   try contains(text(try card(early)), "card-run-out", language))
 
             let monthly = try await launch("card-monthly-only", language: language)
+            let monthlyCard = try card(monthly)
+            XCTAssertEqual(monthlyCard.rows.first?.value, language == .english ? "Monthly quota available" : "月额度可用")
             check("card-monthly-only", language,
-                  try contains(text(try card(monthly)), "card-monthly-only", language))
+                  try contains(text(monthlyCard), "card-monthly-only", language))
         }
     }
 
@@ -292,7 +294,7 @@ import ModelPlanWire
         }
     }
 
-    func testOldAndRetainedWalletsKeepTheWarningAndReadingTime() async throws {
+    func testOldAndRetainedWalletsShowOneReadingTime() async throws {
         for language in languages {
             let english = language == .english
             let cases: [(Sub, String)] = [
@@ -301,7 +303,11 @@ import ModelPlanWire
                 (Sub(name: "Wallet", windows: [], state: "stale", value: "retained", age: 1_500, balance: 12.5),
                  english ? "read 25 min ago" : "25 分钟前读到"),
                 (Sub(name: "Wallet", windows: [], state: "failed", value: "retained", age: 4_800,
-                     failure: "network", balance: 12.5), "09:20")
+                     failure: "network", balance: 12.5), english ? "Last read 09:20" : "上次读数 09:20"),
+                (Sub(name: "Wallet", windows: [], state: "stale", value: "retained", age: 86_400, balance: 12.5),
+                 english ? "Last read yesterday" : "上次读数 昨天"),
+                (Sub(name: "Wallet", windows: [], state: "stale", value: "retained", age: 259_200, balance: 12.5),
+                 english ? "Last read 12/18" : "上次读数 12/18")
             ]
             for (sub, age) in cases {
                 let scene = try await launch([sub], language: language)
@@ -309,8 +315,7 @@ import ModelPlanWire
                 let heading = try XCTUnwrap(content.rows.first { $0.id == "te.conclusion" })
                 XCTAssertTrue(heading.value.contains("12.50"))
                 XCTAssertTrue(heading.value.hasSuffix(english ? " Wallet balance" : " 钱包余额"))
-                let warning = english ? "Last known reading" : "上次读数"
-                XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value, warning + " · " + age)
+                XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value, age)
                 XCTAssertTrue(content.teDimmedHeadline)
                 XCTAssertTrue(content.stateLabel.isEmpty)
                 XCTAssertNil(content.teLegend)
@@ -323,7 +328,7 @@ import ModelPlanWire
                 let fields = view.subviews.compactMap { $0 as? NSTextField }
                 let title = try XCTUnwrap(fields.first { $0.stringValue == heading.value })
                 XCTAssertEqual(title.textColor, style.muted)
-                XCTAssertTrue(fields.contains { $0.stringValue == warning + " · " + age })
+                XCTAssertTrue(fields.contains { $0.stringValue == age })
             }
         }
     }

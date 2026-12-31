@@ -573,7 +573,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
             let pattern = NSRegularExpression.escapedPattern(for: leastName)
             let current = perModelOnly
                 ? "^(\(pattern) (lasts to its reset|\(leastLeft)% left)|! \(pattern) out ~.+ early)$"
-                : "^(Quota available|(5-hour|Weekly|Daily|Monthly|Extra) lasts to its reset"
+                : "^(Quota available|(5-hour|Weekly|Daily|Monthly|Extra) (quota available|lasts to its reset)"
                     + "|! (5-hour|Weekly|Daily|Monthly|Extra) out ~.+ early|Est\\. out in .+)$"
             XCTAssertNotNil(conclusion.range(of: current, options: .regularExpression),
                             name + " must read as a current reading: " + conclusion)

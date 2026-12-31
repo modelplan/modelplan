@@ -325,6 +325,9 @@ struct WidgetTableRow: Decodable {
                                 let expected = english ? (monthly ? "Monthly" : "Weekly") + " lasts to its reset"
                                     : (monthly ? "月额度" : "周额度") + "够用到下次重置"
                                 XCTAssertTrue(fields.contains { $0.stringValue == expected }, fields.map(\.stringValue).joined(separator: "\n"))
+                                let headline = host.card.teLinesForChecks("te.conclusion")
+                                XCTAssertEqual(headline.map(\.text), [expected])
+                                XCTAssertLessThanOrEqual(try XCTUnwrap(headline.first).width, 212)
                             } else if scene.name == "long-names" {
                                 let name = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text.name" })
                                 let plan = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text.plan" })
@@ -333,8 +336,9 @@ struct WidgetTableRow: Decodable {
                                 XCTAssertGreaterThan(plan.attributedStringValue.size().width, plan.bounds.width - 4)
                             } else if scene.name == "prepaid" || scene.name == "kept-balance" {
                                 let title = english ? "$18.46 Wallet balance" : "$18.46 钱包余额"
+                                let time = TEWidgetTime.lastRead(self.wall.addingTimeInterval(-4_800), now: self.wall, chinese: !english)
                                 let basis = scene.name == "kept-balance"
-                                    ? (english ? "Last known reading · 01:17" : "上次读数 · 01:17")
+                                    ? (english ? "Last read " : "上次读数 ") + time
                                     : (english ? "Pay as you go · No reset" : "按量付费 · 没有重置")
                                 try self.assertOneLineEach(host.card, [("te.conclusion", title), ("te.basis", basis)])
                             } else if scene.name == "overage" {
@@ -344,8 +348,10 @@ struct WidgetTableRow: Decodable {
                                     .filter { $0.hasPrefix("dock.card.text.row.reset-event:") }
                                 XCTAssertEqual(parts.compactMap { $0.components(separatedBy: ".").last }, ["label", "pill", "value", "detail"])
                             }
+                            let overlaps = scene.name == "deck-overlap"
+                            if overlaps { host.card.setTEDeckOverlap(true) }
                             let image = try self.draw(card: host.card)
-                            try Self.checkGlass(image, dark: finish.appearance == .night)
+                            try Self.checkGlass(image, dark: finish.appearance == .night, overlaps: overlaps)
                             try self.write(image, to: out.appendingPathComponent(name))
                         }
                     }))
@@ -473,6 +479,7 @@ struct WidgetTableRow: Decodable {
     private func cardScenes() throws -> [WidgetScene] {
         let cards: [(String, Rows)] = [
             ("current", .table("card-current")),
+            ("deck-overlap", .table("card-current")),
             ("lasts", .table("card-current")),
             ("all-windows", .table("card-all-windows")),
             ("run-out", .table("card-run-out")),
