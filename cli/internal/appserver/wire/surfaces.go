@@ -199,6 +199,9 @@ type SurfaceRow struct {
 	Name       rows.Text `json:"name"`
 	// Plan on the widget is the word that tells two subscriptions of one provider apart, and empty without a second one.
 	Plan rows.Text `json:"plan"`
+	// PlanIsAge says that Plan is a kept reading's time, even when another window is current. Dense Glance rows put it beside
+	// the name.
+	PlanIsAge bool `json:"planIsAge,omitempty" null:"forbidden"`
 	// Label is the window column of the Glance and the word of a widget tile. LabelLong is the one-line caption of a large
 	// tile in clients before Reset; no present client draws it.
 	Label     rows.Text `json:"label"`

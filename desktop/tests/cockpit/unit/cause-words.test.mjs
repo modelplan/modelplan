@@ -15,7 +15,8 @@ const {causes}=JSON.parse(readFileSync(new URL('../../shared/cause-words.json',i
 const quotaStates=JSON.parse(readFileSync(new URL('../../shared/states/quota.json',import.meta.url),'utf8'));
 const expired=quotaStates.find(state=>state.id==='failed-no-valid-reading-must-act');
 function expectedStep(cause,language){
- if(['login_expired','http_401'].includes(cause.code)){
+ // #4290: a 401 that the engine words as a rejected key keeps the engine's step: no sign-in repairs a key.
+ if(cause.code==='login_expired'||cause.code==='http_401'&&cause.text.en==='Sign-in expired'){
   const separator=language==='en'?'; ':'；';
   return expired[language].slice(expired[language].indexOf(separator)+separator.length);
  }
@@ -60,11 +61,11 @@ for(const [kind,recovery,mark,action] of [
   const reason={code:'other',class:kind,text};
   const row={id:'codex',state:kind==='not_applicable'?'needs_action':'failed',reason,nextStep:{action:recovery,text:step}};
   for(const kept of [false,true]){
-   const account={lastFailure:{...reason,nextStep:step},valueState:kept?'retained':'none'};
+   const account={lastFailure:{...reason,action:recovery,nextStep:step},valueState:kept?'retained':'none'};
    const selected={row,account,failed:!kept,stale:kept,observed:NaN,windows:kept?[{remaining:34}]:[],
     display:{state:kept?'stale':'failed'}};
    const html=unread(c,selected,0);
-   assert.equal(html.includes('te-badge'),mark,html);
+   assert.equal(html.includes('te-badge'),mark&&(!kept||kind==='user_must_act'),html);
    assert.equal(html.match(/data-primary data-act="([^"]+)"/)?.[1],action,html);
    assert.ok(html.includes('Next step'),html);
    if(recovery==='update_cli'){

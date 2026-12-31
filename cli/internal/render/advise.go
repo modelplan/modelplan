@@ -161,8 +161,8 @@ func rateX(v *float64, unknown string) string {
 	return "×" + strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.2f", *v), "0"), ".")
 }
 
-// The event carries the countdown at derivation, so a saved hint can still
-// render its local day and time without consulting a second clock.
+// now is the time the hint was derived at, carried by the event: a saved hint renders its local
+// day and time without consulting a second clock. A countdown in whole minutes cannot give it back.
 func (s Style) announcedClock(now, at time.Time) string {
 	now, at = now.Local(), at.Local()
 	clock := at.Format("15:04")
@@ -186,7 +186,7 @@ func (s Style) announcedClock(now, at time.Time) string {
 }
 
 func (s Style) announcedQuota(e advise.Event, action string) string {
-	now := e.At.Add(-time.Duration(*e.InMinutes) * time.Minute)
+	now := e.DerivedAt
 	when := s.announcedClock(now, *e.AnnouncedAt)
 	kind := s.qt().Kinds[e.Window]
 	if s.T == EN && (e.Window == "weekly" || e.Window == "monthly") {

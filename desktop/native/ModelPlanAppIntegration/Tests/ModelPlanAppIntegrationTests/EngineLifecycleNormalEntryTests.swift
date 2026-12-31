@@ -295,6 +295,23 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertEqual(controller.retryNotice(tool: "codex")?.text, .init("Reading…", "正在读取…"))
     }
 
+    /// #4053: after a gate closure the press waits, says so on its row, and is sent exactly once, `total` requests in all.
+    private func assertHeldPressGoesOutOnce(_ app: EngineDockMenuApplication, _ engine: LifecycleEngine, total: Int = 1,
+                                            file: StaticString = #filePath, line: UInt = #line) async throws {
+        let controller = app.scopeConsentEntry.controller
+        // The old reader also counts as "awaiting rows" until the app has stopped it.
+        await until({ self.isWaitingForRows(app, session: "synthetic-2") }, "the reader is back without readings")
+        for _ in 0..<300 where controller.retryNotice(tool: "codex") != .waiting(.readings) { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(controller.retryNotice(tool: "codex"), .waiting(.readings), "the row says what the press waits for", file: file, line: line)
+        let before = await engine.refreshRequests()
+        XCTAssertEqual(before, total - 1, "nothing is sent before the readings are back", file: file, line: line)
+        try await engine.publishFresh()
+        await until({ !app.lifecyclePaused }, "the readings arrive")
+        let sent = try await refreshRequests(engine, reach: total)
+        XCTAssertEqual(sent, total, file: file, line: line)
+        try await untilReading(app)
+    }
+
     func testFirstRunRetryAcrossRestartBeforeFirstReadingDoesNotReplayConsent() async throws {
         let (app, engine) = try await retryApp(rows: false)
         let delivery = try XCTUnwrap(app.lifecycleState?.delivery)
@@ -336,19 +353,24 @@ private actor LifecycleEngine: EngineClient {
         try await untilReading(app)
     }
 
-    func testAClosedGateDropsAHeldRetryAndItsNote() async throws {
+    func testAHeldRetryGoesOutOnceAfterAClosedGateOpens() async throws {
         let (app, engine) = try await retryApp(rows: false)
         app.retryReading("codex")
         app.setActivityPaused(true)
-        XCTAssertNil(app.scopeConsentEntry.controller.retryNotice(tool: "codex"), "nothing is sent later, so no row says so")
+        XCTAssertEqual(app.scopeConsentEntry.controller.retryNotice(tool: "codex"), .waiting(.reader))
         app.setActivityPaused(false)
-        // The old reader also counts as "awaiting rows" until the app has stopped it.
-        await until({ self.isWaitingForRows(app, session: "synthetic-2") }, "the reader is back without readings")
-        try await engine.publishFresh()
-        await until({ !app.lifecyclePaused }, "the readings arrive")
-        let sent = try await refreshRequests(engine, reach: 1)
-        XCTAssertEqual(sent, 0)
-        XCTAssertNil(app.scopeConsentEntry.controller.retryNotice(tool: "codex"))
+        try await assertHeldPressGoesOutOnce(app, engine)
+    }
+
+    func testAPressWithTheGateClosedSaysSoAndGoesOutOnceWhenItOpens() async throws {
+        let (app, engine) = try await retryApp(rows: true)
+        app.setActivityPaused(true)
+        app.retryReading("codex")
+        XCTAssertEqual(app.scopeConsentEntry.controller.retryNotice(tool: "codex"), .waiting(.reader))
+        let closed = try await refreshRequests(engine, reach: 1)
+        XCTAssertEqual(closed, 0, "nothing is asked behind a closed gate")
+        app.setActivityPaused(false)
+        try await assertHeldPressGoesOutOnce(app, engine)
     }
 
     func testARetryInFlightWhenTheReaderIsReplacedGoesToTheNewOne() async throws {
@@ -365,20 +387,15 @@ private actor LifecycleEngine: EngineClient {
         try await untilReading(app)
     }
 
-    func testAClosedGateDropsAPressThatWasNotSentYet() async throws {
+    func testAPressNotSentWhenTheGateClosesGoesOutOnceWhenItOpens() async throws {
         let (app, engine) = try await retryApp(rows: true)
         app.retryReading("codex")
         // Closed and open again before the request leaves the app.
         app.setActivityPaused(true); app.setActivityPaused(false)
-        await until({ self.isWaitingForRows(app, session: "synthetic-2") }, "the reader is back without readings")
-        try await engine.publishFresh()
-        await until({ !app.lifecyclePaused }, "the readings arrive")
-        let sent = try await refreshRequests(engine, reach: 1)
-        XCTAssertEqual(sent, 0)
-        XCTAssertNil(app.scopeConsentEntry.controller.retryNotice(tool: "codex"))
+        try await assertHeldPressGoesOutOnce(app, engine)
     }
 
-    func testAClosedGateDropsAPressThatWasNotAnsweredYet() async throws {
+    func testAPressNotAnsweredWhenTheGateClosesGoesToTheNextReaderOnce() async throws {
         let (app, engine) = try await retryApp(rows: true)
         await engine.holdNextRefresh()
         app.retryReading("codex")
@@ -386,16 +403,12 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertEqual(first, 1)
         app.setActivityPaused(true); app.setActivityPaused(false)
         await until({ self.isWaitingForRows(app, session: "synthetic-2") }, "the reader is back without readings")
-        try await engine.publishFresh()
-        await until({ !app.lifecyclePaused }, "the readings arrive")
         await engine.releaseRefresh()
-        let sent = try await refreshRequests(engine, reach: 2)
-        XCTAssertEqual(sent, 1, "the new reader is not asked for a press from before the closure")
-        XCTAssertNil(app.scopeConsentEntry.controller.retryNotice(tool: "codex"))
+        try await assertHeldPressGoesOutOnce(app, engine, total: 2)
     }
 
-    func testAClosedGateDropsAPressHeldBehindTheHiddenList() async throws {
-        let (app, engine) = try await retryApp(rows: true)
+    /// A press that waits in the app for the hidden list to go out ahead of it.
+    private func pressBehindTheHiddenList(_ app: EngineDockMenuApplication, _ engine: LifecycleEngine) async throws {
         app.composition.updateReadExclusions(["synthetic-hidden"])
         // The list's own send is through before the next one, the press's, is held.
         for _ in 0..<300 { if await engine.hasExcluded(["synthetic-hidden"]) { break }; try await Task.sleep(for: .milliseconds(10)) }
@@ -404,14 +417,28 @@ private actor LifecycleEngine: EngineClient {
         for _ in 0..<300 { if await engine.isExcludeHeld() { break }; try await Task.sleep(for: .milliseconds(10)) }
         let held = await engine.isExcludeHeld()
         XCTAssertTrue(held, "the press waits for the hidden list to go out")
+    }
+
+    func testAPressBehindTheHiddenListOutlivesAClosedGate() async throws {
+        let (app, engine) = try await retryApp(rows: true)
+        try await pressBehindTheHiddenList(app, engine)
         app.setActivityPaused(true); app.setActivityPaused(false)
         await until({ self.isWaitingForRows(app, session: "synthetic-2") }, "the reader is back without readings")
-        try await engine.publishFresh()
-        await until({ !app.lifecyclePaused }, "the readings arrive")
+        await engine.releaseExclude()
+        try await assertHeldPressGoesOutOnce(app, engine)
+    }
+
+    func testAPressNotSentWhenTheReaderIsReplacedGoesToTheNewOneOnce() async throws {
+        let (app, engine) = try await retryApp(rows: true)
+        try await pressBehindTheHiddenList(app, engine)
+        try await engine.supervisorRestart()
+        await until({ !app.lifecyclePaused }, "the replacement is ready")
+        let before = await engine.refreshRequests()
+        XCTAssertEqual(before, 0)
         await engine.releaseExclude()
         let sent = try await refreshRequests(engine, reach: 1)
-        XCTAssertEqual(sent, 0)
-        XCTAssertNil(app.scopeConsentEntry.controller.retryNotice(tool: "codex"))
+        XCTAssertEqual(sent, 1)
+        try await untilReading(app)
     }
 
     /// What Settings draws for Codex: its row, and the words under it.
@@ -594,11 +621,11 @@ private actor LifecycleEngine: EngineClient {
         await until({ app.lifecycleState?.reason == .engineUnavailable }, "the engine failed to start")
         let menu = try XCTUnwrap(app.liveStatusMenu)
         let english = [
-            "Open Deck", "Open Glance", "Close", "—", "Show Quota Bar", "Reset Position", "—",
+            "Open Deck", "Open Glance", "Show Quota Bar", "—",
             "Settings…", "About ModelPlan", "Help…", "Send Feedback…", "—", "Quit ModelPlan",
         ]
         let chinese = [
-            "打开完整面板", "打开速览", "收起", "—", "显示额度条", "重置位置", "—",
+            "打开完整面板", "打开速览", "显示额度条", "—",
             "设置…", "关于 ModelPlan", "帮助…", "发送反馈…", "—", "退出 ModelPlan",
         ]
         try assertRecoveryMenu(menu, message: EngineRowsText.suspended(.engineUnavailable).value(.english),
@@ -766,7 +793,7 @@ private actor LifecycleEngine: EngineClient {
         func assertStated(_ reason: String, file: StaticString = #filePath, line: UInt = #line) throws {
             XCTAssertTrue(dock.presentationSuspendedForChecks, "on screen and held", file: file, line: line)
             let titles = dock.menu().items.map(\.title)
-            XCTAssertTrue(titles.contains(reason), "menu: \(titles)", file: file, line: line)
+            XCTAssertFalse(titles.contains(reason), "menu: \(titles)", file: file, line: line)
             XCTAssertFalse(titles.contains("Readings paused"), file: file, line: line)
             let card = try XCTUnwrap(try dock.emptyCardContent(), file: file, line: line)
             XCTAssertEqual(card.rows.map(\.value), [reason], file: file, line: line)
@@ -980,10 +1007,10 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertFalse(app.lifecyclePaused)
         XCTAssertEqual(app.composition.provider.dockContent.dockRows.map(\.id), ["codex"])
         // MENU-50 (WP-09): the status menu has no Refresh item; any live row shows the scrub.
-        let oldStatus = try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == "Find Quota Bar" })
+        let oldStatus = try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == "Show Quota Bar" })
         // A second normal presentation can retire the item before sleep gets to scrub the current menu.
         app.renderMenu()
-        let currentStatus = try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == "Find Quota Bar" })
+        let currentStatus = try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == "Show Quota Bar" })
         XCTAssertFalse(currentStatus === oldStatus)
         let oldDock = app.composition.dock.menu()
         let retainedDockItems = oldDock.items
@@ -1015,8 +1042,7 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertTrue(app.lifecyclePaused, "A new process without fresh rows must not reveal stale content")
         try await engine.publishOld()
         XCTAssertTrue(app.lifecyclePaused, "Late rows from the old session cannot reopen the Dock")
-        // MENU-50: the paused state is the menu's one problem line, under the range selector.
-        XCTAssertEqual(app.liveStatusMenu?.items.first { !$0.isHidden && !$0.isSeparatorItem && $0.view == nil }?.title, "Waiting for current readings. Refresh to retry.")
+        XCTAssertNotNil(app.liveStatusMenu?.item(withTitle: "Waiting for current readings. Refresh to retry."))
         XCTAssertFalse(app.composition.dock.menu().items.contains { $0.title.contains("synthetic") }, "A paused Dock menu must not reconstruct the stale row")
         try await engine.publishFresh()
         for _ in 0..<100 where app.lifecyclePaused { try await Task.sleep(for: .milliseconds(10)) }
@@ -1029,17 +1055,18 @@ private actor LifecycleEngine: EngineClient {
         lockEvents.post(name: Notification.Name("com.apple.screenIsUnlocked"), object: nil)
         try await Task.sleep(for: .milliseconds(30))
         XCTAssertTrue(app.lifecyclePaused, "Unlock must not clear the no-display reason")
-        let blockedRefresh = try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == "Readings paused" })
-        XCTAssertFalse(blockedRefresh.isEnabled, "An OS pause must not offer a no-op refresh")
+        XCTAssertNotNil(app.liveStatusMenu?.item(withTitle: "Readings paused"))
+        XCTAssertFalse(try XCTUnwrap(app.liveStatusMenu?.item(withTitle: "Refresh")).isEnabled)
         let whileNoDisplay = await engine.counts()
         XCTAssertEqual(whileNoDisplay.0, 2)
         displayIDs = [1]
         local.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
         for _ in 0..<100 { if await engine.counts().0 >= 3 { break }; try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(app.lifecyclePaused, "A restored display still waits for current rows")
-        let retry = try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == "Waiting for current readings. Refresh to retry." })
-        XCTAssertTrue(retry.isEnabled, "A foreground retry must be available while waiting for fresh data")
-        _ = (try XCTUnwrap(retry.target as? NSObject)).perform(try XCTUnwrap(retry.action), with: retry)
+        let menu = try XCTUnwrap(app.liveStatusMenu)
+        let refresh = try XCTUnwrap(menu.item(withTitle: "Refresh"))
+        XCTAssertTrue(refresh.isEnabled)
+        menu.performActionForItem(at: menu.index(of: refresh))
         for _ in 0..<100 { if await engine.counts().0 >= 4 { break }; try await Task.sleep(for: .milliseconds(10)) }
         let afterRetry = await engine.counts()
         XCTAssertEqual(afterRetry.0, 4)
@@ -1253,7 +1280,7 @@ private actor LifecycleEngine: EngineClient {
         // In session: uncheck Show Quota Gauges in the status menu, the hint ledger saves,
         // then check it again (owner decision 11-06: no Hide item in the widget menu).
         try await ledgerWrite(app, .init(seen: [.ringRefresh]))
-        XCTAssertFalse(app.composition.dock.menu().items.contains { $0.title == "Hide Quota Gauges" || $0.title == "隐藏额度条" })
+        XCTAssertTrue(app.composition.dock.menu().items.contains { $0.title == "Hide Quota Bar" && $0.isEnabled })
         try await chooseShowQuotaWidget(app, checked: true)
         XCTAssertEqual(try showDockRow(app), .toggle(false))
         try await ledgerWrite(app, .init(seen: [.ringRefresh, .findWidget]))

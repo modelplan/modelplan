@@ -84,7 +84,6 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   var activeArrival: (plan: TEDeckArrival, destination: CGRect, closing: Bool)?
   var arriving: Bool { activeArrival != nil }
   var closing: Bool { closeTask != nil || activeArrival?.closing == true }
-  let menuTarget = CockpitMenuTarget()
   public let bridge: CockpitBridgeState
   public var makeNativeDeck: ((CockpitAppearance) -> (any CockpitDeckMount)?)?
   var deck: (any CockpitDeckMount)?
@@ -120,7 +119,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     #if MODELPLAN_TEST_ONLY_SPI
     self.verificationCloseOrigin?(reason == .outsidePress ? "outside" : reason.rawValue)
     #endif
-    self.closeAnimated()
+    self.closeAnimated(dismissed: reason == .outsidePress || reason == .escape)
   })
   var menuTrackingDepth = 0
   var menuTrackingHold: DismissalHold?

@@ -67,6 +67,7 @@ var outcomes = map[Code]Outcome{
 	CodeParseError:                     {State: StateFailed, Class: ClassNothingToDo, Code: CodeParseError, Action: ActionUpdateCLI, Text: Text{EN: "The reader could not parse the response", ZH: "返回的数据读不懂"}},
 	CodeSchemaChanged:                  {State: StateFailed, Class: ClassNothingToDo, Code: CodeSchemaChanged, Action: ActionRefresh, Text: Text{EN: "The vendor changed its format", ZH: "这家的接口变了"}},
 	CodeSavedKeyRefused:                {State: StateNeedsAction, Class: ClassUserMustAct, Code: CodeSavedKeyRefused, Action: ActionOpenSettingsConsent, Text: Text{EN: "Key no longer works", ZH: "密钥已失效"}},
+	CodeKeySaveUnconfirmed:             {State: StateNeedsAction, Class: ClassUserMustAct, Code: CodeKeySaveUnconfirmed, Action: ActionOpenSettingsConsent, Text: Text{EN: "Key save not confirmed", ZH: "密钥保存未确认"}},
 	CodeHTTP403:                        {State: StateFailed, Class: ClassUserMustAct, Code: CodeHTTP403, Action: ActionRefresh, Text: Text{EN: "No permission to read", ZH: "没有读取权限"}},
 	CodeHTTP429:                        {State: StateFailed, Class: ClassNothingToDo, Code: CodeHTTP429, Action: ActionRefresh, Text: Text{EN: "The provider is limiting requests", ZH: "服务商正在限制请求"}},
 	CodeHTTP5xx:                        {State: StateFailed, Class: ClassNothingToDo, Code: CodeHTTP5xx, Action: ActionRefresh, Text: Text{EN: "The provider is temporarily unavailable", ZH: "服务商暂时不可用"}},
@@ -99,8 +100,8 @@ func notOpen(tool string, code Code) bool {
 	return code == CodeRuntimeMissing && slices.ContainsFunc(titles, func(t title) bool { return t.ID == tool && t.NeedsApp })
 }
 
-func reasonForTool(tool string, outcome Outcome) Reason {
-	return Reason{Code: outcome.Code, Class: outcome.Class, Text: causeText(tool, outcome.Code)}
+func reasonForTool(tool string, outcome Outcome, apiKey bool) Reason {
+	return Reason{Code: outcome.Code, Class: outcome.Class, Text: causeText(tool, outcome.Code, apiKey)}
 }
 
 // unexplainedCauses do not say why the read failed, so only they leave room to ask whether the
@@ -138,11 +139,11 @@ func (e *KiroExit) nextStep() Text {
 	return Text{EN: "Check your Kiro CLI sign-in, then refresh", ZH: "检查 Kiro CLI 登录状态后刷新"}
 }
 
-func attemptReason(tool string, outcome Outcome, cause Code, exit *KiroExit) Reason {
+func attemptReason(tool string, outcome Outcome, cause Code, exit *KiroExit, apiKey bool) Reason {
 	if outcome.Code == CodeNeverRead && cause != "" {
-		return neverReadReason(tool, cause, exit)
+		return neverReadReason(tool, cause, exit, apiKey)
 	}
-	reason := reasonForTool(tool, outcome)
+	reason := reasonForTool(tool, outcome, apiKey)
 	if exit != nil && outcome.Code == CodeClosed {
 		reason.Text = exit.reason()
 	}
@@ -156,10 +157,10 @@ func attemptReason(tool string, outcome Outcome, cause Code, exit *KiroExit) Rea
 
 // neverReadReason is the line of a paused row: that reading has stopped, and how the last try ended in
 // the words that cause has on any other row.
-func neverReadReason(tool string, cause Code, exit *KiroExit) Reason {
+func neverReadReason(tool string, cause Code, exit *KiroExit, apiKey bool) Reason {
 	en, zh := "Never read successfully; automatic reading is paused.", "从未读取成功，已暂停自动读取。"
 	if cause != "" {
-		said := reasonForTool(tool, Describe(cause)).Text
+		said := reasonForTool(tool, Describe(cause), apiKey).Text
 		if exit != nil {
 			said = exit.reason()
 		}
@@ -176,7 +177,7 @@ func neverReadReason(tool string, cause Code, exit *KiroExit) Reason {
 
 // midSentence lowercases a cause's first word when it is no name ("Not signed in", not "Node.js").
 func midSentence(s string) string {
-	for _, word := range []string{"A ", "Add ", "Allow ", "An ", "Can't ", "Cannot ", "No ", "Not ", "Privacy ", "Reader ", "Reading ", "Separate ", "Sign-in ", "Team ", "The ", "This ", "Unknown ", "Update "} {
+	for _, word := range []string{"A ", "Add ", "Allow ", "An ", "Can't ", "Cannot ", "Key ", "No ", "Not ", "Privacy ", "Reader ", "Reading ", "Separate ", "Sign-in ", "Team ", "The ", "This ", "Unknown ", "Update "} {
 		if strings.HasPrefix(s, word) {
 			return strings.ToLower(s[:1]) + s[1:]
 		}
@@ -207,13 +208,14 @@ var signalCodes = map[signalKey]Code{
 	{SignalStatus, "error"}:       "",
 	{SignalStatus, "unavailable"}: "",
 
-	{SignalError, "policy_pending"}:    CodePolicyPending,
-	{SignalStatus, "policy_pending"}:   CodePolicyPending,
-	{SignalBlocked, "policy_pending"}:  CodePolicyPending,
-	{SignalError, "runtime_missing"}:   CodeRuntimeMissing,
-	{SignalError, "http_401"}:          CodeHTTP401,
-	{SignalError, "saved_key_refused"}: CodeSavedKeyRefused,
-	{SignalError, "unsupported_login"}: CodeUnsupportedLogin,
+	{SignalError, "policy_pending"}:       CodePolicyPending,
+	{SignalStatus, "policy_pending"}:      CodePolicyPending,
+	{SignalBlocked, "policy_pending"}:     CodePolicyPending,
+	{SignalError, "runtime_missing"}:      CodeRuntimeMissing,
+	{SignalError, "http_401"}:             CodeHTTP401,
+	{SignalError, "saved_key_refused"}:    CodeSavedKeyRefused,
+	{SignalError, "key_save_unconfirmed"}: CodeKeySaveUnconfirmed,
+	{SignalError, "unsupported_login"}:    CodeUnsupportedLogin,
 	// D380: ZCode's Keychain-bound sign-in reports its Keychain state through the error channel.
 	{SignalError, "keychain_unset"}:                     CodeKeychainUnset,
 	{SignalError, "keychain_denied"}:                    CodeKeychainDenied,

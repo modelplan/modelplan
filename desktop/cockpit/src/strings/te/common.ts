@@ -89,7 +89,7 @@ export const teCopy = {
     next: "翻页",
     alerts: "提醒",
     more: "更多",
-    moreModels: "更多型号",
+    moreModels: "更多模型",
     quotaPrefix: "额度 · ",
     quotaAll: "额度 · 全部",
     quotaAllCount: "额度 · 全部 {n} 个订阅",
@@ -123,6 +123,28 @@ export const teRangeNames = {
   en: { today: 'Today', '7d': '7 days', '30d': '30 days' },
   'zh-CN': { today: '今天', '7d': '7天', '30d': '30天' },
 } as const;
+
+const fixedKeys = (locale: keyof typeof teCopy) => {
+  const page = tePageNames[locale], range = teRangeNames[locale], short = locale === 'en';
+  return {
+    'key-close': { text: teCopy[locale].close, icon: 'close' },
+    'key-all': { text: teCopy[locale].all },
+    'key-next': { text: teShellKeyWords[locale].next, icon: 'next' },
+    'key-alert': { text: teCopy[locale].alerts, icon: 'alert' },
+    'key-page-quota': { text: page[0], icon: 'quota' },
+    'key-page-usage': { text: page[1], icon: 'usage' },
+    'key-page-where': { text: teShellKeyWords[locale].where, icon: 'where' },
+    'key-page-models': { text: page[3], icon: 'models' },
+    'key-range-today': { text: range.today },
+    'key-range-7d': { text: short ? '7d' : range['7d'] },
+    'key-range-30d': { text: short ? '30d' : range['30d'] },
+  } as const;
+};
+/**
+ * The print of the Deck keys that say the same for every account and reading. The page prints it from here, and
+ * generate-fixed-keys.mjs writes it for the native Deck, which shows it until the page's first frame.
+ */
+export const teFixedKeys = { en: fixedKeys('en'), 'zh-CN': fixedKeys('zh-CN') };
 
 export function teDuration(locale: keyof typeof teCopy, minutes: number): string {
   const days = Math.floor(minutes / 1440), hours = Math.floor(minutes / 60) % 24, rest = minutes % 60;

@@ -106,7 +106,7 @@ func Validate(in Input, out Projection) error {
 			}
 		}
 		exit := kiroExitFor(row.ID, in.Sources, row.Reason.Code, row.Reason.LastCause)
-		if err := validateOutcome(row.ID, exit, &row.Name, row.State, row.Reason, row.NextStep, in.Now); err != nil {
+		if err := validateOutcome(row.ID, exit, usesAPIKey(row.ID, in.Sources), &row.Name, row.State, row.Reason, row.NextStep, in.Now); err != nil {
 			return err
 		}
 		var expiry *time.Time
@@ -140,7 +140,7 @@ func Validate(in Input, out Projection) error {
 			if row.StateAfterExpiry == nil || row.StateAfterExpiry.State == StateFresh {
 				return fail("missing/conservative latch")
 			}
-			if err := validateOutcome(row.ID, nil, nil, row.StateAfterExpiry.State, row.StateAfterExpiry.Reason, row.StateAfterExpiry.NextStep, in.Now); err != nil {
+			if err := validateOutcome(row.ID, nil, usesAPIKey(row.ID, in.Sources), nil, row.StateAfterExpiry.State, row.StateAfterExpiry.Reason, row.StateAfterExpiry.NextStep, in.Now); err != nil {
 				return err
 			}
 		}
@@ -171,14 +171,14 @@ func Validate(in Input, out Projection) error {
 
 // name: the row's name, whose not-signed-in sentence names the tool (G3-38); nil for the expiry
 // latch, which keeps the generic action text.
-func validateOutcome(tool string, exit *KiroExit, name *Name, state State, reason Reason, step *NextStep, now time.Time) error {
+func validateOutcome(tool string, exit *KiroExit, apiKey bool, name *Name, state State, reason Reason, step *NextStep, now time.Time) error {
 	expected, ok := outcomes[reason.Code]
 	if reason.Code == CodeNeverRead && reason.LastCause != "" {
 		if _, known := outcomes[reason.LastCause]; !known || reason.LastCause == CodeNeverRead || reason.LastCause == CodeOK {
 			return fmt.Errorf("invalid rows field: last cause")
 		}
 	}
-	message := attemptReason(tool, expected, reason.LastCause, exit)
+	message := attemptReason(tool, expected, reason.LastCause, exit, apiKey)
 	if !ok || expected.State != state || message != reason {
 		return fmt.Errorf("invalid rows field: state/reason message table")
 	}
@@ -191,7 +191,7 @@ func validateOutcome(tool string, exit *KiroExit, name *Name, state State, reaso
 	if step.Action != stepAction(tool, expected) {
 		return fmt.Errorf("invalid rows field: action")
 	}
-	text := causeStep(tool, reason.Code)
+	text := causeStep(tool, reason.Code, apiKey)
 	if reason.Code == CodeNotSignedIn && name != nil {
 		text = NotSignedInText(name.EN, name.ZH)
 	}
@@ -312,7 +312,7 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 		if _, ok := outcomes[a.LastFailure.Code]; !ok || !validTime(&a.LastFailure.At) || a.LastFailure.At.After(in.Now) {
 			return fail("failure code/time")
 		}
-		said := failureFor(tool, a.LastFailure.Code, kiroExitFor(tool, in.Sources, a.LastFailure.Code, ""))
+		said := failureFor(tool, a.LastFailure.Code, kiroExitFor(tool, in.Sources, a.LastFailure.Code, ""), usesAPIKey(tool, in.Sources))
 		said.At = a.LastFailure.At
 		if !reflect.DeepEqual(said, *a.LastFailure) {
 			return fail("failure words")

@@ -164,6 +164,8 @@ type CreditsInput struct {
 // applies allow-lists and generic fallbacks before forming any exported field.
 type WindowInput struct {
 	Source WindowSource
+	// ReadScope is the consent scope this reading was taken under; "" when the producer cannot tell.
+	ReadScope string
 	// ModelIDs is explicit provider scope; nil means plan-wide.
 	ModelIDs []string
 	// ScopeName names an unreviewed model scope. Only its safe form is ever shown (SafeScopeName).
@@ -209,6 +211,8 @@ type SourceState struct {
 	Reason    string
 	ErrorCode string
 	Blocked   string
+	// APIKey: this read went out with an API key, for a tool that can also be read with a sign-in (#4290).
+	APIKey bool
 }
 
 // KeychainBlock is READERS' actual credential-read-blocked fact. A saved unset

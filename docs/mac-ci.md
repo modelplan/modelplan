@@ -206,7 +206,10 @@ listed suite and verifies each, so together they are exactly the old GUI leg. Th
 runs all of its classes, and its step `Hosted GUI leg: every mapped class ran and passed` succeeds only after the share check.
 A class goes on `ownerGui` when it cannot pass on a hosted Mac, with one of the closed reasons in `ownerGuiReasons`: second
 display; real sleep and unlock; signature, Keychain or a system permission of the signed app; an installed vendor app; frame
-cost on a known GPU. The hosted leg's summary names each of them as NOT RUN. The hosted display has 1024 x 768 points, so the
+cost on a known GPU. The hosted leg's summary names each of them as NOT RUN. The list is empty since #4336:
+`D41KeychainJourneyTests` and `DockAccessibilityFrameTests` passed three of three hosted runs. With an empty list a hosted run
+starts no owner leg. With `QUEUE_MAC_MODE=legacy` the merge gate still asks a hosted full group for that leg, so such a group
+fails until the gate reads the empty list. The hosted display has 1024 x 768 points, so the
 job hides the system Dock to leave room for the cockpit window. A `gui_pool=hosted-only` dispatch runs the hosted leg alone and
 starts no owner Mac; it proves nothing about the `ownerGui` classes, and the merge gate does not accept it for them. Unset, `gui-pool` (desktop.yml) chooses the owner GUI Mac when the live inventory shows it online with a free slot,
 and otherwise selects the hosted split. `MAC_CI_GUI_POOL` and the `gui_pool`
@@ -272,10 +275,9 @@ as `GITHUB_TOKEN`. Run `GITHUB_REPOSITORY=modelplan/modelplan node scripts/train
 repository root. Cancelled attempts with zero jobs cannot clear that finding. A nonzero exit is a finding. The AO check does not dispatch or cancel trains and needs no coordinator cron entry.
 Rollback is to restore the main push trigger in `train.yml` and disable the cadence dispatch.
 
-The pinned `trusted-mac.yml` runs `native` and `perf` on the owner GUI Mac only for a train dispatched with `owner_gui`
-(see below) and `native-headless` on the ordinary owner Macs when available. When native-headless falls back to hosted, a
-normal train requests **five hosted Macs** and an `owner_gui` train four. The ordinary train schedules U11 and the
-hosted GUI leg in sequence.
+The pinned `trusted-mac.yml` runs `perf` on hosted `macos-15`, only for a train dispatched with `owner_gui` (see below), and
+`native-headless` on the ordinary owner Macs when available. When native-headless falls back to hosted, every train requests
+**five hosted Macs**, and one with `owner_gui` a sixth. It schedules U11 and the hosted GUI leg in sequence.
 
 | Hosted jobs | Checks |
 | --- | --- |
@@ -321,13 +323,13 @@ ref exactly (expressions ignore case) and stops a hosted fallback.
 
 ### GUI legs without a GUI Mac (#2507)
 
-A normal train never asks for the owner GUI Mac (#3250). Its hosted `train-native` starts after `hosted-u11-native`,
-even if U11 failed or got no runner. The owner route starts after the plan. Neither route reads inventory for these legs.
+No train asks for the owner GUI Mac (#3250, #4336). In every train the hosted `train-native` starts after
+`hosted-u11-native`, even if U11 failed or got no runner. The measurement of an `owner_gui` train starts after the plan. Neither leg reads inventory.
 At 04:41 UTC daily, `desktop-perf-daily.yml` dispatches `desktop.yml` with `perf=true` on the current `green` branch (#3757).
 
-A commit that is to be released needs the owner evidence. The input `owner_gui` of `train.yml` (default false) is the only way
-to that Mac: it sends both GUI legs of that one train there, and again in a rerun. A queued job waits for the Mac. While the
-commit is the head of main:
+A commit that is to be released needs a passing performance measurement. The input `owner_gui` of `train.yml` (default false)
+adds it to that one train, on a hosted Mac, and again in a rerun. The GUI tests run on a hosted Mac too (#4336), so no train
+proves a class listed in `ownerGui`: while that list is not empty, a public release stays refused. While the commit is the head of main:
 
 ```sh
 gh workflow run train.yml --ref main -f owner_gui=true -f expected_sha=<sha>
@@ -336,17 +338,17 @@ gh workflow run train.yml --ref main -f owner_gui=true -f expected_sha=<sha>
 A release reservation (below) dispatches the same train. Recovery from hosted misses of the other legs still follows
 `MAC_POOL_INVENTORY`.
 
-| Leg | On a hosted Mac | Owner evidence owed |
+| Leg | On a hosted Mac | Owed before a public release |
 | --- | --- | --- |
-| `train-native` | `native-hosted-gui` on `macos-15`: native XCTests, Settings, Dock, AppKit, window/input and primitive checks, and every app-integration GUI class except the two at the right | `D41KeychainJourneyTests` and `DockAccessibilityFrameTests` |
-| `train-perf` | Daily WP-17 report on `macos-15` outside the train | A passing measurement on owner hardware |
+| `train-native` | `native-hosted-gui` on `macos-15`: native XCTests, Settings, Dock, AppKit, window/input and primitive checks, and every app-integration GUI class except those in `ownerGui` | The `ownerGui` classes of the judged commit; none since #4336 |
+| `train-perf` | The WP-17 measurement on `macos-15` in an `owner_gui` train; other trains leave it to the daily report | A passing measurement at the commit |
 
 The result of the performance measurement is a report on every pool (#3250): a failed, timed out or cancelled job fails no
-train and holds `green` back from no commit. Only the ordinary plan step permits an absent report. Owner trains and older
+train and holds `green` back from no commit. Only the ordinary plan step permits an absent report. Trains with `owner_gui` and older
 trains still require the measurement job. A missing, skipped, unfinished, wrong-commit or wrong-runner required job fails the train. A
 failure is told in the train's summary and check, and the sweep below opens or updates one `TRAIN-PERF-FAILED` issue (label
-`train-perf-failed`). The measurement stays owed until an owner Mac measures a pass at that commit; `verify` marks a failed one
-`FAILED on owner hardware`.
+`train-perf-failed`). The measurement stays owed until it passes at that commit, on a hosted Mac or, in older trains, on the owner Mac;
+`verify` marks a failed one `measurement FAILED`.
 
 A hosted `train-native` counts as passed only when its proof step (`hostedFallback.proof` in `policy.json`) succeeded, that is,
 every class of the hosted share ran and passed (#3053). Then `train-ok` is `success` and `green` moves, and the check lists what
@@ -357,7 +359,7 @@ Without that proof (no such step, a skipped or unreadable one) and with everythi
 check is `success` and lists the missing evidence, `train-ok` is `neutral`, and `green` does not move. A failure stays a
 failure, and a hosted pass does not replace a test that failed on owner hardware in an earlier attempt of the run, unless
 the owner Mac passed the same leg in a later attempt. A rerun keeps the inputs of its run, so a rerun of an `owner_gui` train
-goes to the owner Mac again.
+measures again.
 
 An owner Mac can also take a job and refuse it at admission, before the commit is checked out (#2751). GitHub records that
 as a failed `Set up runner` step with a skipped checkout. With the switch on, a refusal counts as "pool unavailable": the
@@ -609,6 +611,8 @@ app on throwaway profiles and measures the values below. The `packaged-table` jo
 The nightly run measures the commit it was started on. A manual run takes two full commit SHAs: `sha` (empty is the
 commit it was started on) and `before_sha`, which is packaged and measured the same way for the Before column. Its default is
 `49e0083a918425575379e0bf71e7e2e0985a8765`, the last commit before the common reader scheduler (#1721); an empty value skips it.
+The measuring script always comes from the ref the run is started on, not from `sha`. To measure a branch with its own
+script, start the run on that branch and leave `sha` empty; the job says so when the two commits differ.
 
 The app contains the engine built from the same commit, not the released engine that the commit pins: the commits before
 and after the scheduler pin the same release, so packages built the usual way would compare one engine with itself.
@@ -945,6 +949,11 @@ runs the pull request's own definition, with no secret and no self-hosted runner
 2. **`mac / build`** (`macos-15` with the image's default Xcode, Swift 6.1, named in the run summary; only the main train, after
    the merge, judges the newest Xcode) checks again that the head is
    current and the pull request is open, and not back in draft unless the label `pictures` or a hand start asks for it.
+   The head is asked again before the tests and before the captures (#4330). Only another head stops the job there, red
+   and "superseded"; without an answer it goes on. A job stopped that way counts as no result, like one refused at the
+   start. `scripts/mac-compile/head.mjs` holds the comparison of these two checks and of `plan`. By then the head's code
+   has run and can change what a later step runs, so the two checks get no token and read the public repository with git.
+   The start check holds the token and runs no file; its comparison is its own line in the job.
    It builds and tests the exact pull request head merged into the base at job start, either `main` or the parent branch of a stack layer.
    It plans requested captures before the build. It builds once, runs the headless leg, the GUI classes that name a changed type (below) and the `desktop/native` checks
    and the tests of the touched packages, and then
@@ -1054,15 +1063,17 @@ end (a lost runner, a failed checkout), no status is posted.
 
 ## Pull request Mac lanes (#3032)
 
-Three hosted Mac jobs of pull requests share four lanes, so at most four of those run at once. Merge groups,
+Three hosted Mac jobs of pull requests share twenty lanes, so at most twenty of those run at once (four until
+2026-12-30, when the organization got the Enterprise limit of 50 hosted Macs). Merge groups,
 the train and `main` runs never wait for a lane. Other Mac jobs of pull requests are not in the lanes. The lanes are
-the concurrency groups `mac-pr-lane-0-3`, `mac-pr-lane-2-3`, `mac-pr-lane-4-6` and `mac-pr-lane-7-9`.
+the concurrency groups `mac-pr-lane-0-3`, `mac-pr-lane-2-3`, `mac-pr-lane-4-6` and `mac-pr-lane-7-9`, and
+`mac-pr-lane-extra-1` to `mac-pr-lane-extra-16`, which only `plan` gives out.
 
-**The `mac` job takes the free lane (#3163).** As its last step, `plan` reads each of the four lanes with
+**The `mac` job takes the free lane (#3163).** As its last step, `plan` reads each of the lanes with
 `GET /repos/{owner}/{repo}/actions/concurrency_groups/{name}` (5 s each; 404 means empty). Of the lanes with the fewest
 runs and jobs, running or waiting, it takes the one the run number picks (`run number % how many tie`) and gives it
 out as `lane`. When any read fails, `lane` follows the last digit of the pull request number (table below), and `plan`
-does not fail over it. The `mac` job uses `lane` only when it is one of the four names, and `mac-pr-lane-7-9`
+does not fail over it. The `mac` job uses `lane` only when it is one of those names, and `mac-pr-lane-7-9`
 otherwise: that is what happens while `main`'s `plan` script gives none, as on the pull request that adds it. The run's
 summary says which lane it took and why. A run that waits in a lane does not move to one that becomes free later. Two
 runs planned at the same moment can pick the same lane; then one waits.
@@ -1082,9 +1093,9 @@ The key `mac-pr-lane-0-3` keeps its old name on purpose, although the table give
 that one place and together never hold more places than meant.
 
 The updater compile is in the lanes since #3737: on 2026-12-26 it took a third of a Mac on average outside them, and one
-merge-group Mac job waited 46 minutes. This is a trial, measured on 2026-12-27. Go back to three lanes, with the updater
-compile inside, if any of these happens (remove `mac-pr-lane-2-3` from the `mac` group and from `plan`'s list in `scripts/mac-compile/pr.mjs`, and
-let the numbers ending in 0 to 3 share `mac-pr-lane-0-3` again in the digit rules):
+merge-group Mac job waited 46 minutes. Go back to four lanes at once (#4227; look at it until 2027-01-02) if any of these happens. Remove the
+`mac-pr-lane-extra-*` names from `plan`'s list in `scripts/mac-compile/pr.mjs` first: from then on no new run gets one.
+Then remove them from the `mac` group:
 
 - the median wait of merge-group Mac jobs is over 10 minutes;
 - one merge-group Mac job waits over 30 minutes;
@@ -1192,7 +1203,8 @@ Before every test build or release, reserve or join the candidate train. Dispatc
 for it with its expected SHA and `owner_gui` (#3250), also when an earlier train of that
 commit passed without the owner evidence. Keep landing paused until that dispatch
 is recorded at the candidate SHA. An existing active train at that SHA is joined;
-an existing full passing train suffices. An older candidate with its own original
+an existing full passing train suffices, by the same accounting as `verify`: a proven hosted GUI leg, an empty `ownerGui`
+list at that commit and a passing measurement are full proof (#4336). An older candidate with its own original
 train can reserve a full rerun at that exact commit; a rerun keeps the inputs of that
 train. A candidate with no original train that is no longer main cannot be dispatched
 at a different ref.
@@ -1200,7 +1212,7 @@ at a different ref.
 Wait for `node scripts/train/train.mjs verify --sha <full SHA>` to succeed before
 starting a build or release. A test build also requires
 `node scripts/train/train.mjs build-check --sha <full SHA> --walkthrough-run <id>`.
-The Mac release candidate job independently verifies the exact full train and green. A public release also needs the owed owner
+The Mac release candidate job independently verifies the exact full train and green. A public release also needs the owed
 evidence; the private owner test build and the CLI release pass `--allow-owed` and name what was not run (#3053, #3440).
 A train dispatched with `owner_gui=true` produces that evidence (see "GUI legs without a GUI Mac"); the refusal of `verify` prints the command (#3250).
 Every `train.mjs verify` step passes `INVENTORY_SWITCH`, so it accepts exactly the trains that the publisher accepts (#2751).
