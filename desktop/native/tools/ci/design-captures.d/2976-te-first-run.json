@@ -24,7 +24,15 @@
     "first-run-list-black-zh-CN.png",
     "first-run-consent-black-zh-CN.png",
     "first-run-none-black-zh-CN.png",
-    "first-run-failed-black-zh-CN.png"
+    "first-run-failed-black-zh-CN.png",
+    "first-run-list-sign-in-silver-en-US.png",
+    "first-run-list-sign-in-silver-zh-CN.png",
+    "first-run-list-sign-in-black-en-US.png",
+    "first-run-list-sign-in-black-zh-CN.png",
+    "first-run-consent-sign-in-silver-en-US.png",
+    "first-run-consent-sign-in-silver-zh-CN.png",
+    "first-run-consent-sign-in-black-en-US.png",
+    "first-run-consent-sign-in-black-zh-CN.png"
   ],
   "verifier": null
 }

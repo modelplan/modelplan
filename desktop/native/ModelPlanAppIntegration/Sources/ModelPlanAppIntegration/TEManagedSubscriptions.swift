@@ -283,8 +283,8 @@ import ModelPlanWire
         // #3081: said only of tools whose reader opens that tool's saved sign-in. OpenCode Go reads a saved API key.
         case (SettingsConnectionTool.cursor.rawValue, .savedLoginApi), (SettingsConnectionTool.grok.rawValue, .savedLoginApi),
              (SettingsConnectionTool.kimi.rawValue, .savedLoginApi):
-            return text("The sign-in on this Mac, to ask for the quota. See Reading paths and saved permissions in Settings › Subscriptions.",
-                        "本机的登录信息，用来查额度；位置见设置 › 订阅中的「读取路径与已保存权限」。")
+            return text("The sign-in on this Mac, to ask for the quota. Its permission is under Reading paths and saved permissions in Settings › Subscriptions.",
+                        "本机的登录信息，用来查额度；权限见设置 › 订阅中的「读取路径与已保存权限」。")
         case (_, .runtimeRpc): return quotaSourceLabel("runtime", for: tool)
         case (_, .statusLine): return quotaSourceLabel("status", for: tool)
         case (_, .apiKeyApi):

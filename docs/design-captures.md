@@ -126,6 +126,8 @@ The `2404-*` scenarios run capture tests that live in the PR. The workflow sets 
 and builds the TE shell package for the second one.
 `design-capture-pilot/DesignCapture3151.swift` starts the capture test of `3151-te-settings-window` the same way.
 `design-capture-pilot/DesignCapture2976.swift` does so for `2976-te-first-run`.
+Both also draw a saved sign-in (Cursor): `settings-subs-sign-in-*.png` is the opened row with the open list of reading
+paths below it; `first-run-list-sign-in-*.png` and `first-run-consent-sign-in-*.png` are the first-run list and consent.
 
 ### Missing declaration
 

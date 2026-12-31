@@ -10,17 +10,23 @@ import ModelPlanTEShell
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
-/// #2976: the one-page first run in its own window: the list, one tool's consent, no tool found and an engine that failed.
+/// #2976: the one-page first run in its own window: the list, one tool's consent, no tool found and an engine that failed,
+/// and (#4042) the list and the consent of a tool that is read with its saved sign-in.
 /// The window, the page and its words come from the app's own host over invented facts; nothing on this Mac is read.
 /// With TEFIRSTRUN_WINDOW_OUTPUT the same test also draws every state in silver and black, English and Chinese: the design
 /// capture 2976-te-first-run (design-capture-pilot/DesignCapture2976.swift) sets it.
 @MainActor final class FirstRunWindowTests: XCTestCase {
-    private struct Scene { let name: String, focus: String?, engine: SettingsWindowHost.FirstRunEngine, tools: Bool, shows: String }
+    private struct Scene {
+        let name: String, focus: String?, engine: SettingsWindowHost.FirstRunEngine, tools: Bool, shows: String
+        var signIn = false
+    }
     private static let scenes = [
         Scene(name: "list", focus: nil, engine: .ready, tools: true, shows: "[data-first-row=codex]"),
         Scene(name: "consent", focus: "codex", engine: .ready, tools: true, shows: "[data-first-consent=codex]"),
         Scene(name: "none", focus: nil, engine: .ready, tools: false, shows: "[data-role=te-no-tool]"),
         Scene(name: "failed", focus: nil, engine: .failed, tools: false, shows: "[data-role=te-first-failed]"),
+        Scene(name: "list-sign-in", focus: nil, engine: .ready, tools: true, shows: "[data-first-row=cursor]", signIn: true),
+        Scene(name: "consent-sign-in", focus: "cursor", engine: .ready, tools: true, shows: "[data-first-consent=cursor]", signIn: true),
     ]
 
     private func repository() -> URL {
@@ -88,6 +94,26 @@ import ModelPlanWire
         NSGraphicsContext.restoreGraphicsState()
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent(file))
         return ["file": file, "windowSizePoints": ["width": Double(bounds.width), "height": Double(bounds.height)]]
+    }
+
+    /// #4042: each line about a saved sign-in is whole and in sight, none is printed twice, and the file is named.
+    private func checkSignIn(in web: WKWebView, consent: Bool, file: String) async throws {
+        let script = """
+            return [...document.querySelectorAll(selector)].map(line => {
+              const box = line.getBoundingClientRect();
+              return { text: line.textContent, whole: line.scrollWidth <= line.clientWidth && line.scrollHeight <= line.clientHeight &&
+                box.width > 0 && box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight };
+            });
+            """
+        let found = try await web.callAsyncJavaScript(script, arguments: ["selector": consent ? ".te-first-detail p" : ".te-first-name > *"],
+                                                      in: nil, contentWorld: .page) as? [[String: Any]]
+        let lines = try XCTUnwrap(found, file)
+        let texts = lines.compactMap { $0["text"] as? String }
+        XCTAssertTrue(lines.allSatisfy { $0["whole"] as? Bool == true }, "a line is cut: \(file) \(lines)")
+        XCTAssertEqual(Set(texts).count, texts.count, "a line is printed twice: " + file)
+        let path = "~/Library/Application Support/Cursor/User/globalStorage/state.vscdb"
+        // The list names the file on a line of its own; the consent's first line is the sentence about what is read.
+        XCTAssertTrue(consent ? texts.first?.contains(path) == true : texts.contains(path), "the sign-in file is named: " + file)
     }
 
     /// #4290: the list with a tool whose key was refused, for the design captures. `rows` hold that tool's one row.
@@ -171,7 +197,10 @@ import ModelPlanWire
                         try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic", expectGeneration: 1, consentTextVersion: 17,
                                   allow: intent.allowIDs, deny: intent.denyIDs, forget: intent.forgetIDs, keychain: nil)
                     })
-                    if scene.engine == .ready { entry.controller.receiveAcceptedFacts(try facts(tools: scene.tools)) }
+                    let signIn = [("cursor.account_usage.saved_login", "cursor", "saved_login_api", "unset")]
+                    if scene.engine == .ready {
+                        entry.controller.receiveAcceptedFacts(try facts(tools: scene.tools, only: scene.signIn ? signIn : nil))
+                    }
                     let settings = SettingsApplicationCoordinator(store: store, apply: { _ in })
                     await settings.reload()
                     let host = SettingsWindowHost(application: settings, canPresent: { true }, activate: {}, scopeConsentEntry: entry)
@@ -204,6 +233,7 @@ import ModelPlanWire
                     let needed = try XCTUnwrap(footer.cell, file).cellSize(forBounds: NSRect(x: 0, y: 0, width: footer.bounds.width, height: 10_000))
                     XCTAssertLessThanOrEqual(needed.height, footer.bounds.height, "the privacy sentence is cut: " + file)
                     try await wait(for: scene.shows, in: web, file)
+                    if scene.signIn { try await checkSignIn(in: web, consent: scene.focus != nil, file: file) }
                     if let folder { images.append(try await picture(window, web: web, file: file, into: folder)) }
                     host.closeFirstRun()
                 }
