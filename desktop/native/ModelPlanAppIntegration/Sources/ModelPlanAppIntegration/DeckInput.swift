@@ -347,7 +347,7 @@ private extension HardwareKnobStop {
         return .init(id: id, kind: kind, activation: id == "key-close" ? .onRelease : .onPress)
     }
     /// The knob part answers as a plain button while it is the launch button (#4273).
-    private func kind(_ view: DeckPartView) -> ShellLayout.Part.Kind {
+    private func kind(_ view: DeckPartView) -> ShellLayout.Kind {
         view.part.kind == .knob && deck.launch.showsButton ? .key : view.part.kind
     }
     /// A press or a turn belongs to the face it began on.
