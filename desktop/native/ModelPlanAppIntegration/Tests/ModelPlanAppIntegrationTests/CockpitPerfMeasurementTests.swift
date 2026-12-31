@@ -116,12 +116,12 @@ extension CommunityCockpitEntryTests {
     }
 
     @MainActor static func waitForTEQuota(in page: CockpitWindowController, until deadline: ContinuousClock.Instant) async throws -> WKWebView? {
-        while ContinuousClock.now < deadline {
+        while true {
             if let web = page.verificationWebView,
                (try? await web.evaluateJavaScript(teQuotaDrawnScript)) as? Bool == true { return web }
+            guard ContinuousClock.now < deadline else { return nil }
             try await Task.sleep(for: .milliseconds(20))
         }
-        return nil
     }
 
     private static func perfWrite(_ lines: [String], _ name: String, in directory: URL) throws {

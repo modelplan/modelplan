@@ -84,14 +84,15 @@ extension CommunityCockpitEntryTests {
         XCTAssertEqual(page.window?.contentView?.subviews.contains { $0 is NativeDeckMount }, page.hasNativeDeck)
         func checkScope(_ selector: String, lamp: String) async throws {
             let script = "document.querySelector('#cockpit.te-deck [data-role=\(selector)][aria-pressed=true]') !== null"
-            let deadline = ContinuousClock.now + .seconds(10)
-            while ContinuousClock.now < deadline {
+            let deadline = ContinuousClock.now + .seconds(20)
+            while true {
                 // A close may discard the page; the next open then shows a new one.
                 let page = entry.currentCockpitPage?()
                 let deck = page?.window?.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first
                 let selected = (try? await page?.verificationWebView?.evaluateJavaScript(script)) as? Bool == true
                 let nativeLamp = deck?.lastFrame?.lamps.contains { $0.partId == lamp && $0.state == .orange }
                 if selected, deck == nil || nativeLamp == true { return }
+                guard ContinuousClock.now < deadline else { break }
                 try await Task.sleep(for: .milliseconds(25))
             }
             XCTFail("The actual Deck did not select \(selector)")

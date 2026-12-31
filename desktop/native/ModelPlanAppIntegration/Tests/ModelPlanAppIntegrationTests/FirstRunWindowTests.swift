@@ -57,10 +57,11 @@ import ModelPlanWire
     private func wait(for selector: String, in web: WKWebView, _ what: String) async throws {
         let deadline = ContinuousClock.now + .seconds(20)
         var shown = false
-        while !shown, ContinuousClock.now < deadline {
+        while true {
             shown = (try? await web.callAsyncJavaScript("await document.fonts.ready; return document.querySelector(selector) !== null",
                 arguments: ["selector": selector], in: nil, contentWorld: .page)) as? Bool ?? false
-            if !shown { try await Task.sleep(for: .milliseconds(50)) }
+            if shown || ContinuousClock.now >= deadline { break }
+            try await Task.sleep(for: .milliseconds(50))
         }
         XCTAssertTrue(shown, "\(what): the page shows \(selector)")
         try await Task.sleep(for: .milliseconds(200))
