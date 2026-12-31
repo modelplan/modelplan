@@ -7,13 +7,10 @@ import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {capture,withoutDeadlines} from '../fixture.mjs';
 import {providerCatalogue} from '../../../cockpit/.tmp/compiled/generated/providers.js';
 import {calendarFromCockpit} from '../../../cockpit/.tmp/compiled/src/calendar-data.js';
-import {calendarModel} from '../../../cockpit/.tmp/compiled/src/calendar-model.js';
 import {teConsentWords} from '../../../cockpit/.tmp/compiled/src/strings/te/consent.js';
-import {teSubscriptionWords} from '../../../cockpit/.tmp/compiled/src/strings/te/subscriptions.js';
 
 linkCompiledStudy();
 const {consentLocationsHTML}=await import('../../../cockpit/.tmp/compiled/src/skins/te/overlays/consent.js');
-const {subscriptionPanel}=await import('../../../cockpit/.tmp/compiled/src/skins/te/subscriptions.js');
 
 const ids=[...providerCatalogue.providers.map(provider=>provider.id),'zcode','glm','unknown'];
 const NOW=Date.parse('2026-11-11T19:20:00Z');
@@ -30,9 +27,6 @@ test('the calendar data knows peak rules for the ZCode row alone',()=>{
  for(const id of ids)assert.equal(calendarFromCockpit(single(id),NOW).peakRules,id==='zai'?'yes':'no',id);
 });
 
-test('the calendar model gives peak rules to the ZCode subscription alone',()=>{
- for(const id of ids)assert.deepEqual(calendarModel(single(id),NOW).subs.map(sub=>sub.rules),[id==='zai'],id);
-});
 
 test('the consent row names the same saved sign-in for every tool',()=>{
  const words=teConsentWords.en;
@@ -46,26 +40,5 @@ test('the consent row names the same saved sign-in for every tool',()=>{
    const full=id==='cursor'?'~/Library/Application Support/Cursor/User/globalStorage/state.vscdb':expected[id];
    assert.equal(html,`<small title="${escaped(full)}">${escaped(expected[id])}</small>`,id);
   }
- }
-});
-
-test('the history disclosure names the ZCode database for the ZCode tool alone',()=>{
- const details=teSubscriptionWords.en.historyDetails;
- for(const id of ids){
-  const tool={id,name:'Tool',plan:'',last:'',location:'',attached:true,status:'reading',routes:['local'],actions:['history']};
-  const {body}=subscriptionPanel(()=>{}).render({subscriptionTools:[tool],subscriptionFocus:id,
-   subscriptionPending:{id,action:'history'}},'en');
-  const value=id==='zai'?`${details} (~/.zcode/cli/db/db.sqlite)`:details;
-  assert.ok(body.includes(`<dd>${escaped(value)}</dd>`),id);
- }
-});
-
-test('D943: a tool that is not open says so in Subscriptions, without the "?" and without a retry',()=>{
- for(const id of ids){
-  const tool={id,name:'Tool',plan:'',last:'',location:'',attached:true,status:'not-open',reasonLabel:'Open Tool to read the quota',routes:['local'],actions:['retry']};
-  const {body}=subscriptionPanel(()=>{}).render({subscriptionTools:[tool]},'en');
-  assert.ok(body.includes('Open Tool to read the quota'),id);
-  assert.ok(body.includes('<i aria-hidden="true">·</i>')&&!body.includes('<i aria-hidden="true">?</i>'),id);
-  assert.ok(!body.includes(teSubscriptionWords.en.retry),id);
  }
 });

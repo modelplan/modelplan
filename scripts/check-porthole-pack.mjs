@@ -30,6 +30,13 @@ function walk(directory, relative = '') {
 }
 export function verifyPortholePack(root = fileURLToPath(new URL('..', import.meta.url))) {
   root = resolve(root);
+  const policy = JSON.parse(readFileSync(join(root, 'source-policy.json'), 'utf8'));
+  const registry = Object.fromEntries(Object.entries(policy.reservedVisuals.binaries).filter(([p]) => p.startsWith(prefix)));
+  // The standalone field remains, but there are no porthole stills after #2524.
+  if (!lstatSync(join(root, prefix), { throwIfNoEntry: false })) {
+    assert.deepEqual(registry, {}, 'porthole policy registry mismatch');
+    return { manifestSha256: null, pngCount: 0, pngBytes: 0, descriptors: [] };
+  }
   for (const part of ['desktop', 'desktop/official-visuals', 'desktop/official-visuals/runtime', prefix]) {
     assert.ok(!lstatSync(join(root, part)).isSymbolicLink(), 'symlink in porthole path');
   }
@@ -132,8 +139,7 @@ export function verifyPortholePack(root = fileURLToPath(new URL('..', import.met
     descriptors.push({ file, kind, sha256: sha256(data), bytes: data.length, license, size: null });
   }
   assert.deepEqual(walk(directory).sort(), [...files.keys(), ...Object.keys(metadata)].sort(), 'file outside porthole manifest');
-  const policy = JSON.parse(readFileSync(join(root, 'source-policy.json'), 'utf8'));
-  assert.deepEqual(Object.fromEntries(Object.entries(policy.reservedVisuals.binaries).filter(([p]) => p.startsWith(prefix))), pngs, 'porthole policy registry mismatch');
+  assert.deepEqual(registry, pngs, 'porthole policy registry mismatch');
   return { manifestSha256: sha256(raw), pngCount: files.size, pngBytes: bytes, descriptors };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

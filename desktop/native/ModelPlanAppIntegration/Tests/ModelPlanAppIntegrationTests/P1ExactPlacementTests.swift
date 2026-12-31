@@ -58,7 +58,7 @@ private actor P1SyntheticEngine: EngineClient {
 @MainActor final class P1ExactPlacementTests: XCTestCase {
     private func protect(_ app: EngineDockMenuApplication) {
         app.makeFirstRunSurface = { _ in P1NoWindowSurface() }
-        addTeardownBlock { @MainActor in
+        tearDownOnMain {
             await app.stopLifecycle()
             app.composition.dock.close()
         }
@@ -475,7 +475,7 @@ extension P1ExactPlacementTests {
     func testWidgetSettingsChangeTheRunningWidget() async throws {
         let rows = try synthetic([Station(id: "live", vendorKey: "openai", name: "Codex", accounts: 1, remaining: 20)])
         let (app, view) = try await launch(rows, size: .medium, percentages: true, stations: 1, tag: "live")
-        addTeardownBlock { @MainActor in await app.stopLifecycle(); app.composition.dock.close() }
+        tearDownOnMain { await app.stopLifecycle(); app.composition.dock.close() }
         let settings = app.settingsHost.application
         func settled(_ what: String, _ predicate: () -> Bool) async throws {
             for _ in 0..<300 where !predicate() { try await Task.sleep(for: .milliseconds(10)) }

@@ -175,6 +175,21 @@ import XCTest
         XCTAssertFalse(router.opensCard("a"))
         XCTAssertTrue(router.opensCard("b"))
     }
+    /// #4054: an edition without the Deck answers a notification's page with Settings at Subscriptions.
+    func testANoticeWithoutADeckOpensSubscriptionSettings() {
+        for scope in [TEDeckScope.all, Self.a] {
+            XCTAssertEqual(TESurfaceRule.effects(.noticeDeck(scope), open: TEOpenSurfaces(hasDeck: false)),
+                           [.openSubscriptionSettings], "\(scope)")
+        }
+        XCTAssertEqual(TESurfaceRule.effects(.noticeDeck(.all), open: TEOpenSurfaces()), [.openDeck(scope: .all)])
+        var opened: [String] = []
+        var performers = TEEntryCoordinator.Performers()
+        performers.openSubscriptionSettings = { opened.append("settings") }
+        performers.openDeck = { _, _, _ in opened.append("deck") }
+        let router = TEEntryCoordinator(deckAvailable: false, performers: performers, deckFacts: { .closed }, now: { 0 })
+        router.handle(.noticeDeck(.all))
+        XCTAssertEqual(opened, ["settings"])
+    }
     private static let entries: [TEEntry] = [.pointAtCell("a"), .widgetTile("a"), .widgetTile("b"), .widgetTopKey, .markClick, .menuOpenDeck,
         .menuOpenGlance, .deckOpenGlance, .glanceToDeck, .glanceMore(7), .glanceOpenMember("a"), .glanceTearOff, .glanceDismiss, .glanceEscape, .deckClose]
     /// Over every entry in every state: the Glance never comes up where the Deck stands, and a Deck on another display is

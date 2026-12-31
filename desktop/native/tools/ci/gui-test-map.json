@@ -52,6 +52,7 @@
           "TEWidgetSurfaceRuleTests",
           "TEWidgetTileFaceTests",
           "WP15WidgetRingCardGUITests",
+          "WidgetStateTableTests",
           "ZaiMarkSwitchTests"
         ]
       }
@@ -107,6 +108,7 @@
           "SurfaceRecoveryTests",
           "TEWidgetCardWordsTests",
           "WP15WidgetRingCardGUITests",
+          "WidgetStateTableTests",
           "ZaiMarkSwitchTests"
         ]
       }
@@ -147,6 +149,7 @@
           "TEWidgetTileFaceTests",
           "V05CardJourneyTests",
           "WP15WidgetRingCardGUITests",
+          "WidgetStateTableTests",
           "ZaiMarkSwitchTests"
         ]
       }
@@ -202,7 +205,7 @@
     {
       "area": "entry-engine-dock-menu-application",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{EngineDockMenuApplication,EngineDockMenuApplication+Place,EngineDockMenuApplication+SettingsActions,TEGlanceMount}.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{EngineDockMenuApplication,EngineDockMenuApplication+Edition,EngineDockMenuApplication+Place,EngineDockMenuApplication+SettingsActions,TEGlanceMount}.swift"
       ],
       "classes": {
         "app-integration": [
@@ -256,7 +259,8 @@
           "V01TrayTemplateTests",
           "WP15WidgetRingCardGUITests",
           "WP17DockDeliveryCostTests",
-          "WP17LaunchOpenTests"
+          "WP17LaunchOpenTests",
+          "WidgetStateTableTests"
         ]
       }
     },
@@ -359,7 +363,8 @@
           "WP15WidgetRingCardGUITests",
           "WP17DockDeliveryCostTests",
           "WP17LaunchOpenTests",
-          "WidgetControlsSettingsJourneyTests"
+          "WidgetControlsSettingsJourneyTests",
+          "WidgetStateTableTests"
         ]
       }
     },
@@ -423,7 +428,8 @@
           "TEWidgetSurfaceRuleTests",
           "TEWidgetTileFaceTests",
           "V01TrayTemplateTests",
-          "WP15WidgetRingCardGUITests"
+          "WP15WidgetRingCardGUITests",
+          "WidgetStateTableTests"
         ]
       }
     },
@@ -510,7 +516,8 @@
           "TEWidgetCardWordsTests",
           "TEWidgetSurfaceRuleTests",
           "TEWidgetTileFaceTests",
-          "WP15WidgetRingCardGUITests"
+          "WP15WidgetRingCardGUITests",
+          "WidgetStateTableTests"
         ]
       }
     },
@@ -627,7 +634,8 @@
           "SettingsFrameWindowServerTests",
           "SettingsRecoveryNoticeTests",
           "TEGeneralSectionTests",
-          "TEManagedSubscriptionsTests"
+          "TEManagedSubscriptionsTests",
+          "WidgetStateTableTests"
         ],
         "settings": [
           "AppDialogTests",
@@ -665,7 +673,8 @@
           "TEGlanceFinishTests",
           "TEGlanceMountTests",
           "TEGlanceNativeContentTests",
-          "TEGlanceWindowTests"
+          "TEGlanceWindowTests",
+          "WidgetStateTableTests"
         ]
       }
     },
@@ -684,7 +693,8 @@
           "TEWidgetSurfaceRuleTests",
           "TEWidgetTileFaceTests",
           "TEWidgetTileLayoutTests",
-          "WP15WidgetRingCardGUITests"
+          "WP15WidgetRingCardGUITests",
+          "WidgetStateTableTests"
         ]
       }
     },
@@ -709,6 +719,7 @@
         "app-integration": [
           "ReaderKeyNormalEntryTests",
           "ReaderKeyVaultTests",
+          "TEGeneralSectionTests",
           "TEManagedSubscriptionsTests"
         ]
       }

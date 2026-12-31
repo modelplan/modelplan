@@ -54,7 +54,8 @@ export function renderUsage(view: UsagePageModel, brand: RowLabel, observe: RowL
     const marker = modelID && unlisted.has(modelID) ? teWhereWords[locale].unlistedModel : '';
     const title = marker ? unlistedNameHTML(name, marker, 'b') :
       modelID && names.has(modelID) ? modelNameHTML(name, modelNames, 'b') : nameHTML(name, 'b');
-    const detail = marker ? unlistedHTML(marker, effort && effort.current ? effortMark(effort.current) : '') : selected ? effort && effort.current ?
+    const observedEffort = modelID && unlisted.get(modelID)?.effort;
+    const detail = marker ? unlistedHTML(marker, observedEffort ? effortMark(observedEffort) : '') : selected ? effort && effort.current ?
       `<small data-role="te-usage-effort">${effort.recommended ? '<i class="star">★</i>' : ''}${html(effortMark(effort.current))}</small>` : '' :
       nameHTML(observe(row) || (locale === 'en' ? row.account?.plan.name?.en : row.account?.plan.name?.zh) || '', 'small');
     const link = row.consent ? '' : leadRow(key, selected ? undefined : row.id, modelID && names.has(modelID) && efforts.has(modelID) ? modelID : undefined);
@@ -76,7 +77,7 @@ export function renderUsage(view: UsagePageModel, brand: RowLabel, observe: RowL
   const entries: string[] = [];
   if (selected) {
     for (const [id, value] of single)
-      entries.push(line(selected.id + ':' + id, names.get(id) ?? unlisted.get(id) ?? id, selected, value,
+      entries.push(line(selected.id + ':' + id, names.get(id) ?? unlisted.get(id)?.name ?? id, selected, value,
         !listsLocal && !bindingOutput && total.tokens > 0 ? Math.min(100, 100 * value.tokens / total.tokens) : null, id));
     for (const { source, window } of localEntries) {
       if (source.subscriptionRef === null) {
