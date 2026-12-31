@@ -452,7 +452,7 @@ import XCTest
     func testAKeptReadingIsGreyBesideItsWord() throws {
         let kept = try Self.widget("tile-failed-must-act-kept-reading").0
         let current = try Self.widget("tile-prepaid").0
-        let wallet = try Self.widget("tile-prepaid-old").0
+        let wallet = try teWidgetScene("wallet_kept")
         for surface in [current, wallet] {
             let row = try XCTUnwrap(surface.rows.first { $0.rowId == "deepseek" })
             for chinese in [true, false] {
@@ -478,10 +478,10 @@ import XCTest
         }
     }
 
-    /// `tile-prepaid-old` (#3744): a kept wallet keeps the word under its amount, whole and where the current tile has it.
+    /// `wallet_kept` (#3744): a kept wallet keeps the word under its amount, whole and where the current tile has it.
     func testAKeptWalletKeepsItsWordWhereTheCurrentOneHasIt() throws {
         let current = try Self.widget("tile-prepaid").0, now = try XCTUnwrap(current.rows.first { $0.tile == .amount })
-        let wallet = try Self.widget("tile-prepaid-old").0
+        let wallet = try teWidgetScene("wallet_kept")
         XCTAssertEqual(wallet.rows.map(\.tile), [.kept])
         // As after a failure that the user must act on, and as one of two of its provider.
         let asks = try editedTEWidget(wallet) { rows in rows[0]["mark"] = "question"; rows[0]["needsUser"] = true }

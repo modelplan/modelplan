@@ -286,9 +286,6 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 		"tile-prepaid": {tile("the wallet amount and word alone", func(r wire.SurfaceRow) bool {
 			return r.Tile == wire.SurfaceTileAmount && r.Value == same("$18.46") && r.Detail == text("余额", "Balance") && r.Bar == nil && r.Reset == nil
 		})},
-		"tile-prepaid-old": {tile("the kept wallet amount, \"old\" and the word", func(r wire.SurfaceRow) bool {
-			return r.Tile == wire.SurfaceTileKept && r.Value == same("$18.46") && r.Label == text("旧", "old") && r.Detail == text("余额", "Balance") && r.Emphasis == wire.SurfaceEmphasisNone && r.Bar == nil && r.Reset == nil
-		})},
 		"tile-monthly-only": {tile("a monthly quota", func(r wire.SurfaceRow) bool { return fresh(r) && r.Label == text("月", "mo") && r.Reset != nil })},
 		"tile-peak": {tile("a peak over a partially lit bar", func(r wire.SurfaceRow) bool {
 			return fresh(r) && r.Peak && r.Bar.Lit < 12 && r.Bar.Lit > 0 && r.Card != nil && r.Card.PeakUntil != nil

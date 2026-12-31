@@ -211,8 +211,6 @@ struct WidgetTableRow: Decodable {
                 XCTAssertFalse(finished.widget.rows.isEmpty, id)
                 if id.hasPrefix("card-") { _ = try WidgetTableRow.cardRow(id, in: finished.widget) }
             case .subs(let subs):
-                // widget-medium-face pictures the kept wallet's tile (drawKeptBalance).
-                if scene.name == "kept-balance" { pictured.insert("tile-prepaid-old") }
                 if scene.name == "reset-on-account" {
                     let id = "card-reset-on-account"
                     XCTAssertEqual(try WidgetTableRow.scene(id), scene.name)

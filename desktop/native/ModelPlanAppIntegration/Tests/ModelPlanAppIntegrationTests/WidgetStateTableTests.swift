@@ -32,7 +32,7 @@ import ModelPlanWire
     private static let covered: Set<String> = [
         "tile-current-s-m", "tile-current-l", "tile-counted-used", "tile-run-out", "tile-used-up", "tile-used-up-unknown", "tile-old",
         "tile-failed-must-act-no-reading", "tile-failed-must-act-kept-reading", "tile-failed-nothing-to-show",
-        "tile-no-consent", "tile-overage", "tile-prepaid", "tile-prepaid-old", "tile-monthly-only", "widget-one", "widget-many",
+        "tile-no-consent", "tile-overage", "tile-prepaid", "tile-monthly-only", "widget-one", "widget-many",
         "widget-overflow", "widget-twins", "widget-none", "widget-reading", "card-current", "card-all-windows",
         "widget-all-hidden", "card-reserve", "card-run-out", "card-used-up", "card-used-up-unknown", "card-old",
         "card-failed-no-action-kept", "card-failed-must-act-kept", "card-failed-must-act-no-reading", "card-overage",
@@ -93,7 +93,6 @@ import ModelPlanWire
                 ("tile-current-l", 64), ("tile-run-out", 56), ("tile-used-up", 56), ("tile-used-up-unknown", 56),
                 ("tile-old", 56), ("tile-overage", 56), ("tile-counted-used", 56),
                 ("tile-failed-must-act-kept-reading", 56), ("tile-prepaid", 56), ("tile-monthly-only", 64),
-                ("tile-prepaid-old", 48), ("tile-prepaid-old", 56), ("tile-prepaid-old", 64),
                 ("widget-twins", 56), ("widget-all-hidden", 56),
             ]
             for (id, side) in checks {
@@ -110,11 +109,6 @@ import ModelPlanWire
                     let amount = plain(row.value.en + row.unit.en)
                     let label = id == "tile-prepaid" ? (language == .english ? row.detail.en : row.detail.zh) : "?"
                     holds = lines.contains(amount) && lines.contains(plain(label))
-                case "tile-prepaid-old":
-                    // The table's amount is a sample; the two words after it are read from the table.
-                    let row = try XCTUnwrap(surface.rows.first)
-                    let words = try parts(id, language).dropFirst().joined()
-                    holds = lines.contains(plain(row.value.en)) && words.allSatisfy { lines.contains(plain($0)) }
                 case "tile-monthly-only":
                     let row = try XCTUnwrap(surface.rows.first { $0.reset != nil })
                     let reset = try XCTUnwrap(row.reset)
@@ -124,6 +118,17 @@ import ModelPlanWire
                     holds = try allLines(lines, id, language)
                 }
                 check(id, language, holds)
+            }
+            // #3744: the engine's kept wallet paints its amount, "old" and the balance word at every size.
+            let kept = try teWidgetScene("wallet_kept")
+            let wallet = try XCTUnwrap(kept.rows.first)
+            XCTAssertEqual(wallet.tile, .kept)
+            let words = language == .english ? ["old", "Balance"] : ["旧", "余额"]
+            for side in [48, 56, 64] as [CGFloat] {
+                let lines = try painted(kept, language, side: side)
+                for word in [wallet.value.en] + words {
+                    XCTAssertTrue(lines.contains(plain(word)), "\(word) \(side) \(language): \(lines)")
+                }
             }
             let spent = try painted(teWidgetScene("spent_today"), language)
             XCTAssertTrue(spent.contains("—"))
