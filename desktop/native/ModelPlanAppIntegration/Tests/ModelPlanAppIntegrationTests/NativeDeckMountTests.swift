@@ -1291,25 +1291,32 @@ extension NativeDeckMountTests {
                     controls.draw(controls.bounds)
                     NSGraphicsContext.restoreGraphicsState()
                     let pixels = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
-                    let inkPixels = boxes.map { box in
+                    let ink = try boxes.map { box -> (top: Int, bottom: Int, left: Int, right: Int) in
                         let baseline = controls.pageKeyBaseline(in: box, context: ctx) * CGFloat(scale)
                         XCTAssertEqual(baseline, baseline.rounded())
                         // Start in the gap after the icon, as in the handover test.
                         let start = (Int(box.minX) + (english ? 24 : 34)) * scale
                         let end = Int(box.maxX) * scale
-                        // Compare positions, since compositing the bitmap can change alpha
-                        // even when the same pixels carry ink in the direct drawing.
-                        var positions: [CGPoint] = []
+                        var rows = IndexSet(), columns = IndexSet()
                         let top = Int(box.minY) * scale
                         for y in top..<Int(box.maxY) * scale {
                             for x in start..<end where pixels[(y * width + x) * 4 + 3] != 0 {
-                                positions.append(CGPoint(x: x - start, y: y - top))
+                                rows.insert(y - top)
+                                columns.insert(x - start)
                             }
                         }
-                        return positions
+                        return (try XCTUnwrap(rows.first), try XCTUnwrap(rows.last),
+                                try XCTUnwrap(columns.first), try XCTUnwrap(columns.last))
                     }
-                    XCTAssertFalse(inkPixels[0].isEmpty)
-                    XCTAssertEqual(inkPixels[0], inkPixels[1], "English=\(english) dark=\(dark) \(scale)x")
+                    let label = "English=\(english) dark=\(dark) \(scale)x"
+                    // The word stands on the neighbour's pixel rows, with no allowance.
+                    XCTAssertEqual(ink[0].top, ink[1].top, label)
+                    XCTAssertEqual(ink[0].bottom, ink[1].bottom, label)
+                    // The blitted print and the view's own text smooth a glyph's side edges
+                    // differently. Any coverage counts as ink here, so a faint edge pixel can
+                    // move the first or last column by one picture pixel, and no further.
+                    XCTAssertLessThanOrEqual(abs(ink[0].left - ink[1].left), 1, label)
+                    XCTAssertLessThanOrEqual(abs(ink[0].right - ink[1].right), 1, label)
                 }
             }
         }
