@@ -247,8 +247,8 @@ import ModelPlanWire
         try await pressCalendarKey(web: web, window: window)
         try await checkRocket(web, selector: ".cal-page[data-view=today]", count: 1)
         let chip = state == "two-accounts-banked" ? ".ag-chip.credit" : ".ag-chip.official"
-        // Two waiting accounts or two reserves need named chips. A shared arrival at one instant is one record.
-        let chips = state == "both-waiting" || state == "two-accounts-banked" ? 2 : 1
+        // A waiting account and an arrived account keep separate records even at the same instant.
+        let chips = two ? 2 : 1
         try await checkRocket(web, selector: chip, count: state == "confirmed-yesterday" ? 0 : chips)
         try await picture(window, to: out.appendingPathComponent("calendar-today-" + state + suffix))
         if ["not-arrived", "arrived", "cannot-tell"].contains(state) {
@@ -264,7 +264,7 @@ import ModelPlanWire
         if state == "two-accounts" {
             for range in [CockpitRange.sevenDays, .thirtyDays] {
                 page.updateRange(range)
-                try await checkRocket(web, selector: ".cal-page[data-view=\"\(range.rawValue)\"] .official", count: 1)
+                try await checkRocket(web, selector: ".cal-page[data-view=\"\(range.rawValue)\"] .official", count: chips)
                 try await picture(window, to: out.appendingPathComponent("calendar-\(range.rawValue)-" + state + suffix))
             }
         }
