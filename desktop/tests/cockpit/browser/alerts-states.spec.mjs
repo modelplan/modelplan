@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: MIT
+// #4249: the Deck's Alerts list and key in the states of one table (tests/shared/states/alerts.json), in both languages,
+// ahead of #4224. The words come from the table, not from here; the alert sentences themselves stay in their own tables.
+// Where the app does not show a row yet, the check is an expected failure (test.fail) and the row carries code_differs.
+// No pictures. Fixed clock, synthetic alerts only.
+import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
+import { base, deck, LOCALES, NOW, readTable, wordsOf } from '../page-states-fixture.mjs';
+import { teEdgeFixture } from '../te-edge-fixture.mjs';
+
+test.use({ timezoneId: 'UTC' });
+
+const table = readTable('alerts');
+const words = (id, locale) => wordsOf(table, id, locale);
+
+/* ---------- synthetic situations ---------- */
+
+const KEY = '[data-role=te-alert]';
+const LIST = '[data-role=te-reminder-list]';
+const ITEMS = `${LIST} .te-reminders li`;
+const ACTIONS = `${LIST} .te-reminder-action`;
+
+const open = (d, data, options) => d.open({ data, page: 'quota', ...options });
+async function openList(d, data, options) {
+  await open(d, data, options);
+  await d.page.locator(KEY).press('Enter');
+  await expect(d.page.locator(LIST)).toBeVisible();
+}
+const unread = () => teEdgeFixture('alerts-unread', NOW);
+const quiet = () => base();
+/** The host's word that a newer version is known, and whether this build can update itself. */
+const update = canUpdate => ({ appearance: { teUpdateReminder: '00000000-0000-4000-8000-0000000000aa', teCanUpdate: canUpdate } });
+/** Codex's last read failed because the format changed; the last good reading is still kept. */
+const formatFailed = () => {
+  const data = base();
+  const [row] = data.projection.rows;
+  row.state = 'failed';
+  Object.assign(row.accounts[0], { valueState: 'retained',
+    lastFailure: { code: 'schema_changed', at: new Date(Date.parse(NOW) - 60_000).toISOString() } });
+  return data;
+};
+/** A client that sends no seen list, with a detected tool that waits for permission. */
+const waiting = { seen: false, detected: [{ id: 'kimi', name: 'Kimi Code', detected: true, quotaSources: ['runtime'] }] };
+
+const item = (d, name) => d.page.locator(ITEMS).filter({ hasText: name });
+
+/* ---------- the states ---------- */
+
+const CHANGE = '#4224';
+const both = change => ({ en: change, 'zh-CN': change });
+const en = change => ({ en: change });
+/** One thing a state must do. `differs` names the languages where the app does not do it yet, and who will change that. */
+const check = (name, run, differs = {}) => ({ name, run, differs });
+
+const STATES = {
+  'alerts-open': [
+    check('the unread alerts are listed', async d => {
+      await openList(d, unread());
+      await expect(d.page.locator(`${ITEMS}[data-unread=true]`).first()).toBeVisible();
+    }),
+    check('the hint on closing', async d => {
+      await openList(d, unread());
+      await d.says(words('alerts-open', d.locale)[0]);
+    }, both(CHANGE)),
+    check('the note on later alerts', async d => {
+      await openList(d, unread());
+      await d.says(words('alerts-open', d.locale)[1]);
+    }, both(CHANGE)),
+    check('not the old hint', async d => {
+      await openList(d, unread());
+      await d.never(d.locale === 'en' ? 'Press Alerts again to close' : '再按「提醒」收起');
+    }, both(CHANGE)),
+    check('no "back" before a reset time', async d => {
+      await openList(d, unread());
+      await d.never('back in');
+    }, en(CHANGE)),
+  ],
+  'alerts-update-available': [
+    check('one row about the update', async d => {
+      await openList(d, quiet(), update(true));
+      await expect(item(d, 'ModelPlan')).toHaveCount(1);
+    }),
+    check('what the row says', async d => {
+      await openList(d, quiet(), update(true));
+      await expect(item(d, 'ModelPlan')).toContainText(words('alerts-update-available', d.locale)[0], { timeout: 1000 });
+    }, en(CHANGE)),
+    check('its one button', async d => {
+      await openList(d, quiet(), update(true));
+      await expect(d.page.locator(ACTIONS)).toHaveCount(1);
+      await expect(d.page.locator(ACTIONS)).toContainText(words('alerts-update-available', d.locale)[1], { timeout: 1000 });
+    }, both(CHANGE)),
+    check('no button without an updater', async d => {
+      await openList(d, quiet(), update(false));
+      await expect(d.page.locator(ACTIONS)).toHaveCount(0, { timeout: 1000 });
+    }, both(CHANGE)),
+  ],
+  'alerts-format-failed': [
+    check('the failed read has its row, without a view of an update', async d => {
+      await openList(d, formatFailed(), { appearance: { teCanUpdate: true } });
+      await expect(item(d, 'Codex')).toHaveCount(1);
+      await d.never(words('alerts-update-available', d.locale)[1]);
+    }),
+    check('the check for updates', async d => {
+      await openList(d, formatFailed(), { appearance: { teCanUpdate: true } });
+      await expect(item(d, 'Codex').locator('button').filter({ hasText: words('alerts-format-failed', d.locale)[0] }))
+        .toHaveCount(1, { timeout: 1000 });
+    }, both(CHANGE)),
+  ],
+  'alerts-none-unread': [
+    check('the key says so on hover', async d => {
+      await open(d, quiet());
+      await expect(d.page.locator(KEY)).toHaveAttribute('title', words('alerts-none-unread', d.locale)[0], { timeout: 1000 });
+    }, en(CHANGE)),
+    check('the key is not lit', async d => {
+      await open(d, quiet());
+      await expect(d.page.locator(KEY)).toHaveAttribute('data-unread', '0');
+    }),
+  ],
+  'alerts-empty': [
+    check('no alert is listed', async d => {
+      await openList(d, quiet());
+      await d.count(ITEMS, 0);
+    }),
+    check('the empty words', async d => {
+      await openList(d, quiet());
+      await d.says(words('alerts-empty', d.locale)[0]);
+    }, en(CHANGE)),
+  ],
+  'alerts-waiting-permission': [
+    check('the waiting tool keeps its row, without a figure', async d => {
+      await openList(d, quiet(), waiting);
+      const row = item(d, 'Kimi Code');
+      await expect(row).toHaveCount(1);
+      for (const word of words('alerts-waiting-permission', d.locale)) await expect(row).toContainText(word);
+      await expect(row).not.toContainText('%');
+    }),
+  ],
+};
+
+test('every state of the table has its checks, and every expected failure its note', () => {
+  expect(Object.keys(STATES)).toEqual(table.map(row => row.id));
+  const unexplained = table.filter(row => STATES[row.id].some(c => Object.keys(c.differs).length) && !row.code_differs);
+  expect(unexplained.map(row => row.id)).toEqual([]);
+});
+
+for (const row of table) for (const locale of LOCALES) {
+  const checks = STATES[row.id] ?? [];
+  const passing = checks.filter(c => !c.differs[locale]);
+  if (passing.length) test(`state ${row.id} (${locale})`, async ({ page }) => {
+    for (const c of passing) await test.step(c.name, () => c.run(deck(page, locale, { expect })));
+  });
+  for (const c of checks.filter(c => c.differs[locale])) test(`state ${row.id} (${locale}), differs: ${c.name}`, async ({ page }) => {
+    test.fail(true, `the app does not show the row yet; changed by ${c.differs[locale]}`);
+    await c.run(deck(page, locale, { expect }));
+  });
+}

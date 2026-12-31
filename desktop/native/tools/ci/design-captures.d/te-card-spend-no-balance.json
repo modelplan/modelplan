@@ -1,0 +1,22 @@
+{
+  "id": "te-card-spend-no-balance",
+  "surfaces": [],
+  "filter": "DesignCapture3051/testHostedDesignCaptureSpendWithoutBalance",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostCardHoverTestSupport.swift"
+  ],
+  "swiftFlags": [],
+  "npmBuild": false,
+  "outputs": [
+    "card-spend-no-balance-silver-en-US.png",
+    "card-spend-no-balance-silver-zh-CN.png",
+    "card-spend-no-balance-black-en-US.png",
+    "card-spend-no-balance-black-zh-CN.png",
+    "card-spend-no-balance-peak-silver-en-US.png",
+    "card-spend-no-balance-peak-silver-zh-CN.png",
+    "card-spend-no-balance-peak-black-en-US.png",
+    "card-spend-no-balance-peak-black-zh-CN.png"
+  ],
+  "verifier": null
+}

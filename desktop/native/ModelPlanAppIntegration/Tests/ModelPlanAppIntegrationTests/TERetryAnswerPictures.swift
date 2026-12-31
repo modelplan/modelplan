@@ -106,6 +106,61 @@ import ModelPlanWire
                     try picture(of: window, web: web, page: page)
                         .write(to: out.appendingPathComponent("subscriptions-\(scenario)-\(suffix)-\(finish).png"))
                 }
+                // #4027: the title bar owns Back. Use the host's Add action and select ZCode with Return.
+                web.isHidden = false
+                state["subscriptionTools"] = [[
+                    "id": "zcode", "name": "ZCode", "plan": "", "status": "waiting", "attached": false,
+                    "routes": ["local", "key"], "location": "Local runtime interface", "last": "", "actions": ["allow", "key"]
+                ] as [String: Any]]
+                panel.update(state)
+                try await captureConnection(window, web: web, key: addKey, out: out, suffix: "\(suffix)-\(finish)", language: language)
+            }
+        }
+    }
+
+    private static func captureConnection(_ window: NSWindow, web: WKWebView, key: NSButton, out: URL, suffix: String,
+                                          language: SettingsLanguage) async throws {
+        let back = language == .english ? "Back" : "返回"
+        let ready = """
+        const row = document.querySelector('[data-sub-row=zcode]');
+        return !!row && window.modelPlanTEPanel.setAdding(true);
+        """
+        for attempt in 0..<600 {
+            let opened = try await web.callAsyncJavaScript(ready, arguments: [:], in: nil, contentWorld: .page)
+            if opened as? Bool == true { break }
+            if attempt == 599 { throw CocoaError(.fileReadUnknown) }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        for scene in ["add", "connect"] {
+            let selector = scene == "add" ? ".te-sub-grid [data-sub-id=zcode]" : ".te-sub-route button"
+            let check = """
+            await document.fonts.ready;
+            return !!document.querySelector(selector) && !!document.querySelector('.te-sub-heading h2');
+            """
+            for attempt in 0..<600 {
+                let drawn = try await web.callAsyncJavaScript(check, arguments: ["selector": selector], in: nil, contentWorld: .page)
+                if drawn as? Bool == true && key.title == back && key.isEnabled { break }
+                if attempt == 599 {
+                    XCTFail("Missing \(scene) view or Back key in \(suffix)")
+                    throw CocoaError(.fileReadUnknown)
+                }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            XCTAssertGreaterThanOrEqual(key.frame.width, 76)
+            XCTAssertGreaterThanOrEqual(key.frame.height, 24)
+            let page = try await snapshot(web)
+            try picture(of: window, web: web, page: page)
+                .write(to: out.appendingPathComponent("subscriptions-\(scene)-\(suffix).png"))
+            if scene == "add" {
+                web.isHidden = false
+                window.makeKeyAndOrderFront(nil)
+                window.makeFirstResponder(web)
+                _ = try await web.callAsyncJavaScript("document.querySelector(selector).focus()",
+                                                      arguments: ["selector": selector], in: nil, contentWorld: .page)
+                let enter = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+                window.sendEvent(enter)
             }
         }
     }
