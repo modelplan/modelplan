@@ -270,20 +270,20 @@ extension CommunityCockpitEntryTests {
         }
         defer { CommunityCockpitApplicationFactory.verificationPage = saved }
         let settings = try await completedOnboarding(try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("support"), preferredLanguages: ["en"]))
-        if viaQuotaBarHelp || takesKeys {
-            _ = try await settings.update {
-                if viaQuotaBarHelp {
-                    $0.showDock = true
-                    $0.autoHide = false
-                }
-                // The first-run tour owns the keyboard while it shows.
-                $0.te.tourSeen = true
-                $0.te.selfTest = false
+        _ = try await settings.update {
+            if viaQuotaBarHelp {
+                $0.showDock = true
+                $0.autoHide = false
             }
+            // The first-run tour also owns the drag area and the status menu's Settings action.
+            $0.te.tourSeen = true
+            $0.te.selfTest = false
         }
         let entry = EngineRowsEntry.make(configuration: .init(executableURL: helper, applicationVersion: "synthetic-shell-menus",
             allowedEnvironment: environment, offline: true, readOnly: true), settingsStore: settings,
             createsNativePanels: false, bundleURL: app, cockpitEntryEnabled: true, edition: edition)
+        let previous = NSApp.activationPolicy()
+        defer { NSApp.setActivationPolicy(previous) }
         await entry.prepare()
         await entry.composition.start()
         entry.composition.dock.setPresentationAllowed(true)
@@ -303,10 +303,22 @@ extension CommunityCockpitEntryTests {
             return page
         }
         for _ in 0..<3000 where shown() == nil { try await Task.sleep(for: .milliseconds(10)) }
-        let page = try XCTUnwrap(shown(), "the click shows the real cockpit page")
-        if !viaQuotaBarHelp { try await Task.sleep(for: .milliseconds(500)) }
-        do { try await body(entry, page, settings) }
-        catch { await entry.composition.stop(); throw error }
+        do {
+            let page = try XCTUnwrap(shown(), "the click shows the real cockpit page")
+            if !viaQuotaBarHelp {
+                try await waitUntil("the Deck has arrived with a frame and free input") {
+                    let frameReady = page.deck == nil || (page.deck as? NativeDeckMount)?.lastFrame != nil
+                    return page.shown && !page.awaitingShown && !page.arriving && frameReady && !page.deckInputOwned &&
+                        page.fadeEntranceTiming == nil && !page.animation.isMoving && page.window?.alphaValue == 1
+                }
+            }
+            try await body(entry, page, settings)
+        } catch {
+            entry.settingsHost.suspend()
+            await entry.composition.stop()
+            throw error
+        }
+        entry.settingsHost.suspend()
         await entry.composition.stop()
     }
 
@@ -323,12 +335,17 @@ extension CommunityCockpitEntryTests {
         let area = try dragArea(window)
         let start = CGPoint(x: area.frame.midX, y: area.frame.midY)
         area.mouseDown(with: try event(.leftMouseDown, window, at: start))
+        guard area.isDragging else {
+            XCTFail("The Deck rejected the press on its drag area")
+            return
+        }
         area.mouseDragged(with: try event(.leftMouseDragged, window, at: CGPoint(x: start.x - 90, y: start.y - 120)))
         area.mouseDragged(with: try event(.leftMouseDragged, window, at: CGPoint(x: start.x - 180, y: start.y - 240)))
         area.mouseUp(with: try event(.leftMouseUp, window, at: CGPoint(x: start.x - 180, y: start.y - 240)))
     }
     @MainActor private func waitUntil(_ what: String, _ condition: () -> Bool) async throws {
-        for _ in 0..<300 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(condition(), what)
     }
     @MainActor private func newVisibleWindows(since before: Set<Int>, except window: NSWindow) -> [NSWindow] {
@@ -421,17 +438,30 @@ extension CommunityCockpitEntryTests {
     @MainActor func testShell29ResetPositionInAllThreeMenusReturnsTheCockpitToItsAnchor() async throws {
         try await withComposedCockpit { entry, page, _ in
             let window = try XCTUnwrap(page.window)
+            @MainActor func canDrag() -> Bool {
+                !page.deckInputOwned && !page.isAwayFromMark && !page.isClosing && !page.animation.isMoving
+            }
+            try await waitUntil("the attached Deck can receive the drag") { canDrag() }
+            guard canDrag() else { return }
             let home = window.frame.origin
             let title = "Put back under the menu bar"
             XCTAssertFalse(titles(try XCTUnwrap(page.contextMenuProvider?())).contains(title))
             try dragAway(window)
-            XCTAssertGreaterThan(hypot(window.frame.origin.x - home.x, window.frame.origin.y - home.y), 20)
+            @MainActor func distanceFromHome() -> CGFloat {
+                hypot(window.frame.origin.x - home.x, window.frame.origin.y - home.y)
+            }
+            @MainActor func moved() -> Bool {
+                page.isAwayFromMark && !page.animation.isMoving && distanceFromHome() > 20
+            }
+            try await waitUntil("the drag detaches the Deck and moves it over 20 points") { moved() }
+            guard moved() else { return }
             let menu = try XCTUnwrap(page.contextMenuProvider?())
             XCTAssertFalse(titles(try XCTUnwrap(entry.liveStatusMenu)).contains(title))
             XCTAssertFalse(titles(entry.composition.dock.menu()).contains(title))
             menu.performActionForItem(at: try XCTUnwrap(menu.items.firstIndex { $0.title == title }))
             try await waitUntil("the cockpit returns to its anchor") {
-                abs(window.frame.origin.x - home.x) < 1.5 && abs(window.frame.origin.y - home.y) < 1.5
+                !page.isAwayFromMark && !page.animation.isMoving &&
+                    abs(window.frame.origin.x - home.x) < 1.5 && abs(window.frame.origin.y - home.y) < 1.5
             }
             XCTAssertFalse(titles(try XCTUnwrap(page.contextMenuProvider?())).contains(title))
         }
@@ -441,14 +471,15 @@ extension CommunityCockpitEntryTests {
     @MainActor func testShell30SettingsOpenActivationPolicyRoundTrip() async throws {
         try await withComposedCockpit { entry, page, _ in
             let window = try XCTUnwrap(page.window)
-            let previous = NSApp.activationPolicy()
-            defer { NSApp.setActivationPolicy(previous) }
             NSApp.setActivationPolicy(.accessory)
             let before = Set(NSApp.windows.map(\.windowNumber))
             let status = try XCTUnwrap(entry.liveStatusMenu)
             let settingsIndex = try XCTUnwrap(status.items.firstIndex { $0.title == "Settings…" })
             status.performActionForItem(at: settingsIndex)
-            try await waitUntil("Settings is open") { !self.newVisibleWindows(since: before, except: window).isEmpty }
+            try await waitUntil("Settings is open") {
+                guard let settings = entry.settingsHost.window else { return false }
+                return self.newVisibleWindows(since: before, except: window).contains { $0 === settings }
+            }
             XCTAssertEqual(NSApp.activationPolicy(), .regular, "while Settings is open the app has a Dock icon and the standard menu")
             // The standard main menu is installed at launch (applicationDidFinishLaunching), which the test host never runs.
             let main = try XCTUnwrap(entry.applicationMenu.items.first?.submenu)
