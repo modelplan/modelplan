@@ -21,6 +21,25 @@ function member(state, instant = now) {
   return quotaRows({ projection: { rows: [tool] }, subscriptions: [] }, instant)[0];
 }
 
+test('the Deck uses the count-only notice in the overview and for the chosen subscription', () => {
+  const golden = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/surfaces/scenes.json', import.meta.url)));
+  const at = Date.parse(golden.now);
+  const read = name => quotaRows({ projection: golden.scenes.find(scene => scene.name === name).projection, subscriptions: [] }, at);
+  const [count] = read('count-only');
+  const notice = count.display.availabilityNotice;
+  assert.equal(notice.heading.en, 'Quota availability is unknown');
+  assert.equal(tapeConclusion([], [count], count, at, 0).notice, notice);
+  assert.equal(tapeConclusion([], [count], undefined, at, 0).notice, notice);
+  const mixed = read('count-only-beside-used-up');
+  const spent = mixed.find(row => row.display.state === 'used_up');
+  assert.equal(tapeConclusion([], mixed, spent, at, 0).notice, undefined);
+  assert.equal(tapeConclusion([], mixed, undefined, at, 0).notice, mixed.find(row => row !== spent).display.availabilityNotice);
+  const old = read('count-only-old');
+  assert.equal(tapeConclusion([], old, undefined, at, 0).notice.heading.en, 'Readings are out of date');
+  const available = old.find(row => row.display.available);
+  assert.equal(tapeConclusion([], [available, count], undefined, at, 0).notice, undefined);
+});
+
 test('#4142 a day at the left edge stays on the strip while later quota changes lead the conclusion', () => {
   const row = member('runs_out');
   const today = { row, kind: 'announced', dateOnly: true, at: now };

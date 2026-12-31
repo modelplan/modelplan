@@ -175,7 +175,9 @@ export function tapeConclusion(events: readonly QuotaEvent[], rows: readonly Quo
   const old = expiredRows(scope);
   const headline = headlineOf(scope);
   const available = rows.some(item => item.display.available);
-  const found = unreadable ? undefined : selected ? old[0]?.display.availabilityNotice : rows.reduce<QuotaRow['display']['availabilityNotice']>((best, row) => {
+  const found = unreadable ? undefined : selected ?
+    (selected.display.readingUsable ? undefined : selected.display.availabilityNotice) :
+    rows.reduce<QuotaRow['display']['availabilityNotice']>((best, row) => {
     const candidate = row.consent ? undefined : row.display.availabilityNotice;
     return candidate && (candidate.showWithAvailable || !available) &&
       (!best || candidate.priority > best.priority) ? candidate : best;
