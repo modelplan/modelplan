@@ -22,7 +22,7 @@ import type { TE } from '../state.js';
 import { escapeHTML as html, projectedRemaining, tapeEventTime, tapeHTML, tapeNoteText, type Moment, type MomentFact } from '../tape.js';
 import { countdownOffset, plateOffset, previewStamp, readingOffset, tapeEventList, tapeView } from '../tape-input.js';
 import { canPush } from '../tape-push.js';
-import { sameLocalDay } from '../usage.js';
+import { sameLocalDay } from '../../../display/usage.js';
 
 /** A labelled window's line (#1849): the time is always written whole and only the label is cut; the title carries the full sentence. */
 function labelReset(c: TE, label: string, time: string, reset: string, waiting: string, depleted: boolean) {

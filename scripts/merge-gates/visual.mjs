@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: MIT
 // D489 (owner 2026-11-28): the full-cockpit visual check without shared baseline images.
-// The `visual` job of U11 cockpit web (.github/workflows/u11-cockpit.yml) renders the four full-* scenes for the PR's
-// base and head on one runner, pixel-diffs them (desktop/tests/cockpit/visual-diff.mjs) and records the result as
+// Retired with the Rocket cockpit (#2524): the `visual` job of U11 cockpit web (.github/workflows/u11-cockpit.yml) keeps
+// the TE pictures and compares nothing, so no run records a comparison any more and none is asked for (hasVisualRecord).
+// Records that a run does carry are still judged as below. Such a run rendered the four full-* scenes for the PR's
+// base and head on one runner, pixel-diffed them and recorded the result as
 // notice annotations: one META_TITLE record and one SCENE_TITLE record per scene. modelplan-gates reads them back and
 // decides here, so a later `Visual-change:` edit of the PR body or a trusted VISUAL-ACCEPT comment re-evaluates without
 // a new render.
 //
 // Rule: every changed pixel must lie inside the union of the areas the PR body declares on a `Visual-change:` line
-// (names or aliases from desktop/tests/cockpit/visual-areas.json; `none` declares nothing). No line declares nothing,
+// (names or aliases from the area list in the meta record; `none` declares nothing). No line declares nothing,
 // so any change fails. A trusted comment line `VISUAL-ACCEPT @ <head sha>` accepts every change at that head.
 // D681 (owner 2026-12-10; D674, D670): the rocket scenes report only. For an ordinary PR every result above (a change
 // outside the declaration, an unreadable or unbound report, a missing run) is reported in the status info and never blocks
 // (reportOnlyVisual). The one blocking rule left: a PR labelled `skin-split` or titled as the content/skin split is the
 // "pure refactor" proof and must show zero changed pixels on the rocket scenes; its Visual-change line and VISUAL-ACCEPT
-// do not apply, and a report that is missing, unreadable or for another comparison fails it too (skinSplit, judgeVisual strict).
+// do not apply, and a report that is incomplete, unreadable or for another comparison fails it too (skinSplit, judgeVisual strict).
 // Each box carries `cover`: changed-pixel counts keyed by the "+"-joined set of areas containing the pixel ("" = in
 // no area). A box is outside the declaration when any of its keys shares no area with it.
 
@@ -22,8 +24,6 @@ export const VISUAL_JOB = "visual";
 export const META_TITLE = "D489 cockpit visual";
 export const SCENE_TITLE = "D489 cockpit visual scene";
 export const SCENES = Object.freeze(["full-day-en", "full-day-zh-CN", "full-night-en", "full-night-zh-CN"]);
-// GitHub truncates an annotation message at 4096 characters; a record must stay under it.
-export const RECORD_MAX = 4000;
 const SHA = /^[0-9a-f]{40}$/;
 const NAME = /^[a-z][a-z0-9-]{0,31}$/;
 
@@ -63,6 +63,10 @@ function validBox(b) {
   return entries.length > 0 && entries.every(([k, n]) => Number.isInteger(n) && n > 0 && (k === "" || k.split("+").every((a) => NAME.test(a))))
     && entries.reduce((s, [, n]) => s + n, 0) === b[4];
 }
+
+// Whether a readable annotation list carries any part of a D489 comparison. A list that could not be read may carry one.
+export const hasVisualRecord = (annotations) => !Array.isArray(annotations)
+  || annotations.some((a) => a?.title === META_TITLE || a?.title === SCENE_TITLE);
 
 // annotations: the visual job's check-run annotations. Returns { ok, why } or { ok, meta, scenes: Map(scene -> record) }.
 // Anything missing, duplicated or malformed is not ok, which never passes.
@@ -141,18 +145,16 @@ export function judgeVisual(record, { declared = [], present = false, accepted =
 // null when nothing is required: no U11 cockpit run at all (the change touches no cockpit path), a run still going or
 // not green (ciState already holds or fails it), a visual job skipped by queue-scope (a merge group whose tree is a PR
 // head's tree), or a run without a visual job (a PR run made before D489 landed; its merge group's run has the job).
-// A green visual job without a readable record fails; a record for another comparison is pending (PR) or fails (group).
-// required (merge groups, macrevb-1320-3): the group changes a watched path against its queue base, so a missing run,
-// missing visual job or skipped visual job FAILS instead of passing; only a report bound to that base counts.
-export function visualState(visual, bind, { required = false } = {}) {
+// A green visual job that recorded no comparison at all (#2524 retired them) needs none either, in a PR and in a group.
+// One with an unreadable or incomplete record fails; a record for another comparison is pending (PR) or fails (group).
+// Whether a merge group's visual job had to run is its recorded scope decision, which queue-mac.mjs TRAIN_REQUIRED holds it to.
+export function visualState(visual, bind) {
   const run = visual?.run;
-  const none = (why) => (required ? { state: "failure", why: `changes cockpit paths since its base but ${why}; no visual comparison against the queue base`, outside: [] } : null);
-  if (!run) return none("has no U11 cockpit run");
-  if (run.status !== "completed" || run.conclusion !== "success") return null;
-  if (!visual.job) return none("its U11 cockpit run has no visual job");
-  if (visual.job.conclusion === "skipped") return none("its visual job was skipped");
+  if (!run || run.status !== "completed" || run.conclusion !== "success") return null;
+  if (!visual.job || visual.job.conclusion === "skipped") return null;
   const fail = (why) => ({ state: "failure", why, outside: [] });
   if (visual.job.conclusion !== "success") return fail(`visual job ${visual.job.conclusion}`);
+  if (!hasVisualRecord(visual.annotations)) return null;
   const record = parseVisualRecord(visual.annotations);
   if (!record.ok) return fail(record.why);
   const b = bind(record.meta, run);
@@ -192,13 +194,6 @@ export function bindPr(head, decl, expectedBase) {
 export const VISUAL_PATHS = "^(desktop/cockpit/|desktop/tests/cockpit/|desktop/official-visuals/|desktop/third-party/fonts/|schema/app-cli/|source-policy\\.json$|scripts/check-source-policy\\.mjs$|scripts/check-visual-pack\\.mjs$|\\.github/workflows/u11-cockpit\\.yml$)";
 const VISUAL_PATHS_RE = new RegExp(VISUAL_PATHS);
 export const visualPathsChanged = (paths) => !Array.isArray(paths) || paths.some((p) => VISUAL_PATHS_RE.test(p));
-// Whether base..head changes a watched path, from `git diff -z --name-only` (NUL-delimited, so a non-ASCII or quoted name
-// is read verbatim, as the workflow's grep -z reads it). git(args) returns stdout or null on error; an error counts as
-// changed (fail closed).
-export function visualRequiredFromDiff(git, base, head) {
-  const out = git(["diff", "--no-renames", "-z", "--name-only", base, head]);
-  return out === null ? true : visualPathsChanged(out.split("\0").filter(Boolean));
-}
 
 // The merge_group.base_sha of a queue run: GitHub names the queue branch gh-readonly-queue/main/pr-<n>-<base sha>.
 const QUEUE_BRANCH = /^gh-readonly-queue\/main\/pr-[0-9]+-([0-9a-f]{40})$/;

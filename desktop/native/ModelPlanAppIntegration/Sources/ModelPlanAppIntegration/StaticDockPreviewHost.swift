@@ -167,7 +167,7 @@ struct DockHelpInteraction: Equatable {
     /// The resource sampler's widget cadence follows `isWidgetShown` (the community delegate owns `visibilityChanged`).
     public var widgetShownChanged: ((Bool) -> Void)?
     private func reportVisibility(_ visible: Bool, expanded: Bool = false) {
-        reportWidgetShown(visible && expanded && panel?.occlusionState.contains(.visible) == true)
+        reportWidgetShown(sliver.widgetShown(visible: visible, expanded: expanded, panel: panel))
         guard visible != isVisible else { return }
         isVisible = visible; visibilityChanged?()
     }
@@ -1821,6 +1821,8 @@ struct DockHelpInteraction: Equatable {
             let layout = TEWidgetLayout(side: side, count: surface.rows.count, horizontal: horizontal)
             let tiles = TEWidgetTileFace(surface, chinese: oriented.language == .chinese, zaiMarkEnabled: view.zaiMarkEnabled,
                                          showsPercentages: oriented.showPercentages).tiles
+            let canPlay = view === dockView && !teWindowOpen && teTapePreview == nil
+                && !changedWhilePressed && !edge.isBackgroundPressed
             try view.applyTEWidget(tiles, rows: samples, layout: layout,
                                    dark: Self.teWidgetIsDark(oriented.te.appearance, in: view), locale: oriented.language.rawValue,
                                    topMark: Self.teWidgetTopMark, now: teTapePreview ?? now,
@@ -1829,8 +1831,8 @@ struct DockHelpInteraction: Equatable {
                                    steadyLamp: oriented.te.runLamp == .steady,
                                    tapeTime: teTapePreview, hoveredID: cardID, font: Self.teWidgetFont, notices: presentationNotices,
                                    refills: refills,
-                                   playsRefills: view === dockView && isWidgetShown && !teWindowOpen && teTapePreview == nil
-                                       && !changedWhilePressed && !edge.isBackgroundPressed)
+                                   playsRefills: canPlay && isWidgetShown,
+                                   refillStrip: canPlay && oriented.sliverAlert ? sliver.refillTarget(panel, presentedSurfaceState) : nil)
             var result = StaticDockGeometry(hoverRects: layout.tiles, consoleButton: layout.topKey)
             let scales = sliverParameters.sizeScales
             let scale = oriented.size == .small ? scales.small : oriented.size == .large ? scales.large : scales.medium
@@ -2222,6 +2224,7 @@ struct DockHelpInteraction: Equatable {
         CATransaction.commit()
     }
     private func orderOutDockPanel() {
+        sliver.clearStripRefills()
         detachedShadow?.detach()
         panel?.orderOut(nil)
     }
@@ -2663,12 +2666,6 @@ struct DockHelpInteraction: Equatable {
                          span:presentationGeometry.quotaPitchSpans[id])
         }
     }
-    private func teStrip() -> DockTEStrip {
-        let on = preferences.sliverAlert
-        return DockTEStrip(dark: Self.teWidgetIsDark(preferences.te.appearance, in: interactionView),
-                           edge: edge.presentation?.placement?.edge ?? nativeEdge(preferences.dockEdge),
-                           marks: on ? interactionView.teStripMarks() : [], unread: on ? teUnreadCount : 0)
-    }
     /// Uses the same bounded view preparation in native presentation and no-window checks.
     func prepareSliver(size: CGSize, backingScale: Int? = nil) throws -> DockSliverView {
         guard !retired else { throw DockArtworkError.invalidManifest }
@@ -2684,14 +2681,16 @@ struct DockHelpInteraction: Equatable {
                 marks[dot.stationID] = DockSliverNoticeMark(position: position, notice: dot.notice, unit: geometry.noticeUnit)
             }
             // The TE strip has its own monochrome marks only: no notice dot and no quota colour reaches it.
-            sliver.teStrip = usesTEWidget ? teStrip() : nil
+            sliver.teStrip = usesTEWidget ? teStrip(view: interactionView, alerts: preferences.sliverAlert,
+                dark: Self.teWidgetIsDark(preferences.te.appearance, in: interactionView),
+                edge: edge.presentation?.placement?.edge ?? nativeEdge(preferences.dockEdge)) : nil
             sliver.noticeMarks = usesTEWidget ? [] : marks.values.sorted { $0.position == $1.position ? $0.notice.key.subscriptionID < $1.notice.key.subscriptionID : $0.position < $1.position }
             let nativeScale = backingScale
                 ?? topology(of: sampleEnvironment()).display(edge.presentation?.placement?.displayID)?.backingScale
                 ?? geometry.sliverScale
             try sliver.apply(image: geometry.sliverImage, logicalSize: size, scale: min(nativeScale, geometry.sliverScale),
-                             accessibilityLabel: sliver.teStrip?.spokenLabel(chinese: preferences.language != .english)
-                                 ?? EngineRowsText.showQuotaWidget.value(preferences.language), quotaReadings: quotaReadingsForSliver())
+                             accessibilityLabel: EngineRowsText.showQuotaWidget.value(preferences.language),
+                             quotaReadings: quotaReadingsForSliver(), teChinese: preferences.language != .english)
             sliverPrepared = true; preparedSliverGeometrySize = sliverLogicalSize
             return sliver
         } catch { sliverPrepared = false; preparedSliverGeometrySize = nil; throw error }
@@ -3318,7 +3317,6 @@ struct DockHelpInteraction: Equatable {
     }
     private var cardOpenSeconds: TimeInterval { cardReducesMotion ? 0.15 : 0.16 }
     private static let cardOpenEasing = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
-    private static let cardCloseEasing = CAMediaTimingFunction(controlPoints: 0.4, 0, 1, 1)
     /// The part of the card its drawer shows first: the 30 % beside the widget.
     private static func cardRevealStart(_ size: CGSize, towardLeft: Bool) -> CGRect {
         CGRect(x: towardLeft ? size.width * 0.7 : 0, y: 0, width: size.width * 0.3, height: size.height)
@@ -3359,29 +3357,18 @@ struct DockHelpInteraction: Equatable {
     }
     private func closeTECardDrawer() {
         guard cardDrawerClose == nil else { return }
-        guard !cardReducesMotion, let cardPanel, cardPanel.isVisible, let face = card.layer,
+        guard let cardPanel, cardPanel.isVisible, let face = card.layer,
               let widget = interactionView.window else { dismissCard(); return }
-        // D24 closeCard: 6 pt back toward the widget and a fade after leaving the hover region; 110 ms (#3048).
         stopCardMove()
         cardPanel.ignoresMouseEvents = true
         interactionView.setHotNozzle(nil)
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = face.presentation()?.opacity ?? 1; fade.toValue = 0
-        let shift = CABasicAnimation(keyPath: "transform.translation.x")
-        let slide: CGFloat = cardPanel.frame.midX < widget.frame.midX ? 6 : -6
-        shift.fromValue = 0; shift.toValue = slide
-        let animation = CAAnimationGroup()
-        fade.duration = 0.11; shift.duration = 0.11
-        animation.animations = [fade, shift]
-        animation.duration = 0.11
-        animation.timingFunction = Self.cardCloseEasing
-        animation.fillMode = .forwards
-        animation.isRemovedOnCompletion = false
+        let motion = DockCardCloseMotion(reduced: cardReducesMotion, towardRight: cardPanel.frame.midX < widget.frame.midX,
+                                         opacity: face.presentation()?.opacity ?? 1)
         face.removeAllAnimations()
-        face.add(animation, forKey: "te.drawer.close")
-        cardShadow?.fade(to: 0, seconds: 0.11, timing: Self.cardCloseEasing, slide: slide)
+        face.add(motion.animation, forKey: "te.drawer.close")
+        cardShadow?.fade(to: 0, seconds: motion.animation.duration, timing: motion.animation.timingFunction, slide: motion.slide)
         cardDrawerClose = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(110))
+            try? await Task.sleep(for: .milliseconds(motion.milliseconds))
             guard !Task.isCancelled else { return }
             self?.dismissCard()
         }

@@ -7,7 +7,7 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { client } from "../merge-gates/github.mjs";
-import { claudeReviews, feed, parseLocalScope } from "../merge-gates/rules.mjs";
+import { claudeReviews, feed, parseLocalScope, releaseNotesKey } from "../merge-gates/rules.mjs";
 import { secretHits } from "./brief.mjs";
 import { claudeComment, claudeFailure, claudePrProblem, claudeReviewed, renderClaudeComment, renderClaudeNotice } from "./claude.mjs";
 import { CLAUDE_MODEL, checkClaudeAnswer } from "./providers.mjs";
@@ -50,12 +50,17 @@ const pr = await gh.get(`/pulls/${n}`);   // last read before the write
 const late = claudePrProblem(pr, { repo, head });
 if (late) end(late);
 if (!claudeReviews({ pr, files, items, localScope: parseLocalScope(env.LOCAL_REVIEW_SCOPE) })) end("NOT_ELIGIBLE");
-if (claudeReviewed(items, head)) end("ALREADY_REVIEWED");
+const notesKey = releaseNotesKey(pr, env.RELEASE_NOTES_MODE);
+if (claudeReviewed(items, head, notesKey)) end("ALREADY_REVIEWED");
+if (done.verdict === "merge" && (env.NOTES_KEY || null) !== notesKey) end("NOTES_STALE");
 const body = done.body ?? renderClaudeNotice({ code: done.code, head, runUrl: env.RUN_URL });
 const old = claudeComment(comments, head);
 const written = old ? await gh.patch(`/issues/comments/${old.id}`, { body }) : await gh.post(`/issues/${n}/comments`, { body }, { retry: false });
 if (done.code !== "OK") end(done.code);
 mkdirSync(join(env.RUNNER_TEMP, "pr-review-sol"), { recursive: true });
-writeFileSync(join(env.RUNNER_TEMP, "pr-review-sol", "app-review.json"), JSON.stringify({ pr: n, head, verdict: done.verdict, lane: "ghclaude", comment: written?.html_url }));
+writeFileSync(join(env.RUNNER_TEMP, "pr-review-sol", "app-review.json"), JSON.stringify({
+  pr: n, head, verdict: done.verdict, lane: "ghclaude", comment: written?.html_url,
+  ...(env.NOTES_KEY && { notesKey: env.NOTES_KEY }),
+}));
 appendFileSync(env.GITHUB_OUTPUT, "app_review=true\n");
 end("POSTED");

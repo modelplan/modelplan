@@ -1,0 +1,32 @@
+{
+  "id": "te-usage-kept-readings",
+  "surfaces": [
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCaptureUsageKeptReadings",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "usage-kept-silver-en-US.png",
+    "usage-kept-silver-zh-CN.png",
+    "usage-kept-black-en-US.png",
+    "usage-kept-black-zh-CN.png",
+    "quota-kept-silver-en-US.png",
+    "quota-kept-silver-zh-CN.png",
+    "quota-kept-black-en-US.png",
+    "quota-kept-black-zh-CN.png",
+    "usage-unbound-name-silver-en-US.png",
+    "usage-unbound-name-silver-zh-CN.png",
+    "usage-unbound-name-black-en-US.png",
+    "usage-unbound-name-black-zh-CN.png"
+  ],
+  "verifier": null
+}

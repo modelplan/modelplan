@@ -5,7 +5,7 @@ import ModelPlanWire
 /// The answer to a press of "Retry" on a quota row.
 public struct RetryNotice: Equatable, Sendable {
     public let text: SettingsText
-    /// The same answer for the subscription manager, whose state column is 132 points wide.
+    /// The same answer, short, for a Settings row that offers Retry beside it.
     public let short: SettingsText
     /// The engine reads the tool then without another press. Nil when it named no time.
     public let until: Date?
