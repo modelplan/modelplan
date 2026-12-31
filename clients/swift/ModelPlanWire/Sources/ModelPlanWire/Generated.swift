@@ -10748,7 +10748,7 @@ public extension WireDisplayMessage {
         case .`summaryConsentChanged`:
             return try? RowsText(en: "Consent changed; waiting for a stable snapshot", zh: "授权已更改，等待稳定快照")
         case .`summaryReadersOff`:
-            return try? RowsText(en: "Reading is off", zh: "读取已关闭")
+            return nil // a sentence of WireCatalogue
         case .`summaryNoConsent`:
             return try? RowsText(en: "Choose tools to allow in Settings", zh: "在设置中选择允许读取的工具")
         case .`summaryNoQuota`:

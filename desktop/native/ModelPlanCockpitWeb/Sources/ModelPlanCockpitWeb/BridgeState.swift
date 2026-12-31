@@ -137,15 +137,16 @@ public struct CockpitShellState: Equatable, Sendable {
   public let busy: Bool
   /// D532 option B: an app update is waiting; the page lights a small blue lamp on the gear. Sent only when true.
   public let updateAvailable: Bool
-  public let readersOffText: [String: String]?
+  /// The accepted rows say that reading is off; the page has the words. Sent only when true.
+  public let readersOff: Bool
   public let attached: Bool, forcedClosed: Bool
   public init(closed: Bool, attached: Bool, forcedClosed: Bool, tier: Tier, scope: String = "all", range: CockpitRange = .initial,
               refreshing: Bool = false, busy: Bool = false, updateAvailable: Bool = false, scopeRevision: Int? = nil,
-              glanceOffset: Int? = nil, readersOffText: [String: String]? = nil) {
+              glanceOffset: Int? = nil, readersOff: Bool = false) {
     self.tier = tier; self.scope = scope; self.range = range; self.refreshing = refreshing; self.busy = busy; self.updateAvailable = updateAvailable
     self.scopeRevision = scopeRevision
     self.glanceOffset = glanceOffset
-    self.readersOffText = readersOffText
+    self.readersOff = readersOff
     self.profile = closed || forcedClosed ? .closed : .open
     self.attached = attached; self.forcedClosed = forcedClosed
   }
@@ -154,7 +155,7 @@ public struct CockpitShellState: Equatable, Sendable {
     if updateAvailable { out["updateAvailable"] = true }
     if let scopeRevision { out["scopeRevision"] = scopeRevision }
     if let glanceOffset { out["glanceOffset"] = glanceOffset }
-    if let readersOffText { out["readersOffText"] = readersOffText }
+    if readersOff { out["readersOff"] = true }
     return out
   }
 }

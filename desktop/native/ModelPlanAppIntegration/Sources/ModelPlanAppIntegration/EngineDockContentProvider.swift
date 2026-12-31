@@ -636,7 +636,7 @@ public enum EngineDeadlineFacts {
         case .empty: status = english ? "No readings are available. Check Settings." : "还没有读数，请检查设置。"
         case .failed: status = EngineRowsText.readingServiceUnavailable.value(english ? .english : .chinese)
         case .cleared: status = english ? "Readings cleared. Waiting for current data." : "读数已清除，正在等待当前数据。"
-        case .ready: status = value.summary.map { text($0.text) } ?? (english ? "Readings" : "读数")
+        case .ready: status = value.summary.map { $0.sentence(locale: (english ? SettingsLanguage.english : .chinese).rawValue) ?? text($0.text) } ?? (english ? "Readings" : "读数")
         }
         let lines = EngineAccountMemberCatalogue(rows: value.menuRows).members.map { member -> String in
             let row = member.row
