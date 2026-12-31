@@ -2445,6 +2445,50 @@ test("owner builds and walkthroughs verify the engine built from the selected co
   assert.ok(steps.findIndex(s => s.uses === pin) < steps.indexOf(pack));
 });
 
+product.test("CLI schedules are opt-in, independent and isolate publication from the build and pin", { skip: !HAVE_YAML }, () => {
+  const release = reportYaml("workflows/release.yml");
+  const alarm = reportYaml("workflows/cli-release-alarm.yml");
+  assert.deepEqual(release.on.schedule, [{ cron: "17 */6 * * *" }]);
+  assert.deepEqual(Object.keys(release.on).sort(), ["schedule", "workflow_dispatch"]);
+  assert.deepEqual(alarm.on, { schedule: [{ cron: "43 * * * *" }] });
+  assert.equal(alarm.concurrency, undefined);
+  for (const workflow of [release, alarm]) {
+    assert.deepEqual(workflow.permissions, {});
+    for (const job of Object.values(workflow.jobs)) {
+      assert.match(job["runs-on"], /^ubuntu-/);
+      assert.doesNotMatch(JSON.stringify(job), /secrets\.|pull_request|gh pr create/);
+      for (const step of job.steps.filter(s => s.uses?.startsWith("actions/checkout"))) {
+        assert.equal(step.with["persist-credentials"], false);
+        assert.equal(step.with.ref, undefined);
+      }
+    }
+  }
+  const { plan, observe, build, release: writer, pin } = release.jobs;
+  assert.deepEqual(Object.keys(release.jobs), ["plan", "observe", "build", "release", "pin"]);
+  for (const job of [plan, writer, alarm.jobs.alarm]) {
+    assert.match(job.if, /github.repository == 'modelplan\/modelplan' && github.ref == 'refs\/heads\/main'/);
+    assert.match(job.if, /github.event_name == 'schedule' && vars.CLI_RELEASE_SCHEDULE == 'on'|^github.repository .* && vars.CLI_RELEASE_SCHEDULE == 'on'$/);
+  }
+  assert.equal(plan.if, writer.if);
+  assert.deepEqual(plan.permissions, { contents: "read", checks: "read", actions: "read", statuses: "read" });
+  assert.deepEqual(writer.permissions, { ...plan.permissions, contents: "write" });
+  assert.deepEqual(alarm.jobs.alarm.permissions, { actions: "read", contents: "read" });
+  assert.equal(alarm.jobs.alarm.steps.at(-1).run, "node scripts/cli-release.mjs alarm");
+  assert.equal(observe.needs, "plan");
+  assert.equal(observe.name, "Observe ${{ needs.plan.outputs.base }} ${{ needs.plan.outputs.sha }}");
+  assert.equal(build.needs, "plan");
+  assert.equal(build.if, "needs.plan.outputs.due == 'true'");
+  assert.deepEqual(writer.needs, ["plan", "build"]);
+  assert.equal(writer.steps.at(-1).run, "node scripts/cli-release.mjs publish");
+  assert.deepEqual(pin.needs, ["plan", "release"]);
+  assert.equal(pin.if, "github.event_name == 'schedule' && vars.CLI_RELEASE_SCHEDULE == 'on'");
+  assert.match(pin.steps.map(s => s.run).join("\n"), /scripts\/cli-release-pin.py/);
+  for (const job of [build, pin]) {
+    assert.deepEqual(job.permissions, { contents: "read" });
+    assert.doesNotMatch(JSON.stringify(job), /github\.token/);
+  }
+});
+
 product.test("CLI release records the upgrade check before building", { skip: !HAVE_YAML && "PyYAML unavailable" }, (t) => {
   const root = new URL("../../", import.meta.url);
   const text = fs.readFileSync(new URL(".github/workflows/release.yml", root), "utf8");
