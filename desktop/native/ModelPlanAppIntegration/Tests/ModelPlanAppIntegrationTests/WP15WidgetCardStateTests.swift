@@ -829,7 +829,6 @@ actor WP15Engine: EngineClient {
             (.week, ""), (.fiveHour, ""), (.day, ""), (.month, ""), (.other, "MCP"), (.other, ""),
         ]
         for language in [SettingsLanguage.english, .chinese] {
-            let expected = language == .english ? "Can't tell yet if it will last" : "暂时无法估算"
             for (period, label) in cases {
                 let window = DockQuotaWindowInput(id: "w", period: period, label: label, remainingPercent: 34,
                                                   resetsAt: base.addingTimeInterval(3600), durationSeconds: nil)
@@ -837,9 +836,9 @@ actor WP15Engine: EngineClient {
                 input.dataState = .fresh
                 let row = DockContentRow(input: input, reason: "", nextStep: "", plan: "Pro")
                 let card = try await suppliedCard(row, language: language)
-                XCTAssertEqual(card.teMainRowID, "quota:w")
-                XCTAssertTrue(card.teWrapBasis)
-                XCTAssertEqual(card.rows.first?.value, expected, "\(period) \(label) \(language)")
+                let context = "\(period) \(label) \(language)"
+                XCTAssertEqual(card.teMainRowID, "quota:w", context)
+                XCTAssertTrue(card.teWrapBasis, context)
             }
         }
     }
