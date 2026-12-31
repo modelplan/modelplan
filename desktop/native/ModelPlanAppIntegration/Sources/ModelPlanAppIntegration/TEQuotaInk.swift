@@ -204,9 +204,61 @@ import ModelPlanWire
     static let referenceSide: CGFloat = 12
 
     static func frame(_ image: NSImage, center: CGPoint, side: CGFloat) -> CGRect {
-        let scale = side / referenceSide
+        var scale = side / referenceSide
+        // A fractional wordmark width can touch an extra pixel at both edges. Round
+        // the limit inward and preserve the artwork's aspect ratio.
+        if image.size.width > referenceSide {
+            let limit = (side * CGFloat(TEDesignParams.ProviderOptics.maximumWidth)).rounded(.down)
+            scale = min(scale, limit / image.size.width)
+        }
+        // A pointed silhouette can lose its tips entirely to pixel averaging. Use
+        // the small raster's effective span to recover that space, within the slot.
+        let span = max(image.size.width, image.size.height)
+        if span == referenceSide || span <= referenceSide * CGFloat(TEDesignParams.ProviderOptics.minimumSpan) {
+            scale = fittedScale(image, side: side, nominal: scale)
+        }
         let width = image.size.width * scale, height = image.size.height * scale
         return CGRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height)
+    }
+
+    private static func fittedScale(_ image: NSImage, side: CGFloat, nominal: CGFloat) -> CGFloat {
+        let edge = Int(side.rounded(.up)) * 2
+        guard let raw = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let bitmap = CGContext(data: nil, width: edge, height: edge, bitsPerComponent: 8, bytesPerRow: edge * 4,
+                                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let pixels = bitmap.data?.assumingMemoryBound(to: UInt8.self) else { return nominal }
+        bitmap.interpolationQuality = .high
+        let middle = CGFloat(edge) / 2
+        func span(_ scale: CGFloat) -> CGFloat {
+            let w = image.size.width * scale, h = image.size.height * scale
+            bitmap.clear(CGRect(x: 0, y: 0, width: edge, height: edge))
+            bitmap.draw(raw, in: CGRect(x: middle - w / 2, y: middle - h / 2, width: w, height: h))
+            var left = edge, right = 0, top = edge, bottom = 0
+            for y in 0..<edge {
+                for x in 0..<edge where pixels[(y * edge + x) * 4 + 3] >= 64 {
+                    left = min(left, x); right = max(right, x + 1)
+                    top = min(top, y); bottom = max(bottom, y + 1)
+                }
+            }
+            return CGFloat(max(right - left, bottom - top))
+        }
+        let minimum = side * CGFloat(TEDesignParams.ProviderOptics.minimumSpan)
+        let visible = span(nominal)
+        guard visible > 0, visible < minimum else { return nominal }
+        // The raster grows in whole pixels. Find the smallest enlargement that
+        // brings the drawing back into range without overshooting the slot.
+        var low = nominal, high = nominal * side / visible, best = nominal
+        for _ in 0..<6 {
+            let candidate = (low + high) / 2
+            let drawn = span(candidate)
+            if drawn < minimum {
+                low = candidate
+            } else {
+                high = candidate
+                if drawn <= side { best = candidate }
+            }
+        }
+        return best
     }
 
     static func prepare(_ image: CGImage) -> NSImage? {

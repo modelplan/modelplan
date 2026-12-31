@@ -249,6 +249,21 @@ test('designer round 2: the subscription heading spaces its count and the OpenAI
   await expect.poll(() => mark.locator('img').evaluate(node => node.getBoundingClientRect().width / 2)).toBeCloseTo(14.8, 0);
 });
 
+test('a dismissed mark fits on disclosure and stays fitted when the panel refreshes', async ({ page }) => {
+  const tool = reviewTool('codex', { attached: false, dismissed: true, actions: ['restore'] });
+  await openReview(page, 'en', [tool]);
+  const disclosure = page.locator('details.te-sub-disclosure');
+  const mark = disclosure.locator('.te-vendor img');
+  await mark.evaluate(image => image.decode());
+  await expect(disclosure).not.toHaveAttribute('open');
+  await disclosure.locator('summary').click();
+  const span = () => mark.evaluate(image => image.getBoundingClientRect().width / 2);
+  await expect.poll(span).toBeCloseTo(14.8, 0);
+  expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value), reviewState('en', [tool]))).toBe(true);
+  await expect(disclosure).toHaveAttribute('open', '');
+  await expect.poll(span).toBeCloseTo(14.8, 0);
+});
+
 test('D712: English subscription actions fit and login help stays in the status column', async ({ page }) => {
   await page.setViewportSize({ width: 536, height: 448 });
   await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);

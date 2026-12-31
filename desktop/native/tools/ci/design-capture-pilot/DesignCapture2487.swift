@@ -142,6 +142,9 @@ extension G1SettingsJourneys {
     /// `added` is what a scenario with a file of its own brings, so that this file names none of its helpers.
     func edgeCaptures(_ area: String, added: EdgeAddedScenario? = nil) async throws {
         let capture = try XCTUnwrap(try HostedDesignCapture())
+        // The build is shared across the scenario. Keep a separate app and window for
+        // each state, but verify the inventory once. Each resource read still checks its digest.
+        let bundle = ["deck", "usage", "where", "quota-rows"].contains(area) ? try edgeBundle() : nil
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
         let saved = app.appearance
@@ -189,7 +192,7 @@ extension G1SettingsJourneys {
                     }
                 } else if area == "quota-rows" {
                     for variant in ["rows-top", "rows-long-plan", "rows-old", "rows-failed", "rows-reading"] {
-                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark, bundle: bundle)
                     }
                 } else if area == "usage-share" {
                     for variant in ["share-no-record", "share-local-count", "share-unassigned"] {
@@ -230,7 +233,7 @@ extension G1SettingsJourneys {
                 } else if area == "settings" {
                     images += try await manualSettings(capture, suffix: suffix, locale: locale, dark: dark)
                 } else {
-                    images += try await edgeDeck(capture, area: area, suffix: suffix, locale: locale, dark: dark)
+                    images += try await edgeDeck(capture, area: area, suffix: suffix, locale: locale, dark: dark, bundle: bundle)
                     #if MODELPLAN_COUNTED_USED_GLANCE
                     if area == "quota-counted-used" {
                         for size in ["four", "eight"] {
@@ -252,7 +255,7 @@ extension G1SettingsJourneys {
                                    "where": ["where-unconfirmed-only", "where-unconfirmed-mixed",
                                              "where-unconfirmed-full-sessions", "where-unconfirmed-full-records"]]
                 for variant in unconfirmed[area] ?? [] {
-                    images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                    images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark, bundle: bundle)
                 }
             }
         }
@@ -693,9 +696,15 @@ extension G1SettingsJourneys {
         return result
     }
 
+    private func edgeBundle() throws -> VerifiedCockpitBundle {
+        let root = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
+        let manifest = try Data(contentsOf: root.appendingPathComponent("bundle-manifest.json"))
+        return try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
+    }
+
     /// Also the Deck pictures of DesignCapture3621.swift, which stages this file beside its own.
     func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool,
-                  given: WireRowsSnapshot? = nil) async throws -> [[String: Any]] {
+                  given: WireRowsSnapshot? = nil, bundle sharedBundle: VerifiedCockpitBundle? = nil) async throws -> [[String: Any]] {
         let dateReset = area.hasPrefix("date-reset-")
         let now = dateReset ? try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 10))) : Date()
         // The fixture uses the ISO date. Local noon keeps its counted day stable across midnight.
@@ -723,8 +732,7 @@ extension G1SettingsJourneys {
         let updater = ["kiro-format-update", "kiro-kept", "parse-kept"].contains(area) ? EdgeCaptureUpdater() : nil
         let app = try await entry(locale: locale, updateService: updater, captureSkin: dark ? .teBlack : .teSilver, captureRows: rows)
         let root = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
-        let manifest = try Data(contentsOf: root.appendingPathComponent("bundle-manifest.json"))
-        let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
+        let bundle = try sharedBundle ?? edgeBundle()
         let owner = CockpitConsoleOwner(bundle: root, settingsStore: app.settingsHost.application.editor.store)
         owner.verifiedBundle = bundle
         owner.appearance = .init(theme: dark ? .night : .day, locale: locale == "en-US" ? .en : .zhCN,
@@ -1968,11 +1976,11 @@ extension G1SettingsJourneys {
         while let last = await difference() {
             if ContinuousClock.now >= end {
                 // One redraw request, only to name the cause: the capture fails either way.
-                let draws = mount.metal.drawCount
+                let draws = mount.metal.drawCount, owed = mount.metal.redraw.isOwed
                 mount.metal.needsDisplay = true
                 try await Task.sleep(for: .seconds(1))
                 let after = await difference() == nil ? "agree" : "still differ"
-                XCTFail("\(scenario): lamps not settled after \(seconds) s: \(last). Hull draws: \(draws); after one more redraw request: \(mount.metal.drawCount), lamps \(after)")
+                XCTFail("\(scenario): lamps not settled after \(seconds) s: \(last). Hull draws: \(draws), isOwed: \(owed); after one more redraw request: \(mount.metal.drawCount), lamps \(after)")
                 if allowUnsettled { return }
                 throw HostedDesignCapture.CaptureError.invalidImage
             }

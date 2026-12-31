@@ -108,9 +108,14 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
           <strong>ModelPlan</strong><p>${html(version)}</p><p>${words.info}</p>
           <nav>${links.map(key => `<div><button type="button" class="te-key" data-link="${key}"
             aria-describedby="te-about-${key}">${words[key]}</button><span id="te-about-${key}">${destinations[key]}</span></div>`).join('')}</nav></div>`);
-    fitBrands(root);
     const dismissed = root.querySelector<HTMLDetailsElement>('details.te-sub-disclosure');
-    if (dismissed) dismissed.open = dismissedOpen;
+    if (dismissed) {
+      dismissed.open = dismissedOpen;
+      dismissed.addEventListener('toggle', () => {
+        if (dismissed.open) fitBrands(dismissed);
+      });
+    }
+    fitBrands(root);
     const screen = root.querySelector<HTMLElement>('.te-sub-manage-screen');
     if (screen) screen.scrollTop = scrollTop;
     if (focused?.subMove) root.querySelector<HTMLButtonElement>(`[data-sub-move="${CSS.escape(focused.subMove)}"]`)?.focus({ preventScroll: true });

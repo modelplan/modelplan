@@ -467,7 +467,7 @@
     {
       "area": "entry-static-dock-preview-host",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{StaticDockPreviewHost,DockPlaceButton}.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{StaticDockPreviewHost,StaticDockPreviewHost+ProviderMarks,DockPlaceButton}.swift"
       ],
       "classes": {
         "app-integration": [
@@ -675,6 +675,18 @@
           "TEWidgetTileFaceTests",
           "TEWidgetTileLayoutTests",
           "WP15WidgetRingCardGUITests"
+        ]
+      }
+    },
+    {
+      "area": "models-launch",
+      "paths": [
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{ModelsLaunchController,ModelsLaunchOverlay}.swift"
+      ],
+      "classes": {
+        "app-integration": [
+          "ModelsLaunchControllerTests",
+          "ModelsLaunchWindowTests"
         ]
       }
     },

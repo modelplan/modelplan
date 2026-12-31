@@ -1240,18 +1240,6 @@ struct DockHelpInteraction: Equatable {
         // The provider table (#2987); a maker mark no provider row declares (x, xiaomi) is named by its own key.
         cardMark(ProviderMarks.resource(vendor, zaiMarkEnabled: zaiMarkEnabled) ?? "logo-\(vendor)", zaiMarkEnabled: zaiMarkEnabled)
     }
-
-    private static var teMarks: [String: NSImage] = [:]
-    static func teOpticalMark(_ vendor: String, zaiMarkEnabled: Bool) -> NSImage? {
-        let resource = ProviderMarks.resource(vendor, zaiMarkEnabled: zaiMarkEnabled) ?? "logo-\(vendor)"
-        if let image = teMarks[resource] { return image }
-        guard let store = cardResourceStore(zaiMarkEnabled: zaiMarkEnabled),
-              let raw = try? store.fittedGlyph(resource, targetPixelSize: 256),
-              let white = DockWhiteMark.whitened(raw),
-              let image = TEProviderMark.prepare(white) else { return nil }
-        teMarks[resource] = image
-        return image
-    }
     /// The visible mark's longest side: the card title's line height.
     static var cardMarkSize: CGFloat { DockCardStyle.titleMarkSize(nameFontSize: QuotaWidgetCardMaterial.nameFontSize) }
     public let dockView = DockInstrumentView(frame: .zero)

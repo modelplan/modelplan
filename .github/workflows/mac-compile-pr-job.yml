@@ -368,7 +368,9 @@ jobs:
             local tests=desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests
             git checkout -q "$MERGED" -- "$tests" && git clean -fdq -- "$tests" || return 1
             while IFS= read -r file; do
-              cp "$SCENES/$file" "$tests/$(basename "$file")" || return 1
+              # Require the head's file, but compile its merged contents, including main's edits.
+              [ -f "$SCENES/$file" ] || return 1
+              git show "$MERGED:$file" > "$tests/$(basename "$file")" || return 1
             done < <(jq -r '.harnessFiles[]' <<< "$s")
           }
           built=
@@ -381,7 +383,7 @@ jobs:
             staged="$RUNNER_TEMP/design-captures-passed/$id"
             coverage=none
             mkdir -p "$MODELPLAN_DESIGN_CAPTURE_OUT" || { fail "cannot create output directory"; continue; }
-            # Every scenario starts from the PR's own test target, then gets its harness files.
+            # Every scenario starts from the merged test target, then gets its harness files.
             prepare || { fail "cannot prepare the test target"; continue; }
             if [ "$(jq -r .npmBuild <<< "$s")" = true ] && [ -z "$built" ]; then
               built=failed

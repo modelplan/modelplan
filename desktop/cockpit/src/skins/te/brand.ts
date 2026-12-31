@@ -40,14 +40,16 @@ function measure(mark: HTMLImageElement | HTMLCanvasElement) {
 export function fitBrands(root: Element) {
   for (const mark of root.querySelectorAll<HTMLImageElement | HTMLCanvasElement>('.te-vendor > img, .te-vendor > canvas')) {
     if (mark.style.left) continue;
+    if (!mark.parentElement!.offsetWidth) continue;
     const fit = () => {
+      const pixels = mark.parentElement!.offsetWidth * window.devicePixelRatio;
+      if (!pixels) return;
       const key = mark instanceof HTMLImageElement ? mark.src : '';
       const placement = placements.get(key) ?? measure(mark);
       if (key) placements.set(key, placement);
       const { x, y } = placement;
       // Round the artwork inward at the backing scale. A centred fractional width can
       // otherwise expand to the next pixel on both edges when WebKit snaps the image.
-      const pixels = mark.parentElement!.offsetWidth * window.devicePixelRatio;
       const scale = Math.floor(placement.scale * pixels) / pixels;
       // Give the vector its final raster size. Enlarging a 14px raster blurs the small strokes.
       mark.style.width = mark.style.height = `${scale * 100}%`;
