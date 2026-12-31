@@ -89,7 +89,7 @@ private actor WakingEngine: EngineClient {
         await app.prepare()
         app.usesPackagedTEDeck = true    // with a client of the test's own, the factory does not read it from the package
         app.installStatusItem(); app.renderMenu()
-        addTeardownBlock { @MainActor in
+        tearDownOnMain {
             await app.stopLifecycle()
             app.removeStatusItem(); app.composition.dock.close()
             await app.composition.stop()

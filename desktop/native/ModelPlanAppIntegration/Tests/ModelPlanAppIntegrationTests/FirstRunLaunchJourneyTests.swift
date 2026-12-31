@@ -139,7 +139,7 @@ private actor GateProbe {
         app.makeFirstRunSurface = { _ in page }
         app.firstRunConsentGate = gate?.gate
         if let recoveryNotices { app.presentSettingsRecoveryNotice = recoveryNotices }
-        addTeardownBlock { @MainActor in
+        tearDownOnMain {
             app.settingsHost.suspend()
             app.settingsHost.closeFirstRun()
             await gate?.letGo()

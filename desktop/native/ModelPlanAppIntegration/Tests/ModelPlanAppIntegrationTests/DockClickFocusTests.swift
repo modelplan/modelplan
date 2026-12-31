@@ -18,7 +18,7 @@ import ModelPlanDock
         let window = KeyableWindow(contentRect: CGRect(x: 210, y: 320, width: 400, height: 500), styleMask: [.borderless],
                                    backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        addTeardownBlock { @MainActor in window.close() }
+        tearDownOnMain { window.close() }
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let view = DockInstrumentView(frame: .zero)
         try view.applyCommunity(["first", "second"].map { id in

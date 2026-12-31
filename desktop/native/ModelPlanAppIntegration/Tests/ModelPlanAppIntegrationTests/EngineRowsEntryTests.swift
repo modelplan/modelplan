@@ -111,7 +111,7 @@ private actor RowsEntryClient: EngineClient {
         var client: RowsEntryClient?
         let app = EngineRowsEntry.make(configuration: config, settingsStore: store, createsNativePanels: false,
             makeClient: { _, engine in let value = RowsEntryClient(store: engine, rows: rows); client = value; return value }, activateSettings: {})
-        addTeardownBlock { @MainActor in app.settingsHost.suspend() }
+        tearDownOnMain { app.settingsHost.suspend() }
         return (app, try XCTUnwrap(client))
     }
 
@@ -281,7 +281,7 @@ private actor RowsEntryClient: EngineClient {
             makeSettingsSurface: { _ in settingsSurface },
             makeConsole: { let surface = EntryConsoleSurface($0); consoleSurface = surface; return surface },
             activateSettings: { settingsEvents.append("activate"); pressEnded.fulfill() })
-        addTeardownBlock { @MainActor in app.settingsHost.suspend() }
+        tearDownOnMain { app.settingsHost.suspend() }
         XCTAssertNotNil(app.composition.dock.showSettings, "Normal Dock Settings must not be a nil action")
         XCTAssertNotNil(app.composition.dock.showConsole, "Normal Dock Console must not be a nil action")
         await app.prepare()
@@ -555,7 +555,7 @@ private actor RowsEntryClient: EngineClient {
         let (app, client) = try normalEntry(restored, profile: profile)
         let fresh = try HostPairedProjectionTests.rows(weekly: 75, sequence: 5, weeklyObservedAt: "2026-12-25T17:55:32Z")
         await client.recoverOnRefresh(fresh)
-        addTeardownBlock { @MainActor in
+        tearDownOnMain {
             await app.stopLifecycle()
             await app.composition.stop()
         }

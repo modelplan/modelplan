@@ -24,10 +24,4 @@ final class MainTeardownTests: XCTestCase {
         try await Task.detached { try await box.block?(); box.block = nil }.value
         XCTAssertEqual(box.diedOnMain, true)
     }
-
-    @MainActor func testATeardownBlockOfThisTargetTakesThatWay() {
-        let before = MainTeardown.registered
-        addTeardownBlock { @MainActor in await Task.yield() }
-        XCTAssertEqual(MainTeardown.registered, before + 1)
-    }
 }

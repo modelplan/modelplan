@@ -53,7 +53,7 @@ extension CommunityCockpitEntryTests {
             createsNativePanels: false, bundleURL: bundle, cockpitEntryEnabled: true,
             dockEnvironment: normalEntryTestEnvironment, edition: .official,
             isolatedResetNotificationLedger: root.appendingPathComponent("reset-notifications.json"))
-        addTeardownBlock { @MainActor in await entry.composition.stop() }
+        tearDownOnMain { await entry.composition.stop() }
         await entry.prepare()
         entry.allowDockPresentation()
         await entry.composition.start()
@@ -285,7 +285,7 @@ extension CommunityCockpitEntryTests {
         let previous = NSApp.activationPolicy()
         defer { NSApp.setActivationPolicy(previous) }
         await entry.prepare()
-        addTeardownBlock { @MainActor in entry.settingsHost.suspend() }
+        tearDownOnMain { entry.settingsHost.suspend() }
         await entry.composition.start()
         entry.composition.dock.setPresentationAllowed(true)
         for _ in 0..<1500 where entry.composition.store.snapshot.delivery == nil { try await Task.sleep(for: .milliseconds(10)) }

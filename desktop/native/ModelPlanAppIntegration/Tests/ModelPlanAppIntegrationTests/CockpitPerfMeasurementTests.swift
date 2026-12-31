@@ -203,7 +203,7 @@ extension CommunityCockpitEntryTests {
             let makeEntry = try await Self.teMeasurementEntry(root: root, app: app, helper: helper)
             let launch = ContinuousClock.now
             let entry = makeEntry()
-            addTeardownBlock { @MainActor [weak entry] in await entry?.composition.stop() }
+            tearDownOnMain { [weak entry] in await entry?.composition.stop() }
             await entry.prepare()
             await entry.composition.start()
             Self.openTEDeck(entry)
@@ -253,7 +253,7 @@ extension CommunityCockpitEntryTests {
         let makeEntry = try await Self.teMeasurementEntry(root: root, app: app, helper: helper)
         let sessionStart = ContinuousClock.now
         let entry = makeEntry()
-        addTeardownBlock { @MainActor [weak entry] in await entry?.composition.stop() }
+        tearDownOnMain { [weak entry] in await entry?.composition.stop() }
         await entry.prepare()
         await entry.composition.start()
         for _ in 0..<1500 where entry.composition.store.snapshot.delivery == nil { try await Task.sleep(for: .milliseconds(10)) }
