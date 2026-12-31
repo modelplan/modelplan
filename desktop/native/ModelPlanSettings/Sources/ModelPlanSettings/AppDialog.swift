@@ -85,7 +85,7 @@ import AppKit
         // AppKit can centre the window and set its own level on entry. A single callback can run before the
         // window becomes modal. Check after modal events, including activation changes, until the session ends.
         let loop = CFRunLoopGetMain()
-        let mode = RunLoop.Mode.modalPanel.rawValue as CFString
+        let mode = CFRunLoopMode(rawValue: RunLoop.Mode.modalPanel.rawValue as CFString)
         let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
         var placed = false
         let observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 0) { _, _ in
