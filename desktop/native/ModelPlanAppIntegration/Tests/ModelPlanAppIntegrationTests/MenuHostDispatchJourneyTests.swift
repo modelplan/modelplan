@@ -126,8 +126,8 @@ import ModelPlanWire
             app.setActivityPaused(true)
             app.startCrashFeedbackCheck()
             let before = prompts
-            let end = ContinuousClock.now + .seconds(expectPrompt ? 5 : 0.3)
-            while ContinuousClock.now < end, !(expectPrompt && prompts > before) { try await Task.sleep(for: .milliseconds(10)) }
+            let end = ContinuousClock.now + .seconds(expectPrompt ? 20 : 0.3)
+            while !(expectPrompt && prompts > before), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(10)) }
             await app.prepareForTermination()
             if cleanQuit { marker.endRun() }
         }

@@ -367,6 +367,7 @@ test("the strip and face scenarios name tests of their harness, and every pictur
   const same = (a, b) => assert.deepEqual([...a].sort(), [...b].sort());
   same(strip.outputs, [
     ...of("strip", ["rest", "focus", "hover", "open"], ["silver", "black"], ["display", "2x"]),
+    ...of("strip", ["rest"], ["silver", "black"], ["bottom-2x"]),
     ...of("strip", ["refill"], ["silver", "black"], ["2x"]),
   ]);
   same(face.outputs, [...of("widget-face", ["1", "3", "8"], ["silver", "black"], ["small", "medium", "large"], ["en-US", "zh-CN"]),
@@ -1034,6 +1035,8 @@ test("the Settings window scenario runs the pull request's capture from its harn
   const scenes = JSON.parse(fs.readFileSync(new URL("../../schema/app-cli/surfaces/scenes.json", import.meta.url), "utf8"));
   if (scenes.noticeScenes) assert.deepEqual(scenes.noticeScenes.map((s) => s.name), notices);
   const names = ["general", "appearance", "widget", "subs", "subs-wallet", "subs-wallet-kept", "subs-causes", "models", "privacy", "diag", "diag-unconfirmed", "about",
+    "general-login-steps", "general-firstrun-unavailable", "privacy-cancel-failed", "privacy-remove-failed",
+    "notify-ask-failed", "subs-row-notice", "subs-save-failed", "notify-save-failed",
     "subs-deepseek-key", "subs-deepseek-paths", "subs-deepseek-removed", "subs-zai-removed",
     ...notices.map((name) => `notify-${name}`)];
   const pictures = names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
@@ -1287,12 +1290,12 @@ test("the confirmed extra reset with an unchanged count has four card pictures (
 });
 
 test("manual update results and refresh counts cover both finishes and languages (#3687)", () => {
-  const about = ["about-automatic-off-current", "about-automatic-off-failed"];
+  const about = ["about-automatic-off-current", "about-automatic-off-failed", "about-restart-tried", "about-automatic-off-offered"];
   const pictures = (names) => names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `${name}-${finish}-${locale}.png`)));
   const te = registry.scenarios["2487-te-settings"];
   assert.deepEqual(te.outputs, ["manifest.json",
-    ...pictures([...about, "diagnostics-deck-refresh-all", "diagnostics-single-refresh"])]);
+    ...pictures([...about, "diagnostics-deck-refresh-all", "diagnostics-single-refresh", "diagnostics-deck-refresh-skipped"])]);
   assert.ok(registry.surfaces.find((s) => s.path === "desktop/native/ModelPlanSettings/Sources/")
     .scenarios.includes("2487-te-settings"));
   const harness = te.harnessFiles.find((file) => file.endsWith("/DesignCapture2487.swift"));

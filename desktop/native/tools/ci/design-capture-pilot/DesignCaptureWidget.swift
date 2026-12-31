@@ -14,9 +14,12 @@ import ModelPlanWire
 
 @MainActor final class DesignCaptureWidget: XCTestCase {
     /// What the widget's host reads about the display and the mouse; a drag moves it.
-    @MainActor private final class Desk {
-        let display = DockDisplayArea(id: "primary", frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
-            visibleFrame: CGRect(x: 0, y: 80, width: 1440, height: 795), backingScale: 2)
+    @MainActor final class Desk {
+        let display: DockDisplayArea
+        init(visibleFrame: CGRect = CGRect(x: 0, y: 80, width: 1440, height: 795)) {
+            display = DockDisplayArea(id: "primary", frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+                                      visibleFrame: visibleFrame, backingScale: 2)
+        }
         var pointer = CGPoint(x: 600, y: 450), presence = DockPresence()
         var environment: DockEdgeEnvironment {
             .init(displays: [display], layouts: [], primaryDisplayID: display.id, pointer: pointer, presence: presence)
@@ -130,7 +133,8 @@ import ModelPlanWire
 
     #if DEBUG
     /// The auto-hidden widget's strip at rest, with keyboard focus, with the pointer on it before the dwell ends, and the
-    /// widget the dwell then opens: the whole display at 1x, and the strip or widget at 2x. The refill is at 2x only.
+    /// widget the dwell then opens: the whole display at 1x, and the strip or widget at 2x. The bottom strip and refill
+    /// are at 2x only.
     func testHostedDesignCapture2848WidgetStrip() async throws {
         let out = try output()
         let wall = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
@@ -142,9 +146,9 @@ import ModelPlanWire
             try await withRows(rows, count: finished.widget.rows.count, wall: wall, appearance: finish.appearance, autoHide: true,
                                clock: clock, finished: { finished }, desk: desk) { dock, _ in
                 XCTAssertEqual(dock.edgePresentation?.state, .sliver)
-                dock.teUnreadCount = finished.widget.unread ?? 0
                 let frame = try XCTUnwrap(dock.edgePresentation?.paintedFrame)
                 let strip = try dock.prepareSliver(size: frame.size)
+                XCTAssertEqual(strip.teStrip?.unread, 2)
                 // The pictures are evidence only when the strip holds the three marks they are taken for.
                 let spoken = strip.accessibilityLabel() ?? ""
                 for words in ["runs out early", "used up", "2 unread"] { XCTAssertTrue(spoken.contains(words), spoken) }
@@ -167,6 +171,18 @@ import ModelPlanWire
                 dock.refreshPresence()
                 XCTAssertEqual(dock.edgePresentation?.state, .expanded, "The pointer on the strip did not open the widget")
                 try capture(dock, desk, "open", finish.name, to: out, prefix: "strip")
+            }
+            // Reserve the left edge for the system Dock so the widget can tuck away at the bottom.
+            let bottomDesk = Desk(visibleFrame: CGRect(x: 80, y: 0, width: 1360, height: 875))
+            try await withRows(rows, count: finished.widget.rows.count, wall: wall, appearance: finish.appearance, autoHide: true,
+                               clock: StripClock(), finished: { finished }, edge: .bottom, desk: bottomDesk) { dock, _ in
+                XCTAssertEqual(dock.edgePresentation?.state, .sliver)
+                let frame = try XCTUnwrap(dock.edgePresentation?.paintedFrame)
+                let strip = try dock.prepareSliver(size: frame.size)
+                XCTAssertEqual(strip.teStrip?.edge, .bottom)
+                XCTAssertEqual(strip.teStrip?.unread, 2)
+                XCTAssertGreaterThan(strip.bounds.width, strip.bounds.height)
+                try write(try draw(strip, scale: 2), to: out.appendingPathComponent("strip-rest-\(finish.name)-bottom-2x.png"))
             }
         }
     }
@@ -368,7 +384,7 @@ import ModelPlanWire
         })
     }
 
-    private func output() throws -> URL {
+    func output() throws -> URL {
         let out = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_OUT"]),
                       isDirectory: true)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
@@ -386,13 +402,18 @@ import ModelPlanWire
             p.te.appearance = appearance; p.showPercentages = true
             for _ in 0..<16 { p.onboarding.next() }
         }
+        try await withWidget(settings: settings, edition: .current, body)
+    }
+
+    func withWidget(settings: SettingsStore, edition: ProductionEdition,
+                    _ body: @MainActor (EngineDockMenuApplication, Desk) async throws -> Void) async throws {
         let wall = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
         let (rows, finished) = try WidgetTableRow.live(WidgetTableRow.scene("widget-one"), at: wall)
         let member = try XCTUnwrap(finished.widget.rows.first?.memberId)
         let desk = Desk()
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
-            dockEnvironment: { desk.environment }, deadlineNow: { wall },
+            dockEnvironment: { desk.environment }, edition: edition, deadlineNow: { wall },
             makeClient: { _, store in WP15Engine(store: store, rows: rows, finished: finished) }, activateSettings: {})
         app.composition.dock.teStatedRowsForChecks = nil
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
@@ -595,8 +616,8 @@ import ModelPlanWire
         return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
     }
 
-    private func capture(_ dock: StaticDockPreviewHost, _ desk: Desk, _ state: String, _ finish: String, to out: URL,
-                         view: NSView? = nil, prefix: String = "widget") throws {
+    func capture(_ dock: StaticDockPreviewHost, _ desk: Desk, _ state: String, _ finish: String, to out: URL,
+                 view: NSView? = nil, prefix: String = "widget") throws {
         let view = view ?? dock.dockView
         let frame = try XCTUnwrap(dock.edgePresentation?.paintedFrame), image = try draw(view, scale: 2)
         XCTAssertEqual(view.bounds.size.width, frame.width, accuracy: 1, "The view and its place differ in size")
