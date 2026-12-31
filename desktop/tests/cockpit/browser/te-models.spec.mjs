@@ -1286,10 +1286,12 @@ test('b14-owner-28 / D771: Where and Models retain published 30-day observations
     ranked(astra.id, 0, '2026-10-20T12:00:00Z', 'medium', 90_400_000),
     ranked(oldSol.id, 2, '2026-10-21T12:00:00Z', 'high', 185_300),
     ranked(luna.id, 3, '2026-10-24T12:00:00Z', 'medium', 247_500),
+    ranked(sol.id, 1, '2026-11-04T12:19:00Z', 'high', independentCost.requests.outputOnly.totalTokens),
   ];
   const seed = data.history.usage.today;
   const empty = { ...seed, sessions: [], projects: [], sessionCount: 0, projectCount: 0, tokens: sums(0) };
-  const thirty = { ...empty, sessions, sessionCount: sessions.length, tokens: sums(90_832_800) };
+  const thirty = { ...empty, sessions, sessionCount: sessions.length,
+    tokens: sums(sessions.reduce((sum, item) => sum + item.tokens.total, 0)) };
   delete thirty.subscriptionProjects;
   data.history = { ...data.history, coverage: 'local-history', usage: {
     measure: 'total-tokens', today: empty, recent7d: empty, recent30d: thirty,
@@ -1312,14 +1314,17 @@ test('b14-owner-28 / D771: Where and Models retain published 30-day observations
   await expect(chart.locator('title').filter({ hasText: astra.name }).first()).toBeAttached({ timeout: 1500 });
   await expect(chart.locator('title').filter({ hasText: oldSol.name }).first()).toBeAttached();
   const keys = page.locator('[data-role=te-model-key]');
-  await expect(keys.nth(0)).toHaveAttribute('title', luna.name);
-  await expect(keys.nth(1)).toHaveAttribute('title', oldSol.name);
-  await expect(keys.nth(2)).toHaveAttribute('title', sol.name);
+  // #4078: the keys rank by the tokens of the range. The thread's history count stays Astra's: its newer live reading
+  // names Luna but states a total over all its days.
+  await expect(keys.nth(0)).toHaveAttribute('title', astra.name);
+  await expect(keys.nth(1)).toHaveAttribute('title', luna.name);
+  await expect(keys.nth(2)).toHaveAttribute('title', oldSol.name);
   expect(independentCost.requests.outputOnly.totalTokens).toBeLessThan(sessions[1].tokens.total);
   assertChartOrder(await keys.evaluateAll(nodes => nodes.slice(0, 3).map(node =>
-    ({ id: node.title, pos: node.getBoundingClientRect().left }))), [luna.name, oldSol.name, sol.name], 'Model key order');
+    ({ id: node.title, pos: node.getBoundingClientRect().left }))), [astra.name, luna.name, oldSol.name], 'Model key order');
   await page.getByRole('button', { name: 'More +1' }).click();
-  await page.locator('.te-lower').getByRole('button', { name: astra.name, exact: true }).click();
+  await expect(page.locator('.te-lower').getByRole('button', { name: sol.name, exact: true })).toBeVisible();
+  await keys.nth(0).click();
   await expect(chart.locator('g.lit .model-name')).toHaveAttribute('aria-label', astra.name);
   // This history carries no comparisons to turn to, so the page rests on the comparison of models.
   await expect(chart.locator('g.lit .model-name')).toContainText('Astra 6.2');
@@ -2539,18 +2544,41 @@ for (const locale of ['en', 'zh-CN']) {
     await expect(list.locator('h2')).toHaveText(locale === 'en' ? 'More models' : '更多模型');
     await page.keyboard.press('Escape');
     await expectChartScale(page.locator('svg.te-effort-map'), 168);
-    for (const state of ['successor', 'earlier-score']) {
+    for (const state of ['successor', 'earlier-score', 'earlier-score-successor']) {
       await page.evaluate(modelsScoreScene, { data, state, locale, now: Date.parse(edgeClock) });
       await expect(page.locator('.te-screen-title [data-role=te-entry-note]')).toHaveCount(1);
-      if (state === 'successor') {
+      if (state !== 'earlier-score') {
         await expect(page.locator('.te-lower button[data-act^="chart-model:"]')).toHaveText('Astra 6.3');
-      } else {
+      }
+      if (state !== 'successor') {
         const mark = page.locator('.te-earlier-scores circle');
         await expect(mark).toBeVisible();
         await expect(mark).toHaveAttribute('fill', 'none');
         await expect(mark).toHaveAttribute('stroke-dasharray', '2.4 2.31');
         await expectChartScale(page.locator('svg.te-effort-map'), 168);
         await expect(page.locator('.te-lower')).toContainText('2026-10-01');
+      }
+      if (state === 'earlier-score-successor') {
+        await expect(page.locator('.te-lower p.te-muted')).toHaveText(locale === 'en' ?
+          'Cost, speed, effort level and the former recommendation were not published.' : '未公布成本、速度、档位和当时的推荐档。');
+        // The most the lower area holds: each line whole, below the one before it and inside the screen, and the
+        // earlier-score name clear of the chart.
+        expect(await page.locator('.te-lower').evaluate(lower => {
+          const screen = lower.getBoundingClientRect();
+          let bottom = screen.top;
+          const whole = [...lower.children].every(line => {
+            const box = line.getBoundingClientRect();
+            const fits = box.top >= bottom - .5 && box.bottom <= screen.bottom + .5 && box.left >= screen.left - .5 &&
+              box.right <= screen.right + .5 && line.scrollWidth <= line.clientWidth;
+            bottom = box.bottom;
+            return fits;
+          });
+          const link = lower.querySelector('button');
+          const names = document.querySelector('.te-earlier-scores').getBoundingClientRect();
+          const chart = document.querySelector('[data-role=te-effort-map]').getBoundingClientRect();
+          return { whole, scrolls: lower.scrollHeight > lower.clientHeight, linkCut: link.scrollWidth > link.clientWidth,
+            covers: names.top < chart.bottom - .5 && names.bottom > chart.top + .5 };
+        })).toEqual({ whole: true, scrolls: false, linkCut: false, covers: false });
       }
     }
   });

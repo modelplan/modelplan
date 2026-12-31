@@ -291,63 +291,52 @@ func isoDay(raw json.RawMessage) bool {
 	return err == nil
 }
 
-// Keep the public feed and the typed model in sync when an optional snapshot is bad.
-func (d *Digest) readFormerScores(models map[string]*Model) {
-	raw := d.publication.FormerScores
+// Keep the public feed and the typed model in sync when an optional earlier score is bad.
+func (d *Digest) readEarlierScores(models map[string]*Model) {
+	raw := d.publication.EarlierScores
 	if !present(raw) {
 		return
 	}
 	var scores map[string]json.RawMessage
 	if json.Unmarshal(raw, &scores) != nil || scores == nil {
-		d.Dropped = append(d.Dropped, "formerScores")
-		d.publication.FormerScores = nil
+		d.Dropped = append(d.Dropped, "earlierScores")
+		d.publication.EarlierScores = nil
 		return
 	}
 	originalCount := len(scores)
 	for _, id := range slices.Sorted(maps.Keys(scores)) {
-		score := parseFormerScore(scores[id])
+		score := parseEarlierScore(scores[id])
 		if models[id] == nil || score == nil {
 			delete(scores, id)
-			d.Dropped = append(d.Dropped, "formerScores["+id+"]")
+			d.Dropped = append(d.Dropped, "earlierScores["+id+"]")
 			continue
 		}
-		models[id].FormerScore = score
+		models[id].EarlierScore = score
 	}
 	if len(scores) == originalCount {
 		return
 	}
 	if len(scores) == 0 {
-		d.publication.FormerScores = nil
+		d.publication.EarlierScores = nil
 	} else {
-		d.publication.FormerScores, _ = json.Marshal(scores)
+		d.publication.EarlierScores, _ = json.Marshal(scores)
 	}
 }
 
-func parseFormerScore(raw json.RawMessage) *FormerScore {
-	o, ok := fields(raw, []string{"benchmarkVersion", "asOf", "efforts", "recommended"}, nil)
-	if !ok || !isoDay(o["asOf"]) {
+// parseEarlierScore takes exactly the four published fields; effort alone may be null.
+func parseEarlierScore(raw json.RawMessage) *EarlierScore {
+	var o map[string]json.RawMessage
+	if json.Unmarshal(raw, &o) != nil || len(o) != 4 || o["effort"] == nil || !isoDay(o["asOf"]) {
 		return nil
 	}
-	var score FormerScore
-	var efforts []json.RawMessage
-	if json.Unmarshal(o["benchmarkVersion"], &score.BenchmarkVersion) != nil || score.BenchmarkVersion == "" ||
-		json.Unmarshal(o["asOf"], &score.AsOf) != nil || json.Unmarshal(o["recommended"], &score.Recommended) != nil ||
-		json.Unmarshal(o["efforts"], &efforts) != nil {
+	var score EarlierScore
+	ability, ok := number(o["ability"])
+	if !ok || json.Unmarshal(o["version"], &score.Version) != nil || score.Version == "" ||
+		json.Unmarshal(o["asOf"], &score.AsOf) != nil || json.Unmarshal(o["effort"], &score.Effort) != nil ||
+		score.Effort != nil && *score.Effort == "" {
 		return nil
 	}
-	keys := make(map[string]bool, len(efforts))
-	for _, effort := range efforts {
-		var e FormerEffort
-		if _, ok := fields(effort, []string{"effort", "ability", "cost", "time"}, nil); !ok ||
-			json.Unmarshal(effort, &e) != nil || e.Effort == "" || keys[e.Effort] || e.Cost < 0 || e.Time < 0 {
-			return nil
-		}
-		score.Efforts = append(score.Efforts, e)
-		keys[e.Effort] = true
-	}
-	if !keys[score.Recommended] {
-		return nil
-	}
+	score.Ability = ability
 	return &score
 }
 

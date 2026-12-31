@@ -29,6 +29,7 @@ register('alert', {
   causeSignIn: ['alert', '未登录', 'not signed in'],
   causeKey: ['alert', '缺少密钥', 'key missing'],
   causeKeyRefused: ['alert', '密钥已失效', 'Key no longer works'],
+  causeKeyUnconfirmed: ['alert', '密钥保存未确认', 'Key save not confirmed'],
   causeKeychain: ['alert', '需要钥匙串权限', 'Keychain access needed'],
   causePermission: ['alert', '需要授权', 'needs permission'],
   causeInstall: ['alert', '未安装', 'not installed'],
