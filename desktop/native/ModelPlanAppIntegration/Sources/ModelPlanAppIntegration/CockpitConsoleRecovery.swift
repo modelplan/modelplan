@@ -54,6 +54,10 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         var reopen: @MainActor () -> Void
         var invalidateBundle: @MainActor () -> Void
         var presentNotice: @MainActor (CockpitUnavailableNotice, Bool) -> Void
+        /// The user is closing the page: a failure on the way out does not make that close its own.
+        var isClosing: @MainActor () -> Bool = { false }
+        /// The page closed, and neither a failure nor a rebuild closed it.
+        var userClosed: @MainActor () -> Void = {}
     }
 
     private let host: Host
@@ -72,8 +76,8 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
     private var lastEventWasOpen = false
     /// The notice grace period of a failed open (G3-66); while it runs, the open may still recover.
     private var noticeTimer: CockpitConsoleTimer?
-    /// The engine reported the cockpit feature failed: the close the coordinator makes next is that failure's, and its
-    /// notice outlives it. Any other close of a presented cockpit is the user's and retires the notice (audit A-5).
+    /// The engine reported the cockpit feature failed, or the page needs a repair: the close that comes next is that
+    /// failure's, and its notice outlives it. Any other close of a presented cockpit is the user's and retires the notice (audit A-5).
     private var failureClosesPage = false
     /// A dead page is being rebuilt: the coordinator's close that follows keeps the presentation.
     private(set) var rebuilding = false
@@ -121,6 +125,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         openCount += 1
         lastEventWasOpen = true
         // A later close is an ordinary close. A later failure names its own cause.
+        failureClosesPage = false
         cancelPresentation()
         noticePath = ""
     }
@@ -155,9 +160,9 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         // A closed page's health ends with it. The next page earns its own.
         budget.pageRetired(at: now())
         if rebuilding, host.wantsVisible() { return true }
-        // The close after a feature failure keeps that failure's notice. A user close retires it.
+        // The close after a feature failure or a page to repair keeps that failure's notice. A user close retires it.
         if failureClosesPage { failureClosesPage = false }
-        else { cancelPresentation() }
+        else { cancelPresentation(); host.userClosed() }
         return false
     }
 
@@ -187,6 +192,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
             // A rebuild cannot mend the bundle: say so now, and admit the bundle afresh at the next open.
             cancelPresentation()
             repairNoticed = true
+            failureClosesPage = !host.isClosing()
             noticePath=path
             host.invalidateBundle()
             presentNotice(history:false,initiatedInForeground:initiatedInForeground)
@@ -231,7 +237,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         // The open already being waited on reports again (a late open step): that says nothing new and must not
         // undo a recovery already seen. Decided before any state changes, so it cannot race the open event.
         // The coordinator closes the page right after a feature failure; that close is the failure's, not the user's.
-        if host.wantsVisible(), path == CockpitUnavailableReason.featureFailure.path { failureClosesPage = true }
+        if host.wantsVisible(), path == CockpitUnavailableReason.featureFailure.path { failureClosesPage = !host.isClosing() }
         if noticeTimer != nil, !history {
             // macrevc-887-2: a failure that follows a pending open (open.noDelivery, then the bundle error when the first
             // context delivers it) is the more meaningful cause. It is named in the log and in the notice, without

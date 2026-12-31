@@ -58,10 +58,34 @@ import AppKit
         return alert.runModal()
     }
 
+    /// Ends an open question that is no longer true, without a button: its answer is `.abort`. Only the innermost modal
+    /// session can end, so one that lies under another question ends after that one. Outside an event the loop looks at
+    /// its answer only after the next event, so one is posted.
+    public static func withdraw(_ alert: NSAlert) {
+        let application = NSApplication.shared, window = alert.window
+        guard window.isVisible, let open = application.modalWindow else { return }
+        guard open === window else {
+            let again = Timer(timeInterval: 0.2, repeats: false) { _ in MainActor.assumeIsolated { withdraw(alert) } }
+            RunLoop.main.add(again, forMode: .common)
+            RunLoop.main.add(again, forMode: .modalPanel)
+            return
+        }
+        application.stopModal(withCode: .abort)
+        if let wake = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0,
+                                         windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0) {
+            application.postEvent(wake, atStart: true)
+        }
+    }
+
+    /// Above every window of the app: the Quota Bar (at `.statusBar` while it is dragged), the Glance (`.statusBar`) and
+    /// the widget's spotlight, one above that. A modal question takes all input, so one that is covered locks the app.
+    public static let level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
+
     private static func bringForward(_ window: NSWindow) {
         NSApplication.shared.activate()
         place(window)
-        // AppKit centres a modal window as its session starts, on a display of its own choosing; place it again inside it.
+        // AppKit centres a modal window as its session starts, on a display of its own choosing, and sets its level; place
+        // it again inside it.
         RunLoop.main.perform(inModes: [.modalPanel]) {
             MainActor.assumeIsolated {
                 if NSApplication.shared.modalWindow === window { place(window) }
@@ -74,6 +98,7 @@ import AppKit
         if let origin = origin(of: window.frame.size, clickedAt: lastClick ?? NSEvent.mouseLocation, displays: displays) {
             window.setFrameOrigin(origin)
         }
+        window.level = level
         window.orderFrontRegardless()
     }
 
