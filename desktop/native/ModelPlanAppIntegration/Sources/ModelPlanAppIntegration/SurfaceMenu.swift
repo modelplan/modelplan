@@ -3,6 +3,20 @@ import AppKit
 import ModelPlanDock
 import ModelPlanSettings
 
+/// A nonactivating Glance can take keyboard input while AppKit has neither a key nor a main window.
+/// In that case a targetless Close has no window responder chain to start from.
+@MainActor final class ApplicationCommandsMenu: NSMenu {
+    override func performActionForItem(at index: Int) {
+        if let item = item(at: index), item.target == nil, item.action == #selector(NSWindow.performClose(_:)),
+           NSApp.keyWindow == nil, NSApp.mainWindow == nil, NSApp.modalWindow == nil,
+           let glance = NSApp.windows.first(where: { $0 is TEGlancePanel && $0.isVisible }) {
+            glance.performClose(item)
+            return
+        }
+        super.performActionForItem(at: index)
+    }
+}
+
 enum SurfaceMenu {
     case deck(moved: Bool)
     case widget
