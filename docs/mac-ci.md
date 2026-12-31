@@ -968,6 +968,17 @@ The order is: build, pictures and their upload, put back, tests. So the [design 
 start while the tests run. Other files under the runner's home (the SwiftPM and npm caches) are not
 copied.
 
+### A replaced head stops (#4098)
+
+Before the build, the pictures, the headless leg, the GUI classes and the package tests, the job reads the pull request's
+branch with `git ls-remote`. When it is no longer the commit this run builds, the step `Stop a replaced head before ...`
+fails: the error and the summary say **superseded, not passed**, no later test runs, and the lane is free again. A stop
+before the build posts no `mac-compile` status. The gate and the planner read such a job as one that says nothing about its
+head, unless another step of it failed: a real failure still counts.
+
+The run stops only itself. It first notes that it saw the branch at its own commit, so another run of that commit never
+stops it, and a branch that cannot be read stops nothing. A step that is already running ends first.
+
 **GUI classes in this job (#3053).** Directly after the headless leg, on the same build,
 `desktop/native/tools/ci/pr-gui-classes.sh` runs the window-server classes of the app integration tests that name a type the
 pull request changes. A red one fails the job, and so blocks the merge. A hosted `macos-15` has a window server.

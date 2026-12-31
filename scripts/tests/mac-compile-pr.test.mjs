@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { distributionTest } from "../ci-ok/mac-inputs.mjs";
 import { touchesSmokeScope } from "../merge-gates/queue-mac.mjs";
 import { buildPlan, CAPTURE_STEP, CAPTURES_DONE_STEP, decide, doneBy, jobRows, SHARED_SCRATCH, takesNoLane } from "../mac-compile/pr.mjs";
-import { FILE_LIST_LIMIT, MAC_BUILD_JOB, MAC_HEAD_CHECK_STEP, MAC_READS, evaluatePr, feed, macAffected, needsCompile, needsMac, parseDesignConf, prPaths } from "../merge-gates/rules.mjs";
+import { FILE_LIST_LIMIT, MAC_BUILD_JOB, MAC_HEAD_CHECK_STEP, MAC_READS, MAC_REPLACED_STEP, evaluatePr, feed, macAffected, macBuildJob, needsCompile, needsMac, parseDesignConf, prPaths } from "../merge-gates/rules.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 import { readCaptures } from "../design-captures-plan.mjs";
 
@@ -422,6 +422,92 @@ test("#4098: the pictures are uploaded and the build is put back before the firs
   const lines = steps[restore].run.trim().split("\n");
   assert.equal(lines.find((line) => !line.startsWith("#")), 'echo "MAC_STOP=true" >> "$GITHUB_ENV"');
   assert.equal(lines.at(-1), 'echo "MAC_STOP=" >> "$GITHUB_ENV"');
+});
+
+test("#4098: a run stops before each long step once its branch holds another commit, and only then", { skip: !HAVE_YAML }, (t) => {
+  const steps = parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc.jobs.build.steps;
+  const stops = steps.filter((s) => s.name?.startsWith(MAC_REPLACED_STEP));
+  // Each long step is directly behind its stop. Setting the build aside belongs to the pictures.
+  const next = stops.map((s) => steps[steps.indexOf(s) + 1].id ?? steps[steps.indexOf(s) + 1].name);
+  assert.deepEqual(next, ["build", "aside", "App integration tests, headless leg (classes in native-test-partition.json; no window server)",
+    "gui", "Tests of the touched packages (Deck light v1)"]);
+  for (const step of stops) {
+    assert.deepEqual(step.env, stops[0].env, step.name);
+    assert.ok(step["continue-on-error"] === undefined && !("GH_TOKEN" in step.env), "a stop is red and needs no token");
+  }
+  // Another stop, or a run that has stopped already, judges nothing more.
+  for (const step of stops.slice(1)) assert.match(step.if, /env\.MAC_STOP != 'true'/, step.name);
+
+  const dir = mkdtempSync(path.join(tmpdir(), "replaced-head-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", ["-C", path.join(dir, "o/r.git"), "-c", "user.name=test", "-c", "user.email=test@example.org", ...args],
+    { encoding: "utf8" }).trim();
+  execFileSync("git", ["init", "-q", "--bare", "-b", "feature/x", path.join(dir, "o/r.git")]);
+  const commit = (message, ...parents) => git("commit-tree", ...parents.flatMap((p) => ["-p", p]), "-m", message,
+    execFileSync("git", ["-C", path.join(dir, "o/r.git"), "mktree"], { input: "", encoding: "utf8" }).trim());
+  const first = commit("first"), second = commit("second", first);
+  git("update-ref", "refs/heads/feature/x", first);
+  // A branch whose name ends the same is not this one.
+  git("update-ref", "refs/heads/other/feature/x", second);
+  writeFileSync(path.join(dir, "gh"), `#!/bin/bash\njq -r "$4" "${dir}/pull.json"\n`, { mode: 0o755 });
+  writeFileSync(path.join(dir, "pull.json"), JSON.stringify({ head: { ref: "feature/x", repo: { full_name: "o/r" } } }));
+  const note = steps.find((s) => s.id === "branch");
+  assert.ok(steps.indexOf(note) < steps.findIndex((s) => s.uses?.startsWith("actions/checkout@")), "before any pull request code");
+  const sh = (run, env) => {
+    const file = (name) => path.join(dir, name);
+    for (const name of ["outputs", "env", "summary"]) writeFileSync(file(name), "");
+    const r = spawnSync("bash", ["-eo", "pipefail", "-c", run], { cwd: dir, encoding: "utf8", env: { PATH: `${dir}:${process.env.PATH}`, PR: "7",
+      GITHUB_REPOSITORY: "o/r", GITHUB_SERVER_URL: `file://${dir}`, GITHUB_OUTPUT: file("outputs"), GITHUB_ENV: file("env"), GITHUB_STEP_SUMMARY: file("summary"), ...env } });
+    return { status: r.status, out: r.stdout + r.stderr, outputs: readFileSync(file("outputs"), "utf8"), env: readFileSync(file("env"), "utf8"),
+      summary: readFileSync(file("summary"), "utf8") };
+  };
+  const noted = (sha) => {
+    const r = sh(note.run, { SHA: sha });
+    assert.equal(r.status, 0, r.out);
+    const check = /^check<<END_OF_CHECK\n([\s\S]*?)\nEND_OF_CHECK\n/m.exec(r.outputs)[1];
+    return { check, url: /^url=(.*)$/m.exec(r.outputs)?.[1] ?? "", ref: /^ref=(.*)$/m.exec(r.outputs)?.[1] ?? "", out: r.out };
+  };
+  const { check, url, ref } = noted(first);
+  assert.deepEqual([url, ref], [`file://${dir}/o/r.git`, "feature/x"]);
+  assert.equal(stops[0].run, `bash -c "$CHECK" check 'the build'`);
+  const stopped = (over = {}) => sh(stops[3].run, { CHECK: check, URL: url, REF: ref, SHA: first, ...over });
+  const same = stopped();
+  assert.deepEqual([same.status, same.env, same.summary], [0, "", ""], "another run of the same head is never stopped");
+
+  git("update-ref", "refs/heads/feature/x", second);
+  const replaced = stopped();
+  assert.equal(replaced.status, 1, replaced.out);
+  assert.equal(replaced.env, "MAC_STOP=true\n");
+  assert.match(replaced.out, new RegExp(`::error title=superseded::superseded, stopped before the GUI classes and not passed: PR #7 is at ${second}`));
+  assert.match(replaced.summary, /^Superseded, not passed: /);
+  // A run that never saw the branch at its commit (a later head, a dispatch from another branch) stops nothing.
+  const late = noted(first);
+  assert.deepEqual([late.url, late.ref], ["", ""]);
+  assert.match(late.out, /a later push does not stop this run/);
+  assert.equal(stopped({ URL: late.url, REF: late.ref }).status, 0);
+  // What cannot be read stops nothing.
+  for (const over of [{ URL: `file://${dir}/gone.git` }, { REF: "no/such" }]) {
+    const r = stopped(over);
+    assert.deepEqual([r.status, r.env], [0, ""], r.out);
+    assert.match(r.out, /could not be read before the GUI classes; this run goes on/);
+  }
+});
+
+test("#4098: a stop for a replaced head is no pass and no failed look; a real failure beside it still counts", async () => {
+  const sha = "a".repeat(40), repo = "modelplan/modelplan", base = `main:${"b".repeat(40)}`;
+  const stop = { name: `${MAC_REPLACED_STEP}the GUI classes`, conclusion: "failure" };
+  const job = (steps) => ({ name: "mac / build", conclusion: "failure", steps: [{ name: `Mac comparison base ${base}`, conclusion: "success" }, ...steps] });
+  assert.equal(macBuildJob([job([{ name: "Build", conclusion: "success" }, stop])]), null);
+  assert.equal(macBuildJob([job([{ ...stop, name: `${MAC_REPLACED_STEP}the build` }, { name: "Build", conclusion: "skipped" }])]), null);
+  const red = job([{ name: "App integration tests, headless leg", conclusion: "failure" }, stop]);
+  assert.equal(macBuildJob([red]), red);
+  // An earlier attempt that failed for real is not replaced by a stopped one.
+  assert.equal(macBuildJob([{ ...red, run_attempt: 1 }, { ...job([stop]), run_attempt: 2 }]).run_attempt, 1);
+  // The same commit can be asked for again, for example after a reset to it: it is built, not refused as "not succeeded".
+  const run = { id: 5, path: ".github/workflows/mac-compile-pr.yml", head_sha: sha, head_repository: { full_name: repo }, display_title: `mac pr #7 @ ${sha}` };
+  const gh = (jobs) => ({ get: async () => ({ workflow_runs: [run] }), all: async () => jobs });
+  assert.equal(await doneBy(gh([job([stop])]), repo, 7, sha, "9", false, base), null);
+  await assert.rejects(doneBy(gh([red]), repo, 7, sha, "9", false, base), /nothing is built again/);
 });
 
 test("#3032 review 4: a job that waited for its lane builds only an open head that still asks for it", { skip: !HAVE_YAML }, () => {
