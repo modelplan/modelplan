@@ -94,7 +94,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [plain, scribble, lifecycle]
+        variant: [offmain, load, noload]
     runs-on: macos-15
     timeout-minutes: 60
     env:
@@ -159,11 +159,11 @@ jobs:
       shell: bash
       run: |
         mkdir -p "$RUNNER_TEMP/trap"
-        filter='ModelPlanAppIntegrationTests\.EngineRowsEntryTests/'
-        max=150
+        filter='ModelPlanAppIntegrationTests\.TrapRepeat[0-9]+/(testRetryOnRelaunch|testScopeConsent)'
+        max=60
         case "$VARIANT" in
-          scribble) export MallocScribble=1 MallocPreScribble=1 MallocGuardEdges=1 ;;
-          lifecycle) filter='ModelPlanAppIntegrationTests\.(EngineLifecycleNormalEntryTests|EngineRowsEntryTests)/'; max=40 ;;
+          offmain) filter='ModelPlanAppIntegrationTests\.TrapOffMainTests/'; max=1 ;;
+          load) for n in 1 2 3 4 5; do yes > /dev/null & done ;;
         esac
         for i in $(seq 1 $max); do
           [ "$SECONDS" -lt 1800 ] || { echo "time used after $((i-1)) runs"; break; }
@@ -187,6 +187,7 @@ jobs:
             for f in "$RUNNER_TEMP/trap"/*.ips; do [ -f "$f" ] && { echo "== $f"; cat "$f"; }; done
             exit 1
           fi
+          grep TRAP "$RUNNER_TEMP/trap/run.log" || true
           [ "$s" = 0 ] || grep -E 'error:|Fatal' "$RUNNER_TEMP/trap/run.log" | head -5
         done
     - uses: actions/upload-artifact@v4

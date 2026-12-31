@@ -62,7 +62,7 @@ private actor RowsEntryClient: EngineClient {
     func render() { lastRows = composition.provider.dockContent.dockRows.map(\.id) }
     func hide() {}
 }
-@MainActor final class EngineRowsEntryTests: XCTestCase {
+@MainActor class EngineRowsEntryTests: XCTestCase {
     private func settingNode(_ root: NSView, id: String) -> NSView? {
         if root.accessibilityIdentifier() == id { return root }
         for child in root.subviews { if let found = settingNode(child, id: id) { return found } }
