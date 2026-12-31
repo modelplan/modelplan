@@ -1286,10 +1286,12 @@ test('b14-owner-28 / D771: Where and Models retain published 30-day observations
     ranked(astra.id, 0, '2026-10-20T12:00:00Z', 'medium', 90_400_000),
     ranked(oldSol.id, 2, '2026-10-21T12:00:00Z', 'high', 185_300),
     ranked(luna.id, 3, '2026-10-24T12:00:00Z', 'medium', 247_500),
+    ranked(sol.id, 1, '2026-11-04T12:19:00Z', 'high', independentCost.requests.outputOnly.totalTokens),
   ];
   const seed = data.history.usage.today;
   const empty = { ...seed, sessions: [], projects: [], sessionCount: 0, projectCount: 0, tokens: sums(0) };
-  const thirty = { ...empty, sessions, sessionCount: sessions.length, tokens: sums(90_832_800) };
+  const thirty = { ...empty, sessions, sessionCount: sessions.length,
+    tokens: sums(sessions.reduce((sum, item) => sum + item.tokens.total, 0)) };
   delete thirty.subscriptionProjects;
   data.history = { ...data.history, coverage: 'local-history', usage: {
     measure: 'total-tokens', today: empty, recent7d: empty, recent30d: thirty,
@@ -1312,14 +1314,17 @@ test('b14-owner-28 / D771: Where and Models retain published 30-day observations
   await expect(chart.locator('title').filter({ hasText: astra.name }).first()).toBeAttached({ timeout: 1500 });
   await expect(chart.locator('title').filter({ hasText: oldSol.name }).first()).toBeAttached();
   const keys = page.locator('[data-role=te-model-key]');
-  await expect(keys.nth(0)).toHaveAttribute('title', luna.name);
-  await expect(keys.nth(1)).toHaveAttribute('title', oldSol.name);
-  await expect(keys.nth(2)).toHaveAttribute('title', sol.name);
+  // #4078: the keys rank by the tokens of the range. The thread's history count stays Astra's: its newer live reading
+  // names Luna but states a total over all its days.
+  await expect(keys.nth(0)).toHaveAttribute('title', astra.name);
+  await expect(keys.nth(1)).toHaveAttribute('title', luna.name);
+  await expect(keys.nth(2)).toHaveAttribute('title', oldSol.name);
   expect(independentCost.requests.outputOnly.totalTokens).toBeLessThan(sessions[1].tokens.total);
   assertChartOrder(await keys.evaluateAll(nodes => nodes.slice(0, 3).map(node =>
-    ({ id: node.title, pos: node.getBoundingClientRect().left }))), [luna.name, oldSol.name, sol.name], 'Model key order');
+    ({ id: node.title, pos: node.getBoundingClientRect().left }))), [astra.name, luna.name, oldSol.name], 'Model key order');
   await page.getByRole('button', { name: 'More +1' }).click();
-  await page.locator('.te-lower').getByRole('button', { name: astra.name, exact: true }).click();
+  await expect(page.locator('.te-lower').getByRole('button', { name: sol.name, exact: true })).toBeVisible();
+  await keys.nth(0).click();
   await expect(chart.locator('g.lit .model-name')).toHaveAttribute('aria-label', astra.name);
   // This history carries no comparisons to turn to, so the page rests on the comparison of models.
   await expect(chart.locator('g.lit .model-name')).toContainText('Astra 6.2');
@@ -2539,18 +2544,41 @@ for (const locale of ['en', 'zh-CN']) {
     await expect(list.locator('h2')).toHaveText(locale === 'en' ? 'More models' : '更多模型');
     await page.keyboard.press('Escape');
     await expectChartScale(page.locator('svg.te-effort-map'), 168);
-    for (const state of ['successor', 'earlier-score']) {
+    for (const state of ['successor', 'earlier-score', 'earlier-score-successor']) {
       await page.evaluate(modelsScoreScene, { data, state, locale, now: Date.parse(edgeClock) });
       await expect(page.locator('.te-screen-title [data-role=te-entry-note]')).toHaveCount(1);
-      if (state === 'successor') {
+      if (state !== 'earlier-score') {
         await expect(page.locator('.te-lower button[data-act^="chart-model:"]')).toHaveText('Astra 6.3');
-      } else {
+      }
+      if (state !== 'successor') {
         const mark = page.locator('.te-earlier-scores circle');
         await expect(mark).toBeVisible();
         await expect(mark).toHaveAttribute('fill', 'none');
         await expect(mark).toHaveAttribute('stroke-dasharray', '2.4 2.31');
         await expectChartScale(page.locator('svg.te-effort-map'), 168);
         await expect(page.locator('.te-lower')).toContainText('2026-10-01');
+      }
+      if (state === 'earlier-score-successor') {
+        await expect(page.locator('.te-lower p.te-muted')).toHaveText(locale === 'en' ?
+          'Cost, speed, effort level and the former recommendation were not published.' : '未公布成本、速度、档位和当时的推荐档。');
+        // The most the lower area holds: each line whole, below the one before it and inside the screen, and the
+        // earlier-score name clear of the chart.
+        expect(await page.locator('.te-lower').evaluate(lower => {
+          const screen = lower.getBoundingClientRect();
+          let bottom = screen.top;
+          const whole = [...lower.children].every(line => {
+            const box = line.getBoundingClientRect();
+            const fits = box.top >= bottom - .5 && box.bottom <= screen.bottom + .5 && box.left >= screen.left - .5 &&
+              box.right <= screen.right + .5 && line.scrollWidth <= line.clientWidth;
+            bottom = box.bottom;
+            return fits;
+          });
+          const link = lower.querySelector('button');
+          const names = document.querySelector('.te-earlier-scores').getBoundingClientRect();
+          const chart = document.querySelector('[data-role=te-effort-map]').getBoundingClientRect();
+          return { whole, scrolls: lower.scrollHeight > lower.clientHeight, linkCut: link.scrollWidth > link.clientWidth,
+            covers: names.top < chart.bottom - .5 && names.bottom > chart.top + .5 };
+        })).toEqual({ whole: true, scrolls: false, linkCut: false, covers: false });
       }
     }
   });
@@ -2938,6 +2966,45 @@ test('#4059 in 3D name and point presses win over empty space, and a drag keeps 
   await expect(chart.locator('[aria-pressed=true]')).toHaveCount(0);
 });
 
+// #4159: a drag of the 3D chart let go below it gets no click, so no click ends its record.
+test('#4159 a drag of the 3D chart let go over the lower display leaves the next press on Subscriptions to work', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+    addEventListener('pointerdown', event => { window.pressedPointer = event.pointerId; }, { capture: true });
+  });
+  await openOwnerModels(page, historyConsentFixture());
+  const chart = page.locator('svg[data-role=te-effort-map]');
+  const settings = page.locator('[data-role=te-screen] [data-act=subscriptions]');
+  await page.locator('[data-act=page3]').press('Enter');
+  await page.locator('[data-act="0"]').press('Enter');
+  await page.locator('[data-act=page3]').press('Enter');
+  await expect(chart).toHaveAttribute('data-view', 'wireframe');
+  await still(page);
+  const opened = () => page.evaluate(() => window.sent.filter(message => String(message.action).startsWith('openSettings')).length);
+  const box = await chart.boundingBox(), lower = await page.locator('.te-lower').boundingBox();
+  const drag = async () => {
+    await page.mouse.move(box.x + 5, box.y + 5);
+    await page.mouse.down();
+    await page.mouse.move(lower.x + lower.width / 2, lower.y + lower.height / 2, { steps: 4 });
+  };
+  await drag();
+  await page.mouse.up();
+  expect(await opened()).toBe(0);
+  await settings.click();
+  await expect.poll(opened).toBe(1);
+  // A drag the system takes over has no click either: its cancel ends the record, before any new press.
+  await drag();
+  await chart.evaluate(svg => svg.dispatchEvent(new PointerEvent('pointercancel', { pointerId: window.pressedPointer, bubbles: true })));
+  await page.mouse.up();
+  expect(await settings.evaluate(button => {
+    let passed = false;
+    button.closest('.te-screen').addEventListener('click', () => { passed = true; }, { once: true });
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    return passed;
+  })).toBe(true);
+});
+
 test('#3217: in All, a tool whose history is not read has no model called unused', async ({ page }) => {
   // One used model, of the tool whose history was read; every other model of the second tool is of unknown use.
   const data = comparisonFixture(1);
@@ -3150,15 +3217,31 @@ async function advanceComparisonDelay(page, duration, elapsed = duration) {
 }
 
 test('#4062 the count and overflow open Models from Alerts', async ({ page }) => {
-  await openOwnerModels(page, teEdgeFixture('models-undrawn-overflow'));
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+  });
+  const data = teEdgeFixture('models-undrawn-overflow');
+  const row = data.projection.rows[0], account = row.accounts[0], id = 'a'.repeat(32);
+  const weekly = account.windows.find(window => window.role === 'weekly');
+  weekly.remainingPercent = 8;
+  data.subscriptions[0].accounts[0].account = structuredClone(account);
+  data.projection.unread.records.push({ id, source: row.id, subscriptionRef: account.subscriptionRef, windowId: weekly.id,
+    severity: 'critical', expiresAt: weekly.validUntil });
+  await openOwnerModels(page, data);
   await page.locator('[data-act=page3]').press('Enter');
   const alerts = page.locator('[data-role=te-reminder-list]');
   const list = page.locator('.te-lower');
+  const read = () => page.evaluate(() => globalThis.sent.filter(message => message.action === 'unreadAck').map(message => message.ids));
+  let presses = 0;
   for (const link of [page.locator('[data-role=te-model-count]'), page.locator('[data-role=te-undrawn] [data-act=chart-more]')]) {
     await page.keyboard.press('l');
     await expect(alerts).toHaveCount(1);
     await link.click();
     await expect(alerts).toHaveCount(0);
+    // #4206: this press ends the list like every other, so what it showed is read.
+    presses += 1;
+    await expect.poll(read).toEqual(Array(presses).fill([id]));
     await expect(list.locator('h2')).toHaveText('Models');
     await expect(list.locator('[data-act^="extra:"]')).toHaveCount(9);
     await page.keyboard.press('Escape');
@@ -4277,6 +4360,28 @@ for (const locale of ['en', 'zh-CN']) {
     expect(bars).toHaveLength(6);
     expect(Math.min(...bars)).toBeGreaterThanOrEqual(2);
     expect(Math.max(...bars)).toBeCloseTo(80, 0);
+  });
+
+  test(`#4159: each column heading shares one left edge with its figures and bars, with two models and with more (${locale})`, async ({ page }) => {
+    const lefts = selector => page.locator(selector).evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().left));
+    const untimed = entryNamed('subscription-two').data();
+    for (const model of untimed.details.publishedModels) for (const effort of model.efforts) effort.time = null;
+    delete untimed.details.effortComparisons;
+    for (const [name, data, columns] of [['all-subscriptions', undefined, 3], ['three-answers', undefined, 3],
+      ['subscription-two', undefined, 3], ['subscription-two', withEffortComparisons(untimed), 2]]) {
+      const entry = entryNamed(name);
+      await openEntry(page, entry, locale, data ?? entry.data());
+      const headings = await lefts('.te-entry-columns > span');
+      expect(headings, name).toHaveLength(columns);
+      for (const [column, heading] of headings.entries()) {
+        // With two models and no more, a column is the pair's figure, its two bars and its caption; else one figure a row.
+        const under = await lefts(name === 'subscription-two' ?
+          `[data-role=te-pair-figure]:nth-of-type(${column + 2}) > :is(b, i, small)` :
+          `.te-entry-figure:nth-of-type(${column + 1}) strong`);
+        expect(under.length, `${name} column ${column}`).toBeGreaterThanOrEqual(name === 'subscription-two' ? 4 : 1);
+        for (const left of under) expect(Math.abs(left - heading), `${name} column ${column}: heading ${heading}, under it ${left}`).toBeLessThanOrEqual(.5);
+      }
+    }
   });
 
   test(`#2855 2: the compared model stands on a plate, and the hint never crowds the verdict (${locale})`, async ({ page }) => {

@@ -169,8 +169,8 @@ test("#1952: both shared Mac jobs report the first failed check and run all late
   assert.equal(groups.length + standalone.length, 3);
   const actionDoc = (step) => parseWorkflowYaml(fs.readFileSync(new URL("../../" + step.uses.slice(2) + "/action.yml", import.meta.url), "utf8")).doc;
   for (const job of groups) {
-    assert.deepEqual([0, 1, -1].map((i) => plan[job].steps.at(i).name), ["Free disk at start", "Check out train actions at this commit", "Free disk at end"]);
-    const checks = plan[job].steps.slice(2, -1);
+    assert.equal(plan[job].steps[0].name, "Check out train actions at this commit");
+    const checks = plan[job].steps.slice(1);
     assert.deepEqual(checks.slice(0, job === SHARED_MAC_CHECKS ? 2 : 1).map((s) => s.name),
       job === SHARED_MAC_CHECKS ? ["cockpit-spi-tests", "geometry"] : ["app-smoke"]);
     const members = Object.entries(SHARED_MAC_LEGS).filter(([, l]) => l.job === job);
@@ -207,36 +207,16 @@ test("#1952: both shared Mac jobs report the first failed check and run all late
   }
 });
 
-test("#2540: every Mac job of train.yml logs its free disk first and last, and the reading cannot fail the job", (t) => {
+test("#2955: after train 51501671534 recorded the readings for #2540, the Mac jobs omit disk telemetry", () => {
   const { doc, error } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8"));
   assert.ok(doc, error);
   const macs = Object.entries(doc.jobs).filter(([, j]) => String(j["runs-on"]).startsWith("macos-"));
   for (const id of [SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE]) assert.ok(macs.some(([name]) => name === id), id);
-  const dir = fs.mkdtempSync(join(tmpdir(), "free-disk-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  // df as macOS prints it with -Pk: 1 KiB blocks, the free space in column 4.
-  const fake = (name, body) => {
-    fs.mkdirSync(join(dir, name));
-    fs.writeFileSync(join(dir, name, "df"), "#!/bin/bash\n" + body, { mode: 0o755 });
-    return join(dir, name) + ":" + process.env.PATH;
-  };
-  const good = fake("good", `[ "$*" = "-Pk $GITHUB_WORKSPACE" ] || exit 9
-echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
-echo "/dev/disk3s5 335544320 293601280 41943040 88% /System/Volumes/Data"
-`);
-  const bad = fake("bad", "exit 1\n");
-  const sh = (step, PATH, summary) => spawnSync("bash", ["-e", "-c", step.run], { encoding: "utf8", env: { PATH, GITHUB_WORKSPACE: dir, GITHUB_STEP_SUMMARY: summary } });
-  for (const [id, job] of macs) for (const [at, step] of [["start", job.steps[0]], ["end", job.steps.at(-1)]]) {
-    const label = id + " " + at, summary = join(dir, id + at), line = "Free disk at " + at + ": 40.0 GiB of 320.0 GiB\n";
-    assert.equal(step.name, "Free disk at " + at, label);
-    assert.equal(step.if, at === "end" ? "${{ always() }}" : undefined, label + " also reads after a failed check");
-    assert.equal(step["continue-on-error"], true, label);
-    assert.equal(step["timeout-minutes"], 1, label);
-    const ok = sh(step, good, summary);
-    assert.deepEqual([ok.status, ok.stdout, fs.readFileSync(summary, "utf8")], [0, line, line], label);
-    assert.equal(sh(step, bad, summary).status, 0, label + " without a reading");
-    const unwritable = sh(step, good, join(dir, "missing", "summary"));
-    assert.deepEqual([unwritable.status, unwritable.stdout], [0, line], label + " without a summary file");
+  for (const [id, job] of macs) {
+    for (const step of job.steps) {
+      assert.doesNotMatch(step.name ?? "", /free disk/i, id);
+      assert.doesNotMatch(step.run ?? "", /\bdf -Pk\b/, id);
+    }
   }
 });
 
@@ -443,8 +423,6 @@ function workload(step) {
 }
 
 const macExceptions = new Map([
-  ["Free disk at start", "Train disk telemetry on the assigned machine."],
-  ["Free disk at end", "Train disk telemetry after the last check."],
   ["Train legs run on the owner Macs only, for main's train.yml only (D587)", "Protected main admission."],
   ["Verify the exact main train caller before checkout", "Protected main admission."],
   ["Infrastructure admission for the main train", "Owner fallback admission after a hosted capacity miss."],
@@ -700,10 +678,10 @@ test("policy legs are exactly train.yml's trusted-mac calls, by the job names Gi
   const text = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
   const plan = parseWorkflowYaml(text).doc.jobs;
   const calls = Object.entries(plan).filter(([id, job]) => id !== "fallback" && job.uses?.includes("/trusted-mac.yml@"));
-  const named = { native: "native (macos-latest)", "native-headless": "native-headless (macos-latest)", perf: "perf (macos-latest)", transport: "transport", sequences: "sequences" };
+  const named = { "native-headless": "native-headless (macos-latest)", perf: "perf (macos-15)", transport: "transport", sequences: "sequences" };
   const owner = calls.filter(([id]) => id !== "native");
-  assert.deepEqual(owner.map(([, job]) => job.name + " / " + named[job.with.task]).sort(), POLICY.legs.filter((l) => !SHARED_MAC_LEGS[l.key]).map((l) => l.job).sort());
-  for (const [id, job] of owner) assert.equal(job.with.os, "macos-latest", id);
+  assert.deepEqual(owner.map(([, job]) => job.name + " / " + named[job.with.task]).sort(), POLICY.legs.filter((l) => l.key !== "native" && !SHARED_MAC_LEGS[l.key]).map((l) => l.key === "perf" ? l.hostedFallback.job : l.job).sort());
+  for (const [id, job] of owner) assert.equal(job.with.os, id === "perf" ? "macos-15" : "macos-latest", id);
   assert.equal(plan.native.name + " / " + plan.native.with.task + " (" + plan.native.with.os + ")",
     POLICY.legs.find((l) => l.key === "native").hostedFallback.job);
   for (const [, job] of calls) assert.match(job.uses, /^modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@[0-9a-f]{40}$/);
@@ -721,7 +699,7 @@ test("policy legs are exactly train.yml's trusted-mac calls, by the job names Gi
   assert.deepEqual(live.match(/^.*secrets\..*$/gm), ["      RUNNER_INVENTORY_TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN }}"]);
   assert.match(text, /\npermissions:\n  contents: read\n/);
   // GUI share is never narrowed for the train.
-  for (const id of ["native", "native-owner"]) assert.equal(plan[id].with.gui_classes, "full");
+  assert.equal(plan.native.with.gui_classes, "full");
 });
 
 test("train-ok.yml listens to the train and to every hosted-leg workflow, and runs main's script with only what it writes", () => {
@@ -2132,7 +2110,7 @@ async function routesAt({ milestones = [DONE], open = [], version = "1.2.3-beta.
 }
 
 test("#3147: a candidate passes when every required route has a case and the journeys ran green at its commit", async () => {
-  assert.deepEqual(await routesAt({}), { required: ["a.login", "b.key"], problems: [], unproven: ["c.history: no journey case"] });
+  assert.deepEqual(await routesAt({}), { required: ["a.login", "b.key"], problems: [], unproven: ["c.history: no journey case"], milestone: [] });
 });
 
 test("#3147: each required route without a case is named, whatever the train proved", async () => {
@@ -2312,7 +2290,7 @@ test("#3422: the journey writes the lines the step reads, and both steps that ru
 
 // The release step's own command on this checkout's registry and journey step, with GitHub's answers invented: the exit
 // status the workflow stops on, and what a person reads there.
-test("#3057: the release command refuses a candidate while its milestone has an open issue, and passes it once closed", (t) => {
+test("#4337: the release command passes a private candidate while its milestone has an open issue, and names what bars its publication", (t) => {
   const dir = fs.mkdtempSync(join(tmpdir(), "staged-candidate-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -2348,29 +2326,29 @@ globalThis.fetch = async (url) => {
   const unproven = routes.filter((r) => !r.journey.cases?.length).map((r) => `- unproven: ${r.id}: no journey case`);
   assert.ok(unproven.length, "the registry has a route without a journey case to name");
 
-  const refused = release([{ number: 41 }, { number: 42 }]);
-  assert.equal(refused.status, 1, refused.out);
-  assert.deepEqual(refused.out.split("\n").filter((l) => l.startsWith("::error::")), ["::error::milestone beta.7 has open issues: #41, #42"]);
-
-  const passed = release([]);
-  assert.equal(passed.status, 0, passed.out);
-  assert.doesNotMatch(passed.out, /::error::/);
-  assert.match(passed.out, new RegExp(`^Every required route is proven at ${head}: `, "m"));
-  for (const { out, summary } of [refused, passed]) {
+  const early = release([{ number: 41 }, { number: 42 }]), passed = release([]);
+  const barred = "Private candidate only, publication is refused until this is settled:\n- milestone beta.7 has open issues: #41, #42\n";
+  assert.ok(early.out.includes(barred) && early.summary.includes(barred), early.out);
+  assert.doesNotMatch(passed.out + passed.summary, /Private candidate only/);
+  for (const { status, out, summary } of [early, passed]) {
+    assert.equal(status, 0, out);
+    assert.doesNotMatch(out, /::error::/);
+    assert.match(out, new RegExp(`^Every required route is proven at ${head}: `, "m"));
     for (const line of unproven) assert.ok(out.includes(line) && summary.includes(line), line);
   }
 });
 
-test("#3057: an open issue in the version's milestone refuses a candidate until it is closed", async () => {
+test("#3057: an open issue in the version's milestone bars publication until it is closed, and no longer the candidate", async () => {
+  const barred = async (world) => { const { problems, milestone } = await routesAt(world); assert.deepEqual(problems, []); return milestone; };
   const open = [{ number: 12 }, { number: 13, pull_request: {} }, { number: 14 }];
-  assert.deepEqual((await routesAt({ milestones: [{ ...DONE, title: "beta.5" }, { ...DONE, open_issues: 3 }], open })).problems, ["milestone beta.6 has open issues: #12, #14"]);
-  assert.deepEqual((await routesAt({ milestones: [{ ...DONE, title: "beta.5" }, DONE] })).problems, []);
+  assert.deepEqual(await barred({ milestones: [{ ...DONE, title: "beta.5" }, { ...DONE, open_issues: 3 }], open }), ["milestone beta.6 has open issues: #12, #14"]);
+  assert.deepEqual(await barred({ milestones: [{ ...DONE, title: "beta.5" }, DONE] }), []);
   // An open pull request is no open issue.
-  assert.deepEqual((await routesAt({ milestones: [{ ...DONE, open_issues: 1 }], open: [open[1]] })).problems, []);
+  assert.deepEqual(await barred({ milestones: [{ ...DONE, open_issues: 1 }], open: [open[1]] }), []);
 });
 
-test("#3057: a milestone that is missing, empty or not read completely refuses a candidate", async () => {
-  const at = (milestones, open = [], version = "1.2.3-beta.6") => routesAt({ milestones, open, version }).then((r) => r.problems);
+test("#3057: a milestone that is missing, empty or not read completely bars publication", async () => {
+  const at = (milestones, open = [], version = "1.2.3-beta.6") => routesAt({ milestones, open, version }).then((r) => r.milestone);
   assert.deepEqual(await at([]), ["milestone beta.6 does not exist"]);
   assert.deepEqual(await at([DONE], [], "1.2.3-beta.7"), ["milestone beta.7 does not exist"]);
   assert.deepEqual(await at([DONE], [], "1.2.3"), ["milestone 1.2.3 does not exist"]);

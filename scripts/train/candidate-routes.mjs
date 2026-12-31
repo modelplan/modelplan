@@ -3,12 +3,13 @@
 // journey case of the route in the candidate's own registry, and the train step that replays every case (D726) green at
 // the candidate's commit. #3422: every required case also has to prove its figure on the Deck, the Glance and the widget;
 // the step reads that from the assertions that ran (journey-surfaces.mjs). A route that is not required refuses nothing: without a proof it is printed as unproven for the
-// release notes. The candidate also waits until the milestone of its version (#3057) has no open issue.
+// release notes. #4337: what is open in the milestone of its version (#3057) is named, and refuses nothing here: the run
+// makes a private signed candidate, and the feed job of macos-release.yml refuses its publication by the same rule.
 // macos-release.yml runs this from main, for every build but the private owner test build:
 //   node scripts/train/candidate-routes.mjs --sha <sha> --version <x.y.z-beta.N>     GITHUB_TOKEN; exit 0 only without a problem
 import { appendFileSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { client } from "../merge-gates/github.mjs";
+import { askAgain, client } from "../merge-gates/github.mjs";
 import { optionalReason, REGISTRY, surfaceProof, SURFACES } from "./journey-surfaces.mjs";
 import { gitTools, verify } from "./train.mjs";
 
@@ -49,7 +50,7 @@ export function routeProblems({ main, candidate, journey, action }) {
   return { required, problems, unproven };
 }
 
-// #3057: the milestone is named like the pre-release part of the version (beta.6), or like a version without one. Anything
+// #3057: what bars the publication of this version. The milestone is named like the pre-release part of the version (beta.6), or like a version without one. Anything
 // but a complete read of a milestone whose issues are all closed is a problem.
 export async function milestoneProblems({ gh, version }) {
   const name = /^\d+\.\d+\.\d+(?:-((?:beta|rc)\.\d+))?$/.exec(version ?? "");
@@ -67,13 +68,15 @@ export async function milestoneProblems({ gh, version }) {
   } catch (e) { return say("cannot be read: " + String(e?.message ?? e).split("\n")[0]); }
 }
 
-async function readJourneyLog(id) {
+export async function readJourneyLog(id) {
   const repo = process.env.GITHUB_REPOSITORY || "modelplan/modelplan";
-  const response = await fetch(`https://api.github.com/repos/${repo}/actions/jobs/${id}/logs`, {
-    headers: { authorization: `Bearer ${process.env.GITHUB_TOKEN}`, "user-agent": "modelplan-candidate-routes" },
+  return askAgain(async () => {
+    const response = await fetch(`https://api.github.com/repos/${repo}/actions/jobs/${id}/logs`, {
+      headers: { authorization: `Bearer ${process.env.GITHUB_TOKEN}`, "user-agent": "modelplan-candidate-routes" },
+    });
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    return response.text();
   });
-  if (!response.ok) throw new Error("HTTP " + response.status);
-  return response.text();
 }
 
 // The train records a successful step even when an optional surface was absent. Read the physical job
@@ -102,7 +105,7 @@ export async function checkCandidate({ gh, git, show, main, sha, version, readLo
   if (!journey && checksSurfaces(action)) {
     routes.unproven.push(...await optionalSurfaces(candidate, train.train, readLog));
   }
-  return { ...routes, problems: [...routes.problems.map((p) => "Required route without proof: " + p), ...milestone] };
+  return { ...routes, problems: routes.problems.map((p) => "Required route without proof: " + p), milestone };
 }
 
 if (import.meta.url === "file://" + process.argv[1]) {
@@ -116,12 +119,15 @@ if (import.meta.url === "file://" + process.argv[1]) {
     };
     const gh = client({ token: process.env.GITHUB_TOKEN, repo: process.env.GITHUB_REPOSITORY || "modelplan/modelplan" });
     const main = JSON.parse(readFileSync(new URL("../../" + REGISTRY, import.meta.url), "utf8"));
-    const { required, problems, unproven } = await checkCandidate({ gh, git: gitTools(), show, main, sha, version: arg("--version") });
-    const notes = ["For the release notes, unproven routes and surfaces:", ...unproven.map((u) => "- unproven: " + u)].join("\n");
-    if (unproven.length) {
+    const { required, problems, unproven, milestone } = await checkCandidate({ gh, git: gitTools(), show, main, sha, version: arg("--version") });
+    const say = (title, lines) => {
+      if (!lines.length) return;
+      const notes = [title, ...lines].join("\n");
       console.log(notes);
-      if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, notes + "\n");
-    }
+      if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, notes + "\n\n");
+    };
+    say("For the release notes, unproven routes and surfaces:", unproven.map((u) => "- unproven: " + u));
+    say("Private candidate only, publication is refused until this is settled:", milestone.map((m) => "- " + m));
     for (const p of problems) console.log("::error::" + p);
     if (problems.length) process.exitCode = 1;
     else console.log("Every required route is proven at " + sha + ": " + required.join(", "));

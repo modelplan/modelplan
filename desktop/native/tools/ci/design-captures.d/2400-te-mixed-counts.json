@@ -13,7 +13,6 @@
   "npmBuild": true,
   "outputs": [
     "manifest.json",
-    "contact-sheet.html",
     "deck-mixed-quota-silver-en-US.png",
     "deck-mixed-quota-silver-zh-CN.png",
     "deck-mixed-quota-black-en-US.png",

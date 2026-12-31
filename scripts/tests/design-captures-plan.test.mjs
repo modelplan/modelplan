@@ -157,6 +157,7 @@ test("the plan carries the registry entry and whether npm is needed", () => {
   const p = plan("Design-captures: 2417-settings-alerts", registry);
   assert.equal(p.npm, true);
   assert.equal(p.scenarios[0].filter, "G1SettingsJourneys/testHostedDesignCapture2417");
+  assert.deepEqual(p.scenarios[0].outputs, ["manifest.json"]);
   assert.equal(plan("", registry).npm, false);
 });
 
@@ -226,7 +227,7 @@ test("Where captures unassigned rows in both finishes and languages", () => {
   assert.match(body, /press\("key-page-where"\)/);
   assert.match(body, /waitDOM\(.*length === 4/);
   assert.match(body, /image\("where-unassigned"\)/);
-  assert.deepEqual(s.outputs, ["manifest.json", "contact-sheet.html",
+  assert.deepEqual(s.outputs, ["manifest.json",
     "where-unassigned-silver-en-US.png", "where-unassigned-silver-zh-CN.png",
     "where-unassigned-black-en-US.png", "where-unassigned-black-zh-CN.png"]);
 });
@@ -244,7 +245,7 @@ test("the count-only scenarios cover TE Quota, Usage, Where and Models, in both 
     const body = harness.split(`case "${area}":`)[1].split(/\n        (?:case|default)/)[0];
     const images = [...body.matchAll(/image\("([\w-]+)"\)/g)].map((m) => m[1]);
     assert.deepEqual(images, pages[i]);
-    assert.deepEqual(s.outputs, ["manifest.json", "contact-sheet.html", ...images.flatMap((name) => ["silver", "black"].flatMap((finish) =>
+    assert.deepEqual(s.outputs, ["manifest.json", ...images.flatMap((name) => ["silver", "black"].flatMap((finish) =>
       ["en-US", "zh-CN"].map((locale) => `${name}-${finish}-${locale}.png`)))]);
   });
 });
@@ -286,7 +287,7 @@ test("the mixed count scenario pictures Quota, Usage and Where from the mixed fi
   const body = harness.split('case "mixed-counts":')[1].split(/\n        (?:case|default)/)[0];
   const images = [...body.matchAll(/image\("([\w-]+)"\)/g)].map((m) => m[1]);
   assert.deepEqual(images, ["deck-mixed-quota", "deck-mixed-usage", "deck-mixed-where"]);
-  assert.deepEqual(s.outputs, ["manifest.json", "contact-sheet.html", ...images.flatMap((name) => ["silver", "black"].flatMap((finish) =>
+  assert.deepEqual(s.outputs, ["manifest.json", ...images.flatMap((name) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `${name}-${finish}-${locale}.png`)))]);
 });
 
@@ -298,7 +299,7 @@ test("the Deck light scenario takes both finishes at the three far places, in on
   assert.match(harness, new RegExp(`func ${s.filter.split("/")[1]}\\(\\).*edgeCaptures\\("deck-light"\\)`));
   const places = [...harness.matchAll(/\("(deck-light-[\w-]+)", /g)].map((m) => m[1]);
   assert.deepEqual(places, ["deck-light-far-left", "deck-light-far-right", "deck-light-low"]);
-  assert.deepEqual(s.outputs, ["manifest.json", "contact-sheet.html", ...["silver", "black"].flatMap((finish) => places.map((place) => `${place}-${finish}-en-US.png`))]);
+  assert.deepEqual(s.outputs, ["manifest.json", ...["silver", "black"].flatMap((finish) => places.map((place) => `${place}-${finish}-en-US.png`))]);
   const app = fs.readFileSync(new URL("../../desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityCockpitApplicationFactory.swift", import.meta.url), "utf8");
   assert.match(app, /deckLightFollowsKey = "experimentalDeckLightFollows"/);
   assert.ok(harness.includes("set(true, forKey: CockpitConsoleOwner.deckLightFollowsKey)"));
@@ -554,7 +555,7 @@ function stagedRun(t, { realVerifier = false, basePilot = false } = {}) {
     stub("swift", String.raw`
 d=${tests}
 { echo "ARGS $*"; for f in $(ls $d); do echo "FILE $f=$(cat $d/$f)"; done; } >> "$LOG"
-for f in settings-general.png manifest.json contact-sheet.html; do echo x > "$MODELPLAN_DESIGN_CAPTURE_OUT/$f"; done`.replace("${tests}", tests));
+for f in settings-general.png manifest.json; do echo x > "$MODELPLAN_DESIGN_CAPTURE_OUT/$f"; done`.replace("${tests}", tests));
     if (realVerifier) {
       const ci = "desktop/native/tools/ci";
       const planner = "scripts/design-captures-plan.mjs";
@@ -577,6 +578,36 @@ for f in settings-general.png manifest.json contact-sheet.html; do echo x > "$MO
     const head = spawnSync("git", ["-C", path.join(dir, "capture-subject"), "rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
     return { dir, head, bin, tests, step, stub };
 }
+
+test("prepare uses the merged harness when the PR trails main", { skip: !HAVE_YAML || !HAVE_JQ }, t => {
+  const { dir, tests, step } = stagedRun(t);
+  const cwd = path.join(dir, "capture-subject");
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd });
+  const shared = path.join(tests, "HostedDesignCapture.swift");
+  const changed = "desktop/native/tools/ci/design-capture-pilot/DesignCapture2417.swift";
+  const write = (file, content) => fs.writeFileSync(path.join(cwd, file), content);
+  const lines = (first, last) => [first, "a", "b", "c", "d", last, ""].join("\n");
+  write(changed, lines("base", "base"));
+  git("commit", "-qam", "base");
+  git("switch", "-qc", "pr");
+  write(changed, lines("pr", "base"));
+  git("commit", "-qam", "pr");
+  const { SCENES } = stepEnv(dir);
+  fs.cpSync(path.join(cwd, "desktop"), path.join(SCENES, "desktop"), { recursive: true });
+  git("switch", "-qc", "main", "HEAD^");
+  write(shared, "main");
+  write(changed, lines("base", "main"));
+  git("commit", "-qam", "main");
+  git("merge", "-q", "--no-edit", "pr");
+  const prepare = step.run.match(/^prepare\(\) \{[\s\S]*?^\}/m)[0];
+  const result = spawnSync("bash", ["-ec", prepare + "\nprepare"], {
+    cwd, encoding: "utf8",
+    env: { ...process.env, SCENES, MERGED: "HEAD", s: JSON.stringify(registry.scenarios["2417-settings-alerts"]) },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(fs.readFileSync(path.join(cwd, shared), "utf8"), "main");
+  assert.equal(fs.readFileSync(path.join(cwd, tests, path.basename(changed)), "utf8"), lines("pr", "main"));
+});
 
 for (const order of [["2417-settings-alerts", "settings-general"], ["settings-general", "2417-settings-alerts"]]) {
   test(`scenarios isolate their harness files and carry the PR number (${order.join(", ")})`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
@@ -684,7 +715,8 @@ for (const empty of [false, true]) {
 test("a missing side file before the registered pictures keeps the full set", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
   const id = "2487-te-deck";
   const outputs = registry.scenarios[id].outputs;
-  const side = outputs.find((name) => name.endsWith(".html"));
+  const side = "manifest.json";
+  assert.equal(outputs[0], side);
   const made = outputs.filter((name) => name !== side);
   const swift = `cd "$MODELPLAN_DESIGN_CAPTURE_OUT"
     for file in ${made.join(" ")}; do echo x > "$file"; done`;
@@ -727,9 +759,9 @@ for (const empty of [false, true]) {
   test(`the models verifier rejects ${empty ? "an empty" : "a missing"} manifest and all pictures reach the partial upload`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
     const id = "2525-te-models";
     const pictures = registry.scenarios[id].outputs.filter((name) => name.endsWith(".png"));
-    assert.equal(pictures.length, 172);
+    assert.equal(pictures.length, 176);
     for (const locale of ["en-US", "zh-CN"]) {
-      for (const state of ["pending", "successor", "earlier-score", "undrawn-3d"])
+      for (const state of ["pending", "successor", "earlier-score", "earlier-score-successor", "undrawn-3d"])
         assert.ok(pictures.includes(`deck-models-${state}-silver-${locale}.png`));
     }
     assert.equal(pictures.filter(name => name.includes("compare-close")).length, 2);
@@ -779,11 +811,19 @@ for (const basePilot of [true, false]) {
     assert.match(out, /Design capture settings-general::.*settings failed/);
     assert.doesNotMatch(out, /::error title=Design capture 2417-settings-alerts/);
     const scene = path.join(dir, "design-captures-passed", id);
-    assert.deepEqual(fs.readdirSync(scene).sort(), [...pictures, "manifest.json", "contact-sheet.html"].sort());
+    const expected = [...pictures, "manifest.json"];
+    if (basePilot) {
+      // The historical verifier also writes a supporting file. Check that it reaches the upload.
+      const source = path.join(dir, "design-captures", id);
+      const extra = fs.readdirSync(source).filter(name => !expected.includes(name));
+      assert.equal(extra.length, 1);
+      assert.deepEqual(fs.readFileSync(path.join(scene, extra[0])), fs.readFileSync(path.join(source, extra[0])));
+      expected.push(extra[0]);
+    }
+    assert.deepEqual(fs.readdirSync(scene).sort(), expected.sort());
     for (const name of pictures) assert.equal(fs.readFileSync(path.join(scene, name), "utf8"), name);
     const manifest = JSON.parse(fs.readFileSync(path.join(scene, "manifest.json"), "utf8"));
     assert.equal(manifest.captures.length, 52);
-    assert.match(fs.readFileSync(path.join(scene, "contact-sheet.html"), "utf8"), /Design captures for PR #4242/);
     assert.match(fs.readFileSync(stepEnv(dir).GITHUB_STEP_SUMMARY, "utf8"), /2417-settings-alerts: complete\n/);
   });
 
@@ -825,7 +865,7 @@ test("a failed verifier names the scenario and what it said", { skip: !HAVE_YAML
 
 test("the images of scenarios that passed survive a later failure with no finished pictures", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
   const swift = 'case "$*" in *SettingsGeneral*) touch "$MODELPLAN_DESIGN_CAPTURE_OUT/settings-general.png"; exit 1;; esac\n'
-    + 'for f in manifest.json contact-sheet.html; do echo x > "$MODELPLAN_DESIGN_CAPTURE_OUT/$f"; done';
+    + 'echo x > "$MODELPLAN_DESIGN_CAPTURE_OUT/manifest.json"';
   const { result, out, dir } = runStep(t, "2417-settings-alerts, settings-general", { swift });
   assert.notEqual(result.status, 0, out);
   assert.deepEqual(fs.readdirSync(path.join(dir, "design-captures-passed")), ["2417-settings-alerts"]);
@@ -862,7 +902,7 @@ test("#4228: a failed Swift scene keeps its finished pictures and the next scene
         echo "error: timed out"
         exit 1;;
       *SettingsGeneral*) echo first > settings-general.png;;
-      *) echo last > contact-sheet.html; echo last > pilot.png;;
+      *) echo last > pilot.png;;
     esac`;
   const ids = ["settings-general", middle, "2417-settings-alerts"];
   const { result, out, dir, log } = runStep(t, ids.join(", "), { swift });
@@ -914,6 +954,7 @@ test("the job's declaration step fails before any capture on a missing declarati
       env: { PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r", PR: "7", SHA: "HEAD", ...stepEnv(dir) } });
     assert.equal(r.status, status, body + r.stdout + r.stderr);
     assert.equal(/^::error::This PR changes .*Design-captures: <id>/m.test(r.stdout), body === "Visual-change: deck", r.stdout);
+    assert.equal(fs.readFileSync(output, "utf8").includes("missing_declaration=true"), body === "Visual-change: deck");
     assert.equal(fs.readFileSync(output, "utf8").includes("plan="), status === 0);
   }
 });
@@ -1069,7 +1110,6 @@ test("the review scenarios require every finish, language and widget size (#3660
     const expected = widget ? [] : ["manifest.json"];
     if (id === "3576-te-quota-status" || id === "3582-te-quota-rows" || id === "te-quota-payg-spend") {
       assert.equal(scenario.verifier, "desktop/native/tools/ci/design-capture-pilot/verify2487.py");
-      expected.push("contact-sheet.html");
     }
     for (const name of names) {
       for (const finish of ["silver", "black"]) {
@@ -1265,7 +1305,7 @@ test("manual update results and refresh counts cover both finishes and languages
   const pictures = (names) => names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `${name}-${finish}-${locale}.png`)));
   const te = registry.scenarios["2487-te-settings"];
-  assert.deepEqual(te.outputs, ["manifest.json", "contact-sheet.html",
+  assert.deepEqual(te.outputs, ["manifest.json",
     ...pictures([...about, "diagnostics-deck-refresh-all", "diagnostics-single-refresh"])]);
   assert.ok(registry.surfaces.find((s) => s.path === "desktop/native/ModelPlanSettings/Sources/")
     .scenarios.includes("2487-te-settings"));
@@ -1307,6 +1347,36 @@ test("a silver manual-result picture that came out dark is refused (#3687)", (t)
   const same = verify(drawn, (name) => name.replace("-black-", "-silver-"));
   assert.notEqual(same.status, 0);
   assert.match(same.stderr, /the silver picture is the black one/);
+});
+
+test("the unconfirmed key scenario presents the app's own sheet, dialog and entry, and measures the entry's sentences (#4292)", () => {
+  const p = plan("Design-captures: te-reader-key-unconfirmed", registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, true, "the Deck page is the official bundle");
+  const [scenario] = p.scenarios;
+  const names = ["sheet-unconfirmed", "dialog-paste-refused", "subs-row-unconfirmed", "entry-unconfirmed", "entry-test-unconfirmed",
+    "entry-test-typed-unconfirmed", "entry-paste-refused", "entry-reply-lost", "subs-manager-row-unconfirmed",
+    "subs-manager-open-unconfirmed", "deck-unconfirmed"];
+  const pictures = names.flatMap(name => ["silver", "black"].flatMap(finish => ["en-US", "zh-CN"].map(locale => `${name}-${finish}-${locale}.png`)));
+  assert.deepEqual(scenario.outputs, ["manifest.json", ...pictures]);
+  assert.equal(scenario.verifier, "desktop/native/tools/ci/design-capture-pilot/verify_reader_key_unconfirmed.py");
+  const read = file => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+  const [settings, deck, harness] = ["SettingsWindowCaptureTests", "DesignCapture2487", "DesignCaptureReaderKeyUnconfirmed"]
+    .map(name => read(scenario.harnessFiles.find(file => file.endsWith(`/${name}.swift`))));
+  assert.ok(harness.includes(`func ${scenario.filter.split("/")[1]}()`));
+  assert.match(harness, /TEManagedSubscriptions\.unconfirmedKeyAlert\(\.zai, language: language\)/);
+  assert.match(harness, /TEManagedSubscriptions\.keyResultAlert\(message, language: language\)/);
+  assert.match(harness, /edgeDeck\(capture, area: "unconfirmed"/);
+  assert.match(deck, /"unconfirmed": "key_save_unconfirmed"/);
+  const entries = ["subs-row-unconfirmed", "entry-unconfirmed", "entry-test-unconfirmed", "entry-test-typed-unconfirmed",
+    "entry-paste-refused", "entry-reply-lost"];
+  for (const name of entries) assert.ok(settings.includes(`("${name}", [`), name);
+  const managers = ["subs-manager-row-unconfirmed", "subs-manager-open-unconfirmed"];
+  for (const name of managers) assert.ok(harness.includes(`("${name}", `), name);
+  assert.match(harness, /losesReply: true\) \{ await lostReplyBackend\(\) \}/);
+  // The verifier counts every measured picture, so a family that is dropped or not measured fails the job.
+  const count = (entries.length + managers.length) * 4;
+  assert.match(read(scenario.verifier), new RegExp(`len\\(measured\\) != ${count}:`));
 });
 
 test("the three later scenarios are offered for the registered directories they show (#3621, #3515)", () => {

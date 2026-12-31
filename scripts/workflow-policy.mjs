@@ -1117,11 +1117,12 @@ export function reviewLabelProblems(text) {
 // the parsed YAML (scalar, block-object and inline-object `environment` forms alike); the text rules stay as a fallback.
 export const MACOS_RELEASE_PATH = ".github/workflows/macos-release.yml";
 export const RELEASE_ENVIRONMENTS = {
-  // D665: OWNER_TEST_RELEASE_TOKEN writes the owner test draft release to the private repository; only the delivery step
-  // of the sign job reads it (ownerTestHandoffProblems).
+  // D665, #4337: OWNER_TEST_RELEASE_TOKEN writes the owner test package and the signed release candidate to drafts in the
+  // private repository; only the two delivery steps of the sign job read it (ownerTestHandoffProblems, signedFileProblems).
   "macos-release": { jobs: ["sign"], secrets: ["MACOS_CERTIFICATE_P12_BASE64", "MACOS_CERTIFICATE_PASSWORD", "MACOS_TEAM_ID", "APPLE_NOTARY_KEY_P8_BASE64", "APPLE_NOTARY_KEY_ID", "APPLE_NOTARY_ISSUER_ID", "OWNER_TEST_RELEASE_TOKEN"] },
-  // D531: the feed job signs the appcast entry with the Sparkle key only.
-  "macos-update": { jobs: ["feed"], secrets: ["SPARKLE_ED25519_PRIVATE_KEY"] },
+  // D531: the feed job signs the appcast entry with the Sparkle key only. #4337: one step of it takes the signed candidate
+  // from the private draft with that repository's token.
+  "macos-update": { jobs: ["feed"], secrets: ["SPARKLE_ED25519_PRIVATE_KEY", "OWNER_TEST_RELEASE_TOKEN"] },
 };
 // R1393-1: GitHub matches environment names case-insensitively, so every check here does too.
 const RELEASE_ENV_WORD = () => new RegExp(`(?<![\\w.-])(?:${Object.keys(RELEASE_ENVIRONMENTS).join("|")})(?![\\w-]|\\.ya?ml)`, "i");
@@ -1177,7 +1178,7 @@ export function macosReleaseProblems(text, path = "") {
     }
     for (const [env, rule] of Object.entries(RELEASE_ENVIRONMENTS))
       if (JSON.stringify(holders[env] ?? []) !== JSON.stringify(rule.jobs)) problems.push(`macos-release.yml: environment ${env} must be used by exactly ${rule.jobs.join(", ")}`);
-    problems.push(...ownerTestHandoffProblems(doc, jobs), ...releaseCommitProblems(jobs));
+    problems.push(...ownerTestHandoffProblems(doc, jobs), ...releaseCommitProblems(jobs), ...signedFileProblems(jobs));
     return [...new Set(problems)];
   }
   // Text fallback (no PyYAML): the release environment on exactly its job's own line, and secrets only inside it.
@@ -1259,9 +1260,9 @@ function releaseCommitProblems(jobs) {
 // (3) the runnable owner test app is never packaged in this workflow (package-neutral.sh --owner-test); it is assembled
 //     (owner_test_parts.py assemble) only in the macos-release environment job, which runs no dependency code;
 // (4) OWNER_TEST_RELEASE_TOKEN is read only in the step env of one owner_test step of that job that creates a --draft
-//     release in "$OWNER_TEST_RELEASE_REPO", and that step reads no other secret;
-// (5) the feed job never runs for owner_test and downloads only artifacts that exist only when owner_test is off, so an
-//     owner test receipt cannot reach it.
+//     release in "$OWNER_TEST_RELEASE_REPO", and that step reads no other secret; #4337 adds the pinned release candidate
+//     steps (PINNED_STEPS);
+// (5) the feed job never runs for owner_test and downloads no artifact (#4337), so an owner test receipt cannot reach it.
 const DEPENDENCY_RUN = /\b(?:npm|pnpm|yarn|bun)\s+(?:ci|install|i|add|exec|run|x|dlx)\b|\bnpx\b|\bpnpx\b|\bcorepack\b|package-neutral\.sh|\bswift\s+(?:build|test|run|package)\b|\bxcodebuild\s+(?!-version\b)\S|\bpip3?\s+install\b|-m\s+pip\b|\bgo\s+(?:run|build|get|install|generate|mod)\b|\bbrew\s+install\b|\bgem\s+install\b/;
 const DEPENDENCY_USES = /^(?:actions\/(?:setup-node|setup-go|cache)|pnpm\/action-setup|oven-sh\/setup-bun)@/;
 // A conjunction (no ||) that requires owner_test off.
@@ -1276,7 +1277,6 @@ const stepList = (job) => (Array.isArray(job?.steps) ? job.steps.filter((s) => s
 function ownerTestHandoffProblems(doc, jobs) {
   const problems = [];
   const writes = (p) => (p === "write-all" ? true : p && typeof p === "object" ? Object.values(p).some((v) => v === "write") : false);
-  const releaseOnlyArtifacts = new Set();
   const tokenWord = new RegExp(`\\b${OWNER_TEST_TOKEN}\\b`, "i");
   for (const [id, job] of Object.entries(jobs)) {
     const steps = stepList(job);
@@ -1292,8 +1292,7 @@ function ownerTestHandoffProblems(doc, jobs) {
       if (/owner_test_parts\.py\s+assemble\b/.test(run) && !(releaseEnv && ownerTestOn(s.if)))
         problems.push(`macos-release.yml: job ${id} assembles the owner test app outside the macos-release job's owner_test steps (D665)`);
       if (typeof s.uses !== "string" || !/^actions\/upload-artifact@/.test(s.uses)) return;
-      const releaseOnly = ownerTestOff(s.if) || ownerTestOff(job?.if);
-      if (releaseOnly) { if (typeof s.with?.name === "string") releaseOnlyArtifacts.add(s.with.name); return; }
+      if (ownerTestOff(s.if) || ownerTestOff(job?.if)) return;
       const checked = steps.slice(0, i).some((p) => ownerTestOn(p.if) && p["continue-on-error"] == null && typeof p.run === "string" && /owner_test_parts\.py\s+check-parts\b/.test(p.run));
       const parts = s.with?.name === OWNER_TEST_PARTS && ownerTestOn(s.if) && job?.environment == null && !secretUses(job).length && checked;
       if (!parts) problems.push(`macos-release.yml: job ${id} uploads an artifact during an owner test run other than the checked owner test parts (D665)`);
@@ -1302,22 +1301,74 @@ function ownerTestHandoffProblems(doc, jobs) {
     for (const use of secretUses(job)) {
       if (!tokenWord.test(use.value)) continue;
       const step = use.path[0] === "steps" && typeof use.path[1] === "number" ? job.steps[use.path[1]] : null;
+      if (use.path[2] === "env" && isPinnedStep(id, step)) continue;
       const others = step ? secretUses(step).filter((u) => !tokenWord.test(u.value) || u.value.replace(new RegExp(tokenWord.source, "gi"), "").match(/\bsecrets\s*\.\s*\w/)) : [];
       const run = typeof step?.run === "string" ? step.run : "";
       const ok = releaseEnv && step && use.path.length === 4 && use.path[2] === "env" && ownerTestOn(step.if) && !others.length
         && /\bgh\s+release\s+create\b/.test(run) && /\s--draft\b/.test(run) && /-R\s+"\$OWNER_TEST_RELEASE_REPO"/.test(run) && !/--draft=false/.test(run);
-      if (!ok) problems.push(`macos-release.yml: job ${id} may read ${OWNER_TEST_TOKEN} only in the env of the owner_test step that creates the private draft release (D665)`);
+      if (!ok) problems.push(`macos-release.yml: job ${id} may read ${OWNER_TEST_TOKEN} only in the env of the owner_test step that creates the private draft release (D665), or of a pinned candidate step (#4337)`);
     }
   }
   for (const [id, job] of Object.entries(jobs)) {
     const env = environmentName(job?.environment);
     if (env === null || env.normalize("NFKC").toLowerCase() !== "macos-update") continue;
     if (!ownerTestOff(job?.if)) problems.push(`macos-release.yml: the feed job ${id} must not run for owner_test (D665)`);
-    for (const s of stepList(job)) {
-      if (typeof s.uses !== "string" || !/^actions\/download-artifact@/.test(s.uses)) continue;
-      if (!releaseOnlyArtifacts.has(s.with?.name)) problems.push(`macos-release.yml: the feed job ${id} may download only release-only artifacts (D665)`);
+    if (stepList(job).some((s) => /download-artifact/i.test(String(s.uses ?? "")))) problems.push(`macos-release.yml: the feed job ${id} may download no artifact; the signed file comes from the private draft (D665, #4337)`);
+  }
+  return problems;
+}
+
+// #4337: a signed file never becomes an artifact of this public repository, which every signed-in user can download.
+// (1) The workflow uploads exactly the artifacts below: two made in the build job, before any signature, and the feeds with
+//     their digests. No action other than those named runs, so none can store a file elsewhere.
+// (2) In the jobs that hold a signed file, only the pinned steps send anything out or bring the candidate in: the two private
+//     drafts of the sign job, and in the feed job the proven file and the draft of this repository. Each is pinned whole
+//     (guard, env and script), so its private-repository check and its digest comparison cannot be edited out unnoticed.
+// (3) The feed job refuses an unfinished milestone (pinned too) before its first secret, and takes the digests from the sign
+//     job's own outputs.
+// A reviewed change of a pinned step puts the new hash here; the error prints it.
+const RELEASE_UPLOADS = {
+  "modelplan-macos-owner-test-parts": ["build", "${{ runner.temp }}/unsigned/ModelPlan-owner-test-parts.zip"],
+  "modelplan-macos-release-unsigned": ["build", "${{ runner.temp }}/unsigned/ModelPlan-arm64-unsigned.zip"],
+  "modelplan-macos-update-signed": ["feed", ["appcast*.xml", "SHA256SUMS", "build-receipt.json"].map((f) => "${{ runner.temp }}/update-artifact/" + f + "\n").join("")],
+};
+const RELEASE_ACTIONS = /^actions\/(?:checkout|setup-(?:python|node|go)|(?:up|down)load-artifact)@/;
+export const PINNED_STEPS = {
+  "deliver-candidate": ["sign", "7b5afb6971ff2212"],
+  "deliver-owner-test": ["sign", "032147b1ecac01ed"],
+  milestone: ["feed", "c3e4d41f6aa411dd"],
+  proven: ["feed", "6db66354c6477323"],
+  draft: ["feed", "49aeac1e8f209f7a"],
+};
+const SIGN_OUTPUTS = Object.fromEntries(["tag", "archive_sha256", "receipt_sha256"].map((k) => [k, "${{ steps.deliver-candidate.outputs." + k + " }}"]));
+// Anything that could carry a file off the runner. Reading with `gh api` stays allowed; a write needs a method or a body.
+const SENDS = /\bgh\s+(?:release|gist|repo|run|workflow|issue|pr)\b|\bgh\s+api\b[^\n]*\s(?:-X|--method|-f|-F|--field|--raw-field|--input)\b|uploads\.github\.com|ACTIONS_(?:RUNTIME|RESULTS)|\b(?:curl|wget|scp|sftp|rsync|rclone|wrangler|aws|gsutil|nc)\b|\bgit\s+push\b/;
+const isPinnedStep = (job, step) => Object.hasOwn(PINNED_STEPS, step?.id ?? "") && PINNED_STEPS[step.id][0] === job && PINNED_STEPS[step.id][1] === stepRunHash(JSON.stringify(step));
+function signedFileProblems(jobs) {
+  const problems = [];
+  const say = (id, why) => problems.push(`macos-release.yml: job ${id} ${why} (#4337)`);
+  for (const [id, job] of Object.entries(jobs)) {
+    const signed = job?.environment != null;
+    for (const step of stepList(job)) {
+      const label = step.name ?? step.id ?? step.uses;
+      if (step.uses != null && !RELEASE_ACTIONS.test(String(step.uses))) say(id, `may not run the action ${step.uses}`);
+      if (/upload-artifact/i.test(String(step.uses ?? ""))) {
+        const [owner, path] = Object.hasOwn(RELEASE_UPLOADS, step.with?.name ?? "") ? RELEASE_UPLOADS[step.with.name] : [];
+        if (owner !== id || path !== step.with?.path) say(id, `uploads an artifact that is not listed ("${step.with?.name}"); a signed file goes only to the private draft`);
+      }
+      if (signed && SENDS.test(joinContinuations(step.run ?? "")) && !isPinnedStep(id, step)) say(id, `may send or fetch a file only in a pinned step, not in "${label}"`);
     }
   }
+  for (const [stepId, [id, hash]] of Object.entries(PINNED_STEPS)) {
+    const found = stepList(jobs[id]).filter((s) => s.id === stepId);
+    if (found.length !== 1) say(id, `must have the step ${stepId}, once`);
+    else if (!isPinnedStep(id, found[0])) say(id, `changed the pinned step ${stepId}: ${stepRunHash(JSON.stringify(found[0]))} is not ${hash}`);
+  }
+  if (JSON.stringify(jobs.sign?.outputs) !== JSON.stringify(SIGN_OUTPUTS)) say("sign", "must hand on exactly the private draft and the digests of the file it signed");
+  const feed = stepList(jobs.feed), at = (id) => feed.findIndex((s) => s.id === id);
+  if (!(at("milestone") >= 0 && at("milestone") < at("proven") && at("proven") === feed.findIndex((s) => secretUses(s).length) && at("proven") < at("draft")))
+    say("feed", "must check the milestone, then take the proven file, before any other key or draft");
+  if (![jobs.feed?.needs].flat().includes("sign")) say("feed", "must need the sign job");
   return problems;
 }
 
@@ -1657,7 +1708,7 @@ function runsMacos(text) {
 // Only main's own (protected) ref joins the group: a dispatch from any other ref, or a case variant of main,
 // gets a group of its own and its plan job refuses it (macrevb-1543-5).
 export const TRAIN_CONCURRENCY = "concurrency:\n  group: ${{ github.ref == 'refs/heads/main' && github.ref_protected && 'main-train' || format('main-train-other-{0}', github.run_id) }}\n  queue: max\n  cancel-in-progress: false";
-export const TRAIN_ON = "on:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n        description: Exact main SHA requested by cadence or candidate reservation\n        type: string\n        required: false\n      owner_gui:\n        description: Run both GUI legs on the owner GUI Mac instead of hosted Macs. For a commit that is to be released (CLI or app)\n        type: boolean\n        default: false\n        required: false";
+export const TRAIN_ON = "on:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n        description: Exact main SHA requested by cadence or candidate reservation\n        type: string\n        required: false\n      owner_gui:\n        description: Also run the performance measurement, on a hosted Mac like the GUI tests. For a commit that is to be released (CLI or app)\n        type: boolean\n        default: false\n        required: false";
 const TRAIN_ROLLBACK_ON = TRAIN_ON.replace("on:\n", "on:\n  push:\n    branches: [main]\n");
 const REPO_CHECKS_PATH = ".github/workflows/repo-checks.yml";
 const REPO_CHECKS_CONCURRENCY = "concurrency:\n  group: repo-checks-${{ github.event.pull_request.number && format('pr-{0}-{1}', github.event.pull_request.number, github.event.pull_request.head.sha) || github.run_id }}\n  queue: max\n  cancel-in-progress: false";

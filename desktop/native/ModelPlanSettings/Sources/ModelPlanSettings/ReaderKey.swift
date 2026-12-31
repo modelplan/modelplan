@@ -50,6 +50,8 @@ public enum ReaderKeyOutcome: Equatable, Sendable {
     case notAllowed
     /// The Keychain item could not be read, written or deleted without asking (P2-54).
     case keychainUnavailable
+    /// Remove took one of two unconfirmed keys (#4292), and the Keychain refused to delete the other.
+    case oneKeyRemoved
     /// A signed ModelPlan app keeps the key in its Keychain item; this build neither reads nor removes it (P2-54).
     case keptBySignedApp
     public init(wire: String) {
@@ -96,6 +98,7 @@ public enum ReaderKeyOutcome: Equatable, Sendable {
         case .notAllowed: return .init("Reading is off for this provider, so the saved key was not tested. Allow it under Permissions first.",
                                        "这个服务商的读取未获允许，因此没有测试已保存的密钥。请先在“权限”里允许。")
         case .keychainUnavailable: return .init("Keychain access needed. Nothing was changed; paste the key again.", "需要允许读取钥匙串。没有做任何更改，请重新粘贴密钥。")
+        case .oneKeyRemoved: return .init("Only one of the two keys was removed. Allow Keychain access, then remove again.", "只移除了两个密钥中的一个。请允许读取钥匙串，然后再次移除。")
         case .keptBySignedApp: return ReaderKeyStatus.keptBySignedAppLine
         case .failed: return .init("The check could not be completed.", "无法完成检查。")
         }
@@ -115,14 +118,24 @@ public struct ReaderKeyStatus: Equatable, Sendable {
     public let keptBySignedApp: Bool
     /// #2986: the provider refused the key saved now. It stays saved until the user replaces or removes it.
     public let refused: Bool
+    /// #4292: a replacement waits beside the earlier key, and the engine's record does not tell which of them counts.
+    public let saveUnconfirmed: Bool
     public init(present: Bool, region: ReaderKeyRegion?, otherKeyFound: Bool = false, inKeychain: Bool = false,
-                foundInKeychain: Bool = false, keptBySignedApp: Bool = false, refused: Bool = false) {
+                foundInKeychain: Bool = false, keptBySignedApp: Bool = false, refused: Bool = false, saveUnconfirmed: Bool = false) {
         self.present = present; self.region = region; self.otherKeyFound = otherKeyFound; self.inKeychain = inKeychain
         self.foundInKeychain = foundInKeychain; self.keptBySignedApp = keptBySignedApp; self.refused = refused
+        self.saveUnconfirmed = saveUnconfirmed
     }
     public func keptBySignedBuild() -> ReaderKeyStatus {
         .init(present: present, region: region, otherKeyFound: otherKeyFound, inKeychain: inKeychain, keptBySignedApp: true, refused: refused)
     }
+    public func unconfirmedSave() -> ReaderKeyStatus {
+        .init(present: present, region: region, otherKeyFound: otherKeyFound, inKeychain: inKeychain, refused: refused, saveUnconfirmed: true)
+    }
+    public static let unconfirmedLine = SettingsText("Couldn't confirm that your new key was saved, so neither it nor the earlier key is in use. Remove both, then paste your key again.",
+                                                     "无法确认新密钥是否已保存，因此新旧密钥都暂不使用。请移除这两个密钥，再重新粘贴。")
+    /// The same state as a row's short reason, in the engine's words for `key_save_unconfirmed`.
+    public static let unconfirmedReason = SettingsText("Key save not confirmed", "密钥保存未确认")
     public static let foundLine = SettingsText("The Keychain holds a ModelPlan key that is not in use. Use it or remove it.",
                                                "钥匙串里有一个 ModelPlan 保存但未启用的密钥。可以使用它，也可以移除它。")
     public static let keptBySignedAppLine = SettingsText("The signed ModelPlan app keeps this key in the Keychain. This build does not read or remove it.",
@@ -130,9 +143,9 @@ public struct ReaderKeyStatus: Equatable, Sendable {
     /// #2986: what the key field says about the key itself, also while another allowed source supplies the reading.
     public static let refusedLine = SettingsText("Key no longer works", "密钥已失效")
     /// The standing line about where the key is, when the user has something to know or decide.
-    public var keychainLine: SettingsText? { foundInKeychain ? Self.foundLine : keptBySignedApp ? Self.keptBySignedAppLine : nil }
+    public var keychainLine: SettingsText? { saveUnconfirmed ? Self.unconfirmedLine : foundInKeychain ? Self.foundLine : keptBySignedApp ? Self.keptBySignedAppLine : nil }
     /// There is a key to test, remove or use, so the entry stays reachable.
-    public var hasKey: Bool { present || foundInKeychain }
+    public var hasKey: Bool { present || foundInKeychain || saveUnconfirmed }
     /// The short line on the row when another key was also found (one row; the entered key wins).
     public static let otherKeyLine = SettingsText("Another key was also found; using the key you entered.",
                                                   "还检测到另一个密钥，当前使用你手动填写的密钥。")
@@ -142,6 +155,8 @@ public struct ReaderKeyReply: Equatable, Sendable {
     /// What the backend established about a Save, independently of the engine's outcome.
     public enum SaveFailure: Equatable, Sendable {
         case notSaved(earlierKeyKept: Bool), unconfirmed
+        /// An earlier Save is still unconfirmed, so this one was not started.
+        case earlierUnconfirmed
 
         var message: SettingsText {
             switch self {
@@ -150,6 +165,9 @@ public struct ReaderKeyReply: Equatable, Sendable {
                     ? .init("The new key was not saved. The earlier key is unchanged.", "新密钥未保存，原密钥未改动。")
                     : .init("The new key was not saved.", "新密钥未保存。")
             case .unconfirmed: return .init("Couldn't confirm whether the key was saved.", "无法确认密钥是否已保存。")
+            case .earlierUnconfirmed:
+                return .init("This key was not saved. An earlier save is still unconfirmed; remove the saved keys first.",
+                             "这次的密钥没有保存。之前的一次保存仍未确认，请先移除已存的密钥。")
             }
         }
     }
@@ -180,6 +198,8 @@ public struct ReaderKeyReply: Equatable, Sendable {
     func offersFoundKey(_ provider: ReaderKeyProvider) -> Bool
     /// Whether the key was last seen in the signed app's Keychain item, which this build leaves alone (`keptBySignedApp`).
     func leavesKeyToSignedApp(_ provider: ReaderKeyProvider) -> Bool
+    /// Whether the last comparison could not tell which of two keys counts (`ReaderKeyStatus.saveUnconfirmed`).
+    func leavesSaveUnconfirmed(_ provider: ReaderKeyProvider) -> Bool
     /// Whether the engine last said that the provider refused the saved key (`ReaderKeyStatus.refused`).
     func savedKeyRefused(_ provider: ReaderKeyProvider) -> Bool
     /// Saving a key is the user's explicit choice to have this provider read: grant its consent
@@ -191,6 +211,7 @@ public extension ReaderKeyBackend {
     var savesInKeychain: Bool { false }
     func savedInKeychain(_ provider: ReaderKeyProvider) -> Bool? { nil }
     func savedKeyRefused(_ provider: ReaderKeyProvider) -> Bool { false }
+    func leavesSaveUnconfirmed(_ provider: ReaderKeyProvider) -> Bool { false }
 }
 
 /// State of one key entry. The typed text lives only here, and is cleared after a successful save,
@@ -217,8 +238,9 @@ public extension ReaderKeyBackend {
     private var effectiveRegion: ReaderKeyRegion? { provider.hasRegion ? region : nil }
 
     public func setTyped(_ text: String) { typed = text; message = nil; if text.trimmingCharacters(in: .whitespacesAndNewlines) != verifiedKey { verifiedKey = nil }; onChange?() }
-    /// Test is available with a typed key, or with a saved one when the field is empty.
-    public var canTest: Bool { !isBusy && (!trimmed.isEmpty || status.present) }
+    /// Test is available with a typed key, or with a saved one when the field is empty. Beside two unconfirmed keys (#4292)
+    /// there is nothing to test: neither is read, and a typed key cannot be saved before both are removed.
+    public var canTest: Bool { !isBusy && !status.saveUnconfirmed && (!trimmed.isEmpty || status.present) }
     public var canSave: Bool { !isBusy && !trimmed.isEmpty }
     public var canRemove: Bool { !isBusy && status.hasKey }
     public var canUseFound: Bool { !isBusy && status.foundInKeychain }
@@ -230,10 +252,12 @@ public extension ReaderKeyBackend {
         onChange?()
     }
     /// After a new reading: take the engine's current answer for the saved key (present, region, whether
-    /// another key was also found). What is typed, the picker and any message stay as they are.
+    /// another key was also found). What is typed, the picker and any message stay as they are, but a result from
+    /// before a save became unconfirmed goes: it spoke of a key in use.
     public func refreshStatus() async {
         let current = await backend.status(provider)
         guard current != status else { return }
+        if current.saveUnconfirmed && !status.saveUnconfirmed { message = nil }
         status = current; onChange?()
     }
     public func test() async {
@@ -241,6 +265,7 @@ public extension ReaderKeyBackend {
         let key: String? = trimmed.isEmpty ? nil : trimmed
         begin()
         let reply = await backend.test(provider, key: key, region: effectiveRegion)
+        if reply.status.saveUnconfirmed { finishUntested(reply.status); return }
         if reply.outcome == .ok, let key { verifiedKey = key }
         finish(reply)
     }
@@ -250,8 +275,18 @@ public extension ReaderKeyBackend {
         guard canSave else { return }
         let key = trimmed
         begin()
+        // While an earlier save is unconfirmed this one cannot start, so its key is not sent to the provider either.
+        if backend.leavesSaveUnconfirmed(provider) {
+            let current = await backend.status(provider)
+            if current.saveUnconfirmed {
+                finish(.init(outcome: .failed, status: current), saveFailure: .earlierUnconfirmed)
+                return
+            }
+        }
         if verifiedKey != key {
             let check = await backend.test(provider, key: key, region: effectiveRegion)
+            // The backend found the pair only now, for example before its first comparison, and sent nothing.
+            if check.status.saveUnconfirmed { finish(check, saveFailure: .earlierUnconfirmed); return }
             guard check.outcome == .ok else {
                 // A failed check during Save stopped the write before it started.
                 let failure = ReaderKeyReply.SaveFailure.notSaved(earlierKeyKept: check.status.hasKey || status.hasKey)
@@ -301,6 +336,12 @@ public extension ReaderKeyBackend {
         // Keep the last known status when the engine could not confirm the record.
         if saveFailure != .unconfirmed || reply.status.hasKey { status = reply.status }
         message = saveFailure?.message ?? reply.outcome.message(for: provider)
+        onChange?()
+    }
+    /// A Test found an unconfirmed pair, so no key was tested: nothing is wrong with the Keychain or the check, and the
+    /// standing line says what to do.
+    private func finishUntested(_ status: ReaderKeyStatus) {
+        isBusy = false; self.status = status; message = nil
         onChange?()
     }
 }

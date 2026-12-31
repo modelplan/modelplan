@@ -55,3 +55,28 @@ test('TE uses the opening engine IDs and waits for the engine to change the lamp
   data.projection.unread.records = [];
   assert.equal(c.refresh().unreadCount, 0);
 });
+
+test('#4347 a quota between 25 and 50 % is listed as read beside an unread one', () => {
+  const now = Date.parse('2026-11-04T12:30:00Z');
+  const expiresAt = '2026-11-04T13:00:00Z';
+  const data = sampleWithDetails();
+  const [row] = data.projection.rows;
+  const [account] = row.accounts;
+  // The two readings of the packaged walkthrough's verified account that the Deck lists.
+  const low = { ...account.windows[0], id: 'low', role: 'weekly', current: true, full: false,
+    remainingPercent: 20, resetsAt: expiresAt, validUntil: expiresAt };
+  const middle = { ...low, id: 'middle', remainingPercent: 41 };
+  Object.assign(row, { state: 'fresh', consent: 'allowed', expiresAt: null });
+  Object.assign(account, { valueState: 'current', observedAt: '2026-11-04T12:25:00Z',
+    freshUntil: expiresAt, windows: [low, middle] });
+  const id = 'a'.repeat(32);
+  data.projection.unread = { records: [{ id, source: row.id, subscriptionRef: account.subscriptionRef,
+    windowId: low.id, severity: 'critical', expiresAt }] };
+  const key = { dataset: {}, setAttribute() {}, querySelector: () => null };
+  const c = { root: { dataset: {} }, active: true, alerts: false, appearance, text: () => 'Alerts', get: () => key,
+    legends: new Map(), rows: [], model: { data }, redBelow: 25 };
+  const { reminders, unreadCount } = paintReminderKey(c, now);
+  assert.equal(unreadCount, 1);
+  assert.deepEqual(reminders.filter(item => item.member === account.subscriptionRef && item.quota)
+    .map(item => [item.quota.remaining, item.unreadID]), [[20, id], [41, undefined]]);
+});

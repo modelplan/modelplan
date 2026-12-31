@@ -315,8 +315,9 @@ extension CockpitWindowController {
   }
   func toggleAttachment() { if !deckInputOwned { setAttached(isAwayFromMark) } }
   /// D88: the detach / put-back key on screen, once the open has settled and no drag is moving the window.
+  /// The TE Deck has no such key: a drag floats it and its menu puts it back (#3303), so no hint names one there.
   public var attachmentHintAnchor: CockpitAttachmentHintAnchor? {
-    guard let window, shown, !ending, !animation.isMoving, !closing, dragStart == nil, window.isVisible,
+    guard !usesTE, let window, shown, !ending, !animation.isMoving, !closing, dragStart == nil, window.isVisible,
           window.alphaValue > 0, let layout, let content = window.contentView else { return nil }
     let height = layout.pageSize.height, size = Self.attachmentKeySize
     // The page lays out in CSS px and renders at `layout.scale`, top-anchored in the whole-point window.

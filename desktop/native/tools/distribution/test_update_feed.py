@@ -224,7 +224,8 @@ class UpdateWorkflowShapeTests(unittest.TestCase):
         self.assertIn('needs: [candidate, build, sign]', self.feed)
         self.assertEqual(self.text.count('secrets.SPARKLE_ED25519_PRIVATE_KEY'), 1)
         self.assertIn('SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}', self.feed)
-        self.assertIn('name: modelplan-macos-developer-id', self.feed)
+        self.assertNotIn('download-artifact', self.feed)
+        self.assertLess(self.feed.index('gh release download "$CANDIDATE_TAG"'), self.feed.index('update_publish.py receipt --artifact'))  # #4337
         self.assertLess(self.feed.index('update_publish.py receipt'), self.feed.index('update_feed.py sign'))
 
     def test_r1393_feed_files_per_channel_and_approval_digests_in_the_run_summary(self):

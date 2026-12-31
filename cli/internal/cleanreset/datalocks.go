@@ -27,6 +27,7 @@ var dataLocks = []string{
 	"effort-suggestion.lock.flock", // history.ClaimEffortSuggestion, SetEffortSuggestion
 	"advice.json.lock",             // advise.State.Save
 	"advice-save-error.lock.flock", // the record of a failed advice save
+	"reminder-reads.json.flock",    // quota.UpdateReminderReads
 	"perf.flock",                   // project labels and the import's marks (package speed)
 }
 
