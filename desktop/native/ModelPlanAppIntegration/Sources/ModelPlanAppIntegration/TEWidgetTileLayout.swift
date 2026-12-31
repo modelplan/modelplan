@@ -39,7 +39,8 @@ struct TEWidgetTileLayout: Equatable {
 
     /// The lines of a state, from the mark down. There is room for two words beside the mark, for one at small. A twin's plan
     /// word comes first, so the reset gives way at large and the window at small. While the figure counts what is used, that
-    /// word stands under the window or "old", or under a twin's plan word, at every size.
+    /// word stands under the window or "old", or under a twin's plan word, at every size. A kept reading ends in its bar, a
+    /// kept wallet in the word under its amount (#3744).
     static func lines(_ tile: WireSurfaceTile, twin: Bool, counted: Bool = false) -> [Line] {
         let beside = counted ? [Line(part: twin ? .plan : .label), Line(part: .counted)]
             : twin ? [Line(part: .plan), Line(part: .label, from: .medium)] : [Line(part: .label)]
@@ -51,7 +52,7 @@ struct TEWidgetTileLayout: Equatable {
         case .paidUse:
             return [Line(part: .mark)] + beside + [Line(part: .number), Line(part: .under)]
         case .amount: return [Line(part: .mark)] + (twin ? [Line(part: .plan)] : []) + [Line(part: .number), Line(part: .under)]
-        case .kept: return [Line(part: .mark)] + beside + [Line(part: .number), Line(part: .badge), Line(part: .bar)]
+        case .kept: return [Line(part: .mark)] + beside + [Line(part: .number), Line(part: .badge), Line(part: .bar), Line(part: .under)]
         case .unreadable: return [Line(part: .mark), Line(part: .number), Line(part: .badge), Line(part: .under)]
         case .nothing: return [Line(part: .mark), Line(part: .number), Line(part: .under)]
         case .reading: return [Line(part: .mark), Line(part: .dots), Line(part: .under)]
@@ -71,6 +72,8 @@ struct TEWidgetTileLayout: Equatable {
             case .reset: return row.reset == nil ? nil : line.part
             case .badge: return sign(row) == nil ? nil : line.part
             case .bar: return row.bar == nil ? nil : line.part
+            // A kept percentage has its bar there; a kept wallet has none and the engine's word instead.
+            case .under: return tile == .kept && (row.bar != nil || row.detail.en.isEmpty) ? nil : line.part
             case .number: return showsNumbers || tile == .unreadable || tile == .nothing ? line.part : nil
             case .mark: return row.rowId.isEmpty ? nil : line.part
             default: return line.part
@@ -114,6 +117,7 @@ struct TEWidgetTileLayout: Equatable {
     let number: Text, numberOverLine: Text
     /// An amount of money, which has no unit.
     let amount: Text
+    private let amountWithQuestion: Text
     let unitSize: CGFloat, unitGap: CGFloat
     /// The badge follows the number at `badgeGap`; the number leaves `badgeRoom` for it.
     let badge: CGSize, badgeSize: CGFloat, badgeDrop: CGFloat, badgeGap: CGFloat, badgeRoom: CGFloat
@@ -157,6 +161,11 @@ struct TEWidgetTileLayout: Equatable {
         unitSize = by(9, 11, 12); unitGap = 1
         badge = CGSize(width: by(8, 10, 10), height: by(10, 12, 14)); badgeSize = by(9, 11, 12)
         badgeDrop = 2; badgeGap = 2; badgeRoom = badge.width + badgeGap
+        // Only a kept wallet with a question needs smaller sizes to leave room for the badge.
+        let minimum = amount.sizes.last ?? Self.smallestText
+        let smaller = stride(from: minimum - 1, through: Self.smallestText, by: -1)
+        amountWithQuestion = Text(x: left, baseline: amount.baseline, width: amount.width - badgeRoom,
+                                  sizes: amount.sizes + Array(smaller))
         dots = (0..<3).map { CGRect(x: m(6) + CGFloat($0) * m(5), y: m(32), width: 3, height: 3) }
         // Exception: the cells of small and large stand on whole points, 3 and 4 apart, so that they are sharp at 1x and
         // 2x. Medium keeps the 44 points of the approved tile.
@@ -181,7 +190,9 @@ struct TEWidgetTileLayout: Equatable {
         case .paidUse, .unreadable, .nothing: place = numberOverLine
         case .amount: place = amount
         // A wallet's amount that a failed read left has no unit either.
-        case .kept: place = row.unit.en.isEmpty ? amount : number
+        case .kept:
+            if row.unit.en.isEmpty && row.bar == nil && row.mark == .question { return amountWithQuestion }
+            place = row.unit.en.isEmpty ? amount : number
         default: place = number
         }
         guard Self.sign(row) != nil else { return place }

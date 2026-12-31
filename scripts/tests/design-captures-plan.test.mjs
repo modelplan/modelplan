@@ -398,8 +398,9 @@ test("the widget tile scenario pictures the engine's own scenes at three sizes, 
   for (const name of names) assert.ok(engine.has(name), name);
   assert.deepEqual(s.outputs, [...names.flatMap((name) => ["small", "medium", "large"].flatMap((size) => ["silver", "black"].flatMap((finish) =>
     ["en", "zh"].map((locale) => `widget-${size}-${name.replaceAll("_", "-")}-${finish}-${locale}.png`)))),
-    ...["small", "medium", "large"].flatMap((size) => ["silver", "black"].flatMap((finish) =>
-      ["en", "zh"].map((locale) => ["widget", size, "kept-balance", finish, locale].join("-") + ".png"))),
+    ...["kept-balance", "kept-balance-hidden", "kept-balance-must-act", "kept-balance-must-act-hidden", "kept-balance-twins"]
+      .flatMap((name) => ["small", "medium", "large"].flatMap((size) => ["silver", "black"].flatMap((finish) =>
+        ["en", "zh"].map((locale) => ["widget", size, name, finish, locale].join("-") + ".png")))),
   ]);
   assert.ok(harness.includes("drawKeptBalance(into: out)"));
 });
