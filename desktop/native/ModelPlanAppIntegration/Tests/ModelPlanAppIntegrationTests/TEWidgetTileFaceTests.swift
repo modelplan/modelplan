@@ -652,6 +652,40 @@ import XCTest
         XCTAssertFalse(try shell() === shorter, "another direction")
     }
 
+    func testHorizontalWidgetShowsBothGlassEdgesOnAllThreeCells() throws {
+        let (surface, now) = try Self.widget("tile-used-up")
+        XCTAssertEqual(surface.rows.count, 3)
+        let view = DockInstrumentView(frame: .zero)
+        defer { view.dispose() }
+        for dark in [false, true] {
+            func plate(horizontal: Bool) throws -> NSBitmapImageRep {
+                try apply(surface, to: view, now: now, dark: dark, horizontal: horizontal)
+                _ = try Self.rendered(view, scale: 2)
+                let image = try XCTUnwrap(view.tePlateForChecks, "The picture test requires a Metal-rendered plate")
+                return NSBitmapImageRep(cgImage: try XCTUnwrap(image.cgImage(forProposedRect: nil, context: nil, hints: nil)))
+            }
+            func pixel(_ image: NSBitmapImageRep, _ x: Int, _ y: Int) -> [Int] {
+                var rgba = [Int](repeating: 0, count: 4)
+                image.getPixel(&rgba, atX: x, y: y)
+                return rgba
+            }
+            let vertical = try plate(horizontal: false)
+            let reference = TEWidgetLayout(side: 56, count: 3)
+            let upper = pixel(vertical, 56, Int(reference.tiles[0].minY * 2))
+            let lower = pixel(vertical, 56, Int(reference.tiles[2].maxY * 2) - 1)
+            let glass = pixel(vertical, 56, Int(reference.tiles[1].midY * 2))
+            XCTAssertNotEqual(upper, glass)
+            XCTAssertNotEqual(lower, glass)
+
+            let horizontal = try plate(horizontal: true)
+            for cell in TEWidgetLayout(side: 56, count: 3, horizontal: true).tiles {
+                let x = Int(cell.midX * 2)
+                XCTAssertEqual(pixel(horizontal, x, 0), upper, "upper edge at \(x), dark=\(dark)")
+                XCTAssertEqual(pixel(horizontal, x, horizontal.pixelsHigh - 1), lower, "lower edge at \(x), dark=\(dark)")
+            }
+        }
+    }
+
     /// The one orange line and the lit cell of #2645 belong to the widget, whoever draws the tile.
     func testTheOrangeLineAndTheLitCellStayWithTheWidget() throws {
         let (surface, now) = try Self.widget("tile-orange-line")
