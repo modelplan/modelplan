@@ -949,7 +949,7 @@ runs the pull request's own definition, with no secret and no self-hosted runner
    A base change fires no event in `mac pr`. A landing on `main` that moves the merge base of a ready pull request into
    `main` (a pull request it contains landed) starts it by itself (#4305): `mac-pr-moved-base.yml` runs on each push to
    `main` and dispatches `mac pr` for that head, unless a run for the current base exists, runs or is still to plan, or
-   the head never had a run. The planner plans and dedupes that start like one by hand; an earlier build of the old base
+   the head never had a run. A re-run of failed jobs keeps its earlier plan and is judged by it. The planner plans and dedupes that start like one by hand; an earlier build of the old base
    runs to its end first. GitHub creates no `workflow_run` run for a run that the workflow token started, so the merge
    gate reads its result with its next batch, and `rerun once` does not retry it. Re-run `mac pr` by hand after a
    retarget that no landing on `main` caused, or a parent rewind.

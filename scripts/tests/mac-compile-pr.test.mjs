@@ -949,6 +949,21 @@ test("#4305: only a ready pull request of this repository that needs a Mac and w
   assert.ok(two.logs.some((line) => line === "::warning title=mac pr moved base::#3891: HTTP 422 no such ref"));
 });
 
+test("#4305 replay: a queued re-run of the failed build keeps the old plan, so the landing starts one fresh run", async () => {
+  const { oldBase, newBase, run, going, plan, build, started } = MOVED;
+  // rerun-once.mjs re-runs the failed jobs only: the new attempt holds no plan, and the build takes attempt 1's base.
+  const miss = build(oldBase, { conclusion: "failure", steps: [] });
+  const queued = build(oldBase, { run_attempt: 2, status: "queued", conclusion: null, steps: [] });
+  const retry = [going(52791742927, { run_attempt: 2, status: "queued" }), [plan("2026-12-30T17:00:58Z"), miss, queued]];
+  const one = await started({ runs: [retry] });
+  assert.deepEqual(one.map(([, body]) => body.inputs.pr), ["3891"]);
+  assert.deepEqual(await started({ runs: [[going(52824844872, { status: "pending" }), []], retry] }), [], "once: the next push finds that start");
+  // The new attempt's jobs may not be listed yet: the plan it keeps is still the old one.
+  assert.equal((await started({ runs: [[retry[0], [plan("2026-12-30T17:00:58Z"), miss]]] })).length, 1);
+  // The same re-run of a plan made after the landing builds the current base.
+  assert.deepEqual(await started({ runs: [[retry[0], [plan("2026-12-30T17:09:00Z"), build(newBase, { conclusion: "failure", steps: [] }), queued]]] }), []);
+});
+
 test("#4305: a re-run is judged by its own attempt, and a skipped plan is no run", () => {
   const { oldBase, newBase, going, plan, build, pushedAt } = MOVED;
   const covers = (jobs, over) => buildsFor(going(1, over), jobs, `main:${newBase}`, pushedAt);
