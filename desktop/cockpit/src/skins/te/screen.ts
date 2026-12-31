@@ -21,7 +21,7 @@ import { firstRunHTML, focusedConsentHTML, pendingTools } from './overlays/conse
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
 import type { PageContext } from './page.js';
 import type { ModelKey } from '../../display/models.js';
-import { PAGE_SIZE, quotaPage } from '../../display/quota.js';
+import { PAGE_SIZE, planWide, quotaPage } from '../../display/quota.js';
 import type { TE } from './state.js';
 import { fitHistoryNotices } from './usage-data.js';
 import { followMonth, followVoice, paintTapeCursor, resetTape } from './tape-input.js';
@@ -253,6 +253,11 @@ export function refresh(c: TE) {
   paintNav(c, selected, maxPage);
   const reminderView = paintReminderKey(c, now);
   paintKeys(c, selected, detectionList, visible, visiblePending);
+  const exhausted = selected?.windows.some(window => planWide(window) && window.remaining === 0);
+  if (exhausted && c.refill) {
+    c.refill.timer.cancel();
+    c.refill = undefined;
+  }
   const showingPreview = paintDot(c, key, displayedEffort);
   const view = openView(c, choice, showingPreview);
   const { heading, header, rowRail } = titleOf(c, choice, view);
@@ -263,7 +268,7 @@ export function refresh(c: TE) {
   const contextChanged = describe(c, choice, view, heading);
   // A refresh without a change repaints nothing.
   const chartRepainted = c.top.dataset.html !== topHTML ? paintUpper(c, topHTML) : undefined;
-  if (!c.tapeOffset && (chartRepainted || contextChanged)) animateReadings(c);
+  if (!c.tapeOffset && (chartRepainted || contextChanged)) animateReadings(c, selected, !exhausted);
   paintLower(c, lowerHTML);
   paintNavigation(c, !!focusedRow && !c.screen.contains(document.activeElement));
   fitHistoryNotices(c.screen);

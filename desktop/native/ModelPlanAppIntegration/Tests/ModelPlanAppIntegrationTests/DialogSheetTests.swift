@@ -74,10 +74,10 @@ import ModelPlanEngineClient
         app.confirmClearAppCache = { _, window, reply in cacheParents.append(window); reply(false) }
         app.confirmFeedback = { _, window, reply in feedbackParents.append(window); reply(false) }
         app.revealInFinder = { revealed.append($0) }
+        addTeardownBlock { @MainActor in app.settingsHost.suspend() }
         await app.prepare()
         await app.settingsHost.present(paneID: "about", origin: .userInitiated)
         let settings = try XCTUnwrap(app.settingsHost.window)
-        defer { settings.close() }
         let editor = app.settingsHost.application.editor
         try editor.request(.exportDiagnostics)
         try editor.request(.clearAppCache)
