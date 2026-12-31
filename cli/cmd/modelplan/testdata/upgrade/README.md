@@ -1,6 +1,8 @@
 # State written by a release
 
-`v0.5.101/` was generated on 2026-12-31 UTC using the published [Linux arm64 archive](https://github.com/modelplan/modelplan/releases/download/v0.5.101/modelplan_linux_arm64.tar.gz) (the generating host is arm64). Its SHA-256 matched `claude-code/cli-pin.json` (`0a062eb9631d0b51187adc5b6e2e6fb8c21fdf38ccdbc0ff7e3a54c42c7f329c`). The offline generator copied the synthetic home's config and cache byte for byte. The tests select this fixture and check its version against the pin.
+`v0.5.102/` was generated on 2026-12-31 UTC using the published [Linux arm64 archive](https://github.com/modelplan/modelplan/releases/download/v0.5.102/modelplan_linux_arm64.tar.gz) (the generating host is arm64). Its SHA-256 matched `claude-code/cli-pin.json` (`d05365911321a64800f95ce2d568c3e1304966ccfd3b05c8672e33a4f60cd21e`). The offline generator copied the synthetic home's config and cache byte for byte. The tests select this fixture and check its version against the pin.
+
+`v0.5.101/` was generated on 2026-12-31 UTC using the published [Linux arm64 archive](https://github.com/modelplan/modelplan/releases/download/v0.5.101/modelplan_linux_arm64.tar.gz) (the generating host is arm64). Its SHA-256 matched `claude-code/cli-pin.json` (`0a062eb9631d0b51187adc5b6e2e6fb8c21fdf38ccdbc0ff7e3a54c42c7f329c`). The offline generator copied the synthetic home's config and cache byte for byte.
 
 `v0.5.98/` was generated on 2026-12-27 UTC using the published [Linux amd64 archive](https://github.com/modelplan/modelplan/releases/download/v0.5.98/modelplan_linux_amd64.tar.gz). Its SHA-256 matched `claude-code/cli-pin.json` (`1dd1c3725c95e7f644b45df96bfc82ee89788692326aebef076745ce0f80a60c`). The offline generator copied the synthetic home's config and cache byte for byte.
 

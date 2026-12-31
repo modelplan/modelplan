@@ -848,6 +848,134 @@ extension NativeDeckInputTests {
 }
 
 extension NativeDeckInputTests {
+    /// #4295: the knob's clock is the only one that ends a comparison. Whatever stops it ends the comparison in the page too.
+    func testCoverSleepAndDisplayChangeEndAReleasedPreviewHereAndInThePage() throws {
+        let exit = HardwareInputEvent.knobPreviewExit(.init(partId: "knob"))
+        let ways: [(String, (NativeDeckMount, NSWindow) -> Void)] = [
+            ("covered", { deck, _ in deck.setInputSuspended(true) }),
+            ("sleep", { _, _ in
+                NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.willSleepNotification, object: nil) }),
+            ("displays changed", { _, _ in
+                NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil) }),
+            ("another display", { _, window in
+                NotificationCenter.default.post(name: NSWindow.didChangeScreenNotification, object: window) }),
+        ]
+        for (way, leave) in ways {
+            let clock = TEManualClock()
+            try withDial(clock: clock) { deck, knob, window in
+                var events = [HardwareInputEvent]()
+                deck.onInput = { events.append($0.event) }
+                XCTAssertTrue(knob.accessibilityPerformIncrement())
+                deck.apply(dialFrame(.xh))
+                XCTAssertTrue(knob.accessibilityPerformDecrement())
+                deck.apply(dialFrame(.h))
+                XCTAssertTrue(deck.input.knob.previewActive, way)
+                clock.advance(1000)
+                XCTAssertFalse(events.contains(exit), way)
+                leave(deck, window)
+                XCTAssertEqual(events.filter { $0 == exit }, [exit], way)
+                XCTAssertFalse(deck.input.knob.previewActive, way)
+                // The page's answer arrives while the Deck is away; the old deadline passes.
+                deck.apply(dialFrame())
+                clock.advance(4000)
+                deck.setInputSuspended(false)
+                XCTAssertFalse(deck.input.knob.previewActive, way)
+                XCTAssertEqual(deck.input.knob.shown, .high, way)
+                XCTAssertTrue(deck.input.knob.enabled, way)
+                XCTAssertEqual(events.filter { $0 == exit }, [exit], way)
+
+                // A preview of another tier has no clock: the page keeps it, and the knob is back on it.
+                XCTAssertTrue(knob.accessibilityPerformIncrement())
+                deck.apply(dialFrame(.xh))
+                leave(deck, window)
+                deck.setInputSuspended(false)
+                XCTAssertEqual(events.filter { $0 == exit }, [exit], way)
+                XCTAssertEqual(deck.input.knob.shown, .xhigh, way)
+            }
+        }
+    }
+
+    func testOverlayAndTierUpdatesEndOnlyTheRestingComparison() throws {
+        let exit = HardwareInputEvent.knobPreviewExit(.init(partId: "knob"))
+        for change in ["Alerts", "Keyboard help", "Recommendation", "Fallback"] {
+            let lock: HardwareInputLock? = switch change {
+            case "Alerts": .init(reason: change, allowedParts: ["key-alert"])
+            case "Keyboard help": .init(reason: change)
+            default: nil
+            }
+            func changed(_ preview: HardwareTier?, open: Bool = true) -> HardwareFrame {
+                .init(context: "dial", viewRevision: 1, lamps: [], disabled: [],
+                      currentTier: .h, previewTier: preview,
+                      recommendedTier: change == "Recommendation" ? .m : nil,
+                      fallbackTier: change == "Fallback" ? .l : nil,
+                      sliderPosition: 0, a11ySummary: "Quota", inputLock: open ? lock : nil)
+            }
+            for resting in [true, false] {
+                let clock = TEManualClock()
+                try withDial(clock: clock) { deck, knob, _ in
+                    var events: [HardwareInputEvent] = []
+                    deck.onInput = { events.append($0.event) }
+                    XCTAssertTrue(knob.accessibilityPerformIncrement())
+                    deck.apply(dialFrame(.xh))
+                    if resting {
+                        XCTAssertTrue(knob.accessibilityPerformDecrement())
+                        deck.apply(dialFrame(.h))
+                    }
+                    XCTAssertTrue(deck.input.knob.previewActive, change)
+                    clock.advance(1000)
+                    deck.apply(changed(resting ? .h : .xh))
+                    XCTAssertEqual(deck.input.knob.enabled, lock == nil, change)
+                    XCTAssertEqual(deck.input.knob.shown, resting ? .high : .xhigh, change)
+                    XCTAssertEqual(deck.input.knob.previewActive, !resting, change)
+                    if lock != nil {
+                        XCTAssertFalse(knob.accessibilityPerformIncrement(), change)
+                        XCTAssertFalse(knob.accessibilityPerformDecrement(), change)
+                        let lamps = deck.metal.frameState.lamps
+                        XCTAssertEqual(lamps["tier-lamp-h"]?.core, .orange, change)
+                        XCTAssertEqual(lamps["tier-lamp-xh"]?.core, resting ? nil : .white, change)
+                    }
+                    XCTAssertEqual(events.filter { $0 == exit }, resting ? [exit] : [], change)
+
+                    // The page answers the exit while still locked. A different tier stays in its frame.
+                    let remaining: HardwareTier? = resting ? nil : .xh
+                    deck.apply(changed(remaining))
+                    clock.advance(4000)
+                    XCTAssertEqual(deck.input.knob.poll(), [], change)
+                    XCTAssertEqual(deck.input.knob.shown, resting ? .high : .xhigh, change)
+                    let expected = deck.input.knob.params.knob.angle(of: resting ? .high : .xhigh)
+                    XCTAssertEqual(deck.input.knob.needleAngle, expected, accuracy: 0.01, change)
+                    deck.apply(changed(remaining, open: false))
+                    if lock != nil && !resting {
+                        XCTAssertFalse(deck.input.knob.reduceMotion, change)
+                        XCTAssertEqual(deck.input.knob.needleAngle, expected, accuracy: 0.01, change)
+                        XCTAssertNil(deck.input.knob.nextDeadlineMs, "No sweep after closing " + change)
+                    }
+                    XCTAssertTrue(deck.input.knob.enabled, change)
+                    XCTAssertEqual(deck.input.knob.previewActive, !resting, change)
+                    XCTAssertEqual(deck.input.knob.shown, resting ? .high : .xhigh, change)
+                    XCTAssertEqual(events.filter { $0 == exit }, resting ? [exit] : [], change)
+                }
+            }
+        }
+    }
+
+    /// The page leaves Quota: its frame has no preview, and the clock of the old one must not run on.
+    func testAChangeOfPageEndsTheReleasedPreviewAndItsClock() throws {
+        let clock = TEManualClock()
+        try withDial(clock: clock) { deck, knob, _ in
+            XCTAssertTrue(knob.accessibilityPerformIncrement())
+            deck.apply(dialFrame(.xh))
+            XCTAssertTrue(knob.accessibilityPerformDecrement())
+            deck.apply(dialFrame(.h))
+            XCTAssertTrue(deck.input.knob.previewActive)
+            deck.apply(dialFrame())
+            XCTAssertFalse(deck.input.knob.previewActive)
+            clock.advance(4000)
+            XCTAssertEqual(deck.input.knob.poll(), [])
+            XCTAssertNil(deck.input.knob.nextDeadlineMs)
+        }
+    }
+
     func testTabDuringSpaceCancelsPendingAndActiveComparison() throws {
         try withDial { deck, knob, window in
             for active in [false, true] {

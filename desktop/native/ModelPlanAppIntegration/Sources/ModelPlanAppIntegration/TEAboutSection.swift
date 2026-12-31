@@ -160,6 +160,11 @@ import ModelPlanTEShell
                                   action: #selector(showExport)), at: 0)
         }
         let chip = c.about.architecture == .intelUntested ? SettingsAbout.intelNote.value(p.language) : t("苹果芯片", "Apple silicon")
+        // This footer carries the credits, which need primary ink on both finishes.
+        let credits = TEWindowFooter(
+            Self.fontNames + t("（\(Self.fontLicence)）· 厂商标志归各自所有",
+                               " (\(Self.fontLicence)) · Vendor marks belong to their owners"), finish: finish)
+        (credits.subviews.first as? NSTextField)?.textColor = .labelColor
         page.setGroups([
             .init(id: "identity", content: identity),
             .init(id: "machine", title: "", rows: [
@@ -185,9 +190,7 @@ import ModelPlanTEShell
                       enabled: c.capabilities.diagnosticsExportAvailable),
             ]),
             // Font and licence names read the same in both languages, so they sit outside the translated pair.
-            .init(id: "credits", content: TEWindowFooter(
-                Self.fontNames + t("（\(Self.fontLicence)）· 厂商标志归各自所有",
-                                   " (\(Self.fontLicence)) · Vendor marks belong to their owners"), finish: finish)),
+            .init(id: "credits", content: credits),
         ])
     }
 

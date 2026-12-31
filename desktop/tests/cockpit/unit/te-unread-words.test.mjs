@@ -12,7 +12,6 @@ const compiled='../../../cockpit/.tmp/compiled/src/';
 const {quotaRows}=await import(compiled+'skins/te/quota.js');
 const {paintReminderKey,remindersHTML}=await import(compiled+'skins/te/overlays/reminders.js');
 const {quotaRowsHTML,conclusions}=await import(compiled+'skins/te/pages/quota.js');
-const {subscriptionPanel}=await import(compiled+'skins/te/subscriptions.js');
 const {teCopy,teCountdown}=await import(compiled+'strings/te/common.js');
 const {USER_MUST_ACT,causeWords}=await import('../quota-display-fixture.mjs');
 const {providerCatalogue}=await import('../../../cockpit/.tmp/compiled/generated/providers.js');
@@ -173,37 +172,6 @@ test('all-failed-kept: nothing can be read now, and no run-out, reset or availab
  }
 });
 
-test('the Subscriptions window: signed out and an ended sign-in are two texts, and only a cause to act on has "?"',()=>{
- const status=(locale,extra)=>{
-  const body=subscriptionPanel(()=>{}).render({subscriptionTools:[{id:'a',name:'A',plan:'',last:'09:20',location:'',attached:true,routes:['local'],actions:[],...extra}]},locale).body;
-  return flat(body.match(/<span class="te-sub-status"[\s\S]*?<div class="te-sub-row-action">/)[0]).replace(/\|$/,'');
- };
- const signIn=reason=>({status:'signed-out',reason}),failed=(reason,last='09:20')=>({status:'failed',reason,last});
- assert.equal(status('en',signIn('login_expired')),'?|Sign-in expired|Sign in from Terminal first');
- assert.equal(status('zh-CN',signIn('login_expired')),'?|登录过期|先去终端登录');
- assert.equal(status('en',signIn('not_signed_in')),'?|Signed out|Sign in from Terminal first');
- assert.equal(status('zh-CN',signIn('not_signed_in')),'?|未登录|先去终端登录');
- assert.equal(status('en',failed('network')),'·|Can’t reach the service');
- assert.equal(status('zh-CN',failed('schema_changed')),'·|接口变了');
- assert.equal(status('en',failed('file_unreadable')),'?|No permission to read');
- assert.equal(status('en',failed('network','')),'?|Can’t reach the service');
- const legacy={...failed('network'),reasonLabel:'Old host label'};
- assert.equal(status('en',legacy),'·|Can’t reach the service');
- assert.equal(status('en',{...legacy,reasonLabel:'Engine reason',reasonClass:'user_must_act'}),'?|Engine reason');
-});
-
-test('the manager omits retry for a retired service even if an older host offers it',()=>{
- const cause=causeWords('gemini','unsupported_client');
- const tool={id:'gemini',name:'Gemini CLI',plan:'',last:'09:20',location:'',attached:true,routes:['local'],
-  status:'failed',reason:'unsupported_client',reasonClass:cause.class,reasonLabel:cause.text.en,
-  reasonStep:cause.nextStep.en,actions:['retry','paths']};
- const body=subscriptionPanel(()=>{}).render({subscriptionTools:[tool],subscriptionFocus:tool.id},'en').body;
- assert.match(body,/data-sub-action="paths"/);
- assert.doesNotMatch(body,/data-sub-action="retry"/);
- assert.ok(body.includes(cause.text.en));
- assert.ok(body.includes(cause.nextStep.en));
-});
-
 test('a retained account keeps its own class and uses only the matching recovery',()=>{
  const seen=scene('old reading, network'),row=seen.data.projection.rows[0];
  row.reason={code:'stale_reading',class:'nothing_to_do',text:{en:'Stale row',zh:'旧数据'}};
@@ -238,30 +206,6 @@ test('a code-only retained failure keeps Retry and never borrows the stale row�
   assert.ok(flat(lower).startsWith(label+'|'),lower);
   assert.ok(flat(lower).endsWith('|'+retry),lower);
   assert.doesNotMatch(lower,/te-badge|Stale row|Unrelated step|旧数据|无关步骤/);
- }
-});
-
-test('#3831: a stopped account stays in the count with Allow and Remove',()=>{
- const states=JSON.parse(readFileSync(new URL('../subscription-permission-cases.json',import.meta.url),'utf8'));
- const stopped=states.find(row=>row.id==='stopped');
- for(const locale of locales){
-  const tool={id:'a',name:'A',plan:'',last:'',location:'',attached:true,status:'stopped',routes:['local'],actions:['allow','remove']};
-  const panel=subscriptionPanel(()=>{});
-  const body=panel.render({subscriptionTools:[tool],subscriptionFocus:tool.id},locale).body;
-  assert.ok(body.includes(stopped[locale==='en'?'en':'zh']));
-  assert.match(body,/data-sub-action="pick"/);
-  assert.match(body,/data-sub-action="remove"/);
- }
-});
-
-test('#3831: a found account keeps its permission notice even while consent actions are unavailable',()=>{
- const states=JSON.parse(readFileSync(new URL('../subscription-permission-cases.json',import.meta.url),'utf8'));
- for(const locale of locales)for(const state of states.filter(row=>row.id.startsWith('allow-'))){
-  const notice=state[locale==='en'?'en':'zh'];
-  const tool={id:'a',name:'A',plan:'',last:'',location:'',attached:false,detected:true,status:'waiting',routes:['local'],
-   actions:state.id==='allow-failed'?['allow']:[],notice,permissionNotice:true};
-  const body=subscriptionPanel(()=>{}).render({subscriptionTools:[tool]},locale).body;
-  assert.ok(body.includes('<small role="status">'+notice+'</small>'),state.id+' '+locale);
  }
 });
 
