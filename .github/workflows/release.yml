@@ -84,6 +84,11 @@ jobs:
           persist-credentials: false
       - name: Take the commit
         run: git checkout -q --detach "$SHA"
+      - name: Require the pin and rehearsal tools on green
+        if: github.event_name == 'schedule'
+        run: |
+          test -f scripts/cli-release-pin.py
+          test -f testdata/cli-upgrade/current.json
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24"
@@ -190,12 +195,18 @@ jobs:
       - name: Capture consent and upgrade state in isolated namespaces
         run: |
           set -eu
+          git checkout -q --detach "$SHA"
           sudo apt-get install -y bubblewrap
           python3 -B scripts/cli-release-pin.py "$TAG" "$SHA" "$RUNNER_TEMP/dist"
       - name: Prepare a patch for a maintainer to open as a PR
         run: |
           set -eu
-          git add -A
+          git add -A -- CHANGELOG.md changelog.d claude-code codex skills/model-plan testdata/cli-upgrade \
+            desktop/native/consent-cli-pin.json desktop/native/tools/distribution/test_consent_input.py \
+            desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/Fixtures \
+            desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityConsentCLIIdentity.generated.swift \
+            desktop/native/verification/u5-real-input-scenario.json
+          git diff --quiet HEAD -- cli/
           git diff --cached --check
           git diff --cached --binary > "$RUNNER_TEMP/pin.patch"
           test -s "$RUNNER_TEMP/pin.patch"

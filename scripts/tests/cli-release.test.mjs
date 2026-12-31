@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
 import test from "node:test";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { baseline, elapsed, heartbeat, manifest, publish, referenceWatch } from "../cli-release.mjs";
+import { baseline, elapsed, heartbeat, manifest, observations, publish, referenceWatch } from "../cli-release.mjs";
 
 const hour = 3600000, now = Date.parse("2026-12-31T12:00:00Z");
 const at = hours => new Date(now - hours * hour).toISOString();
@@ -18,15 +19,48 @@ const run = {
   created_at: at(2), status: "completed", conclusion: "success",
 };
 
-test("a missed tick alarms independently and a later successful tick clears it", () => {
-  heartbeat([run], now);
-  assert.throws(() => heartbeat([], now));
-  assert.throws(() => heartbeat([run], now + 7 * hour));
+test("a missed tick alarms independently and a later successful tick clears it", async () => {
+  const plan = { name: "plan", run_id: run.id, run_attempt: 1, head_sha: sha,
+    status: "completed", conclusion: "success", completed_at: at(1) };
+  const check = (runs, time, jobs = [plan]) => heartbeat({
+    pages: async (path, key) => ({ complete: true, items: key === "workflow_runs" ? runs : jobs }),
+  }, time);
+  await check([run], now);
+  await assert.rejects(check([], now));
+  await assert.rejects(check([run], now + 7 * hour));
+  await assert.rejects(check([run], now, []));
+  await assert.rejects(check([run], now, [{ ...plan, conclusion: "skipped" }]));
   for (const wrong of [{ event: "workflow_dispatch" }, { head_branch: "other" }, { run_attempt: 2 },
     { conclusion: "failure" }, { status: "queued" }, { created_at: at(-1) }]) {
-    assert.throws(() => heartbeat([{ ...run, ...wrong }], now));
+    await assert.rejects(check([{ ...run, ...wrong }], now));
   }
-  heartbeat([run, { ...run, id: 45, created_at: at(-6) }], now + 7 * hour);
+  await check([run, { ...run, id: 45, created_at: at(-6) }], now + 7 * hour,
+    [{ ...plan, run_id: 45, completed_at: at(-6.5) }]);
+});
+
+test("only a successful first-attempt observation from the scheduled release can start the clock", async () => {
+  const tick = { ...run, created_at: at(26) };
+  const job = { name: "Observe " + base.sha + " " + middle, run_id: tick.id, run_attempt: 1,
+    head_sha: tick.head_sha, status: "completed", conclusion: "success", completed_at: at(25) };
+  const read = (record, result) => observations({
+    pages: async (path, key) => {
+      if (key === "workflow_runs") {
+        assert.match(path, /^\/actions\/workflows\/release.yml\/runs\?event=schedule&branch=main/);
+        return { complete: true, items: [record] };
+      }
+      assert.equal(path, "/actions/runs/44/attempts/1/jobs");
+      return { complete: true, items: [result] };
+    },
+  }, now);
+  assert.deepEqual(await read(tick, job), [{ base: base.sha, sha: middle, at: now - 25 * hour }]);
+  for (const wrong of [{ run_attempt: 2 }, { conclusion: "failure" }, { event: "pull_request" },
+    { head_branch: "other" }, { path: ".github/workflows/other.yml" }]) {
+    assert.deepEqual(await read({ ...tick, ...wrong }, job), []);
+  }
+  for (const wrong of [{ name: "Observe" }, { run_id: 43 }, { head_sha: middle }, { run_attempt: 2 },
+    { conclusion: "skipped" }, { completed_at: undefined }]) {
+    assert.deepEqual(await read(tick, { ...job, ...wrong }), []);
+  }
 });
 
 test("only a continuous difference observed for over a day is due", () => {
@@ -147,4 +181,60 @@ test("missing or corrupted build evidence stops before draft creation", t => {
   assert.throws(() => manifest(dir));
   rmSync(join(dir, "checksums.txt"));
   assert.throws(() => manifest(dir));
+});
+
+test("pin preparation binds unmodified consent bytes and the helper to the release", () => {
+  // Replace the network and sandbox, keeping the real archive and provenance checks.
+  execFileSync("python3", ["-B", "-c", String.raw`
+import io, json, runpy, tarfile, tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+m = runpy.run_path("scripts/cli-release-pin.py")
+version = json.loads((m["NATIVE"] / "consent-cli-pin.json").read_text())["version"]
+preview = (m["FIXTURES"] / ("consent-v" + version + "-synthetic.json")).read_bytes()
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    name = m["NAME"] + ".tar.gz"
+    with tarfile.open(root / name, "w:gz") as tar:
+        member = tarfile.TarInfo(m["NAME"] + "/modelplan")
+        member.size = 4
+        tar.addfile(member, io.BytesIO(b"test"))
+    archive = m["digest"]((root / name).read_bytes())
+    (root / "checksums.txt").write_text(archive + "  " + name + "\n")
+    def fetch(url, timeout):
+        return (root / url.split("/")[-1]).open("rb")
+    def sandbox(directory, args, upgrade=False):
+        if upgrade:
+            (directory / "state" / "test").write_bytes(b"synthetic")
+        return preview
+    fixture = root / "fixtures"
+    fixture.mkdir()
+    upgrade = root / "upgrade"
+    upgrade.mkdir()
+    check = root / "test.py"
+    check.write_text(m["TEST"].read_text())
+    with patch.dict(m["capture"].__globals__, FIXTURES=fixture, UPGRADE=upgrade, TEST=check, sandbox=sandbox, urlopen=fetch):
+        m["capture"]("v9.9.9", "a"*40, root)
+        evidence = json.loads((fixture / "consent-v9.9.9-provenance.json").read_text())
+        assert evidence["rawSourceHelperSHA256"] == m["digest"](b"test")
+        assert evidence["sourceArchiveSHA256"] == archive
+        assert evidence["outputSHA256"] == m["digest"](preview)
+        assert evidence["sourceCommit"] in check.read_text()
+        assert (fixture / "consent-v9.9.9-synthetic.json").read_bytes() == preview
+        assert (upgrade / "v9.9.9" / "test").exists()
+    with patch.dict(m["helper"].__globals__, urlopen=lambda *a, **kw: io.BytesIO(b"wrong")):
+        try:
+            m["helper"]("https://example.invalid", root, root)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("wrong public bytes accepted")
+    for change in [{"mode":"on"}, {"tools":[]}, {"scopes":[]}]:
+        try:
+            m["validate_preview"](json.dumps({**json.loads(preview), **change}))
+        except ValueError:
+            continue
+        raise AssertionError("unsafe preview accepted")
+`], { cwd: new URL("../../", import.meta.url) });
 });

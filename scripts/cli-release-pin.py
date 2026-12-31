@@ -76,7 +76,7 @@ os.execv(sys.argv[2], sys.argv[2:])
 def sandbox(directory, args, *, upgrade=False):
     outside = directory / "outside"
     outside.touch()
-    home = directory / "synthetic"
+    home = directory / ("upgrade-home" if upgrade else "preview-home")
     home.mkdir()
     for tool in (".claude", ".codex"):
         (home / tool).mkdir()
@@ -128,7 +128,6 @@ def capture(tag, sha, dist):
         # Give the state generator a fresh home and its own isolated output directory.
         state = directory / "state"
         state.mkdir()
-        (directory / "synthetic").rename(directory / "preview")
         written = datetime.now(timezone.utc).date().isoformat()
         sandbox(directory, ["/bin/sh", "/generate.sh", "/modelplan", "/state"], upgrade=True)
         require(written == datetime.now(timezone.utc).date().isoformat(), "capture crossed UTC midnight")
@@ -142,9 +141,14 @@ def capture(tag, sha, dist):
 def main(tag, sha, dist):
     require(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag) and re.fullmatch(r"[0-9a-f]{40}", sha),
             "invalid subject")
-    subprocess.run(["git", "diff", "--quiet", sha, "HEAD", "--", "cli/"], check=True)
+    require(subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() == sha,
+            "pin base differs from the release")
     capture(tag, sha, Path(dist))
     subprocess.run(["node", "scripts/pin-cli.mjs", tag, "--native"], check=True)
+    pin = json.loads((NATIVE / "consent-cli-pin.json").read_text())
+    for key, expected in pin["sha256"].items():
+        require(digest((Path(dist) / f"modelplan_{key}.tar.gz").read_bytes()) == expected,
+                "pin differs from the checked build")
     subprocess.run(["node", "scripts/changelog.mjs", "--collate", tag], check=True)
     subprocess.run([sys.executable, "-B", str(TEST)], check=True)
     subprocess.run(["go", "test", "-count=1", "-run", "^TestUpgrade", "./cmd/modelplan"], cwd="cli", check=True)

@@ -42,7 +42,7 @@ export async function baseline(gh) {
   const tag = last.tag_name;
   assert(releases.filter(r => r.tag_name === tag).length === 1, "ambiguous baseline");
   const sha = await ref(gh, "tags/" + tag);
-  assert(sha === last.target_commitish || last.target_commitish === "main", "release target disagrees with tag");
+  assert(sha === last.target_commitish, "release target disagrees with tag");
   const [major, minor, patch] = parts(last);
   assert(Number.isSafeInteger(patch + 1));
   return { tag, sha, published: Date.parse(last.published_at), next: "v" + [major, minor, patch + 1].join("."), releases };
@@ -56,6 +56,7 @@ export async function referenceWatch(gh, sha, now = Date.now) {
   const s = matches[0];
   const age = now() - Date.parse(s?.created_at);
   assert(matches.length === 1 && s.context === "reference-watch" && s.state === "success" &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(s.created_at) &&
     s.creator?.login === "guanbear" && s.creator.id === 11829005 && s.creator.type === "User" &&
     age >= 0 && age <= day, "need a fresh reference-watch success from guanbear");
 }
@@ -74,21 +75,22 @@ export function elapsed({ base, sha, observations, now, tree = cliTree, history 
 }
 
 const runsPath = "/actions/workflows/release.yml/runs?event=schedule&branch=main";
-export function scheduled(run) {
+function scheduled(run) {
   return run.path?.split("@")[0] === ".github/workflows/release.yml" && run.head_branch === "main" &&
     run.event === "schedule" && run.head_repository?.full_name === repository && run.run_attempt === 1 &&
     Number.isSafeInteger(run.id) && shaPattern.test(run.head_sha);
 }
 
-async function observations(gh, now) {
-  const runs = await list(gh, runsPath + "&created=%3E%3D" + new Date(now - 3 * day).toISOString(), "workflow_runs");
+export async function observations(gh, now) {
+  const since = new Date(now - 3 * day).toISOString();
+  const runs = await list(gh, runsPath + "&created=" + encodeURIComponent(">=" + since), "workflow_runs");
   const result = [];
   for (const run of runs.filter(scheduled)) {
-    if (run.conclusion !== "success" || run.status !== "completed" || now - Date.parse(run.created_at) <= day) continue;
+    if (run.conclusion !== "success" || run.status !== "completed" || !(now - Date.parse(run.created_at) > day)) continue;
     const jobs = await list(gh, "/actions/runs/" + run.id + "/attempts/1/jobs", "jobs");
     for (const job of jobs) {
       const match = /^Observe ([0-9a-f]{40}) ([0-9a-f]{40})$/.exec(job.name);
-      if (match && job.run_id === run.id && job.head_sha === run.head_sha && job.conclusion === "success" &&
+      if (match && job.run_id === run.id && job.run_attempt === 1 && job.head_sha === run.head_sha && job.conclusion === "success" &&
           job.status === "completed" && Date.parse(job.completed_at) >= Date.parse(run.created_at)) {
         result.push({ base: match[1], sha: match[2], at: Date.parse(job.completed_at) });
       }
@@ -97,17 +99,33 @@ async function observations(gh, now) {
   return result;
 }
 
-export function heartbeat(runs, now) {
+export async function heartbeat(gh, now) {
+  const runs = await list(gh, runsPath, "workflow_runs");
   const latest = runs.filter(scheduled).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
   const age = now - Date.parse(latest?.created_at);
   assert(age >= 0 && age <= 8 * 3600000 && latest.status === "completed" && latest.conclusion === "success",
     "CLI release schedule missing, late or unsuccessful");
+  const jobs = await list(gh, "/actions/runs/" + latest.id + "/attempts/1/jobs", "jobs");
+  const plans = jobs.filter(job => job.name === "plan");
+  const plan = plans[0];
+  assert(plans.length === 1 && plan.run_id === latest.id && plan.run_attempt === 1 &&
+    plan.head_sha === latest.head_sha && plan.status === "completed" && plan.conclusion === "success" &&
+    Date.parse(plan.completed_at) >= Date.parse(latest.created_at) && Date.parse(plan.completed_at) <= now,
+    "scheduled release plan did not run");
 }
 
-function eligible(base, sha, tag) {
+async function eligible(gh, base, sha, tag) {
   assert(version.test(tag) && shaPattern.test(sha) && gitTools().isAncestor(sha, "HEAD") &&
     gitTools().isAncestor(base.sha, sha), "release is outside main history");
   assert(!base.releases.some(r => r.tag_name === tag) && !git("tag", "-l", tag), "version already used");
+  const refs = await list(gh, "/git/matching-refs/tags/" + tag);
+  assert(refs.every(r => typeof r.ref === "string" && r.ref !== "refs/tags/" + tag), "tag already exists");
+}
+
+async function dueOnGreen(gh, base, sha, now) {
+  if (cliTree(sha) === cliTree(base.sha)) return false;
+  return elapsed({ base, sha, now, observations: await observations(gh, now),
+    history: head => git("rev-list", "--first-parent", base.sha + ".." + head).split("\n") });
 }
 
 export async function plan(gh, env, now = Date.now()) {
@@ -116,9 +134,8 @@ export async function plan(gh, env, now = Date.now()) {
   assert(auto || env.GITHUB_EVENT_NAME === "workflow_dispatch", "unexpected release event");
   const sha = auto ? await ref(gh, "heads/green") : env.SHA;
   const tag = auto ? base.next : "v" + env.VERSION;
-  eligible(base, sha, tag);
-  const due = !auto || elapsed({ base, sha, now, observations: await observations(gh, now),
-    history: head => git("rev-list", "--first-parent", base.sha + ".." + head).split("\n") });
+  await eligible(gh, base, sha, tag);
+  const due = !auto || await dueOnGreen(gh, base, sha, now);
   if (due) await referenceWatch(gh, sha);
   return { sha, tag, base: base.sha, previous: base.tag, due };
 }
@@ -175,7 +192,7 @@ async function main(env) {
   assert.equal(env.GITHUB_REPOSITORY, repository);
   const gh = client({ repo: repository, token: env.GITHUB_TOKEN });
   if (mode === "alarm") {
-    heartbeat(await list(gh, runsPath, "workflow_runs"), Date.now());
+    await heartbeat(gh, Date.now());
     return;
   }
   if (mode === "plan") {
@@ -196,8 +213,10 @@ async function main(env) {
       assert(matches.length === 1 && matches[0].id === ownDraft && matches[0].draft === true);
       last.releases = last.releases.filter(r => r.id !== ownDraft);
     }
-    eligible(last, subject.sha, subject.tag);
-    if (auto) assert(subject.tag === last.next && cliTree(last.sha) !== cliTree(subject.sha));
+    await eligible(gh, last, subject.sha, subject.tag);
+    if (auto) {
+      assert(subject.tag === last.next && await dueOnGreen(gh, last, subject.sha, Date.now()), "release no longer due");
+    }
     const train = await verify({ gh, git: gitTools(), sha: subject.sha, allowOwed: true });
     assert(train.ok && (!auto || train.green === subject.sha), "train or green changed");
     if (auto) assert.equal(await ref(gh, "heads/green"), subject.sha);
