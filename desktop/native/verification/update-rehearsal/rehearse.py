@@ -33,6 +33,8 @@ import update_feed  # noqa: E402
 import walkthrough  # noqa: E402
 
 HOST = "updates.modelplan.ai"
+PROVIDER = "api.z.ai"  # where a saved GLM key is used; the local host answers for it, so the throwaway key goes nowhere else
+PROVIDER_PATH = "/api/monitor/usage/quota/limit"
 CONFIGURED_FEED = "https://%s/macos/appcast.xml" % HOST
 BETA_FEED = update_feed.beta_feed_url(CONFIGURED_FEED)
 FEED_PATH = "/macos/appcast-beta.xml"
@@ -41,18 +43,21 @@ APP = Path("/Applications/ModelPlan.app")
 EXECUTABLE = "Contents/MacOS/ModelPlan"
 KEY_SERVICE = "ai.modelplan.reader-keys"
 KEY_FILE = "Library/Caches/modelplan/reader-keys-v1.json"
+KEY_SCOPE = "zai.account_usage.api_key"  # a key moves to the Keychain only when the person has allowed this scope
 SETTINGS = "Library/Application Support/ModelPlan/settings.json"
 CONSENT = ".config/modelplan/consent.json"
 # Everything the app, its engine and the updater keep in the home folder: one snapshot per starting build.
 PROFILE = ("Library/Application Support/ModelPlan", "Library/Caches/modelplan", "Library/Caches/" + BUNDLE_ID,
            "Library/HTTPStorages/" + BUNDLE_ID, "Library/Preferences/%s.plist" % BUNDLE_ID, "Library/Logs/ModelPlan",
-           ".config/modelplan", ".codex")
+           ".config/modelplan", ".codex", ".zcode")
+CHECK_TITLES = ("Check for updates", "Check for Updates", "Install…")  # beta.3; newer builds, before and after a find
 SPARKLE = "{%s}" % update_feed.NS
 SEED = {
     "declared": [{"planId": "synthetic-ok", "remainingPercent": 80, "resetMinutes": 120}],
     "codex": {"plan": "plus", "subscriptionRef": "aaaaaaaaaaaaaaaa", "windows": [
         {"kind": "five_hour", "windowMinutes": 300, "remainingPercent": 63, "resetMinutes": 240}]},
-    "consent": {"allow": ["codex.local_history"]},
+    "consent": {"allow": ["codex.local_history", KEY_SCOPE]},
+    "files": [{"path": ".zcode/README", "text": "Rehearsal: makes the tool visible, so that its scope can be allowed.\n"}],
     "history": {"days": 30, "cwds": ["~/work/example"],
                 "models": [{"model": "gpt-6.2-sol", "inputTokens": 240000, "outputTokens": 6000}]},
 }
@@ -84,9 +89,9 @@ def package_facts(info, codesign, gatekeeper):
     return facts
 
 
-def package_problems(facts, committed_key):
+def package_problems(facts, committed_key, owner_test=False):
     want = {"bundleID": BUNDLE_ID, "signedID": BUNDLE_ID, "key": committed_key, "feed": CONFIGURED_FEED,
-            "channel": "beta", "notarized": True}
+            "channel": "beta", "notarized": True, "ownerTest": owner_test}
     problems = ["%s is %r" % (name, facts.get(name)) for name, value in want.items() if facts.get(name) != value]
     if not str(facts.get("authority")).startswith("Developer ID Application:") or facts.get("team") in (None, "not set"):
         problems.append("not signed with a Developer ID Application certificate")
@@ -113,6 +118,9 @@ def verify_sums(folder):
         name = name.strip().lstrip("*")
         if Path(name).name != name:
             raise Stop("SHA256SUMS names a path")
+        # The signed candidate waits under its build name; the run's sums already name it as the feed does.
+        if not (folder / name).exists() and name.startswith("ModelPlan-") and (folder / "ModelPlan-arm64.zip").exists():
+            shutil.copyfile(folder / "ModelPlan-arm64.zip", folder / name)
         if hashlib.sha256((folder / name).read_bytes()).hexdigest() != digest:
             raise Stop(name + " differs from SHA256SUMS")
         digests[name] = digest
@@ -162,9 +170,18 @@ class Feed:
         self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self.context.load_cert_chain(certificate, key)
         self.case, self.feed, self.archive, self.cut, self.server = "", b"", None, False, None
+        self.key = None  # compared with what the provider's name receives; only the answer is logged
 
     def offer(self, case, feed, archive=None, cut=False):
         self.case, self.feed, self.archive, self.cut = case, feed, archive and Path(archive), cut
+
+    def quota(self, authorization):
+        """The provider's answer to a saved key, and whether it was the throwaway key. The header itself is never kept."""
+        same = bool(self.key) and authorization in (self.key, "Bearer " + self.key)
+        limit = {"type": "TOKENS_LIMIT", "unit": 3, "number": 5, "percentage": 40, "nextResetTime": int((time.time() + 7200) * 1000)}
+        body = {"code": 200, "success": True, "msg": "ok", "data": {"limits": [limit], "level": "pro"}} if same \
+            else {"code": 401, "success": False, "msg": "no"}
+        return same, json.dumps(body).encode()
 
     def answer(self, path):
         if path == FEED_PATH:
@@ -178,6 +195,16 @@ class Feed:
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
+                if self.headers.get("Host", "").split(":")[0] == PROVIDER:
+                    same, sent = owner.quota(self.headers.get("Authorization", ""))
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(sent)))
+                    self.end_headers()
+                    owner.write({"case": owner.case, "host": PROVIDER, "path": self.path.split("?")[0], "status": 200, "savedKey": same})
+                    self.wfile.write(sent)
+                    self.close_connection = True
+                    return
                 body, kind = owner.answer(self.path)
                 status, sent = 200 if body is not None else 404, body or b""
                 self.send_response(status)
@@ -189,8 +216,7 @@ class Feed:
                     sent = sent[:len(sent) // 2]
                 line = {"case": owner.case, "path": self.path, "status": status, "bytes": len(sent), "cut": cut,
                         "sha256": hashlib.sha256(sent).hexdigest(), "agent": self.headers.get("User-Agent", "")}
-                with owner.log.open("a", encoding="utf-8") as log:
-                    log.write(json.dumps(line, sort_keys=True) + "\n")
+                owner.write(line)
                 self.wfile.write(sent)
                 self.close_connection = True
 
@@ -213,15 +239,26 @@ class Feed:
         self.server.socket = self.context.wrap_socket(self.server.socket, server_side=True)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
+    def write(self, line):
+        with self.log.open("a", encoding="utf-8") as log:
+            log.write(json.dumps(line, sort_keys=True) + "\n")
+
     def stop(self):
         if self.server:
             self.server.shutdown()
             self.server.server_close()
             self.server = None
 
-    def requests(self, case):
+    def entries(self, case):
         lines = self.log.read_text(encoding="utf-8").splitlines() if self.log.exists() else []
         return [entry for entry in map(json.loads, lines) if entry["case"] == case]
+
+    def requests(self, case):
+        return [entry for entry in self.entries(case) if entry.get("host") != PROVIDER]
+
+    def key_uses(self, case):
+        """One bool per read with a saved key: was it the throwaway key?"""
+        return [entry["savedKey"] for entry in self.entries(case) if entry.get("host") == PROVIDER]
 
 
 def make_certificate(folder):
@@ -231,7 +268,7 @@ def make_certificate(folder):
     config.write_text("[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=ModelPlan update rehearsal\n"
                       "[ca]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\nsubjectKeyIdentifier=hash\n"
                       "[leaf]\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\nkeyUsage=digitalSignature,keyEncipherment\n"
-                      "subjectAltName=DNS:%s\n" % HOST)
+                      "subjectAltName=DNS:%s,DNS:%s\n" % (HOST, PROVIDER))
 
     def openssl(*arguments):
         subprocess.run(["openssl", *map(str, arguments)], check=True, capture_output=True, cwd=folder)
@@ -249,14 +286,16 @@ def sudo(*command, **options):
 
 def redirect_host(authority, folder):
     """Block the real addresses first, then send the name to this Mac, then trust the test authority."""
-    found = subprocess.run("dig +short A %s; dig +short AAAA %s" % (HOST, HOST), shell=True, capture_output=True, text=True).stdout
-    real = [line for line in found.split() if re.fullmatch(r"[0-9.]+|[0-9a-f:]*:[0-9a-f:]+", line)]
-    if not real:
-        raise Stop("the real update host's addresses are unknown, so it cannot be blocked")
+    real = {}
+    for name in (HOST, PROVIDER):
+        found = subprocess.run("dig +short A %s; dig +short AAAA %s" % (name, name), shell=True, capture_output=True, text=True).stdout
+        real[name] = [line for line in found.split() if re.fullmatch(r"[0-9.]+|[0-9a-f:]*:[0-9a-f:]+", line)]
+        if not real[name]:
+            raise Stop("the real addresses of %s are unknown, so it cannot be blocked" % name)
     rules = Path(folder) / "pf.conf"
-    rules.write_text("block drop out quick proto { tcp udp } to { %s }\n" % " ".join(real))
+    rules.write_text("block drop out quick proto { tcp udp } to { %s }\n" % " ".join(sorted({a for each in real.values() for a in each})))
     sudo("pfctl", "-ef", rules)
-    sudo("tee", "-a", "/etc/hosts", input="\n127.0.0.1 %s\n::1 %s\n" % (HOST, HOST))
+    sudo("tee", "-a", "/etc/hosts", input="".join("\n127.0.0.1 %s\n::1 %s\n" % (name, name) for name in (HOST, PROVIDER)))
     sudo("dscacheutil", "-flushcache")
     sudo("killall", "-HUP", "mDNSResponder")
     sudo("security", "add-trusted-cert", "-d", "-r", "trustRoot", "-k", "/Library/Keychains/System.keychain", authority)
@@ -264,15 +303,16 @@ def redirect_host(authority, folder):
 
 
 def require_redirect(real):
-    here = {entry[4][0] for entry in socket.getaddrinfo(HOST, 443, proto=socket.IPPROTO_TCP)}
-    if not here <= {"127.0.0.1", "::1"}:
-        raise Stop("the update host's name still leads elsewhere")
-    for address in real:
-        target = "[%s]" % address if ":" in address else address
-        reached = subprocess.run(["curl", "-sk", "-m", "5", "-o", "/dev/null", "--resolve", "%s:443:%s" % (HOST, target),
-                                  "https://%s%s" % (HOST, FEED_PATH)], capture_output=True)
-        if reached.returncode == 0:
-            raise Stop("the real update host still answers")
+    for name, addresses in real.items():
+        here = {entry[4][0] for entry in socket.getaddrinfo(name, 443, proto=socket.IPPROTO_TCP)}
+        if not here <= {"127.0.0.1", "::1"}:
+            raise Stop(name + " still leads elsewhere")
+        for address in addresses:
+            target = "[%s]" % address if ":" in address else address
+            reached = subprocess.run(["curl", "-sk", "-m", "5", "-o", "/dev/null", "--resolve", "%s:443:%s" % (name, target),
+                                      "https://%s/" % name], capture_output=True)
+            if reached.returncode == 0:
+                raise Stop("the real %s still answers" % name)
 
 
 # The update window (Sparkle 2.9.6, English titles)
@@ -302,10 +342,22 @@ def settings_changes(before, after):
     return sorted(name for name, value in old.items() if new.get(name) != value)
 
 
-def key_result(moves, item, file_has_key):
-    """The key is in exactly one place: the Keychain when the new build knows the item, else the file."""
-    place = {(True, False): "Keychain", (False, True): "file", (True, True): "both", (False, False): "nowhere"}[(item, file_has_key)]
-    return place == ("Keychain" if moves else "file"), "the key is in: " + place
+def key_place(item, on_disk):
+    return {(True, False): "Keychain", (False, True): "file", (True, True): "both", (False, False): "nowhere"}[(item, bool(on_disk))]
+
+
+def history_totals(ledger):
+    """Imported use per day, as a person sees it. A new build may add fields and rows, never change these numbers."""
+    totals = {}
+    for row in ledger.get("rows") or []:
+        for name in ("turns", "observedRequests", "observedOutputTokens"):
+            totals[(row.get("day"), name)] = totals.get((row.get("day"), name), 0) + row.get(name, 0)
+    return totals
+
+
+def history_changes(before, after):
+    old, new = history_totals(before), history_totals(after)
+    return sorted({day for (day, name), value in old.items() if new.get((day, name)) != value})
 
 
 def same_place(before, after, slack=2):
@@ -393,6 +445,10 @@ class Rehearsal:
         time.sleep(1)
         return done
 
+    def button(self, title):
+        return any(node.get("role") == "AXButton" and node.get("title") == title and walkthrough.visible(node)
+                   for node, _ in walkthrough.nodes(self.tree()))
+
     def launch(self):
         subprocess.run(["open", str(APP)], check=True)
         found = self.until(self.pids, 30)
@@ -418,6 +474,11 @@ class Rehearsal:
                     self.click("ax^:scope.firstRun.tool.", 2)
                 elif not on("ax:firstRun.doneReason"):
                     self.click("ax:firstRun.done", 2)
+            elif on("first-run-window"):  # newer builds: closing the page allows nothing
+                quiet = 0
+                x, y, w, h = on("first-run-window")["frame"]
+                self.host.helper("click", x + w * walkthrough.FIRST_RUN_PLATE[0], y + h * walkthrough.FIRST_RUN_PLATE[1])
+                self.host.helper("key", "cmd-w")
             elif on("ax:tour.skipInvite"):
                 quiet = 0
                 self.host.helper("press", self.pid, "id", "tour.skipInvite")
@@ -466,17 +527,25 @@ class Rehearsal:
         if not self.press("Settings…"):
             self.shot("no-settings-item")
             raise Stop(self.case + ": the menu has no Settings… item")
-        about, side = self.find("ax:settings.pane.about", 30), self.find("ax:settings.sidebar", 5)
-        if not (about and side):
-            self.shot("no-about")
-            raise Stop(self.case + ": Settings has no About page")
-        # The widget rests on the left edge and may lie over the word, so press the free right part of the row.
-        self.host.helper("click", side["frame"][0] + side["frame"][2] * 0.8, walkthrough.centre(about["frame"])[1])
-        if not self.find("title^:Check for updates", 20):
+        if self.until(lambda: walkthrough.resolve(self.tree(), "ax:settings.sidebar")
+                      or walkthrough.resolve(self.tree(), "ax:section-about"), 30) is None:
+            self.shot("no-settings")
+            raise Stop(self.case + ": Settings did not open")
+        if walkthrough.resolve(self.tree(), "ax:section-about"):
+            self.host.helper("press", self.pid, "id", "section-about")
+        else:
+            about, side = self.find("ax:settings.pane.about", 10), self.find("ax:settings.sidebar", 5)
+            if not (about and side):
+                self.shot("no-about")
+                raise Stop(self.case + ": Settings has no About page")
+            # The widget rests on the left edge and may lie over the word, so press the free right part of the row.
+            self.host.helper("click", side["frame"][0] + side["frame"][2] * 0.8, walkthrough.centre(about["frame"])[1])
+        title = self.until(lambda: next((t for t in CHECK_TITLES if self.button(t)), None), 20)
+        if not title:
             self.shot("no-check-button")
             raise Stop(self.case + ": About has no Check for updates")
         pressed = time.time()
-        self.press("Check for updates")
+        self.press(title)
         found = self.answer(100)  # a host that does not answer is given up after the system's 60 seconds
         self.waited = round(time.time() - pressed)
         return found
@@ -529,27 +598,54 @@ class Rehearsal:
         if not turns:
             raise Stop("no history was imported, so nothing can be kept")
         self.history = Path(report["file"])
-        key = self.home / KEY_FILE
-        key.write_text(json.dumps({"schemaVersion": 1, "providers": {"zai": {"key": self.key, "region": "global"}}}))
-        key.chmod(0o600)
         self.launch()
         self.settle()
         self.quit()
+        # Last, so that every case starts with the key where beta.3 keeps it; a newer starting build moves it by itself.
+        key = self.home / KEY_FILE
+        key.write_text(json.dumps({"schemaVersion": 1, "providers": {"zai": {"key": self.key, "region": "global"}}}))
+        key.chmod(0o600)
         with tarfile.open(snapshot, "w") as saved:
             for name in PROFILE:
                 if (self.home / name).exists():
                     saved.add(self.home / name, arcname=name)
 
     def state(self):
-        def digest(path):
-            return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
-        key = self.home / KEY_FILE
         login = subprocess.run(["sudo", "-n", "sfltool", "dumpbtm"], capture_output=True, text=True).stdout
         return {"settings": json.loads((self.home / SETTINGS).read_text(encoding="utf-8")),
-                "consent": json.loads((self.home / CONSENT).read_text(encoding="utf-8")), "history": digest(self.history),
-                "keyInFile": key.exists() and self.key.encode() in key.read_bytes(),
+                "consent": json.loads((self.home / CONSENT).read_text(encoding="utf-8")), "history": json.loads(self.history.read_text(encoding="utf-8")) if self.history.exists() else {},
+                "keyFiles": self.key_files(),
                 "keyItem": subprocess.run(["security", "find-generic-password", "-s", KEY_SERVICE], capture_output=True).returncode == 0,
                 "loginItem": BUNDLE_ID in login}
+
+    def key_files(self):
+        """Files of the app, the engine or the updater that hold the key, wherever they are. Names only."""
+        return sorted({name for part in PROFILE if (self.home / part).is_dir() for name in leaks(self.home / part, self.key)}
+                      | {Path(part).name for part in PROFILE if (self.home / part).is_file() and self.key.encode() in (self.home / part).read_bytes()})
+
+    def key_record(self):
+        """The old file after a move: an entry that says where the key is, without the key."""
+        path = self.home / KEY_FILE
+        entry = json.loads(path.read_text(encoding="utf-8"))["providers"].get("zai", {}) if path.exists() else {}
+        return entry.get("keychain") is True and "key" not in entry
+
+    def key_used(self, earlier, seconds):
+        """Whether a read after `earlier` reads reached the provider's name with the saved key."""
+        self.until(lambda: len(self.feed.key_uses(self.case)) > earlier, seconds, 2)
+        later = self.feed.key_uses(self.case)[earlier:]
+        return bool(later) and all(later), "%d reads, %d with the saved key" % (len(later), sum(later))
+
+    def key_rows(self, when, facts, earlier):
+        """Place first, then use: the engine reads on its own schedule, at most every ten minutes."""
+        if facts["knowsKeychainItem"]:
+            self.until(lambda: self.state()["keyItem"] and not self.key_files(), 90, 3)
+            state = self.state()
+            self.row("the saved key is in the Keychain " + when, state["keyItem"] and self.key_record(), key_place(state["keyItem"], state["keyFiles"]))
+            self.row("no file holds the key " + when, not state["keyFiles"], ", ".join(state["keyFiles"]) or "the old file only says that the Keychain has it")
+        else:
+            state = self.state()
+            self.row("the saved key is in its file " + when, not state["keyItem"] and bool(state["keyFiles"]), key_place(state["keyItem"], state["keyFiles"]))
+        self.row("the saved key works " + when, *self.key_used(earlier, 720))
 
     # Cases
 
@@ -596,6 +692,7 @@ class Rehearsal:
     def update(self, start, target, offer):
         self.launch()
         self.settle()
+        self.key_rows("before the update", start, 0)
         before, place, old = self.state(), self.widget(), self.pid
         state, words = self.check_for_updates()
         self.row("the update is offered", state == "offer" and any(offer["version"] in word for word in words), state)
@@ -607,6 +704,7 @@ class Rehearsal:
         if state != "ready":
             self.sparkle_log(self.since)
             raise Stop("the update could not be installed")
+        uses = len(self.feed.key_uses(self.case))
         self.press("Install and Relaunch")
         started = self.until(lambda: [pid for pid in self.pids() if pid != old], 90)
         self.sparkle_log(self.since)
@@ -627,20 +725,38 @@ class Rehearsal:
         self.row("the widget keeps its place", same_place(place, after_place), "%s -> %s" % (place, after_place))
         self.row("reading permissions are kept", before["consent"] == after["consent"],
                  "same record" if before["consent"] == after["consent"] else "the record differs")
-        self.row("imported history is kept", before["history"] is not None and before["history"] == after["history"], "store %s" % ("unchanged" if before["history"] == after["history"] else "differs"))
-        self.row("the saved key is kept", *key_result(target["knowsKeychainItem"], after["keyItem"], after["keyInFile"]))
+        days = history_changes(before["history"], after["history"])
+        self.row("imported history is kept", bool(before["history"].get("rows")) and not days,
+                 "changed days: " + ", ".join(days) if days else "%d days with the same numbers" % len({d for d, _ in history_totals(before["history"])}))
         self.row("Open at Login is kept", before["loginItem"] == after["loginItem"], "registered: %s" % after["loginItem"])
         self.row("macOS permission questions", "not-run", "Notifications and Accessibility need a person; see the pictures for any question shown")
         self.fetched(FEED_PATH, "/macos/" + offer["archive"])
+        self.key_rows("after the update", target, uses)
+        self.shot("after-key")
 
-    def run(self, old_app, new_app, old, new):
-        """`old` and `new`: folder of the published files, {feed, archive}. All refusals come before the real update."""
+    def check_start(self, old, feed):
+        """Without a target: the profile, the way to About and the use of the key, on the installed older version alone."""
+        self.case = "start-only"
+        self.feed.offer(self.case, feed, None)
+        snapshot = self.out.parent / "start.tar"
+        self.prepare(old["app"], snapshot)
+        self.begin(self.case, old["app"], snapshot)
+        self.launch()
+        self.settle()
+        self.key_rows("before the update", self.result["packages"]["start"], 0)
+        state, _ = self.check_for_updates()
+        self.row("the published version is the newest", state == "current", state)
+
+    def run(self, old, new):
+        """`old` and `new`: {app, feed, archive, offer}. The update comes first, so its answer is there within minutes.
+        A start without a feed of its own (an owner test package) walks the update alone; the refusals need two feeds."""
+        old_app, new_app = old["app"], new["app"]
         old_facts, new_facts = self.result["packages"]["start"], self.result["packages"]["target"]
-        old_offer, new_offer = feed_offer(old["feed"]), feed_offer(new["feed"])
+        old_offer, new_offer = old["offer"], new["offer"]
         snapshots = self.out.parent / "snapshots"
         snapshots.mkdir()
         self.case = "prepare-start"
-        self.feed.offer(self.case, old["feed"], old["archive"])
+        self.feed.offer(self.case, old["feed"] or new["feed"], old["archive"])
         self.prepare(old_app, snapshots / "start.tar")
 
         def begin(case, app, snapshot, feed, archive, cut=False):
@@ -702,7 +818,7 @@ class Rehearsal:
             begin("lower-archive", new_app, "target.tar", edited_feed(old["feed"], build="99999999"), old["archive"])
             self.refused(new_facts, old_offer["archive"], "downgrade")
 
-        for case in (wrong_signature, no_feed, cut_download, withdrawn, update, lower):
+        for case in (update, wrong_signature, no_feed, cut_download, withdrawn, lower) if old["feed"] else (update,):
             try:
                 case()
             except (Stop, walkthrough.WalkthroughError, subprocess.SubprocessError, OSError, ValueError, KeyError) as error:
@@ -710,15 +826,21 @@ class Rehearsal:
                 self.shot("stopped")
 
 
-def published(folder, unpacked):
-    """The files of one release as its run made them: {feed, archive, app, digests}."""
+def published(folder, unpacked, owner_test=False):
+    """The files of one release as its run made them: {feed, archive, app, digests, offer}. An owner test package has no feed."""
     folder = Path(folder)
     digests = verify_sums(folder)
-    feed = (folder / "appcast-beta.xml").read_bytes()
-    offer = feed_offer(feed)
-    archive = folder / offer["archive"]
-    if not {"appcast-beta.xml", archive.name} <= set(digests) or archive.stat().st_size != offer["length"]:
-        raise Stop("the feed and the archive of %s do not belong together" % offer["build"])
+    feed = offer = None
+    if owner_test:
+        archive = folder / "ModelPlan-owner-test-arm64.zip"
+    else:
+        feed = (folder / "appcast-beta.xml").read_bytes()
+        offer = feed_offer(feed)
+        archive = folder / offer["archive"]
+        if "appcast-beta.xml" not in digests or archive.stat().st_size != offer["length"]:
+            raise Stop("the feed and the archive of %s do not belong together" % offer["build"])
+    if archive.name not in digests:
+        raise Stop(archive.name + " has no digest")
     subprocess.run(["ditto", "-x", "-k", str(archive), str(unpacked)], check=True)
     return {"feed": feed, "archive": archive, "app": Path(unpacked) / "ModelPlan.app", "digests": digests, "offer": offer}
 
@@ -726,7 +848,9 @@ def published(folder, unpacked):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--start", type=Path, required=True, help="published files of the installed older version")
-    parser.add_argument("--target", type=Path, required=True, help="signed files of the higher build")
+    parser.add_argument("--start-build", required=True, help="the build number the older version must have")
+    parser.add_argument("--owner-test", action="store_true", help="--start is an owner test package: no feed, the update case alone")
+    parser.add_argument("--target", type=Path, help="signed files of the higher build; without it only the start is checked")
     parser.add_argument("--helper", type=Path, required=True, help="the built walkthrough_input.swift")
     parser.add_argument("--work", type=Path, required=True, help="a new folder; only its out/ is evidence")
     args = parser.parse_args(argv)
@@ -734,34 +858,40 @@ def main(argv=None):
         parser.error("this replaces the app and its data: it runs only on a throwaway hosted Mac")
     out = args.work / "out"
     out.mkdir(parents=True)
+    if args.owner_test and not args.target:
+        parser.error("an owner test package needs a --target")
     ca, leaf, key = make_certificate(args.work)
     feed = Feed(out / "requests.jsonl", leaf, key)
     host = walkthrough.Host(str(args.helper))
     rehearsal = Rehearsal(host, feed, out, Path.home())
+    feed.key = rehearsal.key
     result = rehearsal.result
     try:
-        old, new = published(args.start, args.work / "old"), published(args.target, args.work / "new")
+        old = published(args.start, args.work / "old", args.owner_test)
+        new = published(args.target, args.work / "new") if args.target else None
         committed = (HERE.parents[1] / "update/sparkle-public-key.txt").read_text().strip()
         rehearsal.case = "packages"
-        for role, files in (("start", old), ("target", new)):
+        for role, files in (("start", old), ("target", new)) if new else (("start", old),):
             facts = result["packages"][role] = read_package(files["app"])
-            problems = package_problems(facts, committed)
-            if facts["build"] != files["offer"]["build"]:
+            problems = package_problems(facts, committed, args.owner_test and role == "start")
+            if files["offer"] and facts["build"] != files["offer"]["build"]:
                 problems.append("its feed names build " + files["offer"]["build"])
+            if role == "start" and facts["build"] != args.start_build:
+                problems.append("it is not build " + args.start_build)
             rehearsal.row(role + " package", not problems, "; ".join(problems) or "build %s" % facts["build"])
-            result["digests"].update(files["digests"] if role == "target" else {})
+            result["digests"].update({role + " " + name: digest for name, digest in files["digests"].items()})
             if problems:
                 raise Stop("a package is not what it should be")
-        if result["packages"]["start"]["team"] != result["packages"]["target"]["team"]:
+        if new and result["packages"]["start"]["team"] != result["packages"]["target"]["team"]:
             raise Stop("the packages have different teams")
-        if int(result["packages"]["target"]["build"]) <= int(result["packages"]["start"]["build"]):
+        if new and int(result["packages"]["target"]["build"]) <= int(result["packages"]["start"]["build"]):
             raise Stop("the target is not a higher build")
         real = redirect_host(ca, args.work)
         feed.start()
         require_redirect(real)
-        rehearsal.row("the real update host is blocked", True, "%d addresses" % len(real))
+        rehearsal.row("the real update host is blocked", True, "%d addresses" % len(real[HOST]))
         walkthrough.set_display(host)
-        rehearsal.run(old["app"], new["app"], old, new)
+        rehearsal.run(old, new) if new else rehearsal.check_start(old, old["feed"])
         require_redirect(real)
         rehearsal.case = "packages"
         rehearsal.row("the real update host stayed blocked", True, "")

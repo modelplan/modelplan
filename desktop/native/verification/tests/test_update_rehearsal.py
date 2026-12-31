@@ -58,6 +58,24 @@ class Packages(unittest.TestCase):
         self.assertTrue(self.problems(signed="Identifier=ai.modelplan.app\nTeamIdentifier=not set\n"))
         self.assertTrue(self.problems(gate=""))
 
+    def test_an_owner_test_package_is_taken_only_as_one(self):
+        facts = rehearse.package_facts({**self.INFO, "ModelPlanOwnerTestBuild": True}, self.SIGNED, self.GATE)
+        self.assertEqual(rehearse.package_problems(facts, KEY, owner_test=True), [])
+        self.assertEqual(len(rehearse.package_problems(facts, KEY)), 1)
+        self.assertEqual(len(rehearse.package_problems({**facts, "ownerTest": False}, KEY, owner_test=True)), 1)
+
+    def test_the_private_candidate_is_taken_under_its_feed_name_and_by_its_digest(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "ModelPlan-arm64.zip").write_bytes(b"one")
+            digest = rehearse.hashlib.sha256(b"one").hexdigest()
+            Path(folder, "SHA256SUMS").write_text(digest + "  ModelPlan-1.0.0-beta.7-15000-arm64.zip\n")
+            self.assertEqual(rehearse.verify_sums(folder), {"ModelPlan-1.0.0-beta.7-15000-arm64.zip": digest})
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "ModelPlan-arm64.zip").write_bytes(b"other")
+            Path(folder, "SHA256SUMS").write_text(digest + "  ModelPlan-1.0.0-beta.7-15000-arm64.zip\n")
+            with self.assertRaises(rehearse.Stop):
+                rehearse.verify_sums(folder)
+
     def test_a_package_without_feed_carries_no_updater(self):
         info = {k: v for k, v in self.INFO.items() if not k.startswith("SU")}
         self.assertFalse(rehearse.package_facts(info, self.SIGNED, "")["carriesUpdater"])
@@ -118,10 +136,31 @@ class Kept(unittest.TestCase):
         self.assertEqual(rehearse.settings_changes(before, {"settings": {"dockEdge": "left", "language": "en", "new": 1}}), [])
         self.assertEqual(rehearse.settings_changes(before, {"settings": {"dockEdge": "right"}}), ["dockEdge", "language"])
 
-    def test_the_key_is_in_exactly_one_place(self):
-        for moves, item, file, ok in ((True, True, False, True), (True, True, True, False), (True, False, True, False),
-                                      (True, False, False, False), (False, False, True, True), (False, False, False, False)):
-            self.assertEqual(rehearse.key_result(moves, item, file)[0], ok, (moves, item, file))
+    def test_a_key_in_two_places_or_nowhere_is_said(self):
+        self.assertEqual([rehearse.key_place(*at) for at in ((True, []), (False, ["f"]), (True, ["f"]), (False, []))],
+                         ["Keychain", "file", "both", "nowhere"])
+
+    def test_the_old_file_may_stay_only_without_the_key(self):
+        with tempfile.TemporaryDirectory() as home:
+            walk = rehearse.Rehearsal(None, None, home, home)
+            path = Path(home, rehearse.KEY_FILE)
+            path.parent.mkdir(parents=True)
+            for entry, record, files in (({"key": walk.key, "region": "global"}, False, [path.name]),
+                                         ({"key": walk.key, "keychain": True}, False, [path.name]),
+                                         ({"region": "global", "keychain": True}, True, [])):
+                path.write_text(json.dumps({"schemaVersion": 1, "providers": {"zai": entry}}))
+                self.assertEqual((walk.key_record(), walk.key_files()), (record, files))
+            # A copy anywhere else in the profile counts too.
+            other = Path(home, ".config/modelplan/copy.json")
+            other.parent.mkdir(parents=True)
+            other.write_text(walk.key)
+            self.assertEqual(walk.key_files(), ["copy.json"])
+
+    def test_history_may_gain_fields_but_not_change_a_day(self):
+        row = {"day": "2026-12-01", "turns": 2, "observedRequests": 2, "observedOutputTokens": 9}
+        before = {"rows": [row, {**row, "day": "2026-12-02"}]}
+        self.assertEqual(rehearse.history_changes(before, {"rows": [{**row, "new": 1}, {**row, "day": "2026-12-02"}]}), [])
+        self.assertEqual(rehearse.history_changes(before, {"rows": [{**row, "turns": 3}]}), ["2026-12-01", "2026-12-02"])
 
     def test_the_widget_may_not_move(self):
         self.assertTrue(rehearse.same_place([0, 100, 50, 50], [1, 100, 50, 50]))
@@ -152,11 +191,11 @@ class LocalHost(unittest.TestCase):
         self.addCleanup(self.feed.stop)
         self.trust = ssl.create_default_context(cafile=str(ca))
 
-    def get(self, path):
+    def get(self, path, host=rehearse.HOST, authorization=""):
         with rehearse.socket.create_connection(("127.0.0.1", self.feed.port), timeout=5) as plain:
             # The certificate must hold for the update host's own name.
-            with self.trust.wrap_socket(plain, server_hostname=rehearse.HOST) as secure:
-                secure.sendall(("GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: ModelPlan Sparkle\r\n\r\n" % (path, rehearse.HOST)).encode())
+            with self.trust.wrap_socket(plain, server_hostname=host) as secure:
+                secure.sendall(("GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: ModelPlan Sparkle\r\nAuthorization: %s\r\n\r\n" % (path, host, authorization)).encode())
                 answer = http.client.HTTPResponse(secure)
                 answer.begin()
                 return answer.status, answer.read()
@@ -169,6 +208,17 @@ class LocalHost(unittest.TestCase):
         self.assertEqual([(e["path"], e["status"]) for e in seen],
                          [(rehearse.FEED_PATH, 200), ("/macos/new.zip", 200), ("/macos/appcast.xml", 404)])
         self.assertEqual(seen[0]["sha256"], rehearse.hashlib.sha256(feed_bytes).hexdigest())
+
+    def test_the_provider_name_says_whether_the_key_came_and_never_logs_it(self):
+        self.feed.key = "throwaway"
+        good = json.loads(self.get(rehearse.PROVIDER_PATH, rehearse.PROVIDER, "Bearer throwaway")[1])
+        bad = json.loads(self.get(rehearse.PROVIDER_PATH, rehearse.PROVIDER, "Bearer other-key")[1])
+        self.assertEqual((good["code"], bad["code"]), (200, 401))
+        self.assertEqual(self.feed.key_uses("case"), [True, False])
+        self.assertEqual(self.feed.requests("case"), [], "the provider is no update request")
+        log = self.feed.log.read_text()
+        self.assertNotIn("throwaway", log)
+        self.assertNotIn("other-key", log)
 
     def test_a_cut_download_ends_early_and_the_feed_stays_whole(self):
         self.feed.offer("cut", feed(), self.archive, cut=True)
@@ -190,7 +240,7 @@ class Fence(unittest.TestCase):
     def test_it_refuses_every_mac_but_a_hosted_one(self):
         environment = {k: v for k, v in os.environ.items() if k != "RUNNER_ENVIRONMENT"}
         for kind in ({}, {"RUNNER_ENVIRONMENT": "self-hosted"}):
-            ran = subprocess.run([sys.executable, str(SCRIPT), "--start", "a", "--target", "b", "--helper", "c", "--work", "d"],
+            ran = subprocess.run([sys.executable, str(SCRIPT), "--start", "a", "--start-build", "1", "--target", "b", "--helper", "c", "--work", "d"],
                                  env={**environment, **kind}, capture_output=True, text=True)
             self.assertEqual(ran.returncode, 2)
             self.assertIn("throwaway hosted Mac", ran.stderr)
@@ -200,21 +250,22 @@ class Fence(unittest.TestCase):
         done = lambda code: subprocess.CompletedProcess([], code)
         with patch.object(rehearse.socket, "getaddrinfo", return_value=[(0, 0, 0, "", ("192.0.2.1", 443))]):
             with self.assertRaises(rehearse.Stop):
-                rehearse.require_redirect([])
+                rehearse.require_redirect({rehearse.HOST: []})
         with patch.object(rehearse.socket, "getaddrinfo", return_value=local):
             with patch.object(rehearse.subprocess, "run", return_value=done(0)), self.assertRaises(rehearse.Stop):
-                rehearse.require_redirect(["192.0.2.1"])
+                rehearse.require_redirect({rehearse.PROVIDER: ["192.0.2.1"]})
             with patch.object(rehearse.subprocess, "run", return_value=done(28)):
-                rehearse.require_redirect(["192.0.2.1"])
+                rehearse.require_redirect({rehearse.PROVIDER: ["192.0.2.1"]})
 
     def test_the_job_starts_only_by_hand_and_holds_no_secret(self):
         job = WORKFLOW.split("\n  update-rehearsal:\n", 1)[1]
-        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.update_rehearsal_run != ''", job)
+        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.update_rehearsal_start }}", job)
         self.assertIn("runs-on: macos-15\n", job)
         self.assertNotRegex(job, r"secrets\.|self-hosted|environment:")
-        self.assertIn("inputs.update_rehearsal_run == ''", WORKFLOW.split("\n  update-rehearsal:\n", 1)[0])
-        walk = job.split("- name: Rehearse the update\n", 1)[1].split("- name:", 1)[0]
+        self.assertIn("!inputs.update_rehearsal_start }}", WORKFLOW.split("\n  update-rehearsal:\n", 1)[0])
+        walk = job.split("- name: Check the start\n", 1)[1].split("- name:", 1)[0]
         self.assertNotIn("GH_TOKEN", walk)
+        self.assertNotIn("run download", job, "no signed file that is not public")
 
     def test_the_summary_has_one_line_per_row(self):
         text = rehearse.summary({"rows": [{"case": "a", "row": "b", "status": "pass", "detail": "x|y\nz"}], "stopped": "why"})
