@@ -652,7 +652,8 @@ extension G1SettingsJourneys {
             mcp["resetsAt"] = stamp(12 * 86400)
             mcp["current"] = !kept && !oldWindow
             if oldWindow { mcp["observedAt"] = stamp(-720) }
-            if let count { mcp["mcpRemaining"] = count }
+            // The shared window can already carry a count. nil removes it for the percentage-only scene.
+            mcp["mcpRemaining"] = count
             windows.append(mcp)
             account["windows"] = windows
             let windowStates = windows.map { window in

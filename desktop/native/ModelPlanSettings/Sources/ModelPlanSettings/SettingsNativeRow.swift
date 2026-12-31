@@ -25,7 +25,8 @@ public extension SettingsPageContext {
             formatter.dateFormat = english ? (sameYear ? "MMM d" : "MMM d, yyyy") : (sameYear ? "M月d日" : "yyyy年M月d日")
         }
         let value = formatter.string(from: date)
-        if updateState == .failed {
+        // On restart the updater retains the date alone. The result of that attempt is unknown.
+        if updateState == .failed || updateState == .notChecked {
             if english { return today ? "Tried today at \(value)" : "Last tried \(value)" }
             return today ? "今天 \(value) 试过" : "上次尝试 \(value)"
         }

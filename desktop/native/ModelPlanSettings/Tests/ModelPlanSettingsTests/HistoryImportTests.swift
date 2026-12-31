@@ -18,8 +18,8 @@ import ModelPlanWire
             if failStart { throw Failure() }
         }
         func status() async throws { calls.append("status"); if failStatus { throw Failure() } }
-        func cancel() async throws { calls.append("cancel") }
-        func remove() async throws { calls.append("remove") }
+        func cancel() async throws { calls.append("cancel"); if failStart { throw Failure() } }
+        func remove() async throws { calls.append("remove"); if failStart { throw Failure() } }
     }
     private func status(_ phase: String, done: Int = 0, total: Int = 0, rows: Int = 0, days: Int = 30, coverage: Bool = false) throws -> WireHistoryImportStatus {
         let cov = coverage ? #"[{"source":"claude-code","from":"2026-10-10","through":"2026-11-08","rows":\#(rows)}]"# : "[]"
@@ -151,6 +151,18 @@ import ModelPlanWire
         XCTAssertEqual(HistoryImportText.line(model), HistoryImportText.failed)
         model.receive(try status("idle"))
         XCTAssertNotEqual(HistoryImportText.line(model), HistoryImportText.failed)
+    }
+
+    func testFailedCancelAndRemoveNameTheAction() async throws {
+        let commands = Commands()
+        commands.failStart = true
+        let model = HistoryImportModel(commands: commands)
+        model.receive(try status("running"))
+        await model.cancel()
+        XCTAssertEqual(HistoryImportText.line(model).english, "Could not cancel the import.")
+        model.receive(try status("done", rows: 1))
+        await model.remove()
+        XCTAssertEqual(HistoryImportText.line(model).english, "Could not remove imported history.")
     }
 
     /// Audit B finding 1: the owner's privacy invalidation clears the previous engine's import status

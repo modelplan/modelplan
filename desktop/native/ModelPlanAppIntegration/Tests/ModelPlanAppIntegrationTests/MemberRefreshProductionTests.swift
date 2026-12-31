@@ -151,6 +151,8 @@ private actor MemberRefreshTestClient: EngineClient {
         XCTAssertEqual(sent, 3)
         let attempt = SettingsRefreshAttempt(at: moment, result: .init("Refresh started: 3", "开始刷新 3 项"))
         XCTAssertEqual(app.currentSettingsContext.refreshHistory, before + [attempt])
+        app.refreshFromCockpit("missing")
+        XCTAssertEqual(app.currentSettingsContext.refreshHistory?.last?.result?.english, "Hidden or unavailable")
         await app.composition.stop()
     }
 

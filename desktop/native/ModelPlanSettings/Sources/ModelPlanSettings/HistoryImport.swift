@@ -22,7 +22,8 @@ import ModelPlanWire
     public var days = HistoryImportModel.defaultDays
     public private(set) var failed = false
     /// A start, cancel or removal failed. A status read that failed changes nothing, so the page says nothing about it.
-    public private(set) var actionFailed = false
+    public var actionFailed: Bool { actionFailure != nil }
+    fileprivate var actionFailure: SettingsText?
     private let commands: any HistoryImportCommands
     private var observers: [UUID: @MainActor () -> Void] = [:]
     /// The first status request went out and the engine took it; reset by a failure or an invalidation.
@@ -55,7 +56,7 @@ import ModelPlanWire
 
     /// Only call from the owner's accepted-event fanout, on the main actor.
     public func receive(_ value: WireHistoryImportStatus) {
-        status = value; failed = false; actionFailed = false
+        status = value; failed = false; actionFailure = nil
         if value.phase == .running { schedulePoll() } else { poll?.cancel(); poll = nil }
         changed()
     }
@@ -89,22 +90,22 @@ import ModelPlanWire
     /// coverage and errors go, polling stops, and the status is asked again once the engine is ready.
     public func invalidate() {
         poll?.cancel(); poll = nil
-        status = nil; failed = false; actionFailed = false; asked = false; wasReady = nil
+        status = nil; failed = false; actionFailure = nil; asked = false; wasReady = nil
         changed()
     }
     public func start() async {
         guard canStart else { return }
-        do { try await commands.start(days: days) } catch { actionDidFail() }
+        do { try await commands.start(days: days) } catch { actionDidFail(HistoryImportText.failed) }
     }
     public func cancel() async {
         guard isRunning else { return }
-        do { try await commands.cancel() } catch { actionDidFail() }
+        do { try await commands.cancel() } catch { actionDidFail(.init("Could not cancel the import.", "无法取消导入。")) }
     }
     public func remove() async {
         guard canRemove else { return }
-        do { try await commands.remove() } catch { actionDidFail() }
+        do { try await commands.remove() } catch { actionDidFail(.init("Could not remove imported history.", "无法删除已导入的记录。")) }
     }
-    private func actionDidFail() { failed = true; actionFailed = true; changed() }
+    private func actionDidFail(_ message: SettingsText) { failed = true; actionFailure = message; changed() }
     private func schedulePoll() {
         guard poll == nil else { return }
         let interval = pollInterval
@@ -134,7 +135,7 @@ public enum HistoryImportText {
     public static let unavailable = SettingsText("Not available yet.", "暂时不能导入。")
     public static let failed = SettingsText("The import could not run. Nothing was changed.", "导入没有运行，未做任何改动。")
     @MainActor public static func line(_ model: HistoryImportModel) -> SettingsText {
-        if model.actionFailed { return failed }
+        if let failure = model.actionFailure { return failure }
         guard let s = model.status else { return model.canStart ? .init("", "") : unavailable }
         switch s.phase {
         case .running: return running(days: s.days)

@@ -141,6 +141,25 @@ import ModelPlanWire
         }
     }
 
+    /// A Deck press can stop before the engine receives a request. These are local outcomes only.
+    enum DeckRefreshSkip {
+        case noMembers, paused, hiddenOrUnavailable, inFlight, engineUnavailable, unavailable, deferred, changed, failed
+
+        var message: SettingsText {
+            switch self {
+            case .noMembers: return .init("No stable subscriptions", "没有可刷新的已确认订阅")
+            case .paused: return .init("Refresh paused", "刷新已暂停")
+            case .hiddenOrUnavailable: return .init("Hidden or unavailable", "已隐藏或暂不可用")
+            case .inFlight: return .init("Already refreshing", "正在刷新")
+            case .engineUnavailable: return .init("Subscription or engine unavailable", "订阅或引擎暂不可用")
+            case .unavailable: return .init("Refresh unavailable", "暂不能刷新")
+            case .deferred: return .init("Refresh deferred", "稍后再刷新")
+            case .changed: return .init("Refresh no longer available", "刷新已不可用")
+            case .failed: return .init("Refresh request failed", "刷新请求失败")
+            }
+        }
+    }
+
     /// Refresh entries are display strings. Admit only known labels and a clock time before drawing the table.
     private static func safeAttempt(_ attempt: SettingsRefreshAttempt, language: SettingsLanguage) -> [String]? {
         let t = TESettingsText(english: language == .english)
@@ -242,7 +261,7 @@ import ModelPlanWire
                 help("keychain", t("钥匙串", "Keychain"),
                      t("Claude Code 的登录存在钥匙串里，macOS 会问一次，选“始终允许”",
                        "Claude Code keeps its sign-in in the Keychain; macOS asks once, choose Always Allow"), t("说明 ↗", "Details ↗")),
-                help("signin", Self.signedOutTitle(t), t("在那个工具里重新登录，再到订阅管理里点“重试”", "Sign in again in that tool, then press Retry in Subscriptions"), t("说明 ↗", "Details ↗")),
+                help("signin", Self.signedOutTitle(t), t("在那个工具里重新登录，再到订阅里点“重试”", "Sign in again in that tool, then press Retry in Subscriptions"), t("说明 ↗", "Details ↗")),
             ]),
             .init(id: "foot", content: TEWindowFooter(
                 t("想发给我们看：关于 › 导出诊断…", "To send it to us: About › Export Diagnostics…"), finish: finish)),

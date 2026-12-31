@@ -745,15 +745,30 @@ struct StatusNoticePresentation {
     private final class MemberRefreshBatch {
         var pending = 0
         var started = 0
+        var reasons: [TEDiagnosticsSection.DeckRefreshSkip] = []
+
+        func skipped(_ reason: TEDiagnosticsSection.DeckRefreshSkip) {
+            if !reasons.contains(reason) { reasons.append(reason) }
+        }
+
+        var result: SettingsText {
+            if reasons.isEmpty { return TEDiagnosticsSection.DeckRefreshSkip.noMembers.message }
+            let messages = reasons.map(\.message)
+            return .init(messages.map(\.english).joined(separator: " · "), messages.map(\.chinese).joined(separator: " · "))
+        }
     }
     /// Owner D277 (CKP-ENG-27): the cockpit's Refresh is the widget ring's per-member re-read; `all` asks for every
     /// stable member. Unknown keys and unstable members change nothing (activateMember guards both).
     func refreshFromCockpit(_ key: String) {
-        guard key == "all" else { activateMember(key); return }
         let batch = MemberRefreshBatch()
-        for member in composition.accountMembers.members where member.isStable {
-            activateMember(member.id, batch: batch)
+        if key == "all" {
+            for member in composition.accountMembers.members where member.isStable {
+                activateMember(member.id, batch: batch)
+            }
+        } else {
+            activateMember(key, batch: batch)
         }
+        if batch.pending == 0 { recordRefresh(batch.result) }
     }
     func isVisibleForRefresh(_ id: String) -> Bool {
         // The admitted engine snapshot retains hidden members. Visibility belongs to Settings.
@@ -764,17 +779,33 @@ struct StatusNoticePresentation {
         return visible?.contains(id) == true
     }
     private func activateMember(_ id: String, batch: MemberRefreshBatch? = nil) {
-        guard !terminating, !lifecyclePaused,
-              isVisibleForRefresh(id) else { return }
-        guard !memberRefreshInFlight.contains(id) else { return }
+        guard !terminating, !lifecyclePaused else {
+            batch?.skipped(.paused)
+            return
+        }
+        guard isVisibleForRefresh(id) else {
+            batch?.skipped(.hiddenOrUnavailable)
+            return
+        }
+        guard !memberRefreshInFlight.contains(id) else {
+            batch?.skipped(.inFlight)
+            return
+        }
         _ = composition.dock.sweepRefresh(id)
         var handedOff = false
         defer { if !handedOff { composition.dock.resolveRefreshReadout(id) } }
         guard let member = composition.accountMembers.members.first(where: { $0.id == id && $0.isStable }),
-              let delivery = composition.store.snapshot.delivery, composition.client.isCurrent(delivery) else { return }
-        guard let adapter = memberRefreshAdapter else { unavailableMemberRefreshes.insert(id); renderMenu(); return }
+              let delivery = composition.store.snapshot.delivery, composition.client.isCurrent(delivery) else {
+            batch?.skipped(.engineUnavailable)
+            return
+        }
+        guard let adapter = memberRefreshAdapter else {
+            batch?.skipped(.unavailable)
+            unavailableMemberRefreshes.insert(id); renderMenu(); return
+        }
         let admission = adapter.admission(for: member, delivery: delivery, now: Date())
         guard admission == .ready else {
+            batch?.skipped(admission == .deferred ? .deferred : .unavailable)
             if admission == .unavailable { unavailableMemberRefreshes.insert(id) }
             else { unavailableMemberRefreshes.remove(id) }
             renderMenu(); return
@@ -793,9 +824,9 @@ struct StatusNoticePresentation {
                 if !landed { self.composition.dock.resolveRefreshReadout(id) }
                 if let batch {
                     batch.pending -= 1
-                    if batch.pending == 0, batch.started > 0, self.composition.store.snapshot.delivery == delivery,
+                    if batch.pending == 0, self.composition.store.snapshot.delivery == delivery,
                        self.composition.client.isCurrent(delivery) {
-                        self.recordRefresh(Self.startedRefreshes(batch.started))
+                        self.recordRefresh(batch.started > 0 ? Self.startedRefreshes(batch.started) : batch.result)
                     }
                 }
             }
@@ -806,16 +837,23 @@ struct StatusNoticePresentation {
                       $0.id == id && $0.isStable && $0.rowID == member.rowID && $0.source == member.source &&
                       $0.account.subscriptionRef == member.account.subscriptionRef && $0.account.accountLocator == member.account.accountLocator
                   }),
-                  adapter.admission(for: member, delivery: delivery, now: Date()) == .ready else { landed = false; return }
+                  adapter.admission(for: member, delivery: delivery, now: Date()) == .ready else {
+                batch?.skipped(.changed)
+                landed = false; return
+            }
             do {
                 if let batch, let adapter = adapter as? AppServerMemberRefreshAdapter {
+                    let started = batch.started
                     try await adapter.request(member: member, delivery: delivery) { batch.started += 1 }
+                    if batch.started == started { batch.skipped(.deferred) }
                 } else {
                     try await adapter.request(member: member, delivery: delivery)
+                    batch?.started += 1
                 }
             }
             catch {
                 landed = false
+                batch?.skipped(.failed)
                 guard !self.terminating, self.composition.client.isCurrent(delivery),
                       self.isVisibleForRefresh(id) else { return }
                 self.unavailableMemberRefreshes.insert(id); self.renderMenu()
@@ -1586,8 +1624,10 @@ struct StatusNoticePresentation {
             }
         }
         switch request.intent {
-        case .notificationConsentChanged:
-            let effect = notificationConsumer.committedConsent(request, snapshot: current)
+        case .notificationConsentChanged, .requestNotificationPermission:
+            let effect = request.intent == .requestNotificationPermission
+                ? notificationConsumer.requestPermission(snapshot: current)
+                : notificationConsumer.committedConsent(request, snapshot: current)
             if case .requestAuthorization(let token) = effect, let service = notificationAuthorizationService {
                 Task { [weak self] in
                     let observed = await service.requestAuthorization()
