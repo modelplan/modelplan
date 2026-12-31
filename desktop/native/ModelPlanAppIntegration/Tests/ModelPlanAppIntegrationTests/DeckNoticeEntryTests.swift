@@ -236,23 +236,43 @@ extension CommunityCockpitEntryTests {
         try await g1Wait("the same question regains its level", seconds: 0.2) {
             NSApplication.shared.modalWindow === question && question.level == AppDialog.level
         }
-        XCTAssertGreaterThan(question.level.rawValue, CockpitWindowController.widgetLevel.rawValue, "the Quota Bar")
+        let start = ContinuousClock.now
+        let deadline = start + .seconds(1)
         var later: [NSPanel] = []
         defer { later.forEach { $0.close() } }
+        @MainActor func sample(_ order: [Int]) -> String {
+            let front = NSWorkspace.shared.frontmostApplication
+            let positions = later.map { "\($0.level.rawValue)=\(order.firstIndex(of: $0.windowNumber) ?? -1)" }
+            return "Question at \(ContinuousClock.now - start), "
+                + "NSApp.isActive=\(NSApp.isActive), frontmost=\(front?.bundleIdentifier ?? front?.localizedName ?? "none"), "
+                + "question.level=\(question.level.rawValue), NSApp.modalWindow === question: \(NSApp.modalWindow === question), "
+                + "index \(order.firstIndex(of: question.windowNumber) ?? -1), panel indices \(positions)"
+        }
         for level in [CockpitWindowController.widgetLevel, CockpitWindowController.aboveCockpitLevel, .statusBar, QuotaWidgetSpotlightStyle.level] {
             let panel = NSPanel(contentRect: question.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             panel.isReleasedWhenClosed = false; panel.level = level
             panel.orderFrontRegardless()
             later.append(panel)
         }
-        let order = (NSWindow.windowNumbers(options: []) ?? []).map(\.intValue) // front to back
-        let place = try XCTUnwrap(order.firstIndex(of: question.windowNumber))
+        // Keep sampling after the first correct order. A later activation can change it again.
+        var order = (NSWindow.windowNumbers(options: []) ?? []).map(\.intValue) // front to back
+        var trace = sample(order)
+        while ContinuousClock.now < deadline {
+            try await Task.sleep(until: min(deadline, ContinuousClock.now + .milliseconds(100)), clock: .continuous)
+            order = (NSWindow.windowNumbers(options: []) ?? []).map(\.intValue)
+            trace = sample(order)
+        }
+        XCTAssertTrue(NSApplication.shared.modalWindow === question, trace)
+        XCTAssertEqual(question.level, AppDialog.level, trace)
+        XCTAssertGreaterThan(question.level.rawValue, CockpitWindowController.widgetLevel.rawValue, "the Quota Bar")
+        let place = try XCTUnwrap(order.firstIndex(of: question.windowNumber), trace)
         for panel in later {
             let index = try XCTUnwrap(order.firstIndex(of: panel.windowNumber), "level \(panel.level.rawValue) is on screen")
             XCTAssertGreaterThan(index, place, "a window at level \(panel.level.rawValue) stays behind the question")
         }
         rig.answer(.alertFirstButtonReturn)
-        _ = try await rig.waitForQuestion(open: false)
+        let closed = try await rig.waitForQuestion(open: false)
+        XCTAssertTrue(closed, "the question closes")
         try await rig.finish()
     }
 }

@@ -610,6 +610,7 @@
       "classes": {
         "app-integration": [
           "CockpitPluginBridgeTests",
+          "CommunityCockpitEntryTests",
           "DiagnosticsBundleTests",
           "DialogSheetTests",
           "FirstRunLaunchJourneyTests",

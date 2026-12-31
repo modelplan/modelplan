@@ -224,8 +224,10 @@ struct WidgetTableRow: Decodable {
                 XCTAssertEqual(try snapshot([]).projection.rows.count, 0, scene.name)
             }
         }
-        // The lamp and the strip have their own capture runs. A picture of a tile is not a picture of its spoken label.
-        pictured.formUnion(["widget-one", "key-unread", "strip-rest", "strip-hover", "strip-keyboard-focus", "strip-label"])
+        // The lamp, the strip and the held time (te-widget-held-preview) have their own capture runs. A picture of a tile is
+        // not a picture of its spoken label.
+        pictured.formUnion(["widget-one", "key-unread", "key-held-preview", "strip-rest", "strip-hover", "strip-keyboard-focus",
+                            "strip-label"])
         let withoutPicture: Set<String> = [
             "tile-current-l", "tile-run-out", "tile-failed-nothing-to-show", "tile-prepaid",
             "tile-announced-reset", "tile-refill", "tile-running", "tile-orange-line",
