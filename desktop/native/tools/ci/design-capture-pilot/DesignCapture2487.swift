@@ -81,6 +81,7 @@ extension G1SettingsJourneys {
     func testHostedDesignCaptureWhereUnassigned() async throws { try await edgeCaptures("where-unassigned") }
     func testHostedDesignCapture2487Usage() async throws { try await edgeCaptures("usage") }
     func testHostedDesignCaptureUsageKeptReadings() async throws { try await edgeCaptures("te-usage-kept-readings") }
+    func testHostedDesignCapture4325UsageKey() async throws { try await edgeCaptures("usage-zcode-key") }
     func testHostedDesignCapture3720UsageAll() async throws { try await edgeCaptures("usage-all-no-total") }
     func testHostedDesignCapture2487Settings() async throws { try await edgeCaptures("settings") }
     func testHostedDesignCapture2487Alerts() async throws { try await edgeCaptures("alerts") }
@@ -1255,11 +1256,17 @@ extension G1SettingsJourneys {
             }
             // At 2x the display's 1.33 pt and 0.86 pt dots can be read.
             images.append(try await image("deck-" + area, scale: 2))
-        case let name where name.contains("-unconfirmed-"):
+        case let name where name.contains("-unconfirmed-") || name == "usage-zcode-key":
             let scenes = try JSONDecoder().decode([String: EdgeUnconfirmedScene].self, from: edgeOutput(["unconfirmed-scenes"]))
             let scene = try XCTUnwrap(scenes[name], name)
             for key in scene.keys { try await press(key) }
             try await waitDOM(scene.shown)
+            if name == "usage-unconfirmed-mixed" {
+                // The four model rows fill the list. Show its last entry and keep the chart in view.
+                let list = "document.querySelector('[data-role=te-usage-rows]')"
+                _ = try await web.evaluateJavaScript("\(list).scrollTop = \(list).scrollHeight")
+                try await waitDOM("\(list).scrollTop > 0 && Math.abs(\(list).scrollHeight - \(list).clientHeight - \(list).scrollTop) < 2")
+            }
             images.append(try await image(name, scale: 2))
         case "range":
             try await waitDOM("!!document.querySelector('[data-role=te-screen] [data-role=quota-value]')")

@@ -11,6 +11,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
@@ -933,6 +934,11 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		return err
 	}
 	defer admission()
+	if IdentityOff() {
+		if err := speed.EraseCodexHolds(cache); err != nil {
+			return err
+		}
+	}
 	state, mode := consent.Current()
 	first := codexFirstRoute(state, mode)
 	if first == "" {
@@ -1083,10 +1089,23 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 				bb.Discard("route_moved")
 				return errCodexAccountChanged
 			}
-			if err := save(cache, s); err != nil {
+			publish := func() error {
+				if err := save(cache, s); err != nil {
+					return err
+				}
+				published = true
+				return nil
+			}
+			// A transient failure keeps its original evidence. A definitive break
+			// ends every hold, even for sessions outside the observer's recent logs.
+			if s.Status == "ok" || s.FailedReadBinding == nil {
+				e := s.binding().current(current, loginGeneration, now)
+				if err := speed.PublishCodexBinding(cache, e.Ref, e.Since, e.Observed, codexRenewalGap, publish); err != nil {
+					return err
+				}
+			} else if err := publish(); err != nil {
 				return err
 			}
-			published = true
 			noteFirstRead(cache, toolid.Codex, firstReadCode(s.Status, s.ErrorCode)) // #3001: under the fence
 			if bb != nil {
 				if s.Route != "" {

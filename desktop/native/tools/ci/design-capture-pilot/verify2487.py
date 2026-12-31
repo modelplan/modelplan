@@ -31,7 +31,7 @@ for item in captures:
     locale = "zh-CN" if name.endswith("zh-CN.png") else "en-US"
     # The new manual results, refresh counts and records without an account (#3293) are at 2x.
     # Keep the original edge cases at 1x.
-    doubled = manual_results + ("diagnostics-deck-refresh-all-", "diagnostics-single-refresh-")
+    doubled = manual_results + ("diagnostics-deck-refresh-all-", "diagnostics-single-refresh-", "usage-zcode-key-")
     scale = 2 if name.startswith(doubled) or "-unconfirmed-" in name or "-2x-" in name else 1
     if (item["headSHA"], item["runAttempt"], item["locale"], item["displayScale"]) != (head, attempt, locale, scale):
         raise SystemExit(f"{name}: capture metadata does not match the scenario")

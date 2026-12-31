@@ -2,6 +2,8 @@
 package speed
 
 import (
+	"errors"
+	"os"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/toolid"
@@ -108,8 +110,17 @@ func (s PerfSession) attributedResponseEnd(now time.Time) time.Time {
 	return end
 }
 
+// CodexHold is local evidence only. It never supplies a subscription to a view.
+type CodexHold struct {
+	Ref        string    `json:"ref"`
+	VerifiedAt time.Time `json:"verifiedAt"`
+}
+
 func (l *PerfLedger) bindSession(s *PerfSession, at time.Time, first, unattributed bool) {
 	if s.Unbound {
+		if s.Held != nil && (l.codexHold == nil || *s.Held != *l.codexHold || at.Before(l.subscriptionSince)) {
+			s.Held = nil
+		}
 		return
 	}
 	cutoff := unattributed || l.zcodeAllows == nil && at.Before(l.subscriptionSince)
@@ -120,20 +131,91 @@ func (l *PerfLedger) bindSession(s *PerfSession, at time.Time, first, unattribut
 	if !first {
 		reason = s.SessionBindingReason()
 	}
-	decision := ApplyBinding(BindingPolicyFor(s.Source), s.SubscriptionRef, reason, l.subscription, cutoff)
+	candidate := l.subscription
+	holding := s.Source == toolid.Codex && l.codexHold != nil && candidate == ""
+	if holding {
+		candidate = l.codexHold.Ref
+	}
+	decision := ApplyBinding(BindingPolicyFor(s.Source), s.SubscriptionRef, reason, candidate, cutoff)
 	s.SubscriptionRef, s.BindingReason = decision.SubscriptionRef, decision.Reason
 	if decision.State == BindingBound {
-		return
+		if !holding {
+			return
+		}
+		s.Held = l.codexHold
+		s.BindingReason = SignedOutAtRead
 	}
 	l.unbind(s)
 }
 
-// unbind files a session, and its live record, under no account for good.
+// unbind removes the account from the session and its live record.
 func (l *PerfLedger) unbind(s *PerfSession) {
 	s.SubscriptionRef, s.Unbound = "", true
+	l.setLiveSubscription(s)
+}
+
+func (l *PerfLedger) setLiveSubscription(s *PerfSession) {
 	for i := range l.Live {
 		if r := &l.Live[i]; r.Key == s.Key && r.Source == s.Source && sameEpoch(r.GrantEpoch, s.GrantEpoch) {
-			r.SubscriptionRef = ""
+			r.SubscriptionRef = s.SubscriptionRef
 		}
 	}
+}
+
+// PublishCodexBinding takes the ledger lock before exposing the new account.
+// A busy writer must leave the previous snapshot and its holds together.
+// An empty reference makes every hold final without consulting the login.
+func PublishCodexBinding(cache, ref string, since, observed time.Time, limit time.Duration, publish func() error) error {
+	if _, err := os.Stat(PerfPath(cache)); os.IsNotExist(err) {
+		return publish()
+	}
+	unlock, ok := lock(cache, "perf.lock")
+	if !ok {
+		return errors.New("performance ledger busy")
+	}
+	defer unlock()
+	l, ok := loadPerfUpTo(cache, recoverMax)
+	if !ok {
+		return errors.New("performance ledger unreadable")
+	}
+	if err := publish(); err != nil {
+		return err
+	}
+	return l.settleCodexHolds(cache, ref, since, observed, limit)
+}
+
+func (l *PerfLedger) settleCodexHolds(cache, ref string, since, observed time.Time, limit time.Duration) error {
+	changed := false
+	for i := range l.Sessions {
+		s := &l.Sessions[i]
+		held := s.Held
+		if held == nil || s.Source != toolid.Codex {
+			continue
+		}
+		changed = true
+		s.Held = nil
+		gap := observed.Sub(held.VerifiedAt)
+		if ref != "" && held.Ref == ref && !held.VerifiedAt.IsZero() && gap >= 0 && gap <= limit &&
+			!since.IsZero() && !since.After(held.VerifiedAt) && s.Unbound && s.SubscriptionRef == "" && s.BindingReason == SignedOutAtRead {
+			s.SubscriptionRef, s.Unbound, s.BindingReason = ref, false, ""
+			l.setLiveSubscription(s)
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return writeLedger(PerfPath(cache), l, recoverMax)
+}
+
+func EraseCodexHolds(cache string) error {
+	return PublishCodexBinding(cache, "", time.Time{}, time.Time{}, 0, func() error { return nil })
+}
+
+// EraseCodexHoldsLocked is for cleanup that already holds the ledger locks.
+func EraseCodexHoldsLocked(cache string) error {
+	l, ok := loadPerfUpTo(cache, recoverMax)
+	if !ok {
+		return errors.New("performance ledger unreadable")
+	}
+	return l.settleCodexHolds(cache, "", time.Time{}, time.Time{}, 0)
 }

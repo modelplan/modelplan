@@ -60,10 +60,11 @@ type PerfLedger struct {
 	titles            bool                                                   // while observing: project labels are on, so session titles are kept
 	subscription      string                                                 // while observing: the harness account's reference
 	subscriptionSince time.Time                                              // while observing: work started earlier does not take subscription (ZC-1)
-	endpoint          ClaudeEndpoint                                         // while observing: where the caller sees Claude Code run
-	zcodeAllows       func(time.Time, string) bool                           // current ZCode attribution gate
-	cleared           Cleared                                                // while observing: the clear boundaries (cleared.go)
-	zsplit            bool                                                   // saved ZCode /1 usage was normalised on load: the next write keeps it
+	codexHold         *CodexHold
+	endpoint          ClaudeEndpoint               // while observing: where the caller sees Claude Code run
+	zcodeAllows       func(time.Time, string) bool // current ZCode attribution gate
+	cleared           Cleared                      // while observing: the clear boundaries (cleared.go)
+	zsplit            bool                         // saved ZCode /1 usage was normalised on load: the next write keeps it
 
 	recordedDeferredLink bool    // this scan must commit its omission proofs together with its cursor
 	removedDays          []Daily // proven removals for this write only
@@ -101,6 +102,7 @@ type Ingest struct {
 	// SubscriptionSince (ZCode, b11-owner-7 ZC-1): only a request that started at or after it takes
 	// Subscription; earlier work may be another account's and stays unbound. Zero binds all.
 	SubscriptionSince time.Time
+	CodexHold         *CodexHold
 	// ZCodeAllows tests the recorded turn's start and storefront against the verified subscription.
 	ZCodeAllows func(time.Time, string) bool
 	// Endpoint: where the caller sees the Claude Code session run. It stands for the turns read now
@@ -132,9 +134,10 @@ type PerfSession struct {
 	// SubscriptionRef: the account the harness was signed in to when the session's first turn
 	// with a known one was read; "" when unknown.
 	SubscriptionRef string `json:"subscriptionRef,omitempty"`
-	// Unbound: the session's totals may mix accounts, so it is filed under
-	// no account for good; no later request binds it again.
+	// Unbound prevents older engines from assigning a held session. Only
+	// settlement of an explicit hold can reverse this mark.
 	Unbound       bool          `json:"unbound,omitempty"`
+	Held          *CodexHold    `json:"held,omitempty"`
 	BindingReason BindingReason `json:"bindingReason,omitempty"`
 	// Endpoint says why a Claude Code session is unbound: "other", it did not all run on Claude's own
 	// endpoint; "unrecorded", nothing says where it ran.
@@ -284,6 +287,7 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 	}
 	l.project, l.subscription, l.subscriptionSince, l.titles = projectorInfo(cache, labels), in.Subscription, in.SubscriptionSince, labels
 	l.zcodeAllows, l.endpoint = in.ZCodeAllows, in.Endpoint
+	l.codexHold = in.CodexHold
 	l.admission = consent.Capture()
 	l.cleared = LoadCleared(cache)
 	if l.cleared.Newer {

@@ -450,6 +450,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "cache:", err)
 		return exitErr
 	}
+	if !*readOnly && quota.IdentityOff() {
+		if err := speed.EraseCodexHolds(st.Dir); err != nil {
+			fmt.Fprintln(stderr, err)
+			return exitErr
+		}
+	}
 	if cmd == "detect" {
 		return detectCmd(fs.Args(), stdout, stderr, st, c)
 	}
@@ -1570,6 +1576,17 @@ func desktopCmd(stdout io.Writer, st *store.Store, c common, readOnly, withHisto
 		perf, ok := speed.LoadPerf(st.Dir)
 		long, longOK := speed.LoadLong(st.Dir)
 		ledger, perf, long = speed.LegacyAdmitted(ledger, perf, long, admission)
+		if quota.IdentityOff() {
+			// Rankings and live sessions also carry references from earlier runs.
+			// Suppress them in this snapshot without changing the saved ledger.
+			for i := range perf.Sessions {
+				perf.Sessions[i].SubscriptionRef = ""
+				perf.Sessions[i].Held = nil
+			}
+			for i := range perf.Live {
+				perf.Live[i].SubscriptionRef = ""
+			}
+		}
 		pace, paceOK := history.LoadPace(st.Dir)
 		home, _ := os.UserHomeDir()
 		localUsageFor := func(tool string) localusage.Report {
@@ -1711,6 +1728,11 @@ func observeCodexHomeSpeed(st *store.Store, home string, now time.Time) appserve
 }
 
 func observeCodexHome(st *store.Store, home string, now time.Time, x observeIndex) appserver.ObserveOutcome {
+	if quota.IdentityOff() {
+		if err := speed.EraseCodexHolds(st.Dir); err != nil {
+			return observeOutcome(err)
+		}
+	}
 	if !consent.Allowed("codex", consent.Local) {
 		return appserver.ObserveSkippedConsent
 	}
@@ -1738,8 +1760,8 @@ func observeCodexHome(st *store.Store, home string, now time.Time, x observeInde
 				return errNoConfinedLogs
 			}
 			beforeObserveOpen("codex")
-			ref, since := quota.CodexSessionBinding(st.Dir, now)
-			in := speed.Ingest{Labels: labels, Subscription: ref, SubscriptionSince: since}
+			in := quota.CodexSessionIngest(st.Dir, now)
+			in.Labels = labels
 			return speed.ObserveCodex(st.Dir, confined, func(p string) bool { return quota.Background(quota.ThreadOrigin(p), "") }, in, now)
 		}))
 	})
