@@ -230,7 +230,7 @@ private struct RecoveringKeychain: ItemMatching {
             allowedEnvironment: ["HOME": root.path, "TMPDIR": root.path, "PATH": "/usr/bin:/bin"], offline: true),
             settingsStore: settings, createsNativePanels: false, cockpitEntryEnabled: false,
             credentialReader: SecurityItemReader(matcher: RecoveringKeychain(ready: root.appendingPathComponent("keychain-ready"))))
-        addTeardownBlock { @MainActor in
+        tearDownOnMain {
             await app.stopLifecycle()
             await app.composition.client.stop()
             try? FileManager.default.removeItem(at: root)

@@ -169,7 +169,8 @@ extension NativeDeckMountTests {
                         XCTFail("Missing \(event) for \(skin) under \(system)")
                         throw CancellationError()
                     }
-                    await Task.yield()
+                    // A sleep, not a yield: a spinning main actor competes with the page it is waiting for (#4477).
+                    try await Task.sleep(for: .milliseconds(10))
                 }
             }
 
@@ -208,9 +209,12 @@ extension NativeDeckMountTests {
             func hideForReopen() async throws {
                 first.keepClearedPageAfterClose = true
                 coordinator.requestClose()
-                try await waitFor("hidden page") { !coordinator.presented }
+                // The coordinator leaves `presented` when the clear has ended: by the page's receipt, or with the page gone.
+                try await waitFor("hidden page, its clear ended") { !coordinator.presented && !first.isClearingAfterClose }
                 XCTAssertTrue(owner.currentPage === first)
-                XCTAssertFalse(try XCTUnwrap(first.window).isVisible)
+                let window = try XCTUnwrap(first.window, "The app threw the hidden page away instead of keeping it: see the "
+                    + "page-failure log line (clearDeadline: the page sent no clear receipt within the app's 2 s)")
+                XCTAssertFalse(window.isVisible)
             }
 
             // Exercise both the retained window and the next open after releasing it.
@@ -677,7 +681,7 @@ extension NativeDeckMountTests {
         // Settings takes key. Closing it can leave another application frontmost.
         let (manager, consent, _) = try await TEManagedSubscriptionsTests.manager(.allowed)
         let settings = try SubscriptionPage(manager, entry: consent)
-        addTeardownBlock { @MainActor in settings.close() }
+        tearDownOnMain { settings.close() }
         page.verificationApplicationActive = { false }
         page.visibilityChanged()
         try settings.press("connect")
@@ -858,10 +862,13 @@ extension NativeDeckMountTests {
 
             /// The glass as the probe names it, and the last hardware frame.
             @MainActor func read() async throws -> Glass? {
-                guard let raw = try await web.evaluateJavaScript(probe) as? String, let frame = deck.lastFrame else { return nil }
+                // Taken before the page is asked, so the glass is never older than the frame and the host calls it is read
+                // with: a frame that arrives during the question must not stand beside the glass of the paint before (#4477).
+                let frame = deck.lastFrame, host = actions.joined(separator: ", ")
+                guard let raw = try await web.evaluateJavaScript(probe) as? String, let frame else { return nil }
                 let glass = try JSONDecoder().decode(Glass.self, from: Data(raw.utf8))
                 var shown = glass.shown
-                shown["host"] = actions.joined(separator: ", ")
+                shown["host"] = host
                 shown["range"] = frame.sliderPosition.map(String.init) ?? ""
                 shown["tier"] = frame.currentTier?.rawValue ?? ""
                 shown["preview"] = frame.previewTier?.rawValue ?? ""
@@ -1012,15 +1019,21 @@ extension NativeDeckMountTests {
                         try await pressPart(row.element)
                     }
                     if let expect = row.expect, row.dead == nil {
-                        let destination = try await wait(name) { glass in
-                            expect.allSatisfy { $0.value == "*" ? glass.shown[$0.key] != start.shown[$0.key] : glass.shown[$0.key] == $0.value }
-                        }
-                        XCTAssertFalse(expect.allSatisfy { start.shown[$0.key] == $0.value }, "\(name): the change was there before")
-                        if let lead = start.leads[row.element] {
+                        // A row that is followed has a way back to where it was pressed; the wait is for that too.
+                        var way: String?
+                        if start.leads[row.element] != nil {
                             let scope = scene.view == "all" ? "All" : try XCTUnwrap(start.shown["tool"])
                             let origin = scene.page == "alerts" || scene.id.hasSuffix("+alerts")
                                 ? "Alerts" : try XCTUnwrap(start.shown["page"]) + " · " + scope
-                            XCTAssertEqual(destination.back, "Back to " + origin, name)
+                            way = "Back to " + origin
+                        }
+                        let destination = try await wait(name) { glass in
+                            expect.allSatisfy { $0.value == "*" ? glass.shown[$0.key] != start.shown[$0.key] : glass.shown[$0.key] == $0.value }
+                                && (way == nil || glass.back == way)
+                        }
+                        XCTAssertFalse(expect.allSatisfy { start.shown[$0.key] == $0.value }, "\(name): the change was there before")
+                        if let lead = start.leads[row.element] {
+                            XCTAssertEqual(destination.back, way, name)
                             try await pressGlass("back")
                             _ = try await wait("Back from \(name)") { returned in
                                 let restored = ["page", "tool", "bank", "range", "lamp:key-alert"]

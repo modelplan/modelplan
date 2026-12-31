@@ -2,13 +2,11 @@
 // Deterministic malformed-data fuzzing from the checked-in Go capture. Invalid displays must be typed refusals, keep
 // the last committed render and leave the bridge usable for the next good capture.
 import {test,expect} from '../../../cockpit/node_modules/@playwright/test/index.mjs';
-import {appearance,capture,rawCommands,pageId,shell,excludePortholeFlicker} from '../fixture.mjs';
-
-test.beforeEach(async({page})=>excludePortholeFlicker(page));
+import {appearance,capture,rawCommands,pageId,shell} from '../fixture.mjs';
 
 async function open(page){
   await page.addInitScript(()=>{window.webkit={messageHandlers:{cockpit:{postMessage(){}}}};});
-  await page.goto('/?pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
+  await page.goto('/?skin=te&pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
   const send=rawCommands(),receive=raw=>page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw);
   expect(await receive(send('load',{appearance,shell}))).toBe(true);
   expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);

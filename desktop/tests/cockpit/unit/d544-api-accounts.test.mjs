@@ -6,32 +6,62 @@ import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {conforms} from '../../../cockpit/.tmp/compiled/src/schema.js';
 import {definitions} from '../../../cockpit/.tmp/compiled/generated/wire.js';
 
+globalThis.document={documentElement:{},timeline:{currentTime:0},createElement:()=>({getContext:()=>null})};
 linkCompiledStudy();
-const {isAPIAccount}=await import('../../../cockpit/.tmp/compiled/src/prototype-data-adapter.js');
-const {apiBasisText,apiBaselineSinceText,apiPlanText}=await import('../../../cockpit/.tmp/compiled/src/api-account-text.js');
+const {isAPIAccount,moneyText}=await import('../../../cockpit/.tmp/compiled/src/prototype-data-adapter.js');
+const {teCopy}=await import('../../../cockpit/.tmp/compiled/src/strings/te/common.js');
+const {quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+const {quotaRowsHTML}=await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
 const {calendarFromCockpit}=await import('../../../cockpit/.tmp/compiled/src/calendar-data.js');
 
 // The Go producer's golden captures (cli/internal/swiftwire/captures.go apiAccountCapture).
 const capture=name=>JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/'+name,import.meta.url),'utf8')).result.data.projection;
 const negotiated=capture('rows-api-account.json'),legacy=capture('rows-api-account-legacy.json');
 
-test('D544: an API account says how it is paid and what its balance is measured against',()=>{
+function list(projection,locale){
+ const now=Date.parse('2026-12-03T05:20:00Z');
+ const data={projection,subscriptions:[],calculatedOn:'2026-12-03',details:{forecasts:[],resetEvents:[],peaks:[],subscriptions:[]}};
+ const rows=quotaRows(data,now);
+ const page={model:{data,now},appearance:{locale},glance:false,rows,range:'7d',models:[],tapeOffset:0,page:0,
+  showUsed:false,local:text=>text[locale==='en'?'en':'zh'],text:key=>teCopy[locale][key],
+  shortTime:at=>new Date(at).toISOString().slice(11,16),since:minutes=>minutes+'m'};
+ return quotaRowsHTML(page,undefined,rows,now,true);
+}
+
+// TE displays the plan and wallet. The Mac card owns the full baseline sentence.
+test('D544: an API account keeps its payment label, balance and observed baseline',()=>{
  const account=negotiated.rows[0].accounts[0];
  assert.equal(isAPIAccount(account),true);
- assert.equal(apiPlanText('zh-CN'),'按量付费');
- assert.equal(apiBasisText(account,'zh-CN'),'观测基准 ¥60.00 · 剩余 60%');
- assert.equal(apiBasisText(account,'en'),'Baseline ¥60.00 · 60% left');
+ assert.equal(teCopy['zh-CN'].payAsYouGo,'按量付费');
+ const credits=account.credits;
+ for(const locale of ['zh-CN','en']){
+  assert.equal(moneyText(credits,locale),'¥36.00');
+  assert.equal(moneyText({...credits,balance:credits.baseline},locale),'¥60.00');
+ }
+ assert.equal(credits.balance/credits.baseline,0.6);
+ assert.equal(credits.baselineSince,'2026-12-01T02:00:00Z');
  // Local date of 2026-12-01T02:00Z (the day depends on the machine's time zone).
- assert.match(apiBaselineSinceText(account,'zh-CN'),/^本机自 (11月30|12月1)日 起观测$/);
- // No positive baseline: no basis line (Pulse: a zero peak is no denominator).
- assert.equal(apiBasisText({...account,credits:{...account.credits,baseline:0}},'zh-CN'),null);
+ assert.match(new Intl.DateTimeFormat('zh-CN',{month:'short',day:'numeric'}).format(new Date(credits.baselineSince)),/^(11月30|12月1)日$/);
+ const zero=structuredClone(negotiated);
+ zero.rows[0].accounts[0].credits.baseline=0;
+ for(const locale of ['en','zh-CN']){
+  const html=list(zero,locale);
+  assert.ok(html.includes(teCopy[locale].payAsYouGo));
+  assert.ok(html.includes('¥36.00'));
+  assert.doesNotMatch(html,/¥0\.00|NaN|Infinity|%|Baseline|观测基准/);
+ }
 });
 
 test('D544: an older engine reply (no kind, no baseline) reads as before',()=>{
  const account=legacy.rows[0].accounts[0];
  assert.equal(isAPIAccount(account),false);
- assert.equal(apiBasisText(account,'zh-CN'),null);
- assert.equal(apiBaselineSinceText(account,'zh-CN'),null);
+ assert.equal(account.credits.baseline,undefined);
+ assert.equal(account.credits.baselineSince,undefined);
+ for(const locale of ['en','zh-CN']){
+  const html=list(legacy,locale);
+  assert.ok(!html.includes(teCopy[locale].payAsYouGo));
+  assert.doesNotMatch(html,/Baseline|观测基准|本机自|NaN|Infinity/);
+ }
 });
 
 test('D544: the calendar shows no reset for an API account even if a window slipped through',()=>{

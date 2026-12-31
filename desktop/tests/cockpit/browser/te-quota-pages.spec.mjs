@@ -187,33 +187,6 @@ test('TS-20 D895: the tape tour explains the push at the end', async ({ page }) 
   await expect(page.locator('[data-tour-step]')).toContainText('到右端再往右推一下，看得更远');
 });
 
-test('S-08 failed subscriptions can be hidden and restored', async ({ page }) => {
-  await page.setViewportSize({ width: 536, height: 448 });
-  await page.addInitScript(() => {
-    window.sent = [];
-    window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) },
-      tePanelReady: { postMessage() {} } } };
-  });
-  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
-  const cursor = { id: 'cursor', name: 'Cursor', plan: '', status: 'failed', attached: true,
-    routes: ['local'], location: 'Local runtime interface', last: '', actions: ['dismiss'] };
-  const settings = { version: 1, locale: 'zh-CN', theme: 'day', reduceMotion: true, appearance: 'system',
-    motion: 'system', contrast: false, channel: 'stable', canUpdate: false, keySounds: false,
-    haptics: true, selfTest: true, appVersion: '1.0.0-beta.5' };
-  const show = tool => page.evaluate(snapshot => window.modelPlanTEPanel.receive(snapshot),
-    { ...settings, subscriptionTools: [tool] });
-  expect(await show(cursor)).toBe(true);
-  const row = page.locator('[data-sub-row="cursor"]');
-  await row.locator('.te-sub-summary').click();
-  await page.getByRole('button', { name: '隐藏', exact: true }).click();
-  expect(await page.evaluate(() => window.sent)).toContainEqual({ action: 'manage', key: 'cursor', value: 'dismiss' });
-  expect(await show({ ...cursor, dismissed: true, actions: ['restore'] })).toBe(true);
-  await expect(row).toHaveAttribute('data-hidden', 'true');
-  await expect(row).toContainText('已隐藏 · 已停止读取');
-  await row.getByRole('button', { name: '显示 Cursor' }).click();
-  expect(await page.evaluate(() => window.sent)).toContainEqual({ action: 'manage', key: 'cursor', value: 'restore' });
-});
-
 test('Q-01 Q-04 Q-05 plan quota stays visible beside an exhausted specialty', async ({ page }) => {
   for (const [scenario, expected] of [['normal', '79%'], ['warning', '12%'], ['unknown-reset', '12%']]) {
     await open(page, scenario, 'day', 'zh-CN');

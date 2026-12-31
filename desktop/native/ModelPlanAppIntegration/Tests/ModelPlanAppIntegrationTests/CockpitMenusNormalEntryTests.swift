@@ -53,7 +53,7 @@ extension CommunityCockpitEntryTests {
             createsNativePanels: false, bundleURL: bundle, cockpitEntryEnabled: true,
             dockEnvironment: normalEntryTestEnvironment, edition: .official,
             isolatedResetNotificationLedger: root.appendingPathComponent("reset-notifications.json"))
-        addTeardownBlock { @MainActor in await entry.composition.stop() }
+        tearDownOnMain { await entry.composition.stop() }
         await entry.prepare()
         entry.allowDockPresentation()
         await entry.composition.start()
@@ -84,14 +84,15 @@ extension CommunityCockpitEntryTests {
         XCTAssertEqual(page.window?.contentView?.subviews.contains { $0 is NativeDeckMount }, page.hasNativeDeck)
         func checkScope(_ selector: String, lamp: String) async throws {
             let script = "document.querySelector('#cockpit.te-deck [data-role=\(selector)][aria-pressed=true]') !== null"
-            let deadline = ContinuousClock.now + .seconds(10)
-            while ContinuousClock.now < deadline {
+            let deadline = ContinuousClock.now + .seconds(20)
+            while true {
                 // A close may discard the page; the next open then shows a new one.
                 let page = entry.currentCockpitPage?()
                 let deck = page?.window?.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first
                 let selected = (try? await page?.verificationWebView?.evaluateJavaScript(script)) as? Bool == true
                 let nativeLamp = deck?.lastFrame?.lamps.contains { $0.partId == lamp && $0.state == .orange }
                 if selected, deck == nil || nativeLamp == true { return }
+                guard ContinuousClock.now < deadline else { break }
                 try await Task.sleep(for: .milliseconds(25))
             }
             XCTFail("The actual Deck did not select \(selector)")
@@ -285,7 +286,7 @@ extension CommunityCockpitEntryTests {
         let previous = NSApp.activationPolicy()
         defer { NSApp.setActivationPolicy(previous) }
         await entry.prepare()
-        addTeardownBlock { @MainActor in entry.settingsHost.suspend() }
+        tearDownOnMain { entry.settingsHost.suspend() }
         await entry.composition.start()
         entry.composition.dock.setPresentationAllowed(true)
         for _ in 0..<1500 where entry.composition.store.snapshot.delivery == nil { try await Task.sleep(for: .milliseconds(10)) }

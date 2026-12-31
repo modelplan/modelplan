@@ -267,7 +267,7 @@ struct WidgetTableRow: Decodable {
         // The lamp, the strip and the held time (te-widget-held-preview) have their own capture runs. A picture of a tile is
         // not a picture of its spoken label.
         pictured.formUnion(["widget-one", "key-unread", "key-held-preview", "strip-rest", "strip-hover", "strip-keyboard-focus",
-                            "strip-label"])
+                            "strip-unread", "strip-label"])
         let withoutPicture: Set<String> = [
             "tile-current-l", "tile-run-out", "tile-failed-nothing-to-show", "tile-prepaid",
             // wallet_kept is test-only. The separate kept-balance capture uses a synthetic USD wallet.
@@ -277,9 +277,12 @@ struct WidgetTableRow: Decodable {
             "card-announced-reset", "card-confirmed-reset", "card-suppressed",
             // The shared engine scenes lack both account arrivals. Capture #3515 pictures them with synthetic events.
             "card-arrived-reset",
-            "strip-run-out", "strip-used-up", "strip-failed", "strip-old", "strip-unread", "strip-refill",
+            "strip-run-out", "strip-used-up", "strip-failed", "strip-old",
             "a11y-cell", "a11y-cell-states", "a11y-key-and-add",
+            // No scene shows these states yet (#4257).
+            "card-reset-within-a-day", "card-model-used-up", "card-speed",
         ]
+        pictured.insert("strip-refill")
         XCTAssertEqual(Set(try WidgetTableRow.table().map(\.id)).subtracting(pictured), withoutPicture)
     }
 
@@ -373,22 +376,32 @@ struct WidgetTableRow: Decodable {
                                 for word in words { XCTAssertTrue(painted.contains(word), word + "\n" + painted) }
                                 XCTAssertFalse(painted.contains("%"), "no quota value without a reading\n" + painted)
                             }
-                            if scene.name == "lasts" || scene.name == "monthly-only" {
+                            if scene.name == "current" || scene.name == "deck-overlap" {
+                                try self.assertCannotTell(host.card, language: language)
+                            } else if scene.name == "lasts" || scene.name == "monthly-only" {
                                 let monthly = scene.name == "monthly-only"
                                 let expected = english ? (monthly ? "Monthly" : "Weekly") + " lasts to its reset"
                                     : (monthly ? "月额度" : "周额度") + "够用到下次重置"
                                 XCTAssertTrue(fields.contains { $0.stringValue == expected }, fields.map(\.stringValue).joined(separator: "\n"))
+                                let headline = host.card.teLinesForChecks("te.conclusion")
+                                XCTAssertEqual(headline.map(\.text), [expected])
+                                XCTAssertLessThanOrEqual(try XCTUnwrap(headline.first).width, 212)
                             } else if scene.name == "long-names" {
                                 let name = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text.name" })
                                 let plan = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text.plan" })
                                 XCTAssertEqual(name.bounds.width - 4, 120)
                                 XCTAssertGreaterThan(name.attributedStringValue.size().width, 120)
                                 XCTAssertGreaterThan(plan.attributedStringValue.size().width, plan.bounds.width - 4)
-                            } else if scene.name == "prepaid" || scene.name == "kept-balance" {
+                            } else if scene.name == "prepaid" || scene.name.hasPrefix("kept-balance") {
                                 let title = english ? "$18.46 Wallet balance" : "$18.46 钱包余额"
-                                let basis = scene.name == "kept-balance"
-                                    ? (english ? "Last known reading · 01:17" : "上次读数 · 01:17")
-                                    : (english ? "Pay as you go · No reset" : "按量付费 · 没有重置")
+                                let basis: String
+                                switch scene.name {
+                                case "kept-balance": basis = english ? "Last read 01:17" : "上次读数 01:17"
+                                case "kept-balance-recent": basis = english ? "read 25 min ago" : "25 分钟前读到"
+                                case "kept-balance-yesterday": basis = english ? "Last read yesterday" : "上次读数 昨天"
+                                case "kept-balance-dated": basis = english ? "Last read 12/18" : "上次读数 12/18"
+                                default: basis = english ? "Pay as you go · No reset" : "按量付费 · 没有重置"
+                                }
                                 try self.assertOneLineEach(host.card, [("te.conclusion", title), ("te.basis", basis)])
                             } else if scene.name == "overage" {
                                 XCTAssertEqual(host.card.bounds.height, 60)
@@ -397,8 +410,10 @@ struct WidgetTableRow: Decodable {
                                     .filter { $0.hasPrefix("dock.card.text.row.reset-event:") }
                                 XCTAssertEqual(parts.compactMap { $0.components(separatedBy: ".").last }, ["label", "pill", "value", "detail"])
                             }
+                            let overlaps = scene.name == "deck-overlap"
+                            if overlaps { host.card.setTEDeckOverlap(true) }
                             let image = try self.draw(card: host.card)
-                            try Self.checkGlass(image, dark: finish.appearance == .night)
+                            try Self.checkGlass(image, dark: finish.appearance == .night, overlaps: overlaps)
                             try self.write(image, to: out.appendingPathComponent(name))
                         }
                     }))
@@ -431,6 +446,13 @@ struct WidgetTableRow: Decodable {
                         try await self.withSuppliedCard(scene, appearance: finish.appearance, language: language) { card in
                             if scene.name == "reading" { XCTAssertEqual(card.bounds.height, 60) }
                             if scene.name == "paid-spend" { try self.assertPaidSpend(card, language: language) }
+                            if scene.name == "daily-only" || scene.name == "named-window" {
+                                let english = language == .english
+                                try self.assertCannotTell(card, language: language)
+                                try self.assertOneLineEach(card, [
+                                    ("legend.quota", english ? "quota left 34%" : "额度剩 34%"),
+                                ])
+                            }
                             try self.write(try self.draw(card: card), to: out.appendingPathComponent(name))
                         }
                     }))
@@ -541,8 +563,13 @@ struct WidgetTableRow: Decodable {
 
     /// Each card is the first subscription of its rows.
     private func cardScenes() throws -> [WidgetScene] {
+        func keptBalance(age: TimeInterval) -> Sub {
+            Sub(provider: ReaderKeyProvider.deepseek.rawValue, windows: [], state: "stale",
+                value: "retained", age: age, failure: "network", balance: 18.46, currency: "USD")
+        }
         let cards: [(String, Rows)] = [
-            ("current", .table("card-current")),
+            ("current", .table("card-cannot-tell")),
+            ("deck-overlap", .table("card-cannot-tell")),
             ("lasts", .table("card-current")),
             ("all-windows", .table("card-all-windows")),
             ("run-out", .table("card-run-out")),
@@ -559,8 +586,10 @@ struct WidgetTableRow: Decodable {
             ("reserve", .table("card-reserve")),
             ("overage", .table("card-overage")),
             ("prepaid", .table("card-prepaid")),
-            ("kept-balance", .subs([Sub(provider: ReaderKeyProvider.deepseek.rawValue, windows: [], state: "stale",
-                                        value: "retained", age: 4_800, failure: "network", balance: 18.46, currency: "USD")])),
+            ("kept-balance", .subs([keptBalance(age: 4_800)])),
+            ("kept-balance-recent", .subs([keptBalance(age: 1_500)])),
+            ("kept-balance-yesterday", .subs([keptBalance(age: 86_400)])),
+            ("kept-balance-dated", .subs([keptBalance(age: 3 * 86_400)])),
             ("monthly-only", .table("card-monthly-only")),
             ("long-names", .table("card-long-names")),
             ("peak", .table("card-peak")),
@@ -584,12 +613,13 @@ struct WidgetTableRow: Decodable {
             p.te.appearance = appearance; p.showPercentages = true
             for _ in 0..<16 { p.onboarding.next() }
         }
-        // Put the kept wallet's 80-minute-old observation at 01:17 local time. The lost sign-in last succeeded three
-        // days before the scene's instant: a fixed day makes its card say 12/18.
+        // On December 21 at 02:37 local time, the 80-minute-old balance was read at 01:17
+        // and the three-day-old balance on December 18. The lost sign-in uses the same day.
         let wall: Date
         switch scene.name {
-        case "kept-balance":
-            wall = try XCTUnwrap(Calendar.current.date(bySettingHour: 2, minute: 37, second: 0, of: self.wall))
+        case "kept-balance", "kept-balance-recent", "kept-balance-yesterday", "kept-balance-dated":
+            wall = try XCTUnwrap(Calendar(identifier: .gregorian).date(from: DateComponents(
+                year: 2039, month: 12, day: 21, hour: 2, minute: 37)))
         case "failed-must-act-no-reading":
             wall = try XCTUnwrap(Calendar(identifier: .gregorian).date(from: DateComponents(
                 year: 2039, month: 12, day: 21, hour: 10, minute: 40)))
@@ -785,16 +815,21 @@ struct WidgetTableRow: Decodable {
     }
 
     /// A row that cannot be read or may not be read yet: it has no account, so the widget has nothing to draw for it.
-    private func unreadSnapshot(consent: String, code: String) throws -> WireRowsSnapshot {
+    func unreadSnapshot(consent: String, code: String, provider: ReaderKeyProvider? = nil) throws -> WireRowsSnapshot {
         let (root, projection, template) = try captured()
         var row = template
         row.removeValue(forKey: "quotaDisplay"); row.removeValue(forKey: "refreshNotBefore")
-        row["id"] = "gemini"; row["vendorKey"] = "google"; row["name"] = ["en": "Gemini CLI", "zh": "Gemini CLI"]
+        let tool = provider?.rawValue ?? "gemini"
+        row["id"] = tool
+        row["vendorKey"] = provider?.rawValue ?? "google"
+        let name = provider?.title ?? SettingsText("Gemini CLI", "Gemini CLI")
+        row["name"] = ["en": name.english, "zh": name.chinese]
         row["consent"] = consent; row["surfaces"] = ["menu", "settings"]; row["accounts"] = [[String: Any]]()
         row["state"] = consent == "unset" ? "needs_consent" : code == "no_usage_windows" ? "empty" : "needs_action"
-        let words = try engineWords(code, tool: "gemini")
+        let words = try engineWords(code, tool: tool)
         row["reason"] = ["code": code, "class": try XCTUnwrap(words["class"]), "text": try XCTUnwrap(words["text"])]
-        row["nextStep"] = ["action": "none", "text": try XCTUnwrap(words["nextStep"])]
+        let action = provider == nil ? "none" : try XCTUnwrap(words["action"] as? String)
+        row["nextStep"] = ["action": action, "text": try XCTUnwrap(words["nextStep"])]
         row["expiresAt"] = "2099-01-01T00:00:00Z"
         row.removeValue(forKey: "stateAfterExpiry")
         return try decoded(root, projection, rows: [row])
@@ -1092,6 +1127,20 @@ struct WidgetTableRow: Decodable {
         }
     }
 
+    private func assertCannotTell(_ card: DockCardView, language: SettingsLanguage) throws {
+        let row = try WidgetTableRow.row("card-cannot-tell")
+        let expected = language == .english ? row.en : row.zh
+        let lines = card.teLinesForChecks("te.conclusion")
+        XCTAssertEqual(lines.map(\.text).joined(), expected)
+        for line in lines {
+            XCTAssertLessThanOrEqual(line.width, 212, line.text)
+        }
+        let field = try XCTUnwrap(card.subviews.compactMap { $0 as? NSTextField }
+            .first { $0.accessibilityIdentifier() == "dock.card.text.te.conclusion" })
+        XCTAssertFalse(field.usesSingleLineMode)
+        XCTAssertTrue(card.bounds.contains(field.frame))
+    }
+
     /// Each of these texts is one field of the card, on one line that fits it.
     private func assertOneLineEach(_ card: DockCardView, _ expected: [(id: String, text: String)]) throws {
         let fields = card.subviews.compactMap { $0 as? NSTextField }
@@ -1120,7 +1169,15 @@ struct WidgetTableRow: Decodable {
         var subscription: SettingsSubscription? = nil
     }
 
-    /// Consent and reading in progress have no subscription to hover, and no engine row leads to the spend lines.
+    /// Supply the single window to the host so the card picks it and draws the large bar.
+    private func singleWindowRow(id: String, period: DockQuotaPeriod, label: String, duration: TimeInterval) -> DockContentRow {
+        let window = DockQuotaWindowInput(id: id, period: period, label: label, remainingPercent: 34,
+                                          resetsAt: wall.addingTimeInterval(duration / 2), durationSeconds: duration)
+        var input = DockInstrumentInput(id: id, name: "Codex", windows: [window])
+        input.dataState = .fresh
+        return DockContentRow(input: input, reason: "", nextStep: "", originalObservedAt: wall, plan: "Pro")
+    }
+
     private func suppliedScenes() throws -> [SuppliedScene] {
         let asks = DockInstrumentInput(id: "asks", name: "Codex", windows: [])
         let loadingInput = DockInstrumentInput(id: "loading", name: "Codex", windows: [
@@ -1133,6 +1190,8 @@ struct WidgetTableRow: Decodable {
                           subscription: SettingsSubscription(id: "asks", name: .init("Codex", "Codex"), source: .denied)),
             SuppliedScene(name: "reading", row: loadingRow),
             SuppliedScene(name: "paid-spend", row: try paidSpendRow()),
+            SuppliedScene(name: "daily-only", row: singleWindowRow(id: "day", period: .day, label: "Day", duration: 86_400)),
+            SuppliedScene(name: "named-window", row: singleWindowRow(id: "mcp", period: .other, label: "MCP", duration: 259_200)),
         ]
     }
 
