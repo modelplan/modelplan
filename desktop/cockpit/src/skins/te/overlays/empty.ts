@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { teFirstRunWords } from '../../../strings/te/first-run.js';
 import { DOCTOR_COMMAND, foundTools } from '../../../first-run-guide.js';
-import { keyToolNames, localToolNames } from '../../../provider-facts.js';
+import { keyToolNames, localToolNames, readWithKey } from '../../../provider-facts.js';
 import { teCommonWords } from '../../../strings/te/common.js';
 import { teSubscriptionWords } from '../../../strings/te/subscriptions.js';
 import { unreadableCause } from '../../../../shared/runtime/alert-sentence.js';
@@ -24,7 +24,7 @@ function failureControls(selected: QuotaRow, code: string, kind: QuotaRow['row']
   if (recovery === 'none' || kind === 'reading') return { asks, action: undefined };
   if (code === 'file_unreadable') return { asks, action: 'permission' };
   if (recovery === 'open_settings_keychain' || (recovery === 'open_settings_consent' && code !== 'http_401') ||
-      code === 'saved_key_refused' || code === 'privacy_blocked' || code === 'file_linked' ||
+      code === 'saved_key_refused' || code === 'key_save_unconfirmed' || code === 'privacy_blocked' || code === 'file_linked' ||
       (code.startsWith('keychain_') && code !== 'keychain_temporarily_unavailable')) {
     return { asks, action: 'subscriptions' };
   }
@@ -44,16 +44,19 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
   const privacy = code === 'privacy_blocked';
   const permission = code === 'file_unreadable';
   const format = ['schema_changed', 'parse_error', 'update_required'].includes(code);
-  const savedKey = code === 'saved_key_refused';
+  const savedKey = code === 'saved_key_refused' || code === 'key_save_unconfirmed';
   const linked = code === 'file_linked';
+  // #4290: the engine words a 401 by the route it read. Without its sentence, only a tool that takes no key was refused a sign-in.
+  const signIn = code === 'login_expired' || (code === 'http_401' &&
+    (reason ? reason.en === teSubscriptionWords.en['signed-out'] : !readWithKey(selected.row.id)));
   // Before causeFactsV1 a kept failure has only a code. Use existing labels
   // without borrowing a different reading's explanation or next step.
   const legacyLabel = () => {
     const old = teSubscriptionWords[c.appearance.locale];
     if (keychainBusy) return words.keychainBusy;
     if (permission || privacy) return old.fileUnreadable;
-    if (linked || code === 'http_403') return c.text('cannotRead');
-    if (code === 'login_expired' || code === 'http_401') return old['signed-out'];
+    if (signIn) return old['signed-out'];
+    if (linked || code === 'http_401' || code === 'http_403') return c.text('cannotRead');
     if (code === 'not_signed_in') return old.signedOut;
     if (format) return old.changed;
     const cause = keychain || savedKey ? unreadableCause(code, selected.row.id) : null;
@@ -74,7 +77,7 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
   const quiet = keptAfterFailure(selected) && !asks;
   const note = kept && !quiet ? words.greyedUntilRead : '';
   // D943 specifies the explanation for expired numbers even when the engine supplies a provider step.
-  const expired = !kept && (code === 'login_expired' || code === 'http_401');
+  const expired = !kept && signIn;
   const hint = expired ? words.expiredUntilSignIn : stepHint;
   const mark = asks ? '<span class="te-badge">?</span> ' : '';
   const title = asks || format || code === 'unsupported_client' ? `<span class="te-cause-text">${label}</span>` : label;

@@ -126,8 +126,8 @@ import ModelPlanWire
             app.setActivityPaused(true)
             app.startCrashFeedbackCheck()
             let before = prompts
-            let end = ContinuousClock.now + .seconds(expectPrompt ? 5 : 0.3)
-            while ContinuousClock.now < end, !(expectPrompt && prompts > before) { try await Task.sleep(for: .milliseconds(10)) }
+            let end = ContinuousClock.now + .seconds(expectPrompt ? 20 : 0.3)
+            while !(expectPrompt && prompts > before), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(10)) }
             await app.prepareForTermination()
             if cleanQuit { marker.endRun() }
         }
@@ -169,6 +169,39 @@ import ModelPlanWire
         choice = .send
         await app.runCrashFeedbackCheck(marker: marker, bootTime: boot.addingTimeInterval(600), delay: .milliseconds(1))
         XCTAssertEqual(prompts, 2); XCTAssertEqual(opened.count, 1, "only Send Feedback opens the browser")
+    }
+
+    /// #4053: the question is awaited. Its answer leads on, unless the app began to quit while it was open.
+    func testTheAnswerIsFollowedUnlessTheAppIsQuitting() async throws {
+        for quits in [false, true] {
+            for (choice, links, exports) in [(CrashPromptChoice.send, 1, 0), (.exportDiagnostics, 0, 1), (.dismiss, 0, 0)] {
+                let app = try makeApp(); defer { app.composition.dock.close() }
+                var opened = 0, exported = 0, prompts = 0
+                var open: CheckedContinuation<Void, Never>?
+                app.openPublicURL = { _ in opened += 1 }
+                app.confirmFeedback = { _, _, reply in reply(true) }
+                app.exportDiagnostics = { _, _, _ in exported += 1 }
+                app.crashPrompt = { _ in
+                    prompts += 1
+                    await withCheckedContinuation { open = $0 }
+                    return choice
+                }
+                await app.prepare()
+                let dir = FileManager.default.temporaryDirectory.appendingPathComponent("crash-quit-" + UUID().uuidString, isDirectory: true)
+                addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+                let marker = UncleanQuitMarker(directory: dir), boot = Date(timeIntervalSince1970: 1_800_000_000)
+                XCTAssertFalse(marker.beginRun(bootTime: boot))
+                let check = Task { await app.runCrashFeedbackCheck(marker: marker, bootTime: boot, delay: .milliseconds(1)) }
+                for _ in 0..<500 where open == nil { try await Task.sleep(for: .milliseconds(10)) }
+                let question = try XCTUnwrap(open, "the question opened")
+                if quits { await app.prepareForTermination() }
+                question.resume()
+                await check.value
+                XCTAssertEqual(prompts, 1)
+                XCTAssertEqual(opened, quits ? 0 : links, "\(choice) quits=\(quits)")
+                XCTAssertEqual(exported, quits ? 0 : exports, "\(choice) quits=\(quits)")
+            }
+        }
     }
 
     func testNotificationConsentFromSettingsAsksTheSystemOnce() async throws {

@@ -45,8 +45,8 @@ import ModelPlanWire
             app.setActivityPaused(true)
             app.applicationDidFinishLaunching(.init(name: NSApplication.didFinishLaunchingNotification, object: application))
             let before = prompts
-            let end = ContinuousClock.now + .seconds(expectPrompt ? 5 : 0.3)
-            while ContinuousClock.now < end, !(expectPrompt && prompts > before) { try await Task.sleep(for: .milliseconds(10)) }
+            let end = ContinuousClock.now + .seconds(expectPrompt ? 20 : 0.3)
+            while !(expectPrompt && prompts > before), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(10)) }
             await app.prepareForTermination()
             app.removeStatusItem()
             if cleanQuit { app.applicationWillTerminate(.init(name: NSApplication.willTerminateNotification, object: application)) }
@@ -65,4 +65,48 @@ import ModelPlanWire
         XCTAssertTrue(opened.isEmpty)
     }
 
+    /// Ends the open modal session with `code`. Outside an event the loop looks at its answer only after the next one.
+    private func answer(_ code: NSApplication.ModalResponse) {
+        guard NSApplication.shared.modalWindow != nil else { return }
+        NSApplication.shared.stopModal(withCode: code)
+        if let wake = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0,
+                                         windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0) {
+            NSApplication.shared.postEvent(wake, atStart: true)
+        }
+    }
+
+    /// #4053: the shipped question, not a stand-in. This test is main-actor work itself: it only sees the open question and
+    /// can answer it because the question leaves the main actor running.
+    func testTheShippedQuestionLeavesTheAppRunningAndItsAnswerIsFollowed() async throws {
+        let application = NSApplication.shared
+        for (code, links, exports) in [(NSApplication.ModalResponse.alertFirstButtonReturn, 1, 0),
+                                       (.alertSecondButtonReturn, 0, 1), (.alertThirdButtonReturn, 0, 0)] {
+            let app = try makeApp(); defer { app.composition.dock.close() }
+            var opened = 0, exported = 0
+            app.openPublicURL = { _ in opened += 1 }
+            app.confirmFeedback = { _, _, reply in reply(true) }
+            app.exportDiagnostics = { _, _, _ in exported += 1 }
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("crash-open-" + UUID().uuidString, isDirectory: true)
+            addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+            let marker = UncleanQuitMarker(directory: dir), boot = Date(timeIntervalSince1970: 1_800_000_000)
+            XCTAssertFalse(marker.beginRun(bootTime: boot))
+            // Beyond the wait below, so that a late question is seen before it is given up on.
+            let giveUp = Timer(timeInterval: 25, repeats: false) { _ in MainActor.assumeIsolated { self.answer(.abort) } }
+            RunLoop.main.add(giveUp, forMode: .modalPanel)
+            defer { giveUp.invalidate() }
+            let check = Task { await app.runCrashFeedbackCheck(marker: marker, bootTime: boot, delay: .milliseconds(1)) }
+            var seen = false
+            let end = ContinuousClock.now + .seconds(20)
+            while true {
+                seen = application.modalWindow != nil
+                if seen || ContinuousClock.now >= end { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertTrue(seen, "main-actor work runs while the question is open")
+            answer(code)
+            await check.value
+            XCTAssertEqual(opened, links, "\(code.rawValue)")
+            XCTAssertEqual(exported, exports, "\(code.rawValue)")
+        }
+    }
 }

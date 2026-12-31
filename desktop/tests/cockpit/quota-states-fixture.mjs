@@ -38,8 +38,8 @@ const KINDS = {
   month: { role: 'monthly', seconds: 2_592_000, label: { en: 'Month', zh: '月' }, reset: IN_12_DAYS },
 };
 
-/** One window. `left` is the remaining percent; `reset: null` is an unknown reset. */
-export const win = (kind, { left = 75, reset = KINDS[kind].reset, full } = {}) => ({ kind, left, reset, full });
+/** One window. `left` is the remaining percent; `reset: null` is an unknown reset; `model` scopes it to one model. */
+export const win = (kind, { left = 75, reset = KINDS[kind].reset, full, model } = {}) => ({ kind, left, reset, full, model });
 const usualWindows = () => [win('five'), win('week')];
 
 /**
@@ -59,7 +59,8 @@ export function sub(id, { name = NAMES[id], ref = REF[id], windows = usualWindow
 /**
  * @param subs the subscriptions the engine sends
  * @param options hidden: ids of the hidden ones; seen: ids in the host's seen list (default: every one with a reference);
- *  detected: detected tool ids; scope: the selected id; busy; readersOff; forecasts: {id: {window: runsOutAt}};
+ *  detected: detected tool ids; scope: the selected id; busy; readersOff; forecasts: {id: {window: runsOutAt}}, where
+ *  null is a window that lasts to its reset;
  *  resetEvents; peaks; history: whether the shared synthetic local history rides along; resetCards: {id: count};
  *  showUsed: the host's "show used" preference.
  */
@@ -76,6 +77,8 @@ export function scene(subs, { hidden = [], seen, detected, scope, busy, readersO
       remainingPercent: w.left, resetsAt: w.reset, observedAt: s.observed, current: !s.failure,
       validUntil: freshUntil, displayUntil: s.expired ? after(-1, now) : w.reset ?? after(1440, now),
       ...(w.full === undefined ? {} : { full: w.full }),
+      ...(w.model ? { id: w.kind + ':' + w.model, limitKey: w.model, poolKey: w.model, modelScope: { models: [w.model] },
+        label: { en: 'Opus', zh: 'Opus' } } : {}),
     }));
     const account = s.consent ? null : {
       kind: s.api ? 'api' : 'subscription', subscriptionRef: s.ref, accountLocator: null,
@@ -107,8 +110,9 @@ export function scene(subs, { hidden = [], seen, detected, scope, busy, readersO
   else delete data.history;
   const refOf = id => subs.find(s => s.id === id)?.ref;
   data.details.forecasts = Object.entries(forecasts).flatMap(([id, windows]) => Object.entries(windows)
-    .map(([windowId, runsOutAt]) => ({ source: id, subscriptionRef: refOf(id), windowId, runsOutAt, pace: 'tight',
-      basis: 'recent-rate', observedAt: subs.find(s => s.id === id).observed })));
+.map(([windowId, runsOutAt]) => ({ source: id, subscriptionRef: refOf(id), windowId, runsOutAt,
+      pace: runsOutAt ? 'tight' : 'on_track', basis: runsOutAt ? 'recent-rate' : 'none',
+      observedAt: subs.find(s => s.id === id).observed })));
   data.details.resetEvents = resetEvents;
   data.details.peaks = peaks;
   if (resetCards) data.details.subscriptions = Object.entries(resetCards).map(([id, count]) => {
@@ -142,14 +146,14 @@ export const resetEvent = (status, at, { rowId = 'codex' } = {}) => ({ version: 
 export const weekdayPeaks = (rowId, status = 'published') => ['23', '24', '25', '28', '29', '30'].map(day =>
   ({ rowId, status, startsAt: `2026-12-${day}T10:00:00Z`, endsAt: `2026-12-${day}T18:00:00Z` }));
 
-/** Opens the Deck's Quota page and delivers one scene. `receive` sends further messages. */
-export async function openDeck(page, what, locale, { expect }) {
+/** Opens the Deck's Quota page and delivers one scene. `receive` sends further messages. `query` adds to the page's address. */
+export async function openDeck(page, what, locale, { expect, query = '' }) {
   await page.clock.setFixedTime(new Date(what.now));
   await page.addInitScript(() => {
     window.sent = [];
     window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
   });
-  await page.goto('/?skin=te&form=deck&pageId=' + pageId);
+  await page.goto('/?skin=te&form=deck&pageId=' + pageId + query);
   const send = commands();
   const receive = async (type, payload) => expect(await page.evaluate(raw => window.modelPlanCockpit.receive(raw)
     ? null : window.modelPlanCockpit.reject(), send(type, payload)), type + ' rejected').toBeNull();

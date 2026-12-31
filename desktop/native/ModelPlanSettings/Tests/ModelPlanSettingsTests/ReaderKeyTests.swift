@@ -11,13 +11,16 @@ private let fakeKey = "fake-test-key-0001"
     private(set) var calls: [Call] = []
     private(set) var allowed: [ReaderKeyProvider] = []
     var stored: ReaderKeyStatus
+    var saveReply: ReaderKeyReply?
     var testOutcome: ReaderKeyOutcome = .ok
     var allowResult = true
     init(stored: ReaderKeyStatus = .init(present: false, region: nil)) { self.stored = stored }
     func setTestOutcome(_ outcome: ReaderKeyOutcome) { testOutcome = outcome }
     func status(_ provider: ReaderKeyProvider) async -> ReaderKeyStatus { stored }
     func set(_ provider: ReaderKeyProvider, key: String, region: ReaderKeyRegion?) async -> ReaderKeyReply {
-        calls.append(.init(verb: "set", key: key, region: region)); stored = .init(present: true, region: region)
+        calls.append(.init(verb: "set", key: key, region: region))
+        if let saveReply { stored = saveReply.status; return saveReply }
+        stored = .init(present: true, region: region)
         return .init(outcome: .saved, status: stored)
     }
     func test(_ provider: ReaderKeyProvider, key: String?, region: ReaderKeyRegion?) async -> ReaderKeyReply {
@@ -34,6 +37,9 @@ private let fakeKey = "fake-test-key-0001"
     }
     func offersFoundKey(_ provider: ReaderKeyProvider) -> Bool { stored.foundInKeychain }
     func leavesKeyToSignedApp(_ provider: ReaderKeyProvider) -> Bool { stored.keptBySignedApp }
+    /// The last comparison, when the next one ends differently.
+    var lastSeenUnconfirmed: Bool?
+    func leavesSaveUnconfirmed(_ provider: ReaderKeyProvider) -> Bool { lastSeenUnconfirmed ?? stored.saveUnconfirmed }
     func allowReading(_ provider: ReaderKeyProvider) async -> Bool { allowed.append(provider); return allowResult }
 }
 
@@ -275,6 +281,167 @@ private let fakeKey = "fake-test-key-0001"
         await view.entry.refreshStatus()
         XCTAssertTrue(line()?.isHidden ?? true)
     }
+    /// #4292: the entry says that a Save is not confirmed, and only Remove goes on from there.
+    func testAnUnconfirmedSaveIsNamedAndCanBeRemoved() async {
+        for language in [SettingsLanguage.english, .chinese] {
+            let stored = ReaderKeyStatus(present: true, region: .global, otherKeyFound: true, inKeychain: true, refused: true)
+            let view = made(.zai, FakeKeyBackend(stored: stored.unconfirmedSave()), language: language)
+            await view.entry.load()
+            XCTAssertEqual(find(view, "readerkey.zai.keychain", as: NSTextField.self)?.stringValue, ReaderKeyStatus.unconfirmedLine.value(language))
+            XCTAssertTrue(button(view, "remove").isEnabled); XCTAssertTrue(button(view, "usefound").isHidden)
+            // Nothing beside the line offers to replace a key that cannot be replaced.
+            XCTAssertEqual(button(view, "save").title, language == .english ? "Save" : "保存")
+            XCTAssertTrue(find(view, "readerkey.zai.refused", as: NSTextField.self)!.isHidden)
+            XCTAssertTrue(find(view, "readerkey.zai.otherkey", as: NSTextField.self)!.isHidden)
+            XCTAssertEqual(find(view, "readerkey.zai.field", as: NSSecureTextField.self)?.placeholderString,
+                           language == .english ? "Paste your API key" : "粘贴你的密钥")
+        }
+    }
+    /// #4292: Remove takes two keys away, one of which worked, so the line names both and says that neither is used.
+    func testTheUnconfirmedLineNamesBothKeysAndSaysThatNeitherIsUsed() {
+        let line = ReaderKeyStatus.unconfirmedLine
+        for part in ["your new key", "neither it nor the earlier key is in use", "Remove both"] { XCTAssertTrue(line.english.contains(part), part) }
+        for part in ["新旧密钥都暂不使用", "移除这两个密钥"] { XCTAssertTrue(line.chinese.contains(part), part) }
+    }
+    /// The sentence is longer than the entry is wide: it wraps there and none of it is cut.
+    func testTheUnconfirmedLineWrapsInTheEntry() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            let view = made(.zai, FakeKeyBackend(stored: .init(present: true, region: .global, inKeychain: true).unconfirmedSave()), language: language)
+            let host = NSView(frame: NSRect(x: 0, y: 0, width: 380, height: 600))
+            view.translatesAutoresizingMaskIntoConstraints = false
+            host.addSubview(view)
+            NSLayoutConstraint.activate([view.leadingAnchor.constraint(equalTo: host.leadingAnchor), view.topAnchor.constraint(equalTo: host.topAnchor),
+                                         view.widthAnchor.constraint(equalToConstant: 380)])
+            await view.entry.load()
+            for _ in 0..<3 { host.layoutSubtreeIfNeeded() }
+            let line = try XCTUnwrap(find(view, "readerkey.zai.keychain", as: NSTextField.self))
+            let needed = try XCTUnwrap(line.cell).cellSize(forBounds: NSRect(x: 0, y: 0, width: line.bounds.width, height: 10_000))
+            let one = NSTextField(labelWithString: "A").intrinsicContentSize.height
+            XCTAssertLessThanOrEqual(line.frame.width, 384)
+            XCTAssertGreaterThan(needed.height, one * 1.5, "it needs more than one line")
+            XCTAssertGreaterThanOrEqual(line.bounds.height + 0.5, needed.height)
+        }
+    }
+    /// #4292: there is no saved key to test, and an answer that finds the pair on the way is no Keychain or check problem.
+    func testAnUnconfirmedSaveIsNotTested() async {
+        let backend = FakeKeyBackend(stored: .init(present: true, region: .global, inKeychain: true))
+        let unconfirmed = backend.stored.unconfirmedSave()
+        let view = made(.zai, backend)
+        await view.entry.load()
+        XCTAssertTrue(button(view, "test").isEnabled)
+        backend.stored = unconfirmed
+        backend.setTestOutcome(.keychainUnavailable)
+        await view.entry.test()
+        XCTAssertNil(view.entry.message)
+        XCTAssertEqual(find(view, "readerkey.zai.keychain", as: NSTextField.self)?.stringValue, ReaderKeyStatus.unconfirmedLine.english)
+        XCTAssertFalse(button(view, "test").isEnabled)
+        await view.entry.test()
+        XCTAssertEqual(backend.calls.map(\.verb), ["test"], "the second press asked nothing")
+    }
+    /// #4292: a typed key is not tested beside an unconfirmed pair, and no press changes what the entry says of the pair:
+    /// neither when the entry knows it, nor when the backend's answer to the Test is the first to name it.
+    func testATypedKeyBesideAnUnconfirmedSaveIsNotTestedAndTheEntryStaysAsItIs() async {
+        for language in [SettingsLanguage.english, .chinese] {
+            for known in [true, false] {
+                for outcome in [ReaderKeyOutcome.ok, .keyRefused, .failed] {
+                    let name = "\(language), known \(known), \(outcome)"
+                    let saved = ReaderKeyStatus(present: true, region: .global, inKeychain: true)
+                    let backend = FakeKeyBackend(stored: known ? saved.unconfirmedSave() : saved)
+                    backend.setTestOutcome(outcome)
+                    let view = ReaderKeyEntryView(entry: .init(provider: .zai, backend: backend), language: language, inline: true)
+                    await view.entry.load()
+                    backend.stored = saved.unconfirmedSave()
+                    type(view, fakeKey)
+                    XCTAssertEqual(button(view, "test").isEnabled, !known, name)
+                    await view.entry.test()
+                    XCTAssertEqual(backend.calls.count, known ? 0 : 1, name)
+                    let labels = descendants(view).compactMap { $0 as? NSTextField }.filter { !$0.isHidden }.map(\.stringValue)
+                    XCTAssertTrue(labels.contains(ReaderKeyStatus.unconfirmedReason.value(language)), name)
+                    XCTAssertFalse(labels.contains(language == .english ? "A key is saved" : "已保存密钥"), name)
+                    XCTAssertEqual(find(view, "readerkey.zai.keychain", as: NSTextField.self)?.stringValue, ReaderKeyStatus.unconfirmedLine.value(language), name)
+                    let field = find(view, "readerkey.zai.field", as: NSSecureTextField.self)
+                    XCTAssertEqual(field?.placeholderString, language == .english ? "Paste your API key" : "粘贴你的密钥", name)
+                    XCTAssertEqual(field?.stringValue, fakeKey, name)
+                    XCTAssertTrue(find(view, "readerkey.zai.result", as: NSTextField.self)?.isHidden ?? true, name)
+                    XCTAssertNil(view.entry.message, name)
+                    XCTAssertFalse(button(view, "test").isEnabled, name)
+                }
+            }
+        }
+    }
+    /// #4292: a reading that finds the pair takes back a result that spoke of a key in use.
+    func testAReadingThatFindsAnUnconfirmedSaveClearsAnEarlierResult() async {
+        let backend = FakeKeyBackend(stored: .init(present: true, region: .global, inKeychain: true))
+        let view = made(.zai, backend)
+        await view.entry.load()
+        await view.entry.test()
+        XCTAssertNotNil(view.entry.message)
+        backend.stored = backend.stored.unconfirmedSave()
+        await view.entry.refreshStatus()
+        XCTAssertNil(view.entry.message)
+        XCTAssertEqual(find(view, "readerkey.zai.keychain", as: NSTextField.self)?.stringValue, ReaderKeyStatus.unconfirmedLine.english)
+    }
+    /// #4292: a paste while the earlier save is unconfirmed is refused in its own words and never sent anywhere.
+    func testAPasteBesideAnUnconfirmedSaveSaysThatItWasNotSaved() async {
+        for language in [SettingsLanguage.english, .chinese] {
+            let backend = FakeKeyBackend(stored: .init(present: true, region: .global, inKeychain: true).unconfirmedSave())
+            let view = made(.zai, backend, language: language)
+            await view.entry.load()
+            type(view, fakeKey)
+            await view.entry.save()
+            let result = find(view, "readerkey.zai.result", as: NSTextField.self)?.stringValue ?? ""
+            XCTAssertTrue(result.hasPrefix(language == .english ? "This key was not saved." : "这次的密钥没有保存。"), result)
+            XCTAssertNotEqual(result, find(view, "readerkey.zai.keychain", as: NSTextField.self)?.stringValue)
+            XCTAssertTrue(backend.calls.isEmpty, "the key went to no provider")
+        }
+        // The next comparison decided the pair, so the paste is an ordinary one.
+        let backend = FakeKeyBackend(stored: .init(present: true, region: .global, inKeychain: true))
+        backend.lastSeenUnconfirmed = true
+        let view = made(.zai, backend)
+        await view.entry.load()
+        type(view, fakeKey)
+        await view.entry.save()
+        XCTAssertEqual(backend.calls.map(\.verb), ["test", "set"])
+    }
+    /// #4269: the standing line first appears after Save, at the width the open row already has.
+    func testLostFirstSaveWrapsTheFoundLineAboveTheSitePicker() async throws {
+        let backend = FakeKeyBackend()
+        backend.saveReply = .init(outcome: .failed, status: .init(present: false, region: nil, foundInKeychain: true),
+                                  saveFailure: .storedNotInUse)
+        let view = ReaderKeyEntryView(entry: .init(provider: .zai, backend: backend), language: .english, inline: true)
+        view.look = PlainHostedLook()
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 334, height: 600))
+        view.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(view)
+        NSLayoutConstraint.activate([view.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+                                     view.topAnchor.constraint(equalTo: host.topAnchor),
+                                     view.widthAnchor.constraint(equalTo: host.widthAnchor)])
+        await view.entry.load()
+        type(view, fakeKey)
+        host.layoutSubtreeIfNeeded()
+        let picker = try XCTUnwrap(find(view, "readerkey.zai.region", as: NSPopUpButton.self))
+        XCTAssertTrue(find(view, "readerkey.zai.keychain", as: NSTextField.self)?.isHidden ?? true)
+        let before = picker.convert(picker.bounds, to: host).maxY
+
+        await view.entry.save()
+        for _ in 0..<3 { host.layoutSubtreeIfNeeded() }
+        XCTAssertNil(view.entry.message)
+        let line = try XCTUnwrap(find(view, "readerkey.zai.keychain", as: NSTextField.self))
+        XCTAssertEqual(line.stringValue, ReaderKeyStatus.foundLine.english)
+        XCTAssertFalse(line.isHidden)
+        XCTAssertEqual(line.preferredMaxLayoutWidth, line.bounds.width, accuracy: 0.5)
+        let cell = try XCTUnwrap(line.cell)
+        let needed = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: line.bounds.width, height: 10_000))
+        let single = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: 10_000, height: 10_000))
+        let text = line.attributedStringValue.boundingRect(with: NSSize(width: line.bounds.width, height: 10_000),
+                                                          options: [.usesLineFragmentOrigin, .usesFontLeading])
+        XCTAssertGreaterThan(text.height, single.height)
+        XCTAssertGreaterThanOrEqual(line.bounds.height + 0.5, text.height)
+        XCTAssertGreaterThanOrEqual(line.bounds.height + 0.5, needed.height)
+        XCTAssertGreaterThanOrEqual(before - picker.convert(picker.bounds, to: host).maxY, line.bounds.height - 0.5)
+        XCTAssertFalse(line.frame.intersects(picker.frame))
+    }
+
     /// P2-54: a save ended before the engine recorded its key. The entry says so and offers use and removal.
     func testAKeyFoundInTheKeychainCanBeUsedOrRemoved() async {
         for language in [SettingsLanguage.english, .chinese] {
@@ -330,7 +497,7 @@ private let fakeKey = "fake-test-key-0001"
         XCTAssertTrue(ReaderKeyOutcome.notAllowed.message.english.contains("Permissions"))
         XCTAssertTrue(ReaderKeyOutcome.notAllowed.message.chinese.contains("权限"))
         XCTAssertEqual(ReaderKeyOutcome(wire: "anything else"), .failed)
-        for outcome in [ReaderKeyOutcome.saved, .removed, .ok, .keyRefused, .planLapsed, .noKey, .unreachable, .failed, .notAccepted, .fileUnsafe, .notAllowed, .keychainUnavailable, .keptBySignedApp] {
+        for outcome in [ReaderKeyOutcome.saved, .removed, .ok, .keyRefused, .planLapsed, .noKey, .unreachable, .failed, .notAccepted, .fileUnsafe, .notAllowed, .keychainUnavailable, .oneKeyRemoved, .keptBySignedApp] {
             XCTAssertFalse(outcome.message.english.isEmpty); XCTAssertFalse(outcome.message.chinese.isEmpty)
             XCTAssertFalse(outcome.message.english.contains(fakeKey))
         }

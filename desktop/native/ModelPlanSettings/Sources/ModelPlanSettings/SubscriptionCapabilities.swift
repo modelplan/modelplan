@@ -26,8 +26,10 @@ public struct CapabilityCell: Equatable, Sendable {
     public let word: SettingsText
     /// The table names an unsupported reading separately from the usage page's missing store.
     var tableWord: SettingsText {
+        if capability == .quota && word == .init("Reading is old", "读数过期") { return .init("Stale", "读数过期") }
         if word == SubscriptionCapabilities.notProvided { return .init("Not offered", "不提供") }
         if word == .init("Unavailable for now", "暂时读不到") { return .init("Unavailable", "暂时读不到") }
+        if capability == .quota, word == .init("Reading is old", "读数过期") { return .init("Old reading", "读数过期") }
         return word
     }
     /// A cell that names a problem is drawn a little brighter (never red or amber in Settings, D516).
@@ -79,9 +81,9 @@ public enum SubscriptionCapabilities {
     /// #3001: the button the paused cause had before the pause, to stand beside "Try again" and "Switch off": the capability
     /// line's own step where it names one (allow reading, check for updates), else the row's button. Nil when that step
     /// only reads again, which "Try again" already does.
-    static func causeButton(tool: String, toolName: SettingsText, lastCause: String?, keyEntryAvailable: Bool) -> RowFixEntry? {
+    static func causeButton(tool: String, toolName: SettingsText, lastCause: String?, keyEntryAvailable: Bool, reason: SettingsText? = nil) -> RowFixEntry? {
         guard let code = lastCause.map({ ReaderRowFix.canonical($0) }), !code.isEmpty, code != "never_read" else { return nil }
-        let own = ReaderRowFix.entry(code: code, tool: tool, toolName: toolName.english, keyEntryAvailable: keyEntryAvailable)
+        let own = ReaderRowFix.entry(code: code, tool: tool, toolName: toolName.english, keyEntryAvailable: keyEntryAvailable, reason: reason)
         let line = status(tool: tool, toolName: toolName, scopes: [], consent: nil, quotaCode: code, quotaStale: false,
                           quotaWaiting: false, existingFix: own).fix
         let button = line.flatMap { $0.target == .retry ? nil : $0 } ?? own

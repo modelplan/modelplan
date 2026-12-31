@@ -101,7 +101,7 @@ private actor D56SyntheticEngine: EngineClient {
         if let registrar { app.shortcutRegistrar = registrar }
         // Short hold keeps the journey quick; the fade durations stay the shipped ones.
         app.spotlight.timing.hold = 0.5
-        addTeardownBlock { @MainActor in await app.stopLifecycle(); app.composition.dock.close() }
+        tearDownOnMain { await app.stopLifecycle(); app.composition.dock.close() }
         await app.prepare()
         return app
     }

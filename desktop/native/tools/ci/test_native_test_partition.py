@@ -145,6 +145,21 @@ class CheckTests(unittest.TestCase):
             entry: {"leg": "gui", "reason": "opt-in proof directory required"},
         }), [])
 
+    def test_a_main_actor_teardown_block_does_not_use_xctests_own_method(self):
+        source = """
+        final class Fast: XCTestCase {
+            // addTeardownBlock { @MainActor in app.close() }
+            func testLocalFixture() { %s }
+        }
+        """
+        for block in ("addTeardownBlock { @MainActor in app.close() }", "addTeardownBlock {\n @MainActor [weak app] in app?.close() }",
+                      "addTeardownBlock { await MainActor.run { page.close() } }"):
+            errors = self.run_check(source % block)
+            self.assertEqual(len(errors), 1, block)
+            self.assertIn("Tests/Fast.swift: write tearDownOnMain", errors[0])
+        for block in ("tearDownOnMain { app.close() }", "addTeardownBlock { try? files.removeItem(at: root) }"):
+            self.assertEqual(self.run_check(source % block), [], block)
+
     def test_skip_reached_through_helpers_in_the_same_target(self):
         source = """
         final class Fast: XCTestCase {
@@ -558,6 +573,27 @@ class OwnerGuiTests(unittest.TestCase):
         pkg = {**OWNER, "ownerGuiReasons": {"Window": "second display"}, "allowedSkips": {"FastLater/testB": {"leg": "gui", "reason": "synthetic"}}}
         self.assertEqual(partition.not_run(pkg, log([("Mod.FastLater/testB", "skipped")])),
                          ["NOT RUN Window: second display (owed before a public release)", "NOT RUN FastLater/testB: skipped, on the owner's Mac too: synthetic"])
+
+    def test_the_classes_moved_from_the_owner_mac_must_run_on_the_hosted_leg(self):
+        """#4336: a hosted train is release proof for them, so one that is missing, skipped or not built fails the leg."""
+        pkg = {**MANIFEST["packages"]["app-integration"], "rocketReport": []}
+        module, classes = pkg["testModule"], partition.source_classes(ROOT, pkg)
+        for name, count in (("D41KeychainJourneyTests", 7), ("DockAccessibilityFrameTests", 3)):
+            self.assertIn(name, classes)
+            tests = [f"{module}.{name}/{t}" for t in re.findall(r"func (test\w+)\(", classes[name].read_text())]
+            self.assertEqual(len(tests), count)
+            self.assertFalse([k for k in pkg["allowedSkips"] if k.startswith(name + "/")])
+            headless = [f"{module}.{n}/testX" for n in pkg["headless"]]
+            listed = headless + [f"{module}.OtherGuiTests/testX"] + tests
+            _, expected, _ = partition.plan(pkg, listed, "hosted-gui")
+            self.assertTrue(set(tests) <= set(expected))
+            run = lambda state: partition.verify(pkg, expected, log([(i, state if i == tests[0] else "passed") for i in expected if state or i != tests[0]]), "hosted-gui")
+            self.assertEqual(run("passed"), [])
+            self.assertEqual(run("failed"), [f"failed: {tests[0]}"])
+            self.assertEqual(run("skipped"), [f"skipped without an allowed-skip entry for the hosted-gui leg: {tests[0]}"])
+            self.assertEqual(run(None), [f"expected on the hosted-gui leg but not executed: {tests[0]}"])
+            self.assertIn(name, partition.unlisted_classes(ROOT, pkg, [i for i in expected if i not in tests]))
+            self.assertNotIn(name, partition.unlisted_classes(ROOT, pkg, expected))
 
     def test_no_owner_list_means_no_owner_leg(self):
         with self.assertRaises(partition.PartitionError):

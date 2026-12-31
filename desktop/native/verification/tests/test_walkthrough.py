@@ -168,13 +168,44 @@ class AcceptanceSeedTests(unittest.TestCase):
                                      [account["name"] for index, account in enumerate(expected)
                                       if index != case.get("hiddenIndex")])
 
-    def engine_projection(self, cli, env):
+    @needs_go
+    def test_the_walked_homes_agree_with_the_reminder_limit(self):
+        """#4347: j-alert-open waits for an unread reminder, so each home that walks it must give one under the engine's own
+        limit (projectUnread in cli/internal/appserver/unread.go)."""
+        # Each reading of the home's verified account, in percent left, and whether the engine calls it critical.
+        readings = {
+            "synthetic": {63: False, 41: False, 20: True},  # 41 stays in the Deck's list, read (#4206)
+            "dogfood": {15: True, 59: False},
+        }
+        steps = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
+        self.assertEqual({path.stem for path in PROFILES.glob("*.json") if "j-alert-open" in
+                          [step["id"] for step in d.select_steps(steps, profile(path.stem), "en")]}, set(readings))
+        with tempfile.TemporaryDirectory() as directory:
+            cli = Path(directory) / "modelplan"
+            subprocess.run(["go", "build", "-buildvcs=false", "-o", str(cli), "./cmd/modelplan"],
+                           cwd=ROOT.parents[3] / "cli", check=True, timeout=300)
+            for name, expected in readings.items():
+                with self.subTest(profile=name):
+                    home = Path(directory) / name
+                    home.mkdir()
+                    env = w.seed_profile(w.Host(None), cli, home, profile(name), datetime.datetime.now(datetime.timezone.utc))
+                    env["XDG_CACHE_HOME"] = str(home / "Library/Caches")  # Linux finds the macOS cache layout here
+                    projection = self.engine_projection(cli, env, "unreadRecordsV1")
+                    critical = {(record["source"], record["subscriptionRef"], record["windowId"])
+                                for record in projection["unread"]["records"] if record["severity"] == "critical"}
+                    self.assertEqual({window["remainingPercent"]:
+                                          (row["id"], account["subscriptionRef"], window["id"]) in critical
+                                      for row in projection["rows"] if "dock" in row["surfaces"]
+                                      for account in row["accounts"] if account.get("subscriptionRef")
+                                      for window in account["windows"] if window["current"]}, expected)
+
+    def engine_projection(self, cli, env, *capabilities):
         with subprocess.Popen([str(cli), "app-server", "--offline"], env=env,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) as server:
             try:
                 requests = [
                     ("initialize", {"sessionId": "acceptance-order", "protocolVersion": "1.0",
-                                    "appVersion": "test", "capabilities": ["rows"]}),
+                                    "appVersion": "test", "capabilities": ["rows", *capabilities]}),
                     ("rows/subscribe", {}),
                 ]
                 for index, (method, params) in enumerate(requests, 1):
@@ -447,13 +478,14 @@ class Seed(unittest.TestCase):
 
     @needs_go
     def test_used_profiles_write_the_old_seed_homes(self):
-        # Captured from seed_profile at 71ee8d488 with this clock and consent response.
+        # Captured from seed_profile at 71ee8d488 with this clock and consent response; synthetic and keychain have since
+        # gained one Codex window (#4347).
         # Compare the entire tree, ignoring JSON serialization and the temporary HOME.
         now = datetime.datetime(2026, 11, 27, 9, tzinfo=datetime.timezone.utc)
         expected = {
-            "synthetic": "fae5ef19c47e22e1043d295f76a08adb7f061fba0f6215a583cd351ab600ab75",
+            "synthetic": "788b2868c1d33e37989e43e4b474e48c6cdd9b0d233d079421783086e1cd9c5a",
             "dogfood": "c1d769998b04ad084a30fc4029e89f363a23db0dd32dc190161f303a9b550bdf",
-            "keychain": "bc782f734a02e935986591f1b73a82076ff84b332b33fa1420c779ce2ece9c2f",
+            "keychain": "aa6f8c8a987a3d756885bde8ed6624c5cc111c1c29fd691a733c82082e6471b2",
         }
         for name, digest in expected.items():
             with self.subTest(profile=name):
@@ -831,6 +863,7 @@ class DogfoodSeed(unittest.TestCase):
             home = Path(out)
             ledger = home / "Library/Caches/modelplan/observed/perf.json"
             ledger.parent.mkdir(parents=True)
+            (home / ACCOUNT).write_text(json.dumps({"status": "ok", "observedAt": d.stamp(self.NOW), "windows": []}), encoding="utf-8")
             host = RecordingHost()
             host.clock = recording_started.timestamp() - 3
             walk = walker(host, out, [])
@@ -838,6 +871,9 @@ class DogfoodSeed(unittest.TestCase):
             walk.op_freshenSessions({"effort": effort})
             self.assertEqual(walk.measures["recordingSince"], d.stamp(recording_started))
             self.assertEqual(host.polls, 3)
+            renewed = d.stamp(datetime.datetime.fromtimestamp(host.clock, datetime.timezone.utc))
+            self.assertEqual(json.loads((home / ACCOUNT).read_text())["observedAt"], renewed)
+            self.assertEqual(walk.measures["codexReadingAt"], renewed)
             self.assertEqual(set(walk.measures["knobSessions"]["lastAt"]), models)
             written = list((home / ".codex/sessions").glob("*/*/*/rollout-*.jsonl"))
             self.assertEqual(len(written), sum(1 for session in self.SEED["sessions"] if session.get("live")))
@@ -846,6 +882,25 @@ class DogfoodSeed(unittest.TestCase):
                 started, = [line["timestamp"] for line in lines if line["payload"].get("type") == "task_started"]
                 self.assertGreater(datetime.datetime.fromisoformat(started.replace("Z", "+00:00")), recording_started)
                 self.assertLessEqual(datetime.datetime.fromisoformat(lines[-1]["timestamp"].replace("Z", "+00:00")).timestamp(), host.clock)
+
+    @needs_go
+    def test_freshen_moves_only_the_observation_times_of_the_codex_reading(self):
+        """#4347: the engine's own read, due five minutes after observedAt, ended the reminders before j-alert-open."""
+        home, _ = written_home(self, self.SEED, self.NOW)
+        account = home / ACCOUNT
+        with account.open(encoding="utf-8") as held:  # Held open, so a replaced file cannot get the same inode.
+            before = json.load(held)
+            old, later = d.stamp(self.NOW - datetime.timedelta(seconds=20)), self.NOW + datetime.timedelta(seconds=200)
+            self.assertEqual(json.dumps(before).count(old), 4)  # the reading, its two windows and the points
+            self.assertEqual(d.freshen_codex_reading(home, later), d.stamp(later))
+            self.assertEqual(json.loads(account.read_text()), json.loads(json.dumps(before).replace(old, d.stamp(later))))
+            # Replaced, not written in place: the engine watches the directory.
+            self.assertFalse(os.path.samestat(os.fstat(held.fileno()), account.stat()))
+        failed = json.dumps({**before, "status": "error"})
+        account.write_text(failed, encoding="utf-8")
+        with self.assertRaises(ValueError):
+            d.freshen_codex_reading(home, later)
+        self.assertEqual(account.read_text(), failed)
 
     @needs_go
     def test_times_and_sessions(self):
@@ -1493,7 +1548,7 @@ class LcdPageWitness(unittest.TestCase):
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "walk1841"
 PAGE_STEPS = {"usage": "j-page-subscription", "models": "j-page-effort", "where": "j-page-breakdown"}
-LEGS = ("en", "enblack", "syn")  # silver, black desktop and the synthetic profile of walk 49557856387 (v1841)
+LEGS = ("en", "enblack", "syn")  # silver, black desktop and the synthetic profile; Usage and Where are from walk 52954076326
 
 
 def recorded(leg, page):
@@ -1541,33 +1596,6 @@ class RecordedPageTrees(unittest.TestCase):
             for page, step in PAGE_STEPS.items():
                 with self.subTest(leg=leg, page=page):
                     self.run_checks(step, recorded(leg, page), self.stats(leg, page))
-
-    @staticmethod
-    def new_page(page, title):
-        """The recorded trees show Usage and Where before the #2501 layout and stay as recorded. No tree of the new pages
-        exists yet (it takes a Mac), so this puts one new conclusion line, written by hand, into the recorded synthetic one."""
-        tree = recorded("syn", page)
-        heading = nodes_of(tree, "AXHeading")[0]
-        heading["title"] = title
-        heading["children"] = [dict(heading["children"][0], value=title)]
-        return tree
-
-    def test_the_new_conclusion_lines_prove_their_own_page(self):
-        stats = self.stats("syn", "usage")
-        for title in ("7 days 20M tokens", "7 days"):
-            usage = self.new_page("usage", title)
-            self.run_checks("j-page-subscription", usage, stats)
-            with self.assertRaises(w.WalkthroughError):
-                self.run_checks("j-page-effort", usage, stats, only=("absent",))
-        where = self.new_page("where", "7 days \u00b7 0 sessions")
-        self.run_checks("j-page-breakdown", where, self.stats("syn", "where"))
-        with self.assertRaises(w.WalkthroughError):
-            self.run_checks("j-page-effort", where, stats, only=("absent",))
-        # Where's line starts with the range too: its session count keeps it from passing for Usage.
-        nodes_of(where, "AXTable")[0]["label"] = nodes_of(recorded("syn", "usage"), "AXTable")[0]["label"]
-        with self.assertRaises(w.WalkthroughError) as raised:
-            self.run_checks("j-page-subscription", where, stats, only=("opened", "absent"))
-        self.assertIn("still on screen", str(raised.exception))
 
     def test_no_recorded_tree_carries_a_dom_value_so_no_step_may_ask_for_one(self):
         for leg in LEGS:
@@ -1635,23 +1663,23 @@ class RecordedPageTrees(unittest.TestCase):
                 self.run_checks(step, tree, self.stats("en", page))
 
     def test_the_blank_black_screen_with_its_empty_state_is_not_blank(self):
-        # Recorded on the black desktop (enblack 39): the Where table measures 30 colours, 0.98 dominant, and the page
+        # Recorded on the black desktop with nothing recorded yet (the walk before #2501, enblack 39): the Where table measures 30 colours, 0.98 dominant, and the page
         # shows its empty state ("No projects recorded", 18 colours, 0.65 dominant on its own area).
-        black = self.stats("enblack", "where")
+        black = self.stats("enblack", "where-empty")
         self.assertEqual((black["table"]["colours"], round(black["table"]["dominantShare"], 2)), (30, 0.98))
         self.assertGreater(black["table"]["dominantShare"], w.MAX_DOMINANT)
-        self.run_checks("j-page-breakdown", recorded("enblack", "where"), black)
+        self.run_checks("j-page-breakdown", recorded("enblack", "where-empty"), black)
 
     def test_a_really_empty_screen_still_fails(self):
-        tree = recorded("enblack", "where")
-        black = self.stats("enblack", "where")
+        tree = recorded("enblack", "where-empty")
+        black = self.stats("enblack", "where-empty")
         for label, stats in (("nothing drawn anywhere", {"table": {"colours": 1, "dominantShare": 1.0}, "text": {"colours": 1, "dominantShare": 1.0}}),
                              ("the text is in the tree but not painted", {"table": black["table"], "text": {"colours": 2, "dominantShare": 0.99}})):
             with self.subTest(label), self.assertRaises(w.WalkthroughError) as raised:
                 self.run_checks("j-page-breakdown", tree, stats)
             self.assertIn("blank render", str(raised.exception))
         # No empty-state text in the tree at all: the sparse measure is a blank render, as before.
-        bare = recorded("enblack", "where")
+        bare = recorded("enblack", "where-empty")
         for node in w.nodes(bare):
             if node[0].get("value") == "No projects recorded":
                 node[0]["value"] = "x"

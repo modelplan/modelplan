@@ -201,7 +201,49 @@ function outsideTier(clock, tier) {
   return withEffortComparisons(data);
 }
 
-export function teEdgeFixture(scenario, clock = edgeClock) {
+/** #3798: one subscription whose five-hour window stands at 7% ('refill…') or has restarted at 100% ('refilled…').
+ *  The Mac capture and the browser spec play this same data; `tool` names the subscription for the long-name picture. */
+function refill(restarted, clock, tool) {
+  const data = teEdgeFixture('deck', clock);
+  const now = Date.parse(clock);
+  const at = minutes => new Date(now + minutes * 60_000).toISOString();
+  const rows = data.projection.rows;
+  rows.length = 1;
+  data.details.subscriptions = [];
+  data.details.forecasts = [];
+  data.projection.forecasts = [];
+  data.projection.resetEvents = [];
+  data.details.resetEvents = [];
+  data.history.subscriptions = data.history.subscriptions.slice(0, 1);
+  const [row] = rows;
+  const account = row.accounts[0];
+  Object.assign(row, { state: 'fresh', reason: { code: 'ok', text: { en: 'Reading available', zh: '已有读数' } },
+    nextStep: null, expiresAt: null, stateAfterExpiry: null }, tool && { id: tool.id, vendorKey: tool.id, name: tool.name });
+  delete row.refreshNotBefore;
+  for (const key of ['activity', 'today', 'widgetRefill', 'refreshNotBefore', 'resetCards']) delete account[key];
+  account.credits = null;
+  account.plan = { id: 'plan-0', name: { en: 'Pro 200', zh: 'Pro 200' } };
+  const observed = at(-1);
+  Object.assign(account, { observedAt: observed, freshUntil: at(60), valueState: 'current', lastFailure: null });
+  account.windows = account.windows.slice(0, 2);
+  for (const [position, window] of account.windows.entries()) {
+    const reset = at(position === 1 ? 7 * 1440 : restarted ? 300 : 120);
+    Object.assign(window, { remainingPercent: position === 1 ? 60 : restarted ? 100 : 7,
+      observedAt: observed, current: true, resetsAt: reset, validUntil: reset, displayUntil: reset });
+    delete window.expiresAt;
+  }
+  const [first, second] = account.windows;
+  const display = account.quotaDisplay[0];
+  Object.assign(display, { state: 'normal', limitingWindowId: second.id, tightestWindowId: second.id,
+    cells: [{ windowId: first.id }, { windowId: second.id }],
+    windows: account.windows.map(window => ({ id: window.id, state: 'normal' })) });
+  account.quotaDisplay = [display];
+  data.subscriptions = [{ subscriptionRef: account.subscriptionRef, accounts: [{ tool: row.id, account }] }];
+  return data;
+}
+
+export function teEdgeFixture(scenario, clock = edgeClock, tool = null) {
+  if (scenario.startsWith('refill')) return refill(scenario.startsWith('refilled'), clock, tool);
   const captureDate = scenario.startsWith('capture-date-reset-');
   const confirmed = scenario === 'capture-date-reset-confirmed-today';
   if (captureDate) scenario = 'date-reset-today-quiet';
@@ -272,6 +314,19 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     data.details.resetEvents = resetEvents;
     data.details.subscriptions = [];
     withoutLedger(data);
+  } else if (scenario === 'alerts-half-read') {
+    const account = row.accounts[0];
+    const weekly = account.windows.find(window => window.role === 'weekly');
+    weekly.remainingPercent = 50;
+    delete weekly.expiresAt;
+    account.windows = [weekly];
+    data.projection.rows = [row];
+    data.subscriptions = [{ subscriptionRef: ref, accounts: [{ tool: row.id, account: structuredClone(account) }] }];
+    data.details.subscriptions = [];
+    data.details.forecasts = [];
+    data.details.resetEvents = [];
+    data.details.alerts = [];
+    withoutLedger(data);
   } else if (scenario === 'alerts-keychain-busy') {
     const code = 'keychain_temporarily_unavailable';
     const account = row.accounts[0];
@@ -326,6 +381,47 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
           state: 'unbound', reason, sessions: 1, tokens: tokens((5 - index) * 1000), pricedTokens: 0, costUsd: null })),
       ];
     }
+  } else if (['keys-history', 'keys-no-history'].includes(scenario)) {
+    // #4078: the order of the model keys. Two subscriptions and four published models. The running session is the second
+    // subscription's; its model, Delta, has by far the largest total over all days and the smallest count for today.
+    data.projection.rows = data.projection.rows.slice(0, 2);
+    data.subscriptions = data.subscriptions.slice(0, 2);
+    const [own, other] = data.projection.rows.map(tool => ({ source: tool.id, subscriptionRef: tool.accounts[0].subscriptionRef }));
+    const [alpha, bravo] = data.details.publication.models;
+    data.details.publishedModels = [alpha, bravo, { ...structuredClone(bravo), id: 'model-c', name: 'Charlie' },
+      { ...structuredClone(alpha), id: 'model-d', name: 'Delta' }];
+    // Tool, model, tokens of today, total over all days. The last one is the running session.
+    const used = [[own, 'model-a', 42_000, 60_000], [other, 'model-a', 6_000, 20_000], [other, 'model-b', 18_000, 30_000],
+      [other, 'model-c', 9_000, 25_000], [other, 'model-d', 2_000, 3_000_000]];
+    const effort = model => data.details.publishedModels.find(entry => entry.id === model).recommended;
+    const ref = index => (200 + index).toString(16).padStart(16, '0');
+    const age = index => used.length - index;
+    data.details.recentSessions = used.map(([tool, model, , total], index) => ({ sessionRef: ref(index), ...tool, model,
+      effort: effort(model), projectLabel: null, lastObservedAt: at(-age(index)), totalTokens: total }));
+    data.details.sessions = [{ sessionRef: ref(used.length - 1), ...other, model: 'model-d', effort: effort('model-d'),
+      projectLabel: null, lastObservedAt: at(-1), state: 'running', rate: null, observedTotalTokens: used.at(-1)[3] }];
+    const total = used.reduce((sum, [, , count]) => sum + count, 0);
+    today.sessions = used.map(([tool, model, count], index) => ({ ...makeSession(index), ...tool, sessionRef: ref(index), model,
+      effort: effort(model), title: null, running: index === used.length - 1, lastObservedAt: at(-age(index)),
+      tokens: tokens(count), share: count / total }));
+    Object.assign(today, { sessionCount: used.length, tokens: tokens(total),
+      projects: [{ ...today.projects[0], tokens: tokens(total), sessions: used.length, sources: [own.source, other.source],
+        subscriptionRefs: [own.subscriptionRef, other.subscriptionRef], firstObservedAt: at(-59), lastObservedAt: at(-1) }] });
+    const { history } = data;
+    history.sources = [own.source, other.source];
+    const spent = used.map(([{ source }, model, count]) => ({ model, source, pricedTokens: count, unpricedTokens: 0,
+      estimatedUsd: count / 1_000_000 }));
+    history.cost.models = { today: spent, recent7d: spent, recent30d: spent };
+    history.cost.hourly = [own, other].map(({ source }) => {
+      const count = used.filter(([tool]) => tool.source === source).reduce((sum, [, , tokens]) => sum + tokens, 0);
+      return { at: at(-10), source, pricedTokens: count, unpricedTokens: 0, estimatedUsd: count / 1_000_000 };
+    });
+    history.cost.daily = history.cost.hourly.map(entry => ({ ...entry, at: entry.at.slice(0, 10) }));
+    history.subscriptions = history.subscriptions.slice(0, 2).map(entry => {
+      const mine = used.filter(([tool]) => tool.subscriptionRef === entry.subscriptionRef).reduce((sum, [, , count]) => sum + count, 0);
+      const measured = { state: 'measured', tokens: mine, unit: 'total' };
+      return { ...entry, usage: { today: measured, recent7d: measured, recent30d: measured } };
+    });
   } else if (scenario.startsWith('usage-all-')) {
     const hoursBack = {
       'usage-all-today': 1,
@@ -724,6 +820,11 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     }
   } else throw new Error(`Unknown TE edge fixture: ${scenario}`);
   data.history.usage.recent7d = data.history.usage.recent30d = today;
+  // The same data with no record of the shown range: the source-wide cost list and the sessions remain.
+  if (scenario === 'keys-no-history') {
+    delete data.history.usage;
+    data.history.subscriptions = data.history.subscriptions.map(({ usage, ...entry }) => entry);
+  }
   const display = withQuotaDisplay(data);
   if (captureDate) {
     // Reuse the engine's candidate and move its local midnight to the capture clock.
@@ -746,22 +847,26 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
 }
 
 // The native capture sends this function to WKWebView. Playwright runs it directly.
-// The Deck wire omits lineage and former scores. Exercise the actual page renderer with a
-// publication fixture inside the live Deck for these captures, as in the page unit tests.
+// These scenes change the publication a live Deck was given: they set the lineage and the earlier
+// score on its models and run the actual page renderer, as in the page unit tests.
 export async function modelsScoreScene({ data, state, locale, now, threeD = false }) {
   const { deckModel } = await import('/src/deck-model.js');
   const { createModelsPage } = await import('/src/skins/te/pages/models.js');
   const { fitModelsHeader } = await import('/src/skins/te/models-entry.js');
   const publication = data.details.publication;
   const [old, newer] = publication.models;
-  if (state === 'successor') {
+  // One state has both: an older model with its newer one, and an earlier score whose level is not known.
+  const both = state === 'earlier-score-successor';
+  if (state === 'successor' || both) {
     Object.assign(old, { lineageId: 'astra', lineageStatus: 'older' });
     Object.assign(newer, { lineageId: 'astra', lineageStatus: 'current' });
-  } else {
+  }
+  if (state !== 'successor') {
     const scores = state === 'earlier-scores-many' ? data.details.publishedModels.slice(0, 4) : [old];
-    publication.formerScores = Object.fromEntries(scores.map(({ id }) => [id, {
-      benchmarkVersion: 'v1', asOf: '2026-10-01', efforts: [{ effort: 'high', ability: 41 }],
-    }]));
+    const scored = new Set(scores.map(model => model.id));
+    for (const model of [...data.details.publishedModels, ...publication.models]) {
+      if (scored.has(model.id)) model.earlierScore = { version: 'v1', asOf: '2026-10-01', ability: 41, effort: both ? null : 'high' };
+    }
   }
   const historyOffer = state === 'earlier-score-history-offer' || state === 'undrawn-history-offer';
   if (historyOffer) {

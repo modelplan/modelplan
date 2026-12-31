@@ -406,7 +406,7 @@ import ModelPlanWire
         let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, makeSettingsSurface: { _ in surface }, activateSettings: {})
-        addTeardownBlock { @MainActor in await app.stopLifecycle(); await app.composition.stop() }
+        tearDownOnMain { await app.stopLifecycle(); await app.composition.stop() }
         await app.prepare()
         let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
             timestamp: 0, windowNumber: 0, context: nil, characters: ",", charactersIgnoringModifiers: ",",

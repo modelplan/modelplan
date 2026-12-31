@@ -49,6 +49,11 @@ test('D25: TE subscription management discloses one route at a time and waits fo
   await expect(page.getByRole('button', { name: 'Confirm removal' })).toHaveCount(0);
 
   await clickControl(page, page.getByRole('button', { name: 'Add…' }));
+  const back = page.getByRole('button', { name: 'Back' });
+  await expect(back).toBeVisible();
+  const box = await back.boundingBox();
+  expect(box.width).toBeGreaterThanOrEqual(76);
+  expect(box.height).toBeGreaterThanOrEqual(24);
   await clickControl(page, page.getByRole('button', { name: /ZCode/ }));
   await clickControl(page, page.getByRole('button', { name: 'Paste an API key' }));
   await clickControl(page, page.getByRole('button', { name: 'Back' }));
@@ -722,11 +727,60 @@ for (const [locale, count, tip] of [['en', ['0 subscriptions', '1 subscription']
     const heading = page.locator('.te-sub-heading').first();
     await expect(heading.locator('h2')).toHaveText(count[0]);
     await expect(heading.locator('small')).toHaveText('');
+    await expectCenteredHeadings(page, 2);
     expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value),
       reviewState(locale, [reviewTool('claude'), ...found]))).toBe(true);
     await expect(heading.locator('h2')).toHaveText(count[1]);
     await expect(heading.locator('small')).toHaveText(tip);
+    await expectCenteredHeadings(page, 2);
   });
+}
+
+for (const [locale, add, pick, connect, route] of [
+  ['en', 'Add a subscription', 'Pick a provider', 'Add ZCode', 'Choose how to read'],
+  ['zh-CN', '接入新订阅', '选一家', '接入 ZCode', '选择读取方式'],
+]) {
+  test(`Add and connection headings center their titles and hints (${locale})`, async ({ page }) => {
+    await openReview(page, locale, [reviewTool('zcode', {
+      name: 'ZCode', attached: false, status: 'waiting', routes: ['local', 'key'], actions: ['allow', 'key'],
+    })]);
+    expect(await page.evaluate(() => window.modelPlanTEPanel.setAdding(true))).toBe(true);
+    const heading = page.locator('.te-sub-heading');
+    await expect(heading.locator('h2')).toHaveText(add);
+    await expect(heading.locator('small')).toHaveText(pick);
+    await expectCenteredHeadings(page, 1);
+    await clickControl(page, page.locator('.te-sub-grid [data-sub-id=zcode]'));
+    await expect(heading.locator('h2')).toHaveText(connect);
+    await expect(heading.locator('small')).toHaveText(route);
+    await expectCenteredHeadings(page, 1);
+  });
+}
+
+async function expectCenteredHeadings(page, count) {
+  const headings = page.locator('.te-sub-heading');
+  await expect(headings).toHaveCount(count);
+  const labels = await headings.evaluateAll(async rows => {
+    await document.fonts.ready;
+    return rows.flatMap(row => {
+      const bounds = row.getBoundingClientRect();
+      const middle = bounds.top + bounds.height / 2;
+      const title = row.querySelector('h2').getBoundingClientRect();
+      return Array.from(row.querySelectorAll('h2, small:not(:empty)'), label => {
+        const text = label.getBoundingClientRect();
+        return {
+          name: label.textContent,
+          offset: Math.abs(text.top + text.height / 2 - middle),
+          fits: text.top >= bounds.top && text.bottom <= bounds.bottom && label.scrollWidth <= label.clientWidth,
+          overlaps: label.matches('small') && text.left < title.right,
+        };
+      });
+    });
+  });
+  for (const label of labels) {
+    expect(label.offset, label.name).toBeLessThanOrEqual(1);
+    expect(label.fits, label.name).toBe(true);
+    expect(label.overlaps, label.name).toBe(false);
+  }
 }
 
 // Merge of #2986 into this list: the refused-key step is the longest row key and must be read whole.
@@ -739,6 +793,64 @@ for (const [locale, label] of [['en', 'Replace or remove key…'], ['zh-CN', '�
     expect(await key.evaluate(node => [node.scrollWidth <= node.clientWidth, node.scrollHeight <= node.clientHeight]))
       .toEqual([true, true]);
   });
+}
+
+// #4292: two saved keys wait for the user. The row names that, never the Keychain, and its key opens the sheet at once.
+for (const [locale, reason, label, step] of [
+  ['en', 'Key save not confirmed', 'Remove saved keys…', 'Remove both keys in Settings, then paste your key again'],
+  ['zh-CN', '密钥保存未确认', '移除已存密钥…', '在设置中移除两个密钥，再重新粘贴']]) {
+  test(`an unconfirmed key save has its own reason and an uncut row key (${locale})`, async ({ page }) => {
+    await page.addInitScript(() => {
+      window.sent = [];
+      window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+    });
+    await openReview(page, locale, [reviewTool('zai', { status: 'failed', reason: 'key_save_unconfirmed', reasonLabel: reason,
+      reasonClass: 'user_must_act', keyUnconfirmed: true, routes: ['key'], actions: ['move', 'alias', 'key', 'paths', 'dismiss'] })]);
+    const status = page.locator('.te-sub-status');
+    await expect(status).toContainText(reason);
+    await expect(status).toContainText('?');
+    await expect(status).not.toContainText(/Keychain|钥匙串/);
+    const key = page.locator('.te-sub-row-action button');
+    await expect(key).toHaveText(label);
+    expect(await key.evaluate(node => [node.scrollWidth <= node.clientWidth, node.scrollHeight <= node.clientHeight]))
+      .toEqual([true, true]);
+    await key.press('Enter');
+    expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'zai', value: 'key' });
+    await page.locator('button[data-sub-action=expand]').press('Enter');
+    await expect(page.locator('.te-sub-disclosure dl')).toContainText(reason);
+  });
+  for (const theme of ['day', 'night']) {
+    test(`an unconfirmed key save is whole in the manager, closed and opened (${locale}, ${theme})`, async ({ page }) => {
+      const tool = reviewTool('zai', { name: 'GLM Coding Plan', status: 'failed', reason: 'key_save_unconfirmed', reasonLabel: reason,
+        reasonStep: step, reasonClass: 'user_must_act', keyUnconfirmed: true, savedInKeychain: true, routes: ['key'], activeRoute: 'key',
+        last: 'Dec 30, 14:20', actions: ['move', 'alias', 'key', 'paths', 'remove', 'dismiss'] });
+      await openReview(page, locale, []);
+      for (const opened of [false, true]) {
+        expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value),
+          { ...reviewState(locale, [tool]), theme, ...(opened ? { subscriptionFocus: 'zai' } : {}) })).toBe(true);
+        await expect(page.locator('.te-sub-manage-row')).toHaveAttribute('data-expanded', String(opened));
+        await page.evaluate(() => document.fonts.ready);
+        const seen = await page.evaluate(({ opened, reason }) => {
+          const line = opened ? [...document.querySelectorAll('.te-sub-disclosure dl > div')]
+            .find(node => node.querySelector('dd').textContent.trim() === reason) : null;
+          const nodes = [document.querySelector('.te-sub-status > span'), document.querySelector('.te-sub-row-action button'),
+            ...(line ? line.children : [])];
+          const inside = nodes.every(node => {
+            const range = document.createRange(); range.selectNodeContents(node);
+            const text = range.getBoundingClientRect(), box = node.getBoundingClientRect();
+            return node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight && box.width > 0 &&
+              text.left >= box.left - 1 && text.right <= box.right + 1 && box.left >= 0 && box.top >= 0 &&
+              box.right <= innerWidth && box.bottom <= innerHeight;
+          });
+          const boxes = [document.querySelector('.te-sub-name'), ...nodes].map(node => node.getBoundingClientRect());
+          const apart = boxes.every((x, index) => boxes.slice(index + 1).every(y =>
+            x.left >= y.right || y.left >= x.right || x.top >= y.bottom || y.top >= x.bottom));
+          return { parts: nodes.length, inside, apart };
+        }, { opened, reason });
+        expect(seen).toEqual({ parts: opened ? 4 : 2, inside: true, apart: true });
+      }
+    });
+  }
 }
 
 // Ruling on the design check at fa876a0d: the key that opens the removal sheet says more is to come.

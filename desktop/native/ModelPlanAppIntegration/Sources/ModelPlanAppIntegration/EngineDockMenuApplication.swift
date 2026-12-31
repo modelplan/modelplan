@@ -27,7 +27,7 @@ struct StatusNoticePresentation {
     public let composition: EngineDockMenuComposition
     private let scopeBinding: EngineScopeConsentBinding
     public var scopeConsentEntry: ScopeConsentEntry { scopeBinding.entry }
-    private let settings: SettingsApplicationCoordinator
+    let settings: SettingsApplicationCoordinator
     private var interactionBinding: EngineDockInteractionBinding?
     public let foundationStore: SettingsStore
     private let contextSource: EngineSettingsContext
@@ -227,11 +227,11 @@ struct StatusNoticePresentation {
     private(set) var terminating = false
     /// D534: set on a real launch; removed on a normal quit so the next launch can tell an unexpected one.
     private var uncleanQuitMarker: UncleanQuitMarker?
-    private var lifecycleCoordinator: AppLifecycleCoordinator?
+    private(set) var lifecycleCoordinator: AppLifecycleCoordinator?
     // One foreground request covers all the rows pressed while this delivery is becoming ready.
-    private var waitingRetries: Set<String> = []
-    /// Times the OS gate has closed: a press sent before one of them is dropped.
-    private var gateClosures = 0
+    var waitingRetries: Set<String> = []
+    /// Times the OS gate has closed: each one stops the reader, so a press that it has not answered waits for the next.
+    private(set) var gateClosures = 0
     /// Recovery step 6: the engine stopped on its own and the supervisor has not brought it back yet.
     var lifecycleEngineStopped: Bool {
         guard case .stopped(let reason) = lifecycleState?.connection else { return false }
@@ -263,8 +263,8 @@ struct StatusNoticePresentation {
     private var showFeedback: ShowQuotaWidgetOutcome?, hideFeedback: ShowQuotaWidgetOutcome?
     private var autoCollapseFailed = false
     /// True only for a sealed owner-test package; a release package never offers or applies these.
-    private var memberRefreshInFlight = Set<String>()
-    private var unavailableMemberRefreshes = Set<String>()
+    var memberRefreshInFlight = Set<String>()
+    var unavailableMemberRefreshes = Set<String>()
     private var providerReadHistory = ProviderReadHistory()
     public var memberRefreshAdapter: (any DockMemberRefreshAdapting)? {
         didSet {
@@ -417,7 +417,7 @@ struct StatusNoticePresentation {
     private let engineConfiguration: EngineClientConfiguration
     /// Injection point for global shortcuts; the normal entry supplies the system registrar.
     var shortcutRegistrar: (any EngineShortcutRegistering)?
-    private let notificationConsumer = SettingsNotificationConsumer()
+    let notificationConsumer = SettingsNotificationConsumer()
     /// The default is the one-page first run in its native window. Synthetic composition tests
     /// may supply an in-memory surface before preparation; no system service runs.
     public var makeFirstRunSurface: (@MainActor (SettingsEditor) -> any SettingsWindowSurface)?
@@ -456,7 +456,7 @@ struct StatusNoticePresentation {
         if usesTEMenuBar { renderMenu() }
     }
 
-    private func recordRefresh(_ result: SettingsText) {
+    func recordRefresh(_ result: SettingsText) {
         guard !terminating else { return }
         var context = settings.editor.context
         // The page formats the time and result in its current language.
@@ -465,7 +465,7 @@ struct StatusNoticePresentation {
         settings.update(context: context)
     }
 
-    private static func startedRefreshes(_ count: Int) -> SettingsText {
+    static func startedRefreshes(_ count: Int) -> SettingsText {
         .init("Refresh started: \(count)", "开始刷新 \(count) 项")
     }
 
@@ -742,86 +742,6 @@ struct StatusNoticePresentation {
         composition.traceProjectionInstalled(.settings)
     }
     /// One Deck press owns its count, even if a second press overlaps it.
-    private final class MemberRefreshBatch {
-        var pending = 0
-        var started = 0
-    }
-    /// Owner D277 (CKP-ENG-27): the cockpit's Refresh is the widget ring's per-member re-read; `all` asks for every
-    /// stable member. Unknown keys and unstable members change nothing (activateMember guards both).
-    func refreshFromCockpit(_ key: String) {
-        guard key == "all" else { activateMember(key); return }
-        let batch = MemberRefreshBatch()
-        for member in composition.accountMembers.members where member.isStable {
-            activateMember(member.id, batch: batch)
-        }
-    }
-    func isVisibleForRefresh(_ id: String) -> Bool {
-        // The admitted engine snapshot retains hidden members. Visibility belongs to Settings.
-        let snapshot = composition.presentedContent.snapshot
-        guard let preferences = settings.editor.snapshot?.preferences else { return false }
-        let visible = try? preferences.withoutUnstableMemberChoices(snapshot.subscriptions)
-            .presentedSubscriptionIDs(snapshot.inputs.map(\.id))
-        return visible?.contains(id) == true
-    }
-    private func activateMember(_ id: String, batch: MemberRefreshBatch? = nil) {
-        guard !terminating, !lifecyclePaused,
-              isVisibleForRefresh(id) else { return }
-        guard !memberRefreshInFlight.contains(id) else { return }
-        _ = composition.dock.sweepRefresh(id)
-        var handedOff = false
-        defer { if !handedOff { composition.dock.resolveRefreshReadout(id) } }
-        guard let member = composition.accountMembers.members.first(where: { $0.id == id && $0.isStable }),
-              let delivery = composition.store.snapshot.delivery, composition.client.isCurrent(delivery) else { return }
-        guard let adapter = memberRefreshAdapter else { unavailableMemberRefreshes.insert(id); renderMenu(); return }
-        let admission = adapter.admission(for: member, delivery: delivery, now: Date())
-        guard admission == .ready else {
-            if admission == .unavailable { unavailableMemberRefreshes.insert(id) }
-            else { unavailableMemberRefreshes.remove(id) }
-            renderMenu(); return
-        }
-        unavailableMemberRefreshes.remove(id)
-        memberRefreshInFlight.insert(id)
-        currentCockpitPage?()?.updateMemberRefreshInFlight(true)
-        handedOff = true
-        batch?.pending += 1
-        Task { @MainActor [weak self, weak adapter] in
-            guard let self else { return }
-            var landed = true
-            defer {
-                self.memberRefreshInFlight.remove(id)
-                self.currentCockpitPage?()?.updateMemberRefreshInFlight(!self.memberRefreshInFlight.isEmpty)
-                if !landed { self.composition.dock.resolveRefreshReadout(id) }
-                if let batch {
-                    batch.pending -= 1
-                    if batch.pending == 0, batch.started > 0, self.composition.store.snapshot.delivery == delivery,
-                       self.composition.client.isCurrent(delivery) {
-                        self.recordRefresh(Self.startedRefreshes(batch.started))
-                    }
-                }
-            }
-            guard let adapter, !self.terminating, !self.lifecyclePaused,
-                  self.composition.client.isCurrent(delivery),
-                  self.isVisibleForRefresh(id),
-                  self.composition.accountMembers.members.contains(where: {
-                      $0.id == id && $0.isStable && $0.rowID == member.rowID && $0.source == member.source &&
-                      $0.account.subscriptionRef == member.account.subscriptionRef && $0.account.accountLocator == member.account.accountLocator
-                  }),
-                  adapter.admission(for: member, delivery: delivery, now: Date()) == .ready else { landed = false; return }
-            do {
-                if let batch, let adapter = adapter as? AppServerMemberRefreshAdapter {
-                    try await adapter.request(member: member, delivery: delivery) { batch.started += 1 }
-                } else {
-                    try await adapter.request(member: member, delivery: delivery)
-                }
-            }
-            catch {
-                landed = false
-                guard !self.terminating, self.composition.client.isCurrent(delivery),
-                      self.isVisibleForRefresh(id) else { return }
-                self.unavailableMemberRefreshes.insert(id); self.renderMenu()
-            }
-        }
-    }
     /// Core preferences share the exact foundation store used by Settings.
     public func coreSnapshot() async -> FoundationCorePreferences? { await foundationStore.coreSnapshot() }
     @discardableResult public func updateCore(_ value: FoundationCorePreferences, expectedRevision: UInt64? = nil) async throws -> SettingsSnapshot {
@@ -1586,18 +1506,8 @@ struct StatusNoticePresentation {
             }
         }
         switch request.intent {
-        case .notificationConsentChanged:
-            let effect = notificationConsumer.committedConsent(request, snapshot: current)
-            if case .requestAuthorization(let token) = effect, let service = notificationAuthorizationService {
-                Task { [weak self] in
-                    let observed = await service.requestAuthorization()
-                    guard let self, !self.terminating else { return }
-                    self.notificationConsumer.receivedAuthorization(observed, request: token)
-                    var context = self.settings.editor.context
-                    context.notificationAuthorization = self.notificationConsumer.policy.authorization
-                    self.settings.update(context: context)
-                }
-            }
+        case .notificationConsentChanged, .requestNotificationPermission:
+            handleNotificationPermission(request, current: current)
         case .openPublicLink(let link): if link == .feedback { openFeedback(from: settingsHost.window) } else { openPublicURL(link.url) }
         case .openSystemSettings(let pane): openSystemSettings(pane.url)
         case .action(.clearAppCache):
@@ -2229,7 +2139,6 @@ struct StatusNoticePresentation {
                 hidden: composition.latestSettings?.snapshot.preferences.subscriptions.hiddenIDs ?? [])
             let unread = teUpdateReminder != nil || alerts > 0
             composition.dock.teUnread = unread
-            composition.dock.teUnreadCount = alerts
             configureStatusImage(button, te: usesTEMenuBar, unread: unread)
             button.contentTintColor = nil
         }
@@ -2646,10 +2555,11 @@ struct StatusNoticePresentation {
             if confirmed { self?.openPublicURL(draft.url) }
         }
     }
-    /// D534: after an unexpected quit, ask once. Real app launches only; tests never show the alert.
-    public var crashPrompt: @MainActor (SettingsLanguage) -> CrashPromptChoice = { FeedbackCopy.presentCrashPrompt(language: $0) }
-    /// What one launch's restart check reads. The shipped value needs a packaged app outside XCTest; startup tests
-    /// supply a synthetic marker, boot time and delay and still go through applicationDidFinishLaunching.
+    /// D534: after an unexpected quit, ask once. The question opens by itself, so it is awaited and the app works on (#4053).
+    public lazy var crashPrompt: @MainActor (SettingsLanguage) async -> CrashPromptChoice = { [weak self] language in
+        await FeedbackCopy.presentCrashPrompt(language: language) { [weak self] in self?.terminating == false }
+    }
+    /// What one launch's restart check reads: nil outside a packaged app and in XCTest, where startup tests supply their own.
     struct CrashCheckLaunch { var marker: UncleanQuitMarker; var bootTime: Date?; var delay: Duration }
     var crashCheckLaunch: @MainActor () -> CrashCheckLaunch? = {
         guard Bundle.main.bundleURL.pathExtension == "app", NSClassFromString("XCTestCase") == nil else { return nil }
@@ -2658,9 +2568,8 @@ struct StatusNoticePresentation {
     }
     func startCrashFeedbackCheck() {
         guard let launch = crashCheckLaunch() else { return }
-        let marker = launch.marker, bootTime = launch.bootTime, delay = launch.delay
-        uncleanQuitMarker = marker
-        Task { @MainActor [weak self] in await self?.runCrashFeedbackCheck(marker: marker, bootTime: bootTime, delay: delay) }
+        uncleanQuitMarker = launch.marker
+        Task { @MainActor [weak self] in await self?.runCrashFeedbackCheck(marker: launch.marker, bootTime: launch.bootTime, delay: launch.delay) }
     }
     /// One launch's check; separate from the real-launch guard so tests drive it with a synthetic marker.
     func runCrashFeedbackCheck(marker: UncleanQuitMarker, bootTime: Date?, delay: Duration) async {
@@ -2669,80 +2578,14 @@ struct StatusNoticePresentation {
         try? await Task.sleep(for: delay)
         guard !terminating else { return }
         let language = settings.editor.snapshot?.preferences.language ?? .english
-        switch crashPrompt(language) {
+        switch await crashPrompt(language) {
+        case _ where terminating: break // the app began to quit while the question was open
         case .send: openFeedback(afterUnexpectedQuit: true)
-        case .exportDiagnostics:
-            if let exportDiagnostics { exportDiagnostics(language, settings.editor.context.about, nil) }
+        case .exportDiagnostics: exportDiagnostics?(language, settings.editor.context.about, nil)
         case .dismiss: break
         }
     }
     @objc private func showAbout() { Task { await settingsHost.present(paneID:"about",origin:.userInitiated) } }
-    /// #3344: "Retry" on one tool's row. It starts a read, or the row says at once why not and when the engine asks again.
-    func retryReading(_ tool: String) {
-        let reason = lifecycleState?.reason.rawValue ?? "unmanaged"
-        DiagnosticsLog.shared.info("retry", "pressed reason=\(reason)")
-        sendOrHoldRetries([tool])
-        // No reader, or nothing from it: start it again. The held press goes out when it is back.
-        if let state = lifecycleState, state.osGateOpen, case .unavailable = state.presentation { lifecycleCoordinator?.retryPending() }
-    }
-
-    private func sendOrHoldRetries(_ tools: Set<String>) {
-        if let state = lifecycleState, state.presentation != .ready { holdRetries(tools, state) }
-        else { refreshRetries(tools) }
-    }
-
-    /// Keeps the presses until the app is ready and says on each row what that waits for. A closed OS gate (sleep, lock,
-    /// no display) ends the wait instead: nothing is sent later, so no row still says so.
-    private func holdRetries(_ tools: Set<String>, _ state: AppLifecycleState) {
-        let note = state.osGateOpen ? RetryNotice.waiting(Self.retryWait(state.reason)) : nil
-        if note == nil { waitingRetries.subtract(tools) } else { waitingRetries.formUnion(tools) }
-        for tool in tools { scopeConsentEntry.controller.setRetryNotice(note, tool: tool) }
-    }
-
-    private static func retryWait(_ reason: AppLifecycleState.Reason) -> RetryNotice.Wait {
-        switch reason {
-        case .preparing, .engineStarting, .ready, .paused, .terminating: return .readerStart
-        case .awaitingRows: return .readings
-        case .awaitingConsent: return .permissionCheck
-        case .engineUnavailable: return .reader
-        case .consentUnavailable: return .failedPermissionCheck
-        case .rowsUnavailable: return .failedReadings
-        }
-    }
-
-    private func refreshRetries(_ tools: Set<String>) {
-        let controller = scopeConsentEntry.controller
-        let delivery = lifecycleState?.delivery, closures = gateClosures
-        var running: [String: RetryNotice] = [:]
-        for tool in tools { running[tool] = controller.beginRetry(tool: tool) }
-        // Asked right before the request leaves: the hidden list goes out first, and the app can move on meanwhile.
-        let proceed: @MainActor () -> Bool = { [weak self] in
-            // A gate that closed since then dropped the press, also when it is open again by now.
-            guard let self, !self.terminating, self.gateClosures == closures else { return false }
-            // The app moved on before the request: the press waits again, or goes to the reader that is there now.
-            guard !self.lifecyclePaused, self.lifecycleState?.delivery == delivery else { self.sendOrHoldRetries(tools); return false }
-            DiagnosticsLog.shared.info("retry", "request")
-            return true
-        }
-        Task { [weak self] in
-            guard let self else { return }
-            await self.composition.refresh(proceed: proceed, onResult: { result in
-                guard !self.terminating, self.gateClosures == closures else { return }
-                // The reader was replaced while it had the request, so the one that is there now has not been asked.
-                guard self.lifecycleState?.delivery == delivery else { return self.sendOrHoldRetries(tools) }
-                switch result {
-                case .success(let reply):
-                    DiagnosticsLog.shared.info("retry", "reply")
-                    for tool in tools { controller.setRetryNotice(RetryNotice.reply(reply.scheduled, tool: tool), tool: tool, continuing: running[tool]) }
-                case .failure:
-                    DiagnosticsLog.shared.info("retry", "failed")
-                    // The reader went down with the request: the press waits for it, and no row says it did not answer.
-                    if self.lifecyclePaused { return self.sendOrHoldRetries(tools) }
-                    for tool in tools { controller.setRetryNotice(.unanswered, tool: tool) }
-                }
-            })
-        }
-    }
     @objc func refreshRows() {
         if lifecyclePaused || lifecycleEngineStopped { lifecycleCoordinator?.retryPending(); return }
         let answer = beginMenuRefreshAnswers()

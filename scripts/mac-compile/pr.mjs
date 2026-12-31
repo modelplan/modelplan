@@ -13,11 +13,12 @@
 // only with the label "pictures" and a native change or a declared capture; a draft dispatch needs Linux cli or a diagnostic reason.
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { declares, missingDeclaration, readCaptures, visualChange } from "../design-captures-plan.mjs";
+import { captureRegistry, declares, missingDeclaration, parseDeclaration, readCaptures, SCENE_DIR, visualChange } from "../design-captures-plan.mjs";
 import { git as runGit, isAncestor, parents } from "../merge-gates/git.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { readStackMembership } from "../merge-gates/native-stacks.mjs";
 import { ANCHOR_WORKFLOW, DECK_LIGHT_TESTS, MAC_PR_WORKFLOW, deckLightChanged, deckLightProof, macAffected, macBuildJob, macBuildMatchesBase, macComparison, macPrRunsOf, needsMac, prRunScope } from "../merge-gates/rules.mjs";
+import { headState, superseded } from "./head.mjs";
 import { forHosted, HOSTED_NEVER_RUN, LIMITED_PACKAGE, NEVER_RUN, plan, ROOT, testCases, toTsv, withTestTargets } from "./plan.mjs";
 
 // desktop/native and ModelPlanAppIntegration build into one scratch (the app depends on the root package), so the root
@@ -149,8 +150,8 @@ async function requireLinux(gh, repo, pr) {
 export async function comparisonBase(pr, { gh, repo, number, sha }) {
   if (pr.state !== "open" || pr.head.repo?.full_name !== repo)
     throw new Error(`PR #${number} is not an open pull request from a branch of ${repo}`);
-  if (pr.head.sha !== sha)
-    throw new Error(`superseded, nothing built: PR #${number} is at ${pr.head.sha}, this run is for ${sha}`);
+  if (headState(pr.head.sha, sha) !== "same")
+    throw new Error(superseded(number, pr.head.sha, sha, "nothing built"));
   if (pr.base.ref === "main") return git("merge-base", "origin/main", sha).trim();
 
   const membership = await readStackMembership({ gh, repo, pr });
@@ -225,6 +226,19 @@ async function dispatchReuse(gh, repo, number, sha, runId, captures, base, paths
   return doneBy(history, repo, number, sha, runId, captures, base, false, paths);
 }
 
+// An implicit capture request has no declared IDs. Explicit requests need the list from this same build.
+function triedCaptures(job, captures) {
+  const steps = job.steps ?? [];
+  if (!steps.some(s => [CAPTURES_DONE_STEP, CAPTURES_TRIED_STEP].includes(s.name) && s.conclusion === "success")) return false;
+  if (captures === true) return true;
+  const evidence = steps.filter(s => typeof s.name === "string" && s.name.startsWith("Requested scenes:"));
+  if (evidence.length !== 1 || evidence[0].conclusion !== "success") return false;
+  const match = /^Requested scenes: ([a-z0-9][a-z0-9-]*(?:,[a-z0-9][a-z0-9-]*)*)$/.exec(evidence[0].name);
+  if (!match || !captures.length || match[0] !== evidence[0].name) return false;
+  const requested = new Set(match[1].split(","));
+  return captures.every(id => requested.has(id));
+}
+
 // The earlier run of this workflow that already did this job for this pull request at this head, or null.
 // ready_for_review and the label follow a push or a hand start of the same head. Newest first, and
 // a run that did nothing is passed over. When the newest build has not succeeded (failed, stopped or still running) this
@@ -246,7 +260,7 @@ export async function doneBy(gh, repo, number, sha, runId, captures, base, rerun
     if (!macBuildMatchesBase(job, base)) return null;
     if (deckLightChanged(paths) && !deckLightProof({ run, job }, { number, head: sha, repo }, base)) return null;
     newest = false;
-    if (!captures || job.steps?.some((s) => [CAPTURES_DONE_STEP, CAPTURES_TRIED_STEP].includes(s.name) && s.conclusion === "success")) return run.id;
+    if (!captures || triedCaptures(job, captures)) return run.id;
   }
   return null;
 }
@@ -344,7 +358,18 @@ async function main() {
   const registry = readCaptures();
   let { mac, captures, why } = decide({ pr, paths, registry, event: EVENT });
   if (mac) {
-    const done = await reused(gh, repo, Number(PR), SHA, RUN_ID, captures, EVENT, RUN_ATTEMPT, comparison, paths);
+    let request = captures;
+    if (captures && declares(pr.body)) {
+      // The Mac reads the head's scenes. An unreadable declaration must reach its capture report.
+      try {
+        const names = list("ls-tree", "--name-only", "-z", `${SHA}:${SCENE_DIR}`).filter(file => file.endsWith(".json"));
+        const head = captureRegistry(names, file => git("show", `${SHA}:${SCENE_DIR}/${file}`));
+        request = parseDeclaration(pr.body, head).ids ?? [];
+      } catch {
+        request = [];
+      }
+    }
+    const done = await reused(gh, repo, Number(PR), SHA, RUN_ID, request, EVENT, RUN_ATTEMPT, comparison, paths);
     if (done) { mac = false; captures = false; why = `run ${done} already did this job for this head and base`; }
   }
   let tsv = "";
