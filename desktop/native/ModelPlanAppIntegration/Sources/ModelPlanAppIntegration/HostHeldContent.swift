@@ -74,7 +74,8 @@ enum HostHeldContent {
         let lines = inputs.map { input -> String in
             let reading = try? DockInstrumentProjection.evaluate(input, now: now)
             let step = failures.contains(input.id) ? rows[input.id]?.nextStep : nil
-            return [reading?.alias ?? reading?.name ?? input.name, reading?.readout ?? "--", rows[input.id]?.reason, step]
+            let number = EngineMenuBarTitle.menuReadout(reading, input: input)
+            return [reading?.alias ?? reading?.name ?? input.name, number, rows[input.id]?.reason, step]
                 .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         }
         let signals = content.signals.map { original -> DockSubscriptionSignal in

@@ -243,7 +243,7 @@ public struct EngineMenuRefreshResult {
             updateReadExclusions(preferences.subscriptions.hiddenIDs)
         }
         latestSettings = value
-        setLanguage(preferences.language.rawValue)
+        setLanguage(preferences.language.rawValue, percentageMode: preferences.percentageMode)
         teSurfaces.configure(preferences)
         teSurfaces.setWidget(wanted: preferences.showDock)
         dock.apply(value)
@@ -420,16 +420,18 @@ public struct EngineMenuRefreshResult {
     private func presentedContent(at now: Date) -> DockContent {
         admittedCache.makeContent(.init(snapshot: nil, diagnostics: .init(), now: now))
     }
-    func setLanguage(_ language: String) {
-        guard adapter.language != language else { return }
+    func setLanguage(_ language: String, percentageMode: PercentageMode? = nil) {
+        let mode = percentageMode ?? adapter.percentageMode
+        guard adapter.language != language || adapter.percentageMode != mode else { return }
         adapter.language = language
+        adapter.percentageMode = mode
         if refreshCurrentPresentation(at:deadlineWall()) { return }
         pairedProjection.invalidate()
         if pairedProjection.isProjecting { pendingProjectionReplacement = true; return }
         if !deadlineLifecycleSuspended { deadlineDriver.replace() }
     }
     /// Re-evaluate only the current admitted source inside its original validity interval.
-    /// Countdown/age ticks and locale changes use the same atomic path; neither renews source freshness.
+    /// Countdown/age ticks and display changes use the same atomic path; neither renews source freshness.
     private func refreshCurrentPresentation(at now:Date) -> Bool {
         guard !deadlineLifecycleSuspended, !pairedProjection.isProjecting else { return false }
         let token=pairedProjection.generation

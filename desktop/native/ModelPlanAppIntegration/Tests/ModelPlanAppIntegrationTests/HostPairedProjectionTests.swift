@@ -1390,6 +1390,40 @@ actor EntrySyntheticClient: EngineClient {
         await app.composition.stop()
     }
 
+    func testStatusTooltipCountsTheSameWeeklyShareAsTheTitle() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("status-tooltip-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
+        let store = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        let fixture = try Self.rows(weekly: 43, includeSession: false)
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
+            applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false,
+            dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
+            makeClient: { _, store in EntrySyntheticClient(store: store, rows: fixture) }, activateSettings: {})
+        addTeardownBlock { @MainActor in await app.composition.stop() }
+        await app.prepare()
+        app.allowDockPresentation()
+        await app.composition.start()
+
+        let editor = app.settingsHost.application.editor
+        let button = NSButton()
+        func check(_ title: String, _ line: String, file: StaticString = #filePath, lineNumber: UInt = #line) {
+            let presentation = app.composition.menuPresentation
+            app.applyStatusContent(to: button, detail: presentation.detail)
+            XCTAssertEqual(button.title, title, file: file, line: lineNumber)
+            XCTAssertTrue(button.toolTip?.hasPrefix(line + " · ") == true, presentation.detail, file: file, line: lineNumber)
+        }
+        _ = try await editor.commit(SettingsB21Edit.menuDisplay(.tightest))
+        _ = try await editor.commit(SettingsB20Edit.percentageMode(.remaining))
+        check("43%", "Synthetic account · Remaining 43%")
+        _ = try await editor.commit(SettingsB20Edit.percentageMode(.used))
+        check("57%", "Synthetic account · Used 57%")
+        _ = try await editor.commit(SettingsB21Edit.language(.chinese))
+        check("57%", "合成账户 · 已用 57%")
+        _ = try await editor.commit(SettingsB20Edit.percentageMode(.remaining))
+        check("43%", "合成账户 · 剩余 43%")
+    }
+
     func testV17StatusButtonUsesCommittedModeAndAdmittedRemainingQuota() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("status-display-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
