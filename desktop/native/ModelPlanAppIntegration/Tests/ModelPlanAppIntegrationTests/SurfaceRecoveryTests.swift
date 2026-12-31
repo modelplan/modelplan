@@ -127,7 +127,7 @@ private actor RestartingEngine: EngineClient {
                 let value = RestartingEngine(store: store, rows: rows, stating: stating); client = value; return value
             },
             activateSettings: {})
-        addTeardownBlock { @MainActor in await app.stopLifecycle(); app.composition.dock.close() }
+        tearDownOnMain { await app.stopLifecycle(); app.composition.dock.close() }
         app.cockpitRecovery = { recoveries.value += 1 }
         await app.prepare()
         app.startLifecycle(workspace: workspace, local: NotificationCenter(), lockEvents: NotificationCenter(),

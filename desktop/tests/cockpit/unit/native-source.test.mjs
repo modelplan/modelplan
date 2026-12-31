@@ -11,6 +11,13 @@ import { acceptanceSeedHash, deckClickFixtureHashes, edgeCountsShown, edgePageLa
 
 const native = path => readFileSync(new URL('../../../native/' + path, import.meta.url), 'utf8');
 
+test('the settings entry uses the running edition for legacy migration (#3840)', () => {
+  const entry = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineRowsEntry.swift');
+  const factory = entry.split('func makeSettingsStore(')[1].split('func make(')[0];
+  assert.match(factory, /edition: ProductionEdition = \.current/);
+  assert.match(factory, /product: edition == \.official \? \.official : \.community/);
+});
+
 test('no one-time hint names a detach key on the TE Deck, which has none (#4332)', () => {
   const te = new URL('../../../cockpit/src/skins/te/', import.meta.url);
   for (const name of readdirSync(te).filter(name => name.endsWith('.ts'))) {

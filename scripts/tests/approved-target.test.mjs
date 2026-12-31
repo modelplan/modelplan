@@ -316,6 +316,17 @@ test("#3052: renames and deletions of targets count, from either side", (t) => {
   f.fails("renamed table without its mark", { "desktop/tests/shared/states/q.json": table(without(ROWS, "calm")), [TABLE]: null, ...code() });
 });
 
+test("#4504: a newly null mark needs one repair line, even in a target-only change", (t) => {
+  const rows = edit(ROWS, "old", { code_differs: null });
+  const f = fixture(t, { files: { [TABLE]: table(rows) } });
+  const changed = { [TABLE]: table(edit(rows, "calm", { code_differs: null })) };
+  for (const diff of [changed, { ...changed, ...code() }]) {
+    const log = f.fails("null mark", diff);
+    assert.equal(log.match(/code_differs is null\. Remove the key\./g)?.length, 1);
+  }
+  f.passes("old null retained", { [TABLE]: table(without(rows, "calm")), ...code() });
+});
+
 test("#3052: target files alone pass, however they change", (t) => {
   const f = fixture(t);
   f.passes("every target changed", { [TABLE]: table(edit(ROWS, "old", { en: "13m ago" })), [PICTURE]: "new picture\n", [ADR]: "new\n", [DESIGN]: "new\n" });

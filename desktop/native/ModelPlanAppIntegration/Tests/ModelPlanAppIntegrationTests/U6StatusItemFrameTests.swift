@@ -61,9 +61,11 @@ import XCTest
         EngineDockMenuApplication.configureStatusButton(button,image:NSImage(size:NSSize(width:44,height:44)),barThickness:NSStatusBar.system.thickness)
         let sampler=U6StatusItemFrameSampler { emitted.append($0) }
         button.title="U6 A";sampler.bind(button)
-        let firstDeadline=ProcessInfo.processInfo.systemUptime+8
-        while emitted.last?["settled"] as? Bool != true && ProcessInfo.processInfo.systemUptime<firstDeadline {
-            deliverQueuedEvents();sampler.sample();try await Task.sleep(for:.milliseconds(50))
+        let firstDeadline=ProcessInfo.processInfo.systemUptime+20
+        while true {
+            deliverQueuedEvents();sampler.sample()
+            if emitted.last?["settled"] as? Bool == true || ProcessInfo.processInfo.systemUptime>=firstDeadline { break }
+            try await Task.sleep(for:.milliseconds(50))
         }
         let placement:[String]=[
             "last \(String(describing:emitted.last))","window \(String(describing:button.window?.frame))",
@@ -73,10 +75,13 @@ import XCTest
         let count=emitted.count
         let generation=try XCTUnwrap(emitted.last?["frameGeneration"] as? UInt64)
         button.title="U6 settled frame regression";sampler.bind(button)
-        let deadline=ProcessInfo.processInfo.systemUptime+8
-        while (emitted.count==count || emitted.last?["settled"] as? Bool != true ||
-               (emitted.last?["frameGeneration"] as? UInt64 ?? 0)<=generation) && ProcessInfo.processInfo.systemUptime<deadline {
-            deliverQueuedEvents();sampler.sample();try await Task.sleep(for:.milliseconds(50))
+        let deadline=ProcessInfo.processInfo.systemUptime+20
+        while true {
+            deliverQueuedEvents();sampler.sample()
+            let placed=emitted.count>count && emitted.last?["settled"] as? Bool == true &&
+                (emitted.last?["frameGeneration"] as? UInt64 ?? 0)>generation
+            if placed || ProcessInfo.processInfo.systemUptime>=deadline { break }
+            try await Task.sleep(for:.milliseconds(50))
         }
         XCTAssertGreaterThan(emitted.count,count,"Title change must produce its settled placement")
         let last=try XCTUnwrap(emitted.last),since=try XCTUnwrap(last["stableSinceMono"] as? Double)

@@ -205,6 +205,8 @@ test("the 2404 Settings pages run from the head's harness and require their pict
     "other-detent", "pressed-key", "focus-language", "focus-rocker", "focus-key", "disabled"];
   const permissionPictures = ["stopped", "allow-failed", "allow-unknown", "removed"].flatMap(state =>
     ["en", "zh"].flatMap(language => ["silver", "black"].map(finish => `subscriptions-${state}-${language}-${finish}.png`)));
+  const connectionPictures = ["add", "connect"].flatMap(state =>
+    ["en", "zh"].flatMap(language => ["silver", "black"].map(finish => `subscriptions-${state}-${language}-${finish}.png`)));
   const settings = ["silver", "black"].flatMap((finish) => states.map((state) => `${state}-${finish}.png`));
   const retry = ["subscriptions-retry", "subscriptions-manager-retry", "subscriptions-retry-held", "subscriptions-manager-retry-held"].flatMap((surface) =>
     ["silver", "black"].flatMap((finish) => ["en", "zh"].map((language) => `${surface}-${finish}-${language}.png`)));
@@ -213,7 +215,7 @@ test("the 2404 Settings pages run from the head's harness and require their pict
     "status-menu-retry-general", "status-menu-retry-general-te"];
   const nativeAnswers = ["silver", "black"].flatMap((finish) =>
     ["en", "zh"].flatMap((lang) => answers.map((name) => `${name}-${lang}-${finish}.png`)));
-  assert.deepEqual(pages.outputs, [...settings, ...permissionPictures, ...retry, ...nativeAnswers]);
+  assert.deepEqual(pages.outputs, [...settings, ...permissionPictures, ...connectionPictures, ...retry, ...nativeAnswers]);
 });
 
 test("Where captures unassigned rows in both finishes and languages", () => {
@@ -363,8 +365,13 @@ test("the strip and face scenarios name tests of their harness, and every pictur
   const [strip, face] = p.scenarios;
   const of = (first, ...lists) => lists.reduce((names, list) => names.flatMap((name) => list.map((part) => `${name}-${part}`)), [first]).map((name) => `${name}.png`);
   const same = (a, b) => assert.deepEqual([...a].sort(), [...b].sort());
-  same(strip.outputs, of("strip", ["rest", "focus", "hover", "open"], ["silver", "black"], ["display", "2x"]));
+  same(strip.outputs, [
+    ...of("strip", ["rest", "focus", "hover", "open"], ["silver", "black"], ["display", "2x"]),
+    ...of("strip", ["rest"], ["silver", "black"], ["bottom-2x"]),
+    ...of("strip", ["refill"], ["silver", "black"], ["2x"]),
+  ]);
   same(face.outputs, [...of("widget-face", ["1", "3", "8"], ["silver", "black"], ["small", "medium", "large"], ["en-US", "zh-CN"]),
+    ...of("widget-face-3-horizontal", ["silver", "black"], ["medium"], ["en-US"]),
     // The used-up tile with the engine's return time and in a time-strip preview (#2850).
     ...of("widget-face", ["engine140h", "preview"], ["black"], ["small", "medium", "large"], ["en-US", "zh-CN"])]);
 });
@@ -1028,6 +1035,8 @@ test("the Settings window scenario runs the pull request's capture from its harn
   const scenes = JSON.parse(fs.readFileSync(new URL("../../schema/app-cli/surfaces/scenes.json", import.meta.url), "utf8"));
   if (scenes.noticeScenes) assert.deepEqual(scenes.noticeScenes.map((s) => s.name), notices);
   const names = ["general", "appearance", "widget", "subs", "subs-wallet", "subs-wallet-kept", "subs-causes", "models", "privacy", "diag", "diag-unconfirmed", "about",
+    "general-login-steps", "general-firstrun-unavailable", "privacy-cancel-failed", "privacy-remove-failed",
+    "notify-ask-failed", "subs-row-notice", "subs-save-failed", "notify-save-failed",
     "subs-deepseek-key", "subs-deepseek-paths", "subs-deepseek-removed", "subs-zai-removed",
     ...notices.map((name) => `notify-${name}`)];
   const pictures = names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
@@ -1296,12 +1305,12 @@ test("the confirmed extra reset with an unchanged count has four card pictures (
 });
 
 test("manual update results and refresh counts cover both finishes and languages (#3687)", () => {
-  const about = ["about-automatic-off-current", "about-automatic-off-failed"];
+  const about = ["about-automatic-off-current", "about-automatic-off-failed", "about-restart-tried", "about-automatic-off-offered"];
   const pictures = (names) => names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `${name}-${finish}-${locale}.png`)));
   const te = registry.scenarios["2487-te-settings"];
   assert.deepEqual(te.outputs, ["manifest.json",
-    ...pictures([...about, "diagnostics-deck-refresh-all", "diagnostics-single-refresh"])]);
+    ...pictures([...about, "diagnostics-deck-refresh-all", "diagnostics-single-refresh", "diagnostics-deck-refresh-skipped"])]);
   assert.ok(registry.surfaces.find((s) => s.path === "desktop/native/ModelPlanSettings/Sources/")
     .scenarios.includes("2487-te-settings"));
   const harness = te.harnessFiles.find((file) => file.endsWith("/DesignCapture2487.swift"));
@@ -1380,6 +1389,50 @@ test("the three later scenarios are offered for the registered directories they 
   assert.deepEqual(offered("3515-te-reset-arrival-card"), ["ModelPlanTEShell"]);
   assert.deepEqual(offered("3515-te-reset-arrival-card-states"), ["ModelPlanTEShell"]);
   assert.deepEqual(offered("3515-te-reset-arrival-deck"), ["ModelPlanTEShell", "ModelPlanCockpitShell", "ModelPlanCockpitWeb"]);
+});
+
+test("the refill scene restarts the same window from 7% and captures both Deck finishes (#3798)", async () => {
+  const result = plan("Design-captures: 3798-te-refill", registry);
+  assert.equal(result.error, undefined);
+  const [scenario] = result.scenarios;
+  const pictures = (name, locales) => ["silver", "black"].flatMap(finish => locales.map(locale => `${name}-${finish}-${locale}.png`));
+  assert.deepEqual(scenario.outputs, ["manifest.json", ...pictures("deck-refill", ["en-US", "zh-CN"]),
+    ...pictures("deck-refill-long-name", ["en-US"])]);
+  const harness = fs.readFileSync(new URL("../../" + scenario.harnessFiles.at(-1), import.meta.url), "utf8");
+  assert.ok(harness.includes('func testHostedDesignCapture3798() async throws { try await edgeCaptures("refill") }'));
+  const script = harness.split('private static let reviewScenes = """')[1].split('"""')[0];
+  const reviewScene = Function(script + "\nreturn reviewScene")();
+  const { teEdgeFixture } = await import("../../desktop/tests/cockpit/te-edge-fixture.mjs");
+  const reading = name => reviewScene(teEdgeFixture, name, "2026-12-24T12:00:00Z").projection.rows[0].accounts[0].windows[0];
+  const before = reading("refill"), after = reading("refilled");
+  assert.equal(before.id, after.id);
+  assert.deepEqual([before.remainingPercent, after.remainingPercent], [7, 100]);
+  assert.ok(Date.parse(after.resetsAt) > Date.parse(before.resetsAt));
+  // The harness draws Chinese too, and the long name only in English, at 2x.
+  assert.ok(harness.includes('let locales = area == "no-usage-source" ? ["zh-CN"] : area == "deck-light" ? ["en-US"] : ["en-US", "zh-CN"]'));
+  assert.ok(harness.includes('for variant in locale == "en-US" ? ["refill", "refill-long-name"] : ["refill"]'));
+  assert.ok(harness.includes('images.append(try await image("deck-" + area, scale: 2))'));
+  // One picture that fails leaves the others.
+  assert.ok(harness.includes('XCTFail("deck-\\(variant)-\\(suffix).png: \\(error)")'));
+  // A hosted Mac has Reduce Motion on: the scene says that motion was chosen, or no FULL display is drawn.
+  assert.ok(harness.includes('teMotionOff: area.hasPrefix("refill"),'));
+  // What the Mac waits for is what te-deck.spec.mjs checks on this data.
+  assert.ok(harness.includes('try await waitDOM("document.querySelector(\'.te-dot svg text[y=\\"56\\"]\')?.textContent === \'FULL\'")'));
+  assert.ok(harness.includes('try await waitDOM("document.querySelector(\'.te-dot svg text.name\')?.textContent === \'GitHub Copilot\'")'));
+  // The harness takes the long name from the app's own title of the tool.
+  assert.ok(harness.includes('let longName: SettingsConnectionTool? = name.hasSuffix("-long-name") ? .copilot : nil'));
+  assert.ok(harness.includes("longName.map { SettingsText($0.title, $0.title) }"));
+  const title = { en: "GitHub Copilot", zh: "GitHub Copilot" };
+  const row = name => reviewScene(teEdgeFixture, name, "2026-12-24T12:00:00Z", "long-tool", title).projection.rows[0];
+  for (const name of ["refill-long-name", "refilled-long-name"]) {
+    assert.deepEqual([row(name).id, row(name).name], ["long-tool", title]);
+  }
+  const long = [row("refill-long-name"), row("refilled-long-name")].map(value => value.accounts[0].windows[0]);
+  assert.equal(long[0].id, long[1].id);
+  assert.deepEqual(long.map(window => window.remainingPercent), [7, 100]);
+  assert.ok(Date.parse(long[1].resetsAt) > Date.parse(long[0].resetsAt));
+  // Only a plan-wide window brings the FULL display.
+  assert.deepEqual([long[0].poolKey, before.poolKey], ["main", "main"]);
 });
 
 test("#3720 captures Usage All without a total in three ranges, both finishes and both languages", () => {

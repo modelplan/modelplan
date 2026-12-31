@@ -111,6 +111,9 @@ func TestAccountResetCardWording(t *testing.T) {
 func widgetScenes(t *testing.T) map[string]scene {
 	t.Helper()
 	scenes := goldenScenes(t)
+	kept := project(sub{tool: "deepseek", balance: ptr(12.5), age: read0920, failed: string(rows.CodeHTTP401)})
+	kept.Rows[0].Accounts[0].Credits.Currency = "CNY"
+	scenes["wallet_kept"] = scene{Name: "wallet_kept", Projection: kept, Surfaces: at(kept, now)}
 	p := project(sub{tool: "codex", plan: "pro", windows: []rows.WindowInput{week(80, 100*hour)}})
 	event := announcedReset("codex", hour)
 	event.Schedule = &rows.ResetSchedule{Precision: "window", From: now.Add(-hour), Through: now.Add(hour)}
@@ -295,6 +298,11 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 		})},
 		"tile-prepaid": {tile("the wallet amount and word alone", func(r wire.SurfaceRow) bool {
 			return r.Tile == wire.SurfaceTileAmount && r.Value == same("$18.46") && r.Detail == text("余额", "Balance") && r.Bar == nil && r.Reset == nil
+		})},
+		"tile-prepaid-old": {card("a kept wallet with the cause and last good reading", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
+			return r.Tile == wire.SurfaceTileKept && r.Value == same("¥12.50") && r.Label == text("旧", "old") &&
+				r.Emphasis == wire.SurfaceEmphasisNone && r.NeedsUser && r.Mark == wire.SurfaceMarkQuestion &&
+				r.Bar == nil && r.Reset == nil && r.RunningUntil == nil && c.Cause != (rows.Text{}) && c.LastOK != (rows.Text{})
 		})},
 		"tile-monthly-only": {tile("a monthly quota", func(r wire.SurfaceRow) bool { return fresh(r) && r.Label == text("月", "mo") && r.Reset != nil })},
 		"tile-peak": {tile("a peak over a partially lit bar", func(r wire.SurfaceRow) bool {
@@ -509,6 +517,13 @@ func widgetProblems(table []widgetTableRow, gaps map[string]map[string]int, scen
 			add("%s: row named twice", row.ID)
 		}
 		seen[row.ID] = true
+		// A state that no scene shows yet is judged by the native test alone, and only while its note says so.
+		if marks.sceneless[row.ID] {
+			if len(row.Scenes) > 0 {
+				add("%s: has a scene: delete \"no scene yet\" from its code_differs", row.ID)
+			}
+			continue
+		}
 		rowGaps := gaps[row.ID]
 		issue, recorded := rowGaps[widgetSceneGap]
 		switch {
@@ -538,6 +553,20 @@ func TestEveryWidgetTableRowNamesASceneThatHoldsIt(t *testing.T) {
 	}
 	for _, problem := range widgetProblems(table, nil, widgetScenes(t), widgetFacts(t), readTableMarks(t, "widget")) {
 		t.Error(problem)
+	}
+}
+
+// A row may go without a scene only while it says so, and not once it names one.
+func TestWidgetRowWithoutASceneSaysSo(t *testing.T) {
+	marks := tableMarks{differs: map[string]bool{}, sceneless: map[string]bool{"new-state": true}}
+	check := func(scenes sceneNames) []string {
+		return widgetProblems([]widgetTableRow{{ID: "new-state", Scenes: scenes}}, nil, map[string]scene{}, nil, marks)
+	}
+	if got := check(nil); len(got) != 0 {
+		t.Errorf("a row that says it has no scene: %q", got)
+	}
+	if got, want := check(sceneNames{"normal"}), `new-state: has a scene: delete "no scene yet" from its code_differs`; !slices.Equal(got, []string{want}) {
+		t.Errorf("a row with a scene: %q, want %q", got, want)
 	}
 }
 
