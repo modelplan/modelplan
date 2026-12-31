@@ -891,6 +891,53 @@ extension NativeDeckInputTests {
         }
     }
 
+    func testOverlayAndTierUpdatesEndOnlyTheRestingComparison() throws {
+        let exit = HardwareInputEvent.knobPreviewExit(.init(partId: "knob"))
+        for change in ["Alerts", "Keyboard help", "Recommendation", "Fallback"] {
+            let lock: HardwareInputLock? = switch change {
+            case "Alerts": .init(reason: change, allowedParts: ["key-alert"])
+            case "Keyboard help": .init(reason: change)
+            default: nil
+            }
+            func changed(_ preview: HardwareTier?, open: Bool = true) -> HardwareFrame {
+                .init(context: "dial", viewRevision: 1, lamps: [], disabled: [],
+                      currentTier: .h, previewTier: preview,
+                      recommendedTier: change == "Recommendation" ? .m : nil,
+                      fallbackTier: change == "Fallback" ? .l : nil,
+                      sliderPosition: 0, a11ySummary: "Quota", inputLock: open ? lock : nil)
+            }
+            for resting in [true, false] {
+                let clock = TEManualClock()
+                try withDial(clock: clock) { deck, knob, _ in
+                    var events: [HardwareInputEvent] = []
+                    deck.onInput = { events.append($0.event) }
+                    XCTAssertTrue(knob.accessibilityPerformIncrement())
+                    deck.apply(dialFrame(.xh))
+                    if resting {
+                        XCTAssertTrue(knob.accessibilityPerformDecrement())
+                        deck.apply(dialFrame(.h))
+                    }
+                    XCTAssertTrue(deck.input.knob.previewActive, change)
+                    clock.advance(1000)
+                    deck.apply(changed(resting ? .h : .xh))
+                    XCTAssertEqual(deck.input.knob.enabled, lock == nil, change)
+                    XCTAssertEqual(events.filter { $0 == exit }, resting ? [exit] : [], change)
+
+                    // The page answers the exit while still locked. A different tier stays in its frame.
+                    let remaining: HardwareTier? = resting ? nil : .xh
+                    deck.apply(changed(remaining))
+                    clock.advance(4000)
+                    XCTAssertEqual(deck.input.knob.poll(), [], change)
+                    deck.apply(changed(remaining, open: false))
+                    XCTAssertTrue(deck.input.knob.enabled, change)
+                    XCTAssertEqual(deck.input.knob.previewActive, !resting, change)
+                    XCTAssertEqual(deck.input.knob.shown, resting ? .high : .xhigh, change)
+                    XCTAssertEqual(events.filter { $0 == exit }, resting ? [exit] : [], change)
+                }
+            }
+        }
+    }
+
     /// The page leaves Quota: its frame has no preview, and the clock of the old one must not run on.
     func testAChangeOfPageEndsTheReleasedPreviewAndItsClock() throws {
         let clock = TEManualClock()

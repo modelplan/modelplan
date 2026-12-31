@@ -25,7 +25,11 @@ import ModelPlanShellInterface
   private weak var shell: (any HardwareShell)?
   private var view: CockpitBridgeState.HardwareView?
   /// `confirms`: the `focusChanged` that answers a directive of the page, not a move by the user.
-  private struct Input { let event: HardwareInputEvent; var confirms = false }
+  private struct Input {
+    let event: HardwareInputEvent
+    var confirms = false
+    var accepted = false
+  }
   /// Calls still in flight and accepted terminations whose frame has not arrived, by host sequence.
   private var calling: [UInt64: Input] = [:]
   /// Inputs that no frame has answered and that the page has not refused.
@@ -169,9 +173,16 @@ import ModelPlanShellInterface
 
   private func forgetCalls() {
     let dropped = calling.sorted { $0.key < $1.key }
+    let lastTurn = dropped.last { $0.value.event.turnsKnob }?.key
     calling = [:]
     unanswered = []
-    for (_, input) in dropped { lost(input) }
+    for (sequence, input) in dropped {
+      // An accepted exit has already taken effect. A later turn can still finish across
+      // invalidation, so replaying that exit could close the new preview. An undelivered
+      // exit still counts: a turn queued behind it was discarded too.
+      if input.event.endsPreview, input.accepted, let lastTurn, sequence < lastTurn { continue }
+      lost(input)
+    }
   }
 
   /// False: the page is not ready for input, or the queue is full. Nothing was sent.
@@ -204,7 +215,10 @@ import ModelPlanShellInterface
   /// threw, so nobody knows how far it got.
   private func called(_ sequence: UInt64, refused: Bool = false, unknown: Bool = false) {
     // An accepted termination must also be reflected in the page's frame before input resumes.
-    if !refused, calling[sequence]?.event.terminatesGesture == true { return }
+    if !refused, calling[sequence]?.event.terminatesGesture == true {
+      calling[sequence]?.accepted = true
+      return
+    }
     let input = calling.removeValue(forKey: sequence)
     // Calls complete in order, so a tape gesture still in `calling` began after this end. A second end would stop that
     // gesture; its own end releases the tape for both.

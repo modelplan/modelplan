@@ -659,6 +659,39 @@ import XCTest
     XCTAssertEqual(rig.calls.count, 2, "and it is sent once")
   }
 
+  func testCoverDoesNotReplayAnAcceptedExitOverAnInFlightTurn() throws {
+    let rig = try Rig()
+    rig.shell.make(previewExit)
+    rig.calls[0].complete(.accepted) // The page's frame is still on its way.
+    rig.shell.make(.knobStep(.init(partId: "knob", tier: .xh)))
+    XCTAssertEqual(kind(rig, 1), "knobStep")
+    rig.link.pauseInput()
+    rig.delivery.invalidate()
+    rig.calls[1].complete(.accepted)
+    var message = rig.frameMessage(.h, through: rig.sequence(1))
+    var frame = try XCTUnwrap(message["frame"] as? [String: Any])
+    frame["previewTier"] = "XH"
+    message["frame"] = frame
+    rig.post(message)
+    var resumed = false
+    rig.link.resumeAfterTerminations { resumed = true }
+    XCTAssertTrue(resumed)
+    XCTAssertEqual(rig.calls.count, 2)
+    XCTAssertEqual(rig.shell.frames.last?.previewTier, .xh)
+  }
+
+  func testCoverStillOwesAnExitWhenTheLaterTurnWasQueuedBehindIt() throws {
+    let rig = try Rig()
+    rig.shell.make(previewExit)
+    rig.shell.make(.knobStep(.init(partId: "knob", tier: .xh)))
+    rig.link.pauseInput()
+    rig.delivery.invalidate()
+    rig.calls[0].complete(.failed)
+    rig.link.resumeAfterTerminations {}
+    XCTAssertEqual(rig.calls.count, 2)
+    XCTAssertEqual(kind(rig, 1), "knobPreviewExit")
+  }
+
   func testAFailedEndOfAPreviewNeverEndsTheNextOne() throws {
     let rig = try Rig()
     rig.shell.make(previewExit)

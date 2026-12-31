@@ -234,6 +234,36 @@ test('#4295: a comparison resting on the current tier ends when the Deck is cove
   }
 });
 
+test('#4295: Alerts accepts the resting exit and keeps a different tier', async ({ page }) => {
+  await page.clock.setFixedTime(Date.parse(NOW));
+  const { send, receive, input, frames } = await load(page, '&hardware=native', { theme: 'day', reduceMotion: true });
+  expect(await receive(send('visibility', { visible: true, occluded: false, key: true }))).toBe(true);
+  expect(await receive(send('display', { data: teEdgeFixture('models-current-high', NOW) }))).toBe(true);
+  const take = async event => {
+    expect(await receive(input(event))).toBe(true);
+    return (await frames()).at(-1).frame;
+  };
+  const values = page.locator('.te-lower [data-role=comparison-value]');
+  let pointerGen = 0;
+  for (const resting of [true, false]) {
+    await take({ kind: 'knobStep', partId: 'knob', tier: 'XH' });
+    if (resting) await take({ kind: 'knobStep', partId: 'knob', tier: 'H' });
+    const opened = await take(commit('key-alert', ++pointerGen));
+    expect(opened.inputLock.allowedParts).not.toContain('knob');
+    expect(opened.previewTier).toBe(resting ? 'H' : 'XH');
+    if (resting) expect((await take({ kind: 'knobPreviewExit', partId: 'knob' })).previewTier).toBeUndefined();
+    const closed = await take(commit('key-alert', ++pointerGen));
+    expect(closed.inputLock).toBeUndefined();
+    expect(closed.previewTier).toBe(resting ? undefined : 'XH');
+    expect(closed.lamps).toContainEqual(expect.objectContaining({ partId: 'key-model-1-lamp', state: 'orange' }));
+    await expect(values).toHaveCount(resting ? 0 : 3);
+    if (resting) {
+      await expect(page.locator('.te-lower .te-quota-conclusion')).toBeVisible();
+      await expect(page.locator('.te-lower [data-role=quota-tape]')).toBeVisible();
+    }
+  }
+});
+
 test('a press before any visibility message lights its lamp once, and a clear ends its view', async ({ page }) => {
   const { send, receive, input, frames } = await load(page, '&hardware=native');
   expect(await page.evaluate(() => window.posted.map(message => message.type).slice(0, 2))).toEqual(['ready', 'hardwareFrame']);
