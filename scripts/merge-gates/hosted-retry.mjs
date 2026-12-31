@@ -50,7 +50,8 @@ export async function capacityNotes(gh, jobs, eligible = unstarted) {
 export const isCapacityMiss = (job, notes, eligible = unstarted) => !job?.invalid && eligible(job) && notes.has(job.id);
 
 // "mac pr" jobs that only report the Mac job's result: when it never got a Mac, they fail with it.
-const MAC_PR_REPORTERS = new Set(["mac / verdict", "mac pr result", "design captures (report only)"]);
+const MAC_PR_REPORTERS = new Set(["mac / verdict", "mac pr result", "design captures (report only)",
+  "design captures (report only) - no Design-captures line"]);
 // Decided by the run's path: with a run-name, a job's workflow_name is the run's title, not "mac pr".
 const reportsOnly = (job, path) => String(path ?? "").split("@")[0] === MAC_PR_WORKFLOW && job.status === "completed" && MAC_PR_REPORTERS.has(job.name);
 
