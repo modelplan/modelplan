@@ -3,9 +3,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {prototypeEngineSupplement,deckResetCards} from '../../../cockpit/.tmp/compiled/src/prototype-data-adapter.js';
 import {sample} from '../fixture.mjs';
-import {bankedChip} from '../../../cockpit/study/rocket-r1/mfd-pages/plans.js';
-import {setLanguage} from '../../../cockpit/shared/runtime/i18n.js';
-import '../../../cockpit/shared/runtime/strings/mfd.js';
 
 test('study engine data adapter preserves wire credits and leaves absent metrics unavailable',()=>{
  const account=sample().projection.rows[0].accounts[0];
@@ -17,10 +14,6 @@ test('study engine data adapter preserves wire credits and leaves absent metrics
  assert.equal(prototypeEngineSupplement(account).reserveCredits,null);
 });
 
-test('details fixture keeps unavailable sources unknown rather than empty',async()=>{
- const {unavailablePrototypeDetailsFixture}=await import('../../../cockpit/.tmp/compiled/src/prototype-details-fixture-adapter.js');
- assert.deepEqual(unavailablePrototypeDetailsFixture(),{liveSessions:null,publication:null,resetEvents:null,history:null});
-});
 
 test('today displays total usage while keeping output and generation rate distinct',()=>{
  const account=sample().projection.rows[0].accounts[0];
@@ -42,10 +35,6 @@ test('a subscription with no cockpit detail shows its own reset cards as the res
  const deck=deckResetCards(claude);
  assert.equal(deck.count,3);
  assert.deepEqual(deck.items.map(i=>i.expiresAt),[at,at,'2026-11-25T00:00:00Z']);
- globalThis.document ??= {documentElement:{}};
- setLanguage('en');
- const chip=bankedChip(deck.count,deck.items.map(i=>Date.parse(i.expiresAt)),{now:Date.parse('2026-11-21T18:00:00Z'),lang:'en'});
- assert.match(chip,/↺ 3 banked · <em>2 expire 1d0h<\/em>/);
  assert.equal(deckResetCards({...claude,subscriptionRef:'unverified'}),null);
  assert.equal(deckResetCards({...claude,resetCards:{...deck,state:'unknown'}}),null);
  // a partial list keeps the unlisted rest, with no expiry

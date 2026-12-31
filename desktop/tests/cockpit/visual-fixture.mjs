@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Test-only synthetic inputs for the fader and last-seen study comparisons.
+// Test-only synthetic inputs: a populated reading with subscriptions and sessions.
 // These are never loaded by the production entry or included in the bundle.
 import {sample} from './fixture.mjs';
 
@@ -30,14 +30,4 @@ export function visualFixture(){
  // WP-08: each card's use in the range (the normal entry reads it from the local history ranking).
  const accounts=[{id:'study-codex',colour:'#6aa8ff'},{id:'study-claude',colour:'#ff9a6a'},{id:'study-glm',colour:'#0096ae'}];
  return {data,publication:{accounts,faders,selectedModel:'glm'}};
-}
-
-// Batch 027 used this test-only direct deck adapter; the normal entry still
-// mounts its unavailable fixture and never reads publication from a global.
-export async function renderVisualDeck(page,fixture,locale){
- await page.evaluate(async({data,publication,locale})=>{
-  const {mountPrototypeDeck}=await import('/src/skins/rocket/prototype-deck.js');
-  const deck=mountPrototypeDeck(document.querySelector('#cockpit'),undefined,{publication,liveSessions:data.details.sessions,resetEvents:null,history:null});
-  deck.locale(locale);deck.render(data,Date.parse('2026-10-20T14:05:00Z'));
- },{...fixture,locale});
 }

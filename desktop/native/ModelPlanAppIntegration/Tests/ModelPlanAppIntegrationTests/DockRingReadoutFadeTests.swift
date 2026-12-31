@@ -70,6 +70,8 @@ import XCTest
         // Result lands: hidden past the 0.6 s sweep, then the NEW value fades in.
         XCTAssertTrue(view.playRefreshSweep("synthetic", reduceMotion: false))
         try await Task.sleep(for: .milliseconds(900))
+        // The frame loop can still be mid fade-out on a busy Mac (#4477).
+        try await waitFrames(view, until: { view.refreshSweepReadoutFramesForChecks.last?.alpha == 0 }, seconds: 10)
         var frames = view.refreshSweepReadoutFramesForChecks
         // The first frame is drawn on a later main-actor turn, so its alpha is only known to be in range.
         XCTAssertTrue((0...1).contains(try XCTUnwrap(frames.first?.alpha)))
@@ -145,6 +147,7 @@ import XCTest
         // Repeated click on A while its refresh still runs: A stays hidden (no fade back in, no restart).
         XCTAssertTrue(view.playRefreshSweep("a", reduceMotion: false))
         try await Task.sleep(for: .milliseconds(400))
+        try await waitFrames(view, until: { !frames("a").isEmpty }, seconds: 10) // late on a busy Mac (#4477)
         XCTAssertFalse(frames("a").isEmpty)
         XCTAssertTrue(frames("a").allSatisfy { $0.alpha == 0 }, "a repeated click keeps the waiting number hidden")
 

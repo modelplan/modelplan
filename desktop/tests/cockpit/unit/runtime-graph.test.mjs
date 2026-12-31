@@ -5,8 +5,8 @@ import {verifyRuntimeGraph} from '../runtime-graph.mjs';
 
 test('community import graph detects missing modules and traversal',()=>{
  const sources={
-  'src/main.js':"import '../study/rocket-r1/engine-model.js'; import '../shared/runtime/strings/mfd.js';",
-  'study/rocket-r1/engine-model.js':'export const engine = true;',
+  'src/main.js':"import '../shared/runtime/model-display.js'; import '../shared/runtime/strings/mfd.js';",
+  'shared/runtime/model-display.js':'export const display = true;',
   'shared/runtime/strings/mfd.js':'export const strings = true;',
  };
  const manifest={files:Object.fromEntries(Object.keys(sources).map(name=>[name,'synthetic']))};

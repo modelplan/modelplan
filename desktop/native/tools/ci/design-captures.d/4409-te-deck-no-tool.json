@@ -1,0 +1,20 @@
+{
+  "id": "4409-te-deck-no-tool",
+  "surfaces": [],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture4409NoTool",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+  ],
+  "swiftFlags": ["-DMODELPLAN_TEST_ONLY_SPI"],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "deck-no-tool-silver-en-US.png",
+    "deck-no-tool-silver-zh-CN.png",
+    "deck-no-tool-black-en-US.png",
+    "deck-no-tool-black-zh-CN.png"
+  ],
+  "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+}

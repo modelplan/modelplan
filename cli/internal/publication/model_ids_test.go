@@ -4,6 +4,7 @@ package publication
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/modelplan/modelplan/cli/internal/digest"
@@ -24,8 +25,18 @@ func TestPublishedUsageModelIDs(t *testing.T) {
 		t.Fatal(err)
 	}
 	models := []digest.Model{}
+	foundGLM54 := false
 	for _, record := range source.Records {
+		if record.ID == "glm-5.4" {
+			foundGLM54 = true
+			if api := record.HarnessIDs["api"]; !slices.Equal(api, []string{"glm-5.4"}) {
+				t.Errorf("GLM-5.4 API identifiers = %q, want only glm-5.4", api)
+			}
+		}
 		models = append(models, digest.Model{ID: record.ID, HarnessIDs: record.HarnessIDs})
+	}
+	if !foundGLM54 {
+		t.Fatal("missing GLM-5.4 record")
 	}
 	for _, tool := range []string{"claude", "codex", "cursor", "copilot", "gemini", "grok", "kimi", "zai", "qwen", "opencodego", "amp", "droid", "antigravity"} {
 		t.Run(tool, func(t *testing.T) {
@@ -40,8 +51,11 @@ func TestPublishedUsageModelIDs(t *testing.T) {
 			}
 		})
 	}
-	if !ModelIDs(models, "claude")["glm-5.4[1m]"] {
-		t.Fatal("Claude harness alias rejected")
+	claude := ModelIDs(models, "claude")
+	for _, alias := range []string{"GLM-5.4", "glm-5-4", "glm-5.4[1m]"} {
+		if !claude[alias] {
+			t.Errorf("Claude harness alias rejected: %q", alias)
+		}
 	}
 	if ModelIDs(models, "codex")["glm-5.4[1m]"] {
 		t.Fatal("foreign harness alias admitted")

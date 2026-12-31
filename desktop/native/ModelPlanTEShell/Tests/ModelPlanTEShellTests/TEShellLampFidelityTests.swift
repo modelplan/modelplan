@@ -38,8 +38,9 @@ extension TEShellLampFidelityTests {
     let layout = try deck()
     let lamps = layout.parts.filter { $0.lampStyle == .tier }
     XCTAssertEqual(lamps.map(\.id), ["tier-lamp-l", "tier-lamp-m", "tier-lamp-h", "tier-lamp-xh", "tier-lamp-max"])
+    // #4273: the approved knob centre is (496, 472); its scale moved with it, 4 pt left. Heights and sizes stay.
     XCTAssertEqual(lamps.map { [$0.rect.x, $0.rect.y, $0.rect.w, $0.rect.h] },
-      [[462, 490, 5, 5], [462, 449, 5, 5], [497.5, 428.5, 5, 5], [533, 449, 5, 5], [533, 490, 5, 5]])
+      [[458, 490, 5, 5], [458, 449, 5, 5], [493.5, 428.5, 5, 5], [529, 449, 5, 5], [529, 490, 5, 5]])
   }
 
   func testD833WriteAbsoluteLampFramesWhenRequested() throws {

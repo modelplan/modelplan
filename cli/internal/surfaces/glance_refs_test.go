@@ -201,7 +201,7 @@ func currentGlanceFacts(reset rows.Text) []glanceFact {
 func glanceFacts(t *testing.T) map[string][]glanceFact {
 	t.Helper()
 	words := func(id, field string, values ...string) []rows.Text { return tableFacts(t, id, field, values...) }
-	when := []string{"周五 15:30", "{t}", "Fri 15:30", "{t}", "周四 12:42", "{t}", "Thu 12:42", "{t}", "周五 20:42", "{t}", "Fri 20:42", "{t}"}
+	when := []string{"约 2 天", "约 {t}", "~2d", "~{t}", "周五 15:30", "{t}", "Fri 15:30", "{t}", "周四 12:42", "{t}", "Thu 12:42", "{t}", "周五 20:42", "{t}", "Fri 20:42", "{t}"}
 	fact := func(name string, holds func(scene) bool) glanceFact { return glanceFact{name, holds} }
 	glance := func(s scene) wire.Surface { return s.Surfaces.Glance }
 	said := func(name string, want rows.Text) glanceFact {
@@ -353,7 +353,8 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			title(rows58[0]),
 			fact("five to eight rows", func(s scene) bool { return len(listed(s)) >= 5 && len(listed(s)) <= 8 }),
 			anyCell("the return time on the main cell", func(c wire.SurfaceCell) bool {
-				return c.Emphasis == wire.SurfaceEmphasisValue && reads(c.Detail, rows24[2])
+				// The dense row's bar-end time keeps the short form; the table gives it no new words (#4257).
+				return c.Emphasis == wire.SurfaceEmphasisValue && reads(c.Detail, text("{t}后", "in {t}"))
 			}),
 			fact("three lanes", func(s scene) bool { return len(stripLanes(s)) == 3 }),
 			fact("the line about the rest", func(s scene) bool { return glance(s).LanesRest != nil && reads(*glance(s).LanesRest, rows58[1]) }),
