@@ -134,11 +134,11 @@ private actor G345Engine: EngineClient {
             settingsStore: store, createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment,
             makeClient: { _, target in let value = G345Engine(store: target, facts: consent, rows: snapshot, rowsAfterAllow: after); holder.engine = value; return value }, activateSettings: {})
         if formerWindow { app.settingsHost.opensNewWindow = false } // #3151: these journeys read the former window
+        tearDownOnMain { await app.prepareForTermination() }
         await app.prepare(); await app.composition.start()
         let controller = app.scopeConsentEntry.controller
         for _ in 0..<500 where controller.facts == nil || controller.rowsSummary == nil { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertNotNil(controller.facts)
-        addTeardownBlock { @MainActor in await app.composition.stop(); app.composition.dock.close() }
         return (app, try XCTUnwrap(holder.engine))
     }
     /// The rows' buttons ignore clicks without a visible window by design (ConnectionButton.pressed); this view is offscreen,
@@ -412,7 +412,6 @@ private actor G345Engine: EngineClient {
         struct NoStore: Error {}
         let (app, engine) = try await launch(locale: "en-US", formerWindow: false)
         app.firstRunConsentGate = .init { _ in throw NoStore() }
-        addTeardownBlock { @MainActor in app.settingsHost.suspend() }
         func shows(_ key: String) async throws {
             func section() -> String? { (app.settingsHost.window?.contentView as? TEWindowFrame)?.selectedSection }
             for _ in 0..<300 where section() != key { try await Task.sleep(for: .milliseconds(10)) }

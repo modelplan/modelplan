@@ -303,7 +303,7 @@ private actor CardDismissalClient: EngineClient {
             settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en-US"]),
             createsNativePanels: false, cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment,
             deadlineNow: { now }, makeClient: { _, store in CardDismissalClient(store: store, rows: rows) }, activateSettings: {})
-        addTeardownBlock { @MainActor in
+        tearDownOnMain {
             await app.composition.stop()
             try? FileManager.default.removeItem(at: profile)
         }
@@ -400,7 +400,7 @@ private actor CardDismissalClient: EngineClient {
         XCTAssertFalse(try saved.preferences.presentedSubscriptionIDs(catalogue).contains(memberID))
         // The classic Settings window reads the hidden row in the approved English words.
         func paused() -> Bool {
-            (editor.context.readerDiagnostics).contains { $0.state?.english == "Hidden · reading paused" }
+            (editor.context.readerDiagnostics).contains { $0.state?.english == "Hidden · quota reading paused" }
         }
         for _ in 0..<100 where !paused() { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(paused(), "\(editor.context.readerDiagnostics)")

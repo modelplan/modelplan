@@ -230,7 +230,7 @@ import ModelPlanWire
             settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en"]),
             createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment, edition: .official,
             makeClient: { _, store in SettingsJourneyClient(store: store, rows: rows) }, activateSettings: {})
-        addTeardownBlock { @MainActor in app.removeStatusItem(); await app.composition.stop() }
+        tearDownOnMain { app.removeStatusItem(); await app.composition.stop() }
         await app.prepare(); await app.composition.start()
         app.usesPackagedTEDeck = true
         app.installStatusItem()

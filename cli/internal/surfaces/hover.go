@@ -96,7 +96,10 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 	}
 	if c.Cause != (rows.Text{}) && c.Balance != (rows.Text{}) && failure(m).Code == rows.CodeNetwork {
 		c.Conclusion = wordf("%s 钱包余额", "%s Wallet balance", c.Balance)
-		c.Basis = joined(" · ", c.HeldNote, b.hoverAge(m, w))
+		c.Basis = b.hoverAge(m, w)
+		if c.HeldNote != (rows.Text{}) {
+			c.Basis = b.walletAge(m, w)
+		}
 		c.MenuLine = joined(" · ", m.name, c.Balance, c.Cause)
 		return
 	}
@@ -138,7 +141,7 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 		c.Conclusion = wordf("%s 钱包余额", "%s Wallet balance", c.Balance)
 		c.Basis = text("按量付费 · 没有重置", "Pay as you go · No reset")
 		if c.HeldNote != (rows.Text{}) {
-			c.Basis = joined(" · ", c.HeldNote, b.hoverAge(m, w))
+			c.Basis = b.walletAge(m, w)
 		}
 	case m.api():
 		c.Conclusion = text("按量付费，没有额度", "pay as you go")
@@ -218,8 +221,9 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 		c.Conclusion = wordf("%s够用到下次重置", "%s lasts to its reset", hoverName(m, w))
 		c.Basis = b.hoverReset(w.ResetsAt)
 	default:
-		c.Conclusion = text("现在有额度可用", "Quota available")
-		c.Basis = b.hoverReset(w.ResetsAt)
+		// card-cannot-tell (#4257): no forecast claims neither way, and the headline may take two lines.
+		c.Conclusion = text("暂时无法估算", "Can't tell yet if it will last")
+		c.Basis, c.WrapBasis = b.hoverReset(w.ResetsAt), true
 	}
 }
 
@@ -553,6 +557,18 @@ func (b *builder) hoverAge(m member, w *rows.Window) rows.Text {
 		return clock
 	}
 	return wordf("上次 %s", "last %s", clock)
+}
+
+// A kept balance gives one reading time: how long ago within the hour, then when it was read.
+func (b *builder) walletAge(m member, w *rows.Window) rows.Text {
+	at := b.hoverReadAt(m, w)
+	switch {
+	case at == nil:
+		return lastKnownReading
+	case b.in.Now.Sub(*at) < time.Hour:
+		return b.hoverAge(m, w)
+	}
+	return wordf("上次读数 %s", "Last read %s", b.hoverClock(*at))
 }
 
 func (b *builder) hoverDuration(at *time.Time) rows.Text {

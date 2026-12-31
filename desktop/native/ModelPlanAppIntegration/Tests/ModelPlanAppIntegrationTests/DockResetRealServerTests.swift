@@ -138,7 +138,7 @@ import ModelPlanSettings
             bundleURL: root.appendingPathComponent("Synthetic.app"), cockpitEntryEnabled: true,
             dockEnvironment: dockEnvironment, deadlineNow: { wall }, makeConsole: { _ in cockpit },
             isolatedResetNotificationLedger: root.appendingPathComponent("test-notifications.json"), activateSettings: {})
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.prepare()
         XCTAssertNil(app.loginServiceAdapter)
         XCTAssertNil(app.notificationAuthorizationService)
@@ -150,7 +150,7 @@ import ModelPlanSettings
         app.allowDockPresentation()
         let delivery = try await app.composition.client.start()
         func wait(_ description: String, until predicate: () -> Bool) async throws {
-            let end = ContinuousClock.now + .seconds(4)
+            let end = ContinuousClock.now + .seconds(10)
             while !predicate(), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(10)) }
             XCTAssertTrue(predicate(), description)
         }
@@ -250,6 +250,8 @@ import ModelPlanSettings
         try await subscribe()
         try await waitForEvent(expiryID, "announced")
         try await Task.sleep(for: .milliseconds(100))
+        // The face and the menu take the forecast after the rows arrive; a busy Mac does this late (#4477).
+        try await wait("The forecast notice reaches the face and the menu") { face() != nil && app.noticeIndicator.notice == face() }
         XCTAssertEqual(delivered, [eventID], "A distinct forecast does not notify")
         let expiringNotice = try XCTUnwrap(face())
         XCTAssertEqual(app.noticeIndicator.notice, expiringNotice)

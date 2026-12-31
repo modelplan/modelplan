@@ -383,14 +383,14 @@
             },
             "dimmed": false,
             "dimmedHeadline": false,
-            "wrapBasis": false,
+            "wrapBasis": true,
             "heldMenuLine": {
               "en": "Claude Code · Last reading · 62%",
               "zh": "Claude Code · 上次读数 · 62%"
             },
             "conclusion": {
-              "en": "Quota available",
-              "zh": "现在有额度可用"
+              "en": "Can't tell yet if it will last",
+              "zh": "暂时无法估算"
             },
             "basis": {
               "en": "resets in 2h 10m · 04:40",
@@ -689,14 +689,14 @@
             },
             "dimmed": false,
             "dimmedHeadline": false,
-            "wrapBasis": false,
+            "wrapBasis": true,
             "heldMenuLine": {
               "en": "Codex · Last reading · 42%",
               "zh": "Codex · 上次读数 · 42%"
             },
             "conclusion": {
-              "en": "Quota available",
-              "zh": "现在有额度可用"
+              "en": "Can't tell yet if it will last",
+              "zh": "暂时无法估算"
             },
             "basis": {
               "en": "resets in 1m · 02:31",
@@ -3911,14 +3911,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Codex · Last reading · 5%",
         "zh": "Codex · 上次读数 · 5%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 2h · 12:30",
@@ -4120,14 +4120,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Codex · Last reading · 20%",
         "zh": "Codex · 上次读数 · 20%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 2d 7h · Thu 20:30",
@@ -4328,14 +4328,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Codex · Last reading · 80%",
         "zh": "Codex · 上次读数 · 80%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 4h 59m · 16:59",
@@ -4689,14 +4689,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Codex · Last reading · 80%",
         "zh": "Codex · 上次读数 · 80%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 4h 59m · 16:59",
@@ -4842,14 +4842,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Codex · Last reading · 80%",
         "zh": "Codex · 上次读数 · 80%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 3d · Fri 12:00",
@@ -19693,14 +19693,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Tight · Last reading · 9%",
         "zh": "Tight · 上次读数 · 9%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 2h · 12:30",
@@ -20576,8 +20576,8 @@
         "zh": "$18.46 钱包余额"
       },
       "basis": {
-        "en": "Last known reading · 01:17",
-        "zh": "上次读数 · 01:17"
+        "en": "Last read 01:17",
+        "zh": "上次读数 01:17"
       },
       "menuLine": {
         "en": "DeepSeek API · $18.46 · Can't reach the service",
@@ -26339,14 +26339,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Claude Code · Last reading · 62%",
         "zh": "Claude Code · 上次读数 · 62%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 3d 5h · Fri 15:40",
@@ -26492,14 +26492,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Codex · Last reading · 12%",
         "zh": "Codex · 上次读数 · 12%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 3d 5h · Fri 15:40",
@@ -26645,14 +26645,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "ZCode / GLM · Last reading · 76%",
         "zh": "ZCode / GLM · 上次读数 · 76%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 3d 5h · Fri 15:40",
@@ -26798,14 +26798,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Codex · Last reading · 70%",
         "zh": "Codex · 上次读数 · 70%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 26314d 21h · Jan 1 08:00",
@@ -27141,14 +27141,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Codex · 4 · Last reading · 40%",
         "zh": "Codex · 4 · 上次读数 · 40%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 26314d 21h · Jan 1 08:00",
@@ -27308,14 +27308,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Synthetic account · Last reading · 43%",
         "zh": "合成账户 · 上次读数 · 43%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 30d · Jan 1 08:00",
@@ -27552,14 +27552,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Synthetic account · Last reading · 43%",
         "zh": "合成账户 · 上次读数 · 43%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 30d · Jan 1 08:00",
@@ -28627,14 +28627,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Synthetic account · Last reading · 43%",
         "zh": "合成账户 · 上次读数 · 43%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 29d 8h · Jan 1 08:00",
@@ -29107,14 +29107,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Synthetic account · Last reading · 43%",
         "zh": "合成账户 · 上次读数 · 43%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 29d 7h · Jan 1 08:00",
@@ -29344,14 +29344,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Synthetic account · Last reading · 1%",
         "zh": "合成账户 · 上次读数 · 1%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 730d · Dec 1 08:00",
@@ -30355,14 +30355,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Codex · Last reading · 75%",
         "zh": "Codex · 上次读数 · 75%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 1h · 11:30",
@@ -30515,14 +30515,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Codex · Last reading · 25%",
         "zh": "Codex · 上次读数 · 25%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 3d 5h · Thu 08:00",
@@ -30724,14 +30724,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Codex · Last reading · 25%",
         "zh": "Codex · 上次读数 · 25%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 3h 18m · 08:00",
@@ -30940,14 +30940,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Codex · Last reading · 25%",
         "zh": "Codex · 上次读数 · 25%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 45m · 08:00",
@@ -31895,14 +31895,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "synthetic · Last reading · 43%",
         "zh": "synthetic · 上次读数 · 43%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 26314d 21h · Jan 1 08:00",
@@ -32062,14 +32062,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "synthetic · Last reading · 43%",
         "zh": "synthetic · 上次读数 · 43%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 26314d 21h · Jan 1 08:00",
@@ -32229,14 +32229,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Work · Last reading · 43%",
         "zh": "Work · 上次读数 · 43%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 26314d 21h · Jan 1 08:00",
@@ -32396,14 +32396,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "synthetic · 2 · Last reading · 43%",
         "zh": "synthetic · 2 · 上次读数 · 43%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 26314d 21h · Jan 1 08:00",
@@ -32563,14 +32563,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Synthetic account · Last reading · 43%",
         "zh": "合成账户 · 上次读数 · 43%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 30d · Jan 1 08:00",
@@ -32976,14 +32976,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Codex · Last reading · 1%",
         "zh": "Codex · 上次读数 · 1%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 3h 18m · 13:48",
@@ -34020,14 +34020,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Codex · Last reading · 25%",
         "zh": "Codex · 上次读数 · 25%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 26314d 21h · Jan 1 08:00",
@@ -34555,14 +34555,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Codex · Last reading · 42%",
         "zh": "Codex · 上次读数 · 42%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 1h · 09:00",
@@ -34722,14 +34722,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Synthetic account · Last reading · 43%",
         "zh": "合成账户 · 上次读数 · 43%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 29d 8h · Jan 1 08:00",
@@ -35202,14 +35202,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Synthetic account · Last reading · 43%",
         "zh": "合成账户 · 上次读数 · 43%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 29d 8h · Jan 1 08:00",
@@ -35425,14 +35425,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Codex · Last reading · 1%",
         "zh": "Codex · 上次读数 · 1%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 26314d 21h · Jan 1 08:00",
@@ -35760,14 +35760,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Synthetic account · Last reading · 43%",
         "zh": "合成账户 · 上次读数 · 43%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 30d · Jan 1 08:00",
@@ -36716,14 +36716,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Tight · Last reading · 9%",
         "zh": "Tight · 上次读数 · 9%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 2h · 12:30",
@@ -38878,14 +38878,14 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Codex · Last reading · 80%",
         "zh": "Codex · 上次读数 · 80%"
       },
       "conclusion": {
-        "en": "Quota available",
-        "zh": "现在有额度可用"
+        "en": "Can't tell yet if it will last",
+        "zh": "暂时无法估算"
       },
       "basis": {
         "en": "resets in 4d 4h · Sat 14:30",
@@ -41871,8 +41871,8 @@
         "zh": "$12.50 钱包余额"
       },
       "basis": {
-        "en": "Last known reading · 09:10",
-        "zh": "上次读数 · 09:10"
+        "en": "Last read 09:10",
+        "zh": "上次读数 09:10"
       },
       "menuLine": {
         "en": "DeepSeek API · $12.50 · Can't reach the service",
@@ -41966,8 +41966,8 @@
         "zh": "$12.50 钱包余额"
       },
       "basis": {
-        "en": "Last known reading · read 25 min ago",
-        "zh": "上次读数 · 25 分钟前读到"
+        "en": "read 25 min ago",
+        "zh": "25 分钟前读到"
       },
       "menuLine": {
         "en": "DeepSeek API · This plan reports no usage percentage; only the balance is shown",
@@ -42061,8 +42061,8 @@
         "zh": "$12.50 钱包余额"
       },
       "basis": {
-        "en": "Last known reading · read 10 min ago",
-        "zh": "上次读数 · 10 分钟前读到"
+        "en": "read 10 min ago",
+        "zh": "10 分钟前读到"
       },
       "menuLine": {
         "en": "DeepSeek API · This plan reports no usage percentage; only the balance is shown",
@@ -44330,14 +44330,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Claude Code · Last reading · 62%",
                   "zh": "Claude Code · 上次读数 · 62%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 2h 10m · 12:40",
@@ -44650,14 +44650,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Codex · Last reading · 64%",
                   "zh": "Codex · 上次读数 · 64%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 4d 3h · Sat 13:30",
@@ -45228,14 +45228,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Antigravity · Last reading · 88%",
                   "zh": "Antigravity · 上次读数 · 88%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 5d 20h · Mon 06:30",
@@ -46303,14 +46303,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Codex · Last reading · 20%",
                   "zh": "Codex · 上次读数 · 20%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 9d 1h · Dec 24 11:30",
@@ -52137,14 +52137,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Claude Code · Last reading · 62%",
                   "zh": "Claude Code · 上次读数 · 62%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 2h 10m · 12:40",
@@ -55500,14 +55500,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Claude Code · Last reading · 62%",
                   "zh": "Claude Code · 上次读数 · 62%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 2h 10m · 12:40",
@@ -55820,14 +55820,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Codex · Last reading · 64%",
                   "zh": "Codex · 上次读数 · 64%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 4d 3h · Sat 13:30",
@@ -56141,14 +56141,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Gemini CLI · Last reading · 74%",
                   "zh": "Gemini CLI · 上次读数 · 74%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 3d 16h · Sat 02:30",
@@ -56390,14 +56390,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Kimi Code · Last reading · 34%",
                   "zh": "Kimi Code · 上次读数 · 34%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 1d 16h · Thu 02:30",
@@ -56897,14 +56897,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Antigravity · Last reading · 88%",
                   "zh": "Antigravity · 上次读数 · 88%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 5d 20h · Mon 06:30",
@@ -57146,14 +57146,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "MiniMax · Last reading · 80%",
                   "zh": "MiniMax · 上次读数 · 80%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 3h 24m · 13:54",
@@ -60500,14 +60500,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Codex · Last reading · 64%",
                   "zh": "Codex · 上次读数 · 64%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 4d 3h · Sat 13:30",
@@ -61078,14 +61078,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Antigravity · Last reading · 88%",
                   "zh": "Antigravity · 上次读数 · 88%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 5d 20h · Mon 06:30",
@@ -61327,14 +61327,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Claude Code · Last reading · 62%",
                   "zh": "Claude Code · 上次读数 · 62%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 2h 10m · 12:40",
@@ -61633,14 +61633,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Gemini CLI · Last reading · 74%",
                   "zh": "Gemini CLI · 上次读数 · 74%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 3d 16h · Sat 02:30",
@@ -61882,14 +61882,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Kimi Code · Last reading · 34%",
                   "zh": "Kimi Code · 上次读数 · 34%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 1d 16h · Thu 02:30",
@@ -62363,14 +62363,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "MiniMax · Last reading · 80%",
                   "zh": "MiniMax · 上次读数 · 80%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 3h 24m · 13:54",
@@ -65580,14 +65580,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Claude Code · Last reading · 62%",
                   "zh": "Claude Code · 上次读数 · 62%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 2h 10m · 12:40",
@@ -66143,14 +66143,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Kimi Code · Last reading · 20%",
                   "zh": "Kimi Code · 上次读数 · 20%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 9d 1h · Dec 24 11:30",
@@ -67343,14 +67343,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Claude Code · Last reading · 62%",
                   "zh": "Claude Code · 上次读数 · 62%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 2h 10m · 12:40",
@@ -69563,14 +69563,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Claude Code · Last reading · 62%",
                   "zh": "Claude Code · 上次读数 · 62%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 2h 10m · 12:40",
@@ -70472,14 +70472,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Antigravity · Last reading · 88%",
                   "zh": "Antigravity · 上次读数 · 88%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 5d 20h · Mon 06:30",
@@ -73265,14 +73265,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Antigravity · Last reading · 88%",
                   "zh": "Antigravity · 上次读数 · 88%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 5d 20h · Mon 06:30",
@@ -76924,14 +76924,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Cursor · Last reading · 70%",
                   "zh": "Cursor · 上次读数 · 70%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 2d · Thu 10:30",
@@ -77178,14 +77178,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Gemini CLI · Last reading · 74%",
                   "zh": "Gemini CLI · 上次读数 · 74%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 3d 16h · Sat 02:30",
@@ -77431,14 +77431,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Kimi Code · Last reading · 34%",
                   "zh": "Kimi Code · 上次读数 · 34%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 1d 16h · Thu 02:30",
@@ -77946,14 +77946,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Antigravity · Last reading · 88%",
                   "zh": "Antigravity · 上次读数 · 88%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 5d 20h · Mon 06:30",
@@ -78199,14 +78199,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "MiniMax · Last reading · 80%",
                   "zh": "MiniMax · 上次读数 · 80%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 3h 24m · 13:54",
@@ -80811,14 +80811,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Claude Code · Last reading · 62%",
                   "zh": "Claude Code · 上次读数 · 62%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 2h 10m · 12:40",
@@ -82205,14 +82205,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Kimi Code · Last reading · 33%",
                   "zh": "Kimi Code · 上次读数 · 33%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 1d 16h · Thu 02:30",
@@ -82456,14 +82456,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Kimi Code · 2 · Last reading · 34%",
                   "zh": "Kimi Code · 2 · 上次读数 · 34%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 1d 16h · Thu 02:30",
@@ -83748,14 +83748,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Codex · Last reading · 64%",
                   "zh": "Codex · 上次读数 · 64%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 4d 3h · Sat 13:30",
@@ -84069,14 +84069,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "ZCode / GLM · Last reading · 40%",
                   "zh": "ZCode / GLM · 上次读数 · 40%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 3d · Fri 10:30",
@@ -85186,14 +85186,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Codex · Last reading · 64%",
                   "zh": "Codex · 上次读数 · 64%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 4d 3h · Sat 13:30",
@@ -86888,14 +86888,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Codex · Last reading · 64%",
                   "zh": "Codex · 上次读数 · 64%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 4d 3h · Sat 13:30",
@@ -89972,14 +89972,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "ZCode / GLM · Last reading · 40%",
                   "zh": "ZCode / GLM · 上次读数 · 40%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 3d · Fri 10:30",
@@ -94080,14 +94080,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Codex · Last reading · 100%",
                   "zh": "Codex · 上次读数 · 100%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 7d · Dec 22 10:30",
@@ -95026,14 +95026,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Codex · Last reading · 64%",
                   "zh": "Codex · 上次读数 · 64%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 4d 3h · Sat 13:30",
@@ -97198,14 +97198,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "Codex · Last reading · 34%",
                   "zh": "Codex · 上次读数 · 34%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 4d 14h · Sun 00:30",
@@ -114087,14 +114087,14 @@
                 },
                 "dimmed": false,
                 "dimmedHeadline": false,
-                "wrapBasis": false,
+                "wrapBasis": true,
                 "heldMenuLine": {
                   "en": "ZCode / GLM · Last reading · 71%",
                   "zh": "ZCode / GLM · 上次读数 · 71%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "Can't tell yet if it will last",
+                  "zh": "暂时无法估算"
                 },
                 "basis": {
                   "en": "resets in 4d · Sat 10:30",
@@ -171835,8 +171835,8 @@
               "zh": "$18.46 钱包余额"
             },
             "basis": {
-              "en": "Last known reading · yesterday",
-              "zh": "上次读数 · 昨天"
+              "en": "Last read yesterday",
+              "zh": "上次读数 昨天"
             },
             "menuLine": {
               "en": "DeepSeek API · Showing the last reading",

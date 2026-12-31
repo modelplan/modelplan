@@ -119,11 +119,11 @@ func TestAWindowWithoutProofNeverCostsTheCard(t *testing.T) {
 			text("Codex · 60% · 连不上服务 · 请检查网络，会自动重试", "Codex · 60% · Can't reach the service · Check the connection; it retries on its own")},
 		{"a session without a reset that is still current",
 			sub{tool: "codex", windows: []rows.WindowInput{noReset(five(30, hour)), week(60, 3*day)}},
-			[]string{weekly, session}, session, "30", text("现在有额度可用", "Quota available"),
+			[]string{weekly, session}, session, "30", text("暂时无法估算", "Can't tell yet if it will last"),
 			text("Codex · 30% · 已读到用量", "Codex · 30% · Reading available")},
 		{"an old week beside a current session",
 			sub{tool: "codex", windows: []rows.WindowInput{five(70, hour), keptWeek}},
-			[]string{session}, session, "70", text("现在有额度可用", "Quota available"),
+			[]string{session}, session, "70", text("暂时无法估算", "Can't tell yet if it will last"),
 			text("Codex · 70% · 已读到用量", "Codex · 70% · Reading available")},
 		// The tile keeps its own number; the card says how old the reading is and names no figure.
 		{"a kept session without a reset alone",

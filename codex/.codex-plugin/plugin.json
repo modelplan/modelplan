@@ -1,6 +1,6 @@
 {
   "name": "modelplan-codex",
-  "version": "0.16.1",
+  "version": "0.16.2",
   "description": "Text advice on models, efforts and quota, with automatic hints. The prompt hook fetches the pinned modelplan CLI from GitHub Releases, checks its SHA-256 and caches it in ~/.cache/modelplan-cli. Set MODELPLAN_PLUGIN_CLI=off to disable downloads.",
   "author": {
     "name": "ModelPlan",

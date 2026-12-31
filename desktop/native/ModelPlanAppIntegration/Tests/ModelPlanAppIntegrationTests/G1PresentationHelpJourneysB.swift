@@ -44,7 +44,7 @@ private actor G1BEngine: EngineClient {
         let app = EngineRowsEntry.make(configuration: .init(executableURL: profile.appendingPathComponent("not-launched"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
             settingsStore: store, createsNativePanels: false, bundleURL: profile.appendingPathComponent("Synthetic.app"),
             makeClient: { _, store in G1BEngine(store: store, rows: rows) }, activateSettings: {})
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         if let card { try teAnswerCards(app.composition, [card]) }
         await app.prepare()
         await app.composition.start()

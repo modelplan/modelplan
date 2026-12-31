@@ -75,6 +75,7 @@ private actor S04SyntheticClient: EngineClient {
         XCTAssertEqual(ringCard.anchorID, "dock.ringRefresh")
         ring.onAction?(.dismissHint(offerID: ringCard.offerID, reason: .explicitButton))
         try await Task.sleep(for: .milliseconds(100))
+        try? await g1Wait("the dismissed hint leaves the widget", seconds: 10) { liveHintLayers().isEmpty } // late on a busy Mac (#4477)
         XCTAssertTrue(liveHintLayers().isEmpty, "There must not be a second automatic hint while the widget is expanded")
         await app.composition.stop()
     }

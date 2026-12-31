@@ -916,6 +916,10 @@ test("#4305 replay: #3891 gets one start after #4266 landed", async () => {
   assert.deepEqual(await started({ runs: [[run(52791742927), [plan("2026-12-30T17:00:58Z"), build(oldBase)]]] }), one);
   // A run that planned before the landing and still waits for its lane read the old main.
   assert.deepEqual(await started({ runs: [[going(52791742927), [plan("2026-12-30T17:00:58Z")]]] }), one);
+  const label = going(2, { event: "pull_request", status: "queued" });
+  const old = [run(1), [plan("2026-12-30T17:00:58Z"), build(oldBase)]];
+  assert.deepEqual(await started({ runs: [[label, []], old] }), one, "an unrelated label can skip the plan");
+  assert.deepEqual(await started({ runs: [[label, [plan(null, { status: "queued", conclusion: null })]], old] }), one);
   assert.deepEqual(await started({ runs: [
     [run(2, { conclusion: "failure" }), [plan("2026-12-30T17:09:00Z", { conclusion: "failure" })]],
     [run(1), [plan("2026-12-30T17:00:58Z"), build(oldBase)]]] }), one, "a run that built nothing covers nothing");
@@ -928,8 +932,6 @@ test("#4305: no second start for a run that exists or is running on the current 
   await none([plan("2026-12-30T19:38:43Z"), build(newBase)], run(52824844872), "it exists");
   await none([plan("2026-12-30T19:38:43Z"), build(newBase, { conclusion: "failure" })], run(2, { conclusion: "failure" }), "it failed: that is its result");
   await none([plan("2026-12-30T17:09:00Z"), building(newBase)], going(2), "it builds");
-  await none([], going(2, { status: "pending" }), "it waits behind the running one and has planned nothing");
-  await none([plan("2026-12-30T17:08:30Z", { status: "queued", conclusion: null })], going(2, { status: "queued" }), "its plan has not started");
   await none([plan("2026-12-30T17:08:40Z")], going(2), "planned after the landing, waiting for its lane");
   // The base did not move with this landing: nothing is read about the pull request.
   const still = await MOVED.replay({ runs: [old], was: newBase });
@@ -962,7 +964,7 @@ test("#4305 replay: a queued re-run of the failed build keeps the old plan, so t
   const retry = [going(52791742927, { run_attempt: 2, status: "queued" }), [plan("2026-12-30T17:00:58Z"), miss, queued]];
   const one = await started({ runs: [retry] });
   assert.deepEqual(one.map(([, body]) => body.inputs.pr), ["3891"]);
-  assert.deepEqual(await started({ runs: [[going(52824844872, { status: "pending" }), []], retry] }), [], "once: the next push finds that start");
+  assert.deepEqual(await started({ runs: [[going(52824844872), [plan("2026-12-30T17:09:00Z")]], retry] }), [], "once: the next push finds the started plan");
   // The new attempt's jobs may not be listed yet: the plan it keeps is still the old one.
   assert.equal((await started({ runs: [[retry[0], [plan("2026-12-30T17:00:58Z"), miss]]] })).length, 1);
   // The same re-run of a plan made after the landing builds the current base.
@@ -973,7 +975,8 @@ test("#4305: a re-run is judged by its own attempt, and a skipped plan is no run
   const { oldBase, newBase, going, plan, build, pushedAt } = MOVED;
   const covers = (jobs, over) => buildsFor(going(1, over), jobs, `main:${newBase}`, pushedAt);
   const again = plan("2026-12-30T17:09:00Z", { run_attempt: 2, status: "queued", conclusion: null });
-  assert.equal(covers([plan("2026-12-30T17:00:58Z"), build(oldBase), again], { run_attempt: 2 }), true);
+  assert.equal(covers([plan("2026-12-30T17:00:58Z"), build(oldBase), again], { run_attempt: 2 }), false);
+  assert.equal(covers([], { status: "pending" }), false);
   assert.equal(covers([plan("2026-12-30T17:09:00Z", { conclusion: "skipped" })]), false);
 });
 

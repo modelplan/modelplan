@@ -89,7 +89,7 @@ private actor WakingEngine: EngineClient {
         await app.prepare()
         app.usesPackagedTEDeck = true    // with a client of the test's own, the factory does not read it from the package
         app.installStatusItem(); app.renderMenu()
-        addTeardownBlock { @MainActor in
+        tearDownOnMain {
             await app.stopLifecycle()
             app.removeStatusItem(); app.composition.dock.close()
             await app.composition.stop()
@@ -326,6 +326,7 @@ private actor WakingEngine: EngineClient {
             press()
             await settle(glance, .hidden)
             try await Task.sleep(for: .milliseconds(300))
+            try await g1Wait("\(name): the Deck shows", seconds: 10) { decks.first?.isShowing == true } // late on a busy Mac (#4477)
             let deck = try XCTUnwrap(decks.first, name)
             XCTAssertTrue(deck.isShowing, name)
             deck.onScreen = true

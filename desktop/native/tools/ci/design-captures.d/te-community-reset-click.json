@@ -1,0 +1,30 @@
+{
+  "id": "te-community-reset-click",
+  "surfaces": [],
+  "filter": "DesignCaptureCommunityResetClick/testHostedDesignCaptureCommunityResetClick",
+  "harnessFiles": [
+    "desktop/native/tools/ci/design-capture-pilot/DesignCaptureCommunityResetClick.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesktopNoticeClickTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/D3494ResetArrivalTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/S4QuotaJourney.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostPairedProjectionTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/TEWidgetMarkTestSupport.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/CompletedOnboardingStore.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"
+  ],
+  "swiftFlags": [],
+  "npmBuild": false,
+  "outputs": [
+    "community-reset-click-ready-silver-en-US.png",
+    "community-reset-click-ready-silver-zh-CN.png",
+    "community-reset-click-ready-black-en-US.png",
+    "community-reset-click-ready-black-zh-CN.png",
+    "community-reset-click-unavailable-silver-en-US.png",
+    "community-reset-click-unavailable-silver-zh-CN.png",
+    "community-reset-click-unavailable-black-en-US.png",
+    "community-reset-click-unavailable-black-zh-CN.png"
+  ],
+  "verifier": null
+}

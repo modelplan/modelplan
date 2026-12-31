@@ -32,7 +32,7 @@ func TestTheHoverCardKeepsReservesAndCountsAsDetails(t *testing.T) {
 		return &wire.SurfaceReserve{Name: text("储备", "Reserve"), Value: value, Expiry: expiry}
 	}
 	unknown := &rows.QuotaAvailabilityNotice{Priority: 2, Heading: text("暂不清楚哪些订阅可用", "Quota availability is unknown")}
-	noReading, available := text("还没有额度读数", "No quota reading"), text("现在有额度可用", "Quota available")
+	noReading, unsure := text("还没有额度读数", "No quota reading"), text("暂时无法估算", "Can't tell yet if it will last")
 	spare := &wire.SurfaceReserve{Name: text("可重置", "Spare resets"), Value: text("1 次", "1×"), Expiry: text("12月16日到期", "exp. Dec 16")}
 	for _, c := range []struct {
 		name string
@@ -62,7 +62,7 @@ func TestTheHoverCardKeepsReservesAndCountsAsDetails(t *testing.T) {
 		{name: "MCP only, used up", sub: plan("zai", mcp(0, 9*day)), lines: []line{count(text("用完", "used"), 0)},
 			conclusion: noReading, notice: unknown, number: "—", tile: wire.SurfaceTileNothing},
 		{name: "MCP beside plan windows", sub: plan("zai", mcp(0, 9*day), week(60, 3*day)), lines: []line{weekly, count(text("用完", "used"), 0)},
-			main: "weekly", conclusion: available, usable: true, menu: "60%", number: "60", tile: wire.SurfaceTileNormal},
+			main: "weekly", conclusion: unsure, usable: true, menu: "60%", number: "60", tile: wire.SurfaceTileNormal},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p := project(c.sub)
@@ -192,8 +192,7 @@ func TestTheHoverCardKeepsTheFactsOfTheNativeCard(t *testing.T) {
 			q.SpentToday, q.SpentSevenDays = map[string]float64{ref: today}, map[string]float64{ref: week}
 		}
 	}
-	held := func(age rows.Text) rows.Text { return joined(" · ", lastKnownReading, age) }
-	available, balance := text("现在有额度可用", "Quota available"), text("$18.46 钱包余额", "$18.46 Wallet balance")
+	unsure, balance := text("暂时无法估算", "Can't tell yet if it will last"), text("$18.46 钱包余额", "$18.46 Wallet balance")
 	key := sub{tool: "deepseek", key: true}
 	for _, c := range []struct {
 		name              string
@@ -247,19 +246,19 @@ func TestTheHoverCardKeepsTheFactsOfTheNativeCard(t *testing.T) {
 			},
 			ask:   func(q *Input) { q.Params.Seen = &[]string{ref} },
 			state: "loading", conclusion: text("正在读取…", "Reading…")},
-		{name: "a day's quota", sub: plan("codex", window("daily", day, 60, hour)), state: "ok", conclusion: available,
+		{name: "a day's quota", sub: plan("codex", window("daily", day, 60, hour)), state: "ok", conclusion: unsure,
 			basis: text("1时后恢复 · 11:30", "resets in 1h · 11:30"), main: true, lines: []string{"Daily 60%"}},
 		{name: "a current balance", sub: wallet, state: "ok", conclusion: balance, basis: text("按量付费 · 没有重置", "Pay as you go · No reset")},
 		{name: "a kept balance the verdict still counts", sub: wallet,
 			change: func(_ *rows.Row, a *rows.Account) {
 				a.ValueState, a.Credits.ObservedAt = rows.ValueStateRetained, in(-5*time.Minute)
 			},
-			state: "ok", conclusion: balance, basis: held(text("5 分钟前读到", "read 5 min ago")), held: lastKnownReading},
+			state: "ok", conclusion: balance, basis: text("5 分钟前读到", "read 5 min ago"), held: lastKnownReading},
 		{name: "a balance past its freshness", sub: wallet,
 			change: func(_ *rows.Row, a *rows.Account) { a.FreshUntil = in(-time.Second) },
-			state:  "ok", conclusion: balance, basis: held(text("1 分钟前读到", "read 1 min ago")), held: lastKnownReading},
+			state:  "ok", conclusion: balance, basis: text("1 分钟前读到", "read 1 min ago"), held: lastKnownReading},
 		{name: "a balance after a lost connection says its age, not the failure's", sub: sub{tool: "deepseek", age: 20 * time.Minute, failed: "network", balance: ptr(18.46), keepUntil: in(day)},
-			state: "errorLastGood", conclusion: balance, basis: held(text("20 分钟前读到", "read 20 min ago")), held: lastKnownReading},
+			state: "errorLastGood", conclusion: balance, basis: text("20 分钟前读到", "read 20 min ago"), held: lastKnownReading},
 		{name: "small spend", sub: key, ask: paid(0.004, 0.004), state: "ok", conclusion: text("今天 <$0.01", "Today <$0.01"),
 			basis: text("7天 <$0.01 · 按量付费，没有额度", "7 days <$0.01 · pay as you go")},
 		{name: "whole spend", sub: key, ask: paid(3, 21), state: "ok", conclusion: text("今天 ≈$3.00", "Today ≈$3.00"),
@@ -353,6 +352,43 @@ func TestAKeptCreditBalanceIsMarkedAsOld(t *testing.T) {
 		card := kept(c.change)
 		if card.HeldNote != c.mark || card.HoverReserve == nil || card.HoverReserve.Expiry != c.mark {
 			t.Errorf("%s: mark %+v, reserve %+v, want %+v", name, card.HeldNote, card.HoverReserve, c.mark)
+		}
+	}
+}
+
+// card-cannot-tell (#4257) is said of every plan window without a forecast, and its headline may wrap.
+func TestTheHoverCardCannotTellWithoutAForecast(t *testing.T) {
+	for name, w := range map[string]rows.WindowInput{
+		"week": week(34, hour), "five hours": five(34, hour), "day": window("daily", day, 34, hour), "month": month(34, hour),
+	} {
+		card := at(project(plan("codex", w)), now).Widget.Rows[0].Card
+		if card.Conclusion != text("暂时无法估算", "Can't tell yet if it will last") || !card.WrapBasis || card.MainWindowID == "" {
+			t.Errorf("%s: %+v, wrap %v, large bar %q", name, card.Conclusion, card.WrapBasis, card.MainWindowID)
+		}
+	}
+}
+
+// A kept balance gives one reading time: its age within the hour, then when it was read.
+func TestTheHoverCardGivesAKeptBalanceOneReadingTime(t *testing.T) {
+	for _, c := range []struct {
+		age  time.Duration
+		want rows.Text
+	}{
+		{25 * time.Minute, text("25 分钟前读到", "read 25 min ago")},
+		{80 * time.Minute, text("上次读数 09:10", "Last read 09:10")},
+		{day, text("上次读数 昨天", "Last read yesterday")},
+		{3 * day, text("上次读数 12/12", "Last read 12/12")},
+	} {
+		for _, failed := range []string{"", string(rows.CodeNetwork)} {
+			s := sub{tool: "deepseek", age: c.age, failed: failed, balance: ptr(18.46), keepUntil: in(day)}
+			card := at(project(s), now).Widget.Rows[0].Card
+			// A current balance within the hour has no held reading to date.
+			if card.HeldNote != (rows.Text{}) && card.Basis != c.want {
+				t.Errorf("%v, failed %q: %+v, want %+v", c.age, failed, card.Basis, c.want)
+			}
+			if card.HeldNote == (rows.Text{}) && (failed != "" || c.age > time.Hour) {
+				t.Errorf("%v, failed %q: the balance is not marked as kept", c.age, failed)
+			}
 		}
 	}
 }

@@ -35,6 +35,12 @@ public struct EngineMenuRefreshResult {
     private static let teWidgetKeyEncoder: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = .sortedKeys; return e }()
     /// Repaints the widget when its rows changed. An answer that changes nothing costs no pass.
     private func teSurfacesChanged() {
+        // The strip describes the current widget even during a time preview or without a status item.
+        let unread = teSurfaces.display.surfaces.widget.unread ?? 0
+        let hidden = latestSettings?.snapshot.preferences.subscriptions.hiddenIDs ?? []
+        // The engine's total can include alerts for hidden subscriptions.
+        dock.teUnreadCount = hidden.isEmpty ? unread : min(unread,
+            EngineDockMenuApplication.teUnreadAlerts(store.snapshot.rows?.projection.unread, hidden: hidden))
         let key = try? Self.teWidgetKeyEncoder.encode([teSurfaces.widget.rows, teSurfaces.widget.restRows,
                                                       teSurfaces.dockRows, teSurfaces.previewCards])
         guard key != teWidgetKey else { return }

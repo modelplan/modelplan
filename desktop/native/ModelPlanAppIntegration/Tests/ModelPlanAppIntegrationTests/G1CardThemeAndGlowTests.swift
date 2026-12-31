@@ -72,7 +72,7 @@ private actor B2Client: EngineClient {
             dockEnvironment: { .init(displays: [display], layouts: [], primaryDisplayID: "synthetic", pointer: pointer) },
             deadlineNow: { now }, deadlineElapsed: { elapsed }, deadlineScheduling: B2Timer(),
             makeClient: { _, store in B2Client(store: store, rows: snapshot) }, activateSettings: {})
-        addTeardownBlock { @MainActor in app.composition.dock.close() }
+        tearDownOnMain { app.composition.dock.close() }
         try teAnswerCards(app.composition)
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let dock = app.composition.dock, id = "aaaaaaaaaaaaaaaa"

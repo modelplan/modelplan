@@ -59,7 +59,7 @@ import ModelPlanWire
             let preview = try teCardRow(teHoverCard("previewHour"), id: main.memberId, tool: main.rowId)
             app.composition.contentProvider.previewRows = { [preview] }
         }
-        addTeardownBlock { @MainActor in await app.stopLifecycle(); app.composition.dock.close() }
+        tearDownOnMain { await app.stopLifecycle(); app.composition.dock.close() }
         app.composition.dock.dockView.appearance = appearance
         await app.prepare()
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })

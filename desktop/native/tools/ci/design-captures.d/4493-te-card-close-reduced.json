@@ -1,0 +1,26 @@
+{
+  "id": "4493-te-card-close-reduced",
+  "surfaces": [],
+  "filter": "DesignCapture3048/testHostedDesignCapture4493CardCloseReduced",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture4493.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3048.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/TEBodyShadowPictures.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/WP15WidgetCardStateTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/IgnitionEntryTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/CauseWordsTable.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"
+  ],
+  "swiftFlags": [],
+  "npmBuild": false,
+  "outputs": [
+    "card-close-reduced-right-silver-en-US-1-open.png",
+    "card-close-reduced-right-silver-en-US-2-halfway.png",
+    "card-close-reduced-right-silver-en-US-3-gone.png",
+    "card-close-reduced-right-black-en-US-1-open.png",
+    "card-close-reduced-right-black-en-US-2-halfway.png",
+    "card-close-reduced-right-black-en-US-3-gone.png",
+    "frames.json"
+  ],
+  "verifier": null
+}

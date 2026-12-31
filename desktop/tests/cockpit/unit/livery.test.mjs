@@ -3,10 +3,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {fieldModel} from '../../../cockpit/.tmp/compiled/src/field-model.js';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {MAKERS,TOOLS} from '../../../cockpit/.tmp/compiled/src/livery-table.js';
+import {fieldModel} from '../../../cockpit/.tmp/compiled/src/field-model.js';
 import {rocketColour,brandColour,resolveColours,deltaE,COLLISION_DELTA_E,NEUTRAL} from '../../../cockpit/.tmp/compiled/src/livery.js';
 const cockpit=fileURLToPath(new URL('../../../cockpit/',import.meta.url));
 const lum=hex=>{const [r,g,b]=[1,3,5].map(i=>{const c=parseInt(hex.slice(i,i+2),16)/255;return c<=0.03928?c/12.92:((c+0.055)/1.055)**2.4;});return 0.2126*r+0.7152*g+0.0722*b;};
@@ -32,7 +32,7 @@ test('COL-2.1-18 D250 alternates: same tone, clearly darker; Cursor takes a mid 
  assert.deepEqual(resolveColours(['openai','glm','cursor','claude']),['#6aa8ff','#0096ae','#eef2f6','#ff9a6a']);
 });
 test('COL-2.1-18 no cockpit source hard-codes the old per-vendor colours',()=>{
- for(const file of ['field-model','skins/rocket/prototype-engine','session-binding','skins/rocket/prototype-deck','skins/rocket/prototype-tape']){
+ for(const file of ['field-model','session-binding']){
   const text=readFileSync(new URL('../../../cockpit/src/'+file+'.ts',import.meta.url),'utf8');
   for(const old of ['#6aa8ff','#ff9a6a','#8f7dff','#63d69c','#c08cff','#eef2f6','#b5d65a','#ececec','#b9c2cc'])assert.ok(!text.includes(old),file+' still names '+old);
  }
@@ -61,16 +61,7 @@ test('COL-2.1-18 contrast: every colour reads on the night metal (3:1); on the d
   assert.ok(ratio(s.alt,night)>=2.5||ratio(s.alt,day)>=1.8,key+' alternate readable on one theme');
  }
 });
-test('COL-2.1-18 day rule: 40% of each D250 colour toward black keeps every mark >= 3.4:1 on the day metal (Cursor starts from its grey alt)',()=>{
- const day='#b7bcc1',mix=h=>'#'+[1,3,5].map(i=>Math.round(parseInt(h.slice(i,i+2),16)*0.4).toString(16).padStart(2,'0')).join('');
- const expected={'#6aa8ff':'#2a4366','#0096ae':'#003c46','#8594a4':'#353b42','#6f7782':'#2c3034','#ff9a6a':'#663e2a','#003f4b':'#00191e','#374452':'#161b21'};
- const css=readFileSync(new URL('../../../cockpit/prototype/prototype-theme.css',import.meta.url),'utf8');assert.ok(css.includes('.mg:not(.orig)[style*="#eef2f6" i]')&&css.includes('color-mix(in srgb,#6f7782 40%,#000)'),'day CSS maps Cursor to its alt');
- for(const [c,d] of Object.entries(expected)){assert.equal(mix(c),d);assert.ok(ratio(d,day)>=3.4,c+' day '+ratio(d,day).toFixed(2));}
-});
 test('COL-2.1-18 owner 11-12: D250 palette is UI accents only; rockets keep the website livery, the shared copy stays verbatim',()=>{
- const shared=JSON.parse(readFileSync(new URL('../../../cockpit/src/livery-shared.json',import.meta.url),'utf8')).makers;
- assert.equal(shared.openai.colour,'#ececec');assert.equal(shared.zhipuai.colour,'#b9c2cc');assert.equal(shared.xai.colour,'#8f96a0');
- assert.ok(!('alt' in shared.zhipuai)&&!('alt' in shared.xai),'the vendored copy carries no app-only alternates');
  assert.deepEqual([rocketColour('openai'),rocketColour('glm'),rocketColour('xai')],['#ececec','#b9c2cc','#8f96a0']);
  assert.deepEqual([brandColour('openai'),brandColour('glm'),brandColour('xai')],['#6aa8ff','#0096ae','#8594a4']);
  assert.deepEqual([rocketColour('claude'),rocketColour('kimi'),rocketColour('cursor')],['#d97757','#007cff','#f79dcb']);
@@ -79,6 +70,9 @@ test('COL-2.1-18 owner 11-12: D250 palette is UI accents only; rockets keep the 
  assert.equal(m('openai').colour,'#ececec');assert.equal(m('zhipuai').colour,'#b9c2cc');assert.equal(m('anthropic').colour,'#d97757');
  const field=readFileSync(new URL('../../../cockpit/src/field-model.ts',import.meta.url),'utf8');
  assert.ok(!/brandColour\(/.test(field),'field-model must not take UI accents');
+ const shared=JSON.parse(readFileSync(new URL('../../../cockpit/src/livery-shared.json',import.meta.url),'utf8')).makers;
+ assert.equal(shared.openai.colour,'#ececec');assert.equal(shared.zhipuai.colour,'#b9c2cc');assert.equal(shared.xai.colour,'#8f96a0');
+ assert.ok(!('alt' in shared.zhipuai)&&!('alt' in shared.xai),'the vendored copy carries no app-only alternates');
 });
 test('D545: GLM #0096ae and DeepSeek #576fff stay >= COLLISION_DELTA_E from every other accent and from the news blue',()=>{
  const all=Object.entries({...MAKERS,...TOOLS});

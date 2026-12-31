@@ -140,6 +140,20 @@ product.test("#3467: saved native tours grant no field hint and ordinary hints s
   assert.match(allowed, /\[\.ignition,\.field,\.drag\]\.contains\(kind\) && !dwellReady\.contains\(kind\)/);
 });
 
+product.test("#4467: the hover card without a forecast uses card-cannot-tell in both languages", () => {
+  const rows = JSON.parse(fs.readFileSync(path.join(root, "desktop/tests/shared/states/widget.json"), "utf8"));
+  const row = rows.find(row => row.id === "card-cannot-tell");
+  assert.ok(row, "missing card-cannot-tell");
+
+  const engine = fs.readFileSync(path.join(root, "cli/internal/surfaces/hover.go"), "utf8");
+  // Read only the default of the quota sentence, after the case that says it lasts. The engine writes Chinese first.
+  const fallback = engine.match(/case m\.lasts\(\):[\s\S]*?\n\tdefault:\n([\s\S]*?)\n\t\}/);
+  assert.ok(fallback, "missing no-forecast branch");
+  const headline = fallback[1].match(new RegExp('c\\.Conclusion = text\\(' + quoted + ', ' + quoted + '\\)'));
+  assert.ok(headline, "expected a shared English and Chinese fallback headline");
+  assert.deepEqual({ en: headline[2], zh: headline[1] }, { en: row.en, zh: row.zh });
+});
+
 // Budgets need each string's surface, which the code does not record.
 const KNOWN = {
   "LBL-2.2-06": "budget classes (silkscreen/card) are not recorded in the catalog; needs per-surface tagging",
