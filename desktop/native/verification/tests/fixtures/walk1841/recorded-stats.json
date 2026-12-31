@@ -47,6 +47,12 @@
  },
  "enblack-where": {
   "table": {
+   "colours": 50,
+   "dominantShare": 0.9045
+  }
+ },
+ "enblack-where-empty": {
+  "table": {
    "colours": 30,
    "dominantShare": 0.9807
   },

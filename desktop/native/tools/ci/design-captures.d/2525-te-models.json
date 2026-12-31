@@ -15,7 +15,6 @@
   "npmBuild": true,
   "outputs": [
     "manifest.json",
-    "contact-sheet.html",
     "deck-models-nine-used-silver-en-US.png",
     "deck-models-nine-used-silver-zh-CN.png",
     "deck-models-nine-used-black-en-US.png",
@@ -160,6 +159,10 @@
     "deck-models-earlier-score-silver-zh-CN.png",
     "deck-models-earlier-score-black-en-US.png",
     "deck-models-earlier-score-black-zh-CN.png",
+    "deck-models-earlier-score-successor-silver-en-US.png",
+    "deck-models-earlier-score-successor-silver-zh-CN.png",
+    "deck-models-earlier-score-successor-black-en-US.png",
+    "deck-models-earlier-score-successor-black-zh-CN.png",
     "deck-models-earlier-scores-many-silver-en-US.png",
     "deck-models-earlier-scores-many-silver-zh-CN.png",
     "deck-models-earlier-scores-many-black-en-US.png",

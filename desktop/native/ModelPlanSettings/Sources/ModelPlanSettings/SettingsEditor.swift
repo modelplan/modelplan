@@ -399,6 +399,10 @@ extension SettingsEditor {
             intent = .action(.clearAppCache)
         case .openLink(let link): intent = .openPublicLink(link)
         case .openSystemSettings(let pane): intent = .openSystemSettings(pane)
+        case .requestNotificationPermission:
+            guard snapshot.preferences.notifications.optedIn, context.notificationAuthorization == .notDetermined,
+                  context.unavailableControls[.notificationConsent] == nil else { throw SettingsEditorError.actionUnavailable }
+            intent = .requestNotificationPermission
         case .checkForUpdates:
             guard context.capabilities.updateServiceAvailable, context.updateState != .checking else { throw SettingsEditorError.actionUnavailable }
             intent = .checkForUpdates

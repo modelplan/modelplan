@@ -13,7 +13,8 @@
 //      candidates, a direct push, an unreadable diff, infrastructure, a mix, only inert changes, a train revert) is
 //      ambiguous and goes to the qualified fixer, never to a revert.
 //   4. One incident issue (label train-red) per red range, keyed green..first-red; later reds of the same streak update
-//      it. It closes once green reaches its first red, or is superseded when green moved but the red did not. The
+//      it. It closes once green reaches its first red, or is superseded when green moved but the red did not; never
+//      while an open pull request names it as its issue (#4281): the queue would refuse that repair. The
 //      attribution is recomputed from GitHub on every pass. With TRAIN_REVERT=on a proved culprit without a recorded
 //      revert PR is emitted as a revert plan on every pass (macrevb-1544-5); scripts/train/revert.mjs re-verifies it and is
 //      idempotent: it finds and records an existing revert PR (by its branch) instead of opening another.
@@ -27,7 +28,8 @@
 import { appendFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { failedTestIds, readJobAnnotations, testIds } from "./test-evidence.mjs";
-import { client } from "../merge-gates/github.mjs";
+import { ownIssues } from "../approved-target.mjs";
+import { askAgain, client } from "../merge-gates/github.mjs";
 import { capacityNotes, isCapacityMiss, trainUnstarted } from "../merge-gates/hosted-retry.mjs";
 import { SHARED_MAC_GROUP_NAMES } from "./shared-mac.mjs";
 import { replacementFor } from "./fallback.mjs";
@@ -320,15 +322,18 @@ async function jobTests(job, step, repo, subtests) {
   const headers = { "user-agent": "modelplan-train-red" };
   if (token) headers.authorization = "Bearer " + token;
   try {
-    const response = await fetch(`https://api.github.com/repos/${repo}/actions/jobs/${job.id}/logs`, {
-      headers, signal: AbortSignal.timeout(15000),
+    const log = await askAgain(async () => {
+      const response = await fetch(`https://api.github.com/repos/${repo}/actions/jobs/${job.id}/logs`, {
+        headers, signal: AbortSignal.timeout(15000),
+      });
+      return response.ok ? response.text() : null;
     });
-    if (!response.ok) return [];
+    if (log === null) return [];
     const failed = job.steps.find((s) => s.name === step && s.conclusion === "failure");
     const start = Date.parse(failed.started_at);
     const end = Date.parse(failed.completed_at);
     if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return [];
-    const lines = (await response.text()).split("\n").map((line) => {
+    const lines = log.split("\n").map((line) => {
       const stamp = /^\d{4}-\d\d-\d\dT[\d:.]+Z /.exec(line);
       if (!stamp) return "";
       const time = Date.parse(stamp[0].trim());
@@ -412,6 +417,19 @@ export async function assess({ gh, green, red, run, readRange = rangeOf, recordT
 // The newest train run at exactly sha (a later run or rerun supersedes the earlier ones).
 export async function latestRunAt(gh, sha) {
   return latestPerSha(await gh.all(WORKFLOW_API + "/runs?branch=main&head_sha=" + sha, "workflow_runs", 100)).get(sha) ?? null;
+}
+
+// #4281: the open pull requests that name one of the issues as their own ("Closes" or "Part of"), by the rule of the gate
+// that refuses a queued pull request whose issue is closed (approved-target.mjs). Returns issue number -> pull requests.
+// An incomplete list closes nothing: the pass fails and the next one reads again.
+async function openRepairs(gh, repo, numbers) {
+  const { items, complete } = await gh.pages("/pulls?state=open", null, 3000);
+  if (!complete) throw new Error("the open pull requests were not read completely: no incident is closed");
+  const repairs = new Map();
+  for (const pr of items) {
+    for (const n of ownIssues(pr.body, repo)) if (numbers.includes(n)) repairs.set(n, [...(repairs.get(n) ?? []), pr.number]);
+  }
+  return repairs;
 }
 
 // A later red train must not block an already proven release candidate.
@@ -521,7 +539,10 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
       say({ incident: number, attribution: state.attribution.kind, revert });
     }
   }
+  // Read last, so that a repair opened during this pass counts.
+  const repairs = p.close.length ? await openRepairs(gh, repo, p.close.map((c) => c.number)) : new Map();
   for (const c of p.close) {
+    if (repairs.has(c.number)) { say({ kept: c.number, repairs: repairs.get(c.number) }); continue; }
     if (dryRun) continue; // The initial plan already reports the closures.
     await gh.post("/issues/" + c.number + "/comments", { body: c.why + ". Closing." });
     await gh.patch("/issues/" + c.number, { state: "closed", state_reason: "completed" });

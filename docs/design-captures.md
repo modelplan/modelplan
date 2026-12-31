@@ -54,10 +54,44 @@ successful capture, these are missing:
 - Admission of the comment token for this use in `scripts/workflow-policy.mjs`: the gate counts only the trusted
   account's comment.
 
+### Picture-only reviews and the two-week report
+
+For a review based entirely on pictures, use the following format in a trusted PR comment.
+Replace the placeholders and repeat the last line for every PNG in the complete artifact.
+
+```text
+## Design-conformance review
+DESIGN: pass @ <full head SHA>
+EVIDENCE: pictures <mac pr run number>
+PICTURE: <scene>/<file.png> <finish> <language> <table>/<row-id> <row SHA-256> <PNG SHA-256>
+```
+
+Use the scene directory and filename from the artifact, the finish (`silver`, `black`, `light` or
+`dark`) and the language (`en` or `zh-CN`). The filename must identify both, with `en-US` and
+`zh` also accepted for the respective languages. The table is the filename without `.json`
+under `desktop/tests/shared/states/`. The revision is the lowercase SHA-256 of the UTF-8
+`JSON.stringify` of the one row with that id at the reviewed commit. Hash the original PNG
+bytes, including metadata. For a behaviour review or mixed evidence, use the ordinary
+`EVIDENCE:` description. A fail that identifies a real fault can use `EVIDENCE: fault <description>`.
+
+The gate checks the latest earlier review on this PR against both heads' capture runs.
+It checks the requested scenes, each scene definition and all declared PNGs against the
+uploaded files. A missing, extra or changed picture or a changed row calls for a new look.
+A failed review requires a fresh pass on the next head. During the trial the exact-head
+decision still governs every PR, including when `DESIGN_VERDICT_MODE` is `enforce`.
+
+For the first 14 days after rollout, collect the `designPictures` JSON lines from gate logs.
+Pipe them to `node scripts/merge-gates/design-picture-summary.mjs <UTC rollout timestamp>`.
+The report counts each PR head once. `wouldSave` includes confirmed passes and heads still
+awaiting review. `wouldPassFailure` lists matching heads that failed their own look.
+`confirmedFaults` identifies the failures explicitly marked as faults. Review the remaining
+failures before deciding whether to enable reuse. The maintainer decides after the trial.
+
 ## Choosing scenarios
 
 A change of a surface that no scenario shows brings its own scenario in the same pull request and declares it.
-The job always takes the registry, harness and verifiers from the pull request's head.
+The job takes the registry and verifiers from the pull request's head. Each declared harness file must exist
+at the head. The job compiles its merged contents, including changes from the base and the pull request.
 
 Add one line to the PR body:
 
@@ -94,6 +128,7 @@ registered ids. An empty line fails too.
 | `2976-te-first-run` | `FirstRunWindowTests/testTheWindowShowsTheListOneConsentNoToolAndAFailedEngine` captures the system first-run window with the list, one tool's consent, no tool found and an engine that failed, in light and dark, en and zh-CN, at 2x, over invented facts. The page's own picture is laid into the picture of the window. | none |
 | `3051-te-widget-states` | the TE widget and hover-card states with no other picture: the engine's return time under used-up and paid-use tiles, two plans of one provider, a kept reading, a confirmed peak, and the empty widget (none, reading, permission, cannot be read, no reading yet, paused, all hidden), each S, M and L; the hover card of readings, failures, a pay-as-you-go account's spend amounts and the empty widget. Silver and black, en and zh-CN, 2x, with the shared state table's words in `states.json`. Only for a PR that contains #2864 | none |
 | `3048-te-card-slide` | the TE widget with its hover card beside it as it slides from the first cell to the second (whose card is taller): at rest, just after the change, halfway and at rest there; docked right, docked left and floating; silver and black, en and zh-CN, 2x, with both frames in `frames.json`. The card's shadow is not drawn. Only for a PR that contains #3142 | none |
+| `te-reader-key-unconfirmed` | a pasted GLM key whose save was not confirmed: the key sheet, the dialog after a refused paste, the Subscriptions row, its key entry (as it opens, after a press of Test, with a typed key, after a refused paste and after a Save whose reply was lost), the Deck and its subscription manager (row closed and opened); silver and black, en-US and zh-CN. The app's own backend holds two synthetic keys in memory | `verify_reader_key_unconfirmed.py`: the entry's sentences are not cut and lie inside the entry; the manager's status, button and "API key" line are whole and do not overlap |
 
 The `2487-*` and `2400-*` scenarios read `desktop/tests/cockpit/te-edge-fixture.mjs` from the PR, so merge a main that contains it
 before you declare one.
@@ -109,7 +144,8 @@ and builds the TE shell package for the second one.
 Each scene lists the source directories it shows in `surfaces`. A PR that changes a file there needs a
 `Design-captures:` line, or a `Visual-change: none` line when nothing
 visible changes. With neither, `node scripts/preflight.mjs` fails on the body draft, and in the `mac pr` run the
-declaration step reports it, after the build. The message names the directories and the ids. No capture is a required
+declaration step reports the directories and ids before the build. The PR's capture report shows
+“no Design-captures line” in the check name and explains how to fix it. No capture is a required
 check, so this does not block a merge. Cockpit web sources, the Dock, and the menu-bar and other
 `ModelPlanAppIntegration` sources are not listed.
 
@@ -127,8 +163,10 @@ capture plan reports `merge main: scene <name> came after this branch`. The comp
 
 `lamps not settled after 10.0 s` comes from a `2487-*`, `2525-*` or `2400-*` Deck scenario. Before each image the harness compares the
 lamps of the page, of the native frame and of the hull on screen, and it saves no image while they differ. The message
-names each lamp that differs, the hull's draw count, and whether one more redraw request brought the hull up to date. If
-it did, the app lost or did not present its last hull drawing: that is a fault to fix in the app, not a reason to re-run.
+names each lamp that differs, the hull's draw count, `isOwed`, and whether one more redraw request brought the hull up to
+date. If it did, the app lost or did not present its last hull drawing: that is a fault to fix in the app, not a reason to
+re-run. `isOwed: true` means no picture of the newest state was handed over, or the system reported it as dropped;
+`isOwed: false` means one was handed over and not reported as dropped.
 
 ## Trust boundary
 
@@ -139,7 +177,7 @@ it did, the app lost or did not present its last hull drawing: that is a fault t
   body takes effect on the next run (re-run the failed jobs, or dispatch the workflow with `pr` and `sha`).
 - The parser (`scripts/design-captures-plan.mjs`) is taken from `main` and checks every value of the registry; no shell text
   comes from it. The parser consults the registry on `main` only to diagnose a missing scene. The design reviewer reads
-  the head's harness with the pictures. The harness SHA recorded with the pictures is the head SHA.
+  the declared harness with the pictures. The harness SHA recorded with the pictures is the head SHA.
 - The subject is the verified full head SHA of the PR (the job fails if it is no longer the head when it starts). Each scenario writes
   to `design-captures/<id>/` in the artifact.
 

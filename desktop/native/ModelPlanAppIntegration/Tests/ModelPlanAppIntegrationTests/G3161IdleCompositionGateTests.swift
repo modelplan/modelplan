@@ -60,7 +60,7 @@ import ModelPlanResources
             dockEnvironment: normalEntryTestEnvironment, edition: .official, deadlineNow: { wall }, deadlineElapsed: { elapsed },
             deadlineScheduling: deadline, makeClient: { _, store in EntrySyntheticClient(store: store, rows: rows) }, activateSettings: {})
         await app.prepare(); app.allowDockPresentation()
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.composition.start()
         XCTAssertFalse(app.composition.presentedContent.snapshot.inputs.isEmpty, "the normal entry admitted the fixture")
         XCTAssertGreaterThan(app.composition.dock.officialFacePaintsForChecks, 0, "the official face is drawn")
@@ -87,7 +87,7 @@ import ModelPlanResources
             return ResourceTimerHandle { timers[i].fire = {} }
         })
         let binding = app.composition.installResourceWidget(sampler: sampler, language: { .english })
-        addTeardownBlock { _ = binding }
+        tearDownOnMain { _ = binding }
         func run(until end: TimeInterval) {
             while let i = timers.indices.filter({ timers[$0].deadline <= end }).min(by: { timers[$0].deadline < timers[$1].deadline }) {
                 let t = timers[i]; timers[i].deadline = .infinity; clock = max(clock, t.deadline); t.fire()

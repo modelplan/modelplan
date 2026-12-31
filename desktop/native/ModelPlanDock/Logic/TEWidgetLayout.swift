@@ -2,6 +2,7 @@
 import Foundation
 
 public struct TEWidgetLayout: Sendable, Equatable {
+    public let horizontal: Bool
     public let body: CGRect
     public let topKey: CGRect
     public let tiles: [CGRect]
@@ -15,6 +16,7 @@ public struct TEWidgetLayout: Sendable, Equatable {
     }
 
     public init(side: CGFloat, count: Int, horizontal: Bool = false) {
+        self.horizontal = horizontal
         let shown = max(1, min(8, count))
         func orient(_ rect: CGRect) -> CGRect {
             horizontal ? CGRect(x: rect.minY, y: rect.minX, width: rect.height, height: rect.width) : rect

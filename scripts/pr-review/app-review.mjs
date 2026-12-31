@@ -48,7 +48,8 @@ await checkHead();
 // A second delivery of the same run step (or a re-run) never stacks a duplicate review for the same commit and verdict.
 const first = req.body.split("\n")[0];
 const reviews = await gh.all(`/pulls/${job.pr}/reviews`);
-if (reviews.some((r) => isReviewerApp(r.user) && r.commit_id === job.head && r.state !== "DISMISSED" && String(r.body ?? "").split("\n")[0] === first)) {
+if (reviews.some((r) => isReviewerApp(r.user) && r.commit_id === job.head && r.state !== "DISMISSED" &&
+    String(r.body ?? "").split("\n")[0] === first && (!job.notesKey || appReviewVerdict(r)?.notesKey === job.notesKey))) {
   say(`#${job.pr}: modelplan-reviewer already reviewed ${job.head} as "${first}"`);
   process.exit(0);
 }
@@ -58,5 +59,6 @@ const r = await gh.post(`/pulls/${job.pr}/reviews`, req);
 if (!isReviewerApp(r?.user)) fail(`the review was submitted as ${r?.user?.login ?? "?"} (id ${r?.user?.id ?? "?"}), not ${REVIEWER_APP.login}`);
 if (r.commit_id !== job.head) fail(`the review is bound to ${r.commit_id}, not ${job.head}`);
 const counted = appReviewVerdict(r);
-if (req.event !== "COMMENT" && (!counted || counted.verdict !== job.verdict || counted.lane !== `(${job.lane})`)) fail("the gate would not read this review as the lane's verdict");
+if (req.event !== "COMMENT" && (!counted || counted.verdict !== job.verdict || counted.lane !== `(${job.lane})` ||
+    counted.notesKey !== job.notesKey)) fail("the gate would not read this review as the lane's verdict");
 say(`#${job.pr}: submitted ${req.event} as ${r.user.login} at ${r.commit_id} (${counted ? `counts as ${counted.lane} ${counted.verdict}` : "counts for nothing"}): ${r.html_url ?? ""}`);

@@ -432,6 +432,42 @@ func TestImportCodexDesktopWorkOnce(t *testing.T) {
 	}
 }
 
+func TestImportSkipsExternalCodexRolloutLinks(t *testing.T) {
+	f := newFixture(t)
+	regular := f.codexLog("rollout-regular.jsonl", -1)
+	external := t.TempDir()
+	for _, dir := range []string{"sessions", "archived_sessions"} {
+		folder := filepath.Join(f.home, dir)
+		if dir == "sessions" {
+			folder = filepath.Dir(regular)
+		}
+		if err := os.MkdirAll(folder, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		name := "rollout-" + dir + ".jsonl"
+		target := filepath.Join(external, name)
+		if err := os.Rename(f.codexLog(name, -2), target); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(folder, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	open := importOpen
+	t.Cleanup(func() { importOpen = open })
+	importOpen = func(path string) (*os.File, error) {
+		if path != regular {
+			t.Errorf("unexpected attempt to open %s", filepath.Base(path))
+		}
+		return open(path)
+	}
+	f.run(30, admitted(consent.ScopeCodexLocalHistory))
+	if n := importedCodex(f); n != 1 {
+		t.Fatalf("imported %d requests, want only the regular rollout", n)
+	}
+}
+
 func TestImportReadsBothSourcesTaggedAndPrivate(t *testing.T) {
 	f := newFixture(t)
 	f.claudeLog("s-"+canaryID+".jsonl", -3, -2, -1)

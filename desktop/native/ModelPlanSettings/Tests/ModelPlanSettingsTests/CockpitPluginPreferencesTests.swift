@@ -64,7 +64,8 @@ final class CockpitPluginPreferencesTests: XCTestCase {
         XCTAssertTrue(choices.sendAction(choices.action, to: choices.target))
         await fulfillment(of: [changed], timeout: 3)
         XCTAssertEqual(model.preferences.value("resources", "intervalSeconds"), 10)
-        try await Task.sleep(nanoseconds: 50_000_000)
+        // The section rebuilds after the save; the pin box takes a press once it has (#4477).
+        try await waitForState { find("settings.cockpitPlugins.resources.pinned", NSButton.self)?.isEnabled == true }
         let pinNow = try XCTUnwrap(find("settings.cockpitPlugins.resources.pinned", NSButton.self))
         let pinned = expectation(description: "pinned")
         model.onChange = { _ in pinned.fulfill() }
@@ -215,7 +216,7 @@ final class CockpitPluginPreferencesTests: XCTestCase {
         await fulfillment(of: [changed], timeout: 3)
         XCTAssertEqual(model.preferences.enabledIDs(catalogue), ["placeholder", "calendar", "resources"])
         // The section rebuilds after the save; the new pin box is enabled now.
-        try await Task.sleep(nanoseconds: 50_000_000)
+        try await waitForState { find("settings.cockpitPlugins.placeholder.pinned", NSButton.self)?.isEnabled == true }
         XCTAssertTrue(try XCTUnwrap(find("settings.cockpitPlugins.placeholder.pinned", NSButton.self)).isEnabled)
     }
 

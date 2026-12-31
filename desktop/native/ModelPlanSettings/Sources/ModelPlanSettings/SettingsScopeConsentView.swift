@@ -63,6 +63,12 @@ import ModelPlanWire
         public let request: UUID?
         public let perform: @MainActor (String, NSWindow) -> Void
 
+        var addAction: String? {
+            if actions.contains("allow") { return "allow" }
+            if actions.contains("add-history") { return "add-history" }
+            return nil
+        }
+
         public init(tool: String, details: [String], actions: [String], notice: String?,
                     needsInspection: Bool, removed: Bool, pending: Bool, request: UUID?,
                     perform: @escaping @MainActor (String, NSWindow) -> Void) {
@@ -117,6 +123,8 @@ import ModelPlanWire
     private var mountedKeyEntries: Set<ReaderKeyProvider> = []
     /// Tools whose key was removed here and whose row has not yet moved into the collapsed list.
     private var removedKeyTools: Set<String> = []
+    /// Removed rows with a failed add whose list and details were already opened.
+    private var openedRefusals: Set<String> = []
     /// What the app can do for a row: visibility, order and the two fixes that need the engine.
     public var rowActions = SubscriptionRowActions()
     /// G8: the seams of the Settings `.restartTool` fix (the installed app and the quit/open operations). Production keeps the
@@ -938,6 +946,11 @@ import ModelPlanWire
                 notInstalledExpanded = true
             }
         }
+        // A refused re-add leaves the row in the closed list under Add: open that list and the row once, so the answer
+        // and the way to try again show. A later press closes them as usual.
+        let refused = Set(management.filter { $0.value.removed && $0.value.notice != nil }.keys)
+        for id in refused.subtracting(openedRefusals) { availableExpanded = true; expandedDetails.insert(id) }
+        openedRefusals = refused
         mountedKeyEntries = []
         // Saving the key can replace the detected tool's ID with an account ID.
         // Carry the open editor to its new row, once, so disclosure can still close it.
@@ -958,8 +971,12 @@ import ModelPlanWire
         handlers.keyboardMoved = { [weak self] id in self?.keyboardRowID = id; self?.keyboardMoveAt = Date() }
         handlers.add = { [weak self] tool in
             guard let self else { return }
-            if let item = self.management[tool], let window = self.window, item.actions.contains("allow") {
-                item.perform("allow", window)
+            if let item = self.management[tool], let window = self.window, let action = item.addAction {
+                item.perform(action, window)
+                if action == "add-history", self.management[tool]?.pending == true {
+                    window.contentView?.layoutSubtreeIfNeeded()
+                    self.rowsView?.scrollToRow(tool)
+                }
             } else if self.management[tool] == nil {
                 _ = self.controller.requestToolChoice(tool, on: true)
             }
