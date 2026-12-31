@@ -201,6 +201,9 @@ import WebKit
         controls.bundle = bundle
         controls.surface = deck
         controls.presentation = appearance
+        metal.drawKeyPrint = { [weak controls] box, ctx in controls?.drawMovingPrint(box, ctx) }
+        metal.onKeyPrintMoved = { [weak controls] moving in controls?.setMovingPrint(moving) }
+        controls.onPrintChanged = { [weak metal] in metal?.invalidateKeyPrint() }
         metal.increaseContrast = appearance.teContrast
         controls.tierAtPoint = { [weak self] point in
             guard let self, self.input.parts["knob"]?.enabled == true else { return nil }
@@ -344,7 +347,14 @@ private final class RangePreviewMark: NSView {
     var surface: ShellLayout.Surface?
     var bundle: VerifiedCockpitBundle?
     /// The print of the page's frames. Nil before the first one and after a clear.
-    var printed: [HardwareLegend]? { didSet { if printed != oldValue { needsDisplay = true } } }
+    var printed: [HardwareLegend]? {
+        didSet {
+            guard printed != oldValue else { return }
+            needsDisplay = true
+            if printed?.first(where: { $0.partId == TEKeyTravel.pilot }) !=
+                oldValue?.first(where: { $0.partId == TEKeyTravel.pilot }) { onPrintChanged?() }
+        }
+    }
     /// Without a print from the page, only the keys whose word depends on no account and no reading carry one.
     var legends: [HardwareLegend] {
         get { printed ?? (presentation?.locale == .zhCN ? HardwareFixedLegends.zhCN : HardwareFixedLegends.en) }
@@ -357,7 +367,27 @@ private final class RangePreviewMark: NSView {
     /// The stop where the thumb of the drawn plate rests until a frame moves it.
     static let restingRange = 1
     var range: Int? { didSet { if range != oldValue { needsDisplay = true } } }
-    var presentation: CockpitAppearance? { didSet { if presentation != oldValue { needsDisplay = true } } }
+    var presentation: CockpitAppearance? {
+        didSet {
+            if presentation != oldValue { needsDisplay = true }
+            if presentation?.theme != oldValue?.theme || presentation?.locale != oldValue?.locale { onPrintChanged?() }
+        }
+    }
+    var onPrintChanged: (() -> Void)?
+    private var movingPrint = false
+
+    func setMovingPrint(_ moving: Bool) {
+        guard moving != movingPrint, let r = surface?.parts.first(where: { $0.id == TEKeyTravel.pilot })?.rect else { return }
+        movingPrint = moving
+        setNeedsDisplay(CGRect(x: r.x, y: r.y, width: r.w, height: r.h))
+        displayIfNeeded()
+    }
+
+    func drawMovingPrint(_ box: CGRect, _ ctx: CGContext) {
+        guard let presentation, let legend = legends.first(where: { $0.partId == TEKeyTravel.pilot }) else { return }
+        preparePrint(ctx)
+        key(ctx, legend, box, english: presentation.locale == .en, dark: presentation.theme == .night)
+    }
     private lazy var rangePreview: NSView = {
         let mark = RangePreviewMark()
         mark.wantsLayer = true
@@ -502,12 +532,9 @@ private final class RangePreviewMark: NSView {
         let english = presentation.locale == .en
         ctx.saveGState()
         defer { ctx.restoreGState() }
-        ctx.setShouldSmoothFonts(false)
-        ctx.setAllowsFontSmoothing(false)
-        ctx.setShouldSubpixelPositionFonts(true)
-        ctx.setShouldSubpixelQuantizeFonts(false)
-        ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        preparePrint(ctx)
         for part in surface.parts {
+            if movingPrint && part.id == TEKeyTravel.pilot { continue }
             let r = part.rect
             let box = CGRect(x: r.x, y: r.y, width: r.w, height: r.h)
             if part.id == "wordmark" {
@@ -545,6 +572,14 @@ private final class RangePreviewMark: NSView {
                 }
             }
         }
+    }
+
+    private func preparePrint(_ ctx: CGContext) {
+        ctx.setShouldSmoothFonts(false)
+        ctx.setAllowsFontSmoothing(false)
+        ctx.setShouldSubpixelPositionFonts(true)
+        ctx.setShouldSubpixelQuantizeFonts(false)
+        ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
     }
 
     private func subscription(_ ctx: CGContext, _ legend: HardwareLegend, _ box: CGRect, _ ink: [Double]) {

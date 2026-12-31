@@ -107,6 +107,11 @@ window to be ahead of the other one, and the Deck to be the app's focused window
 
 `manifest.json` records `sourceSHA`, `cliOrigin`, `cliVersion`, `cliSourceCommit` or `cliReleaseTag`, `finish`, `language`, and `host` (display, permissions and GPU).
 
+The Usage journey records just the Deck's Usage key. The three `usage-*.png` files show rest, hold and release.
+`usage-press.gif` plays the window stream at one eighth speed. The manifest records the capture times for
+twenty further quick clicks. Compare the same finish, language and display mode on the base and draft builds.
+Stream timestamps show the captured frames. Use the Metal presentation times to check for dropped drawables.
+
 - `steps[]`: `step`, `title`, `expected`, `prototype`, `status` (`pass`, `fail`, `not-run`, `skipped`), `reason`,
   `seconds` (how long the step took), `measures` (numbers a step records, below), `file` (full screen), `crop`
   (the named surface, when there is one), `window` (for steps whose `shot` names one: the app window holding that

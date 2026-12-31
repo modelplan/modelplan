@@ -17,6 +17,16 @@ import UniformTypeIdentifiers
 public final class TEShellRenderer {
   public let device: MTLDevice
   public let pipeline: MTLRenderPipelineState
+  private let tilePipeline: MTLRenderPipelineState
+  private let transparent: MTLTexture
+  private var tile: KeyTile?
+  private var printTexture: MTLTexture?
+  var printKey: ((CGRect, CGContext) -> Void)?
+
+  func invalidatePrint() {
+    printTexture = nil
+    tile = nil
+  }
   public let queue: MTLCommandQueue
   var increaseContrast = false
   /// Parameter overrides applied on top of each scene's table (tuning). Debug builds start from TESHELL_PARAMS.
@@ -48,6 +58,14 @@ public final class TEShellRenderer {
     } catch { throw TEShellError.shader(String(describing: error)) }
     let arg = reflection?.fragmentBindings.first { $0.index == 0 && $0.type == .buffer } as? MTLBufferBinding
     uniformBufferSize = arg?.bufferDataSize ?? -1
+    d.fragmentFunction = library.makeFunction(name: "teKeyTile")
+    d.colorAttachments[0].pixelFormat = .rgba16Float
+    tilePipeline = try device.makeRenderPipelineState(descriptor: d)
+    let empty = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
+    guard let transparent = device.makeTexture(descriptor: empty) else { throw TEShellError.encode("empty ink") }
+    var zero: UInt32 = 0
+    transparent.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &zero, bytesPerRow: 4)
+    self.transparent = transparent
     guard let q = device.makeCommandQueue() else { throw TEShellError.noMetalDevice }
     queue = q
   }
@@ -80,16 +98,93 @@ public final class TEShellRenderer {
     dynamic.overrides["uTrackLineOn"] = [increaseContrast ? 1 : 0]
     var u = try TEShellUniforms.pack(scene.uniforms, overrides: dynamic.overrides)
     var k = try TEShellParams.pack(scene.params, overrides: parameterOverrides)
+    var bounds = SIMD4<Float>.zero
+    var travel = SIMD4<Float>(-1, 1, 1, 0)
+    var texture = transparent
+    let depth = frame.pressDepth[TEKeyTravel.pilot] ?? 0
+    if (depth > 0 || printKey != nil),
+       let part = layout?.parts.first(where: { $0.id == TEKeyTravel.pilot }),
+       let boxes = scene.uniforms["uB"],
+       let index = stride(from: 0, to: boxes.count - 3, by: 4).first(where: {
+         boxes[$0..<$0+4].elementsEqual([part.rect.x, part.rect.y, part.rect.w, part.rect.h])
+       }) {
+      let rect = CGRect(x: part.rect.x, y: part.rect.y, width: part.rect.w, height: part.rect.h)
+      let key = try keyTile(rect: rect, index: index / 4, theme: scene.theme, dpr: dpr, lamp: lamp,
+                            uniforms: u, params: k, commandBuffer: commandBuffer)
+      if depth > 0 {
+        let pose = TEKeyTravel.pose(depth)
+        bounds = key.bounds
+        travel = SIMD4(Float(index / 4), pose.scale, pose.cast, pose.wall)
+        texture = key.texture
+      }
+    }
     guard let enc = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { throw TEShellError.encode("render encoder") }
     enc.setRenderPipelineState(pipeline)
     enc.setFragmentBytes(&u, length: u.count * MemoryLayout<Float>.stride, index: 0)
     enc.setFragmentBytes(&k, length: k.count * MemoryLayout<Float>.stride, index: 1)
     enc.setFragmentBytes(&dynamic.overlay, length: dynamic.overlay.count * MemoryLayout<Float>.stride, index: 2)
+    enc.setFragmentBytes(&bounds, length: 16, index: 4)
+    enc.setFragmentBytes(&travel, length: 16, index: 5)
+    enc.setFragmentTexture(texture, index: 0)
     TEShellDynamicUniforms.lampInk.withUnsafeBytes { ink in
       if let storage = ink.baseAddress { enc.setFragmentBytes(storage, length: ink.count, index: 3) }
     }
     enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
     enc.endEncoding()
+  }
+
+  private struct KeyTile {
+    let rect: CGRect
+    let dpr: Double
+    let theme: String
+    let lamp: TEDeckLight.Lamp
+    let bounds: SIMD4<Float>
+    let texture: MTLTexture
+  }
+
+  private func keyTile(rect: CGRect, index: Int, theme: String, dpr: Double, lamp: TEDeckLight.Lamp,
+                       uniforms: [Float], params: [Float], commandBuffer: MTLCommandBuffer) throws -> KeyTile {
+    if let tile, tile.rect == rect, tile.dpr == dpr, tile.theme == theme, tile.lamp == lamp { return tile }
+    let area = rect.insetBy(dx: -6, dy: -6)
+    let width = Int((area.width * dpr).rounded()), height = Int((area.height * dpr).rounded())
+    var bounds = SIMD4(Float(area.minX), Float(area.minY), Float(width) / Float(dpr), Float(height) / Float(dpr))
+    if tile?.rect != rect || tile?.dpr != dpr { printTexture = nil }
+    if printTexture == nil, let printKey {
+      let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: width, height: height, mipmapped: false)
+      guard let ink = device.makeTexture(descriptor: descriptor),
+            let space = CGColorSpace(name: CGColorSpace.sRGB),
+            let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+            let pixels = ctx.data else { throw TEShellError.encode("key print") }
+      ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
+      ctx.translateBy(x: 0, y: CGFloat(height))
+      ctx.scaleBy(x: dpr, y: -dpr)
+      ctx.translateBy(x: -area.minX, y: -area.minY)
+      printKey(rect, ctx)
+      ink.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: pixels, bytesPerRow: width * 4)
+      printTexture = ink
+    }
+    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: width * 2, height: height, mipmapped: false)
+    descriptor.usage = [.renderTarget, .shaderRead]
+    descriptor.storageMode = .private
+    guard let texture = device.makeTexture(descriptor: descriptor) else { throw TEShellError.encode("key tile") }
+    let pass = MTLRenderPassDescriptor()
+    pass.colorAttachments[0].texture = texture
+    pass.colorAttachments[0].loadAction = .dontCare
+    pass.colorAttachments[0].storeAction = .store
+    guard let enc = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { throw TEShellError.encode("key tile encoder") }
+    var stop = SIMD4<Float>(Float(index), 1, Float(TEKeyTravel.travel - TEKeyTravel.restHeight), 0)
+    enc.setRenderPipelineState(tilePipeline)
+    enc.setFragmentBytes(uniforms, length: uniforms.count * 4, index: 0)
+    enc.setFragmentBytes(params, length: params.count * 4, index: 1)
+    enc.setFragmentBytes(&bounds, length: 16, index: 4)
+    enc.setFragmentBytes(&stop, length: 16, index: 5)
+    enc.setFragmentTexture(printTexture ?? transparent, index: 0)
+    enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+    enc.endEncoding()
+    let result = KeyTile(rect: rect, dpr: dpr, theme: theme, lamp: lamp, bounds: bounds, texture: texture)
+    tile = result
+    return result
   }
 
   /// Offscreen render. Returns premultiplied RGBA8, rows top-down, plus the size in pixels.

@@ -19,6 +19,17 @@ public final class TEShellView: MTKView, MTKViewDelegate {
   }
   private let surface: TELayout.Surface?
   private let animator: TEShellAnimator
+  /// The native print hands off to the cached cap only at the ends of a stroke.
+  public var drawKeyPrint: ((CGRect, CGContext) -> Void)? {
+    didSet { renderer.printKey = drawKeyPrint; invalidateKeyPrint() }
+  }
+  public var onKeyPrintMoved: ((Bool) -> Void)?
+  private var movingPrint = false
+
+  public func invalidateKeyPrint() {
+    renderer.invalidatePrint()
+    requestDraw()
+  }
   public var models3DSeen: Bool {
     get { animator.models3DSeen }
     set { animator.models3DSeen = newValue }
@@ -282,8 +293,20 @@ public final class TEShellView: MTKView, MTKViewDelegate {
         self.presentation = (time, angle)
       }
     }
-    cb.present(drawable)
-    cb.commit()
+    let moving = (frameState.pressDepth[TEKeyTravel.pilot] ?? 0) > 0
+    if moving != movingPrint, let onKeyPrintMoved, let metalLayer = layer as? CAMetalLayer {
+      // Commit the change of ownership in the same transaction as the drawable.
+      metalLayer.presentsWithTransaction = true
+      cb.commit()
+      cb.waitUntilScheduled()
+      drawable.present()
+      movingPrint = moving
+      onKeyPrintMoved(moving)
+      metalLayer.presentsWithTransaction = false
+    } else {
+      cb.present(drawable)
+      cb.commit()
+    }
   }
 }
 #endif

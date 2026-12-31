@@ -715,6 +715,14 @@ class Walkthrough:
         verb = "rightclick" if action.get("button") == "right" else "click"
         self.host.helper(verb, *centre(self.need(action["target"])["frame"]))
 
+    def op_recordKeyPress(self, action):
+        frame = self.need(action["target"])["frame"]
+        window = self.window_holding(frame)
+        if not window:
+            raise WalkthroughError("the Usage key has no Deck window")
+        self.measures["usagePress"] = self.host.helper(
+            "recordKeyPress", self.pid, window["id"], *frame, self.out)
+
     def op_clickAlong(self, action):
         """Click the target's row `dx` points right of its left edge, on its vertical centre. A sidebar row's accessibility
         frame is only as wide as its label, so a short label (Chinese) has its centre under the always-on-top Widget."""

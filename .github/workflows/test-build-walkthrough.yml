@@ -289,6 +289,7 @@ jobs:
           # Even on a failed walk, publish only the harness's evidence files.
           path: |
             ${{ runner.temp }}/walkthrough/*.png
+            ${{ runner.temp }}/walkthrough/usage-press.gif
             ${{ runner.temp }}/walkthrough/*.json
             ${{ runner.temp }}/walkthrough/*.jsonl
             ${{ runner.temp }}/walkthrough/*.log

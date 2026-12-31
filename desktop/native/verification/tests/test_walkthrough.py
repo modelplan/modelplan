@@ -364,6 +364,22 @@ class Targets(unittest.TestCase):
         for target in ("label:Shortcut key 0", "label^:Shortcut", "label~:key 0", "label^:All", "label~:Shortcut key 0"):
             self.assertEqual(w.resolve(tree, target)["id"], "all", target)
 
+    def test_usage_press_records_only_the_walked_window_and_keeps_the_timestamps(self):
+        class Recorder(FakeHost):
+            def helper(self, *args):
+                result = super().helper(*args)
+                return {"frames": [0.0, 0.016, 0.032]} if args[0] == "recordKeyPress" else result
+
+        with tempfile.TemporaryDirectory() as out:
+            host = Recorder(self.TREE, [{"id": 12, "onScreen": True, "bounds": [0, 0, 100, 100]}])
+            run = walker(host, Path(out), [])
+            run.op_recordKeyPress({"target": "ax:a"})
+            self.assertEqual(host.calls[-1], ("recordKeyPress", 42, 12, 1, 2, 3, 4, Path(out)))
+            self.assertEqual(run.measures["usagePress"]["frames"], [0.0, 0.016, 0.032])
+            host.windows = []
+            with self.assertRaisesRegex(w.WalkthroughError, "no Deck window"):
+                run.op_recordKeyPress({"target": "ax:a"})
+
     def test_click_first_takes_the_first_target_on_screen_and_fails_when_none_is(self):
         run = w.Walkthrough(FakeHost(tree=self.TREE), "App.app", "out", [], {}, (1000, 800))
         run.op_clickFirst({"targets": ["label:Nope", "label:Close"]})

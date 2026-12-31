@@ -6,6 +6,42 @@ import XCTest
 @testable import ModelPlanTEShell
 
 final class TEShellDynamicRenderTests: XCTestCase {
+  func testUsagePrintIsCachedAcrossPressAndReleaseAtBothScales() throws {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device on this runner") }
+    let renderer = try TEShellRenderer(device: device)
+    let layout = try deck()
+    var prints = 0
+    renderer.printKey = { box, context in
+      prints += 1
+      context.setFillColor(gray: 0, alpha: 1)
+      context.fill(box.insetBy(dx: 30, dy: 15))
+    }
+    for theme in TEShellScene.themes {
+      let scene = try TEShellScene.bundled(theme)
+      for scale in [1.0, 2.0] {
+        let before = prints
+        let rest = try renderer.render(scene, dpr: scale, layout: layout)
+        let clock = TEManualClock()
+        let animator = TEShellAnimator(clock: clock)
+        animator.setControls(pressed: [TEKeyTravel.pilot: .light], knobAngle: nil, leverPosition: nil, focus: nil)
+        clock.advance(29)
+        let half = try renderer.render(scene, dpr: scale, frame: XCTUnwrap(animator.nextFrame()), layout: layout)
+        clock.advance(29)
+        let held = try renderer.render(scene, dpr: scale, frame: XCTUnwrap(animator.nextFrame()), layout: layout)
+        let x = Int(206 * scale), y = Int(504 * scale)
+        XCTAssertEqual(held.pixel(x, y).r, 0)
+        XCTAssertEqual(half.pixel(x, y).r, 0)
+        XCTAssertGreaterThan(rest.pixel(x, y).r, 0)
+        XCTAssertEqual(held.pixel(x - Int(84 * scale), y).r, rest.pixel(x - Int(84 * scale), y).r)
+        animator.setControls(pressed: [:], knobAngle: nil, leverPosition: nil, focus: nil)
+        clock.advance(50)
+        let released = try renderer.render(scene, dpr: scale, frame: XCTUnwrap(animator.nextFrame()), layout: layout)
+        XCTAssertTrue(rest.rgba == released.rgba)
+        XCTAssertEqual(prints, before + 1)
+      }
+    }
+  }
+
   func testPageAndModelLampUniformsUseKeyCoordinatesAndOneSplitSlot() throws {
     let layout = try deck()
     let clock = TEManualClock()

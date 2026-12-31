@@ -39,9 +39,12 @@ public final class TEShellAnimator {
     let startMs: Double
     let durationMs: Double
     let seatCurve: Double
+    let physical: Bool
 
     func depth(at nowMs: Double) -> Double {
+      if physical && !pressed { return from * TEKeyTravel.remaining(nowMs - startMs) }
       let t = min(1, max(0, (nowMs - startMs) / durationMs))
+      if physical { return from + (1 - from) * t }
       let r = 1 - t
       let f = pressed ? 1 - r * r * r : 1 - r * r * (1 - seatCurve * t)
       return max(0, from + ((pressed ? 1 : 0) - from) * f)
@@ -209,8 +212,10 @@ public final class TEShellAnimator {
         strokes.removeValue(forKey: id)
         continue
       }
+      let physical = id == TEKeyTravel.pilot
+      let duration = physical ? (down ? TEKeyTravel.downMs : TEKeyTravel.upMs) : profile[down ? 0 : 1]
       strokes[id] = Stroke(from: from, pressed: down, startMs: nowMs,
-                           durationMs: profile[down ? 0 : 1], seatCurve: profile[2])
+                           durationMs: duration, seatCurve: profile[2], physical: physical)
     }
     pressed = keys
     self.knobAngle = knobAngle
@@ -251,7 +256,8 @@ public final class TEShellAnimator {
     strokes = strokes.filter { !$0.value.hasEnded(at: nowMs) }
     var depth = pressed.mapValues { _ in 1.0 }
     for (id, stroke) in strokes {
-      depth[id] = stroke.depth(at: nowMs)
+      let value = stroke.depth(at: nowMs)
+      if id != TEKeyTravel.pilot || value > 0 { depth[id] = value }
     }
     let frame = Frame(lamps: sampleLamps(at: nowMs), pressDepth: depth,
                       knobAngle: knobAngle, leverPosition: leverPosition, focus: focus,
