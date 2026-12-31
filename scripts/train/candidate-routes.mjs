@@ -9,7 +9,7 @@
 //   node scripts/train/candidate-routes.mjs --sha <sha> --version <x.y.z-beta.N>     GITHUB_TOKEN; exit 0 only without a problem
 import { appendFileSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { client } from "../merge-gates/github.mjs";
+import { askAgain, client } from "../merge-gates/github.mjs";
 import { optionalReason, REGISTRY, surfaceProof, SURFACES } from "./journey-surfaces.mjs";
 import { gitTools, verify } from "./train.mjs";
 
@@ -68,13 +68,15 @@ export async function milestoneProblems({ gh, version }) {
   } catch (e) { return say("cannot be read: " + String(e?.message ?? e).split("\n")[0]); }
 }
 
-async function readJourneyLog(id) {
+export async function readJourneyLog(id) {
   const repo = process.env.GITHUB_REPOSITORY || "modelplan/modelplan";
-  const response = await fetch(`https://api.github.com/repos/${repo}/actions/jobs/${id}/logs`, {
-    headers: { authorization: `Bearer ${process.env.GITHUB_TOKEN}`, "user-agent": "modelplan-candidate-routes" },
+  return askAgain(async () => {
+    const response = await fetch(`https://api.github.com/repos/${repo}/actions/jobs/${id}/logs`, {
+      headers: { authorization: `Bearer ${process.env.GITHUB_TOKEN}`, "user-agent": "modelplan-candidate-routes" },
+    });
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    return response.text();
   });
-  if (!response.ok) throw new Error("HTTP " + response.status);
-  return response.text();
 }
 
 // The train records a successful step even when an optional surface was absent. Read the physical job
