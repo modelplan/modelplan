@@ -32,7 +32,7 @@ struct StatusNoticePresentation {
     public let foundationStore: SettingsStore
     private let contextSource: EngineSettingsContext
     private let appBundleURL: URL
-    private let edition: ProductionEdition
+    let edition: ProductionEdition
     private var lastAboutConnectionReady = false
     private var forecastCheckedSession: String?
     private var status: NSStatusItem?
@@ -43,8 +43,6 @@ struct StatusNoticePresentation {
     /// The package selects the Deck. A saved finish only controls appearance.
     var usesPackagedTEDeck = false
     private var usesTEMenuBar: Bool { edition == .official && usesPackagedTEDeck }
-    /// #4054: the Community build ships no Deck.
-    private var editionHasDeck: Bool { edition == .official }
     /// D695: the one TE entry state machine. The mark's click and menu, the widget's tiles and top key and the Deck and
     /// Glance keys all go through it, so a press made while a surface still animates sees where it is going.
     private(set) lazy var teEntry: TEEntryCoordinator = makeTEEntry()
@@ -348,7 +346,7 @@ struct StatusNoticePresentation {
     private(set) var setupLaunched = false
     /// The launch opens the OS gate before the saved setup mark is read. Until it is, `setupActive` cannot tell a first
     /// run from a set-up profile, so the Quota Gauges wait.
-    private var onboardingUnresolved = false
+    private(set) var onboardingUnresolved = false
     /// The launch's setup: if the saved mark says the first run was not shown, its page starts here, before the engine.
     func beginSetupAtLaunch() async {
         guard !terminating, settings.editor.snapshot?.preferences.onboarding.completed == false else { return }
@@ -862,14 +860,7 @@ struct StatusNoticePresentation {
     private func revealDesktopNoticeIfReady() {
         guard let (form, subscription, locator) = pendingDesktopNotice, !terminating, !firstRunHoldsLaunch,
               let lifecycle = lifecycleState, settingsAvailable else { return }
-        // #4054: without a Deck there is no account page to select, so the click waits for no reading.
-        if form == .deck, !editionHasDeck {
-            guard !lifecyclePaused || !onboardingUnresolved else { return }
-            pendingDesktopNotice = nil
-            teEntry.handle(.noticeDeck(.all), display: teStatusDisplay)
-            return
-        }
-        if lifecyclePaused, form != .diagnostics {
+        if lifecyclePaused, form != .diagnostics, !noticeNeedsNoReading(form) {
             // Only an overview can open without readings. Keep a named click until the
             // current delivery arrives or the engine reports that it cannot read.
             guard form == .deck, cockpitEntryEnabled, !onboardingUnresolved else { return }
@@ -883,7 +874,7 @@ struct StatusNoticePresentation {
             selectTEDeckScope?(.all)
             return
         }
-        if form == .deck, !subscription.isEmpty {
+        if form == .deck, editionHasDeck, !subscription.isEmpty {
             let snapshot = composition.store.snapshot
             guard let delivery = snapshot.delivery, snapshot.acceptedRows?.delivery == delivery,
                   composition.client.isCurrent(delivery) else { return }
@@ -2096,16 +2087,12 @@ struct StatusNoticePresentation {
         return TEGlanceWindow(environment: environment)
     }
     private func makeTEEntry() -> TEEntryCoordinator {
-        var performers = placePerformers()
+        var performers = editionPerformers()
         performers.closeDeck = { [weak self] in
             self?.heldDeckArrival = nil
             self?.setDeckArrival?(nil)
             self?.console?.requestClose()
             self?.refreshStatusTooltip()
-        }
-        performers.openSubscriptionSettings = { [weak self] in
-            guard let host = self?.settingsHost else { return }
-            Task { await host.present(paneID: "subscriptions", origin: .userInitiated) }
         }
         return TEEntryCoordinator(glanceAvailable: teGlance != nil, deckAvailable: editionHasDeck, performers: performers,
                                   doubleClickMs: { 300 }, deckFacts: { [weak self] in
