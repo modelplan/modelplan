@@ -33,7 +33,7 @@ public enum TEControlStrings {
     "lever.0": Entry(en: "Today", zh: "今天"),
     "lever.1": Entry(en: "7d", zh: "7天"),
     "lever.2": Entry(en: "30d", zh: "30天"),
-    "key.moreModels": Entry(en: "More models", zh: "更多型号"),
+    "key.moreModels": Entry(en: "More models", zh: "更多模型"),
     "launch.label": Entry(en: "Launch", zh: "发射"),
     "launch.preparing": Entry(en: "Preparing", zh: "准备中"),
     "launch.waiting": Entry(en: "Ready", zh: "可以发射"),

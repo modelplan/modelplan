@@ -2,9 +2,14 @@
 // #3032, the architecture review of #3086: who defines the mac-compile proof (point 1) and that red stays red (point 7).
 // Counterexamples against the merge gate's evaluatePr and the planner's doneBy.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { CAPTURES_DONE_STEP, CAPTURES_TRIED_STEP, comparisonBase, decide, doneBy, reused } from "../mac-compile/pr.mjs";
 import * as R from "../merge-gates/rules.mjs";
 
@@ -26,13 +31,13 @@ const build = (conclusion = "success", { base = mainBase, steps = [], ...over } 
   steps: [{ name: R.MAC_HEAD_CHECK_STEP, conclusion: "success" }, { name: `Mac comparison base ${base}`, conclusion: "success" },
     { name: "Build", conclusion: "success" }, verdictStep, ...steps], ...over,
 });
-const evaluate = ({ files = ["desktop/native/Package.swift"], runs = [ci, macRun(10)], statuses = [status(10)], reviews = [], macBuild = { job: build() }, body = "", listed, macBase = OLD, base = pr().base } = {}) =>
-  R.evaluatePr({ pr: pr({ body, base }), conf, runs, statuses, reviews, macBuild, macBase, verifiedEdge: () => false,
+const evaluate = ({ files = ["desktop/native/Package.swift"], runs = [ci, macRun(10)], statuses = [status(10)], reviews = [], macBuild = { job: build() }, body = "", listed, macBase = OLD, base = pr().base, head = H } = {}) =>
+  R.evaluatePr({ pr: pr({ body, base, head: { ...pr().head, sha: head } }), conf, runs, statuses, reviews, macBuild, macBase, verifiedEdge: () => false,
     admission: base.ref === "main" ? null : { state: R.SUCCESS, stack: { trunk: "main", members: [
       { number: 6, sha: OLD, base: "main" }, { number: 7, sha: H, base: base.ref, baseSha: base.sha },
     ] } },
     files: listed ?? files.map((filename) => ({ filename, patch: "@@ -1 +1 @@\n-a\n+b" })),
-    items: R.feed([{ user: ME, body: `VERDICT: merge @ ${H} (macrev2)`, created_at: "2026-12-24T00:00:00Z" }], reviews) });
+    items: R.feed([{ user: ME, body: `VERDICT: merge @ ${head} (macrev2)`, created_at: "2026-12-24T00:00:00Z" }], reviews) });
 const approval = (body, over = {}) => ({ user: APP, state: "APPROVED", commit_id: H, submitted_at: "2026-12-24T01:00:00Z", body, ...over });
 const translated = approval(`CODEX-TRANSLATOR: ${"f".repeat(64)}\n\nCodex connector completed its review.`);
 const PROOF = /needs the reviewer App's approval of this head/;
@@ -286,6 +291,113 @@ function overlap({ first = "pull_request", second = dispatch, asked = time("10")
   };
   return reused(gh, REPO, 7, H, "99", captures, second, attempt, base);
 }
+
+test("#4219: a refused draft dispatch retried after ready reuses the build without reading a lane", async t => {
+  const cwd = mkdtempSync(join(tmpdir(), "mac-proof-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", ["-c", "user.name=test", "-c", "user.email=t@example.invalid",
+    "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" }).trim();
+  git("init", "-q");
+  git("commit", "--allow-empty", "-qm", "base");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const base = `main:${git("rev-parse", "HEAD")}`;
+  mkdirSync(join(cwd, "desktop/native"), { recursive: true });
+  cpSync("desktop/native/Package.swift", join(cwd, "desktop/native/Package.swift"));
+  git("add", "desktop/native/Package.swift");
+  git("commit", "-qm", "head");
+  const sha = git("rev-parse", "HEAD");
+  const pull = pr({ draft: true, head: { ...pr().head, sha } });
+  const run = (id, options) => macRun(id, { head_sha: sha, display_title: `mac pr #7 @ ${sha}`, ...options });
+  const manual = run(10, { event: dispatch, created_at: time("05"), status: "in_progress", conclusion: null });
+  const ready = run(20, { created_at: time("20") });
+  const jobs = { 10: [], 20: [] };
+  const runs = [manual];
+  const reads = [];
+  let cli = "running";
+  const server = createServer((req, res) => {
+    const send = body => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+    const path = req.url.replace(`/repos/${REPO}`, "");
+    if (path === "/pulls/7") return send(pull);
+    if (path === "/graphql") return send({ data: { repository: { pullRequest: { ...unchanged, headRefOid: sha } } } });
+    if (path.startsWith("/actions/workflows/mac-compile-pr.yml/")) return send({ workflow_runs: runs });
+    const history = /^\/actions\/runs\/(10|20)\/jobs\?filter=all/.exec(path);
+    if (history) return send({ jobs: jobs[history[1]] });
+    if (path.startsWith("/actions/concurrency_groups/")) {
+      reads.push("lane");
+      return send({ total_count: 0 });
+    }
+    if (path.startsWith("/actions/workflows/ci.yml/")) {
+      reads.push("linux");
+      if (cli === "unreadable") return res.writeHead(403).end();
+      return send({ workflow_runs: [{ ...ci, head_sha: sha }] });
+    }
+    if (path.startsWith("/actions/runs/1/attempts/1/jobs")) return send({ jobs: [{
+      name: "cli", id: 2, run_id: 1, run_attempt: 1, head_sha: sha,
+      status: cli === "success" ? "completed" : "in_progress", conclusion: cli === "success" ? cli : null,
+    }] });
+    res.writeHead(404).end();
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const output = join(cwd, "output");
+  const plan = async current => {
+    reads.length = 0;
+    const env = { PATH: process.env.PATH, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`,
+      GITHUB_REPOSITORY: REPO, GITHUB_TOKEN: "test", PR: "7", SHA: sha, RUN_SHA: sha, EVENT: current.event,
+      RUN_ID: String(current.id), RUN_ATTEMPT: String(current.run_attempt), GITHUB_OUTPUT: output };
+    await promisify(execFile)(process.execPath, [fileURLToPath(new URL("../mac-compile/pr.mjs", import.meta.url))], { cwd, env });
+    return readFileSync(output, "utf8");
+  };
+  await assert.rejects(plan(manual), error => error.code === 1 && /Linux cli .*in_progress/.test(error.stdout));
+  assert.deepEqual(reads, ["linux"]);
+  jobs[10] = [{ name: "plan", status: "completed", conclusion: "failure", run_id: 10, run_attempt: 1, head_sha: sha }];
+  pull.draft = false;
+  runs.unshift(ready);
+  assert.match(await plan(ready), /^mac=true$/m);
+  jobs[20] = [build("success", { base, head_sha: sha, run_id: 20, completed_at: time("40") })];
+  manual.run_attempt = 2;
+  cli = "unreadable";
+  const retry = await plan(manual);
+  assert.match(retry, /^mac=false$/m);
+  assert.match(retry, /^lane=$/m);
+  assert.deepEqual(reads, []);
+  manual.status = "completed";
+  manual.conclusion = "success";
+  const macBuild = await R.newestMacBuild(runs, r => jobs[r.id]);
+  assert.equal(macBuild.run.id, 20);
+  const result = evaluate({ head: sha, runs: [{ ...ci, head_sha: sha }, ...runs], macBuild, macBase: base.slice(5), statuses: [status(20)] });
+  assert.equal(result.state, R.SUCCESS, result.why);
+  jobs[10] = [{ ...jobs[10][0], conclusion: "success" }, build("success", { base, head_sha: sha, run_id: 10 })];
+  assert.match(await plan(manual), /^mac=true$/m, "a dispatch that built requests a rebuild");
+  assert.ok(reads.includes("lane"));
+  jobs[10] = [];
+  pull.draft = true;
+  cli = "success";
+  assert.match(await plan(manual), /^mac=true$/m, "unclear history requests a new build with green cli");
+  assert.ok(reads.includes("linux") && reads.includes("lane"));
+});
+
+test("#4219: a refused retry requires a successful automatic proof for the same head and comparison", async () => {
+  const current = macRun(99, { event: dispatch, run_attempt: 2, status: "in_progress", conclusion: null });
+  const ready = macRun(10, { created_at: time("20") });
+  const plan = { name: "plan", status: "completed", conclusion: "failure", run_id: 99, run_attempt: 1, head_sha: H };
+  const proof = build("success", { run_id: 10, head_sha: H });
+  const retry = ({ run = ready, job = proof, history = [plan], complete = true, live = unchanged, captures = false } = {}) =>
+    reused({
+      get: async () => ({ workflow_runs: [run, current] }),
+      pages: async () => ({ items: history, complete }),
+      all: async () => [job],
+      graphql: bodyHistory(live),
+    }, REPO, 7, H, "99", captures, dispatch, "2", mainBase);
+  assert.equal(await retry(), 10);
+  for (const options of [
+    { complete: false }, { history: [] }, { history: [{ ...plan, conclusion: "cancelled" }] },
+    { history: [plan, { ...proof, run_id: 99 }] }, { run: { ...ready, event: dispatch } },
+    { run: { ...ready, conclusion: "failure" } }, { job: { ...proof, conclusion: "failure" } },
+    { job: { ...proof, head_sha: OLD } }, { job: build("success", { run_id: 10, head_sha: H, base: `parent:${OLD}` }) },
+    { live: { ...unchanged, lastEditedAt: time("30") } }, { captures: true },
+  ]) assert.equal(await retry(options), null);
+});
 
 test("#4220: a body edit after creation, even before the Mac reads it, requires a new dispatch", async () => {
   const request = { captures: true, job: build("success", { steps: [tried] }) };

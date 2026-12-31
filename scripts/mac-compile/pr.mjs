@@ -10,14 +10,14 @@
 //       lane (the Mac lane the job waits in, #3163; empty without a Mac job and for priority:P0)
 //
 // Whether a head needs the Mac is needsMac (merge-gates/rules.mjs), the merge gate's own answer. A draft gets the job by itself
-// only with the label "pictures" and a native change or a declared capture; a dispatch on the branch gets it for any such head.
+// only with the label "pictures" and a native change or a declared capture; a draft dispatch needs Linux cli or a diagnostic reason.
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { declares, missingDeclaration, readCaptures, visualChange } from "../design-captures-plan.mjs";
 import { git as runGit, isAncestor, parents } from "../merge-gates/git.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { readStackMembership } from "../merge-gates/native-stacks.mjs";
-import { DECK_LIGHT_TESTS, MAC_PR_WORKFLOW, deckLightChanged, deckLightProof, macAffected, macBuildJob, macBuildMatchesBase, macComparison, macPrRunsOf, needsMac } from "../merge-gates/rules.mjs";
+import { ANCHOR_WORKFLOW, DECK_LIGHT_TESTS, MAC_PR_WORKFLOW, deckLightChanged, deckLightProof, macAffected, macBuildJob, macBuildMatchesBase, macComparison, macPrRunsOf, needsMac, prRunScope } from "../merge-gates/rules.mjs";
 import { forHosted, HOSTED_NEVER_RUN, LIMITED_PACKAGE, NEVER_RUN, plan, ROOT, testCases, toTsv, withTestTargets } from "./plan.mjs";
 
 // desktop/native and ModelPlanAppIntegration build into one scratch (the app depends on the root package), so the root
@@ -59,10 +59,10 @@ export function decide({ pr, paths, registry, event }) {
 // A pull request labelled priority:P0 takes a free Mac directly instead of waiting in its lane.
 export const takesNoLane = (pr) => (pr.labels ?? []).some((l) => l.name === "priority:P0");
 
-// #3163: the lane of each last digit of a pull request number (docs/mac-ci.md), and the four lanes themselves. The digit
-// decides only when GitHub cannot say which lane is free.
+// #3163: the lane of each last digit of a pull request number (docs/mac-ci.md), and all lanes. The digit decides only when
+// GitHub cannot say which lane is free. #4227: sixteen more lanes for the Enterprise limits; only the plan gives them out.
 const DIGIT_LANES = ["0-3", "0-3", "2-3", "2-3", "4-6", "4-6", "4-6", "7-9", "7-9", "7-9"].map((range) => `mac-pr-lane-${range}`);
-export const MAC_PR_LANES = Object.freeze([...new Set(DIGIT_LANES)]);
+export const MAC_PR_LANES = Object.freeze([...new Set(DIGIT_LANES), ...Array.from({ length: 16 }, (_, i) => `mac-pr-lane-extra-${i + 1}`)]);
 export const LANE_READ_MS = 5000;
 
 // How many runs and jobs hold or wait for a lane. GitHub answers 404 for a group that nothing holds or waits for.
@@ -92,10 +92,10 @@ export async function pickLane({ number, runNumber, api = "https://api.github.co
 }
 
 // The earlier build this start takes over, or null to build. A re-run of a run that built builds again.
-// A re-run of a run that never built (refused, or before its Mac job) takes over a green build like a first start.
+// A refused dispatch can take over a green automatic build on retry.
 export async function reused(gh, repo, number, sha, runId, captures, event, attempt, base, paths = []) {
-  if (event === "workflow_dispatch" && attempt === "1")
-    return dispatchReuse(gh, repo, number, sha, runId, captures, base, paths);
+  if (event === "workflow_dispatch")
+    return dispatchReuse(gh, repo, number, sha, runId, captures, base, paths, Number(attempt));
   if (event !== "pull_request") return null;
   const rerun = attempt !== "1";
   if (rerun && macBuildJob(await gh.all(`/actions/runs/${runId}/jobs?filter=all`, "jobs"))) return null;
@@ -103,6 +103,47 @@ export async function reused(gh, repo, number, sha, runId, captures, event, atte
 }
 
 const git = (...args) => runGit(".", args);
+
+// A retry can start while we read the jobs. Confirm the newest run and attempt once more before admitting a build.
+async function requireLinux(gh, repo, pr) {
+  const sha = pr.head.sha;
+  const path = `/actions/workflows/ci.yml/runs?event=pull_request&head_sha=${sha}`;
+  const belongs = prRunScope(pr);
+  const latest = async () => {
+    const { items, complete } = await gh.pages(path, "workflow_runs", 100);
+    const runs = items.filter(r => r.event === "pull_request" && r.path === ANCHOR_WORKFLOW && belongs(r));
+    if (!complete || runs.some(r => !Number.isSafeInteger(r.id) || !Number.isSafeInteger(r.run_attempt) || r.run_attempt < 1))
+      throw new Error("incomplete CI history");
+    return runs.sort((a, b) => b.id - a.id || b.run_attempt - a.run_attempt)[0];
+  };
+  const actions = `https://github.com/${repo}/actions`;
+  let link = `${actions}/workflows/ci.yml?query=event%3Apull_request+head%3A${sha}`;
+  let state = "unreadable";
+  try {
+    const run = await latest();
+    if (!run) state = "missing";
+    else {
+      link = `${actions}/runs/${run.id}/attempts/${run.run_attempt}`;
+      const jobs = await gh.runJobs(run, 500, { confirmAttempt: true });
+      const cli = jobs.filter(j => j.name === "cli");
+      const [job] = cli;
+      if (!job) state = "missing";
+      else if (cli.length === 1 && job.run_id === run.id && job.run_attempt === run.run_attempt &&
+          job.head_sha === sha && Number.isSafeInteger(job.id)) {
+        link = `${actions}/runs/${run.id}/job/${job.id}`;
+        state = (job.status === "completed" ? job.conclusion : job.status) || "unreadable";
+        if (job.status === "completed" && job.conclusion === "success") {
+          const current = await latest();
+          if (current?.id === run.id && current.run_attempt === run.run_attempt) return;
+          state = "superseded";
+        }
+      }
+    }
+  } catch {
+    state = "unreadable";
+  }
+  throw new Error(`Linux cli for ${sha}: ${state} (${link}). Check CI, fix or retry if needed, then re-run plan after cli passes. For early diagnosis dispatch with diagnostic_reason.`);
+}
 
 // A base change fires no event here, so the refusal names the way to retry.
 export async function comparisonBase(pr, { gh, repo, number, sha }) {
@@ -126,15 +167,33 @@ export async function comparisonBase(pr, { gh, repo, number, sha }) {
   return parent.sha;
 }
 
+// A failed plan stops the Mac call. Require positive evidence for every earlier attempt, including the first.
+async function refusedDispatch(gh, current) {
+  const { items, complete } = await gh.pages(`/actions/runs/${current.id}/jobs?filter=all`, "jobs", 500);
+  if (!complete || items.some(j => j.run_id !== current.id || j.head_sha !== current.head_sha ||
+      !Number.isSafeInteger(j.run_attempt) || j.run_attempt < 1 || j.run_attempt > current.run_attempt)) return false;
+  for (let n = 1; n < current.run_attempt; n++) {
+    const jobs = items.filter(j => j.run_attempt === n);
+    const plans = jobs.filter(j => j.name === "plan");
+    if (plans.length !== 1 || plans[0].conclusion !== "failure") return false;
+    if (jobs.some(j => j.status !== "completed" || !j.conclusion)) return false;
+    if (jobs.some(j => j.conclusion !== "skipped" && (j.name.startsWith("mac / ") || j.name === "build"))) return false;
+  }
+  return true;
+}
+
 // Only the newest build can qualify. Ties at Actions' second precision are ambiguous.
-async function dispatchReuse(gh, repo, number, sha, runId, captures, base, paths) {
+async function dispatchReuse(gh, repo, number, sha, runId, captures, base, paths, attempt) {
   const file = MAC_PR_WORKFLOW.split("/").pop();
   let run, job, jobs;
   try {
     const { workflow_runs } = await gh.get(`/actions/workflows/${file}/runs?head_sha=${sha}&per_page=100`);
     const runs = macPrRunsOf(workflow_runs, { number, head: sha, repo });
     const current = runs.find(r => r.id === Number(runId));
-    if (current?.event !== "workflow_dispatch" || current.run_attempt !== 1) return null;
+    if (current?.event !== "workflow_dispatch" || current.run_attempt !== attempt ||
+        !Number.isSafeInteger(attempt) || attempt < 1) return null;
+    const retry = attempt > 1;
+    if (retry && !(await refusedDispatch(gh, current))) return null;
     for (const candidate of runs) {
       if (candidate === current) continue;
       jobs = await gh.all(`/actions/runs/${candidate.id}/jobs?filter=all`, "jobs");
@@ -143,11 +202,17 @@ async function dispatchReuse(gh, repo, number, sha, runId, captures, base, paths
       if (job) { run = candidate; break; }
     }
     if (run?.status !== "completed" || run.run_attempt !== 1 || !macBuildMatchesBase(job, base)) return null;
+    if (retry && (run.event !== "pull_request" || job.conclusion !== "success" ||
+        job.run_id !== run.id || job.head_sha !== sha)) return null;
     if (job.conclusion === "success" && run.conclusion !== "success") return null;
     if (!jobs.every(j => j.status === "completed" && j.run_attempt === 1)) return null;
-    const created = Date.parse(run.created_at), asked = Date.parse(current.created_at);
-    const ended = Math.max(...jobs.map(j => Date.parse(j.completed_at)));
-    if (!(created < asked && asked < ended)) return null;
+    const created = Date.parse(run.created_at);
+    // A refused dispatch can be retried after the ready event has finished its build.
+    if (!retry) {
+      const asked = Date.parse(current.created_at);
+      const ended = Math.max(...jobs.map(j => Date.parse(j.completed_at)));
+      if (!(created < asked && asked < ended)) return null;
+    }
     const [owner, name] = repo.split("/");
     const { repository } = await gh.graphql(`query ($owner: String!, $name: String!, $number: Int!) {
       repository(owner: $owner, name: $name) { pullRequest(number: $number) { headRefOid lastEditedAt } }
@@ -283,6 +348,11 @@ async function main() {
     if (done) { mac = false; captures = false; why = `run ${done} already did this job for this head and base`; }
   }
   let tsv = "";
+  let diagnostic;
+  if (mac && EVENT === "workflow_dispatch" && pr.draft) {
+    diagnostic = process.env.DIAGNOSTIC_REASON?.trim();
+    if (!diagnostic) await requireLinux(gh, repo, pr);
+  }
   if (mac) {
     const files = list("ls-tree", "-r", "-z", "--name-only", SHA, "--", ...TREES);
     // D709: only exclusions already on main can take effect.
@@ -300,6 +370,7 @@ async function main() {
   if (lane) lines.push(`Lane: ${lane} (${laneWhy}).`);
   if (tsv) lines.push("```", ...tsv.split("\n").map((row) => row.split("\t").filter((_, i) => i !== 1 && i < 3).join("  ")), "```");
   console.log(lines.join("\n"));
+  if (diagnostic) lines.push("Diagnostic reason", `<pre>${diagnostic.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")}</pre>`);
   if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
 }
 

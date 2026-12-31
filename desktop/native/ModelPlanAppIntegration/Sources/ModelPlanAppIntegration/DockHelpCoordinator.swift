@@ -47,6 +47,7 @@ struct DockStatusHelpDismissal {
     private var dismissingMap = false
     private var explanationTask: Task<Void, Never>?
     private var explanationInteraction: DockHelpInteraction?
+    var helpPanelForChecks: HelpOverlayPanel? { presenter?.panelForChecks }
     var shownExplanationForChecks: HelpExplanation? { presenter?.shownExplanationForChecks }
     var shownExplanationFrameForChecks: CGRect? { presenter?.shownExplanationFrameForChecks }
     /// G3-62: the pointer stays on the ignition key after the click that opens the cockpit, and its tip drew over the
@@ -252,7 +253,7 @@ struct DockStatusHelpDismissal {
         var anchors = surface.mapAnchors.map { DockRequestedHelpAnchor(id: $0.id, region: $0.region, rect: local($0.rect), visible: $0.visible, caption: $0.caption) }
         if let status = statusAnchor(), viewport.contains(status.frame) {
             mapStatusFrame = status.frame
-            let caption = application.latest?.effective.language == .chinese ? "右键点菜单栏图标，选「找到额度条」。" : "Right-click the menu bar icon and choose Find Quota Bar."
+            let caption = application.latest?.effective.language == .chinese ? "右键点菜单栏图标，可显示或隐藏额度条。" : "Right-click the menu bar icon to show or hide the Quota Bar."
             anchors.append(.init(id: "status.menu", region: .sliver, rect: local(status.frame), visible: true, caption: caption))
         } else { mapStatusFrame = nil }
         let blockers = (dock?.dockHelpMapBlockingRects(surface) ?? []).map(local)

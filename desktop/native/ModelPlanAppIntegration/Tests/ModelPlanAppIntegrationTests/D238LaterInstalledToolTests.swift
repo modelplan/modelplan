@@ -122,21 +122,16 @@ private actor D238EntryClient: EngineClient {
         let next = try snapshot(2, rows: [Self.geminiAutoRead, Self.kiroOffered])
         await app.composition.store.consume(.rowsChanged(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch, consentGeneration: 1, data: next), delivery: context), invalidRowCount: 0))
         let after = try titles()
-        XCTAssertEqual(after.filter { $0 == "Kiro: Detected · Enable…" }.count, 1, "the opt-in tool gets one line: \(after)")
+        XCTAssertFalse(after.contains { $0.contains("Detected") })
         XCTAssertFalse(after.contains { $0.hasPrefix("Gemini CLI") }, "a local-log tool is read without an offer (D240): \(after)")
-        XCTAssertEqual(after.filter { $0 != "Kiro: Detected · Enable…" }, before, "nothing else in the menu changes")
+        XCTAssertEqual(after, before)
         XCTAssertTrue(app.composition.provider.dockContent.dockRows.isEmpty, "no Quota Gauges ring for an unread tool (G3-38)")
 
-        let menu = try XCTUnwrap(app.liveStatusMenu)
-        let index = try XCTUnwrap(menu.items.firstIndex { $0.title == "Kiro: Detected · Enable…" })
-        let shown = expectation(description: "The line opens Settings › Subscriptions")
-        surface.onShow = { shown.fulfill() }
-        menu.performActionForItem(at: index)
-        await fulfillment(of: [shown], timeout: 2)
+        await app.presentSettings(paneID: "subscriptions")
         XCTAssertEqual(surface.panes.last ?? nil, "subscriptions")
 
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.chinese))
-        XCTAssertEqual(try titles().filter { $0.contains("已检测到") }, ["Kiro：已检测到 · 启用…"])
+        XCTAssertFalse(try titles().contains { $0.contains("已检测到") })
         await app.composition.stop()
     }
 }

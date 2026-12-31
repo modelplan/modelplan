@@ -2,7 +2,7 @@
 import type { WireCockpitData } from '../../generated/wire.js';
 import type { Appearance } from '../bridge.js';
 import type { DetectedTool } from '../first-run-detection.js';
-import type { CockpitRange } from '../range.js';
+import { COCKPIT_RANGES, type CockpitRange } from '../range.js';
 import { hasConnected, hiddenState } from '../members.js';
 import { cautionItems } from '../caution.js';
 import { tapeInputs } from './events.js';
@@ -40,6 +40,15 @@ export function displayPages(data?: WireCockpitData) {
     summary: data?.projection?.rowsSummary && { state: data.projection.rowsSummary.state, text: summaryText(data) },
     localHistory: data?.history?.coverage === 'local-history',
     connected: () => !!data && hasConnected(data),
+    /** P2-44: a history-only tool can have consent without a quota reader. Whether local history alone can fill Usage
+     *  and Where: any range holds an unassigned record or a count. Each page decides what it shows for its own range. */
+    historyOnly(rows: readonly QuotaRow[]) {
+      if (data?.history?.coverage !== 'local-history' || hasConnected(data, 'quota')) return false;
+      const { usage } = data.history;
+      return [usage?.today, usage?.recent7d, usage?.recent30d]
+        .some(window => window?.bindings?.some(binding => binding.subscriptionRef === null)) ||
+        COCKPIT_RANGES.some(range => localCountWindows(data, rows, undefined, range).length);
+    },
     hidden: (detected: Detection) => data && hiddenState(data, detected),
     models: (options: ModelOptions) => projectModels(data, options),
     homeUsage: (rows: readonly QuotaRow[], range: CockpitRange, now: number, locale: Appearance['locale'],
