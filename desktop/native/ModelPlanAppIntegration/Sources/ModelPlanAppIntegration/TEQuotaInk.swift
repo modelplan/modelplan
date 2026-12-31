@@ -211,10 +211,8 @@ import ModelPlanWire
             let limit = (side * CGFloat(TEDesignParams.ProviderOptics.maximumWidth)).rounded(.down)
             scale = min(scale, limit / image.size.width)
         }
-        // A pointed silhouette can lose its tips entirely to pixel averaging. Use
-        // the small raster's effective span to recover that space, within the slot.
-        let span = max(image.size.width, image.size.height)
-        if span == referenceSide || span <= referenceSide * CGFloat(TEDesignParams.ProviderOptics.minimumSpan) {
+        // Pixel averaging can lose a thin edge even at an intermediate optical size.
+        if image.size.width <= referenceSide {
             scale = fittedScale(image, side: side, nominal: scale)
         }
         let width = image.size.width * scale, height = image.size.height * scale
@@ -244,6 +242,15 @@ import ModelPlanWire
         }
         let minimum = side * CGFloat(TEDesignParams.ProviderOptics.minimumSpan)
         let visible = span(nominal)
+        // At the minimum size, rounding both edges out can add nearly two pixels
+        // of solid ink. Fit the nearest centred whole-pixel span instead, provided
+        // its visible edges still reach the minimum to within one backing pixel.
+        let longest = max(image.size.width, image.size.height)
+        let intended = longest * nominal
+        if intended <= minimum, visible > intended + 1 {
+            let snapped = (intended / 2).rounded() * 2 / longest
+            if span(snapped) >= minimum - 1 { return snapped }
+        }
         guard visible > 0, visible < minimum else { return nominal }
         // The raster grows in whole pixels. Find the smallest enlargement that
         // brings the drawing back into range without overshooting the slot.
