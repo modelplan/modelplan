@@ -64,9 +64,9 @@ final class CommunityReaderFactsBindingTests: XCTestCase {
         for provider in GeneratedProviders.catalogue.providers {
             for english in [true, false] {
                 let generic = english ? "Reader" : "读取器"
-                XCTAssertEqual(CommunityReaderFactsBinding.toolName(provider.id, english: english), names[provider.id] ?? generic)
+                XCTAssertEqual(CommunityReaderStatusPresentation.toolName(provider.id, english: english), names[provider.id] ?? generic)
                 for alias in provider.aliases {
-                    XCTAssertEqual(CommunityReaderFactsBinding.toolName(alias, english: english), generic)
+                    XCTAssertEqual(CommunityReaderStatusPresentation.toolName(alias, english: english), generic)
                 }
             }
         }
