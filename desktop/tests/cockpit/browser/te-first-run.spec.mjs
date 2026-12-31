@@ -256,6 +256,21 @@ const reads = {
 };
 
 for (const [locale, line] of Object.entries(reads)) {
+  test(`#3391 a first-run source label stays on the list and the consent names the file (${locale})`, async ({ page }) => {
+    const location = locale === 'en' ? 'Saved sign-in on this Mac' : '这台 Mac 上保存的登录信息';
+    const term = locale === 'en' ? 'Location' : '位置';
+    await open(page, base(locale, 'night'));
+    for (const [id, name, , file] of saved.slice(0, 3)) {
+      const row = tool(id, name, { location, activeRoute: 'local', quotaConsent: 'ask', attached: false, status: 'waiting', actions: ['allow'] });
+      await push(page, base(locale, 'night', { subscriptionTools: [row] }));
+      await expect(page.locator(`[data-first-row=${id}] small`).last()).toHaveText(location);
+      await page.locator(`[data-first-row=${id}] button`).click();
+      await expect(page.locator('.te-first-detail p').first()).toHaveText(line(file));
+      await expect(page.locator('.te-first-detail p').nth(1)).toHaveText(term + file);
+      await page.locator('[data-first-action=back]').click();
+    }
+  });
+
   test(`P2-44 a consent names the sign-in token and its file for every tool whose sign-in is read (${locale})`, async ({ page }) => {
     await open(page, base(locale, 'night'));
     for (const [id, name, location, file, chinese] of saved) {
