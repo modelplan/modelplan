@@ -123,6 +123,8 @@ import ModelPlanWire
     private var mountedKeyEntries: Set<ReaderKeyProvider> = []
     /// Tools whose key was removed here and whose row has not yet moved into the collapsed list.
     private var removedKeyTools: Set<String> = []
+    /// Removed rows with a failed add whose list and details were already opened.
+    private var openedRefusals: Set<String> = []
     /// What the app can do for a row: visibility, order and the two fixes that need the engine.
     public var rowActions = SubscriptionRowActions()
     /// G8: the seams of the Settings `.restartTool` fix (the installed app and the quit/open operations). Production keeps the
@@ -944,6 +946,11 @@ import ModelPlanWire
                 notInstalledExpanded = true
             }
         }
+        // A refused re-add leaves the row in the closed list under Add: open that list and the row once, so the answer
+        // and the way to try again show. A later press closes them as usual.
+        let refused = Set(management.filter { $0.value.removed && $0.value.notice != nil }.keys)
+        for id in refused.subtracting(openedRefusals) { availableExpanded = true; expandedDetails.insert(id) }
+        openedRefusals = refused
         mountedKeyEntries = []
         // Saving the key can replace the detected tool's ID with an account ID.
         // Carry the open editor to its new row, once, so disclosure can still close it.
