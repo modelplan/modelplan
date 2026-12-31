@@ -475,8 +475,11 @@ class Rehearsal:
         if not self.find("title^:Check for updates", 20):
             self.shot("no-check-button")
             raise Stop(self.case + ": About has no Check for updates")
+        pressed = time.time()
         self.press("Check for updates")
-        return self.answer(60)
+        found = self.answer(100)  # a host that does not answer is given up after the system's 60 seconds
+        self.waited = round(time.time() - pressed)
+        return found
 
     def answer(self, seconds, but=()):
         found = self.until(lambda: (lambda state: state if state[0] and state[0] not in but else None)(update_window(self.tree())), seconds)
@@ -657,7 +660,7 @@ class Rehearsal:
                 state, words = self.check_for_updates()
             finally:
                 self.feed.start()
-            self.row("the failed check is said", state == "error", " / ".join(words[-3:]))
+            self.row("the failed check is said", state == "error", "after %d s: %s" % (self.waited, " / ".join(words[-3:])))
             self.usable(old_facts["build"])
             state, _ = self.check_for_updates()
             self.row("a later check works", state == "offer", state)
