@@ -32,7 +32,7 @@ import ModelPlanWire
     private static let covered: Set<String> = [
         "tile-current-s-m", "tile-current-l", "tile-counted-used", "tile-run-out", "tile-used-up", "tile-used-up-unknown", "tile-old",
         "tile-failed-must-act-no-reading", "tile-failed-must-act-kept-reading", "tile-failed-nothing-to-show",
-        "tile-no-consent", "tile-overage", "tile-prepaid", "tile-monthly-only", "widget-one", "widget-many",
+        "tile-no-consent", "tile-overage", "tile-prepaid", "tile-prepaid-old", "tile-monthly-only", "widget-one", "widget-many",
         "widget-overflow", "widget-twins", "widget-none", "widget-reading", "card-current", "card-all-windows",
         "widget-all-hidden", "card-reserve", "card-run-out", "card-used-up", "card-used-up-unknown", "card-old",
         "card-failed-no-action-kept", "card-failed-must-act-kept", "card-failed-must-act-no-reading", "card-overage",
@@ -83,6 +83,22 @@ import ModelPlanWire
                                layout: TEWidgetLayout(side: side, count: surface.rows.count), dark: true, locale: chinese ? "zh-Hans" : "en",
                                topMark: nil, now: now, deckOpen: false, font: StaticDockPreviewHost.teWidgetFont)
         return try painted(view)
+    }
+
+    func testKeptWalletTile() throws {
+        let id = "tile-prepaid-old"
+        XCTAssertEqual(try WidgetTableRow.scene(id), "wallet_kept")
+        let wallet = try editedTEWidget(scene("tile-prepaid")) { rows in
+            let current = try XCTUnwrap(rows.first { $0["tile"] as? String == "amount" })
+            rows = [current.merging(["tile": "kept", "emphasis": "none", "value": ["en": "¥12.50", "zh": "¥12.50"],
+                                     "label": ["en": "old", "zh": "旧"], "detail": ["en": "", "zh": ""]]) { _, new in new }]
+        }
+        for language in languages {
+            let lines = try painted(wallet, language)
+            XCTAssertTrue(lines.contains(plain("¥12.50")))
+            XCTAssertTrue(lines.contains(language == .english ? "old" : "旧"))
+            check(id, language, try allLines(lines, id, language))
+        }
     }
 
     func testTheTilesOfTheEnginesScenes() throws {

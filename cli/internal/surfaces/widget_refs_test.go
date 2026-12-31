@@ -110,6 +110,9 @@ func TestAccountResetCardWording(t *testing.T) {
 func widgetScenes(t *testing.T) map[string]scene {
 	t.Helper()
 	scenes := goldenScenes(t)
+	kept := project(sub{tool: "deepseek", balance: ptr(12.5), age: read0920, failed: string(rows.CodeHTTP401)})
+	kept.Rows[0].Accounts[0].Credits.Currency = "CNY"
+	scenes["wallet_kept"] = scene{Name: "wallet_kept", Projection: kept, Surfaces: at(kept, now)}
 	p := project(sub{tool: "codex", plan: "pro", windows: []rows.WindowInput{week(80, 100*hour)}})
 	event := announcedReset("codex", hour)
 	event.Schedule = &rows.ResetSchedule{Precision: "window", From: now.Add(-hour), Through: now.Add(hour)}
@@ -285,6 +288,11 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 		})},
 		"tile-prepaid": {tile("the wallet amount and word alone", func(r wire.SurfaceRow) bool {
 			return r.Tile == wire.SurfaceTileAmount && r.Value == same("$18.46") && r.Detail == text("余额", "Balance") && r.Bar == nil && r.Reset == nil
+		})},
+		"tile-prepaid-old": {card("a kept wallet with the cause and last good reading", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
+			return r.Tile == wire.SurfaceTileKept && r.Value == same("¥12.50") && r.Label == text("旧", "old") &&
+				r.Emphasis == wire.SurfaceEmphasisNone && r.NeedsUser && r.Mark == wire.SurfaceMarkQuestion &&
+				r.Bar == nil && r.Reset == nil && r.RunningUntil == nil && c.Cause != (rows.Text{}) && c.LastOK != (rows.Text{})
 		})},
 		"tile-monthly-only": {tile("a monthly quota", func(r wire.SurfaceRow) bool { return fresh(r) && r.Label == text("月", "mo") && r.Reset != nil })},
 		"tile-peak": {tile("a peak over a partially lit bar", func(r wire.SurfaceRow) bool {
