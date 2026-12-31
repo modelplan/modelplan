@@ -199,8 +199,8 @@ test("#1952: both shared Mac jobs report the first failed check and run all late
       assert.deepEqual(reconcileTrain([], [{ run: r, jobs: records }]).map((row) => row.step), [member.step]);
     }
   }
-  assert.deepEqual(plan[SHARED_MAC_EVIDENCE].needs, ["plan", "hosted-u10-candidate"]);
-  assert.equal(plan[SHARED_MAC_EVIDENCE].if, "${{ !cancelled() && needs.plan.result == 'success' }}");
+  assert.deepEqual(plan[SHARED_MAC_EVIDENCE].needs, ["plan", "release-inputs", "hosted-u10-candidate"]);
+  assert.equal(plan[SHARED_MAC_EVIDENCE].if, "${{ !cancelled() && needs.plan.result == 'success' && needs.release-inputs.result == 'success' }}");
   for (const [key, limit] of [["neutral-build", 25], ["u10-candidate", 35], ["u14-macos-skeleton", 45]]) {
     const step = plan[SHARED_MAC_EVIDENCE].steps.find((s) => s.name === key);
     assert.equal(step["timeout-minutes"], limit);
@@ -210,8 +210,14 @@ test("#1952: both shared Mac jobs report the first failed check and run all late
 test("#4449: a failed release input check stops every train leg", () => {
   const { doc, error } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8"));
   assert.ok(doc, error);
-  const plan = doc.jobs.plan;
-  const check = plan.steps.find(s => s.name === "Check release inputs before starting train legs");
+  const gate = doc.jobs["release-inputs"];
+  assert.equal(gate.needs, "plan");
+  assert.equal(gate.if, undefined);
+  assert.equal(gate["continue-on-error"], undefined);
+  assert.equal(gate["runs-on"], "ubuntu-latest");
+  assert.deepEqual(gate.steps[0].with, { ref: "${{ github.sha }}", "persist-credentials": false });
+  assert.equal(gate.steps[1].with["go-version"], "1.24.13");
+  const check = gate.steps.find(s => s.name === "Check release inputs before starting train legs");
   assert.equal(check.if, undefined);
   assert.equal(check["continue-on-error"], undefined);
   assert.match(check.run, /source_cli.py --app --subject . --sha "\$GITHUB_SHA"/);
@@ -221,14 +227,23 @@ test("#4449: a failed release input check stops every train leg", () => {
   assert.equal(result.status, 17, result.stderr);
   assert.equal(result.stdout.trim(), "desktop/native/tools/distribution/source_cli.py");
   for (const [name, job] of Object.entries(doc.jobs)) {
-    if (name === "plan" || name === "start-train-ok") continue;
+    if (name === "plan" || name === "release-inputs" || name === "start-train-ok") continue;
     if (name === "fallback") {
       assert.equal(job.needs, "select-fallback");
       assert.match(job.if, /needs\.select-fallback\.result == 'success'/);
       continue;
     }
     assert.ok([job.needs].flat().includes("plan"), name);
-    if (job.if) assert.match(job.if, /needs\.plan\.result == 'success'/, name);
+    assert.ok([job.needs].flat().includes("release-inputs"), name);
+    if (job.if) {
+      assert.match(job.if, /needs\.plan\.result == 'success'/, name);
+      assert.match(job.if, /needs\.release-inputs\.result == 'success'/, name);
+      const expression = job.if.slice(3, -2).replace(/needs\.([a-z0-9-]+)/g, 'needs["$1"]');
+      const enabled = new Function("needs", "github", "vars", "inputs", "cancelled", "always", "return " + expression);
+      const needs = Object.fromEntries(job.needs.map(id => [id, { result: "success" }]));
+      needs["release-inputs"].result = "failure";
+      assert.equal(enabled(needs, { ref_protected: true }, { MAC_POOL_INVENTORY: "on" }, { owner_gui: true }, () => false, () => true), false, name);
+    }
   }
 });
 
@@ -696,7 +711,7 @@ test("policy legs are exactly train.yml's trusted-mac calls, by the job names Gi
     POLICY.legs.find((l) => l.key === "native").hostedFallback.job);
   for (const [, job] of calls) assert.match(job.uses, /^modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@[0-9a-f]{40}$/);
   assert.equal(new Set(calls.map(([, job]) => job.uses)).size, 1, "one pin");
-  const hostedCalls = [...text.matchAll(/\n  (hosted-[a-z0-9-]+):\n    name: \1\n    needs: plan\n(?:    if: [^\n]+\n)?    permissions:\n(?:      [a-z-]+: (?:read|write)\n)+    uses: \.\/(\.github\/workflows\/[a-z0-9-]+\.yml)\n/g)];
+  const hostedCalls = [...text.matchAll(/\n  (hosted-[a-z0-9-]+):\n    name: \1\n    needs: \[plan, release-inputs\]\n(?:    if: [^\n]+\n)?    permissions:\n(?:      [a-z-]+: (?:read|write)\n)+    uses: \.\/(\.github\/workflows\/[a-z0-9-]+\.yml)\n/g)];
   const expectedCalls = new Set(HOSTED_MAC_LEGS.filter((l) => l.trainLinux || !SHARED_MAC_LEGS[stem(l.workflow) + ":" + l.key]).map((l) => l.workflow));
   assert.deepEqual(hostedCalls.map((m) => m[2]).sort(), [...expectedCalls].sort(), "train.yml calls each workflow with a separate hosted leg or remaining Linux checks");
   for (const m of hostedCalls) assert.equal(m[1], "hosted-" + m[2].split("/").pop().replace(/\.yml$/, ""));

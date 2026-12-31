@@ -55,6 +55,17 @@ jobs:
           [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::$GITHUB_REF is not refs/heads/main"; exit 1; }
           [ -z "$EXPECTED_SHA" ] || [ "$GITHUB_SHA" = "$EXPECTED_SHA" ] || { echo "::error::main moved before dispatch"; exit 1; }
           echo "main train: commit $GITHUB_SHA, run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT ($EVENT); legs and runners are judged by train-ok.yml" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Ordinary train skips hosted performance
+        if: ${{ !inputs.owner_gui }}
+        run: echo "The daily desktop report runs on green. The measurement at this commit is still owed before a public release."
+
+  # Every dispatch checks the accepted commit. Jobs with explicit status functions
+  # must check this result themselves, even when they can recover a missed runner.
+  release-inputs:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ github.sha }}
@@ -71,17 +82,14 @@ jobs:
           python3 desktop/native/tools/generate-consent-cli-identity.py --check
           python3 desktop/native/tools/write-consent-bundle-identity.py --self-test
           python3 -m unittest discover -s desktop/native/tools/distribution -p 'test_*.py' -v
-      - name: Ordinary train skips hosted performance
-        if: ${{ !inputs.owner_gui }}
-        run: echo "The daily desktop report runs on green. The measurement at this commit is still owed before a public release."
 
   # Hosted: the native XCTests, Settings, Dock, AppKit, window/input and primitive checks, and every app-integration GUI class
   # except the ownerGui ones. The leg's last GUI step proves that all of them ran and passed; train-ok counts the hosted leg as
   # passed only with that step (#3053), and policy.json lists what stays owed before a public release.
   native:
     name: train-native
-    needs: [plan, hosted-u11-native]
-    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    needs: [plan, release-inputs, hosted-u11-native]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.release-inputs.result == 'success' }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@166ab3a817fcfd373c8c3564893a8f7fdfac1d98
     with:
       task: native-hosted-gui
@@ -89,7 +97,7 @@ jobs:
       gui_classes: full
 
   nongui-pool:
-    needs: plan
+    needs: [plan, release-inputs]
     permissions:
       contents: read
       actions: read
@@ -100,8 +108,8 @@ jobs:
 
   native-headless:
     name: train-native-headless
-    needs: [plan, nongui-pool]
-    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    needs: [plan, release-inputs, nongui-pool]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.release-inputs.result == 'success' }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@166ab3a817fcfd373c8c3564893a8f7fdfac1d98
     with:
       task: native-headless
@@ -111,8 +119,8 @@ jobs:
 
   perf:
     name: train-perf
-    needs: plan
-    if: ${{ !cancelled() && needs.plan.result == 'success' && inputs.owner_gui }}
+    needs: [plan, release-inputs]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.release-inputs.result == 'success' && inputs.owner_gui }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@166ab3a817fcfd373c8c3564893a8f7fdfac1d98
     with:
       task: perf
@@ -123,7 +131,7 @@ jobs:
   # starts: desktop.yml asks for the same checks and issues permissions below.
   hosted-ci:
     name: hosted-ci
-    needs: plan
+    needs: [plan, release-inputs]
     permissions:
       contents: read
       actions: read
@@ -134,7 +142,7 @@ jobs:
 
   hosted-desktop:
     name: hosted-desktop
-    needs: plan
+    needs: [plan, release-inputs]
     permissions:
       contents: read
       actions: read
@@ -145,7 +153,7 @@ jobs:
 
   hosted-repo-checks:
     name: hosted-repo-checks
-    needs: plan
+    needs: [plan, release-inputs]
     permissions:
       contents: read
       actions: read
@@ -155,7 +163,7 @@ jobs:
 
   hosted-u10-candidate:
     name: hosted-u10-candidate
-    needs: plan
+    needs: [plan, release-inputs]
     permissions:
       contents: read
       actions: read
@@ -165,7 +173,7 @@ jobs:
 
   hosted-u11-native:
     name: hosted-u11-native
-    needs: plan
+    needs: [plan, release-inputs]
     permissions:
       contents: read
       actions: read
@@ -175,7 +183,7 @@ jobs:
 
   hosted-u14-engine-drive:
     name: hosted-u14-engine-drive
-    needs: plan
+    needs: [plan, release-inputs]
     permissions:
       contents: read
       actions: read
@@ -185,7 +193,7 @@ jobs:
 
   hosted-u4-swift-wire:
     name: hosted-u4-swift-wire
-    needs: plan
+    needs: [plan, release-inputs]
     permissions:
       contents: read
       actions: read
@@ -196,7 +204,7 @@ jobs:
   # Explicit status conditions let the remaining named checks run after a
   # failure. A failed composite still makes its job fail.
   hosted-mac-checks-v2:
-    needs: plan
+    needs: [plan, release-inputs]
     runs-on: macos-15
     timeout-minutes: 235
     steps:
@@ -262,8 +270,8 @@ jobs:
         uses: ./.github/actions/train-mac/notices-macos
 
   hosted-mac-evidence-v3:
-    needs: [plan, hosted-u10-candidate]
-    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    needs: [plan, release-inputs, hosted-u10-candidate]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.release-inputs.result == 'success' }}
     runs-on: macos-latest
     timeout-minutes: 140
     permissions:
@@ -308,20 +316,20 @@ jobs:
 
   # The live runner list, read after a hosted miss: a fallback never queues on an owner pool that is not online (#2430).
   fallback-inventory:
-    needs: [plan, hosted-mac-checks-v2, hosted-mac-evidence-v3, hosted-u11-native]
+    needs: [plan, release-inputs, hosted-mac-checks-v2, hosted-mac-evidence-v3, hosted-u11-native]
     if: >-
-      ${{ always() && vars.MAC_POOL_INVENTORY == 'on' && github.ref_protected && needs.plan.result == 'success' &&
+      ${{ always() && vars.MAC_POOL_INVENTORY == 'on' && github.ref_protected && needs.plan.result == 'success' && needs.release-inputs.result == 'success' &&
       (needs.hosted-mac-checks-v2.result != 'success' || needs.hosted-mac-evidence-v3.result != 'success' ||
       needs.hosted-u11-native.result != 'success') }}
     uses: ./.github/workflows/runner-inventory.yml
 
   # vars.MAC_POOL_INVENTORY not 'on': D857 as before #2507, two misses and no inventory.
   select-fallback:
-    needs: [plan, fallback-inventory, hosted-mac-checks-v2, hosted-mac-evidence-v3, hosted-u11-native]
+    needs: [plan, release-inputs, fallback-inventory, hosted-mac-checks-v2, hosted-mac-evidence-v3, hosted-u11-native]
     # Any non-successful hosted dependency warrants checking the evidence. The selector verifies the exact job and annotation.
     # App smoke stays on hosted runners; only eligible named checks have owner fallbacks.
     if: >-
-      ${{ always() && github.ref_protected && needs.plan.result == 'success' &&
+      ${{ always() && github.ref_protected && needs.plan.result == 'success' && needs.release-inputs.result == 'success' &&
       (needs.hosted-mac-checks-v2.result != 'success' || needs.hosted-mac-evidence-v3.result != 'success' ||
       needs.hosted-u11-native.result != 'success') }}
     runs-on: ubuntu-latest
