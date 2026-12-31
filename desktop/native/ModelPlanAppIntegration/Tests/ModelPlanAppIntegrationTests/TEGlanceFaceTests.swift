@@ -218,7 +218,8 @@ import XCTest
     }
 
     /// Both four-row scenes have the same weekly warning with 56% left.
-    private static func weeklyAlert(_ surface: WireSurface, now: Date, chinese: Bool, countsUsed: Bool) throws -> TEGlanceAlerts {
+    private static func weeklyAlert(_ surface: WireSurface, now: Date, chinese: Bool, countsUsed: Bool,
+                                    runOut: Date? = nil) throws -> TEGlanceAlerts {
         let row = try XCTUnwrap(surface.rows.first { $0.long?.mark == .warning })
         let record = try WireUnreadRecord(id: String(repeating: "1", count: 32), source: "quota", subscriptionRef: row.memberId,
                                           windowId: "weekly", severity: .warning, expiresAt: WireTimestamp("2026-12-30T20:00:00Z"))
@@ -226,7 +227,8 @@ import XCTest
                                           resetsAt: now.addingTimeInterval(5 * 86400), durationSeconds: 7 * 86400)
         var input = DockInstrumentInput(id: row.memberId, name: chinese ? row.name.zh : row.name.en, windows: [window])
         input.dataState = .fresh
-        return TEGlanceAlerts(records: [record], hidden: [], update: nil, inputs: [input], runOuts: [:], names: [:],
+        let runOuts = runOut.map { [row.memberId: [record.windowId: $0]] } ?? [:]
+        return TEGlanceAlerts(records: [record], hidden: [], update: nil, inputs: [input], runOuts: runOuts, names: [:],
                               now: now, chinese: chinese, countsUsed: countsUsed)
     }
 
@@ -300,6 +302,10 @@ import XCTest
         let count = try XCTUnwrap(key.unread)
         let used = try shows("glance-counted-used").0
         let usedAlerts = try [false, true].map { try weeklyAlert(used, now: now, chinese: $0, countsUsed: true) }
+        let forecast = try XCTUnwrap(four.lanes?.first { $0.memberId == four.subject?.memberId })
+        let runOut = try XCTUnwrap(EngineResetTimestampContract.date(forecast.lane.bands.first?.until))
+        let runOutAlerts = try [false, true].map { try weeklyAlert(four, now: now, chinese: $0, countsUsed: false, runOut: runOut) }
+        let eight = try glance("eight").0
         let touched: [(String, WireSurface, (inout TEGlanceFace) -> Void)] = [
             ("counted-used-alerts", used, {
                 $0.countsUsed = true
@@ -307,6 +313,10 @@ import XCTest
                 $0.alerts = usedAlerts[$0.chinese ? 1 : 0]
             }),
             ("alerts", panel, { $0.unread = count > 0; $0.alerts = alerts(key, count: count, chinese: $0.chinese) }),
+            ("alerts-run-out", four, {
+                $0.unread = true
+                $0.alerts = runOutAlerts[$0.chinese ? 1 : 0]
+            }),
             ("alerts-newer", panel, {
                 $0.unread = true
                 var list = alerts(key, count: count, chinese: $0.chinese)
@@ -316,10 +326,12 @@ import XCTest
             ("alerts-seven", panel, { $0.unread = true; $0.alerts = alerts(dense, count: 7, chinese: $0.chinese) }),
             ("alerts-unreadable", unread, { $0.unread = true; $0.alerts = unreadableAlert(unread.rows[0], chinese: $0.chinese) }),
             ("conclusion-focus", four, { $0.focused = .conclusion }),
+            ("conclusion-focus-long", try glance("run_out_long_name").0, { $0.focused = .conclusion }),
             ("no-alerts", panel, { $0.alerts = alerts(key, count: 0, chinese: $0.chinese) }),
             ("pressed", four, { $0.pressed = second }),
             ("hover", four, { $0.hovered = second }),
             ("focus", four, { $0.focused = second }),
+            ("focus-dense", eight, { $0.focused = .row(eight.rows[0].memberId) }),
             ("key-pressed", four, { $0.pressed = .panelKey }),
             ("key-focus", four, { $0.focused = .panelKey }),
         ]
@@ -1373,7 +1385,8 @@ import XCTest
         // The ring of the keyboard runs along the edge of the row.
         let focus = try Self.picture(surface, now: now, chinese: false, file: "focus") { $0.focused = target }
         XCTAssertGreaterThan(red(focus, 200, 89.5), 180)
-        XCTAssertGreaterThan(red(focus, 8.5, 104), 180)
+        XCTAssertGreaterThan(red(focus, 7, 104), 180)
+        XCTAssertLessThan(red(focus, 8, 104), 120, "a dark column between the ring and the mark")
         let without = try Self.picture(surface, now: now, chinese: false, file: "no-focus")
         XCTAssertLessThan(red(without, 200, 89.5), 60)
     }
@@ -1449,6 +1462,22 @@ import XCTest
         XCTAssertNil(try Self.glance("dense_old").0.noteDrops)
         XCTAssertNil(try Self.glance("normal").0.noteDrops, "a forecast says its pace in the sentence")
         XCTAssertEqual(try Self.glance("calm").0.noteDrops, true)
+    }
+
+    func testConclusionFocusFollowsTheDrawnNameAndClearsTheArrow() throws {
+        for scene in ["normal", "run_out_long_name"] {
+            let (surface, now) = try Self.glance(scene), subject = try XCTUnwrap(surface.subject)
+            for chinese in [false, true] {
+                let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "conclusion-focus-\(scene)") {
+                    $0.focused = .conclusion
+                }
+                let name = try XCTUnwrap(drawn.lines.first { isName($0, of: subject, chinese) })
+                let x = name.frame.maxX, y = name.frame.minY + 0.8 * name.size - 4.8
+                XCTAssertLessThan(red(drawn, x + 8.5, y), 120, "gap after the arrow")
+                XCTAssertGreaterThan(red(drawn, x + 10.5, y), 180, "right edge of the focus ring")
+                XCTAssertLessThan(red(drawn, x + 12, y), 120, "gap before the next word")
+            }
+        }
     }
 
     func testALongNameIsCutAtItsEndBeforeTheWindowAndTheTime() throws {

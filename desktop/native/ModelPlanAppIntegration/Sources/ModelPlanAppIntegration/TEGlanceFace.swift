@@ -80,8 +80,7 @@ import ModelPlanWire
         if alerts == nil, let subject = surface.subject {
             let line = conclusion(TEQuotaInk())
             all.append(Element(target: .conclusion,
-                               frame: CGRect(x: Self.left - 4, y: Self.lower + 2, width: line.chevron + 8 - Self.left + 4, height: 29)
-                                   .offsetBy(dx: Self.screen.minX, dy: Self.screen.minY),
+                               frame: line.frame.offsetBy(dx: Self.screen.minX, dy: Self.screen.minY),
                                spoken: local(subject.spoken), action: .route(.glanceOpenMember(subject.memberId)), tooltip: summary))
         }
         for (index, alert) in (alerts?.rows ?? []).enumerated() {
@@ -282,11 +281,11 @@ import ModelPlanWire
         switch element.target {
         case .row:
             // Leave the running lamp outside the ring, just before the subscription mark.
-            ring.origin.x += 4
-            ring.size.width -= 4
+            ring.origin.x += 2.5
+            ring.size.width -= 2.5
         case .conclusion:
-            // End just beyond the chevron, with room before the next word.
-            ring.size.width -= 3
+            // The drawn name determines the arrow's position and the end of the ring.
+            return
         default: break
         }
         drawFocus(ring, radius: 3)
@@ -551,6 +550,9 @@ import ModelPlanWire
         var chevron: CGFloat = left
         var rest: CGFloat = left
         var note: CGPoint?
+        var frame: CGRect {
+            CGRect(x: left - 4, y: lower + 2, width: chevron + 8 - left + 4, height: 29)
+        }
     }
     private static let longestName: CGFloat = 140
     private static let shortestName: CGFloat = 60
@@ -628,6 +630,11 @@ import ModelPlanWire
             let slack = line.name - ink.text(local(subject.name), x: line.chevron - 4 - line.name, baseline: line.baseline, width: line.name,
                                              size: line.size, color: TEQuotaInk.light, bold: true)
             ink.chevron(x: line.chevron - slack, baseline: line.baseline, lit: isLit(.conclusion))
+            if focused == .conclusion {
+                var ring = line.frame
+                ring.size.width -= 1 + slack
+                drawFocus(ring, radius: 3)
+            }
             ink.text(rest(subject), x: line.rest - slack, baseline: line.baseline, width: Self.right - line.rest + 0.1, size: line.size,
                      color: TEQuotaInk.light, bold: true)
         } else {
