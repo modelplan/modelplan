@@ -1229,6 +1229,14 @@ import ModelPlanWire
                 let label = try XCTUnwrap(all(view).first { ids.contains($0.accessibilityIdentifier()) } as? NSControl, item.id)
                 XCTAssertEqual((label as? NSButton)?.title ?? label.stringValue, item.name.value(language))
                 XCTAssertLessThanOrEqual(label.intrinsicContentSize.width, label.bounds.width + 1, "cut off: \(item.id)")
+                let quotaID = "subscriptions.cap.quota." + item.id
+                let quota = try XCTUnwrap(all(view).first { $0.accessibilityIdentifier() == quotaID } as? NSStackView, quotaID)
+                let word = try XCTUnwrap(quota.arrangedSubviews.last as? NSTextField, quotaID)
+                let needed = try XCTUnwrap(word.cell).cellSize.width
+                XCTAssertLessThanOrEqual(needed, word.bounds.width + 0.5, "cut off: \(quotaID) \(word.stringValue)")
+                if name == "subscriptions-retry", item.id == "codex" {
+                    XCTAssertEqual(word.stringValue, language == .english ? "Old reading" : "读数过期")
+                }
                 if let notice = notices[item.id] {
                     let field = try XCTUnwrap(all(view).first { $0.accessibilityIdentifier() == "subscriptions.notice." + item.id } as? NSTextField)
                     XCTAssertEqual(field.stringValue, notice.value(language))
