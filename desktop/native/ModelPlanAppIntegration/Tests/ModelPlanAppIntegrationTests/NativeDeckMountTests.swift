@@ -1250,6 +1250,53 @@ extension NativeDeckMountTests {
         XCTAssertEqual(try XCTUnwrap(fresh.nextFrame()).modelsLower, 0.55, accuracy: 1e-9)
     }
 
+    func testRestingUsageBaselineMatchesTheSameLegendDrawnDirectlyByTheView() throws {
+        _ = NSApplication.shared
+        XCTAssertTrue(StaticDockPreviewHost.hasTEFont)
+        for english in [true, false] {
+            for dark in [false, true] {
+                let deck = try NativeDeckMount(appearance: .init(theme: dark ? .night : .day,
+                    locale: english ? .en : .zhCN, profile: .full, skin: dark ? .teBlack : .teSilver))
+                let controls = deck.controls
+                controls.frame = deck.surfaceBounds
+                let ids = [TEKeyTravel.pilot, "key-page-where"]
+                controls.legends = ids.map { .init(partId: $0, text: english ? "Usage" : "用量", icon: "usage") }
+                let boxes = try ids.map { id in
+                    let r = try XCTUnwrap(deck.surface.parts.first { $0.id == id }).rect
+                    return CGRect(x: r.x, y: r.y, width: r.w, height: r.h)
+                }
+                for scale in [1, 2] {
+                    let width = Int(controls.bounds.width) * scale, height = Int(controls.bounds.height) * scale
+                    let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+                    let ctx = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                        bytesPerRow: width * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                    ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
+                    ctx.translateBy(x: 0, y: CGFloat(height))
+                    ctx.scaleBy(x: CGFloat(scale), y: -CGFloat(scale))
+                    NSGraphicsContext.saveGraphicsState()
+                    NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+                    controls.draw(controls.bounds)
+                    NSGraphicsContext.restoreGraphicsState()
+                    let pixels = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
+                    let rows = boxes.map { box in
+                        let baseline = controls.pageKeyBaseline(in: box, context: ctx) * CGFloat(scale)
+                        XCTAssertEqual(baseline, baseline.rounded())
+                        // Start in the gap after the icon, as in the handover test.
+                        let start = (Int(box.minX) + (english ? 24 : 34)) * scale
+                        let end = Int(box.maxX) * scale
+                        return (Int(box.minY) * scale..<Int(box.maxY) * scale).map { y in
+                            (start..<end).reduce(0) { sum, x in
+                                sum + Int(pixels[(y * width + x) * 4 + 3])
+                            }
+                        }
+                    }
+                    XCTAssertGreaterThan(rows[0].reduce(0, +), 0)
+                    XCTAssertEqual(rows[0], rows[1], "English=\(english) dark=\(dark) \(scale)x")
+                }
+            }
+        }
+    }
+
     func testUsageWordAndIconStayOnTheSamePixelsThroughThePrintHandover() throws {
         _ = NSApplication.shared
         XCTAssertTrue(StaticDockPreviewHost.hasTEFont)

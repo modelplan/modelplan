@@ -683,7 +683,15 @@ private final class RangePreviewMark: NSView {
             drawIcon(ctx, icon, x, box.midY + offset - size / 2, size, deckColor(ink))
             x += size + gap
         }
-        line.draw(ctx, x, box.midY + P.keyBaseline)
+        let baseline = page ? pageKeyBaseline(in: box, context: ctx) : box.midY + P.keyBaseline
+        line.draw(ctx, x, baseline)
+    }
+
+    // The cap bitmap starts at zero while the view draws in Deck coordinates.
+    // Round from the key centre so both paths resolve half-pixel ties down the page.
+    func pageKeyBaseline(in box: CGRect, context: CGContext) -> CGFloat {
+        let scale = context.convertToDeviceSpace(box).height / box.height
+        return box.midY + (P.keyBaseline * scale).rounded() / scale
     }
 
     private func drawIcon(_ ctx: CGContext, _ icon: String, _ x: CGFloat, _ y: CGFloat, _ size: CGFloat, _ ink: CGColor) {
