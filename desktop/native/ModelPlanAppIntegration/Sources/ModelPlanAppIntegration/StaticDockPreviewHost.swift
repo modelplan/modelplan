@@ -3359,29 +3359,38 @@ struct DockHelpInteraction: Equatable {
     }
     private func closeTECardDrawer() {
         guard cardDrawerClose == nil else { return }
-        guard !cardReducesMotion, let cardPanel, cardPanel.isVisible, let face = card.layer,
+        guard let cardPanel, cardPanel.isVisible, let face = card.layer,
               let widget = interactionView.window else { dismissCard(); return }
-        // D24 closeCard: 6 pt back toward the widget and a fade after leaving the hover region; 110 ms (#3048).
+        // D24 closeCard: 6 pt back toward the widget in 110 ms, or a 150 ms fade alone under Reduce Motion.
+        let reduced = cardReducesMotion
+        let milliseconds = reduced ? 150 : 110
+        let duration = TimeInterval(milliseconds) / 1000
         stopCardMove()
         cardPanel.ignoresMouseEvents = true
         interactionView.setHotNozzle(nil)
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = face.presentation()?.opacity ?? 1; fade.toValue = 0
-        let shift = CABasicAnimation(keyPath: "transform.translation.x")
-        let slide: CGFloat = cardPanel.frame.midX < widget.frame.midX ? 6 : -6
-        shift.fromValue = 0; shift.toValue = slide
+        fade.duration = duration
         let animation = CAAnimationGroup()
-        fade.duration = 0.11; shift.duration = 0.11
-        animation.animations = [fade, shift]
-        animation.duration = 0.11
+        var slide: CGFloat = 0
+        if reduced {
+            animation.animations = [fade]
+        } else {
+            slide = cardPanel.frame.midX < widget.frame.midX ? 6 : -6
+            let shift = CABasicAnimation(keyPath: "transform.translation.x")
+            shift.fromValue = 0; shift.toValue = slide
+            shift.duration = duration
+            animation.animations = [fade, shift]
+        }
+        animation.duration = duration
         animation.timingFunction = Self.cardCloseEasing
         animation.fillMode = .forwards
         animation.isRemovedOnCompletion = false
         face.removeAllAnimations()
         face.add(animation, forKey: "te.drawer.close")
-        cardShadow?.fade(to: 0, seconds: 0.11, timing: Self.cardCloseEasing, slide: slide)
+        cardShadow?.fade(to: 0, seconds: duration, timing: Self.cardCloseEasing, slide: slide)
         cardDrawerClose = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(110))
+            try? await Task.sleep(for: .milliseconds(milliseconds))
             guard !Task.isCancelled else { return }
             self?.dismissCard()
         }

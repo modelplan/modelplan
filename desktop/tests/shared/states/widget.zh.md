@@ -833,7 +833,6 @@
 - 减弱时毫秒：150
 - 出处：#3048; #2607 motion table; approved motion values (#3020, 2026-12-24)
 - 测试：desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/CardMovementStateTableTests.swift :: testCardCloses
-- 由谁修复（预期失败）：follow-up of #3020 (Reduce Motion)
 - 待定问题：#2607 writes "fade 150, change at once"; #3048 says the card changes place and words without movement and does not speak of closing. Proposal: closing fades for 150 ms. 建议：减弱动态效果时，关闭用 150 毫秒淡出。
 
 ### widget-strip-reveal
