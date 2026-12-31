@@ -1396,6 +1396,14 @@ test("the live Usage press covers every stage with the lamp off and on (#4342)",
   const harness = fs.readFileSync(new URL("../../" + scene.harnessFiles.find(f => f.endsWith("DesignCapture2487.swift")), import.meta.url), "utf8");
   assert.match(harness, /func testHostedDesignCaptureDeckKeyPress\(\).*edgeCaptures\("key-press"\)/);
   const press = harness.split('case "key-press":')[1].split('case "deck":')[0];
+  assert.match(press, /if shell\.redraw\.isOwed \{ shell\.draw\(\) \}/);
+  assert.match(press, /try await g1Wait\("Usage .*presented on /);
+  assert.match(press, /shell\.drawCount > draws/);
+  assert.match(press, /shown\.time > before/);
+  assert.match(press, /abs\(shown\.keyDepth - depth\) < 0\.000001/);
+  assert.match(press, /shell\.redraw\.isOwed, let light = try\? await shadowOnScreen\(\)/);
+  assert.match(press, /captureSingleWindow\(window, scale: scale\)/);
+  assert.match(press, /abs\(\(light - restLight\) - change\) <= 1/);
   assert.match(press, /image\("usage-rest-.*scale: 2\)/);
   assert.match(press, /capture\.capture\(window, scenario: "usage-/);
   assert.match(press, /locale: locale, scale: 2, activate: false/);

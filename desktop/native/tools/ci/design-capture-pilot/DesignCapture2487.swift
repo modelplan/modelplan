@@ -8,6 +8,7 @@ import ModelPlanWire
 import ModelPlanSettings
 import ModelPlanTEWindowLayout
 @testable import ModelPlanTEShell
+import QuartzCore
 import WebKit
 import XCTest
 @testable import ModelPlanAppIntegration
@@ -1206,6 +1207,35 @@ extension G1SettingsJourneys {
             let shell = mount.metal
             let send = try XCTUnwrap(mount.onInput)
             let systemClock = shell.animator.clock
+            // A hosted display can put a drawable on screen without reporting a
+            // presentation time. Check the cast on the live window in that case.
+            // The reference is only a light measurement, never a saved picture.
+            let scale = window.backingScaleFactor
+            let box = key.convert(key.bounds, to: nil)
+            let rect = key.part.rect
+            let origin = try XCTUnwrap(shell.scene.uniforms["uOrigin"])
+            let count = Int(32 * scale)
+            let reference = try TEShellRenderer(device: shell.device)
+            // Two points below the cap, outside the well and inside the cast.
+            let strip = 2
+            func shadowOnScreen() async throws -> Double {
+                let image = NSBitmapImageRep(cgImage: try await captureSingleWindow(window, scale: scale))
+                let left = Int((box.midX - 16) * scale)
+                let y = Int((window.frame.height - box.minY + CGFloat(strip)) * scale)
+                var sum = 0.0
+                for x in left..<(left + count) {
+                    let color = try XCTUnwrap(image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+                    sum += Double(color.greenComponent) * 255
+                }
+                return sum / Double(count)
+            }
+            func shadowInShell() throws -> Double {
+                let image = try reference.render(shell.scene, dpr: Double(scale), frame: shell.frameState,
+                                                layout: mount.surface, lamp: shell.light.drawn)
+                let left = Int((origin[0] + rect.x + rect.w / 2 - 16) * Double(scale))
+                let y = Int((origin[1] + rect.y + rect.h + Double(strip)) * Double(scale))
+                return (left..<(left + count)).reduce(0.0) { $0 + Double(image.pixel($1, y).g) } / Double(count)
+            }
             defer {
                 mount.onInput = send
                 shell.animator.clock = systemClock
@@ -1220,8 +1250,12 @@ extension G1SettingsJourneys {
                 XCTAssertEqual(legend.icon, "usage")
                 var rest = try await image("usage-rest-\(page)", scale: 2)
                 rest["usageLamp"] = mount.lastFrame?.lamps.first { $0.partId == key.id + "-lamp" }?.state.rawValue
-                rest["keyDepth"] = shell.presentation?.keyDepth
+                let resting = shell.frameState.pressDepth[key.id] ?? 0
+                XCTAssertEqual(resting, 0)
+                rest["keyDepth"] = resting
                 images.append(rest)
+                let restCast = try shadowInShell()
+                let restLight = try await shadowOnScreen()
                 let clock = TEManualClock(startMs: systemClock.nowMs)
                 shell.animator.clock = clock
                 // The page key commits on down. Hold delivery to the page for this
@@ -1233,18 +1267,34 @@ extension G1SettingsJourneys {
                 }
                 func photograph(_ state: String, after ms: Double, depth: Double) async throws {
                     let before = shell.presentation?.time ?? 0
+                    let draws = shell.drawCount
                     clock.advance(ms)
                     shell.sampleFrame()
-                    try await g1Wait("Usage \(state) presented on \(page)") {
-                        guard let shown = shell.presentation else { return false }
-                        return shown.time > before && abs(shown.keyDepth - depth) < 0.000001
+                    let sampled = shell.frameState.pressDepth[key.id] ?? 0
+                    XCTAssertEqual(sampled, depth, accuracy: 0.000001, "Usage \(state) on \(page)")
+                    // A frozen clock supplies no later change to wake a paused MTKView.
+                    if shell.redraw.isOwed { shell.draw() }
+                    CATransaction.flush()
+                    let cast = try shadowInShell()
+                    try await g1Wait("Usage \(state) presented on \(page), sampled \(sampled), draws before \(draws)") {
+                        guard shell.drawCount > draws, abs((shell.frameState.pressDepth[key.id] ?? 0) - depth) < 0.000001
+                        else { return false }
+                        if let shown = shell.presentation, shown.time > before {
+                            return abs(shown.keyDepth - depth) < 0.000001
+                        }
+                        // A zero timestamp leaves the submitted frame owed. Do not
+                        // mistake an in-flight command or an old drawable for a new one.
+                        guard shell.redraw.isOwed, let light = try? await shadowOnScreen() else { return false }
+                        // Compare changes from the two resting images to cancel the display's colour conversion.
+                        let change = cast - restCast
+                        return (depth == 0 || change > 2) && abs((light - restLight) - change) <= 1
                     }
                     let current = mount.lastFrame?.lamps.first { $0.partId == key.id + "-lamp" }
                     XCTAssertEqual(current?.state.rawValue, lamp)
                     var shot = try await capture.capture(window, scenario: "usage-\(state)-\(page)-\(suffix)",
                                                          locale: locale, scale: 2, activate: false)
                     shot["teFinish"] = rest["teFinish"]
-                    shot["keyDepth"] = shell.presentation?.keyDepth
+                    shot["keyDepth"] = sampled
                     shot["usageLamp"] = current?.state.rawValue
                     images.append(shot)
                 }
