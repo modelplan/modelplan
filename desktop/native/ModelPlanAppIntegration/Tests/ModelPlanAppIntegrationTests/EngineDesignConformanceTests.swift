@@ -18,7 +18,7 @@ import ModelPlanEngineClient
         let store=try SettingsStore(url:root.appendingPathComponent("settings.json"))
         _ = try await store.update { $0.showDock=true }
         let entry=app(store);await entry.prepare()
-        addTeardownBlock { @MainActor in entry.composition.dock.close() }
+        tearDownOnMain { entry.composition.dock.close() }
         await entry.setDockShown(false,commit:{ _ in throw WriteFailed() })
         XCTAssertEqual(entry.showFeedbackText(.english),"Could not hide Quota Bar. Check Settings and try again.")
         let kept=await store.snapshot()
@@ -42,7 +42,7 @@ import ModelPlanEngineClient
         let entry = app(store, cockpitEntryEnabled: true)
         await entry.prepare(); entry.allowDockPresentation()
         let dock = entry.composition.dock
-        addTeardownBlock { @MainActor in dock.close() }
+        tearDownOnMain { dock.close() }
         var selections: [TEDeckScope] = []
         dock.teWidgetEntryRequested = { id, _ in
             selections.append(id.map(TEDeckScope.subscription) ?? .all)

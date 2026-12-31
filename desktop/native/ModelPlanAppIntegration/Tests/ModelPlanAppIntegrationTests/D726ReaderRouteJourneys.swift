@@ -393,7 +393,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
         for surface in wanted {
             let end = ContinuousClock.now + .seconds(20)
             var problem: String?, drawn: JourneyDrawing?
-            repeat {
+            while true {
                 drawn = try await surfaces.drawing(on: surface, tool: route.tool)
                 if let drawing = drawn {
                     problem = expected.problem(on: surface, with: drawing)
@@ -401,8 +401,9 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 } else {
                     problem = "has drawn nothing"
                 }
+                guard ContinuousClock.now < end else { break }
                 try await Task.sleep(for: .milliseconds(50))
-            } while ContinuousClock.now < end
+            }
             if let problem {
                 if answer == 0, !route.requiredSurfaces.contains(surface), drawn == JourneyDrawing() { continue }
                 XCTFail("\(route.id), \(surface.rawValue), \(stage): \(problem). Last seen: \(lastSeen(route, in: application, after: nil))")

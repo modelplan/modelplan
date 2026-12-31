@@ -30,7 +30,7 @@ import ModelPlanEngineClient
     private func window() -> NSWindow {
         let window = NSWindow(contentRect: .init(x: 80, y: 80, width: 480, height: 320), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        addTeardownBlock { @MainActor in window.close() }
+        tearDownOnMain { window.close() }
         return window
     }
 
@@ -74,7 +74,7 @@ import ModelPlanEngineClient
         app.confirmClearAppCache = { _, window, reply in cacheParents.append(window); reply(false) }
         app.confirmFeedback = { _, window, reply in feedbackParents.append(window); reply(false) }
         app.revealInFinder = { revealed.append($0) }
-        addTeardownBlock { @MainActor in app.settingsHost.suspend() }
+        tearDownOnMain { app.settingsHost.suspend() }
         await app.prepare()
         await app.settingsHost.present(paneID: "about", origin: .userInitiated)
         let settings = try XCTUnwrap(app.settingsHost.window)
