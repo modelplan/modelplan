@@ -99,8 +99,8 @@ import XCTest
         XCTAssertEqual(notice?.stringValue, answer.text.english)
     }
 
-    /// Every note a press of "Retry" can leave on a row shows whole at the smallest Settings window, in both languages and
-    /// in both row layouts. The manager's short forms are measured in te-subscriptions.spec.mjs (native-values.mjs).
+    /// Every note a press of "Retry" can leave on a row, long and short, shows whole at the smallest Settings window, in
+    /// both languages and in both row layouts.
     func testEveryNoteShowsCompletelyInItsRow() throws {
         var notes = RetryNotice.Wait.allCases.map(RetryNotice.waiting) + [RetryNotice.unanswered, RetryNotice.retriesOnItsOwn]
         notes.append(try XCTUnwrap(reply([entry("kiro.runtime_usage")])))
@@ -113,17 +113,17 @@ import XCTest
         let model = SubscriptionRowModel.build(subscriptions: [kiro], orderedIDs: [kiro.id], hiddenIDs: [], tools: [], facts: [:],
                                                isReading: { _ in false }, name: { .init($0, $0) })
         let looks: [(any SettingsHostedLook)?] = [nil, PlainHostedLook()]
-        for note in notes {
+        for note in notes.flatMap({ [$0.text, $0.short] }) {
             for language in [SettingsLanguage.english, .chinese] {
                 for look in looks {
                     let view = SubscriptionRowsView(.init(
                         model: model, language: language, mark: { _ in NSView() }, toolName: { _ in .init("", "") },
                         lockedReason: { _ in nil }, canMutate: true, canSave: true, canResetOrder: false, fixAvailable: { _ in true },
-                        notInstalledExpanded: false, notices: [kiro.id: note.text], handlers: .init(), highlightedID: nil, look: look))
+                        notInstalledExpanded: false, notices: [kiro.id: note], handlers: .init(), highlightedID: nil, look: look))
                     view.frame = NSRect(x: 0, y: 0, width: width, height: 600)
                     // A wrapping label's height follows the width the first pass gives it.
                     view.layoutSubtreeIfNeeded(); view.layoutSubtreeIfNeeded()
-                    let expected = note.text.value(language)
+                    let expected = note.value(language)
                     let elements = views(view)
                     let field = try XCTUnwrap(elements.first { $0.accessibilityIdentifier() == "subscriptions.notice." + kiro.id } as? NSTextField, expected)
                     let row = try XCTUnwrap(elements.first { $0.accessibilityIdentifier() == "subscriptions.row." + kiro.id }, expected)

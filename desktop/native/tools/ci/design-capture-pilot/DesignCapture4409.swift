@@ -3,15 +3,6 @@ import AppKit
 import ScreenCaptureKit
 import XCTest
 
-extension FirstRunWindowTests {
-    func testHostedDesignCapture4409Footer() async throws {
-        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_OUT"])
-        let folder = URL(fileURLWithPath: path, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try await captureSubscriptionsFooter(into: folder)
-    }
-}
-
 extension FirstRunLaunchJourneyTests {
     func testHostedDesignCapture4409Tooltip() async throws {
         let path = try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_OUT"])

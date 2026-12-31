@@ -1281,7 +1281,7 @@ test('#2044: the page under a range wipe stays where the Where list was scrolled
   await expect.poll(() => page.evaluate(() => window.ghostOffset)).toBe(offset);
 });
 
-test('#2118 unpublished models keep their names and tokens on Where and Usage', async ({ page }) => {
+test('#2118 unpublished models keep their names and tokens on Where and Usage', async ({ page }, info) => {
   const data = usageData();
   const ref = data.subscriptions[0].subscriptionRef;
   const seed = data.history.usage.today.sessions[1];
@@ -1304,6 +1304,14 @@ test('#2118 unpublished models keep their names and tokens on Where and Usage', 
     await expect(row.getByRole('link')).toHaveCount(0);
   }
   await expect(where.getByText('unknown', { exact: true })).toHaveCount(0);
+  await page.evaluate(() => document.fonts.ready);
+  const model = where.getByRole('row').filter({ hasText: 'Aurora · Unlisted' }).locator('.te-where-model');
+  const gap = await model.evaluate(node => {
+    const [name, marker] = node.children;
+    return marker.getBoundingClientRect().top - name.getBoundingClientRect().bottom;
+  });
+  expect(gap).toBe(8);
+  await page.locator('[data-role=te-deck]').screenshot({ path: info.outputPath('where-unlisted.png'), animations: 'disabled' });
   await page.getByRole('button', { name: 'Usage', exact: true }).click();
   const usage = page.locator('[data-role=te-usage-rows]').getByRole('row').filter({ hasText: 'Aurora' });
   await expect(usage.getByTitle('Aurora · Unlisted', { exact: true })).toHaveText('Aurora');
