@@ -88,23 +88,11 @@ func CollectFeedback(cache, cliVersion, appVersion string, now time.Time) Feedba
 // not a claim that a tool is installed, configured, or was contacted.
 func enabledScopes(state consent.State, mode string) []string {
 	scopes := []string{}
-	tools := map[string]bool{}
 	admission := consent.NewAdmission(state, mode)
 	for _, d := range consent.Definitions() {
-		tools[d.Tool] = true
 		pending, pendingPolicy := quota.PolicyPending(d.Tool)
 		if !admission.CleanupPending(d.Tool) && !admission.CleanupPending(d.ID) && state.AllowsScope(d.ID, mode) && (!pendingPolicy || pending != d.ID) {
 			scopes = append(scopes, d.ID)
-		}
-	}
-	// Helper scopes are dynamic definitions but tool names come from the compiled
-	// definitions, never from stored provider or account names.
-	for tool := range tools {
-		for _, browser := range []bool{false, true} {
-			id := consent.HelperScope(tool, browser)
-			if !admission.CleanupPending(tool) && !admission.CleanupPending(id) && state.AllowsScope(id, mode) {
-				scopes = append(scopes, id)
-			}
 		}
 	}
 	sort.Strings(scopes)
@@ -119,16 +107,13 @@ type failureEvent struct {
 func recentErrorCodes(cache string, scopes []string, now time.Time) []string {
 	enabled := map[string]bool{}
 	nativeTools := map[string]bool{}
-	bridgeTools := map[string]bool{}
 	for _, id := range scopes {
 		enabled[id] = true
 		d, ok := consent.Definition(id)
 		if !ok {
 			continue
 		}
-		if d.Class == consent.Bridge {
-			bridgeTools[d.Tool] = true
-		} else if d.Class != consent.Local {
+		if d.Class != consent.Local {
 			nativeTools[d.Tool] = true
 		}
 	}
@@ -152,22 +137,16 @@ func recentErrorCodes(cache string, scopes []string, now time.Time) []string {
 			add(s.Error, s.ObservedAt)
 		}
 	}
-	for _, item := range []struct {
-		file  string
-		tools map[string]bool
-	}{{"native.json", nativeTools}, {"codexbar.json", bridgeTools}} {
-		var s struct {
-			SchemaVersion int `json:"schemaVersion"`
-			Providers     []struct {
-				Provider, Status, Error, ErrorCode string
-				ObservedAt                         time.Time `json:"observedAt"`
-			} `json:"providers"`
-		}
-		if readJSON(cache, filepath.Join("observed", item.file), &s) != "cached" || s.SchemaVersion != 1 {
-			continue
-		}
-		for _, p := range s.Providers {
-			if item.tools[p.Provider] && p.Status != "" && p.Status != "ok" && p.Status != "estimated" {
+	var snapshot struct {
+		SchemaVersion int `json:"schemaVersion"`
+		Providers     []struct {
+			Provider, Status, Error, ErrorCode string
+			ObservedAt                         time.Time `json:"observedAt"`
+		} `json:"providers"`
+	}
+	if readJSON(cache, filepath.Join("observed", "native.json"), &snapshot) == "cached" && snapshot.SchemaVersion == 1 {
+		for _, p := range snapshot.Providers {
+			if nativeTools[p.Provider] && p.Status != "" && p.Status != "ok" && p.Status != "estimated" {
 				code := p.ErrorCode
 				if code == "" {
 					code = p.Error

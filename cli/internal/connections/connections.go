@@ -199,8 +199,8 @@ func DiagnoseWithAdmission(e Env, r quota.Report, admission consent.Admission) [
 		Quota:         Level{Status: "not-applicable", Reason: "see-zai"}}
 	out = append(out, oc, zc)
 
-	// Other plans' quota, natively or through CodexBar, each provider only when the user enabled
-	// it. The entry's id names the backend that serves it.
+	// Other plans' quota through this client's own readers, each provider only when the user
+	// enabled it.
 	sel := map[string]quota.Selection{}
 	paths := quota.Paths{CodexBarFile: e.CodexBarFile, ConnectionsFile: e.ConnectionsFile}
 	if e.Paths != nil {
@@ -221,10 +221,9 @@ func DiagnoseWithAdmission(e Env, r quota.Report, admission consent.Admission) [
 		"deepseek":   {Status: "not-applicable"},
 	}
 	for _, p := range []string{"copilot", "cursor", "kiro", "opencodego", "zai", "kimi", "minimax", "deepseek"} {
-		c := Connection{ID: "codexbar:" + p, Kind: "quota", Support: "quota-only", Installed: installed[p], History: Level{Status: "not-applicable", Reason: "quota-only"}}
+		c := Connection{ID: "native:" + p, Kind: "quota", Support: "quota-only", Installed: installed[p], History: Level{Status: "not-applicable", Reason: "quota-only"}}
 		x, on := sel[p]
 		if p == "minimax" {
-			c.ID = "native:minimax"
 			access := x
 			if !on || x.Backend == quota.BackendOff {
 				access = quota.Selection{Provider: "minimax", Name: "MiniMax", Backend: quota.BackendOff, Region: "international", KeyEnv: "MINIMAX_CODING_API_KEY", Host: quota.MiniMaxHost("international"), EndpointNotice: quota.MiniMaxEndpointNotice, Read: "env:MINIMAX_CODING_API_KEY", Hosts: []string{quota.MiniMaxHost("international")}}
@@ -232,7 +231,6 @@ func DiagnoseWithAdmission(e Env, r quota.Report, admission consent.Admission) [
 			c.QuotaAccess = &access
 		}
 		if p == "deepseek" {
-			c.ID = "native:deepseek"
 			access := x
 			if !on || x.Backend == quota.BackendOff {
 				access = quota.Selection{Provider: "deepseek", Name: "DeepSeek", Backend: quota.BackendOff, Region: "global", KeyEnv: "DEEPSEEK_API_KEY", Host: quota.DeepSeekHost(), EndpointNotice: quota.DeepSeekEndpointNotice, Read: "env:DEEPSEEK_API_KEY", Hosts: []string{quota.DeepSeekHost()}}
@@ -240,7 +238,6 @@ func DiagnoseWithAdmission(e Env, r quota.Report, admission consent.Admission) [
 			c.QuotaAccess = &access
 		}
 		if p == "kimi" {
-			c.ID = "native:kimi"
 			access := x
 			if !on || x.Backend == quota.BackendOff {
 				access = quota.Selection{Provider: "kimi", Name: "Kimi Code", Backend: quota.BackendOff, Region: "china", KeyEnv: "KIMI_CODE_API_KEY", Host: quota.KimiHost("china"), EndpointNotice: quota.KimiEndpointNotice}
@@ -255,7 +252,6 @@ func DiagnoseWithAdmission(e Env, r quota.Report, admission consent.Admission) [
 			c.Authorization = Level{Status: "off", Reason: "connections.json"}
 			c.Quota = Level{Status: "off", Binding: "unknown"}
 		case on && x.Backend == quota.BackendNative:
-			c.ID = "native:" + p
 			if p == "copilot" {
 				c.Installed = yesNo(e.onPath("copilot"), "not-found")
 			}
@@ -282,15 +278,9 @@ func DiagnoseWithAdmission(e Env, r quota.Report, admission consent.Admission) [
 		case (p == "kimi" || p == "minimax" || p == "deepseek") && !on:
 			c.Authorization = Level{Status: "off", Reason: "not-enabled"}
 			c.Quota = Level{Status: "off", Binding: "unknown"}
-		case quota.CodexBarOff():
-			c.Authorization = Level{Status: "off", Reason: "MODELPLAN_CODEXBAR"}
-			c.Quota = Level{Status: "off", Binding: "unknown"}
-		case !on:
+		default:
 			c.Authorization = Level{Status: "no", Reason: "not-enabled"}
 			c.Quota = Level{Status: "no", Reason: "not-enabled", Binding: "unknown"}
-		default:
-			c.Authorization = Level{Status: "yes", Via: "codexbar"}
-			c.Quota = quotaLevel("codexbar:" + p)
 		}
 		out = append(out, c)
 	}

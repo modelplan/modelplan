@@ -27,8 +27,7 @@ final class EnvironmentContractTests: XCTestCase {
         XCTAssertEqual(Set(names), WireChildEnvironment.allowedKeys)
         let restricted = try XCTUnwrap(contract["restrictedValues"] as? [String: [String]])
         XCTAssertEqual(restricted.mapValues { Set($0) }, WireChildEnvironment.restrictedValues)
-        XCTAssertTrue(WireChildEnvironment.allows(key: "MODELPLAN_CODEXBAR", value: "OFF"))
-        XCTAssertFalse(WireChildEnvironment.allows(key: "MODELPLAN_CODEXBAR", value: "/synthetic/tool"))
+        XCTAssertTrue(WireChildEnvironment.allows(key: "MODELPLAN_EFFORT_SUGGESTION", value: "off"))
         XCTAssertFalse(WireChildEnvironment.allows(key: "MODELPLAN_EFFORT_SUGGESTION", value: "on"))
     }
 }

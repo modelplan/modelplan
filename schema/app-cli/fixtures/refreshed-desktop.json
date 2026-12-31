@@ -188,81 +188,85 @@
     },
     {
       "authorization": {
-        "reason": "MODELPLAN_CODEXBAR",
-        "status": "off"
+        "reason": "not-enabled",
+        "status": "no"
       },
       "history": {
         "reason": "quota-only",
         "status": "not-applicable"
       },
-      "id": "codexbar:cursor",
+      "id": "native:cursor",
       "installed": {
         "status": "yes"
       },
       "kind": "quota",
       "quota": {
         "binding": "unknown",
-        "status": "off"
+        "reason": "not-enabled",
+        "status": "no"
       },
       "support": "quota-only"
     },
     {
       "authorization": {
-        "reason": "MODELPLAN_CODEXBAR",
-        "status": "off"
+        "reason": "not-enabled",
+        "status": "no"
       },
       "history": {
         "reason": "quota-only",
         "status": "not-applicable"
       },
-      "id": "codexbar:kiro",
+      "id": "native:kiro",
       "installed": {
         "status": "yes"
       },
       "kind": "quota",
       "quota": {
         "binding": "unknown",
-        "status": "off"
+        "reason": "not-enabled",
+        "status": "no"
       },
       "support": "quota-only"
     },
     {
       "authorization": {
-        "reason": "MODELPLAN_CODEXBAR",
-        "status": "off"
+        "reason": "not-enabled",
+        "status": "no"
       },
       "history": {
         "reason": "quota-only",
         "status": "not-applicable"
       },
-      "id": "codexbar:opencodego",
+      "id": "native:opencodego",
       "installed": {
         "status": "yes"
       },
       "kind": "quota",
       "quota": {
         "binding": "unknown",
-        "status": "off"
+        "reason": "not-enabled",
+        "status": "no"
       },
       "support": "quota-only"
     },
     {
       "authorization": {
-        "reason": "MODELPLAN_CODEXBAR",
-        "status": "off"
+        "reason": "not-enabled",
+        "status": "no"
       },
       "history": {
         "reason": "quota-only",
         "status": "not-applicable"
       },
-      "id": "codexbar:zai",
+      "id": "native:zai",
       "installed": {
         "status": "not-applicable"
       },
       "kind": "quota",
       "quota": {
         "binding": "unknown",
-        "status": "off"
+        "reason": "not-enabled",
+        "status": "no"
       },
       "support": "quota-only"
     },
@@ -470,7 +474,7 @@
     "from": null,
     "recording": false
   },
-  "dataRevision": "f21a4911527c37fa980cba03843ee3b0aee8df99930515baf430e929c3b9228c",
+  "dataRevision": "54ef4cc8ed4728b080f925ab0cb9d79703f08baee83610247894d7e6fb304231",
   "events": [],
   "generatedAt": "2030-01-02T03:04:05Z",
   "hourly": [],
@@ -615,7 +619,7 @@
       "status": "missing"
     },
     {
-      "reason": "no native reader for codex; set its backend to codexbar-compat",
+      "reason": "no native reader for codex",
       "source": "native:codex",
       "status": "unsupported_schema"
     },

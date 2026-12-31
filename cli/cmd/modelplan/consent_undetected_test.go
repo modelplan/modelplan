@@ -170,7 +170,7 @@ func TestConsentAPIUndetectedGrantRealBinary(t *testing.T) {
 }
 
 func TestConsentAPIPersistedBackendUsesWireVocabulary(t *testing.T) {
-	for _, tc := range []struct{ stored, wire string }{{"native", "native"}, {"codexbar", "codexbar"}, {"codexbar-compat", "codexbar"}, {"off", "off"}, {"unknown", "off"}} {
+	for _, tc := range []struct{ stored, wire string }{{"native", "native"}, {"codexbar", "off"}, {"codexbar-compat", "off"}, {"off", "off"}, {"unknown", "off"}} {
 		t.Run(tc.stored, func(t *testing.T) {
 			consentAPIHome(t)
 			cacheRetiredCatalogue(t)

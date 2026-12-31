@@ -24,7 +24,6 @@ func TestQuotaExpirySurvivesAppServerSnapshot(t *testing.T) {
 	testenv.IsolateHome(t)
 	t.Setenv("MODELPLAN_READERS", "automatic")
 	t.Setenv("MODELPLAN_NATIVE", "")
-	t.Setenv("MODELPLAN_CODEXBAR", "off")
 	home := os.Getenv("HOME")
 	cache := filepath.Join(home, "cache")
 	root := filepath.Join(home, ".claude")

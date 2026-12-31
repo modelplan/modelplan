@@ -13,8 +13,8 @@ native Pulse shell port have separate entries pinned to their own source revisio
 Upstream third-party notices are reproduced as provenance; this does not mean
 Pulse's icons, providers or other unported components are bundled. three.js is
 listed only when a PR actually ships it.
-CodexBar covers the pinned optional helper and the already-ported native readers;
-its separate upstream binary retains its own bundled dependency notices.
+CodexBar covers the native readers ported from it; no CodexBar binary is shipped
+or downloaded.
 
 The Go list is the union of actual non-test CLI dependency graphs for all six
 release targets (CGO disabled), resolved from cli/go.mod. Test/tool-only modules
@@ -1498,15 +1498,15 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
-## CodexBar 0.83.0
+## CodexBar 7447bc77c2497323d9c41e40164ce705533493c8
 
 Licence: `MIT`.
 
 Copyright (c) 2026 Peter Steinberger
 
-Used in: Pinned optional CodexBar compatibility helper (downloaded on consented use); Native Go provider adaptations, with original source revisions retained in the ported files; Reader cause and sign-in command parity and Gemini token refresh behaviour (D232), independent implementations citing CodexBar main 7447bc77c2497323d9c41e40164ce705533493c8.
+Used in: Native Go provider adaptations, with original source revisions retained in the ported files; Reader cause and sign-in command parity and Gemini token refresh behaviour (D232), independent implementations citing CodexBar main 7447bc77c2497323d9c41e40164ce705533493c8.
 
-Source: https://github.com/steipete/CodexBar/releases/tag/v0.83.0
+Source: https://github.com/steipete/CodexBar/tree/7447bc77c2497323d9c41e40164ce705533493c8
 
 ### LICENSE
 

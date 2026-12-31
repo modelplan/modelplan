@@ -20,7 +20,7 @@ import (
 )
 
 // connectCmd: `connect <provider>` chooses the backend that reads a provider (connections.json),
-// `disconnect <provider>` turns it off (its codexbar.json setting too), `connections` shows the
+// `disconnect <provider>` turns it off, `connections` shows the
 // effective choice per provider without reading anything, and `connections refresh` asks the
 // native readers now.
 func connectCmd(cmd string, args []string, stdout, stderr io.Writer, st *store.Store, c common, quiet, scheduled bool, backend, region, keyEnv string) int {
@@ -61,7 +61,7 @@ func connectCmd(cmd string, args []string, stdout, stderr io.Writer, st *store.S
 				_ = quota.RefreshSavedLogins(ctx, p, now)
 			}
 			err := quota.RefreshNative(ctx, p, now)
-			// Codex/helper work can hold reader admission longer than the normal
+			// Codex work can hold reader admission longer than the normal
 			// two-second wait. A scheduled worker retains its launch lock and
 			// retries admission only, before any provider attempt was reserved.
 			for scheduled && errors.Is(err, consent.ErrReaderBusy) && ctx.Err() == nil && nativeRefreshDue(st, time.Now()) {
@@ -98,9 +98,7 @@ func connectCmd(cmd string, args []string, stdout, stderr io.Writer, st *store.S
 func providerIDs() []string {
 	var ids []string
 	ids = append(ids, "kimi", "minimax", "deepseek")
-	for id := range quota.CodexBarProviders {
-		ids = append(ids, id)
-	}
+	ids = append(ids, quota.PlanProviders()...)
 	sort.Strings(ids)
 	return ids
 }
@@ -129,8 +127,7 @@ func connectionsStatus(stdout, stderr io.Writer, p quota.Paths, c common, quiet 
 	rows := []row{}
 	for _, x := range ss {
 		w := row{Selection: x, KeptByApp: x.Backend == quota.BackendNative && quota.ManualKeyNeedsApp(p, x.Provider)}
-		src := map[string]string{quota.BackendNative: "native:", quota.BackendCodexBar: "codexbar:"}[x.Backend]
-		if s, ok := status[src+x.Provider]; ok && src != "" {
+		if s, ok := status["native:"+x.Provider]; ok && x.Backend == quota.BackendNative {
 			w.Reading = &s
 		}
 		rows = append(rows, w)

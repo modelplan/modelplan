@@ -97,6 +97,7 @@ func loadLocked(file string) (State, error) {
 	for tool, record := range s.Tools {
 		setToolScopes(&s, tool, record)
 	}
+	dropHelperSelections(&s)
 	for scope := range s.Revoked {
 		s.Revoked[scope] = s.Generation
 	}

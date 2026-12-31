@@ -226,7 +226,7 @@ func TestOnlyARefusalPassesOverTheClaudeSettingsKey(t *testing.T) {
 func TestRefusedClaudeSettingsKeyKeepsAnotherConfiguredSource(t *testing.T) {
 	for name, source := range map[string]QuotaSource{
 		"an environment variable": {Provider: "zai", Backend: BackendNative, Enabled: true, KeyEnv: "OTHER_GLM_KEY"},
-		"CodexBar":                {Provider: "zai", Backend: BackendCodexBar, Enabled: true},
+		"CodexBar":                {Provider: "zai", Backend: retiredHelperBackend, Enabled: true},
 		"switched off":            {Provider: "zai", Backend: BackendNative},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -31,22 +31,6 @@ type Entry struct {
 	Signals         []json.RawMessage `json:"signals"`
 }
 
-// HelperStatus is independent per provider. A checksum/audit flag alone cannot
-// opt an older client into an unknown access class.
-func (e Entry) HelperStatus() string {
-	if !e.CodexBar.Audited {
-		return "codexbar-not-audited"
-	}
-	switch e.CodexBar.AccessClass {
-	case "standard", "browser-session":
-		return ""
-	case "not-read":
-		return "codexbar-not-read"
-	default:
-		return "codexbar-access-unknown"
-	}
-}
-
 type Signal struct {
 	Type  string `json:"type"`
 	Value string `json:"value"`
@@ -104,7 +88,27 @@ func ParseData(data []byte) (*Catalogue, error) {
 			}
 		}
 	}
+	useOwnReaders(&c)
 	return &c, nil
+}
+
+// useOwnReaders replaces a route for the removed CodexBar helper (#2539), which a publication may
+// still carry: the tool's own reader where this client has one, and no reader otherwise. Choosing a
+// route grants nothing; the reader asks for consent as any other.
+func useOwnReaders(c *Catalogue) {
+	own := map[string]bool{}
+	for _, e := range Fallback().Detectors {
+		own[e.ProviderID] = true
+	}
+	for i, e := range c.Detectors {
+		switch {
+		case e.Preferred == "off":
+		case own[e.ProviderID] && (e.Preferred == "codexbar" || strings.HasPrefix(e.ReaderID, "codexbar:")):
+			c.Detectors[i].Preferred, c.Detectors[i].ReaderID = "native", "native:"+e.ProviderID
+		case e.Preferred == "codexbar":
+			c.Detectors[i].Preferred = "off"
+		}
+	}
 }
 
 func decodeSignal(raw json.RawMessage) (Signal, bool, error) {

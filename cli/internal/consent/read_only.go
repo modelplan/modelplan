@@ -31,6 +31,7 @@ func readOnlyRaw(file string) (State, error) {
 		for tool, record := range s.Tools {
 			setToolScopes(&s, tool, record)
 		}
+		dropHelperSelections(&s)
 	}
 	return s, nil
 }

@@ -64,7 +64,7 @@ func TestConsentAPIKeychainReadbackMatchesLegacyConnectAdmission(t *testing.T) {
 }
 
 func TestConsentAPIRejectsKeychainChoicesForUnusedRoutesAtomically(t *testing.T) {
-	for _, provider := range []string{"codex", "cursor", "gemini", "helper-claude"} {
+	for _, provider := range []string{"codex", "cursor", "gemini"} {
 		for _, choice := range []string{"allow", "deny"} {
 			t.Run(provider+"/"+choice, func(t *testing.T) {
 				home := consentAPIHome(t)
@@ -75,10 +75,6 @@ func TestConsentAPIRejectsKeychainChoicesForUnusedRoutesAtomically(t *testing.T)
 					t.Fatal(err)
 				}
 				id := provider
-				if provider == "helper-claude" {
-					cacheConsentCatalogue(t, "codexbar", "standard", "codexbar:claude")
-					id = "claude"
-				}
 				// Establish another record and receipt to prove the failed request
 				// neither changes permissions nor creates a replay receipt.
 				grantConsentAPI(t, apiRequest(t, 1, 0, []string{"claude"}, nil, nil))

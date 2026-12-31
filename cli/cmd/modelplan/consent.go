@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -37,9 +36,6 @@ type consentChoice struct {
 
 func choice(t detect.Tool, mode string) consentChoice {
 	x := consentChoice{Tool: t.ProviderID, Name: t.DisplayName, ReaderID: t.ReaderID, Backend: t.Preferred, Status: "available", Beta: t.Beta, Group: "standard", Hosts: consentHosts(t.ProviderID, "")}
-	if t.CodexBar.AccessClass == "browser-session" && (t.Preferred == "codexbar" || strings.HasPrefix(t.ReaderID, "codexbar:") || strings.HasPrefix(t.Status, "codexbar-")) {
-		x.Group = "advanced"
-	}
 	x.Access = "Read this tool's existing sign-in and authenticate only to its provider for usage; no credential is stored by ModelPlan."
 	if t.ProviderID == "codex" {
 		x.Access = "Read Codex's saved sign-in (auth.json, read-only, never refreshed or stored; on by default, turn off codex.account_usage.saved_login to stop) to ask chatgpt.com for usage and banked resets; otherwise ask Codex's own runtime; local session records fill in."
@@ -58,17 +54,6 @@ func choice(t detect.Tool, mode string) consentChoice {
 		x.Status = "catalogue-off"
 	case t.Preferred == "native" && strings.HasPrefix(t.ReaderID, "codexbar:"):
 		x.Status = "native-not-supported"
-	case t.Preferred == "codexbar" && t.HelperStatus() != "":
-		x.Status = t.HelperStatus()
-	case t.Preferred == "codexbar" && mode != consent.Automatic:
-		x.Status = "privacy-blocked"
-	case t.Preferred == "codexbar":
-		x.Access = "Via audited CodexBar with CODEXBAR_DISABLE_KEYCHAIN_ACCESS=1 and cookieSource=off: read this tool's own login or audited read-only, no-quota CLI command; no token refresh or browser import."
-		if t.CodexBar.AccessClass == "browser-session" {
-			x.Group = "advanced"
-			x.Status = "browser-session-explicit-only"
-			x.Access = "Browser session (advanced): off by default; use modelplan connect " + t.ProviderID + " --browser-session for a separate explanation and confirmation."
-		}
 	}
 	if len(x.Hosts) == 0 && x.Status == "available" {
 		x.Status = "provider-hosts-unknown"
@@ -95,8 +80,8 @@ func connectDetected(stdin io.Reader, stdout, stderr io.Writer, st *store.Store,
 	legacy, _ := quota.LoadConnections(quotaPaths(st).ConnectionsFile)
 	for _, tool := range detection(st).Tools {
 		if tool.Detected && !tool.HistoryOnly() {
-			if tool.CodexBar.AccessClass == "not-read" && (strings.HasPrefix(tool.ReaderID, "codexbar:") || strings.HasPrefix(tool.Status, "codexbar-")) {
-				continue
+			if strings.HasPrefix(tool.ReaderID, "codexbar:") {
+				continue // a catalogue route for the removed helper that no reader of this client covers
 			}
 			x := choice(tool, mode)
 			if x.Backend == "native" {
@@ -119,13 +104,8 @@ func connectDetected(stdin io.Reader, stdout, stderr io.Writer, st *store.Store,
 		}
 	}
 	if c.json {
-		advanced := []consentChoice{}
-		for _, x := range rows {
-			if x.Group == "advanced" {
-				advanced = append(advanced, x)
-			}
-		}
-		return printJSON(stdout, map[string]any{"schemaVersion": 1, "dryRun": true, "privacy": s.Privacy, "effectivePrivacy": mode, "consentTextVersion": consent.TextVersion, "consentText": consent.Text, "tools": rows, "advanced": advanced})
+		// "advanced" held the removed helper's browser sessions; the key stays so the preview keeps its shape.
+		return printJSON(stdout, map[string]any{"schemaVersion": 1, "dryRun": true, "privacy": s.Privacy, "effectivePrivacy": mode, "consentTextVersion": consent.TextVersion, "consentText": consent.Text, "tools": rows, "advanced": []consentChoice{}})
 	}
 	if len(rows) == 0 {
 		fmt.Fprintln(stdout, "No tools detected. / 未检测到工具。 Run modelplan detect for details.")
@@ -135,26 +115,16 @@ func connectDetected(stdin io.Reader, stdout, stderr io.Writer, st *store.Store,
 	if c.lang != "en" {
 		fmt.Fprintln(stdout, consent.TextZH)
 	}
-	for _, group := range []string{"standard", "advanced"} {
-		if group == "standard" {
-			fmt.Fprintln(stdout, "Standard / 标准")
-		} else {
-			fmt.Fprintln(stdout, "Advanced browser sessions / 高级浏览器会话 (separate command required)")
+	for i, x := range rows {
+		mark := " "
+		if x.Selected {
+			mark = "x"
 		}
-		for i, x := range rows {
-			if x.Group != group {
-				continue
-			}
-			mark := " "
-			if x.Selected {
-				mark = "x"
-			}
-			beta := ""
-			if x.Beta {
-				beta = " · beta"
-			}
-			fmt.Fprintf(stdout, "[%s] %d. %s%s · %s · %s\n", mark, i+1, x.Name, beta, x.Status, x.Access)
+		beta := ""
+		if x.Beta {
+			beta = " · beta"
 		}
+		fmt.Fprintf(stdout, "[%s] %d. %s%s · %s · %s\n", mark, i+1, x.Name, beta, x.Status, x.Access)
 	}
 	fmt.Fprint(stdout, "Selection / 选择 (Enter=checked; numbers separated by commas; none=not now): ")
 	if stdin == nil {
@@ -212,9 +182,6 @@ func connectDetected(stdin io.Reader, stdout, stderr io.Writer, st *store.Store,
 		}
 		current.Privacy = s.Privacy
 		for _, x := range rows {
-			if x.Group == "advanced" {
-				continue
-			}
 			r := current.Tools[x.Tool]
 			r.Region = x.Region
 			r.KeyEnv = x.KeyEnv
@@ -231,9 +198,6 @@ func connectDetected(stdin io.Reader, stdout, stderr io.Writer, st *store.Store,
 	}
 	home, _ := os.UserHomeDir()
 	for _, x := range rows {
-		if x.Group == "advanced" {
-			continue
-		}
 		if x.Tool == "gemini" {
 			err = localusage.SetGemini(home, x.Selected)
 		}
@@ -285,9 +249,7 @@ func disconnectTools(args []string, all bool, stdout, stderr io.Writer, st *stor
 			return exitUsage
 		}
 	}
-	// Select current records and capture cookie obligations under the same lock
-	// as revocation. --all also includes grants committed after the initial list.
-	cookies := map[string]bool{}
+	// Select current records under the same lock as revocation. --all also includes grants committed after the initial list.
 	var disconnectFence consent.Fence
 	err := changeDisconnectConsent(consent.Path(), func(current *consent.State) error {
 		if all {
@@ -305,7 +267,6 @@ func disconnectTools(args []string, all bool, stdout, stderr io.Writer, st *stor
 		ids = unique
 		revokedAt := time.Now().UTC()
 		for _, id := range ids {
-			cookies[id] = current.Tools[id].BrowserCookieCache
 			if err := consent.Set(current, id, false, "", "", revokedAt); err != nil {
 				return err
 			}
@@ -327,7 +288,7 @@ func disconnectTools(args []string, all bool, stdout, stderr io.Writer, st *stor
 			}
 			return current.CheckDisconnectRevocation(id, disconnectFence)
 		}
-		if err = forgetConsentToolGuarded(st, id, cookies[id], guard); err != nil {
+		if err = forgetConsentToolGuarded(st, id, guard); err != nil {
 			break
 		}
 		if err = consent.FinishDisconnectCleanup(consent.Path(), id, disconnectFence); err != nil {
@@ -351,12 +312,12 @@ func disconnectTools(args []string, all bool, stdout, stderr io.Writer, st *stor
 }
 
 // Revocation is durable before this runs. Forget preserves rate gates, source
-// denials, identities and other tools; failed cookie cleanup stays obligatory.
-func forgetConsentTool(st *store.Store, id string, cookies bool) error {
-	return forgetConsentToolGuarded(st, id, cookies, nil)
+// denials, identities and other tools.
+func forgetConsentTool(st *store.Store, id string) error {
+	return forgetConsentToolGuarded(st, id, nil)
 }
 
-func forgetConsentToolGuarded(st *store.Store, id string, cookies bool, guard consent.EraseGuard) error {
+func forgetConsentToolGuarded(st *store.Store, id string, guard consent.EraseGuard) error {
 	p := quotaPaths(st)
 	// Status needs the disabled connection even if the cache locks stay busy.
 	if quota.ProviderName(id) != "" {
@@ -364,13 +325,7 @@ func forgetConsentToolGuarded(st *store.Store, id string, cookies bool, guard co
 			return err
 		}
 	}
-	if err := quota.ForgetToolGuarded(p, id, guard); err != nil {
-		return err
-	}
-	if cookies {
-		return quota.ClearBrowserCookiesGuarded(context.Background(), p, id, guard)
-	}
-	return nil
+	return quota.ForgetToolGuarded(p, id, guard)
 }
 
 func disconnectProvider(p quota.Paths, id string, guard consent.EraseGuard) error {

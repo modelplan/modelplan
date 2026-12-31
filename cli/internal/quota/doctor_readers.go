@@ -420,7 +420,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 				if state != "ok" {
 					failure = state
 				}
-				if e.Account != nil && captureAllowed(p, id, e.Admission, false) {
+				if e.Account != nil && captureAllowed(p, id, e.Admission) {
 					row.Windows += diagnosticWindows(e.Account.Windows, e.Account.ObservedAt, now)
 					if e.Account.ObservedAt.After(last) {
 						last = e.Account.ObservedAt

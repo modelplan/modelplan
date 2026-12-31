@@ -121,7 +121,6 @@ func zaiServer(t *testing.T) (*[]string, func()) {
 func nativePaths(t *testing.T) Paths {
 	dir := t.TempDir()
 	p := Paths{Cache: filepath.Join(dir, "cache"), CodexBarFile: filepath.Join(dir, "codexbar.json"), ConnectionsFile: filepath.Join(dir, "connections.json")}
-	auditFixtureHelpers(t, &p)
 	return p
 }
 
@@ -227,9 +226,6 @@ func TestSelections(t *testing.T) {
 	isolateHome(t)
 	p := nativePaths(t)
 	t.Setenv("Z_AI_API_KEY", "")
-	if err := SetCodexBarEnabled(p.CodexBarFile, []string{"cursor", "zai", "kiro"}); err != nil {
-		t.Fatal(err)
-	}
 	sel := func() map[string]Selection {
 		ss, err := Selections(p)
 		if err != nil {
@@ -241,9 +237,6 @@ func TestSelections(t *testing.T) {
 		}
 		return m
 	}
-	if m := sel(); m["zai"].Backend != BackendCodexBar || m["zai"].Origin != "codexbar.json" || strings.Join(CodexBarActive(p), ",") != "cursor,kiro,zai" {
-		t.Fatalf("legacy = %+v", m)
-	}
 	// An explicit entry decides: native for zai (blocked until its key is set), off for kiro.
 	SetConnection(p.ConnectionsFile, QuotaSource{Provider: "zai", Backend: BackendNative, Enabled: true, Region: "bigmodel-cn"})
 	SetConnection(p.ConnectionsFile, QuotaSource{Provider: "kiro", Backend: BackendNative, Enabled: false})
@@ -251,37 +244,30 @@ func TestSelections(t *testing.T) {
 	if z := m["zai"]; z.Backend != BackendNative || z.Region != "bigmodel-cn" || z.KeyEnv != "Z_AI_API_KEY" || z.KeySet || z.Blocked != "no-key" {
 		t.Fatalf("zai = %+v", z)
 	}
-	if m["kiro"].Backend != BackendOff || strings.Join(CodexBarActive(p), ",") != "cursor" {
-		t.Fatalf("kiro = %+v, codexbar = %v", m["kiro"], CodexBarActive(p))
+	if m["kiro"].Backend != BackendOff {
+		t.Fatalf("kiro = %+v", m["kiro"])
 	}
 	t.Setenv("Z_AI_API_KEY", "test-key")
 	if z := sel()["zai"]; !z.KeySet || z.Blocked != "" {
 		t.Fatalf("with the key: %+v", z)
 	}
-	// The off-switches stop their own backend only; nothing falls back to the other one.
+	// The off-switch stops the native readers.
 	t.Setenv("MODELPLAN_NATIVE", "off")
-	if z := sel()["zai"]; z.Blocked != "native-off" || len(active(p, BackendNative)) != 0 || strings.Join(CodexBarActive(p), ",") != "cursor" {
+	if z := sel()["zai"]; z.Blocked != "native-off" || len(active(p, BackendNative)) != 0 {
 		t.Fatalf("native off: %+v", z)
 	}
 	t.Setenv("MODELPLAN_NATIVE", "")
-	t.Setenv("MODELPLAN_CODEXBAR", "off")
-	if c := sel()["cursor"]; c.Blocked != "codexbar-off" || len(CodexBarActive(p)) != 0 || len(active(p, BackendNative)) != 1 {
-		t.Fatalf("codexbar off: %+v", c)
-	}
-	t.Setenv("MODELPLAN_CODEXBAR", "")
-
-	// Selecting Cursor native explicitly supersedes the legacy bridge.
 	os.WriteFile(p.ConnectionsFile, []byte(`{"schemaVersion":1,"quotaSources":[{"provider":"cursor","backend":"native","enabled":true}]}`), 0o600)
-	if c := sel()["cursor"]; c.Blocked != "" || strings.Join(CodexBarActive(p), ",") != "kiro,zai" {
-		t.Fatalf("cursor = %+v, codexbar = %v", c, CodexBarActive(p))
+	if c := sel()["cursor"]; c.Blocked != "" || len(active(p, BackendNative)) != 1 {
+		t.Fatalf("cursor = %+v", c)
 	}
-	// An unusable file stops every provider it might decide, legacy ones included.
+	// An unusable file stops every provider it might decide.
 	for _, bad := range []string{`{"schemaVersion":2}`, `{"schemaVersion":1,"quotaSources":[{"provider":"nope","backend":"native"}]}`,
 		`{"schemaVersion":1,"quotaSources":[{"provider":"zai","backend":"native","keyEnv":"A B"}]}`,
 		`{"schemaVersion":1,"quotaSources":[{"provider":"zai","backend":"native","region":"mars"}]}`,
 		`{"schemaVersion":1,"quotaSources":[{"provider":"zai","backend":"native"},{"provider":"zai","backend":"codexbar-compat"}]}`} {
 		os.WriteFile(p.ConnectionsFile, []byte(bad), 0o600)
-		if _, err := Selections(p); err == nil || len(CodexBarActive(p)) != 0 {
+		if _, err := Selections(p); err == nil || len(active(p, BackendNative)) != 0 {
 			t.Errorf("%s: accepted", bad)
 		}
 	}

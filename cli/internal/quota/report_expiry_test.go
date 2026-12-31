@@ -14,22 +14,16 @@ import (
 )
 
 func TestReportRowsPreserveExpiredQuota(t *testing.T) {
-	for _, route := range []string{"codexbar", "native", "codex-account", "api-balance"} {
+	for _, route := range []string{"native", "codex-account", "api-balance"} {
 		t.Run(route, func(t *testing.T) {
 			isolateHome(t)
 			t.Setenv("MODELPLAN_READERS", "")
 			t.Setenv("MODELPLAN_NATIVE", "")
-			t.Setenv("MODELPLAN_CODEXBAR", "")
 			t.Setenv("MODELPLAN_CODEX_ACCOUNT", "")
 			t.Setenv("MODELPLAN_IDENTITY", "")
 			p := nativePaths(t)
 			var tool, reader, backend string
 			switch route {
-			case "codexbar":
-				tool, reader, backend = "kiro", "codexbar:kiro", BackendCodexBar
-				if err := SetCodexBarEnabled(p.CodexBarFile, []string{tool}); err != nil {
-					t.Fatal(err)
-				}
 			case "native":
 				tool, reader, backend = "copilot", "native:copilot", BackendNative
 				if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: tool, Backend: backend, Enabled: true}); err != nil {
@@ -70,12 +64,8 @@ func TestReportRowsPreserveExpiredQuota(t *testing.T) {
 			seed := func(w Window) {
 				t.Helper()
 				entry := codexbarEntry{Provider: tool, Status: "ok", ObservedAt: start, Windows: []Window{w},
-					Admission: captureFor(p, tool, route == "codexbar")}
+					Admission: captureFor(p, tool)}
 				switch route {
-				case "codexbar":
-					if err := saveCodexBar(p.Cache, &codexbarSnap{SchemaVersion: 1, ObservedAt: start, Status: "ok", Providers: []codexbarEntry{entry}}); err != nil {
-						t.Fatal(err)
-					}
 				case "native":
 					write(nativePath(p.Cache), nativeSnap{SchemaVersion: 1, Providers: []codexbarEntry{entry}})
 				case "api-balance":

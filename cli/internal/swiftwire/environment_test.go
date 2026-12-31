@@ -102,11 +102,11 @@ func TestZCodeDataBaseDirReachesTheChild(t *testing.T) {
 }
 
 func TestMixedUseEngineSwitchesOnlyDisable(t *testing.T) {
-	input := []string{"MODELPLAN_CODEXBAR=OFF", "MODELPLAN_EFFORT_SUGGESTION=off", "CODEXBAR_DISABLE_KEYCHAIN_ACCESS=1"}
+	input := []string{"MODELPLAN_EFFORT_SUGGESTION=off"}
 	if got := appserver.ChildEnvironment(input); !reflect.DeepEqual(got, input) {
 		t.Fatal("lost disabling values")
 	}
-	if got := appserver.ChildEnvironment([]string{"MODELPLAN_CODEXBAR=/synthetic/tool", "MODELPLAN_EFFORT_SUGGESTION=on", "CODEXBAR_DISABLE_KEYCHAIN_ACCESS=0"}); len(got) != 0 {
+	if got := appserver.ChildEnvironment([]string{"MODELPLAN_EFFORT_SUGGESTION=on"}); len(got) != 0 {
 		t.Fatal("enabled a feature or forwarded an executable override")
 	}
 }

@@ -226,11 +226,7 @@ func connectProvider(args []string, stdin io.Reader, stdout, stderr io.Writer, s
 			record.Profiles = nil
 		}
 		current.Tools[id] = record
-		if err := consent.Set(current, id, true, e.ReaderID, backend, time.Now()); err != nil {
-			return err
-		}
-		consent.SetBrowserSession(current, id, false)
-		return nil
+		return consent.Set(current, id, true, e.ReaderID, backend, time.Now())
 	})
 	if err != nil {
 		fmt.Fprintln(stderr, err)

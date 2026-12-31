@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -112,21 +111,13 @@ func TestNotNowEOFAndInvalidSelectionEnableNothing(t *testing.T) {
 		})
 	}
 }
-func TestChoiceNeverFallsBackAndRequiresAudit(t *testing.T) {
+func TestChoiceNeverFallsBack(t *testing.T) {
 	tool := detect.Tool{Entry: detect.Entry{ProviderID: "claude", ReaderID: "native:claude-code", Preferred: "native"}, Detected: true}
 	if x := choice(tool, consent.Automatic); x.Backend != "native" || !x.Selected {
 		t.Fatal(x)
 	}
-	tool.Preferred = "codexbar"
-	if x := choice(tool, consent.Automatic); x.Selected || x.Status != "codexbar-not-audited" {
-		t.Fatal(x)
-	}
-	tool.CodexBar.Audited = true
-	tool.CodexBar.AccessClass = "standard"
-	if x := choice(tool, consent.Automatic); !x.Selected || !strings.Contains(x.Access, "CodexBar") {
-		t.Fatal(x)
-	}
-	if x := choice(tool, consent.Passive); x.Selected {
+	tool.ReaderID = "codexbar:claude"
+	if x := choice(tool, consent.Automatic); x.Selected || x.Status != "native-not-supported" {
 		t.Fatal(x)
 	}
 	tool.Preferred = "off"
@@ -388,18 +379,17 @@ func TestReadersOffAndPassiveAdmission(t *testing.T) {
 
 func TestPublishedAuditGateAndPassivePolicy(t *testing.T) {
 	for _, v := range []struct {
-		preferred       string
-		audited, legacy bool
-		mode, want      string
+		preferred  string
+		mode, want string
 	}{
-		{"codexbar", false, false, "", "codexbar-not-audited"},
-		{"codexbar", false, true, "", "codexbar-not-audited"},
-		{"codexbar", true, false, "", ""},
-		{"codexbar", true, false, "passive", "reader-consent-or-privacy"},
-		{"native", false, false, "passive", "reader-consent-or-privacy"},
-		{"off", true, false, "", "catalogue-off"},
+		{"native", "", ""},
+		// A route an older publication still names for the removed helper is the tool's own reader.
+		{"codexbar", "", ""},
+		{"codexbar", "passive", "reader-consent-or-privacy"},
+		{"native", "passive", "reader-consent-or-privacy"},
+		{"off", "", "catalogue-off"},
 	} {
-		t.Run(v.preferred+v.mode+strconv.FormatBool(v.legacy), func(t *testing.T) {
+		t.Run(v.preferred+v.mode, func(t *testing.T) {
 			consentFixtureHome(t)
 			t.Setenv("MODELPLAN_READERS", v.mode)
 			f := newPublicationFixture(t, func(doc map[string]json.RawMessage) {
@@ -407,7 +397,7 @@ func TestPublishedAuditGateAndPassivePolicy(t *testing.T) {
 				json.Unmarshal(doc["data"], &data)
 				data["detectorSchemaVersion"] = json.RawMessage("1")
 				data["detectorRevision"] = json.RawMessage("3")
-				data["detectors"] = publicationJSON(t, []any{map[string]any{"providerId": "cursor", "displayName": "Cursor", "readerId": "native:cursor", "preferred": v.preferred, "codexbar": map[string]any{"audited": v.audited, "accessClass": "standard"}, "minCli": "0.1.0", "beta": true, "detectionStatus": "signals", "signals": []any{map[string]string{"type": "path", "value": ".cursor"}}}})
+				data["detectors"] = publicationJSON(t, []any{map[string]any{"providerId": "cursor", "displayName": "Cursor", "readerId": "native:cursor", "preferred": v.preferred, "minCli": "0.1.0", "beta": true, "detectionStatus": "signals", "signals": []any{map[string]string{"type": "path", "value": ".cursor"}}}})
 				doc["data"] = publicationJSON(t, data)
 			})
 			st, err := store.Open()
@@ -423,23 +413,10 @@ func TestPublishedAuditGateAndPassivePolicy(t *testing.T) {
 			if err := st.SaveState(store.State{PublicationID: f.id, ManifestHash: publicationHash(f.manifest), Component: "client", ComponentHash: f.objectHash}); err != nil {
 				t.Fatal(err)
 			}
-			backend := v.preferred
-			if backend == "off" {
-				backend = "native"
-			}
 			p := quotaPaths(st)
-			if v.legacy {
-				err = quota.SetConnection(p.ConnectionsFile, quota.QuotaSource{Provider: "cursor", Backend: quota.BackendCodexBar, Enabled: true})
-			} else {
-				err = consent.Change(consent.Path(), func(s *consent.State) error {
-					reader := "native:cursor"
-					if backend == "codexbar" {
-						reader = "codexbar:cursor"
-					}
-					return consent.Set(s, "cursor", true, reader, backend, time.Now())
-				})
-			}
-			if err != nil {
+			if err := consent.Change(consent.Path(), func(s *consent.State) error {
+				return consent.Set(s, "cursor", true, "native:cursor", "native", time.Now())
+			}); err != nil {
 				t.Fatal(err)
 			}
 			ss, err := quota.Selections(p)

@@ -200,9 +200,7 @@ def check(root, entries, files=None, go=None, evaluate_swift=False):
         entry = next(e for e in entries if e['id'] == 'font:' + family['id'])
         require(entry['licenseSpdxId'] == 'OFL-1.1' and entry['licenseTextPath'] == 'fonts/' + family['licenseFile'] and
                 entry['copyright'] == [family['copyright']], 'font attribution drift')
-    pin = json.loads((root / 'cli/internal/quota/codexbar-pin.json').read_text())
     cb = next(e for e in entries if e['id'] == 'codexbar')
-    require(cb['version'] == pin['version'] and cb['source'] == pin['release'], 'CodexBar pin drift')
     require((root / BASE / cb['licenseTextPath']).read_bytes() == (root / 'LICENSES/CodexBar-MIT.txt').read_bytes(), 'CodexBar licence drift')
     vendored_coverage(root, files, entries)
     return go, pins
@@ -235,8 +233,8 @@ native Pulse shell port have separate entries pinned to their own source revisio
 Upstream third-party notices are reproduced as provenance; this does not mean
 Pulse's icons, providers or other unported components are bundled. three.js is
 listed only when a PR actually ships it.
-CodexBar covers the pinned optional helper and the already-ported native readers;
-its separate upstream binary retains its own bundled dependency notices.
+CodexBar covers the native readers ported from it; no CodexBar binary is shipped
+or downloaded.
 
 The Go list is the union of actual non-test CLI dependency graphs for all six
 release targets (CGO disabled), resolved from cli/go.mod. Test/tool-only modules
@@ -256,7 +254,7 @@ CI also rejects unlisted vendored three.js, Pulse paths and Apache-derived sourc
 
 '''
     docs = intro + '\n'.join(section(root, e) for e in entries)
-    cli_entries = [e for e in entries if e['kind'] in ('go-module', 'source-port', 'helper')]
+    cli_entries = [e for e in entries if e['kind'] in ('go-module', 'source-port')]
     cli = '# Third-party notices\n\nGenerated from desktop/third-party/notices.json. Includes the CLI dependency union across all release platforms and ported reader attributions.\n\n'
     cli += '\n'.join(section(root, e) for e in cli_entries)
     return {BASE + '/NOTICES.md': docs, 'cli/THIRD-PARTY-NOTICES.md': cli}

@@ -26,7 +26,7 @@ type Plan struct {
 	rules map[string]bool
 }
 
-// vendorReading: the provider that reads a developer's plan (natively or through CodexBar), for a
+// vendorReading: the provider that reads a developer's plan, for a
 // declared plan without windows of its own.
 var vendorReading = map[string]string{"zhipuai": "zai"}
 
@@ -93,7 +93,7 @@ func linkedReading(session, declared *quota.Account, accounts []quota.Account, p
 	var match *quota.Account
 	for i := range accounts {
 		a := &accounts[i]
-		if (a.Source != "codexbar:"+provider && a.Source != "native:"+provider) || verifiedRef(a) != ref || len(a.Windows) == 0 {
+		if a.Source != "native:"+provider || verifiedRef(a) != ref || len(a.Windows) == 0 {
 			continue
 		}
 		if match != nil {

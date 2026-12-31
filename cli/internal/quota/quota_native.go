@@ -620,7 +620,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		named, stampScope, hidden, storeKey := hiddenNative(ctx, p, x, state.Fence())
 		keepHidden := func(named codexbarEntry) error {
 			if stampScope == "" {
-				stampScope = captureScope(p, x.Provider, false)
+				stampScope = captureScope(p, x.Provider)
 			}
 			named.Provider, named.Source, named.ObservedAt = x.Provider, "api", now.UTC()
 			named.Region, named.KeyEnv = x.Region, x.KeyEnv
@@ -884,7 +884,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		if e.Status == "ok" && e.Admission == nil {
 			scope := stampScope
 			if scope == "" {
-				scope = captureScope(p, x.Provider, false)
+				scope = captureScope(p, x.Provider)
 			}
 			e.Admission = state.CaptureStamp(scope)
 		}
@@ -939,7 +939,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			}
 			if !e.Withheld { // nothing of an earlier reading stays with a hidden account
 				e = decideNativeWindows(old, e, now, displayBoundary{
-					accountChanged: !sameAccount || len(old.Windows) > 0 && !captureAllowed(p, x.Provider, old.Admission, false),
+					accountChanged: !sameAccount || len(old.Windows) > 0 && !captureAllowed(p, x.Provider, old.Admission),
 					consentRevoked: e.ErrorCode == "consent_required",
 				})
 			}
@@ -949,7 +949,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			old := previous[x.Provider]
 			// A consent generation does not establish continuity between two ACP sign-ins.
 			e = decideNativeWindows(old, e, now, displayBoundary{
-				accountChanged: e.Status == "ok" || old.ReadingGeneration != legacyReadingGeneration(p, x.Provider) || !captureAllowed(p, x.Provider, old.Admission, false),
+				accountChanged: e.Status == "ok" || old.ReadingGeneration != legacyReadingGeneration(p, x.Provider) || !captureAllowed(p, x.Provider, old.Admission),
 				consentRevoked: e.ErrorCode == "consent_required",
 				signedOut:      e.ErrorCode == "not_signed_in",
 			})
@@ -1327,7 +1327,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 		}
 		switch {
 		case x.Blocked == "no-native-reader":
-			st.Status, st.Reason = "unsupported_schema", "no native reader for "+x.Provider+"; set its backend to codexbar-compat"
+			st.Status, st.Reason = "unsupported_schema", "no native reader for "+x.Provider
 		case x.Blocked == "native-off":
 			st.Status, st.Reason = "missing", "native readers are off (MODELPLAN_NATIVE)"
 		case x.Blocked != "" && x.Blocked != "no-key":
@@ -1585,7 +1585,7 @@ func (s *nativeSnap) nativeJoin(p Paths, x Selection, e codexbarEntry, ok bool, 
 		ok = false
 	}
 	if ok && (e.Status == "ok" || len(e.Windows) != 0 || e.Balance != nil || e.expiredQuotaReading) {
-		ok = captureAllowed(p, x.Provider, e.Admission, false)
+		ok = captureAllowed(p, x.Provider, e.Admission)
 		if ok && x.Provider == toolid.OpenCodeGo {
 			ok = x.Blocked == "" && openCodeGoCacheMatches(p, x, e, s.OpenCodeKeyCheck)
 		}
@@ -1598,7 +1598,7 @@ const readingLostReason = "reading lost: read before under the same consent, not
 
 // readingLost: the cached entry holds a reading this admission may show, yet the projection did not join it.
 func readingLost(p Paths, provider string, e codexbarEntry) bool {
-	return e.Provider == provider && len(e.Windows) > 0 && !e.ObservedAt.IsZero() && captureAllowed(p, provider, e.Admission, false)
+	return e.Provider == provider && len(e.Windows) > 0 && !e.ObservedAt.IsZero() && captureAllowed(p, provider, e.Admission)
 }
 
 // legacyReadingGeneration (macrevb-1356-3): the reader's consent reading generation, the same fence the
@@ -1663,7 +1663,7 @@ func legacyConfigRoute(p Paths, provider string) bool {
 // admission may show, and for a detected key the reference of the key sent now must be the reading's own
 // (lookup only; nothing is allocated for a failed read). With identity off a key reading is not kept.
 func legacyReadingSurvives(p Paths, x Selection, old codexbarEntry, code, key, scope string, hasBalance bool) bool {
-	if !readingSurvivesFailure(code) || (len(old.Windows) == 0 && !hasBalance) || old.ObservedAt.IsZero() || !captureAllowed(p, x.Provider, old.Admission, false) ||
+	if !readingSurvivesFailure(code) || (len(old.Windows) == 0 && !hasBalance) || old.ObservedAt.IsZero() || !captureAllowed(p, x.Provider, old.Admission) ||
 		!readingGenerationAccepted(p, x.Provider, old.ReadingGeneration, key) {
 		return false
 	}
@@ -1777,7 +1777,7 @@ func runtimeNativeCapture(p Paths, provider string, previous, entry codexbarEntr
 		entry.ReadingGeneration = legacyReadingGeneration(p, provider)
 	} else if len(entry.Windows) != 0 {
 		if entry.ErrorCode != "not_signed_in" &&
-			readingGenerationAccepted(p, provider, previous.ReadingGeneration, "") && captureAllowed(p, provider, previous.Admission, false) {
+			readingGenerationAccepted(p, provider, previous.ReadingGeneration, "") && captureAllowed(p, provider, previous.Admission) {
 			entry.ReadingGeneration = previous.ReadingGeneration
 		} else {
 			entry.Windows, entry.ReportedModels = nil, nil
@@ -2142,7 +2142,7 @@ func zaiEstablishedRef(p Paths, snap *nativeSnap, now time.Time) *string {
 	ref := ""
 	if snap != nil {
 		for _, e := range snap.Providers {
-			if e.Provider == "zai" && e.SubscriptionRef != "" && captureAllowed(p, "zai", e.Admission, false) && retainedReadingShown(p, x, e) {
+			if e.Provider == "zai" && e.SubscriptionRef != "" && captureAllowed(p, "zai", e.Admission) && retainedReadingShown(p, x, e) {
 				ref = e.SubscriptionRef
 			}
 		}
@@ -2152,7 +2152,7 @@ func zaiEstablishedRef(p Paths, snap *nativeSnap, now time.Time) *string {
 		current := readerGenerationID(g.Generation)
 		// A read under the current generation that did not rebind the reading proved nothing
 		// (or another account): its reference is not carried.
-		if s := loadZaiConfigState(p.Cache); s.Good != nil && s.Good.SubscriptionRef != "" && captureAllowed(p, "zai", s.Good.Admission, false) &&
+		if s := loadZaiConfigState(p.Cache); s.Good != nil && s.Good.SubscriptionRef != "" && captureAllowed(p, "zai", s.Good.Admission) &&
 			(s.GoodGeneration == current || s.AttemptGeneration != current) {
 			ref = s.Good.SubscriptionRef
 		}

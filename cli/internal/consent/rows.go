@@ -20,6 +20,9 @@ func (a Admission) RowsInput(now time.Time) rows.Input {
 	sort.Strings(ids)
 	for _, id := range ids {
 		record := a.state.Tools[id]
+		if record.Backend == BackendDropped {
+			continue // a dropped helper selection is no decision: the tool asks for consent
+		}
 		decision := rows.ConsentDenied
 		if record.Allowed {
 			decision = rows.ConsentAllowed

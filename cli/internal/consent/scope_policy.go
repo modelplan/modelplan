@@ -107,10 +107,6 @@ func Definition(id string) (ScopeDefinition, bool) {
 	if d, ok := scopeIndex()[id]; ok {
 		return d, true
 	}
-	tool, path, ok := strings.Cut(id, ".")
-	if ok && ValidTool(tool) && (path == "account_usage.codexbar" || path == "account_usage.browser_session") {
-		return ScopeDefinition{ID: id, Tool: tool, Class: Bridge, Route: strings.TrimPrefix(path, "account_usage.")}, true
-	}
 	return ScopeDefinition{}, false
 }
 
@@ -141,17 +137,14 @@ func ValidScope(id string) bool {
 }
 
 // schemaOneScopes freezes the read paths covered by the shipped tool-level
-// grant. Future scopes must not be added here. Helper grants covered a separate
-// bridge route; they do not prove access to a native saved-login path.
+// grant. Future scopes must not be added here. A grant for the removed helper reader
+// does not prove access to a native saved-login path.
 func schemaOneScopes(tool string, r Record) []string {
 	var ids []string
 	for _, spec := range historysource.All() {
 		if spec.SchemaOneGrant && spec.Owner == tool {
 			ids = append(ids, spec.Scope)
 		}
-	}
-	if (r.Backend == "codexbar" || r.Backend == "codexbar-compat") && r.ReaderID == "codexbar:"+tool {
-		return append(ids, HelperScope(tool, r.BrowserSession))
 	}
 	if r.Backend != "native" || (r.ReaderID != "native:"+tool && !(tool == "claude" && r.ReaderID == "native:claude-code")) || r.BrowserSession {
 		return ids
@@ -242,7 +235,7 @@ func (s State) AllowsScope(id, mode string) bool {
 		}
 		// An older tool-level allow predates this scope and did not refuse it. A tool
 		// denial, a stale consent text, a denied source or a chosen non-native backend
-		// still vetoes it, so migration never widens a CodexBar choice.
+		// still vetoes it, so migration never widens another reader choice.
 		if r, decided := s.Tools[d.Tool]; decided && (!r.Allowed || r.ConsentTextVersion != TextVersion || r.DeniedSources[d.Class] || (r.Backend != "" && r.Backend != "native")) {
 			return false
 		}
@@ -262,9 +255,6 @@ func (s State) ScopeDenied(id string) bool {
 }
 
 func (s State) scopeFor(tool, class string) string {
-	if class == Bridge {
-		return HelperScope(tool, s.Tools[tool].BrowserSession)
-	}
 	if class == "keychain" {
 		class = Credential
 	}
@@ -288,27 +278,6 @@ func (s State) scopeFor(tool, class string) string {
 func (s State) ScopeDecided(tool, class string) bool {
 	_, ok := s.Scopes[s.scopeFor(tool, class)]
 	return ok
-}
-
-// HelperScope keeps standard and separately authorized browser-session routes
-// distinct, including for a retired provider whose native catalogue disappeared.
-func HelperScope(tool string, browser bool) string {
-	if browser {
-		return tool + ".account_usage.browser_session"
-	}
-	return tool + ".account_usage.codexbar"
-}
-func SetBrowserSession(s *State, tool string, browser bool) {
-	opposite := HelperScope(tool, !browser)
-	if old, exists := s.Scopes[opposite]; exists {
-		old.Allowed = false
-		s.RevokeScope(opposite)
-		s.Scopes[opposite] = old
-	}
-	r := s.Tools[tool]
-	r.BrowserSession = browser
-	s.Tools[tool] = r
-	setToolScopes(s, tool, r)
 }
 
 // AutoLocalLogScopes lists the scopes D240 (owner 2026-11-13) allows without a prompt for

@@ -84,6 +84,9 @@ func EraseScopeGuarded(p Paths, scope string, forget bool, guard consent.EraseGu
 	if path == "local_history" {
 		return forgetLocalHistory(p, tool)
 	}
+	if consent.RetiredHelperScope(scope) {
+		return forgetTool(p, tool, false, forget, retiredHelperClass, scope)
+	}
 	d, known := consent.Definition(scope)
 	if scope == consent.ScopeCodexAccountUsageSavedLogin {
 		// macrev2-1493-6: unlike a refresh extension, Codex's saved sign-in produces a reading of

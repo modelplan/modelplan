@@ -19,7 +19,7 @@ import (
 )
 
 // Subscriptions are known by random local references. When a reader sees which account a meter
-// belongs to (Codex's account reading, Claude Code's own account metadata, CodexBar's account id,
+// belongs to (Codex's account reading, Claude Code's own account metadata,
 // the API key of a native reader), the collecting run maps a keyed hash of that identity to a
 // reference in <cache>/observed/subscriptions.json, made at random the first time. The identity
 // itself is never stored, and the hash never leaves that file: the snapshot and the ledgers carry
@@ -27,7 +27,7 @@ import (
 // shows only references made before.
 
 // Binding: which subscription an account's meters belong to. Status is verified: the reader saw
-// the account. Basis names how: codex-account, claude-config, codexbar or api-key.
+// the account. Basis names how: codex-account, claude-config or api-key.
 type Binding struct {
 	Ref        string    `json:"subscriptionRef"`
 	Status     string    `json:"status"`

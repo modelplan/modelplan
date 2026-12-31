@@ -262,7 +262,7 @@ func TestMiniMaxNativeCacheResetAndErrorBackoff(t *testing.T) {
 	if NativeDue(p, minimaxNow.Add(10*time.Minute)) || !NativeDue(p, minimaxNow.Add(30*time.Minute)) {
 		t.Fatal("error backoff")
 	}
-	for _, bad := range []QuotaSource{{Provider: "minimax", Backend: BackendCodexBar}, {Provider: "minimax", Backend: BackendNative, Region: "auto"}, {Provider: "minimax", Backend: BackendNative, KeyEnv: "bad name"}} {
+	for _, bad := range []QuotaSource{{Provider: "minimax", Backend: retiredHelperBackend}, {Provider: "minimax", Backend: BackendNative, Region: "auto"}, {Provider: "minimax", Backend: BackendNative, KeyEnv: "bad name"}} {
 		if err := SetConnection(p.ConnectionsFile, bad); err == nil {
 			t.Fatal(fmt.Sprintf("accepted invalid selection: %+v", bad))
 		}
