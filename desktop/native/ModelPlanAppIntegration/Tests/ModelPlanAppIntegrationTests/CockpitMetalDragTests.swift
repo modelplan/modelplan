@@ -73,7 +73,7 @@ import XCTest
             appearance: appearance, shellSession: session, anchor: { mark }, statusScreen: { display.frame }, openPoint: { nil })
         page.screens = { [display] }
         page.makeNativeDeck = { _ in mount }
-        addTeardownBlock { @MainActor in page.discard() }
+        tearDownOnMain { page.discard() }
         page.open()
         XCTAssertTrue(page.hasNativeDeck, "fixture: the native Deck")
         mount.apply(HardwareFrame(context: "drag", viewRevision: 1, lamps: [], disabled: [], currentTier: .m, sliderPosition: 0, a11ySummary: ""))

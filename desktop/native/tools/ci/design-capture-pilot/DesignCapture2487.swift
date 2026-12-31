@@ -1157,6 +1157,14 @@ extension G1SettingsJourneys {
             if name.hasPrefix("mcp-single") {
                 try await press("key-sub-1")
                 try await waitDOM("[...document.querySelectorAll('.te-window-row [role=rowheader]')].some(el => el.textContent.includes('MCP'))")
+                if name == "mcp-single-percentage" {
+                    // A count inherited from the shared fixture also contains "MCP".
+                    try await waitDOM("""
+                    [...document.querySelectorAll('.te-window-row')].some(row =>
+                      row.querySelector('[role=rowheader] b')?.textContent.trim() === 'MCP' &&
+                      row.querySelector('[role=cell]')?.textContent.includes('%'))
+                    """)
+                }
             } else {
                 try await waitDOM("!!document.querySelector('[data-role=te-screen] [data-role=quota-value]')")
             }

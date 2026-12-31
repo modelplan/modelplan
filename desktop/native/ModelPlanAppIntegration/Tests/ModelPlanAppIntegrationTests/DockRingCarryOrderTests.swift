@@ -88,7 +88,7 @@ import ModelPlanCockpitWeb
         // Relaunch on the same profile: the saved order comes back.
         await app.composition.stop()
         let (again, reopened) = try await launch(root)
-        addTeardownBlock { @MainActor in await again.composition.stop() }
+        tearDownOnMain { await again.composition.stop() }
         let saved = await reopened.snapshot()
         XCTAssertEqual(saved.preferences.subscriptions.order, [first, second])
         XCTAssertEqual(shown(again), [first, second], "the widget shows the saved order after a relaunch")
@@ -103,7 +103,7 @@ import ModelPlanCockpitWeb
         let seeded = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
         _ = try await seeded.update { $0.subscriptions = .init(order: [self.second, self.first]) }
         let (app, _) = try await launch(root, store: seeded)
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         let dock = app.composition.dock, view = dock.dockView, editor = app.settingsHost.application.editor
         XCTAssertEqual(shown(app), [second, first])
 

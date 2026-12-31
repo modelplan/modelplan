@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { client } from "../merge-gates/github.mjs";
 import { feed } from "../merge-gates/rules.mjs";
-import { buildBrief, decide } from "./brief.mjs";
+import { buildBrief, decide, notesMarker } from "./brief.mjs";
 import { coordinatorRulings } from "./rulings.mjs";
 
 const env = process.env;
@@ -64,6 +64,7 @@ writeFileSync(paths.files, git("diff", "--name-status", "--no-color", base, d.he
 if (d.since) writeFileSync(paths.delta, git("diff", "--no-color", "--no-ext-diff", d.since, d.head));
 const stat = git("diff", "--stat=160", "--no-color", base, d.head);
 const referenceMap = existsSync("scripts/merge-gates/reference-map.json");
+writeFileSync(join(dir, "reviewed-notes"), notesMarker(pr));
 writeFileSync(join(dir, "brief.md"), buildBrief({ pr, d, lane: env.LANE, paths, stat, referenceMap, rulings: coordinatorRulings(items) }));
 
 console.log(`pr-review: review #${n} @ ${d.head} tier ${d.tier} ${d.mode}${d.since ? ` since ${d.since}` : ""} as (${env.LANE})`);

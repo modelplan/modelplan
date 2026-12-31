@@ -302,7 +302,7 @@ private actor CardDismissalClient: EngineClient {
             settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en-US"]),
             createsNativePanels: false, cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment,
             deadlineNow: { now }, makeClient: { _, store in CardDismissalClient(store: store, rows: rows) }, activateSettings: {})
-        addTeardownBlock { @MainActor in
+        tearDownOnMain {
             await app.composition.stop()
             try? FileManager.default.removeItem(at: profile)
         }
