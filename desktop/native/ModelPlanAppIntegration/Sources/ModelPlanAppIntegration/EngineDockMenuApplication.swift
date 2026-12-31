@@ -307,7 +307,7 @@ struct StatusNoticePresentation {
     private let makeSettingsSurface: (@MainActor (SettingsEditor) -> any SettingsWindowSurface)?
     private let makeConsole: (@MainActor (EngineDockMenuComposition) -> any EngineRowsConsoleSurface)?
     private(set) var console: (any EngineRowsConsoleSurface)?
-    private var firstRunFlow: CommunityConnectionFlow?
+    private(set) var firstRunFlow: CommunityConnectionFlow?
     /// #2976: setup is "active" from launch until the first-run page has been shown once. Normally that is the same moment;
     /// while the consent gate does not pass, no page is shown, the engine does not start, the menu bar icon says "setting
     /// up", and the Quota Gauges and the cockpit prewarm wait.
@@ -1298,11 +1298,7 @@ struct StatusNoticePresentation {
                 activate: activateSettings,
                 makeFirstRun: makeFirstRunSurface ?? { [settingsHost] _ in FirstRunWindowSurface(host: settingsHost) })
             firstRunFlow?.admit = { [weak self] in await self?.passFirstRunConsentGate() ?? false }
-            firstRunFlow?.onSetupClosed = { [weak self] in
-                self?.releasePrewarmOnce()
-                self?.renderMenu()
-                self?.revealPendingWidgetIfReadable()
-            }
+            firstRunFlow?.onSetupClosed = { [weak self] in self?.firstRunPresentationChanged() }
             settingsHost.firstRunEngine = { [weak self] in self?.firstRunEngine ?? .looking }
             settingsHost.onFirstRunRetry = { [weak self] in self?.lifecycleCoordinator?.retryPending() }
             scopeConsentEntry.controller.onRetryTool = { [weak self] tool in self?.retryReading(tool) }
@@ -1618,11 +1614,8 @@ struct StatusNoticePresentation {
         case .shortcutPreferencesChanged(let openCockpit, let toggleDock):
             registerShortcuts(openCockpit: openCockpit, toggleDock: toggleDock)
         case .firstRunShown:
-            releasePrewarmOnce()
-            renderMenu()
-            // D56: once, when the first tool is read, show where the widget is.
             pendingFirstWidget = true
-            revealPendingWidgetIfReadable()
+            firstRunPresentationChanged()
         default:
             // Shortcut, notification delivery and help actions remain explicitly deferred
             // in this draft until their owners supply production consumers.
@@ -1677,15 +1670,10 @@ struct StatusNoticePresentation {
         updateService?.apply(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
         if previous != teUpdateAlert { onTEReminderChange?(); if usesTEMenuBar { renderMenu() } }
     }
-    private func revealFirstWidget() {
+    func revealFirstWidget() {
         pendingFirstWidget = false
         allowDockPresentation()
         findQuotaWidget()
-    }
-    /// The first reading arrived after the first run was shown.
-    private func revealPendingWidgetIfReadable() {
-        guard pendingFirstWidget, !firstRunHoldsLaunch, !terminating, !lifecyclePaused, hasReadings else { return }
-        revealFirstWidget()
     }
     /// E4: the first launch holds the cockpit prewarm until the first-run page is up.
     func releasePrewarmOnce() {
