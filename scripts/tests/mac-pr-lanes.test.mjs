@@ -196,7 +196,7 @@ test("#3163: a read that does not answer is given up after 5 s", async () => {
 
 // The plan itself, run as the workflow runs it, against an invented GitHub and a temporary repository.
 async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSettings/Sources/A.swift", stack, duplicate, ready,
-  linux = "success", dispatch, diagnostic, compile }) {
+  linux = "success", dispatch, diagnostic, compile, scenes, nextScenes, evidence }) {
   const dir = mkdtempSync(path.join(tmpdir(), "mac-lane-"));
   const asked = [];
   let upper, parent, membership, previous;
@@ -249,8 +249,9 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
       name: "mac / build", status: "completed", conclusion: "success", run_attempt: 1,
       completed_at: "2026-12-30T01:20:00Z",
       steps: [`Mac comparison base ${previous.base}`, "Build",
-        ...(previous.captures ? ["Say what the captures gave"] : [])
-      ].map(name => ({ name, conclusion: "success" })),
+        ...(previous.captures ? ["Say what the captures gave", previous.evidence].filter(Boolean) : [])
+      ].map(name => ({ name, conclusion: "success" })).concat(previous.captures
+        ? [{ name: "Capture the declared scenarios", conclusion: "failure" }] : []),
     }, ...(duplicate ? [{ name: "design captures (report only)", id: 101, status: "completed",
       conclusion: "failure", run_attempt: 1, completed_at: "2026-12-30T01:21:00Z" }] : [])] });
     send(404, {});
@@ -291,6 +292,7 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
     if (ready || duplicate || dispatch === "draft") {
       upper.draft = true;
       upper.body = labels.includes("pictures") ? "Design-captures: settings-general" : "Visual-change: none";
+      if (scenes) upper.body = `Design-captures: ${scenes}`;
     }
     const sha = upper.head.sha;
     if (stack && !stack.undeclared) {
@@ -329,11 +331,13 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
       previous = { id: 10, path: ".github/workflows/mac-compile-pr.yml", head_sha: sha,
         head_repository: repo, display_title: `mac pr #3037 @ ${sha}`, base: /^base=(.*)$/m.exec(initial)[1],
         captures: /^captures=true$/m.test(initial),
+        evidence: evidence ?? "Requested scenes: " + (scenes ?? "settings-general"),
         status: "completed", conclusion: "success",
         event: env.EVENT, run_attempt: 1, created_at: "2026-12-30T01:00:00Z" };
       if (duplicate || ready) {
         env.EVENT = duplicate ? "workflow_dispatch" : "pull_request";
         upper.draft = Boolean(duplicate);
+        if (nextScenes) upper.body = `Design-captures: ${nextScenes}`;
         asked.length = 0;
       } else if (stack.retarget) {
         parent.state = "closed";
@@ -412,6 +416,30 @@ test("#4220: ready_for_review keeps the green build and takes no lane", async ()
     assert.deepEqual(asked, []);
     assert.match(summary, /run 10 already did this job/);
   }
+});
+
+test("#4472: ready reuses only a run that was asked for every declared scene", async () => {
+  const steps = jobLines("mac-compile-pr-job.yml", "build").join("\n");
+  assert.ok(steps.includes("Requested scenes: ${{ steps.captures.outputs.plan && join(fromJSON(steps.captures.outputs.plan).scenarios.*.id, ',') }}"));
+  const first = "settings-general";
+  const both = first + ",2417-settings-alerts";
+  for (const [scenes, nextScenes, evidence, rebuild] of [
+    [first, both, "Requested scenes: settings-general", true],
+    [both, "2417-settings-alerts, settings-general", "Requested scenes: " + both, false],
+    [both, first, "Requested scenes: " + both, false],
+    [first, first, "", true],
+    [first, first, "Requested scenes: settings-general,?", true],
+  ]) {
+    const { output } = await runPlan({ ready: true, labels: ["pictures"], lanes: [0, 0, 0, 0], scenes, nextScenes, evidence });
+    assert.match(output, new RegExp(`^mac=${rebuild}$`, "m"));
+    assert.match(output, new RegExp(`^captures=${rebuild}$`, "m"), `${scenes} to ${nextScenes} with ${evidence}`);
+  }
+});
+
+test("#4472: a duplicate dispatch needs the extra scene even after a failed attempt", async () => {
+  const { output } = await runPlan({ duplicate: true, labels: ["pictures"], lanes: [0, 0, 0, 0],
+    nextScenes: "settings-general,2417-settings-alerts" });
+  assert.match(output, /^captures=true$/m);
 });
 
 test("#4215: a duplicate draft dispatch takes no Mac lane after a capture attempt, even with unreadable Linux evidence", async () => {

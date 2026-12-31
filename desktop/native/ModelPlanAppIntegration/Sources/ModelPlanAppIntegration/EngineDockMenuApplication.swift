@@ -27,12 +27,12 @@ struct StatusNoticePresentation {
     public let composition: EngineDockMenuComposition
     private let scopeBinding: EngineScopeConsentBinding
     public var scopeConsentEntry: ScopeConsentEntry { scopeBinding.entry }
-    private let settings: SettingsApplicationCoordinator
+    let settings: SettingsApplicationCoordinator
     private var interactionBinding: EngineDockInteractionBinding?
     public let foundationStore: SettingsStore
     private let contextSource: EngineSettingsContext
     private let appBundleURL: URL
-    private let edition: ProductionEdition
+    let edition: ProductionEdition
     private var lastAboutConnectionReady = false
     private var forecastCheckedSession: String?
     private var status: NSStatusItem?
@@ -263,8 +263,8 @@ struct StatusNoticePresentation {
     private var showFeedback: ShowQuotaWidgetOutcome?, hideFeedback: ShowQuotaWidgetOutcome?
     private var autoCollapseFailed = false
     /// True only for a sealed owner-test package; a release package never offers or applies these.
-    private var memberRefreshInFlight = Set<String>()
-    private var unavailableMemberRefreshes = Set<String>()
+    var memberRefreshInFlight = Set<String>()
+    var unavailableMemberRefreshes = Set<String>()
     private var providerReadHistory = ProviderReadHistory()
     public var memberRefreshAdapter: (any DockMemberRefreshAdapting)? {
         didSet {
@@ -346,7 +346,7 @@ struct StatusNoticePresentation {
     private(set) var setupLaunched = false
     /// The launch opens the OS gate before the saved setup mark is read. Until it is, `setupActive` cannot tell a first
     /// run from a set-up profile, so the Quota Gauges wait.
-    private var onboardingUnresolved = false
+    private(set) var onboardingUnresolved = false
     /// The launch's setup: if the saved mark says the first run was not shown, its page starts here, before the engine.
     func beginSetupAtLaunch() async {
         guard !terminating, settings.editor.snapshot?.preferences.onboarding.completed == false else { return }
@@ -417,7 +417,7 @@ struct StatusNoticePresentation {
     private let engineConfiguration: EngineClientConfiguration
     /// Injection point for global shortcuts; the normal entry supplies the system registrar.
     var shortcutRegistrar: (any EngineShortcutRegistering)?
-    private let notificationConsumer = SettingsNotificationConsumer()
+    let notificationConsumer = SettingsNotificationConsumer()
     /// The default is the one-page first run in its native window. Synthetic composition tests
     /// may supply an in-memory surface before preparation; no system service runs.
     public var makeFirstRunSurface: (@MainActor (SettingsEditor) -> any SettingsWindowSurface)?
@@ -448,7 +448,6 @@ struct StatusNoticePresentation {
     var teUpdateReminder: UUID? { updateReminder.unreadID }
     var teUpdateAlert: TEUpdateAlert? { updateReminder.alert }
     var onTEReminderChange: (() -> Void)?
-
     func acknowledgeTEUpdate(_ id: UUID) {
         guard updateReminder.acknowledge(id) else { return }
         if let build = updateReminder.acknowledgedBuild { updateReadMemory?.save(build) }
@@ -456,7 +455,7 @@ struct StatusNoticePresentation {
         if usesTEMenuBar { renderMenu() }
     }
 
-    private func recordRefresh(_ result: SettingsText) {
+    func recordRefresh(_ result: SettingsText) {
         guard !terminating else { return }
         var context = settings.editor.context
         // The page formats the time and result in its current language.
@@ -465,7 +464,7 @@ struct StatusNoticePresentation {
         settings.update(context: context)
     }
 
-    private static func startedRefreshes(_ count: Int) -> SettingsText {
+    static func startedRefreshes(_ count: Int) -> SettingsText {
         .init("Refresh started: \(count)", "开始刷新 \(count) 项")
     }
 
@@ -528,6 +527,7 @@ struct StatusNoticePresentation {
         var environment = SettingsEnvironment(); environment.v1NormalEntry = true
         settings = SettingsApplicationCoordinator(store: settingsStore, context: contextSource.make(engineReady: false), environment: environment) { composition.applySettings($0) }
         super.init()
+        scopeConsentEntry.view.showsDeckColumns = editionHasDeck
         let readMemory = AppUpdateReadMemory(url: settingsStore.directory.appendingPathComponent("app-update-read.json"))
         updateReadMemory = readMemory
         updateReminder.acknowledgedBuild = readMemory.load()
@@ -702,7 +702,7 @@ struct StatusNoticePresentation {
             let name = SettingsText(member.name(english: true), member.name(english: false))
             if hidden.contains(member.id) {
                 return .init(name: name, source: nil, lastRead: nil, nextRefresh: nil,
-                             state: .init("Hidden · reading paused", "已隐藏 · 不读取"))
+                             state: .hiddenReadingPaused)
             }
             guard let row = admitted[member.id] else { return nil }
             let state: SettingsText
@@ -719,7 +719,7 @@ struct StatusNoticePresentation {
         let presentIDs = Set(composition.accountMembers.members.map(\.id))
         let hiddenReaders: [SettingsReaderDiagnostic] = settings.editor.context.subscriptions
             .filter { hidden.contains($0.id) && !presentIDs.contains($0.id) }
-            .map { .init(name: $0.name, source: nil, lastRead: nil, nextRefresh: nil, state: .init("Hidden · reading paused", "已隐藏 · 不读取")) }
+            .map { .init(name: $0.name, source: nil, lastRead: nil, nextRefresh: nil, state: .hiddenReadingPaused) }
         let allReaders = readers + hiddenReaders
         // G3-67: About's copied diagnostics come from the running engine: the server version of the accepted hello, the
         // tools whose consent is allowed, and the coarse classes of the accepted row reasons.
@@ -742,86 +742,6 @@ struct StatusNoticePresentation {
         composition.traceProjectionInstalled(.settings)
     }
     /// One Deck press owns its count, even if a second press overlaps it.
-    private final class MemberRefreshBatch {
-        var pending = 0
-        var started = 0
-    }
-    /// Owner D277 (CKP-ENG-27): the cockpit's Refresh is the widget ring's per-member re-read; `all` asks for every
-    /// stable member. Unknown keys and unstable members change nothing (activateMember guards both).
-    func refreshFromCockpit(_ key: String) {
-        guard key == "all" else { activateMember(key); return }
-        let batch = MemberRefreshBatch()
-        for member in composition.accountMembers.members where member.isStable {
-            activateMember(member.id, batch: batch)
-        }
-    }
-    func isVisibleForRefresh(_ id: String) -> Bool {
-        // The admitted engine snapshot retains hidden members. Visibility belongs to Settings.
-        let snapshot = composition.presentedContent.snapshot
-        guard let preferences = settings.editor.snapshot?.preferences else { return false }
-        let visible = try? preferences.withoutUnstableMemberChoices(snapshot.subscriptions)
-            .presentedSubscriptionIDs(snapshot.inputs.map(\.id))
-        return visible?.contains(id) == true
-    }
-    private func activateMember(_ id: String, batch: MemberRefreshBatch? = nil) {
-        guard !terminating, !lifecyclePaused,
-              isVisibleForRefresh(id) else { return }
-        guard !memberRefreshInFlight.contains(id) else { return }
-        _ = composition.dock.sweepRefresh(id)
-        var handedOff = false
-        defer { if !handedOff { composition.dock.resolveRefreshReadout(id) } }
-        guard let member = composition.accountMembers.members.first(where: { $0.id == id && $0.isStable }),
-              let delivery = composition.store.snapshot.delivery, composition.client.isCurrent(delivery) else { return }
-        guard let adapter = memberRefreshAdapter else { unavailableMemberRefreshes.insert(id); renderMenu(); return }
-        let admission = adapter.admission(for: member, delivery: delivery, now: Date())
-        guard admission == .ready else {
-            if admission == .unavailable { unavailableMemberRefreshes.insert(id) }
-            else { unavailableMemberRefreshes.remove(id) }
-            renderMenu(); return
-        }
-        unavailableMemberRefreshes.remove(id)
-        memberRefreshInFlight.insert(id)
-        currentCockpitPage?()?.updateMemberRefreshInFlight(true)
-        handedOff = true
-        batch?.pending += 1
-        Task { @MainActor [weak self, weak adapter] in
-            guard let self else { return }
-            var landed = true
-            defer {
-                self.memberRefreshInFlight.remove(id)
-                self.currentCockpitPage?()?.updateMemberRefreshInFlight(!self.memberRefreshInFlight.isEmpty)
-                if !landed { self.composition.dock.resolveRefreshReadout(id) }
-                if let batch {
-                    batch.pending -= 1
-                    if batch.pending == 0, batch.started > 0, self.composition.store.snapshot.delivery == delivery,
-                       self.composition.client.isCurrent(delivery) {
-                        self.recordRefresh(Self.startedRefreshes(batch.started))
-                    }
-                }
-            }
-            guard let adapter, !self.terminating, !self.lifecyclePaused,
-                  self.composition.client.isCurrent(delivery),
-                  self.isVisibleForRefresh(id),
-                  self.composition.accountMembers.members.contains(where: {
-                      $0.id == id && $0.isStable && $0.rowID == member.rowID && $0.source == member.source &&
-                      $0.account.subscriptionRef == member.account.subscriptionRef && $0.account.accountLocator == member.account.accountLocator
-                  }),
-                  adapter.admission(for: member, delivery: delivery, now: Date()) == .ready else { landed = false; return }
-            do {
-                if let batch, let adapter = adapter as? AppServerMemberRefreshAdapter {
-                    try await adapter.request(member: member, delivery: delivery) { batch.started += 1 }
-                } else {
-                    try await adapter.request(member: member, delivery: delivery)
-                }
-            }
-            catch {
-                landed = false
-                guard !self.terminating, self.composition.client.isCurrent(delivery),
-                      self.isVisibleForRefresh(id) else { return }
-                self.unavailableMemberRefreshes.insert(id); self.renderMenu()
-            }
-        }
-    }
     /// Core preferences share the exact foundation store used by Settings.
     public func coreSnapshot() async -> FoundationCorePreferences? { await foundationStore.coreSnapshot() }
     @discardableResult public func updateCore(_ value: FoundationCorePreferences, expectedRevision: UInt64? = nil) async throws -> SettingsSnapshot {
@@ -860,7 +780,7 @@ struct StatusNoticePresentation {
     private func revealDesktopNoticeIfReady() {
         guard let (form, subscription, locator) = pendingDesktopNotice, !terminating, !firstRunHoldsLaunch,
               let lifecycle = lifecycleState, settingsAvailable else { return }
-        if lifecyclePaused, form != .diagnostics {
+        if lifecyclePaused, form != .diagnostics, !noticeNeedsNoReading(form) {
             // Only an overview can open without readings. Keep a named click until the
             // current delivery arrives or the engine reports that it cannot read.
             guard form == .deck, cockpitEntryEnabled, !onboardingUnresolved else { return }
@@ -874,7 +794,7 @@ struct StatusNoticePresentation {
             selectTEDeckScope?(.all)
             return
         }
-        if form == .deck, !subscription.isEmpty {
+        if form == .deck, editionHasDeck, !subscription.isEmpty {
             let snapshot = composition.store.snapshot
             guard let delivery = snapshot.delivery, snapshot.acceptedRows?.delivery == delivery,
                   composition.client.isCurrent(delivery) else { return }
@@ -1586,18 +1506,8 @@ struct StatusNoticePresentation {
             }
         }
         switch request.intent {
-        case .notificationConsentChanged:
-            let effect = notificationConsumer.committedConsent(request, snapshot: current)
-            if case .requestAuthorization(let token) = effect, let service = notificationAuthorizationService {
-                Task { [weak self] in
-                    let observed = await service.requestAuthorization()
-                    guard let self, !self.terminating else { return }
-                    self.notificationConsumer.receivedAuthorization(observed, request: token)
-                    var context = self.settings.editor.context
-                    context.notificationAuthorization = self.notificationConsumer.policy.authorization
-                    self.settings.update(context: context)
-                }
-            }
+        case .notificationConsentChanged, .requestNotificationPermission:
+            handleNotificationPermission(request, current: current)
         case .openPublicLink(let link): if link == .feedback { openFeedback(from: settingsHost.window) } else { openPublicURL(link.url) }
         case .openSystemSettings(let pane): openSystemSettings(pane.url)
         case .action(.clearAppCache):
@@ -2087,14 +1997,14 @@ struct StatusNoticePresentation {
         return TEGlanceWindow(environment: environment)
     }
     private func makeTEEntry() -> TEEntryCoordinator {
-        var performers = placePerformers()
+        var performers = editionPerformers()
         performers.closeDeck = { [weak self] in
             self?.heldDeckArrival = nil
             self?.setDeckArrival?(nil)
             self?.console?.requestClose()
             self?.refreshStatusTooltip()
         }
-        return TEEntryCoordinator(glanceAvailable: teGlance != nil, performers: performers,
+        return TEEntryCoordinator(glanceAvailable: teGlance != nil, deckAvailable: editionHasDeck, performers: performers,
                                   doubleClickMs: { 300 }, deckFacts: { [weak self] in
             guard let self else { return .closed }
             guard let console = self.console, console.isShowing else { return .closed }
@@ -2229,7 +2139,6 @@ struct StatusNoticePresentation {
                 hidden: composition.latestSettings?.snapshot.preferences.subscriptions.hiddenIDs ?? [])
             let unread = teUpdateReminder != nil || alerts > 0
             composition.dock.teUnread = unread
-            composition.dock.teUnreadCount = alerts
             configureStatusImage(button, te: usesTEMenuBar, unread: unread)
             button.contentTintColor = nil
         }

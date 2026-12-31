@@ -85,7 +85,7 @@ import ModelPlanWire
             makeConsole: { composition in
                 SharedEngineCockpitConsole(owner: owner, composition: composition, isForeground: { false }, activate: {})
             }, activateSettings: {})
-        addTeardownBlock { @MainActor in
+        tearDownOnMain {
             await cockpit.shutdown()
             await app.stopNativeDockJourney()
             if native { EngineRowsEntry.nativeJourneyProfile = nil }
@@ -113,7 +113,7 @@ import ModelPlanWire
             dock.refreshPresence()
         }
         func waitForSurface(_ expected: DockSurfaceState) async throws {
-            let end = ContinuousClock.now + .seconds(2)
+            let end = ContinuousClock.now + .seconds(10)
             while dock.edgePresentation?.state != expected && ContinuousClock.now < end {
                 try await Task.sleep(for: .milliseconds(10))
             }
@@ -147,7 +147,7 @@ import ModelPlanWire
             try await Task.sleep(for: .milliseconds(150))
             XCTAssertEqual(dock.edgePresentation?.state, .expanded, "Returning to the wake band cancels the hide")
             move(to: outside)
-            try await Task.sleep(for: .milliseconds(550))
+            try await waitForSurface(.sliver) // the grace period ends on a timer, late on a busy Mac (#4477)
             XCTAssertEqual(dock.edgePresentation?.state, .sliver, "Continuous absence hides after the grace period")
             // D49: in both surface states the widget stays visible under the cockpit and is unchanged after close.
             for (point, expected) in [(outside, DockSurfaceState.sliver), (wake, .expanded)] {

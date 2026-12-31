@@ -4,6 +4,7 @@ import { test, expect } from '../../../cockpit/node_modules/@playwright/test/ind
 import { assertChartOrder } from '../chart-order.mjs';
 import { appearance, commands, historyOfSessions, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 import { withEffortComparisons } from '../te-comparison-fixture.mjs';
+import { teEdgeFixture } from '../te-edge-fixture.mjs';
 import { cutLines } from '../text-fit.mjs';
 
 test.use({ timezoneId: 'UTC' });
@@ -3019,6 +3020,207 @@ test.describe('P2-58 Deck forecasts', () => {
     await expect(single).not.toContainText(/0分后|恢复(?!时间)|用完/);
   });
 });
+
+for (const [start, end, reduceMotion, restarted, count, weekly = 79, preview = false] of [
+  [7, 100, false, true, 11], [7, 62, false, true, 6], [7, 100, false, false, 0],
+  [0, 100, false, true, 12], [0, 100, true, true, 0],
+  [7, 100, false, true, 11, 0], [40, 100, false, true, 7],
+  [7, 100, false, true, 0, 79, true],
+]) {
+  test(`#3798 refill ${start} to ${end}, restart ${restarted}, reduced motion ${reduceMotion}, weekly ${weekly}%, preview ${preview}`, async ({ page }, testInfo) => {
+    const theme = start ? 'day' : 'night';
+    const { receive } = await open(page, theme, { appearance: { ...appearance, theme, reduceMotion } });
+    const data = readings();
+    const [windowReading, week] = data.projection.rows[0].accounts[0].windows;
+    windowReading.remainingPercent = start;
+    week.remainingPercent = weekly;
+    const show = async () => expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
+    await show();
+    await page.locator('[data-role=te-subscription]').first().press('Enter');
+    const bar = page.locator('[data-reading$=":five"] .te-bar');
+    const dot = page.locator('.te-dot');
+    const oldCells = Math.round(start * 12 / 100);
+    await expect(bar.locator('.lit')).toHaveCount(oldCells);
+    if (preview) {
+      await page.locator('[data-role=te-dial]').press('ArrowLeft');
+      await expect(dot).toHaveAccessibleName(/Preview/);
+    }
+    const effort = await dot.innerHTML();
+    // Hold the actual animations at their start so the frame can be inspected without a wall-clock race.
+    await page.evaluate(() => {
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (frames, options) {
+        const animation = animate.call(this, frames, options);
+        if (this.matches('.te-bar i, .te-dot')) animation.pause();
+        return animation;
+      };
+    });
+    windowReading.remainingPercent = end;
+    if (restarted) windowReading.resetsAt = '2026-11-04T17:00:00Z';
+    await show();
+    const cells = await bar.locator('i').evaluateAll(nodes => nodes.flatMap((node, index) =>
+      node.getAnimations().map(animation => [index, animation.effect.getTiming().delay])));
+    expect(cells).toEqual(Array.from({ length: count }, (_, index) => [oldCells + index, index * 30]));
+    if (weekly === 0) {
+      await expect(page.locator('[data-reading$=":week"]')).toHaveAttribute('data-remaining', '0');
+      await expect(bar.locator('.lit')).toHaveCount(12);
+      await expect(dot).toHaveAccessibleName(/Alpha M$/);
+    }
+    if (!count || end !== 100 || weekly === 0) {
+      expect(await dot.innerHTML()).toBe(effort);
+      if (preview) {
+        await page.keyboard.press('Escape');
+        await show();
+        await expect(dot).toHaveAccessibleName(/Alpha M$/);
+        expect(await bar.evaluate(node => node.getAnimations({ subtree: true }).length)).toBe(0);
+      }
+      return;
+    }
+    await expect(dot).toHaveAccessibleName('100 FULL');
+    await expect(dot.locator('text')).toHaveText(['Codex', 'FULL']);
+    await expect(dot.locator('text.name')).not.toHaveAttribute('textLength');
+    expect(await dot.locator('text').evaluateAll(nodes => nodes.map(node => [
+      node.getAttribute('x'), node.getAttribute('y'), getComputedStyle(node).fontSize,
+    ]))).toEqual([['5', '13', '10px'], ['5', '56', '10px']]);
+    await expect(dot.locator('.star, .slot, rect.on')).toHaveCount(0);
+    await expect(dot.locator('svg')).toHaveAttribute('viewBox', '0 0 68 80');
+    await expect(dot.locator('text.name')).toHaveCSS('font-weight', '500');
+    await expect(dot.locator('text').last()).toHaveCSS('font-weight', '700');
+    await expect(dot.locator('text').last()).toHaveCSS('font-family', 'monospace');
+    await expect(dot.locator('text.name')).toHaveCSS('fill', 'rgb(240, 240, 236)');
+    await expect(dot.locator('text').last()).toHaveCSS('fill', 'rgb(240, 240, 236)');
+    await expect(dot.locator('circle.on').first()).toHaveCSS('fill', 'rgb(240, 240, 236)');
+    await expect(dot.locator('circle.off').first()).toHaveCSS('fill', 'rgb(30, 30, 29)');
+    await expect(dot.locator('circle.on').first()).toHaveAttribute('r', '1.33');
+    await expect(dot.locator('circle.off').first()).toHaveAttribute('r', '0.86');
+    await dot.screenshot({ path: testInfo.outputPath(`refill-${theme}.png`) });
+    const readGlyphs = () => dot.locator('circle').evaluateAll(circles => {
+      const rows = Array.from({ length: 3 }, () => Array(7).fill(''));
+      for (const circle of circles) {
+        const col = Math.round((circle.cx.baseVal.value - 5.2) / 3.6);
+        const row = Math.round((circle.cy.baseVal.value - 21) / 3.6);
+        if (col % 6 !== 5) rows[Math.floor(col / 6)][row] += circle.classList.contains('on') ? '#' : '.';
+      }
+      return rows.map(lines => lines.join(' '));
+    });
+    const zero = '.###. #...# #..## #.#.# ##..# #...# .###.';
+    expect(await readGlyphs()).toEqual(['..#.. .##.. ..#.. ..#.. ..#.. ..#.. .###.', zero, zero]);
+    data.details.recentSessions[0].effort = 'low';
+    await show();
+    await expect(dot.locator('text')).toHaveText(['Codex', 'FULL']);
+    const durations = await dot.evaluate(node => {
+      const animations = node.getAnimations();
+      animations.forEach(animation => animation.finish());
+      return animations.map(animation => animation.effect.getTiming().duration);
+    });
+    expect(durations).toEqual([1000]);
+    await expect(dot).toHaveAccessibleName(/Alpha L$/);
+    await expect(dot.locator('rect.on')).toHaveCount(1);
+    expect((await readGlyphs())[0]).toBe('#.... #.... #.... #.... #.... #.... #####');
+  });
+}
+
+// One second of the refill display, held: every animation of the cells and the display stays at its start.
+async function holdRefill(page) {
+  await page.evaluate(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, options) {
+      const animation = animate.call(this, frames, options);
+      if (this.matches('.te-bar i, .te-dot')) animation.pause();
+      return animation;
+    };
+  });
+}
+
+for (const [subscription, whole] of [['GitHub Copilot', true], ['GitHub Copilot Enterprise', false]]) {
+  test(`#3798 refill display ${whole ? 'keeps the whole' : 'shortens the'} name ${subscription}`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: false } });
+    const data = readings();
+    const [row] = data.projection.rows;
+    row.name = { en: subscription, zh: subscription };
+    const [five] = row.accounts[0].windows;
+    five.remainingPercent = 7;
+    const show = async () => expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
+    await show();
+    await page.locator('[data-role=te-subscription]').first().press('Enter');
+    await expect(page.locator('[data-reading$=":five"] .te-bar .lit')).toHaveCount(1);
+    await holdRefill(page);
+    five.remainingPercent = 100;
+    five.resetsAt = '2026-11-04T17:00:00Z';
+    await show();
+    const dot = page.locator('.te-dot');
+    await expect(dot).toHaveAccessibleName('100 FULL');
+    const name = dot.locator('text.name');
+    if (whole) {
+      await expect(name).toHaveText(subscription);
+      await expect(name).toHaveAttribute('textLength', '58');
+      await expect(name).toHaveAttribute('lengthAdjust', 'spacingAndGlyphs');
+    } else {
+      await expect(name).toHaveText(/^GitHub.*…$/);
+      await expect(name).not.toHaveAttribute('textLength');
+    }
+    // The drawn box: WebKit's getComputedTextLength leaves textLength out.
+    expect(await name.evaluate(node => node.getBBox().x + node.getBBox().width)).toBeLessThanOrEqual(63.5);
+    await dot.screenshot({ path: testInfo.outputPath('refill-name.png') });
+  });
+}
+
+test('#3798 a model window that restarts lights its cells and leaves the effort on the display', async ({ page }) => {
+  const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: false } });
+  const data = readings();
+  const windows = data.projection.rows[0].accounts[0].windows;
+  const five = windows.find(window => window.id === 'five'), model = windows.find(window => window.id === 'extra');
+  five.remainingPercent = 20;
+  model.remainingPercent = 40;
+  const show = async () => expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
+  await show();
+  await page.locator('[data-role=te-subscription]').first().press('Enter');
+  const bar = page.locator('[data-reading$=":extra"] .te-bar');
+  await expect(bar.locator('.lit')).toHaveCount(5);
+  const dot = page.locator('.te-dot');
+  await expect(dot).toHaveAccessibleName(/Alpha M$/);
+  const effort = await dot.innerHTML();
+  await holdRefill(page);
+  model.remainingPercent = 100;
+  model.resetsAt = '2026-11-04T17:00:00Z';
+  await show();
+  const cells = await bar.locator('i').evaluateAll(nodes => nodes.flatMap((node, index) =>
+    node.getAnimations().map(animation => [index, animation.effect.getTiming().delay])));
+  expect(cells).toEqual(Array.from({ length: 7 }, (_, index) => [5 + index, index * 30]));
+  await expect(page.locator('[data-reading$=":five"]')).toHaveAttribute('data-remaining', '20');
+  await expect(dot).toHaveAccessibleName(/Alpha M$/);
+  expect(await dot.innerHTML()).toBe(effort);
+});
+
+// The Mac capture of the refill, played here: its data, motion settings, waits and the step before the picture. A hosted
+// Mac runs with Reduce Motion on, which the page follows unless the settings say that motion was chosen (teMotionOff).
+// scripts/tests/design-captures-plan.test.mjs holds the capture harness to the same settings and expressions.
+for (const [theme, locale, scene] of ['day', 'night'].flatMap(theme =>
+  [[theme, 'en', 'refill'], [theme, 'zh-CN', 'refill'], [theme, 'en', 'refill-long-name']])) {
+  test(`#3798 the capture scene ${scene} shows FULL on a Mac with Reduce Motion, ${theme} ${locale}`, async ({ page }) => {
+    const tool = scene === 'refill' ? null : { id: 'copilot', name: { en: 'GitHub Copilot', zh: 'GitHub Copilot' } };
+    const shown = expression => expect.poll(() => page.evaluate(expression), { message: expression }).toBe(true);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const { receive } = await open(page, theme, { appearance: { ...appearance, theme, locale, reduceMotion: false, teMotionOff: true } });
+    const show = async name => expect(await receive('display', { data: teEdgeFixture(name, now.toISOString(), tool) })).toBe(true);
+    expect(await receive('seen', { ids: [] })).toBe(true);
+    await show(scene);
+    await page.locator('[data-role=te-subscription]').first().press('Enter');
+    await shown(`document.querySelector('[data-remaining="7"] .te-bar .lit') !== null`);
+    await holdRefill(page);
+    await show(scene.replace('refill', 'refilled'));
+    const full = `document.querySelector('.te-dot svg text[y="56"]')?.textContent === 'FULL'`;
+    await shown(full);
+    if (tool) await shown(`document.querySelector('.te-dot svg text.name')?.textContent === 'GitHub Copilot'`);
+    // Before the picture every other finite animation ends; the held display and cells stay.
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await Promise.allSettled(document.getAnimations().filter(animation => animation.playState !== 'paused' &&
+        Number.isFinite(animation.effect?.getComputedTiming().endTime)).map(animation => animation.finished));
+    });
+    await shown(full);
+  });
+}
 
 test('TE-INT-018 rolls in both directions and replaces on context changes', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: false } });
