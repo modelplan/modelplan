@@ -1298,7 +1298,11 @@ struct StatusNoticePresentation {
                 activate: activateSettings,
                 makeFirstRun: makeFirstRunSurface ?? { [settingsHost] _ in FirstRunWindowSurface(host: settingsHost) })
             firstRunFlow?.admit = { [weak self] in await self?.passFirstRunConsentGate() ?? false }
-            firstRunFlow?.onSetupClosed = { [weak self] in self?.releasePrewarmOnce(); self?.renderMenu() }
+            firstRunFlow?.onSetupClosed = { [weak self] in
+                self?.releasePrewarmOnce()
+                self?.renderMenu()
+                self?.revealPendingWidgetIfReadable()
+            }
             settingsHost.firstRunEngine = { [weak self] in self?.firstRunEngine ?? .looking }
             settingsHost.onFirstRunRetry = { [weak self] in self?.lifecycleCoordinator?.retryPending() }
             scopeConsentEntry.controller.onRetryTool = { [weak self] tool in self?.retryReading(tool) }
@@ -1617,7 +1621,8 @@ struct StatusNoticePresentation {
             releasePrewarmOnce()
             renderMenu()
             // D56: once, when the first tool is read, show where the widget is.
-            if hasReadings { revealFirstWidget() } else { pendingFirstWidget = true }
+            pendingFirstWidget = true
+            revealPendingWidgetIfReadable()
         default:
             // Shortcut, notification delivery and help actions remain explicitly deferred
             // in this draft until their owners supply production consumers.
@@ -1679,7 +1684,7 @@ struct StatusNoticePresentation {
     }
     /// The first reading arrived after the first run was shown.
     private func revealPendingWidgetIfReadable() {
-        guard pendingFirstWidget, !terminating, !lifecyclePaused, hasReadings else { return }
+        guard pendingFirstWidget, !firstRunHoldsLaunch, !terminating, !lifecyclePaused, hasReadings else { return }
         revealFirstWidget()
     }
     /// E4: the first launch holds the cockpit prewarm until the first-run page is up.

@@ -139,8 +139,7 @@ export function firstRunPanel(post: (message: string) => void) {
       <div class="te-first-detail">
       ${line(words.detailReads, reads)}
       ${line(keychain ? words.keychain : words.detailWhere, keychain ? words.keychainNote : shown || subscription.signIn)}
-      ${line(words.detailKeeps, words.detailStorage)}
-      ${line(words.detailNever, fill(words.detailLimits, { name: tool.name }))}</div>
+      ${line(words.detailKeeps, words.detailStorage)}</div>
       <div class="te-first-withdraw"><p>${words.withdraw}</p>${link(words.withdrawKey, 'connect-key', '')}</div>
       <div class="te-first-actions">${link(words.allow, 'allow', tool.id, true, words.allow.replace(' ⏎', '') + ' ' + tool.name, askable(tool))}
       ${link(teCopy[locale].notNow + ' Esc', 'back', tool.id)}</div></div>`;

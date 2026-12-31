@@ -84,15 +84,15 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
     .map(project => {
       const minutes = Math.floor((Date.parse(project.lastObservedAt) - Date.parse(project.firstObservedAt)) / 60_000);
       const span = minutes >= 0 ? teDuration(appearance.locale, minutes) : '';
-      return [project.ref, { name: projectName(project.kind, project.label, false), tokens: project.tokens.total, sessions: project.sessions, span }];
+      return [project.ref, { kind: project.kind, name: projectName(project.kind, project.label, false), tokens: project.tokens.total, sessions: project.sessions, span }];
     }));
   const partial = !scopedRanking && (!!selected || sessionList.some(session => !projectRows.has(groupingKey(session))));
-  const scoped = new Map<string, { name: string; tokens: number; sessions: number; lastObservedAt: number; span?: string }>();
+  const scoped = new Map<string, { kind: WireCockpitUsageSession['projectKind']; name: string; tokens: number; sessions: number; lastObservedAt: number; span?: string }>();
   for (const session of partial ? sessionList : []) {
     const key = groupingKey(session);
     const lastObservedAt = Date.parse(session.lastObservedAt);
     const entry = scoped.get(key) ?? {
-      name: projectName(session.projectKind, session.projectLabel, session.projectState === 'hidden'), tokens: 0, sessions: 0,
+      kind: session.projectKind, name: projectName(session.projectKind, session.projectLabel, session.projectState === 'hidden'), tokens: 0, sessions: 0,
       lastObservedAt,
     };
     entry.tokens += session.tokens.total;
@@ -137,7 +137,7 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
   const sessions = listedRows.length > 0;
   const projectReadings = partial ? [...scoped.values()].sort((a, b) => largest(a, b) || b.lastObservedAt - a.lastObservedAt) :
     (scopedRanking ? (selection?.projects ?? []).map(project => ({
-      name: projectName(project.kind, project.label, false), tokens: project.tokens, sessions: project.sessions, span: '',
+      kind: project.kind, name: projectName(project.kind, project.label, false), tokens: project.tokens, sessions: project.sessions, span: '',
     })) : [...projectRows.values()]).sort(largest);
   const sessionCount = scopedRanking ? selection?.sessionCount ?? 0 : sessionList.length;
   const otherSessions = scopedRanking ? sessionCount > sessionList.length : !!usage?.otherSessions.count;
@@ -208,7 +208,8 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
   const listedSubtotal = partial && projectReadings.length > 0;
   // Subtotals from the listed sessions cannot say how many projects are missing; the engine's own counts can.
   const unlistedProjects = !otherProjects || partial ? 0 : scopedRanking ? selection!.otherProjects : usage!.otherProjects.count;
-  const projectTotal = projectReadings.length + unlistedProjects;
+  // Keep the unassigned sessions in their own row without counting that bucket as a project.
+  const projectTotal = projectReadings.filter(project => project.kind !== 'none').length + unlistedProjects;
   // #2501: with sessions missing from the list, a count of the rows says "listed"; only a selected subscription's own tally
   // is the total. A dated line says it too, so that it stays on one line without the longer words at the right edge.
   const showsDate = retained && !!usage;

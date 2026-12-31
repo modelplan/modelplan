@@ -21,6 +21,11 @@ import ModelPlanWire
         Scene(name: "consent", focus: "codex", engine: .ready, tools: true, shows: "[data-first-consent=codex]"),
         Scene(name: "none", focus: nil, engine: .ready, tools: false, shows: "[data-role=te-no-tool]"),
         Scene(name: "failed", focus: nil, engine: .failed, tools: false, shows: "[data-role=te-first-failed]"),
+        Scene(name: "looking", focus: nil, engine: .looking, tools: false, shows: ".te-first-note"),
+        Scene(name: "keychain", focus: "claude", engine: .ready, tools: true, shows: "[data-first-consent=claude]"),
+        Scene(name: "default", focus: nil, engine: .ready, tools: true, shows: "[data-first-row=codex] button"),
+        Scene(name: "not-saved", focus: "codex", engine: .ready, tools: true, shows: "[data-first-consent=codex]"),
+        Scene(name: "allowed", focus: nil, engine: .ready, tools: true, shows: "[data-first-action=done]"),
     ]
 
     private func repository() -> URL {
@@ -32,7 +37,7 @@ import ModelPlanWire
         try Data(contentsOf: repository().appendingPathComponent("schema/app-cli/captures/" + name))
     }
 
-    private func facts(tools: Bool, only: [(String, String, String, String)]? = nil) throws -> WireConsentFacts {
+    private func facts(tools: Bool, only: [(String, String, String, String)]? = nil, defaultOn: Bool = false) throws -> WireConsentFacts {
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: capture("WireConsentFacts.json")) as? [String: Any])
         let base = try XCTUnwrap((object["scopes"] as? [[String: Any]])?.first)
         let paths = [("codex.runtime_usage", "codex", "runtime_rpc", "unset"), ("claude.account_usage.saved_login", "claude", "saved_login_api", "unset"),
@@ -40,7 +45,7 @@ import ModelPlanWire
         object["scopes"] = (only ?? (tools ? paths : [])).map { id, tool, route, state -> [String: Any] in
             var scope = base
             scope["scope"] = id; scope["tool"] = tool; scope["route"] = route; scope["state"] = state; scope["detected"] = true
-            scope["retired"] = false; scope["defaultCheck"] = false; scope["cleanupPending"] = false
+            scope["retired"] = false; scope["defaultCheck"] = defaultOn; scope["cleanupPending"] = false
             scope.removeValue(forKey: "disabledReason"); scope.removeValue(forKey: "keychain")
             return scope
         }
@@ -166,11 +171,33 @@ import ModelPlanWire
                         $0.te.appearance = finish == .black ? .night : .day
                         $0.motion = .on
                     }
-                    let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true }, makeGrant: { intent in
+                    let failure: EngineClientError? = scene.name == "not-saved"
+                        ? .rpc(code: -32020, context: try WireErrorContext(sessionId: "synthetic")) : nil
+                    let client = SettingsJourneyClient(store: EngineStore(), rows: rows, grantError: failure)
+                    let entry = ScopeConsentEntry(client: client, ready: { true }, makeGrant: { intent in
                         try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic", expectGeneration: 1, consentTextVersion: 17,
                                   allow: intent.allowIDs, deny: intent.denyIDs, forget: intent.forgetIDs, keychain: nil)
                     })
-                    if scene.engine == .ready { entry.controller.receiveAcceptedFacts(try facts(tools: scene.tools)) }
+                    if scene.name == "default" {
+                        entry.controller.receiveAcceptedFacts(try facts(tools: true, only: [
+                            ("codex.runtime_usage", "codex", "runtime_rpc", "unset")
+                        ], defaultOn: true))
+                        var snapshot = try XCTUnwrap(JSONSerialization.jsonObject(with: capture("WireRowsSnapshot.json")) as? [String: Any])
+                        var projection = try XCTUnwrap(snapshot["projection"] as? [String: Any])
+                        var projected = try XCTUnwrap(projection["rows"] as? [[String: Any]])
+                        let index = try XCTUnwrap(projected.firstIndex { $0["id"] as? String == "codex" })
+                        projected[index]["consent"] = "implicit"
+                        projection["rows"] = projected
+                        snapshot["projection"] = projection
+                        entry.controller.receiveAcceptedRows(try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: snapshot)))
+                    } else if scene.name == "allowed" {
+                        entry.controller.receiveAcceptedFacts(try facts(tools: true, only: [
+                            ("codex.runtime_usage", "codex", "runtime_rpc", "allowed"),
+                            ("kiro.runtime_usage", "kiro", "runtime_rpc", "allowed")
+                        ]))
+                    } else if scene.engine == .ready {
+                        entry.controller.receiveAcceptedFacts(try facts(tools: scene.tools))
+                    }
                     let settings = SettingsApplicationCoordinator(store: store, apply: { _ in })
                     await settings.reload()
                     let host = SettingsWindowHost(application: settings, canPresent: { true }, activate: {}, scopeConsentEntry: entry)
@@ -189,7 +216,7 @@ import ModelPlanWire
                     XCTAssertFalse(window.styleMask.contains(.fullSizeContentView), file)
                     XCTAssertFalse(window.titlebarAppearsTransparent, file)
                     XCTAssertEqual(window.titleVisibility, .visible, file)
-                    XCTAssertEqual(window.title, english ? "Set up ModelPlan" : "开始使用 ModelPlan", file)
+                    XCTAssertEqual(window.title, english ? "Set up ModelPlan" : "设置 ModelPlan", file)
                     XCTAssertTrue(window.isOpaque, file)
                     XCTAssertFalse(frame.subviews.contains { $0 is NSImageView }, file)
                     XCTAssertTrue(window.titlebarAccessoryViewControllers.isEmpty, file)
@@ -199,6 +226,19 @@ import ModelPlanWire
                     XCTAssertTrue(frame.bounds.contains(footer.frame), file)
                     XCTAssertGreaterThan(footer.frame.minY, web.frame.maxY, file)
                     try await wait(for: scene.shows, in: web, file)
+                    XCTAssertEqual(footer.stringValue.components(separatedBy: "\n").count, 2, file)
+                    if scene.name == "not-saved" {
+                        _ = try await web.callAsyncJavaScript("document.querySelector('[data-first-action=allow]').click()",
+                                                              arguments: [:], in: nil, contentWorld: .page)
+                        try await wait(for: "[data-first-row=codex] button:enabled", in: web, file)
+                    }
+                    if scene.name == "not-saved" || scene.name == "default" {
+                        let status = try await web.callAsyncJavaScript("return document.querySelector('[data-first-row=codex] small').textContent",
+                                                                       arguments: [:], in: nil, contentWorld: .page) as? String
+                        let expected = scene.name == "default" ? (english ? "Already read by default · you decide" : "默认已在读 · 由你决定")
+                            : (english ? "Not saved · try again" : "没能保存 · 请再试一次")
+                        XCTAssertEqual(status, expected, file)
+                    }
                     if let folder { images.append(try await picture(window, web: web, file: file, into: folder)) }
                     host.closeFirstRun()
                 }

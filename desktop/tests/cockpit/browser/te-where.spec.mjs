@@ -530,6 +530,8 @@ test('MP1707-5 every Where subtotal identifies the listed-session fallback', asy
       expect(await receive('display', { data: projectProvenanceData(current, capped, true) })).toBe(true);
       await expect(row('Shared workshop')).toHaveText(capped ? '9K' : '10K');
       await expect(row('No project')).toHaveText(independentTokens);
+      await expect(projects.locator('h2')).toContainText('1 project ');
+      await expect(projects.locator('h2')).not.toContainText('2 projects');
       await expect.soft(label).toBeVisible({ timeout: 750 });
       if (capped) {
         const positions = await projects.locator('li').evaluateAll(rows => rows.map(row => ({

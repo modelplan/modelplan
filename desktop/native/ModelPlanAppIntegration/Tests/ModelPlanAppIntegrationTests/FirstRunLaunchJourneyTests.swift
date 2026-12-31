@@ -390,6 +390,10 @@ private actor GateProbe {
         XCTAssertTrue(app.pendingFirstWidget)
         XCTAssertEqual(app.spotlight.shownCount, 0)
         try await launch.engine.deliverRows(try rows())
+        try await wait { app.hasReadings }
+        XCTAssertTrue(app.pendingFirstWidget)
+        XCTAssertEqual(app.spotlight.shownCount, 0)
+        launch.page.onClosed?()
         try await wait { !app.pendingFirstWidget }
     }
 

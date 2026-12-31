@@ -307,7 +307,9 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       const labelY = y + dy * shift + (ascent - descent) / 2 + (dy ? 0 : shiftAlong);
       const anchor = dx < 0 ? 'end' : dx > 0 ? 'start' : 'middle';
       const left = labelX - (dx < 0 ? width : dx === 0 ? width / 2 : 0);
-      const box = { left: left - .5, right: left + width + .5, top: labelY - ascent, bottom: labelY + descent };
+      // Leave a pixel of ink clearance on either side of a model name, including at fractional positions.
+      const margin = name ? 1.5 : .5;
+      const box = { left: left - margin, right: left + width + margin, top: labelY - ascent, bottom: labelY + descent };
       const reservation = { ...box, top: labelY - font, bottom: labelY + drop(font) };
       const attachment = nearest(box, origin);
       const gap = distance(origin, attachment);
@@ -341,7 +343,8 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     const { width } = labelMetrics(text, name, font);
     const rects = candidates.map(([x, y, anchor]) => {
       const left = anchor === 'end' ? x - width : anchor === 'middle' ? x - width / 2 : x;
-      return { x, y, anchor, box: { left: left - .5, right: left + width + .5, top: y - font, bottom: y + drop(font) } };
+      const margin = name ? 1.5 : .5;
+      return { x, y, anchor, box: { left: left - margin, right: left + width + margin, top: y - font, bottom: y + drop(font) } };
     }).filter(({ box }) => !accept || accept(box));
     const free = ({ box }: typeof rects[number]) => box.left >= (wireframe ? 4 : 32) && box.right <= 409 && box.top >= 3 && box.bottom <= labelBottom &&
       !occupied.some(other => box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top) &&

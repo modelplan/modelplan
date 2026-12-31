@@ -29,7 +29,7 @@ export const teSubscriptionWords = {
     signIn: 'The sign-in on this Mac, to ask for the quota. Places: Reading paths and Forget…',
     storage: 'Windows, remaining amounts, reset times (without identity information)',
     limits: 'No upload of quota history or changes to your tool settings',
-    footer: 'Reads only quota endpoints · keeps windows, amounts and reset times on this Mac · uploads nothing · changes no tool settings',
+    footer: 'Reads quota periods, remaining amounts and reset times. Keeps them on this Mac.\nNo quota history is uploaded. Tool settings stay as they are.',
   },
   'zh-CN': {
     move: '调整 {name} 的顺序', alias: '编辑别名…', detected: '本机找到，还没接入',
@@ -60,6 +60,6 @@ export const teSubscriptionWords = {
     signIn: '本机的登录信息，用来查额度；位置见「读取路径与忘记权限…」',
     storage: '窗口、余量、重置时间（去掉身份信息）',
     limits: '不上传额度历史，不改任何工具的设置',
-    footer: '只读额度相关的接口 · 只在这台 Mac 上存窗口、余量、重置时间 · 不上传 · 不改任何工具的设置',
+    footer: '读取额度周期、余量和重置时间，只在这台 Mac 上保存。\n不上传额度记录，不改任何工具的设置。',
   },
 } as const;
