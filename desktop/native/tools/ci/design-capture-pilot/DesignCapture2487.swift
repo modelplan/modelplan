@@ -1431,11 +1431,15 @@ extension G1SettingsJourneys {
                     record('step 1');
                 })()
                 """)
-            for step in 2...4 {
-                try glassKey(124, "\u{F703}")
-                try await waitDOM("\(guide)?.dataset.step === '\(step)'")
+            /// From a tour that stands at step 1.
+            func walkToStep4() async throws {
+                for step in 2...4 {
+                    try glassKey(124, "\u{F703}")
+                    try await waitDOM("\(guide)?.dataset.step === '\(step)'")
+                }
+                try await waitForDeck("native Deck tour step 4", seconds: 5) { mount.lastFrame?.tour?.step == 4 }
             }
-            try await waitForDeck("native Deck tour step 4", seconds: 5) { mount.lastFrame?.tour?.step == 4 }
+            try await walkToStep4()
             let language = locale == "en-US" ? "en" : "zh-CN"
             try await waitDOM("document.documentElement.lang === '\(language)'")
             // The native tour shade deliberately dims the hull, including its lamps.
@@ -1455,13 +1459,16 @@ extension G1SettingsJourneys {
                 keyWindow.level = window.level
                 window.makeFirstResponder(nil)
                 window.contentView = nil
-                keyWindow.contentView = content
                 defer {
                     keyWindow.makeFirstResponder(nil)
                     keyWindow.contentView = nil
                     window.contentView = content
                     keyWindow.close()
                 }
+                // Outside a window the page is hidden, and a hidden Deck closes its tour. See that close
+                // before the move, so that it cannot arrive late and take a step or the focus back.
+                try await waitDOM("document.visibilityState === 'hidden' && !\(guide)")
+                keyWindow.contentView = content
                 keyWindow.orderFrontRegardless()
                 XCTAssertTrue(keyWindow.makeFirstResponder(web))
                 XCTAssertTrue(web.window === keyWindow)
@@ -1469,6 +1476,13 @@ extension G1SettingsJourneys {
                     keyWindow.occlusionState.contains(.visible) && !web.isHiddenOrHasHiddenAncestor &&
                         (keyWindow.firstResponder as? NSView)?.isDescendant(of: web) == true
                 }
+                // Shown again, the tour opens at its first step. Walk it to the fourth in this window.
+                try await waitDOM("""
+                    document.visibilityState === 'visible' && document.hasFocus() &&
+                    document.querySelector('.te-deck')?.dataset.active === 'true' && \(guide)?.dataset.step === '1'
+                    """)
+                try await waitForDeck("native Deck tour reopened", seconds: 5) { mount.lastFrame?.tour?.step == 1 }
+                try await walkToStep4()
                 try await waitDOM("""
                     document.hasFocus() && document.querySelector('.te-deck')?.dataset.active === 'true' &&
                     \(guide)?.dataset.step === '4' && \(guide).querySelector('[data-tour=next]')?.getClientRects().length > 0
