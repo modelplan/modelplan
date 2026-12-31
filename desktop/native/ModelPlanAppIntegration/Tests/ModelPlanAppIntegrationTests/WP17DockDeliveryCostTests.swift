@@ -23,7 +23,7 @@ import ModelPlanWire
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: rows) }, activateSettings: {})
         await app.prepare(); app.allowDockPresentation()
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         return app
     }
     private let context = EngineDeliveryContext(sessionID: "synthetic", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)

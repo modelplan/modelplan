@@ -129,6 +129,20 @@ enum TEEntryEffect: Equatable {
 /// menu bar mark) shows the small surface where you point; more (pressing anything on a small surface) opens the one Deck
 /// at its place, and the same press closes it. `TEEntryRouterTests` holds the whole table.
 enum TESurfaceRule {
+    /// Which shortcuts belong to the Deck page. The page decides the inner destination,
+    /// including whether Escape leaves a layer or asks for deckClose.
+    static func pageShortcut(_ key: String, command: Bool) -> Bool {
+        if command { return ["w", "Enter", "1", "2", "3", "4"].contains(key) }
+        return ["0", "1", "2", "3", "4", "q", "w", "e", "t", "l",
+                "Enter", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].contains(key)
+    }
+
+    /// With an overlay, WebKit takes ordinary keys directly. A tour also receives
+    /// commands outside the usual shortcut set and can consume them itself.
+    static func overlayShortcut(_ key: String, command: Bool, tour: Bool) -> Bool {
+        key == "Escape" || command && (tour || pageShortcut(key, command: true))
+    }
+
     /// Nil: the entry changes nothing.
     static func decide(_ entry: TEEntry, open: TEOpenSurfaces) -> TESurfaceDecision? {
         switch entry {

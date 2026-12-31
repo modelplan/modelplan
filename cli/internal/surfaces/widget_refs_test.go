@@ -517,6 +517,13 @@ func widgetProblems(table []widgetTableRow, gaps map[string]map[string]int, scen
 			add("%s: row named twice", row.ID)
 		}
 		seen[row.ID] = true
+		// A state that no scene shows yet is judged by the native test alone, and only while its note says so.
+		if marks.sceneless[row.ID] {
+			if len(row.Scenes) > 0 {
+				add("%s: has a scene: delete \"no scene yet\" from its code_differs", row.ID)
+			}
+			continue
+		}
 		rowGaps := gaps[row.ID]
 		issue, recorded := rowGaps[widgetSceneGap]
 		switch {
@@ -546,6 +553,20 @@ func TestEveryWidgetTableRowNamesASceneThatHoldsIt(t *testing.T) {
 	}
 	for _, problem := range widgetProblems(table, nil, widgetScenes(t), widgetFacts(t), readTableMarks(t, "widget")) {
 		t.Error(problem)
+	}
+}
+
+// A row may go without a scene only while it says so, and not once it names one.
+func TestWidgetRowWithoutASceneSaysSo(t *testing.T) {
+	marks := tableMarks{differs: map[string]bool{}, sceneless: map[string]bool{"new-state": true}}
+	check := func(scenes sceneNames) []string {
+		return widgetProblems([]widgetTableRow{{ID: "new-state", Scenes: scenes}}, nil, map[string]scene{}, nil, marks)
+	}
+	if got := check(nil); len(got) != 0 {
+		t.Errorf("a row that says it has no scene: %q", got)
+	}
+	if got, want := check(sceneNames{"normal"}), `new-state: has a scene: delete "no scene yet" from its code_differs`; !slices.Equal(got, []string{want}) {
+		t.Errorf("a row with a scene: %q, want %q", got, want)
 	}
 }
 

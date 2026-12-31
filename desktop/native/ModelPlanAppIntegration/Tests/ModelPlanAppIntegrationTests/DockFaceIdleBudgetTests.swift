@@ -58,7 +58,7 @@ import ModelPlanWire
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: rows) }, activateSettings: {})
         await app.prepare()
         app.allowDockPresentation()
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.composition.start()
 
         let view = app.composition.dock.dockView
@@ -86,7 +86,7 @@ import ModelPlanWire
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: rows) }, activateSettings: {})
         await app.prepare()
         app.allowDockPresentation()
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.composition.start()
 
         let dock = app.composition.dock
@@ -131,7 +131,7 @@ import ModelPlanWire
                 dockEnvironment: normalEntryTestEnvironment, edition: .official, deadlineNow: { wall },
                 makeClient: { _, store in EntrySyntheticClient(store: store, rows: rows) }, activateSettings: {})
             await app.prepare(); app.allowDockPresentation()
-            addTeardownBlock { @MainActor in await app.composition.stop() }
+            tearDownOnMain { await app.composition.stop() }
             await app.composition.start()
             let dock = app.composition.dock, view = dock.dockView
             XCTAssertEqual(view.bounds.width, CGFloat(side))
@@ -217,7 +217,7 @@ import ModelPlanWire
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: rows, finished: finished) }, activateSettings: {})
         await app.prepare()
         app.allowDockPresentation()
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.composition.start()
 
         let dock = app.composition.dock
@@ -259,7 +259,7 @@ import ModelPlanWire
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: rows) }, activateSettings: {})
         await app.prepare()
         app.allowDockPresentation()
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.composition.start()
 
         let context = EngineDeliveryContext(sessionID: "synthetic", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)
@@ -340,7 +340,7 @@ import ModelPlanWire
             dockEnvironment: normalEntryTestEnvironment, edition: .official, deadlineNow: { wall },
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: rows) }, activateSettings: {})
         await app.prepare(); app.allowDockPresentation()
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.composition.start()
         let composition = app.composition, dock = composition.dock
         let context = EngineDeliveryContext(sessionID: "synthetic", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)

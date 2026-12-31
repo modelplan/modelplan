@@ -73,7 +73,7 @@ import XCTest
     private func built(_ owner: CockpitConsoleOwner, edition: String = "official") throws -> CockpitWindowController {
         let page = owner.makePage(context: try .init(sessionID: UUID(), storeEpoch: "test", generation: 1), verified: try cockpit(edition))
         page.prewarm()
-        addTeardownBlock { await MainActor.run { page.discard() } }
+        tearDownOnMain { page.discard() }
         return page
     }
 

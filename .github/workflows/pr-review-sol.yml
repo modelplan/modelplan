@@ -3,7 +3,7 @@
 # "VERDICT: merge|block @ <head> (ghsol)" ((ghglm) when GLM answered) on the last line of the comment, after
 # the R19 record. While vars.PR_REVIEW_SOL_MODE is "shadow" it posts as (ghsolshadow)/(ghglmshadow), which count
 # for nothing, and logs agreement with the lane verdict; "count" is the cutover; unset (or anything else) keeps the
-# workflow off.
+# workflow off for code reviews. Release notes can still be reviewed separately.
 #
 # When (owner D374, 11-21): every ready PR head is reviewed once ci.yml passes at it, whether or not it changes
 # desktop/native; the review no longer waits for the Mac compile. The mac-compile workflow_run stays an extra trigger
@@ -115,6 +115,7 @@ jobs:
   resolve:
     if: >-
       (vars.PR_REVIEW_SOL_MODE == 'shadow' || vars.PR_REVIEW_SOL_MODE == 'count' ||
+       vars.RELEASE_NOTES_MODE == 'on' ||
        (github.event_name == 'workflow_dispatch' && (vars.LOCAL_REVIEW_SCOPE == 'off' || vars.LOCAL_REVIEW_SCOPE == 'minimal') && inputs.fallback_head != '')) &&
       github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' &&
       ((github.event_name == 'workflow_run' && github.event.workflow_run.name == 'ci' &&
@@ -188,6 +189,8 @@ jobs:
       FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force || false }}
       LANE: ${{ (vars.PR_REVIEW_SOL_MODE == 'count' || (github.event_name == 'workflow_dispatch' && (vars.LOCAL_REVIEW_SCOPE == 'off' || vars.LOCAL_REVIEW_SCOPE == 'minimal') && inputs.fallback_head != '')) && 'ghsol' || 'ghsolshadow' }}
       MODEL: ${{ vars.PR_REVIEW_SOL_MODEL || 'gpt-6.2-sol' }}
+      AUTO_REVIEW_PROVIDER: ${{ vars.AUTO_REVIEW_PROVIDER }}
+      PR_REVIEW_SOL_MODE: ${{ vars.PR_REVIEW_SOL_MODE }}
       EFFORT: medium
       REVIEW_GLM_TIERS: ${{ vars.REVIEW_GLM_TIERS }}
     steps:
@@ -239,6 +242,7 @@ jobs:
           GPT_REQUESTED: ${{ steps.prep.outputs.gpt }}
           CODEX_REVIEW_MODE: ${{ vars.CODEX_REVIEW_MODE }}
           LOCAL_REVIEW_SCOPE: ${{ vars.LOCAL_REVIEW_SCOPE }}
+          RELEASE_NOTES_MODE: ${{ vars.RELEASE_NOTES_MODE }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           REVIEWER_APP_PRS: ${{ vars.REVIEWER_APP_PRS }}
         run: node scripts/pr-review/sol-post.mjs
@@ -293,6 +297,7 @@ jobs:
       tier: ${{ steps.prep.outputs.tier }}
       base: ${{ steps.prep.outputs.base }}
       bundle: ${{ steps.prep.outputs.bundle }}
+      notes_key: ${{ steps.prep.outputs.notes_key }}
       code: ${{ steps.prep.outputs.code }}
       attempt: ${{ github.run_attempt }}
     steps:
@@ -403,6 +408,8 @@ jobs:
           CODE: ${{ needs.claude-prepare.outputs.code }}
           TIER: ${{ needs.claude-prepare.outputs.tier }}
           BASE: ${{ needs.claude-prepare.outputs.base }}
+          NOTES_KEY: ${{ needs.claude-prepare.outputs.notes_key }}
+          RELEASE_NOTES_MODE: ${{ vars.RELEASE_NOTES_MODE }}
           LOCAL_REVIEW_SCOPE: ${{ vars.LOCAL_REVIEW_SCOPE }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: node scripts/pr-review/claude-post.mjs

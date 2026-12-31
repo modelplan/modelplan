@@ -977,8 +977,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   background:var(--te-frame); box-shadow:var(--te-deck-frame-shadow) }
 .te-sub-manage-screen { position:absolute; left:16px; top:48px; width:504px; height:348px; overflow:auto;
   color:var(--te-ink); background:var(--te-glass); font:500 11px/14px var(--te-font) }
-.te-sub-heading { display:flex; align-items:baseline; justify-content:space-between; height:28px; padding:0 14px;
-  border-bottom:1px solid var(--te-empty); line-height:28px }
+.te-sub-heading { display:flex; align-items:center; justify-content:space-between; height:28px; padding:0 14px;
+  border-bottom:1px solid var(--te-empty) }
 .te-sub-heading h2 { margin:0; font:700 14px var(--te-font) }
 .te-sub-manage-screen small { color:var(--te-muted); font:500 11px/14px var(--te-font) }
 /* Prototype row (subsWin .sr): grip, display checkbox, brand mark and name on one line. */

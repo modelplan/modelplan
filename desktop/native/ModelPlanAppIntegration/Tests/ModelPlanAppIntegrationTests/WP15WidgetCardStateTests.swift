@@ -325,7 +325,7 @@ actor WP15Engine: EngineClient {
                 engine = value; return value
             },
             makeConsole: console.map { deck in { _ in deck } }, activateSettings: {})
-        addTeardownBlock { @MainActor in app.composition.dock.close(); await app.composition.stop() }
+        tearDownOnMain { app.composition.dock.close(); await app.composition.stop() }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         return (app, engine)
     }
@@ -812,7 +812,7 @@ actor WP15Engine: EngineClient {
         let wall = base
         let host = StaticDockPreviewHost(currentDate: { wall }, createsNativePanels: false, contentProvider: provider,
                                          usesTEWidget: true)
-        addTeardownBlock { @MainActor in host.close() }
+        tearDownOnMain { host.close() }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("wp15-supplied-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let store = try SettingsStore(url: root.appendingPathComponent("settings.json"))
