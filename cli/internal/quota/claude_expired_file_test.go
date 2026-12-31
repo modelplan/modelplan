@@ -453,9 +453,15 @@ func TestClaudeKeychainReadingShowsOnlyItsOwnAccountsModels(t *testing.T) {
 
 // Allow after an expired file: the earlier failure sent no request, so the read does not wait.
 func TestKeychainGrantReadsAtOnceAfterExpiredFile(t *testing.T) {
+	old := claudeKeychainPlatform
+	t.Cleanup(func() { claudeKeychainPlatform = old })
+	claudeKeychainPlatform = func() bool { return true }
 	f := newExpiredFileFixture(t, claudeTestNow.Add(-time.Minute))
 	f.grant(func(g *ReaderGrant) { g.Keychain = false })
-	requireRefreshHint(t, f.refresh(t, claudeTestNow))
+	before := f.refresh(t, claudeTestNow)
+	if before.Status != "expired" || before.Notice != rows.ClaudeKeychainStep.EN || before.CredentialReadState != "unset" || before.ErrorCode == "not_signed_in" || f.reads != 0 || len(f.sent) != 0 {
+		t.Fatalf("expected the shared Keychain step and no read: reads=%d requests=%d %+v", f.reads, len(f.sent), before)
+	}
 	f.grant(func(g *ReaderGrant) { g.Keychain = true })
 	if err := KeychainGrantRead(context.Background(), f.paths, "claude", claudeTestNow.Add(time.Minute)); err != nil {
 		t.Fatal(err)
