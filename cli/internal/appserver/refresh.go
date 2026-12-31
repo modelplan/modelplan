@@ -952,7 +952,7 @@ func (s *RefreshScheduler) run(job refreshJob) {
 				}
 			}
 			if wait >= time.Minute {
-				wait += rand.N(min(wait/20, 30*time.Second) + time.Nanosecond)
+				wait += rand.N(quota.RetrySpread(wait) + time.Nanosecond)
 			}
 		}
 	}

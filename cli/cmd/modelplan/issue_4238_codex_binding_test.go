@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -74,18 +75,35 @@ func (j *bindingJourney) rewriteLogin(minutes int) {
 // verify reads the account the way the app does and returns its local reference.
 func (j *bindingJourney) verify(minutes int, email string) string {
 	j.t.Helper()
-	at := j.at(minutes)
+	return j.verifyAt(j.at(minutes), email)
+}
+
+func (j *bindingJourney) verifyAt(at time.Time, email string) string {
+	j.t.Helper()
 	j.write(j.bin+".account", fmt.Sprintf(`{"type":"chatgpt","email":%q}`, email), at)
 	j.write(j.bin+".limits", fmt.Sprintf(`{"id":2,"result":{"rateLimits":{"planType":"plus","secondary":{"usedPercent":20,"windowDurationMins":10080,"resetsAt":%d}}}}`+"\n", j.start.Add(48*time.Hour).Unix()), at)
 	if err := quota.RefreshCodexAccount(context.Background(), j.st.Dir, j.bin, at); err != nil {
-		j.t.Fatalf("verification at minute %d: %v", minutes, err)
+		j.t.Fatalf("verification %v after the first: %v", at.Sub(j.start), err)
 	}
 	ref, _ := quota.CodexSessionBinding(j.st.Dir, at)
 	if ref == "" {
-		j.t.Fatalf("minute %d: no verified account", minutes)
+		j.t.Fatalf("%v after the first verification: no verified account", at.Sub(j.start))
 	}
 	return ref
 }
+
+// failedReading lets the app's account reading fail as in an outage of the service.
+func (j *bindingJourney) failedReading(minutes int) {
+	j.t.Helper()
+	at := j.at(minutes)
+	j.write(j.bin+".limits", `{"id":2,"error":{"code":-32603,"message":"failed to fetch codex rate limits: request failed: 503"}}`+"\n", at)
+	if err := quota.RefreshCodexAccount(context.Background(), j.st.Dir, j.bin, at); err == nil {
+		j.t.Fatalf("minute %d: the reading did not fail", minutes)
+	}
+}
+
+// restart gives the next pass an observer that remembers nothing.
+func (j *bindingJourney) restart() { j.pass = observeForAppIn(j.st, &logindex.Inventory{}) }
 
 // signedOut removes the sign-in file and lets the app read that nobody is signed in.
 func (j *bindingJourney) signedOut(minutes int) {
@@ -129,6 +147,7 @@ func (j *bindingJourney) observe(minutes int) {
 }
 
 // journeyUsage is what Usage shows: tokens per account, and those without one per stored reason.
+// usage also checks that Where shows the same account totals, unassigned part and sum.
 type journeyUsage struct {
 	total    int64
 	accounts map[string]int64
@@ -162,42 +181,69 @@ func (j *bindingJourney) usage(refs ...string) journeyUsage {
 	if out.total != int64(turns)*turnTokens {
 		j.t.Fatalf("Usage counts %d tokens, want %d: the case lost or repeated a turn", out.total, turns*turnTokens)
 	}
+	whereAll, whereUnassigned, whereAccounts := window.OtherProjects.Tokens.Total, int64(0), map[string]int64{}
+	for _, p := range window.Projects {
+		whereAll += p.Tokens.Total
+	}
+	for _, m := range window.UnboundModels {
+		whereUnassigned += m.Tokens
+	}
+	for _, scope := range *window.SubscriptionProjects {
+		for _, p := range scope.Projects {
+			whereAccounts[scope.SubscriptionRef] += p.Tokens
+		}
+	}
+	sum, unassigned := int64(0), int64(0)
+	for _, n := range out.reasons {
+		unassigned += n
+	}
+	sum = unassigned
+	for _, n := range out.accounts {
+		sum += n
+	}
+	if !maps.Equal(whereAccounts, out.accounts) || whereUnassigned != unassigned || whereAll != out.total || sum != out.total {
+		j.t.Fatalf("Where shows accounts %v, unassigned %d, all %d; Usage shows accounts %v, unassigned %d, all %d",
+			whereAccounts, whereUnassigned, whereAll, out.accounts, unassigned, out.total)
+	}
 	return out
 }
 
-// One account, verified before and after its sign-in file was rewritten. The work between belongs
-// to that account.
+// One account, verified shortly before and shortly after its sign-in file was rewritten. The work
+// between belongs to that account.
 //
-// Expected failure, #4238. Go's test runner has no such mark, so the row carries it the way
+// Expected failure, #4325 (work observed inside the gap). Go's test runner has no such mark, so the row carries it the way
 // test.fail and XCTExpectFailure do elsewhere in this repository, and it is strict: the case must
 // fail with exactly this wrong assignment, and once it is right the test fails until fault is removed.
 func TestCodexSessionAcrossInterruptedVerification(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		run   func(*bindingJourney)
-		fault speed.BindingReason // #4238: the reason under which today's rule leaves everything unassigned
+		fault speed.BindingReason // #4325: the reason under which today's rule leaves everything unassigned
 	}{
 		{"a turn between the rewrite and the next reading", func(j *bindingJourney) {
 			j.turn("long", 10)
 			j.observe(11)
+			j.verify(58, accountA)
 			j.rewriteLogin(60)
 			j.turn("long", 62)
 			j.verify(65, accountA)
 			j.observe(66)
 			j.turn("long", 120)
 			j.observe(121)
-		}, speed.BeforeCutoff},
+		}, ""},
 		{"a session that began between the rewrite and the next reading", func(j *bindingJourney) {
+			j.verify(58, accountA)
 			j.rewriteLogin(60)
 			j.turn("long", 62)
 			j.verify(65, accountA)
 			j.observe(66)
 			j.turn("long", 120)
 			j.observe(121)
-		}, speed.BeforeCutoff},
+		}, ""},
 		{"a turn observed before the next reading", func(j *bindingJourney) {
 			j.turn("long", 10)
 			j.observe(11)
+			j.verify(58, accountA)
 			j.rewriteLogin(60)
 			j.turn("long", 62)
 			j.observe(63)
@@ -219,9 +265,9 @@ func TestCodexSessionAcrossInterruptedVerification(t *testing.T) {
 			switch {
 			case got.accounts[ref] == got.total && tc.fault == "":
 			case got.accounts[ref] == got.total:
-				t.Fatal("#4238 is repaired for this case: remove its fault")
+				t.Fatal("#4325 is repaired for this case: remove its fault")
 			case tc.fault != "" && got.accounts[ref] == 0 && got.reasons[tc.fault] == got.total:
-				t.Logf("expected failure, #4238: %s", wrong)
+				t.Logf("expected failure, #4325: %s", wrong)
 			default:
 				t.Fatal(wrong)
 			}
@@ -297,6 +343,52 @@ func TestCodexWorkWithoutOneAccountOnBothSidesStaysUnassigned(t *testing.T) {
 			j.observe(66)
 			return []string{a}
 		}},
+		{"a running session with 65 minutes between the readings", func(j *bindingJourney) []string {
+			j.rewriteLogin(0)
+			a := j.verify(0, accountA)
+			j.turn("long", 10)
+			j.observe(11)
+			j.rewriteLogin(60)
+			j.turn("long", 62)
+			j.verify(65, accountA)
+			j.observe(66)
+			j.turn("long", 120)
+			j.observe(121)
+			return []string{a}
+		}},
+		{"a new session with 65 minutes between the readings", func(j *bindingJourney) []string {
+			j.rewriteLogin(0)
+			a := j.verify(0, accountA)
+			j.rewriteLogin(60)
+			j.turn("long", 62)
+			j.verify(65, accountA)
+			j.observe(66)
+			j.turn("long", 120)
+			j.observe(121)
+			return []string{a}
+		}},
+		{"a sign-out read within ten minutes", func(j *bindingJourney) []string {
+			j.rewriteLogin(0)
+			a := j.verify(0, accountA)
+			j.signedOut(5)
+			j.turn("signed-out", 6)
+			j.rewriteLogin(7)
+			j.verify(10, accountA)
+			j.observe(11)
+			return []string{a}
+		}},
+		{"another account read within ten minutes", func(j *bindingJourney) []string {
+			j.rewriteLogin(0)
+			a := j.verify(0, accountA)
+			j.rewriteLogin(2)
+			j.turn("before-b", 3)
+			b := j.verify(5, accountB)
+			j.rewriteLogin(6)
+			j.turn("after-b", 7)
+			j.verify(10, accountA)
+			j.observe(11)
+			return []string{a, b}
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			j := newBindingJourney(t)
@@ -312,7 +404,105 @@ func TestCodexWorkWithoutOneAccountOnBothSidesStaysUnassigned(t *testing.T) {
 	}
 }
 
-// The control of both tests: under one uninterrupted verification the same journey is assigned.
+// The limit of #4238: the period outlives a rewritten sign-in file only when the good readings
+// around it lie at most 10 minutes 30 seconds apart. A failed reading between them neither ends the period
+// nor moves that clock. The last good reading before the rewrite is at minute 50.
+func TestCodexSessionAcrossSignInRenewal(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		gap     time.Duration
+		between func(*bindingJourney)
+		kept    bool
+	}{
+		{"5 minutes", 5 * time.Minute, nil, true},
+		{"exactly 10 minutes", 10 * time.Minute, nil, true},
+		{"exactly 10 minutes 30 seconds", 10*time.Minute + 30*time.Second, nil, true},
+		{"just over 10 minutes 30 seconds", 10*time.Minute + 31*time.Second, nil, false},
+		{"a failed reading after the rewrite", 10 * time.Minute, func(j *bindingJourney) { j.failedReading(55) }, true},
+		{"a failed reading does not extend the limit", 10*time.Minute + 31*time.Second, func(j *bindingJourney) { j.failedReading(55) }, false},
+		{"a second rewrite after a failed reading", 10 * time.Minute, func(j *bindingJourney) { j.failedReading(55); j.rewriteLogin(56) }, true},
+		{"a restart", 5 * time.Minute, (*bindingJourney).restart, true},
+	} {
+		for _, session := range []string{"running", "new"} {
+			t.Run(tc.name+"/"+session+" session", func(t *testing.T) {
+				j := newBindingJourney(t)
+				j.rewriteLogin(0)
+				ref := j.verify(0, accountA)
+				if session == "running" {
+					j.turn("work", 10)
+					j.observe(11)
+				}
+				j.verify(50, accountA)
+				j.rewriteLogin(52)
+				j.turn("work", 53)
+				if tc.between != nil {
+					tc.between(j)
+				}
+				if after := j.verifyAt(j.at(50).Add(tc.gap), accountA); after != ref {
+					t.Fatalf("the account after the renewal is %q, want %q", after, ref)
+				}
+				j.observe(62)
+				j.turn("work", 120)
+				j.observe(121)
+				got := j.usage(ref)
+				if tc.kept && got.accounts[ref] != got.total || !tc.kept && got.reasons[speed.BeforeCutoff] != got.total {
+					t.Fatalf("the account has %d of %d tokens, want all: %v; without an account, by reason: %v", got.accounts[ref], got.total, tc.kept, got.reasons)
+				}
+			})
+		}
+	}
+}
+
+// The real sequence of one missed reading: verified, sign-in file renewed, a transient failure at
+// minute five, and the retry with its largest spread and one read timeout.
+func TestCodexRenewalWithOneMissedReading(t *testing.T) {
+	for _, tc := range []struct {
+		name, account string
+		back          time.Duration
+		kept          bool
+	}{
+		{"the same account at 10:30", accountA, 10*time.Minute + 30*time.Second, true},
+		{"the same account at 10:31", accountA, 10*time.Minute + 31*time.Second, false},
+		{"another account at 10:30", accountB, 10*time.Minute + 30*time.Second, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			j := newBindingJourney(t)
+			j.rewriteLogin(0)
+			ref := j.verify(0, accountA)
+			j.rewriteLogin(2)
+			j.turn("work", 3)
+			back := j.start.Add(tc.back)
+			noAccount := func(at time.Time) {
+				t.Helper()
+				if got, _ := quota.CodexSessionBinding(j.st.Dir, at); got != "" {
+					t.Fatalf("%v after the verification the open gap shows %q", at.Sub(j.start), got)
+				}
+			}
+			noAccount(j.at(4))
+			j.failedReading(5)
+			noAccount(j.at(5))
+			noAccount(back)
+			after := j.verifyAt(back, tc.account)
+			if (after == ref) != (tc.account == accountA) {
+				t.Fatalf("the account at the return is %q, before it was %q", after, ref)
+			}
+			want := back
+			if tc.kept {
+				want = j.start
+			}
+			if _, since := quota.CodexSessionBinding(j.st.Dir, back); !since.Equal(want) {
+				t.Fatalf("the period starts %v after the first verification, want %v", since.Sub(j.start), want.Sub(j.start))
+			}
+			j.observe(12)
+			got := j.usage(ref, after)
+			if tc.kept && got.accounts[ref] != got.total || !tc.kept && got.reasons[speed.BeforeCutoff] != got.total {
+				t.Fatalf("accounts %v of %d tokens, want all: %v; without an account, by reason: %v", got.accounts, got.total, tc.kept, got.reasons)
+			}
+		})
+	}
+}
+
+// The control of these tests: under one uninterrupted verification the same journey is assigned.
 func TestCodexSessionUnderOneVerificationIsAssigned(t *testing.T) {
 	j := newBindingJourney(t)
 	j.rewriteLogin(0)
