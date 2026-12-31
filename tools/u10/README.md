@@ -30,7 +30,7 @@ release publication or secrets are part of this workflow.
 - The future public `desktop/cockpit/dist` interface expects an `index.html` and
   locally built resources, with no symlinks. U11 owns its build and runtime bridge.
   Until U11 lands, `Resources/Cockpit/index.html` is a labelled placeholder and the
-  receipt says `placeholder`. Private porthole art is absent/unsupported. Packaging
+  receipt says `placeholder`. Packaging
   these resources does not claim that the current native host loads them.
 
 ## Helper sealing contract
