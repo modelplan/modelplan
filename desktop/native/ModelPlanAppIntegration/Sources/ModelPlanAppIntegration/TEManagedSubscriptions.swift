@@ -367,13 +367,15 @@ import ModelPlanWire
                     tool?.routes.first(where: Self.localQuotaRoutes.contains)
                 if removed { status = "waiting" }
                 else if denied { status = "stopped" }
-                else if tool?.block == .notSignedIn || ["login_expired", "not_signed_in", "http_401"].contains(fixCause) { status = "signed-out" }
+                // #4290: a refused key is no ended sign-in; it reads as a failed read with the engine's words.
+                else if tool?.block == .notSignedIn || ["login_expired", "not_signed_in"].contains(fixCause) ||
+                            (fixCause == "http_401" && ReaderRowFix.refusedSignIn(toolID, reason: found?.cause?.reason)) { status = "signed-out" }
                 // An open consent comes before how the last read went. It stays "waiting" while no grant can be sent.
                 else if firstRun, tool?.block != .unsupportedLogin, let quotaConsent, quotaConsent != "allowed", quotaConsent != "none" { status = "waiting" }
                 // A paused row keeps its "failed" state, and with it "Try again" (#3001), whatever its last try said.
                 else if ReaderCause.notOpen(cause, tool: toolID) { status = "not-open" }
                 else if tool?.block == .unsupportedLogin || found?.source == .unavailable || found?.source == .readerDisabled ||
-                            (!cause.isEmpty && found?.source == .stale) { status = "failed" }
+                            fixCause == "http_401" || (!cause.isEmpty && found?.source == .stale) { status = "failed" }
                 else if reading { status = "reading" }
                 else if found?.source == .denied || tool?.detected == true { status = "waiting" }
                 else { status = "not-found" }

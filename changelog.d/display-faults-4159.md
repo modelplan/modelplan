@@ -1,0 +1,1 @@
+When the Deck's Models page compares two models, the Cost and Speed headings line up with their figures and bars again. The widget cell of a pay-as-you-go tool without a balance is now read aloud as "pay as you go", not "no reading yet". After dragging the 3D model chart and letting go below it, the next press on Subscriptions works.

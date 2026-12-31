@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanDock
 import ModelPlanTEShell
 import ModelPlanWire
 
@@ -27,7 +28,7 @@ import ModelPlanWire
     var pressed: TEGlanceTarget?
     var focused: TEGlanceTarget?
     /// Days begin where the engine was told that they do.
-    var calendar = Calendar.current
+    var calendar = Calendar.modelPlan
 
     static let size = TEGlanceGeometry.size
     // The same boxes as the plate of `TEGlanceBodyView`.
@@ -379,7 +380,7 @@ import ModelPlanWire
         // and the read time, with the cause in the tooltip.
         let asks = row.mark == .question && hasNumbers(row)
         let badge: CGFloat = asks ? 15 : 0
-        let tag = dense && (old || isTwin(row)) ? plan : ""
+        let tag = dense && (row.planIsAge == true || old || isTwin(row)) ? plan : ""
         let tagRoom = min(ink.width(tag, size: 11), 76)
         let markRoom = dense && asks ? (tag.isEmpty ? 10 : badge) : 0
         let besideName = markRoom > 0 || !tag.isEmpty
@@ -407,7 +408,7 @@ import ModelPlanWire
             }
             if !tag.isEmpty {
                 end += ink.text(tag, x: end, baseline: base, width: tagRoom + 0.1, size: 11,
-                                color: old ? TEQuotaInk.muted : TEQuotaInk.light, cut: .middle)
+                                color: old || row.planIsAge == true ? TEQuotaInk.muted : TEQuotaInk.light, cut: .middle)
             }
         }
         // The name takes the arrow's room first; the whole row opens the Deck either way.

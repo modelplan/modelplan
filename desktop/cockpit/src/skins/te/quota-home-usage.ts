@@ -30,11 +30,12 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
   const newDay = !currentDay && committedRange === 'today';
   // D895 B2: this narrow column leaves out the year ("As of Nov 4"); the hover text keeps it.
   const stamped = !currentDay && committedRange !== 'today' && Number.isFinite(countedAt);
-  const { todaySpend, values, unassignedTools, detail: usageDetail, missingFor } =
+  const { todaySpend, values, unassignedTools, completeShare, detail: usageDetail, missingFor } =
     pagesFor(c.model).homeUsage(c.rows, committedRange, now, locale, currentDay, countedAt);
   const asOf = stamped ? usageWords.asOf.replace('{date}', new Date(countedAt).toLocaleDateString(locale, { month: 'short', day: 'numeric' })) : '';
   const asOfTitle = stamped ? usageWords.asOf.replace('{date}', new Date(countedAt).toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' })) : '';
 
+  const shareOf = completeShare ? words.shareOf : words.shareOfMeasured;
   // #2609: a zero counts only what the account can claim, so it is no proof of no use beside unassigned history.
   function emptyLine(row: QuotaRow, used?: boolean) {
     const unassigned = unassignedTools.has(row.row.id);
@@ -89,7 +90,7 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
     const { keys, model } = facts;
     const effort = committedRange === 'today' && model?.current ? effortMark(model.current) : '';
     const star = effort && model?.current === model?.model.recommended ? '<i>★</i>' : '';
-    const share = facts.share === null ? '' : words.shareOf(facts.share);
+    const share = facts.share === null ? '' : shareOf(facts.share);
     // #2118: the marker sits beside the name, which alone truncates. The second line has no room for it beside the share and link.
     const marker = model?.unlisted ? teWhereWords[c.appearance.locale].unlistedModel : '';
     const full = model ? model.model.name + marker : '';

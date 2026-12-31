@@ -86,6 +86,21 @@ final class BridgeTests: XCTestCase {
     XCTAssertThrowsError(try state.accept(action(clear, 3, ids), source: source))
     XCTAssertThrowsError(try state.accept(action(load, 3, ids), source: source))
   }
+  func testDismissalOnlyAcceptsReminderActionsFromTheClearedView() throws {
+    let state = CockpitBridgeState(context: try context())
+    let load = try ready(state)
+    let ids = [String(repeating: "a", count: 32)]
+    let ack: [String: Any] = ["action": "unreadAck", "ids": ids]
+    let clear = try state.clear(adopting: state.context, dismissed: true)
+    XCTAssertEqual(try object(clear)["dismissed"] as? Bool, true)
+    XCTAssertThrowsError(try state.accept(reply(clear, "action", 2, extra: ack), source: source))
+    XCTAssertThrowsError(try state.accept(reply(load, "action", 2, extra: ["action": "retryReadings"]), source: source))
+    XCTAssertEqual(try state.accept(reply(load, "action", 2, extra: ack), source: source), .action(.unreadAck(ids)))
+    XCTAssertEqual(try state.accept(reply(clear, "cleared", 3), source: source), .cleared)
+    XCTAssertThrowsError(try state.accept(reply(load, "action", 4, extra: ack), source: source))
+    let privacy = try state.clear(adopting: try context(2), dismissed: true)
+    XCTAssertNil(try object(privacy)["dismissed"])
+  }
   func testActualSourceAndContextAreRequired() throws {
     let state = CockpitBridgeState(context: try context())
     let load = try state.load(.init(theme: .day, locale: .en, profile: .full), shell: .init(closed: false, attached: true, forcedClosed: false, tier: .tall))

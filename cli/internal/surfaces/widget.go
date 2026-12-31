@@ -156,6 +156,11 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 		return row
 	}
 	if m.left == nil {
+		// A pay-as-you-go account without a balance has no number, but no reading is missing, so the sentence without a
+		// number is the whole one. A balance the engine withdrew as out of date is missing and says so (#2708, #4159).
+		if m.api() && !(m.AvailabilityNotice != nil && m.AvailabilityNotice.ShowWithAvailable) {
+			row.Spoken = *row.SpokenPlain
+		}
 		row.Tile, row.Value, row.Emphasis, row.SpokenPlain = wire.SurfaceTileNothing, same("—"), wire.SurfaceEmphasisNone, nil
 		return row
 	}

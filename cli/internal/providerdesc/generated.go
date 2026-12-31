@@ -602,7 +602,8 @@ const catalogueJSON = `{
         "titles": {
           "support": "unsupported"
         }
-      }
+      },
+      "keyVariable": "KIMI_CODE_API_KEY"
     },
     {
       "sessionDisplay": true,
@@ -704,7 +705,8 @@ const catalogueJSON = `{
           "support": "partial",
           "limitation": "recorded_fields_only"
         }
-      }
+      },
+      "keyVariable": "Z_AI_API_KEY"
     },
     {
       "sessionDisplay": true,
@@ -871,7 +873,8 @@ const catalogueJSON = `{
           "support": "partial",
           "limitation": "recorded_fields_only"
         }
-      }
+      },
+      "keyVariable": "OPENCODE_API_KEY"
     },
     {
       "sessionDisplay": false,
@@ -1250,7 +1253,8 @@ const catalogueJSON = `{
         "titles": {
           "support": "unsupported"
         }
-      }
+      },
+      "keyVariable": "MINIMAX_CODING_API_KEY"
     },
     {
       "sessionDisplay": false,
@@ -1323,7 +1327,8 @@ const catalogueJSON = `{
         "titles": {
           "support": "unsupported"
         }
-      }
+      },
+      "keyVariable": "DEEPSEEK_API_KEY"
     }
   ],
   "scopes": [

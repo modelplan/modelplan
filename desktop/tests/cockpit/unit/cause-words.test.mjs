@@ -15,7 +15,8 @@ const {causes}=JSON.parse(readFileSync(new URL('../../shared/cause-words.json',i
 const quotaStates=JSON.parse(readFileSync(new URL('../../shared/states/quota.json',import.meta.url),'utf8'));
 const expired=quotaStates.find(state=>state.id==='failed-no-valid-reading-must-act');
 function expectedStep(cause,language){
- if(['login_expired','http_401'].includes(cause.code)){
+ // #4290: a 401 that the engine words as a rejected key keeps the engine's step: no sign-in repairs a key.
+ if(cause.code==='login_expired'||cause.code==='http_401'&&cause.text.en==='Sign-in expired'){
   const separator=language==='en'?'; ':'；';
   return expired[language].slice(expired[language].indexOf(separator)+separator.length);
  }

@@ -36,7 +36,7 @@ public enum DockNextBlock {
     public static let maxLines = 3
 
     public static func rows(facts: [DockNextFact], peaks: [DockPeakWindow], hasPeakRules: Bool, now: Date,
-                            english: Bool, inAlert: Bool = false, calendar: Calendar = .current) -> [DockCardRow] {
+                            english: Bool, inAlert: Bool = false, calendar: Calendar = .modelPlan) -> [DockCardRow] {
         guard now.timeIntervalSinceReferenceDate.isFinite else { return [] }
         let clock: (Date) -> String = { date in
             let c = calendar.dateComponents([.hour, .minute], from: date)

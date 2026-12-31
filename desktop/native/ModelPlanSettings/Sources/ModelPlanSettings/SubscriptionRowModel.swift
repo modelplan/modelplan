@@ -193,7 +193,9 @@ public struct SubscriptionRowModel: Equatable, Sendable {
                actionableCode(known.code) != nil || toolFacts?.state == .needsKeychain || toolFacts?.state == .needsConsent { cause = known }
             let code = cause?.code
             let displayName = sub.name.english.isEmpty ? name(tool) : sub.name
-            let fix = code.flatMap { ReaderRowFix.entry(code: $0, tool: tool, toolName: displayName.value(english), keyEntryAvailable: keyEntryAvailable) }
+            let fix = code.flatMap {
+                ReaderRowFix.entry(code: $0, tool: tool, toolName: displayName.value(english), keyEntryAvailable: keyEntryAvailable, reason: cause?.reason)
+            }
             let status: SettingsText
             if let line = cause?.settingsLine(tool: tool) {
                 // The engine's sentence, the same as on the card; the fix button beside it is the one step.
@@ -217,7 +219,7 @@ public struct SubscriptionRowModel: Equatable, Sendable {
                                    // #3001: a paused tool is no reminder, so it is not drawn as one.
                                    status: status, needsAttention: code != "never_read" && fix.map { !$0.isInformational } ?? false, fix: fix, canAdd: false,
                                    capability: capability)
-            row.causeFix = SubscriptionCapabilities.causeButton(tool: tool, toolName: displayName, lastCause: cause?.lastCause, keyEntryAvailable: keyEntryAvailable)
+            row.causeFix = SubscriptionCapabilities.causeButton(tool: tool, toolName: displayName, lastCause: cause?.lastCause, keyEntryAvailable: keyEntryAvailable, reason: cause?.reason)
             return row
         }
 
@@ -235,13 +237,13 @@ public struct SubscriptionRowModel: Equatable, Sendable {
             let failure = failCode == nil ? nil : toolFacts?.cause
             let historyOnly = tool == ReaderKeyProvider.opencodego.rawValue && failCode == "key_missing" &&
                 tools.first(where: { $0.tool == tool })?.canReadHistoryOnly == true
-            let failFix = failCode.flatMap { ReaderRowFix.entry(code: $0, tool: tool, toolName: displayName.english, keyEntryAvailable: keyEntryAvailable) }
+            let failFix = failCode.flatMap { ReaderRowFix.entry(code: $0, tool: tool, toolName: displayName.english, keyEntryAvailable: keyEntryAvailable, reason: failure?.reason) }
             var row = SubscriptionRow(id: tool, tool: tool, name: displayName, plan: "", section: .added,
                                       consent: toolFacts?.consent, state: toolFacts?.state, causeCode: failCode, visible: false,
                                       position: nil, addedCount: ordered.count,
                                       status: historyOnly ? historyOnlyMissingKey : failure?.settingsLine(tool: tool) ?? SettingsText("Reading…", "正在读取…"),
                                       needsAttention: failCode != "never_read" && failFix.map { !$0.isInformational } ?? false, fix: failFix, canAdd: false)
-            row.causeFix = SubscriptionCapabilities.causeButton(tool: tool, toolName: displayName, lastCause: failure?.lastCause, keyEntryAvailable: keyEntryAvailable)
+            row.causeFix = SubscriptionCapabilities.causeButton(tool: tool, toolName: displayName, lastCause: failure?.lastCause, keyEntryAvailable: keyEntryAvailable, reason: failure?.reason)
             return row
         }
         // #3344: the permissions are not checked yet, so `tools` is empty. A failed row that takes a "Retry" is there all the same.
@@ -261,7 +263,7 @@ public struct SubscriptionRowModel: Equatable, Sendable {
                 var fix: RowFixEntry?
                 let fixCode: String? = tool.block == .notSignedIn ? "not_signed_in" : (tool.block == nil ? actionableCode(toolFacts?.code) : nil)
                 if pre.needsAttention, let code = fixCode {
-                    fix = ReaderRowFix.entry(code: code, tool: tool.tool, toolName: displayName.english, keyEntryAvailable: keyEntryAvailable)
+                    fix = ReaderRowFix.entry(code: code, tool: tool.tool, toolName: displayName.english, keyEntryAvailable: keyEntryAvailable, reason: toolFacts?.cause?.reason)
                 }
                 detected.append(SubscriptionRow(id: tool.tool, tool: tool.tool, name: displayName, plan: "", section: .detected,
                                                 consent: toolFacts?.consent, state: toolFacts?.state, causeCode: nil, visible: true,
