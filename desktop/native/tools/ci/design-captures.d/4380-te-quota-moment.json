@@ -9,6 +9,7 @@
   "harnessFiles": [
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/CaptureDeadline.swift",
     "desktop/native/tools/ci/design-capture-pilot/DesignCapture4380.swift"
   ],
   "swiftFlags": [

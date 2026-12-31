@@ -4,6 +4,7 @@
 // drives the same states in a browser, so a wait that cannot be met fails before a Mac runs it. Fixed clock and synthetic
 // subscriptions only.
 import { pathToFileURL } from 'node:url';
+import { withQuotaDisplay } from './quota-display-fixture.mjs';
 import { after, FRI_1530, scene, sub, weekdayPeaks, win } from './quota-states-fixture.mjs';
 
 /** Codex's week is expected to run out a day from the fixed clock, and resets three days later. */
@@ -77,7 +78,14 @@ export const MOMENT_SCENES = {
 const READY = "!!document.querySelector('[data-role=quota-tape]:not([data-empty])') && " +
   "!!document.querySelector('[data-role=te-screen] [data-role=quota-value]')";
 
-/** One state as the harness reads it: the engine's data and the JavaScript that answers whether the state is drawn. */
+/** The page is still: its fonts are in and its short animations are over. A chosen moment starts the 60 s way back to now,
+ *  itself an animation, and a window that is not drawn may never finish one, so the page stops waiting after 2 s. */
+const SETTLE = "await Promise.race([new Promise(done => setTimeout(done, 2000)), document.fonts.ready.then(() => " +
+  "Promise.allSettled(document.getAnimations().filter(a => a.effect?.getComputedTiming().endTime <= 1000)" +
+  ".map(a => a.finished)))]); return true";
+
+/** One state as the harness reads it: the data with the facts the engine adds to it (`quotaDisplay`; without them the page
+ *  draws no forecast and no return of quota) and the JavaScript that answers whether the state is drawn. */
 export function momentState(name, language) {
   const state = MOMENT_SCENES[name];
   if (!state) throw new Error('unknown state ' + name);
@@ -90,12 +98,13 @@ export function momentState(name, language) {
     state.page && `(document.querySelector('.te-top')?.textContent ?? '').includes(${text(state.page[at])})`,
     state.cut && `(node => !!node && node.scrollWidth > node.clientWidth)(${line}?.querySelector('.te-tape-event-name'))`,
   ].filter(Boolean);
-  return { now: Date.parse(what.now), data: what.data, showUsed: !!what.showUsed, key: state.key ?? null,
-    hours: state.hours ?? 0, events: state.events ?? 0, ready: READY, check: checks.join(' && ') };
+  return { name, now: Date.parse(what.now), data: withQuotaDisplay(what.data), showUsed: !!what.showUsed,
+    key: state.key ?? null, hours: state.hours ?? 0, events: state.events ?? 0, ready: READY, check: checks.join(' && '),
+    settle: SETTLE };
 }
 
-// Without a state's name, the names: the harness takes one picture of each.
+// The harness reads every state in both languages from one run.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [, , name, language] = process.argv;
-  process.stdout.write(JSON.stringify(name ? momentState(name, language) : Object.keys(MOMENT_SCENES)));
+  process.stdout.write(JSON.stringify(Object.fromEntries(['en-US', 'zh-CN'].map(language =>
+    [language, Object.keys(MOMENT_SCENES).map(name => momentState(name, language))]))));
 }
