@@ -1219,7 +1219,8 @@ extension G1SettingsJourneys {
                 for type in [NSEvent.EventType.keyDown, .keyUp] {
                     let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers,
                         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                        characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+                        characters: characters, charactersIgnoringModifiers: code == 48 ? "\t" : characters,
+                        isARepeat: false, keyCode: code))
                     if type == .keyDown { web.keyDown(with: event) } else { web.keyUp(with: event) }
                 }
             }
@@ -1239,16 +1240,44 @@ extension G1SettingsJourneys {
 
             if locale == "zh-CN" {
                 let next = "document.querySelector('.te-tour [data-tour=next]')"
-                _ = try await web.evaluateJavaScript("\(next).focus({ preventScroll: true })")
-                try glassKey(48, "\t", modifiers: .shift)
-                try await waitDOM("document.activeElement !== \(next)")
-                try glassKey(48, "\t")
-                try await waitDOM("""
-                    document.activeElement === \(next) &&
-                    \(next).textContent.includes('下一步') &&
-                    getComputedStyle(\(next)).outlineStyle === 'solid' &&
-                    parseFloat(getComputedStyle(\(next)).outlineWidth) > 0
+                // Back immediately follows Next. A single back-tab avoids a round trip through the live tape.
+                let back = "document.querySelector('.te-tour [data-tour=back]')"
+                _ = try await web.evaluateJavaScript("""
+                    \(back).focus({ preventScroll: true });
+                    window.addEventListener('keydown', event => {
+                        window.captureTourKey = { key: event.key, shift: event.shiftKey, trusted: event.isTrusted };
+                    }, { capture: true, once: true });
                     """)
+                try await waitDOM("document.activeElement === \(back) && document.activeElement !== \(next)")
+                try glassKey(48, "\u{19}", modifiers: .shift)
+                do {
+                    try await waitDOM("""
+                        document.activeElement === \(next) &&
+                        \(next).textContent.includes('下一步') &&
+                        getComputedStyle(\(next)).outlineStyle === 'solid' &&
+                        parseFloat(getComputedStyle(\(next)).outlineWidth) > 0
+                        """)
+                } catch {
+                    let state = try await web.evaluateJavaScript("""
+                        (() => {
+                            const next = \(next);
+                            const style = next && getComputedStyle(next);
+                            const active = document.activeElement;
+                            return JSON.stringify({
+                                focused: !!next && active === next,
+                                chinese: !!next && next.textContent.includes('下一步'),
+                                solid: style?.outlineStyle === 'solid',
+                                positiveWidth: parseFloat(style?.outlineWidth) > 0,
+                                active: active?.dataset.tour ?? active?.dataset.role ?? active?.tagName,
+                                text: next?.textContent, outline: style?.outlineStyle, width: style?.outlineWidth,
+                                keyboard: document.querySelector('.te-deck').hasAttribute('data-kbd-nav'),
+                                key: window.captureTourKey ?? null
+                            });
+                        })()
+                        """) as? String
+                    XCTFail("Tour step 4 Next focus (\(suffix)): \(state ?? "unavailable")")
+                    throw error
+                }
                 images.append(try await image("tour-step4-next-focus-2x", hullCovered: true, scale: 2))
             }
         case "deck":
