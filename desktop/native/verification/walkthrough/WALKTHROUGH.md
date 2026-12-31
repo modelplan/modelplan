@@ -190,6 +190,8 @@ its evidence even on failure. The `notch-geometry` job is described below.
   to show the published name with that effort, and sends a scroll event across the Deck's detent threshold.
   It requires that model's localized Preview label and a changed Deck capture. The step names no model: the live
   publication decides which models have effort levels, and the Deck selects the running one by itself (#2495).
+  Last, `d-freshen` renews the observation times of the seeded Codex reading (nothing else in it), because the runner has
+  no `codex` command and the engine's own read, due five minutes after them, fails and ends its unread reminders (#4347).
 - A 30-day Codex history over four models and four project paths, imported before launch with
   `modelplan history --import --first-run --offline` (the first-run import path). The manifest checks that the CLI
   imported Codex turns.

@@ -863,6 +863,7 @@ class DogfoodSeed(unittest.TestCase):
             home = Path(out)
             ledger = home / "Library/Caches/modelplan/observed/perf.json"
             ledger.parent.mkdir(parents=True)
+            (home / ACCOUNT).write_text(json.dumps({"status": "ok", "observedAt": d.stamp(self.NOW), "windows": []}), encoding="utf-8")
             host = RecordingHost()
             host.clock = recording_started.timestamp() - 3
             walk = walker(host, out, [])
@@ -870,6 +871,9 @@ class DogfoodSeed(unittest.TestCase):
             walk.op_freshenSessions({"effort": effort})
             self.assertEqual(walk.measures["recordingSince"], d.stamp(recording_started))
             self.assertEqual(host.polls, 3)
+            renewed = d.stamp(datetime.datetime.fromtimestamp(host.clock, datetime.timezone.utc))
+            self.assertEqual(json.loads((home / ACCOUNT).read_text())["observedAt"], renewed)
+            self.assertEqual(walk.measures["codexReadingAt"], renewed)
             self.assertEqual(set(walk.measures["knobSessions"]["lastAt"]), models)
             written = list((home / ".codex/sessions").glob("*/*/*/rollout-*.jsonl"))
             self.assertEqual(len(written), sum(1 for session in self.SEED["sessions"] if session.get("live")))
@@ -878,6 +882,25 @@ class DogfoodSeed(unittest.TestCase):
                 started, = [line["timestamp"] for line in lines if line["payload"].get("type") == "task_started"]
                 self.assertGreater(datetime.datetime.fromisoformat(started.replace("Z", "+00:00")), recording_started)
                 self.assertLessEqual(datetime.datetime.fromisoformat(lines[-1]["timestamp"].replace("Z", "+00:00")).timestamp(), host.clock)
+
+    @needs_go
+    def test_freshen_moves_only_the_observation_times_of_the_codex_reading(self):
+        """#4347: the engine's own read, due five minutes after observedAt, ended the reminders before j-alert-open."""
+        home, _ = written_home(self, self.SEED, self.NOW)
+        account = home / ACCOUNT
+        with account.open(encoding="utf-8") as held:  # Held open, so a replaced file cannot get the same inode.
+            before = json.load(held)
+            old, later = d.stamp(self.NOW - datetime.timedelta(seconds=20)), self.NOW + datetime.timedelta(seconds=200)
+            self.assertEqual(json.dumps(before).count(old), 4)  # the reading, its two windows and the points
+            self.assertEqual(d.freshen_codex_reading(home, later), d.stamp(later))
+            self.assertEqual(json.loads(account.read_text()), json.loads(json.dumps(before).replace(old, d.stamp(later))))
+            # Replaced, not written in place: the engine watches the directory.
+            self.assertFalse(os.path.samestat(os.fstat(held.fileno()), account.stat()))
+        failed = json.dumps({**before, "status": "error"})
+        account.write_text(failed, encoding="utf-8")
+        with self.assertRaises(ValueError):
+            d.freshen_codex_reading(home, later)
+        self.assertEqual(account.read_text(), failed)
 
     @needs_go
     def test_times_and_sessions(self):
