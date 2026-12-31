@@ -142,8 +142,9 @@ private let shownSubscription = "aaaaaaaaaaaaaaaa"
         }
     }
 
-    /// The official edition with its TE surfaces: the one that has a Glance.
-    private func startedApp(rows initial: WireRowsSnapshot? = nil, holdRows: Bool = false) async throws -> Running {
+    /// The official edition with its TE surfaces, the one that has a Glance; `.neutral` is the Community build.
+    private func startedApp(rows initial: WireRowsSnapshot? = nil, holdRows: Bool = false,
+                            edition: ProductionEdition = .official) async throws -> Running {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("notice-click-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let store = try await completedOnboarding(expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"]))
@@ -158,12 +159,14 @@ private let shownSubscription = "aaaaaaaaaaaaaaaa"
         let deck = NoticeClickDeck(), glance = NoticeClickGlance(), settings = NoticeClickSettings()
         let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false,
-            cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment, edition: .official, deadlineNow: { wall },
+            cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment, edition: edition, deadlineNow: { wall },
             makeClient: { _, store in NoticeClickEngine(store: store, rows: rows, holdRows: holdRows) },
             makeSettingsSurface: { _ in settings }, makeConsole: { _ in deck }, activateSettings: {})
         addTeardownBlock { @MainActor in await app.stopLifecycle(); await app.composition.stop(); app.composition.dock.close() }
-        app.usesPackagedTEDeck = true
-        app.teGlance = glance
+        if edition == .official {
+            app.usesPackagedTEDeck = true
+            app.teGlance = glance
+        }
         app.teEntry.doubleClickMs = { 0 }
         await app.prepare()
         var scopes: [TEDeckScope] = []
@@ -242,6 +245,34 @@ private let shownSubscription = "aaaaaaaaaaaaaaaa"
         try await running.click(content.userInfo)
         assertOpened(running, deck: 1)
         XCTAssertEqual(running.scopes(), [.all])
+    }
+
+    /// #4054: the Community build has no Deck, so the click on its reset notification opens Settings at Subscriptions.
+    func testCommunityResetClickOpensSubscriptionsInSettings() async throws {
+        let other = "fedcba9876543210"
+        let confirmation = scene.event("synthetic-confirmation", "confirmed", published: -60)
+        let resets = [
+            (name: "one account", before: try scene.rows([], week: (-120, -180), without: other),
+             after: try scene.rows([], without: other)),
+            (name: "all", before: try scene.rows([]), after: try scene.rows([confirmation])),
+        ]
+        for reset in resets {
+            for readingsReady in [true, false] {
+                let name = "after a reset of \(reset.name), readings \(readingsReady ? "ready" : "unavailable")"
+                let running = try await startedApp(rows: reset.before, edition: .neutral)
+                XCTAssertFalse(running.app.cockpitEntryEnabled, name)
+                let content = try await resetContent(running, after: reset.after)
+                let target = try XCTUnwrap(content.userInfo["subscription"] as? String)
+                XCTAssertEqual(target.isEmpty, reset.name == "all", name)
+                if !readingsReady {
+                    await running.app.composition.store.consume(.connection(.stopped(.crashLimit)))
+                    XCTAssertEqual(running.app.lifecycleState?.reason, .engineUnavailable, name)
+                }
+                try await running.click(content.userInfo)
+                for _ in 0..<300 where running.settings.panes.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+                assertOpened(running, panes: ["subscriptions"], name)
+            }
+        }
     }
 
     func testOfficialArrivalOpensItsSubscriptionThenOverviewAfterWithdrawal() async throws {

@@ -43,6 +43,8 @@ struct StatusNoticePresentation {
     /// The package selects the Deck. A saved finish only controls appearance.
     var usesPackagedTEDeck = false
     private var usesTEMenuBar: Bool { edition == .official && usesPackagedTEDeck }
+    /// #4054: the Community build ships no Deck.
+    private var editionHasDeck: Bool { edition == .official }
     /// D695: the one TE entry state machine. The mark's click and menu, the widget's tiles and top key and the Deck and
     /// Glance keys all go through it, so a press made while a surface still animates sees where it is going.
     private(set) lazy var teEntry: TEEntryCoordinator = makeTEEntry()
@@ -860,6 +862,13 @@ struct StatusNoticePresentation {
     private func revealDesktopNoticeIfReady() {
         guard let (form, subscription, locator) = pendingDesktopNotice, !terminating, !firstRunHoldsLaunch,
               let lifecycle = lifecycleState, settingsAvailable else { return }
+        // #4054: without a Deck there is no account page to select, so the click waits for no reading.
+        if form == .deck, !editionHasDeck {
+            guard !lifecyclePaused || !onboardingUnresolved else { return }
+            pendingDesktopNotice = nil
+            teEntry.handle(.noticeDeck(.all), display: teStatusDisplay)
+            return
+        }
         if lifecyclePaused, form != .diagnostics {
             // Only an overview can open without readings. Keep a named click until the
             // current delivery arrives or the engine reports that it cannot read.
@@ -2094,7 +2103,11 @@ struct StatusNoticePresentation {
             self?.console?.requestClose()
             self?.refreshStatusTooltip()
         }
-        return TEEntryCoordinator(glanceAvailable: teGlance != nil, performers: performers,
+        performers.openSubscriptionSettings = { [weak self] in
+            guard let host = self?.settingsHost else { return }
+            Task { await host.present(paneID: "subscriptions", origin: .userInitiated) }
+        }
+        return TEEntryCoordinator(glanceAvailable: teGlance != nil, deckAvailable: editionHasDeck, performers: performers,
                                   doubleClickMs: { 300 }, deckFacts: { [weak self] in
             guard let self else { return .closed }
             guard let console = self.console, console.isShowing else { return .closed }
