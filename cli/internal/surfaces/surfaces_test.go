@@ -1446,6 +1446,18 @@ func TestTuckedStripSpeaksOnlyMarksWithIndividualCells(t *testing.T) {
 	}
 }
 
+// The strip has no mark beside an old used-up reading (strip-old), so it does not speak one.
+func TestTuckedStripSpeaksOnlyTilesWithAMark(t *testing.T) {
+	old, kept := codexOut, codexOut
+	old.age, kept.failed = 40*time.Minute, string(rows.CodeTimeout)
+	for name, s := range map[string]sub{"old": old, "kept after a failure": kept} {
+		widget := at(project(s), now).Widget
+		if widget.Rows[0].Tile != wire.SurfaceTileKept || widget.Rows[0].NeedsUser || widget.Sentence != (rows.Text{}) {
+			t.Errorf("%s: got tile %v and %+v, want a kept tile and no words", name, widget.Rows[0].Tile, widget.Sentence)
+		}
+	}
+}
+
 // #2850: one square screen per subscription. Two sign-ins of one vendor are two subscriptions and two tiles.
 func TestWidgetGivesEverySubscriptionItsOwnTile(t *testing.T) {
 	second := claudeOK

@@ -87,7 +87,7 @@ func build(in Input, withExpiries bool) wire.Surfaces {
 	widget.Unread = b.unread()
 	widget.Rows, tiles = b.widgetRows(tiles)
 	widget.RestRows = []wire.SurfaceRow{}
-	widget.Sentence = tucked(tiles, widget.Unread, expired)
+	widget.Sentence = tucked(tiles, widget.Rows, widget.Unread, expired)
 	if state == wire.SurfaceConsent {
 		glance.Days = []wire.SurfaceDay{} // nothing is read, so there is no strip (consent-first-run)
 	}
@@ -936,8 +936,9 @@ func (b *builder) calm(list []member) (sentence, note rows.Text) {
 	return text("都够用到下次重置", "All last to their reset"), paceBasis
 }
 
-// tucked follows the widget state with the unread count, marks in cell order and any expiry notice.
-func tucked(list []member, open int, expired rows.Text) rows.Text {
+// tucked follows the widget state with the unread count, marks in cell order and any expiry notice. cells are the members
+// with a tile of their own; tiles begins with what is drawn for them, in the same order.
+func tucked(cells []member, tiles []wire.SurfaceRow, open int, expired rows.Text) rows.Text {
 	out := rows.Text{}
 	add := func(said rows.Text) {
 		if out != (rows.Text{}) {
@@ -948,8 +949,8 @@ func tucked(list []member, open int, expired rows.Text) rows.Text {
 	if open > 0 {
 		add(wordf("%s 条未读", "%s unread", same(strconv.Itoa(open))))
 	}
-	for _, m := range list {
-		say := m.remark()
+	for i, m := range cells {
+		say := stripMark(tiles[i])
 		if say == (rows.Text{}) {
 			continue
 		}
@@ -964,6 +965,20 @@ func tucked(list []member, open int, expired rows.Text) rows.Text {
 		add(expired)
 	}
 	return out
+}
+
+// stripMark is what the strip's mark beside a tile says; a tile without a mark says nothing. The widget paints its marks
+// by the same rule, so an old reading or paid use is not spoken.
+func stripMark(tile wire.SurfaceRow) rows.Text {
+	switch {
+	case tile.Tile == wire.SurfaceTileUsedUp:
+		return text(" 已用完", " used up")
+	case tile.NeedsUser && (tile.Tile == wire.SurfaceTileUnreadable || tile.Tile == wire.SurfaceTileKept):
+		return text(" 读不到", " unreadable")
+	case tile.Tile == wire.SurfaceTileNormal && tile.Mark == wire.SurfaceMarkInverted:
+		return text(" 会提前用完", " runs out early")
+	}
+	return rows.Text{}
 }
 
 // Only visible subscriptions' open records contribute to the strip and its next change.
