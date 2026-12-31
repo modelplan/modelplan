@@ -29,6 +29,8 @@ const { missingDeclaration, parseDeclaration, readCaptures, SCENE_DIR } = await 
 const { client } = await import("./merge-gates/github.mjs");
 const { isAncestor } = await import("./merge-gates/git.mjs");
 const { copyTest, selectsCopyTest } = await import("./desktop-surface-copy.mjs");
+const { controllers } = await import("./controller-size.mjs");
+const { isTarget } = await import("./approved-target.mjs");
 
 export const STAMP_HEADER = "preflight v1";
 const COCKPIT_UNIT = "desktop/tests/cockpit/unit/";
@@ -51,8 +53,8 @@ const WORKFLOW_TEST = "scripts/tests/workflow-policy.test.mjs";
 const LABEL_TEST = "scripts/tests/lbl-coverage.test.mjs";
 const SWIFT_TEXTS = "scripts/swift-texts.mjs";
 const OWN_STEP_TESTS = [WORKFLOW_TEST, LABEL_TEST]; // the script-test selections leave these to their own steps
-// What the scan and cli/cmd/provider-inventory read, the baselines, and the workflow the test takes its base ref from.
-const PROVIDER_LITERAL_INPUTS = /^desktop\/cockpit\/src\/|^desktop\/native\/.*\.swift$|^cli\/(internal\/(?!.*testdata\/)|cmd\/provider-inventory\/|go\.(mod|sum)$)|^desktop\/tests\/cockpit\/unit\/provider-(id|literal)-|^\.github\/workflows\/repo-checks\.yml$/;
+// Inputs of the scanner, the engine inventory and the workflow that runs the check.
+const PROVIDER_LITERAL_INPUTS = /^desktop\/cockpit\/src\/|^desktop\/native\/.*\.swift$|^cli\/(internal\/(?!.*testdata\/)|cmd\/provider-inventory\/|go\.(mod|sum)$)|^desktop\/tests\/cockpit\/unit\/provider-(id-inventory\.json|literal-baseline\.test\.mjs)$|^\.github\/workflows\/repo-checks\.yml$/;
 const PARTITION_INPUTS = /^desktop\/native\/(.*\.swift$|tools\/ci\/((native-test-partition|gui-left-out|gui-unstable)\.json|native_test_partition\.py)$)|^desktop\/tests\/cockpit\/rocket-frozen\.json$/;
 const WORKFLOW_INPUTS = /^docs\/install-beta\.md$|^\.github\/(workflows|actions)\/|^scripts\/(workflow-policy\.mjs|step-timeout-baseline\.json|tests\/workflow-policy\.test\.mjs|mac-compile\/|train\/|pr-review\/sol\.mjs)/;
 const LABEL_INPUTS = /^desktop\/native\/.*\.swift$|^desktop\/cockpit\/src\/.*\.ts$|^scripts\/tests\/lbl-coverage\.test\.mjs$/;
@@ -205,8 +207,20 @@ export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goA
   const nodeTest = (name, files, env = {}) => files.length && checks.push({
     name, kind: "run", cmd: "node", args: ["--test", ...files], env: { TZ: "UTC", ...env },
   });
+  const cockpitSuite = changed.some((f) => COCKPIT_SUITE_INPUTS.test(f));
+  if (controllers.some((path) => changedSet.has(path))) {
+    nodeTest("controller size", ["scripts/tests/controller-size.test.mjs"], base ? { CONTROLLER_SIZE_BASE: base } : {});
+  }
+  if (changed.some(isTarget)) {
+    checks.push({
+      name: "approved target", kind: "run", cmd: "node",
+      args: ["scripts/approved-target.mjs", "--preflight", base, "HEAD", ...(bodyFile ? [bodyFile] : [])],
+      skipStatus: 2,
+    });
+  }
+  const providerInSuite = cockpitSuite && cockpitTests.includes(PROVIDER_LITERAL_TEST);
 
-  if (changed.some((f) => COCKPIT_SUITE_INPUTS.test(f))) {
+  if (cockpitSuite) {
     // Unit tests import the compiled output; rebuild it from this commit's TypeScript (what `npm test` does) so a missing
     // build cannot fail and a stale ignored build cannot pass.
     const cockpit = "desktop/cockpit";
@@ -215,9 +229,10 @@ export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goA
     checks.push({ name: "cockpit livery check", kind: "run", cmd: "node", args: ["sync-livery.mjs", "--check"], cwd: cockpit });
     checks.push({ name: "cockpit compile", kind: "run", cmd: "node", args: ["node_modules/typescript/bin/tsc"], cwd: cockpit, clean: `${cockpit}/.tmp/compiled` });
     checks.push({ name: "cockpit language audit", kind: "run", cmd: "node", args: ["--test", LANGUAGE_AUDIT] });
-    // The unit batch includes the same shrink-only check as the inventory step.
-    nodeTest("cockpit unit tests (whole suite)", cockpitTests.filter((t) => t !== LANGUAGE_AUDIT).sort(),
-      base ? { PROVIDER_LITERAL_BASE: base } : {});
+    nodeTest("cockpit unit tests (whole suite)", cockpitTests.filter((t) => t !== LANGUAGE_AUDIT).sort(), {
+      ...(base ? { PROVIDER_LITERAL_BASE: base } : {}),
+      ...(providerInSuite && goAvailable ? { PROVIDER_LITERAL_CHECK_INVENTORY: "1" } : {}),
+    });
   }
   if (changed.some((f) => f.startsWith("desktop/native/") || f.startsWith("desktop/cockpit/study/rocket-r1/strings/") || f.startsWith("desktop/cockpit/shared/runtime/strings/") || f.startsWith("scripts/check-i18n-pairs") || f === "scripts/i18n-pairs-allow.json")) {
     checks.push({ name: "i18n pairs", kind: "run", cmd: "node", args: ["scripts/check-i18n-pairs.mjs"] });
@@ -256,10 +271,10 @@ export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goA
   // Also run when the name or GUI-map selection above picked the test.
   const picked = (test) => scriptRelated.includes(test) || guiTests.includes(test);
   const skip = (name, note) => checks.push({ name, kind: "note", skipped: true, note });
-  if (touches(PROVIDER_LITERAL_INPUTS)) {
+  if (touches(PROVIDER_LITERAL_INPUTS) || providerInSuite) {
     const name = "provider literal inventory";
-    if (goAvailable) checks.push({ name, kind: "run", cmd: "node", args: [PROVIDER_LITERAL_TEST, "--check-inventory"], ...(base ? { env: { PROVIDER_LITERAL_BASE: base } } : {}) });
-    else skip(name, "provider literal inventory needs go, which is not on PATH; CI runs it");
+    if (!goAvailable) skip(name, "provider literal inventory needs go, which is not on PATH; CI runs it");
+    else if (!providerInSuite) checks.push({ name, kind: "run", cmd: "node", args: [PROVIDER_LITERAL_TEST, "--check-inventory"], ...(base ? { env: { PROVIDER_LITERAL_BASE: base } } : {}) });
   }
   // #3314: the same comparison repo checks runs; the body draft carries a `Swift-texts:` line when a surface grows.
   if (touches(SWIFT_TEXTS_INPUTS)) checks.push({ name: "Swift-chosen texts", kind: "run", cmd: "node", args: [SWIFT_TEXTS], env: { ...(base ? { SWIFT_TEXTS_BASE: base } : {}), ...(bodyFile ? { SWIFT_TEXTS_BODY_FILE: bodyFile } : {}) } });
@@ -602,8 +617,18 @@ async function partitionBase(snap, branch, main, head) {
   return base;
 }
 
-// Only the partition sees the PR merge. Keep the head and its comparison base for
-// every other check, including a child branch that carries its parent's changes.
+// Checks that compare the PR merge use the same parent and merged tree as CI.
+async function withMergedTree(snap, target, head, run) {
+  if (isAncestor(snap, target, head)) return run(head);
+  const tree = git(["merge-tree", "--write-tree", target, head], snap);
+  git(["read-tree", "-m", "-u", head, tree], snap);
+  try {
+    return await run(tree);
+  } finally {
+    git(["read-tree", "-m", "-u", tree, head], snap);
+  }
+}
+
 async function runPartition(snap, check, options) {
   try {
     git(["fetch", "--no-tags", "origin", "main:refs/remotes/origin/main"], snap);
@@ -620,15 +645,10 @@ async function runPartition(snap, check, options) {
   } catch (error) {
     return { status: 1, stdout: "", stderr: `Cannot determine the pull request base or parent from GitHub. Check the connection and stack, then rerun preflight. ${error.message}` };
   }
-  if (isAncestor(snap, target, head)) return runGrouped(check.cmd, args, options);
-  const tree = git(["merge-tree", "--write-tree", target, head], snap);
-  console.log(`native test partition: merged tree ${tree}`);
-  git(["read-tree", "-m", "-u", head, tree], snap);
-  try {
-    return await runGrouped(check.cmd, args, options);
-  } finally {
-    git(["read-tree", "-m", "-u", tree, head], snap);
-  }
+  return withMergedTree(snap, target, head, (tree) => {
+    if (tree !== head) console.log(`native test partition: merged tree ${tree}`);
+    return runGrouped(check.cmd, args, options);
+  });
 }
 
 export async function runStep(snap, check, inherited = process.env) {
@@ -697,6 +717,17 @@ export async function runChecks({ root, snap, head, branch, base, bodyFile = nul
     allWebkit: process.argv.includes("--all-webkit"), teProtoDiff,
     teProtoDiffOut: teProtoDiff ? resolve(common, "preflight", "te-proto-diff") : null,
   });
+  let prBase = base;
+  const comparesTarget = (check) => ["controller size", "approved target"].includes(check.name);
+  if (checks.some(comparesTarget) && branch && git(["remote"], snap).split("\n").includes("origin")) {
+    try {
+      prBase = await partitionBase(snap, branch, git(["rev-parse", "origin/main"], snap), head);
+    } catch {
+      const note = "CI comparison base could not be read from GitHub; checking the local branch point";
+      console.log(`SKIP  PR base: ${note}`);
+      skipped.push(note);
+    }
+  }
   console.log(`preflight: ${changed.length} changed file(s) vs ${base.slice(0, 9)}, HEAD ${head.slice(0, 9)}, checked in a detached snapshot of that commit`);
   for (const [index, c] of checks.entries()) {
     if (c.kind === "note") {
@@ -713,7 +744,10 @@ export async function runChecks({ root, snap, head, branch, base, bodyFile = nul
     }
     const label = `${c.name}: ${[c.cmd, ...c.args].join(" ")}`;
     const started = Date.now();
-    const r = await runStep(snap, c.mergedPartition ? { ...c, branch } : c);
+    const r = comparesTarget(c) ? await withMergedTree(snap, prBase, head, (tree) =>
+      runStep(snap, c.name === "controller size" ? { ...c, env: { ...c.env, CONTROLLER_SIZE_BASE: prBase } }
+        : { ...c, args: [...c.args.slice(0, 2), prBase, tree, ...c.args.slice(4)] }))
+      : await runStep(snap, c.mergedPartition ? { ...c, branch } : c);
     const took = `${Math.round((Date.now() - started) / 1000)}s`;
     if (c.reader && r.status === 0) {
       const sources = {};
@@ -747,7 +781,11 @@ export async function runChecks({ root, snap, head, branch, base, bodyFile = nul
     }
     // go test can exit zero without running the named test, so a route contract also needs its pass event.
     if (r.status === 0 && (!c.mustPass || replayPassed(r.stdout, c.mustPass))) { console.log(`PASS  ${label} (${took})`); ran.push(label); }
-    else if (stepSkip(c, output)) {
+    else if (c.skipStatus && r.status === c.skipStatus) {
+      const note = r.stdout.trim().split("\n").at(-1);
+      console.log(`SKIP  ${label}: ${note}`);
+      skipped.push(note);
+    } else if (stepSkip(c, output)) {
       const note = stepSkip(c, output);
       console.log(`SKIP  ${label}: ${note}`);
       skipped.push(note);

@@ -33,9 +33,9 @@ import ModelPlanResources
         let model = try XCTUnwrap(app.cockpitPluginModel, "the factory installed the plugin choices")
 
         let before = Set(NSApplication.shared.windows.map(ObjectIdentifier.init))
+        addTeardownBlock { @MainActor in app.settingsHost.suspend() }
         await app.settingsHost.present(paneID: "plugins", origin: .userInitiated)
         let window = try XCTUnwrap(NSApplication.shared.windows.first { !before.contains(ObjectIdentifier($0)) && $0.isVisible }, "Settings is open")
-        addTeardownBlock { @MainActor in window.close() }
         let content = try XCTUnwrap(window.contentView)
         func control(_ suffix: String) -> NSControl? {
             descendants(content).first { $0.accessibilityIdentifier() == "settings.cockpitPlugins.resources" + suffix } as? NSControl

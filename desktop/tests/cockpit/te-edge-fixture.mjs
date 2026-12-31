@@ -217,7 +217,49 @@ function outsideTier(clock, tier) {
   return withEffortComparisons(data);
 }
 
-export function teEdgeFixture(scenario, clock = edgeClock) {
+/** #3798: one subscription whose five-hour window stands at 7% ('refill…') or has restarted at 100% ('refilled…').
+ *  The Mac capture and the browser spec play this same data; `tool` names the subscription for the long-name picture. */
+function refill(restarted, clock, tool) {
+  const data = teEdgeFixture('deck', clock);
+  const now = Date.parse(clock);
+  const at = minutes => new Date(now + minutes * 60_000).toISOString();
+  const rows = data.projection.rows;
+  rows.length = 1;
+  data.details.subscriptions = [];
+  data.details.forecasts = [];
+  data.projection.forecasts = [];
+  data.projection.resetEvents = [];
+  data.details.resetEvents = [];
+  data.history.subscriptions = data.history.subscriptions.slice(0, 1);
+  const [row] = rows;
+  const account = row.accounts[0];
+  Object.assign(row, { state: 'fresh', reason: { code: 'ok', text: { en: 'Reading available', zh: '已有读数' } },
+    nextStep: null, expiresAt: null, stateAfterExpiry: null }, tool && { id: tool.id, vendorKey: tool.id, name: tool.name });
+  delete row.refreshNotBefore;
+  for (const key of ['activity', 'today', 'widgetRefill', 'refreshNotBefore', 'resetCards']) delete account[key];
+  account.credits = null;
+  account.plan = { id: 'plan-0', name: { en: 'Pro 200', zh: 'Pro 200' } };
+  const observed = at(-1);
+  Object.assign(account, { observedAt: observed, freshUntil: at(60), valueState: 'current', lastFailure: null });
+  account.windows = account.windows.slice(0, 2);
+  for (const [position, window] of account.windows.entries()) {
+    const reset = at(position === 1 ? 7 * 1440 : restarted ? 300 : 120);
+    Object.assign(window, { remainingPercent: position === 1 ? 60 : restarted ? 100 : 7,
+      observedAt: observed, current: true, resetsAt: reset, validUntil: reset, displayUntil: reset });
+    delete window.expiresAt;
+  }
+  const [first, second] = account.windows;
+  const display = account.quotaDisplay[0];
+  Object.assign(display, { state: 'normal', limitingWindowId: second.id, tightestWindowId: second.id,
+    cells: [{ windowId: first.id }, { windowId: second.id }],
+    windows: account.windows.map(window => ({ id: window.id, state: 'normal' })) });
+  account.quotaDisplay = [display];
+  data.subscriptions = [{ subscriptionRef: account.subscriptionRef, accounts: [{ tool: row.id, account }] }];
+  return data;
+}
+
+export function teEdgeFixture(scenario, clock = edgeClock, tool = null) {
+  if (scenario.startsWith('refill')) return refill(scenario.startsWith('refilled'), clock, tool);
   const captureDate = scenario.startsWith('capture-date-reset-');
   const confirmed = scenario === 'capture-date-reset-confirmed-today';
   if (captureDate) scenario = 'date-reset-today-quiet';

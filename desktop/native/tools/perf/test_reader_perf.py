@@ -119,6 +119,28 @@ class ReaderPerfTests(unittest.TestCase):
                             with patch("sys.argv", argv + ["--report-only"]), redirect_stdout(io.StringIO()):
                                 self.assertEqual(reader_perf.main(), 1)
 
+    def test_hosted_package_checks_current_values_only(self):
+        from packaged_fixtures import UNMEASURED_TOOLS
+
+        gaps = {f"requestsPerHour.{tool}": reason for tool, reason in UNMEASURED_TOOLS.items()}
+        values = {key: limit for key, (_, limit) in reader_perf.PACKAGE_LIMITS.items() if key not in gaps}
+        values["notMeasured"] = gaps
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "current.json"
+            argv = ["reader_perf.py", "--dir", directory, "--packaged", str(source), "--packaged-hosted"]
+            source.write_text(json.dumps(values))
+            with patch("sys.argv", argv), redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(reader_perf.main(), 0)
+            self.assertNotIn("Before", output.getvalue())
+            self.assertIn("| Measurement | Measured | Budget | Status |", output.getvalue())
+            self.assertEqual(output.getvalue().count("| missing |"), len(gaps))
+            for invalid in ({}, {**values, "idleRssMiB": 513}, {**values, "notMeasured": {}},
+                            {**values, "requestsPerHour.claude": 13}, {**values, "manualRefreshMs": None}):
+                with self.subTest(invalid=invalid):
+                    source.write_text(json.dumps(invalid))
+                    with patch("sys.argv", argv), redirect_stdout(io.StringIO()):
+                        self.assertEqual(reader_perf.main(), 1)
+
     def test_collect_mode_prints_reasons_and_judges_nothing(self):
         with tempfile.TemporaryDirectory() as directory:
             source, baseline = Path(directory) / "after.json", Path(directory) / "before.json"
