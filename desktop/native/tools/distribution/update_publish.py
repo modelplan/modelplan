@@ -213,7 +213,8 @@ def check_upload(draft, approved, fetch_live, *, feed=FEED_URL, download_base=DO
     build = feeds.build_version(version)
     if resume:
         display, number = re.fullmatch(r'ModelPlan-(.+)-([0-9]+)-arm64\.zip', archive.name).groups()
-        if number != version or ('-beta.' in display) != (channel == 'beta'):
+        # As in macos-release.yml: a pre-release (beta or rc) goes to beta only, a plain version may go to either.
+        if number != version or '-' in display and channel != 'beta':
             raise PublishError('archive and feed disagree on build or channel')
     base = download_base.rstrip('/')
     plan = [{'file': archive, 'key': f'macos/{archive.name}', 'url': f'{base}/{archive.name}', 'contentType': CONTENT_TYPES['zip']}]

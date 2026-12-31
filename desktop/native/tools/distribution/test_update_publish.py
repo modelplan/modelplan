@@ -532,6 +532,17 @@ class Upload(unittest.TestCase):
                 self.upload()
         self.assertNotIn('macos/appcast-beta.xml', self.objects)
 
+    def test_the_publisher_takes_every_version_that_the_release_workflow_allows_on_a_channel(self):
+        for build, version in ((20, '2.0.0-rc.1'), (21, '2.0.0'), (22, '2.0.1-beta.3')):
+            directory, approved = self.helper.draft(build, 'beta', version=version)
+            steps = publish.check_upload(directory, approved, self.helper.host.get, first_publication={'appcast-beta.xml'}, resume=True)
+            self.assertEqual([step['file'].name for step in steps][1:], ['appcast-beta.xml'], version)
+        for build, version in ((23, '2.0.2-rc.1'), (24, '2.0.2-beta.1')):
+            directory, approved = self.helper.draft(build, 'stable', version=version)
+            with self.assertRaisesRegex(publish.PublishError, 'build or channel'):
+                publish.check_upload(directory, approved, self.helper.host.get,
+                                     first_publication={'appcast.xml', 'appcast-beta.xml'}, resume=True)
+
     def test_retry_skips_only_identical_live_feeds(self):
         self.helper.host[FEED] = (self.directory / 'appcast.xml').read_bytes()
         old, _ = self.helper.draft(9, 'beta')

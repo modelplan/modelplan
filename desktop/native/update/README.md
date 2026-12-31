@@ -54,7 +54,7 @@ of the feeds it writes; the GitHub releases keep every build.
    owner approval again) is the publishing step: it refuses an unfinished milestone, takes exactly the proven file, signs it
    with `SPARKLE_ED25519_PRIVATE_KEY`, adds it to the feed and leaves a draft GitHub release with the zip,
    the feed file(s) (`appcast-beta.xml`, and `appcast.xml` for stable), `SHA256SUMS` and the build receipt.
-3. Publish the reviewed GitHub prerelease, rehearse the update and approve the publisher as below.
+3. Rehearse the update with the draft, then publish the GitHub prerelease and approve the publisher, as below.
 4. The workflow runs only from main; tags never reach its jobs (a tag would choose the workflow code that checks it).
 
 ### Private signed candidate (#4337)
