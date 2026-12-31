@@ -145,6 +145,28 @@ private actor GateProbe {
         }
         return Launch(app: app, engine: try XCTUnwrap(holder.engine), page: page, settings: settings, profile: profile)
     }
+    /// Keep the real status item in setup for the duration of the tooltip capture.
+    func withSetupTooltip(_ capture: @MainActor (NSStatusBarButton) async throws -> Void) async throws {
+        let gate = GateProbe()
+        await gate.hold()
+        let app = try await make(gate: gate, locale: "zh-CN").app
+        app.installStatusItem()
+        defer { app.removeStatusItem() }
+        let setup = Task { await app.beginSetupAtLaunch() }
+        do {
+            try await wait { app.setupActive }
+            let button = try XCTUnwrap(app.statusButtonForTesting)
+            XCTAssertEqual(button.toolTip, "还没设置完 · 点按回到首次设置")
+            try await capture(button)
+        } catch {
+            await gate.letGo()
+            await setup.value
+            throw error
+        }
+        await gate.letGo()
+        await setup.value
+    }
+
     private func startLifecycle(_ app: EngineDockMenuApplication, local: NotificationCenter = NotificationCenter(),
                                 displayIDs: @escaping @MainActor () -> Set<UInt32> = { [1] }, preparing: Bool = false) {
         app.startLifecycle(workspace: NotificationCenter(), local: local, lockEvents: NotificationCenter(),

@@ -1019,6 +1019,16 @@ test('Where names unassigned tools in both languages', async ({ page }) => {
   }
 });
 
+test('#4409 Where counts two projects and keeps the unassigned tokens in their own row', async ({ page }) => {
+  const { receive, projects } = await openWhere(page, teEdgeFixture('where-no-project'), new Date(edgeClock));
+  for (const [locale, heading, bucket] of [['en', '2 projects', 'No project'], ['zh-CN', '2 个项目', '没有项目']]) {
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    await expect(projects.locator('h2')).toContainText(heading);
+    await expect(projects.locator('li strong')).toHaveText(['8K', '7K', '6K']);
+    await expect(projects.locator('li').last()).toContainText(bucket);
+  }
+});
+
 test('Where capture keeps all four tool names whole and clear of the status column', async ({ page }) => {
   const { receive, sessions } = await openWhere(page, teEdgeFixture('where-unassigned'), new Date(edgeClock));
   const rows = sessions.getByRole('row');

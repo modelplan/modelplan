@@ -9,6 +9,10 @@
   "npmBuild": true,
   "outputs": [
     "manifest.json",
+    "first-run-sources-silver-en-US.png",
+    "first-run-sources-silver-zh-CN.png",
+    "first-run-sources-black-en-US.png",
+    "first-run-sources-black-zh-CN.png",
     "first-run-looking-silver-en-US.png",
     "first-run-keychain-silver-en-US.png",
     "first-run-default-silver-en-US.png",

@@ -19,6 +19,26 @@ async function clickControl(page, control) {
   await page.mouse.click(point.x, point.y);
 }
 
+test('#4409 the standalone Subscriptions footer fits its two lines in both languages and finishes', async ({ page }) => {
+  await page.setViewportSize({ width: 536, height: 448 });
+  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
+  const note = page.locator('.te-sub-panel-note');
+  for (const locale of ['en', 'zh-CN']) {
+    for (const theme of ['day', 'night']) {
+      const state = { version: 1, locale, theme, reduceMotion: true, appearance: theme, motion: 'on',
+        contrast: false, channel: 'stable', canUpdate: false, keySounds: false, haptics: false,
+        selfTest: false, appVersion: '1.2.3', subscriptionTools: [] };
+      expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value), state)).toBe(true);
+      await page.evaluate(() => document.fonts.ready.then(() => true));
+      await expect(note).toHaveCSS('white-space', 'pre-line');
+      expect(await note.evaluate(node => ({
+        lines: node.clientHeight / parseFloat(getComputedStyle(node).lineHeight),
+        fits: node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().bottom <= innerHeight,
+      }))).toEqual({ lines: 2, fits: true });
+    }
+  }
+});
+
 test('D25: TE subscription management discloses one route at a time and waits for the host to confirm removal', async ({ page }) => {
   await page.setViewportSize({ width: 536, height: 448 });
   await page.addInitScript(() => {

@@ -1,0 +1,27 @@
+{
+  "id": "4409-te-subscriptions-footer",
+  "surfaces": [],
+  "filter": "FirstRunWindowTests/testHostedDesignCapture4409Footer",
+  "harnessFiles": [
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4409.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/FirstRunWindowTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/FirstRunLaunchJourneyTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/NormalEntrySettingsJourneyTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/TEWidgetMarkTestSupport.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/NormalEntryTestSupport.swift"
+  ],
+  "swiftFlags": [],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "subscriptions-window-silver-en-US.png",
+    "subscriptions-window-silver-zh-CN.png",
+    "subscriptions-window-black-en-US.png",
+    "subscriptions-window-black-zh-CN.png",
+    "subscriptions-page-silver-en-US.png",
+    "subscriptions-page-silver-zh-CN.png",
+    "subscriptions-page-black-en-US.png",
+    "subscriptions-page-black-zh-CN.png"
+  ],
+  "verifier": null
+}
