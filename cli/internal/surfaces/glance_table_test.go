@@ -148,8 +148,12 @@ func TestGlanceTableUsedUpUnknownReturn(t *testing.T) {
 	for name, subs := range map[string][]sub{"two rows": {spent, lasting("claude")}, "six rows": sixWith(spent)} {
 		cell := drawnRow(t, at(project(subs...), now).Glance, "codex").Short
 		row.holds(cell.Value == want[0] && cell.Detail == want[1], "%s: %+v, %+v; want %+v", name, cell.Value, cell.Detail, want)
-		if len(subs) == 6 && cell.DetailShort != text("未知", "unknown") {
-			t.Errorf("%s: compact return %+v", name, cell.DetailShort)
+		brief := same("—")
+		if len(subs) == 6 {
+			brief = text("未知", "unknown")
+		}
+		if cell.DetailShort != brief {
+			t.Errorf("%s: compact return %+v, want %+v", name, cell.DetailShort, brief)
 		}
 	}
 	surfaces := sceneNamed(t, "dense_used_up_unknown").Surfaces
@@ -166,6 +170,53 @@ func TestGlanceTableUsedUpUnknownReturn(t *testing.T) {
 	card := drawnRow(t, surfaces.Widget, "grok").Card
 	if card == nil || len(card.Windows) != 1 || card.Windows[0].Detail != want[1] {
 		t.Errorf("unknown monthly return on the card: %+v", card)
+	}
+}
+
+// CR-4412c: with two rows too a cell can read "—", so each row's tooltip gives the whole sentence, then when it was read
+// and that once, also where the reading is old.
+func TestGlanceUsedUpUnknownReturnTooltipWithTwoRows(t *testing.T) {
+	daily := window("daily", day, 0, hour)
+	daily.ResetsAt = nil
+	gemini := sub{tool: "gemini", windows: []rows.WindowInput{daily, week(40, 4*day)}}
+	grok := plan("grok", noReset(month(0, day)))
+	for name, c := range map[string]struct {
+		age        time.Duration
+		plan, read rows.Text
+	}{
+		"current": {0, rows.Text{}, text("上次成功 10:29", "last ok 10:29")},
+		// Merely old: no read failed, and the plan line says when the reading was made.
+		"old": {70 * time.Minute, text("上次 09:20", "last 09:20"), text("上次成功 09:20", "last ok 09:20")},
+	} {
+		daily, monthly := gemini, grok
+		daily.age, monthly.age = c.age, c.age
+		glance := at(project(daily, monthly), now).Glance
+		if len(glance.Rows) != 2 {
+			t.Fatalf("%s: rows %+v", name, glance.Rows)
+		}
+		for _, want := range []struct {
+			tool           string
+			cell, sentence rows.Text
+		}{
+			{"gemini", text("24时 —", "24h —"), text("Gemini CLI，24时额度用完，时间未知", "Gemini CLI, 24-hour quota used up, time unknown")},
+			{"grok", text("月 —", "mo —"), text("Grok Build，月额度用完，时间未知", "Grok Build, monthly quota used up, time unknown")},
+		} {
+			row := drawnRow(t, glance, want.tool)
+			cell := row.Short
+			if want.tool == "grok" {
+				cell = row.Long
+			}
+			if cell == nil || cell.DetailShort != want.cell {
+				t.Errorf("%s, %s: cell %+v, want %+v", name, want.tool, cell, want.cell)
+			}
+			if row.Plan != c.plan || row.Mark != wire.SurfaceMarkNone {
+				t.Errorf("%s, %s: plan %+v, mark %v", name, want.tool, row.Plan, row.Mark)
+			}
+			tip := joined(" · ", want.sentence, c.read)
+			if row.Tooltip == nil || *row.Tooltip != tip {
+				t.Errorf("%s, %s: tooltip %+v, want %+v", name, want.tool, row.Tooltip, tip)
+			}
+		}
 	}
 }
 

@@ -316,7 +316,7 @@ func (b *builder) threeLanes(list []member) ([]wire.SurfaceStripLane, *rows.Text
 	case good == len(rest):
 		line = wordf("其余 %s 个都够用到下次重置", "The other %s last to their reset", all)
 	case good == 1:
-		line = wordf("其余 %s 个里，%s 个够用到下次重置", "%[2]s of the other %[1]s lasts to their reset", all, some)
+		line = wordf("其余 %s 个里，%s 个够用到下次重置", "%[2]s of the other %[1]s lasts to its reset", all, some)
 	case good > 0:
 		line = wordf("其余 %s 个里，%s 个够用到下次重置", "%[2]s of the other %[1]s last to their reset", all, some)
 	default:

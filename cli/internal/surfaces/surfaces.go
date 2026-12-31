@@ -347,10 +347,9 @@ func (b *builder) cell(m member, w *rows.Window) *wire.SurfaceCell {
 	}
 	out.DetailShort = joined(" ", name, metered, brief)
 	if spent && !w.Full && !w.OneTime && !ahead {
-		// Keep the window name when there is only room for the missing-value mark.
-		if name != (rows.Text{}) {
-			out.DetailShort = joined(" ", name, same("—"))
-		} else if b.dense {
+		// Keep the window name when there is only room for the missing-value mark (CR-4412b).
+		out.DetailShort = joined(" ", name, same("—"))
+		if name == (rows.Text{}) && b.dense {
 			out.DetailShort = text("未知", "unknown")
 		}
 	}
@@ -457,8 +456,10 @@ func (b *builder) tooltip(m member, row wire.SurfaceRow) *rows.Text {
 		out = text("今天 · 按量付费，没有额度", "today · pay as you go, no quota")
 	case m.overage() && !m.old():
 		out = row.Detail
-	case b.dense && m.displayUsedUp() && m.returnsAt == nil && !m.old():
-		out = joined(" · ", b.spoken(m, false), read)
+	case m.displayUsedUp() && m.returnsAt == nil:
+		// A cell can have room for "—" alone (CR-4412b), so the whole sentence is here for any number of rows. An old
+		// reading's age is left out of it: read says when that was.
+		out = joined(" · ", plus(m.name, b.usedUpSaid(m), runningWords(m)), read)
 	case m.ReadingUsable && m.returnsAt != nil && !m.old():
 		out = joined(" · ", b.returns(&m), read)
 	default:
@@ -679,8 +680,7 @@ func (b *builder) spoken(m member, showBalance bool) rows.Text {
 			_, blocker := m.words(*m.blocker)
 			out = plus(out, wordf("，%s额度用完", ", %s quota used up", blocker))
 		case m.displayUsedUp():
-			_, blocker := m.words(*m.blocker)
-			out = plus(out, wordf("，%s额度用完，%s", ", %s quota used up, %s", blocker, b.back(m.returnsAt)))
+			out = plus(out, b.usedUpSaid(m))
 		case m.overage():
 			out = plus(out, wordf("，%s额度用完，超额按量，%s", ", %s quota used up, pay as you go now, %s", window, b.back(until)))
 		default:
@@ -710,6 +710,12 @@ func (b *builder) spoken(m member, showBalance bool) rows.Text {
 		out = plus(out, wordf("。%s", ". %s", long))
 	}
 	return out
+}
+
+// usedUpSaid is what follows the name of a used-up subscription: the quota that stops it and when that one is back.
+func (b *builder) usedUpSaid(m member) rows.Text {
+	_, blocker := m.words(*m.blocker)
+	return wordf("，%s额度用完，%s", ", %s quota used up, %s", blocker, b.back(m.returnsAt))
 }
 
 // quotaSaid is one quota and its figure as a row says them.

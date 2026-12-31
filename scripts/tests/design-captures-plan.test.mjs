@@ -1131,9 +1131,10 @@ test("both counted-used Glance captures use the engine's warning, spent and kept
   }
 });
 
-test("the Glance review includes all four new scenes in both finishes and languages (#4296)", () => {
+test("the Glance review includes all its new pictures in both finishes and languages (#4296)", () => {
   const { outputs } = plan("Design-captures: glance-face", registry).scenarios[0];
-  for (const scene of ["dense-used-up-month", "dense-used-up-unknown", "counted-used-one", "dense-kept-twin"]) {
+  for (const scene of ["dense-used-up-month", "dense-used-up-unknown", "counted-used-one", "dense-kept-twin",
+    "used-up-unknown-named", "dense-used-up-unknown-tooltip"]) {
     for (const finish of ["silver", "black"]) {
       for (const language of ["en", "zh"]) {
         const file = `glance-face-${scene}-${finish}-${language}.png`;

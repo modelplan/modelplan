@@ -222,7 +222,7 @@ func TestGlanceTableLanesRest(t *testing.T) {
 		}
 	})
 	want = facts(3, 1)[1]
-	want.EN = strings.Replace(want.EN, " last ", " lasts ", 1)
+	want.EN = strings.Replace(want.EN, " last to their ", " lasts to its ", 1)
 	got = restLine(one)
 	row.holds(got == want, "one lasts: %+v, want %+v", got, want)
 	// Five run out: the three earliest have a lane, two more change.

@@ -294,6 +294,7 @@ import XCTest
             ("dense-kept-twin", try denseKeptTwin()),
             ("dense-used-up-month", try glance("dense_used_up_month").0),
             ("dense-used-up-unknown", try glance("dense_used_up_unknown").0),
+            ("used-up-unknown-named", try glance("used_up_unknown_named").0),
             ("kept-week-three", try glance("kept_week_three").0),
             ("announced-longer", try glance("announced_claude").0),
             ("run-out-long-name", try glance("run_out_long_name").0),
@@ -372,7 +373,7 @@ import XCTest
                 }
             }
         }
-        for (state, surface) in states where ["all-kept", "peak-one", "empty", "dense-kept-week"].contains(state) {
+        for (state, surface) in states where ["all-kept", "peak-one", "empty", "dense-kept-week", "dense-used-up-unknown"].contains(state) {
             for dark in [false, true] {
                 for chinese in [false, true] {
                     try tooltipPicture(surface, now: now, chinese: chinese, dark: dark, state: state, into: folder)
@@ -402,8 +403,13 @@ import XCTest
                           respectFlipped: true, hints: nil)
         let frame: CGRect
         let tip: String?
+        var hovered: WireSurfaceRow?
         if state == "dense-kept-week" {
-            let row = try XCTUnwrap(surface.rows.first { $0.planIsAge == true && $0.emphasis == .value })
+            hovered = try XCTUnwrap(surface.rows.first { $0.planIsAge == true && $0.emphasis == .value })
+        } else if state == "dense-used-up-unknown" {
+            hovered = try XCTUnwrap(surface.rows.first { $0.rowId == "grok" })
+        }
+        if let row = hovered {
             let element = try XCTUnwrap(face.elements.first { $0.target == .row(row.memberId) })
             frame = element.frame
             tip = try XCTUnwrap(element.tooltip)
