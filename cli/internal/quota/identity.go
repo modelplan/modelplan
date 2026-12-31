@@ -16,6 +16,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/profile"
+	"github.com/modelplan/modelplan/cli/internal/speed"
 )
 
 // Subscriptions are known by random local references. When a reader sees which account a meter
@@ -353,13 +354,33 @@ func CodexSubscription(cache string, now time.Time) string {
 
 // CodexSessionBinding reads the reference and the earliest eligible turn from one snapshot.
 func CodexSessionBinding(cache string, now time.Time) (string, time.Time) {
-	s, ok := codexAccountBinding(cache)
-	if !ok || s.evidence.Ref == "" || IdentityOff() {
+	in := CodexSessionIngest(cache, now)
+	if in.CodexHold != nil {
 		return "", time.Time{}
 	}
+	return in.Subscription, in.SubscriptionSince
+}
+
+// CodexSessionIngest keeps renewal evidence separate from the account exposed to readers.
+func CodexSessionIngest(cache string, now time.Time) speed.Ingest {
+	s, ok := codexAccountBinding(cache)
+	if !ok || s.evidence.Ref == "" || IdentityOff() {
+		return speed.Ingest{}
+	}
 	admission := consent.Capture()
-	e := s.current(admission, CodexLoginGeneration(CodexHome()), now)
-	return e.Ref, e.Since
+	if allowed, _, _, _ := admission.ScopeGrant(consent.ScopeCodexRuntimeUsage); !allowed ||
+		!codexCaptureAllowed(admission, &accountSnap{Route: s.route, Admission: s.admission}) ||
+		!codexCaptureAllowed(admission, &accountSnap{Admission: s.evidence.Admission}) {
+		return speed.Ingest{}
+	}
+	generation, seen := codexLoginFile(CodexHome())
+	e := s.current(admission, generation, now)
+	if e.Ref == "" && seen && generation != s.evidence.Generation {
+		if prior := s.acrossRenewal(admission, now); prior.Ref != "" {
+			return speed.Ingest{SubscriptionSince: prior.Since, CodexHold: &speed.CodexHold{Ref: prior.Ref, VerifiedAt: prior.Observed}}
+		}
+	}
+	return speed.Ingest{Subscription: e.Ref, SubscriptionSince: e.Since}
 }
 
 func (b codexBinding) current(admission consent.Admission, generation string, now time.Time) codexSessionEvidence {
@@ -408,9 +429,8 @@ var codexRenewalGap = AccountEvery + transientRetries[0] + RetrySpread(transient
 
 // acrossRenewal is the evidence that can outlive a rewrite of Codex's sign-in file, as in a token
 // renewal: verified at most codexRenewalGap ago, under a file that was present then and at the last
-// attempt. It passes every check of current against its own generation. Only updateSessionBinding
-// may use it, which compares the account of the next good reading; every other reader goes through
-// current and has no account until then.
+// attempt. It passes every check of current against its own generation. Observations can hold
+// that evidence, but only the next good reading can confirm the account.
 //
 // Accepted: the file is not opened and nothing is inferred from use, so a change from account A to
 // B and back to A that no account reading saw within the gap looks like a renewal. The same holds

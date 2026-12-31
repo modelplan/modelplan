@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/appserver"
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/logindex"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/speed"
@@ -210,15 +212,10 @@ func (j *bindingJourney) usage(refs ...string) journeyUsage {
 
 // One account, verified shortly before and shortly after its sign-in file was rewritten. The work
 // between belongs to that account.
-//
-// Expected failure, #4325 (work observed inside the gap). Go's test runner has no such mark, so the row carries it the way
-// test.fail and XCTExpectFailure do elsewhere in this repository, and it is strict: the case must
-// fail with exactly this wrong assignment, and once it is right the test fails until fault is removed.
 func TestCodexSessionAcrossInterruptedVerification(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		run   func(*bindingJourney)
-		fault speed.BindingReason // #4325: the reason under which today's rule leaves everything unassigned
+		name string
+		run  func(*bindingJourney)
 	}{
 		{"a turn between the rewrite and the next reading", func(j *bindingJourney) {
 			j.turn("long", 10)
@@ -230,7 +227,7 @@ func TestCodexSessionAcrossInterruptedVerification(t *testing.T) {
 			j.observe(66)
 			j.turn("long", 120)
 			j.observe(121)
-		}, ""},
+		}},
 		{"a session that began between the rewrite and the next reading", func(j *bindingJourney) {
 			j.verify(58, accountA)
 			j.rewriteLogin(60)
@@ -239,7 +236,7 @@ func TestCodexSessionAcrossInterruptedVerification(t *testing.T) {
 			j.observe(66)
 			j.turn("long", 120)
 			j.observe(121)
-		}, ""},
+		}},
 		{"a turn observed before the next reading", func(j *bindingJourney) {
 			j.turn("long", 10)
 			j.observe(11)
@@ -250,7 +247,7 @@ func TestCodexSessionAcrossInterruptedVerification(t *testing.T) {
 			j.verify(65, accountA)
 			j.turn("long", 120)
 			j.observe(121)
-		}, speed.SignedOutAtRead},
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			j := newBindingJourney(t)
@@ -261,15 +258,118 @@ func TestCodexSessionAcrossInterruptedVerification(t *testing.T) {
 				t.Fatalf("the account after the interruption is %q, want %q", after, ref)
 			}
 			got := j.usage(ref)
-			wrong := fmt.Sprintf("the account verified on both sides has %d of %d tokens; without an account, by reason: %v", got.accounts[ref], got.total, got.reasons)
-			switch {
-			case got.accounts[ref] == got.total && tc.fault == "":
-			case got.accounts[ref] == got.total:
-				t.Fatal("#4325 is repaired for this case: remove its fault")
-			case tc.fault != "" && got.accounts[ref] == 0 && got.reasons[tc.fault] == got.total:
-				t.Logf("expected failure, #4325: %s", wrong)
-			default:
-				t.Fatal(wrong)
+			if got.accounts[ref] != got.total {
+				t.Fatalf("the account verified on both sides has %d of %d tokens; without an account, by reason: %v", got.accounts[ref], got.total, got.reasons)
+			}
+		})
+	}
+}
+
+func (j *bindingJourney) holdTwo() string {
+	j.t.Helper()
+	j.rewriteLogin(0)
+	ref := j.verify(0, accountA)
+	j.rewriteLogin(2)
+	j.turn("first", 3)
+	j.turn("second", 3)
+	j.observe(4)
+	if got := j.usage(ref); len(got.accounts) != 0 || got.reasons[speed.SignedOutAtRead] != got.total {
+		j.t.Fatal("held work reached the account")
+	}
+	ledger, _ := speed.LoadPerf(j.st.Dir)
+	for _, s := range ledger.Sessions {
+		if s.Held == nil || s.Held.Ref != ref || !s.Unbound || s.SubscriptionRef != "" {
+			j.t.Fatal("missing hold or assigned session")
+		}
+	}
+	return ref
+}
+
+func TestCodexHeldSessionsSettleWithoutAnotherTurn(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		account  string
+		gap      time.Duration
+		assigned bool
+	}{
+		{"inclusive limit", accountA, 10*time.Minute + 30*time.Second, true},
+		{"one second late", accountA, 10*time.Minute + 31*time.Second, false},
+		{"different account", accountB, 10 * time.Minute, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			j := newBindingJourney(t)
+			ref := j.holdTwo()
+			j.failedReading(5)
+			j.restart()
+			after := j.verifyAt(j.start.Add(tc.gap), tc.account)
+			j.last = j.at(12)
+			got := j.usage(ref, after)
+			if tc.assigned && got.accounts[ref] != got.total || !tc.assigned && len(got.accounts) != 0 {
+				t.Fatalf("accounts %v, total %d", got.accounts, got.total)
+			}
+			ledger, _ := speed.LoadPerf(j.st.Dir)
+			for _, s := range ledger.Sessions {
+				if s.Held != nil || s.Unbound == tc.assigned {
+					t.Fatal("session did not settle")
+				}
+			}
+		})
+	}
+}
+
+func TestCodexHeldSessionsOlderEngine(t *testing.T) {
+	j := newBindingJourney(t)
+	j.holdTwo()
+	// Schema 4 before #4325 ignores unknown fields and returns immediately
+	// from bindSession for an unbound session.
+	var older struct {
+		SchemaVersion int
+		Sessions      []struct {
+			Unbound         bool
+			SubscriptionRef string
+			BindingReason   speed.BindingReason
+		}
+	}
+	data, err := os.ReadFile(speed.PerfPath(j.st.Dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &older); err != nil || older.SchemaVersion != 4 || len(older.Sessions) != 2 {
+		t.Fatalf("older ledger read failed: %v", err)
+	}
+	for _, s := range older.Sessions {
+		if !s.Unbound || s.SubscriptionRef != "" || s.BindingReason != speed.SignedOutAtRead {
+			t.Fatal("older engine could assign held work")
+		}
+	}
+}
+
+func TestCodexHeldSessionsErase(t *testing.T) {
+	for _, action := range []string{"withdraw", "forget", "identity off"} {
+		t.Run(action, func(t *testing.T) {
+			j := newBindingJourney(t)
+			ref := j.holdTwo()
+			if action == "identity off" {
+				t.Setenv("MODELPLAN_IDENTITY", "off")
+				j.observe(5)
+			} else {
+				scope := consent.ScopeCodexRuntimeUsage
+				if err := consent.Change(consent.Path(), func(s *consent.State) error {
+					s.RevokeScope(scope)
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if err := quota.EraseScope(quota.Paths{Cache: j.st.Dir}, scope, action == "forget"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			data, err := os.ReadFile(speed.PerfPath(j.st.Dir))
+			if err != nil || strings.Contains(string(data), ref) {
+				t.Fatalf("held reference survived cleanup or read failed: %v", err)
+			}
+			if got := j.usage(ref); len(got.accounts) != 0 {
+				t.Fatal("erased work reached an account")
 			}
 		})
 	}

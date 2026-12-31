@@ -620,6 +620,11 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 			return err
 		}
 	}
+	if tool == toolid.Codex && (scope == "" || scope == consent.ScopeCodexRuntimeUsage) {
+		if err := speed.EraseCodexHoldsLocked(p.Cache); err != nil {
+			return err
+		}
+	}
 	if err := eraseReadSchedule(p.Cache, tool, scope); err != nil {
 		return err
 	}

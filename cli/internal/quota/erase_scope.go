@@ -60,6 +60,11 @@ func eraseReadScheduleGuarded(p Paths, tool, scope string) error {
 	if err := p.eraseGuard.Check(); err != nil {
 		return err
 	}
+	if scope == consent.ScopeCodexAccountUsageSavedLogin {
+		if err := speed.EraseCodexHolds(p.Cache); err != nil {
+			return err
+		}
+	}
 	return eraseReadSchedule(p.Cache, tool, scope)
 }
 
@@ -112,7 +117,7 @@ func EraseScopeGuarded(p Paths, scope string, forget bool, guard consent.EraseGu
 		} else if err != nil {
 			return err
 		}
-		release, ok := lockQuotaHistoryForCleanup(p.Cache, false)
+		release, ok := lockQuotaHistoryForCleanup(p.Cache, true)
 		if !ok {
 			return errors.New("readings busy; retry cleanup")
 		}
@@ -121,6 +126,9 @@ func EraseScopeGuarded(p Paths, scope string, forget bool, guard consent.EraseGu
 			return err
 		}
 		if err := eraseReadSchedule(p.Cache, tool, scope); err != nil {
+			return err
+		}
+		if err := speed.EraseCodexHoldsLocked(p.Cache); err != nil {
 			return err
 		}
 		if err := forgetCodexSavedLoginReading(p.Cache); err != nil {

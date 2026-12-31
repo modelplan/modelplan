@@ -450,6 +450,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "cache:", err)
 		return exitErr
 	}
+	if quota.IdentityOff() {
+		if err := speed.EraseCodexHolds(st.Dir); err != nil {
+			fmt.Fprintln(stderr, err)
+			return exitErr
+		}
+	}
 	if cmd == "detect" {
 		return detectCmd(fs.Args(), stdout, stderr, st, c)
 	}
@@ -1711,6 +1717,11 @@ func observeCodexHomeSpeed(st *store.Store, home string, now time.Time) appserve
 }
 
 func observeCodexHome(st *store.Store, home string, now time.Time, x observeIndex) appserver.ObserveOutcome {
+	if quota.IdentityOff() {
+		if err := speed.EraseCodexHolds(st.Dir); err != nil {
+			return observeOutcome(err)
+		}
+	}
 	if !consent.Allowed("codex", consent.Local) {
 		return appserver.ObserveSkippedConsent
 	}
@@ -1738,8 +1749,8 @@ func observeCodexHome(st *store.Store, home string, now time.Time, x observeInde
 				return errNoConfinedLogs
 			}
 			beforeObserveOpen("codex")
-			ref, since := quota.CodexSessionBinding(st.Dir, now)
-			in := speed.Ingest{Labels: labels, Subscription: ref, SubscriptionSince: since}
+			in := quota.CodexSessionIngest(st.Dir, now)
+			in.Labels = labels
 			return speed.ObserveCodex(st.Dir, confined, func(p string) bool { return quota.Background(quota.ThreadOrigin(p), "") }, in, now)
 		}))
 	})
