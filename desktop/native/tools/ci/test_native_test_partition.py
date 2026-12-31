@@ -394,6 +394,7 @@ class CheckTests(unittest.TestCase):
         # These captures only run with an explicit output directory. The General capture also builds its own page.
         captures = {
             "NativeDeckMountTests/testMountedOfficialPage",
+            "D3515ResetArrivalCaptureTests/testCaptureTheResetArrivalCalendar",
             "D3515ResetArrivalCaptureTests/testCaptureTheResetArrivalDeck",
             "TEGeneralSectionTests/testCaptureGeneralWhenRequested",
         }

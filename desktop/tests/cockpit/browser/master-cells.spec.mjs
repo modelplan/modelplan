@@ -127,10 +127,8 @@ test('macrevb-1290-6 a privacy clear drops the seen set before the next display'
  await expect(page.locator('[data-role=subscription-column][data-col]')).toHaveCount(3);
 });
 
-// macrevb-1290-7, through the page: a confirmed direct reset stays news while the weekly cycle began before the
-// confirmation (four minutes earlier); once the reading shows a cycle that began after it, the key dot and the list row
-// retire together.
-test('macrevb-1290-7 a direct reset retires only when the window restarted after the confirmation',async({page})=>{
+// The key and alert follow the matching engine answer even after a routine rollover.
+test('macrevb-1290-7 a direct reset retires only when the engine says it reached this subscription',async({page})=>{
  const {data,account,sync}=fixture(2);
  const row=data.projection.rows[0],week=account(0).windows[1];
  const confirmedAt=NOW-10*60000,cycle=start=>{Object.assign(week,{durationSeconds:604800,resetsAt:new Date(start+7*864e5).toISOString()});sync();};
@@ -141,6 +139,17 @@ test('macrevb-1290-7 a direct reset retires only when the window restarted after
  await expect(dot).toHaveCount(1);
  await expect(page.locator('.pg-overview .mfd-alerts li.al-blue')).toHaveCount(1);
  cycle(confirmedAt+60000);
+ for(const [remaining,arrivals] of [[52,undefined],[51,[{subscriptionRef:account(0).subscriptionRef,state:'not_arrived'}]],
+  [50,[{subscriptionRef:account(0).subscriptionRef,state:'cannot_tell'}]],
+  [49,[{subscriptionRef:account(1).subscriptionRef,state:'arrived',arrivedAt:iso(-1)}]]]){
+  data.details.resetEvents[0].arrivals=arrivals;
+  week.remainingPercent=remaining;sync();
+  expect(await receive(send('display',{data}))).toBe(true);
+  await expect(cell(page,0,'second').locator('.qvalue')).toHaveText(String(remaining));
+  await expect(dot).toHaveCount(1);
+  await expect(page.locator('.pg-overview .mfd-alerts li.al-blue')).toHaveCount(1);
+ }
+ data.details.resetEvents[0].arrivals=[{subscriptionRef:account(0).subscriptionRef,state:'arrived',arrivedAt:new Date(confirmedAt+60000).toISOString()}];
  expect(await receive(send('display',{data}))).toBe(true);
  await expect(dot).toHaveCount(0);
  await expect(page.locator('.pg-overview .mfd-alerts li.al-blue')).toHaveCount(0);

@@ -2,16 +2,36 @@
 import { expiredRows, type EventKind } from '../../display/events.js';
 import { teGlanceConclusion, teGlanceWords } from '../../strings/te/quota.js';
 import { readAt } from './page.js';
-import type { QuotaRow } from './quota.js';
+import { PAGE_SIZE, type QuotaRow } from './quota.js';
 import type { TE } from './state.js';
 
 export { isTapeEstimate, quotaEvents } from '../../display/events.js';
 export const tapeEventMark = (kind: EventKind) => kind === 'forecast' ? '····' : kind === 'announced' ? '◇' : kind === 'confirmed' ? '◆' : '│';
 
+/** The four physical subscription keys repeat on each page. */
+export const subscriptionKeyNumber = (index: number) => index % PAGE_SIZE + 1;
+
+/** Use the same physical key on the row, strip and alert when the tool and plan both coincide. */
+export function sharedKeySuffix(rows: readonly QuotaRow[], row: QuotaRow, local: (name: QuotaRow['row']['name']) => string) {
+  if (!row.account) return '';
+  const plan = row.account.plan.name ? local(row.account.plan.name) : '';
+  const shared = rows.some(other => other !== row && other.row.id === row.row.id && other.account &&
+    (other.account.plan.name ? local(other.account.plan.name) : '') === plan);
+  return shared ? ' ' + subscriptionKeyNumber(rows.indexOf(row)) : '';
+}
+
 /** Two subscriptions of one tool are told apart by their plan. */
-function memberName(c: TE, row: QuotaRow) {
-  const twin = row.account?.plan.name && c.rows.filter(other => other.row.id === row.row.id).length > 1 ? c.local(row.account.plan.name) : '';
-  return [c.local(row.row.name), twin].filter(Boolean).join(' ');
+function memberName(c: TE, row: QuotaRow, local = c.local) {
+  const twin = row.account?.plan.name && c.rows.filter(other => other.row.id === row.row.id).length > 1 ? local(row.account.plan.name) : '';
+  return [local(row.row.name), twin].filter(Boolean).join(' ');
+}
+
+/** Use the quota lane label, adding the printed key only when that label is shared. */
+export function resetAlertName(c: TE, member: string, language: 'en' | 'zh-CN') {
+  const row = c.rows.find(other => other.id === member);
+  if (!row) return undefined;
+  const local = (name: {en: string; zh: string}) => language === 'en' ? name.en : name.zh;
+  return memberName(c, row, local) + sharedKeySuffix(c.rows, row, local);
 }
 
 /** #2708: the expiry notice's sentence with the old subscriptions named. */

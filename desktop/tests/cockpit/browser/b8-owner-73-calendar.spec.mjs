@@ -49,7 +49,7 @@ async function loadOnly(page,events){
 }
 const whole=e=>e.scrollWidth<=e.clientWidth+1;
 
-for(const [locale,ann,conf] of [['zh-CN','公告','已确认'],['en','News','Done']])
+for(const [locale,ann,conf] of [['zh-CN','公告','已确认'],['en','News','Confirmed']])
 test('b8-owner-73 week: the confirmed event is drawn once, announcements say a whole word with the right dot ('+locale+')',async({page})=>{
  const {cal}=await open(page,{locale});
  // A (announced, then confirmed by C) is not drawn beside C; B stays. Two official marks in all, never three.

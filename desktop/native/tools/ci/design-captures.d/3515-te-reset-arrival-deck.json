@@ -19,7 +19,15 @@
     "quota-arrived-silver-en-US.png",
     "quota-arrived-silver-zh-CN.png",
     "quota-arrived-black-en-US.png",
-    "quota-arrived-black-zh-CN.png"
+    "quota-arrived-black-zh-CN.png",
+    "alerts-both-waiting-silver-en-US.png",
+    "alerts-both-waiting-silver-zh-CN.png",
+    "alerts-both-waiting-black-en-US.png",
+    "alerts-both-waiting-black-zh-CN.png",
+    "quota-both-waiting-silver-en-US.png",
+    "quota-both-waiting-silver-zh-CN.png",
+    "quota-both-waiting-black-en-US.png",
+    "quota-both-waiting-black-zh-CN.png"
   ],
   "verifier": null
 }
