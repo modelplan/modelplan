@@ -5,7 +5,7 @@
  "source": "d26-final-v2.html (D845)",
  "prototypeSHA256": "acc5cb54ca9edd9ff310b9d557589f1a9cec8267aa61298c72feb7378e8f548e",
  "hull": {
-  "source": "aluminium hull study, finish best",
+  "source": "Refined aluminium (#4036)",
   "pageSHA256": "2dbf2447d2642eef1a068bf72232ae7df24121f287e7417a928dac7fe8434bd7",
   "finishesSHA256": "370649d52b21adf60cb630764b563b5f3d13961ddb09f1743f8691078a781aef",
   "deckSHA256": "47f2e3656747a82c2cfdea94b0bd0b4f11b01f54886ee7d1829e2e98aab963b5",
@@ -218,74 +218,84 @@
    0,
    0
   ],
-  "uCalib": [
-   2
+  "uBlackBottom": [
+   30,
+   30,
+   33
+  ],
+  "uBlackLit": [
+   62,
+   63,
+   67
+  ],
+  "uBlackShade": [
+   19,
+   19,
+   21
+  ],
+  "uBlackTop": [
+   37,
+   37,
+   40
+  ],
+  "uBlankBottom": [
+   200,
+   201,
+   203
+  ],
+  "uBlankSeam": [
+   132,
+   134,
+   138
+  ],
+  "uBlankTop": [
+   204,
+   205,
+   207
+  ],
+  "uBottom": [
+   212,
+   214,
+   216
   ],
   "uCanvas": [
    708,
    656
   ],
-  "uCapGloss": [
-   0.06
+  "uCapBottom": [
+   212,
+   86,
+   68
   ],
-  "uCapRough": [
-   0.43
+  "uCapLit": [
+   255,
+   150,
+   130
   ],
-  "uChamfer": [
-   0.245
+  "uCapSeam": [
+   82,
+   46,
+   42
   ],
-  "uCol": [
-   0.8196078538894653,
-   0.8235294222831726,
-   0.8235294222831726,
-   0.125490203499794,
-   0.125490203499794,
-   0.13333334028720856,
-   0.34117648005485535,
-   0.3450980484485626,
-   0.3490196168422699,
-   0.9019607901573181,
-   0.9019607901573181,
-   0.8980392217636108,
-   0.8941176533699036,
-   0.8941176533699036,
-   0.8901960849761963,
-   0.6901960968971252,
-   0.6941176652908325,
-   0.6980392336845398,
-   0.8745098114013672,
-   0.3764705955982208,
-   0.2980392277240753,
-   0.01568627543747425,
-   0.01568627543747425,
-   0.019607843831181526,
-   0.03921568766236305,
-   0.03921568766236305,
-   0.04313725605607033,
-   0.9215686321258545,
-   0.9254902005195618,
-   0.9254902005195618,
-   0.16862745583057404,
-   0.1725490242242813,
-   0.18431372940540314,
-   0.22745098173618317,
-   0.23137255012989044,
-   0.239215686917305,
-   0.8156862854957581,
-   0.8196078538894653,
-   0.8274509906768799,
-   0.8745098114013672,
-   0.3764705955982208,
-   0.2980392277240753,
-   0.32549020648002625,
-   0.3294117748737335,
-   0.33725491166114807,
-   0,
-   0,
-   0
+  "uCapShade": [
+   150,
+   48,
+   36
   ],
-  "uDebugGrain": [
-   0
+  "uCapTop": [
+   224,
+   97,
+   78
+  ],
+  "uCutLit": [
+   255,
+   255,
+   255
+  ],
+  "uCutShade": [
+   154,
+   156,
+   159
   ],
   "uDevice": [
    580,
@@ -294,22 +304,30 @@
   "uDpr": [
    2
   ],
-  "uFinish820": [
-   0.26,
-   0.16,
-   0.16
+  "uGlass": [
+   10,
+   10,
+   11
   ],
-  "uFlat": [
-   1
+  "uGreyBottom": [
+   85,
+   86,
+   90
   ],
-  "uGrain": [
-   0
+  "uGreyLit": [
+   119,
+   120,
+   124
   ],
-  "uGrainAmt": [
-   0.008
+  "uGreyShade": [
+   70,
+   71,
+   74
   ],
-  "uKPF": [
-   0.68
+  "uGreyTop": [
+   92,
+   93,
+   97
   ],
   "uKnob": [
    500,
@@ -317,12 +335,44 @@
    0,
    0
   ],
-  "uLcdEdge": [
-   1
+  "uLight": [
+   -0.42,
+   -0.907
   ],
-  "uMetal": [
-   0.4,
-   7
+  "uLightBottom": [
+   243,
+   243,
+   244
+  ],
+  "uLightLit": [
+   255,
+   255,
+   255
+  ],
+  "uLightShade": [
+   217,
+   218,
+   220
+  ],
+  "uLightTop": [
+   250,
+   250,
+   250
+  ],
+  "uLip": [
+   255,
+   255,
+   255
+  ],
+  "uMiddle": [
+   213,
+   215,
+   217
+  ],
+  "uModelGlass": [
+   43,
+   44,
+   47
   ],
   "uMxFlush": [
    1
@@ -340,31 +390,8 @@
    64,
    64
   ],
-  "uOyn": [
-   1
-  ],
-  "uPlateGrain": [
-   0.0125
-  ],
-  "uPlateLift": [
-   0.023529411764705882
-  ],
-  "uPlateOff": [
-   0.11372549019607843
-  ],
-  "uPlateOyn": [
-   1
-  ],
   "uPlateR": [
    15
-  ],
-  "uPlateTop": [
-   0.807843137254902,
-   0.8117647058823529,
-   0.8156862745098039
-  ],
-  "uRec": [
-   1
   ],
   "uRecK": [
    0.7727272727272727
@@ -374,27 +401,76 @@
    -560,
    616
   ],
-  "uRecPlate": [
-   0.807843137254902,
-   0.8117647058823529,
-   0.8156862745098039
+  "uRim": [
+   62,
+   64,
+   68
   ],
-  "uRigK": [
-   0.71
-  ],
-  "uSheenAt": [
+  "uRingBottom": [
    210,
-   190
+   212,
+   214
   ],
-  "uSheenDir": [
-   1,
-   -0.62
+  "uRingSeam": [
+   100,
+   102,
+   106
+  ],
+  "uRingTop": [
+   218,
+   220,
+   221
+  ],
+  "uSeal": [
+   4,
+   4,
+   5
+  ],
+  "uSeamDark": [
+   30,
+   31,
+   33
+  ],
+  "uSeamLight": [
+   99,
+   101,
+   105
   ],
   "uThumb": [
    270,
    22,
    80,
    20
+  ],
+  "uTick": [
+   84,
+   86,
+   90
+  ],
+  "uTop": [
+   215,
+   217,
+   219
+  ],
+  "uTrackBottom": [
+   170,
+   171,
+   174
+  ],
+  "uTrackEdge": [
+   112,
+   114,
+   117
+  ],
+  "uTrackLine": [
+   65,
+   66,
+   68
+  ],
+  "uTrackTop": [
+   162,
+   163,
+   166
   ],
   "uW": [
    482,
@@ -603,95 +679,26 @@
   ]
  },
  "params": {
-  "studio.minZ": 0.16,
-  "studio.spreadX": 0.24,
-  "studio.specFalloff": 0.95,
-  "studio.fillX": -0.3,
-  "studio.fillY": -0.42,
-  "studio.diffuse": 0.18,
-  "studio.sky.top": 255,
-  "studio.sky.span": 500,
-  "studio.sky.tint": 0.045,
-  "studio.sky.tintTop": 200,
-  "studio.sky.tintSpan": 400,
-  "studio.sky.dim": 0.059,
-  "studio.sky.side": 0.02,
-  "studio.sky.sideX": 150,
-  "studio.sky.sideSpan": 640,
-  "studio.fill": 0.067,
-  "studio.ambient": 0.91,
-  "studio.sky.lift": 0.019,
   "light.edge0": -0.1,
   "light.edge1": 0.96,
   "lcd.wall": 2.4,
   "lcd.seal": 0.8,
   "lcd.print": 2.8,
-  "pocket.cast": 3.32,
   "pocket.slot": 2,
+  "grain.scale1x": 0.6049382716049382,
   "lcd.sealLevel": 5,
   "lcd.printLevel": 0.037,
   "lcd.printMix": 0.75,
-  "key.shinePress": 0.6,
   "travel.dark": 0.86,
   "travel.grey": 0.7,
   "travel.model": 0.78,
   "travel.other": 0.82,
-  "cast.disabledWeight": 0.14,
-  "cast.ringWeight": 0.76,
-  "cast.pressReach": 1.4,
-  "cast.lengthBase": 0.72,
-  "cast.lengthSide": 0.28,
-  "cast.fade0": 5,
-  "cast.fade1": 7,
-  "plate.gloss": 0.19,
-  "plate.rough": 0.39,
-  "plate.alu.sky": 0.045,
-  "plate.grainRaw": 0.033,
-  "plate.flatSpreadX": 0.63,
-  "plate.flatSpreadY": 0.39,
-  "plate.glow.x": 0.22,
-  "plate.glow.y": -0.08,
-  "plate.glow.rx": 1.5,
-  "plate.glow.ry": 1.1,
-  "plate.glow.amount": 0.2,
-  "plate.glow.reach": 0.62,
-  "cell.fall0": 0.12,
-  "cell.fall1": 1.6,
-  "cell.base": 0.63,
-  "cell.lit": 0.19,
-  "cell.fall": 0.235,
-  "cell.glow": 0.076,
-  "cell.gasket": 0.023,
-  "cell.gasketAt": 1.6,
-  "cell.glassAt": 2.2,
   "lcd.glassSheen": 0.01,
-  "porcelain.gloss": 0.073,
-  "porcelain.rough": 0.232,
-  "slot.wall0": 1.05,
-  "slot.wall1": 1.65,
-  "slot.floor": 18,
-  "slot.wallShade": 10,
-  "slot.wallLit": 27,
-  "slot.contact": 24,
-  "slot.contactSide": 12,
-  "slot.contact0": 0.16,
-  "slot.contact1": 1,
-  "slot.soft": 3,
-  "slot.softSide": 10,
-  "slot.soft0": 0.25,
-  "slot.soft1": 2.35,
-  "slot.wallContact": 0.7,
-  "slot.night.metal": 0.35,
-  "slot.night.wall": 8,
-  "slot.night.wallLit": 22,
-  "slot.night.contact": 0.47,
-  "thumb.gloss": 0.098,
-  "thumb.rough": 0.258,
-  "porcelain.grain": 0.003,
-  "porcelain.roughGrain": 0.024,
-  "key.disabledMix": 0.3,
-  "key.shoulderDisabled": 0.35,
-  "key.shoulderThumb": 0.8,
+  "widget.glassTop": 24,
+  "widget.glassBottom": 40,
+  "widget.outerShade": 0.16,
+  "widget.lipNear": 0.8,
+  "widget.lipFar": 0.25,
   "window.lit": 14,
   "window.shade": 6,
   "window.edge0": 0.2,
@@ -702,92 +709,13 @@
   "key.pressGrey": 0.068,
   "key.pressModel": 0.032,
   "key.pressOther": 0.044,
-  "knob.night.tick.r": 0.81,
-  "knob.night.tick.g": 0.82,
-  "knob.night.tick.b": 0.84,
-  "knob.castLength": 3.45,
-  "knob.castPress": 1.6,
-  "knob.castFade0": 5.75,
-  "knob.castFade1": 7.8,
-  "knob.cast": 0.34,
-  "knob.castPressKeep": 0.68,
-  "knob.seat": 0.1,
-  "cap.press": 0.035,
-  "hull.crossFall": 0.48,
-  "hull.grain.tilt": 3.24,
-  "hull.grain.base": 0.67,
-  "hull.grain.lobe": 0.91,
-  "hull.grain.glint": 0.76,
-  "hull.grain.glintMean": 0.095,
   "shadow.projection.pixelCoverage": 0.5,
   "shadow.projection.penumbra": 2,
-  "shadow.key.thumbHeight": -0.3,
-  "shadow.key.ringHeight": 3.2,
-  "shadow.key.lowHeight": 0.45,
-  "shadow.key.capHeight": 2.5,
-  "shadow.key.maxTravel": 16.45,
   "shadow.glass.height": 2.4,
   "shadow.glass.gain": 0.19,
-  "shadow.slider.thumbHeight": 1.3,
-  "shadow.slider.lipHeight": 1.6,
-  "shadow.slider.contactGain": 16,
-  "shadow.slider.contactFrom": 0.16,
-  "shadow.slider.contactTo": 1,
-  "shadow.slider.projectedGain": 23,
-  "shadow.knob.capHeight": 4.6,
-  "shadow.knob.pressTravel": 1.84,
-  "keyGrain.cell": 0.5,
-  "keyGrain.neighbours": 0.08,
-  "keyGrain.norm": 1.013,
-  "lamp.from": -0.05,
-  "lamp.toFull": 0.85,
-  "lamp.offFull": 0.7,
-  "edge.line": 0.5,
-  "edge.near": 0.45,
-  "edge.far": 0.55,
+  "cap.press": 0.035,
+  "screen.outerShade": 0.28,
   "lcd.lip": 0.5,
-  "shoulder.from": 0.28,
-  "shoulder.width": 0.8,
-  "key.grainFrom": 0.45,
-  "shadow.key.inside": -0.6,
-  "shadow.key.rootRun": 1,
-  "shadow.key.ringPress": 0.12,
-  "tick.wallWidth": 0.35,
-  "tick.majorDepth": 1.15,
-  "tick.fillInset": 0.15,
-  "ring.contact": 0.05,
-  "ring.contactRun": 1.6,
-  "ring.bevel": 0.6,
-  "cap.shoulder": 2.6,
-  "cap.round": 1.5,
-  "cap.model": 0.02,
-  "cap.grain": 0.0208,
-  "cap.crestAt": 0.85,
-  "cap.crestWidth": 0.45,
-  "cap.crest": 0.15,
-  "cap.up": 0.13,
-  "cap.pale": 0.25,
-  "pointer.depth": 0.5,
-  "pointer.shade": 0.3,
-  "pointer.r": 60,
-  "pointer.g": 16,
-  "pointer.b": 8,
-  "fall.right": 0.2,
-  "fall.ease": 2.1,
-  "edge.turnFrom": -0.3,
-  "edge.turnTo": 0.8,
-  "edge.crestWidth": 0.5,
-  "edge.crestShape": 1.5,
-  "edge.glowRun": 1.1,
-  "edge.cornerRun": 160,
-  "edge.shadeRun": 1,
-  "edge.reboundAt": 1,
-  "edge.reboundWidth": 0.45,
-  "edge.rimWidth": 0.6,
-  "edge.smooth": 0.75,
-  "edge.smoothRun": 1.2,
-  "hull.grain.cell": 0.34,
-  "hull.grain.fineCell": 0.2618,
   "lcd.turnFrom": -0.55,
   "lcd.turnTo": 0.65,
   "lcd.wallOff": 0.3,
@@ -796,52 +724,70 @@
   "lcd.floor.b": 1.07,
   "smallLcd.line": 0.5,
   "smallLcd.glintTo": 1,
-  "hull.grain.dark": 0.85,
-  "edge.reachShape": 0.8,
+  "pointer.depth": 0.5,
+  "pointer.shade": 0.3,
+  "pointer.r": 60,
+  "pointer.g": 16,
+  "pointer.b": 8,
+  "grain.horizontal": 0.18,
+  "grain.vertical": 0.12,
+  "edge.width": 1,
+  "edge.power": 0.55,
+  "edge.shadeWidth": 0.8,
+  "edge.shadePower": 0.7,
+  "edge.reflectPower": 0.6,
+  "edge.rollWidth": 1.7,
+  "edge.rimMin": 0.72,
+  "edge.rimTransition": 0.5,
+  "keySlot.width": 0.825,
+  "key.lip": 0.55,
+  "blank.lip": 0.8,
+  "key.grain": 0.28,
+  "blank.grain": 0.8,
+  "track.grain": 0.6,
+  "key.bevel": 0.7,
+  "key.bevelAlpha": 0.85,
+  "key.bevelPower": 0.7,
+  "well.depth": 1.55,
+  "key.pressSeat": 0.16,
+  "track.edgeWidth": 0.8,
+  "track.depth": 2.4,
+  "track.shade": 0.6,
+  "track.lit": 0.35,
+  "track.bounce": 0.12,
+  "shadow.key.x": 0.7,
+  "shadow.key.y": 1.52,
+  "shadow.key.sigma": 1.5,
+  "shadow.ring.x": 1.08,
+  "shadow.ring.y": 2.33,
+  "shadow.ring.sigma": 2,
+  "shadow.ring.travel": 0.12,
+  "shadow.cap.x": 2.86,
+  "shadow.cap.y": 6.17,
+  "shadow.cap.sigma": 3.5,
+  "shadow.contact.x": 0.76,
+  "shadow.contact.y": 1.64,
+  "shadow.contact.sigma": 1.25,
+  "shadow.cap.travel": 0.4,
+  "tick.majorStart": 28,
+  "tick.majorEnd": 32,
+  "tick.minorStart": 29,
+  "tick.minorEnd": 31.25,
+  "tick.major": 1.1,
+  "tick.minor": 0.65,
+  "tick.minorOpacity": 0.83,
+  "tick.wallWidth": 0.35,
+  "tick.wall": 0.35,
+  "ring.bevel": 1,
+  "ring.up": 0.9,
+  "ring.down": 0.45,
+  "ring.lip": 0.6,
+  "cap.grain": 0.9,
+  "cap.shoulder": 1.1,
+  "cap.up": 0.75,
+  "cap.down": 0.7,
   "lcd.lipOff": 0.64,
   "lcd.lipLit": 1.16,
-  "keySlot.width": 0.8,
-  "keySlot.top": 0.27,
-  "keySlot.root": 0.23,
-  "keySlot.disabledMix": 0.45,
-  "keySlot.knobMix": 0.62,
-  "shoulder.up": 0.09,
-  "shoulder.lift": 0.055,
-  "shoulder.down": 0.14,
-  "key.grain": 0.0208,
-  "tick.major": 0.55,
-  "tick.minor": 0.325,
-  "tick.depth": 0.42,
-  "tick.wall": 0.22,
-  "tick.fill": 0,
-  "ring.plateShare": 0.35,
-  "ring.bow": 0.03,
-  "ring.capShadow": 0.36,
-  "ring.gap": 0.4,
-  "ring.gapTone": 0.4,
-  "ring.lip": 0.5,
-  "ring.up": 0.13,
-  "ring.down": 0.2,
-  "cap.down": 0.22,
-  "fall.across": 0.028,
-  "fall.gain": 1,
-  "fall.depth": 0.1878,
-  "fall.reach": 0.98995,
-  "fall.down": 0.85,
-  "fall.key": 0.42,
-  "fall.pageKey": 0.38,
-  "fall.disabledKey": 0.15,
-  "fall.cap": 0.25,
-  "hull.grain.norm": 0.7541,
-  "edge.lineOff": 0.52,
-  "edge.lineLit": 0.41,
-  "edge.crest": 0.24,
-  "edge.glow": 0.025,
-  "edge.along": 0.86,
-  "edge.corner": 0.14,
-  "edge.shade": 0.1,
-  "edge.rebound": 0,
-  "edge.rim": 0,
   "lcd.lipFloor": 0,
   "lcd.wallLit": 0.72,
   "lcd.wallFloor": 0,
@@ -850,22 +796,25 @@
   "smallLcd.lineLit": 1.14,
   "smallLcd.lineFloor": 0,
   "smallLcd.glint": 0.05,
-  "shadow.key.root": 0.4
- },
- "surfaces": {
-  "glance": {
-   "fall.across": 0.02,
-   "fall.depth": 0.16851,
-   "fall.reach": 0.82024
-  },
-  "widget": {
-   "fall.across": 0.0096,
-   "edge.crestWidth": 0.42,
-   "edge.cornerRun": 55
-  },
-  "window": {
-   "fall.across": 0,
-   "fall.depth": 0
-  }
+  "fall.across": 0.2,
+  "fall.depth": 0,
+  "grain.sigma": 3.24,
+  "edge.feather": 0.95,
+  "edge.lit": 0.92,
+  "edge.shade": 0.55,
+  "edge.rollLit": 7,
+  "edge.rollShade": -13.5,
+  "edge.reflect": 0.55,
+  "edge.rimAlpha": 0.46,
+  "lip.alpha": 0.75,
+  "screen.lip": 0.8,
+  "seam.bounce": 0.155,
+  "seam.darkBounce": 0.045,
+  "blank.opacity": 0.85,
+  "well.shade": 0.105,
+  "shadow.key.alpha": 0.2,
+  "shadow.ring.alpha": 0.1875,
+  "shadow.cap.alpha": 0.315,
+  "shadow.contact.alpha": 0.225
  }
 }

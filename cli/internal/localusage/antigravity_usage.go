@@ -25,6 +25,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -354,6 +355,7 @@ type agGeneration struct {
 	retries []agUsage
 	ts      int64
 	stepIdx []int64
+	counted string // the model its row is counted under
 }
 
 type agStep struct {
@@ -362,6 +364,328 @@ type agStep struct {
 	usage   *agUsage
 	retries []agUsage
 	ts      int64
+}
+
+// answered reports whether a generation carries its own token-bearing usage.
+func (g *agGeneration) answered() bool { return g.usage != nil && g.usage.tokenBearing() }
+
+// agAttempts lists the token-bearing usage of one record: the primary, then the retries.
+func agAttempts(primary *agUsage, retries []agUsage) []agUsage {
+	var out []agUsage
+	if primary != nil && primary.tokenBearing() {
+		out = append(out, *primary)
+	}
+	for _, r := range retries {
+		if r.tokenBearing() {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func (u agUsage) sharesIdentity(o agUsage) bool {
+	ids := o.identityKeys()
+	return slices.ContainsFunc(u.identityKeys(), func(k string) bool { return slices.Contains(ids, k) })
+}
+
+type agAttempt struct {
+	u     agUsage
+	model string // the match key's model: empty where models are not compared
+	used  bool
+}
+
+// agRecorded holds the attempts that the generations of one step count, to match the step's
+// copies one to one.
+type agRecorded []agAttempt
+
+// reserve keeps an attempt matched by identity from also covering another by its counters.
+func (r agRecorded) reserve(u agUsage) {
+	for i := range r {
+		if r[i].u.sharesIdentity(u) {
+			r[i].used = true
+		}
+	}
+}
+
+// take matches by counters, and by model when every attempt with these counters has one. At least
+// one side has no identity: two different IDs are two calls.
+func (r agRecorded) take(u agUsage, model string) bool {
+	byModel := model != "" && !slices.ContainsFunc(r, func(a agAttempt) bool {
+		return a.model == "" && a.u.counters() == u.counters()
+	})
+	for _, unkeyed := range []bool{true, false} {
+		if !unkeyed && len(u.identityKeys()) > 0 {
+			break
+		}
+		for i := range r {
+			if byModel && r[i].model != model {
+				continue
+			}
+			if !r[i].used && (len(r[i].u.identityKeys()) == 0) == unkeyed && r[i].u.counters() == u.counters() {
+				r[i].used = true
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// An unlinked mirror may carry an enum on only one side, so the counters leave the model out.
+func (u agUsage) counters() agUsage {
+	return agUsage{
+		input: u.input, totalOut: u.totalOut, cacheCreate: u.cacheCreate,
+		cacheRead: u.cacheRead, reasoning: u.reasoning, visibleOut: u.visibleOut,
+	}
+}
+
+// agMirrorKey groups unlinked attempts by time and counters. model is set only when every attempt
+// of the group has a known one.
+type agMirrorKey struct {
+	ts     int64
+	counts agUsage
+	model  string
+}
+
+// agKnownModel is the model reporting gives an attempt by its own enum or its row's name. It is
+// empty when neither names a reviewed model: a borrowed name or a placeholder proves no difference.
+func agKnownModel(u agUsage, row string, rowID uint64, labels map[string]string) string {
+	model, _ := agEventModel(u, agContext{labels: labels, model: row, modelID: rowID})
+	if agResolution(model) != 2 {
+		return ""
+	}
+	return model
+}
+
+// attemptModel is the known model of one of the generation's attempts.
+func (g *agGeneration) attemptModel(u agUsage, labels map[string]string) string {
+	return agKnownModel(u, g.rowModel(labels), g.modelID, labels)
+}
+
+// rowModel is the generation's own name, else the one its answer's enum gives.
+func (g *agGeneration) rowModel(labels map[string]string) string {
+	model := agRowModel(g.model, g.modelID, labels)
+	if model == "" && g.usage != nil {
+		model = agModelFromID(g.usage.modelID, labels)
+	}
+	return model
+}
+
+func (s agStep) attemptModel(u agUsage, labels map[string]string) string {
+	return agKnownModel(u, agRowModel(s.model, s.modelID, labels), s.modelID, labels)
+}
+
+type agMirror struct {
+	gen  *agGeneration
+	used bool
+}
+
+type agMirrors struct {
+	byID           map[string]*agMirror
+	keyed, unkeyed map[agMirrorKey][]*agMirror
+	listed         map[agMirrorKey][]*agMirror
+	counts         map[agMirrorKey]bool // true when a generation without an ID has these counters
+	nameless       map[agMirrorKey]bool // the groups with an attempt of no known model
+}
+
+func newAgMirrors() agMirrors {
+	return agMirrors{
+		byID:     make(map[string]*agMirror),
+		keyed:    make(map[agMirrorKey][]*agMirror),
+		unkeyed:  make(map[agMirrorKey][]*agMirror),
+		listed:   make(map[agMirrorKey][]*agMirror),
+		counts:   make(map[agMirrorKey]bool),
+		nameless: make(map[agMirrorKey]bool),
+	}
+}
+
+// note records an attempt's group before any key is made. An undated attempt can stand for one of
+// any time, so the undated group also holds every dated attempt with the same counters.
+func (m agMirrors) note(ts int64, u agUsage, model string) {
+	if model == "" {
+		m.nameless[agMirrorKey{ts: ts, counts: u.counters()}] = true
+		m.nameless[agMirrorKey{counts: u.counters()}] = true
+	}
+}
+
+// key names the model only in a group where every attempt has one. Any other group matches by time
+// and counters alone.
+func (m agMirrors) key(ts int64, u agUsage, model string) agMirrorKey {
+	key := agMirrorKey{ts: ts, counts: u.counters()}
+	if !m.nameless[key] {
+		key.model = model
+	}
+	return key
+}
+
+func (m agMirrors) add(g *agGeneration, u agUsage, model string) {
+	key := m.key(g.ts, u, model)
+	entry := &agMirror{gen: g}
+	ids := u.identityKeys()
+	for _, id := range ids {
+		m.byID[id] = entry
+	}
+	if len(g.stepIdx) > 0 {
+		// A listed answer can also appear under another index. Only a dated
+		// primary without IDs may claim this fallback.
+		m.listed[key] = append(m.listed[key], entry)
+		return
+	}
+	undated := m.key(0, u, model)
+	m.counts[undated] = m.counts[undated] || len(ids) == 0
+	if len(ids) == 0 {
+		m.unkeyed[key] = append(m.unkeyed[key], entry)
+		return
+	}
+	m.keyed[key] = append(m.keyed[key], entry)
+}
+
+// reserve keeps a generation matched by identity from also matching by counters.
+func (m agMirrors) reserve(u agUsage) {
+	for _, id := range u.identityKeys() {
+		if entry := m.byID[id]; entry != nil {
+			entry.used = true
+			return
+		}
+	}
+}
+
+func agTakeMirror(queue map[agMirrorKey][]*agMirror, key agMirrorKey) *agGeneration {
+	for len(queue[key]) > 0 {
+		entry := queue[key][0]
+		queue[key] = queue[key][1:]
+		if !entry.used {
+			return entry.gen
+		}
+	}
+	return nil
+}
+
+// Two calls with different IDs stay distinct. A trajectory timestamp
+// dates a conversation, so it cannot establish a match between calls.
+func (m agMirrors) take(key agMirrorKey, u agUsage) (gen *agGeneration, ambiguous bool) {
+	if key.ts == 0 {
+		unkeyed, found := m.counts[key]
+		return nil, unkeyed || (found && len(u.identityKeys()) == 0)
+	}
+	gen = m.takeCounts(key, u)
+	if gen != nil {
+		return gen, false
+	}
+	key = m.key(0, u, key.model)
+	return nil, len(m.unkeyed[key]) > 0 || (len(u.identityKeys()) == 0 && len(m.keyed[key]) > 0)
+}
+
+func (m agMirrors) takeCounts(key agMirrorKey, u agUsage) *agGeneration {
+	gen := agTakeMirror(m.unkeyed, key)
+	if gen == nil && len(u.identityKeys()) == 0 {
+		gen = agTakeMirror(m.keyed, key)
+	}
+	return gen
+}
+
+// agStepCopies marks the usage of an ordinary step that a generation already counts. A usage that
+// shares an identity with a generation's is not marked: agDedupe merges the two and keeps the
+// larger of each counter and the better model name (ccusage deduplicate_events). ambiguous counts
+// the usage left out because no timestamp tells whether a generation counts it.
+func agStepCopies(s agStep, linked []*agGeneration, named map[string]*agGeneration, mirrors agMirrors, labels map[string]string, typed bool) (primary bool, retries []bool, ambiguous int) {
+	retries = make([]bool, len(s.retries))
+	shared := func(u agUsage) bool {
+		return slices.ContainsFunc(u.identityKeys(), func(id string) bool { return named[id] != nil })
+	}
+	attempts := agAttempts(s.usage, s.retries)
+	own := s.usage != nil && s.usage.tokenBearing()
+	// A listed generation with its own usage covers the step. One with retries only covers those.
+	answered := slices.ContainsFunc(linked, (*agGeneration).answered)
+	covering := map[*agGeneration]bool{}
+	var recorded agRecorded
+	key := func(u agUsage) agMirrorKey { return mirrors.key(s.ts, u, s.attemptModel(u, labels)) }
+	cover := func(g *agGeneration, stands bool) {
+		if covering[g] {
+			return
+		}
+		covering[g] = true
+		n := len(recorded)
+		usage := g.usage
+		if stands { // the step's own primary stands for the generation's
+			usage = nil
+		}
+		for _, u := range agAttempts(usage, g.retries) {
+			a := agAttempt{u: u}
+			// A link settles the step whatever the models.
+			if !answered && !slices.Contains(linked, g) {
+				a.model = mirrors.key(g.ts, u, g.attemptModel(u, labels)).model
+			}
+			recorded = append(recorded, a)
+		}
+		for _, u := range attempts {
+			recorded[n:].reserve(u)
+		}
+	}
+	for _, g := range linked {
+		cover(g, own)
+	}
+	if own && !shared(*s.usage) {
+		// Without IDs, a step and the generation that lists it share the step's identity.
+		merged := len(s.usage.identityKeys()) == 0 && slices.ContainsFunc(linked, func(g *agGeneration) bool {
+			return g.answered() && len(g.usage.identityKeys()) == 0
+		})
+		switch {
+		case merged:
+		case answered:
+			primary = true
+		case recorded.take(*s.usage, key(*s.usage).model):
+			// The step's usage is the attempt that a listed generation kept as a retry.
+			primary = true
+		default:
+			g, unsure := mirrors.take(key(*s.usage), *s.usage)
+			if g == nil && s.ts != 0 && len(s.usage.identityKeys()) == 0 {
+				g = agTakeMirror(mirrors.listed, key(*s.usage))
+			}
+			if unsure {
+				// Only the primary is left out. Each retry is still judged on its own.
+				primary = true
+				ambiguous++
+			}
+			if g != nil {
+				primary = true
+				// Suppressing the step would otherwise discard its model.
+				if g.model == "" && g.modelID == 0 && (g.usage == nil || g.usage.modelID == 0) {
+					g.model = agModelFromID(s.usage.modelID, labels)
+					if g.model == "" {
+						g.model = agNormalizePublishedModel(agRowModel(s.model, s.modelID, labels), labels)
+					}
+				}
+				// It may have matched a retry: record every attempt and use up the match.
+				cover(g, false)
+				recorded.take(*s.usage, key(*s.usage).model)
+			}
+		}
+	}
+	for _, u := range attempts {
+		for _, id := range u.identityKeys() {
+			if g := named[id]; g != nil {
+				cover(g, own)
+			}
+		}
+	}
+	for n, r := range s.retries {
+		switch {
+		case !r.tokenBearing() || shared(r):
+		case primary && r.sharesIdentity(*s.usage), recorded.take(r, key(r).model):
+			retries[n] = true
+		case answered && typed:
+			// Only typed steps treat a link as coverage for every unkeyed retry.
+			retries[n] = len(r.identityKeys()) == 0
+		case len(covering) == 0 || ambiguous > 0:
+			// A left-out primary names no generation, so an unlinked one may count this retry.
+			g, unsure := mirrors.take(key(r), r)
+			if unsure {
+				ambiguous++
+			}
+			retries[n] = unsure || g != nil
+		}
+	}
+	return primary, retries, ambiguous
 }
 
 func agModelUsage(b []byte) (agUsage, error) {
@@ -486,7 +810,7 @@ func agParseGeneration(blob []byte) (agGeneration, error) {
 	return g, nil
 }
 
-func agParseStep(blob []byte) (agStep, error) {
+func agParseStep(blob []byte, compaction bool) (agStep, error) {
 	var s agStep
 	fs, err := agDecode(blob)
 	if err != nil {
@@ -502,6 +826,21 @@ func agParseStep(blob []byte) (agStep, error) {
 	if s.retries, err = agRetries(fs, 28, s.usage); err != nil {
 		return s, err
 	}
+	if compaction {
+		// A repeated retry needs its own identity to establish another call.
+		// A retry-only step can still supply the first attempt.
+		primary := s.usage
+		s.retries = slices.DeleteFunc(s.retries, func(retry agUsage) bool {
+			if !retry.tokenBearing() {
+				return true
+			}
+			if primary == nil || !primary.tokenBearing() {
+				primary = &retry
+				return false
+			}
+			return len(retry.identityKeys()) == 0 || (len(primary.identityKeys()) == 0 && retry.sameCounts(*primary))
+		})
+	}
 	if b, ok := agFirstBytes(fs, 24); ok {
 		info, err := agDecode(b)
 		if err != nil {
@@ -512,13 +851,17 @@ func agParseStep(blob []byte) (agStep, error) {
 		}
 		s.modelID = agLastVarint(info, 1)
 	}
-	tb, ok := agFirstBytes(fs, 8)
-	if !ok {
-		tb, ok = agFirstBytes(fs, 1)
+	// Compactions use creation time for history, falling back to completion.
+	fields := []uint32{8, 1}
+	if compaction {
+		fields = []uint32{1, 8}
 	}
-	if ok {
-		if s.ts, err = agTimestamp(tb); err != nil {
-			return s, err
+	for _, field := range fields {
+		if tb, ok := agFirstBytes(fs, field); ok {
+			s.ts, err = agTimestamp(tb)
+			if err != nil || s.ts != 0 {
+				return s, err
+			}
 		}
 	}
 	return s, nil
@@ -803,6 +1146,7 @@ type agEvent struct {
 	tsRank                                                     uint8
 	session                                                    string
 	model                                                      string
+	borrowed                                                   bool // model is not the record's own
 	input, output, cacheCreate, cacheRead, reasoning, totalOut uint64
 	messageID                                                  string
 	msgRank                                                    uint8
@@ -815,14 +1159,17 @@ type agStamp struct {
 }
 
 type agContext struct {
-	labels       map[string]string
-	model        string
-	modelID      uint64
-	ts           agStamp
-	hasTS        bool
-	trajectoryTS int64
-	session      string
-	fallback     []string
+	compactionModels map[uint64]string
+	labels           map[string]string
+	model            string // the record's own name
+	modelID          uint64
+	listed           []string // what the generations that list the step are counted as
+	last             string   // the last generation's model, for a step
+	ts               agStamp
+	hasTS            bool
+	trajectoryTS     int64
+	session          string
+	fallback         []string
 }
 
 func agSat(a, b uint64) uint64 {
@@ -842,6 +1189,48 @@ func agMax(a, b uint64) uint64 {
 		return a
 	}
 	return b
+}
+
+// agEventModel names one event: by its own name or id; else by the one model of the generations
+// that list its step; else, when no generation lists it, by the model of the last generation; else
+// not at all. The name is borrowed in the middle two cases, and agMerge keeps any other name over a
+// borrowed one, so a mirror never renames the call it merges with. A compaction has its own rule.
+func agEventModel(u agUsage, c agContext) (model string, borrowed bool) {
+	idModel := agModelFromID(u.modelID, c.labels)
+	if c.compactionModels != nil {
+		// Each attempt has its own enum. Never inherit the last answer's model.
+		if m := c.compactionModels[u.modelID]; m != "" {
+			return m, false
+		}
+		if idModel != "" {
+			return idModel, false
+		}
+		return agDefaultModel, false
+	}
+	rowModel := agNormalizePublishedModel(c.model, c.labels)
+	switch {
+	case idModel != "" && agResolution(idModel) == 2:
+		return idModel, false
+	case c.modelID == u.modelID && rowModel != "" && agResolution(rowModel) == 2:
+		return rowModel, false
+	case idModel != "":
+		return idModel, false
+	case rowModel != "":
+		return rowModel, false
+	case c.model != "":
+		return agDefaultModel, false
+	}
+	name := c.last
+	if len(c.listed) > 0 {
+		name = c.listed[0]
+		if slices.ContainsFunc(c.listed, func(m string) bool { return m != name }) {
+			name = ""
+		}
+	}
+	if name == "" || name == agDefaultModel {
+		return agDefaultModel, false
+	}
+	return name, true
 }
 
 // agAppend ports append_usage_event. It reports true when a token-bearing record has no
@@ -875,22 +1264,7 @@ func agAppend(events *[]agEvent, idTS map[string]agStamp, u agUsage, c agContext
 	totalOut := agMax(u.totalOut, agSat(u.visibleOut, u.reasoning))
 	output := agMax(u.visibleOut, agSub(totalOut, u.reasoning))
 	reasoning := agMax(u.reasoning, agSub(totalOut, output))
-	idModel := agModelFromID(u.modelID, c.labels)
-	rowModel := agNormalizePublishedModel(c.model, c.labels)
-	sameID := c.modelID == u.modelID
-	var model string
-	switch {
-	case idModel != "" && agResolution(idModel) == 2:
-		model = idModel
-	case sameID && rowModel != "" && agResolution(rowModel) == 2:
-		model = rowModel
-	case idModel != "":
-		model = idModel
-	case rowModel != "":
-		model = rowModel
-	default:
-		model = agDefaultModel
-	}
+	model, borrowed := agEventModel(u, c)
 	msg, rank := u.preferredMessageID()
 	for _, id := range ids {
 		old, ok := idTS[id]
@@ -898,10 +1272,19 @@ func agAppend(events *[]agEvent, idTS map[string]agStamp, u agUsage, c agContext
 			idTS[id] = stamp
 		}
 	}
-	*events = append(*events, agEvent{ts: stamp.ts, tsRank: stamp.rank, session: c.session, model: model,
+	*events = append(*events, agEvent{ts: stamp.ts, tsRank: stamp.rank, session: c.session, model: model, borrowed: borrowed,
 		input: u.input, output: output, cacheCreate: u.cacheCreate, cacheRead: u.cacheRead, reasoning: reasoning,
 		totalOut: totalOut, messageID: msg, msgRank: rank, identities: ids})
 	return false
+}
+
+// agNameRank orders the names of two events of one call: borrowed, then the record's own by how
+// far it is resolved, none included.
+func agNameRank(e agEvent) int {
+	if e.borrowed {
+		return 0
+	}
+	return 1 + agResolution(e.model)
 }
 
 // agMerge ports merge_usage_event: a mirror takes the larger of each counter.
@@ -912,8 +1295,8 @@ func agMerge(t *agEvent, d agEvent) {
 	t.cacheRead = agMax(t.cacheRead, d.cacheRead)
 	t.reasoning = agMax(t.reasoning, d.reasoning)
 	t.totalOut = agMax(agMax(t.totalOut, d.totalOut), agSat(t.output, t.reasoning))
-	if agResolution(d.model) > agResolution(t.model) {
-		t.model = d.model
+	if agNameRank(d) > agNameRank(*t) {
+		t.model, t.borrowed = d.model, d.borrowed
 	}
 	if d.tsRank > t.tsRank || (d.tsRank == t.tsRank && d.ts < t.ts) {
 		t.ts, t.tsRank = d.ts, d.tsRank
@@ -1006,8 +1389,9 @@ func agRetryIdentity(table, session string, idx int64, n int) []string {
 // ---- one database ----
 
 type agRow struct {
-	idx  int64
-	blob []byte
+	idx        int64
+	blob       []byte
+	compaction bool
 }
 
 func agTableExists(ctx context.Context, tx *sql.Tx, name string) (bool, error) {
@@ -1026,7 +1410,7 @@ func agReadRows(ctx context.Context, tx *sql.Tx, query string) ([]agRow, error) 
 	var out []agRow
 	for rows.Next() {
 		var r agRow
-		if rows.Scan(&r.idx, &r.blob) != nil || len(r.blob) > agMaxBlob {
+		if rows.Scan(&r.idx, &r.blob, &r.compaction) != nil || len(r.blob) > agMaxBlob {
 			return nil, errAgProto
 		}
 		if len(out) == agMaxRows {
@@ -1044,7 +1428,7 @@ func agReadRows(ctx context.Context, tx *sql.Tx, query string) ([]agRow, error) 
 }
 
 // agReadDatabase returns the usage events of one conversation database. Errors are fixed
-// reason codes; dropped counts usage records that had no timestamp at all.
+// reason codes; dropped counts usage without a usable time or a provably distinct call.
 func agReadDatabase(ctx context.Context, path string, labels map[string]string) (events []agEvent, dropped int, err error) {
 	if err = safePath(path, false); err != nil {
 		return nil, 0, errors.New("file_unreadable")
@@ -1104,19 +1488,28 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 		}
 		rows.Close()
 	}
-	genRows, err := agReadRows(ctx, tx, "SELECT idx, data FROM gen_metadata ORDER BY idx ASC LIMIT ?")
+	genRows, err := agReadRows(ctx, tx, "SELECT idx, data, 0 FROM gen_metadata ORDER BY idx ASC LIMIT ?")
 	if err != nil {
 		return nil, 0, err
 	}
 	var stepRows []agRow
+	var typed bool
 	if hasSteps {
-		if stepRows, err = agReadRows(ctx, tx, "SELECT idx, metadata FROM steps WHERE metadata IS NOT NULL ORDER BY idx ASC LIMIT ?"); err != nil {
+		// Older databases omit step_type. Keep their step-index matching.
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_table_info('steps') WHERE name='step_type')").Scan(&typed); err != nil {
+			return nil, 0, errors.New("schema_changed")
+		}
+		query := "SELECT idx, metadata, 0 FROM steps WHERE metadata IS NOT NULL ORDER BY idx ASC LIMIT ?"
+		if typed {
+			query = "SELECT idx, metadata, COALESCE(step_type = 23, 0) FROM steps WHERE metadata IS NOT NULL ORDER BY idx ASC LIMIT ?"
+		}
+		if stepRows, err = agReadRows(ctx, tx, query); err != nil {
 			return nil, 0, err
 		}
 	}
 	steps := make([]agStep, len(stepRows))
 	for i, r := range stepRows {
-		if steps[i], err = agParseStep(r.blob); err != nil {
+		if steps[i], err = agParseStep(r.blob, r.compaction); err != nil {
 			return nil, 0, errAgProto
 		}
 	}
@@ -1126,11 +1519,75 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 			return nil, 0, errAgProto
 		}
 	}
-	var generationModel string
-	for i := len(gens) - 1; i >= 0; i-- {
-		if m := agRowModel(gens[i].model, gens[i].modelID, labels); m != "" {
-			generationModel = m
-			break
+	// Tokei c5ec554, usage.30s.py:7889-7905. A conflicting enum cannot
+	// identify a billable model. Keep the mapping local to this database.
+	compactionModels := make(map[uint64]string)
+	links := make(map[int64][]*agGeneration)
+	named := make(map[string]*agGeneration)
+	mirrors := newAgMirrors()
+	// Reserve listed answers before scanning steps, even if the listed step
+	// comes after an unlinked step with the same counters. A listed retry that
+	// copies the generation's answer takes its one match, too.
+	listedSteps := make(map[int64][]agStep)
+	for i, s := range steps {
+		if !stepRows[i].compaction {
+			listedSteps[stepRows[i].idx] = append(listedSteps[stepRows[i].idx], s)
+		}
+	}
+	matched := func(g *agGeneration) bool {
+		return slices.ContainsFunc(g.stepIdx, func(idx int64) bool {
+			return slices.ContainsFunc(listedSteps[idx], func(s agStep) bool {
+				return s.usage != nil && s.usage.tokenBearing() || slices.ContainsFunc(s.retries, func(u agUsage) bool {
+					return u.sharesIdentity(*g.usage) || u.counters() == g.usage.counters()
+				})
+			})
+		})
+	}
+	mirrored := make([][]agUsage, len(gens))
+	for i := range gens {
+		g := &gens[i]
+		attempts := agAttempts(g.usage, g.retries)
+		for _, u := range attempts {
+			for _, id := range u.identityKeys() {
+				named[id] = g
+			}
+		}
+		for _, idx := range g.stepIdx {
+			links[idx] = append(links[idx], g)
+		}
+		// Unlinked, a step can mirror any attempt, matched by time and counters.
+		if len(g.stepIdx) == 0 {
+			mirrored[i] = attempts
+		} else if g.answered() && g.ts != 0 && !matched(g) {
+			mirrored[i] = attempts[:1]
+		}
+		for _, u := range mirrored[i] {
+			mirrors.note(g.ts, u, g.attemptModel(u, labels))
+		}
+		id := g.modelID
+		if id == 0 && g.usage != nil {
+			id = g.usage.modelID
+		}
+		model := agNormalizePublishedModel(g.model, labels)
+		if id == 0 || model == "" {
+			continue
+		}
+		if previous, ok := compactionModels[id]; ok && previous != model {
+			model = agDefaultModel
+		}
+		compactionModels[id] = model
+	}
+	// A step whose generation answers for it is linked: it matches no other generation.
+	for i, s := range steps {
+		if !stepRows[i].compaction && !slices.ContainsFunc(links[stepRows[i].idx], (*agGeneration).answered) {
+			for _, u := range agAttempts(s.usage, s.retries) {
+				mirrors.note(s.ts, u, s.attemptModel(u, labels))
+			}
+		}
+	}
+	for i := range gens {
+		for _, u := range mirrored[i] {
+			mirrors.add(&gens[i], u, gens[i].attemptModel(u, labels))
 		}
 	}
 	idTS := map[string]agStamp{}
@@ -1155,46 +1612,109 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 			seed(s.ts, []string{"step:" + session + ":" + strconv.FormatInt(stepRows[i].idx, 10)}, allUsages(s.usage, s.retries))
 		}
 	}
+	allResponsesKnown := true
+	hasUsage := false
 	for i, g := range gens {
+		ids := agGenerationIdentities(session, genRows[i].idx, g.stepIdx)
+		usages := allUsages(g.usage, g.retries)
 		if g.ts > 0 {
-			seed(g.ts, agGenerationIdentities(session, genRows[i].idx, g.stepIdx), allUsages(g.usage, g.retries))
+			seed(g.ts, ids, usages)
+		}
+		for _, u := range usages {
+			if !u.tokenBearing() {
+				continue
+			}
+			hasUsage = true
+			if u.responseID == "" {
+				allResponsesKnown = false
+			}
 		}
 	}
+	// Reserve shared IDs before matching by counters, even when the keyed
+	// step comes later in the conversation.
 	for i, s := range steps {
-		model := agRowModel(s.model, s.modelID, labels)
-		if model == "" {
-			model = generationModel
-		}
-		c := agContext{labels: labels, model: model, modelID: s.modelID, trajectoryTS: trajectoryTS, session: session}
-		if s.ts > 0 {
-			c.ts, c.hasTS = agStamp{s.ts, 3}, true
-		}
-		if s.usage != nil {
-			c.fallback = []string{"step:" + session + ":" + strconv.FormatInt(stepRows[i].idx, 10)}
-			if agAppend(&events, idTS, *s.usage, c) {
-				dropped++
-			}
-		}
-		for n, r := range s.retries {
-			c.fallback = agRetryIdentity("step", session, stepRows[i].idx, n)
-			if agAppend(&events, idTS, r, c) {
-				dropped++
+		if !stepRows[i].compaction {
+			for _, u := range agAttempts(s.usage, s.retries) {
+				mirrors.reserve(u)
 			}
 		}
 	}
-	var current string
-	for i, g := range gens {
-		resolved := agRowModel(g.model, g.modelID, labels)
-		if resolved == "" && g.usage != nil {
-			resolved = agModelFromID(g.usage.modelID, labels)
+	copied := make([]bool, len(steps))
+	copies := make([][]bool, len(steps))
+	for i, s := range steps {
+		copies[i] = make([]bool, len(s.retries))
+		if !stepRows[i].compaction {
+			var ambiguous int
+			copied[i], copies[i], ambiguous = agStepCopies(s, links[stepRows[i].idx], named, mirrors, labels, typed)
+			dropped += ambiguous
 		}
-		if resolved != "" {
+	}
+	// Name the generations after matching, which can give one its step's model.
+	answers := make([]agContext, len(gens))
+	var current, last string
+	for i := range gens {
+		g := &gens[i]
+		if resolved := g.rowModel(labels); resolved != "" {
 			current = resolved
 		}
 		c := agContext{labels: labels, model: current, modelID: g.modelID, trajectoryTS: trajectoryTS, session: session}
 		if g.ts > 0 {
 			c.ts, c.hasTS = agStamp{g.ts, 3}, true
 		}
+		var u agUsage
+		if g.usage != nil {
+			u = *g.usage
+		}
+		answers[i] = c
+		g.counted, _ = agEventModel(u, c)
+		last = g.counted
+	}
+	for i, s := range steps {
+		c := agContext{labels: labels, modelID: s.modelID, trajectoryTS: trajectoryTS, session: session}
+		if stepRows[i].compaction {
+			c.compactionModels = compactionModels
+		} else {
+			c.model = agRowModel(s.model, s.modelID, labels)
+			c.last = last
+			for _, g := range links[stepRows[i].idx] {
+				c.listed = append(c.listed, g.counted)
+			}
+		}
+		if s.ts > 0 {
+			c.ts, c.hasTS = agStamp{s.ts, 3}, true
+		}
+		unlinked := len(gens) > 0 && len(links[stepRows[i].idx]) == 0 && !stepRows[i].compaction
+		appendStep := func(u agUsage, fallback []string) {
+			shared := slices.ContainsFunc(u.identityKeys(), func(id string) bool { return named[id] != nil })
+			// An ambiguous primary leaves each retry to its own match above.
+			if unlinked && u.tokenBearing() && (!hasUsage || (s.ts == 0 && !copied[i])) {
+				// A response or message mirror must reach agDedupe to merge counter maxima and
+				// aliases. Otherwise only a distinct response proves another call.
+				mirror := (u.responseID != "" && named["response:"+u.responseID] != nil) ||
+					(u.messageID != "" && named["message:"+u.messageID] != nil)
+				if !mirror && (!allResponsesKnown || u.responseID == "" || shared) {
+					dropped++
+					return
+				}
+			}
+			c.fallback = fallback
+			if agAppend(&events, idTS, u, c) {
+				dropped++
+			}
+		}
+		if s.usage != nil && !copied[i] {
+			stepID := "step:" + session + ":" + strconv.FormatInt(stepRows[i].idx, 10)
+			appendStep(*s.usage, []string{stepID})
+		}
+		for n, r := range s.retries {
+			if copies[i][n] {
+				continue
+			}
+			appendStep(r, agRetryIdentity("step", session, stepRows[i].idx, n))
+		}
+	}
+	for i, g := range gens {
+		c := answers[i]
 		if g.usage != nil {
 			c.fallback = agGenerationIdentities(session, genRows[i].idx, g.stepIdx)
 			if agAppend(&events, idTS, *g.usage, c) {
@@ -1430,6 +1950,13 @@ type agCache struct {
 	FilesSkipped  int                   `json:"filesSkipped"`
 }
 
+func loadAntigravityCache(path string) (agCache, bool) {
+	var s agCache
+	ok := historyLoad(path, &s, 8<<20) && s.SchemaVersion == 1 &&
+		len(s.Rows) <= 20000 && len(s.Sessions) <= agMaxSessions
+	return s, ok
+}
+
 // ReadAntigravityCache opens only ModelPlan's sanitised cache: no Antigravity file is
 // touched, no key is created and no gate is advanced.
 func ReadAntigravityCache(cache string, a HistoryAccess, now time.Time) AntigravityResult {
@@ -1443,8 +1970,10 @@ func readAntigravityCacheInLocation(cache string, a HistoryAccess, now time.Time
 	r := agBlank("stale")
 	r.Timezone = loc.String()
 	labels := agLoadPublishedLabels(cache)
-	var s agCache
-	if cache != "" && historyLoad(historyPath(cache, antigravityTool, a), &s, 8<<20) && s.SchemaVersion == 1 && len(s.Rows) <= 20000 && len(s.Sessions) <= agMaxSessions && historyCaptureAllowed(antigravityTool, a, s.Admission) {
+	if cache == "" {
+		return r
+	}
+	if s, ok := loadAntigravityCache(historyPath(cache, antigravityTool, a)); ok && historyCaptureAllowed(antigravityTool, a, s.Admission) {
 		cutoff := now.AddDate(0, 0, -35).Format("2006-01-02")
 		rows := s.Rows
 		if loc != time.UTC && agLocalZone(now, loc) != agLocalZone(now, time.UTC) {
@@ -1501,18 +2030,11 @@ func refreshAntigravity(ctx context.Context, home, cache string, a HistoryAccess
 		return ReadAntigravityCache(cache, a, now)
 	}
 	gatePath, lockPath := historyGatePaths(cache, antigravityTool)
-	if os.MkdirAll(filepath.Dir(lockPath), 0700) != nil {
+	unlock, ok := consent.TryCacheLock(lockPath)
+	if !ok {
 		return ReadAntigravityCache(cache, a, now)
 	}
-	if fi, err := os.Stat(lockPath); err == nil && time.Since(fi.ModTime()) > time.Minute {
-		_ = os.Remove(lockPath)
-	}
-	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return ReadAntigravityCache(cache, a, now)
-	}
-	lock.Close()
-	defer os.Remove(lockPath)
+	defer unlock()
 	g := historyGate{SchemaVersion: 1}
 	if _, err := os.Lstat(gatePath); err == nil {
 		if !historyLoad(gatePath, &g, 4096) || g.SchemaVersion != 1 {

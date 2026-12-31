@@ -411,6 +411,40 @@ private func testHover() throws {
         try at(&stay, 1395, 585, 1.28)
         try expect(stay.visibleCard == "c1", "after 220 ms the switch happens")
     }
+    try test("#3655: a single turn away from the card ends protection") {
+        let card = CGRect(x: 1100, y: 456, width: 282, height: 200)
+        var area = DockHoverSafeArea()
+        area.sample(CGPoint(x: 1425, y: 570))
+        area.sample(CGPoint(x: 1405, y: 570))
+        try expect(area.protects(card: card), "approaching the card")
+        area.sample(CGPoint(x: 1415, y: 570))
+        try expect(!area.protects(card: card), "the last movement was away from the card")
+        area.sample(CGPoint(x: 1415, y: 570))
+        try expect(!area.protects(card: card), "resting after the turn keeps protection off")
+
+        var h = try opened()
+        try at(&h, 1425, 570, 1.0)
+        try at(&h, 1405, 570, 1.04)
+        try at(&h, 1415, 570, 1.08)
+        try expect(abs((h.nextDeadline ?? 0) - 1.12) < 1e-9, "the turn restores the 120 ms deadline from arrival")
+    }
+    try test("#3655: a half-point wobble keeps the open card during the approach") {
+        var h = try opened()
+        try at(&h, 1425, 632, 0.95)
+        try at(&h, 1420, 625, 1.00)
+        try at(&h, 1405, 598, 1.05)
+        try at(&h, 1395, 585, 1.10)
+        try at(&h, 1395.5, 582, 1.18)
+        try expect(h.visibleCard == "c0", "the first card stays past 120 ms")
+    }
+    try test("#3655: a half-point wobble keeps safe area protection") {
+        let card = CGRect(x: 1100, y: 456, width: 282, height: 200)
+        var area = DockHoverSafeArea()
+        area.sample(CGPoint(x: 1425, y: 570))
+        area.sample(CGPoint(x: 1405, y: 570))
+        area.sample(CGPoint(x: 1405.5, y: 570))
+        try expect(area.protects(card: card), "the pointer is still on its way to the card")
+    }
     try test("#2608 line 5: the safe area towards the card holds the switch for 220 ms and lets go when the pointer turns away") {
         let card = CGRect(x: 1100, y: 456, width: 282, height: 200)
         var area = DockHoverSafeArea()

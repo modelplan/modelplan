@@ -143,7 +143,8 @@ func ProjectWithEvents(value rows.Projection, events *[]rows.ResetEvent, enabled
 	expiry := len(sourceEnabled) > 10 && sourceEnabled[10]     // windowExpiryV1 follows widgetRefillV1
 	localUsage := len(sourceEnabled) > 11 && sourceEnabled[11] // localUsageV1 follows windowExpiryV1
 	lastCause := len(sourceEnabled) > 12 && sourceEnabled[12]  // lastCauseV1 follows localUsageV1
-	result := project(value, expose, members, today, api, deadlines, display, refill, expiry, localUsage, lastCause)
+	causes := len(sourceEnabled) > 14 && sourceEnabled[14]     // causeFactsV1 follows resetArrivalsV1
+	result := project(value, expose, members, today, api, deadlines, display, refill, expiry, localUsage, lastCause, causes)
 	if len(sourceEnabled) > 4 && sourceEnabled[4] {
 		forecasts := ProjectForecasts(value, func(string) bool { return true }, time.Now())
 		result.Forecasts = &forecasts
@@ -156,7 +157,7 @@ func ProjectWithEvents(value rows.Projection, events *[]rows.ResetEvent, enabled
 			if base == nil {
 				base = []rows.ResetEvent{}
 			}
-			projected := ProjectResetEventLinks(base, len(sourceEnabled) > 2 && sourceEnabled[2])
+			projected := ProjectResetEvents(base, len(sourceEnabled) > 2 && sourceEnabled[2], len(sourceEnabled) > 13 && sourceEnabled[13])
 			if !(len(sourceEnabled) > 5 && sourceEnabled[5]) {
 				projected = WithoutFallbackEvents(projected)
 			}
@@ -178,21 +179,26 @@ func WithoutFallbackEvents(events []rows.ResetEvent) []rows.ResetEvent {
 	return out
 }
 
-// ProjectResetEventLinks removes the additive link field for older clients
-// without mutating the shared snapshot.
-func ProjectResetEventLinks(events []rows.ResetEvent, enabled bool) []rows.ResetEvent {
-	if enabled {
+// ProjectResetEvents gates the two additive fields independently. Never edit
+// the shared view, which can also serve a client with different capabilities.
+func ProjectResetEvents(events []rows.ResetEvent, links, arrivals bool) []rows.ResetEvent {
+	if links && arrivals {
 		return events
 	}
 	out := append([]rows.ResetEvent{}, events...)
 	for i := range out {
-		out[i].Source.Links = nil
+		if !links {
+			out[i].Source.Links = nil
+		}
+		if !arrivals {
+			out[i].Arrivals = nil
+		}
 	}
 	return out
 }
 
 func Project(value rows.Projection) RowsProjection {
-	return project(value, false, false, false, false, false, false, false, false, false, false)
+	return project(value, false, false, false, false, false, false, false, false, false, false, false)
 }
 
 // project removes the additive fields a client did not negotiate. Without apiAccountsV1 (D544) an API
@@ -202,10 +208,11 @@ func Project(value rows.Projection) RowsProjection {
 // quotaDisplayV1 (Q2) the rows and accounts lose their display object. Without windowExpiryV1 a one-time grant
 // loses its expiry and reads as a window with no known reset, never as one that resets on that date.
 // Without localUsageV1 a row loses its local usage state. Without lastCauseV1 a paused row loses the
-// code of its last cause; its sentence still names it.
-func project(value rows.Projection, expose, members, today, api, deadlines, display, refill, expiry, localUsage, lastCause bool) RowsProjection {
+// code of its last cause; its sentence still names it. Without causeFactsV1 (#3313) a reason loses its class and a
+// failure keeps its code and time only.
+func project(value rows.Projection, expose, members, today, api, deadlines, display, refill, expiry, localUsage, lastCause, causes bool) RowsProjection {
 	result := RowsProjection{RowsVersion: value.RowsVersion, Rows: append([]rows.Row{}, value.Rows...), RowsSummary: value.RowsSummary}
-	if expose && members && today && api && deadlines && display && refill && expiry && localUsage && lastCause {
+	if expose && members && today && api && deadlines && display && refill && expiry && localUsage && lastCause && causes {
 		return result
 	}
 	for i := range result.Rows {
@@ -221,11 +228,22 @@ func project(value rows.Projection, expose, members, today, api, deadlines, disp
 		if !lastCause {
 			result.Rows[i].Reason.LastCause = ""
 		}
+		if !causes {
+			result.Rows[i].Reason.Class = ""
+			if after := result.Rows[i].StateAfterExpiry; after != nil {
+				state := *after
+				state.Reason.Class = ""
+				result.Rows[i].StateAfterExpiry = &state
+			}
+		}
 		result.Rows[i].Accounts = append([]rows.Account{}, result.Rows[i].Accounts...)
 		for j := range result.Rows[i].Accounts {
 			account := &result.Rows[i].Accounts[j]
 			if !today {
 				account.Today = nil
+			}
+			if last := account.LastFailure; !causes && last != nil {
+				account.LastFailure = &rows.Failure{Code: last.Code, At: last.At}
 			}
 			if !refill {
 				account.WidgetRefill = nil
@@ -282,6 +300,8 @@ type ConsentScope struct {
 	Keychain       *KeychainChoice      `json:"keychain" null:"coalesced"`
 	CleanupPending bool                 `json:"cleanupPending"`
 	Disabled       *ScopeDisabledReason `json:"disabledReason,omitempty" null:"coalesced"`
+	// HistoryKept reports recorded local usage that Remove would keep on this Mac.
+	HistoryKept bool `json:"historyKept,omitempty" null:"coalesced"`
 }
 
 type FirstRunUsage struct {
@@ -316,6 +336,7 @@ type ConsentGrantParams struct {
 	TextVersion      int                       `json:"consentTextVersion"`
 	Allow            []string                  `json:"allow"`
 	Deny             []string                  `json:"deny"`
+	StopHistory      []string                  `json:"stopHistory,omitempty" null:"coalesced"`
 	Forget           []string                  `json:"forget,omitempty" null:"coalesced"`
 	Keychain         map[string]KeychainChoice `json:"keychain,omitempty" null:"coalesced"`
 	// Partial (partialGrantV1) saves every tool that can be admitted; the receipt names the others.
@@ -486,6 +507,7 @@ type HistoryImportStartParams struct {
 type HistoryImportSource struct {
 	Source string                    `json:"source"`
 	Status HistoryImportSourceStatus `json:"status"`
+	Reason string                    `json:"reason,omitempty" null:"forbidden"`
 	Turns  int                       `json:"turns" schema:"minimum=0"`
 }
 

@@ -101,30 +101,6 @@ final class BridgeTests: XCTestCase {
     }
     _ = try state.accept(raw, source: source)
   }
-  /// WP-22 (macrevb-1062-3): the enlarged field's selection goes to the page as a strict `select` message: a public
-  /// model id, or null for a clear. No receipt; nothing before the page is ready; malformed ids never leave.
-  func testFieldSelectionIsAStrictSelectMessage() throws {
-    let state = CockpitBridgeState(context: try context())
-    XCTAssertThrowsError(try state.setSelection("sonnet-5.5"), "not before the page is ready")
-    _ = try ready(state)
-    let chosen = try object(state.setSelection("sonnet-5.5"))
-    XCTAssertEqual(chosen["type"] as? String, "select"); XCTAssertEqual(chosen["model"] as? String, "sonnet-5.5")
-    let cleared = try object(state.setSelection(nil))
-    XCTAssertEqual(cleared["type"] as? String, "select"); XCTAssertTrue(cleared["model"] is NSNull)
-    XCTAssertEqual(Set(cleared.keys), ["version", "pageId", "requestId", "sessionId", "storeEpoch", "generation", "viewRevision", "sequence", "type", "model"])
-    for bad in ["", String(repeating: "x", count: 129), "a\u{1}b", "a\u{7f}b"] {
-      XCTAssertThrowsError(try state.setSelection(bad))
-    }
-  }
-  /// #1062: the field's close goes to the page as a header-only `fieldClosed` message, never before the page is ready.
-  func testFieldClosedIsAHeaderOnlyMessage() throws {
-    let state = CockpitBridgeState(context: try context())
-    XCTAssertThrowsError(try state.fieldClosed())
-    _ = try ready(state)
-    let closed = try object(state.fieldClosed())
-    XCTAssertEqual(closed["type"] as? String, "fieldClosed")
-    XCTAssertEqual(Set(closed.keys), ["version", "pageId", "requestId", "sessionId", "storeEpoch", "generation", "viewRevision", "sequence", "type"])
-  }
   func testClearBarrierUnknownFloorAndStaleQueryCannotBeRetagged() throws {
     let state = CockpitBridgeState(context: try context())
     _ = try ready(state)
@@ -610,9 +586,28 @@ final class BridgeTests: XCTestCase {
     XCTAssertThrowsError(try state.accept(action("all",6),source:source))
   }
 
+  func testOnlyVisibleNativeDeckCanDismissWithoutKeyFocus() throws {
+    let state = CockpitBridgeState(context: try context()), load = try ready(state)
+    func action(_ name: String) throws -> String {
+      var message = try object(reply(load, "action", 2, extra: ["action": name]))
+      message["requestId"] = UUID().uuidString
+      return try encode(message)
+    }
+    let close = try action("close")
+    _ = try state.setVisibility(.init(visible: false, occluded: false, key: false))
+    XCTAssertThrowsError(try state.accept(close, source: source, nativeDeck: true))
+    _ = try state.setVisibility(.init(visible: true, occluded: true, key: false))
+    XCTAssertThrowsError(try state.accept(close, source: source, nativeDeck: true))
+    _ = try state.setVisibility(.init(visible: true, occluded: false, key: false))
+    XCTAssertThrowsError(try state.accept(close, source: source))
+    XCTAssertThrowsError(try state.accept(action("openSettings"), source: source, nativeDeck: true))
+    XCTAssertEqual(try state.accept(close, source: source, nativeDeck: true), .action(.close))
+    XCTAssertThrowsError(try state.accept(close, source: source, nativeDeck: true))
+  }
+
   /// F05: while a clear blocks the page only a dismissal crosses the barrier (it carries no data), also from the view
-  /// revision before the clear; a revision the host never sent, another page, a Glance action on a Deck page, any other
-  /// action and a replay stay refused.
+  /// revision before the clear; a revision the host never sent, another page, any other action and a replay stay
+  /// refused.
   func testF05OnlyADismissalCrossesAClearBarrier() throws {
     let state = CockpitBridgeState(context: try context()), load = try ready(state)
     _ = try state.setVisibility(.init(visible: true, occluded: false, key: true))
@@ -623,7 +618,6 @@ final class BridgeTests: XCTestCase {
       body["requestId"] = UUID().uuidString; change(&body); return try encode(body)
     }
     XCTAssertThrowsError(try state.accept(act("openSettings", 3), source: source))
-    XCTAssertThrowsError(try state.accept(act("glanceDismiss", 3), source: source))
     XCTAssertThrowsError(try state.accept(act("close", 3) { $0["viewRevision"] = "9" }, source: source))
     XCTAssertThrowsError(try state.accept(act("close", 3) { $0["pageId"] = UUID().uuidString }, source: source))
     XCTAssertEqual(try state.accept(act("close", 3), source: source), .action(.close))

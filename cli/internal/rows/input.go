@@ -113,6 +113,12 @@ type ProfileState struct {
 	NextAttemptAt *time.Time
 }
 
+// FreshAt reports whether the latest attempt can support a current claim.
+func (p ProfileState) FreshAt(now time.Time) bool {
+	return p.LatestAttempt == AttemptResultSucceeded && p.WithinFreshness &&
+		p.FreshUntil != nil && now.Before(*p.FreshUntil)
+}
+
 type FailureInput struct {
 	// Compiled status/error value, mapped and validated before export.
 	Code string
@@ -169,6 +175,7 @@ type WindowInput struct {
 	Limit            string
 	Pool             string
 	ResetMode        string
+	MCPRemaining     *int64
 	RemainingPercent *float64
 	ResetsAt         *time.Time
 	// OneTime: a grant that never refills (Kiro bonus credits). ExpiresAt is when it lapses, when known.
@@ -181,10 +188,21 @@ type WindowInput struct {
 	Forecast  *WindowForecast
 }
 
+// KiroExit carries only a normal process exit and the ACP request awaiting a reply.
+type KiroExit struct {
+	ExitCode uint8  `json:"exitCode"`
+	Step     string `json:"step"`
+}
+
+func (e *KiroExit) Valid() bool {
+	return e != nil && (e.Step == "initialize" || e.Step == "getUsage")
+}
+
 // SourceState preserves distinct emitting channels so exhaustive mapping tests
 // can cover status/reason/errorCode/blocked independently. No raw text is copied
 // into an exported message. Source is internal, never a row identity.
 type SourceState struct {
+	KiroExit  *KiroExit
 	ToolID    string
 	Source    string
 	Status    string

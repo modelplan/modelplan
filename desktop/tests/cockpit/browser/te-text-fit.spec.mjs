@@ -14,10 +14,10 @@ const provider = id => {
   return { data: scenario.mut ? scenario.mut(made.data) : made.data, load: made.load };
 };
 
-async function open(page, { data, load = {} }, { locale = 'en', form = 'deck' } = {}) {
-  await page.setViewportSize(form === 'glance' ? { width: 368, height: 424 } : { width: 580, height: 528 });
+async function open(page, { data, load = {} }, { locale = 'en' } = {}) {
+  await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(new Date('2026-11-04T12:00:00Z'));
-  await page.goto('/?skin=te' + (form === 'glance' ? '&form=glance' : '') + '&pageId=' + pageId);
+  await page.goto('/?skin=te&pageId=' + pageId);
   const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
   expect(await receive('load', { appearance: { ...appearance, locale, reduceMotion: true }, shell, ...load })).toBe(true);
@@ -111,6 +111,20 @@ test('a window label gives way before "Time unknown"', async ({ page }) => {
     return time.left >= own.left && time.right <= own.right;
   })).toBe(true);
 });
+
+// #3289: beside an empty 5-hour cell the line runs into it, so that Copilot's one window keeps its name.
+for (const [locale, name, time] of [['en', 'Other limit', 'Time unknown'], ['zh-CN', '其他额度', '时间未知']]) {
+  test(`the name of Copilot's window is whole beside the unknown time (${locale})`, async ({ page }) => {
+    await open(page, provider('provider-copilot-production-quota-only'), { locale });
+    const cell = page.locator('.te-quota-home-row .te-home-quota-cell').nth(1), line = cell.locator('small.te-label-reset');
+    await expect(line).toHaveText(`${name} · ${time}`);
+    expect(await whole(line.locator('.te-label-name'))).toBe(true);
+    const [own, column, usage] = await Promise.all([line, cell, page.locator('.te-quota-home-row .te-home-usage-value')]
+      .map(locator => locator.boundingBox()));
+    expect(own.x + own.width).toBeLessThanOrEqual(column.x + column.width);
+    expect(column.x + column.width).toBeLessThanOrEqual(usage.x);
+  });
+}
 
 test('both ways of connecting fit on the Add card', async ({ page }) => {
   await page.setViewportSize({ width: 536, height: 448 });

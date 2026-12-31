@@ -235,10 +235,14 @@ type CockpitModelCost struct {
 
 // CockpitUsage: sessions and projects ranked by one measure, total tokens (input + output + cache, each once).
 type CockpitUsage struct {
-	Measure   string             `json:"measure"` // total-tokens
-	Today     CockpitUsageWindow `json:"today"`
-	Recent7d  CockpitUsageWindow `json:"recent7d"`
-	Recent30d CockpitUsageWindow `json:"recent30d"`
+	// The ledger accounting revision and verified publication behind the window costs.
+	// Older history replies carry neither. No price reference means no verified prices.
+	AccountingVersion    int                `json:"accountingVersion,omitempty" schema:"minimum=1" null:"forbidden"`
+	PricingPublicationID string             `json:"pricingPublicationId,omitempty" schema:"minLength=1,maxLength=128" null:"forbidden"`
+	Measure              string             `json:"measure"` // total-tokens
+	Today                CockpitUsageWindow `json:"today"`
+	Recent7d             CockpitUsageWindow `json:"recent7d"`
+	Recent30d            CockpitUsageWindow `json:"recent30d"`
 }
 
 // CockpitUsageWindow: one window. Tokens and CostUsd are the window's total, background reviews included; every
@@ -261,9 +265,15 @@ type CockpitUsageWindow struct {
 	SubscriptionProjects *[]CockpitUsageProjectScope `json:"subscriptionProjects,omitempty" schema:"maxItems=128" null:"forbidden"`
 	// UnboundModels lists admitted observations with no subscription attribution before the session cap.
 	UnboundModels []CockpitUsageScopedModel `json:"unboundModels,omitempty" schema:"maxItems=128" null:"forbidden"`
+	// Counts omitted by the independent scope and model caps, before any display filtering.
+	OtherSubscriptionProjects int `json:"otherSubscriptionProjects,omitempty" schema:"minimum=0" null:"forbidden"`
+	OtherUnboundModels        int `json:"otherUnboundModels,omitempty" schema:"minimum=0" null:"forbidden"`
 }
 
 type CockpitUsageBinding struct {
+	// Oldest first. Today has 24 local hours, 7d has seven days and 30d has five groups of up to seven days.
+	// Omitted when the time evidence cannot account for the full binding. Uses output for incomplete totals.
+	Slots           []int64              `json:"slots,omitempty" schema:"maxItems=24" null:"forbidden"`
 	Source          string               `json:"source"`
 	SubscriptionRef *string              `json:"subscriptionRef" null:"coalesced" schema:"pattern=^[a-f0-9]{16}$,maxLength=16"`
 	State           CockpitBindingState  `json:"state"`
@@ -282,7 +292,8 @@ type CockpitUsageProjectScope struct {
 	Projects        []CockpitUsageScopedProject `json:"projects" schema:"maxItems=200"`
 	OtherProjects   int                         `json:"otherProjects" schema:"minimum=0"`
 	// Models is omitted by older engines. It uses the subscription's sessions before the shared cap.
-	Models *[]CockpitUsageScopedModel `json:"models,omitempty" schema:"maxItems=128" null:"forbidden"`
+	Models      *[]CockpitUsageScopedModel `json:"models,omitempty" schema:"maxItems=128" null:"forbidden"`
+	OtherModels int                        `json:"otherModels,omitempty" schema:"minimum=0" null:"forbidden"`
 }
 
 type CockpitUsageScopedModel struct {

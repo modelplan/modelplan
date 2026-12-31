@@ -62,6 +62,8 @@ Consent: this route has its own scope, `codex.account_usage.saved_login`, an ext
 
 After a successful usage read, a second `GET https://chatgpt.com/backend-api/wham/rate-limit-reset-credits` on the same sign-in (plus `OpenAI-Beta: codex-1` and `originator: Codex Desktop`, as CodexBar `fetchRateLimitResetCredits`) reads the reset cards (`available_count`, each credit's id, status and expiry); its failure leaves the cards unknown and never fails the reading. No reference reads the Codex model list over the saved sign-in, so on this route `codex app-server` is started for `model/list` alone (initialize, initialized, model/list; no rate-limit or account read) at most once every 6 hours; the last list read within 7 days is kept in between, while that fails, and across failed usage reads.
 
+Both routes show one monthly credit window from a positive `individualLimit` with reported usage or remaining percentage. The saved-login reader checks the response root, `rate_limit`, then `spend_control`. The app-server reader checks `rateLimits` before the individual buckets. The cap is separate from the wallet and reset cards. See [CodexBar@a26ca57b](https://github.com/steipete/CodexBar/blob/a26ca57b518667a659d69524c473af2735069612/Sources/CodexBarCore/UsageFetcher.swift) and #3221.
+
 The token is never refreshed (no refresh-token exchange, no write to `auth.json`), logged, cached, stored, or put into an error; failures carry fixed codes. The snapshot records `route` (`oauth` or `app-server`), `modelsAt` and `modelsTriedAt`. This route reads plan, windows (including additional metered limits such as GPT Reserve), the usage-credit balance and the reset cards.
 
 ### Authentication source and refresh
@@ -96,6 +98,14 @@ The JSON-RPC error text is classified in memory into a fixed code and then dropp
 Which Codex reading is shown (G3-20 option B, G3-158): a live account reading (successful, under an hour old, at least one window still in its cycle) is the only Codex account. When it is not live, the session logs stand in only when they are at least as new as the account reading (or the account read is turned off, or none of its windows is still in its cycle). An account reading that is retained after a failed refresh, or past the hour, stays over older logs, marked stale, with the failure named; a window whose reported reset has passed shows no value (`reset_passed`).
 
 The first terminal RPC/auth/protocol/transport failure stops the listed sequence. No request to renew a token, start inference or consume credits is allowed. Inner runtime retries, HTTP auth codes, redirect behavior and subsequent network calls remain outside this recorder’s proof.
+
+## Reference watch for #3120
+
+[CodexBar at 9ab19e72c](https://github.com/steipete/CodexBar/blob/9ab19e72c/docs/codex.md) documents the provisional changes to local history. The Pi cache revision and Claude transcript retries concern other readers.
+
+- [Root settings](https://github.com/steipete/CodexBar/commit/932a47eb7) already use structured TOML decoding in `cli/internal/quota/codex_oauth.go`. A profile cannot override the root provider or base URL. `TestD232CodexCustomProviderIsItsOwnCause` covers the profile-only case.
+- [Compressed sessions](https://github.com/steipete/CodexBar/commit/0c772bb6a) already enter the history importer in `cli/internal/speed/import.go`. `TestImportReadsCodexZstdRollouts` covers both session folders. `TestImportCountsPlainZstdAndArchivedCopiesOnce` checks duplicate copies.
+- [Linked sessions](https://github.com/steipete/CodexBar/commit/0dce186dd) can point outside the admitted history root. The importer skips links. [Issue #3554](https://github.com/modelplan/modelplan/issues/3554) tracks the separate consent decision.
 
 ## Tests
 

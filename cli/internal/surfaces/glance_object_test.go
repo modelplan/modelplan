@@ -82,7 +82,7 @@ func TestGlanceTableOneSubscription(t *testing.T) {
 		t.Errorf("times: %+v / %+v / %+v", weekly.Detail, short.Detail, monthly.Detail)
 	}
 	// The run-out is written as the sentence writes it, its basis apart.
-	if weekly.Pace != text("约 五 15:30 用完", "runs out ~Fri 15:30") || weekly.PaceBasis != paceBasis || weekly.Mark != wire.SurfaceMarkWarning {
+	if weekly.Pace != text("约 周五 15:30 用完", "runs out ~Fri 15:30") || weekly.PaceBasis != paceBasis || weekly.Mark != wire.SurfaceMarkWarning {
 		t.Errorf("run-out: %+v %+v %q", weekly.Pace, weekly.PaceBasis, weekly.Mark)
 	}
 	// 80 % used with 20 % of five hours gone, and with 70 % of the month gone: the words are the quota table's.
@@ -121,6 +121,30 @@ func TestGlanceTableOneSubscription(t *testing.T) {
 		if got.Pace != (rows.Text{}) {
 			t.Errorf("%s: a pace %+v", c.id, got.Pace)
 		}
+	}
+}
+
+func TestGlanceSingleKeepsOldWeekApartFromFreshFiveHours(t *testing.T) {
+	s := lasting("codex")
+	s.windows[0] = judged(five(40, 3*hour))
+	s.windows[1].ObservedAt = in(-10 * time.Minute)
+	glance := at(project(s), now).Glance
+	if glance.Single == nil || len(glance.Single.Windows) != 2 || glance.Lanes == nil || len(*glance.Lanes) != 2 {
+		t.Fatalf("expected both windows and lanes: %+v", glance)
+	}
+	weekly, short := glance.Single.Windows[0], glance.Single.Windows[1]
+	if weekly.Name.EN != "Week" || weekly.Value != same("71") || weekly.Pace != text("10 分钟前", "10m ago") {
+		t.Errorf("old week: %+v", weekly)
+	}
+	if short.Name.EN != "5h" || short.Pace != text("用得比时间快", "over pace") {
+		t.Errorf("fresh five hours: %+v", short)
+	}
+	lanes := *glance.Lanes
+	if got := drawn(&lanes[0].Lane); got != "- | 96" {
+		t.Errorf("old week lane: %q", got)
+	}
+	if got := drawn(&lanes[1].Lane); got != "+ | 3" {
+		t.Errorf("fresh five-hour lane: %q", got)
 	}
 }
 
@@ -205,17 +229,46 @@ func TestGlanceTableLanesRest(t *testing.T) {
 		!lanes[2].Lane.Bands[0].Until.Equal(now.Add(70*hour)) {
 		t.Errorf("the earliest first: %v", laneNames(t, changing))
 	}
-	// None of the rest is judged, or nothing is current: the lines of the code beside the table's (its code_differs).
+	// The line for an unjudged rest is in code_differs.
 	none := six(func(i int, s *sub) { s.windows = []rows.WindowInput{week(71, 4*day)} })
 	stale := six(func(i int, s *sub) { s.age = 45 * time.Minute })
 	if got, want := restLine(none), text("其余 3 个没有已知的提前用完", "No early run-out known for the other 3"); got != want {
 		t.Errorf("none judged: %+v, want %+v", got, want)
 	}
-	if got, want := restLine(stale), text("6 个都没有当前读数", "None of the 6 has a current reading"); got != want || stale.Lanes == nil {
+	if got, want := restLine(stale), facts(6, 0)[3]; got != want || stale.Lanes == nil {
 		t.Errorf("nothing current: %+v, want %+v", got, want)
 	}
 	if len(*stale.Lanes) != 0 {
 		t.Errorf("an old reading has no lane among three: %v", laneNames(t, stale))
+	}
+}
+
+func TestGlanceNoLanesRestWhileWaitingForConsent(t *testing.T) {
+	var waiting []sub
+	for _, tool := range sixTools {
+		waiting = append(waiting, sub{tool: tool, consent: rows.ConsentUnset})
+	}
+	g := at(project(waiting...), now).Glance
+	if len(g.Rows) != 6 || len(laneNames(t, g)) != 0 || g.LanesRest != nil {
+		t.Errorf("waiting for consent: %d rows, lanes %v, rest %+v", len(g.Rows), laneNames(t, g), g.LanesRest)
+	}
+}
+
+func TestGlanceLanesRestCountsBalancesWithoutLanes(t *testing.T) {
+	old := []sub{}
+	for _, tool := range sixTools[:4] {
+		s := lasting(tool)
+		s.age = 45 * time.Minute
+		old = append(old, s)
+	}
+	mixed := at(project(append(old, wallet)...), now).Glance
+	want := tableFacts(t, "lanes-rest", "", "{n}", "5")[3]
+	if mixed.Title.EN != "Quota · All 5" || len(laneNames(t, mixed)) != 0 || restLine(mixed) != want {
+		t.Errorf("four old readings and a balance: title %q, lanes %v, rest %+v, want %+v", mixed.Title.EN, laneNames(t, mixed), mixed.LanesRest, want)
+	}
+	balances := at(project(wallet, wallet, wallet, wallet, wallet), now).Glance
+	if balances.Title.EN != "Quota · All 5" || len(laneNames(t, balances)) != 0 || restLine(balances) != want {
+		t.Errorf("balances only: title %q, lanes %v, rest %+v, want %+v", balances.Title.EN, laneNames(t, balances), balances.LanesRest, want)
 	}
 }
 
@@ -263,6 +316,55 @@ func TestGlanceTableStrip(t *testing.T) {
 	}
 }
 
+func tightAnnouncement() rows.ResetEvent {
+	e := announcedReset("codex", 20*hour)
+	e.Provider = "openai"
+	e.Schedule.Precision = "window"
+	e.Schedule.From = now.Add(12 * hour)
+	e.Arrivals = []rows.ResetArrival{{SubscriptionRef: "0000000000000001", State: "not_arrived"}}
+	return e
+}
+
+func TestGlanceTightAnnouncementUsesOnlyItsOwnReturn(t *testing.T) {
+	codex := sub{tool: "codex", windows: []rows.WindowInput{runsOut(week(47, 6*day), 17*hour)}}
+	claude := sub{tool: "claude", windows: []rows.WindowInput{week(0, 2*hour)}}
+	glance := at(project(codex, claude), now, told(tightAnnouncement())).Glance
+	want := tableFacts(t, "tight-announced-reset", "", "{名称}", "Codex", "{name}", "Codex")[0]
+	if got := line(glance); got != want {
+		t.Fatalf("Codex conclusion with Claude returning in two hours: got %+v, want %+v", got, want)
+	}
+}
+
+func TestGlanceTightAnnouncedReset(t *testing.T) {
+	want := tableFacts(t, "tight-announced-reset", "", "{名称}", "Codex", "{name}", "Codex")[0]
+	for _, hours := range []int{20, 17, 9, 0} {
+		w := week(47, 6*day)
+		if hours == 0 {
+			w.Forecast = &rows.WindowForecast{Pace: "tight", Basis: "none"}
+		} else {
+			w = runsOut(w, time.Duration(hours)*hour)
+		}
+		p := project(sub{tool: "codex", windows: []rows.WindowInput{w}})
+		if got := line(at(p, now, told(tightAnnouncement())).Glance); got != want {
+			t.Errorf("%d hours: got %+v, want %+v", hours, got, want)
+		}
+	}
+	p := project(sub{tool: "codex", windows: []rows.WindowInput{runsOut(week(47, 6*day), 17*hour)}})
+	e := tightAnnouncement()
+	e.Schedule.From = now.Add(-22 * hour)
+	if got := line(at(p, now, told(e)).Glance); got != want {
+		t.Errorf("elapsed midpoint: %+v", got)
+	}
+	spent := project(sub{tool: "codex", windows: []rows.WindowInput{week(0, 6*day)}})
+	if got := line(at(spent, now, told(e)).Glance); !strings.Contains(got.EN, "back Mon 10:30, announced reset by Wed 06:30") {
+		t.Errorf("used up: %+v", got)
+	}
+	e.Arrivals[0].State = "arrived"
+	if got := line(at(p, now, told(e)).Glance); got != line(at(p, now).Glance) {
+		t.Errorf("already arrived: %+v", got)
+	}
+}
+
 func TestGlanceTableAnnouncedReset(t *testing.T) {
 	want := tableFacts(t, "announced-reset", "")[0]
 	want = text("Codex "+want.ZH, "Codex "+want.EN)
@@ -293,7 +395,7 @@ func TestGlanceTableAnnouncedReset(t *testing.T) {
 	// A date has no time of day.
 	dated := event
 	dated.Schedule = &rows.ResetSchedule{Precision: "date", From: now.Add(3 * day), Through: now.Add(3 * day)}
-	if got := at(p, now, told(dated)).Glance.Sentence; got != text("Codex 官宣 五 重置", "Codex announced reset Fri") {
+	if got := at(p, now, told(dated)).Glance.Sentence; got != text("Codex 官方公告 周五 重置", "Codex announced reset Fri") {
 		t.Errorf("date: %+v", got)
 	}
 	// An old reading keeps its mark and announces nothing.
@@ -311,6 +413,112 @@ func TestGlanceTableAnnouncedReset(t *testing.T) {
 		if strings.Contains(got.Sentence.EN, "announced") || len(places(got, "codex")) != 0 {
 			t.Errorf("%s: %+v %v", name, got.Sentence, places(got, "codex"))
 		}
+	}
+}
+
+func freshResetSurfaces(when time.Time, events ...rows.ResetEvent) wire.Surfaces {
+	w := judged(week(71, 4*day))
+	w.ResetsAt = ptr(when.Add(4 * day))
+	return at(projectAt(when, sub{tool: "codex", windows: []rows.WindowInput{w}}), when, told(events...))
+}
+
+func TestDateResetSurfaces(t *testing.T) {
+	zone, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := func(date, h, min int) time.Time {
+		return time.Date(2026, time.December, date, h, min, 0, 0, zone)
+	}
+	from, through := local(29, 16, 0), local(30, 16, 0)
+	morning := local(29, 9, 50)
+	event := announcedReset("codex", 0)
+	event.PublishedAt = morning.Add(-hour)
+	event.ExpiresAt = through.Add(2 * day)
+	event.Schedule = &rows.ResetSchedule{Precision: "date", From: from, Through: through}
+	prior := rows.ResetEvent{ID: "prior", RowID: "codex", Status: "confirmed", Kind: "direct_reset",
+		ConfirmedAt: ptr(local(29, 8, 0)), ExpiresAt: local(30, 8, 0)}
+	confirmed := prior
+	confirmed.ID, confirmed.Confirms = "done", event.ID
+	confirmed.ConfirmedAt, confirmed.ExpiresAt = ptr(local(30, 1, 0)), local(31, 1, 0)
+	for _, tc := range []struct {
+		name   string
+		when   time.Time
+		events []rows.ResetEvent
+		mark   time.Time
+		card   string
+	}{
+		{"before the window", morning, []rows.ResetEvent{prior, event}, local(30, 0, 0), "announced reset Wed (unconfirmed)"},
+		{"announcement alone", morning, []rows.ResetEvent{event}, local(30, 0, 0), "announced reset Wed (unconfirmed)"},
+		{"after midnight", local(30, 0, 1), []rows.ResetEvent{prior, event}, local(30, 0, 0), "announced reset Wed (unconfirmed)"},
+		{"last minute", local(30, 15, 59), []rows.ResetEvent{event}, local(30, 0, 0), "announced reset Wed (unconfirmed)"},
+		{"window ended", through, []rows.ResetEvent{event}, time.Time{}, ""},
+		{"confirmed", local(30, 2, 0), []rows.ResetEvent{event, confirmed}, time.Time{}, "extra reset 01:00 (confirmed)"},
+		{"confirmation alone", morning, []rows.ResetEvent{prior}, time.Time{}, "extra reset 08:00 (confirmed)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := freshResetSurfaces(tc.when, tc.events...)
+			if tc.when.Equal(through.Add(-time.Minute)) && (got.NextChangeAt == nil || !got.NextChangeAt.Equal(through)) {
+				t.Errorf("next change: %v, want window end %v", got.NextChangeAt, through)
+			}
+			if card := got.Widget.Rows[0].Card.ResetEvent.EN; card != tc.card {
+				t.Errorf("hover card: %q, want %q", card, tc.card)
+			}
+			sentence := got.Glance.Sentence.EN
+			marks := (*got.Glance.Lanes)[0].Lane.Announced
+			if tc.mark.IsZero() {
+				if strings.Contains(sentence, "announced") || len(marks) != 0 {
+					t.Errorf("unexpected announcement: %q, strip %v", sentence, marks)
+				}
+			} else if sentence != "Codex announced reset Wed" || len(marks) != 1 || !marks[0].Equal(tc.mark) {
+				t.Errorf("Glance: %q, strip: %v, want Wed and %v", sentence, marks, tc.mark)
+			}
+		})
+	}
+}
+
+func TestHoverPrefersPendingReset(t *testing.T) {
+	prior := rows.ResetEvent{ID: "prior", RowID: "codex", Status: "confirmed", Kind: "direct_reset",
+		ConfirmedAt: in(-hour), ExpiresAt: now.Add(day)}
+	next := announcedReset("codex", friday2042)
+	got := freshResetSurfaces(now, prior, next)
+	if card := got.Widget.Rows[0].Card.ResetEvent.EN; card != "announced reset Fri 20:42 (unconfirmed)" {
+		t.Errorf("hover card: %q", card)
+	}
+}
+
+func TestLocalDateResetSurfaces(t *testing.T) {
+	// The fixture clock is Tuesday 10:30 in Shanghai.
+	midnight := now.Add(-10*hour - 30*time.Minute)
+	for _, tc := range []struct {
+		name                      string
+		from, through, when, mark time.Time
+		weekday                   string
+	}{
+		{"one local day", midnight, midnight.Add(day), now, midnight, "Tue"},
+		{"local day ended", midnight, midnight.Add(day), midnight.Add(day), time.Time{}, ""},
+		{"legacy marker", midnight, midnight, now, midnight, "Tue"},
+		{"legacy day ended", midnight, midnight, midnight.Add(day), time.Time{}, ""},
+		{"midpoint yesterday", midnight, midnight.Add(30 * hour), midnight.Add(25 * hour), midnight.Add(day), "Wed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			event := announcedReset("codex", 2*day)
+			event.Schedule = &rows.ResetSchedule{Precision: "date", From: tc.from, Through: tc.through}
+			got := freshResetSurfaces(tc.when, event)
+			card := got.Widget.Rows[0].Card.ResetEvent.EN
+			sentence := got.Glance.Sentence.EN
+			marks := (*got.Glance.Lanes)[0].Lane.Announced
+			if tc.weekday == "" {
+				if card != "" || strings.Contains(sentence, "announced") || len(marks) != 0 {
+					t.Errorf("expired: %q, %q, %v", card, sentence, marks)
+				}
+				return
+			}
+			if card != "announced reset "+tc.weekday+" (unconfirmed)" || sentence != "Codex announced reset "+tc.weekday ||
+				len(marks) != 1 || !marks[0].Equal(tc.mark) {
+				t.Errorf("want %s: %q, %q, %v", tc.weekday, card, sentence, marks)
+			}
+		})
 	}
 }
 

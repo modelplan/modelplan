@@ -21,6 +21,8 @@ type captureRoot struct {
 
 func captureRoots() []captureRoot {
 	roots := []reflect.Type{
+		reflect.TypeFor[wire.DisplayMessage](), reflect.TypeFor[wire.DisplayMessageArgs](),
+		reflect.TypeFor[rows.DisplayEventCandidate](),
 		reflect.TypeFor[wire.Request](), reflect.TypeFor[wire.ErrorContext](), reflect.TypeFor[wire.RPCError](), reflect.TypeFor[wire.Failure](),
 		reflect.TypeFor[wire.InitializeParams](), reflect.TypeFor[wire.SystemSignal](), reflect.TypeFor[wire.ReadExclusions](), reflect.TypeFor[wire.InitializeResult](), reflect.TypeFor[wire.Empty](), reflect.TypeFor[wire.CancelParams](),
 		reflect.TypeFor[wire.RowsSnapshot](), reflect.TypeFor[wire.ConsentScope](), reflect.TypeFor[wire.ConsentFacts](), reflect.TypeFor[wire.ReaderRouteFact](), reflect.TypeFor[wire.FirstRunUsage](), reflect.TypeFor[wire.ConsentGrantParams](), reflect.TypeFor[wire.ConsentReceipt](), reflect.TypeFor[wire.ConsentRefusal](),
@@ -28,10 +30,11 @@ func captureRoots() []captureRoot {
 		reflect.TypeFor[wire.HistoryQueryParams](), reflect.TypeFor[wire.HistoryItem](), reflect.TypeFor[wire.HistoryPage](), reflect.TypeFor[wire.Diagnostics](), reflect.TypeFor[wire.RefreshDecision](), reflect.TypeFor[wire.ScopeDiag](), reflect.TypeFor[wire.Health](),
 		reflect.TypeFor[wire.CockpitUsageBinding](), reflect.TypeFor[wire.CockpitUsageProjectScope](), reflect.TypeFor[wire.CockpitUsageScopedProject](), reflect.TypeFor[wire.CockpitUsageScopedModel](),
 		reflect.TypeFor[rows.Text](), reflect.TypeFor[rows.Name](), reflect.TypeFor[rows.Reason](), reflect.TypeFor[rows.NextStep](), reflect.TypeFor[rows.Hint](), reflect.TypeFor[rows.Row](), reflect.TypeFor[rows.ExpiryState](), reflect.TypeFor[rows.AccountToday](),
-		reflect.TypeFor[rows.AccountActivity](), reflect.TypeFor[rows.ResetEvent](), reflect.TypeFor[rows.ResetLink](), reflect.TypeFor[rows.ResetSource](), reflect.TypeFor[rows.ResetSchedule](), reflect.TypeFor[rows.ModelScope](), reflect.TypeFor[rows.ResetCards](), reflect.TypeFor[rows.ResetCardItem](), reflect.TypeFor[rows.ResetCardSource](), reflect.TypeFor[rows.Account](), reflect.TypeFor[rows.Plan](), reflect.TypeFor[rows.Credits](), reflect.TypeFor[rows.Failure](), reflect.TypeFor[rows.Window](), reflect.TypeFor[rows.QuotaDisplay](), reflect.TypeFor[rows.WidgetRefill](), reflect.TypeFor[rows.QuotaAvailabilityNotice](), reflect.TypeFor[rows.QuotaCell](), reflect.TypeFor[rows.QuotaWindowDisplay](), reflect.TypeFor[rows.QuotaHeadline](), reflect.TypeFor[rows.RowsSummary](), reflect.TypeFor[wire.RowsProjection](),
+		reflect.TypeFor[rows.AccountActivity](), reflect.TypeFor[rows.ResetEvent](), reflect.TypeFor[rows.ResetArrival](), reflect.TypeFor[rows.ResetLink](), reflect.TypeFor[rows.ResetSource](), reflect.TypeFor[rows.ResetSchedule](), reflect.TypeFor[rows.ModelScope](), reflect.TypeFor[rows.ResetCards](), reflect.TypeFor[rows.ResetCardItem](), reflect.TypeFor[rows.ResetCardSource](), reflect.TypeFor[rows.Account](), reflect.TypeFor[rows.Plan](), reflect.TypeFor[rows.Credits](), reflect.TypeFor[rows.Failure](), reflect.TypeFor[rows.Window](), reflect.TypeFor[rows.QuotaDisplay](), reflect.TypeFor[rows.WidgetRefill](), reflect.TypeFor[rows.QuotaAvailabilityNotice](), reflect.TypeFor[rows.QuotaCell](), reflect.TypeFor[rows.QuotaWindowDisplay](), reflect.TypeFor[rows.QuotaHeadline](), reflect.TypeFor[rows.QuotaBalance](), reflect.TypeFor[rows.RowsSummary](), reflect.TypeFor[wire.RowsProjection](),
 		reflect.TypeFor[wire.DesktopNotice](), reflect.TypeFor[wire.DesktopNoticeSettings](),
 		reflect.TypeFor[wire.UnreadAcknowledgeParams](), reflect.TypeFor[wire.UnreadState](), reflect.TypeFor[wire.UnreadRecord](),
-		reflect.TypeFor[wire.SurfacesQueryParams](), reflect.TypeFor[wire.SurfaceAlias](), reflect.TypeFor[wire.Surfaces](), reflect.TypeFor[wire.Surface](), reflect.TypeFor[wire.SurfaceRow](), reflect.TypeFor[wire.SurfaceCell](), reflect.TypeFor[wire.SurfaceColumns](), reflect.TypeFor[wire.SurfaceBar](), reflect.TypeFor[wire.SurfaceDay](), reflect.TypeFor[wire.SurfaceLane](), reflect.TypeFor[wire.SurfaceBand](), reflect.TypeFor[wire.SurfaceSingle](), reflect.TypeFor[wire.SurfaceWindow](), reflect.TypeFor[wire.SurfaceReserve](), reflect.TypeFor[wire.SurfaceStripLane](), reflect.TypeFor[wire.SurfaceSubject](), reflect.TypeFor[wire.SurfacePeak](),
+		reflect.TypeFor[wire.SurfaceGlanceExpiry](),
+		reflect.TypeFor[wire.SurfacesQueryParams](), reflect.TypeFor[wire.SurfaceAlias](), reflect.TypeFor[wire.Surfaces](), reflect.TypeFor[wire.Surface](), reflect.TypeFor[wire.SurfaceRow](), reflect.TypeFor[wire.SurfaceCard](), reflect.TypeFor[wire.SurfaceSpeech](), reflect.TypeFor[wire.SurfaceCell](), reflect.TypeFor[wire.SurfaceColumns](), reflect.TypeFor[wire.SurfaceBar](), reflect.TypeFor[wire.SurfaceDay](), reflect.TypeFor[wire.SurfaceLane](), reflect.TypeFor[wire.SurfaceBand](), reflect.TypeFor[wire.SurfaceSingle](), reflect.TypeFor[wire.SurfaceWindow](), reflect.TypeFor[wire.SurfaceReserve](), reflect.TypeFor[wire.SurfaceStripLane](), reflect.TypeFor[wire.SurfaceSubject](), reflect.TypeFor[wire.SurfacePeak](),
 	}
 	out := []captureRoot{}
 	for _, t := range roots {
@@ -50,6 +53,25 @@ func captureRoots() []captureRoot {
 }
 func (m *model) seed(t reflect.Type, name string) (reflect.Value, error) {
 	now := time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)
+	if t == reflect.TypeFor[rows.DisplayEventCandidate]() {
+		// Same window, timeline and clock as the Q2 "runs_out over runs_out" contract.
+		at := time.Date(2026, 12, 15, 8, 0, 0, 0, time.UTC)
+		forecast, reset, stale := at.Add(time.Hour), at.Add(72*time.Hour), at.Add(9*time.Minute)
+		left := 70.0
+		account := rows.Account{ValueState: rows.ValueStateCurrent,
+			Windows: []rows.Window{{ID: "w", PoolKey: "main", RemainingPercent: &left, ResetsAt: &reset}},
+			QuotaDisplay: []rows.QuotaDisplay{
+				{State: rows.QuotaStateRunsOut, Windows: []rows.QuotaWindowDisplay{{ID: "w", State: rows.QuotaStateRunsOut, RunsOutAt: &forecast}}},
+				{From: &stale, State: rows.QuotaStateStale},
+			}}
+		projected := rows.WithDisplayEvents([]rows.Row{{Accounts: []rows.Account{account}}}, nil, at)
+		return reflect.ValueOf((*projected[0].Accounts[0].QuotaDisplay[0].Events)[0]), nil
+	}
+	if t == reflect.TypeFor[wire.DisplayMessage]() {
+		return reflect.ValueOf(wire.DisplayMessage{Key: rows.SummaryAction, Args: wire.DisplayMessageArgs{
+			Tools: &rows.Text{EN: "Tool A, Tool B", ZH: "工具 A、工具 B"}, Action: &rows.Text{EN: "Sign in", ZH: "登录"},
+		}}), nil
+	}
 	if t == reflect.TypeFor[wire.CockpitUsageBinding]() {
 		return reflect.ValueOf(wire.CockpitUsageBinding{Source: "zcode", State: "unbound", Reason: "signed_out_at_read", Sessions: 1, Tokens: wire.CockpitUsageTokens{Total: 300, Output: 300, Complete: true}}), nil
 	}
@@ -80,7 +102,8 @@ func (m *model) seed(t reflect.Type, name string) (reflect.Value, error) {
 	if t == reflect.TypeFor[rows.QuotaDisplay]() {
 		return reflect.ValueOf(rows.QuotaDisplay{From: &now, State: rows.QuotaStateRunsOut, Available: true, ReadingUsable: true, Order: "00812500000000040.00", LimitingWindowID: "weekly", TightestWindowID: "weekly",
 			Cells: []rows.QuotaCell{{}, {WindowID: "weekly", Scoped: true}}, Windows: []rows.QuotaWindowDisplay{{ID: "weekly", State: rows.QuotaStateRunsOut, RunsOutAt: &now}},
-			Headline: &rows.QuotaHeadline{WindowID: "weekly", State: rows.QuotaStateRunsOut, Text: rows.Text{EN: "! Opus out ~2 h early", ZH: "! Opus预计早用完约 2 小时"}}}), nil
+			Headline: &rows.QuotaHeadline{WindowID: "weekly", State: rows.QuotaStateRunsOut, Text: rows.Text{EN: "! Opus out ~2 h early", ZH: "! Opus预计早用完约 2 小时"}},
+			Balance:  &rows.QuotaBalance{Label: rows.Text{EN: "Wallet balance", ZH: "钱包余额"}, Amount: rows.Text{EN: "¥12.50", ZH: "¥12.50"}, Read: rows.Text{EN: "last read 12:00", ZH: "上次成功 12:00"}}}), nil
 	}
 	if value, ok := surfaceSeed(t, now); ok {
 		return value, nil
@@ -119,6 +142,9 @@ func (m *model) seed(t reflect.Type, name string) (reflect.Value, error) {
 	if t == reflect.TypeFor[rows.ResetCards]() {
 		count := 1
 		return reflect.ValueOf(rows.ResetCards{State: rows.ResetCardComplete, Count: &count, Items: []rows.ResetCardItem{{ID: strings.Repeat("a", 64), ExpiresAt: &now}}, EarliestExpiresAt: &now, Sources: []rows.ResetCardSource{{Source: rows.ResetCardCodexAccount, ObservedAt: now}}}), nil
+	}
+	if t == reflect.TypeFor[rows.ResetArrival]() {
+		return reflect.ValueOf(rows.ResetArrival{SubscriptionRef: "0123456789abcdef", State: resetevents.Arrived, ArrivedAt: &now}), nil
 	}
 	if t == reflect.TypeFor[rows.ResetSource]() {
 		return reflect.ValueOf(rows.ResetSource{Kind: "publication", PublicationID: "0123456789abcdef01234567", Links: []rows.ResetLink{{Type: "aihot", URL: "https://aihot.news/codex-reset"}}}), nil

@@ -55,7 +55,7 @@ final class ResourceCardTests: XCTestCase {
         XCTAssertEqual(pressure.rows.map(\.tinted), [false, true, false])
         XCTAssertEqual(pressure.rows[1].ink, .full)
         XCTAssertEqual(pressure.rows[1].valueInk, .tone(.warning))
-        XCTAssertEqual(pressure.footer, "内存压力 偏高 · 交换 2.1 GB")
+        XCTAssertEqual(pressure.footer, "内存压力 偏高 · 交换空间 2.1 GB")
         // A full disk that is not the readout row: tinted, its label at secondary ink, its number still amber.
         let disk = card(sample(diskFree: 30), key: .memory)
         XCTAssertEqual(disk.rows[2].tinted, true)

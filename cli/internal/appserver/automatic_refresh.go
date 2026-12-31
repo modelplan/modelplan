@@ -10,6 +10,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/logindex"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // StartAutomatic begins on the first initialized client session. The native
@@ -45,6 +46,14 @@ func (s *RefreshScheduler) automaticPass(first bool, previous *Stamp) time.Time 
 	s.mu.Unlock()
 	admission, ticket := s.capture()
 	stamp := stampOfFence(admission.Fence())
+	state, mode := admission.State(), admission.Mode()
+	paths := s.paths(admission, ticket)
+	scopes := refreshScopes(state, mode, func(tool string) string {
+		if tool == toolid.OpenCodeGo && !s.maySelectOpenCodeGo(paths, stamp, now) {
+			return ""
+		}
+		return quota.SelectedRefreshScope(paths, tool)
+	})
 	if stamp != *previous {
 		s.mu.Lock()
 		if !s.resetPacing(stamp) {
@@ -59,10 +68,8 @@ func (s *RefreshScheduler) automaticPass(first bool, previous *Stamp) time.Time 
 		}
 		s.mu.Unlock()
 		*previous = stamp
-		s.forgetFailures(s.paths(admission, ticket).Cache, liveRefreshScopes(admission.State(), admission.Mode()), stamp)
+		s.forgetFailures(paths.Cache, scopes, stamp)
 	}
-	state, mode := admission.State(), admission.Mode()
-	scopes := liveRefreshScopes(state, mode)
 	runtimeGranted := false
 	for i, scope := range scopes {
 		if scope == consent.ScopeCodexRuntimeUsage {
@@ -75,7 +82,7 @@ func (s *RefreshScheduler) automaticPass(first bool, previous *Stamp) time.Time 
 		}
 	}
 	if !s.config.Offline && !s.config.ReadOnly && state.AllowsScope(consent.ScopeCodexLocalHistory, mode) &&
-		(!runtimeGranted || !quota.CodexRuntimeAvailable(s.paths(admission, ticket).Cache, admission, now)) {
+		(!runtimeGranted || !quota.CodexRuntimeAvailable(paths.Cache, admission, now)) {
 		scopes = append(scopes, consent.ScopeCodexLocalHistory)
 	}
 	scopes = append(scopes, historyRefreshScopes(admission)...)
@@ -139,7 +146,7 @@ func (s *RefreshScheduler) automaticPass(first bool, previous *Stamp) time.Time 
 				if woke {
 					reason = refreshWake
 				}
-			} else if *results[i].DisabledReason == wire.RefreshCooldown {
+			} else if *results[i].DisabledReason == wire.RefreshCooldown || *results[i].DisabledReason == wire.RefreshBudgetUnknown {
 				outcome, reason = refreshDeferred, refreshBudget
 			} else if *results[i].DisabledReason == wire.RefreshWithheld {
 				reason = refreshWithheld
@@ -148,6 +155,32 @@ func (s *RefreshScheduler) automaticPass(first bool, previous *Stamp) time.Time 
 		s.decisions.add(now, scope, outcome, reason)
 	}
 	return next
+}
+
+// Both OpenCode Go grants address the same account. Choosing between them can
+// open its store, so check the projected member before asking the adapter.
+func (s *RefreshScheduler) maySelectOpenCodeGo(paths quota.Paths, stamp Stamp, now time.Time) bool {
+	excluded, _ := s.exclusions()
+	if len(excluded) == 0 {
+		return true
+	}
+	if s.config.Backend == nil {
+		return false
+	}
+	view, err := s.config.Backend.Get(s.ctx)
+	if err != nil || view.Stamp != stamp {
+		return false
+	}
+	// The list can change while the backend builds the view.
+	excluded, _ = s.exclusions()
+	const key = consent.ScopeOpenCodeGoAccountUsageAPIKey
+	if readable(paths, view, key, excluded) {
+		return true
+	}
+	// Neither route was selected. Record the hold for both granted scopes.
+	s.decisions.add(now, key, refreshNotAttempted, refreshWithheld)
+	s.decisions.add(now, consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, refreshNotAttempted, refreshWithheld)
+	return false
 }
 
 // historyPass schedules the allowed history reads alone (ReadGrantedHistory).

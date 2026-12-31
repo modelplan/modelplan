@@ -19,15 +19,14 @@ func doctorReaders(stdout, stderr io.Writer, c common, refresh bool) int {
 		fmt.Fprintln(stderr, "doctor readers: cache_unavailable")
 		return exitErr
 	}
-	p := quotaPaths(st)
 	if refresh {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
 		// Per-reader errors stay in the cached state. Never print raw errors, and
 		// always produce the complete inventory even with no admitted readers.
-		_ = quota.RefreshReaderDiagnostics(ctx, p, time.Now().UTC())
-		p = quotaPaths(st)
+		_ = quota.RefreshReaderDiagnostics(ctx, quotaPaths(st), time.Now().UTC())
 	}
+	p := quota.DiagnosticPaths(st.Dir, version)
 	rows := quota.ReaderDiagnostics(p, time.Now().UTC())
 	message := "Paste this whole output back to the coordinator; it contains no personal data."
 	if c.lang == "zh" {
@@ -67,6 +66,9 @@ func doctorReaderLine(r quota.ReaderDiagnostic) string {
 	extra := ""
 	if r.Cause != "" {
 		extra += "  cause=" + r.Cause
+	}
+	if r.KiroExit != nil {
+		extra += fmt.Sprintf("  exitCode=%d  step=%s", r.KiroExit.ExitCode, r.KiroExit.Step)
 	}
 	if r.NextRetry != "" {
 		extra += "  nextRetry=" + r.NextRetry

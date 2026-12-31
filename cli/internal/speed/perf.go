@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/modelplan/modelplan/cli/internal/idlework"
 	"math"
 	"os"
 	"path/filepath"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/historysource"
 	"github.com/modelplan/modelplan/cli/internal/tokenacct"
 )
 
@@ -29,8 +29,8 @@ import (
 const (
 	PerfKeep = 35 * 24 * time.Hour // a 30-day view stays complete on any day
 	// Parsers and the validity rule of a generation sample; rows of different ones never merge.
-	ParserCodex   = "codex-rollout/1"
-	ParserClaude  = "claude-transcript/1"
+	ParserCodex   = historysource.CodexRolloutV1
+	ParserClaude  = historysource.ClaudeTranscriptV1
 	EligibilityV1 = "gen-v1"
 )
 
@@ -40,15 +40,17 @@ type PerfLedger struct {
 	// UsageSessions: the same responses by the log they came from (PerfSession.Key), each counted once.
 	UsageSessions map[string][]SessionResponse `json:"-"`
 	usageScans    *usageScans                  // what the response accounting has read (accounting.go)
-	SchemaVersion int                          `json:"schemaVersion"`
-	Since         time.Time                    `json:"since"` // UTC, when the file was created
-	Hourly        []Hourly                     `json:"hourly,omitempty"`
-	Live          []LiveRecord                 `json:"live,omitempty"`
-	Rows          []PerfRow                    `json:"rows"`
-	Shed          []ShedDay                    `json:"shed,omitempty"`
-	Sessions      []PerfSession                `json:"sessions,omitempty"`
-	Files         map[string]Cursor            `json:"files,omitempty"`
-	Counted       []CountedRequest             `json:"counted,omitempty"` // Claude requests already counted (speed.go)
+	// subagentImports: the imported rows of subagents' usage, apart from the timing rows (WithImported).
+	subagentImports []PerfRow
+	SchemaVersion   int               `json:"schemaVersion"`
+	Since           time.Time         `json:"since"` // UTC, when the file was created
+	Hourly          []Hourly          `json:"hourly,omitempty"`
+	Live            []LiveRecord      `json:"live,omitempty"`
+	Rows            []PerfRow         `json:"rows"`
+	Shed            []ShedDay         `json:"shed,omitempty"`
+	Sessions        []PerfSession     `json:"sessions,omitempty"`
+	Files           map[string]Cursor `json:"files,omitempty"`
+	Counted         []CountedRequest  `json:"counted,omitempty"` // Claude requests already counted (speed.go)
 	// Stores: how far each agent database was read (sqlite.go).
 	Stores map[string]DBCursor `json:"stores,omitempty"`
 
@@ -63,7 +65,8 @@ type PerfLedger struct {
 	cleared           Cleared                                                // while observing: the clear boundaries (cleared.go)
 	zsplit            bool                                                   // saved ZCode /1 usage was normalised on load: the next write keeps it
 
-	recordedDeferredLink bool // this scan must commit its omission proofs together with its cursor
+	recordedDeferredLink bool    // this scan must commit its omission proofs together with its cursor
+	removedDays          []Daily // proven removals for this write only
 }
 
 // ShedDay: the newest local day of which a size limit removed a row of source. The day's counts cannot tell: the rows
@@ -229,19 +232,11 @@ func loadPerf(cache string) (l PerfLedger, ok bool) { return loadPerfUpTo(cache,
 // loadPerfUpTo reads perf.json up to limit bytes. Readers use maxFile; the writer uses recoverMax, so a file that grew past the
 // reader limit is read whole and shrunk by the next write instead of staying unreadable for good.
 func loadPerfUpTo(cache string, limit int) (l PerfLedger, ok bool) {
-	b, err := os.ReadFile(PerfPath(cache))
-	if errors.Is(err, os.ErrNotExist) {
+	missing, err := readLedger(PerfPath(cache), limit, &l)
+	if missing {
 		return PerfLedger{SchemaVersion: LedgerSchema}, true
 	}
-	if err == nil {
-		idlework.Open()
-		idlework.Read(len(b))
-	}
-	if err != nil || len(b) > limit {
-		return PerfLedger{}, false
-	}
-	idlework.Decode()
-	if json.Unmarshal(b, &l) != nil || l.SchemaVersion < 1 || l.SchemaVersion > LedgerSchema || l.Since.IsZero() {
+	if err != nil || l.SchemaVersion < 1 || l.SchemaVersion > LedgerSchema || l.Since.IsZero() {
 		return PerfLedger{}, false // another schema (a newer build's) is not ours to read or overwrite
 	}
 	// The ZCode split of saved /1 usage runs only for a schema 1 file (a later one is never split again). The next
@@ -250,7 +245,7 @@ func loadPerfUpTo(cache string, limit int) (l PerfLedger, ok bool) {
 	if l.SchemaVersion < 3 {
 		// ZC-1b: before schema 3 ZCode usage was recorded with no verified account and no mark saying so.
 		for i := range l.Sessions {
-			if s := &l.Sessions[i]; s.Source == "zcode" && s.SubscriptionRef == "" {
+			if s := &l.Sessions[i]; s.Source == legacyZCodeSource && s.SubscriptionRef == "" {
 				s.Unbound = true
 			}
 		}
@@ -291,6 +286,16 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 	l.zcodeAllows, l.endpoint = in.ZCodeAllows, in.Endpoint
 	l.admission = consent.Capture()
 	l.cleared = LoadCleared(cache)
+	if l.cleared.Newer {
+		return nil
+	}
+	if err := l.cleared.check(); err != nil {
+		return err
+	}
+	var previous []Daily
+	if len(l.Shed) > 0 {
+		previous = rollup(l.Rows, "")
+	}
 	changed := false
 	for i := range l.Sessions {
 		if !labels && (l.Sessions[i].ProjectLabel != "" || l.Sessions[i].Title != "") {
@@ -306,6 +311,16 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 		return nil
 	}
 	roll := rollup(l.Rows, "") // before pruning, so days perf.json lets go are kept in daily-long.json
+	if len(l.Shed) > 0 {
+		long, ok := LoadLong(cache)
+		if !ok {
+			return errors.New("daily history unreadable; retry observation")
+		}
+		long.subtractRemoved(l.removedDays)
+		prior := LongLedger{Rows: previous}
+		prior.subtractRemoved(l.removedDays)
+		carryPrunedDays(roll, prior.Rows, long.Rows, l.Shed)
+	}
 	b := l.prune(now)
 	if b == nil {
 		if l.recordedDeferredLink {
@@ -321,7 +336,7 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 	if err := write(PerfPath(cache), b); err != nil {
 		return err
 	}
-	return observeLong(cache, now, l.Since, roll)
+	return observeLong(cache, now, l.Since, roll, l.removedDays...)
 }
 
 func (l *PerfLedger) scan(path, source, parser string, p parser, now time.Time) bool {

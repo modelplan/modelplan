@@ -396,3 +396,26 @@ func TestForbiddenNullPointerFieldsRejectExplicitNull(t *testing.T) {
 		t.Errorf("coalesced null refused: %v", err)
 	}
 }
+
+func TestResetArrivalContract(t *testing.T) {
+	contract := schema(t, "ResetArrival")
+	at := time.Date(2026, 12, 26, 21, 30, 0, 0, time.UTC)
+	for _, a := range []rows.ResetArrival{
+		{SubscriptionRef: "local", State: "arrived", ArrivedAt: &at},
+		{SubscriptionRef: "local", State: "not_arrived"},
+		{SubscriptionRef: "local", State: "cannot_tell"},
+	} {
+		if err := validate(t, contract, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, bad := range []any{
+		map[string]any{"subscriptionRef": "local", "state": "confirmed"},
+		map[string]any{"subscriptionRef": "local", "state": "cannot_tell", "arrivedAt": nil},
+		map[string]any{"subscriptionRef": "local", "state": "arrived", "extra": true},
+	} {
+		if validate(t, contract, bad) == nil {
+			t.Fatalf("accepted %+v", bad)
+		}
+	}
+}

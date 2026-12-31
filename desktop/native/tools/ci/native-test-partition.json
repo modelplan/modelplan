@@ -46,6 +46,7 @@
         "CLIConsentPortTests",
         "CancellationPresentationTests",
         "CanonicalConnectionBackendTests",
+        "CauseWordsTests",
         "CockpitConsoleRecoveryTests",
         "CockpitInstrumentCompositionTests",
         "CommunityContextHelpTests",
@@ -98,7 +99,6 @@
         "NormalEntrySettingsJourneyTests",
         "ObservedPlacementAdapterTests",
         "OfficialDockEntryJourneyTests",
-        "OfficialMaterialPerformanceTests",
         "PluginInstallFlowTests",
         "ProductionConsentIdentityTests",
         "ProductionSettingsFactoryTests",
@@ -143,6 +143,16 @@
           "reason": "requires the output directory set by the hosted design-captures workflow",
           "ownMacSkipsToo": true
         },
+        "D3515ResetArrivalCaptureTests/testCaptureTheResetArrivalCard": {
+          "leg": "gui",
+          "reason": "opt-in capture of the hover card with a reset row: runs only with TEARRIVAL_CARD_OUTPUT naming an output directory, which no CI leg supplies",
+          "ownMacSkipsToo": true
+        },
+        "D3515ResetArrivalCaptureTests/testCaptureTheResetArrivalDeck": {
+          "leg": "gui",
+          "reason": "opt-in capture of the hosted Deck with a reset: runs only with TEARRIVAL_DECK_OUTPUT naming an output directory, which no CI leg supplies",
+          "ownMacSkipsToo": true
+        },
         "DesignCapture3051/testHostedDesignCapture3051WidgetStates": {
           "leg": "headless",
           "reason": "requires the output directory set by the hosted design-captures workflow"
@@ -159,42 +169,6 @@
           "leg": "gui",
           "reason": "requires NSScreen.main to place and exercise the attached cockpit window"
         },
-        "CockpitD88AttachmentTests/testD88GrowIsSkippedUnderReduceMotionAndForTheIgnition": {
-          "leg": "gui",
-          "reason": "requires NSScreen.main to place and exercise the attached cockpit window"
-        },
-        "CockpitD88AttachmentTests/testD88ReopenDuringTheShrinkPresentsAtTheLayoutFrame": {
-          "leg": "gui",
-          "reason": "requires NSScreen.main to place and exercise the attached cockpit window"
-        },
-        "CockpitShutterMotionTests/testG3_108AttachedTopStaysAndTheBodySlidesByThePortholeBand": {
-          "leg": "gui",
-          "reason": "requires a display with more than 700 points of usable height for the full cockpit"
-        },
-        "CockpitShutterMotionTests/testG3_108DetachedBodyStaysAndOnlyTheTopEdgeMoves": {
-          "leg": "gui",
-          "reason": "requires a display with more than 700 points of usable height for the full cockpit"
-        },
-        "CockpitShutterMotionTests/testG3_108DetachedOpenUnderTheMenuBarMovesTheBodyByTheShortfallOnly": {
-          "leg": "gui",
-          "reason": "requires a display with more than 700 points of usable height for the full cockpit"
-        },
-        "CockpitShutterMotionTests/testG3_108ReduceMotionTogglesAtOnce": {
-          "leg": "gui",
-          "reason": "requires a display with more than 700 points of usable height for the full cockpit"
-        },
-        "CockpitShutterMotionTests/testG3_108ShutterMotionCheckRefusesAnImmediateToggle": {
-          "leg": "gui",
-          "reason": "requires a display with more than 700 points of usable height for the full cockpit"
-        },
-        "CockpitShutterMotionTests/testG3_108ShutterMotionCheckMeasuresAgainAfterAHeldTry": {
-          "leg": "gui",
-          "reason": "requires a display with more than 700 points of usable height for the full cockpit"
-        },
-        "CommunityCockpitEntryTests/testG3_108NormalEntryShutterMovesOnlyWhereTheOwnerAsked": {
-          "leg": "gui",
-          "reason": "requires the GitHub Actions graphical session and a visible frame above 700 by 706 points for the native shell fixture"
-        },
         "CommunityCockpitEntryTests/testNormalEntryDockAndMenuToggleRestoresDetachedShell": {
           "leg": "gui",
           "reason": "requires the GitHub Actions graphical session and a visible frame above 700 by 706 points for the native shell fixture"
@@ -203,13 +177,18 @@
           "leg": "gui",
           "reason": "requires the GitHub Actions graphical session and a visible frame above 700 by 706 points for the native shell fixture"
         },
-        "CommunityCockpitEntryTests/testNormalFactoryReopenRetainsDetachedPositionAndShutter": {
+        "CommunityCockpitEntryTests/testNormalFactoryReopenRetainsDetachedPosition": {
           "leg": "gui",
           "reason": "requires the GitHub Actions graphical session and a visible frame above 700 by 706 points for the native shell fixture"
         },
         "CommunityCockpitEntryTests/testNormalFactoryTrayPressDoesNotCloseButOutsidePressDoes": {
           "leg": "gui",
           "reason": "requires the GitHub Actions graphical session and a visible frame above 700 by 706 points for the native shell fixture"
+        },
+        "FirstRunWindowTests/testTheWindowShowsTheListOneConsentNoToolAndAFailedEngine": {
+          "leg": "gui",
+          "reason": "needs the canonical official cockpit build; the hosted cockpit-spi-tests job builds it and requires this test to pass",
+          "ownMacSkipsToo": true
         },
         "NativeShellBatchTests/testAControlClickOnTheWidgetIsAContextPressNotACarry": {
           "leg": "gui",
@@ -366,6 +345,11 @@
           "reason": "needs the canonical official cockpit build; the hosted cockpit-spi-tests job builds it and requires this test to pass",
           "ownMacSkipsToo": true
         },
+        "NativeDeckMountTests/testColdOpenDrawsSavedDeckFinishOnFirstFrame": {
+          "leg": "gui",
+          "reason": "needs the canonical official cockpit build; cockpit-spi-tests builds it and requires this test to pass",
+          "ownMacSkipsToo": true
+        },
         "NativeDeckMountTests/testMountedOfficialPage": {
           "leg": "gui",
           "reason": "opt-in native window proof: runs only with TE_DECK_PROOF naming a proof directory, which no CI leg supplies",
@@ -408,11 +392,6 @@
         "TEGlanceFinishTests/testBothFinishesUseTheDeckHullAndMatchingFunctionKeyPits": {
           "leg": "gui",
           "reason": "requires a Metal device to compare the rendered Glance hull and key shadows; skips only when no device is available"
-        },
-        "TEGlanceMountTests/testD695F01MarkClickRendersAQuotaRowAndThePagerFromTheEngineReply": {
-          "leg": "gui",
-          "reason": "requires the canonical official cockpit and generated pins supplied by the hosted desktop cockpit tests",
-          "ownMacSkipsToo": true
         },
         "TEWidgetTileFaceTests/testTheShellIsDrawnAgainOnlyForAnotherGeometryOrFinish": {
           "leg": "gui",

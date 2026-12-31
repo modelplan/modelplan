@@ -296,7 +296,7 @@ test("a submission that GitHub refused does not count, one without an answer doe
 test("a wait for the queue is never carried to a later run as not-ready evidence", async (t) => {
   const lost = [removal(1), removal(2, { reason: "manual", number: 8, head: "b".repeat(40) })];
   // More candidates than one run evaluates, so the run keeps what it learned.
-  const crowd = Array.from({ length: 25 }, (_, i) => pr([], { number: 100 + i, head: sha(100 + i), labels: ["priority:P3"], mergeStateStatus: "BLOCKED" }));
+  const crowd = Array.from({ length: 25 }, (_, i) => pr([], { number: 100 + i, head: sha(100 + i), labels: ["priority:P3", "hold"] }));
   const world = [pr([lost[0]]), pr([lost[1]], { number: 8, head: "b".repeat(40) }), pr([], { number: 9, isInMergeQueue: true }), ...crowd];
   const gh = github(world, lost, { queue: [9], files: { 9: ["clients/swift/A.swift"] } });
   const at = REMOVED + HOUR;

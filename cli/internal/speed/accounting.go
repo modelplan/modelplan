@@ -3,7 +3,8 @@ package speed
 
 // Independent usage accounting, matched to ccusage@58866ba681343634ab6e5add61f18f3b70aa98f7:
 // rust/adapters/{codex/src/{parser,aggregate,types},claude/src/lib}.rs (MIT).
-// Claude copies and cache writes follow ccusage d1450843, 0720eaef and c0aab394.
+// Claude cache writes and fork markers follow ccusage d1450843, 0720eaef and c0aab394; copies of one
+// response are told apart in claude_copies.go.
 // Timing parsers intentionally sample completed turns. These records instead describe
 // responses, including responses in turns that have not finished. No transcript text,
 // paths, request IDs or session IDs are persisted here; identities are hashed.
@@ -49,10 +50,21 @@ type usageRecord struct {
 	At       time.Time `json:"at"`
 	Model    string    `json:"model"`
 	usageBuckets
+	// Review identifies cumulative and last counters on an automatic review notice.
+	// Only an identified response or a possible inherited opening notice carries it.
+	Review      string `json:"review,omitempty"`
+	ReviewHead  bool   `json:"reviewHead,omitempty"`
 	Sidechain   bool   `json:"sidechain,omitempty"`
 	Replay      string `json:"replay,omitempty"`
 	Requestless bool   `json:"requestless,omitempty"`
-	Response    bool   `json:"response,omitempty"`
+	// Message: Claude Code, a hash of the message ID, in any session and under any request ID.
+	Message string `json:"message,omitempty"`
+	// Progress: the main session's progress record of a subagent's response. No timing row counts it.
+	Progress bool `json:"progress,omitempty"`
+	// Account: the subscription Claude Code was signed in to when a subagent's response was first read
+	// live. It assigns a response that is newer than its session's last finished turn.
+	Account  string `json:"account,omitempty"`
+	Response bool   `json:"response,omitempty"`
 	// Own: the rollout proves its own thread recorded this Codex response, so it is no fork's
 	// replay. Absent when unproven, and in records written before ownership was read.
 	Own bool `json:"own,omitempty"`
@@ -72,19 +84,23 @@ type usageRecord struct {
 	Tier string `json:"tier,omitempty"`
 }
 type usageFile struct {
-	LiveObserved bool          `json:"liveObserved,omitempty"` // Size/Modified describe a real live scan, not an import
-	Tiered       bool          `json:"tiered,omitempty"`       // the records carry their speed tier (WP-06); older entries are rescanned
-	Pending      bool          `json:"pending,omitempty"`      // the file holds a response dated after the scan; it is read again until the clock passes it
-	Ownership    int           `json:"ownership,omitempty"`    // how far the records' Own is known: ownershipUnread and following (Codex only)
-	Markers      bool          `json:"markers,omitempty"`      // the log's fork header and thread markers were read under the current rules (#2741); older Codex entries are rescanned
-	Session      string        `json:"session,omitempty"`
-	Parent       string        `json:"parent,omitempty"`
-	Started      time.Time     `json:"started,omitempty"`
-	Source       string        `json:"source"`
-	Epoch        *GrantEpoch   `json:"epoch"`
-	Size         int64         `json:"size"`
-	Modified     int64         `json:"modified"`
-	Records      []usageRecord `json:"records"`
+	LiveObserved  bool          `json:"liveObserved,omitempty"`  // Size/Modified describe a real live scan, not an import
+	Tiered        bool          `json:"tiered,omitempty"`        // the records carry their speed tier (WP-06); older entries are rescanned
+	Pending       bool          `json:"pending,omitempty"`       // the file holds a response dated after the scan; it is read again until the clock passes it
+	Ownership     int           `json:"ownership,omitempty"`     // how far the records' Own is known: ownershipUnread and following (Codex only)
+	ReviewScanned bool          `json:"reviewScanned,omitempty"` // Codex fork read with review snapshot evidence
+	Markers       bool          `json:"markers,omitempty"`       // the log's fork header and thread markers were read under the current rules (#2741); older Codex entries are rescanned
+	Copies        bool          `json:"copies,omitempty"`        // Claude Code: the records carry what tells copies apart (#4282); older entries are rescanned
+	Transcript    string        `json:"transcript,omitempty"`    // a Claude Code subagent's log: the file key of its session's transcript
+	Session       string        `json:"session,omitempty"`
+	Background    bool          `json:"background,omitempty"`
+	Parent        string        `json:"parent,omitempty"`
+	Started       time.Time     `json:"started,omitempty"`
+	Source        string        `json:"source"`
+	Epoch         *GrantEpoch   `json:"epoch"`
+	Size          int64         `json:"size"`
+	Modified      int64         `json:"modified"`
+	Records       []usageRecord `json:"records"`
 	// Cutoff: the recording-day start under which this file was scanned. A zone change can
 	// make additional responses eligible even when the previous scan already found records.
 	Cutoff time.Time `json:"cutoff,omitempty"`
@@ -107,6 +123,7 @@ func keepOwnership(r *usageRecord, read map[string]usageRecord, old int) bool {
 	if now, ok := read[r.Key]; ok {
 		r.Own, r.Prior, r.Copied = now.Own, now.Prior, now.Copied
 		r.Compacted, r.CompactedAt = now.Compacted, now.CompactedAt
+		r.Review, r.ReviewHead = now.Review, now.ReviewHead
 		return true
 	}
 	return old == ownershipRead
@@ -120,15 +137,17 @@ func readOwnership(records []usageRecord) map[string]usageRecord {
 }
 
 type accountingLedger struct {
-	Version int                  `json:"version"`
-	Files   map[string]usageFile `json:"files"`
+	Version int `json:"version"`
+	// Subagents: the Claude Code logs written since recording began were read for subagents' usage (#4282).
+	Subagents bool                 `json:"subagents,omitempty"`
+	Files     map[string]usageFile `json:"files"`
 }
 
 func accountingPath(cache string) string {
 	return filepath.Join(cache, "observed", "accounting.json.gz")
 }
 
-const accountingMax = 64 << 20
+const accountingMax = 128 << 20
 
 func loadAccounting(cache string) (accountingLedger, bool) {
 	l := accountingLedger{Version: 1, Files: map[string]usageFile{}}
@@ -240,18 +259,25 @@ func accountingScanRemember(key string) {
 
 // A snapshot replaces a file's prior contribution when a stream is appended or rewritten.
 // This also lets a later Claude streaming block replace its earlier, smaller usage.
-func observeAccounting(cache, source string, paths []string, now time.Time) error {
+//
+// account is the subscription the tool is signed in to now, "" when unknown.
+func observeAccounting(cache, source, account string, paths []string, now time.Time) error {
 	if Off() {
 		return nil
 	}
 	unlock, ok := lock(cache, "perf.lock")
 	if !ok {
-		return nil
+		return errors.New("accounting busy; retry observation")
 	}
 	defer unlock()
+	if source == toolid.ClaudeCodeSource {
+		if err := removeOpenSubagentsWithPaths(cache); err != nil {
+			return err
+		}
+	}
 	l, ok := loadAccounting(cache)
 	if !ok {
-		return nil
+		return errors.New("accounting history unreadable; retry observation")
 	}
 	a := consent.Capture()
 	epoch := currentEpoch(a, source)
@@ -259,18 +285,48 @@ func observeAccounting(cache, source string, paths []string, now time.Time) erro
 		forgetLiveCursors(sourceTool(source))
 		return nil
 	}
-	floor := LoadCleared(cache).floor(source)
-	start := accountingLiveStart(cache, now)
+	cleared := LoadCleared(cache)
+	if cleared.Newer {
+		return nil
+	}
+	if err := cleared.check(); err != nil {
+		return err
+	}
+	floor := cleared.floor(source)
+	perf, ok := loadPerf(cache)
+	if !ok {
+		return errors.New("performance history unreadable; retry accounting")
+	}
+	start := dayStart(now)
+	if !perf.Since.IsZero() {
+		start = dayStart(perf.Since)
+	}
 	retention := windowFrom(now, 35)
+	leaving := leavingSubagentDays(l, source, epoch, perf.Since, floor, retention)
+	expired := func(r usageRecord) bool { return day(r.At) < retention || r.At.Before(floor) }
+	var originals []countedRecord // those that leave with an entry replaced below
 	changed := false
-	for _, path := range paths {
-		fi, err := os.Stat(path)
-		if err != nil || !fi.Mode().IsRegular() {
-			continue
+	var failed error
+	admitted := func() error {
+		if !sameEpoch(epoch, currentEpoch(consent.Capture(), source)) {
+			return errGrantWithdrawn
 		}
+		return nil
+	}
+	transcripts := map[string][]usageRecord{} // of the subagents' logs read here, nil when unreadable
+	for _, path := range paths {
 		key := fileKey(path)
 		old, exists := l.Files[key]
-		unread := source == toolid.Codex && (old.Ownership == ownershipUnread || !old.Markers)
+		fi, err := os.Stat(path)
+		if errors.Is(err, os.ErrNotExist) && exists {
+			continue // a removed transcript still has saved usage
+		}
+		if err != nil || !fi.Mode().IsRegular() {
+			failed = errors.New("accounting log unavailable; retry observation")
+			continue
+		}
+		unread := source == toolid.Codex && (old.Ownership == ownershipUnread || !old.Markers || old.Parent != "" && !old.ReviewScanned) ||
+			source == toolid.ClaudeCodeSource && !old.Copies
 		if exists && old.LiveObserved && old.Source == source && sameEpoch(old.Epoch, epoch) && old.Tiered && !unread && !old.Pending && old.Size == fi.Size() && old.Modified == fi.ModTime().UnixNano() && old.Cutoff.Equal(start) && old.RetentionFrom != "" && retention >= old.RetentionFrom {
 			continue
 		}
@@ -283,28 +339,27 @@ func observeAccounting(cache, source string, paths []string, now time.Time) erro
 			continue
 		}
 		// Only the bytes appended since the last observation are parsed (accounting_cursor.go).
-		p, err := readAccounting(func() error {
-			if !sameEpoch(epoch, currentEpoch(consent.Capture(), source)) {
-				return errGrantWithdrawn
-			}
-			return nil
-		}, cache, source, path, epoch, now)
+		p, err := readAccounting(admitted, cache, source, path, epoch, now)
 		if err != nil {
+			failed = errors.New("accounting log unreadable; retry observation")
 			continue
 		}
-		// A legacy file (untiered, or a Codex log whose thread ownership was never read, or read under older
-		// marker rules) is rescanned once to learn them. The recording-day start is
-		// computed in today's time zone and may be later than when the file was first recorded, so an
-		// unchanged legacy file keeps every record it already has and only gains them by response identity.
+		// Rescan older files once for tiers, thread ownership, marker rules, review snapshots or copies.
+		// Today's time zone can move the recording-day start forward. An unchanged legacy file
+		// therefore keeps its recorded responses and adds new ones by identity.
 		legacy := exists && old.LiveObserved && (!old.Tiered || unread) && old.Source == source && sameEpoch(old.Epoch, epoch) && old.Size == fi.Size() && old.Modified == fi.ModTime().UnixNano()
 		// A response this file already recorded live, under this grant, stays eligible on every reparse (an append
 		// too, sampling 11-21 S12): the recomputed recording-day start never drops it. Only live records count: an
 		// imported copy never makes its response live, so "Remove imported history" still removes it (S11).
-		known := map[string]bool{}
-		if exists && old.LiveObserved && old.Source == source && sameEpoch(old.Epoch, epoch) {
+		known, accounts := map[string]bool{}, map[string]string{}
+		observed := exists && old.LiveObserved && old.Source == source && sameEpoch(old.Epoch, epoch)
+		if observed {
 			for _, r := range old.Records {
 				if !r.Imported {
 					known[r.Key] = true
+					if r.Account != "" {
+						accounts[r.Key] = r.Account
+					}
 				}
 			}
 		}
@@ -318,12 +373,38 @@ func observeAccounting(cache, source string, paths []string, now time.Time) erro
 				break
 			}
 		}
-		records := make([]usageRecord, 0, len(p.records)) // p.records stays with the live cursor
-		for _, r := range p.records {
+		transcript := claudeSubagentOf(source, path)
+		read := p.records
+		if transcript != "" {
+			read = withoutRepeats(read)
+			session, done := transcripts[transcript]
+			if !done {
+				if s, err := readAccounting(admitted, cache, source, transcript, epoch, now); err == nil {
+					session = withoutRepeats(s.records)
+				}
+				transcripts[transcript] = session
+			}
+			read = withoutGone(read, session, func(r usageRecord) bool {
+				return day(r.At) >= retention && !r.At.Before(floor) && !r.At.Before(start)
+			})
+			if session == nil && observed {
+				// Nothing shows the copies now: what the earlier read of this log left out stays out.
+				read = slices.DeleteFunc(read, func(r usageRecord) bool {
+					return !known[r.Key] && !r.At.After(time.Unix(0, old.Modified))
+				})
+			}
+		}
+		records := make([]usageRecord, 0, len(read)) // p.records stays with the live cursor
+		for _, r := range read {
 			// Sampling 11-22 (1146 A1): the future-time filter applies only to responses never
 			// recorded under the current grant; an already recorded live response survives a
 			// clock correction that momentarily puts it ahead of the wall clock.
 			if day(r.At) >= windowFrom(now, 35) && !r.At.Before(floor) && (known[r.Key] || (!r.At.Before(start) && !r.At.After(now))) {
+				if transcript != "" {
+					if r.Account = account; known[r.Key] {
+						r.Account = accounts[r.Key]
+					}
+				}
 				records = append(records, r)
 			}
 		}
@@ -348,7 +429,12 @@ func observeAccounting(cache, source string, paths []string, now time.Time) erro
 				records = append(records, r)
 			}
 		}
-		next := usageFile{LiveObserved: true, Tiered: true, Ownership: ownership, Markers: source == toolid.Codex, Pending: pending, Source: source, Epoch: epoch, Size: fi.Size(), Modified: fi.ModTime().UnixNano(), Records: records, Session: usageHash(p.session), Parent: p.parent, Started: p.started, Cutoff: start, RetentionFrom: retention}
+		next := usageFile{LiveObserved: true, Tiered: true, Ownership: ownership, Markers: source == toolid.Codex, ReviewScanned: p.parent != "", Pending: pending, Source: source, Epoch: epoch, Size: fi.Size(), Modified: fi.ModTime().UnixNano(), Records: records, Session: usageHash(p.session), Parent: p.parent, Started: p.started, Cutoff: start, RetentionFrom: retention}
+		next.Background = p.background
+		next.Copies = source == toolid.ClaudeCodeSource
+		if transcript != "" {
+			next.Transcript = fileKey(transcript)
+		}
 		// Re-reading a pending file changes nothing until the clock passes its response; an
 		// identical entry is not a change, so the ledger is not rewritten meanwhile.
 		if len(records) == 0 {
@@ -357,6 +443,7 @@ func observeAccounting(cache, source string, paths []string, now time.Time) erro
 		if !exists || !sameUsageFile(old, next) {
 			changed = true
 		}
+		originals = old.leavingOriginals(originals, source, epoch, expired)
 		l.Files[key] = next
 		// The retention below keeps no entry for a file this old, so an all-archived scan is
 		// remembered outside the ledger instead (1146 A3): the next observation skips the parse
@@ -365,16 +452,25 @@ func observeAccounting(cache, source string, paths []string, now time.Time) erro
 			accountingScanRemember(fingerprint)
 		}
 	}
-	// Retain no expired or revoked observations, even from files no longer present.
+	// Only this source's grant authorizes changes to its saved history.
+	// Forget handles explicit erasure, including stopped sources.
 	a = consent.Capture()
+	if !sameEpoch(epoch, currentEpoch(a, source)) {
+		return errGrantWithdrawn
+	}
+	if l.dropRepeats(source, epoch, expired, originals) {
+		changed = true
+	}
 	for key, f := range l.Files {
-		if !sameEpoch(f.Epoch, currentEpoch(a, f.Source)) {
+		if f.Source != source {
+			continue
+		}
+		if !sameEpoch(f.Epoch, epoch) {
 			delete(l.Files, key)
 			changed = true
 			continue
 		}
 		records := f.Records[:0]
-		floor := LoadCleared(cache).floor(f.Source)
 		for _, r := range f.Records {
 			if day(r.At) >= windowFrom(now, 35) && !r.At.Before(floor) {
 				records = append(records, r)
@@ -404,12 +500,15 @@ func observeAccounting(cache, source string, paths []string, now time.Time) erro
 		}
 	}
 	if !changed {
-		return nil
+		return failed
 	}
 	if err := os.MkdirAll(filepath.Dir(accountingPath(cache)), 0700); err != nil {
 		return err
 	}
-	return saveAccounting(cache, l)
+	if err := keepSubagentDays(cache, leaving, now); err != nil {
+		return err
+	}
+	return errors.Join(failed, saveAccounting(cache, l))
 }
 
 // accountingRows merges copies across files. Identical Codex events within one
@@ -424,8 +523,20 @@ func accountingRows(cache string) ([]PerfRow, map[string]bool) {
 type SessionResponse struct {
 	Source, Model string
 	GrantEpoch    *GrantEpoch
-	sidechain     bool // no timing row holds it
+	sidechain     bool // a side conversation's: no timing row holds it
+	// untimed: no timing row of the session's log holds it: a subagent's response, also one read from
+	// the main session's records.
+	untimed bool
+	// agent: read from a subagent's own log. It is filed under the session that started the subagent and
+	// counts for that session's account, but not in the session's own figures.
+	agent   bool
+	account string // agent: the subscription signed in to when it was first read live
 	Response
+}
+
+// covered: the response counts for its session's account ref, whose evidence reaches end.
+func (r SessionResponse) covered(end, now time.Time, ref string) bool {
+	return !r.At.After(end) || r.agent && r.account != "" && r.account == ref && !r.At.After(now)
 }
 
 func accountingRowsBySession(cache string) ([]PerfRow, map[string]bool, map[string][]SessionResponse) {
@@ -433,89 +544,19 @@ func accountingRowsBySession(cache string) ([]PerfRow, map[string]bool, map[stri
 	if !ok {
 		return nil, nil, nil
 	}
-	clear := LoadCleared(cache)
-	type stamped struct {
-		usageRecord
-		source  string
-		epoch   *GrantEpoch
-		file    string
-		session string
-	}
-	seen := map[string]stamped{}
-	owners := map[string]string{} // the first thread that claims a response as its own
-	replayAt, sideAt, replayRequestless, sideRequestless := map[string]string{}, map[string]string{}, map[string]string{}, map[string]string{}
-	sources := map[string]bool{}
-	keys := make([]string, 0, len(l.Files))
-	for key := range l.Files {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		f := l.Files[key]
-		sources[f.Source] = true
-		for _, r := range withoutForkReplay(f, l) {
-			if r.At.Before(clear.floor(f.Source)) {
-				continue
-			}
-			id := usageHash(f.Source, "\x00", f.Epoch, "\x00", r.Key)
-			// A fork that carries its parent's header shares the parent's keys. Two threads that
-			// each own an equal response made two responses; an unclaimed copy joins the first.
-			if r.Own && !r.Response {
-				if owner, claimed := owners[id]; !claimed {
-					owners[id] = f.Session
-				} else if owner != f.Session {
-					id = usageHash(id, "\x00", f.Session)
-				}
-			}
-			atKey, requestlessKey := "", ""
-			if r.Replay != "" {
-				requestlessKey = usageHash(f.Source, f.Epoch, r.Replay)
-				atKey = usageHash(requestlessKey, r.At)
-				alias := sideAt[atKey]
-				if r.Sidechain {
-					alias = replayAt[atKey]
-				}
-				if r.Requestless {
-					other := sideRequestless[requestlessKey]
-					if r.Sidechain {
-						other = replayRequestless[requestlessKey]
-					}
-					if other != "" {
-						alias = other
-					}
-				}
-				if alias != "" {
-					id = alias
-				}
-			}
-			old, exists := seen[id]
-			better := !exists || old.Sidechain && !r.Sidechain || old.Sidechain == r.Sidechain && (r.Sum() > old.Sum() || r.Sum() == old.Sum() && old.Imported && !r.Imported)
-			if exists && old.session != f.Session && old.Own != r.Own {
-				better = r.Own // credit the thread that recorded it, not a copy
-			}
-			if better {
-				seen[id] = stamped{r, f.Source, f.Epoch, key, f.Session}
-			}
-			if atKey != "" {
-				replayAt[atKey] = id
-				if r.Sidechain {
-					sideAt[atKey] = id
-				}
-				if r.Requestless {
-					replayRequestless[requestlessKey] = id
-					if r.Sidechain {
-						sideRequestless[requestlessKey] = id
-					}
-				}
-			}
-		}
-	}
+	counted, sources := countedResponses(l, LoadCleared(cache))
 	bySession := map[string][]SessionResponse{}
-	for _, v := range seen {
-		bySession[v.file] = append(bySession[v.file], SessionResponse{Source: v.source, Model: v.Model, GrantEpoch: v.epoch, sidechain: v.Sidechain, Response: Response{At: v.At, Tier: responseTier(v.Tier), Buckets: v.usageBuckets}})
+	for _, v := range counted {
+		log := v.file
+		if v.transcript != "" {
+			log = v.transcript
+		}
+		bySession[log] = append(bySession[log], SessionResponse{Source: v.source, Model: v.Model, GrantEpoch: v.epoch, sidechain: v.Sidechain || v.transcript != "",
+			untimed: v.source == toolid.ClaudeCodeSource && !v.timed, agent: v.transcript != "", account: v.Account,
+			Response: Response{At: v.At, Tier: responseTier(v.Tier), Buckets: v.usageBuckets}})
 	}
 	rows := map[string]*PerfRow{}
-	for _, v := range seen {
+	for _, v := range counted {
 		key := usageHash(v.source, day(v.At), unreviewed(v.Model), v.epoch, v.Imported)
 		r := rows[key]
 		if r == nil {
@@ -541,6 +582,57 @@ func accountingRowsBySession(cache string) ([]PerfRow, map[string]bool, map[stri
 	sort.Slice(out, func(i, j int) bool { a, b := out[i], out[j]; return a.Day+a.Source+a.Model < b.Day+b.Source+b.Model })
 	return out, sources, bySession
 }
+
+// countedResponses gives every response of the ledger once, and the sources that have a log in it.
+func countedResponses(l accountingLedger, clear Cleared) ([]countedRecord, map[string]bool) {
+	seen := map[string]countedRecord{}
+	var claude []countedRecord
+	owners := map[string]string{} // the first thread that claims a response as its own
+	sources := map[string]bool{}
+	keys := make([]string, 0, len(l.Files))
+	for key := range l.Files {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	reviews := reviewResponses(l, clear.floor(toolid.Codex))
+	for _, key := range keys {
+		f := l.Files[key]
+		sources[f.Source] = true
+		for _, r := range withoutForkReplay(f, l) {
+			if r.At.Before(clear.floor(f.Source)) || r.ReviewHead && reviews.replayed(f, r) {
+				continue
+			}
+			record := countedRecord{usageRecord: r, source: f.Source, epoch: f.Epoch, file: key, session: f.Session, transcript: f.Transcript}
+			if f.Source == toolid.ClaudeCodeSource {
+				claude = append(claude, record)
+				continue
+			}
+			id := usageHash(f.Source, "\x00", f.Epoch, "\x00", r.Key)
+			// A fork that carries its parent's header shares the parent's keys. Two threads that
+			// each own an equal response made two responses; an unclaimed copy joins the first.
+			if r.Own && !r.Response {
+				if owner, claimed := owners[id]; !claimed {
+					owners[id] = f.Session
+				} else if owner != f.Session {
+					id = usageHash(id, "\x00", f.Session)
+				}
+			}
+			old, exists := seen[id]
+			better := !exists || r.Sum() > old.Sum() || r.Sum() == old.Sum() && old.Imported && !r.Imported
+			if exists && old.session != f.Session && old.Own != r.Own {
+				better = r.Own // credit the thread that recorded it, not a copy
+			}
+			if better {
+				seen[id] = record
+			}
+		}
+	}
+	counted := claudeResponsesOnce(claude)
+	for _, v := range seen {
+		counted = append(counted, v)
+	}
+	return counted, sources
+}
 func accountingOverlay(cache string, l PerfLedger) PerfLedger {
 	l.UsageRows, _, l.UsageSessions = accountingRowsBySession(cache)
 	l.usageScans = scannedUsage(cache, l.Sessions)
@@ -549,9 +641,16 @@ func accountingOverlay(cache string, l PerfLedger) PerfLedger {
 
 // usageScans says what the response accounting has read, so usage views replace timing usage only there.
 type usageScans struct {
+	codex    map[string]codexRollout
 	live     map[string]string          // log key -> source: logs the live observer read for usage
 	imported map[string]bool            // sources whose import read usage; it replaced their timing rows in the same run
 	ended    map[string]map[string]bool // log key -> older sessions it carries to their end (endedIn)
+}
+
+type codexRollout struct {
+	thread     string
+	epoch      *GrantEpoch
+	background bool
 }
 
 func scannedUsage(cache string, sessions []PerfSession) *usageScans {
@@ -560,7 +659,18 @@ func scannedUsage(cache string, sessions []PerfSession) *usageScans {
 		return nil
 	}
 	s := &usageScans{live: map[string]string{}, imported: map[string]bool{}, ended: endedIn(l, sessions)}
+	missingThread := usageHash("")
 	for key, f := range l.Files {
+		if f.Source == toolid.Codex {
+			if s.codex == nil {
+				s.codex = map[string]codexRollout{}
+			}
+			thread := f.Session
+			if thread == missingThread {
+				thread = "" // a missing header ID cannot link two rollouts
+			}
+			s.codex[key] = codexRollout{thread, f.Epoch, f.Background}
+		}
 		// An import reads a log only up to the live ledger's start, so its records say nothing about
 		// the log's live turns; records without a live scan are taken for imported, as elsewhere. A
 		// log without a record has no usage that could repeat its turns.
@@ -727,8 +837,12 @@ type accountingParser struct {
 	headed                       bool                      // Codex: a header was read
 	paired                       map[string]pairedResponse // Codex: the ordinary records that response records were paired with
 	spawned                      bool                      // Codex: the header names the thread that spawned this subagent
+	background                   bool                      // Codex: the header identifies a background thread
 	foreign                      int                       // Codex: 1 + the records read before the first marker naming another thread; 0 none
 	tier                         string                    // Codex: the latest thread_settings_applied service tier
+	reviewStartBlocked           bool
+	reviewStart                  [6]int64
+	reviewStartKey               string
 	previous                     map[string]int64
 	records                      []usageRecord
 	occurrences                  map[string]int
@@ -810,20 +924,18 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 		// Claude: kept raw, so an odd shape never rejects the line.
 		ForkedFrom json.RawMessage `json:"forkedFrom"`
 		Payload    struct {
-			ThreadSettings *struct {
-				ServiceTier *string `json:"service_tier"`
-			} `json:"thread_settings"`
-			ThreadID             string           `json:"thread_id"`
-			ForkedFrom           string           `json:"forked_from_id"`
-			HistoryBase          json.RawMessage  `json:"history_base"`
-			Source               json.RawMessage  `json:"source"`
-			Type                 string           `json:"type"`
-			ID                   string           `json:"id"`
-			Model                string           `json:"model"`
-			CompactionResponseID string           `json:"compaction_response_id"`
-			ThreadUsage          map[string]int64 `json:"thread_token_usage"`
-			ResponseID           string           `json:"response_id"`
-			Usage                map[string]int64 `json:"usage"`
+			ThreadSettings       *CodexThreadSettings `json:"thread_settings"`
+			ThreadID             string               `json:"thread_id"`
+			ForkedFrom           string               `json:"forked_from_id"`
+			HistoryBase          json.RawMessage      `json:"history_base"`
+			Source               json.RawMessage      `json:"source"`
+			Type                 string               `json:"type"`
+			ID                   string               `json:"id"`
+			Model                string               `json:"model"`
+			CompactionResponseID string               `json:"compaction_response_id"`
+			ThreadUsage          map[string]int64     `json:"thread_token_usage"`
+			ResponseID           string               `json:"response_id"`
+			Usage                map[string]int64     `json:"usage"`
 			Info                 *struct {
 				Last  map[string]int64 `json:"last_token_usage"`
 				Total map[string]int64 `json:"total_token_usage"`
@@ -839,6 +951,9 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 				Message   claudeUsageMessage `json:"message"`
 			} `json:"message"`
 		} `json:"data"`
+	}
+	if p.source == toolid.Codex && p.parent != "" && len(p.records) == 0 && !p.reviewStartBlocked {
+		p.reviewStartBlocked = reviewBoundary(b)
 	}
 	if p.source == "codex" && !bytes.Contains(b, []byte("token_count")) && !bytes.Contains(b, []byte("token_usage_record")) && !bytes.Contains(b, []byte("turn_context")) && !bytes.Contains(b, []byte("session_meta")) && !bytes.Contains(b, []byte("compacted")) && !bytes.Contains(b, []byte("thread_settings_applied")) {
 		return
@@ -871,9 +986,10 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 	if p.source == "claude-code" {
 		responseID := p.claudeResponses.request(b)
 		owner := e.SessionID // the fork marker's line, before a nested progress record replaces it
+		progress := false
 		if nested := e.Data.Message; e.Type == "progress" && nested != nil && len(nested.Message.Usage) > 0 {
 			e.Type, e.Timestamp, e.Message = "assistant", nested.Timestamp, nested.Message
-			e.RequestID = nested.RequestID
+			e.RequestID, progress = nested.RequestID, true
 			// The flag lives on the nested assistant record (ccusage 45ab8193 record.rs:187).
 			e.Sidechain = nested.Sidechain
 			if nested.SessionID != "" {
@@ -935,11 +1051,12 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 		if session == "" {
 			session = p.file
 		}
-		replay := ""
+		replay, message := "", ""
 		if e.Message.ID != "" {
+			message = usageHash("message:", e.Message.ID)[:16]
 			replay = usageHash(session, "\x00", e.Message.ID)
 		}
-		p.records = append(p.records, usageRecord{Key: key, At: e.Timestamp, Model: e.Message.Model, usageBuckets: buckets, Sidechain: e.Sidechain, Replay: replay, Requestless: e.RequestID == "", Tier: storedTier(claudeTier(u.Speed))})
+		p.records = append(p.records, usageRecord{Key: key, At: e.Timestamp, Model: e.Message.Model, usageBuckets: buckets, Sidechain: e.Sidechain, Replay: replay, Requestless: e.RequestID == "", Message: message, Progress: progress, Tier: storedTier(claudeTier(u.Speed))})
 		if p.diagnostic != nil {
 			p.diagnostic.claudeSessions = append(p.diagnostic.claudeSessions, session)
 		}
@@ -957,16 +1074,22 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 		p.started = e.Timestamp
 		parent := e.Payload.ForkedFrom
 		var source struct {
-			Subagent struct {
-				ThreadSpawn struct {
-					Parent string `json:"parent_thread_id"`
-				} `json:"thread_spawn"`
-			} `json:"subagent"`
+			Subagent json.RawMessage `json:"subagent"`
+			Internal json.RawMessage `json:"internal"`
 		}
-		if json.Unmarshal(e.Payload.Source, &source) == nil {
-			p.spawned = source.Subagent.ThreadSpawn.Parent != ""
+		var origin string
+		_ = json.Unmarshal(e.Payload.Source, &origin)
+		_ = json.Unmarshal(e.Payload.Source, &source)
+		p.background = origin == "subagent" || origin == "internal" || source.Subagent != nil || source.Internal != nil
+		var subagent struct {
+			ThreadSpawn struct {
+				Parent string `json:"parent_thread_id"`
+			} `json:"thread_spawn"`
+		}
+		if json.Unmarshal(source.Subagent, &subagent) == nil {
+			p.spawned = subagent.ThreadSpawn.Parent != ""
 			if parent == "" {
-				parent = source.Subagent.ThreadSpawn.Parent
+				parent = subagent.ThreadSpawn.Parent
 			}
 		}
 		// A fork that refers to its history by a history_base object, and a rotated rollout, hold no
@@ -1057,6 +1180,7 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 	if e.Payload.Model != "" {
 		model = e.Payload.Model
 	}
+	review := autoReview(model) && p.parent != "" && p.session != "" && p.header == p.session
 	if autoReview(model) {
 		model = "" // the tokens stay in the Codex total; the reviewer id is not a model
 	}
@@ -1094,16 +1218,25 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 			}
 		}
 	} else {
+		identified := e.Payload.ResponseID != ""
 		if pending, ok := p.pending[p.latest]; ok {
 			matches := pending.usageBuckets == buckets
 			if totals, ok := p.pendingTotals[p.latest]; ok && e.Payload.Info != nil && e.Payload.Info.Total != nil {
 				matches = matches || totals == codexBuckets(e.Payload.Info.Total)
 			}
 			if matches {
+				identified = identified || pending.Own && pending.Model == "" && pending.usageBuckets == buckets
 				delete(p.pending, p.latest)
 				p.emitted[p.latest] = true
 				p.paired[p.latest] = pairedResponse{record: len(p.records), at: pending.At}
 			}
+		}
+		if len(p.records) == 1 && p.reviewStartKey != "" {
+			// A second event must confirm the opening snapshot, even on an append.
+			p.records[0].Review, p.records[0].ReviewHead = "", false
+		}
+		if review && countUsage && len(e.Payload.Info.Total) > 0 && len(e.Payload.Info.Last) > 0 {
+			p.reviewNotice(&record, e.Payload.Info.Total, e.Payload.Info.Last, identified)
 		}
 		p.records = append(p.records, record)
 	}
@@ -1148,6 +1281,11 @@ func usageNumber(u map[string]int64, keys ...string) int64 {
 // ForgetAccountingLocked erases only this tool's snapshots. Caller holds perf.lock.
 func ForgetAccountingLocked(cache, tool string) error {
 	forgetLiveCursors(tool)
+	if tool == sourceTool(toolid.ClaudeCodeSource) {
+		if err := removeOpenSubagents(cache); err != nil {
+			return err
+		}
+	}
 	l, ok := loadAccounting(cache)
 	if !ok {
 		return errors.New("accounting history unreadable; retry cleanup")
@@ -1187,6 +1325,90 @@ func (p *accountingTee) line(start, end int64, b []byte) {
 	p.usage.line(start, end, b)
 }
 func (p *accountingTee) finish() ([]turn, int64) { p.usage.finish(); return p.parser.finish() }
+
+// Tokei 505b5e7, usage.30s.py: _codex_initial_notification. A request or
+// output before the first count rules out an inherited opening notification.
+func reviewBoundary(line []byte) bool {
+	header := cxHeader.FindSubmatch(line[:min(len(line), 512)])
+	if header == nil {
+		return false
+	}
+	switch string(header[3]) {
+	case "user_message", "function_call_output", "custom_tool_call_output", "task_started":
+		return true
+	case "item_completed":
+		return bytes.Contains(line, []byte(`"type":"AgentMessage"`)) || bytes.Contains(line, []byte(`"type":"Reasoning"`))
+	}
+	return false
+}
+
+// Tokei 505b5e7, usage.30s.py: _codex_review_head. A notification alone
+// can be an independent request. A second identified response must extend
+// the opening counters by exactly its own usage.
+func (p *accountingParser) reviewNotice(r *usageRecord, total, last map[string]int64, identified bool) {
+	cumulative, delta := codexCumulative(total), codexCumulative(last)
+	// The reported total_tokens is derived. Compare the individual counters.
+	if len(p.records) == 1 && p.reviewStartKey != "" {
+		extends := identified
+		for i := range cumulative[:5] {
+			extends = extends && cumulative[i]-delta[i] == p.reviewStart[i]
+		}
+		if extends {
+			p.records[0].Review, p.records[0].ReviewHead = p.reviewStartKey, true
+		}
+	}
+	if identified {
+		r.Review = usageHash(cumulative[:5], "/", delta[:5])
+	} else if len(p.records) == 0 && !p.reviewStartBlocked {
+		p.reviewStart = cumulative
+		p.reviewStartKey = usageHash(cumulative[:5], "/", delta[:5])
+		if !slices.Equal(cumulative[:5], delta[:5]) {
+			r.Review, r.ReviewHead = p.reviewStartKey, true
+		}
+	}
+}
+
+// Tokei 505b5e7, usage.30s.py: _codex_review_replays.
+// A review can open with a sibling's last notification. Keep the evidence on the
+// original records so that a later import or removal can change the match.
+type reviewSnapshot struct {
+	parent, counters string
+	epoch            GrantEpoch
+}
+
+type reviewIndex map[reviewSnapshot]map[string]time.Time
+
+func reviewResponses(l accountingLedger, floor time.Time) reviewIndex {
+	index := reviewIndex{}
+	for _, f := range l.Files {
+		if f.Source != toolid.Codex || f.Parent == "" || f.Parent == f.Session {
+			continue
+		}
+		for _, r := range f.Records {
+			if r.Review == "" || r.ReviewHead || r.Copied || r.At.Before(floor) {
+				continue
+			}
+			key := reviewSnapshot{f.Parent, r.Review, bindingDayEpoch(f.Epoch)}
+			if index[key] == nil {
+				index[key] = map[string]time.Time{}
+			}
+			if at, ok := index[key][f.Session]; !ok || r.At.Before(at) {
+				index[key][f.Session] = r.At
+			}
+		}
+	}
+	return index
+}
+
+func (index reviewIndex) replayed(f usageFile, r usageRecord) bool {
+	key := reviewSnapshot{f.Parent, r.Review, bindingDayEpoch(f.Epoch)}
+	for session, at := range index[key] {
+		if session != f.Session && at.Before(r.At) {
+			return true
+		}
+	}
+	return false
+}
 
 // Forks replay the parent's usage: from its first record, or from a later one when the
 // parent's earlier history was compacted away. Usage no parent usage matches is the fork's own,
@@ -1347,15 +1569,10 @@ func codexBuckets(u map[string]int64) usageBuckets {
 	return b
 }
 
-// A live observer backfills its local starting day, never silently importing
-// older days on a later hook. Import ownership is independent of this boundary.
-func accountingLiveStart(cache string, now time.Time) time.Time {
-	if l, ok := loadPerf(cache); ok && !l.Since.IsZero() {
-		return dayStart(l.Since)
-	}
-	return dayStart(now)
-}
 func removeImportedAccountingLocked(cache string) error {
+	if err := removeOpenSubagents(cache); err != nil {
+		return err
+	}
 	l, ok := loadAccounting(cache)
 	if !ok {
 		return errors.New("accounting history unreadable; retry removal")
@@ -1558,17 +1775,21 @@ func mergeImportedUsage(old, incoming usageFile, ranges []span) usageFile {
 	if incoming.Source == toolid.Codex {
 		incoming.Ownership, owned = ownershipRead, readOwnership(incoming.Records)
 		incoming.Markers = true
+		incoming.ReviewScanned = incoming.Parent != ""
 	}
 	if old.Source != incoming.Source || !sameEpoch(old.Epoch, incoming.Epoch) {
 		return incoming
 	}
 	incoming.LiveObserved = old.LiveObserved
 	if old.LiveObserved {
+		incoming.Background = old.Background
 		incoming.Size, incoming.Modified = old.Size, old.Modified
 		// The live records kept below are as tier-aware as the live scan that wrote them; an import
 		// must not mark an older scan's records as tiered, or the next observation skips the rescan.
 		incoming.Tiered = old.Tiered
 		incoming.Pending = old.Pending
+		incoming.ReviewScanned = old.ReviewScanned
+		incoming.Copies, incoming.Transcript = old.Copies, old.Transcript
 		incoming.Markers = old.Markers // as Tiered: the next observation still reads an older scan again
 	}
 	for _, r := range old.Records {

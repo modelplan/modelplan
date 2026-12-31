@@ -7,9 +7,22 @@ public enum SettingsError: Error, Equatable {
     case unsupportedSchema, invalidPreference, tooLarge, invalidCatalogue, staleRevision, invalidTime
 }
 public enum SettingsTheme: String, Codable, CaseIterable, Sendable { case system, day, night }
-/// D604 (owner 2026-12-07): the night cockpit's colourway. Deep graphite is the default; grey is the original side-frame grey.
-/// Settings > Appearance; the quota widget is unchanged by it.
-public enum SettingsSkin: String, Codable, CaseIterable, Sendable { case graphite, grey, teSystem, teSilver, teBlack }
+public enum SettingsSkin: String, Codable, CaseIterable, Sendable {
+    case teSystem, teSilver, teBlack
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        switch raw {
+        case "graphite", "grey": self = .teSystem
+        default:
+            guard let skin = Self(rawValue: raw) else {
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown Deck skin")
+            }
+            self = skin
+        }
+    }
+}
 public enum SettingsSize: String, Codable, CaseIterable, Sendable {
     case small = "S", medium = "M", large = "L"
     public var nozzleDiameter: CGFloat {
@@ -102,7 +115,10 @@ public struct TESurfacePreferences: Codable, Equatable, Sendable {
     public var selfTest = true
     public var runLamp: TERunLamp?
     public var tourSeen: Bool?
+    public var models3DSeen: Bool?
     public var dismissedSubscriptions: [String]?
+    /// Tool IDs explicitly removed from Subscriptions. A denial alone can also mean Stop reading.
+    public var removedSubscriptions: [String]?
     /// P2-40: set once when the old `theme` choice was carried into `appearance`. It makes the saved `te` object differ from
     /// the default so the sparse writer keeps it, and the carry never runs a second time.
     public var themeCarried: Bool?
@@ -134,8 +150,7 @@ public struct SettingsPreferences: Codable, Sendable {
     public var sliverAlert = true
     /// D135: the cockpit deck lifts the own-plans filter and the 12-fader cap. Off by default.
     public var showAllModels = false
-    /// D604: the cockpit colourway; a missing key in a saved file means graphite.
-    public var skin: SettingsSkin = .graphite
+    public var skin: SettingsSkin = .teSystem
     public var te = TESurfacePreferences()
     public var showDock = true
     /// D114 (owner 2026-11-10, supersedes D56): auto-collapse is off by default. A fresh install, or a saved
@@ -233,7 +248,10 @@ public struct SettingsPreferences: Codable, Sendable {
     public func validate() throws {
         func validID(_ id: String) -> Bool { !id.isEmpty && id.utf8.count <= 256 && !id.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) }
         let dismissed = te.dismissedSubscriptions ?? []
+        let removed = te.removedSubscriptions ?? []
         guard dismissed.count <= 64, Set(dismissed).count == dismissed.count,
+              removed.count <= 64, Set(removed).count == removed.count,
+              removed.allSatisfy({ $0.range(of: "^[a-z][a-z0-9-]{0,63}$", options: .regularExpression) != nil }),
               dismissed.allSatisfy({ $0.range(of: "^[a-z0-9][a-z0-9#_.:-]{0,127}$", options: .regularExpression) != nil }),
               dockAlongFraction.isFinite, (0...1).contains(dockAlongFraction), dockDisplayID.map(validID) ?? true,
               dockFloatingSpot?.isValid ?? true,

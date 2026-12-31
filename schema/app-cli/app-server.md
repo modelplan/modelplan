@@ -245,6 +245,7 @@ type ConsentScope struct {
 	Keychain       *string `json:"keychain"`     // null when the scope needs no Keychain
 	CleanupPending bool    `json:"cleanupPending"`
 	Disabled       *string `json:"disabledReason,omitempty"` // e.g. "policy_pending" for a POST read awaiting approval
+	HistoryKept    bool    `json:"historyKept,omitempty"`    // a stopped local_history path whose saved usage is still here
 }
 
 type ConsentFacts struct {
@@ -258,6 +259,7 @@ type ConsentGrantParams struct {
 	TextVersion      int               `json:"consentTextVersion"`
 	Allow            []string          `json:"allow"`              // scope ids; subject to admission
 	Deny             []string          `json:"deny"`               // revoke; always accepted for known or retired scopes
+	StopHistory      []string          `json:"stopHistory,omitempty"` // stop reading local_history, retaining saved usage
 	Forget           []string          `json:"forget,omitempty"`   // revoke, and erase history and identity records
 	Keychain         map[string]string `json:"keychain,omitempty"` // scope -> "allow" | "deny"
 	Partial          bool              `json:"partial,omitempty"`  // requires partialGrantV1; see "Partial grants"
@@ -312,7 +314,7 @@ type MemberRefreshResult struct {
 type RefreshScheduled struct { // result; deferral is a normal result, not an error
 	Scope          string    `json:"scope"`
 	At             time.Time `json:"at"`
-	DisabledReason *string   `json:"disabledReason,omitempty"` // "cooldown" | "read_only" | "offline" | "policy_pending" | "withheld"
+	DisabledReason *string   `json:"disabledReason,omitempty"` // "cooldown" | "read_only" | "offline" | "policy_pending" | "withheld" | "budget_unknown" (the read limits cannot be read; nothing was queued)
 }
 
 type HistoryQueryParams struct {
@@ -453,6 +455,14 @@ the rows watcher picks up a new publication. After the first session starts, the
 server keeps that cache current with the ordinary public publication sync, which
 needs no consent and carries no account data; `--offline` and `--read-only` start
 no fetch. The events themselves start no fetch, and queries read only the cache.
+
+With `resetArrivalsV1` and `resetEvents`, a direct reset can carry optional
+`arrivals` on the rows projection and in cockpit details. Each entry names the
+local `subscriptionRef` and a `state` of `arrived`, `not_arrived` or `cannot_tell`.
+Only `arrived` carries `arrivedAt`, the start of the new period. A missing array,
+missing subscription or unknown state means `cannot_tell`. The public status
+keeps its own meaning. Reset credits use their existing count rule. The engine
+keeps the comparison in the local account snapshot and sends it only over stdio.
 
 The server advertises `resetEventFallbackV1` when a fallback is configured (D559).
 While the engine has no usable publication (the cache cannot be loaded or verified,

@@ -1,4 +1,17 @@
 {
+  "summaryMessage": {
+    "key": "summary.action",
+    "args": {
+      "tools": {
+        "en": "Tool A, Tool B",
+        "zh": "工具 A、工具 B"
+      },
+      "action": {
+        "en": "Sign in",
+        "zh": "登录"
+      }
+    }
+  },
   "calculatedOn": "2026-12-15",
   "details": {
     "publicationState": "absent",
@@ -654,6 +667,8 @@
       }
     },
     "usage": {
+      "accountingVersion": 1,
+      "pricingPublicationId": "synthetic",
       "measure": "synthetic",
       "today": {
         "bindings": [
@@ -814,7 +829,8 @@
                 "effort": "synthetic",
                 "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
               }
-            ]
+            ],
+            "otherModels": 1
           }
         ],
         "unboundModels": [
@@ -825,7 +841,9 @@
             "effort": "synthetic",
             "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
           }
-        ]
+        ],
+        "otherSubscriptionProjects": 1,
+        "otherUnboundModels": 1
       },
       "recent7d": {
         "bindings": [
@@ -986,7 +1004,8 @@
                 "effort": "synthetic",
                 "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
               }
-            ]
+            ],
+            "otherModels": 1
           }
         ],
         "unboundModels": [
@@ -997,7 +1016,9 @@
             "effort": "synthetic",
             "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
           }
-        ]
+        ],
+        "otherSubscriptionProjects": 1,
+        "otherUnboundModels": 1
       },
       "recent30d": {
         "bindings": [
@@ -1158,7 +1179,8 @@
                 "effort": "synthetic",
                 "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
               }
-            ]
+            ],
+            "otherModels": 1
           }
         ],
         "unboundModels": [
@@ -1169,7 +1191,9 @@
             "effort": "synthetic",
             "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
           }
-        ]
+        ],
+        "otherSubscriptionProjects": 1,
+        "otherUnboundModels": 1
       }
     },
     "providerHistory": [
@@ -1341,6 +1365,7 @@
         "state": "off",
         "reason": {
           "code": "ok",
+          "class": "reading",
           "text": {
             "en": "synthetic",
             "zh": "synthetic"
@@ -1429,7 +1454,17 @@
             "freshUntil": "2026-10-29T12:00:00.123456789Z",
             "lastFailure": {
               "code": "ok",
-              "at": "2026-10-29T12:00:00.123456789Z"
+              "at": "2026-10-29T12:00:00.123456789Z",
+              "class": "reading",
+              "text": {
+                "en": "synthetic",
+                "zh": "synthetic"
+              },
+              "action": "open_settings_consent",
+              "nextStep": {
+                "en": "synthetic",
+                "zh": "synthetic"
+              }
             },
             "windows": [
               {
@@ -1449,6 +1484,7 @@
                 "limitKey": "synthetic",
                 "poolKey": "synthetic",
                 "resetMode": "fixed",
+                "mcpRemaining": 1,
                 "remainingPercent": 42.5,
                 "resetsAt": "2026-10-29T12:00:00.123456789Z",
                 "expiresAt": "2026-10-29T12:00:00.123456789Z",
@@ -1492,6 +1528,20 @@
                     "en": "! Opus out ~2 h early",
                     "zh": "! Opus预计早用完约 2 小时"
                   }
+                },
+                "balance": {
+                  "label": {
+                    "en": "Wallet balance",
+                    "zh": "钱包余额"
+                  },
+                  "amount": {
+                    "en": "¥12.50",
+                    "zh": "¥12.50"
+                  },
+                  "read": {
+                    "en": "last read 12:00",
+                    "zh": "上次成功 12:00"
+                  }
                 }
               }
             ],
@@ -1507,6 +1557,7 @@
           "state": "off",
           "reason": {
             "code": "ok",
+            "class": "reading",
             "text": {
               "en": "synthetic",
               "zh": "synthetic"
@@ -1563,6 +1614,20 @@
                 "en": "! Opus out ~2 h early",
                 "zh": "! Opus预计早用完约 2 小时"
               }
+            },
+            "balance": {
+              "label": {
+                "en": "Wallet balance",
+                "zh": "钱包余额"
+              },
+              "amount": {
+                "en": "¥12.50",
+                "zh": "¥12.50"
+              },
+              "read": {
+                "en": "last read 12:00",
+                "zh": "上次成功 12:00"
+              }
             }
           }
         ],
@@ -1573,6 +1638,7 @@
       "state": "ok",
       "reason": {
         "code": "ok",
+        "class": "reading",
         "text": {
           "en": "synthetic",
           "zh": "synthetic"
@@ -1672,7 +1738,17 @@
             "freshUntil": "2026-10-29T12:00:00.123456789Z",
             "lastFailure": {
               "code": "ok",
-              "at": "2026-10-29T12:00:00.123456789Z"
+              "at": "2026-10-29T12:00:00.123456789Z",
+              "class": "reading",
+              "text": {
+                "en": "synthetic",
+                "zh": "synthetic"
+              },
+              "action": "open_settings_consent",
+              "nextStep": {
+                "en": "synthetic",
+                "zh": "synthetic"
+              }
             },
             "windows": [
               {
@@ -1692,6 +1768,7 @@
                 "limitKey": "synthetic",
                 "poolKey": "synthetic",
                 "resetMode": "fixed",
+                "mcpRemaining": 1,
                 "remainingPercent": 42.5,
                 "resetsAt": "2026-10-29T12:00:00.123456789Z",
                 "expiresAt": "2026-10-29T12:00:00.123456789Z",
@@ -1734,6 +1811,20 @@
                   "text": {
                     "en": "! Opus out ~2 h early",
                     "zh": "! Opus预计早用完约 2 小时"
+                  }
+                },
+                "balance": {
+                  "label": {
+                    "en": "Wallet balance",
+                    "zh": "钱包余额"
+                  },
+                  "amount": {
+                    "en": "¥12.50",
+                    "zh": "¥12.50"
+                  },
+                  "read": {
+                    "en": "last read 12:00",
+                    "zh": "上次成功 12:00"
                   }
                 }
               }

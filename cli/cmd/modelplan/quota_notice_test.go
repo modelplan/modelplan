@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/advise"
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/render"
@@ -63,6 +64,33 @@ func (h quotaHookTest) reading(source string, observed time.Time, windows ...quo
 	if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
 		h.t.Fatal(err)
 	}
+	if err := os.WriteFile(p, publicationJSON(h.t, data), 0600); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// comparedReading writes a weekly reading and, for Codex, an earlier one of the same period: the
+// engine says an announced reset has not reached the account only after such a comparison.
+func (h quotaHookTest) comparedReading(source string, observed time.Time, w quota.Window) {
+	h.t.Helper()
+	w.WindowMinutes = 7 * 24 * 60
+	h.reading(source, observed, w)
+	if source != "codex" {
+		return
+	}
+	p := filepath.Join(h.st.Dir, "observed", "codex-account.json")
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	var data map[string]any
+	if err := json.Unmarshal(raw, &data); err != nil {
+		h.t.Fatal(err)
+	}
+	earlier := quota.ResetReading{Kind: w.Kind, Minutes: w.WindowMinutes, At: observed.Add(-12 * time.Hour), Reset: *w.ResetsAt}
+	latest := earlier
+	latest.At = observed
+	data["resetReadings"] = []quota.ResetReading{earlier, latest}
 	if err := os.WriteFile(p, publicationJSON(h.t, data), 0600); err != nil {
 		h.t.Fatal(err)
 	}
@@ -537,6 +565,60 @@ func TestHookAgentSurplusBeforeWeeklyReset(t *testing.T) {
 	}
 }
 
+func TestCodexHookSkipsOldAndRetainedSurplus(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		age    time.Duration
+		failed bool
+	}{
+		{"old", 90 * time.Minute, false},
+		{"old after failure", 90 * time.Minute, true},
+		{"recent after failure", time.Minute, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newQuotaHookTest(t, "codex", "en")
+			t.Setenv("MODELPLAN_CODEX_ACCOUNT", "")
+			t.Setenv("MODELPLAN_READERS", "")
+			grantHistoryScopes(t, h.st.Dir, []string{consent.ScopeCodexRuntimeUsage}, nil)
+			stamp := consent.Capture().State().CaptureStamp(consent.ScopeCodexRuntimeUsage)
+			now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+			observed := now.Add(-tc.age)
+			w := hookWindow("five_hour", 80, now.Add(time.Hour))
+			w.WindowMinutes, w.ObservedAt = 300, observed
+			snap := map[string]any{"schemaVersion": 1, "status": "ok", "observedAt": observed,
+				"admission": stamp, "subscriptionRef": "account-a", "windows": []quota.Window{w}}
+			if tc.failed {
+				snap = map[string]any{"schemaVersion": 1, "status": "error", "observedAt": now, "admission": stamp, "good": snap}
+			}
+			p := filepath.Join(h.st.Dir, "observed", "codex-account.json")
+			if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, publicationJSON(t, snap), 0600); err != nil {
+				t.Fatal(err)
+			}
+			report := quota.ReadPermitted(quota.ProductionPaths(h.st.Dir, version), now)
+			if len(report.Accounts) != 1 || !report.Accounts[0].Stale || !report.Accounts[0].ObservedAt.Equal(observed) {
+				t.Fatalf("expected dated stale reading: %+v", report.Accounts)
+			}
+			var out bytes.Buffer
+			if code := adviseHookAt(strings.NewReader(`{"session_id":"thread"}`), &out, h.style, h.st, nil, common{offline: true}, "codex", "user-only", "", now); code != 0 {
+				t.Fatalf("hook exit %d", code)
+			}
+			var result struct {
+				System string `json:"systemMessage"`
+			}
+			if err := json.Unmarshal(out.Bytes(), &result); err != nil || result.System != "user-only" {
+				t.Fatalf("hook output: %s", out.String())
+			}
+			s := advise.Load(h.st.Dir)
+			if len(s.Armed) != 0 || len(s.Seen) != 0 || len(s.Quotas["thread"].Surpluses) != 0 {
+				t.Fatalf("remembered surplus: %+v", s)
+			}
+		})
+	}
+}
+
 func TestHookAgentSurplus(t *testing.T) {
 	for _, harness := range []string{"claude-code", "codex"} {
 		for _, lang := range []string{"en", "zh"} {
@@ -604,7 +686,7 @@ func TestHookAgentSurplusAnnouncement(t *testing.T) {
 					h := newQuotaHookTest(t, harness, lang)
 					h.publish(`"resets":[]`, `"resets":`+string(announcement))
 					// The announcement cannot override a real day-one pace warning.
-					h.reading(harness, now, hookWindow("weekly", 60, reset))
+					h.comparedReading(harness, now, hookWindow("weekly", 60, reset))
 					short := quotaLine(lang,
 						"Weekly quota: 40% used, day 1 of 7 begun (even share 14%); at the average pace so far it runs out in about 36 hours (resets in 6 days).",
 						"每周额度：已用 40%，已进入第 1 天（共 7 天，均匀份额 14%）；按目前的平均速度，约 36 小时后用完（6 天后重置）。")
@@ -615,13 +697,23 @@ func TestHookAgentSurplusAnnouncement(t *testing.T) {
 						t.Fatalf("after warning: %q", got)
 					}
 				})
+				t.Run("one reading", func(t *testing.T) {
+					h := newQuotaHookTest(t, harness, lang)
+					h.publish(`"resets":[]`, `"resets":`+string(announcement))
+					w := hookWindow("weekly", 86, reset)
+					w.WindowMinutes = 7 * 24 * 60
+					h.reading(harness, now, w)
+					if got := h.prompt("one", now); strings.Contains(got, "public announcement") || strings.Contains(got, "公开公告") {
+						t.Fatalf("announcement without a comparison: %q", got)
+					}
+				})
 				h := newQuotaHookTest(t, harness, lang)
 				h.publish(`"resets":[]`, `"resets":`+string(announcement))
 				d, _, err := publication.Load(h.st)
 				if err != nil || len(d.Resets) != 1 {
 					t.Fatalf("cached announcement: %v", err)
 				}
-				h.reading(harness, now, hookWindow("weekly", 86, reset))
+				h.comparedReading(harness, now, hookWindow("weekly", 86, reset))
 				got := h.prompt("thread", now)
 				if harness == "claude-code" {
 					if strings.Contains(got, "public announcement") || strings.Contains(got, "公开公告") {

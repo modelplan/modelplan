@@ -25,10 +25,6 @@ final class ConsentContractTests: XCTestCase {
             XCTAssertEqual(tool(id).tool, expected, id)
         }
         XCTAssertNil(tool("glm").tool)
-        XCTAssertEqual(CockpitFieldFleet.toolDevelopers, [
-            "codex": "openai", "claude": "anthropic", "gemini": "google", "grok": "xai", "kimi": "kimi", "zai": "zhipuai",
-            "minimax": "minimax", "qwen": "alibaba",
-        ])
     }
     func testPreviewMapsPresenceAndCanonicalConsentWithoutInventingReadings() throws {
         let facts = try preview([tool(), tool("cursor", access: .browserSession), tool("future-tool")])

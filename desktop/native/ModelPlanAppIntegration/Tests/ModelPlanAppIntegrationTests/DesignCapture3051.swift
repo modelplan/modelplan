@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Issue #3051: pictures of the TE widget and hover-card states that no other capture scenario shows: the engine's return
 // time (with two plans of one provider), a kept reading, the empty widget and the card, in both finishes and both
-// languages. The engine's rows and the finished tiles (#3272) are synthetic, built from the checked-in wire capture and the public provider list.
+// languages. Table pictures use the engine's projection and finished tiles from the same scene.
 // states.json names the rows of desktop/tests/shared/states/widget.json that each scene is for, with their words.
 // Headless: no window. The capture is skipped unless the design-captures workflow sets the output directory; a second test
 // runs everywhere and checks the list of pictures and the synthetic rows. It lives with the tests so that the hosted
@@ -15,6 +15,130 @@ import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanWire
 @_spi(DockResourceChecks) @testable import ModelPlanAppIntegration
+
+/// The same table lookup for the tile, card, strip and VoiceOver tests and their captures.
+struct WidgetTableRow: Decodable {
+    let id: String, zh: String, en: String, code_differs: String?
+    let scenes: [String]
+
+    private enum CodingKeys: String, CodingKey { case id, zh, en, code_differs, scene }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        id = try fields.decode(String.self, forKey: .id)
+        zh = try fields.decode(String.self, forKey: .zh)
+        en = try fields.decode(String.self, forKey: .en)
+        code_differs = try fields.decodeIfPresent(String.self, forKey: .code_differs)
+        if let name = try? fields.decode(String.self, forKey: .scene) {
+            scenes = [name]
+        } else {
+            scenes = try fields.decode([String].self, forKey: .scene)
+        }
+    }
+
+    static func table() throws -> [Self] {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../tests/shared/states/widget.json").standardizedFileURL
+        return try JSONDecoder().decode([Self].self, from: Data(contentsOf: url))
+    }
+
+    static func row(_ id: String) throws -> Self {
+        try XCTUnwrap(table().first { $0.id == id }, id)
+    }
+
+    static func scene(_ id: String) throws -> String {
+        let names = try row(id).scenes
+        XCTAssertEqual(names.count, 1, id)
+        return try XCTUnwrap(names.first, id)
+    }
+
+    /// Several scenes contain more than one subscription. Select the card with the fact the row describes.
+    static func cardRow(_ id: String, in surface: WireSurface) throws -> WireSurfaceRow {
+        let matches = surface.rows.filter { row in
+            guard let card = row.card else { return false }
+            switch id {
+            case "card-run-out": return row.mark == .inverted
+            case "card-used-up": return row.tile == .usedUp && row.unit.en == "h"
+            case "card-used-up-unknown": return row.tile == .usedUp
+            case "card-overage": return row.tile == .paidUse
+            case "card-peak": return card.peakUntil != nil
+            case "card-permission-keychain": return card.cause.en.contains("Keychain")
+            case "card-announced-reset", "card-confirmed-reset": return !card.resetEvent.en.isEmpty
+            case "card-long-names": return row.name.en.count > 24
+            default: return true
+            }
+        }
+        return try XCTUnwrap(matches.first, id)
+    }
+
+    static let captureRows = [
+        "tile-current-s-m", "tile-used-up", "tile-used-up-unknown", "tile-overage", "tile-failed-must-act-kept-reading",
+        "tile-old", "tile-monthly-only", "widget-twins", "widget-many", "widget-overflow", "widget-none", "",
+        "tile-counted-used", "tile-peak", "", "widget-all-hidden", "widget-reading",
+        "tile-failed-must-act-no-reading", "",
+    ]
+
+    /// Move the scene's readings and finished rows by the same interval. The capture supplies the envelope only.
+    /// `later`: the next delivery of the same rows.
+    static func live(_ name: String, at now: Date = Date(), later: Bool = false,
+                     cardFixture: String? = nil) throws -> (WireRowsSnapshot, WireSurfaces) {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<6 { root.deleteLastPathComponent() }
+        func object(_ path: String) throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent(path))) as? [String: Any])
+        }
+        let whole = ISO8601DateFormatter(), fraction = ISO8601DateFormatter()
+        fraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let all = try object("schema/app-cli/surfaces/scenes.json")
+        let then = try XCTUnwrap((all["now"] as? String).flatMap { whole.date(from: $0) })
+        let seconds = floor(now.timeIntervalSince(then))
+        func moved(_ value: Any) -> Any {
+            if let list = value as? [Any] { return list.map(moved) }
+            if let object = value as? [String: Any] { return object.mapValues(moved) }
+            guard let text = value as? String else { return value }
+            for format in [whole, fraction] {
+                if let date = format.date(from: text) { return format.string(from: date.addingTimeInterval(seconds)) }
+            }
+            return value
+        }
+        let scenes = try XCTUnwrap(all["scenes"] as? [[String: Any]])
+        let source = try XCTUnwrap(scenes.first { $0["name"] as? String == name }, name)
+        let scene = try XCTUnwrap(moved(source) as? [String: Any])
+        var snapshot = try object("schema/app-cli/captures/WireRowsSnapshot.json")
+        var projection = try XCTUnwrap(scene["projection"] as? [String: Any])
+        projection["resetEvents"] = scene["resetEvents"] ?? [Any]()
+        projection["forecasts"] = scene["forecasts"] ?? [Any]()
+        // The finished tiles stay as supplied. Give the pictured account the same
+        // window forecasts the provider uses for a "lasts" headline.
+        if cardFixture == "lasts" || cardFixture == "monthly-only" {
+            let rows = try XCTUnwrap(projection["rows"] as? [[String: Any]])
+            let source = cardFixture == "lasts" ? "codex" : "grok"
+            let row = try XCTUnwrap(rows.first { $0["id"] as? String == source })
+            let account = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
+            let ref = try XCTUnwrap(account["subscriptionRef"] as? String)
+            let windows = try XCTUnwrap(account["windows"] as? [[String: Any]])
+            projection["forecasts"] = try windows.map { window -> [String: Any] in
+                ["source": source, "subscriptionRef": ref, "windowId": try XCTUnwrap(window["id"]),
+                 "runsOutAt": NSNull(), "pace": "on_track", "basis": "none", "observedAt": try XCTUnwrap(window["observedAt"])]
+            }
+        } else if cardFixture == "long-names" {
+            var rows = try XCTUnwrap(projection["rows"] as? [[String: Any]])
+            let index = try XCTUnwrap(rows.firstIndex { $0["id"] as? String == "claude" })
+            var accounts = try XCTUnwrap(rows[index]["accounts"] as? [[String: Any]])
+            _ = try XCTUnwrap(accounts.first)
+            rows[index]["name"] = ["en": "Claude Code of the research group", "zh": "研究小组的 Claude Code 工具"]
+            accounts[0]["plan"] = ["id": "max", "name": ["en": "Enterprise Business Unlimited", "zh": "企业无限订阅计划"]]
+            rows[index]["accounts"] = accounts
+            projection["rows"] = rows
+        }
+        snapshot["projection"] = projection
+        if later { snapshot["sequence"] = try XCTUnwrap(snapshot["sequence"] as? Int) + 1 }
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: snapshot))
+        XCTAssertEqual(rows.projection.forecasts?.count, (projection["forecasts"] as? [Any])?.count, name)
+        return (rows,
+                try WireDecoder.decode(WireSurfaces.self, from: JSONSerialization.data(withJSONObject: try XCTUnwrap(scene["surfaces"]))))
+    }
+}
 
 @MainActor final class DesignCapture3051: XCTestCase {
     private static let finishes: [(name: String, appearance: SettingsTheme)] = [("silver", .day), ("black", .night)]
@@ -34,14 +158,32 @@ import ModelPlanWire
         try writeStates(to: out.appendingPathComponent("states.json"))
     }
 
-    // MARK: - The check that runs in every test run
+    // MARK: - The checks that run in every test run
+
+    /// The peak card's row comes from the cockpit's reply, which only the app can be given; no output directory is needed.
+    func testThePeakCardSceneShowsItsPeakRow() async throws {
+        let scene = try XCTUnwrap(cardScenes().first { $0.name == "peak" })
+        for (_, language) in Self.locales {
+            try await withApp(scene, appearance: .day, size: .medium, language: language) { app in
+                try self.assertPeakRow(app.composition.dock, language: language)
+            }
+        }
+    }
+
+    /// The card with spend amounts says them as estimates and draws each line whole; no output directory is needed.
+    func testThePaidSpendCardSaysItsEstimatesOnOneLineEach() async throws {
+        let scene = try XCTUnwrap(suppliedScenes().first { $0.name == "paid-spend" })
+        for (_, language) in Self.locales {
+            try await withSuppliedCard(scene, appearance: .day, language: language) { card in
+                try self.assertPaidSpend(card, language: language)
+            }
+        }
+    }
 
     /// Needs no output directory: the capture's pictures are exactly the registry's outputs, every scene states.json names
     /// is pictured, and the engine rows of every scene decode with nothing refused or dropped. It draws nothing.
     func testCaptureListMatchesTheRegistryAndEveryEngineScene() throws {
-        let registry = try XCTUnwrap(json("desktop/native/tools/ci/design-capture-registry.json") as? [String: Any])
-        let scenarios = try XCTUnwrap(registry["scenarios"] as? [String: Any])
-        let scenario = try XCTUnwrap(scenarios["3051-te-widget-states"] as? [String: Any])
+        let scenario = try XCTUnwrap(json("desktop/native/tools/ci/design-captures.d/3051-te-widget-states.json") as? [String: Any])
         let outputs = try XCTUnwrap(scenario["outputs"] as? [String])
         let pictures = try shots().map(\.file)
         let written = pictures + ["states.json"]
@@ -58,15 +200,60 @@ import ModelPlanWire
             XCTAssertTrue(pictures.contains { $0.hasPrefix(scene + "-silver-") }, "states.json names no picture: \(scene)")
         }
 
-        for scene in try widgetScenes() + cardScenes() {
+        let captures = try widgetScenes() + cardScenes()
+        var pictured = Set(WidgetTableRow.captureRows.filter { !$0.isEmpty })
+        for scene in captures {
             switch scene.rows {
+            case .table(let id):
+                pictured.insert(id)
+                let (rows, finished) = try WidgetTableRow.live(WidgetTableRow.scene(id), at: wall, cardFixture: scene.name)
+                XCTAssertEqual(rows.projection.invalidRowCount, 0, id)
+                XCTAssertFalse(finished.widget.rows.isEmpty, id)
+                if id.hasPrefix("card-") { _ = try WidgetTableRow.cardRow(id, in: finished.widget) }
             case .subs(let subs):
+                if scene.name == "reset-on-account" {
+                    let id = "card-reset-on-account"
+                    XCTAssertEqual(try WidgetTableRow.scene(id), scene.name)
+                    pictured.insert(id)
+                }
                 XCTAssertEqual(try snapshot(subs).projection.rows.count, subs.count, scene.name)
-                _ = try tiles(subs, peak: scene.peak)
+                _ = try tiles(subs, peak: false)
             case .unreadRow(let consent, let code):
                 XCTAssertEqual(try unreadSnapshot(consent: consent, code: code).projection.rows.count, 1, scene.name)
             case .none, .silent:
                 XCTAssertEqual(try snapshot([]).projection.rows.count, 0, scene.name)
+            }
+        }
+        // The lamp and the strip have their own capture runs. A picture of a tile is not a picture of its spoken label.
+        pictured.formUnion(["widget-one", "key-unread", "strip-rest", "strip-hover", "strip-keyboard-focus", "strip-label"])
+        let withoutPicture: Set<String> = [
+            "tile-current-l", "tile-run-out", "tile-failed-nothing-to-show", "tile-prepaid",
+            "tile-announced-reset", "tile-refill", "tile-running", "tile-orange-line",
+            "card-failed-must-act-no-reading", "card-permission-system", "card-permission-keychain",
+            "card-announced-reset", "card-confirmed-reset", "card-suppressed",
+            // The shared engine scenes lack both account arrivals. Capture #3515 pictures them with synthetic events.
+            "card-arrived-reset",
+            "strip-run-out", "strip-used-up", "strip-failed", "strip-old", "strip-unread", "strip-refill",
+            "a11y-cell", "a11y-cell-states", "a11y-key-and-add",
+        ]
+        XCTAssertEqual(Set(try WidgetTableRow.table().map(\.id)).subtracting(pictured), withoutPicture)
+    }
+
+    // The wallet uses the same failed account and finished tile as the hover card.
+    func drawKeptBalance(into folder: URL) async throws {
+        let scene = try XCTUnwrap(cardScenes().first { $0.name == "kept-balance" })
+        for (sizeName, size) in Self.sizes {
+            for finish in Self.finishes {
+                for (locale, language) in Self.locales {
+                    try await withApp(scene, appearance: finish.appearance, size: size, language: language) { app in
+                        let view = app.composition.dock.dockView
+                        let words = try XCTUnwrap(view.teTileWordsForChecks(Self.ref(0)))
+                        XCTAssertTrue(words.contains("$18.46"))
+                        XCTAssertTrue(words.contains(language == .english ? "old" : "旧"))
+                        let file = "widget-\(sizeName)-kept-balance-\(finish.name)-\(locale.prefix(2)).png"
+                        try write(try draw(view), to: folder.appendingPathComponent(file))
+                    }
+                }
             }
         }
     }
@@ -106,8 +293,60 @@ import ModelPlanWire
                     shots.append(Shot(file: name, take: { out in
                         try await self.withApp(scene, appearance: finish.appearance, size: .medium, language: language) { app in
                             let host = app.composition.dock
-                            try presentSyntheticHostCard(host, id: Self.ref(0))
-                            try self.write(try self.draw(card: host.card), to: out.appendingPathComponent(name))
+                            let member = try scene.cardMember()
+                            if scene.name == "lasts" {
+                                try host.setWorkingSignals([.init(subscriptionID: member, bindingVerified: true, fresh: true,
+                                                                  observedOutput: true, expiresAt: self.wall.addingTimeInterval(240))])
+                            }
+                            if scene.name == "reset-on-account" {
+                                let card = try XCTUnwrap(host.cardContent(for: member))
+                                let row = try XCTUnwrap(card.rows.first { $0.id.hasPrefix("reset-event:") })
+                                let state = try WidgetTableRow.row("card-reset-on-account")
+                                let english = language == .english
+                                let words = english ? state.en : state.zh
+                                let time = EngineResetEventWording(english: english).time(self.wall.addingTimeInterval(-600), now: self.wall)
+                                let cardTime = english ? time.replacingOccurrences(of: " ", with: "\u{00A0}") : time
+                                XCTAssertEqual(row.value, words.replacingOccurrences(of: "{time}", with: cardTime))
+                            }
+                            if scene.name == "peak" { try self.assertPeakRow(host, language: language) }
+                            try presentSyntheticHostCard(host, id: member)
+                            let fields = host.card.subviews.compactMap { $0 as? NSTextField }
+                            if scene.name == "lasts" {
+                                XCTAssertTrue(fields.contains { $0.stringValue == (language == .english ? "running" : "运行中") })
+                                let surface = try teWidgetScene(WidgetTableRow.scene("card-current"))
+                                let row = try XCTUnwrap(surface.rows.first { $0.memberId == member })
+                                let window = try XCTUnwrap(row.card?.windows.first { $0.emphasis == .value })
+                                let quota = window.value.en
+                                XCTAssertTrue(fields.contains { $0.stringValue == (language == .english ? "quota left \(quota)%" : "额度剩 \(quota)%") })
+                            }
+                            let english = language == .english
+                            if scene.name == "lasts" || scene.name == "monthly-only" {
+                                let monthly = scene.name == "monthly-only"
+                                let expected = english ? (monthly ? "Monthly" : "Weekly") + " lasts to its reset"
+                                    : (monthly ? "月额度" : "周额度") + "够用到下次重置"
+                                XCTAssertTrue(fields.contains { $0.stringValue == expected }, fields.map(\.stringValue).joined(separator: "\n"))
+                            } else if scene.name == "long-names" {
+                                let name = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text.name" })
+                                let plan = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text.plan" })
+                                XCTAssertEqual(name.bounds.width - 4, 120)
+                                XCTAssertGreaterThan(name.attributedStringValue.size().width, 120)
+                                XCTAssertGreaterThan(plan.attributedStringValue.size().width, plan.bounds.width - 4)
+                            } else if scene.name == "prepaid" || scene.name == "kept-balance" {
+                                let title = english ? "$18.46 Wallet balance" : "$18.46 钱包余额"
+                                let basis = scene.name == "kept-balance"
+                                    ? (english ? "Last known reading · 01:17" : "上次读数 · 01:17")
+                                    : (english ? "Pay as you go · No reset" : "按量付费 · 没有重置")
+                                try self.assertOneLineEach(host.card, [("te.conclusion", title), ("te.basis", basis)])
+                            } else if scene.name == "overage" {
+                                XCTAssertEqual(host.card.bounds.height, 60)
+                            } else if scene.name == "reset-on-account" {
+                                let parts = fields.compactMap { $0.accessibilityIdentifier() }
+                                    .filter { $0.hasPrefix("dock.card.text.row.reset-event:") }
+                                XCTAssertEqual(parts.compactMap { $0.components(separatedBy: ".").last }, ["label", "pill", "value", "detail"])
+                            }
+                            let image = try self.draw(card: host.card)
+                            try Self.checkGlass(image, dark: finish.appearance == .night)
+                            try self.write(image, to: out.appendingPathComponent(name))
                         }
                     }))
                 }
@@ -121,6 +360,8 @@ import ModelPlanWire
                     let name = "card-states-\(scene.name)-\(finish.name)-\(locale).png"
                     shots.append(Shot(file: name, take: { out in
                         try await self.withSuppliedCard(scene, appearance: finish.appearance, language: language) { card in
+                            if scene.name == "reading" { XCTAssertEqual(card.bounds.height, 60) }
+                            if scene.name == "paid-spend" { try self.assertPaidSpend(card, language: language) }
                             try self.write(try self.draw(card: card), to: out.appendingPathComponent(name))
                         }
                     }))
@@ -129,8 +370,10 @@ import ModelPlanWire
                     let name = "card-states-\(scene.name)-\(finish.name)-\(locale).png"
                     shots.append(Shot(file: name, take: { out in
                         try await self.withApp(scene, appearance: finish.appearance, size: .medium, language: language) { app in
-                            try self.write(try self.draw(card: try self.emptyCard(app.composition.dock)),
-                                           to: out.appendingPathComponent(name))
+                            let card = try self.emptyCard(app.composition.dock)
+                            let image = try self.draw(card: card)
+                            try Self.checkGlass(image, dark: finish.appearance == .night)
+                            try self.write(image, to: out.appendingPathComponent(name))
                         }
                     }))
                 }
@@ -162,13 +405,16 @@ import ModelPlanWire
         /// The engine says of every window that it lasts to its reset.
         var lasting = false
         var reserve = false
-        /// A prepaid API account's wallet, in yuan.
+        var resetArrived = false
+        /// A prepaid API account’s wallet.
         var balance: Double? = nil
+        var currency = "CNY"
         /// The engine's return time of a used-up quota or of paid use, already rounded: value, unit (English, Chinese).
         var back: (value: String, en: String, zh: String)? = nil
     }
 
     private enum Rows {
+        case table(String)
         /// Subscriptions with a reading.
         case subs([Sub])
         /// One row without an account, as the engine sends it for a tool it did not read.
@@ -188,64 +434,30 @@ import ModelPlanWire
         var emptyCard = false
         var paused = false
         var hidden = false
-        /// The first subscription is in a confirmed peak.
-        var peak = false
+        @MainActor func cardMember() throws -> String {
+            guard case .table(let id) = rows else { return DesignCapture3051.ref(0) }
+            let surface = try teWidgetScene(WidgetTableRow.scene(id))
+            if name == "lasts" { return try XCTUnwrap(surface.rows.first { $0.rowId == "codex" }).memberId }
+            return try WidgetTableRow.cardRow(id, in: surface).memberId
+        }
     }
 
     private func week(_ left: Int?, _ hours: Double? = 100) -> Window { Window(role: "weekly", left: left, resetHours: hours) }
-    private func five(_ left: Int?, _ hours: Double? = 3.5) -> Window { Window(role: "session", left: left, resetHours: hours) }
-    private func month(_ left: Int?, _ hours: Double? = 290) -> Window { Window(role: "monthly", left: left, resetHours: hours) }
-
-    /// Paid use: the 5-hour window is full and past its quota, the week still has some.
-    private func paid(_ provider: String, plan: String = "Pro", value: String, en: String, zh: String) -> Sub {
-        Sub(provider: provider, plan: plan, windows: [Window(role: "session", left: 0, resetHours: 2, full: true), week(42)],
-            back: (value, en, zh))
-    }
-
     private func widgetScenes() throws -> [WidgetScene] {
-        let used = { (provider: String, plan: String, hours: Double, value: String, en: String, zh: String) in
-            Sub(provider: provider, plan: plan, windows: [self.week(0, hours)], back: (value, en, zh))
-        }
-        let old = Sub(provider: "codex", windows: [week(34)], state: "stale", value: "retained", age: 1_800)
-        return [
-            // #2850: the engine's return time under a used-up tile and under paid use, and a used-up tile without one.
-            WidgetScene(name: "return", rows: .subs([
-                used("claude", "Pro", 26, "26", "h", "时"),
-                used("codex", "Pro", 140, "5.9", "d", "天"),
-                Sub(provider: "zai", windows: [week(0, nil)]),
-                paid("kimi", value: "2h", en: "2h", zh: "2时"),
-                paid("cursor", value: "26h", en: "26h", zh: "26时"),
-                paid("grok", value: "5.9d", en: "5.9d", zh: "5.9天"),
-                paid("qwen", value: "29.9d", en: "29.9d", zh: "29.9天"),
-            ])),
-            // Two plans of one provider write their plan word: ready, used up, paid use and old.
-            WidgetScene(name: "plans", rows: .subs([
-                Sub(provider: "claude", plan: "Max", windows: [week(62)]),
-                used("claude", "Pro", 26, "26", "h", "时"),
-                paid("codex", plan: "Max", value: "2h", en: "2h", zh: "2时"),
-                old,
-            ])),
-            // A reading that is kept: after a failed refresh, after a sign-in expired, and only old.
-            WidgetScene(name: "kept", rows: .subs([
-                Sub(provider: "codex", windows: [week(34)], state: "failed", value: "retained", age: 4_800, failure: "network"),
-                Sub(provider: "gemini", windows: [week(34)], state: "failed", value: "retained", age: 4_800,
-                    failure: "login_expired"),
-                Sub(provider: "claude", windows: [week(53)], state: "stale", value: "retained", age: 1_500),
-                Sub(provider: "kimi", windows: [week(71)]),
-            ])),
-            // #3143: a confirmed peak hatches the empty cells of the bar.
-            WidgetScene(name: "peak", rows: .subs([Sub(provider: "zai", windows: [week(34)])]), peak: true),
-            WidgetScene(name: "empty-none", rows: .none, empty: "empty", emptyCard: true),
-            WidgetScene(name: "empty-reading", rows: .silent, empty: "", emptyCard: true),
-            WidgetScene(name: "empty-permission", rows: .unreadRow(consent: "unset", code: "consent_required"),
-                        empty: "waiting", emptyCard: true),
+        [
+            WidgetScene(name: "return", rows: .table("tile-used-up")),
+            WidgetScene(name: "plans", rows: .table("widget-twins")),
+            WidgetScene(name: "kept", rows: .table("tile-failed-must-act-kept-reading")),
+            WidgetScene(name: "peak", rows: .table("tile-peak")),
+            WidgetScene(name: "empty-none", rows: .table("widget-none"), emptyCard: true),
+            WidgetScene(name: "empty-reading", rows: .table("widget-reading"), emptyCard: true),
+            WidgetScene(name: "empty-permission", rows: .table("tile-no-consent"), emptyCard: true),
             WidgetScene(name: "empty-cannot-read", rows: .unreadRow(consent: "implicit", code: "not_signed_in"),
                         empty: "causes", emptyCard: true),
             WidgetScene(name: "empty-no-reading-yet", rows: .unreadRow(consent: "implicit", code: "no_usage_windows"),
                         empty: "nothing_to_show", emptyCard: true),
             WidgetScene(name: "empty-paused", rows: .none, empty: "", emptyCard: true, paused: true),
-            WidgetScene(name: "empty-all-hidden", rows: .subs([Sub(provider: "claude", windows: [week(62)])]),
-                        empty: "all_hidden", hidden: true),
+            WidgetScene(name: "empty-all-hidden", rows: .table("widget-all-hidden"), hidden: true),
         ]
     }
 
@@ -253,30 +465,31 @@ import ModelPlanWire
 
     /// Each card is the first subscription of its rows.
     private func cardScenes() throws -> [WidgetScene] {
-        let cards: [(String, [Sub])] = [
-            ("current", [Sub(provider: "codex", windows: [week(34)])]),
-            ("lasts", [Sub(provider: "codex", windows: [week(34)], lasting: true)]),
-            ("all-windows", [Sub(provider: "codex", windows: [five(0, 2), week(40), month(50)])]),
-            ("run-out", [Sub(provider: "codex", windows: [week(30)], runOutHours: 53)]),
-            ("used-up", [Sub(provider: "codex", windows: [week(0, 26)])]),
-            ("used-up-unknown", [Sub(provider: "codex", windows: [week(0, nil)])]),
-            ("old", [Sub(provider: "codex", windows: [week(34)], state: "stale", value: "retained", age: 1_500)]),
-            ("old-at-zero", [Sub(provider: "codex", windows: [week(0)], state: "stale", value: "retained", age: 1_800)]),
-            ("old-two-plans", [Sub(provider: "codex", plan: "Max", windows: [week(34)], state: "stale", value: "retained",
-                                   age: 1_500),
-                               Sub(provider: "codex", windows: [week(62)])]),
-            ("failed-kept", [Sub(provider: "codex", windows: [week(34)], state: "failed", value: "retained", age: 4_800,
-                                 failure: "network")]),
-            ("failed-must-act-kept", [Sub(provider: "gemini", windows: [week(34)], state: "failed", value: "retained",
-                                          age: 4_800, failure: "login_expired")]),
-            ("reserve", [Sub(provider: "codex", windows: [week(34)], reserve: true)]),
-            ("overage", [paid("codex", value: "2h", en: "2h", zh: "2时")]),
-            ("prepaid", [Sub(provider: "deepseek", windows: [], balance: 12.5)]),
-            ("monthly-only", [Sub(provider: "codex", windows: [month(60, 288)])]),
-            ("long-names", [Sub(provider: "copilot", plan: "Enterprise Business Unlimited", windows: [week(34)],
-                                state: "stale", value: "retained", age: 1_500)]),
+        let cards: [(String, Rows)] = [
+            ("current", .table("card-current")),
+            ("lasts", .table("card-current")),
+            ("all-windows", .table("card-all-windows")),
+            ("run-out", .table("card-run-out")),
+            ("used-up", .table("card-used-up")),
+            ("used-up-unknown", .table("card-used-up-unknown")),
+            ("old", .table("card-old")),
+            // These three combinations have no state row of their own.
+            ("old-at-zero", .subs([Sub(provider: "codex", windows: [week(0)], state: "stale", value: "retained", age: 1_800)])),
+            ("old-two-plans", .subs([Sub(provider: "codex", plan: "Max", windows: [week(34)], state: "stale", value: "retained",
+                                         age: 1_500), Sub(provider: "codex", windows: [week(62)])])),
+            ("failed-kept", .table("card-failed-no-action-kept")),
+            ("failed-must-act-kept", .table("card-failed-must-act-kept")),
+            ("reserve", .table("card-reserve")),
+            ("overage", .table("card-overage")),
+            ("prepaid", .table("card-prepaid")),
+            ("kept-balance", .subs([Sub(provider: ReaderKeyProvider.deepseek.rawValue, windows: [], state: "stale",
+                                        value: "retained", age: 4_800, failure: "network", balance: 18.46, currency: "USD")])),
+            ("monthly-only", .table("card-monthly-only")),
+            ("long-names", .table("card-long-names")),
+            ("peak", .table("card-peak")),
+            ("reset-on-account", .subs([Sub(provider: "codex", windows: [week(80)], resetArrived: true)])),
         ]
-        return cards.map { WidgetScene(name: $0.0, rows: .subs($0.1)) }
+        return cards.map { WidgetScene(name: $0.0, rows: $0.1) }
     }
 
     // MARK: - The app with a scene
@@ -294,18 +507,32 @@ import ModelPlanWire
             p.te.appearance = appearance; p.showPercentages = true
             for _ in 0..<16 { p.onboarding.next() }
         }
-        let subs: [Sub]
+        // Put the kept wallet's 80-minute-old observation at 01:17 local time.
+        let wall = scene.name == "kept-balance"
+            ? try XCTUnwrap(Calendar.current.date(bySettingHour: 2, minute: 37, second: 0, of: self.wall))
+            : self.wall
+        var subs: [Sub] = []
         let rows: WireRowsSnapshot
-        switch scene.rows {
-        case .subs(let value): subs = value; rows = try snapshot(value)
-        case .unreadRow(let consent, let code): subs = []; rows = try unreadSnapshot(consent: consent, code: code)
-        case .none, .silent: subs = []; rows = try snapshot([])
-        }
         let finished: WireSurfaces?
-        switch scene.empty {
-        case nil: finished = try tiles(subs, peak: scene.peak)
-        case ""?: finished = nil
-        case let name?: finished = try engineWidget(teWidgetScene(name).rows)
+        switch scene.rows {
+        case .table(let id):
+            let live = try WidgetTableRow.live(WidgetTableRow.scene(id), at: wall, cardFixture: scene.name)
+            rows = live.0
+            finished = live.1
+        case .subs(let value):
+            subs = value
+            rows = try snapshot(value, at: wall)
+            if let name = scene.empty {
+                finished = try engineWidget(teWidgetScene(name).rows)
+            } else {
+                finished = try tiles(subs, peak: false)
+            }
+        case .unreadRow(let consent, let code):
+            rows = try unreadSnapshot(consent: consent, code: code)
+            finished = try engineWidget(teWidgetScene(XCTUnwrap(scene.empty)).rows)
+        case .none, .silent:
+            rows = try snapshot([])
+            finished = nil
         }
         let silent: Bool
         if case .silent = scene.rows { silent = true } else { silent = false }
@@ -317,6 +544,7 @@ import ModelPlanWire
                 if silent { return QuietEngine(store: store) }
                 return WP15Engine(store: store, rows: rows, finished: finished)
             }, activateSettings: {})
+        app.composition.dock.teStatedRowsForChecks = nil
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         var failure: Error?
         do {
@@ -325,8 +553,8 @@ import ModelPlanWire
                 for _ in 0..<500 where dock.dockView.presentedReadingsForChecks.isEmpty {
                     try await Task.sleep(for: .milliseconds(10))
                 }
-                for index in subs.indices {
-                    _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.visible(Self.ref(index), false))
+                for id in rows.projection.rows.flatMap(\.accounts).compactMap(\.subscriptionRef) {
+                    _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.visible(id, false))
                 }
             }
             if scene.paused {
@@ -336,12 +564,13 @@ import ModelPlanWire
             // The tiles are asked for after the rows arrive.
             let expected = (finished ?? WireOfflineSurfaces.loading).widget.rows.map { language == .chinese ? $0.spoken.zh : $0.spoken.en }
             func ready() -> Bool {
-                dock.dockView.teTilesForChecks.map(\.spoken) == expected
-                    && (scene.empty != nil || dock.dockView.presentedReadingsForChecks.count == subs.count)
+                guard dock.dockView.teTilesForChecks.map(\.spoken) == expected else { return false }
+                if case .subs = scene.rows, scene.empty == nil { return dock.dockView.presentedReadingsForChecks.count == subs.count }
+                return true
             }
             for _ in 0..<500 where !ready() { try await Task.sleep(for: .milliseconds(10)) }
             XCTAssertTrue(ready(), "\(scene.name): \(dock.dockView.teTilesForChecks.map(\.spoken))")
-            if scene.peak { try await deliverPeak(subs, to: app) }
+            if case .table("card-peak") = scene.rows { try await deliverPeak(to: app) }
             try await body(app)
         } catch { failure = error }
         app.composition.dock.close()
@@ -349,26 +578,48 @@ import ModelPlanWire
         if let failure { throw failure }
     }
 
-    /// The engine's cockpit reply with a confirmed peak of the first subscription, then the same rows once more: the card
-    /// names a peak with the next rows. The tile's hatch is in the engine's row.
-    private func deliverPeak(_ subs: [Sub], to app: EngineDockMenuApplication) async throws {
+    /// The row of `card-peak` that states the peak, with the times moved to this run.
+    private func peakCardRow() throws -> WireSurfaceRow {
+        let id = "card-peak"
+        return try WidgetTableRow.cardRow(id, in: WidgetTableRow.live(WidgetTableRow.scene(id), at: wall).1.widget)
+    }
+
+    /// The hover card takes a peak from the cockpit's reply, not from the engine's finished card (#3141): send a confirmed
+    /// peak that ends when the finished card says, then the same rows once more, and wait for the card's row.
+    private func deliverPeak(to app: EngineDockMenuApplication) async throws {
+        let row = try peakCardRow()
         let store = app.composition.store, stamp = ISO8601DateFormatter()
         let delivery = try XCTUnwrap(store.snapshot.delivery)
         var value = try XCTUnwrap(json("schema/app-cli/captures/WireCockpitData.json") as? [String: Any])
         var details = try XCTUnwrap(value["details"] as? [String: Any])
-        details["peaks"] = [["rowId": try XCTUnwrap(subs.first).provider, "status": "confirmed",
+        for key in ["subscriptions", "sessions", "alerts", "forecasts", "recentSessions"] { details[key] = [Any]() }
+        details["peaks"] = [["rowId": row.rowId, "status": "confirmed",
                              "startsAt": stamp.string(from: wall.addingTimeInterval(-3600)),
-                             "endsAt": stamp.string(from: wall.addingTimeInterval(3600))]]
+                             "endsAt": try XCTUnwrap(row.card?.peakUntil?.rawValue)]]
         value["details"] = details
         let cockpit = try WireDecoder.decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: value))
         await store.consume(.response(requestID: .string("synthetic-peak"), .cockpit(try EngineReply(
             envelope: .init(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
                 consentGeneration: delivery.floor.generation, data: cockpit), delivery: delivery))))
-        let rows = try snapshot(subs, later: true)
+        let rows = try WidgetTableRow.live(WidgetTableRow.scene("card-peak"), at: wall, later: true).0
         await store.consume(.rowsChanged(try EngineReply(
             envelope: .init(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
                 consentGeneration: delivery.floor.generation, data: rows), delivery: delivery),
             invalidRowCount: rows.projection.invalidRowCount))
+        for _ in 0..<500 {
+            let card = try app.composition.dock.cardContent(for: row.memberId, at: wall)
+            if card?.rows.contains(where: { $0.id == "te.peak" }) == true { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    private func assertPeakRow(_ host: StaticDockPreviewHost, language: SettingsLanguage) throws {
+        let row = try peakCardRow(), english = language == .english
+        let until = try XCTUnwrap(EngineResetTimestampContract.date(row.card?.peakUntil))
+        let card = try XCTUnwrap(host.cardContent(for: row.memberId, at: wall))
+        let peak = try XCTUnwrap(card.rows.first { $0.id == "te.peak" }, "The peak card has no peak row")
+        XCTAssertEqual(peak.label, english ? "Peak" : "高峰")
+        XCTAssertEqual(peak.value, TEWidgetCardWords.peakNow(until: until, chinese: !english))
     }
 
     /// The engine's finished tiles for these subscriptions, one each (`cli/internal/surfaces` states them in the app).
@@ -381,9 +632,11 @@ import ModelPlanWire
             let window = sub.windows.first, left = window?.left ?? 0
             let word = window?.role == "session" ? ("5时", "5h") : window?.role == "monthly" ? ("月", "mo") : ("周", "wk")
             if let balance = sub.balance {
-                let amount = String(format: "¥%.2f", balance)
-                return try engineTile(Self.ref(index), .amount, vendor: vendor, plan: plan, label: ("余额", "Balance"),
-                                      value: (amount, amount), under: ("余额", "Balance"), spoken: (name, name))
+                let amount = String(format: "$%.2f", balance)
+                let kept = sub.value == "retained"
+                return try engineTile(Self.ref(index), kept ? .kept : .amount, vendor: vendor, plan: plan,
+                                      label: kept ? ("旧", "old") : ("余额", "Balance"),
+                                      value: (amount, amount), under: kept ? ("", "") : ("余额", "Balance"), spoken: (name, name))
             }
             if window?.full == true, let back = sub.back {
                 return try engineTile(Self.ref(index), .paidUse, vendor: vendor, plan: plan, label: ("恢复", "back"),
@@ -423,10 +676,10 @@ import ModelPlanWire
     }
 
     private func decoded(_ root: [String: Any], _ projection: [String: Any], rows: [[String: Any]],
-                         forecasts: [[String: Any]] = []) throws -> WireRowsSnapshot {
+                         forecasts: [[String: Any]] = [], resetEvents: [[String: Any]] = []) throws -> WireRowsSnapshot {
         var root = root, projection = projection
         projection["rows"] = rows; projection["forecasts"] = forecasts
-        projection["resetEvents"] = []; projection["unread"] = ["records": [[String: Any]]()]
+        projection["resetEvents"] = resetEvents; projection["unread"] = ["records": [[String: Any]]()]
         root["projection"] = projection
         let result = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
         // The decoder puts a placeholder for a row it refuses and drops forecasts it cannot read; neither may pass.
@@ -442,18 +695,38 @@ import ModelPlanWire
         row.removeValue(forKey: "quotaDisplay"); row.removeValue(forKey: "refreshNotBefore")
         row["id"] = "gemini"; row["vendorKey"] = "google"; row["name"] = ["en": "Gemini CLI", "zh": "Gemini CLI"]
         row["consent"] = consent; row["surfaces"] = ["menu", "settings"]; row["accounts"] = [[String: Any]]()
-        row["state"] = consent == "unset" ? "needs_consent" : "needs_action"
-        row["reason"] = ["code": code, "text": ["en": "Synthetic reason", "zh": "合成原因"]]
+        row["state"] = consent == "unset" ? "needs_consent" : code == "no_usage_windows" ? "empty" : "needs_action"
+        let words = try engineWords(code, tool: "gemini")
+        row["reason"] = ["code": code, "class": try XCTUnwrap(words["class"]), "text": try XCTUnwrap(words["text"])]
+        row["nextStep"] = ["action": "none", "text": try XCTUnwrap(words["nextStep"])]
         row["expiresAt"] = "2099-01-01T00:00:00Z"
-        row.removeValue(forKey: "stateAfterExpiry"); row.removeValue(forKey: "nextStep")
+        row.removeValue(forKey: "stateAfterExpiry")
         return try decoded(root, projection, rows: [row])
     }
 
-    /// `later`: the next delivery of the same rows.
-    private func snapshot(_ subs: [Sub], later: Bool = false) throws -> WireRowsSnapshot {
-        let (wire, projection, template) = try captured()
-        var root = wire
-        if later { root["sequence"] = try XCTUnwrap(root["sequence"] as? Int) + 1 }
+    static func providerID(for code: String) throws -> String {
+        switch code {
+        case "schema_changed", "option_rejected": return "kiro"
+        case "unsupported_client": return "gemini"
+        case "keychain_denied", "saved_key_refused": return "zai"
+        case "network", "file_unreadable", "parse_error": return "codex"
+        case "login_expired": return "gemini"
+        default: throw CocoaError(.coderInvalidValue)
+        }
+    }
+
+    /// The same engine rows feed the Deck, the Settings window and the hover cards.
+    func failureRows(_ code: String, kept: Bool) throws -> WireRowsSnapshot {
+        let provider = try Self.providerID(for: code)
+        let state = code == "keychain_denied" ? "needs_keychain" :
+            ["unsupported_client", "saved_key_refused"].contains(code) ? "needs_action" : "failed"
+        return try snapshot([Sub(provider: provider, windows: kept ? [week(34)] : [], state: state,
+                                 value: kept ? "retained" : "none", age: 4_800, failure: code)])
+    }
+
+    private func snapshot(_ subs: [Sub], at date: Date? = nil) throws -> WireRowsSnapshot {
+        let wall = date ?? self.wall
+        let (root, projection, template) = try captured()
         let accountTemplate = try XCTUnwrap((template["accounts"] as? [[String: Any]])?.first)
         let windowTemplate = try XCTUnwrap((accountTemplate["windows"] as? [[String: Any]])?.first)
         let providers = try XCTUnwrap(json("desktop/tests/cockpit/fidelity/provider-surfaces.json") as? [[String: Any]])
@@ -479,7 +752,6 @@ import ModelPlanWire
             account["plan"] = ["id": sub.plan.lowercased().replacingOccurrences(of: " ", with: "-"),
                                "name": ["en": sub.plan, "zh": sub.plan]]
             account["lastFailure"] = NSNull()
-            if let failure = sub.failure { account["lastFailure"] = ["code": failure, "at": stamp(-60)] }
             account["observedAt"] = stamp(-sub.age)
             let firstReset = sub.windows.first?.resetHours.map { $0 * 3600 }
             account["freshUntil"] = sub.value == "current" ? far : stamp(firstReset ?? 3_600)
@@ -515,7 +787,7 @@ import ModelPlanWire
             }
             if let balance = sub.balance {
                 account["kind"] = "api"; account["route"] = "api_key_api"
-                account["credits"] = ["balance": balance, "unit": "money", "currency": "CNY"]
+                account["credits"] = ["balance": balance, "unit": "money", "currency": sub.currency, "observedAt": stamp(-sub.age)]
             }
             var row = template
             row.removeValue(forKey: "quotaDisplay"); row.removeValue(forKey: "refreshNotBefore")
@@ -529,15 +801,21 @@ import ModelPlanWire
                 row["nextStep"] = NSNull(); row["expiresAt"] = far
                 row["stateAfterExpiry"] = ["state": "stale", "reason": stale, "nextStep": NSNull()]
             } else {
-                // The card words a failure from the app's own cause table, so this engine text is not what it shows.
-                var reason = stale
-                if let code = sub.failure { reason = ["code": code, "text": ["en": "Synthetic reason", "zh": "合成原因"]] }
-                row["reason"] = reason
+                row["reason"] = stale
                 row["nextStep"] = ["action": "refresh", "text": ["en": "Refresh when permitted", "zh": "在允许时刷新"],
                                    "availableAt": NSNull(), "disabledReason": NSNull()]
                 row["expiresAt"] = NSNull(); row["stateAfterExpiry"] = NSNull()
             }
-            row["accounts"] = [account]
+            if let code = sub.failure {
+                let words = try engineWords(code, tool: sub.provider)
+                if sub.value == "none" { row["surfaces"] = ["menu", "settings"] }
+                let kind = try XCTUnwrap(words["class"]), said = try XCTUnwrap(words["text"]), step = try XCTUnwrap(words["nextStep"])
+                row["reason"] = ["code": code, "class": kind, "text": said]
+                let action = try XCTUnwrap(words["action"] as? String)
+                row["nextStep"] = ["action": action, "text": step, "availableAt": NSNull(), "disabledReason": NSNull()]
+                account["lastFailure"] = ["code": code, "at": stamp(-60), "class": kind, "text": said, "action": action, "nextStep": step]
+            }
+            row["accounts"] = sub.value == "none" ? [[String: Any]]() : [account]
             rows.append(row)
             // A run-out estimate is for the first window; "lasts" is said of every window.
             func forecast(_ window: Window, runsOutAt: Any, pace: String, basis: String) {
@@ -553,15 +831,120 @@ import ModelPlanWire
                 for window in sub.windows { forecast(window, runsOutAt: NSNull(), pace: "on_track", basis: "none") }
             }
         }
-        let result = try decoded(root, projection, rows: rows, forecasts: forecasts)
+        // The reset reached this account ten minutes ago, within the announced window.
+        let events: [[String: Any]] = subs.indices.filter { subs[$0].resetArrived }.map { index in
+            ["version": 1, "id": "synthetic-reset-1", "provider": "openai", "rowId": "codex", "planIds": ["pro"],
+             "status": "announced", "publishedAt": stamp(-3_600), "expiresAt": stamp(86_400),
+             "source": ["kind": "publication", "publicationId": "0123456789abcdef01234567", "url": "https://example.test/reset"],
+             "schedule": ["precision": "window", "from": stamp(-3_600), "through": stamp(3_600)],
+             "arrivals": [["subscriptionRef": Self.ref(index), "state": "arrived", "arrivedAt": stamp(-600)]]]
+        }
+        let result = try decoded(root, projection, rows: rows, forecasts: forecasts, resetEvents: events)
+        XCTAssertEqual(result.projection.resetEvents?.count, events.count, "the synthetic reset was dropped")
         // The decoder also drops a wallet or a failure it cannot read, which would picture another state.
         for (sub, row) in zip(subs, result.projection.rows) {
             let account = row.accounts.first
+            if sub.value == "none" {
+                XCTAssertTrue(row.accounts.isEmpty)
+                continue
+            }
             XCTAssertEqual(account?.windows.count, sub.windows.count, sub.provider)
             XCTAssertEqual(account?.credits != nil, sub.balance != nil, sub.provider)
             XCTAssertEqual(account?.lastFailure != nil, sub.failure != nil, sub.provider)
         }
         return result
+    }
+
+    /// The engine's own class, sentence and step of a cause, from the list Go writes
+    /// (cli/internal/surfaces/cause_words_test.go). A missing entry would picture a different cause.
+    private func engineWords(_ code: String, tool: String) throws -> [String: Any] {
+        let file = try XCTUnwrap(json("desktop/tests/shared/cause-words.json") as? [String: Any])
+        let entries = try XCTUnwrap(file["causes"] as? [[String: Any]])
+        return try XCTUnwrap(entries.first {
+            $0["code"] as? String == code && ($0["tools"] as? [String])?.contains(tool) == true
+        }, "\(tool) \(code)")
+    }
+
+    /// #2883: Kiro's card over a kept reading, with the longer cause and the time of the last good read.
+    func drawKiroKeptCard(into folder: URL, dark: Bool, locale: String) async throws {
+        let finish: SettingsTheme = dark ? .night : .day
+        let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
+        let kept = Sub(provider: try Self.providerID(for: "schema_changed"), windows: [week(34)], state: "failed",
+                       value: "retained", age: 4_800, failure: "schema_changed")
+        let scene = WidgetScene(name: kept.provider, rows: .subs([kept]))
+        try await withApp(scene, appearance: finish, size: .medium, language: language) { app in
+            let host = app.composition.dock
+            try presentSyntheticHostCard(host, id: Self.ref(0))
+            try write(try draw(card: host.card),
+                      to: folder.appendingPathComponent("card-kiro-kept-\(dark ? "black" : "silver")-\(locale).png"))
+        }
+    }
+
+    func drawCauseCards(into folder: URL, dark: Bool, locale: String) async throws {
+        let finish: SettingsTheme = dark ? .night : .day
+        let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
+        let suffix = "\(dark ? "black" : "silver")-\(locale).png"
+        // With no previous reading there is no account to hover. Supply the engine's cause and step to the card host.
+        func drawFailedCard(_ failed: WireRowsSnapshot, named name: String) async throws {
+            let row = try XCTUnwrap(failed.projection.rows.first)
+            let cause = ReaderCause(row.reason, nextStep: row.nextStep)
+            var input = DockInstrumentInput(id: Self.ref(0), name: language == .english ? row.name.en : row.name.zh, windows: [])
+            input.dataState = .unavailable
+            var card = DockContentRow(input: input, reason: cause.reason.value(language),
+                                      nextStep: cause.stepBesideReason?.value(language) ?? "", cardReadingState: .error)
+            card.failureCause = cause
+            try await withSuppliedCard(SuppliedScene(name: name, row: card), appearance: finish, language: language) { view in
+                try write(try draw(card: view), to: folder.appendingPathComponent("\(name)-\(suffix)"))
+            }
+        }
+        for (code, name) in [("file_unreadable", "card-permission-system"), ("login_expired", "card-failed-signed-out")] {
+            try await drawFailedCard(failureRows(code, kept: false), named: name)
+        }
+        for (code, name) in [("unsupported_client", "retired"), ("keychain_denied", "keychain"), ("network", "network")] {
+            let provider = try Self.providerID(for: code)
+            let state = code == "unsupported_client" ? "needs_action" : code == "keychain_denied" ? "needs_keychain" : "failed"
+            let kept = Sub(provider: provider, windows: [week(34)], state: state, value: "retained", age: 4_800, failure: code)
+            let failed = Sub(provider: provider, windows: [], state: state, value: "none", failure: code)
+            let scene = WidgetScene(name: name, rows: .subs([kept]))
+            try await withApp(scene, appearance: finish, size: .medium, language: language) { app in
+                let host = app.composition.dock
+                try presentSyntheticHostCard(host, id: Self.ref(0))
+                if code == "unsupported_client" {
+                    let words = try engineWords(code, tool: provider)
+                    let cause = try XCTUnwrap(words["text"] as? [String: String])
+                    let lines = host.card.teLinesForChecks("te.conclusion").map { $0.text }
+                    XCTAssertEqual(lines.joined(), cause[language == .english ? "en" : "zh"], lines.joined(separator: "\n"))
+                }
+                try write(try draw(card: host.card), to: folder.appendingPathComponent("card-long-kept-\(name)-\(suffix)"))
+            }
+            if code == "network" { continue }
+            try await drawFailedCard(snapshot([failed]), named: "card-long-failed-\(name)")
+            let empty = WidgetScene(name: name, rows: .subs([failed]), empty: "causes")
+            try await withApp(empty, appearance: finish, size: .medium, language: language) { app in
+                let view = try emptyCard(app.composition.dock)
+                try write(try draw(card: view), to: folder.appendingPathComponent("empty-long-cause-\(name)-\(suffix)"))
+            }
+        }
+    }
+
+    /// Each of these texts is one field of the card, on one line that fits it.
+    private func assertOneLineEach(_ card: DockCardView, _ expected: [(id: String, text: String)]) throws {
+        let fields = card.subviews.compactMap { $0 as? NSTextField }
+        for (id, text) in expected {
+            let field = try XCTUnwrap(fields.first { $0.stringValue == text }, text)
+            let lines = card.teLinesForChecks(id)
+            XCTAssertEqual(lines.map(\.text), [text])
+            XCTAssertLessThanOrEqual(try XCTUnwrap(lines.first).width, field.bounds.width - 4, text)
+            XCTAssertTrue(card.bounds.contains(field.frame), text)
+        }
+    }
+
+    private func assertPaidSpend(_ card: DockCardView, language: SettingsLanguage) throws {
+        let english = language == .english
+        try assertOneLineEach(card, [
+            ("te.conclusion", english ? "Today ≈$3.4" : "今天 ≈$3.4"),
+            ("te.basis", english ? "7 days ≈$1.2k · pay as you go" : "7天 ≈$1.2k · 按量付费，没有额度"),
+        ])
     }
 
     // MARK: - Cards no engine row reaches
@@ -570,26 +953,11 @@ import ModelPlanWire
         let name: String
         let row: DockContentRow
         var subscription: SettingsSubscription? = nil
-        var model: String? = nil
     }
 
-    /// Consent, pay as you go with today's spend, a confirmed peak and a reading in progress, built from a supplied
-    /// catalogue as WP15WidgetCardStateTests builds them.
+    /// Consent and reading in progress have no subscription to hover, and no engine row leads to the spend lines.
     private func suppliedScenes() throws -> [SuppliedScene] {
         let asks = DockInstrumentInput(id: "asks", name: "Codex", windows: [])
-        var paidInput = DockInstrumentInput(id: "paid", name: "DeepSeek", windows: [])
-        paidInput.dataState = .fresh
-        var paidRow = DockContentRow(input: paidInput, reason: "", nextStep: "")
-        paidRow.payAsYouGo = true
-        paidRow.paidToday = "≈$3.4"
-
-        let peakWindow = DockQuotaWindowInput(id: "week", period: .week, label: "Week", remainingPercent: 34,
-            resetsAt: wall.addingTimeInterval(100 * 3600), durationSeconds: 604_800)
-        var peakInput = DockInstrumentInput(id: "peak", name: "ZCode", windows: [peakWindow])
-        peakInput.dataState = .fresh
-        var peakRow = DockContentRow(input: peakInput, reason: "", nextStep: "", plan: "Pro")
-        peakRow.peaks = [DockPeakWindow(from: wall.addingTimeInterval(-3600), to: wall.addingTimeInterval(3600))]
-
         let loadingInput = DockInstrumentInput(id: "loading", name: "Codex", windows: [
             DockQuotaWindowInput(id: "week", period: .week, label: "Week", remainingPercent: nil, resetsAt: nil,
                                  durationSeconds: 604_800)])
@@ -598,10 +966,47 @@ import ModelPlanWire
         return [
             SuppliedScene(name: "consent", row: DockContentRow(input: asks, reason: "Reading permission required", nextStep: ""),
                           subscription: SettingsSubscription(id: "asks", name: .init("Codex", "Codex"), source: .denied)),
-            SuppliedScene(name: "pay-as-you-go", row: paidRow),
-            SuppliedScene(name: "peak", row: peakRow, model: "Sol 6.2 ★H"),
             SuppliedScene(name: "reading", row: loadingRow),
+            SuppliedScene(name: "paid-spend", row: try paidSpendRow()),
         ]
+    }
+
+    /// A pay-as-you-go account without a wallet balance. The engine gives such an account no reading, so its card is
+    /// supplied here. The amounts are those the app writes for these cost days: 3.4 today, 1,200 in seven days.
+    private func paidSpendRow() throws -> DockContentRow {
+        let ref = Self.ref(0)
+        var root = try XCTUnwrap(json("schema/app-cli/captures/WireCockpitData.json") as? [String: Any])
+        var history = try XCTUnwrap(root["history"] as? [String: Any])
+        var cost = try XCTUnwrap(history["cost"] as? [String: Any])
+        var subscriptions = try XCTUnwrap(history["subscriptions"] as? [[String: Any]])
+        var sources = try XCTUnwrap(subscriptions.first?["sources"] as? [[String: Any]])
+        sources[0]["source"] = "deepseek"
+        subscriptions[0]["sources"] = sources
+        subscriptions[0]["subscriptionRef"] = ref
+        let day = ISO8601DateFormatter()
+        day.formatOptions = [.withFullDate]
+        day.timeZone = .current
+        func bucket(_ at: Date, _ usd: Double) -> [String: Any] {
+            ["at": day.string(from: at), "source": "deepseek", "estimatedUsd": usd, "pricedTokens": 1_000, "unpricedTokens": 0]
+        }
+        cost["basis"] = "api-list-price"
+        cost["currency"] = "USD"
+        cost["daily"] = [bucket(wall, 3.4), bucket(wall.addingTimeInterval(-2 * 86_400), 1_196.6)]
+        history["coverage"] = "local-history"
+        history["cost"] = cost
+        history["subscriptions"] = subscriptions
+        root["history"] = history
+        let data = try JSONDecoder().decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: root))
+        let spend = EngineDockMenuComposition.cardSpend(data, ref: ref, now: wall)
+
+        var input = DockInstrumentInput(id: ref, name: "DeepSeek API", windows: [])
+        input.vendorResourceKey = "deepseek"
+        input.dataState = .fresh
+        var row = DockContentRow(input: input, reason: "", nextStep: "", originalObservedAt: wall.addingTimeInterval(-120))
+        row.payAsYouGo = true
+        row.paidToday = spend.today
+        row.paidWeek = spend.week
+        return row
     }
 
     private func withSuppliedCard(_ scene: SuppliedScene, appearance: SettingsTheme, language: SettingsLanguage,
@@ -614,7 +1019,6 @@ import ModelPlanWire
         let host = StaticDockPreviewHost(currentDate: { now }, createsNativePanels: false, contentProvider: content,
                                          usesTEWidget: true)
         defer { host.close() }
-        if let model = scene.model { host.tePrimaryModel = { _, _ in (value: model, partial: false) } }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("design-3051-card-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try SettingsStore(url: root.appendingPathComponent("settings.json"))
@@ -630,15 +1034,13 @@ import ModelPlanWire
         let content = try XCTUnwrap(host.emptyCardContent(), "The empty widget has no card")
         let card = DockCardView(frame: .zero)
         card.appearance = NSAppearance(named: .darkAqua)
-        var style = StaticDockPreviewHost.prototypeCardStyle
-        style.showsActions = false
-        try card.apply(content, style: style)
+        try card.apply(content, style: host.teGlassCardStyle)
         return card
     }
 
     // MARK: - Pictures
 
-    private func bitmap(_ size: CGSize, scale: CGFloat) throws -> CGContext {
+    private static func bitmap(_ size: CGSize, scale: CGFloat) throws -> CGContext {
         try XCTUnwrap(CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8,
             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
     }
@@ -646,7 +1048,7 @@ import ModelPlanWire
     /// The widget at 2x, as DesignCaptureWidget draws it.
     private func draw(_ view: NSView) throws -> CGImage {
         let scale: CGFloat = 2
-        let context = try bitmap(view.bounds.size, scale: scale)
+        let context = try Self.bitmap(view.bounds.size, scale: scale)
         context.translateBy(x: 0, y: view.bounds.height * scale)
         context.scaleBy(x: scale, y: -scale)
         NSGraphicsContext.saveGraphicsState()
@@ -659,8 +1061,25 @@ import ModelPlanWire
     /// The card with its subviews at 2x. Its rules and time-left markers are plain views whose colour sits on a layer,
     /// which caching a view outside a window leaves out, so those are filled in on top.
     private func draw(card: NSView) throws -> CGImage {
+        try Self.cardImage(card)
+    }
+
+    static func cardImage(_ card: NSView) throws -> CGImage {
         card.layoutSubtreeIfNeeded()
         let size = card.bounds.size
+        if card.subviews.contains(where: { $0.accessibilityIdentifier() == "dock.card.text.te.conclusion" }) {
+            // #3364: measure the actual text, including fallback runs, at each backing scale.
+            for field in card.subviews.flatMap({ [$0] + $0.subviews }).compactMap({ $0 as? NSTextField }) where !field.stringValue.isEmpty {
+                let rect = field.attributedStringValue.boundingRect(
+                    with: CGSize(width: field.usesSingleLineMode ? 10000 : field.bounds.width - 4, height: 10000),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading])
+                let visible = card.bounds.intersection(card.convert(field.bounds, from: field))
+                for scale: CGFloat in [1, 2] {
+                    XCTAssertGreaterThanOrEqual(floor(visible.height * scale), ceil(rect.height * scale),
+                                                "\(field.stringValue) at \(scale)x")
+                }
+            }
+        }
         XCTAssertGreaterThan(size.height, 1, "The card was not laid out")
         let pixels = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2),
             pixelsHigh: Int(size.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
@@ -685,7 +1104,46 @@ import ModelPlanWire
         return try XCTUnwrap(context.makeImage())
     }
 
+    /// The content card alone, at 2x. The shadow is a separate window.
+    static func checkGlass(_ image: CGImage, dark: Bool, overlaps: Bool = false) throws {
+        let pixels = NSBitmapImageRep(cgImage: image)
+        let lastX = pixels.pixelsWide - 1, lastY = pixels.pixelsHigh - 1
+        let glass: [CGFloat] = dark ? [6, 6, 7] : [10, 10, 11]
+        let edge: [CGFloat] = overlaps ? [106, 106, 102] : glass
+
+        func check(_ x: Int, _ y: Int, _ expected: [CGFloat]) throws {
+            let message = "pixel (\(x), \(y)), dark \(dark), overlaps \(overlaps)"
+            let color = try XCTUnwrap(pixels.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), message)
+            XCTAssertEqual(color.alphaComponent, 1, accuracy: 1 / 255, message)
+            for (component, byte) in zip([color.redComponent, color.greenComponent, color.blueComponent], expected) {
+                XCTAssertEqual(component * 255, byte, accuracy: 1, message)
+            }
+        }
+
+        // The two outer pixels make up the one-point edge. The next pixel is glass.
+        for inset in 0...2 {
+            let expected = inset < 2 ? edge : glass
+            for x in [inset, lastX - inset] { try check(x, lastY / 2, expected) }
+            for y in [inset, lastY - inset] { try check(lastX / 2, y, expected) }
+        }
+        for x in [0, lastX] {
+            for y in [0, lastY] {
+                let dx = x == 0 ? 1 : -1, dy = y == 0 ? 1 : -1
+                let outside = try XCTUnwrap(pixels.colorAt(x: x, y: y))
+                XCTAssertEqual(outside.alphaComponent, 0, "The six-point corner is rounded")
+                // The diagonal at 2.25 pt was inside the old rim. At 3.25 pt it
+                // is inside the glass even when the Deck edge is present.
+                if !overlaps { try check(x + 4 * dx, y + 4 * dy, glass) }
+                try check(x + 6 * dx, y + 6 * dy, glass)
+            }
+        }
+    }
+
     private func write(_ image: CGImage, to file: URL) throws {
+        try Self.writePNG(image, to: file)
+    }
+
+    static func writePNG(_ image: CGImage, to file: URL) throws {
         let writer = try XCTUnwrap(CGImageDestinationCreateWithURL(file as CFURL, "public.png" as CFString, 1, nil))
         CGImageDestinationAddImage(writer, image, nil)
         XCTAssertTrue(CGImageDestinationFinalize(writer), "Could not write \(file.lastPathComponent)")
@@ -695,37 +1153,19 @@ import ModelPlanWire
 
     /// Which rows of the shared state table each scene is for, with the table's own words to read the picture against.
     private func writeStates(to file: URL) throws {
-        let scenes: [String: [String]] = [
-            "widget-states-return": ["tile-used-up", "tile-used-up-unknown", "tile-overage"],
-            "widget-states-plans": ["widget-twins", "tile-old", "tile-used-up", "tile-overage"],
-            "widget-states-kept": ["tile-old", "tile-failed-must-act-kept-reading"],
-            "widget-states-peak": ["tile-peak"],
-            "widget-states-empty-none": ["widget-none"],
-            "widget-states-empty-reading": ["widget-reading"],
-            "widget-states-empty-all-hidden": ["widget-all-hidden"],
-            "card-states-current": ["card-current"],
-            "card-states-lasts": ["card-current"],
-            "card-states-all-windows": ["card-all-windows"],
-            "card-states-run-out": ["card-run-out"],
-            "card-states-used-up": ["card-used-up"],
-            "card-states-used-up-unknown": ["card-used-up-unknown"],
-            "card-states-old": ["card-old"],
-            "card-states-failed-kept": ["card-failed-no-action-kept"],
-            "card-states-failed-must-act-kept": ["card-failed-must-act-kept"],
-            "card-states-reserve": ["card-reserve"],
-            "card-states-overage": ["card-overage"],
-            "card-states-prepaid": ["card-prepaid"],
-            "card-states-monthly-only": ["card-monthly-only"],
-            "card-states-long-names": ["card-long-names"],
-            "card-states-pay-as-you-go": ["card-paid-api"],
-            "card-states-peak": ["card-peak"],
-        ]
-        let table = try XCTUnwrap(json("desktop/tests/shared/states/widget.json") as? [[String: Any]])
-        let result = try scenes.mapValues { ids -> [[String: String]] in
-            try ids.map { id -> [String: String] in
-                let row = try XCTUnwrap(table.first { $0["id"] as? String == id }, id)
-                return ["id": id, "en": row["en"] as? String ?? "", "zh": row["zh"] as? String ?? ""]
+        var result: [String: [[String: String]]] = [:]
+        for scene in try widgetScenes() + cardScenes() {
+            let id: String
+            if case .table(let row) = scene.rows {
+                id = row
+            } else if scene.name == "reset-on-account" {
+                id = "card-reset-on-account"
+            } else {
+                continue
             }
+            let row = try WidgetTableRow.row(id)
+            let prefix = id.hasPrefix("card-") ? "card-states" : "widget-states"
+            result["\(prefix)-\(scene.name)"] = [["id": row.id, "en": row.en, "zh": row.zh]]
         }
         try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]).write(to: file)
     }

@@ -68,8 +68,8 @@ private let fakeKey = "fake-test-key-0001"
     }
     /// #2986: a refused saved key says so once and offers Replace and Remove; a key saved in its place clears it.
     func testRefusedSavedKeyOffersReplaceAndRemove() async {
-        for (language, line, replace, remove) in [(SettingsLanguage.english, "The saved key no longer works", "Replace", "Remove"),
-                                                  (.chinese, "保存的密钥已失效", "更换", "移除")] {
+        for (language, line, replace, remove) in [(SettingsLanguage.english, "Key no longer works", "Replace", "Remove"),
+                                                  (.chinese, "密钥已失效", "更换", "移除")] {
             let backend = FakeKeyBackend(stored: .init(present: true, region: .global, otherKeyFound: true, refused: true))
             let view = made(.zai, backend, language: language)
             await view.entry.load()
@@ -223,7 +223,6 @@ private let fakeKey = "fake-test-key-0001"
         XCTAssertTrue(descendants(inline).compactMap { ($0 as? NSTextField)?.stringValue }.contains("Add a key (optional)"))
         XCTAssertNotNil(find(inline, "readerkey.zai.field", as: NSSecureTextField.self))
         XCTAssertEqual(SettingsScopeConsentView.noKeyLine(.zai).english.contains("add a key"), true)
-        XCTAssertFalse(SettingsScopeConsentView.firstRunKeyLine.chinese.isEmpty)
     }
     /// LBL-2.2-07 / SET-9-38 (DESIGN @6fa8c82e): the Chinese field has no English word; the Settings privacy
     /// value says where an entered key goes (SET-9-41 "privacy copy says so", GLMREV 803 Q2/Q6).

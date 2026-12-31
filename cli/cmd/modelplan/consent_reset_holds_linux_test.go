@@ -132,13 +132,54 @@ func engineLocalReads(t *testing.T, binary, cache string, files map[string]strin
 	return opened, log
 }
 
+func TestFirstRunPassiveOverrideKeepsCodexHistoryClosed(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "modelplan")
+	if raw, err := exec.Command("go", "build", "-buildvcs=false", "-ldflags", "-X main.version=1.0.0", "-o", binary, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v: %s", err, raw)
+	}
+	testenv.IsolateHome(t)
+	home := os.Getenv("HOME")
+	cache := filepath.Join(home, "cache")
+	t.Setenv("MODELPLAN_CACHE", cache)
+	t.Setenv("MODELPLAN_CODEX", filepath.Join(home, "no-real-codex"))
+	t.Setenv("MODELPLAN_CODEX_ACCOUNT", "off")
+	t.Setenv("MODELPLAN_CODEXBAR", "off")
+	t.Setenv("MODELPLAN_HISTORY", "")
+	t.Setenv("MODELPLAN_READERS", "passive")
+	for _, name := range hostSessionHints {
+		t.Setenv(name, "")
+	}
+	files := localToolFiles(t, home)
+	if raw, err := exec.Command(binary, "consent", "first-run", "--json").CombinedOutput(); err != nil {
+		t.Fatalf("first run: %v: %s", err, raw)
+	}
+	// Close setup without granting anything. Stop the first engine before relaunch.
+	t.Run("first refresh", func(t *testing.T) {
+		opened, log := engineLocalReads(t, binary, cache, files)
+		if opened[filepath.Base(files["codex"])] || log["codex"] != appserver.ObserveSkippedConsent {
+			t.Errorf("Codex history opened before consent: %v, outcome %q", opened, log["codex"])
+		}
+	})
+	t.Setenv("MODELPLAN_READERS", "")
+	t.Run("relaunch", func(t *testing.T) {
+		opened, log := engineLocalReads(t, binary, cache, files)
+		if opened[filepath.Base(files["codex"])] || log["codex"] != appserver.ObserveSkippedConsent {
+			t.Errorf("Codex history opened on relaunch: %v, outcome %q", opened, log["codex"])
+		}
+		s, err := consent.Load(consent.Path())
+		if err != nil || !s.RequireConsent || s.StoreEpoch == "" || len(s.Scopes) != 0 {
+			t.Fatalf("expected persisted explicit consent gate: required=%v, scopes=%d, error=%v", s.RequireConsent, len(s.Scopes), err)
+		}
+	})
+}
+
 // #2902 through the real commands: `modelplan consent reset confirmed`, then the engine. The tools
 // are all on the engine's list of later installs, which outlives the reset. Before the reset the
 // engine reads their local logs; after it, no local file is opened, by itself or on request, and
 // the engine's own read log names consent as the reason for every source.
 func TestConsentResetStopsEveryLocalReadOfTheEngine(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "modelplan")
-	if raw, err := exec.Command("go", "build", "-ldflags", "-X main.version=1.0.0", "-o", binary, ".").CombinedOutput(); err != nil {
+	if raw, err := exec.Command("go", "build", "-buildvcs=false", "-ldflags", "-X main.version=1.0.0", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, raw)
 	}
 	testenv.IsolateHome(t)

@@ -11,9 +11,11 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { DEPENDENCY_INSTALL_STEPS, publicState, publicLeg, attribute, plan, nextState, inert, rangeOf, verifyRange, renderIncident, parseState, REVERT_BRANCH, evidence, notReproduced, failingStep, runRed, assess, LABEL, RED_POLICY } from "../train/red.mjs";
 import { validPlan, carriedLines, revertBody, openRevert } from "../train/revert.mjs";
+import { judgeIssues } from "../approved-target.mjs";
+import { milestoneProblems } from "../train/candidate-routes.mjs";
 import { runTrainRequeue } from "../train/requeue.mjs";
 import { sharedMacMembers } from "../train/shared-mac.mjs";
-import { POLICY, evaluateSha } from "../train/train.mjs";
+import { POLICY, evaluateSha, hostedLegs } from "../train/train.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
 import { trainOkProblems, TRAIN_REVERT_RUN } from "../workflow-policy.mjs";
@@ -22,6 +24,9 @@ const sha = (c) => c.repeat(40).slice(0, 40);
 const ex = (s) => "$" + "{{ " + s + " }}";
 const G = sha("0"), R1 = sha("1"), R2 = sha("2"), R3 = sha("3"), R4 = sha("4");
 const STEP = "App integration tests, GUI leg (window-server classes; the rest run in native-headless)";
+test.beforeEach((t) => {
+  t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 404 }));
+});
 const product = [{ key: "native", cls: "product", why: "failure on modelplan-mac-gui-2", step: STEP }];
 const docsPr = { sha: sha("d"), pr: 11, verified: true, files: ["docs/mac-ci.md", "README.md"] };
 const culpritPr = { sha: sha("c"), pr: 12, verified: true, files: ["desktop/native/ModelPlanDock/Native/A.swift"] };
@@ -220,6 +225,13 @@ function world(over = {}) {
   const w = { green: G, runs: [], jobs: {}, commitPulls: {}, pulls: {}, issues: {}, nextNumber: 500, writes: [], prs: [], failPullCreate: 0, onList: null, listCount: 0, ...over };
   const runsBy = (q) => w.runs.filter((r) => !q.head_sha || r.head_sha === q.head_sha);
   const gh = {
+    pages: async (p) => {
+      if (/^\/check-runs\/\d+\/annotations$/.test(p)) return { items: [], complete: true };
+      if (p === "/milestones?state=open") return { complete: true, items: [
+        { title: "Later", number: 1 }, { title: "beta.8", number: 9 }, { title: "beta.7", number: 8 },
+      ] };
+      throw new Error("unexpected pages " + p);
+    },
     get: async (p) => {
       if (/^\/check-runs\/\d+\/annotations$/.test(p)) return [];
       if (p === "/git/ref/heads/green") { if (!w.green) throw new Error("GET: HTTP 404"); return { object: { sha: w.green } }; }
@@ -306,6 +318,50 @@ test("a job-specific acquisition retry preserves the untouched test failure and 
   }
 });
 
+test("#4149: a lost owner Mac leaves one ordinary retry for the first hosted test failure", async () => {
+  const key = "native-headless";
+  const name = POLICY.legs.find((leg) => leg.key === key).job;
+  const hosted = (n, failed) => ({
+    ...attemptJobs(R1, n, failed ? { [key]: STEP } : {}).find((j) => j.name === name),
+    run_id: 41, labels: ["macos-latest"], runner_name: "GitHub Actions 1", runner_group_name: "GitHub Actions",
+  });
+  for (const first of ["lost", "shutdown", "released", "failed", "failed then cancelled", "another leg failed"]) {
+    for (const repeats of [false, true]) {
+      const ownerFailed = first.startsWith("failed");
+      const otherFailed = first === "another leg failed";
+      const firstJobs = attemptJobs(R1, 1, ownerFailed ? { [key]: STEP } : otherFailed ? { native: STEP } : {})
+        .map((j) => ({ ...j, run_id: 41 }));
+      const owner = firstJobs.find((j) => j.name === name);
+      owner.conclusion = first === "shutdown" || first === "failed then cancelled" ? "cancelled" : "failure";
+      if (!ownerFailed) owner.steps[1].conclusion = "cancelled";
+      if (first === "released") Object.assign(owner, { conclusion: "cancelled", steps: [], runner_id: 0, runner_name: "", runner_group_name: "" });
+      const w = world({ runs: [trainRun(41, R1, 2)], jobs: { "41#1": firstJobs, "41#2": [hosted(2, true)] },
+        commitPulls: { [R1]: [merged(12, R1, "headless-regression")] } });
+      const input = { gh: w.gh, tools: tools([R1, G]), incidentOn: true, revertOn: false,
+        readRange: () => [{ sha: R1, files: culpritPr.files }] };
+      await runRed(input);
+      if (ownerFailed || otherFailed) {
+        assert.deepEqual(posts(w, /rerun-failed-jobs/), [], first);
+        assert.equal(posts(w, /^\/issues$/).length, 1, first);
+        continue;
+      }
+      assert.deepEqual(posts(w, /rerun-failed-jobs/).map(([, path]) => path), ["/actions/runs/41/rerun-failed-jobs"]);
+      assert.equal(posts(w, /^\/issues$/).length, 0);
+      w.runs[0] = trainRun(41, R1, 3, "completed", repeats ? "failure" : "success");
+      w.jobs["41#3"] = [hosted(3, repeats)];
+      await runRed(input);
+      assert.equal(posts(w, /rerun-failed-jobs/).length, 1);
+      assert.equal(posts(w, /^\/issues$/).length, repeats ? 1 : 0);
+      if (repeats) {
+        const incident = parseState(Object.values(w.issues)[0].body);
+        assert.equal(incident.attempt, 3);
+        assert.equal(incident.attribution.kind, "culprit");
+        assert.deepEqual(incident.previous, [{ key, cls: "product", step: STEP }]);
+      }
+    }
+  }
+});
+
 test("repeated failure-conclusion acquisition misses do not restore the ordinary retry", async () => {
   const miss = (n) => {
     const job = attemptJobs(R1, n).find((j) => j.name === POLICY.legs.find((leg) => leg.key === "transport").job);
@@ -356,6 +412,26 @@ test("cancelled push is no longer automatically restarted", async () => {
   const w = world({ main: R1, runs: [trainRun(41, R1, 1, "completed", "cancelled")] });
   await runRed({ gh: w.gh, incidentOn: true, tools: tools([R1, G]), revertOn: false });
   assert.deepEqual(w.writes, []);
+});
+
+test("#4149: a cancelled train retries a lost headless Mac, but respects a person's cancellation and a newer train", async () => {
+  const run = trainRun(41, R1, 1, "completed", "cancelled");
+  const jobs = attemptJobs(R1, 1);
+  const headless = jobs.find((j) => j.name.startsWith("train-native-headless /"));
+  headless.conclusion = "cancelled";
+  const check = async (message, newer = []) => {
+    const w = world({ runs: [run, ...newer], jobs: { "41#1": jobs } });
+    const get = w.gh.get;
+    w.gh.get = async (path) => path === `/check-runs/${headless.id}/annotations` ? [{ message }] : get(path);
+    await runRed({ gh: w.gh, incidentOn: true, tools: tools([R1, G]), revertOn: false });
+    return w.writes.map(([, path]) => path);
+  };
+  const loss = "The self-hosted runner lost communication with the server.";
+  assert.deepEqual(await check(loss), ["/actions/runs/41/rerun-failed-jobs"]);
+  assert.deepEqual(await check("The runner is shutting down."), ["/actions/runs/41/rerun-failed-jobs"]);
+  assert.deepEqual(await check("The operation was canceled."), []);
+  assert.deepEqual(await check("The run was canceled by @someone."), []);
+  assert.deepEqual(await check(loss, [trainRun(42, R2, 1, "queued", null)]), []);
 });
 
 test("a cancelled train with a product failure investigates the real failure", async () => {
@@ -448,6 +524,62 @@ async function withIncident(x) {
 }
 const write = (x, plan) => openRevert({ gh: x.w.gh, reader: x.w.gh, plan, repo: "modelplan/modelplan", cwd: x.f.dir, pushUrl: x.remote, readRange: x.range });
 
+test("#3953: the revert gets an approval check after recording even if the opening check ran first", async (t) => {
+  const workflow = fs.readFileSync(new URL("../../.github/workflows/repo-checks.yml", import.meta.url), "utf8");
+  const events = workflow.match(/\n  pull_request:\n(?:    #.*\n)*    types: \[([^\]]+)\]/)[1].split(", ");
+  for (const early of [true, false]) {
+    const x = writerFixture();
+    t.after(x.done);
+    const plan = await withIncident(x);
+    const incident = x.w.issues[plan.incident];
+    incident.html_url = "https://github.com/modelplan/modelplan/issues/" + plan.incident;
+    const checks = [];
+    let pr, merge;
+    const check = async (action) => {
+      if (!events.includes(action)) return;
+      const repository = {
+        ["p" + pr.number]: pr,
+        ["i" + plan.incident]: { ...incident, state: "OPEN", author: { __typename: "Bot", login: "github-actions" },
+          milestone: null, issueDependenciesSummary: { blockedBy: 0 }, blockedBy: { nodes: [] } },
+      };
+      globalThis.fetch = async () => Response.json({ data: { repository } });
+      const cwd = process.cwd();
+      try {
+        process.chdir(x.f.dir);
+        const verdicts = await judgeIssues([{ number: pr.number, head: merge, named: [] }], { env: { GITHUB_TOKEN: "test" } });
+        checks.push(verdicts.get(pr.number));
+      } finally { process.chdir(cwd); }
+    };
+    const { post, patch } = x.w.gh;
+    x.w.gh.post = async (path, body) => {
+      if (path.endsWith("/labels")) throw new Error("labels unavailable");
+      const result = await post(path, body);
+      if (path === "/pulls") {
+        const head = x.f.run("rev-parse", "HEAD");
+        merge = x.f.run("commit-tree", head + "^{tree}", "-p", plan.red, "-p", head, "-m", "PR merge");
+        pr = { ...body, number: result.number, state: "OPEN", headRefName: body.head, headRefOid: head,
+          isCrossRepository: false, author: { __typename: "User", login: "author" } };
+        if (early) await check("opened");
+      }
+      return result;
+    };
+    x.w.gh.patch = async (path, body) => {
+      const result = await patch(path, body);
+      if (path === "/pulls/" + pr.number) {
+        assert.notEqual(body.title, pr.title, "GitHub needs a real title change");
+        Object.assign(pr, body);
+        await check("edited");
+      }
+      return result;
+    };
+    await write(x, plan);
+    if (early) assert.match(checks[0].problems[0], /names no issue/);
+    else await check("opened");
+    assert.equal(checks.length, 2);
+    assert.equal(checks.at(-1).exempt, true, "the last check sees the recorded revert");
+  }
+});
+
 test("canary: one reviewed revert PR; repeated completions find and record it, never a second", async () => {
   const x = writerFixture();
   try {
@@ -458,12 +590,16 @@ test("canary: one reviewed revert PR; repeated completions find and record it, n
     assert.match(x.w.prs[0].body, /^Reverts #12 /);
     const st = parseState(x.w.issues[plan.incident].body);
     assert.equal(st.revertPr, x.w.prs[0].number);
+    const head = spawnSync("git", ["rev-parse", REVERT_BRANCH(12, x.plan.sha)], { cwd: x.remote, encoding: "utf8" }).stdout.trim();
+    assert.match(head, /^[0-9a-f]{40}$/);
+    assert.equal(st.revertHead, head);
     // A duplicate completion: the incident records the PR, so the reducer plans nothing and the writer would skip.
     assert.equal(await withIncident(x).catch(() => null), null);
     assert.deepEqual(await write(x, plan), { skipped: "incident" });
     // Lost record (the incident patch failed): the writer finds the PR by its branch and records it.
     x.w.issues[plan.incident].body = renderIncident({ ...st, revertPr: null }, "modelplan/modelplan");
     assert.deepEqual(await write(x, plan), { recorded: x.w.prs[0].number });
+    assert.equal(parseState(x.w.issues[plan.incident].body).revertHead, null, "a pre-existing branch is not proof of authorship");
     assert.equal(x.w.prs.length, 1);
     assert.equal(posts(x.w, /^\/pulls$/).length, 1);
   } finally { x.done(); }
@@ -571,7 +707,9 @@ test("macrevb-1544-6: incident title, body, embedded state, comments and the rev
       for (const i of Object.values(w.issues)) {
         const st = parseState(i.body);
         assert.deepEqual(st, publicState(st), "the embedded state is exactly the allow-list");
-        for (const f of [...st.failed, ...(st.previous ?? [])]) assert.deepEqual(Object.keys(f).sort(), ["cls", "key", "step"]);
+        for (const f of [...st.failed, ...(st.previous ?? [])]) {
+          assert.deepEqual(Object.keys(f).sort(), f.outcome ? ["cls", "key", "outcome", "step"] : ["cls", "key", "step"]);
+        }
       }
     }
     const st = parseState(Object.values(mixed.w.issues)[0].body);
@@ -579,7 +717,7 @@ test("macrevb-1544-6: incident title, body, embedded state, comments and the rev
   } finally { x.done(); }
   // A tampered issue state with a runner name is not echoed back by the writer's record.
   assert.doesNotMatch(renderIncident({ green: G, red: R1, latest: R1, run: 1, attempt: 2, failed: [{ key: "native", cls: "product", step: "s", why: "failure on SECRET-RUNNER [SECRET-GROUP]", runner: "SECRET-RUNNER" }], range: [], attribution: { kind: "none", why: "" } }, "modelplan/modelplan"), SECRET);
-  assert.deepEqual(publicLeg({ key: "native", cls: "weird", step: 5, runner_name: "SECRET" }), { key: "native", cls: "infrastructure", step: null });
+  assert.deepEqual(publicLeg({ key: "native", cls: "weird", step: 5, runner_name: "SECRET" }), { key: "native", cls: "unknown", step: null });
 });
 
 test("CR-1796709538: TRAIN_RED_INCIDENT off (the default) writes nothing: no rerun, no incident, no plan", async () => {
@@ -727,6 +865,264 @@ test("macrevb-1544-8: a newer run at the same SHA that appeared after the first 
 });
 
 
+for (const scenario of ["Later", "missing", "refused"]) {
+  test("#3330: an unrelated red train leaves beta.7 releasable (" + scenario + ")", async () => {
+    const { w, range } = seeded();
+    const release = { title: "beta.7", number: 8, closed_issues: 1, open_issues: 0 };
+    const later = { title: "Later", number: 42 };
+    const milestones = scenario === "missing" ? [release] : [release, later];
+    const { all, post } = w.gh;
+    const attempts = [];
+    const pages = w.gh.pages;
+    w.gh.pages = async (path) => {
+      if (path.startsWith("/check-runs/")) return pages(path);
+      assert.equal(path, "/milestones?state=open");
+      return { items: milestones, complete: true };
+    };
+    w.gh.all = async (path, ...args) => {
+      if (path === "/milestones?state=all") return milestones;
+      if (path === "/issues?state=open&milestone=8") {
+        return Object.values(w.issues).filter((issue) => issue.milestone === release.number);
+      }
+      return all(path, ...args);
+    };
+    w.gh.post = async (path, body) => {
+      if (path !== "/issues") return post(path, body);
+      attempts.push(body.milestone);
+      if (scenario === "refused" && body.milestone === later.number) {
+        throw new Error("POST /issues: HTTP 422 Validation Failed");
+      }
+      const { number } = await post(path, body);
+      w.issues[number].milestone = body.milestone;
+      if (body.milestone === release.number) release.open_issues++;
+      return { number };
+    };
+    const gate = () => milestoneProblems({ gh: w.gh, version: "1.2.3-beta.7" });
+    assert.deepEqual(await gate(), []);
+    await runRed({ gh: w.gh, incidentOn: true, revertOn: false, tools: tools([R1, G]), readRange: () => range });
+    assert.equal(posts(w, /^\/issues$/).length, 1);
+    assert.deepEqual(await gate(), []);
+    assert.deepEqual(attempts, { Later: [42], missing: [undefined], refused: [42, undefined] }[scenario]);
+    const issue = posts(w, /^\/issues$/)[0][2];
+    assert.deepEqual(issue.labels, [LABEL, "priority:P0"]);
+    if (scenario !== "Later") assert.ok(!Object.hasOwn(issue, "milestone"));
+  });
+}
+
+test("#3765: every hosted leg has a public name and an unresolved failure stays unresolved", () => {
+  for (const leg of hostedLegs()) {
+    const job = leg.caller + " / " + leg.name.source.slice(1, -1).replace(/\\(.)/g, "$1");
+    assert.equal(publicLeg({ key: job }).key, leg.caller.slice("hosted-".length));
+  }
+  const failed = [{ key: "native", cls: "unknown" }, { key: "transport", cls: "not-acquired" }];
+  const report = renderIncident({ green: G, red: R1, latest: R1, attempt: 2, failed: evidence({ failed }, []) }, "modelplan/modelplan");
+  assert.match(report, /native .*cause not separated/);
+  assert.match(report, /transport .*not acquired/);
+  assert.doesNotMatch(report, /runner problem|failed the same way twice/);
+});
+
+for (const scenario of ["private descriptions", "annotations unavailable", "untimestamped failure"]) {
+  test("#3765: standalone owner logs with " + scenario, async (t) => {
+    const { w, range } = seeded();
+    const logs = new Map();
+    for (const jobs of Object.values(w.jobs)) {
+      const job = jobs.find((j) => j.conclusion === "failure");
+      const step = job.steps.find((s) => s.conclusion === "failure");
+      step.started_at = "2026-12-27T01:00:00Z";
+      step.completed_at = "2026-12-27T01:01:00Z";
+      const stamp = "2026-12-27T01:00:30Z ";
+      const xctest = "Test Case '-[ExampleTests test_visible]' failed";
+      const lines = [
+        stamp + "not ok 1 - opens /Users/example-private on " + job.runner_name,
+        stamp + "✖ reads /tmp/hidden-workspace in " + job.runner_group_name + " (2ms)",
+        stamp + "not ok 2 - " + job.runner_name,
+        stamp + "✖ prefix/hidden-workspace (3ms)",
+        stamp + "--- FAIL: TestCapture (0.2s)",
+        stamp + "    --- FAIL: TestCapture//Users/example-private/" + job.runner_name + " (0.1s)",
+        stamp + "    --- FAIL: TestCapture/" + job.runner_group_name + " (0.1s)",
+        scenario === "untimestamped failure" ? xctest : stamp + xctest,
+      ];
+      logs.set(job.id, lines.join("\n"));
+    }
+    if (scenario === "annotations unavailable") {
+      const pages = w.gh.pages;
+      w.gh.pages = async (path) => {
+        if (path.startsWith("/check-runs/")) throw new Error("HTTP 503");
+        return pages(path);
+      };
+    }
+    t.mock.method(globalThis, "fetch", async (url) => {
+      const id = Number(url.split("/").at(-2));
+      return new Response(logs.get(id));
+    });
+    const plan = await runRed({ gh: w.gh, incidentOn: true, revertOn: true, tools: tools([R1, G]), readRange: () => range });
+    assert.equal(plan.pr, 12);
+    const body = Object.values(w.issues)[0].body;
+    const state = parseState(body);
+    for (const text of [...publicWrites(w), JSON.stringify(state)]) {
+      assert.doesNotMatch(text, /SECRET|example-private|hidden-workspace/);
+    }
+    if (scenario === "untimestamped failure") {
+      assert.doesNotMatch(body, /test_visible/);
+    } else {
+      assert.match(body, /ExampleTests.test_visible, TestCapture \(failed the same way twice\)/);
+      for (const leg of [...state.failed, ...state.previous]) assert.deepEqual(leg.tests, ["ExampleTests.test_visible", "TestCapture"]);
+    }
+  });
+}
+
+test("#3765: matching owner annotations identify tests without changing product attribution", async () => {
+  const { w, range } = seeded();
+  w.gh.pages = async () => ({ complete: true, items: [
+    { title: "main train test failure", message: STEP + " | Suite.test_a" },
+    { title: "main train test failure", message: "other | Suite.test_b" },
+  ] });
+  const plan = await runRed({ gh: w.gh, incidentOn: true, revertOn: true, tools: tools([R1, G]), readRange: () => range });
+  assert.equal(plan.pr, 12);
+  const report = Object.values(w.issues)[0].body;
+  assert.match(report, /Suite.test_a \(failed the same way twice\)/);
+  assert.doesNotMatch(report, /Suite.test_b/);
+});
+
+test("#3765: both hosted failures name the same test without authorizing a revert", async (t) => {
+  const { run, sha, name, step, attempts } = JSON.parse(fs.readFileSync(
+    new URL("./fixtures/train-red-52030012627.json", import.meta.url)));
+  const w = world({ runs: [trainRun(run, sha, 2)] });
+  w.commitPulls[sha] = [merged(12, sha, "single-candidate")];
+  for (const [index, { id, started_at, completed_at }] of attempts.entries()) {
+    const n = index + 1;
+    const jobs = n === 1 ? attemptJobs(sha, n) : [];
+    jobs.push({ id, name, run_attempt: n, head_sha: sha, status: "completed", conclusion: "failure",
+      runner_name: "synthetic-hosted", steps: [{ name: step, conclusion: "failure", started_at, completed_at }] });
+    w.jobs[run + "#" + n] = jobs;
+  }
+  const replay = async () => {
+    assert.equal(await runRed({ gh: w.gh, incidentOn: true, revertOn: true, tools: tools([sha, G]),
+      readRange: () => [{ sha, files: culpritPr.files }] }), null);
+    const body = Object.values(w.issues)[0].body;
+    const state = parseState(body);
+    assert.equal(state.attribution.kind, "infrastructure");
+    assert.equal(state.attribution.culprit, null);
+    assert.ok([state.failed[0], state.previous[0]].every((f) => f.cls === "infrastructure"));
+    return body.split("<!-- train-red-state")[0];
+  };
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const attempt = attempts.find(({ id }) => url.endsWith("/actions/jobs/" + id + "/logs"));
+    requests.push(attempt.id);
+    return new Response("2026-12-27T00:00:00Z --- FAIL: TestEarlier (1s)\n" + attempt.completed_at + " " + attempt.log + "\nSECRET-RUNNER");
+  });
+  const report = await replay();
+  assert.deepEqual(requests, [attempts[1].id, attempts[0].id]);
+  assert.ok(report.includes("u11-native | test | " + step + " | test failure: CommunityCockpitEntryTests.testD709OwnerPackageOpensTEWithoutASkinPreference (failed the same way twice)"));
+  assert.doesNotMatch(report, /unknown|runner|infrastructure|SECRET|TestEarlier/);
+  attempts[0].log = "--- FAIL: TestDifferent (0.1s)";
+  assert.doesNotMatch(await replay(), /failed the same way twice/);
+  attempts[1].log = "Process completed with exit code 1.";
+  const unclear = await replay();
+  assert.match(unclear, /u11-native .*cause not separated/);
+  assert.doesNotMatch(unclear, /runner|failed the same way twice/);
+});
+
+test("#3957: different Go subtests do not prove repetition", async (t) => {
+  const { w, range } = seeded();
+  const logs = new Map();
+  for (const jobs of Object.values(w.jobs)) {
+    const job = jobs.find((j) => j.conclusion === "failure");
+    const step = job.steps.find((s) => s.conclusion === "failure");
+    step.started_at = "2026-12-27T01:00:00Z";
+    step.completed_at = "2026-12-27T01:01:00Z";
+    const subtest = job.run_attempt === 1 ? "hit" : "miss";
+    logs.set(job.id, [
+      "2026-12-27T01:00:30Z --- FAIL: TestPolicy (0.2s)",
+      "2026-12-27T01:00:30Z     --- FAIL: TestPolicy/" + subtest + " (0.1s)",
+    ].join("\n"));
+  }
+  t.mock.method(globalThis, "fetch", async (url) => new Response(logs.get(Number(url.split("/").at(-2)))));
+  const replay = async () => {
+    await runRed({ gh: w.gh, incidentOn: true, tools: tools([R1, G]), readRange: () => range });
+    return Object.values(w.issues)[0].body;
+  };
+  const report = await replay();
+  assert.match(report, /test failure: TestPolicy/);
+  assert.doesNotMatch(report, /failed the same way twice|TestPolicy\/(?:hit|miss)/);
+  for (const [id, log] of logs) logs.set(id, log.replace("/hit", "/miss"));
+  assert.match(await replay(), /TestPolicy \(failed the same way twice\)/);
+});
+
+for (const fixture of ["51804167431", "synthetic-names", "HTTP 503", "incomplete"]) {
+  test((fixture === "HTTP 503" || fixture === "incomplete" ? "#3957" : "#3330") + ": shared Mac incident " + fixture, async () => {
+    const unreadable = fixture === "HTTP 503" || fixture === "incomplete";
+    const { run, job, annotations, synthetic } = JSON.parse(fs.readFileSync(
+      new URL("./fixtures/train-red-" + (unreadable ? "synthetic-names" : fixture) + ".json", import.meta.url)));
+    const sha = run.head_sha;
+    const w = world({ runs: [{ ...trainRun(run.id, sha, run.run_attempt), ...run }] });
+    // Supply the passing checks and an identical first failure to give attribution
+    // its strongest case. Only the second attempt's failed job is recorded.
+    const shared = (name, attempt) => ({
+      ...job, name, id: ++jobId, run_attempt: attempt, head_sha: sha, status: "completed",
+      runner_name: job.runner_assigned ? "synthetic-hosted" : null, runner_group_name: "GitHub Actions",
+      conclusion: "success", steps: sharedMacMembers(name).map(([, { step }]) =>
+        ({ name: step, status: "completed", conclusion: "success" })),
+    });
+    const failed = (attempt) => {
+      const result = shared(job.name, attempt);
+      result.conclusion = job.conclusion;
+      if (attempt === run.run_attempt) result.id = job.id;
+      result.steps[0] = job.steps[0];
+      return result;
+    };
+    w.jobs[run.id + "#1"] = [
+      ...attemptJobs(sha, 1).filter((j) => !/train-(transport|sequences)/.test(j.name)),
+      failed(1), shared("hosted-mac-evidence-v2", 1),
+    ];
+    w.jobs[run.id + "#2"] = [failed(2)];
+    w.commitPulls[sha] = [merged(12, sha, "seed-gui-regression")];
+    const pages = w.gh.pages;
+    const firstJob = w.jobs[run.id + "#1"].find((j) => j.name === job.name);
+    w.gh.pages = async (path) => {
+      if (path === "/check-runs/" + job.id + "/annotations") return { items: annotations, complete: true };
+      if (unreadable && path === "/check-runs/" + firstJob.id + "/annotations") {
+        if (fixture === "HTTP 503") throw new Error("HTTP 503");
+        return { items: annotations, complete: false };
+      }
+      return pages(path);
+    };
+    const plan = await runRed({ gh: w.gh, incidentOn: true, revertOn: true, tools: tools([sha, G]),
+      readRange: () => [{ sha, files: culpritPr.files }] });
+    assert.equal(plan, null);
+    const created = posts(w, /^\/issues$/);
+    assert.equal(created.length, 1);
+    const issue = created[0][2];
+    assert.deepEqual(issue.labels, [LABEL, "priority:P0"]);
+    assert.equal(issue.milestone, 1);
+    const state = parseState(issue.body);
+    assert.equal(state.attribution.kind, "infrastructure");
+    assert.equal(state.attribution.culprit, null);
+    assert.equal(state.previous[0].cls, "infrastructure");
+    assert.equal(state.previous[0].step, job.steps[0].name);
+    assert.equal(state.failed[0].step, job.steps[0].name);
+    assert.equal(state.failed[0].cls, "infrastructure");
+    const report = issue.body.split("<!-- train-red-state")[0];
+    assert.doesNotMatch(report, /runner, admission or setup problem|no product failure|Cannot open/);
+    if (synthetic) {
+      assert.match(report, /cockpit-spi-tests \| test failure: ExampleTests\.test_load, ExampleTests\.test_mount/);
+      if (unreadable) {
+        assert.match(report, /repetition unknown/);
+        assert.doesNotMatch(report, /failed the same way twice/);
+      }
+    } else {
+      assert.equal(annotations.length, 30);
+      assert.equal(annotations.filter((a) => a.annotation_level === "failure" &&
+        a.title === "" && a.message === "Cannot open: File exists").length, 25);
+      assert.equal(annotations.filter((a) => a.annotation_level === "warning").length, 5);
+      assert.ok(annotations.every((a) => a.title !== "main train test failure"));
+      assert.match(report, /cockpit-spi-tests \| one job for several checks, cause not separated/);
+      assert.doesNotMatch(report, /test failure/);
+    }
+  });
+}
+
 // Recorded first attempts from the public Jobs API. Runner admission and the
 // merge range are synthetic; a second identical failure is a counterfactual
 // replay, since the incident switch has never been enabled. No logs are used.
@@ -769,7 +1165,9 @@ for (const [fixture, kind, keys] of [
       const endpoint = `https://api.github.com/repos/modelplan/modelplan${annotations}`;
       const first = Array.from({ length: 100 }, (_, i) => ({ title: "main train test failure", message: `transport | ClientTests.test_${i}` }));
       const second = `${endpoint}?per_page=100&page=2`;
+      const original = w.jobs[`${run}#1`].find((job) => job.name === sharedRetry.name);
       t.mock.method(globalThis, "fetch", async (url) => {
+        if (url.endsWith(`/check-runs/${original.id}/annotations?per_page=100`)) return Response.json([engineDriveNote]);
         if (url === endpoint || url === `${endpoint}?per_page=100`) {
           return Response.json(first, { headers: { link: `<${second}>; rel="next"` } });
         }
@@ -814,7 +1212,8 @@ for (const [fixture, kind, keys] of [
       assert.deepEqual(state.failed.map((f) => f.key).sort(), [...keys].sort());
       if (fixture === "shared-engine-drive") {
         assert.deepEqual(state.failed[0], { key: keys[0], cls: "infrastructure", step: "engine-drive", outcome: "test failure", tests: ["DriverTests.test_run"] });
-        assert.match(renderIncident(state, "modelplan/modelplan"), /engine-drive \| DriverTests\.test_run/);
+        assert.match(renderIncident(state, "modelplan/modelplan"), /engine-drive \| test failure: DriverTests\.test_run/);
+        assert.match(renderIncident(state, "modelplan/modelplan"), /failed the same way twice/);
       }
       assert.equal(state.attribution.kind, kind);
       assert.deepEqual(state.attribution.culprit, kind === "culprit" ? { sha: R1, pr: 12 } : null);

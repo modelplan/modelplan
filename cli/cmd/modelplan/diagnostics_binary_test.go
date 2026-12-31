@@ -12,7 +12,7 @@ import (
 
 func TestShareAndFlagErrorsRealBinaryAreCopySafe(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "modelplan")
-	build := exec.Command("go", "build", "-o", binary, ".")
+	build := exec.Command("go", "build", "-buildvcs=false", "-o", binary, ".")
 	if b, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, b)
 	}

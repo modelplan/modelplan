@@ -59,7 +59,7 @@ func updateUnderTest(t *testing.T) update {
 	patch, _ := strconv.Atoi(found[3])
 	version := fmt.Sprintf("%s.%s.%d", found[1], found[2], patch+1)
 	current := filepath.Join(t.TempDir(), "modelplan")
-	if out, err := exec.Command("go", "build", "-ldflags", "-X main.version="+version, "-o", current, ".").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-buildvcs=false", "-ldflags", "-X main.version="+version, "-o", current, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v %s", err, out)
 	}
 	t.Logf("update from %s to %s", found[0], version)

@@ -21,12 +21,39 @@ type ResetSchedule struct {
 	From      time.Time `json:"from"`
 	Through   time.Time `json:"through"`
 }
+
+// Moment places a schedule on the Deck and native Glance: a date at the start of the midpoint's local day,
+// an exact deadline as given, else the middle of the window on the day's half-hour grid.
+func (s ResetSchedule) Moment(zone *time.Location) time.Time {
+	at := s.From
+	if !s.Through.IsZero() {
+		at = at.Add(s.Through.Sub(s.From) / 2)
+	}
+	y, m, d := at.In(zone).Date()
+	start := time.Date(y, m, d, 0, 0, 0, 0, zone)
+	switch {
+	case s.Precision == "date":
+		return start
+	case s.Precision == "deadline" && s.Through.Equal(s.From):
+		return s.From
+	}
+	return start.Add(at.Sub(start).Truncate(30 * time.Minute))
+}
+
+// ResetArrival is local to one verified subscription. Omission means unknown.
+type ResetArrival struct {
+	SubscriptionRef string     `json:"subscriptionRef" schema:"maxLength=160"`
+	State           string     `json:"state"`
+	ArrivedAt       *time.Time `json:"arrivedAt,omitempty" null:"forbidden"`
+}
+
 type ResetEvent struct {
-	Version  int    `json:"version"`
-	ID       string `json:"id"`
-	Provider string `json:"provider"`
-	RowID    string `json:"rowId"`
-	Status   string `json:"status"`
+	Arrivals []ResetArrival `json:"arrivals,omitempty" null:"forbidden" schema:"maxItems=128"`
+	Version  int            `json:"version"`
+	ID       string         `json:"id"`
+	Provider string         `json:"provider"`
+	RowID    string         `json:"rowId"`
+	Status   string         `json:"status"`
 	// Kind is "reset_credit" (banked resets issued) or "direct_reset" (usage
 	// limits reset). Absent from older producers; clients treat it as direct_reset.
 	Kind string `json:"kind,omitempty" null:"coalesced"`

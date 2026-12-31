@@ -127,6 +127,8 @@ public struct ReaderKeyStatus: Equatable, Sendable {
                                                "钥匙串里有一个 ModelPlan 保存但未启用的密钥。可以使用它，也可以移除它。")
     public static let keptBySignedAppLine = SettingsText("The signed ModelPlan app keeps this key in the Keychain. This build does not read or remove it.",
                                                          "这个密钥由已签名的 ModelPlan 应用保管在钥匙串中，当前版本不会读取或移除它。")
+    /// #2986: what the key field says about the key itself, also while another allowed source supplies the reading.
+    public static let refusedLine = SettingsText("Key no longer works", "密钥已失效")
     /// The standing line about where the key is, when the user has something to know or decide.
     public var keychainLine: SettingsText? { foundInKeychain ? Self.foundLine : keptBySignedApp ? Self.keptBySignedAppLine : nil }
     /// There is a key to test, remove or use, so the entry stays reachable.
@@ -137,14 +139,36 @@ public struct ReaderKeyStatus: Equatable, Sendable {
 }
 
 public struct ReaderKeyReply: Equatable, Sendable {
+    /// What the backend established about a Save, independently of the engine's outcome.
+    public enum SaveFailure: Equatable, Sendable {
+        case notSaved(earlierKeyKept: Bool), unconfirmed
+
+        var message: SettingsText {
+            switch self {
+            case .notSaved(let earlierKeyKept):
+                return earlierKeyKept
+                    ? .init("The new key was not saved. The earlier key is unchanged.", "新密钥未保存，原密钥未改动。")
+                    : .init("The new key was not saved.", "新密钥未保存。")
+            case .unconfirmed: return .init("Couldn't confirm whether the key was saved.", "无法确认密钥是否已保存。")
+            }
+        }
+    }
+
     public let outcome: ReaderKeyOutcome
     public let status: ReaderKeyStatus
-    public init(outcome: ReaderKeyOutcome, status: ReaderKeyStatus) { self.outcome = outcome; self.status = status }
+    public let saveFailure: SaveFailure?
+    public init(outcome: ReaderKeyOutcome, status: ReaderKeyStatus, saveFailure: SaveFailure? = nil) {
+        self.outcome = outcome; self.status = status; self.saveFailure = saveFailure
+    }
 }
 
 /// The engine seam: `readerkey/set`, `readerkey/test` and `readerkey/remove`. `key` is nil to test
 /// the key already stored.
 @MainActor public protocol ReaderKeyBackend: AnyObject {
+    /// Where this backend saves a newly pasted key.
+    var savesInKeychain: Bool { get }
+    /// The last recorded location of this provider's saved key, if any.
+    func savedInKeychain(_ provider: ReaderKeyProvider) -> Bool?
     func status(_ provider: ReaderKeyProvider) async -> ReaderKeyStatus
     func set(_ provider: ReaderKeyProvider, key: String, region: ReaderKeyRegion?) async -> ReaderKeyReply
     func test(_ provider: ReaderKeyProvider, key: String?, region: ReaderKeyRegion?) async -> ReaderKeyReply
@@ -164,6 +188,8 @@ public struct ReaderKeyReply: Equatable, Sendable {
 }
 
 public extension ReaderKeyBackend {
+    var savesInKeychain: Bool { false }
+    func savedInKeychain(_ provider: ReaderKeyProvider) -> Bool? { nil }
     func savedKeyRefused(_ provider: ReaderKeyProvider) -> Bool { false }
 }
 
@@ -179,6 +205,8 @@ public extension ReaderKeyBackend {
     public private(set) var message: SettingsText?
     public private(set) var isBusy = false
     public var onChange: (() -> Void)?
+    /// Remove took the key away; called before `onChange` reports that none is saved.
+    public var onRemoved: (() -> Void)?
     private let backend: ReaderKeyBackend
     /// The typed text that last passed a Test.
     private var verifiedKey: String?
@@ -224,7 +252,12 @@ public extension ReaderKeyBackend {
         begin()
         if verifiedKey != key {
             let check = await backend.test(provider, key: key, region: effectiveRegion)
-            guard check.outcome == .ok else { finish(check); return }
+            guard check.outcome == .ok else {
+                // A failed check during Save stopped the write before it started.
+                let failure = ReaderKeyReply.SaveFailure.notSaved(earlierKeyKept: check.status.hasKey || status.hasKey)
+                finish(check, saveFailure: check.outcome == .failed ? failure : nil)
+                return
+            }
             verifiedKey = key
         }
         let reply = await backend.set(provider, key: key, region: effectiveRegion)
@@ -240,7 +273,11 @@ public extension ReaderKeyBackend {
         finish(reply)
     }
     private func finishSave(_ reply: ReaderKeyReply) async {
-        guard reply.outcome == .saved else { finish(reply); return }
+        guard reply.outcome == .saved else {
+            let failure = reply.saveFailure ?? (reply.outcome == .failed ? .unconfirmed : nil)
+            finish(reply, saveFailure: failure)
+            return
+        }
         typed = ""; verifiedKey = nil
         let allowed = await backend.allowReading(provider)
         isBusy = false; status = reply.status
@@ -252,16 +289,18 @@ public extension ReaderKeyBackend {
         guard canRemove else { return }
         begin()
         let reply = await backend.remove(provider)
-        if reply.outcome == .removed { typed = "" }
+        if reply.outcome == .removed { typed = ""; onRemoved?() }
         finish(reply)
     }
     /// Drop the typed key, for example when Settings closes.
     public func dismiss() { typed = ""; verifiedKey = nil; message = nil; onChange?() }
 
     private func begin() { isBusy = true; message = nil; onChange?() }
-    private func finish(_ reply: ReaderKeyReply) {
-        isBusy = false; status = reply.status
-        message = reply.outcome.message(for: provider)
+    private func finish(_ reply: ReaderKeyReply, saveFailure: ReaderKeyReply.SaveFailure? = nil) {
+        isBusy = false
+        // Keep the last known status when the engine could not confirm the record.
+        if saveFailure != .unconfirmed || reply.status.hasKey { status = reply.status }
+        message = saveFailure?.message ?? reply.outcome.message(for: provider)
         onChange?()
     }
 }

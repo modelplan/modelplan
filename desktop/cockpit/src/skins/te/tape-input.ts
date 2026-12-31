@@ -3,11 +3,11 @@ import { teRangeNames } from '../../strings/te/common.js';
 import { teQuotaWords, teTapeSpoken } from '../../strings/te/quota.js';
 import { COCKPIT_RANGES, type CockpitRange } from '../../range.js';
 import { inputOwner } from './input.js';
-import { firstQuotaEvent, quotaEvents } from './glance.js';
+import { quotaEvents, tapeNeighbours } from '../../display/events.js';
 import { monthlyOnly } from './quota.js';
 import { after, focusElement } from './state.js';
 import type { TE } from './state.js';
-import { HOUR, tapePlateTime, tapeSpan, tapeStep, type TapeView } from './tape.js';
+import { HOUR, tapeEventTime, tapePlateTime, tapeSpan, tapeStep, type TapeView } from './tape.js';
 import { TAPE_PUSH, backToNow, choose, drag, grab, leverPosition, release, rest, shownSpan, step } from './tape-push.js';
 
 const ZOOM = 220, SPRING = 120, GLIDE = 160, FADE = 150, RETURN = 60_000;
@@ -97,12 +97,21 @@ export function resetTape(c: TE, glide = false) {
   if (x) glideFrom(c, x, GLIDE);
 }
 
+/** A late failure must leave a newer preview alone. The widget asks for whole minutes. */
+export function endFailedPreview(c: TE, at: number) {
+  if (c.widgetTapeMinute !== at) return;
+  resetTape(c, true);
+  c.refresh();
+}
+
 function fadePlate(c: TE) {
   if (still(c)) return;
   const screen = c.screen.getBoundingClientRect(), scale = screen.width / c.screen.offsetWidth;
   if (!scale) return;
   for (const plate of c.lower.querySelectorAll<HTMLElement>('.te-tape-preview .te-tape-plate, .te-tape-ruler-plate')) {
     const box = plate.getBoundingClientRect(), copy = plate.cloneNode(true) as HTMLElement;
+    // #4237: a line that gave up its plate has none to fade.
+    if (!box.width) continue;
     copy.setAttribute('aria-hidden', 'true');
     Object.assign(copy.style, { position: 'absolute', pointerEvents: 'none',
       top: `${(box.top - screen.top) / scale}px`, left: `${(box.left - screen.left) / scale}px`, bottom: 'auto' });
@@ -144,7 +153,7 @@ export function pickRange(c: TE, range: CockpitRange) {
 /** #2607: a quota page with monthly quotas only stands on 30 days. The lever goes along and comes back when the page is left,
  *  unless the user moved it there. The host is not told: its range is still the user's own. */
 export function followMonth(c: TE) {
-  if (c.glance || !c.model || c.root.dataset.tourStep !== undefined) return;
+  if (!c.model || c.root.dataset.tourStep !== undefined) return;
   const selected = c.rows.find(row => row.id === c.scope);
   const scope = c.screenPage !== 0 ? undefined : selected ? (monthlyOnly(selected) ? selected.id : undefined) :
     c.scope === 'all' && c.rows.length && c.rows.every(monthlyOnly) ? 'all' : undefined;
@@ -162,8 +171,15 @@ function speak(c: TE) {
   const voice = c.get('te-tape-voice');
   if (!c.tapeOffset) { voice.textContent = ''; return; }
   const at = new Date((c.model?.now ?? Date.now()) + quotedOffset(c)), { locale } = c.appearance;
-  voice.textContent = teTapeSpoken(locale, teRangeNames[locale][c.range], at.toLocaleString(locale,
-    { weekday: 'long', hour: '2-digit', minute: '2-digit', hour12: false }));
+  const said = teTapeSpoken(locale, teRangeNames[locale][c.range], at.toLocaleString(locale,
+    { weekday: 'long', hour: '2-digit', minute: '2-digit', hour12: false }),
+    c.lower.querySelector<HTMLElement>('.te-quota-conclusion')?.dataset.fact);
+  if (voice.textContent !== said) voice.textContent = said;
+}
+
+/** #4237: the line's fact can change under the same chosen time (another range, a new reading): the spoken text follows it. */
+export function followVoice(c: TE) {
+  if (!c.tapeDrag && c.get('te-tape-voice').textContent) speak(c);
 }
 
 function waitForRest(c: TE) {
@@ -193,8 +209,11 @@ function change(c: TE, input: () => boolean | void) {
   waitForRest(c);
   updateReadings(c, !c.tapeDrag || widened || !!c.tapeDrag.end);
   keepTape(c);
-  if (widened || !c.tapeDrag) speak(c);
   c.refresh();
+  // The line is drawn first: the spoken text ends with its fact.
+  if (widened || !c.tapeDrag) speak(c);
+  // A drag shows no pointer hint.
+  if (c.tapeDrag) c.refreshTapeLegend?.();
 }
 
 export function restoreTapeReading(c: TE) {
@@ -219,7 +238,7 @@ export function paintTapeCursor(c: TE) {
     ghost.style.setProperty('--te-ghost', String(place));
   }
   const tape = c.lower.querySelector<HTMLElement>('[data-role=quota-tape]');
-  if (!tape || c.glance) return;
+  if (!tape) return;
   tape.toggleAttribute('data-empty', !canPreview(c));
   const zoom = c.tapeZoom, time = Number(zoom?.timer.currentTime ?? 0);
   tape.style.opacity = zoom && still(c) ? String(progress(zoom.timer)) : '';
@@ -254,10 +273,10 @@ export function paintTapeCursor(c: TE) {
   } else {
     tip.hidden = true;
   }
-  // #2926: the ruler's words give way to the stamp over them, the preview's plate or the pointer's label. The label has
-  // no ground of its own around it, so it also keeps a space: "12:00 13:59" must not read as one.
+  // #2926: the ruler's words give way to the stamp over them, the preview's plate or the pointer's label. Either keeps a
+  // space, so a word goes whole before the stamp touches it (#4237): "12:00 13:59" must not read as one.
   const stamp = position === null ? null : tip.hidden ? plate : tip;
-  const cover = stamp?.getBoundingClientRect(), space = stamp === tip ? 4 : 0;
+  const cover = stamp?.getBoundingClientRect(), space = 4;
   for (const tick of ticks) {
     const box = tick.getBoundingClientRect();
     tick.style.visibility = cover && box.right > cover.left - space && box.left < cover.right + space ? 'hidden' : '';
@@ -288,11 +307,7 @@ export function tapeEventList(c: TE) {
 }
 
 export function eventNeighbours(c: TE, events = tapeEventList(c)) {
-  const now = c.model?.now ?? Date.now();
-  const at = now + c.tapeOffset;
-  const first = firstQuotaEvent(events);
-  return { current: firstQuotaEvent(events.filter(event => event.at === at)), next: c.tapeOffset ? events.find(event => event.at > at) : first,
-    previous: at === first?.at ? undefined : events.filter(event => event.at < at).at(-1) };
+  return tapeNeighbours(events, c.model?.now ?? Date.now(), c.tapeOffset);
 }
 
 export function moveToEvent(c: TE, forward: boolean, requestedAt?: number) {
@@ -355,6 +370,14 @@ export function plateOffset(c: TE) {
   return held && held.snapped === undefined && !held.end && !c.tapeZoom ? roundOffset(c.tapeOffset, c.range) : quotedOffset(c);
 }
 
+/** The chosen time as the plate, on the strip and in the line, and the page title write it; empty while none is chosen. */
+export function previewStamp(c: TE, now: number) {
+  if (!c.tapeOffset) return '';
+  const { locale } = c.appearance, { current } = eventNeighbours(c), at = now + plateOffset(c);
+  // #2702: previewing a date-only announcement itself, the plate says its day without a clock.
+  return current?.dateOnly ? tapeEventTime(locale, current.at, now, false, true).text : tapePlateTime(locale, at, now, c.shortTime(at));
+}
+
 /** D759: the preview stays on the forecast's own instant, but reads it rounded down to the quarter hour while that is still ahead. */
 function quotedOffset(c: TE) {
   if (eventNeighbours(c).current?.kind !== 'forecast') return c.tapeOffset;
@@ -410,7 +433,7 @@ export function wireTape(c: TE) {
     legendMarker = marker;
     legendTimer = tapeAfter(c, 300, () => {
       const heading = c.lower.querySelector<HTMLElement>('.te-quota-conclusion');
-      if (!heading || !marker?.isConnected || c.tapeOffset || c.tapeDrag) return;
+      if (!heading || !marker?.isConnected || c.tapeDrag) return;
       const legend = c.get('te-tape-legend');
       legend.textContent = text;
       legend.style.width = heading.clientWidth + 'px';
@@ -419,7 +442,8 @@ export function wireTape(c: TE) {
     });
   };
   c.refreshTapeLegend = () => {
-    if (!legendPoint || c.tapeHover === null || c.tapeOffset || c.tapeDrag) return;
+    if (c.tapeDrag) clearLegend();
+    if (!legendPoint || c.tapeHover === null || c.tapeDrag) return;
     const target = document.elementFromPoint(legendPoint.x, legendPoint.y);
     const tape = target?.closest<HTMLElement>('[data-role=quota-tape]');
     hoverLegend(tape && c.lower.contains(tape) && interactive(tape) ? target : null);
@@ -470,13 +494,14 @@ export function wireTape(c: TE) {
       return;
     }
     const tape = insideTape(c, event), band = tapeBand(c);
-    if (!tape || !interactive(tape) || c.tapeOffset || c.tapeGlide || !canPreview(c) || !band || event.clientX < band.left ||
+    if (!tape || !interactive(tape) || c.tapeGlide || !canPreview(c) || !band || event.clientX < band.left ||
       event.clientX > band.left + band.scale * band.width) { leave(); return; }
     clearHover(c);
     legendPoint = { x: event.clientX, y: event.clientY };
     hoverLegend(event.target as Element);
     c.tapeHover = tapePosition(c, event);
-    if (!shownHelp) {
+    // The first-hover help says how to choose a moment: it waits while one is chosen.
+    if (!shownHelp && !c.tapeOffset) {
       shownHelp = true;
       let seen = false;
       try {

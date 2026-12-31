@@ -16,20 +16,48 @@ import ModelPlanWire
     }
 
     func testEveryProviderHasItsMarkOnTheWidgetRingAndCard() throws {
-        let geometry = try T2Geometry.make(subscriptions: [.init(id: "member-a")],
-            input: .init(coordinates: .init(edge: .right, width: 1470, height: 956, menuBarExclusion: 26), diameter: 44))
         for zai in [false, true] {
-            let skin = try T2DockSkin.make(geometry: geometry, rows: [], showsPercentages: true, zaiMarkEnabled: zai)
-            let glyphs = try XCTUnwrap(skin.stations.first).glyphs
+            let glyphs = ProviderMarks.resources(zaiMarkEnabled: zai)
             let manifest = try JSONDecoder().decode(DockResourceManifest.self, from: DockThirdPartyResources.manifestData(zaiMarkEnabled: zai))
             for name in names {
                 let resource = try XCTUnwrap(glyphs[name], "\(name): the ring would draw letters")
                 XCTAssertNotNil(manifest.files[resource], "\(name): \(resource) is not a checked mark")
-                XCTAssertNotNil(StaticDockPreviewHost.teVendorMark(name, zaiMarkEnabled: zai), "\(name): the card would draw letters")
+                let mark = try XCTUnwrap(StaticDockPreviewHost.teVendorMark(name, zaiMarkEnabled: zai), "\(name): the card would draw letters")
+                XCTAssertEqual(max(mark.size.width, mark.size.height), StaticDockPreviewHost.cardMarkSize, accuracy: 0.001, name)
+                let image = try XCTUnwrap(mark.cgImage(forProposedRect: nil, context: nil, hints: nil), name)
+                let bitmap = NSBitmapImageRep(cgImage: image)
+                var visible = CGRect.null
+                for y in 0..<image.height {
+                    for x in 0..<image.width where (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0 {
+                        visible = visible.union(CGRect(x: x, y: y, width: 1, height: 1))
+                    }
+                }
+                XCTAssertFalse(visible.isNull, name)
+                // The raster is only as large as the mark on a 1x display: one edge pixel on either side may round away.
+                XCTAssertGreaterThanOrEqual((max(visible.width, visible.height) + 2) / CGFloat(max(image.width, image.height)), 0.92,
+                                            "\(name): the glyph fills the mark (no file clear space)")
                 XCTAssertNotNil(ProviderMarks.vendorKey(name).flatMap { glyphs[$0] }, "\(name): an unbound row would draw letters")
             }
             XCTAssertNil(glyphs["acme"])
         }
+    }
+
+    func testG350CardMarkFitsTheTitleAndPreservesAspectRatio() {
+        let side = StaticDockPreviewHost.cardMarkSize
+        let font = NSFont.systemFont(ofSize: 13, weight: .bold)
+        XCTAssertEqual(side, ((font.ascender - font.descender) * 2).rounded() / 2)
+        XCTAssertGreaterThanOrEqual(side, 14)
+        XCTAssertLessThanOrEqual(side, 17)
+        let slot = CGRect(x: 11, y: 10, width: 20, height: 20)
+        for width in [30, 40] {
+            let size = CGSize(width: CGFloat(width), height: 20)
+            let frame = DockCardView.brandMarkFrame(slot: slot, image: size, mark: side)
+            XCTAssertEqual(frame.width, side, accuracy: 0.001)
+            XCTAssertEqual(frame.height, side * size.height / size.width, accuracy: 0.001)
+            XCTAssertEqual(frame.midX, slot.midX, accuracy: 0.001)
+            XCTAssertEqual(frame.midY, slot.midY, accuracy: 0.001)
+        }
+        XCTAssertEqual(DockCardView.brandMarkFrame(slot: slot, image: CGSize(width: 30, height: 30), mark: nil), slot)
     }
 
     func testEveryProviderHasItsMarkInSettingsAndFirstRun() throws {

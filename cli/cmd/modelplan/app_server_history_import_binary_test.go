@@ -18,7 +18,7 @@ import (
 // HIST-IMP-01 through the real executable: start, poll, remove, with canaries kept out of the ledger.
 func TestHistoryImportMethodsRealBinary(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "modelplan")
-	if raw, err := exec.Command("go", "build", "-ldflags", "-X main.version=1.0.0", "-o", binary, ".").CombinedOutput(); err != nil {
+	if raw, err := exec.Command("go", "build", "-buildvcs=false", "-ldflags", "-X main.version=1.0.0", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, raw)
 	}
 	home := setupQueryHome(t)

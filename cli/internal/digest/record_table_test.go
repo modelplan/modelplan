@@ -9,14 +9,14 @@ import (
 	"testing"
 )
 
-// testdata/client-v2-packed.json is the codex fixture's client component packed by the
+// testdata/client-v2-packed.json is the shared fixture's client component packed by the
 // producer's record codec (schemaVersion 2). Regenerate it whenever that fixture changes:
 // the producer's packPublicRecords over component.data, envelope schemaVersion 2.
 func TestClientSchemaV2ReadsLikeV1(t *testing.T) {
 	var fixture struct {
 		Component json.RawMessage `json:"component"`
 	}
-	b, err := os.ReadFile("../../../codex/tests/fixtures/client-publication.json")
+	b, err := os.ReadFile("../../../testdata/client-publication.json")
 	if err != nil {
 		t.Fatal(err)
 	}

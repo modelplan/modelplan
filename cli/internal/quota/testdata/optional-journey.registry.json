@@ -1,0 +1,97 @@
+{
+  "schema": "modelplan-route-registry/1",
+  "decision": "D507",
+  "note": "Read by d507_route_registry_test.go and te-audit-fast.spec.mjs in the format of routes.registry.json.",
+  "routes": [
+    {
+      "id": "cursor.saved_login",
+      "candidate": {
+        "required": false,
+        "reason": "An example of a route that no release candidate needs."
+      },
+      "journey": {
+        "cases": [
+          {
+            "fixture": "on-the-deck",
+            "remainingPercent": 75,
+            "surfaces": [
+              "deck",
+              "glance"
+            ],
+            "steps": [
+              {
+                "answer": "recovered",
+                "state": "current-one",
+                "remainingPercent": 61
+              }
+            ]
+          },
+          {
+            "fixture": "off-the-deck",
+            "remainingPercent": 75,
+            "surfaces": [
+              "glance",
+              "widget"
+            ],
+            "steps": [
+              {
+                "answer": "recovered",
+                "state": "current-one",
+                "remainingPercent": 61
+              }
+            ]
+          },
+          {
+            "fixture": "names-none",
+            "remainingPercent": 75,
+            "steps": [
+              {
+                "answer": "recovered",
+                "state": "current-one",
+                "remainingPercent": 61
+              }
+            ]
+          }
+        ]
+      },
+      "reader": "cursor",
+      "scope": "cursor.account_usage.saved_login",
+      "status": "unmigrated",
+      "upstream": [
+        "CodexBar",
+        "Pulse",
+        "Token Monitor"
+      ],
+      "note": "An example, not a journey that runs: an optional route whose cases name the surfaces they are checked on (#3422).",
+      "authority": {
+        "commit": "8f56b6fc89d1a1f6fdf34929fa18533149ecde06",
+        "licence": "Apache-2.0",
+        "files": [
+          {
+            "path": "Sources/Pulse/Providers/CursorUsageService.swift",
+            "covers": "get-plan-info and current-period requests"
+          }
+        ]
+      },
+      "contract": {
+        "symbol": "fetch",
+        "inputs": [
+          "cli/internal/quota/cursor_admission_test.go"
+        ],
+        "allowedDifferences": [
+          "Only the admitted local desktop sign-in is used, with no browser scan or forwarding."
+        ],
+        "test": {
+          "package": "./internal/quota",
+          "name": "TestCursorAdmittedReadBudgetIdentityAndCacheOnly"
+        },
+        "paths": [
+          "^cli/internal/quota/(?:cursor|cursor_state)\\.go$"
+        ]
+      }
+    }
+  ],
+  "selections": [],
+  "rhythm": null,
+  "supplementaryJourneys": []
+}

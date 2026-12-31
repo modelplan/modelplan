@@ -5,7 +5,7 @@ import test from 'node:test';
 import { acceptanceFixture, NOW } from '../acceptance-fixture.mjs';
 import { assertChartOrder } from '../chart-order.mjs';
 import { SCENARIOS } from '../fidelity/scenarios.mjs';
-import { teEdgeFixture } from '../te-edge-fixture.mjs';
+import { edgeClock, teEdgeFixture } from '../te-edge-fixture.mjs';
 import { mutators, scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 
 const account = (fixture, index = 0) => acceptanceFixture(fixture).data.projection.rows[index].accounts[0];
@@ -135,4 +135,65 @@ test('the #2487 edge scenarios keep their own readings beside the shared scenari
     'alerts-acknowledged', 'deck', 'deck-waiting', 'models-nine', 'models-unlisted']) {
     assert.ok(teEdgeFixture(scenario).history.usage.today, scenario);
   }
+});
+
+test('#3720 Usage All has two subscriptions without totals and sessions for only one', () => {
+  for (const [scenario, range, hoursBack] of [
+    ['usage-all-today', 'today', 1],
+    ['usage-all-7d-record-inside-range', 'recent7d', 3 * 24],
+    ['usage-all-30d-record-before-range', 'recent30d', 90 * 24],
+  ]) {
+    const { projection, subscriptions, history } = teEdgeFixture(scenario);
+    assert.equal(projection.rows.length, 2);
+    assert.equal(subscriptions.length, 2);
+    assert.equal(history.subscriptions.length, 2);
+    assert.equal(Date.parse(edgeClock) - Date.parse(history.recordingSince), hoursBack * 3600000);
+    assert.equal(history.dailyFrom, history.recordingSince.slice(0, 10));
+    for (const sub of history.subscriptions) assert.equal(sub.usage[range].state, 'not-reported');
+    const { bindings, sessions } = history.usage[range];
+    assert.equal(bindings.length, 1);
+    assert.equal(bindings[0].subscriptionRef, subscriptions[0].subscriptionRef);
+    assert.ok(bindings[0].tokens.total > 0);
+    assert.ok(sessions.length > 0);
+    assert.ok(sessions.every(session => session.subscriptionRef === bindings[0].subscriptionRef));
+  }
+});
+
+test('Where captures one assigned session and three unassigned sources including the longest catalogue name', () => {
+  const catalogue = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/provider-descriptors.json', import.meta.url)));
+  const providers = catalogue.providers.filter(provider => provider.sessionDisplay);
+  const { sessions, bindings, tokens, sessionCount } = teEdgeFixture('where-unassigned').history.usage.today;
+  assert.equal(sessionCount, 4);
+  assert.deepEqual(sessions.map(session => session.source), ['codex', 'claude', 'copilot', 'local-cli']);
+  assert.ok(sessions[0].subscriptionRef);
+  assert.ok(sessions.slice(1).every(session => session.subscriptionRef === null));
+  assert.ok(sessions.some(session => session.title.length > 30));
+  for (const locale of ['en', 'zh']) {
+    const longest = Math.max(...providers.map(provider => provider[locale].length));
+    assert.equal(providers.find(provider => provider.id === sessions[2].source)[locale].length, longest);
+  }
+  assert.ok(!providers.some(provider => [provider.id, ...provider.aliases].includes(sessions[3].source)));
+  assert.deepEqual(bindings.map(binding => binding.state), ['bound', 'unbound', 'unbound', 'unbound']);
+  assert.equal(tokens.total, sessions.reduce((sum, session) => sum + session.tokens.total, 0));
+});
+
+test('the after-remove capture scene holds nothing of the removed tool, and its totals are the parts left (#3621)', () => {
+  const before = teEdgeFixture('deck');
+  const data = teEdgeFixture('after-remove');
+  const [kept, removed] = before.projection.rows;
+  assert.deepEqual(data.projection.rows.map(row => [row.id, row.state, row.accounts.length]),
+    [[kept.id, kept.state, 1], [removed.id, 'needs_consent', 0]]);
+  const published = JSON.stringify([data.history, data.subscriptions, data.details]);
+  assert.ok(!published.includes(`"${removed.id}"`) && !published.includes(removed.accounts[0].subscriptionRef));
+  const { today, recent7d, recent30d } = data.history.usage;
+  assert.ok(recent7d === today && recent30d === today);
+  const sum = (list, read) => list.reduce((total, item) => total + read(item), 0);
+  const total = sum(today.sessions, session => session.tokens.total);
+  assert.equal(total, 12_000);
+  assert.deepEqual([today.tokens.total, sum(today.projects, project => project.tokens.total)], [total, total]);
+  assert.equal(today.sessionCount, today.sessions.length);
+  for (const list of [data.history.cost.hourly, data.history.cost.daily, ...Object.values(data.history.cost.models)])
+    assert.equal(sum(list, entry => entry.pricedTokens), total);
+  for (const usage of Object.values(data.history.subscriptions[0].usage)) assert.equal(usage.tokens, total);
+  assert.equal(sum(data.details.recentSessions, session => session.totalTokens), total);
 });

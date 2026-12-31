@@ -1,6 +1,9 @@
 [
   {
     "id": "codex",
+    "legacyParser": "codex-rollout/1",
+    "schemaOneGrant": true,
+    "importer": "rollout",
     "owner": "codex",
     "scope": "codex.local_history",
     "format": "jsonl",
@@ -10,6 +13,8 @@
     "activitySignals": [
       {
         "kind": "session-file",
+        "reference": "Pulse@fd98328 Sources/Pulse/Usage/AgentActivity.swift:354",
+        "root": "sessions",
         "implemented": true
       }
     ],
@@ -29,6 +34,9 @@
   },
   {
     "id": "claude-code",
+    "legacyParser": "claude-transcript/1",
+    "schemaOneGrant": true,
+    "importer": "transcript",
     "owner": "claude",
     "scope": "claude.local_history",
     "format": "jsonl",
@@ -38,6 +46,8 @@
     "activitySignals": [
       {
         "kind": "session-file",
+        "reference": "Pulse@fd98328 Sources/Pulse/Usage/AgentActivity.swift:321",
+        "root": "projects",
         "implemented": true
       }
     ],
@@ -57,6 +67,10 @@
   },
   {
     "id": "zcode",
+    "legacyParser": "zcode-db/1",
+    "schemaOneGrant": true,
+    "importer": "model_usage",
+    "clearDB": "model_usage",
     "owner": "zai",
     "scope": "zai.local_history",
     "format": "sqlite",
@@ -66,6 +80,8 @@
     "activitySignals": [
       {
         "kind": "log",
+        "reference": "Pulse@fd98328 Sources/Pulse/Usage/AgentActivity.swift:478",
+        "root": "cli/log",
         "implemented": true
       }
     ],
@@ -85,6 +101,8 @@
   },
   {
     "id": "opencode",
+    "schemaOneGrant": true,
+    "clearDB": "session_message",
     "owner": "opencodego",
     "scope": "opencodego.local_history",
     "format": "sqlite/json",
@@ -131,6 +149,8 @@
   },
   {
     "id": "kimi",
+    "schemaOneGrant": true,
+    "countDepth": 4,
     "owner": "kimi",
     "scope": "kimi.local_history",
     "format": "jsonl",
@@ -154,6 +174,8 @@
   },
   {
     "id": "gemini",
+    "schemaOneGrant": true,
+    "countDepth": 3,
     "owner": "gemini",
     "scope": "gemini.local_history",
     "format": "json/jsonl",
@@ -177,6 +199,8 @@
   },
   {
     "id": "copilot",
+    "schemaOneGrant": true,
+    "countDepth": 1,
     "owner": "copilot",
     "scope": "copilot.local_history",
     "format": "jsonl/otel",
@@ -200,6 +224,8 @@
   },
   {
     "id": "grok",
+    "schemaOneGrant": true,
+    "countDepth": 2,
     "owner": "grok",
     "scope": "grok.local_history",
     "format": "json/jsonl",
@@ -223,6 +249,8 @@
   },
   {
     "id": "qwen",
+    "schemaOneGrant": true,
+    "countDepth": 3,
     "owner": "qwen",
     "scope": "qwen.local_history",
     "format": "jsonl",
@@ -246,6 +274,7 @@
   },
   {
     "id": "amp",
+    "schemaOneGrant": true,
     "owner": "amp",
     "scope": "amp.local_history",
     "format": "json",
@@ -269,6 +298,8 @@
   },
   {
     "id": "droid",
+    "schemaOneGrant": true,
+    "countDepth": 1,
     "owner": "droid",
     "scope": "droid.local_history",
     "format": "json",
@@ -301,6 +332,7 @@
     "activitySignals": [
       {
         "kind": "database",
+        "reference": "Pulse@fd98328 Sources/Pulse/Usage/AgentActivity.swift:581",
         "implemented": false
       }
     ],

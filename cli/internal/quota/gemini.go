@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/readers"
+	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
@@ -37,7 +38,44 @@ import (
 	"time"
 )
 
-var geminiReader = &nativeReader{Name: "Gemini CLI", Regions: []string{"oauth"}, Profiles: geminiProfiles, Managed: collectGemini, LoginFiles: geminiLoginFiles}
+type geminiAdapter struct{}
+
+func init() { registerReaderAdapter(geminiAdapter{}) }
+
+func (geminiAdapter) Vendor() string { return toolid.Gemini }
+
+func (geminiAdapter) Routes() []contract.Route {
+	return []contract.Route{{
+		Owner: toolid.Gemini, ID: "gemini.saved_login", Permission: consent.ScopeGeminiAccountUsageSavedLogin,
+		Priority: 1, BudgetGroup: "gemini.account_usage",
+	}}
+}
+
+func (geminiAdapter) Detect(context.Context) adapterTarget {
+	return adapterTarget{profiles: geminiProfiles()}
+}
+
+func (geminiAdapter) DiagnosticRoute() string { return "saved-login" }
+
+var geminiReader = &nativeReader{
+	Name: "Gemini CLI", Regions: []string{"oauth"},
+	Profiles: func() []ReaderProfile { return (geminiAdapter{}).Detect(context.Background()).profiles },
+	Managed:  collectGemini, LoginFiles: geminiLoginFiles,
+}
+
+func (geminiAdapter) Read() *nativeReader { return geminiReader }
+
+func (geminiAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+	var quota geminiQuota
+	if err := json.Unmarshal(raw, &quota); err != nil {
+		return codexbarEntry{Status: "error", ErrorCode: jsonErrorCode(err)}
+	}
+	windows, ok := parseGeminiQuota(quota, now)
+	if !ok {
+		return codexbarEntry{Status: "error", ErrorCode: "schema_changed"}
+	}
+	return codexbarEntry{Status: "ok", Windows: windows}
+}
 
 func geminiLoginFiles(profile ReaderProfile) []string {
 	return []string{filepath.Join(profile.Root, "oauth_creds.json")}
@@ -251,14 +289,19 @@ func geminiUnsupported(root string) string {
 	return ""
 }
 
-func collectGemini(ctx context.Context, c *http.Client, r readerContext) readerOutcome {
-	base := c
-	c = accountReadClient(consent.ScopeGeminiAccountUsageSavedLogin, c)
-	meta := r.Previous.Metadata
+func configuredGeminiProject() string {
 	configured := os.Getenv("GOOGLE_CLOUD_PROJECT")
 	if configured == "" {
 		configured = os.Getenv("GOOGLE_CLOUD_PROJECT_ID")
 	}
+	return configured
+}
+
+func collectGemini(ctx context.Context, c *http.Client, r readerContext) readerOutcome {
+	base := c
+	c = accountReadClient(consent.ScopeGeminiAccountUsageSavedLogin, c)
+	meta := r.Previous.Metadata
+	configured := configuredGeminiProject()
 	configuredKey := ""
 	if configured != "" && geminiProjectID.MatchString(configured) {
 		configuredKey = readerHash(r.Paths.Cache, "gemini:project", configured)
@@ -321,7 +364,25 @@ func collectGemini(ctx context.Context, c *http.Client, r readerContext) readerO
 				out.RetryAfter = retry
 				return out
 			}
-			geminiRememberToken(tokenKey, token, r.Now)
+			// The token exchange can finish after the refresh scope is withdrawn.
+			// Use the full consent fence for the memory write as for the reading.
+			remember := func() error {
+				geminiRememberToken(tokenKey, token, r.Now)
+				return nil
+			}
+			var err error
+			if r.Grant.StillValid != nil && !r.Grant.StillValid() {
+				err = consent.ErrChanged
+			} else if r.Grant.Publish != nil {
+				err = r.Grant.Publish(remember)
+			} else {
+				err = remember()
+			}
+			if err != nil {
+				out := fail("unavailable", "Gemini token refresh consent required")
+				out.Entry.ErrorCode = "consent_required"
+				return out
+			}
 		}
 		bearer = token.Access
 		if token.ID != "" {
@@ -441,9 +502,11 @@ func collectGemini(ctx context.Context, c *http.Client, r readerContext) readerO
 	if subject != "" {
 		meta.AccountKey = readerHash(r.Paths.Cache, "gemini:account", subject)
 		if !IdentityOff() {
-			if ref := assignSubscription(r.Paths.Cache, "gemini-cli-account-project", identity, r.Now); ref != "" {
-				a.Subscription = &Binding{Ref: ref, Status: "verified", Basis: "gemini-cli-local-account-project", ObservedAt: r.Now.UTC()}
+			ref := r.Grant.publishSubscription(r.Paths.Cache, "gemini-cli-account-project", identity, r.Now)
+			if ref == "" {
+				return fail("unavailable", "Account reference unavailable")
 			}
+			a.Subscription = &Binding{Ref: ref, Status: "verified", Basis: "gemini-cli-local-account-project", ObservedAt: r.Now.UTC()}
 		}
 	}
 	// Publish transient metadata only with a complete consistent reading.

@@ -1,34 +1,43 @@
 // SPDX-License-Identifier: MIT
 // Local push preflight (D481): the quick look before a push. It runs only the cheap checks that matter for the diff against
-// origin/main, one at a time, and exits 0 when they passed.
+// origin/main, with bounded Node test concurrency. Only a complete pass writes a stamp.
 //   node scripts/preflight.mjs [--strict] [--all-webkit] [--pr-body <file>] [--te-proto-diff[=strict]]
 // Also the pr-format step (D664): the PR-body checks (check-pr-body rules, the Visual-change line) on a draft body when one exists, and
 // third-party notices (python3 scripts/third-party-notices.py) whenever its inputs change. The notices step runs with GOPROXY=off so it
-// never downloads modules; if go cannot resolve them from the local cache the step is a recorded SKIP (CI runs it), not a failure.
-// Selected by the diff alone: skill copies, GUI-map script tests, and up to 3 WebKit specs that changed or import a changed
-// module (one file at a time; "CI will run" names the other related specs; --all-webkit runs every spec). Missing WebKit skips selected specs;
-// --strict makes that a failure. A change under desktop/, schema/ or testdata/ runs the whole cockpit unit suite. The PR-body check runs main's gate code and tables.
+// A selected script test that the repo-checks `checks` job runs in full for the change is left to that job (#3450).
+// never downloads modules; if go cannot resolve them from the local cache the step is a recorded SKIP and prevents a stamp.
+// Selected by the diff alone: skill copies, GUI-map script tests, and up to 3 WebKit specs that changed, import a changed
+// module or exercise a changed page. "CI will run" names the remaining specs. Missing WebKit prevents a stamp. A change under desktop/, schema/ or testdata/ runs the whole cockpit unit suite. The PR-body check runs main's gate code and tables.
 // Every affected reader route has its registered inputs checked. Reader route contracts run locally only for routes whose own files changed (reader, fixtures, own test), up to 3; contracts
 // affected through shared files, and routes past the cap, are counted in a "CI will run" note (ci.yml runs every affected one).
 // Go runs -short tests for changed packages and vets those packages plus importers (all packages for a module change).
 // Cheap repository checks CI runs, each selected by its inputs (#2872): the provider literal inventory (needs go), the native test
-// partition check (python3), the workflow policy tests (PyYAML) and the label rules. A missing tool is a recorded SKIP.
+// partition check (python3), the workflow policy tests (PyYAML) and the label rules. A missing tool is a recorded SKIP and prevents a stamp.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { findRouteContracts, replayPassed, routeContracts } from "./merge-gates/route-contracts.mjs";
-import { portTouch, referenceGroups } from "./merge-gates/rules.mjs";
-import { parseVisualChange, visualPathsChanged } from "./merge-gates/visual.mjs";
-import { missingDeclaration } from "./design-captures-plan.mjs";
+// A gate can throw while loading a working-tree registry. Invalidate the old
+// receipt before loading any repository modules, only when invoked as a CLI.
+const cli = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const startup = cli ? prepareRun() : null;
+const { findRouteContracts, replayPassed, routeContracts } = await import("./merge-gates/route-contracts.mjs");
+const { portTouch, referenceGroups } = await import("./merge-gates/rules.mjs");
+const { parseVisualChange, visualPathsChanged } = await import("./merge-gates/visual.mjs");
+const { missingDeclaration, parseDeclaration, readCaptures, SCENE_DIR } = await import("./design-captures-plan.mjs");
+const { client } = await import("./merge-gates/github.mjs");
+const { isAncestor } = await import("./merge-gates/git.mjs");
+const { copyTest, selectsCopyTest } = await import("./desktop-surface-copy.mjs");
 
+export const STAMP_HEADER = "preflight v1";
 const COCKPIT_UNIT = "desktop/tests/cockpit/unit/";
 const LANGUAGE_AUDIT = `${COCKPIT_UNIT}host-strings.test.mjs`;
 const BROWSER = "desktop/tests/cockpit/browser/";
 // Many cockpit unit tests read files outside desktop/cockpit (#2933), so any change here runs all of them.
 const COCKPIT_SUITE_INPUTS = /^(desktop|schema|testdata)\//;
 export const WEBKIT_CAP = 3;
+export const NODE_TEST_CONCURRENCY = 4;
 export const ROUTE_CAP = 3;
 const SKILL_PATHS = ["skills/model-plan/", "claude-code/skills/", "codex/skills/", "scripts/package-skill.mjs"];
 const GUI_MAP_PATHS = [/^desktop\/native\/.*\.swift$/, /^desktop\/native\/tools\/ci\/gui-test-map\.json$/, /^scripts\/merge-gates\//];
@@ -44,13 +53,13 @@ const SWIFT_TEXTS = "scripts/swift-texts.mjs";
 const OWN_STEP_TESTS = [WORKFLOW_TEST, LABEL_TEST]; // the script-test selections leave these to their own steps
 // What the scan and cli/cmd/provider-inventory read, the baselines, and the workflow the test takes its base ref from.
 const PROVIDER_LITERAL_INPUTS = /^desktop\/cockpit\/src\/|^desktop\/native\/.*\.swift$|^cli\/(internal\/(?!.*testdata\/)|cmd\/provider-inventory\/|go\.(mod|sum)$)|^desktop\/tests\/cockpit\/unit\/provider-(id|literal)-|^\.github\/workflows\/repo-checks\.yml$/;
-const PARTITION_INPUTS = /^desktop\/native\/(.*\.swift$|tools\/ci\/(native-test-partition\.json|native_test_partition\.py)$)|^desktop\/tests\/cockpit\/rocket-frozen\.json$/;
-const WORKFLOW_INPUTS = /^\.github\/(workflows|actions)\/|^scripts\/(workflow-policy\.mjs|step-timeout-baseline\.json|tests\/workflow-policy\.test\.mjs|mac-compile\/|train\/|pr-review\/sol\.mjs)/;
+const PARTITION_INPUTS = /^desktop\/native\/(.*\.swift$|tools\/ci\/((native-test-partition|gui-left-out|gui-unstable)\.json|native_test_partition\.py)$)|^desktop\/tests\/cockpit\/rocket-frozen\.json$/;
+const WORKFLOW_INPUTS = /^docs\/install-beta\.md$|^\.github\/(workflows|actions)\/|^scripts\/(workflow-policy\.mjs|step-timeout-baseline\.json|tests\/workflow-policy\.test\.mjs|mac-compile\/|train\/|pr-review\/sol\.mjs)/;
 const LABEL_INPUTS = /^desktop\/native\/.*\.swift$|^desktop\/cockpit\/src\/.*\.ts$|^scripts\/tests\/lbl-coverage\.test\.mjs$/;
 const SWIFT_TEXTS_INPUTS = /^desktop\/native\/.*\.swift$|^scripts\/swift-texts\.mjs$|^\.github\/workflows\/repo-checks\.yml$/;
 const stem = (p) => basename(p).replace(/\.(test\.)?[^.]+$/, "");
 
-// Which WebKit specs relate to the changed files, best first. Score 3: the spec itself changed. 2: it imports a changed
+// Which WebKit specs relate to the changed files, best first. Score 4: quota state coverage. 3: the spec itself changed. 2: it imports a changed
 // module (or a file below a changed directory). 1: it names a changed file (e.g. cockpit.css, a string-table file) in its
 // text, or shares its stem with a changed cockpit file. Returns [{spec, score}] sorted by score, then path.
 // The notices script reports a failed `go list` as "notice check failed: Command '['go', ...". With GOPROXY=off that is a missing module cache, not a notice problem.
@@ -65,13 +74,20 @@ export function relatedWebkitSpecs(changed, browserSpecs) {
   const changedSet = new Set(changed);
   const watched = changed.filter((f) => /^desktop\/cockpit\/(src|web|study|shared)\//.test(f));
   const mentionable = watched.map((f) => basename(f)).filter((n) => n.length >= 8 && !GENERIC_NAMES.has(n));
+  // Page state specs exercise the rendered UI through Playwright, without importing its implementation.
+  // The quota table covers both the Deck page and its wording, including the five-hour heading.
+  const pages = new Set(watched.filter((f) => /^desktop\/cockpit\/src\/(skins\/te\/|strings\/te\/)/.test(f)).map(stem));
+  const quotaPage = [...pages].some((page) => page === "quota" || page.startsWith("quota-"));
   const out = [];
   for (const [spec, text] of Object.entries(browserSpecs)) {
     let score = 0;
-    if (changedSet.has(spec)) score = 3;
+    if (quotaPage && spec === `${BROWSER}quota-states.spec.mjs`) score = 4;
+    else if (changedSet.has(spec)) score = 3;
     else {
       const imports = importedPaths(spec, text).flatMap((p) => [p, ...changed.filter((c) => c.startsWith(`${p}/`))]);
-      if (imports.some((p) => changedSet.has(p))) score = 2;
+      const page = stem(spec).replace(/\.spec$/, "").replace(/-states$/, "");
+      const pageSpec = pages.has(page) || (page.startsWith("te-") && pages.has(page.slice(3)));
+      if (imports.some((p) => changedSet.has(p)) || pageSpec) score = 2;
       else if (mentionable.some((n) => text.includes(n)) || watched.some((c) => stem(c) === stem(spec).replace(/\.spec$/, ""))) score = 1;
     }
     if (score) out.push({ spec, score });
@@ -137,15 +153,43 @@ function routeContractChecks({ id, test }) {
   });
 }
 
+// The script tests the `checks` job of repo-checks.yml runs in full for this change, read from that job's commands (#3450). A
+// step is certain only without a condition or with these: not cancelled; no reuse (reuse needs a passed full run of the same
+// head and base); process-tests, when a changed file matches the job's own scope pattern. Anything else, a command with other
+// arguments, a nested line or continue-on-error leaves the test to preflight.
+export function checksCovered(workflow, changed) {
+  const job = workflow.split(/^  checks:\n/m)[1]?.split(/^  [\w-]+:\n/m)[0] ?? "";
+  const scope = /grep -qzE '([^']+)' "\$changed"/.exec(job)?.[1];
+  const holds = ["!cancelled()", "steps.proof.outputs.reuse != 'true'"];
+  if (scope && changed.some((f) => new RegExp(scope).test(f))) holds.push("steps.scope.outputs.process-tests != 'false'");
+  const covered = new Set();
+  for (const step of job.split(/^ {6}- /m).slice(1)) {
+    const condition = /^(?: {8})?if: (.*)$/m.exec(step)?.[1].replace(/^\$\{\{ (.*) \}\}$/, "$1");
+    if (condition && !condition.split(" && ").every((part) => holds.includes(part))) continue;
+    if (/^(?: {8})?continue-on-error:/m.test(step)) continue;
+    // A one-line run, or the outermost lines of a run block; && chains fail the job like separate lines do.
+    for (const [, line] of step.matchAll(/^(?: {8}run: | {10}(?! ))(.+)$/gm)) {
+      for (const command of line.split(" && ")) {
+        const files = /^node --test((?: scripts\/[\w./-]+\.test\.mjs)+)$/.exec(command)?.[1];
+        for (const file of files?.trim().split(" ") ?? []) covered.add(file);
+      }
+    }
+  }
+  return covered;
+}
+
 // Pure selection. input: changed (repo-relative paths), cockpitTests [unit test paths],
 // scriptTests {path: file text}, goAvailable. Returns [{name, kind: "run"|"note", cmd?, args?, cwd?, note?}].
-export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goAvailable = false, pythonAvailable = true, yamlAvailable = true, cockpitDepsInstalled = true, goExistingDirs = null, goImporters = {}, browserSpecs = {}, rocketSpecs = [], webkitAvailable = true, allWebkit = false, teProtoDiff = false, teProtoDiffOut = null, base = null, bodyFile = null }) {
+export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goAvailable = false, pythonAvailable = true, yamlAvailable = true, cockpitDepsInstalled = true, goExistingDirs = null, goImporters = {}, browserSpecs = {}, rocketSpecs = [], webkitAvailable = true, allWebkit = false, teProtoDiff = false, teProtoDiffOut = null, base = null, bodyFile = null, repoChecks = "" }) {
   const checks = [
     { name: "source policy", kind: "run", cmd: "node", args: ["scripts/check-source-policy.mjs"] },
     { name: "changelog fragments", kind: "run", cmd: "node", args: ["scripts/changelog.mjs", "--check"] },
   ];
   const changedSet = new Set(changed);
-  const nodeTest = (name, files) => files.length && checks.push({ name, kind: "run", cmd: "node", args: ["--test", ...files] });
+  // Match the hosted clock for time-of-day assertions. Individual tests can set their own zone.
+  const nodeTest = (name, files) => files.length && checks.push({
+    name, kind: "run", cmd: "node", args: ["--test", ...files], env: { TZ: "UTC" },
+  });
 
   if (changed.some((f) => COCKPIT_SUITE_INPUTS.test(f))) {
     // Unit tests import the compiled output; rebuild it from this commit's TypeScript (what `npm test` does) so a missing
@@ -169,14 +213,19 @@ export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goA
   if (changed.some((f) => SKILL_PATHS.some((p) => f.startsWith(p)))) {
     checks.push({ name: "skill copies", kind: "run", cmd: "node", args: ["scripts/package-skill.mjs", "--check"] });
   }
+  const covered = checksCovered(repoChecks, changed);
+  const runsHere = (t) => !OWN_STEP_TESTS.includes(t) && !covered.has(t);
   let scriptRelated = [];
   if (changed.some((f) => f.startsWith("scripts/") || f.startsWith(".github/"))) {
     const names = changed.filter((f) => f.startsWith("scripts/") || f.startsWith(".github/")).map((f) => basename(f));
     scriptRelated = Object.keys(scriptTests)
       .filter((t) => changedSet.has(t) || names.some((n) => n !== basename(t) && scriptTests[t].includes(n)))
       .sort();
-    nodeTest("script tests for changed files", scriptRelated.filter((t) => !OWN_STEP_TESTS.includes(t)));
   }
+  if (Object.hasOwn(scriptTests, copyTest) && selectsCopyTest(changed) && !scriptRelated.includes(copyTest)) {
+    scriptRelated.push(copyTest);
+  }
+  nodeTest("script tests for changed files", scriptRelated.filter(runsHere));
   let guiTests = [];
   if (changed.some((f) => GUI_MAP_PATHS.some((re) => re.test(f)))) {
     // The GUI map test plus every script test that reads the map; tests the check above already runs are not run twice.
@@ -184,7 +233,7 @@ export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goA
       .filter((t) => t === "scripts/tests/gui-test-map.test.mjs" || scriptTests[t].includes("gui-test-map"))
       .filter((t) => !scriptRelated.includes(t))
       .sort();
-    nodeTest("GUI map tests", guiTests.filter((t) => !OWN_STEP_TESTS.includes(t)));
+    nodeTest("GUI map tests", guiTests.filter(runsHere));
   }
   const touches = (inputs) => changed.some((f) => inputs.test(f));
   // Also run when the name or GUI-map selection above picked the test.
@@ -199,7 +248,8 @@ export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goA
   if (touches(SWIFT_TEXTS_INPUTS)) checks.push({ name: "Swift-chosen texts", kind: "run", cmd: "node", args: [SWIFT_TEXTS], env: { ...(base ? { SWIFT_TEXTS_BASE: base } : {}), ...(bodyFile ? { SWIFT_TEXTS_BODY_FILE: bodyFile } : {}) } });
   if (touches(PARTITION_INPUTS)) {
     const name = "native test partition";
-    if (pythonAvailable) checks.push({ name, kind: "run", cmd: "python3", args: [PARTITION_SCRIPT, "check"] });
+    // Run before other checks generate files in the snapshot.
+    if (pythonAvailable) checks.unshift({ name, kind: "run", cmd: "python3", args: [PARTITION_SCRIPT, "check"], mergedPartition: true });
     else skip(name, "native test partition check needs python3, which is not on PATH; CI runs it");
   }
   if (touches(WORKFLOW_INPUTS) || picked(WORKFLOW_TEST)) {
@@ -219,7 +269,14 @@ export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goA
     else if (run.length) {
       const cockpit = "desktop/cockpit";
       if (!cockpitDepsInstalled && !checks.some((c) => c.name === "cockpit dependencies")) checks.push({ name: "cockpit dependencies", kind: "run", cmd: "npm", args: ["ci", "--ignore-scripts"], cwd: cockpit });
-      checks.push({ name: "cockpit official build", kind: "run", cmd: "node", args: ["build.mjs", "--official"], cwd: cockpit });
+      // build.mjs already runs the wire check and compiles the same modules. Build once, before
+      // unit tests, and retain the compile step's clean directory and shared module links.
+      const compile = checks.find((c) => c.name === "cockpit compile");
+      const build = { name: "cockpit official build", kind: "run", cmd: "node", args: ["build.mjs", "--official"], cwd: cockpit };
+      if (compile) {
+        checks.splice(checks.findIndex((c) => c.name === "cockpit wire check"), 1);
+        checks[checks.indexOf(compile)] = { ...build, clean: compile.clean };
+      } else checks.push(build);
       for (const spec of run) {
         checks.push({ name: "webkit spec", kind: "run", cmd: "node", args: ["node_modules/@playwright/test/cli.js", "test", "--config", "../tests/cockpit/playwright.config.mjs", `browser/${basename(spec).replace(/\./g, "\\.")}$`], cwd: cockpit });
       }
@@ -237,6 +294,7 @@ export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goA
   if (routes.ci) checks.push({ name: "reader route contracts", kind: "note", note: `CI will run ${routes.ci} affected route contract(s) not run here (shared files changed, or more than ${ROUTE_CAP} routes)` });
   const goFiles = changed.filter((f) => f.startsWith("cli/") && f.endsWith(".go"));
   const goModChanged = changed.some((f) => f === "cli/go.mod" || f === "cli/go.sum");
+  const reader = goFiles.some((f) => /^cli\/internal\/(quota|readers)\//.test(f) && !f.endsWith("_test.go"));
   if (goModChanged || goFiles.length) {
     if (goAvailable) {
       const dirOf = (f) => posix.relative("cli", posix.dirname(f)) || ".";
@@ -244,11 +302,17 @@ export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goA
       const packages = (dirs) => dirs.filter((d) => !goExistingDirs || goExistingDirs.has(d)).sort().map((d) => (d === "." ? "." : `./${d}`));
       // Surviving packages that import a deleted package must still build.
       const vet = goModChanged ? ["./..."] : packages(goAffectedDirs(changedDirs, goImporters));
-      const tests = packages([...changedDirs]);
+      const testDirs = new Set(changedDirs);
+      if (reader) testDirs.add("internal/quota");
+      const tests = packages([...testDirs]);
       if (vet.length) checks.push({ name: goModChanged ? "go vet (all packages)" : "go vet (changed packages and importers)", kind: "run", cmd: "go", args: ["vet", ...vet], cwd: "cli" });
       else checks.push({ name: "go", kind: "note", note: "only deleted Go packages changed and nothing imports them" });
-      if (tests.length) checks.push({ name: "go test (changed packages)", kind: "run", cmd: "go", args: ["test", ...GO_TEST_FLAGS, ...tests], cwd: "cli", timeoutMs: GO_STEP_TIMEOUT_MS, perPackage: true });
-    } else checks.push({ name: "go", kind: "note", note: "Go files or module metadata changed; Go checks run in CI (go is not on PATH)" });
+      for (const pkg of tests) {
+        const verifyReader = reader && pkg === "./internal/quota";
+        const args = ["test", ...GO_TEST_FLAGS, ...(verifyReader ? ["-json"] : []), pkg];
+        checks.push({ name: "go test (changed packages)", kind: "run", cmd: "go", args, cwd: "cli", timeoutMs: GO_STEP_TIMEOUT_MS, perPackage: true, reader: verifyReader, ...(verifyReader ? { env: { GOFLAGS: "" } } : {}) });
+      }
+    } else skip("go", "Go files or module metadata changed; Go checks run in CI (go is not on PATH)");
   }
   if (teProtoDiff) {
     // Opt-in (--te-proto-diff[=strict] or TE_PROTO_DIFF=1|strict): renders the version 5 prototype (evidence, not the measure) and the built TE cockpit side by side and writes
@@ -286,7 +350,22 @@ const killGroup = (pid) => { try { process.kill(-pid, "SIGKILL"); } catch { /* a
 const sweepGroups = () => { for (const pid of groups) killGroup(pid); groups.clear(); };
 process.on("exit", sweepGroups);
 for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => { sweepGroups(); process.exit(130); });
-export function runGrouped(cmd, args, { cwd, env, timeoutMs = 600000 } = {}) {
+const STEP_TIMEOUT_MS = 600000;
+
+// TAP results can be split across stdout chunks. Only a complete result extends the watchdog.
+export function watchTestProgress(timer, playwright = false) {
+  // The list reporter marks a test only on completion. Test starts, arbitrary
+  // output and a stalled browser must not keep the process group alive.
+  const result = playwright ? /^\s*(?:✓|✘|ok|x)\s+\d+\s/ : /^(?:not )?ok \d+ /;
+  let pending = "";
+  return (chunk) => {
+    const lines = (pending + chunk).split("\n");
+    pending = lines.pop();
+    if (lines.some((line) => result.test(line))) timer.refresh();
+  };
+}
+
+export function runGrouped(cmd, args, { cwd, env, timeoutMs = STEP_TIMEOUT_MS } = {}) {
   return new Promise((ok) => {
     const child = spawn(cmd, args, { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
@@ -294,10 +373,17 @@ export function runGrouped(cmd, args, { cwd, env, timeoutMs = 600000 } = {}) {
     let error = null;
     let timedOut = false;
     groups.add(child.pid);
-    child.stdout.on("data", (d) => { stdout += d; });
+    // A batch has no wall-clock budget. The group watchdog still kills a blocked
+    // runner that stops reporting results.
+    const timer = setTimeout(() => { timedOut = true; killGroup(child.pid); }, timeoutMs);
+    const playwright = args.includes("--reporter=list");
+    const progress = args[0] === "--test" || playwright ? watchTestProgress(timer, playwright) : null;
+    child.stdout.on("data", (d) => {
+      stdout += d;
+      progress?.(d);
+    });
     child.stderr.on("data", (d) => { stderr += d; });
     child.once("error", (e) => { error = e; });
-    const timer = setTimeout(() => { timedOut = true; killGroup(child.pid); }, timeoutMs);
     child.once("close", (status) => {
       clearTimeout(timer);
       killGroup(child.pid); // sweep stragglers the command left in its group
@@ -327,7 +413,7 @@ export function prBodyFile(root, env = process.env, exists = existsSync, argv = 
 // must contain for this diff. Reference:/Ported from:/Deviations: (D239, D507) and Decisions: test titles (D493) are checked by
 // check-pr-body.mjs (bodyVerdict). paths: changed repo-relative paths. body: the draft text, or null when there is no draft.
 // Returns {fails: [string], needs: [string]}; needs is what the body must contain, printed when there is no draft.
-export function prFormatReport(body, paths) {
+export function prFormatReport(body, paths, captures = readCaptures()) {
   const fails = [];
   const needs = [];
   const groups = referenceGroups(paths);
@@ -339,15 +425,20 @@ export function prFormatReport(body, paths) {
     needs.push("Visual-change: <area> (areas in desktop/tests/cockpit/visual-areas.json), or Visual-change: none");
     if (body !== null && !parseVisualChange(body).present) fails.push("visual paths changed but the PR body has no Visual-change: line. Fix: add 'Visual-change: <area>' (areas in desktop/tests/cockpit/visual-areas.json) or 'Visual-change: none'.");
   }
-  const captures = JSON.parse(readFileSync(new URL("../desktop/native/tools/ci/design-capture-registry.json", import.meta.url), "utf8"));
   if (missingDeclaration("", paths, captures)) needs.push("Design-captures: <id>[, <id>...] (docs/design-captures.md), or Visual-change: none");
-  const undeclared = body === null ? null : missingDeclaration(body, paths, captures);
-  if (undeclared) fails.push(undeclared);
+  if (body !== null) {
+    const { error } = parseDeclaration(body, captures);
+    const undeclared = missingDeclaration(body, paths, captures);
+    if (error) fails.push(error);
+    if (undeclared) fails.push(undeclared);
+  }
   needs.push("Decisions: D<n> ... (if you cite decisions): each D<n> needs an added test whose title names it as a delimited token, or write 'D<n> (no-build)'");
   return { fails, needs };
 }
 
-const git = (args, cwd) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+function git(args, cwd) {
+  return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+}
 
 // Go directories (relative to cli/) present in the tree, and for each the cli packages it imports.
 function goInfo(root) {
@@ -389,8 +480,10 @@ export async function withSnapshotAsync(root, sha, fn) {
 
 function openSnapshot(root, sha) {
   const common = resolve(root, git(["rev-parse", "--git-common-dir"], root));
-  const snap = resolve(common, "preflight", `snap-${sha.slice(0, 12)}-${process.pid}`);
-  mkdirSync(dirname(snap), { recursive: true });
+  // The body gate can open the same commit inside the outer snapshot.
+  const parent = resolve(common, "preflight");
+  mkdirSync(parent, { recursive: true });
+  const snap = mkdtempSync(resolve(parent, `snap-${sha.slice(0, 12)}-`));
   git(["worktree", "add", "--detach", "--force", snap, sha], root);
   const cleanup = () => {
     try { git(["worktree", "remove", "--force", snap], root); } catch { /* fall through */ }
@@ -400,33 +493,154 @@ function openSnapshot(root, sha) {
   return { snap, cleanup };
 }
 
+// Reuse the changed-package run. A successful package exit alone cannot prove that
+// the reader tests compiled and passed (e.g. a build tag excluded a test file).
+export const READER_TESTS = ["read_again_table_test.go", "read_again_rule_test.go"];
+export function readerResults(output, sources) {
+  const passed = new Set();
+  for (const line of output.split("\n")) {
+    if (!line.startsWith("{")) continue;
+    const event = JSON.parse(line);
+    if (event.Action === "pass" && event.Test) passed.add(event.Test);
+  }
+  return READER_TESTS.map((file) => {
+    const names = [...(sources[file] ?? "").matchAll(/^func (Test\w+)\(t \*testing\.T\)/gm)].map((m) => m[1]);
+    const missing = names.filter((name) => !passed.has(name));
+    return { file, passed: names.length > 0 && !missing.length, missing };
+  });
+}
+
 const webkitInstalled = () => {
   const dir = process.env.PLAYWRIGHT_BROWSERS_PATH || resolve(process.env.HOME ?? "", ".cache/ms-playwright");
   return existsSync(dir) && readdirSync(dir).some((d) => /^webkit-\d+$/.test(d));
 };
 
-async function main() {
-  const strict = process.argv.includes("--strict");
+function prepareRun() {
   const root = git(["rev-parse", "--show-toplevel"], process.cwd());
+  const head = git(["rev-parse", "HEAD"], root);
+  const common = resolve(root, git(["rev-parse", "--git-common-dir"], root));
+  const stamp = resolve(common, "preflight", `${head}.ok`);
+  rmSync(stamp, { force: true });
+  return { root, head, common, stamp };
+}
+
+async function main() {
+  const { root, head, common, stamp } = startup;
   if (git(["status", "--porcelain"], root)) {
     console.error("preflight: refusing to run with uncommitted changes. Commit (or move them out) first; the checks read a commit.");
     return 2;
   }
-  const head = git(["rev-parse", "HEAD"], root);
   const teProtoDiff = teProtoDiffMode(process.argv, process.env);
+  const branch = git(["branch", "--show-current"], root);
   const base = git(["merge-base", "origin/main", head], root);
-  const changed = git(["diff", "--name-only", `${base}..${head}`], root).split("\n").filter(Boolean);
+  const bodyFile = prBodyFile(root, process.env, existsSync, process.argv, common);
+  const result = await withSnapshotAsync(root, head, (snap) => runChecks({ root, snap, head, branch, base, bodyFile, teProtoDiff, common }));
+  if (!result) return 1;
+  mkdirSync(dirname(stamp), { recursive: true });
+  writeFileSync(stamp, `${STAMP_HEADER}\n${result.join("\n")}\n`);
+  console.log(`preflight: all ${result.length} check(s) passed; stamp ${stamp}`);
+  return 0;
+}
+
+// A single TAP summary cannot distinguish a skipped file from a passing neighbor.
+// Keep the existing process bound, with one independently checked report per file.
+async function runNodeBatch(files, options) {
+  const pending = [...files];
+  const failures = [];
+  let timedOut = false;
+  async function worker() {
+    while (pending.length) {
+      const file = pending.shift();
+      const result = await runGrouped("node", ["--test", "--test-reporter=tap", file], options);
+      timedOut ||= result.timedOut;
+      const passed = /^# pass [1-9]\d*$/m.test(result.stdout);
+      // Only the three comparisons against the optional external prototype may skip.
+      const prototypeSkips = file === `${COCKPIT_UNIT}te-params.test.mjs` && !options.env.TE_PROTO_DIR &&
+        /^# skipped 3$/m.test(result.stdout) &&
+        result.stdout.match(/^ok \d+ - .* # SKIP no prototype \(set TE_PROTO_DIR\)$/gm)?.length === 3;
+      const complete = /^# skipped 0$/m.test(result.stdout) || prototypeSkips;
+      if (result.status === 0 && passed && complete) continue;
+      const reason = result.timedOut ? "timed out" : !passed ? "no passing tests reported" : !complete ? "skipped tests" : "failed";
+      failures.push(`${file}: ${reason}\n${result.stdout}\n${result.stderr}`);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(files.length, NODE_TEST_CONCURRENCY) }, worker));
+  return { status: failures.length ? 1 : 0, timedOut, stdout: failures.join("\n"), stderr: "" };
+}
+
+// The PR identifies the base branch. Only the local head includes unpushed repairs.
+async function partitionBase(snap, branch, main, head) {
+  if (!branch) throw new Error("no current branch");
+  const repo = process.env.GITHUB_REPOSITORY || "modelplan/modelplan";
+  const gh = client({ repo, token: process.env.GITHUB_TOKEN || process.env.GH_TOKEN });
+  const path = `/pulls?state=open&head=${encodeURIComponent(repo.split("/")[0] + ":" + branch)}`;
+  const { items: pulls, complete } = await gh.pages(path, undefined, 2);
+  const [pr] = pulls;
+  if (!complete || pulls.length > 1 || (pr && pr.head.ref !== branch)) throw new Error("ambiguous pull request");
+  if (!pr || pr.base.ref === "main") return main;
+  const ref = pr.base.ref;
+  git(["fetch", "--no-tags", "origin", `refs/heads/${ref}`], snap);
+  const base = git(["rev-parse", "FETCH_HEAD^{commit}"], snap);
+  if (!isAncestor(snap, base, head)) throw new Error(`the local head does not contain the current parent '${ref}'; update the stack`);
+  return base;
+}
+
+// Only the partition sees the PR merge. Keep the head and its comparison base for
+// every other check, including a child branch that carries its parent's changes.
+async function runPartition(snap, check, options) {
+  try {
+    git(["fetch", "--no-tags", "origin", "main:refs/remotes/origin/main"], snap);
+  } catch {
+    return { status: 1, stdout: "", stderr: "Cannot fetch main to check the pull request base and partition policy. Reconnect and rerun preflight." };
+  }
+  const main = git(["rev-parse", "refs/remotes/origin/main^{commit}"], snap);
+  const head = git(["rev-parse", "HEAD"], snap);
+  const args = [...check.args, "--rocket-frozen-ref", main];
+  console.log(`native test partition: trusted main ${main}`);
+  let target;
+  try {
+    target = await partitionBase(snap, check.branch, main, head);
+  } catch (error) {
+    return { status: 1, stdout: "", stderr: `Cannot determine the pull request base or parent from GitHub. Check the connection and stack, then rerun preflight. ${error.message}` };
+  }
+  if (isAncestor(snap, target, head)) return runGrouped(check.cmd, args, options);
+  const tree = git(["merge-tree", "--write-tree", target, head], snap);
+  console.log(`native test partition: merged tree ${tree}`);
+  git(["read-tree", "-m", "-u", head, tree], snap);
+  try {
+    return await runGrouped(check.cmd, args, options);
+  } finally {
+    git(["read-tree", "-m", "-u", tree, head], snap);
+  }
+}
+
+export async function runStep(snap, check, inherited = process.env) {
+  const env = { ...inherited, ...check.env };
+  const options = { cwd: resolve(snap, check.cwd ?? "."), env, timeoutMs: check.timeoutMs };
+  if (check.mergedPartition) return runPartition(snap, check, options);
+  if (check.args[0] === "--test") return runNodeBatch(check.args.slice(1), options);
+  if (check.name === "webkit spec") {
+    // The server otherwise gives the caller's bundle precedence over the checked commit.
+    env.COCKPIT_TEST_ROOT = resolve(snap, "desktop/cockpit/.tmp/official");
+    env.COCKPIT_TEST_PORT = String(await freePort());
+    env.PLAYWRIGHT_FORCE_TTY = "0";
+    env.FORCE_COLOR = "0";
+    return runGrouped(check.cmd, [...check.args, "--reporter=list"], options);
+  }
+  return runGrouped(check.cmd, check.args, options);
+}
+
+// Historical replays can use the same checks on a detached checkout, without issuing a push stamp.
+export async function runChecks({ root, snap, head, branch, base, bodyFile = null, teProtoDiff = false, common }) {
+  const changed = git(["diff", "--name-only", "--no-renames", "-z", `${base}..${head}`], snap).split("\0").filter(Boolean);
   const goAvailable = spawnSync("go", ["version"], { stdio: "ignore" }).status === 0;
-  const userModules = resolve(root, "desktop/cockpit/node_modules");
-  const common = resolve(root, git(["rev-parse", "--git-common-dir"], root));
   const ran = [];
   const skipped = [];
   let failed = 0;
-  const port = String(await freePort());
   // One source of truth for PR-body rules: the gate's own code (scripts/check-pr-body.mjs). It reads the body file and the diff
   // against origin/main, so it runs in the worktree (clean, HEAD committed) rather than the snapshot.
-  const bodyFile = prBodyFile(root, process.env, existsSync, process.argv, common);
-  const format = prFormatReport(bodyFile ? readFileSync(bodyFile, "utf8") : null, changed);
+  const captures = readCaptures(resolve(snap, SCENE_DIR));
+  const format = prFormatReport(bodyFile ? readFileSync(bodyFile, "utf8") : null, changed, captures);
   if (!bodyFile) {
     console.log("NOTE  pr-format: no PR body draft (--pr-body <file>, PR_BODY_FILE, .pr-body.md or .git/PR_BODY.md); not checked. For this diff the PR body must contain:");
     for (const n of format.needs) console.log(`        - ${n}`);
@@ -444,62 +658,100 @@ async function main() {
       skipped.push(note);
     } else { failed++; console.log(`FAIL  ${label}`); process.stdout.write(`${r.stdout ?? ""}${r.stderr ?? ""}${r.error ? `${r.error.message}\n` : ""}`); }
   }
-  await withSnapshotAsync(root, head, async (snap) => {
-    // Reuse the user's installed cockpit dependencies read-only through a symlink; never mutate the user's tree.
-    const snapModules = resolve(snap, "desktop/cockpit/node_modules");
-    if (existsSync(resolve(userModules, "typescript")) && !existsSync(snapModules)) symlinkSync(userModules, snapModules);
-    const list = (dir, ok) => (existsSync(resolve(snap, dir)) ? readdirSync(resolve(snap, dir)).filter(ok).map((f) => `${dir}${f}`) : []);
-    const cockpitTests = list(COCKPIT_UNIT, (f) => f.endsWith(".test.mjs"));
-    const scriptTests = Object.fromEntries(
-      [...list("scripts/tests/", (f) => f.endsWith(".test.mjs")), ...list("scripts/", (f) => f.endsWith(".test.mjs"))].map((t) => [t, readFileSync(resolve(snap, t), "utf8")]),
-    );
-    const browserSpecs = Object.fromEntries(
-      list(BROWSER, (f) => f.endsWith(".spec.mjs")).map((t) => [t, readFileSync(resolve(snap, t), "utf8")]),
-    );
-    const frozen = resolve(snap, "desktop/tests/cockpit/rocket-frozen.json");
-    const rocketSpecs = existsSync(frozen) ? JSON.parse(readFileSync(frozen, "utf8")).browserSpecs : [];
-    const cockpitDepsInstalled = existsSync(resolve(snapModules, "typescript"));
-    const { goExistingDirs, goImporters } = goInfo(snap);
-    const checks = selectChecks({ changed, base, bodyFile, cockpitTests, scriptTests, goAvailable, pythonAvailable: spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0, yamlAvailable: spawnSync("python3", ["-I", "-c", "import yaml"], { stdio: "ignore" }).status === 0, cockpitDepsInstalled, goExistingDirs, goImporters, browserSpecs, rocketSpecs, webkitAvailable: webkitInstalled(), allWebkit: process.argv.includes("--all-webkit"), teProtoDiff, teProtoDiffOut: teProtoDiff ? resolve(common, "preflight", "te-proto-diff") : null });
-    console.log(`preflight: ${changed.length} changed file(s) vs ${base.slice(0, 9)} (merge-base with origin/main), HEAD ${head.slice(0, 9)}, checked in a detached snapshot of that commit`);
-    for (const c of checks) {
-      if (c.kind === "note") {
-        console.log(`${c.skipped ? "SKIP" : "NOTE"}  ${c.name}: ${c.note}`);
-        if (c.skipped) skipped.push(c.note);
+  // Install from the snapshot's lockfile. A user's ignored node_modules can belong to another commit.
+  const list = (dir, ok) => (existsSync(resolve(snap, dir)) ? readdirSync(resolve(snap, dir)).filter(ok).map((f) => `${dir}${f}`) : []);
+  const cockpitTests = list(COCKPIT_UNIT, (f) => f.endsWith(".test.mjs"));
+  const scriptTests = Object.fromEntries(
+    [...list("scripts/tests/", (f) => f.endsWith(".test.mjs")), ...list("scripts/", (f) => f.endsWith(".test.mjs"))].map((t) => [t, readFileSync(resolve(snap, t), "utf8")]),
+  );
+  const browserSpecs = Object.fromEntries(
+    list(BROWSER, (f) => f.endsWith(".spec.mjs")).map((t) => [t, readFileSync(resolve(snap, t), "utf8")]),
+  );
+  const frozen = resolve(snap, "desktop/tests/cockpit/rocket-frozen.json");
+  const rocketSpecs = existsSync(frozen) ? JSON.parse(readFileSync(frozen, "utf8")).browserSpecs : [];
+  const { goExistingDirs, goImporters } = goInfo(snap);
+  const workflow = resolve(snap, ".github/workflows/repo-checks.yml");
+  const repoChecks = existsSync(workflow) ? readFileSync(workflow, "utf8") : "";
+  const checks = selectChecks({
+    changed, base, bodyFile, repoChecks, cockpitTests, scriptTests, goAvailable, goExistingDirs, goImporters,
+    pythonAvailable: spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0,
+    yamlAvailable: spawnSync("python3", ["-I", "-c", "import yaml"], { stdio: "ignore" }).status === 0,
+    cockpitDepsInstalled: false, browserSpecs, rocketSpecs, webkitAvailable: webkitInstalled(),
+    allWebkit: process.argv.includes("--all-webkit"), teProtoDiff,
+    teProtoDiffOut: teProtoDiff ? resolve(common, "preflight", "te-proto-diff") : null,
+  });
+  console.log(`preflight: ${changed.length} changed file(s) vs ${base.slice(0, 9)}, HEAD ${head.slice(0, 9)}, checked in a detached snapshot of that commit`);
+  for (const [index, c] of checks.entries()) {
+    if (c.kind === "note") {
+      console.log(`${c.skipped ? "SKIP" : "NOTE"}  ${c.name}: ${c.note}`);
+      if (c.skipped) skipped.push(c.note);
+      continue;
+    }
+    if (c.clean) {
+      rmSync(resolve(snap, c.clean), { recursive: true, force: true });
+      // Compiled modules also import the checked-in study and shared JavaScript, which tsc does not emit.
+      const compiled = resolve(snap, c.clean);
+      mkdirSync(compiled, { recursive: true });
+      for (const dir of ["study", "shared"]) symlinkSync(resolve(snap, c.cwd, dir), resolve(compiled, dir), "dir");
+    }
+    const label = `${c.name}: ${[c.cmd, ...c.args].join(" ")}`;
+    const started = Date.now();
+    const r = await runStep(snap, c.mergedPartition ? { ...c, branch } : c);
+    const took = `${Math.round((Date.now() - started) / 1000)}s`;
+    if (c.reader && r.status === 0) {
+      const sources = {};
+      for (const file of READER_TESTS) {
+        const path = resolve(snap, "cli/internal/quota", file);
+        if (existsSync(path)) sources[file] = readFileSync(path, "utf8");
+      }
+      const results = readerResults(r.stdout, sources);
+      for (const result of results) {
+        const detail = result.file in sources ? result.missing.join(", ") || "no tests found" : "missing from this commit";
+        console.log(result.passed ? `PASS  ${result.file}` : `FAIL  ${result.file}: ${detail}`);
+      }
+      if (results.some((result) => !result.passed)) {
+        failed++;
         continue;
       }
-      if (c.clean) rmSync(resolve(snap, c.clean), { recursive: true, force: true });
-      if (c.name === "cockpit compile") {
-        // Compiled modules also import the checked-in study and shared JavaScript, which tsc does not emit.
-        const compiled = resolve(snap, c.clean);
-        mkdirSync(compiled, { recursive: true });
-        for (const dir of ["study", "shared"]) symlinkSync(resolve(snap, c.cwd, dir), resolve(compiled, dir), "dir");
-      }
-      const label = `${c.name}: ${[c.cmd, ...c.args].join(" ")}`;
-      const args = c.args[0] === "--test" ? ["--test", "--test-concurrency=1", ...c.args.slice(1)] : c.args; // never parallel
-      const started = Date.now();
-      const r = await runGrouped(c.cmd, args, { cwd: resolve(snap, c.cwd ?? "."), env: { ...process.env, COCKPIT_TEST_PORT: port, ...(c.env ?? {}) }, ...(c.timeoutMs ? { timeoutMs: c.timeoutMs } : {}) });
-      const took = `${Math.round((Date.now() - started) / 1000)}s`;
-      const perPackage = c.perPackage ? goPackageLines(`${r.stdout ?? ""}\n${r.stderr ?? ""}`) : [];
-      if (perPackage.length) console.log(perPackage.map((l) => `      ${l}`).join("\n"));
-      if (r.timedOut) { failed++; console.log(`FAIL  ${label} (step timed out after ${took}; process group killed)`); continue; }
-      // go test can exit zero without running the named test, so a route contract also needs its pass event.
-      if (r.status === 0 && (!c.mustPass || replayPassed(r.stdout, c.mustPass))) { console.log(`PASS  ${label} (${took})`); ran.push(label); }
-      else if (stepSkip(c, `${r.stdout ?? ""}${r.stderr ?? ""}`)) {
-        const note = stepSkip(c, `${r.stdout ?? ""}${r.stderr ?? ""}`);
-        console.log(`SKIP  ${label}: ${note}`);
-        skipped.push(note);
-      } else {
-        failed++;
-        console.log(`FAIL  ${label} (${took})`);
-        process.stdout.write(`${r.stdout ?? ""}${r.stderr ?? ""}${r.error ? `${r.error.message}\n` : ""}`.split("\n").slice(-40).join("\n"));
-      }
     }
-  });
-  if (failed) { console.error(`preflight: ${failed} check(s) failed`); return 1; }
-  if (strict && skipped.length) { console.error(`preflight: --strict and ${skipped.length} check(s) skipped`); return 1; }
-  console.log(`preflight: all ${ran.length} check(s) passed`);
-  return 0;
+    const output = `${r.stdout}\n${r.stderr}`;
+    const perPackage = c.perPackage ? goPackageLines(output) : [];
+    if (perPackage.length) console.log(perPackage.map((l) => `      ${l}`).join("\n"));
+    if (r.timedOut) {
+      failed++;
+      console.log(`FAIL  ${label} (step timed out after ${took}; process group killed)`);
+      // The bundle test removes the official output before rebuilding it. If interrupted
+      // there, restore it for the remaining browser checks without clearing the failure.
+      if (c.name === "cockpit unit tests (whole suite)" && checks.some((step) => step.name === "webkit spec") &&
+          !existsSync(resolve(snap, "desktop/cockpit/.tmp/official/bundle-manifest.json"))) {
+        checks.splice(index + 1, 0, { name: "restore cockpit official build", kind: "run", cmd: "node", args: ["build.mjs", "--official"], cwd: "desktop/cockpit" });
+      }
+      continue;
+    }
+    // go test can exit zero without running the named test, so a route contract also needs its pass event.
+    if (r.status === 0 && (!c.mustPass || replayPassed(r.stdout, c.mustPass))) { console.log(`PASS  ${label} (${took})`); ran.push(label); }
+    else if (stepSkip(c, output)) {
+      const note = stepSkip(c, output);
+      console.log(`SKIP  ${label}: ${note}`);
+      skipped.push(note);
+    } else {
+      failed++;
+      console.log(`FAIL  ${label} (${took})`);
+      const lines = `${output}${r.error ? `${r.error.message}\n` : ""}`.split("\n");
+      // In a long batch the failure may be far above the summary.
+      const failures = lines.flatMap((line, index) => {
+        if (line.startsWith("not ok ")) return lines.slice(index, index + 12);
+        return /^\s*\d+\) |^--- FAIL/.test(line) ? [line] : [];
+      });
+      const incomplete = lines.filter((line) => /: (?:no passing tests reported|skipped tests|timed out)$/.test(line));
+      console.log([...incomplete, ...failures, ...lines.slice(-40)].join("\n"));
+    }
+  }
+  if (failed || skipped.length) {
+    console.error(`preflight: ${failed} check(s) failed, ${skipped.length} skipped; no stamp written`);
+    return null;
+  }
+  return ran;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exit(await main());
+if (cli) process.exit(await main());

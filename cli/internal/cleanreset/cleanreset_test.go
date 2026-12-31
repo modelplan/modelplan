@@ -2,6 +2,7 @@
 package cleanreset
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -11,6 +12,10 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/history"
+	"github.com/modelplan/modelplan/cli/internal/localusage"
+	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/store"
 	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
@@ -134,6 +139,50 @@ func TestLinkedPlaceRefusesBeforeAnyRemoval(t *testing.T) {
 	}
 }
 
+func TestChosenCacheAcceptsWriterOutput(t *testing.T) {
+	cache := filepath.Join(home(t), "chosen")
+	t.Setenv("MODELPLAN_CACHE", cache)
+	st, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutCalendarRefusal([]byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(cache, "observed"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, ledger := range []string{history.Path(cache), history.PacePath(cache)} {
+		if err := quota.WriteLedgerFeeds(quota.LedgerFeedsPath(ledger), []quota.LedgerFeed{{Readings: 1}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Interrupted writes and files left behind by earlier releases.
+	const suffix = ".tmp-01234567-89ab-4def-8123-456789abcdef"
+	hash := strings.Repeat("a", 64)
+	for _, path := range []string{
+		"desktop-notice-marks.json", ".desktop-notices-123", ".detected-tools-123",
+		"state.json" + suffix, "objects/" + hash + ".json" + suffix,
+		"releases/" + hash[:24] + "/manifest.json" + suffix,
+		"observed/reader-attempts/claude-session.json", "observed/reader-attempts/minimax.json",
+		"observed/deepseek-baseline.json", "observed/blackbox/ring.lock",
+		"observed/readers/claude.json.lock", "observed/native.lock",
+	} {
+		put(t, cache, path)
+	}
+	foreign := put(t, cache, ".tmp-notes")
+	if _, err := New(); !errors.Is(err, ErrForeign) || !exists(foreign) {
+		t.Fatalf("foreign temporary file: %v", err)
+	}
+	if err := os.Remove(foreign); err != nil {
+		t.Fatal(err)
+	}
+	apply(t)
+	if !onlyDataLocks(cache, "observed") || exists(st.CalendarRefusalPath()) {
+		t.Fatal("reset left writer output behind")
+	}
+}
+
 // $MODELPLAN_CACHE may name any folder: foreign files refuse, and only known entries go.
 func TestChosenDataFolder(t *testing.T) {
 	h := home(t)
@@ -141,6 +190,15 @@ func TestChosenDataFolder(t *testing.T) {
 	t.Setenv("MODELPLAN_CACHE", chosen)
 	put(t, chosen, "state.json")
 	put(t, chosen, "observed", "cycles.json")
+	hash := strings.Repeat("a", 64)
+	put(t, chosen, "objects", hash+".json")
+	put(t, chosen, "releases", hash[:24], "manifest.json")
+	put(t, chosen, "releases", hash[:24], hash+".json")
+	put(t, chosen, "diagnostics", "observe-decisions.json")
+	put(t, chosen, "observed", "readers", "codex.json")
+	put(t, chosen, "codexbar", "0.83.0", "CodexBarCLI")
+	put(t, chosen, "read-schedule", "codex.read-before.json")
+	put(t, chosen, "first-read", "codex.json")
 	put(t, chosen, "reader-keys-v1.json")
 	standard := put(t, h, dataDir(t, h), "state.json")
 	settings := put(t, h, ".config", "modelplan", "consent.json")
@@ -400,7 +458,7 @@ func TestLockOrderIsTheCapturesOrder(t *testing.T) {
 }
 
 // What an earlier reset left (the lock files) is nothing to remove, but still keeps readers out
-// while data is removed. A link with a lock's name is not one.
+// while data is removed.
 func TestOnlyLockFilesLeft(t *testing.T) {
 	h := home(t)
 	config := filepath.Join(h, ".config", "modelplan")
@@ -422,11 +480,85 @@ func TestOnlyLockFilesLeft(t *testing.T) {
 	if !errors.Is(err, consent.ErrBusy) || len(removed) != 0 || !exists(data) {
 		t.Errorf("beside a reader: removed %v, %v", removed, err)
 	}
-	outside := put(t, h, "outside")
-	link(t, outside, filepath.Join(config, "consent.json.lock"))
 	apply(t)
-	if exists(data) || exists(filepath.Join(config, "consent.json.lock")) || !exists(outside) {
-		t.Error("the data or the link was left, or the link was followed")
+	if exists(data) || !exists(filepath.Join(config, "consent.json.readers.lock")) {
+		t.Error("reset must clear the data and keep the reader lock")
+	}
+}
+
+func TestChosenDataFolderRefusesForeignContents(t *testing.T) {
+	for _, path := range []string{
+		"releases/0123456789abcdef01234567/archive.zip", "releases/manifest.json",
+		"objects/notes.json", "diagnostics/notes.json", "observed/notes.json",
+		"observed/readers/notes.json", "codexbar/1.2.3/archive.zip",
+		"read-schedule/notes.json", "first-read/notes.json", "state.json/notes.txt",
+		"observed/history-claude-other.lock.flock", "observed/history-claude-projection.lock.flock.bak",
+		"observed/history-qwen.lock.flock", "observed/history-opencodego.lock.flock",
+	} {
+		t.Run(path, func(t *testing.T) {
+			h := home(t)
+			cache := filepath.Join(h, "chosen")
+			t.Setenv("MODELPLAN_CACHE", cache)
+			settings := put(t, h, ".config", "modelplan", "consent.json")
+			state := put(t, cache, "detected-tools.json")
+			plan, err := New()
+			if err != nil {
+				t.Fatal(err)
+			}
+			foreign := put(t, cache, path)
+			if _, err := New(); !errors.Is(err, ErrForeign) {
+				t.Errorf("preview: %v", err)
+			}
+			if removed, err := plan.Apply(nil); !errors.Is(err, ErrForeign) || len(removed) != 0 {
+				t.Errorf("reset removed %v: %v", removed, err)
+			}
+			if !exists(settings) || !exists(state) || !exists(foreign) {
+				t.Error("reset removed files from a refused profile")
+			}
+		})
+	}
+}
+
+func TestLinkedConsentLocksRefuseReset(t *testing.T) {
+	for _, suffix := range []string{".lock", ".readers.lock"} {
+		for _, kind := range []string{"dangling", "existing"} {
+			t.Run(suffix+"/"+kind, func(t *testing.T) {
+				h := home(t)
+				data := put(t, h, dataDir(t, h), "state.json")
+				settings := put(t, h, ".config", "modelplan", "consent.json")
+				plan, err := New()
+				if err != nil {
+					t.Fatal(err)
+				}
+				target := filepath.Join(h, "outside")
+				if kind == "existing" {
+					// A followed link would contend with this lock and report busy.
+					_, unlock, err := lockFile(target)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer unlock()
+				}
+				path := settings + suffix
+				link(t, target, path)
+				if _, err := New(); !errors.Is(err, ErrLink) || !strings.Contains(err.Error(), path) {
+					t.Errorf("preview: %v", err)
+				}
+				if removed, err := plan.Apply(nil); !errors.Is(err, ErrLink) || len(removed) != 0 {
+					t.Errorf("reset removed %v: %v", removed, err)
+				}
+				// Exercise the open itself, as if the link appeared after inspection.
+				if unlock, err := lockClients(); !errors.Is(err, ErrLink) {
+					if unlock != nil {
+						unlock()
+					}
+					t.Errorf("locking: %v", err)
+				}
+				if !exists(settings) || !exists(data) || !exists(path) || exists(target) != (kind == "existing") {
+					t.Error("reset changed the profile or the link target")
+				}
+			})
+		}
 	}
 }
 
@@ -593,5 +725,63 @@ func TestResetAfterAChangedProfile(t *testing.T) {
 	apply(t)
 	if !clearedData(chosen) || exists(settings) || !exists(outside) || !exists(plan.OtherCache) {
 		t.Error("the reset removed something else than it named")
+	}
+}
+
+// What ModelPlan's own writers leave in a chosen data folder does not stop its reset.
+func TestChosenDataFolderAcceptsItsOwnRecords(t *testing.T) {
+	for name, write := range map[string]func(*testing.T, string){
+		"a pasted key and the record of its provider": func(t *testing.T, cache string) {
+			if err := quota.SetManualKey(cache, "zai", "synthetic-key", "global"); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"the local history of Claude's sessions": func(t *testing.T, cache string) {
+			access := localusage.HistoryAccess{Allowed: true, ProfileRef: strings.Repeat("b", 64), Key: []byte(strings.Repeat("k", 32))}
+			keep := func(_ context.Context, s localusage.ProjectionState, _ localusage.ProjectionBatch) (localusage.ProjectionState, error) {
+				return s, nil
+			}
+			localusage.RefreshProjection(context.Background(), "claude", t.TempDir(), cache, access, time.Now(), keep)
+			for _, pattern := range []string{"history-claude-projection-gate-v1.json", "history-v1-claude-projection-*.json"} {
+				if written, _ := filepath.Glob(filepath.Join(cache, "observed", pattern)); len(written) != 1 {
+					t.Fatalf("the reader did not write %s", pattern)
+				}
+			}
+			put(t, cache, "observed", "history-claude-projection.lock") // left by a stopped refresh
+		},
+		"local history locks": func(t *testing.T, cache string) {
+			for _, name := range []string{"history-amp.lock.flock", "history-antigravity.lock.flock",
+				"history-opencode.lock.flock", "qwen-usage.lock.flock"} {
+				put(t, cache, "observed", name)
+			}
+		},
+		// The installer unpacks every file of the helper's archive (quota/codexbar_test.go).
+		"the helper's version file": func(t *testing.T, cache string) {
+			put(t, cache, "codexbar", "0.83.0", "CodexBarCLI")
+			put(t, cache, "codexbar", "0.83.0", "VERSION")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := home(t)
+			cache := filepath.Join(h, "chosen")
+			t.Setenv("MODELPLAN_CACHE", cache)
+			write(t, cache)
+			for _, other := range []string{
+				"codexbar/VERSION", "codexbar/0.83.0/VERSION.txt", "observed/manual-key-providers.json.bak",
+				"observed/history-claude-other.lock", "observed/history-v1-claude-projection-notes.json",
+			} {
+				path := put(t, cache, other)
+				if _, err := New(); !errors.Is(err, ErrForeign) || !exists(path) {
+					t.Fatalf("%s: %v", other, err)
+				}
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			apply(t)
+			if !clearedData(cache) {
+				t.Error("the data folder was not cleared")
+			}
+		})
 	}
 }

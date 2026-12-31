@@ -31,8 +31,8 @@ return lamps;`;
 
 /** SHA-256 of the native test fixtures that deck-click-list.spec.mjs runs. */
 export const deckClickFixtureHashes = {
-  'deck-click-list.json': '37e6249f853966522684c3e2bb582df344b25f01fd9ab9df70e1127563ea4dc0',
-  'deck-lcd-probe.js': '3b87f8424fa43dddc40ee09d1aca348153422e05666008ce254cca9f62b83aeb',
+  'deck-click-list.json': 'ceaa129befd1071910d9c6d61cdd5d11a338d97f96383ddb3599049978623a57',
+  'deck-lcd-probe.js': '5d4e09c10c0a6a22e863faaa3d9b6f9487764bafb10eca587b2f3702b982f157',
 };
 
 /** SHA-256 of verification/walkthrough/seed-acceptance.json, which acceptance-fixture.mjs reads for the browser specs. */
@@ -42,7 +42,6 @@ export const acceptanceSeedHash = 'a2811007c551fad20e97b1db7ffb57acb604aa16404a7
 export const edgeCountsShown = `const all = selector => [...document.querySelectorAll(selector)];
 const text = selector => document.querySelector(selector)?.textContent ?? '';
 switch (state) {
-  case 'glance': return all('[data-role=glance-row-open]').filter(row => /[0-9]/.test(row.querySelector('[data-role=reading-number]')?.textContent ?? '')).length === 4;
   case 'quota-all': return all('[data-role=quota-home-usage] b').filter(figure => /[0-9]/.test(figure.textContent)).length === 4;
   case 'quota-single': return text('.te-screen-title').includes(names.first)
     && /[0-9]/.test(text('[data-role=quota-home-single-usage] .te-home-usage-value b'));
@@ -53,3 +52,21 @@ switch (state) {
     && all('[data-role=te-subscription]').every(key => key.disabled);
   default: return false;
 }`;
+
+/** RetryNotice's `short` answers, English and Chinese, in the order of the source; `{at}` stands for the time, HH:mm. */
+export const retryAnswers = [
+  ['No reply; try again', '没回应，请重试'],
+  ['Sends once started', '启动后发送'],
+  ['Sends after readings', '读数到了发送'],
+  ['Sends after check', '确认权限后发送'],
+  ['Not running; will send', '没运行，恢复后发送'],
+  ['Sends after check', '确认权限后发送'],
+  ['Sends after readings', '读数到了发送'],
+  ['Retries on its own', '稍后自动重试'],
+  ['Retries at {at}', '{at} 自动重试'],
+  ['Reading…', '正在读取…'],
+  ['Hidden', '已隐藏'],
+  ['Offline', '离线'],
+  ['Not read', '没有读取'],
+  ['Not allowed now', '现在不允许读取'],
+];

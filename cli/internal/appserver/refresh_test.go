@@ -87,10 +87,10 @@ func TestRefreshQueueCoalescesProviderBeforeBudgetReservation(t *testing.T) {
 		t.Fatal("first job did not run")
 	}
 	second, _, err := scheduler.Request(context.Background(), wire.RefreshRequestParams{Scopes: []string{consent.ScopeCodexRuntimeUsage}})
-	if err != nil || len(second) != 1 || second[0].DisabledReason == nil || *second[0].DisabledReason != wire.RefreshCooldown {
-		t.Fatal("queued duplicate was not deferred", second, err)
+	if err != nil || len(second) != 1 || second[0].DisabledReason != nil {
+		t.Fatal("a press during the read was not answered with that read", second, err)
 	}
-	close(release)
+	close(release) // a second run would close started twice
 }
 func TestRefreshPlanPreservesSharedCooldownWithoutCapture(t *testing.T) {
 	backend, paths, cache := refreshFixture(t, consent.ScopeCodexRuntimeUsage)
@@ -491,7 +491,12 @@ func TestRequestedRefreshInHeldJobCleanupIsNotLost(t *testing.T) {
 				if err != nil {
 					t.Error(err)
 				}
-				slotTaken = len(result) == 1 && result[0].DisabledReason != nil
+				// The held job still has the slot, and the request is remembered beside it.
+				scheduler.mu.Lock()
+				_, pending := scheduler.pending["claude"]
+				_, queued := scheduler.scheduled["claude"]
+				slotTaken = len(result) == 1 && pending && !queued && scheduler.requested["claude"]
+				scheduler.mu.Unlock()
 				close(fired)
 			}
 			return time.Now()

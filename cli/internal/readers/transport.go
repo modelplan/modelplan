@@ -4,9 +4,11 @@ package readers
 import (
 	"crypto/tls"
 	"errors"
-	"github.com/modelplan/modelplan/cli/internal/consent"
 	"net/http"
 	"sync"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/netproxy"
 )
 
 var (
@@ -114,7 +116,7 @@ func (t *ReadTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, ErrRequestNotAllowed
 	}
 	// The live consent check runs last, immediately before the dispatch it guards.
-	if err := checkLiveAdmission(req.Context()); err != nil {
+	if err := CheckLiveAdmission(req.Context()); err != nil {
 		t.stopped = err
 		return nil, err
 	}
@@ -123,6 +125,9 @@ func (t *ReadTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	t.attempts++
 	forwarded = true
 	resp, err := t.next.RoundTrip(req)
+	if err == nil && resp != nil {
+		netproxy.ObserveResponse(req.Context(), resp)
+	}
 	if resp != nil {
 		switch resp.StatusCode {
 		case http.StatusUnauthorized, http.StatusForbidden:

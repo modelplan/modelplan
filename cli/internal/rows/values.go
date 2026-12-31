@@ -67,7 +67,7 @@ func buildAccounts(in Input, c *candidate) []Account {
 			if !discard {
 				a.expiredQuotaReading = raw.ExpiredQuotaReading && a.Kind != AccountKindAPI
 				a.ResetCards = unknownResetCards()
-				if p.LatestAttempt == AttemptResultSucceeded && p.WithinFreshness && p.FreshUntil != nil && in.Now.Before(*p.FreshUntil) {
+				if p.FreshAt(in.Now) {
 					a.ResetCards = sanitizeResetCards(raw.ResetCards, in.Now)
 				}
 				a.ObservedAt = observed(p.ObservedAt, in.Now)
@@ -116,7 +116,7 @@ func buildAccounts(in Input, c *candidate) []Account {
 				}
 				if has {
 					a.ValueState = ValueStateRetained
-					if p.LatestAttempt == AttemptResultSucceeded && a.ObservedAt != nil && p.WithinFreshness && a.FreshUntil != nil && in.Now.Before(*a.FreshUntil) {
+					if a.ObservedAt != nil && p.FreshAt(in.Now) {
 						a.ValueState = ValueStateCurrent
 					}
 				}
@@ -315,6 +315,9 @@ func buildWindows(raw []WindowInput, account Account, now time.Time) []Window {
 			// Q1: past its display deadline a value is withdrawn, never shown as the new cycle's.
 			w.expiredValue = w.RemainingPercent != nil
 			w.RemainingPercent = nil
+		}
+		if key == "mcp" && w.RemainingPercent != nil && v.MCPRemaining != nil && *v.MCPRemaining >= 0 {
+			w.MCPRemaining = v.MCPRemaining
 		}
 		result = append(result, w)
 	}

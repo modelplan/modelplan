@@ -104,6 +104,8 @@ final class ButtonGuard: @unchecked Sendable {
                       record: (CGEventType) throws -> Void, guardState: ButtonGuard = .shared) throws {
         guard let down = CGEvent(mouseEventSource:nil,mouseType:.leftMouseDown,mouseCursorPosition:point,mouseButton:.left),
               let up = CGEvent(mouseEventSource:nil,mouseType:.leftMouseUp,mouseCursorPosition:point,mouseButton:.left) else { throw DriveError.cannotCreateEvent }
+        down.flags = []
+        up.flags = []
         down.setIntegerValueField(.mouseEventClickState,value:1)
         up.setIntegerValueField(.mouseEventClickState,value:1)
         guardState.press(down: down, up: up, post: post)
@@ -130,6 +132,7 @@ final class ButtonGuard: @unchecked Sendable {
                 let point = CGPoint(x:previous.x+(end.x-previous.x)*f,y:previous.y+(end.y-previous.y)*f)
                 guard pointAllowed(point,p) else { throw DriveError.outsideScope }
                 guard let event = CGEvent(mouseEventSource:nil,mouseType:.mouseMoved,mouseCursorPosition:point,mouseButton:.left) else { throw DriveError.cannotCreateEvent }
+                event.flags = []
                 event.post(tap:.cghidEventTap)
                 try append(["event":"mouse-moved-posted","runID":p.runID,"epoch":p.epoch,"subjectPID":p.subjectPID,
                     "step":index,"x":point.x,"y":point.y,"uptimeSeconds":ProcessInfo.processInfo.systemUptime,
@@ -179,6 +182,7 @@ final class ButtonGuard: @unchecked Sendable {
             try click(at:target,post: { events.append($0) },record: { records.append($0) })
             precondition(events.map(\.type) == [.leftMouseDown,.leftMouseUp])
             precondition(records == [.leftMouseDown,.leftMouseUp])
+            precondition(events.allSatisfy { $0.flags.isEmpty })
             precondition(events.allSatisfy { $0.location == target && $0.getIntegerValueField(.mouseEventButtonNumber) == 0 && $0.getIntegerValueField(.mouseEventClickState) == 1 })
             enum ReceiptFailure: Error { case expected }
             for failAt in [CGEventType.leftMouseDown,.leftMouseUp] {

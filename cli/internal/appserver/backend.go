@@ -58,8 +58,6 @@ type CredentialNeed struct {
 
 	// The engine records the refresh trigger on the operation before opening it.
 	manualRefresh bool
-	// member: the user asked for this one subscription, so the do-not-read list does not apply.
-	member bool
 }
 
 // Backend is U3's seam to the shared U2 consent/read-state implementation. Get
@@ -179,6 +177,16 @@ func ResetEventsEnabled(ctx context.Context) bool {
 // ModelPlan has not confirmed. Without the capability such events are never sent.
 const CapabilityResetEventFallbackV1 = "resetEventFallbackV1"
 
+// CapabilityResetArrivalsV1 opts into account-local evidence on reset events.
+const CapabilityResetArrivalsV1 = "resetArrivalsV1"
+
+type resetArrivalsContextKey struct{}
+
+func ResetArrivalsEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(resetArrivalsContextKey{}).(bool)
+	return enabled
+}
+
 // CapabilityResetEventLinksV1 opts into typed links on reset events.
 const CapabilityResetEventLinksV1 = "resetEventLinksV1"
 
@@ -214,6 +222,26 @@ func WindowDeadlinesEnabled(ctx context.Context) bool {
 // rows.Row.QuotaDisplay for a row without an account.
 const CapabilityQuotaDisplayV1 = "quotaDisplayV1"
 
+// CapabilityDisplayMessagesV1 opts in to domain messages alongside bilingual compatibility text.
+const CapabilityDisplayMessagesV1 = "displayMessagesV1"
+
+// CapabilityDisplayEventsV1 opts in to account-scoped candidates on the cockpit quota timeline.
+const CapabilityDisplayEventsV1 = "displayEventsV1"
+
+type displayEventsContextKey struct{}
+
+func DisplayEventsEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(displayEventsContextKey{}).(bool)
+	return enabled && QuotaDisplayEnabled(ctx)
+}
+
+type displayMessagesContextKey struct{}
+
+func DisplayMessagesEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(displayMessagesContextKey{}).(bool)
+	return enabled
+}
+
 const CapabilityWidgetRefillV1 = "widgetRefillV1"
 
 // CapabilityWindowExpiryV1 opts in to rows.Window.ExpiresAt, the end of a one-time grant that never resets.
@@ -243,6 +271,17 @@ type lastCauseContextKey struct{}
 
 func LastCauseEnabled(ctx context.Context) bool {
 	enabled, _ := ctx.Value(lastCauseContextKey{}).(bool)
+	return enabled
+}
+
+// CapabilityCauseFactsV1 opts in to the engine's facts of a cause (#3313): rows.Reason.Class, and Class, Text and NextStep
+// of rows.Failure.
+const CapabilityCauseFactsV1 = "causeFactsV1"
+
+type causeFactsContextKey struct{}
+
+func CauseFactsEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(causeFactsContextKey{}).(bool)
 	return enabled
 }
 

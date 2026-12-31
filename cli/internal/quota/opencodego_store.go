@@ -16,6 +16,8 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/readers"
+	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // D529 (owner 2026-12-01, amends D230 for OpenCode Go): when the OpenCode Go key exists only in
@@ -35,15 +37,13 @@ import (
 //     ModelPlan reads only the 'opencode-go' integration's key (D529 is about the OpenCode Go key; the
 //     generic 'opencode' login and OAuth rows are not read).
 
+func openCodeGoStoreEnv() detect.Env {
+	home, _ := os.UserHomeDir()
+	return detect.Env{Home: home, DataHome: os.Getenv("XDG_DATA_HOME"), OpenCodeDB: os.Getenv("OPENCODE_DB")}
+}
+
 func openCodeGoDataDir() string {
-	if d := os.Getenv("XDG_DATA_HOME"); filepath.IsAbs(d) {
-		return filepath.Join(d, "opencode")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return ""
-	}
-	return filepath.Join(home, ".local", "share", "opencode")
+	return openCodeGoStoreEnv().OpenCodeDataDir()
 }
 
 // openCodeGoStoredKey returns the active opencode-go key from OpenCode's store (the database when it has
@@ -53,40 +53,29 @@ func openCodeGoDataDir() string {
 // opened mode=ro and query_only; nothing in OpenCode's directory is created or changed. Callers hold the value
 // in memory for one request.
 func openCodeGoStoredKey() string {
-	dir := openCodeGoDataDir()
-	if dir == "" {
-		return ""
-	}
-	db := filepath.Join(dir, "opencode.db")
-	switch v := os.Getenv("OPENCODE_DB"); {
-	case v == ":memory:":
-		db = ""
-	case filepath.IsAbs(v):
-		db = v
-	case v != "":
-		db = filepath.Join(dir, v)
-	}
-	if db != "" {
-		if key, modern := openCodeGoDBKey(db); modern {
+	env := openCodeGoStoreEnv()
+	db, state := env.OpenCodeGoDatabase()
+	if state == detect.OpenCodeStoreUsable {
+		key, result := openCodeGoDBKey(db)
+		if result != detect.OpenCodeStoreAbsent {
 			return key
 		}
+	} else if state != detect.OpenCodeStoreAbsent {
+		return ""
 	}
-	return openCodeGoAuthFileKey(filepath.Join(dir, "auth.json"))
+	return openCodeGoAuthFileKey(filepath.Join(env.OpenCodeDataDir(), "auth.json"))
 }
 
-// openCodeGoDBKey: modern reports that the database exists with a credential table, whose answer then
-// stands alone (CodexBar loadCLICredential).
-func openCodeGoDBKey(path string) (key string, modern bool) {
-	if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() {
-		return "", false
-	}
+// openCodeGoDBKey uses the credential table alone when it exists (CodexBar loadCLICredential).
+func openCodeGoDBKey(path string) (string, detect.OpenCodeStoreState) {
 	// A private copy, removed afterwards: nothing in OpenCode's directory is created or changed (macrevb-1388-1).
 	// The credential value leaves the copy only as this function's return value, held in memory by the caller.
-	tables := 0
+	state := detect.OpenCodeStoreUnknown
 	var values []string
 	ok, err := detect.WithOpenCodeDBCopy(path, func(db *sql.DB) error {
-		if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'credential'`).Scan(&tables); err != nil || tables == 0 {
-			return err
+		state = detect.OpenCodeCredentialTable(db)
+		if state != detect.OpenCodeStoreUsable {
+			return nil
 		}
 		rows, err := db.Query(`SELECT value FROM credential WHERE active = 1 AND integration_id = 'opencode-go' LIMIT 2`)
 		if err != nil {
@@ -107,19 +96,19 @@ func openCodeGoDBKey(path string) (key string, modern bool) {
 	})
 	if !ok || err != nil {
 		// Uncopyable or unreadable (busy, damaged): never fall back to an older file that may be stale.
-		return "", true
+		return "", detect.OpenCodeStoreUnknown
 	}
-	if tables == 0 {
-		return "", false
+	if state != detect.OpenCodeStoreUsable {
+		return "", state
 	}
 	if len(values) != 1 {
-		return "", true // none, or two active rows: ambiguous, never an arbitrary account
+		return "", state // none, or two active rows: ambiguous, never an arbitrary account
 	}
 	var entry struct{ Type, Key string }
 	if json.Unmarshal([]byte(values[0]), &entry) != nil || entry.Type != "key" {
-		return "", true
+		return "", state
 	}
-	return plainOpenCodeKey(entry.Key), true
+	return plainOpenCodeKey(entry.Key), state
 }
 
 // openCodeGoAuthFileKey: OpenCode's auth.json, decoded the way OpenCode decodes it (Token Monitor goApi.js
@@ -167,8 +156,51 @@ func plainOpenCodeKey(key string) string {
 
 // openCodeGoStorePresent: OpenCode's store has an opencode-go entry (existence only, as detection checks it).
 func openCodeGoStorePresent() bool {
-	home, _ := os.UserHomeDir()
-	return detect.Env{Home: home, DataHome: os.Getenv("XDG_DATA_HOME"), OpenCodeDB: os.Getenv("OPENCODE_DB")}.OpenCodeGoStorePresent()
+	return Paths{}.openCodeGoStorePresent()
+}
+
+func (p Paths) openCodeGoStorePresent() bool {
+	env := openCodeGoStoreEnv()
+	env.OpenCodeStoreFilesOnly = p.diagnosticsOnly
+	return env.OpenCodeGoStorePresent()
+}
+
+// A hidden account keeps its cached route until it is shown. Even a presence probe
+// would open the store, so selection and diagnostics use the same member id as the app.
+func hiddenOpenCodeGoEntry(p Paths, e codexbarEntry) bool {
+	if p.ProjectionHidden == nil {
+		return false
+	}
+	id := e.SubscriptionRef
+	if id == "" || IdentityOff() {
+		id = toolid.OpenCodeGo + "#" + string(rows.RouteAPIKeyAPI)
+	}
+	return p.ProjectionHidden(id)
+}
+
+func hiddenOpenCodeGoProjection(p Paths) *codexbarEntry {
+	if p.ProjectionHidden == nil {
+		return nil
+	}
+	if snap := loadNative(p.Cache); snap != nil {
+		for _, e := range snap.Providers {
+			if e.Provider == toolid.OpenCodeGo && hiddenOpenCodeGoEntry(p, e) {
+				return &e
+			}
+		}
+	}
+	return nil
+}
+
+// DetectionEnv carries the app's hidden login through the existence-only detector.
+func (p Paths) DetectionEnv() detect.Env {
+	if e := hiddenOpenCodeGoProjection(p); e != nil {
+		store := e.Admission != nil && e.Admission.Scope == consent.ScopeOpenCodeGoAccountUsageOpenCodeStore
+		env := detect.LocalWithOpenCodeEvidence(&store)
+		env.OpenCodeKeySet = !store
+		return env
+	}
+	return detect.Local()
 }
 
 // OpenCode Go key sources (D90 order, D529 last). Each source is sent only under its own scope.
@@ -177,6 +209,23 @@ const (
 	openCodeGoFromEnv    = "env"    // the configured key variable (OPENCODE_API_KEY unless set otherwise), under the key scope
 	openCodeGoFromStore  = "store"  // the key OpenCode saved in its own store, under the store scope (D529)
 )
+
+// SelectedRoute follows the same source precedence as the native collector.
+func (openCodeGoAdapter) SelectedRoute(p Paths) string {
+	admission := admissionFor(p)
+	state, mode := admission.State(), admission.Mode()
+	if !state.AllowsScope(consent.ScopeOpenCodeGoAccountUsageAPIKey, mode) && !state.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode) {
+		return ""
+	}
+	switch openCodeGoSource(p, openCodeGoKeyEnv(p)) {
+	case openCodeGoFromManual, openCodeGoFromEnv:
+		return "opencodego.api_key"
+	case openCodeGoFromStore:
+		return "opencodego.opencode_store"
+	default:
+		return ""
+	}
+}
 
 // openCodeGoSource names the one source this read may send, or "" when none may be sent.
 //   - An entered key is the only key used (D90) and goes only under the key scope: allowing just the store
@@ -187,11 +236,25 @@ const (
 // Granting only the store scope never sends the entered key or the environment's key.
 func openCodeGoSource(p Paths, keyEnv string) string {
 	admission := admissionFor(p)
-	state, mode := admission.State(), admission.Mode()
-	keyAllowed := openCodeGoKeyScopeAllowed(state, mode)
-	if _, pasted, err := loadManualKeyChecked(p.Cache, "opencodego"); err != nil {
+	state, mode := consent.Current()
+	if state.Fence() != admission.Fence() {
 		return ""
-	} else if pasted {
+	}
+	keyAllowed := openCodeGoKeyScopeAllowed(state, mode)
+	if e := hiddenOpenCodeGoProjection(p); e != nil {
+		if e.Admission != nil && e.Admission.Scope == consent.ScopeOpenCodeGoAccountUsageOpenCodeStore {
+			if state.AllowsScope(e.Admission.Scope, mode) {
+				return openCodeGoFromStore
+			}
+		} else if keyAllowed {
+			return openCodeGoFromEnv
+		}
+		return ""
+	}
+	// Route diagnostics also call this before consent. The refresh checks the
+	// actual file for errors and loads the key at the credential stage.
+	saved := ManualKeyPresence(p.Cache, toolid.OpenCodeGo)
+	if p.openCodeGoManualPresence(admission, saved) != "" {
 		if keyAllowed {
 			return openCodeGoFromManual
 		}
@@ -257,13 +320,18 @@ var readOpenCodeGoStoredKey = openCodeGoStoredKey
 // fetchOpenCodeGoFromStore (D529): the stored key, read only while the store scope is live, held in memory for the
 // one pinned request, which is dispatched only while the scope is still live. It returns the key for the keyed
 // reference only (never stored).
-func fetchOpenCodeGoFromStore(ctx context.Context, c *http.Client, fence consent.Fence, region string, now time.Time) (codexbarEntry, string) {
+func fetchOpenCodeGoFromStore(ctx context.Context, c *http.Client, fence consent.Fence, region string, now time.Time, checkedKey *string) (codexbarEntry, string) {
 	live := openCodeGoStoreLive(fence)
 	withdrawn := codexbarEntry{Status: "error", ErrorCode: "consent_required", Error: "consent_required", ObservedAt: now.UTC()}
 	if !live() {
 		return withdrawn, ""
 	}
-	key := readOpenCodeGoStoredKey()
+	var key string
+	if checkedKey != nil {
+		key = *checkedKey
+	} else {
+		key = readOpenCodeGoStoredKey()
+	}
 	if !live() {
 		return withdrawn, ""
 	}
@@ -272,4 +340,74 @@ func fetchOpenCodeGoFromStore(ctx context.Context, c *http.Client, fence consent
 		return withdrawn, ""
 	}
 	return e, key
+}
+
+// A fresh salt per reading lets us verify the request key after restart
+// without creating a subscription or a stable identifier across readings.
+type nativeKeyCheck struct {
+	Salt   []byte `json:"salt"`
+	Digest string `json:"digest"`
+}
+
+func newNativeKeyCheck(basis, key string) *nativeKeyCheck {
+	salt := randomBytes(32)
+	if salt == nil {
+		return nil
+	}
+	return &nativeKeyCheck{Salt: salt, Digest: keyedReaderHash(salt, basis, strings.TrimSpace(key))}
+}
+
+func (check *nativeKeyCheck) matchesReading(e codexbarEntry, basis, key string) bool {
+	return e.Status == "ok" && e.SubscriptionRef == "" && e.ManualKeyGeneration == 0 &&
+		strings.TrimSpace(key) != "" && check != nil && len(check.Salt) == 32 &&
+		check.Digest == keyedReaderHash(check.Salt, basis, strings.TrimSpace(key))
+}
+
+// Only the store route may open the store. Compare existing references without
+// allocating one, including when a reading survives a restart.
+func openCodeGoCacheMatches(p Paths, x Selection, e codexbarEntry, check *nativeKeyCheck) bool {
+	if hiddenOpenCodeGoEntry(p, e) {
+		return true
+	}
+	var key, basis string
+	switch openCodeGoSource(p, x.KeyEnv) {
+	case openCodeGoFromManual:
+		if e.ManualKeyGeneration != 0 {
+			return pastedKeyReading(p.Cache, x.Provider, e)
+		}
+		// A key saved before generation counters has to match the actual
+		// request key. A later save or removal invalidates this reading.
+		if p.diagnosticsOnly || manualKeyGenerations(p.Cache)[x.Provider] != 0 {
+			return false
+		}
+		manual, ok, err := p.pastedKey(x.Provider)
+		if err != nil || !ok || manual.Keychain {
+			return false
+		}
+		key, basis = manual.Key, nativeIdentityBasis(x)
+	case openCodeGoFromEnv:
+		key, basis = nativeDetectedKey(p, x), nativeIdentityBasis(x)
+	case openCodeGoFromStore:
+		if p.diagnosticsOnly {
+			// Selection checked file presence and the join checked the capture stamp.
+			return x.KeySet
+		}
+		live := openCodeGoStoreLive(admissionFor(p).Fence())
+		if !live() {
+			return false
+		}
+		key, basis = readOpenCodeGoStoredKey(), openCodeStoreIdentityBasis
+		if !live() {
+			return false
+		}
+	default:
+		return false
+	}
+	if strings.TrimSpace(key) == "" {
+		return false
+	}
+	if IdentityOff() {
+		return check.matchesReading(e, basis, key)
+	}
+	return e.SubscriptionRef != "" && lookupSubscription(p.Cache, basis, key) == e.SubscriptionRef
 }

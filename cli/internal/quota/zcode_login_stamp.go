@@ -102,7 +102,7 @@ func zcodeLoginStampSeal(cache, dir string, admit func() bool) (stamp, seal stri
 	}
 	if transient {
 		if last.stamp == "" {
-			last.stamp = zcodeLastStamp(cache)
+			last.stamp = zcodeLastStamp(cache, dir)
 		}
 		// Mid-write: keep the last stamp; do not memoize, the next projection looks again.
 		return last.stamp, "transient"
@@ -130,7 +130,7 @@ func zcodeLoginStampSeal(cache, dir string, admit func() bool) (stamp, seal stri
 		}
 	} else {
 		// A04: the derived stamp commits under the consent fence, which asks admit again.
-		switch zcodeSaveLastStamp(cache, stamp, admit) {
+		switch zcodeSaveLastStamp(cache, dir, stamp, admit) {
 		case zcodeCommitWithdrawn:
 			return "", zcodeStampWithdrawn
 		case zcodeCommitFailed:
@@ -310,8 +310,9 @@ var zcodeKeyed = func(cache, domain, value string) string {
 // ---- Seals a read resolved, and the last stamp (observed/zcode-login.json; keyed hashes only).
 
 type zcodeStampFile struct {
-	Seals []struct{ Seal, Stamp string } `json:"seals"`
-	Last  string                         `json:"last,omitempty"`
+	Seals   []struct{ Seal, Stamp string } `json:"seals"`
+	Last    string                         `json:"last,omitempty"`
+	LastDir string                         `json:"lastDir,omitempty"` // keyed hash of the data directory Last came from
 }
 
 const zcodeSealsKept = 8
@@ -407,8 +408,16 @@ func loadZCodeStampFile(cache string) zcodeStampFile {
 }
 
 func saveZCodeStampFile(cache string, f zcodeStampFile) error {
+	// Publication can hold a shared lock in read-only mode. Both stamp and seal
+	// writes also need a writable cache lock, which read-only processes cannot take.
+	path := zcodeStampPath(cache)
+	unlock, ok := consent.TryCacheLock(path + ".lock")
+	if !ok {
+		return consent.ErrBusy
+	}
+	defer unlock()
 	b, _ := json.Marshal(f)
-	return writeAtomic(zcodeStampPath(cache), append(b, '\n'))
+	return writeAtomic(path, append(b, '\n'))
 }
 
 func zcodeSealStamp(cache, seal string) string {
@@ -420,23 +429,39 @@ func zcodeSealStamp(cache, seal string) string {
 	return ""
 }
 
-func zcodeLastStamp(cache string) string { return loadZCodeStampFile(cache).Last }
+// zcodeDirKey: the resolved data directory as a keyed hash; a path is never stored.
+func zcodeDirKey(cache, dir string) string {
+	return lookupReaderHash(cache, "zcode-login-dir", dir)
+}
+
+// zcodeLastStamp: the last resolved stamp, only for the data directory it came from.
+func zcodeLastStamp(cache, dir string) string {
+	f := loadZCodeStampFile(cache)
+	if f.Last == "" || f.LastDir == "" || f.LastDir != zcodeDirKey(cache, dir) {
+		return ""
+	}
+	return f.Last
+}
 
 // zcodeSaveLastStamp records the last resolved stamp through zcodeStampCommit (admit: see there).
-func zcodeSaveLastStamp(cache, stamp string, admit func() bool) zcodeCommitResult {
-	if cache == "" || zcodeLastStamp(cache) == stamp {
+func zcodeSaveLastStamp(cache, dir, stamp string, admit func() bool) zcodeCommitResult {
+	if cache == "" || zcodeLastStamp(cache, dir) == stamp {
 		// Nothing to write (unchanged: no write and no lock, so no watcher wake-up, G3-147).
 		if admit != nil && !admit() {
 			return zcodeCommitWithdrawn
 		}
 		return zcodeCommitted
 	}
+	dirKey := zcodeDirKey(cache, dir)
+	if dirKey == "" {
+		return zcodeCommitFailed
+	}
 	return zcodeStampCommit(admit, func() error {
 		f := loadZCodeStampFile(cache)
-		if f.Last == stamp {
+		if f.Last == stamp && f.LastDir == dirKey {
 			return nil
 		}
-		f.Last = stamp
+		f.Last, f.LastDir = stamp, dirKey
 		return saveZCodeStampFile(cache, f)
 	})
 }
@@ -455,7 +480,8 @@ func zcodeRememberSeal(cache, dir string, sel zcodeSelected, format string, stor
 	in.sealed[1], _ = store["zcodejwttoken"].(string)
 	seal := zcodeKeyed(cache, "zcode-login-seal", in.sealKey())
 	stamp := zcodeKeyed(cache, "zcode-login-stamp", material)
-	if seal == "" || stamp == "" {
+	dirKey := zcodeDirKey(cache, dir)
+	if seal == "" || stamp == "" || dirKey == "" {
 		return "", ""
 	}
 	// A04: the seal commits under the consent fence, which asks admit again right before the write.
@@ -471,7 +497,7 @@ func zcodeRememberSeal(cache, dir string, sel zcodeSelected, format string, stor
 		if len(f.Seals) > zcodeSealsKept {
 			f.Seals = f.Seals[len(f.Seals)-zcodeSealsKept:]
 		}
-		f.Last = stamp
+		f.Last, f.LastDir = stamp, dirKey
 		return saveZCodeStampFile(cache, f)
 	}) != zcodeCommitted {
 		return "", ""

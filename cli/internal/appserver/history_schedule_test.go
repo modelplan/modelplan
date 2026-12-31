@@ -301,6 +301,19 @@ func TestEngineHistoryReadDoesNotHoldAClient(t *testing.T) {
 			if got := observed(); !got.Equal(second) {
 				t.Fatalf("the asked read reached %v, want %v", got, second)
 			}
+			// It reports from inside; a request before its end joins it (#3344). Its slot is free, or queued again for later, once it is over.
+			for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(time.Millisecond) {
+				engine.mu.Lock()
+				_, busy := engine.pending[test.scope]
+				_, queued := engine.scheduled[test.scope]
+				engine.mu.Unlock()
+				if !busy || queued {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the asked read never ended")
+				}
+			}
 			// The asked read has its own five minutes.
 			if reason := ask(engine); reason == nil || *reason != wire.RefreshCooldown {
 				t.Fatalf("a second request right away: %v", reason)

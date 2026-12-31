@@ -2,20 +2,23 @@
 // #2098: what the entry view of the Models page reads, apart from its drawing (the browser cases read that).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
+import { teEdgeFixture } from '../te-edge-fixture.mjs';
 
 linkCompiledStudy();
 const src = '../../../cockpit/.tmp/compiled/src/';
 const { modelUsage, comparisonOf, entryLower, historyRead, unreadUnknown, unscoredCount } = await import(src + 'skins/te/models-entry.js');
-const { modelKeys } = await import(src + 'skins/te/quota.js');
+const { modelKeys, selectedModelID, quotaRows } = await import(src + 'skins/te/quota.js');
+const { compare } = await import(src + 'skins/te/overlays/comparison.js');
 const { createModelsPage } = await import(src + 'skins/te/pages/models.js');
 const { setHiddenMembers } = await import(src + 'members.js');
-const { allowsAction } = await import(src + 'skins/te/input.js');
+const { act, allowsAction } = await import(src + 'skins/te/input.js');
 
 const now = Date.parse('2026-11-04T12:30:00Z');
 const [first, second] = ['00000000000000b0', '00000000000000b1'];
 const row = ref => ({ id: ref, account: { subscriptionRef: ref } });
-const session = (model, subscriptionRef, effort, lastObservedAt) => ({ model, subscriptionRef, effort, lastObservedAt });
+const session = (model, subscriptionRef, effort, lastObservedAt) => ({ source: 'codex', model, subscriptionRef, effort, lastObservedAt });
 const data = sessions => ({
   subscriptions: [{ subscriptionRef: first }, { subscriptionRef: second }],
   projection: { rows: [first, second].map(ref => ({ id: 'codex', surfaces: ['dock'],
@@ -47,6 +50,271 @@ test('a hidden subscription lends the All page no use and no level', () => {
   } finally { setHiddenMembers([]); }
 });
 
+function admissionFeed() {
+  const feed = data([]);
+  const [visible, hidden] = feed.projection.rows;
+  hidden.id = 'zai';
+  hidden.surfaces = ['menu', 'settings'];
+  const rows = [{ id: first, row: visible, account: visible.accounts[0] }];
+  const model = (id, developerId) => ({ id, name: id, developerId, recommended: 'medium', efforts: [level('medium', 20, 1)] });
+  feed.details.publishedModels = [model('own', 'openai'), model('foreign', 'zhipuai'), model('recorded', 'zhipuai')];
+  return { feed, rows };
+}
+
+test('D391 an unticked subscription contributes no models; its live and recorded sessions add none', () => {
+  const { feed, rows } = admissionFeed();
+  const at = '2026-11-04T12:20:00Z';
+  const foreign = { ...session('foreign', null, 'high', at), source: 'zcode', sessionRef: 'a' };
+  feed.details.sessions = [{ ...foreign, state: 'running' }];
+  feed.details.recentSessions = [
+    { ...foreign, model: 'recorded', sessionRef: 'b' },
+    { ...foreign, model: 'unknown', modelDisplay: 'GLM-5.3', sessionRef: 'c' },
+    { ...session('own', null, 'medium', at), sessionRef: 'd' },
+  ];
+  const keys = modelKeys(feed, rows, '30d', now, true);
+  assert.deepEqual(keys.map(key => key.model.id), ['own']);
+  assert.deepEqual([...modelUsage(feed, rows, false, '30d', now).usedEfforts.keys()], ['own']);
+  assert.equal(selectedModelID('', [...keys, key('foreign', [])], feed, rows, true, now), 'own');
+});
+
+test("D391 history usage of an unticked developer adds no fader; a ticked developer's ranked model still leads", () => {
+  const { feed, rows } = admissionFeed();
+  const observation = (model, tokens) => ({ model, tokens, effort: 'medium', lastObservedAt: '2026-11-04T12:20:00Z' });
+  const unboundModels = [observation('foreign', 8000), observation('own', 1000)];
+  feed.history = { coverage: 'local-history', usage: { measure: 'total-tokens', recent30d: { unboundModels } } };
+  const ids = () => modelKeys(feed, rows, '30d', now, true).map(key => key.model.id);
+  assert.deepEqual(ids(), ['own']);
+  assert.deepEqual([...modelUsage(feed, rows, false, '30d', now).lastUsedAt.keys()], ['own']);
+  feed.details.effortComparisons = { recent30d: [{ scope: 'all', models: unboundModels }] };
+  assert.deepEqual(ids(), ['own']);
+});
+
+test('D391 with no ticked subscription, history usage adds no model at all', () => {
+  const { feed } = admissionFeed();
+  feed.projection.rows[0].surfaces = ['menu', 'settings'];
+  const window = { unboundModels: [{ model: 'own', tokens: 1000, effort: 'medium', lastObservedAt: '2026-11-04T12:20:00Z' }] };
+  feed.history = { coverage: 'local-history', usage: { measure: 'total-tokens', recent7d: window, recent30d: window } };
+  for (const range of ['7d', '30d']) {
+    assert.deepEqual(modelKeys(feed, [], range, now, true, true, true, true, true), []);
+    assert.equal(modelUsage(feed, [], false, range, now).lastUsedAt.size, 0);
+  }
+});
+
+test('D391 a scored model outside the listed set gets no usage-only row; an unscored or unlisted one still does', () => {
+  const { feed, rows } = admissionFeed();
+  feed.details.publishedModels.push({ id: 'plain', name: 'Plain', efforts: [], recommended: '' });
+  const record = (model, modelDisplay) => ({ model, modelDisplay, tokens: 1000, effort: null, lastObservedAt: '2026-11-04T12:20:00Z' });
+  feed.history = { coverage: 'local-history', usage: { measure: 'total-tokens', recent30d: {
+    unboundModels: [record('foreign')], subscriptionProjects: [{ subscriptionRef: first,
+      models: [record('plain'), record('unknown', 'New name')] }],
+  } } };
+  assert.deepEqual(modelKeys(feed, rows, '30d', now, true).map(key => key.model.id), ['plain', 'unlisted:New name']);
+});
+
+// The codex comparison feed beside an unrelated subscription without the Dock surface: the engine's All ranking then
+// needs evidence, and the visible subscription's own scope is that evidence.
+async function besideUnticked(entry, inOwnScope = true) {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const feed = engineProviders()['codex-comparison'].display;
+  const instant = Date.parse('2026-11-04T12:00:00Z');
+  const ref = feed.subscriptions[0].subscriptionRef;
+  const other = structuredClone(feed.projection.rows[0]);
+  other.id = 'zai';
+  other.surfaces = ['menu', 'settings'];
+  other.accounts[0].subscriptionRef = 'fedcba9876543210';
+  feed.projection.rows.push(other);
+  feed.subscriptions.push({ subscriptionRef: 'fedcba9876543210', accounts: [{ tool: other.id, account: other.accounts[0] }] });
+  const comparisons = feed.details.effortComparisons;
+  const recorded = { tokens: 100, ...entry, current: { effort: 'medium', observedAt: '2026-11-04T11:59:00Z' } };
+  const own = comparisons.recent30d.find(scope => scope.scope === ref);
+  comparisons.recent30d.find(scope => scope.scope === 'all').models.push(recorded);
+  if (inOwnScope) own.models.push(recorded);
+  const rows = quotaRows(feed, instant);
+  const read = () => {
+    const keys = modelKeys(feed, rows, '30d', instant, true);
+    return { keys: keys.map(key => key.model.id), selected: selectedModelID('', keys, feed, rows, true, instant),
+      lastUsedAt: modelUsage(feed, rows, false, '30d', instant).lastUsedAt.get(entry.model) };
+  };
+  return { feed, comparisons, own, ref, recorded, read, at: Date.parse(recorded.current.observedAt) };
+}
+
+test('D391 a capped visible scope keeps its unlisted historical model listed and selectable', async () => {
+  const { own, read } = await besideUnticked({ model: 'unknown', modelDisplay: 'Codex history' });
+  own.otherModels = 1;
+  const { keys, selected } = read();
+  assert.ok(keys.includes('unlisted:Codex history'));
+  assert.equal(selected, 'unlisted:Codex history');
+});
+
+function retire(feed) {
+  feed.details.publishedModels = [...feed.details.publishedModels ?? [], { id: 'gpt-retired', name: 'Retired',
+    developerId: 'zhipuai', recommended: 'medium', efforts: [level('medium', 20, 1)] }];
+}
+
+test('D391 an unrelated unticked subscription leaves a retired model its key, selection and last use', async () => {
+  const { feed, read, at } = await besideUnticked({ model: 'gpt-retired' });
+  retire(feed);
+  const { keys, selected, lastUsedAt } = read();
+  assert.ok(keys.includes('gpt-retired'));
+  assert.equal(selected, 'gpt-retired');
+  assert.equal(lastUsedAt, at);
+});
+
+test('D391 a dropped visible scope leaves the history record of that subscription as evidence', async () => {
+  const { feed, comparisons, ref, recorded, read } = await besideUnticked({ model: 'gpt-retired' }, false);
+  retire(feed);
+  comparisons.truncated = true;
+  comparisons.recent30d = comparisons.recent30d.filter(scope => scope.scope !== ref);
+  assert.ok(!read().keys.includes('gpt-retired'), 'the All ranking alone is no evidence');
+  feed.history = { coverage: 'local-history', usage: { measure: 'total-tokens', recent30d: { sessions: [], subscriptionProjects: [
+    { subscriptionRef: ref, models: [{ model: recorded.model, tokens: 100, effort: 'medium', lastObservedAt: recorded.current.observedAt }] },
+  ] } } };
+  assert.ok(read().keys.includes('gpt-retired'));
+});
+
+test('D391 a model the ticked subscription only offers takes nothing from an All entry that includes the unticked one', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const display = engineProviders()['codex-comparison'].display;
+  const id = display.details.effortComparisons.recent30d.find(scope => scope.scope !== 'all').models[0].model;
+  const { feed, comparisons, own, ref } = await besideUnticked({ model: id, tokens: 1e12 }, false);
+  for (const period of ['today', 'recent7d', 'recent30d'])
+    for (const scope of comparisons[period]) if (scope.scope === ref) scope.models = scope.models.filter(entry => entry.model !== id);
+  const instant = Date.parse('2026-11-04T12:00:00Z');
+  const rows = quotaRows(feed, instant);
+  const read = () => {
+    const keys = modelKeys(feed, rows, '30d', instant, true, true, true);
+    const usage = modelUsage(feed, rows, false, '30d', instant);
+    return { ids: keys.map(key => key.model.id), key: keys.find(key => key.model.id === id),
+      selected: selectedModelID('', keys, feed, rows, true, instant),
+      lastUsedAt: usage.lastUsedAt.get(id), levels: [...usage.usedEfforts.get(id) ?? []] };
+  };
+  const offered = read();
+  assert.equal(offered.key.unused, true);
+  assert.equal(offered.key.current, null);
+  assert.notEqual(offered.ids[0], id);
+  assert.notEqual(offered.selected, id);
+  assert.equal(offered.lastUsedAt, undefined);
+  assert.deepEqual(offered.levels, []);
+
+  const observedAt = '2026-11-04T11:00:00Z';
+  comparisons.ladders.push({ model: id, current: 'low', efforts: ['low'], targets: [] });
+  feed.details.publishedModels = feed.details.publishedModels.map(model => model.id !== id ? model :
+    { ...model, efforts: [level('low', 10, 1), ...model.efforts.filter(entry => entry.effort !== 'low')] });
+  own.models.push({ model: id, tokens: 1, current: { effort: 'low', observedAt } });
+  const used = read();
+  assert.ok(!used.key.unused);
+  assert.equal(used.key.current, 'low');
+  assert.equal(used.ids.indexOf(id), own.models.length - 1, 'its own token count orders it');
+  assert.equal(used.lastUsedAt, Date.parse(observedAt));
+  assert.deepEqual(used.levels, ['low']);
+});
+
+// A ticked subscription that offers 'own' and never ran it, beside the unticked tool. 'other' is its own older use.
+function offeredFeed() {
+  const { feed, rows } = admissionFeed();
+  feed.details.publishedModels = ['own', 'other'].map(id => ({ id, name: id, developerId: 'openai', recommended: 'medium',
+    efforts: [level('low', 10, 1), level('medium', 20, 2), level('high', 30, 3)] }));
+  const window = { sessions: [], subscriptionProjects: [{ subscriptionRef: first, models: [
+    { model: 'other', tokens: 10, effort: 'medium', lastObservedAt: '2026-11-04T08:00:00Z' }] }] };
+  feed.history = { coverage: 'local-history', usage: { measure: 'total-tokens', recent30d: window } };
+  const read = () => {
+    const keys = modelKeys(feed, rows, '30d', now, true, true, true);
+    const usage = modelUsage(feed, rows, false, '30d', now);
+    return { key: keys.find(key => key.model.id === 'own'), selected: selectedModelID('', keys, feed, rows, true, now),
+      lastUsedAt: usage.lastUsedAt.get('own'), levels: [...usage.usedEfforts.get('own') ?? []] };
+  };
+  return { feed, rows, window, read };
+}
+
+test('D391 an unbound total counts only when every source without a subscription in it is admitted', () => {
+  const { window, read } = offeredFeed();
+  const lastObservedAt = '2026-11-04T12:20:00Z';
+  window.unboundModels = [{ model: 'own', tokens: 9000, effort: 'high', lastObservedAt }];
+  window.bindings = [{ source: 'codex', subscriptionRef: null }, { source: 'zcode', subscriptionRef: null }];
+  const closed = read();
+  assert.equal(closed.key.unused, true);
+  assert.equal(closed.key.current, null);
+  assert.equal(closed.selected, 'other');
+  assert.equal(closed.lastUsedAt, undefined);
+  assert.deepEqual(closed.levels, []);
+
+  window.bindings = [{ source: 'codex', subscriptionRef: null }];
+  const open = read();
+  assert.ok(!open.key.unused);
+  assert.equal(open.selected, 'own');
+  assert.equal(open.lastUsedAt, Date.parse(lastObservedAt));
+  assert.deepEqual(open.levels, ['high']);
+});
+
+test('#3980 All counts admitted unbound use once and labels a recorded level separately from the recommendation', () => {
+  const { feed, rows, window, read } = offeredFeed();
+  const lastObservedAt = '2026-11-04T12:20:00Z';
+  const a = { model: 'own', tokens: 60, effort: 'high', lastObservedAt };
+  const b = { model: 'other', tokens: 100, lastObservedAt };
+  window.subscriptionProjects[0].models = [a, b];
+  window.unboundModels = [{ ...a, tokens: 90 }];
+  window.bindings = [{ source: 'codex', subscriptionRef: null }];
+  feed.details.publication = { publicationId: 'p', models: [] };
+  const all = { scope: 'all', models: [{ model: 'own', tokens: 150 }, { ...b }] };
+  feed.details.effortComparisons = { publicationId: 'p', ladders: [],
+    fallbackLadders: [{ model: 'own', current: '', baseline: { effort: 'medium' },
+      efforts: ['medium', 'high'], targets: [{ effort: 'medium', costRatio: 1 }] }],
+    recent30d: [all, { scope: first, models: [{ model: 'own', tokens: 60 }, b] }] };
+  const order = () => modelKeys(feed, rows, '30d', now, true, true, true).map(key => key.model.id);
+  const { key, levels } = read();
+  const marker = key => compare({ appearance: { locale: 'en' }, text: name => name }, key)
+    .match(/data-now-left="\d+">([^<]*)/)?.[1];
+  assert.deepEqual({ order: order(), levels, current: key.current, base: key.base,
+    marker: marker(key) },
+    { order: ['own', 'other'], levels: ['high'], current: null, base: 'medium', marker: 'Recommended ' });
+  feed.details.sessions = [{ ...session('own', first, 'high', lastObservedAt), state: 'running' }];
+  assert.equal(marker(read().key), 'Recommended ', 'a session alone cannot label the baseline current');
+  const comparisons = feed.details.effortComparisons;
+  comparisons.recent30d[1].models[0].current = { effort: 'high', observedAt: lastObservedAt };
+  comparisons.ladders.push({ model: 'own', current: 'high', efforts: ['medium', 'high'],
+    targets: [{ effort: 'high', costRatio: 1 }] });
+  assert.equal(read().key.base, 'high');
+  assert.equal(marker(read().key), 'now H');
+  // Bracket the total on both sides to catch counting either share twice.
+  for (const tokens of [149, 151]) {
+    b.tokens = tokens;
+    assert.equal(order()[0], tokens < 150 ? 'own' : 'other');
+  }
+  b.tokens = 100;
+  window.bindings.push({ source: 'zcode', subscriptionRef: null });
+  assert.deepEqual(order(), ['other', 'own'], 'a withheld total contributes nothing');
+  window.bindings.pop();
+  feed.projection.rows[1].surfaces = ['dock'];
+  rows.push(row(second));
+  assert.deepEqual(order(), ['own', 'other'], 'the engine All already includes the 90 tokens');
+});
+
+test('D391 off the Dock a key marks the newest level among its own entry and admitted sessions', () => {
+  const { feed, read } = offeredFeed();
+  const entry = { model: 'own', tokens: 100, current: { effort: 'low', observedAt: '2026-11-04T09:00:00Z' } };
+  feed.details.publication = { publicationId: 'p', models: [] };
+  feed.details.effortComparisons = { publicationId: 'p', fallbackLadders: [],
+    ladders: [{ model: 'own', current: 'low', efforts: ['low'], targets: [] }],
+    recent30d: [{ scope: 'all', models: [entry] }, { scope: first, models: [entry] }] };
+  assert.equal(read().key.current, 'low');
+  const running = (source, effort, lastObservedAt) => ({ ...session('own', null, effort, lastObservedAt), source,
+    sessionRef: source, state: 'running' });
+  feed.details.sessions = [running('codex', 'high', '2026-11-04T11:00:00Z'), running('zcode', 'medium', '2026-11-04T12:00:00Z')];
+  assert.equal(read().key.current, 'high');
+  // The newest run was at a level with no published entry, so no older level stands for it.
+  const sessions = feed.details.sessions;
+  feed.details.sessions = [...sessions, { ...running('codex', 'xhigh', '2026-11-04T11:30:00Z'), sessionRef: 'later' }];
+  assert.equal(read().key.current, null);
+  feed.details.sessions = sessions;
+  const visible = feed.details.effortComparisons.recent30d.find(scope => scope.scope === first);
+  visible.models = [{ ...entry, current: { effort: 'xhigh', observedAt: '2026-11-04T11:30:00Z' } }];
+  assert.equal(read().key.current, null);
+  for (const scope of feed.details.effortComparisons.recent30d) scope.models = [];
+  assert.equal(read().key.current, 'high');
+  feed.details.sessions = [feed.details.sessions[1]];
+  assert.equal(read().key.current, null);
+});
+
 const level = (effort, ability, cost, more = {}) => ({ effort, label: effort, ability, cost, time: 30, star: effort === 'medium', ...more });
 const key = (id, efforts, more = {}) => ({ model: { id, name: id, recommended: 'medium', efforts }, current: null, unused: false, ...more });
 const keys = () => [key('Alpha', [level('medium', 20, 1)]), key('Beta', [level('medium', 30, 2)]),
@@ -65,14 +333,16 @@ test('a model its subscription no longer offers is neither drawn nor an answer',
   assert.equal(comparison.answers.cheapestStronger, null);
 });
 
-test('the verdict, its base and the table read in both languages; a row with nobody to name takes the nearest', () => {
+test('the verdict, its base and the table read in both languages; a qualified answer takes precedence over nearest', () => {
   for (const [locale, verdict, plate, nearest] of [['en', 'Stronger ones all cost more', 'vs Alpha', 'nearest'], ['zh-CN', '更强的都更贵', '比 Alpha', '最接近']]) {
     const models = keys();
     const lower = entryLower(models, models[0], false, {}, locale);
     assert.match(lower, new RegExp('data-verdict="stronger-cost-more">' + verdict));
     assert.match(lower, new RegExp('data-role="te-base">' + plate));
-    assert.equal((lower.match(/data-role="te-answer"/g) ?? []).length, 3);
-    assert.match(lower, new RegExp('<em data-role="te-answer-why">' + nearest));
+    assert.equal((lower.match(/data-role="te-answer"/g) ?? []).length, 2);
+    assert.doesNotMatch(lower, new RegExp(nearest));
+    assert.match(lower, /data-answer="cheapestStronger" data-model-id="Beta"/);
+    assert.match(lower, /data-answer="strongestCheaper" data-model-id="Gamma"/);
     assert.doesNotMatch(lower, /价钱/);
   }
 });
@@ -223,7 +493,7 @@ const mixed = () => {
     account: { subscriptionRef: ref, plan: { id: 'plus' } } }));
   return { data, rows };
 };
-const rendered = (comparing, { from = mixed(), locale = 'en', lit, showAll = false } = {}) => {
+const rendered = (comparing, { from = mixed(), locale = 'en', lit, showAll = false, threeD = false } = {}) => {
   // Names are measured on a canvas; without one the chart estimates their width.
   globalThis.document ??= { createElement: () => ({ getContext: () => null }) };
   const { data, rows } = from;
@@ -231,10 +501,162 @@ const rendered = (comparing, { from = mixed(), locale = 'en', lit, showAll = fal
   const c = { preview: null, holdingDial: false, draggingDial: false, tapeHome: null, range: '30d', showAllModels: showAll,
     detected: [], modelComparison: comparing, chartModels, models: chartModels.filter(entry => !entry.unused),
     appearance: { locale }, text: id => id };
-  const page = createModelsPage().render(c, { model: { data }, rows, selected: undefined, models: c.models, chartModels,
+  const modelsPage = createModelsPage();
+  if (threeD) modelsPage.onReselect();
+  const page = modelsPage.render(c, { model: { data }, rows, selected: undefined, models: c.models, chartModels,
     modelKey: chartModels.find(entry => entry.model.id === lit) ?? c.models[0], preview: null, appearance: c.appearance, now, form: 'deck', range: '30d' });
   return { ...page, header: page.header('') };
 };
+
+function pendingPublication() {
+  const from = mixed();
+  const { publication, subscriptions, recentSessions } = from.data.details;
+  const pending = { id: 'old', name: 'Astra 6.2', developerId: 'openai', lineageId: 'astra',
+    lineageStatus: 'older', evaluation: 'pending', recommended: '', efforts: [] };
+  Object.assign(publication.models[0], { lineageId: 'astra', lineageStatus: 'current', name: 'Astra 6.3' });
+  publication.models.push(pending, { ...pending, id: 'other', name: 'Sol 6.1', lineageId: 'sol' });
+  subscriptions[0].reportedModels.push('old', 'other');
+  for (const model of ['old', 'other']) recentSessions.push({ ...recentSessions[0], model, sessionRef: model });
+  return from;
+}
+
+test('#4062 both chart views name used models without a point and link only the published successor', () => {
+  for (const [locale, message] of [['en', 'No current score. Its usage still counts.'], ['zh-CN', '暂无当前评分，用量照常统计。']]) {
+    for (const threeD of [false, true]) {
+      const from = pendingPublication();
+      const { header, lower, top } = rendered('', { from, locale, threeD, lit: 'old' });
+      assert.doesNotMatch(header, /Astra 6\.2|Sol 6\.1/);
+      assert.match(top, /Astra 6\.2/);
+      assert.match(top, /Sol 6\.1/);
+      assert.match(header, locale === 'en' ? /3 used, 2 without a score/ : /用过 3 个，2 个没有评分/);
+      assert.ok(lower.includes(message), lower);
+      assert.ok(lower.includes(locale === 'en' ? 'Newer model' : '较新模型'));
+      const link = lower.match(/data-act="(chart-model:\d+)"[^>]*>Astra 6\.3/);
+      assert.ok(link);
+      const chartModels = modelKeys(from.data, from.rows, '30d', now, true, true, true, false, true);
+      const glass = { cloneNode: () => ({}) };
+      const c = { active: true, root: { hasAttribute: () => false }, screenPage: 3, rows: from.rows,
+        pages: { models: { wireframe: threeD } }, chartModels, modelID: 'old', top: glass, lower: glass, refresh() {} };
+      act(c, link[1]);
+      assert.equal(c.pickedModelID, 'CodexUsed');
+      assert.equal(c.modelID, 'CodexUsed');
+      assert.doesNotMatch(lower, /comparison-value|te-answer|te-verdict|★/);
+      assert.doesNotMatch(top, /data-model-id="(old|other)"/);
+      assert.doesNotMatch(rendered('', { from, locale, threeD, lit: 'other' }).lower, /Astra 6\.3/);
+    }
+  }
+});
+
+test('#4062 the count distinguishes a missing score from a missing cost in both languages', () => {
+  for (const [locale, none, some, all] of [
+    ['en', '3 used', '3 used, 2 without a score', '3 used, without a score'],
+    ['zh-CN', '用过 3 个', '用过 3 个，2 个没有评分', '用过 3 个，没有评分'],
+  ]) {
+    const from = pendingPublication();
+    const models = from.data.details.publication.models;
+    const used = models.filter(model => ['old', 'other', 'CodexUsed'].includes(model.id));
+    const count = () => rendered('', { from, locale, lit: 'old' }).header.match(/data-role="te-model-count">([^<]+)/)?.[1];
+    assert.equal(count(), some);
+    for (const model of used) model.efforts = [];
+    assert.equal(count(), all);
+    for (const model of used) model.efforts = [level('medium', 33, null)];
+    assert.equal(count(), none);
+  }
+});
+
+test('#4062 former scores stay outside current comparisons and lose precedence to current scores', () => {
+  const from = pendingPublication();
+  const { publication } = from.data.details;
+  const score = { benchmarkVersion: 'v1', asOf: '2026-10-01', efforts: [{ effort: 'high', ability: 41 }] };
+  publication.formerScores = { old: score, CodexUsed: score };
+  for (const threeD of [false, true]) {
+    const { top, lower } = rendered('', { from, threeD, lit: 'old' });
+    assert.match(top, /<circle [^>]*r="4\.5" fill="none" stroke="currentColor" stroke-width="1\.5" stroke-dasharray="2\.4 2\.31"/);
+    assert.match(top, /Astra 6\.2 · earlier score/);
+    assert.match(lower, /Earlier benchmark, 2026-10-01; not comparable with new scores/);
+    assert.match(lower, /H · Ability 41 · Cost — · Speed —/);
+    assert.match(lower, /Cost, speed, other levels and the former recommendation were not published/);
+    assert.doesNotMatch(lower, /te-verdict|te-answer|comparison-value|★/);
+    assert.doesNotMatch(rendered('', { from, threeD, lit: 'CodexUsed' }).lower, /Earlier benchmark/);
+  }
+  const zh = rendered('', { from, locale: 'zh-CN', lit: 'old' });
+  assert.match(zh.top, /Astra 6\.2 · 旧版分数/);
+  assert.match(zh.lower, /旧版评测，2026-10-01，不能和新分数直接比/);
+  assert.match(zh.lower, /能力 41 · 成本 — · 速度 —/);
+});
+
+test('#3217: with quota only, a second press on Models still draws a chart', () => {
+  const from = mixed();
+  delete from.data.history;
+  delete from.data.details.recentSessions;
+  assert.match(rendered('', { from }).top, /<svg.*data-view="ladder"/);
+  const second = rendered('', { from, threeD: true });
+  assert.match(second.top, /<svg.*data-view="wireframe"/);
+  assert.match(second.top, /data-role="te-model-point"/);
+});
+
+test('#3217: a lit model of an unread tool opens 3D when the used models have no tiers', () => {
+  const from = mixed();
+  from.data.details.publication.models.find(model => model.id === 'CodexUsed').efforts = [];
+  assert.match(rendered('', { from, lit: 'ClaudeBetter' }).top, /<svg.*data-view="ladder"/);
+  assert.match(rendered('', { from, lit: 'ClaudeBetter', threeD: true }).top, /<svg.*data-view="wireframe"/);
+});
+
+// What the Mac capture waits for before its outside-tier pictures, on its own fixtures. Model 1 is lit there, so no
+// point of it can be pressed: the lit point itself carries its cost.
+test('#3217: at the capture\'s outside-tier entry the lit point and Model 3 read the same High cost', () => {
+  const harness = readFileSync(new URL('../../../native/tools/ci/design-capture-pilot/DesignCapture2487.swift', import.meta.url), 'utf8');
+  const reviewScene = Function(harness.split('private static let reviewScenes = """')[1].split('"""')[0] + '\nreturn reviewScene')();
+  for (const scene of ['extreme', 'none']) for (const [locale, vs] of [['en', 'vs '], ['zh-CN', '比 ']]) {
+    const data = reviewScene(teEdgeFixture, scene, new Date(now).toISOString());
+    const rows = data.projection.rows.map(tool => ({ id: tool.accounts[0].subscriptionRef, row: tool, account: tool.accounts[0] }));
+    const { top, lower } = rendered('', { from: { data, rows }, locale, lit: 'comparison-0' });
+    assert.equal(lower.match(/data-role="te-base"[^>]*>(.*?)<\/[a-z]+><[a-z]+[^>]*data-role="te-verdict"/s)[1].replace(/<[^>]*>/g, ''), vs + 'Model 1 ★H');
+    assert.doesNotMatch(top, /data-role="te-preview-point"/);
+    for (const point of [/<g[^>]*data-role="te-lit-model"[^>]*>/, /<g[^>]*data-model-id="comparison-2"[^>]*>/]) {
+      const tag = top.match(point)[0];
+      assert.ok(tag.includes('data-cost="3"') && tag.includes('×1.0'), tag);
+    }
+    assert.doesNotMatch(top, /data-model-id="comparison-0"/);
+  }
+});
+
+test('#4059 All includes an unread subscription even when its only model loses every comparison', () => {
+  const from = mixed();
+  const { details } = from.data;
+  details.subscriptions[0].reportedModels.push('ClaudeBetter', 'ClaudeCheaper');
+  details.subscriptions[1].reportedModels = ['Other'];
+  details.publication.models.push(offeredModel('Other', 5, 20));
+  const flat = rendered('', { from });
+  assert.equal(marks(flat.top).Other, 'unknown-model');
+  assert.doesNotMatch(flat.top, /Other · Unused/);
+  const solid = rendered('', { from, threeD: true });
+  assert.match(solid.top, /data-model-id="Other"/);
+});
+
+test('#4059 3D draws the flat catalogue without a lit key and keeps the history notice', () => {
+  const from = mixed();
+  delete from.data.history;
+  from.data.details.recentSessions = [];
+  const flat = rendered('', { from });
+  const solid = rendered('', { from, threeD: true });
+  assert.match(solid.top, /data-view="wireframe"/);
+  assert.match(solid.header, /no local history/);
+  assert.deepEqual([...solid.top.matchAll(/data-model-id="([^"]+)"/g)].map(m => m[1]).sort(), Object.keys(marks(flat.top)).sort());
+  assert.doesNotMatch(solid.top, /Unused/);
+});
+
+test('#4059 3D shows the published levels when history was read and nothing ran', () => {
+  const from = mixed();
+  from.data.details.recentSessions = [];
+  from.data.history.subscriptions.push({ subscriptionRef: second });
+  from.data.history.providerHistory = [];
+  const flat = rendered('', { from });
+  const solid = rendered('', { from, threeD: true });
+  assert.match(solid.top, /data-view="wireframe"/);
+  assert.deepEqual([...solid.top.matchAll(/data-model-id="([^"]+)"/g)].map(m => m[1]).sort(), Object.keys(marks(flat.top)).sort());
+  assert.match(solid.top, /Ability ↑ 40 · Cost → ×2\.0 · Speed ↗ 2\.0 tasks\/min/);
+});
 
 test('#3217: the header says nothing is unused when the only other models are of a tool whose history is not read', () => {
   assert.doesNotMatch(rendered('').header, /not used/);
@@ -279,6 +701,50 @@ const withIdle = () => {
   return from;
 };
 
+test('#3665: All checks history separately for two accounts of one tool', () => {
+  const from = withIdle();
+  const { data, rows } = from;
+  rows[1].row = rows[0].row;
+  data.history.providerHistory = [];
+  data.details.publication.models = [offeredModel('CodexUsed', 20, 2), offeredModel('CodexIdle', 30, 1.5),
+    offeredModel('CodexOther', 40, 1)];
+  data.details.subscriptions[1].reportedModels = ['CodexOther'];
+
+  const { top } = rendered('', { from, showAll: true });
+  assert.equal(marks(top).CodexOther, 'unknown-model');
+  assert.doesNotMatch(top, /<title>CodexOther [^<]*Unused/);
+  assert.equal(marks(top).CodexIdle, 'unused-model');
+  assert.match(top, /<title>CodexIdle [^<]*Unused/);
+});
+
+test('#3665: All draws the unread account’s dominated model as unknown with Show all models off', () => {
+  const from = mixed();
+  const { data, rows } = from;
+  rows[1].row = rows[0].row;
+  data.history.providerHistory = [{ tool: 'codex', availability: 'ok' }];
+  const used = [1, 2, 3, 4].map(index => offeredModel('Used' + index, 20 + index, index));
+  const other = offeredModel('CodexOther', 10, 5);
+  other.efforts[0].time = 60;
+  data.details.publication.models = [...used, other];
+  data.details.subscriptions[0].reportedModels = used.map(model => model.id);
+  data.details.subscriptions[1].reportedModels = [other.id];
+  data.details.recentSessions = used.map((model, index) => ({
+    ...session(model.id, first, 'medium', '2026-11-04T12:00:00Z'), sessionRef: String(index), totalTokens: 10,
+  }));
+
+  const { top } = rendered('', { from, showAll: false });
+  assert.deepEqual(marks(top), {
+    Used1: 'used-model lit-model', Used2: 'used-model', Used3: 'used-model', Used4: 'used-model',
+    CodexOther: 'unknown-model',
+  });
+  const point = top.match(/data-model-id="CodexOther"[^>]*aria-label="([^"]+)"[^>]*><g><title>([^<]+)<\/title>/);
+  assert.ok(point);
+  for (const text of point.slice(1)) {
+    assert.match(text, /CodexOther/);
+    assert.doesNotMatch(text, /Unused/);
+  }
+});
+
 test('#3217: a point of unknown use has its own mark, lit or not, and only a model known unused has the ring', () => {
   const resting = marks(rendered('', { from: withIdle(), showAll: true }).top);
   assert.equal(resting.CodexIdle, 'unused-model');
@@ -305,4 +771,13 @@ test('#3217: the counter says "used" when a point of unknown use is drawn beside
     assert.equal(marks(top).ClaudeBetter, 'unknown-model');
     assert.match(header, new RegExp('data-role="te-model-count">' + words + '<'));
   }
+});
+
+test('#3217: the release note names the knob hint and the level keys, and no flat comparison', () => {
+  const root = new URL('../../../../', import.meta.url);
+  const fragment = new URL('changelog.d/te-models-all-scope-one-read-3217.md', root);
+  const note = readFileSync(existsSync(fragment) ? fragment : new URL('CHANGELOG.md', root), 'utf8');
+  assert.match(note, /the knob hint stays inside the screen when the entry hint is hidden, and Tab, Enter and Space work on the chart’s level buttons\./);
+  // With quota only, a second press on Models opens 3D (#4059), so the note must not say the flat chart stays.
+  assert.doesNotMatch(note, /keeps the comparison chart and verdict/);
 });

@@ -66,6 +66,12 @@ func (r zaiRefusedKeys) pasted() bool {
 	return ok && k.Revision == manualKeyRevision(manualKeyGenerations(r.cache)[zaiVendor])
 }
 
+// A saved key can pass its test without changing generation or the quota cache.
+func (r zaiRefusedKeys) matchesPastedRefusal(e codexbarEntry) bool {
+	k := r.Routes[routeZaiManualKey]
+	return k.Revision == manualKeyRevision(e.ManualKeyGeneration) && k.Code == e.ErrorCode
+}
+
 // providerFile: ZCode's provider file is the very revision whose key was refused. Metadata only.
 func (r zaiRefusedKeys) providerFile(path string) bool {
 	return r.file(routeZCodeProviderFile, path)
@@ -302,6 +308,13 @@ func passOverRefusedPastedKey(p *Paths, state consent.State, mode string) {
 func (p Paths) pastedKey(provider string) (ManualKey, bool, error) {
 	if provider == zaiVendor && p.ZaiPastedKeyPassed {
 		return ManualKey{}, false, nil
+	}
+	if ManualKeyProvider(provider) {
+		state, mode := consent.Current()
+		if p.diagnosticsOnly || !manualKeyReadAllowed(p.Cache, provider, state, mode) || p.Admission != nil &&
+			(p.Admission.Fence() != state.Fence() || !manualKeyReadAllowed(p.Cache, provider, p.Admission.State(), p.Admission.Mode())) {
+			return ManualKey{}, false, nil
+		}
 	}
 	return loadManualKeyChecked(p.Cache, provider)
 }

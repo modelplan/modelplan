@@ -32,7 +32,7 @@ public enum TEControlStrings {
     "lever.0": Entry(en: "Today", zh: "今天"),
     "lever.1": Entry(en: "7d", zh: "7天"),
     "lever.2": Entry(en: "30d", zh: "30天"),
-    "key.moreModels": Entry(en: "More models", zh: "更多型号"),
+    "key.moreModels": Entry(en: "More models", zh: "更多模型"),
   ]
 
   public static func text(_ key: String, _ lang: Language) -> String {

@@ -51,6 +51,8 @@ func projectLocalHistory(out *wire.CockpitHistory, cache string, scopes []string
 		if source.Today.Tokens == nil && source.Recent7d.Tokens == nil && source.Recent30d.Tokens == nil {
 			continue
 		}
+		// A null subscriptionRef marks tool-wide use on this machine. Only a
+		// verified source-wide binding can replace that mark.
 		if spec.BindingPolicy == "source-wide" {
 			var candidates []quota.Account
 			for _, account := range accounts {

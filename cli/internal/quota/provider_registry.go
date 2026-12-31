@@ -129,10 +129,7 @@ func (r *providerRegistry) Owner(routeID string) (string, bool) {
 // authorize the adapter's other routes.
 func adapterAllowsScopeRefresh(p Paths, vendor, scope string, state consent.State, mode string) bool {
 	if selector, ok := readerAdapters[vendor].(routeSelector); ok {
-		selected := selector.SelectedRoute(p)
-		route, declared := declaredRoutes(selected)
-		owner, owned := providers.Owner(selected)
-		return declared && owned && owner == vendor && route.Scope == scope && routePermitted(selected, state, mode)
+		return selectedRefreshScope(p, vendor, selector, state, mode) == scope
 	}
 	routes := providers.Routes(vendor)
 	if len(routes) == 0 {
@@ -144,6 +141,27 @@ func adapterAllowsScopeRefresh(p Paths, vendor, scope string, state consent.Stat
 		}
 	}
 	return true
+}
+
+// SelectedRefreshScope resolves the adapter's choice against the same route
+// declaration and grants that dispatch checks. An unavailable route has no scope.
+func SelectedRefreshScope(p Paths, vendor string) string {
+	selector, ok := readerAdapters[vendor].(routeSelector)
+	if !ok {
+		return ""
+	}
+	admission := admissionFor(p)
+	return selectedRefreshScope(p, vendor, selector, admission.State(), admission.Mode())
+}
+
+func selectedRefreshScope(p Paths, vendor string, selector routeSelector, state consent.State, mode string) string {
+	selected := selector.SelectedRoute(p)
+	route, declared := declaredRoutes(selected)
+	owner, owned := providers.Owner(selected)
+	if !declared || !owned || owner != vendor || !routePermitted(selected, state, mode) {
+		return ""
+	}
+	return route.Scope
 }
 
 // routePermitted checks all grants declared by the selected route.

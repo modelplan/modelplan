@@ -666,6 +666,22 @@ var member = z3.object({
   tags,
   dominatedBy: z3.object({ id: text3, kind: z3.enum(["equivalent", "weaker"]) }).strict().nullable()
 }).strict();
+// Keep the history beside models: released readers allow additive client fields
+// but reject unknown keys inside a model.
+var formerScoreSchema = z3.object({
+  benchmarkVersion: text3,
+  asOf: isoDay,
+  efforts: z3.array(z3.object({
+    effort: text3,
+    ability: scalar,
+    cost: scalar.nonnegative(),
+    time: scalar.nonnegative()
+  }).strict()).min(1),
+  recommended: text3
+}).strict().refine((score) => {
+  const keys = new Set(score.efforts.map((e) => e.effort));
+  return keys.size === score.efforts.length && keys.has(score.recommended);
+}, { message: "invalid_client_former_score" });
 var clientDigestSchema = z3.object({
   // Additive fields are optional for historical publications. The producer is held
   // exact by the publication replay check.
@@ -692,6 +708,10 @@ var clientDigestSchema = z3.object({
   builtAt: date,
   aliasRevision: text3,
   selectionRevision: text3.optional(),
+  formerScores: z3.unknown().superRefine((raw, ctx) => {
+    if (raw !== null && typeof raw === "object" && Object.hasOwn(raw, "__proto__"))
+      ctx.addIssue({ code: "custom", message: "invalid_client_former_score" });
+  }).pipe(z3.record(text3, formerScoreSchema)).optional(),
   developers: z3.array(
     z3.object({ id: text3, name: text3, color: text3, region: text3.nullable() }).strict()
   ),
@@ -844,8 +864,10 @@ var clientDigestSchema = z3.object({
   const efforts = d.models.flatMap((m) => m.efforts);
   if (minor < 7 ? efforts.some((e) => e.abilityBasis === "abilityIndex" || e.abilityWithinModel !== void 0) : efforts.some((e) => e.abilityBasis === "abilityWithinModel" || e.abilityWithinModel === void 0))
     fail("invalid_client_v17_projection");
+  const modelIds = new Set(d.models.map((m) => m.id));
+  if (d.formerScores !== void 0 && Object.keys(d.formerScores).some((id3) => !modelIds.has(id3)))
+    fail("invalid_client_former_score");
   if (d.usageTrend !== void 0) {
-    const modelIds = new Set(d.models.map((m) => m.id));
     const ranks = Object.entries(d.usageTrend.ranks);
     if (ranks.some(([id3, days]) => !modelIds.has(id3) || days.length !== d.usageTrend.days) || new TextEncoder().encode(JSON.stringify(d.usageTrend)).length > USAGE_TREND_LIMIT)
       fail("invalid_client_usage_trend");
@@ -1345,6 +1367,15 @@ var knowledgeEntrySchema = z9.object({
   formalPlanId: id2.nullable(),
   mappingStatus: z9.enum(["unmapped", "linked"])
 }).strict();
+var workloadKinds = [
+  "standard",
+  "lowCache",
+  "anthropic",
+  "gemini",
+  "geminiHelium",
+  "measured",
+  "unknown"
+];
 var knowledgeObservationSchema = z9.object({
   id: id2,
   entryId: id2,
@@ -1372,13 +1403,7 @@ var knowledgeObservationSchema = z9.object({
     diagnostics: z9.array(text5)
   }).strict(),
   workload: z9.object({
-    kind: z9.enum([
-      "standard",
-      "lowCache",
-      "anthropic",
-      "measured",
-      "unknown"
-    ]),
+    kind: z9.string().transform((kind) => workloadKinds.find((known) => known === kind) ?? "unknown"),
     cache: number3.max(1).nullable(),
     input: number3.max(1).nullable(),
     output: number3.max(1).nullable(),
@@ -2345,6 +2370,7 @@ function validateComponent(kind, value, manifest) {
     throw new Error("publication_invalid_calendar");
   if (kind === "methods" && (!isRecord(d.legacyPublication) || d.legacyPublication.publicationVersion !== manifest.comparisonVersion))
     throw new Error("publication_comparison_version_mismatch");
+  if (kind === "plans") return { ...value, data: validation.data };
 }
 
 // shared/public-record-codec.ts

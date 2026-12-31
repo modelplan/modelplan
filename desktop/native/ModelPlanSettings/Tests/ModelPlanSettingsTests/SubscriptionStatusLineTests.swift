@@ -10,7 +10,7 @@ import XCTest
     private let tools = [("codex", "Codex"), ("claude", "Claude Code"), ("cursor", "Cursor"), ("copilot", "GitHub Copilot"),
                          ("kiro", "Kiro"), ("zai", "ZCode / GLM"), ("opencodego", "OpenCode Go"), ("antigravity", "Antigravity"),
                          ("gemini", "Gemini CLI"), ("grok", "Grok Build")]
-    /// Every cause of the shared table (ReaderCauseTable and its row fixes).
+    /// Every cause that has a sentence or a button.
     private let codes = ["not_found", "runtime_missing", "timeout", "rpc_error", "schema_changed", "parse_error", "update_required",
                          "unknown_store_format", "http_401", "http_403", "http_429", "http_5xx", "network", "closed", "other",
                          "file_missing", "file_unreadable", "unsupported_login", "team_unsupported", "codex_custom_provider",
@@ -28,6 +28,14 @@ import XCTest
         root.convert(view.alignmentRect(forFrame: view.frame), from: view.superview)
     }
 
+    /// The engine's words; a code that it never sends for this tool stands in with another of its sentences.
+    private func words(_ code: String, tool: String, lastCause: String?) -> ReaderCause {
+        let known = CauseWords.of(tool)
+        if code == "never_read" { return .words(code, tool: tool, lastCause: lastCause.flatMap { last in known.contains { $0.code == last } ? last : nil }) }
+        guard !known.contains(where: { $0.code == code }), let other = known.first else { return .words(code, tool: tool) }
+        return .init(code: code, reason: other.text.text, nextStep: other.nextStep.text)
+    }
+
     /// One added row per distinct reason line and link the table can produce.
     private func tableRows() -> [SubscriptionRow] {
         var seen: Set<String> = [], rows: [SubscriptionRow] = []
@@ -39,8 +47,7 @@ import XCTest
                     for (keyEntry, lastCause) in [false, true].flatMap({ entry in lastCauses.map { (entry, $0) } }) {
                         let id = "r\(rows.count)"
                         let model = SubscriptionRowModel.build(
-                            subscriptions: [SettingsSubscription(id: id, name: .init(name, name), vendor: tool, source: source, causeCode: code,
-                                                                 lastCauseCode: lastCause)],
+                            subscriptions: [SettingsSubscription(id: id, name: .init(name, name), vendor: tool, source: source, cause: words(code, tool: tool, lastCause: lastCause))],
                             orderedIDs: [id], hiddenIDs: [], tools: [], facts: [:], isReading: { _ in false },
                             keyEntryAvailable: keyEntry, name: { .init($0, $0) })
                         guard let row = model.added.first, let line = row.capability?.line else { continue }
@@ -131,6 +138,40 @@ import XCTest
         }
     }
 
+    /// The lowest drawn row of the letters in `columns`, in pixels from the top. A link's underline spans the whole
+    /// word and is not a letter, so a row that is inked almost all the way across is skipped.
+    private func baseline(of bitmap: NSBitmapImageRep, columns: Range<Int>) throws -> Int {
+        let inked = (0..<bitmap.pixelsHigh).map { y in
+            columns.filter { x in (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.5 }
+        }
+        let left = try XCTUnwrap(inked.compactMap(\.first).min()), right = try XCTUnwrap(inked.compactMap(\.last).max())
+        return try XCTUnwrap(inked.lastIndex { !$0.isEmpty && Double($0.count) < 0.85 * Double(right - left + 1) })
+    }
+
+    /// #3404: in the new window a link's words and the sentence beside it stand on one baseline.
+    func testALinkSharesTheBaselineOfTheSentenceBesideIt() throws {
+        let look = PlainHostedLook()
+        // Flat-bottomed letters only, so the lowest inked row is the baseline.
+        let reason = NSTextField(wrappingLabelWithString: "HIHIHI")
+        look.dress(reason, .note)
+        let link = SettingsDressableButton(frame: .zero)
+        link.title = "HIHIHI"
+        link.dress = .init(look: look, face: .link)
+        let line = SubscriptionStatusLine(reason: reason, links: [link])
+        line.frame = NSRect(x: 0, y: 0, width: 360, height: 40)
+        line.layout()
+        XCTAssertGreaterThanOrEqual(link.frame.minX, reason.frame.maxX, "beside the sentence")
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 720, pixelsHigh: 80,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0))
+        bitmap.size = line.bounds.size
+        line.cacheDisplay(in: line.bounds, to: bitmap)
+        func columns(_ view: NSView) -> Range<Int> { max(0, Int(view.frame.minX * 2))..<Int(view.frame.maxX * 2) }
+        let sentence = try baseline(of: bitmap, columns: columns(reason))
+        let words = try baseline(of: bitmap, columns: columns(link))
+        XCTAssertLessThanOrEqual(abs(sentence - words), 1, "half a point at 2x: sentence \(sentence), link \(words)")
+    }
+
     func testTheLongestReasonBesideTheLongestLinkMovesTheLinksBelow() throws {
         let rows = tableRows()
         for language in [SettingsLanguage.chinese, .english] {
@@ -142,7 +183,7 @@ import XCTest
             var row = try XCTUnwrap(rows.first)
             let cells = try XCTUnwrap(row.capability).cells
             row.capability = CapabilityStatus(cells: cells, line: reason,
-                                              fix: RowFixEntry(reason: reason, action: action, target: .explain), diagnosis: "synthetic")
+                                              fix: RowFixEntry(action: action, target: .explain), diagnosis: "synthetic")
             let view = render([row], language: language)
             try check(row, in: view, language: language)
             let status = try XCTUnwrap(all(view).first { $0.accessibilityIdentifier() == "subscriptions.status." + row.id })

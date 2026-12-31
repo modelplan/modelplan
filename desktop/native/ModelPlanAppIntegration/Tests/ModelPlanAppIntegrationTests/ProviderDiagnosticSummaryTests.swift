@@ -4,6 +4,36 @@ import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
 final class ProviderDiagnosticSummaryTests: XCTestCase {
+    @MainActor func testUnconfirmedCountsExcludeRecordsWithoutSessions() throws {
+        let imported = try JSONDecoder().decode(WireCockpitUsageBinding.self, from: Data("""
+        {"source":"codex","state":"unbound","sessions":0,"reason":"imported_without_session",
+         "tokens":{"input":0,"output":1,"total":1,"cacheRead":0,"cacheWrite":0,"complete":true},"pricedTokens":0}
+        """.utf8))
+        let review = try WireCockpitUsageBinding(source: imported.source, state: .unbound, sessions: 0,
+                                                  tokens: imported.tokens, pricedTokens: 0)
+        XCTAssertTrue(TEDiagnosticsSection.sessionCounts([imported]).isEmpty)
+        XCTAssertTrue(TEDiagnosticsSection.sessionCounts([review]).isEmpty)
+        let session = try WireCockpitUsageBinding(source: imported.source, state: .unbound, reason: .beforeCutoff,
+                                                   sessions: 1, tokens: imported.tokens, pricedTokens: 0)
+        XCTAssertEqual(TEDiagnosticsSection.sessionCounts([imported, session, review]), ["Codex": ["before_cutoff": 1]])
+    }
+
+    @MainActor func testUnconfirmedSessionCountsUseOnlyRegisteredToolsAndKnownReasons() throws {
+        let decoder = JSONDecoder()
+        let binding = try decoder.decode(WireCockpitUsageBinding.self, from: Data("""
+        {"source":"codex","state":"unbound","sessions":3,"reason":"before_cutoff",
+         "tokens":{"input":0,"output":1,"total":1,"cacheRead":0,"cacheWrite":0,"complete":true},"pricedTokens":0}
+        """.utf8))
+        let signedOut = try WireCockpitUsageBinding(source: binding.source, state: .unbound,
+                                                     reason: .signedOutAtRead, sessions: 2, tokens: binding.tokens, pricedTokens: 0)
+        let verified = try WireCockpitUsageBinding(source: binding.source, subscriptionRef: "1234567890abcdef",
+                                                    state: .bound, sessions: 10, tokens: binding.tokens, pricedTokens: 0)
+        let unknown = try WireCockpitUsageBinding(source: "unknown", state: .unbound, sessions: 4,
+                                                   tokens: binding.tokens, pricedTokens: 0)
+        let counts = TEDiagnosticsSection.sessionCounts([binding, signedOut, verified, unknown, binding])
+        XCTAssertEqual(counts, ["Codex": ["before_cutoff": 6, "signed_out_at_read": 2]])
+    }
+
     private func rows() throws -> [String: RowsRow] {
         let captures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures", isDirectory: true).standardizedFileURL
@@ -55,5 +85,9 @@ final class ProviderDiagnosticSummaryTests: XCTestCase {
         XCTAssertEqual(ProviderDiagnosticSummary.lines(facts, english: false), ["Codex：需要读取权限 · 查看…"])
         XCTAssertEqual(ProviderDiagnosticSummary.lines([facts[2]], english: true), ["Codex: Reading stale · Details…"])
         XCTAssertEqual(ProviderDiagnosticSummary.lines([facts[3]], english: false), ["Codex：读取失败 · 查看…"])
+        // #3313: the answer to a press is newer than the failure; a missing permission stays the thing to do.
+        XCTAssertEqual(ProviderDiagnosticSummary.lines([facts[3]], answers: ["a": "Retries at 14:06"], english: true), ["Codex: Retries at 14:06"])
+        XCTAssertEqual(ProviderDiagnosticSummary.lines([facts[3]], answers: ["a": "14:06 自动重试"], english: false), ["Codex：14:06 自动重试"])
+        XCTAssertEqual(ProviderDiagnosticSummary.lines([facts[4]], answers: ["a": "Retries at 14:06"], english: true), ["Codex: Permission needed · Details…"])
     }
 }

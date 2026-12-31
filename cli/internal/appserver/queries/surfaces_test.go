@@ -29,7 +29,11 @@ func TestSurfacesAnswerBeforeAnyConsent(t *testing.T) {
 	view := appserver.View{Stamp: stamp, Projection: rows.Build(rows.Input{Now: now,
 		Catalogue: []rows.CatalogueEntry{{ToolID: "codex", Detected: true, ReaderExists: true}},
 		Consents:  []rows.ConsentRecord{{ToolID: "codex", State: rows.ConsentUnset}}})}
-	handler, err := SurfacesHandler(SurfacesConfig{State: surfacesBackend{view: view}, Now: func() time.Time { return now }})
+	looks := 0
+	handler, err := SurfacesHandler(SurfacesConfig{
+		State: surfacesBackend{view: view}, Now: func() time.Time { return now },
+		GlanceOpened: func() { looks++ },
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,8 +49,15 @@ func TestSurfacesAnswerBeforeAnyConsent(t *testing.T) {
 	}
 	stale := stamp
 	stale.Generation++
-	if _, err := handler.Handle(t.Context(), json.RawMessage(surfacesPreferences), stale); !isProtocol(err, wire.CodeConsentChanged) {
+	opening := json.RawMessage(strings.Replace(surfacesPreferences, `"order":[]`, `"order":[],"glanceOpened":true`, 1))
+	if _, err := handler.Handle(t.Context(), opening, stale); !isProtocol(err, wire.CodeConsentChanged) {
 		t.Fatalf("a view of another consent was drawn: %v", err)
+	}
+	if looks != 0 {
+		t.Fatalf("widget or stale request recorded %d looks", looks)
+	}
+	if _, err := handler.Handle(t.Context(), opening, stamp); err != nil || looks != 1 {
+		t.Fatalf("Glance recorded %d looks, error %v", looks, err)
 	}
 }
 
@@ -55,6 +66,7 @@ func TestSurfacesRefuseUnknownPreferences(t *testing.T) {
 		{`"glanceSlots":8`, `"glanceSlots":9`}, {`"glanceSlots":8`, `"glanceSlots":3`}, {`"basis":"remaining"`, `"basis":"left"`},
 		{`"Asia/Shanghai"`, `"Nowhere/Town"`}, {`"Asia/Shanghai"`, `""`}, {`"order":[]`, `"order":null`}, {`"order":[]`, `"order":[],"seen":null`},
 		{`"order":[]`, `"order":[],"path":"x"`}, {`"order":[]`, `"order":[],"at":null`}, {`"order":[]`, `"order":[],"at":"later"`},
+		{`"order":[]`, `"order":[],"glanceOpened":null`}, {`"order":[]`, `"order":[],"glanceOpened":"yes"`},
 		{surfacesPreferences, ``}, {surfacesPreferences, `{}`},
 	} {
 		raw := strings.Replace(surfacesPreferences, change[0], change[1], 1)

@@ -29,6 +29,8 @@ import AppKit
     var buttons: [ConnectionButton] { [test, save, useFound, remove] }
     /// Called when whether a key is saved changes (after load, save or remove), so the host row can say so.
     var onPresenceChange: (() -> Void)?
+    /// Called when Remove took the key away, before the host hears that none is saved.
+    var onRemoved: (() -> Void)?
     private var lastHasKey = false
 
     /// Inline in a tool row: the heading names the action ("Add a key") or says that a key is saved, not the
@@ -80,14 +82,29 @@ import AppKit
         addArrangedSubview(actions)
         addArrangedSubview(help)
         addArrangedSubview(result)
+        // The stack aligns the label's alignment rect. Leave room for the frame
+        // beyond its trailing edge, as the hosted row does for its own text fields.
+        result.widthAnchor.constraint(equalTo: widthAnchor, constant: -result.alignmentRectInsets.right).isActive = true
+        result.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        result.setContentCompressionResistancePriority(.required, for: .vertical)
         entry.onChange = { [weak self] in
             guard let self else { return }
             self.refresh()
             if self.entry.status.hasKey != self.lastHasKey { self.lastHasKey = self.entry.status.hasKey; self.onPresenceChange?() }
         }
+        entry.onRemoved = { [weak self] in self?.onRemoved?() }
         refresh()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
+
+    override func layout() {
+        super.layout()
+        let width = result.bounds.width
+        if width > 0, abs(result.preferredMaxLayoutWidth - width) > 0.5 {
+            result.preferredMaxLayoutWidth = width
+            result.invalidateIntrinsicContentSize()
+        }
+    }
 
     private var fieldWell: SettingsFieldWell?
     private lazy var fieldWidth: NSLayoutConstraint? = self.field.constraints.first(where: { $0.firstAttribute == .width })
@@ -151,6 +168,8 @@ import AppKit
         let saved = entry.status.present
         title.stringValue = !inline ? entry.provider.title.value(language)
             : saved ? SettingsWords.text("A key is saved", "已保存密钥", language)
+            // #3404: without a key an API account has no reading, so its key is not optional.
+            : entry.provider.isAPIAccount ? SettingsWords.text("Add a key", "添加密钥", language)
             : SettingsWords.text("Add a key (optional)", "添加密钥（可选）", language)
         field.placeholderString = saved ? SettingsWords.text("Paste a new key to replace it", "粘贴新密钥可替换", language)
             : SettingsWords.text("Paste your API key", "粘贴你的密钥", language)
@@ -161,7 +180,7 @@ import AppKit
         }
         test.title = language == .english ? "Test" : "测试"
         let isRefused = entry.status.present && entry.status.refused
-        refused.stringValue = isRefused ? ReaderCauseTable.savedKeyRefused.value(language) : ""
+        refused.stringValue = isRefused ? ReaderKeyStatus.refusedLine.value(language) : ""
         refused.isHidden = !isRefused
         save.title = isRefused ? SettingsWords.text("Replace", "更换", language) : language == .english ? "Save" : "保存"
         useFound.title = language == .english ? "Use this key" : "使用这个密钥"
@@ -175,6 +194,8 @@ import AppKit
         help.stringValue = entry.provider.help.value(language)
         result.stringValue = entry.isBusy ? (language == .english ? "Checking…" : "检查中…") : (entry.message?.value(language) ?? "")
         result.isHidden = result.stringValue.isEmpty
+        // Save can replace the one-line progress label with a wrapped result at the same width.
+        result.invalidateIntrinsicContentSize()
         otherKey.stringValue = entry.status.present && entry.status.otherKeyFound && !isRefused ? ReaderKeyStatus.otherKeyLine.value(language) : ""
         otherKey.isHidden = otherKey.stringValue.isEmpty
         if look != nil {
@@ -197,6 +218,8 @@ import AppKit
     var look: (any SettingsHostedLook)? { didSet { for view in entries + Array(inlineEntries.values) { view.look = look } } }
     /// The host re-renders its rows when an inline entry's saved-key presence changes.
     var onPresenceChange: (() -> Void)?
+    /// A row's entry removed its key (#3404: the host keeps the result where it can be seen).
+    var onKeyRemoved: ((ReaderKeyProvider) -> Void)?
 
     init(backend: ReaderKeyBackend, language: SettingsLanguage) {
         self.language = language; self.backend = backend
@@ -223,9 +246,19 @@ import AppKit
         let view = ReaderKeyEntryView(entry: .init(provider: provider, backend: backend), language: language, inline: true)
         view.look = look
         view.onPresenceChange = { [weak self] in self?.onPresenceChange?() }
+        view.onRemoved = { [weak self] in self?.onKeyRemoved?(provider) }
         inlineEntries[provider] = view
         let model = view.entry; Task { @MainActor in await model.load() }
         return view
+    }
+    func removalNote(for provider: ReaderKeyProvider) -> NSView? {
+        guard let message = inlineEntries[provider]?.entry.message, message == ReaderKeyOutcome.removed.message else { return nil }
+        // The live result stays in the key area, even while its stack detaches hidden views.
+        let label = SettingsHostedLabel(wrappingLabelWithString: message.value(language))
+        label.setAccessibilityIdentifier("readerkey." + provider.rawValue + ".result")
+        label.font = .systemFont(ofSize: 12)
+        look?.dress(label, .note)
+        return label
     }
     /// macrev2/macrevd-795-1: after each accepted reading the inline entries ask the engine again, so the
     /// "another key" line follows a detected key that appeared, changed or went away.

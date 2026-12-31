@@ -246,6 +246,35 @@
       ]
     },
     {
+      "file": "RowsDisplayEventCandidate.json",
+      "type": "RowsDisplayEventCandidate",
+      "optional": [
+        {
+          "field": "windowId",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "dateOnly",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "kind",
+        "status",
+        "priority",
+        "at",
+        "expiresAt"
+      ]
+    },
+    {
       "file": "RowsExpiryState.json",
       "type": "RowsExpiryState",
       "optional": [
@@ -266,7 +295,40 @@
     {
       "file": "RowsFailure.json",
       "type": "RowsFailure",
-      "optional": [],
+      "optional": [
+        {
+          "field": "class",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "text",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "action",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "nextStep",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "code",
         "at"
@@ -409,6 +471,16 @@
       ]
     },
     {
+      "file": "RowsQuotaBalance.json",
+      "type": "RowsQuotaBalance",
+      "optional": [],
+      "required": [
+        "label",
+        "amount",
+        "read"
+      ]
+    },
+    {
       "file": "RowsQuotaCell.json",
       "type": "RowsQuotaCell",
       "optional": [
@@ -474,6 +546,22 @@
           "wrongType": true,
           "strict": false,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "balance",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "events",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -519,6 +607,14 @@
       "type": "RowsReason",
       "optional": [
         {
+          "field": "class",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "lastCause",
           "omission": true,
           "null": false,
@@ -530,6 +626,24 @@
       "required": [
         "code",
         "text"
+      ]
+    },
+    {
+      "file": "RowsResetArrival.json",
+      "type": "RowsResetArrival",
+      "optional": [
+        {
+          "field": "arrivedAt",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "subscriptionRef",
+        "state"
       ]
     },
     {
@@ -597,6 +711,14 @@
       "file": "RowsResetEvent.json",
       "type": "RowsResetEvent",
       "optional": [
+        {
+          "field": "arrivals",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
         {
           "field": "kind",
           "omission": true,
@@ -843,6 +965,14 @@
         },
         {
           "field": "durationSeconds",
+          "omission": true,
+          "null": true,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "mcpRemaining",
           "omission": true,
           "null": true,
           "wrongType": true,
@@ -1177,6 +1307,14 @@
       "file": "WireCockpitData.json",
       "type": "WireCockpitData",
       "optional": [
+        {
+          "field": "summaryMessage",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
         {
           "field": "calculatedOn",
           "omission": true,
@@ -2403,7 +2541,24 @@
     {
       "file": "WireCockpitUsage.json",
       "type": "WireCockpitUsage",
-      "optional": [],
+      "optional": [
+        {
+          "field": "accountingVersion",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "pricingPublicationId",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "measure",
         "today",
@@ -2415,6 +2570,14 @@
       "file": "WireCockpitUsageBinding.json",
       "type": "WireCockpitUsageBinding",
       "optional": [
+        {
+          "field": "slots",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
         {
           "field": "subscriptionRef",
           "omission": true,
@@ -2534,6 +2697,14 @@
       "optional": [
         {
           "field": "models",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "otherModels",
           "omission": true,
           "null": false,
           "wrongType": false,
@@ -2733,6 +2904,22 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "otherSubscriptionProjects",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "otherUnboundModels",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -2776,6 +2963,14 @@
       "file": "WireConsentGrantParams.json",
       "type": "WireConsentGrantParams",
       "optional": [
+        {
+          "field": "stopHistory",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
         {
           "field": "forget",
           "omission": true,
@@ -2868,6 +3063,14 @@
         },
         {
           "field": "disabledReason",
+          "omission": true,
+          "null": true,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "historyKept",
           "omission": true,
           "null": true,
           "wrongType": true,
@@ -3018,6 +3221,38 @@
       ]
     },
     {
+      "file": "WireDisplayMessage.json",
+      "type": "WireDisplayMessage",
+      "optional": [],
+      "required": [
+        "key",
+        "args"
+      ]
+    },
+    {
+      "file": "WireDisplayMessageArgs.json",
+      "type": "WireDisplayMessageArgs",
+      "optional": [
+        {
+          "field": "tools",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "action",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": []
+    },
+    {
       "file": "WireEmpty.json",
       "type": "WireEmpty",
       "optional": [],
@@ -3129,7 +3364,16 @@
     {
       "file": "WireHistoryImportSource.json",
       "type": "WireHistoryImportSource",
-      "optional": [],
+      "optional": [
+        {
+          "field": "reason",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "source",
         "status",
@@ -3724,6 +3968,14 @@
       "type": "WireSurface",
       "optional": [
         {
+          "field": "unread",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "rangeDays",
           "omission": true,
           "null": false,
@@ -3859,6 +4111,40 @@
       ]
     },
     {
+      "file": "WireSurfaceCard.json",
+      "type": "WireSurfaceCard",
+      "optional": [
+        {
+          "field": "reserve",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "peakUntil",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "name",
+        "plan",
+        "windows",
+        "lastOk",
+        "cause",
+        "nextStep",
+        "today",
+        "sevenDays",
+        "balance",
+        "resetEvent"
+      ]
+    },
+    {
       "file": "WireSurfaceCell.json",
       "type": "WireSurfaceCell",
       "optional": [
@@ -3904,6 +4190,15 @@
       ],
       "required": [
         "label"
+      ]
+    },
+    {
+      "file": "WireSurfaceGlanceExpiry.json",
+      "type": "WireSurfaceGlanceExpiry",
+      "optional": [],
+      "required": [
+        "at",
+        "glance"
       ]
     },
     {
@@ -3965,7 +4260,39 @@
       "type": "WireSurfaceRow",
       "optional": [
         {
+          "field": "card",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "speech",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "refill",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "vendorKey",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "planIsAge",
           "omission": true,
           "null": false,
           "wrongType": false,
@@ -4084,6 +4411,14 @@
       "type": "WireSurfaceSingle",
       "optional": [
         {
+          "field": "spokenRead",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "reserve",
           "omission": true,
           "null": false,
@@ -4096,6 +4431,22 @@
         "memberId",
         "plan",
         "windows"
+      ]
+    },
+    {
+      "file": "WireSurfaceSpeech.json",
+      "type": "WireSurfaceSpeech",
+      "optional": [],
+      "required": [
+        "name",
+        "tag",
+        "window",
+        "value",
+        "state",
+        "timing",
+        "running",
+        "lastRead",
+        "nextStep"
       ]
     },
     {
@@ -4176,6 +4527,14 @@
           "nullPolicy": "forbidden"
         },
         {
+          "field": "glanceExpiries",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "at",
           "omission": true,
           "null": false,
@@ -4195,6 +4554,14 @@
       "optional": [
         {
           "field": "seen",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "glanceOpened",
           "omission": true,
           "null": false,
           "wrongType": false,

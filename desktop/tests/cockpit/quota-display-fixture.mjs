@@ -2,6 +2,8 @@
 // Test only. The page draws Go's display object (cli/internal/rows/quota_display.go) and decides nothing, but most web
 // scenarios are a Go capture with hand-changed clocks and values. This adds the object such a reading would have.
 // unit/q2-quota-display.test.mjs holds it to Go's own table (cli/internal/rows/testdata/quota-display.json).
+import {readFileSync} from 'node:fs';
+const {causes}=JSON.parse(readFileSync(new URL('../shared/cause-words.json',import.meta.url),'utf8'));
 const MINUTE=60_000,HOUR=60*MINUTE,STALE=10*MINUTE;
 const ms=value=>value?Date.parse(value):NaN;
 const before=(at,value)=>!(ms(value)<=at); // an absent clock never passes
@@ -9,6 +11,15 @@ const before=(at,value)=>!(ms(value)<=at); // an absent clock never passes
 /** The codes Go gives the class user_must_act (cli/internal/rows/mapping.go); q2-quota-display.test.mjs compares them. */
 export const USER_MUST_ACT=new Set(['login_expired','http_401','saved_key_refused','http_403','file_unreadable','file_linked','keychain_unset','keychain_denied',
  'keychain_canceled','keychain_not_found','keychain_unavailable','keychain_confirmation_needed']);
+
+/** What the engine says about a cause (tests/shared/cause-words.json, written by cli/internal/surfaces/cause_words_test.go). */
+export function causeWords(tool,code){
+ const said=causes.filter(c=>c.code===code);
+ const {class:kind,text,nextStep,action}=said.find(c=>c.tools.includes(tool))??said[0]??{};
+ return text?{class:kind,text,nextStep,action}:{};
+}
+/** A failed account as the engine sends it after a test has set its code by hand. */
+export const failed=(tool,code,at)=>({code,at,...causeWords(tool,code)});
 
 // The headline (quota_headline.go).
 const PLAN_KEYS={session:['main','five_hour'],weekly:['main','weekly'],monthly:['main','monthly']};
@@ -33,9 +44,26 @@ function headline(windows,current,at){
  if(w.state==='stale'||w.state==='failed')text={en:`${en} was ${left}%`,zh:`${zh}上次剩 ${left}%`};
  else if(w.state==='used_up'||w.full&&w.left<=0)text={en:`${en} used up`,zh:`${zh}已用完`};
  else if(w.state==='runs_out'){const gap=earlyGap(reset-ms(w.forecast.runsOutAt));text={en:`! ${en} out ~${gap.en} early`,zh:`! ${zh}预计早用完约 ${gap.zh}`};}
- else if(current&&safe)text={en:`${en} lasts to its reset`,zh:`${zh}够用到恢复`};
+ else if(current&&safe)text={en:`${en} lasts to its reset`,zh:`${zh}够用到下次重置`};
  else text={en:`${en} ${left}% left`,zh:`${zh}剩 ${left}%`};
  return {windowId:w.wire.id,state:w.state,text};
+}
+
+// The wallet's words (quota_balance.go). The specs run the engine's clock in UTC.
+const readAt=account=>account.kind==='api'&&account.credits?.unit==='money'&&Number.isFinite(account.credits.balance)?
+ ms(account.credits.observedAt??account.observedAt):NaN;
+const day=at=>new Date(at).toISOString().slice(0,10);
+function wallet(account,at){
+ const c=account.credits;
+ if(account.kind!=='api'||c?.unit!=='money'||!Number.isFinite(c.balance)||!before(at,c.displayUntil))return;
+ const sign=({USD:'$',CNY:'¥'})[c.currency]??(c.currency?c.currency+' ':''),amount=sign+c.balance.toFixed(2),read=readAt(account);
+ let en='read time unknown',zh='读取时间未知';
+ if(Number.isFinite(read)){
+  const date=new Date(read),clock=date.toISOString().slice(11,16);
+  const when=day(read)===day(at)?clock:`${date.getUTCMonth()+1}/${date.getUTCDate()} ${clock}`;
+  en='last read '+when;zh='上次成功 '+when;
+ }
+ return {label:{en:'Wallet balance',zh:'钱包余额'},amount:{en:amount,zh:amount},read:{en,zh}};
 }
 
 function decide(row,account,forecasts,at){
@@ -85,7 +113,8 @@ function decide(row,account,forecasts,at){
  const tightest=chosen.filter(w=>w&&usable(w)).sort(tighter)[0];
  const horizon=Math.min(Infinity,...hard.filter(w=>w.state==='runs_out').map(w=>w.horizon)),strength=Math.min(100,...hard.map(w=>w.left));
  const late=horizon===Infinity?0:Math.max(0,9_999_999_999_999-horizon),said=headline(windows,current,at);
- return {...(said?{headline:said}:{}),state,available:readingUsable&&room,payAsYouGo,readingUsable,
+ const words=consent?undefined:wallet(account,at);
+ return {...(said?{headline:said}:{}),...(words?{balance:words}:{}),state,available:readingUsable&&room,payAsYouGo,readingUsable,
   order:`${Number(payAsYouGo)}${Number(api)}${String(late).padStart(13,'0')}${(100-strength).toFixed(2).padStart(6,'0')}`,
   ...(limiting?{limitingWindowId:limiting.wire.id}:{}),...(tightest?{tightestWindowId:tightest.wire.id}:{}),
   cells:chosen.map(w=>w&&state!=='none'?{windowId:w.wire.id,...(w.plan?{}:{scoped:true})}:{}),
@@ -94,7 +123,8 @@ function decide(row,account,forecasts,at){
 
 /** Without `now` the timeline starts before every clock in the reading, so a scenario may set the page clock anywhere. */
 export function quotaTimeline(row,account,forecasts=[],now){
- const instants=[ms(account.observedAt),ms(account.observedAt)+STALE,ms(account.observedAt)+HOUR+1,ms(account.freshUntil),ms(account.credits?.displayUntil),
+ const read=readAt(account),midnight=Number.isFinite(read)?[Date.parse(day(read)+'T00:00:00Z')+24*HOUR]:[]; // the read time takes its day from here on
+ const instants=[...midnight,ms(account.observedAt),ms(account.observedAt)+STALE,ms(account.observedAt)+HOUR+1,ms(account.freshUntil),ms(account.credits?.displayUntil),
   ...(account.windows??[]).flatMap(w=>[ms(w.observedAt)+STALE,ms(w.validUntil),ms(w.displayUntil),ms(w.resetsAt)]),...forecasts.map(f=>ms(f.runsOutAt))]
   .filter(at=>at>(now??-Infinity)).sort((a,b)=>a-b);
  const timeline=[decide(row,account,forecasts,now??(instants[0]??0)-1)];
@@ -111,6 +141,10 @@ export function withQuotaDisplay(value){
   delete row.quotaDisplay;
   if(!row.accounts.length)row.quotaDisplay=quotaTimeline(row,empty);
   for(const account of row.accounts){
+   if(account.lastFailure){
+    const {code,at,action}=account.lastFailure;
+    account.lastFailure={...failed(row.id,code,at),action};
+   }
    const forecasts=(data.details?.forecasts??[]).filter(f=>f.source===row.id&&f.subscriptionRef===account.subscriptionRef);
    // Go's full window fact and its "full" pace are one fact (rows/values.go).
    for(const w of account.windows)if(forecasts.some(f=>f.windowId===w.id&&f.pace==='full'))w.full=true;

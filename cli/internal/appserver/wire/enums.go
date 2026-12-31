@@ -131,6 +131,8 @@ const (
 	RefreshPolicyPending RefreshDisabledReason = "policy_pending"
 	// RefreshWithheld: every account of the scope is on the app's do-not-read list.
 	RefreshWithheld RefreshDisabledReason = "withheld"
+	// RefreshBudgetUnknown: the reader's own limits cannot be read, so nothing was read or queued.
+	RefreshBudgetUnknown RefreshDisabledReason = "budget_unknown"
 )
 
 type PluginTool string
@@ -160,6 +162,7 @@ const (
 	DecisionCursor       RefreshDecisionScope = "cursor.account_usage.saved_login"
 	DecisionCopilot      RefreshDecisionScope = "copilot.runtime_usage"
 	DecisionKimi         RefreshDecisionScope = "kimi.account_usage.saved_login"
+	DecisionKimiKey      RefreshDecisionScope = "kimi.account_usage.api_key"
 	DecisionGrok         RefreshDecisionScope = "grok.account_usage.saved_login"
 	DecisionKiro         RefreshDecisionScope = "kiro.runtime_usage"
 	DecisionAntigravity  RefreshDecisionScope = "antigravity.runtime_usage"
@@ -299,10 +302,11 @@ const (
 type HistoryImportSourceStatus string
 
 const (
-	ImportSourceImported  HistoryImportSourceStatus = "imported"
-	ImportSourceNoConsent HistoryImportSourceStatus = "skipped_no_consent"
-	ImportSourceNothing   HistoryImportSourceStatus = "nothing_found"
-	ImportSourceOff       HistoryImportSourceStatus = "off"
+	ImportSourceImported   HistoryImportSourceStatus = "imported"
+	ImportSourceNoConsent  HistoryImportSourceStatus = "skipped_no_consent"
+	ImportSourceNothing    HistoryImportSourceStatus = "nothing_found"
+	ImportSourceIncomplete HistoryImportSourceStatus = "incomplete"
+	ImportSourceOff        HistoryImportSourceStatus = "off"
 )
 
 // CockpitProjectKind is where a session's work lives (owner decision D470): a git repository (worktrees merged into
@@ -397,11 +401,12 @@ const (
 type SurfaceRowKind string
 
 const (
-	SurfaceRowSubscription SurfaceRowKind = "subscription"
-	SurfaceRowReading      SurfaceRowKind = "reading" // three grey squares in the number's place
-	SurfaceRowRest         SurfaceRowKind = "rest"    // the others: opens the Deck
-	SurfaceRowFront        SurfaceRowKind = "front"   // no longer sent: there is no second view (D925)
-	SurfaceRowAdd          SurfaceRowKind = "add"
+	SurfaceRowSubscription  SurfaceRowKind = "subscription"
+	SurfaceRowReading       SurfaceRowKind = "reading" // three grey squares in the number's place
+	SurfaceRowRest          SurfaceRowKind = "rest"    // the others: opens the Deck
+	SurfaceRowFront         SurfaceRowKind = "front"   // no longer sent: there is no second view (D925)
+	SurfaceRowAdd           SurfaceRowKind = "add"
+	SurfaceRowSubscriptions SurfaceRowKind = "subscriptions" // Glance opens Settings › Subscriptions directly
 )
 
 type SurfaceMark string

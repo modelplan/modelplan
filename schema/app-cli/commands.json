@@ -77,6 +77,22 @@
       "callsite": "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanCommunityApp/CommunityApp.swift"
     },
     {
+      "schema": "app-reset-preview",
+      "arguments": [
+        "app-reset-files",
+        "--preview"
+      ],
+      "callsite": "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanCommunityApp/CommunityApp.swift"
+    },
+    {
+      "schema": "app-reset-confirm",
+      "arguments": [
+        "app-reset-files",
+        "--confirm"
+      ],
+      "callsite": "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanCommunityApp/CommunityApp.swift"
+    },
+    {
       "schema": "connections",
       "arguments": [
         "connections",
