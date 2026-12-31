@@ -22,7 +22,8 @@ the CI build; ad-hoc signing is not Developer ID signing or notarization.
 `check_cli_pin_consistency.py` guards the App/CLI pair. With `--force` it
 requires the native pin (`desktop/native/consent-cli-pin.json`, or `--pin`) to be
 a valid release at least `EngineRowsEntry.minimumAppServerVersion`, its
-`v<version>` tag to exist, and the commit's `cli/` tree to equal that tag. With
+`v<version>` tag to exist, and the commit's `cli/` files to match that tag
+except for `*_test.go` files and `testdata/` directories at any depth. With
 `--app` it inspects a packaged App: `Contents/Helpers/modelplan` must match its
 recorded hash in `Contents/Resources/modelplan.sha256` and Info.plist, any
 declared `ModelPlanHelperVersion`/source hashes must equal the pin, and the

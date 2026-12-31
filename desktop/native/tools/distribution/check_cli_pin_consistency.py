@@ -76,7 +76,9 @@ def assert_pin_matches(repo, pin=None):
         raise ValueError('pinned CLI release tag is unavailable')
     pin_commit = resolved.stdout.strip()
     tree = git(repo, 'rev-parse', '--verify', 'HEAD:cli')
-    diff = git(repo, 'diff', '--name-only', '-z', '--no-renames', pin_commit, 'HEAD', '--', 'cli/')
+    # Keep the full tree identity for reviewed exceptions, but compare shipped paths only.
+    diff = git(repo, 'diff', '--name-only', '-z', '--no-renames', pin_commit, 'HEAD', '--', 'cli/',
+               ':(exclude,glob)cli/**/*_test.go', ':(exclude,glob)cli/**/testdata/**')
     if tree.returncode or diff.returncode:
         raise ValueError('cannot compare candidate CLI with pinned tag')
     paths = sorted(diff.stdout.split('\0')[:-1])
