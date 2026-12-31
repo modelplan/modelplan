@@ -224,10 +224,21 @@ extension CommunityCockpitEntryTests {
         rig.clock.advance(by: 4_000)
         let opened = try await rig.waitForQuestion(open: true)
         XCTAssertTrue(opened, "fixture: the notice is open")
-        try await Task.sleep(for: .milliseconds(200)) // AppKit sets its own level as the session starts
         let question = try XCTUnwrap(NSApplication.shared.modalWindow)
+        defer {
+            if NSApplication.shared.modalWindow === question { rig.answer(.abort) }
+        }
+        try await g1Wait("the modal question is above the spotlight", seconds: 0.2) {
+            question.isVisible && question.level == AppDialog.level
+        }
+        // Reproduce a late AppKit level reset after the initial modal placement has already run.
+        question.level = .modalPanel
+        try await g1Wait("the same question regains its level", seconds: 0.2) {
+            NSApplication.shared.modalWindow === question && question.level == AppDialog.level
+        }
         XCTAssertGreaterThan(question.level.rawValue, CockpitWindowController.widgetLevel.rawValue, "the Quota Bar")
         var later: [NSPanel] = []
+        defer { later.forEach { $0.close() } }
         for level in [CockpitWindowController.widgetLevel, CockpitWindowController.aboveCockpitLevel, .statusBar, QuotaWidgetSpotlightStyle.level] {
             let panel = NSPanel(contentRect: question.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             panel.isReleasedWhenClosed = false; panel.level = level
@@ -240,7 +251,6 @@ extension CommunityCockpitEntryTests {
             let index = try XCTUnwrap(order.firstIndex(of: panel.windowNumber), "level \(panel.level.rawValue) is on screen")
             XCTAssertGreaterThan(index, place, "a window at level \(panel.level.rawValue) stays behind the question")
         }
-        later.forEach { $0.close() }
         rig.answer(.alertFirstButtonReturn)
         _ = try await rig.waitForQuestion(open: false)
         try await rig.finish()

@@ -25,7 +25,8 @@ import AppKit
 
     public static func show(_ panel: NSSavePanel, for window: NSWindow?, reply: @escaping Reply) {
         guard let parent = sheetParent(window) else {
-            bringForward(panel)
+            let placement = bringForward(panel)
+            defer { CFRunLoopObserverInvalidate(placement) }
             reply(panel.runModal())
             return
         }
@@ -54,7 +55,8 @@ import AppKit
     /// Inside a main-actor job it stops the app's other work, so the app never opens one by itself this way.
     @discardableResult public static func run(_ alert: NSAlert) -> NSApplication.ModalResponse {
         alert.layout()
-        bringForward(alert.window)
+        let placement = bringForward(alert.window)
+        defer { CFRunLoopObserverInvalidate(placement) }
         return alert.runModal()
     }
 
@@ -81,16 +83,23 @@ import AppKit
     /// the widget's spotlight, one above that. A modal question takes all input, so one that is covered locks the app.
     public static let level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
 
-    private static func bringForward(_ window: NSWindow) {
+    private static func bringForward(_ window: NSWindow) -> CFRunLoopObserver {
         NSApplication.shared.activate()
         place(window)
-        // AppKit centres a modal window as its session starts, on a display of its own choosing, and sets its level; place
-        // it again inside it.
-        RunLoop.main.perform(inModes: [.modalPanel]) {
+        // AppKit centres the window and can reset its level after the first modal turn.
+        // Place it once inside the session, then only when the active question loses its level.
+        let mode = CFRunLoopMode(rawValue: RunLoop.Mode.modalPanel.rawValue as CFString)
+        let activities: CFRunLoopActivity = [.beforeSources, .beforeWaiting]
+        var placed = false
+        let observer = CFRunLoopObserverCreateWithHandler(nil, activities.rawValue, true, 0) { _, _ in
             MainActor.assumeIsolated {
-                if NSApplication.shared.modalWindow === window { place(window) }
+                guard NSApplication.shared.modalWindow === window, !placed || window.level != level else { return }
+                place(window)
+                placed = true
             }
         }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, mode)
+        return observer!
     }
 
     private static func place(_ window: NSWindow) {

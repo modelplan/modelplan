@@ -270,20 +270,20 @@ extension CommunityCockpitEntryTests {
         }
         defer { CommunityCockpitApplicationFactory.verificationPage = saved }
         let settings = try await completedOnboarding(try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("support"), preferredLanguages: ["en"]))
-        if viaQuotaBarHelp || takesKeys {
-            _ = try await settings.update {
-                if viaQuotaBarHelp {
-                    $0.showDock = true
-                    $0.autoHide = false
-                }
-                // The first-run tour owns the keyboard while it shows.
-                $0.te.tourSeen = true
-                $0.te.selfTest = false
+        _ = try await settings.update {
+            if viaQuotaBarHelp {
+                $0.showDock = true
+                $0.autoHide = false
             }
+            // The first-run tour also owns the drag area and the status menu's Settings action.
+            $0.te.tourSeen = true
+            $0.te.selfTest = false
         }
         let entry = EngineRowsEntry.make(configuration: .init(executableURL: helper, applicationVersion: "synthetic-shell-menus",
             allowedEnvironment: environment, offline: true, readOnly: true), settingsStore: settings,
             createsNativePanels: false, bundleURL: app, cockpitEntryEnabled: true, edition: edition)
+        let previous = NSApp.activationPolicy()
+        defer { NSApp.setActivationPolicy(previous) }
         await entry.prepare()
         await entry.composition.start()
         entry.composition.dock.setPresentationAllowed(true)
@@ -303,10 +303,21 @@ extension CommunityCockpitEntryTests {
             return page
         }
         for _ in 0..<3000 where shown() == nil { try await Task.sleep(for: .milliseconds(10)) }
-        let page = try XCTUnwrap(shown(), "the click shows the real cockpit page")
-        if !viaQuotaBarHelp { try await Task.sleep(for: .milliseconds(500)) }
-        do { try await body(entry, page, settings) }
-        catch { await entry.composition.stop(); throw error }
+        do {
+            let page = try XCTUnwrap(shown(), "the click shows the real cockpit page")
+            if !viaQuotaBarHelp {
+                try await waitUntil("the Deck has arrived with a frame and free input") {
+                    let frameReady = page.deck == nil || (page.deck as? NativeDeckMount)?.lastFrame != nil
+                    return page.shown && !page.awaitingShown && !page.arriving && frameReady && !page.deckInputOwned
+                }
+            }
+            try await body(entry, page, settings)
+        } catch {
+            entry.settingsHost.suspend()
+            await entry.composition.stop()
+            throw error
+        }
+        entry.settingsHost.suspend()
         await entry.composition.stop()
     }
 
@@ -441,14 +452,15 @@ extension CommunityCockpitEntryTests {
     @MainActor func testShell30SettingsOpenActivationPolicyRoundTrip() async throws {
         try await withComposedCockpit { entry, page, _ in
             let window = try XCTUnwrap(page.window)
-            let previous = NSApp.activationPolicy()
-            defer { NSApp.setActivationPolicy(previous) }
             NSApp.setActivationPolicy(.accessory)
             let before = Set(NSApp.windows.map(\.windowNumber))
             let status = try XCTUnwrap(entry.liveStatusMenu)
             let settingsIndex = try XCTUnwrap(status.items.firstIndex { $0.title == "Settings…" })
             status.performActionForItem(at: settingsIndex)
-            try await waitUntil("Settings is open") { !self.newVisibleWindows(since: before, except: window).isEmpty }
+            try await waitUntil("Settings is open") {
+                guard let settings = entry.settingsHost.window else { return false }
+                return self.newVisibleWindows(since: before, except: window).contains { $0 === settings }
+            }
             XCTAssertEqual(NSApp.activationPolicy(), .regular, "while Settings is open the app has a Dock icon and the standard menu")
             // The standard main menu is installed at launch (applicationDidFinishLaunching), which the test host never runs.
             let main = try XCTUnwrap(entry.applicationMenu.items.first?.submenu)
