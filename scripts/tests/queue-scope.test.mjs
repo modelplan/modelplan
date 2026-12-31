@@ -177,7 +177,7 @@ test("#2312 a producer-policy change runs every Linux family, also when an earli
   for (const file of ["scripts/ci-ok/final.mjs", ".github/workflows/ci.yml", ".github/workflows/mac-tail.yml"]) {
     const s = scratch(t);
     const earlier = s.commit(file);
-    assert.deepEqual(trueOf(s.run().outputs), want, file);
+    assert.deepEqual(trueOf(s.run().outputs), file === CI ? [...want, "ci-quota_lock"].sort() : want, file);
     s.commit("docs/later.txt");
     assert.deepEqual(trueOf(s.run({ BASE: earlier }).outputs), want, `${file} earlier in the window`);
   }
@@ -401,7 +401,7 @@ test("#2973 lock changes select hosted recovery on ready PRs and the group commi
   const s = scratch(t);
   const { recovery, "shared-queue-scope": shared } = docOf(CI).jobs;
   assert.equal(recovery["runs-on"], "macos-15");
-  assert.equal(shared.outputs["quota-lock-run"], "${{ steps.scope.outputs.quota-lock-run }}");
+  assert.equal(shared.outputs["ci-quota_lock"], "${{ steps.scope.outputs.ci-quota_lock }}");
   for (const file of ["cli/go.mod", "cli/go.sum", CI, "scripts/ci-ok/queue-scope.mjs",
     ...["quota", "consent", "history", "speed", "appserver"].map((pkg) => `cli/internal/${pkg}/lock.go`)]) {
     assert.ok(quotaLockChanged(`docs/readme.md\0${file}\0`), file);
@@ -411,8 +411,13 @@ test("#2973 lock changes select hosted recovery on ready PRs and the group commi
     s.commit(file);
     const group = s.run({ BASE: base });
     assert.equal(group.status, 0, group.log);
-    assert.equal(group.outputs["quota-lock-run"], String(expected));
-    assert.equal(replay(group.outputs).find((job) => job.name === "recovery").conclusion, expected ? "success" : "skipped");
+    assert.equal(group.outputs["ci-quota_lock"], String(expected));
+    const run = groupRun(replay(group.outputs));
+    const job = run.jobs.find((job) => job.name === "recovery");
+    assert.equal(job.conclusion, expected ? "success" : "skipped");
+    assert.equal(full(run).state, R.SUCCESS);
+    job.conclusion = expected ? "skipped" : "success";
+    assert.equal(full(run).state, R.FAILURE, "recovery must match the recorded decision");
     const needs = context({ "quota-lock-scope": { outputs: { run: String(quotaLockChanged(file + "\0")) } } });
     for (const draft of [true, false]) {
       const github = context({ event_name: "pull_request", event: { pull_request: { draft } } });

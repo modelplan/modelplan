@@ -48,7 +48,7 @@ export function queueScope({ base, mode = "" }) {
   const full = fullQueueCI();
   const list = (family, key = "QUEUE_PATHS") => pathList(workflow(family), key, family);
   const out = {};
-  out["quota-lock-run"] = quotaLockChanged(own);
+  out["ci-quota_lock"] = quotaLockChanged(own);
   for (const path of Object.keys(results)) {
     const family = path.slice(".github/workflows/".length, -".yml".length);
     out[`${family}-run`] = true;

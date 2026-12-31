@@ -26,7 +26,7 @@ jobs:
       contents: read
     outputs:
       ci-run: ${{ steps.scope.outputs.ci-run }}
-      quota-lock-run: ${{ steps.scope.outputs.quota-lock-run }}
+      ci-quota_lock: ${{ steps.scope.outputs.ci-quota_lock }}
       repo-checks-run: ${{ steps.scope.outputs.repo-checks-run }}
       desktop-run: ${{ steps.scope.outputs.desktop-run }}
       desktop-smoke_mac: ${{ steps.scope.outputs.desktop-smoke_mac }}
@@ -76,6 +76,13 @@ jobs:
       - name: "Shared queue scope: ci.run=true"
         if: ${{ steps.scope.outputs.ci-run == 'true' }}
         run: echo "ci run=true"
+      # Keep this CI-only decision readable by the gate on main, which rejects unknown shared family records.
+      - name: "Queue scope decision: quota_lock=true"
+        if: ${{ steps.scope.outputs.ci-quota_lock == 'true' }}
+        run: echo "quota_lock=true"
+      - name: "Queue scope decision: quota_lock=false"
+        if: ${{ steps.scope.outputs.ci-quota_lock == 'false' }}
+        run: echo "quota_lock=false"
       - name: "Shared queue scope: repo-checks.run=true"
         if: ${{ steps.scope.outputs.repo-checks-run == 'true' }}
         run: echo "repo-checks run=true"
@@ -479,7 +486,7 @@ jobs:
 
   recovery:
     needs: [quota-lock-scope, shared-queue-scope]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && ((github.event_name == 'pull_request' && needs.quota-lock-scope.outputs.run == 'true') || (github.event_name == 'merge_group' && needs.shared-queue-scope.outputs.quota-lock-run == 'true')) }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && ((github.event_name == 'pull_request' && needs.quota-lock-scope.outputs.run == 'true') || (github.event_name == 'merge_group' && needs.shared-queue-scope.outputs.ci-quota_lock == 'true')) }}
     permissions:
       contents: read
     runs-on: macos-15

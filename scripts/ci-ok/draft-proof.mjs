@@ -26,6 +26,8 @@ const evidenceJobs = {
   checks: "success",
   "mac-tail": "skipped",
   "claude-code-macos": "skipped",
+  "quota-lock-scope": "skipped",
+  recovery: "skipped",
   "ci result": "success",
 };
 const executedSteps = {

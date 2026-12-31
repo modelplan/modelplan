@@ -61,7 +61,8 @@ function commit({ sha = G, pr = 7, over = {}, drop = [], desktopSteps = [] } = {
   });
   const linuxOf = (p) => Q.TRAIN_REQUIRED.filter((e) => e.workflow === p).map((e) => job(e.label, "success", LINUX, "completed", e.gate === "always" ? { steps: decided(outsOf(p)) } : {}));
   const runs = [
-    qrun(CI, pick([job("queue-reuse", "success", LINUX, "completed", { steps: decided({ run: true }) }), job("checks"), job("cli"), job("codex"), job("mac-tail / defer"), job("claude-code-macos", "success", HOSTED_MAC)], "ci.yml"), { sha, pr }),
+    qrun(CI, pick([job("queue-reuse", "success", LINUX, "completed", { steps: decided(outsOf(CI)) }), job("checks"), job("cli"), job("codex"),
+      job("recovery", "success", HOSTED_MAC), job("mac-tail / defer"), job("claude-code-macos", "success", HOSTED_MAC)], "ci.yml"), { sha, pr }),
     qrun(DESKTOP, pick([qscope(desktopSteps), job("native-partition"), job("cockpit-pins"), job("native-smoke", "success", HOSTED_MAC), job("gui-scope"), job("gui-defer"),
       job("gui-pool"), job("native (macos-latest) / native (macos-latest)", "success", OWNER_GUI),
       job("native-headless (macos-latest) / native-headless (macos-latest)", "success", HOSTED_MAC),
@@ -384,7 +385,7 @@ test("TRAIN_REQUIRED covers every required merge-group job with its scope gate",
       const e = required.get(key);
       // #2312: ci.yml's local scope job is gone. Its gate is the shared decision; older groups still have the local record.
       if (wf === ".github/workflows/ci.yml" && e?.gate.scope === "queue-reuse") {
-        assert.ok(cond.includes("needs.shared-queue-scope.outputs.ci-run == 'true'"), `${wf} ${key}: gated by the shared scope`);
+        assert.ok(cond.includes(`needs.shared-queue-scope.outputs.ci-${e.gate.out} == 'true'`), `${wf} ${key}: gated by the shared scope`);
         continue;
       }
       assert.ok(e, `${wf}: group job ${key} is in neither TRAIN_LEGS nor TRAIN_REQUIRED`);
@@ -712,6 +713,9 @@ function trainGroup({ mode = "train", exempt = false, damage = () => {} } = {}) 
   const named = (name) => jobs.find((j) => j.name === name) ?? assert.fail(`${name} is not in the recorded group`);
   // Recorded with four web shards (#2930): the later ones are copies of a recorded one, so the record fits today's layout.
   const shard = named(WEB_SHARD(4));
+  // The recorded group changed ci.yml before #2973 added the recovery job and its decision.
+  named(Q.SHARED_SCOPE_JOB).steps.push({ name: Q.SHARED_SCOPE_DECISION(CI, "quota_lock", true), conclusion: "success" });
+  jobs.push({ ...named("desktop / native-smoke"), id: shard.id * 100 + 99, name: "recovery" });
   jobs.push(...Q.WEBKIT_SHARDS.filter((n) => !jobs.some((j) => j.name === WEB_SHARD(n)))
     .map((n) => ({ ...shard, id: shard.id * 100 + n, name: WEB_SHARD(n) })));
   damage({ jobs, named });
