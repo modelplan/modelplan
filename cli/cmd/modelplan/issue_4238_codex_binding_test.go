@@ -802,3 +802,105 @@ func TestCodexSessionUnderOneVerificationIsAssigned(t *testing.T) {
 		t.Fatalf("the account has %d of %d tokens; without an account, by reason: %v", got.accounts[ref], got.total, got.reasons)
 	}
 }
+
+// Simulate a newer writer and a later compatible reader without changing the held evidence.
+func (j *bindingJourney) hideHeldLedger() func() {
+	j.t.Helper()
+	path := speed.PerfPath(j.st.Dir)
+	original, err := os.ReadFile(path)
+	if err != nil {
+		j.t.Fatal(err)
+	}
+	hidden := bytes.Replace(original, []byte(`"schemaVersion":4`), []byte(`"schemaVersion":99`), 1)
+	if bytes.Equal(hidden, original) {
+		j.t.Fatal("expected schema 4")
+	}
+	j.write(path, string(hidden), j.at(4))
+	return func() {
+		j.t.Helper()
+		if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, hidden) {
+			j.t.Fatalf("unreadable ledger changed: %v", err)
+		}
+		j.write(path, string(original), j.at(6))
+		j.restart()
+	}
+}
+
+func (j *bindingJourney) checkSettledHolds(wantRef string) {
+	j.t.Helper()
+	l, ok := speed.LoadPerf(j.st.Dir)
+	if !ok || len(l.Sessions) != 2 {
+		j.t.Fatal("missing restored sessions")
+	}
+	for _, s := range l.Sessions {
+		if s.Held != nil || s.SubscriptionRef != wantRef || s.Unbound != (wantRef == "") {
+			j.t.Fatalf("unexpected settlement: %+v", s)
+		}
+	}
+	for _, live := range l.Live {
+		if live.SubscriptionRef != wantRef {
+			j.t.Fatal("live record disagrees with settlement")
+		}
+	}
+}
+
+func TestCodexHeldSessionsUnreadableLedger(t *testing.T) {
+	for _, scenario := range []string{"renewal", "switch", "away and back"} {
+		t.Run(scenario, func(t *testing.T) {
+			j := newBindingJourney(t)
+			ref := j.holdTwo()
+			restore := j.hideHeldLedger()
+			last, want := accountA, ""
+			switch scenario {
+			case "renewal":
+				j.verify(5, accountA)
+				want = ref
+			case "switch":
+				j.verify(5, accountB)
+				last = accountB
+			case "away and back":
+				j.verify(5, accountB)
+			}
+			restore()
+			// The next read is due at minute 10, still inside the renewal gap.
+			after := j.verify(10, last)
+			if scenario == "away and back" {
+				_, since := quota.CodexSessionBinding(j.st.Dir, j.at(10))
+				if after != ref || !since.Equal(j.at(10)) {
+					t.Fatal("expected the original account in a new verification period")
+				}
+			}
+			j.checkSettledHolds(want)
+		})
+	}
+}
+
+func TestCodexHeldSessionsUnreadableCleanup(t *testing.T) {
+	for _, action := range []string{"runtime", "saved login revoke", "saved login forget", "identity off", "disconnect"} {
+		t.Run(action, func(t *testing.T) {
+			j := newBindingJourney(t)
+			j.holdTwo()
+			restore := j.hideHeldLedger()
+			p := quota.Paths{Cache: j.st.Dir}
+			var err error
+			switch action {
+			case "runtime":
+				err = quota.EraseScope(p, consent.ScopeCodexRuntimeUsage, false)
+			case "saved login revoke", "saved login forget":
+				err = quota.EraseScope(p, consent.ScopeCodexAccountUsageSavedLogin, action == "saved login forget")
+			case "identity off":
+				t.Setenv("MODELPLAN_IDENTITY", "off")
+				j.observe(5)
+				t.Setenv("MODELPLAN_IDENTITY", "")
+			case "disconnect":
+				err = quota.ForgetTool(p, "codex")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			restore()
+			j.verify(8, accountA)
+			j.checkSettledHolds("")
+		})
+	}
+}

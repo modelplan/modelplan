@@ -473,7 +473,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exitErr
 	}
 	if !readOnlyCommand && quota.IdentityOff() {
-		if err := speed.EraseCodexHolds(st.Dir); err != nil {
+		if err := quota.EraseCodexHolds(st.Dir); err != nil {
 			fmt.Fprintln(stderr, err)
 			return exitErr
 		}
@@ -1751,7 +1751,7 @@ func observeCodexHomeSpeed(st *store.Store, home string, now time.Time) appserve
 
 func observeCodexHome(st *store.Store, home string, now time.Time, x observeIndex) appserver.ObserveOutcome {
 	if quota.IdentityOff() {
-		if err := speed.EraseCodexHolds(st.Dir); err != nil {
+		if err := quota.EraseCodexHolds(st.Dir); err != nil {
 			return observeOutcome(err)
 		}
 	}

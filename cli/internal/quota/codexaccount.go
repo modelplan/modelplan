@@ -122,6 +122,8 @@ type accountSnap struct {
 	// SessionBindingSince is the first observation of this uninterrupted subscription.
 	// An explicit zero ends the evidence. An absent field is a legacy snapshot.
 	SessionBindingSince *time.Time `json:"sessionBindingSince,omitempty"`
+	// HoldPeriod distinguishes verifications even when their timestamps coincide.
+	HoldPeriod string `json:"holdPeriod,omitempty"`
 	// A failed attempt can outlive the windows in Good. Keep only the original
 	// verification and its grant, separately from the quota display.
 	FailedReadBinding *codexSessionEvidence `json:"failedReadBinding,omitempty"`
@@ -166,10 +168,11 @@ type codexSessionEvidence struct {
 	Ref        string `json:"subscriptionRef"`
 	Generation string `json:"loginGeneration"`
 	// FileSeen is accountSnap.LoginFileSeen of that read.
-	FileSeen  bool                  `json:"loginFileSeen,omitempty"`
-	Observed  time.Time             `json:"observedAt"`
-	Since     time.Time             `json:"since"`
-	Admission *consent.CaptureStamp `json:"admission,omitempty"`
+	FileSeen   bool                  `json:"loginFileSeen,omitempty"`
+	Observed   time.Time             `json:"observedAt"`
+	Since      time.Time             `json:"since"`
+	HoldPeriod string                `json:"holdPeriod,omitempty"`
+	Admission  *consent.CaptureStamp `json:"admission,omitempty"`
 }
 
 // codexCaptureAllowed (macrev2-1493-6): a Codex account capture is shown only while the grant
@@ -936,7 +939,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	}
 	defer admission()
 	if IdentityOff() {
-		if err := speed.EraseCodexHolds(cache); err != nil {
+		if err := EraseCodexHolds(cache); err != nil {
 			return err
 		}
 	}
@@ -1101,7 +1104,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 			// ends every hold, even for sessions outside the observer's recent logs.
 			if s.Status == "ok" || s.FailedReadBinding == nil {
 				e := s.binding().current(current, loginGeneration, now)
-				if err := speed.PublishCodexBinding(cache, e.Ref, e.Since, e.Observed, codexRenewalGap, publish); err != nil {
+				if err := speed.PublishCodexBinding(cache, e.Ref, e.HoldPeriod, e.Since, e.Observed, codexRenewalGap, publish); err != nil {
 					// The account lock and consent fence still protect the old snapshot.
 					// A busy ledger can delay settlement, but a later return to the old
 					// account must never bridge a break we already observed.

@@ -623,7 +623,7 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 	// A full disconnect removes the sessions themselves below, including holds.
 	// Only a withdrawal that keeps local history must rewrite the bindings.
 	if !history && tool == toolid.Codex && (scope == "" || scope == consent.ScopeCodexRuntimeUsage) {
-		if err := speed.EraseCodexHoldsLocked(p.Cache); err != nil {
+		if err := speed.EraseCodexHoldsLocked(p.Cache, func() error { return invalidateCodexHoldPeriod(p.Cache) }); err != nil {
 			return err
 		}
 	}
@@ -736,6 +736,11 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 			continue
 		}
 		if scopeClass == consent.Bridge && name == "native.json" || scopeClass == consent.Credential && (name == "native.json" || name == "codexbar.json") {
+			continue
+		}
+		// Disconnect already removed the account. Leave opaque performance history
+		// alone, but still filter older ledgers with a known layout and no start.
+		if name == "perf.json" && tool == toolid.Codex && history && !speed.CanFilterPerfForCleanup(p.Cache) {
 			continue
 		}
 		if err := filterCachedSource(filepath.Join(observed, name), name, tool, history, legacy); err != nil {

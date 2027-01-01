@@ -352,6 +352,34 @@ func CodexSubscription(cache string, now time.Time) string {
 	return ref
 }
 
+// EraseCodexHolds also handles identity-off observation, which has no account
+// publication to end the period. Only an unreadable ledger needs the account lock.
+func EraseCodexHolds(cache string) error {
+	return speed.EraseCodexHolds(cache, func() error {
+		unlock, ok := consent.TryCacheLock(filepath.Join(cache, "observed", "codex-account.lock"))
+		if !ok {
+			return consent.ErrReaderBusy
+		}
+		defer unlock()
+		return invalidateCodexHoldPeriod(cache)
+	})
+}
+
+// Keep the quota and its session cutoff. A restored hold must fail even when
+// the same account is still verified and the clock has not advanced.
+func invalidateCodexHoldPeriod(cache string) error {
+	s := readAccountSnapshot(cache)
+	if s == nil {
+		return nil
+	}
+	if s.FailedReadBinding != nil {
+		s.FailedReadBinding.HoldPeriod = rand.Text()
+	} else {
+		s.HoldPeriod = rand.Text()
+	}
+	return save(cache, s)
+}
+
 // CodexSessionBinding reads the reference and the earliest eligible turn from one snapshot.
 func CodexSessionBinding(cache string, now time.Time) (string, time.Time) {
 	in := CodexSessionIngest(cache, now)
@@ -384,7 +412,7 @@ func CodexSessionIngest(cache string, now time.Time) speed.Ingest {
 	e := s.current(admission, generation, now)
 	if e.Ref == "" && seen && generation != s.evidence.Generation {
 		if prior := s.acrossRenewal(admission, now); prior.Ref != "" {
-			return speed.Ingest{SubscriptionSince: prior.Since, CodexHold: &speed.CodexHold{Ref: prior.Ref, VerifiedAt: prior.Observed}}
+			return speed.Ingest{SubscriptionSince: prior.Since, CodexHold: &speed.CodexHold{Ref: prior.Ref, Period: prior.HoldPeriod, VerifiedAt: prior.Observed}}
 		}
 	}
 	return speed.Ingest{Subscription: e.Ref, SubscriptionSince: e.Since}
@@ -468,6 +496,10 @@ func (s *accountSnap) updateSessionBinding(previous *accountSnap, admission cons
 			if prior.Ref == s.SubscriptionRef && (renewed || prior.Generation == s.LoginGeneration) &&
 				attempt.current(admission, s.LoginGeneration, now).Ref != "" {
 				since = prior.Since
+				s.HoldPeriod = prior.HoldPeriod
+			} else {
+				// A clock correction can reuse a timestamp across an account switch.
+				s.HoldPeriod = rand.Text()
 			}
 			s.SessionBindingSince = &since
 		}

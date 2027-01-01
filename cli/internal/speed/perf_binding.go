@@ -113,6 +113,7 @@ func (s PerfSession) attributedResponseEnd(now time.Time) time.Time {
 // CodexHold is local evidence only. It never supplies a subscription to a view.
 type CodexHold struct {
 	Ref        string    `json:"ref"`
+	Period     string    `json:"period,omitempty"`
 	VerifiedAt time.Time `json:"verifiedAt"`
 }
 
@@ -165,7 +166,7 @@ func (l *PerfLedger) setLiveSubscription(s *PerfSession) {
 // PublishCodexBinding takes the ledger lock before exposing the new account.
 // A busy writer must leave the previous snapshot and its holds together.
 // An empty reference makes every hold final without consulting the login.
-func PublishCodexBinding(cache, ref string, since, observed time.Time, limit time.Duration, publish func() error) error {
+func PublishCodexBinding(cache, ref, period string, since, observed time.Time, limit time.Duration, publish func() error) error {
 	if _, err := os.Stat(PerfPath(cache)); os.IsNotExist(err) {
 		return publish()
 	}
@@ -175,16 +176,17 @@ func PublishCodexBinding(cache, ref string, since, observed time.Time, limit tim
 	}
 	defer unlock()
 	l, ok := loadPerfUpTo(cache, recoverMax)
-	if !ok {
-		return errors.New("performance ledger unreadable")
-	}
 	if err := publish(); err != nil {
 		return err
 	}
-	return l.settleCodexHolds(cache, ref, since, observed, limit)
+	if !ok {
+		// The saved verification period fences these holds when history becomes readable.
+		return nil
+	}
+	return l.settleCodexHolds(cache, ref, period, since, observed, limit)
 }
 
-func (l *PerfLedger) settleCodexHolds(cache, ref string, since, observed time.Time, limit time.Duration) error {
+func (l *PerfLedger) settleCodexHolds(cache, ref, period string, since, observed time.Time, limit time.Duration) error {
 	changed := false
 	for i := range l.Sessions {
 		s := &l.Sessions[i]
@@ -195,7 +197,7 @@ func (l *PerfLedger) settleCodexHolds(cache, ref string, since, observed time.Ti
 		changed = true
 		s.Held = nil
 		gap := observed.Sub(held.VerifiedAt)
-		if ref != "" && held.Ref == ref && !held.VerifiedAt.IsZero() && gap >= 0 && gap <= limit &&
+		if ref != "" && held.Ref == ref && held.Period == period && !held.VerifiedAt.IsZero() && gap >= 0 && gap <= limit &&
 			!since.IsZero() && !since.After(held.VerifiedAt) && s.Unbound && s.SubscriptionRef == "" && s.BindingReason == SignedOutAtRead {
 			s.SubscriptionRef, s.Unbound, s.BindingReason = ref, false, ""
 			l.setLiveSubscription(s)
@@ -207,15 +209,23 @@ func (l *PerfLedger) settleCodexHolds(cache, ref string, since, observed time.Ti
 	return writeLedger(PerfPath(cache), l, recoverMax)
 }
 
-func EraseCodexHolds(cache string) error {
-	return PublishCodexBinding(cache, "", time.Time{}, time.Time{}, 0, func() error { return nil })
+func EraseCodexHolds(cache string, invalidate func() error) error {
+	if _, err := os.Stat(PerfPath(cache)); os.IsNotExist(err) {
+		return nil
+	}
+	unlock, ok := lock(cache, "perf.lock")
+	if !ok {
+		return errors.New("performance ledger busy")
+	}
+	defer unlock()
+	return EraseCodexHoldsLocked(cache, invalidate)
 }
 
 // EraseCodexHoldsLocked is for cleanup that already holds the ledger locks.
-func EraseCodexHoldsLocked(cache string) error {
+func EraseCodexHoldsLocked(cache string, invalidate func() error) error {
 	l, ok := loadPerfUpTo(cache, recoverMax)
 	if !ok {
-		return errors.New("performance ledger unreadable")
+		return invalidate()
 	}
-	return l.settleCodexHolds(cache, "", time.Time{}, time.Time{}, 0)
+	return l.settleCodexHolds(cache, "", "", time.Time{}, time.Time{}, 0)
 }

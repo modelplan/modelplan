@@ -235,6 +235,14 @@ func LoadPerf(cache string) (PerfLedger, bool) {
 }
 func loadPerf(cache string) (l PerfLedger, ok bool) { return loadPerfUpTo(cache, maxFile) }
 
+// CanFilterPerfForCleanup accepts old ledgers without a start time. Cleanup
+// needs the stored rows, not a live view. The caller holds the ledger locks.
+func CanFilterPerfForCleanup(cache string) bool {
+	var l PerfLedger
+	missing, err := readLedger(PerfPath(cache), maxFile, &l)
+	return missing || err == nil && l.SchemaVersion >= 1 && l.SchemaVersion <= LedgerSchema
+}
+
 // loadPerfUpTo reads perf.json up to limit bytes. Readers use maxFile; the writer uses recoverMax, so a file that grew past the
 // reader limit is read whole and shrunk by the next write instead of staying unreadable for good.
 func loadPerfUpTo(cache string, limit int) (l PerfLedger, ok bool) {
