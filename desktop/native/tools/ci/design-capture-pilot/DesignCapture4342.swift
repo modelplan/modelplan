@@ -30,7 +30,7 @@ extension G1SettingsJourneys {
                 let reference = try TEShellRenderer(device: shell.device)
                 // Two points below the cap, outside the well and inside the cast.
                 let strip = 2
-                func shadowOnScreen() async throws -> Double {
+                @MainActor func shadowOnScreen() async throws -> Double {
                     let image = NSBitmapImageRep(cgImage: try await captureSingleWindow(window, scale: scale))
                     let left = Int((box.midX - 16) * scale)
                     let y = Int((window.frame.height - box.minY + CGFloat(strip)) * scale)
@@ -41,7 +41,7 @@ extension G1SettingsJourneys {
                     }
                     return sum / Double(count)
                 }
-                func shadowInShell() throws -> Double {
+                @MainActor func shadowInShell() throws -> Double {
                     let image = try reference.render(shell.scene, dpr: Double(scale), frame: shell.frameState,
                                                     layout: mount.surface, lamp: shell.light.drawn)
                     let left = Int((origin[0] + rect.x + rect.w / 2 - 16) * Double(scale))
@@ -78,7 +78,7 @@ extension G1SettingsJourneys {
                         if case .commit = event.event { commit = { send(event) } }
                         else { send(event) }
                     }
-                    func photograph(_ state: String, after ms: Double, depth: Double) async throws {
+                    @MainActor func photograph(_ state: String, after ms: Double, depth: Double) async throws {
                         let before = shell.presentation?.time ?? 0
                         let draws = shell.drawCount
                         clock.advance(ms)
