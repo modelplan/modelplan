@@ -126,6 +126,22 @@ test('monthly usage alone is neutral for the availability heading and the time s
   }
 });
 
+test('expired allowances leave the monthly amount and the expiry notice on both Deck views', () => {
+  const row = monthlyMember(12.5, [], 'stale');
+  row.display.availabilityNotice = {
+    priority: 3, showWithAvailable: true, heading: { en: 'Readings are out of date', zh: '读数已过期' },
+  };
+  for (const locale of ['en', 'zh-CN']) {
+    const c = { ...deck([row], locale), models: [], model: undefined, range: '7d', scope: 'all' };
+    for (const selected of [undefined, row]) {
+      const html = quotaRowsHTML(c, selected, [row], now, true) + conclusions(c, selected, [row], now, false);
+      assert.match(html, /12\.5/);
+      assert.match(html, locale === 'en' ? /out of date/ : /读数已?过期/);
+      assert.doesNotMatch(html, /No limit reported|未报告上限/);
+    }
+  }
+});
+
 test('a monthly quota and the MCP call count are told apart by role and limitKey', () => {
   assert.equal(monthlyQuota(win('monthly', 50, DAY)), true);
   assert.equal(monthlyQuota(win('mcp', 50, DAY)), false);

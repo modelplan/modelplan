@@ -78,7 +78,8 @@ export function onlyMcpCount(row: QuotaRow): boolean {
   return valued.length > 0 && valued.every(window => mcpCount(window.wire));
 }
 
-export const usageOnly = (row: QuotaRow) => row.windows.some(window => window.wire.usedCredits != null) &&
+export const usageOnly = (row: QuotaRow) => !row.display.availabilityNotice?.showWithAvailable &&
+  row.windows.some(window => window.wire.usedCredits != null) &&
   row.windows.every(window => window.remaining === null && window.wire.mcpRemaining == null);
 
 /** A missing verdict carries no quota data. */

@@ -57,7 +57,7 @@ enum WP15Rows {
     static let session = "session:18000:main:main", weekly = "weekly:604800:main:main"
 
     static func monthly(_ amount: Double, at now: Date, mixed: Bool = false, old: Bool = false,
-                        failure: String? = nil, reset: Bool = false) throws -> WireRowsSnapshot {
+                        failure: String? = nil, reset: Bool = false, expired: Bool = false) throws -> WireRowsSnapshot {
         let base = try snapshot([.tight], base: now, sessionForecastKnown: false)
         let data = try JSONEncoder().encode(base)
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -71,7 +71,7 @@ enum WP15Rows {
                 windows[index].removeValue(forKey: key)
             }
         }
-        let kept = old || failure != nil
+        let kept = old || failure != nil || expired
         let formatter = ISO8601DateFormatter()
         let observed = formatter.string(from: now.addingTimeInterval(kept ? -3600 : -60))
         let until = formatter.string(from: now.addingTimeInterval(reset ? -1 : 3600))
@@ -90,10 +90,18 @@ enum WP15Rows {
         if !mixed { account.removeValue(forKey: "resetCards") }
         let cells: [[String: String]] = mixed ? [["windowId": session], ["windowId": weekly]] : [[:], [:]]
         let shown = (mixed ? [session, weekly] : []) + (reset ? [] : ["monthly"])
-        account["quotaDisplay"] = [[
+        var verdict: [String: Any] = [
             "state": state, "available": mixed, "payAsYouGo": false, "readingUsable": mixed,
             "order": "000000000000000000.00", "cells": cells, "windows": shown.map { ["id": $0, "state": state] }
-        ] as [String: Any]]
+        ]
+        if expired {
+            verdict["availabilityNotice"] = [
+                "priority": 3, "showWithAvailable": true,
+                "heading": ["en": "Readings are out of date", "zh": "读数已过期"],
+                "detail": ["en": "Updates after the next successful read.", "zh": "下次成功读取后更新"]
+            ] as [String: Any]
+        }
+        account["quotaDisplay"] = [verdict]
         if let failure {
             let cause = try XCTUnwrap(CauseWords.of("codex").first { $0.code == failure })
             account["lastFailure"] = [

@@ -381,7 +381,7 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 		(plan > 0 || countOnly) && out.State == QuotaStateStale && !out.ReadingUsable && a.ObservedAt != nil && at.Sub(*a.ObservedAt) > RetainedAvailability
 	out.AvailabilityNotice = quotaAvailabilityNotice(out, expired && !failed)
 	usageOnly := creditsShown && plan == 0 && !countOnly && !api
-	if usageOnly {
+	if usageOnly && !expiredPlan {
 		out.AvailabilityNotice = nil
 	}
 	if countOnly || usageOnly {

@@ -14,6 +14,7 @@ extension G1SettingsJourneys {
                 ("only", try WP15Rows.monthly(12.5, at: now), "12.5"),
                 ("mixed", try WP15Rows.monthly(12.5, at: now, mixed: true), "12.5"),
                 ("old", try WP15Rows.monthly(12.5, at: now, old: true), "12.5"),
+                ("expired", try WP15Rows.monthly(12.5, at: now, expired: true), "12.5"),
                 ("network", try WP15Rows.monthly(12.5, at: now, failure: "network"), "12.5"),
                 ("sign-in", try WP15Rows.monthly(12.5, at: now, failure: "not_signed_in"), "12.5"),
                 ("reset", try WP15Rows.monthly(12.5, at: now, mixed: true, reset: true), ""),
@@ -39,9 +40,16 @@ extension G1SettingsJourneys {
                         try await page.waitDOM("document.querySelector('.te-quota-home-row small')?.textContent.includes('Pro 200') === true")
                         try await page.waitDOM("document.querySelectorAll('.te-quota-home-row .te-home-quota-cell sup').length === 2")
                     }
+                    let expiry = locale == "en-US" ? "out of date" : "过期"
+                    if state == "expired" {
+                        try await page.waitDOM("document.querySelector('.te-quota-conclusion')?.title.includes('\(expiry)') === true")
+                    }
                     let all = try await page.image("deck-quota-overview-" + state)
                     try await page.press("key-sub-1")
                     try await page.waitDOM("!!document.querySelector('.te-home-window-row')")
+                    if state == "expired" {
+                        try await page.waitDOM("document.querySelector('.te-quota-conclusion')?.title.includes('\(expiry)') === true")
+                    }
                     if state == "mixed" {
                         try await page.waitDOM("!!document.querySelector('.te-home-reserve')")
                     }

@@ -42,6 +42,30 @@ func TestMonthlyUsageHasNoAvailabilityVerdict(t *testing.T) {
 	}
 }
 
+func TestMonthlyUsageSurvivesExpiredAllowances(t *testing.T) {
+	row, account := q2Base()
+	monthly := q2Window("credits", RoleMonthly, 0, 0, 30*24*time.Hour)
+	monthly.LimitKey, monthly.RemainingPercent, monthly.UsedCredits = "credits", nil, ptr(12.5)
+	account.Windows[0] = q2Window("s", RoleSession, 18_000, 60, 10*time.Minute)
+	account.Windows = append(account.Windows, monthly)
+	if partial := decideQuota(row, account, *account.Windows[0].DisplayUntil); len(partial.Windows) != 2 ||
+		!partial.Available || partial.AvailabilityNotice != nil {
+		t.Fatalf("weekly allowance still visible: %+v", partial)
+	}
+	at := *account.Windows[1].DisplayUntil
+	for _, rebuilt := range []bool{false, true} {
+		if rebuilt {
+			account.Windows = []Window{monthly}
+			account.expiredQuotaReading = true
+		}
+		got := decideQuota(row, account, at)
+		if got.Available || got.ReadingUsable || got.Conclusion != nil || len(got.Windows) != 1 ||
+			got.Windows[0].ID != monthly.ID || got.AvailabilityNotice == nil || !got.AvailabilityNotice.ShowWithAvailable {
+			t.Fatalf("rebuilt=%t: expected expired allowances and monthly usage: %+v", rebuilt, got)
+		}
+	}
+}
+
 func q2Forecast(at time.Duration) *WindowForecast {
 	return &WindowForecast{Pace: "over", Basis: "recent-rate", RunsOutAt: q2In(at)}
 }
