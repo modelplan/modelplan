@@ -64,6 +64,7 @@ export function followRow(c: TE, row: HTMLElement) {
   const range = c.monthRange?.home ?? c.tapeHome ?? c.range;
   c.navigation = { back: {
     row: row.dataset.lead!, screenPage, page, scope, range, alerts, openedAlertIDs: alerts ? [] : null, modelID, pickedModelID,
+    keyComparison: c.keyComparison, preview: row.dataset.lead === 'model-comparison' ? c.preview : null,
     top: c.top.scrollTop, lower: c.lower.scrollTop, listOffset: scrollingList(c)?.scrollTop ?? 0,
   } };
 }
@@ -145,7 +146,7 @@ export function rowKey(c: TE, event: TEKey, target: Element) {
 function nameActions(c: TE) {
   const pages = tePageNames[c.appearance.locale];
   for (const row of c.screen.querySelectorAll<HTMLElement>('[data-lead]')) {
-    let name = row.querySelector<HTMLElement>('.te-lead-name, [data-lead-action]');
+    let name = row.matches('.te-lead-name') ? row : row.querySelector<HTMLElement>('.te-lead-name, [data-lead-action]');
     if (!name && row.matches('li')) {
       // The reminder is a sentence. Only the name immediately before the mark is actionable.
       const mark = row.querySelector('.te-lead-mark');

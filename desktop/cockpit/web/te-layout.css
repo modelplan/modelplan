@@ -302,6 +302,8 @@
 .te-effort-map .lit circle, .te-effort-map .current { fill: var(--te-ink); stroke: var(--te-ink); }
 .te-effort-map .preview { fill: var(--trial); stroke: var(--trial); }
 .te-compare-head > * + * { margin-left: 8px; }
+.te-deck .te-compare-head .te-lead-name { max-width: 100%; }
+.te-compare-head .te-lead-mark { flex: none; position: relative; top: 1px; }
 .te-compare-head > [data-role=te-3d-hint] { color: var(--te-muted); font-size: 12px; font-weight: normal; }
 .te-entry-pair, .te-entry-row { display: grid; grid-template-columns: 96px repeat(2, minmax(0, 1fr)); column-gap: 12px; }
 .te-entry-columns { grid-column: 1 / -1; display: grid; grid-template-columns: 96px repeat(2, minmax(0, 1fr)); column-gap: 12px; color: var(--te-muted); }

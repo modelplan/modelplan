@@ -156,23 +156,46 @@ async function entry(d, row) {
 }
 
 async function compare(d, row, from) {
-  if (row.from === 'Details') await title(await where(d, { unknown: true })).click();
-  else await d.open({ data: modelsData(3), page: from });
-  const button = key(d, 'model0');
-  await expect(button).toBeEnabled();
-  await button.click();
-  await pressed(pageKey(d, from));
-  await expect(selected(d)).toHaveAttribute('title', 'Alpha');
-  differs(row);
-  await expect(comparison(d)).toContainText('Alpha', { timeout: 1000 });
-  await expect(projects(d)).toHaveCount(0);
-  for (const way of row.back) {
-    if (way === 'same') await button.click();
-    else await back(d, way);
-    await expect(comparison(d)).toHaveCount(0);
-    await pressed(pageKey(d, from));
-    await button.click();
-    await expect(comparison(d)).toBeVisible();
+  const details = row.id === 'P32';
+  if (details) {
+    const data = modelsData(3);
+    data.history = sessions({ unknown: true }).history;
+    await d.open({ data, page: from });
+    await expect(projects(d)).toBeVisible();
+    await title(rows(d).first()).click();
+  } else await d.open({ data: modelsData(3), page: from });
+  const name = comparison(d).locator('.te-compare-name');
+  const link = comparison(d).locator('[data-lead=model-comparison]');
+  for (const index of details ? [0] : [0, 1, 2]) {
+    const button = key(d, 'model' + index);
+    await expect(button).toBeEnabled();
+    const modelName = await button.getAttribute('title');
+    const opened = async () => {
+      await pressed(pageKey(d, from));
+      await expect(selected(d)).toHaveAttribute('title', modelName);
+      await expect(name).toHaveText(modelName, { timeout: 1000 });
+    };
+    for (const way of row.back) {
+      await button.click();
+      await opened();
+      if (details) {
+        await expect(projects(d)).toHaveCount(0);
+        await expect(lower(d)).not.toContainText('Work 0');
+      }
+      if (row.id === 'P21') {
+        await expect(link.locator('.te-lead-mark')).toBeVisible();
+        await link.click();
+        await pressed(pageKey(d, 'models'));
+        await expect(selected(d)).toHaveAttribute('title', modelName);
+        await back(d, way);
+        await opened();
+      }
+      if (way === 'same' || row.id === 'P21') await button.click();
+      else await back(d, way);
+      await expect(comparison(d)).toHaveCount(0);
+      await pressed(pageKey(d, from));
+      if (details) await expect(projects(d)).toBeVisible();
+    }
   }
 }
 
@@ -314,21 +337,7 @@ const checks = {
   P11: entry, P12: entry, P13: entry, P14: entry, P15: entry,
   P16: entry, P17: entry, P18: entry, P19: entry,
   P20: compare,
-  P21: async (d, row) => {
-    await d.open({ data: modelsData(3), page: 'quota' });
-    await key(d, 'model0').click();
-    differs(row);
-    const name = comparison(d).locator('.te-compare-name');
-    await expect(name).toBeVisible({ timeout: 1000 });
-    for (const way of row.back) {
-      await name.click();
-      await pressed(pageKey(d, 'models'));
-      await expect(selected(d)).toHaveAttribute('title', 'Alpha');
-      await back(d, way);
-      await pressed(pageKey(d, 'quota'));
-      await expect(name).toBeVisible();
-    }
-  },
+  P21: compare,
   P22: levels, P23: levels,
   P24: update, P25: update, P26: acknowledge,
   P27: change, P28: change, P29: change, P30: change, P31: change,
@@ -341,7 +350,7 @@ const checks = {
 for (const row of table) {
   if (!Object.hasOwn(checks, row.id)) continue;
   for (const locale of LOCALES) {
-    const cases = row.id === 'P20' ? row.from.toLowerCase().split(', ') : [row.id === 'P32' ? 'where' : row.from];
+    const cases = ['P20', 'P21'].includes(row.id) ? table.find(item => item.id === 'P20').from.toLowerCase().split(', ') : [row.id === 'P32' ? 'where' : row.from];
     for (const from of cases) {
       const difference = row.code_differs ? ', differs: ' : ' ';
       test(`state ${row.id} (${locale})${difference}${from} · ${row.press} → ${row.to}`, async ({ page }) => {

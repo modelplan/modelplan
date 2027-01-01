@@ -5,8 +5,8 @@ export const escapeHTML = (value: unknown) => String(value ?? '').replace(/[&<>"
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char);
 
 /** Keep the full word in the DOM and reserve space for its chevron when the column clips it. */
-export function leadName(word: string, linked: boolean) {
-  return linked ? `<span class="te-lead-name">${word}<span class="te-lead-mark" aria-hidden="true"></span></span>` : word;
+export function leadName(word: string, linked: boolean, row = '') {
+  return linked ? `<span class="te-lead-name"${row}>${word}<span class="te-lead-mark" aria-hidden="true"></span></span>` : word;
 }
 
 /** The row identity survives repaints, including several sessions or alerts with the same destination. */

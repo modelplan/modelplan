@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
+import { deck, modelsData } from '../page-states-fixture.mjs';
+import { withEffortComparisons } from '../te-comparison-fixture.mjs';
 import { teEdgeFixture } from '../te-edge-fixture.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 
@@ -51,6 +53,34 @@ const reminderKey = page => page.locator('[data-role=te-alert]');
 const acks = page => page.evaluate(() => window.sent.filter(message => message.action === 'unreadAck'));
 
 for (const locale of ['en', 'zh-CN']) {
+  test(`#4218 every model key and Q, W, E leave Alerts in ${locale}`, async ({ page }) => {
+    const data = modelsData(3);
+    const models = data.details.publication.models;
+    models.push({ ...models[2], id: 'model-d', name: 'Delta' });
+    data.details.recentSessions.push({ ...data.details.recentSessions[2], sessionRef: '00000000000000a3', model: 'model-d' });
+    await deck(page, locale, { expect }).open({ data: withEffortComparisons(data), page: 'quota' });
+    const alerts = reminderKey(page);
+    const keys = page.locator('[data-role=te-model-key]');
+    for (const [index, letter] of ['q', 'w', 'e', null].entries()) {
+      const key = keys.nth(index);
+      await expect(key).toBeEnabled();
+      for (const shortcut of letter ? [false, true] : [false]) {
+        await alerts.click();
+        await expect(alerts).toHaveAttribute('aria-pressed', 'true');
+        if (shortcut) await page.keyboard.press(letter);
+        else await key.click();
+        await expect(alerts).toHaveAttribute('aria-pressed', 'false', { timeout: 1000 });
+        await expect(page.locator('[data-act=page' + (letter ? 0 : 3) + ']')).toHaveAttribute('aria-pressed', 'true');
+        if (letter) {
+          await expect(key).toHaveAttribute('aria-pressed', 'true');
+          await expect(page.locator('.te-compare-name')).toHaveText(await key.getAttribute('title'));
+          await page.keyboard.press('Escape');
+          await expect(page.locator('.te-compare-head')).toHaveCount(0);
+        }
+      }
+    }
+  });
+
   test(`#3295 an alert leads to the subscription and returns to its row in ${locale}`, async ({ page }, info) => {
     const receive = await openReminders(page, reminderFixture());
     const theme = locale === 'en' ? 'day' : 'night';

@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: MIT
 import type { WireCockpitPublicationModel } from '../../generated/wire.js';
+import type { ModelKey } from './models.js';
+
+/** Only a listed model in the current scope can lead from its comparison to Models. */
+export function comparisonDestination(id: string, chartModels: readonly ModelKey[]) {
+  return chartModels.some(key => key.model.id === id && !key.unlisted && !key.chartExcluded) ? id : undefined;
+}
 
 type ComparisonModel = {
   model: Pick<WireCockpitPublicationModel, 'id' | 'name' | 'recommended'> & {

@@ -82,6 +82,7 @@ export function select(c: TE, index: number) {
   if (row.consent) { c.act('consent-review:' + row.row.id); return; }
   c.scope = row.id;
   if (c.root.dataset.tourStep === undefined) c.actions.action('scopeSelect', c.scope);
+  c.keyComparison = false;
   c.preview = null; c.more = false; closeAlerts(c); resetTape(c);
   c.refresh();
 }
@@ -132,7 +133,7 @@ export function allowsAction(c: TE, action: string | undefined, button?: HTMLEle
     (action === 'member' || action === 'read-update' ||
       action === 'alerts' || action === 'close' || action === 'reminder-retry' || action === 'reminder-settings' ||
       action !== undefined &&
-        (/^(?:[0-3]|all|next|page[0-3]|model3|quota-gap|chart-more|chart-model:\d+)$/.test(action) ||
+        (/^(?:[0-3]|all|next|page[0-3]|model[0-3]|quota-gap|chart-more|chart-model:\d+)$/.test(action) ||
           action.startsWith('consent-review:') || action.startsWith('consent-disclosure:')));
 }
 
@@ -152,6 +153,7 @@ export function applyShellSelection(c: TE, value: ShellState, resetDial: () => v
       (c.screenPage !== 0 || c.alerts);
     if (nextScope !== c.scope || chosen || toQuota) {
       c.navigation = undefined;
+      c.keyComparison = false;
       resetDial();
       c.preview = null;
     }
@@ -219,7 +221,7 @@ export function returnToRow(c: TE) {
     c.scope = scope;
     c.actions.action('scopeSelect', scope);
   }
-  Object.assign(c, { screenPage, page, range, alerts, openedAlertIDs: saved.openedAlertIDs, modelID, pickedModelID, preview: null, more: false });
+  Object.assign(c, { screenPage, page, range, alerts, openedAlertIDs: saved.openedAlertIDs, modelID, pickedModelID, keyComparison: saved.keyComparison, preview: saved.preview ?? null, more: false });
   c.navigation = { row: saved.row };
   keepTape(c);
   c.refresh();
@@ -263,6 +265,8 @@ export function act(c: TE, action: string, button?: HTMLElement) {
     }
     return;
   }
+  if (action === 'all' || action === 'next' || action === 'previous' || action === 'quota-gap' ||
+      action.startsWith('page') || COCKPIT_RANGES.includes(action as CockpitRange)) c.keyComparison = false;
   const turnPage = action === 'next' || action === 'previous';
   if (action === 'all' || turnPage) {
     c.glanceOffset = undefined;
@@ -398,7 +402,15 @@ export function act(c: TE, action: string, button?: HTMLElement) {
   }
   else if (/^model[0-2]$/.test(action) || action.startsWith('extra:')) {
     const entry = c.models[action.startsWith('extra:') ? (c.more === 'chart' ? 0 : 3) + Number(action.slice(6)) : Number(action.slice(5))];
-    if (entry) { c.modelID = c.pickedModelID = entry.model.id; c.more = false; c.preview = null; }
+    if (entry) {
+      const same = !c.alerts && c.modelID === entry.model.id && (c.keyComparison || !!c.preview);
+      c.keyComparison = c.screenPage !== 3 && !same;
+      if (c.keyComparison) { resetTape(c); c.gap = null; }
+      closeAlerts(c);
+      c.modelID = c.pickedModelID = entry.model.id;
+      c.more = false;
+      c.preview = null;
+    }
   }
   // #2119: opening Models makes an automatic choice again.
   if (c.screenPage === 3 && previousPage !== 3 && !c.pickedModelID) c.modelID = '';
@@ -457,7 +469,7 @@ function escapeDeck(c: TE, event: TEKey, owner: ReturnType<typeof inputOwner>) {
     return;
   }
   if (owner === 'alerts') { c.act('alerts'); return; }
-  if (c.preview) c.preview = null;
+  if (c.keyComparison || c.preview) { c.keyComparison = false; c.preview = null; }
   else if (c.gap) c.gap = null;
   else if (c.tapeOffset || c.tapeHover !== null) resetTape(c, true);
   else if (c.scope.startsWith('consent:')) { c.act('all'); return; }
@@ -482,7 +494,7 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
     event.preventDefault();
     return;
   }
-  const leavesAlerts = !event.altKey && (event.metaKey ? /^[1-4]$/ : /^[0-4]$/).test(event.key);
+  const leavesAlerts = !event.altKey && (event.metaKey ? /^[1-4]$/ : /^[0-4qwe]$/i).test(event.key);
   if (owner === 'alerts' && !leavesAlerts) {
     const key = event.key.toLowerCase();
     if (event.metaKey && key === 'w') c.act('close');
