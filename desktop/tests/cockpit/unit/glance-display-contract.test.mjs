@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // #3284: the web Glance is gone. The Deck keeps its own list of tape events (#2067).
+import { loadScenes } from "../../../../scripts/surfaces/load.mjs";
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -12,7 +13,7 @@ const { effectiveReset, isTapeEstimate, noticesFor, quotaEvents, tapeConclusion,
 const { quotaDeadline, quotaRows } = await import(src + 'skins/te/quota.js');
 const { tapeHTML } = await import(src + 'skins/te/tape.js');
 const { conclusions } = await import('../quota-page-fixture.mjs');
-const golden = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/surfaces/scenes.json', import.meta.url)));
+const golden = loadScenes();
 const sceneAt = Date.parse(golden.now);
 const readScene = name => quotaRows({
   projection: golden.scenes.find(scene => scene.name === name).projection, subscriptions: [],

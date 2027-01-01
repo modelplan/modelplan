@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -17,9 +18,9 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
-var update = flag.Bool("update-surfaces", false, "rewrite schema/app-cli/surfaces/scenes.json")
+var update = flag.Bool("update-surfaces", false, "rewrite schema/app-cli/surfaces/scenes")
 
-const golden = "../../../schema/app-cli/surfaces/scenes.json"
+const golden = "../../../schema/app-cli/surfaces/scenes"
 
 // A Tuesday, 10:30 in Shanghai.
 var now = time.Date(2026, 12, 15, 2, 30, 0, 0, time.UTC)
@@ -411,34 +412,130 @@ func asSent(p rows.Projection) rows.Projection {
 	return p
 }
 
-// The golden file is what the native drawing and the web page are held to, in both languages.
+// Generate in engine order. The filenames identify scenes independently of their position.
+func sceneFiles(drawn []scene) (map[string][]byte, error) {
+	files := map[string][]byte{}
+	add := func(name string, value any) error {
+		file := name + ".json"
+		if name == "" || filepath.Base(file) != file || strings.Contains(name, "\\") {
+			return fmt.Errorf("%s: invalid scene name", file)
+		}
+		if _, exists := files[file]; exists {
+			return fmt.Errorf("%s: scene declared twice", file)
+		}
+		data, err := json.MarshalIndent(value, "", "  ")
+		if err != nil {
+			return fmt.Errorf("%s: %w", file, err)
+		}
+		files[file] = append(data, '\n')
+		return nil
+	}
+	for name, value := range map[string]any{"version": 1, "now": now, "timeZone": "Asia/Shanghai",
+		"hoverCards": hoverCards(), "noticeScenes": noticeScenes(), "glanceExpiry": expiryReply(),
+		"walletExpiry": BuildQuery(walletExpiryInput()), "glanceExpiryPictures": expiryPictures()} {
+		if err := add(name, value); err != nil {
+			return nil, err
+		}
+	}
+	for _, s := range drawn {
+		s.Projection = asSent(s.Projection)
+		if err := add(s.Name, s); err != nil {
+			return nil, err
+		}
+	}
+	return files, nil
+}
+
+func checkSceneFiles(dir string, files map[string][]byte, rewrite bool) error {
+	if rewrite {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return err
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		file := entry.Name()
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("%s: expected a regular file", file)
+		}
+		if _, ok := files[file]; ok {
+			continue
+		}
+		if !rewrite || filepath.Ext(file) != ".json" {
+			return fmt.Errorf("%s: unexpected scene file", file)
+		}
+		if err := os.Remove(filepath.Join(dir, file)); err != nil {
+			return err
+		}
+	}
+	for file, data := range files {
+		path := filepath.Join(dir, file)
+		if rewrite {
+			if err := os.WriteFile(path, data, 0644); err != nil {
+				return err
+			}
+		}
+		got, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(got, data) {
+			return fmt.Errorf("%s: scene changed; run: go test ./internal/surfaces -args -update-surfaces", file)
+		}
+	}
+	return nil
+}
+
 func TestScenesMatchTheGoldenFile(t *testing.T) {
-	drawn := scenes()
-	for i := range drawn {
-		drawn[i].Projection = asSent(drawn[i].Projection)
-	}
-	got, err := json.MarshalIndent(map[string]any{"version": 1, "now": now, "timeZone": "Asia/Shanghai",
-		"scenes": drawn, "hoverCards": hoverCards(), "noticeScenes": noticeScenes(), "glanceExpiry": expiryReply(),
-		"walletExpiry":         BuildQuery(walletExpiryInput()),
-		"glanceExpiryPictures": expiryPictures()}, "", "  ")
+	files, err := sceneFiles(scenes())
 	if err != nil {
 		t.Fatal(err)
 	}
-	got = append(got, '\n')
-	if *update {
-		if err := os.MkdirAll("../../../schema/app-cli/surfaces", 0755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(golden, got, 0644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	want, err := os.ReadFile(golden)
-	if err != nil {
+	if err := checkSceneFiles(golden, files, *update); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(got, want) {
-		t.Fatal("scenes changed; run: go test ./internal/surfaces -args -update-surfaces")
+}
+
+func TestDuplicateSceneName(t *testing.T) {
+	_, err := sceneFiles([]scene{{Name: "twice"}, {Name: "twice"}})
+	if err == nil || !strings.Contains(err.Error(), "twice.json") {
+		t.Fatalf("expected duplicate twice.json, got %v", err)
+	}
+}
+
+func TestSceneDirectoryRejectsInvalidFiles(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string][]byte{"one.json": []byte("{\"name\":\"one\"}\n")}
+	check := func(file string) {
+		t.Helper()
+		if err := checkSceneFiles(dir, files, false); err == nil || !strings.Contains(err.Error(), file) {
+			t.Fatalf("expected rejection naming %s, got %v", file, err)
+		}
+	}
+	check("one.json")
+	if err := checkSceneFiles(dir, files, true); err != nil {
+		t.Fatal(err)
+	}
+	one, other := filepath.Join(dir, "one.json"), filepath.Join(dir, "other.json")
+	if err := os.WriteFile(other, []byte("{\"name\":\"other\"}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	check("other.json")
+	if err := os.Remove(other); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(one, other); err != nil {
+		t.Fatal(err)
+	}
+	check("other.json")
+	if err := checkSceneFiles(dir, files, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(other); !os.IsNotExist(err) {
+		t.Fatalf("stale scene remains: %v", err)
 	}
 }
 

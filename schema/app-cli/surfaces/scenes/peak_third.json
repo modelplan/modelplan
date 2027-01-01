@@ -1,0 +1,1268 @@
+{
+  "name": "peak_third",
+  "projection": {
+    "rowsVersion": 1,
+    "consentGeneration": 0,
+    "rows": [
+      {
+        "id": "kimi",
+        "kind": "tool",
+        "order": 6,
+        "name": {
+          "en": "Kimi Code",
+          "zh": "Kimi Code"
+        },
+        "vendorKey": "kimi",
+        "surfaces": [
+          "dock",
+          "menu",
+          "settings"
+        ],
+        "consent": "allowed",
+        "state": "fresh",
+        "reason": {
+          "code": "ok",
+          "class": "reading",
+          "text": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          }
+        },
+        "nextStep": null,
+        "accounts": [
+          {
+            "resetCards": {
+              "state": "unknown",
+              "count": null,
+              "truncated": false,
+              "sources": []
+            },
+            "route": "saved_login_api",
+            "subscriptionRef": "0000000000000001",
+            "accountLocator": null,
+            "plan": {
+              "id": "kimi code",
+              "name": {
+                "en": "Kimi Code",
+                "zh": "Kimi Code"
+              }
+            },
+            "beta": false,
+            "credits": null,
+            "valueState": "current",
+            "observedAt": "2026-12-15T02:29:00Z",
+            "freshUntil": "2026-12-15T02:59:00Z",
+            "lastFailure": null,
+            "windows": [
+              {
+                "id": "weekly:604800:main:main",
+                "role": "weekly",
+                "durationSeconds": 604800,
+                "label": {
+                  "en": "Weekly",
+                  "zh": "每周"
+                },
+                "limitKey": "main",
+                "poolKey": "main",
+                "resetMode": "fixed",
+                "remainingPercent": 33,
+                "resetsAt": "2026-12-16T18:30:00Z",
+                "observedAt": "2026-12-15T02:29:00Z",
+                "current": true,
+                "validUntil": "2026-12-15T02:59:00Z",
+                "displayUntil": "2026-12-16T18:30:00Z",
+                "displayEnds": "reset",
+                "nextChangeAt": "2026-12-15T02:39:00Z"
+              }
+            ],
+            "nextChangeAt": "2026-12-15T02:39:00Z",
+            "quotaDisplay": [
+              {
+                "state": "normal",
+                "available": true,
+                "payAsYouGo": false,
+                "readingUsable": true,
+                "order": "000000000000000067.00",
+                "limitingWindowId": "weekly:604800:main:main",
+                "tightestWindowId": "weekly:604800:main:main",
+                "cells": [
+                  {},
+                  {
+                    "windowId": "weekly:604800:main:main"
+                  }
+                ],
+                "windows": [
+                  {
+                    "id": "weekly:604800:main:main",
+                    "state": "normal",
+                    "conclusion": {
+                      "state": "cannot_tell",
+                      "reason": "too_few_readings"
+                    }
+                  }
+                ]
+              },
+              {
+                "from": "2026-12-15T02:39:00Z",
+                "state": "stale",
+                "available": true,
+                "payAsYouGo": false,
+                "readingUsable": true,
+                "order": "000000000000000067.00",
+                "limitingWindowId": "weekly:604800:main:main",
+                "tightestWindowId": "weekly:604800:main:main",
+                "cells": [
+                  {},
+                  {
+                    "windowId": "weekly:604800:main:main"
+                  }
+                ],
+                "windows": [
+                  {
+                    "id": "weekly:604800:main:main",
+                    "state": "stale",
+                    "conclusion": {
+                      "state": "cannot_tell",
+                      "reason": "too_few_readings"
+                    }
+                  }
+                ]
+              },
+              {
+                "from": "2026-12-15T03:29:00.001Z",
+                "state": "stale",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": false,
+                "order": "000000000000000067.00",
+                "limitingWindowId": "weekly:604800:main:main",
+                "tightestWindowId": "weekly:604800:main:main",
+                "cells": [
+                  {},
+                  {
+                    "windowId": "weekly:604800:main:main"
+                  }
+                ],
+                "windows": [
+                  {
+                    "id": "weekly:604800:main:main",
+                    "state": "stale",
+                    "conclusion": {
+                      "state": "cannot_tell",
+                      "reason": "too_few_readings"
+                    }
+                  }
+                ],
+                "availabilityNotice": {
+                  "priority": 3,
+                  "showWithAvailable": true,
+                  "heading": {
+                    "en": "Readings are out of date",
+                    "zh": "读数已过期"
+                  },
+                  "detail": {
+                    "en": "Updates after the next successful read.",
+                    "zh": "下次成功读取后更新"
+                  }
+                }
+              },
+              {
+                "from": "2026-12-16T18:30:00Z",
+                "state": "none",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": false,
+                "order": "000000000000000000.00",
+                "cells": [
+                  {},
+                  {}
+                ],
+                "windows": [],
+                "availabilityNotice": {
+                  "priority": 3,
+                  "showWithAvailable": true,
+                  "heading": {
+                    "en": "Readings are out of date",
+                    "zh": "读数已过期"
+                  },
+                  "detail": {
+                    "en": "Updates after the next successful read.",
+                    "zh": "下次成功读取后更新"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "resetCards": {
+              "state": "unknown",
+              "count": null,
+              "truncated": false,
+              "sources": []
+            },
+            "route": "saved_login_api",
+            "subscriptionRef": "0000000000000002",
+            "accountLocator": null,
+            "plan": {
+              "id": "kimi code",
+              "name": {
+                "en": "Kimi Code",
+                "zh": "Kimi Code"
+              }
+            },
+            "beta": false,
+            "credits": null,
+            "valueState": "current",
+            "observedAt": "2026-12-15T02:29:00Z",
+            "freshUntil": "2026-12-15T02:59:00Z",
+            "lastFailure": null,
+            "windows": [
+              {
+                "id": "weekly:604800:main:main",
+                "role": "weekly",
+                "durationSeconds": 604800,
+                "label": {
+                  "en": "Weekly",
+                  "zh": "每周"
+                },
+                "limitKey": "main",
+                "poolKey": "main",
+                "resetMode": "fixed",
+                "remainingPercent": 34,
+                "resetsAt": "2026-12-16T18:30:00Z",
+                "observedAt": "2026-12-15T02:29:00Z",
+                "current": true,
+                "validUntil": "2026-12-15T02:59:00Z",
+                "displayUntil": "2026-12-16T18:30:00Z",
+                "displayEnds": "reset",
+                "nextChangeAt": "2026-12-15T02:39:00Z"
+              }
+            ],
+            "nextChangeAt": "2026-12-15T02:39:00Z",
+            "quotaDisplay": [
+              {
+                "state": "normal",
+                "available": true,
+                "payAsYouGo": false,
+                "readingUsable": true,
+                "order": "000000000000000066.00",
+                "limitingWindowId": "weekly:604800:main:main",
+                "tightestWindowId": "weekly:604800:main:main",
+                "cells": [
+                  {},
+                  {
+                    "windowId": "weekly:604800:main:main"
+                  }
+                ],
+                "windows": [
+                  {
+                    "id": "weekly:604800:main:main",
+                    "state": "normal",
+                    "conclusion": {
+                      "state": "cannot_tell",
+                      "reason": "too_few_readings"
+                    }
+                  }
+                ]
+              },
+              {
+                "from": "2026-12-15T02:39:00Z",
+                "state": "stale",
+                "available": true,
+                "payAsYouGo": false,
+                "readingUsable": true,
+                "order": "000000000000000066.00",
+                "limitingWindowId": "weekly:604800:main:main",
+                "tightestWindowId": "weekly:604800:main:main",
+                "cells": [
+                  {},
+                  {
+                    "windowId": "weekly:604800:main:main"
+                  }
+                ],
+                "windows": [
+                  {
+                    "id": "weekly:604800:main:main",
+                    "state": "stale",
+                    "conclusion": {
+                      "state": "cannot_tell",
+                      "reason": "too_few_readings"
+                    }
+                  }
+                ]
+              },
+              {
+                "from": "2026-12-15T03:29:00.001Z",
+                "state": "stale",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": false,
+                "order": "000000000000000066.00",
+                "limitingWindowId": "weekly:604800:main:main",
+                "tightestWindowId": "weekly:604800:main:main",
+                "cells": [
+                  {},
+                  {
+                    "windowId": "weekly:604800:main:main"
+                  }
+                ],
+                "windows": [
+                  {
+                    "id": "weekly:604800:main:main",
+                    "state": "stale",
+                    "conclusion": {
+                      "state": "cannot_tell",
+                      "reason": "too_few_readings"
+                    }
+                  }
+                ],
+                "availabilityNotice": {
+                  "priority": 3,
+                  "showWithAvailable": true,
+                  "heading": {
+                    "en": "Readings are out of date",
+                    "zh": "读数已过期"
+                  },
+                  "detail": {
+                    "en": "Updates after the next successful read.",
+                    "zh": "下次成功读取后更新"
+                  }
+                }
+              },
+              {
+                "from": "2026-12-16T18:30:00Z",
+                "state": "none",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": false,
+                "order": "000000000000000000.00",
+                "cells": [
+                  {},
+                  {}
+                ],
+                "windows": [],
+                "availabilityNotice": {
+                  "priority": 3,
+                  "showWithAvailable": true,
+                  "heading": {
+                    "en": "Readings are out of date",
+                    "zh": "读数已过期"
+                  },
+                  "detail": {
+                    "en": "Updates after the next successful read.",
+                    "zh": "下次成功读取后更新"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "expiresAt": "2026-12-15T02:59:00Z",
+        "stateAfterExpiry": {
+          "state": "stale",
+          "reason": {
+            "code": "stale_reading",
+            "class": "reading",
+            "text": {
+              "en": "Showing the last reading",
+              "zh": "显示的是上次读到的数"
+            }
+          },
+          "nextStep": {
+            "action": "refresh",
+            "text": {
+              "en": "Refresh later",
+              "zh": "稍后再刷新"
+            }
+          }
+        }
+      }
+    ],
+    "rowsSummary": {
+      "state": "ok",
+      "reason": {
+        "code": "ok",
+        "text": {
+          "en": "Readings and actions are available",
+          "zh": "读数或操作可用"
+        }
+      },
+      "text": {
+        "en": "Readings and actions are available",
+        "zh": "读数或操作可用"
+      },
+      "nextStep": null
+    }
+  },
+  "surfaces": {
+    "glance": {
+      "state": "ready",
+      "title": {
+        "en": "Quota · All",
+        "zh": "额度 · 全部"
+      },
+      "range": {
+        "en": "7d",
+        "zh": "7天"
+      },
+      "rangeDays": 7,
+      "columns": {
+        "short": {
+          "en": "",
+          "zh": ""
+        },
+        "long": {
+          "en": "Week",
+          "zh": "周"
+        }
+      },
+      "sentence": {
+        "en": "Too early to tell if it lasts",
+        "zh": "现在还看不出会不会提前用完"
+      },
+      "note": {
+        "en": "",
+        "zh": ""
+      },
+      "rows": [
+        {
+          "reason": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          },
+          "kind": "subscription",
+          "memberId": "0000000000000001",
+          "rowId": "kimi",
+          "vendorKey": "kimi",
+          "markDimmed": false,
+          "name": {
+            "en": "Kimi Code",
+            "zh": "Kimi Code"
+          },
+          "plan": {
+            "en": "",
+            "zh": ""
+          },
+          "label": {
+            "en": "7d",
+            "zh": "周"
+          },
+          "labelLong": {
+            "en": "",
+            "zh": ""
+          },
+          "value": {
+            "en": "33",
+            "zh": "33"
+          },
+          "unit": {
+            "en": "%",
+            "zh": "%"
+          },
+          "detail": {
+            "en": "in 1d 16h",
+            "zh": "1天16时后"
+          },
+          "mark": "none",
+          "emphasis": "value",
+          "bar": {
+            "lit": 4,
+            "needle": 0.2381
+          },
+          "long": {
+            "value": {
+              "en": "33",
+              "zh": "33"
+            },
+            "unit": {
+              "en": "%",
+              "zh": "%"
+            },
+            "detail": {
+              "en": "in 1d 16h",
+              "zh": "1天16时后"
+            },
+            "detailShort": {
+              "en": "2d",
+              "zh": "2天"
+            },
+            "mark": "none",
+            "emphasis": "value",
+            "bar": {
+              "lit": 4,
+              "needle": 0.2381
+            }
+          },
+          "peak": true,
+          "spoken": {
+            "en": "Kimi Code, weekly quota 33% left, resets in 1d 16h, Return opens the Deck on it",
+            "zh": "Kimi Code，周额度剩 33%，1天16时后重置，按回车打开完整面板并选中"
+          },
+          "lane": {
+            "bands": [
+              {
+                "usable": true
+              }
+            ],
+            "resets": [
+              "2026-12-16T18:30:00Z"
+            ],
+            "peaks": [
+              {
+                "from": "2026-12-15T01:30:00Z",
+                "until": "2026-12-15T05:30:00Z",
+                "tentative": false
+              }
+            ]
+          },
+          "tooltip": {
+            "en": "Kimi Code · last ok 10:29",
+            "zh": "Kimi Code · 上次成功 10:29"
+          }
+        },
+        {
+          "reason": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          },
+          "kind": "subscription",
+          "memberId": "0000000000000002",
+          "rowId": "kimi",
+          "vendorKey": "kimi",
+          "markDimmed": false,
+          "name": {
+            "en": "Kimi Code · 2",
+            "zh": "Kimi Code · 2"
+          },
+          "plan": {
+            "en": "Kimi Code",
+            "zh": "Kimi Code"
+          },
+          "label": {
+            "en": "7d",
+            "zh": "周"
+          },
+          "labelLong": {
+            "en": "",
+            "zh": ""
+          },
+          "value": {
+            "en": "34",
+            "zh": "34"
+          },
+          "unit": {
+            "en": "%",
+            "zh": "%"
+          },
+          "detail": {
+            "en": "in 1d 16h",
+            "zh": "1天16时后"
+          },
+          "mark": "none",
+          "emphasis": "value",
+          "bar": {
+            "lit": 5,
+            "needle": 0.2381
+          },
+          "long": {
+            "value": {
+              "en": "34",
+              "zh": "34"
+            },
+            "unit": {
+              "en": "%",
+              "zh": "%"
+            },
+            "detail": {
+              "en": "in 1d 16h",
+              "zh": "1天16时后"
+            },
+            "detailShort": {
+              "en": "2d",
+              "zh": "2天"
+            },
+            "mark": "none",
+            "emphasis": "value",
+            "bar": {
+              "lit": 5,
+              "needle": 0.2381
+            }
+          },
+          "peak": true,
+          "spoken": {
+            "en": "Kimi Code · 2, weekly quota 34% left, resets in 1d 16h, Return opens the Deck on it",
+            "zh": "Kimi Code · 2，周额度剩 34%，1天16时后重置，按回车打开完整面板并选中"
+          },
+          "lane": {
+            "bands": [
+              {
+                "usable": true
+              }
+            ],
+            "resets": [
+              "2026-12-16T18:30:00Z"
+            ],
+            "peaks": [
+              {
+                "from": "2026-12-15T01:30:00Z",
+                "until": "2026-12-15T05:30:00Z",
+                "tentative": false
+              }
+            ]
+          },
+          "tooltip": {
+            "en": "Kimi Code · 2 · last ok 10:29",
+            "zh": "Kimi Code · 2 · 上次成功 10:29"
+          }
+        }
+      ],
+      "restRows": [],
+      "days": [
+        {
+          "label": {
+            "en": "now",
+            "zh": "今"
+          }
+        },
+        {
+          "at": "2026-12-16T04:00:00Z",
+          "label": {
+            "en": "Wed",
+            "zh": "三"
+          }
+        },
+        {
+          "at": "2026-12-17T04:00:00Z",
+          "label": {
+            "en": "Thu",
+            "zh": "四"
+          }
+        },
+        {
+          "at": "2026-12-18T04:00:00Z",
+          "label": {
+            "en": "Fri",
+            "zh": "五"
+          }
+        },
+        {
+          "at": "2026-12-19T04:00:00Z",
+          "label": {
+            "en": "Sat",
+            "zh": "六"
+          }
+        },
+        {
+          "at": "2026-12-20T04:00:00Z",
+          "label": {
+            "en": "Sun",
+            "zh": "日"
+          }
+        },
+        {
+          "at": "2026-12-21T04:00:00Z",
+          "label": {
+            "en": "Mon",
+            "zh": "一"
+          }
+        }
+      ],
+      "lanes": [
+        {
+          "memberId": "0000000000000001",
+          "rowId": "kimi",
+          "vendorKey": "kimi",
+          "name": {
+            "en": "Kimi Code",
+            "zh": "Kimi Code"
+          },
+          "lane": {
+            "bands": [
+              {
+                "usable": true
+              }
+            ],
+            "resets": [
+              "2026-12-16T18:30:00Z"
+            ],
+            "peaks": [
+              {
+                "from": "2026-12-15T01:30:00Z",
+                "until": "2026-12-15T05:30:00Z",
+                "tentative": false
+              }
+            ]
+          }
+        },
+        {
+          "memberId": "0000000000000002",
+          "rowId": "kimi",
+          "vendorKey": "kimi",
+          "name": {
+            "en": "Kimi Code · 2",
+            "zh": "Kimi Code · 2"
+          },
+          "lane": {
+            "bands": [
+              {
+                "usable": true
+              }
+            ],
+            "resets": [
+              "2026-12-16T18:30:00Z"
+            ],
+            "peaks": [
+              {
+                "from": "2026-12-15T01:30:00Z",
+                "until": "2026-12-15T05:30:00Z",
+                "tentative": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "widget": {
+      "state": "ready",
+      "title": {
+        "en": "Quota Bar",
+        "zh": "额度条"
+      },
+      "range": {
+        "en": "",
+        "zh": ""
+      },
+      "sentence": {
+        "en": "",
+        "zh": ""
+      },
+      "note": {
+        "en": "",
+        "zh": ""
+      },
+      "rows": [
+        {
+          "reason": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          },
+          "card": {
+            "headerAge": {
+              "en": "Updated 1 min ago",
+              "zh": "1 分钟前更新"
+            },
+            "heldNote": {
+              "en": "",
+              "zh": ""
+            },
+            "readingState": "ok",
+            "reason": {
+              "en": "Reading available",
+              "zh": "已读到用量"
+            },
+            "guidance": {
+              "en": "",
+              "zh": ""
+            },
+            "actionLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "keptReason": {
+              "en": "Reading available",
+              "zh": "已读到用量"
+            },
+            "legendQuota": {
+              "en": "quota left 33%",
+              "zh": "额度剩 33%"
+            },
+            "legendTime": {
+              "en": "time left 24%",
+              "zh": "本周期时间剩 24%"
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": false,
+            "dimmedHeadline": false,
+            "wrapBasis": true,
+            "heldMenuLine": {
+              "en": "Kimi Code · Last reading · Remaining 33%",
+              "zh": "Kimi Code · 上次读数 · 剩余 33%"
+            },
+            "usedMenuLine": {
+              "en": "Kimi Code · Used 67% · Reading available",
+              "zh": "Kimi Code · 已用 67% · 已读到用量"
+            },
+            "heldUsedMenuLine": {
+              "en": "Kimi Code · Last reading · Used 67%",
+              "zh": "Kimi Code · 上次读数 · 已用 67%"
+            },
+            "conclusion": {
+              "en": "Can't tell yet if it will last",
+              "zh": "暂时无法估算"
+            },
+            "basis": {
+              "en": "resets in 1d 16h · Thu 02:30",
+              "zh": "1天16时后恢复 · 四 02:30"
+            },
+            "menuLine": {
+              "en": "Kimi Code · Remaining 33% · Reading available",
+              "zh": "Kimi Code · 剩余 33% · 已读到用量"
+            },
+            "mainWindowId": "weekly:604800:main:main",
+            "name": {
+              "en": "Kimi Code",
+              "zh": "Kimi Code"
+            },
+            "plan": {
+              "en": "",
+              "zh": ""
+            },
+            "windows": [
+              {
+                "hover": {
+                  "name": {
+                    "en": "Week",
+                    "zh": "周额"
+                  },
+                  "value": {
+                    "en": "33%",
+                    "zh": "33%"
+                  },
+                  "detail": {
+                    "en": "in 1d 16h",
+                    "zh": "1天16时后"
+                  }
+                },
+                "remainingFraction": 0.33,
+                "windowId": "weekly:604800:main:main",
+                "name": {
+                  "en": "Week",
+                  "zh": "周"
+                },
+                "value": {
+                  "en": "33",
+                  "zh": "33"
+                },
+                "unit": {
+                  "en": "%",
+                  "zh": "%"
+                },
+                "detail": {
+                  "en": "in 1d 16h",
+                  "zh": "1天16时后"
+                },
+                "period": {
+                  "en": "every 7d",
+                  "zh": "每 7 天"
+                },
+                "pace": {
+                  "en": "under pace",
+                  "zh": "用得比时间慢"
+                },
+                "paceBasis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "mark": "none",
+                "emphasis": "value",
+                "bar": {
+                  "lit": 4,
+                  "needle": 0.2381
+                },
+                "tooltip": {
+                  "en": "last ok 10:29",
+                  "zh": "上次成功 10:29"
+                }
+              }
+            ],
+            "peakUntil": "2026-12-15T05:30:00Z",
+            "lastOk": {
+              "en": "last ok 10:29",
+              "zh": "上次成功 10:29"
+            },
+            "cause": {
+              "en": "",
+              "zh": ""
+            },
+            "nextStep": {
+              "en": "",
+              "zh": ""
+            },
+            "today": {
+              "en": "",
+              "zh": ""
+            },
+            "sevenDays": {
+              "en": "",
+              "zh": ""
+            },
+            "balance": {
+              "en": "",
+              "zh": ""
+            },
+            "resetEvent": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "speech": {
+            "name": {
+              "en": "Kimi Code",
+              "zh": "Kimi Code"
+            },
+            "tag": {
+              "en": "1",
+              "zh": "1"
+            },
+            "window": {
+              "en": "weekly",
+              "zh": "周"
+            },
+            "value": {
+              "en": "33%",
+              "zh": "33%"
+            },
+            "state": {
+              "en": "left",
+              "zh": "剩"
+            },
+            "timing": {
+              "en": "resets in 1d 16h",
+              "zh": "1天16时后重置"
+            },
+            "running": {
+              "en": "",
+              "zh": ""
+            },
+            "lastRead": {
+              "en": "",
+              "zh": ""
+            },
+            "nextStep": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "kind": "subscription",
+          "memberId": "0000000000000001",
+          "rowId": "kimi",
+          "vendorKey": "kimi",
+          "markDimmed": false,
+          "name": {
+            "en": "Kimi Code",
+            "zh": "Kimi Code"
+          },
+          "plan": {
+            "en": "1",
+            "zh": "1"
+          },
+          "label": {
+            "en": "wk",
+            "zh": "周"
+          },
+          "labelLong": {
+            "en": "wk 2d",
+            "zh": "周 2天"
+          },
+          "value": {
+            "en": "33",
+            "zh": "33"
+          },
+          "unit": {
+            "en": "%",
+            "zh": "%"
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "value",
+          "bar": {
+            "lit": 4,
+            "needle": 0.2381
+          },
+          "tile": "normal",
+          "reset": {
+            "en": "in 2d",
+            "zh": "2天后"
+          },
+          "spokenPlain": {
+            "en": "Kimi Code, 1, weekly quota, resets in 1d 16h",
+            "zh": "Kimi Code，1，周额度，1天16时后重置"
+          },
+          "peak": true,
+          "spoken": {
+            "en": "Kimi Code, 1, weekly quota 33% left, resets in 1d 16h",
+            "zh": "Kimi Code，1，周额度剩 33%，1天16时后重置"
+          }
+        },
+        {
+          "reason": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          },
+          "card": {
+            "headerAge": {
+              "en": "Updated 1 min ago",
+              "zh": "1 分钟前更新"
+            },
+            "heldNote": {
+              "en": "",
+              "zh": ""
+            },
+            "readingState": "ok",
+            "reason": {
+              "en": "Reading available",
+              "zh": "已读到用量"
+            },
+            "guidance": {
+              "en": "",
+              "zh": ""
+            },
+            "actionLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "keptReason": {
+              "en": "Reading available",
+              "zh": "已读到用量"
+            },
+            "legendQuota": {
+              "en": "quota left 34%",
+              "zh": "额度剩 34%"
+            },
+            "legendTime": {
+              "en": "time left 24%",
+              "zh": "本周期时间剩 24%"
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": false,
+            "dimmedHeadline": false,
+            "wrapBasis": true,
+            "heldMenuLine": {
+              "en": "Kimi Code · 2 · Last reading · Remaining 34%",
+              "zh": "Kimi Code · 2 · 上次读数 · 剩余 34%"
+            },
+            "usedMenuLine": {
+              "en": "Kimi Code · 2 · Used 66% · Reading available",
+              "zh": "Kimi Code · 2 · 已用 66% · 已读到用量"
+            },
+            "heldUsedMenuLine": {
+              "en": "Kimi Code · 2 · Last reading · Used 66%",
+              "zh": "Kimi Code · 2 · 上次读数 · 已用 66%"
+            },
+            "conclusion": {
+              "en": "Can't tell yet if it will last",
+              "zh": "暂时无法估算"
+            },
+            "basis": {
+              "en": "resets in 1d 16h · Thu 02:30",
+              "zh": "1天16时后恢复 · 四 02:30"
+            },
+            "menuLine": {
+              "en": "Kimi Code · 2 · Remaining 34% · Reading available",
+              "zh": "Kimi Code · 2 · 剩余 34% · 已读到用量"
+            },
+            "mainWindowId": "weekly:604800:main:main",
+            "name": {
+              "en": "Kimi Code · 2",
+              "zh": "Kimi Code · 2"
+            },
+            "plan": {
+              "en": "Kimi Code",
+              "zh": "Kimi Code"
+            },
+            "windows": [
+              {
+                "hover": {
+                  "name": {
+                    "en": "Week",
+                    "zh": "周额"
+                  },
+                  "value": {
+                    "en": "34%",
+                    "zh": "34%"
+                  },
+                  "detail": {
+                    "en": "in 1d 16h",
+                    "zh": "1天16时后"
+                  }
+                },
+                "remainingFraction": 0.34,
+                "windowId": "weekly:604800:main:main",
+                "name": {
+                  "en": "Week",
+                  "zh": "周"
+                },
+                "value": {
+                  "en": "34",
+                  "zh": "34"
+                },
+                "unit": {
+                  "en": "%",
+                  "zh": "%"
+                },
+                "detail": {
+                  "en": "in 1d 16h",
+                  "zh": "1天16时后"
+                },
+                "period": {
+                  "en": "every 7d",
+                  "zh": "每 7 天"
+                },
+                "pace": {
+                  "en": "under pace",
+                  "zh": "用得比时间慢"
+                },
+                "paceBasis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "mark": "none",
+                "emphasis": "value",
+                "bar": {
+                  "lit": 5,
+                  "needle": 0.2381
+                },
+                "tooltip": {
+                  "en": "last ok 10:29",
+                  "zh": "上次成功 10:29"
+                }
+              }
+            ],
+            "peakUntil": "2026-12-15T05:30:00Z",
+            "lastOk": {
+              "en": "last ok 10:29",
+              "zh": "上次成功 10:29"
+            },
+            "cause": {
+              "en": "",
+              "zh": ""
+            },
+            "nextStep": {
+              "en": "",
+              "zh": ""
+            },
+            "today": {
+              "en": "",
+              "zh": ""
+            },
+            "sevenDays": {
+              "en": "",
+              "zh": ""
+            },
+            "balance": {
+              "en": "",
+              "zh": ""
+            },
+            "resetEvent": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "speech": {
+            "name": {
+              "en": "Kimi Code · 2",
+              "zh": "Kimi Code · 2"
+            },
+            "tag": {
+              "en": "2",
+              "zh": "2"
+            },
+            "window": {
+              "en": "weekly",
+              "zh": "周"
+            },
+            "value": {
+              "en": "34%",
+              "zh": "34%"
+            },
+            "state": {
+              "en": "left",
+              "zh": "剩"
+            },
+            "timing": {
+              "en": "resets in 1d 16h",
+              "zh": "1天16时后重置"
+            },
+            "running": {
+              "en": "",
+              "zh": ""
+            },
+            "lastRead": {
+              "en": "",
+              "zh": ""
+            },
+            "nextStep": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "kind": "subscription",
+          "memberId": "0000000000000002",
+          "rowId": "kimi",
+          "vendorKey": "kimi",
+          "markDimmed": false,
+          "name": {
+            "en": "Kimi Code · 2",
+            "zh": "Kimi Code · 2"
+          },
+          "plan": {
+            "en": "2",
+            "zh": "2"
+          },
+          "label": {
+            "en": "wk",
+            "zh": "周"
+          },
+          "labelLong": {
+            "en": "wk 2d",
+            "zh": "周 2天"
+          },
+          "value": {
+            "en": "34",
+            "zh": "34"
+          },
+          "unit": {
+            "en": "%",
+            "zh": "%"
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "value",
+          "bar": {
+            "lit": 5,
+            "needle": 0.2381
+          },
+          "tile": "normal",
+          "reset": {
+            "en": "in 2d",
+            "zh": "2天后"
+          },
+          "spokenPlain": {
+            "en": "Kimi Code · 2, 2, weekly quota, resets in 1d 16h",
+            "zh": "Kimi Code · 2，2，周额度，1天16时后重置"
+          },
+          "peak": true,
+          "spoken": {
+            "en": "Kimi Code · 2, 2, weekly quota 34% left, resets in 1d 16h",
+            "zh": "Kimi Code · 2，2，周额度剩 34%，1天16时后重置"
+          }
+        }
+      ],
+      "restRows": [],
+      "days": []
+    },
+    "nextChangeAt": "2026-12-15T02:31:00Z"
+  }
+}

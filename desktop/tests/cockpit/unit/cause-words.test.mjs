@@ -2,6 +2,7 @@
 // #3313: the Deck's half of the test over all causes. The engine writes class, sentence and next step of every cause per tool
 // (tests/shared/cause-words.json, cli/internal/surfaces/cause_words_test.go, which holds the Glance and the widget to them;
 // CauseWordsTests.swift holds the hover card). The Deck says the same sentence and asks only for a class the user must act on.
+import { loadScenes } from "../../../../scripts/surfaces/load.mjs";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -117,7 +118,7 @@ test('the rows of the quota states fixture say their cause in the words of the e
 });
 
 test('a failed sign-in with only the MCP count keeps its notice, cause and action together',()=>{
- const golden=JSON.parse(readFileSync(new URL('../../../../schema/app-cli/surfaces/scenes.json',import.meta.url)));
+ const golden=loadScenes();
  const now=Date.parse(golden.now);
  const {projection}=golden.scenes.find(scene=>scene.name==='count-only-failed');
  const [selected]=quotaRows({projection,subscriptions:[]},now);
@@ -134,7 +135,7 @@ test('a failed sign-in with only the MCP count keeps its notice, cause and actio
 });
 
 test('a kept failure that asks nothing adds no availability line beside the MCP count',()=>{
- const golden=JSON.parse(readFileSync(new URL('../../../../schema/app-cli/surfaces/scenes.json',import.meta.url)));
+ const golden=loadScenes();
  const now=Date.parse(golden.now);
  const {projection}=structuredClone(golden.scenes.find(scene=>scene.name==='count-only-failed'));
  const account=projection.rows.find(row=>row.id==='zai').accounts[0];

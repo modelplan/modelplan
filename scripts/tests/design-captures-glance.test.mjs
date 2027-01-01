@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
+import { loadScenes } from "../surfaces/load.mjs";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import test from "node:test";
 import { plan, readCaptures } from "../design-captures-plan.mjs";
 
@@ -34,7 +34,7 @@ test("Glance captures three rows with one kept week in both finishes and languag
 });
 
 test("both counted-used Glance captures use the engine's warning, spent and kept readings (#3229)", () => {
-  const scenes = JSON.parse(fs.readFileSync(new URL("../../schema/app-cli/surfaces/scenes.json", import.meta.url), "utf8")).scenes;
+  const scenes = loadScenes().scenes;
   for (const [size, count] of [["four", 4], ["eight", 8]]) {
     const scene = scenes.find(s => s.name === "glance_used_" + size);
     assert.equal(scene.basis, "used");
