@@ -12,7 +12,8 @@ linkCompiledStudy();
 const {quotaTimeline,failed}=await import('../quota-display-fixture.mjs');
 const compiled='../../../cockpit/.tmp/compiled/src/';
 const {quotaRows}=await import(compiled+'skins/te/quota.js');
-const {quotaRowsHTML,createQuotaPage,conclusions}=await import(compiled+'skins/te/pages/quota.js');
+const {createQuotaPage}=await import(compiled+'skins/te/pages/quota.js');
+const {quotaRowsHTML,conclusions}=await import('../quota-page-fixture.mjs');
 const {tapeHTML}=await import(compiled+'skins/te/tape.js');
 const {teCopy,teCountdown}=await import(compiled+'strings/te/common.js');
 
