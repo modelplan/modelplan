@@ -14,7 +14,7 @@ import { keepsCurrentPreview, moveForm } from './screen.js';
 import { after, focusElement } from './state.js';
 import { scrollWhere } from './where.js';
 import { launchShown } from './launch-display.js';
-import { chartControl, clearNavigation, followRow, restoreRowPosition, rowKey, visibleRows, wireRows } from './navigation.js';
+import { chartControl, chartTabStop, clearNavigation, followRow, glassButtons, restoreRowPosition, rowKey, visibleRows, wireRows } from './navigation.js';
 import type { ShellState } from '../../bridge.js';
 import type { TE } from './state.js';
 import { keepTape, moveToEvent, pickRange, resetTape, stepTape } from './tape-input.js';
@@ -236,7 +236,7 @@ export function returnToRow(c: TE) {
 export function act(c: TE, action: string, button?: HTMLElement | SVGElement) {
   if (!allowsAction(c, action, button)) return;
   const levels = action.startsWith('chart-model:') && !c.alerts && !c.pages.models.wireframe &&
-    button?.closest('svg, [data-role=te-answer]');
+    (button?.closest('svg') || button?.classList.contains('te-entry-name'));
   if (levels && button) {
     if (!c.navigation?.back?.row.startsWith('chart-model:')) followRow(c, button);
   } else if (button?.dataset.lead) {
@@ -668,6 +668,7 @@ export function wireInput(c: TE) {
   for (const type of ['contextmenu', 'dragstart']) {
     c.root.addEventListener(type, event => event.preventDefault(), { signal });
   }
+  const chartControls = () => [...c.top.querySelectorAll<SVGElement>(chartControl)];
   const chartPoint = (target: EventTarget | null) => target instanceof Element ?
     target.closest<SVGElement>('svg [data-act^="chart-model:"]') : null;
   let hovered: SVGElement | null = null;
@@ -718,7 +719,7 @@ export function wireInput(c: TE) {
     if (focused && !focused.isConnected) focused = null;
     if (focusedModel !== undefined) {
       // In 3D the focused model can leave the chart with the press that lets it go. The arrows then go on from the chart's own Tab stop.
-      const point = c.top.querySelector<SVGElement>(`svg [data-act^="chart-model:"][data-model-id="${CSS.escape(focusedModel)}"]`) ??
+      const point = chartControls().find(control => control.dataset.modelId === focusedModel) ??
         c.top.querySelector<SVGElement>('svg[data-view=wireframe] [data-role=te-model-point][tabindex="0"]');
       point?.focus({ preventScroll: true });
     }
@@ -788,7 +789,7 @@ export function wireInput(c: TE) {
     const action = event.isTrusted ? levelNear(event) : undefined;
     if (action) {
       event.stopPropagation();
-      c.act(action, c.top.querySelector<SVGElement>(`svg [data-act="${CSS.escape(action)}"]`) ?? undefined);
+      c.act(action, chartControls().find(control => control.dataset.act === action));
     }
   }, { signal });
   c.top.addEventListener('pointermove', event => {
@@ -820,7 +821,7 @@ export function wireInput(c: TE) {
   c.top.addEventListener('focusin', event => {
     const control = chartStop(event.target);
     if (!control) return;
-    c.top.querySelector(`${chartControl}[tabindex="0"]`)?.setAttribute('tabindex', '-1');
+    chartTabStop(c)?.setAttribute('tabindex', '-1');
     control.setAttribute('tabindex', '0');
     const point = chartPoint(control);
     if (!point) return;
@@ -839,7 +840,7 @@ export function wireInput(c: TE) {
     if (event.key === 'Tab' && !event.shiftKey && c.modelComparison) {
       c.clearModelComparison?.();
       c.refresh();
-      const answer = c.lower.querySelector<HTMLButtonElement>('[data-role=te-answer] button[data-glass-stop]');
+      const answer = glassButtons(c).find(button => button.dataset.act?.startsWith('chart-model:'));
       if (answer) { event.preventDefault(); answer.focus(); }
       return;
     }
@@ -849,7 +850,7 @@ export function wireInput(c: TE) {
     } else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
       event.preventDefault();
       c.root.dataset.kbdNav = '';
-      const controls = [...c.top.querySelectorAll<SVGElement>(chartControl)]
+      const controls = chartControls()
         .sort((a, b) => Number(a.dataset.cost) - Number(b.dataset.cost));
       const step = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1;
       controls[(controls.indexOf(control) + step + controls.length) % controls.length]?.focus();

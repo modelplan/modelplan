@@ -7,6 +7,8 @@ import { tePageNames } from '../../strings/te/common.js';
 /** What of the chart takes the keys: a model's point, or a level of the lit model that the knob can choose. */
 export const chartControl = ':is(svg [data-act^="chart-model:"], [data-level][data-act])';
 
+export const chartTabStop = (c: TE) => c.top.querySelector<SVGElement>(`${chartControl}[tabindex="0"]`);
+
 const scrollingList = (c: TE) => c.top.querySelector<HTMLElement>('.te-where-sessions, [data-role=quota-home-window-scroll]');
 const rowID = (row: HTMLElement) => row.dataset.lead ?? row.dataset.session ?? row.dataset.readingRow;
 export const visibleRows = (c: TE) => [...c.screen.querySelectorAll<HTMLElement>('[data-lead], .te-where-session[data-session], [data-reading-row]')]
@@ -30,13 +32,13 @@ function focusPick(c: TE, list: HTMLButtonElement[], next: HTMLButtonElement) {
 }
 
 /** Page actions that need a Tab stop of their own mark it in the glass markup. */
-const glassButtons = (c: TE) => c.alerts ? [] :
+export const glassButtons = (c: TE) => c.alerts ? [] :
   [...c.screen.querySelectorAll<HTMLButtonElement>('button[data-glass-stop]:not(:disabled)')];
 
 /** Inside the native shell Tab steps through the chart, the permission key and the open "More models" list before it leaves the glass. */
 export function glassTab(c: TE, target: Element | null, reverse: boolean) {
   const list = picks(c), pick = list.find(item => item === target) ?? list.find(item => item.tabIndex === 0) ?? list[0];
-  const point = c.top.querySelector<SVGElement>(`${chartControl}[tabindex="0"]`);
+  const point = chartTabStop(c);
   const offers = glassButtons(c);
   const stops = [point, ...offers, pick].filter(stop => !!stop);
   const at = stops.findIndex(stop => stop === target);
@@ -75,7 +77,7 @@ export function restoreRowPosition(c: TE, saved: RowOrigin) {
   const list = scrollingList(c);
   if (list) list.scrollTop = saved.listOffset;
   const row = visibleRows(c).find(item => rowID(item) === saved.row) ??
-    c.lower.querySelector<HTMLElement>(`[data-role=te-answer] [data-act="${CSS.escape(saved.row)}"]`);
+    glassButtons(c).find(button => button.dataset.act === saved.row);
   focusElement(c, row ?? c.screen);
 }
 
@@ -90,7 +92,7 @@ export function rowKey(c: TE, event: TEKey, target: Element) {
     }
   }
   if (target === c.screen && !c.alerts && c.screenPage === 3 && ['ArrowDown', 'Home'].includes(event.key)) {
-    const point = c.top.querySelector<SVGElement>(`${chartControl}[tabindex="0"]`);
+    const point = chartTabStop(c);
     if (point) {
       c.root.dataset.kbdNav = '';
       point.focus();
@@ -147,7 +149,7 @@ export function rowKey(c: TE, event: TEKey, target: Element) {
 function nameActions(c: TE) {
   const pages = tePageNames[c.appearance.locale];
   for (const row of c.screen.querySelectorAll<HTMLElement>('[data-lead]')) {
-    let name = row.matches('.te-lead-name') ? row : row.querySelector<HTMLElement>('.te-lead-name, [data-lead-action]');
+    let name = row.classList.contains('te-lead-name') ? row : row.querySelector<HTMLElement>('.te-lead-name, [data-lead-action]');
     if (!name && row.matches('li')) {
       // The reminder is a sentence. Only the name immediately before the mark is actionable.
       const mark = row.querySelector('.te-lead-mark');
