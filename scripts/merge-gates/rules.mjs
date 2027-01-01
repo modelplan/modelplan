@@ -197,7 +197,7 @@ export const MAC_UNAFFECTED = Object.freeze([
   // The TE drawings no Swift file reads; a visual change still declares its captures, and gets the Mac through that. The
   // package's resources, sources and menu bar pictures count.
   /^desktop\/official-visuals\/te\/(deck-(black|silver)\.svg|deck\.css)$/,
-  /^cli\/(?!go\.(mod|sum)$|internal\/(snapshot|digest|desktopcontract|contracttest|detect)\/|internal\/quota\/routes\.registry\.json$)/,
+  /^cli\/(?!go\.(mod|sum)$|internal\/(snapshot|digest|desktopcontract|contracttest|detect|catalogue)\/|internal\/quota\/routes\.registry\.json$)/,
   /^\.github\/(?!workflows\/(mac-compile|desktop\.yml$|trusted-mac\.yml$)|actions\/)/,
   // Of scripts/, only what a build or the Mac job reads counts: its own scripts, the generators and the pack checks.
   /^scripts\/(?!mac-compile\/|gen|check-[a-z-]+-pack|visual-pack|design-captures-plan|quota-colour)/,

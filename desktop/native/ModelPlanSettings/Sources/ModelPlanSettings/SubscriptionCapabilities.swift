@@ -183,6 +183,7 @@ public enum SubscriptionCapabilities {
         let id = tool.lowercased()
         var cells: [CapabilityCell] = []
         var line: SettingsText?, fix: RowFixEntry?, diagnosis: String?
+        let cantRead = SettingsText(catalogue: { WireCatalogue.sentence("reading.cantRead", locale: $0)! })
         func note(_ capability: ReaderCapability, state: SettingsText, cause: SettingsText?, code: String?, button: RowFixEntry?) {
             guard line == nil else { return }
             let part = capability.title
@@ -233,10 +234,10 @@ public enum SubscriptionCapabilities {
                 if let canon, unparsable.contains(canon), existingFix?.target != .checkUpdate,
                    !(id == "codex" && canon == "schema_changed"), !["zai", "zcode", "glm"].contains(id) {
                     // A retry cannot fix a changed format; the fix is a newer ModelPlan (D531).
-                    note(.quota, state: .init("can't read", "读不到"), cause: words, code: canon,
+                    note(.quota, state: cantRead, cause: words, code: canon,
                          button: .init(action: checkUpdate, target: .checkUpdate))
                 } else {
-                    note(.quota, state: .init("can't read", "读不到"), cause: words, code: canon, button: existingFix)
+                    note(.quota, state: cantRead, cause: words, code: canon, button: existingFix)
                 }
             }
         }
@@ -265,7 +266,7 @@ public enum SubscriptionCapabilities {
                         note(capability, state: .init("needs permission", "需要授权"), cause: nil, code: facts.code,
                              button: .init(action: allowReading, target: .openSettings))
                     case .stale: note(capability, state: .init("reading is old", "读数过期"), cause: nil, code: facts.code, button: nil)
-                    default: note(capability, state: .init("can't read", "读不到"), cause: nil, code: facts.code, button: nil)
+                    default: note(capability, state: cantRead, cause: nil, code: facts.code, button: nil)
                     }
                 }
                 continue

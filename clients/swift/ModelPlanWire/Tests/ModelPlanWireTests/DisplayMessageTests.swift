@@ -36,7 +36,8 @@ final class DisplayMessageTests: XCTestCase {
                 try JSONEncoder().encode(pair).write(to: page.appendingPathComponent(key + ".json"))
             }
             XCTAssertEqual(try WireCatalogue.loadMessages(in: bundle), pairs, folder)
-            let invalid = directory.appendingPathComponent("summary/summary.readersOff.json")
+            let invalid = directory.appendingPathComponent("summary", isDirectory: true)
+                .appendingPathComponent("summary.readersOff.json")
             try JSONEncoder().encode(["en": "Reading is off", "zh-CN": " "]).write(to: invalid)
             XCTAssertThrowsError(try WireCatalogue.loadMessages(in: bundle))
         }
