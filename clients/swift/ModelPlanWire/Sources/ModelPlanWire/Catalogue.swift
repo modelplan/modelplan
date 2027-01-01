@@ -11,6 +11,7 @@ public enum WireCatalogue {
             "glance.conditionalResetSeparator": [", announced reset by "],
             "glance.extraReset": [" extra reset "],
             "rows.accountQuotaConclusionPreview": ["account quota conclusion preview"],
+            "subscriptions.savedSignInPermission": ["The sign-in on this Mac, to ask for the quota. Its permission is under Reading paths and saved permissions in Settings › Subscriptions."],
             "summary.readersOff": ["Reading is off"],
         ],
         "zh-cn": [
@@ -18,6 +19,7 @@ public enum WireCatalogue {
             "glance.conditionalResetSeparator": ["，官方预告 "],
             "glance.extraReset": [" 额外重置"],
             "rows.accountQuotaConclusionPreview": ["账户额度结论预览"],
+            "subscriptions.savedSignInPermission": ["本机的登录信息，用来查额度；权限见设置 › 订阅中的「读取路径与已保存权限」。"],
             "summary.readersOff": ["读取已关闭"],
         ],
     ]
@@ -51,6 +53,10 @@ public enum WireCatalogue {
 
     public static func rowsAccountQuotaConclusionPreview(locale: String) -> String {
         sentence("rows.accountQuotaConclusionPreview", locale: locale)!
+    }
+
+    public static func subscriptionsSavedSignInPermission(locale: String) -> String {
+        sentence("subscriptions.savedSignInPermission", locale: locale)!
     }
 
     public static func summaryReadersOff(locale: String) -> String {
