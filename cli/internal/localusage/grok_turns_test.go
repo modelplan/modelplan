@@ -239,6 +239,61 @@ func grokUsageFixture(model string, total int) string {
 	return fmt.Sprintf(`{"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","totalTokens":%d,"primaryModelId":%q}]}`, total, model)
 }
 
+func TestGrokAgentModelBudget(t *testing.T) {
+	for _, name := range []string{"present", "missing"} {
+		t.Run(name, func(t *testing.T) {
+			g := newGrokTrees(t)
+			// Four ordered snapshots leave one byte for the last model lookup.
+			usage := grokUsageFixture("grok-first", 1)
+			padding := strings.Repeat(" ", (8<<20)-len(usage))
+			for _, session := range []string{"a", "b", "c"} {
+				g.writeAgent(session, usage+padding)
+			}
+			usage = grokUsageFixture("", 42)
+			g.writeAgent("d", usage+strings.Repeat(" ", (8<<20)-len(usage)-1))
+			if name == "present" {
+				fixtureFile(t, filepath.Join(grokAgentRoot(g.root), "d", "grok-session-model"), "grok-last\n")
+			}
+			want := map[string]int64{"grok-first": 3, "unknown": 42}
+			g.check("budget", want)
+			key := historyHash(g.a.Key, "history/path/"+g.a.ProfileRef+"/grok", grokAgentPrefix+"d/usage.json")
+			if cursor := historyReadState(g.cache, "grok", g.a).Files[key]; cursor.Retry != (name == "present") {
+				t.Errorf("first pass retry = %v for %s model", cursor.Retry, name)
+			}
+			if name == "present" {
+				want = map[string]int64{"grok-first": 3, "grok-last": 42}
+			}
+			g.check("second pass", want)
+			g.check("unchanged", want)
+			if got := historyReadState(g.cache, "grok", g.a).BytesRead; got != 0 {
+				t.Errorf("unchanged pass read %d bytes", got)
+			}
+		})
+	}
+}
+
+func TestGrokAgentModelReadError(t *testing.T) {
+	g := newGrokTrees(t)
+	g.writeAgent("session", grokUsageFixture("", 42))
+	model := filepath.Join(grokAgentRoot(g.root), "session", "grok-session-model")
+	fixtureFile(t, model, "grok-last\n")
+	if err := os.Chmod(model, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(model); !os.IsPermission(err) {
+		t.Skip("requires enforced file permissions")
+	}
+	g.check("unreadable", map[string]int64{"unknown": 42})
+	key := historyHash(g.a.Key, "history/path/"+g.a.ProfileRef+"/grok", grokAgentPrefix+"session/usage.json")
+	if !historyReadState(g.cache, "grok", g.a).Files[key].Retry {
+		t.Error("unreadable model did not mark the snapshot for retry")
+	}
+	if err := os.Chmod(model, 0600); err != nil {
+		t.Fatal(err)
+	}
+	g.check("readable", map[string]int64{"grok-last": 42})
+}
+
 func TestGrokAgentHostIsReadOnlyWithoutLegacySessions(t *testing.T) {
 	agent := map[string]int64{"grok-agent": 40}
 	for _, tc := range []struct {

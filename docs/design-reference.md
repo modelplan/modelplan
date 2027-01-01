@@ -135,8 +135,7 @@ One place per fact (#3052), each public standard once. The gate says what holds 
   `clients/` and `desktop/`. Tests, their lists and folder READMEs may travel with them. One exception for product code: a table row
   loses its `code_differs` mark, or only names of the mark's closing `[differs: ...]` tag (the last name takes the tag with it),
   or names another engine scene in `scene` (where the engine's test finds the row, not what the row demands), and nothing else changes. `checks` enforces this on a pull request, and again on each pull request a
-  merge group adds. It does not ask the pull requests that this repository's workflows open: the data mirror, the CodexBar pin and the
-  automatic revert.
+  merge group adds. It does not ask the pull requests that this repository's workflows open: the data mirror and the automatic revert.
 - In the Deck tables a row that is right has no `code_differs` key at all: delete the key, do not set it to null.
   `scripts/approved-target.mjs` accepts the deletion, not a null.
 - A mark and the row's expected failure in its state spec go together. A mark without one, and an expected failure on a row without
