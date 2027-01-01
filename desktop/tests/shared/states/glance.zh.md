@@ -24,7 +24,7 @@
 - 操作：Press anywhere on the line to close Glance, then open the update P38
 - 不能出现：Skipped or withdrawn versions; macOS notification
 - 出处：#4555
-- 代码与设计不同处：Pressing the line does nothing.
+- 代码与设计不同处：[differs: native] The line names no version and a press does nothing.
 
 ## 3. glance-counted-used
 

@@ -36,5 +36,6 @@
   {"id":"P35","from":"Alerts","press":"Update without updater","to":"Inert","back":[],"code_differs":"The mark-read button remains."},
   {"id":"P36","from":"Glance closed","press":"Glance row, +N or Full panel","to":"Inert","back":[]},
   {"id":"P37","from":"Deck closed","press":"Close","to":"Inert","back":[]},
-  {"id":"P38","from":"Glance","press":"Whole line: ModelPlan｜update available {version} › / ModelPlan｜有新版本 {version} ›","to":"Glance closes first, then the update window opens","back":[],"source":"#4555","open_question":null}
+  {"id":"P38","from":"Glance","press":"Whole line: ModelPlan｜update available {version} › / ModelPlan｜有新版本 {version} ›","to":"Glance closes first, then the update window opens","back":[],"source":"#4555","open_question":null},
+  {"id":"P39","from":"Alerts","press":"a quota alert's row / 额度提醒的一行","to":"Quota of that subscription, list closed","back":["Alerts again"],"source":"others-2; #4224","open_question":null,"code_differs":"Back or Esc returns to the alert on the original page. Alerts again opens the list over the subscription's Quota page."}
 ]
