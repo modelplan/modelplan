@@ -176,6 +176,17 @@ test("every scene copies a file that declares the test its filter names (#4286)"
   }
 });
 
+test("#4126 captures the flight, picker and rocket inspection in both finishes and languages", () => {
+  const result = plan("Design-captures: 4126-te-launch-flight", registry);
+  assert.equal(result.error, undefined);
+  const [scene] = result.scenarios;
+  const pictures = ["rest", "menu", "unticked", "unticked-folded", "ten", "turned", "near", "back"];
+  assert.deepEqual(scene.outputs, ["manifest.json", ...pictures.flatMap(name => ["silver", "black"].flatMap(finish =>
+    ["en-US", "zh-CN"].map(locale => `flight-${name}-${finish}-${locale}.png`)))]);
+  const swift = harnessText(scene);
+  for (const name of pictures) assert.ok(swift.includes(`picture("${name}")`), name);
+});
+
 test("#4230 captures both Deck windows from release, with a timing record even for missed pictures", () => {
   const result = plan("Visual-change: place cue\nDesign-captures: 4230-deck-first-frame", registry);
   assert.equal(result.error, undefined);

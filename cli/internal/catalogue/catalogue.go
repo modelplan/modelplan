@@ -46,6 +46,7 @@ var patterns = []struct {
 		"launch.skip": {"Skip"},
 		"launch.skipFlight": {"Skip flight"},
 		"launch.skipLabel": {"Press to skip the flight"},
+		"launch.untickFirst": {"Untick one first"},
 		"launch.waiting": {"Launch"},
 		"launch.waitingLabel": {"Press to launch"},
 		"reading.cantRead": {"can't read"},
@@ -84,6 +85,7 @@ var patterns = []struct {
 		"launch.skip": {"跳过"},
 		"launch.skipFlight": {"跳过飞行"},
 		"launch.skipLabel": {"按下跳过飞行"},
+		"launch.untickFirst": {"先取消一枚"},
 		"launch.waiting": {"按下 发射"},
 		"launch.waitingLabel": {"按下发射"},
 		"reading.cantRead": {"读不到"},
@@ -260,6 +262,11 @@ func LaunchSkipFlight() Message {
 // LaunchSkipLabel is the message "launch.skipLabel".
 func LaunchSkipLabel() Message {
 	return Message{Key: "launch.skipLabel", Params: map[string]any{}}
+}
+
+// LaunchUntickFirst is the message "launch.untickFirst".
+func LaunchUntickFirst() Message {
+	return Message{Key: "launch.untickFirst", Params: map[string]any{}}
 }
 
 // LaunchWaiting is the message "launch.waiting".

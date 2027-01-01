@@ -25,7 +25,27 @@
     "flight-unticked-silver-en-US.png",
     "flight-unticked-silver-zh-CN.png",
     "flight-unticked-black-en-US.png",
-    "flight-unticked-black-zh-CN.png"
+    "flight-unticked-black-zh-CN.png",
+    "flight-unticked-folded-silver-en-US.png",
+    "flight-unticked-folded-silver-zh-CN.png",
+    "flight-unticked-folded-black-en-US.png",
+    "flight-unticked-folded-black-zh-CN.png",
+    "flight-ten-silver-en-US.png",
+    "flight-ten-silver-zh-CN.png",
+    "flight-ten-black-en-US.png",
+    "flight-ten-black-zh-CN.png",
+    "flight-turned-silver-en-US.png",
+    "flight-turned-silver-zh-CN.png",
+    "flight-turned-black-en-US.png",
+    "flight-turned-black-zh-CN.png",
+    "flight-near-silver-en-US.png",
+    "flight-near-silver-zh-CN.png",
+    "flight-near-black-en-US.png",
+    "flight-near-black-zh-CN.png",
+    "flight-back-silver-en-US.png",
+    "flight-back-silver-zh-CN.png",
+    "flight-back-black-en-US.png",
+    "flight-back-black-zh-CN.png"
   ],
   "verifier": null
 }

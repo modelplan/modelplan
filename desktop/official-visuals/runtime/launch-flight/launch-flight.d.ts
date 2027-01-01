@@ -40,7 +40,7 @@ export type LaunchFlightOptions = {
   theme?: "silver" | "black";
   language?: "en" | "zh";
   /**
-   * At most nine. A model without ability, cost or time does not fly; it still counts for the grade of the
+   * At most ten. A model without ability, cost or time does not fly; it still counts for the grade of the
    * others' fuel. At least one must fly.
    */
   models: readonly FlightModel[];
@@ -58,6 +58,9 @@ export type LaunchFlight = {
   ignite(): void;
   /** Count or flight: go to the rest position now. */
   skip(): void;
+  /** Redraw once at rest. Await before replacing models again. Turn is in degrees,
+   * left reserves screen points and focus is the id to bring forward. */
+  updateRest(view: { models?: readonly FlightModel[]; turn?: number; left?: number; focus?: string | null }): Promise<void>;
   /** From rest: the way back. During count or flight: fade to the page. */
   back(): void;
   /** Stops the clock, frees the graphics card and removes the second canvas. The canvas cannot be used again. */

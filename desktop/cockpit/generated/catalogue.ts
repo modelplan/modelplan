@@ -133,6 +133,9 @@ const patterns = {
     "launch.skipLabel": [
       "Press to skip the flight"
     ],
+    "launch.untickFirst": [
+      "Untick one first"
+    ],
     "launch.waiting": [
       "Launch"
     ],
@@ -314,6 +317,9 @@ const patterns = {
     "launch.skipLabel": [
       "按下跳过飞行"
     ],
+    "launch.untickFirst": [
+      "先取消一枚"
+    ],
     "launch.waiting": [
       "按下 发射"
     ],
@@ -482,6 +488,10 @@ export function launchSkipFlight(locale: string): string {
 
 export function launchSkipLabel(locale: string): string {
   return format(patterns, locale, "launch.skipLabel", {});
+}
+
+export function launchUntickFirst(locale: string): string {
+  return format(patterns, locale, "launch.untickFirst", {});
 }
 
 export function launchWaiting(locale: string): string {

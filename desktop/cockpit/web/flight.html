@@ -6,19 +6,24 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <title>ModelPlan</title>
 <link rel="stylesheet" href="fonts/fonts.css">
-<link rel="stylesheet" href="runtime/field-scene/launch-field.css">
 <style>
 html,body,main{margin:0;height:100%;overflow:hidden;background:transparent;user-select:none}
 main canvas{position:absolute;inset:0}
 body>button{position:absolute;z-index:8;padding:8px 18px;background:#202225;color:white;
  border:1px solid #ffffff52;border-radius:24px;font:500 15px system-ui;cursor:pointer}
 button:hover{background:#34373b}
-#inspection{position:absolute;inset:0;opacity:0;pointer-events:none;background:#0e1011;transition:opacity .2s}
-#inspection.visible{opacity:1;pointer-events:auto}
+aside.lfw-menu{position:absolute;z-index:6;display:flex;flex-direction:column;min-height:0;isolation:isolate}
+aside.lfw-menu[hidden]{display:none}
+aside::before{content:"";position:absolute;inset:-10px -12px;z-index:-1;border-radius:22px;background:rgba(3,5,10,.6);
+ -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:0 0 34px 16px rgba(3,5,10,.42)}
+aside label{display:flex;align-items:center;height:36px;padding:0 12px;border-radius:10px;flex:none;
+ background:rgba(255,255,255,.045);border:1px solid #ffffff40}
+aside label:focus-within{border-color:rgba(223,96,76,.6);box-shadow:0 0 0 3px rgba(223,96,76,.12)}
+aside input{flex:1;min-width:0;border:0;outline:none;background:none;color:white;font:500 12.5px system-ui}
 #models{top:var(--controls-top,48px);left:30px}
 aside.lfw-menu{top:calc(var(--controls-top,48px) + 56px);left:30px;width:min(300px,40vw);
  max-height:calc(100vh - var(--controls-top,48px) - 92px);
- color:white;font:14px system-ui;--lfw-text:white;--lfw-body:system-ui;--lfw-line:#ffffff40}
+ color:white;font:14px system-ui}
 aside section{overflow:auto;min-height:0}
 aside button{display:block;width:100%;text-align:left;background:none;border:0;border-radius:9px;
  color:inherit;font:inherit;padding:9px;cursor:pointer}
@@ -27,11 +32,10 @@ aside button[aria-pressed=true]{background:#ffffff15}
 aside button[aria-pressed=true]::after{content:"✓";float:right}
 aside header{display:flex;align-items:center;gap:8px;padding:8px 0}
 aside output{white-space:nowrap}
-@media(prefers-reduced-motion:reduce){#inspection{transition:none}}
 </style>
 <script type="module" src="flight.js"></script>
 </head>
-<body><main><canvas></canvas></main><div id="inspection"></div>
+<body><main><canvas></canvas></main>
 <button id="return" hidden></button>
 <button id="models" aria-expanded="false" aria-controls="catalogue" hidden></button>
 <aside id="catalogue" class="lfw-menu" hidden>

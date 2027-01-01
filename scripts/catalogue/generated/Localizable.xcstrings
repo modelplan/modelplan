@@ -477,6 +477,23 @@
         }
       }
     },
+    "launch.untickFirst": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Untick one first"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先取消一枚"
+          }
+        }
+      }
+    },
     "launch.waiting": {
       "extractionState": "manual",
       "localizations": {

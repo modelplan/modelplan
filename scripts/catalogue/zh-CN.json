@@ -27,6 +27,7 @@
   "launch.skip": "跳过",
   "launch.skipFlight": "跳过飞行",
   "launch.skipLabel": "按下跳过飞行",
+  "launch.untickFirst": "先取消一枚",
   "launch.waiting": "按下 发射",
   "launch.waitingLabel": "按下发射",
   "reading.cantRead": "读不到",

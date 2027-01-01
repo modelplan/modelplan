@@ -46,7 +46,7 @@ test('the menu clears the menu bar and Return stays on screen at both fleet size
   assert.ok(html.includes('#models{top:var(--controls-top,48px)'));
   assert.ok(html.includes('aside.lfw-menu{top:calc(var(--controls-top,48px) + 56px)'));
   for (const [width, height, safeTop, top] of [[1440, 900, 0, 48], [1280, 800, 38, 48], [960, 600, 48, 58]]) {
-    for (const rockets of [2, 9]) {
+    for (const rockets of [2, 9, 10]) {
       const { button, rootStyle } = await page(true, { width, height, safeTop, rockets });
       assert.equal(rootStyle['--controls-top'], top + 'px');
       const x = parseFloat(button.style.left), y = parseFloat(button.style.top);
@@ -90,103 +90,115 @@ test('Reduce Motion bypasses the count and exposes the localized way back', asyn
   assert.deepEqual(events, ['loaded', '0', 'settled', 'back']);
 });
 
-test('inspection stays folded and idle until requested, scopes search and restores the original fleet', () => {
+test('only the flight module draws after settling, including near, drag and reset', async () => {
   const source = readFileSync(new URL('../../../cockpit/web/flight-inspection.js', import.meta.url), 'utf8');
-  const events = [], frames = [], updates = [];
-  let now = 0, draws = 0, field;
+  assert.doesNotMatch(source, /launch-field|createLaunchField|requestAnimationFrame/);
+  const events = [], updates = [];
   function element() {
     return {
-      hidden: true, value: '', children: [], classList: { add() {}, remove() {} },
+      hidden: true, value: '', children: [],
       setAttribute(key, value) { this[key] = value; },
       append(child) { this.children.push(child); },
       replaceChildren() { this.children = []; },
     };
   }
-  const stage = element(), toggle = element(), menu = element(), search = element(), list = element();
+  const toggle = element(), menu = element(), search = element(), list = element();
   const reset = element(), status = element();
-  const back = { offsetLeft: 1214, offsetTop: 104, offsetWidth: 86, offsetHeight: 38, style: {} };
-  toggle.offsetTop = 48;
-  let label = { left: 1066, right: 1222, width: 156, top: 112, bottom: 138 };
-  stage.querySelectorAll = () => [{ getBoundingClientRect: () => label }];
+  menu.getBoundingClientRect = () => ({ right: 330 });
   menu.querySelector = selector => ({ input: search, section: list, button: reset, output: status })[selector];
   const document = {
-    baseURI: 'https://example.invalid/', createElement: element,
-    querySelector: selector => ({ '#inspection': stage, '#models': toggle, '#return': back, aside: menu })[selector],
+    body: { dataset: {} }, createElement: element,
+    querySelector: selector => ({ '#models': toggle, aside: menu })[selector],
   };
+  const level = { ability: 1, time: 1, cost: 1, effort: 'medium' };
   const catalogue = Array.from({ length: 12 }, (_, index) => ({
-    id: String(index), name: 'Model ' + index, developerId: 'maker',
+    id: String(index), name: 'Model ' + index, developerId: 'maker', efforts: [level],
   }));
-  const models = catalogue.slice(0, 9).map(row => ({ ...row, ability: 1, time: 1, cost: 1 }));
+  const models = catalogue.slice(0, 9).map(row => ({ ...row, ...level }));
   const context = {
-    window: { addEventListener() {} }, document, URL, AbortController, innerWidth: 1440, cancelAnimationFrame() {},
-    performance: { now: () => now }, fuelGrades: () => new Map(),
-    windowModel: item => ({ ...item, sel: ['Low', 1, 1, 1], e: [] }),
-    createLaunchField(options) {
-      field = options;
-      now += 3000;
-      function draw() { draws++; inspector.schedule(draw); }
-      inspector.schedule(draw);
-      return { update: data => updates.push(data), setSelection() {}, dispose() {} };
-    },
+    window: { addEventListener() {}, removeEventListener() {} }, document, innerWidth: 1440,
+    teLaunchWords: { en: { untickFirst: 'Untick one first' } },
   };
   const create = vm.runInNewContext(source.replace(/^import .*$/gm, '').replace('export function', 'function') + '\ninspection', context);
-  const inspector = create({ catalogue: catalogue.map(item => ({ ...item, efforts: [] })), models, language: 'en' },
-    value => events.push(value), callback => frames.push(callback));
+  const inspector = create({ catalogue, models, language: 'en' }, value => events.push(value),
+    { async updateRest(view) { updates.push(view); } });
   inspector.show();
-  assert.ok(menu.hidden && !toggle.hidden && !inspector.active());
+  assert.ok(menu.hidden && !toggle.hidden && !updates.length);
   let focuses = 0;
   search.focus = () => { focuses++; };
   toggle.onclick();
+  await Promise.resolve();
+  assert.equal(updates.at(-1).left, 354);
   assert.equal(focuses, 0);
   search.onpointerdown();
   assert.equal(events.pop(), 'search');
   inspector.focusSearch();
   assert.equal(focuses, 1);
-  toggle.onclick();
-  inspector.focusSearch();
-  assert.ok(menu.hidden);
-  assert.equal(focuses, 1, 'ignore a late host reply after folding');
-  toggle.onclick();
-  assert.equal(field, undefined, 'opening the menu alone preserves the flight camera');
-  assert.equal(updates.length, 0);
-  assert.equal(list.children.length, 12);
-  assert.ok(list.children[9].disabled);
-  list.children[0].onclick();
-  assert.equal(updates.at(-1).shown.length, 8);
-  assert.equal(field.insets().left, 450);
-  assert.equal(field.gaugeLeft(), 358);
-  field.onFrame();
-  assert.equal(back.style.translate, '18px', 'nine-rocket label needs ten pixels of clearance');
-  label.right = 1390;
-  field.onFrame();
-  assert.equal(back.style.translate, '0px -56px', 'use the safe top row when the right edge is full');
-  label.right = 1170;
-  field.onFrame();
-  assert.equal(back.style.translate, '', 'return to the original anchor once clear');
-  assert.equal(frames.length, 1, 'schedule after cold setup');
-  now += 2000;
-  frames.shift()(now);
-  assert.equal(draws, 1);
-  assert.equal(frames.length, 0);
-  toggle.onclick();
-  assert.equal(field.insets().left, 136);
-  assert.equal(field.gaugeLeft(), 28);
-  assert.equal(frames.length, 1, 'folding wakes the settled interactive field');
-  toggle.onclick();
-  assert.equal(field.insets().left, 450);
-  assert.equal(field.gaugeLeft(), 358);
-  assert.equal(updates.at(-1).shown.length, 8);
   search.value = 'model 11';
   search.oninput();
   assert.equal(list.children.length, 1);
   list.children[0].onclick();
-  assert.equal(updates.at(-1).shown.at(-1), '11');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(updates.at(-1).models.length, 10);
+  assert.equal(updates.at(-1).models.at(-1).id, '11');
+  assert.equal(status.textContent, 'Untick one first');
+  search.value = '';
+  search.oninput();
+  assert.ok(list.children[10].disabled);
+  list.children[1].onclick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(updates.at(-1).models.length, 9);
+  assert.ok(!list.children[10].disabled);
   reset.onclick();
-  assert.deepEqual([...updates.at(-1).shown], models.map(row => row.id));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(updates.at(-1).models, models);
+  toggle.onclick();
+  inspector.drag(-180);
   inspector.inspect('3');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(updates.at(-1).turn, -12.5);
+  assert.equal(updates.at(-1).focus, '3');
+  assert.equal(updates.at(-1).left, 0);
   inspector.back();
+  assert.equal(inspector.focused(), null);
   assert.equal(events.length, 0);
   inspector.back();
   assert.deepEqual(events, ['back']);
-  inspector.dispose();
+  await inspector.dispose();
+  assert.equal(document.body.dataset.busy, 'false');
+});
+
+// Exercise the actual course on Linux without a GPU. These aliases are private
+// to the pinned 0.1.0 build. The WebGL companion (launch-rest.mjs) also checks
+// pixels so a transparent hull cannot pass on geometry alone.
+test('the flight projects one hull and scored plate per choice clear of the open menu', async () => {
+  const source = readFileSync(new URL('../../../official-visuals/runtime/launch-flight/launch-flight.js', import.meta.url), 'utf8');
+  const expose = '\nexport { _d as course, bd as rows, Ri as rest, yd as viewport, settledFrame };';
+  const { course, rows, rest, viewport, settledFrame } = await import('data:text/javascript;base64,' +
+    Buffer.from(source + expose).toString('base64'));
+  const screen = viewport({ w: 960, h: 600 });
+  for (const count of [2, 8, 9, 10]) {
+    const models = Array.from({ length: count }, (_, i) => ({
+      name: 'Model ' + (i + 1), id: String(i), maker: 'openai', ability: 10 + 5 * i, time: 30, cost: i + 1,
+    }));
+    const flight = course(rows(models));
+    const before = flight.hulls(flight.frame(rest));
+    for (const turn of [-22, 0, 38]) for (const focus of [null, '0']) {
+      const frame = settledFrame(flight, rest, rest, { turn, left: 354, focus }, screen);
+      const { hulls, names } = flight.nameLayout(frame);
+      assert.equal(hulls.length, count);
+      assert.equal(names.length, count);
+      for (const [index, model] of flight.models.entries()) {
+        const hull = hulls[index], label = names[index];
+        assert.ok(hull.w > 0 && hull.h > 0);
+        assert.equal(label.text, model.name + ' ' + model.ability);
+        assert.ok(screen.x + Math.min(hull.x, label.x) * screen.k > 342);
+        for (const other of names.slice(index + 1)) {
+          assert.ok(label.x + label.w <= other.x || other.x + other.w <= label.x ||
+            label.y + label.h <= other.y || other.y + other.h <= label.y, label.text + ' over ' + other.text);
+        }
+      }
+    }
+    assert.deepEqual(flight.hulls(flight.frame(rest)), before);
+  }
 });

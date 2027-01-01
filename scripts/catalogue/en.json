@@ -27,6 +27,7 @@
   "launch.skip": "Skip",
   "launch.skipFlight": "Skip flight",
   "launch.skipLabel": "Press to skip the flight",
+  "launch.untickFirst": "Untick one first",
   "launch.waiting": "Launch",
   "launch.waitingLabel": "Press to launch",
   "reading.cantRead": "can't read",

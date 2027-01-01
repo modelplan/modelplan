@@ -34,6 +34,7 @@ public enum WireCatalogue {
             "launch.skip": ["Skip"],
             "launch.skipFlight": ["Skip flight"],
             "launch.skipLabel": ["Press to skip the flight"],
+            "launch.untickFirst": ["Untick one first"],
             "launch.waiting": ["Launch"],
             "launch.waitingLabel": ["Press to launch"],
             "reading.cantRead": ["can't read"],
@@ -72,6 +73,7 @@ public enum WireCatalogue {
             "launch.skip": ["跳过"],
             "launch.skipFlight": ["跳过飞行"],
             "launch.skipLabel": ["按下跳过飞行"],
+            "launch.untickFirst": ["先取消一枚"],
             "launch.waiting": ["按下 发射"],
             "launch.waitingLabel": ["按下发射"],
             "reading.cantRead": ["读不到"],
@@ -185,6 +187,10 @@ public enum WireCatalogue {
 
     public static func launchSkipLabel(locale: String) -> String {
         sentence("launch.skipLabel", locale: locale)!
+    }
+
+    public static func launchUntickFirst(locale: String) -> String {
+        sentence("launch.untickFirst", locale: locale)!
     }
 
     public static func launchWaiting(locale: String) -> String {
