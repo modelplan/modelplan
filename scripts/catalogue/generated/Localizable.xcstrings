@@ -102,6 +102,40 @@
           }
         }
       }
+    },
+    "wallet.cny": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¥%1$@"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¥%1$@"
+          }
+        }
+      }
+    },
+    "wallet.usd": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "$%1$@"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "$%1$@"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

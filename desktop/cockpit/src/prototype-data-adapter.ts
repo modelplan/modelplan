@@ -2,6 +2,7 @@
 // Preserve the producer's nulls, empty lists and zero values; join only the
 // verified subscription references already admitted by the wire projection.
 import type {WireAccount,WireWindow,WireCockpitData,WireCockpitDetails} from '../generated/wire.js';
+import {walletCny,walletUsd} from '../generated/catalogue.js';
 export interface PrototypeEngineSupplement {
  readonly todayTokens:number|null; readonly todayAverageGenerationTps:number|null;
  readonly resetCards:WireCockpitDetails['subscriptions'][number]['resetCounts']|null;
@@ -131,8 +132,10 @@ export function moneyText(credits:WireAccount['credits'],locale:'en'|'zh-CN',sho
  // Match rows.Money for full balances when the engine supplies only the credits.
  if(!short){
   const code=credits.currency;
-  const sign=code==='USD'?'$':code==='CNY'?'¥':code&&/^[A-Z]{3}$/.test(code)?code+' ':'';
-  return sign+new Intl.NumberFormat('en',{useGrouping:false,minimumFractionDigits:2,maximumFractionDigits:2}).format(balance);
+  const amount=new Intl.NumberFormat('en',{useGrouping:false,minimumFractionDigits:2,maximumFractionDigits:2}).format(balance);
+  if(code==='USD')return walletUsd(locale,{amount});
+  if(code==='CNY')return walletCny(locale,{amount});
+  return (code&&/^[A-Z]{3}$/.test(code)?code+' ':'')+amount;
  }
  const value=short==='whole'?Math.trunc(balance):balance;
  const shape:Intl.NumberFormatOptions&{roundingMode?:'trunc'}=short==='compact'?{notation:'compact',minimumFractionDigits:0,maximumFractionDigits:1,roundingMode:'trunc'}:

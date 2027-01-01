@@ -21,6 +21,20 @@ const patterns = {
     ],
     "summary.readersOff": [
       "Reading is off"
+    ],
+    "wallet.cny": [
+      "¥",
+      {
+        "name": "amount",
+        "type": "text"
+      }
+    ],
+    "wallet.usd": [
+      "$",
+      {
+        "name": "amount",
+        "type": "text"
+      }
     ]
   },
   "zh-CN": {
@@ -41,6 +55,20 @@ const patterns = {
     ],
     "summary.readersOff": [
       "读取已关闭"
+    ],
+    "wallet.cny": [
+      "¥",
+      {
+        "name": "amount",
+        "type": "text"
+      }
+    ],
+    "wallet.usd": [
+      "$",
+      {
+        "name": "amount",
+        "type": "text"
+      }
     ]
   }
 };
@@ -73,4 +101,12 @@ export function subscriptionsSavedSignInPermission(locale: string): string {
 
 export function summaryReadersOff(locale: string): string {
   return format(patterns, locale, "summary.readersOff", {});
+}
+
+export function walletCny(locale: string, params: { amount: string }): string {
+  return format(patterns, locale, "wallet.cny", params);
+}
+
+export function walletUsd(locale: string, params: { amount: string }): string {
+  return format(patterns, locale, "wallet.usd", params);
 }

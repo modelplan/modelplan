@@ -25,6 +25,8 @@ var patterns = []struct {
 		"rows.accountQuotaConclusionPreview": {"account quota conclusion preview"},
 		"subscriptions.savedSignInPermission": {"The sign-in on this Mac, to ask for the quota. Its permission is under Reading paths and saved permissions in Settings › Subscriptions."},
 		"summary.readersOff": {"Reading is off"},
+		"wallet.cny": {"¥", "{amount}"},
+		"wallet.usd": {"$", "{amount}"},
 	}},
 	{"zh-CN", map[string][]string{
 		"glance.announcedReset": {" 官方公告 "},
@@ -33,6 +35,8 @@ var patterns = []struct {
 		"rows.accountQuotaConclusionPreview": {"账户额度结论预览"},
 		"subscriptions.savedSignInPermission": {"本机的登录信息，用来查额度；权限见设置 › 订阅中的「读取路径与已保存权限」。"},
 		"summary.readersOff": {"读取已关闭"},
+		"wallet.cny": {"¥", "{amount}"},
+		"wallet.usd": {"$", "{amount}"},
 	}},
 }
 
@@ -90,4 +94,14 @@ func SubscriptionsSavedSignInPermission() Message {
 // SummaryReadersOff is the message "summary.readersOff".
 func SummaryReadersOff() Message {
 	return Message{Key: "summary.readersOff", Params: map[string]any{}}
+}
+
+// WalletCny is the message "wallet.cny".
+func WalletCny(pAmount string) Message {
+	return Message{Key: "wallet.cny", Params: map[string]any{"amount": pAmount}}
+}
+
+// WalletUsd is the message "wallet.usd".
+func WalletUsd(pAmount string) Message {
+	return Message{Key: "wallet.usd", Params: map[string]any{"amount": pAmount}}
 }
