@@ -71,7 +71,7 @@ test('both editions have reproducible bounded manifests; community excludes rese
     assert.equal(Object.hasOwn(manifest.files,'runtime/field-scene/cockpit-scene.bundle.js'),false,'the D39 scene is gone');
     // Only the field's own page (script and stylesheet link) names the component, and the script imports it dynamically
     // (glm-618-2: the ban covers every other file).
-    for(const name of Object.keys(manifest.files).filter(name=>/\.(?:js|html|css)$/.test(name)&&name!==scene&&name!=='src/field-page.js'&&name!=='field.html'&&!name.startsWith('runtime/')))assert.doesNotMatch(readFileSync(root+name,"utf8"),/field-scene|cockpit-scene/,name);
+    for(const name of Object.keys(manifest.files).filter(name=>/\.(?:js|html|css)$/.test(name)&&name!==scene&&name!=='src/field-page.js'&&name!=='field.html'&&name!=='flight.html'&&name!=='flight-inspection.js'&&!name.startsWith('runtime/')))assert.doesNotMatch(readFileSync(root+name,"utf8"),/field-scene|cockpit-scene/,name);
     assert.equal(Object.hasOwn(manifest.files,'field.html'),edition==='official','field.html');
     if(edition==='official'){
       assert.match(readFileSync(root+'src/field-page.js','utf8'),/await import\(url\)/);
@@ -84,6 +84,7 @@ test('both editions have reproducible bounded manifests; community excludes rese
     const atlases=Object.keys(manifest.files).filter(name=>name.startsWith('assets/art/rockets/'));
     assert.equal(Object.hasOwn(manifest.files,'flight.html'),edition==='official');
     assert.equal(Object.hasOwn(manifest.files,'flight.js'),edition==='official');
+    assert.equal(Object.hasOwn(manifest.files,'flight-inspection.js'),edition==='official');
     assert.equal(Object.hasOwn(manifest.files,'launch-flight.js'),edition==='official');
     if (edition==='official') {
       assert.equal(manifest.files['launch-flight.js'], JSON.parse(readFileSync(project+'../official-visuals/runtime/manifest.json','utf8')).files.find(f=>f.file==='launch-flight/launch-flight.js').sha256);

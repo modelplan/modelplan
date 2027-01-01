@@ -13,10 +13,10 @@
   "npmBuild": true,
   "outputs": [
     "manifest.json",
-    "flight-rest-silver-en-US.png",
-    "flight-rest-silver-zh-CN.png",
-    "flight-rest-black-en-US.png",
-    "flight-rest-black-zh-CN.png"
+    "flight-menu-silver-en-US.png",
+    "flight-menu-silver-zh-CN.png",
+    "flight-menu-black-en-US.png",
+    "flight-menu-black-zh-CN.png"
   ],
   "verifier": null
 }

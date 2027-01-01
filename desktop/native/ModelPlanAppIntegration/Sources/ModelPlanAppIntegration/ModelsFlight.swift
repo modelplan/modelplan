@@ -33,8 +33,9 @@ import ModelPlanCockpitWeb
         view.load(URLRequest(url: Self.page))
 
         let pictures = try await flightPictures(deck: deck, web: web)
-        let models = try await web.evaluateJavaScript("window.flightData()")
-        guard let models = models as? [[String: Any]], !models.isEmpty else { throw CancellationError() }
+        let data = try await web.evaluateJavaScript("window.flightData()") as? [String: Any]
+        guard let models = data?["models"] as? [[String: Any]], !models.isEmpty,
+              let catalogue = data?["catalogue"] as? [[String: Any]] else { throw CancellationError() }
         let rect = host.convertToScreen(deck.convert(deck.bounds, to: nil))
         let options: [String: Any] = [
             "deckPicture": pictures,
@@ -43,7 +44,7 @@ import ModelPlanCockpitWeb
             "theme": deck.presentation.theme == .night ? "black" : "silver",
             "language": deck.presentation.locale == .en ? "en" : "zh",
             "reducedMotion": deck.presentation.reduceMotion,
-            "models": models
+            "models": models, "catalogue": catalogue
         ]
         // A missing module never posts loaded. Bound the wait and let the host close on error.
         for _ in 0..<250 where !loaded && !disposed {
@@ -57,10 +58,13 @@ import ModelPlanCockpitWeb
 
     func ignite() { send("ignite") }
     func skip() { send("skip") }
+    func requestBack() {
+        if renderer == nil { onBack?() } else { send("requestBack") }
+    }
     func back() { send("back") }
 
     private func send(_ action: String) {
-        renderer?.evaluateJavaScript("window.launch.\(action)()") { [weak self] _, error in
+        renderer?.evaluateJavaScript("void window.launch.\(action)()") { [weak self] _, error in
             if let self, !self.disposed, error != nil { self.onFailure?() }
         }
     }
@@ -94,6 +98,12 @@ import ModelPlanCockpitWeb
         case "returned": onReturned?()
         case "cancel": onCancel?()
         case "back": onBack?()
+        case "search":
+            guard let panel = window as? ModelsLaunchPanel, let renderer else { return }
+            panel.searchRequested = true
+            panel.makeKey()
+            panel.makeFirstResponder(renderer)
+            renderer.evaluateJavaScript("document.querySelector('input').focus()", completionHandler: nil)
         case "failed": onFailure?()
         default: break
         }

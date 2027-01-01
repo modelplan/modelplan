@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: MIT
+import { inspection } from './flight-inspection.js';
 import { createLaunchFlight } from './launch-flight.js';
 import { teLaunchWords } from './src/strings/te/launch.js';
 
 const post = value => window.webkit.messageHandlers.flight.postMessage(value);
 const button = document.querySelector('button');
 const canvas = document.querySelector('canvas');
-let flight, phase = 'loading', start, count, press, chart;
+let inspector, flight, phase = 'loading', start, count, press, chart;
 const frame = window.requestAnimationFrame.bind(window);
 
 // The module runs a plume loop after settling. This document is exclusively its
 // clock. Stop scheduling after the last draw. back() starts a new clock itself.
 window.requestAnimationFrame = callback => {
-  if (phase === 'rest' || phase === 'gone') return 0;
+  if (phase === 'rest') return inspector?.schedule(callback) ?? 0;
+  if (phase === 'gone') return 0;
   return frame(time => {
     if (phase === 'rest' || phase === 'gone') return;
     if (phase === 'count') {
@@ -39,23 +41,32 @@ function settled() {
   button.hidden = false;
   button.style.left = Math.min(innerWidth - button.offsetWidth - 16, chart.right - button.offsetWidth) + 'px';
   button.style.top = Math.max(16, chart.top) + 'px';
+  inspector?.show();
   post('settled');
 }
 
 canvas.addEventListener('webglcontextlost', () => {
   if (phase !== 'gone') post('failed');
 });
-button.onclick = () => post('back');
+function requestBack() {
+  if (inspector) inspector.back();
+  else post('back');
+}
+button.onclick = requestBack;
 window.addEventListener('pointerdown', event => {
-  if (event.button !== 0 || event.target === button) return;
+  if (event.button !== 0 || event.target === button || inspector?.ignores(event.target)) return;
   if (phase === 'loading' || phase === 'count') return post('cancel');
   if (phase === 'flying') return flight.skip();
   if (phase !== 'rest') return;
   press = { id: event.pointerId, x: event.clientX, y: event.clientY };
-  document.body.setPointerCapture(event.pointerId);
+  if (!inspector?.active()) document.body.setPointerCapture(event.pointerId);
 });
 function movement(event) {
-  if (press?.id === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) press = null;
+  if (press?.id === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) {
+    const origin = press;
+    press = null;
+    if (!inspector?.active() && event.type === 'pointermove') inspector?.drag(origin, event);
+  }
 }
 window.addEventListener('pointermove', movement);
 window.addEventListener('pointercancel', () => { press = null; });
@@ -64,7 +75,11 @@ window.addEventListener('pointerup', event => {
   if (press?.id !== event.pointerId) return;
   const { x, y } = press;
   press = null;
-  if (x < chart.left - 54 || x > chart.right + 54 || y < chart.top - 54 || y > chart.bottom + 54) post('back');
+  if (x < chart.left - 54 || x > chart.right + 54 || y < chart.top - 54 || y > chart.bottom + 54) return requestBack();
+  if (!inspector?.active()) {
+    const hit = flight.rocketBoxes().find(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
+    if (hit) inspector?.inspect(hit.id);
+  }
 });
 
 window.launch = {
@@ -73,6 +88,7 @@ window.launch = {
     button.textContent = teLaunchWords[options.language === 'en' ? 'en' : 'zh-CN'].back;
     await document.fonts.ready;
     if (phase === 'gone') return;
+    if (options.catalogue) inspector = inspection(options, post, frame);
     flight = createLaunchFlight({ ...options, canvas, size: { w: innerWidth, h: innerHeight },
       assetBase: new URL('./flight-assets/', document.baseURI).href });
     flight.onSettled(settled);
@@ -86,13 +102,20 @@ window.launch = {
     flight.ignite();
   },
   skip() { flight.skip(); },
-  back() {
-    phase = 'returning';
+  requestBack,
+  async back() {
     button.hidden = true;
+    const transition = inspector?.leave();
+    if (transition) await transition;
+    if (phase === 'gone') return;
+    inspector?.dispose();
+    inspector = null;
+    phase = 'returning';
     flight.back();
   },
   dispose() {
     phase = 'gone';
+    inspector?.dispose();
     flight?.dispose();
     flight = null;
   },

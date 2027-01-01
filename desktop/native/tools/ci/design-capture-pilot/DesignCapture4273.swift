@@ -174,11 +174,14 @@ extension G1SettingsJourneys {
             }
             let overlay = try XCTUnwrap(mount.launch.flight?.window)
             XCTAssertFalse(overlay.isKeyWindow)
-            var result = try await capture.capture(overlay, scenario: "flight-rest-\(suffix)",
+            let renderer = try XCTUnwrap(mount.launch.flight?.renderer)
+            _ = try await renderer.evaluateJavaScript("document.querySelector('#models').click()")
+            let count = try await renderer.evaluateJavaScript("document.querySelectorAll('aside section button').length")
+            XCTAssertGreaterThan(try XCTUnwrap(count as? Int), 0)
+            var result = try await capture.capture(overlay, scenario: "flight-menu-\(suffix)",
                                                    locale: locale, scale: 2, activate: false)
             result["teFinish"] = finish
-            let renderer = try XCTUnwrap(mount.launch.flight?.renderer)
-            _ = try await renderer.evaluateJavaScript("document.querySelector('button').click()")
+            _ = try await renderer.evaluateJavaScript("document.querySelector('#return').click()")
             try await g1Wait("the Deck to return") { mount.launch.flight == nil }
             XCTAssertFalse(overlay.isVisible)
             return [result]

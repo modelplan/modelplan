@@ -72,3 +72,67 @@ test('Reduce Motion bypasses the count and exposes the localized way back', asyn
   button.onclick();
   assert.deepEqual(events, ['loaded', '0', 'settled', 'back']);
 });
+
+test('inspection stays folded and idle until requested, scopes search and restores the original fleet', () => {
+  const source = readFileSync(new URL('../../../cockpit/web/flight-inspection.js', import.meta.url), 'utf8');
+  const events = [], frames = [], updates = [];
+  let now = 0, draws = 0;
+  function element() {
+    return {
+      hidden: true, value: '', children: [], classList: { add() {}, remove() {} },
+      setAttribute(key, value) { this[key] = value; },
+      append(child) { this.children.push(child); },
+      replaceChildren() { this.children = []; },
+    };
+  }
+  const stage = element(), toggle = element(), menu = element(), search = element(), list = element();
+  const reset = element(), status = element();
+  menu.querySelector = selector => ({ input: search, section: list, button: reset, output: status })[selector];
+  const document = {
+    baseURI: 'https://example.invalid/', createElement: element,
+    querySelector: selector => ({ '#inspection': stage, '#models': toggle, aside: menu })[selector],
+  };
+  const catalogue = Array.from({ length: 12 }, (_, index) => ({
+    id: String(index), name: 'Model ' + index, developerId: 'maker',
+  }));
+  const models = catalogue.slice(0, 9).map(row => ({ ...row, ability: 1, time: 1, cost: 1 }));
+  const context = {
+    window: { addEventListener() {} }, document, URL, AbortController, cancelAnimationFrame() {},
+    performance: { now: () => now }, fuelGrades: () => new Map(),
+    windowModel: item => ({ ...item, sel: ['Low', 1, 1, 1], e: [] }),
+    createLaunchField() {
+      now += 3000;
+      function draw() { draws++; inspector.schedule(draw); }
+      inspector.schedule(draw);
+      return { update: data => updates.push(data), setSelection() {}, dispose() {} };
+    },
+  };
+  const create = vm.runInNewContext(source.replace(/^import .*$/gm, '').replace('export function', 'function') + '\ninspection', context);
+  const inspector = create({ catalogue: catalogue.map(item => ({ ...item, efforts: [] })), models, language: 'en' },
+    value => events.push(value), callback => frames.push(callback));
+  inspector.show();
+  assert.ok(menu.hidden && !toggle.hidden && !inspector.active());
+  toggle.onclick();
+  assert.equal(list.children.length, 12);
+  assert.ok(list.children[9].disabled);
+  list.children[0].onclick();
+  assert.equal(updates.at(-1).shown.length, 8);
+  assert.equal(frames.length, 1, 'schedule after cold setup');
+  now += 2000;
+  frames.shift()(now);
+  assert.equal(draws, 1);
+  assert.equal(frames.length, 0);
+  search.value = 'model 11';
+  search.oninput();
+  assert.equal(list.children.length, 1);
+  list.children[0].onclick();
+  assert.equal(updates.at(-1).shown.at(-1), '11');
+  reset.onclick();
+  assert.deepEqual([...updates.at(-1).shown], models.map(row => row.id));
+  inspector.inspect('3');
+  inspector.back();
+  assert.equal(events.length, 0);
+  inspector.back();
+  assert.deepEqual(events, ['back']);
+  inspector.dispose();
+});
