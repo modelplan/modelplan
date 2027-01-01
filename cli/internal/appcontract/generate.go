@@ -214,6 +214,10 @@ func Generate(root, helper string) (map[string][]byte, error) {
 	if err := s.capture("publication-unavailable", "publication", []string{"publication", "--json", "--offline"}, nil, true, ""); err != nil {
 		return nil, err
 	}
+	// Version needs no publication. Capture it after grants to keep their entry-based request IDs stable.
+	if err := s.capture("version", "version", []string{"version"}, nil, true, ""); err != nil {
+		return nil, err
+	}
 	if err := s.capturePluginInstalls(tmp); err != nil {
 		return nil, err
 	}
@@ -271,7 +275,7 @@ func (s *suite) setup() error {
 	if err := os.Symlink(s.helper, filepath.Join(bin, "copilot")); err != nil {
 		return err
 	}
-	s.env = []string{"HOME=" + s.home, "PATH=" + bin, "TZ=UTC", "LANG=C", "MODELPLAN_LANG=en", "NO_COLOR=1", "MODELPLAN_CACHE=" + filepath.Join(s.home, "cache"), "CODEX_HOME=" + filepath.Join(s.home, ".codex"), "MODELPLAN_COPILOT=" + filepath.Join(bin, "copilot"), "MODELPLAN_CODEX=" + filepath.Join(bin, "codex"), "MODELPLAN_HISTORY=off", "MODELPLAN_CODEXBAR=off", "MODELPLAN_CODEX_ACCOUNT=off", "MODELPLAN_TASK_BRIEF=off", "MODELPLAN_BASE=http://127.0.0.1:1"}
+	s.env = []string{"HOME=" + s.home, "PATH=" + bin, "TZ=UTC", "LANG=C", "MODELPLAN_LANG=en", "NO_COLOR=1", "MODELPLAN_CACHE=" + filepath.Join(s.home, "cache"), "CODEX_HOME=" + filepath.Join(s.home, ".codex"), "MODELPLAN_COPILOT=" + filepath.Join(bin, "copilot"), "MODELPLAN_CODEX=" + filepath.Join(bin, "codex"), "MODELPLAN_HISTORY=off", "MODELPLAN_CODEX_ACCOUNT=off", "MODELPLAN_TASK_BRIEF=off", "MODELPLAN_BASE=http://127.0.0.1:1"}
 	// Retain runtime proxy/trust selectors without inheriting credential/key
 	// variables into synthetic CLI homes. No environment values are printed.
 	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
@@ -360,7 +364,7 @@ func (s *suite) capture(name, schema string, args []string, input []byte, readon
 		}
 	}
 	encoding := "json"
-	if schema == "connections-text" || schema == "refresh-account" || schema == "help" ||
+	if schema == "connections-text" || schema == "refresh-account" || schema == "help" || schema == "version" ||
 		schema == "app-reset-preview" || schema == "app-reset-confirm" || len(bytes.TrimSpace(raw)) == 0 {
 		raw, _ = json.Marshal(string(raw))
 		encoding = "text"
@@ -447,6 +451,8 @@ func tree(root string) (map[string]string, error) {
 			return err
 		}
 		if d.IsDir() {
+			// Track empty directories without treating a host trace's parent mtime as a write.
+			result[path] = "directory"
 			return nil
 		}
 		var b []byte

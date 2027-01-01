@@ -149,10 +149,10 @@ product.test("#4467: the hover card without a forecast uses card-cannot-tell in 
   // Read only the default of the quota sentence, after the case that says it lasts. The engine requests the bilingual catalogue message.
   const fallback = engine.match(/case m\.lasts\(\):[\s\S]*?\n\tdefault:\n([\s\S]*?)\n\t\}/);
   assert.ok(fallback, "missing no-forecast branch");
-  assert.match(fallback[1], /c\.Conclusion = message\(catalogue\.HoverCannotTell\(\)\)/);
+  assert.match(fallback[1], /c\.Conclusion = message\(catalogue\.Message\{Key: "hover\.cannotTell"\}\)/);
   for (const [locale, expected] of [['en', row.en], ['zh-CN', row.zh]]) {
-    const words = JSON.parse(fs.readFileSync(path.join(root, 'scripts/catalogue', locale + '.json'), 'utf8'));
-    assert.equal(words['hover.cannotTell'], expected);
+    const words = JSON.parse(fs.readFileSync(path.join(root, 'cli/internal/catalogue/i18n/messages/hover/hover.cannotTell.json'), 'utf8'));
+    assert.equal(words[locale], expected);
   }
 });
 

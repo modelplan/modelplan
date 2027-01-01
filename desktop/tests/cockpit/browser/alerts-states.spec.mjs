@@ -5,6 +5,7 @@
 // No pictures. Fixed clock, synthetic alerts only.
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { base, deck, LOCALES, NOW, readTable, wordsOf } from '../page-states-fixture.mjs';
+import { resetEvent } from '../quota-states-fixture.mjs';
 import { teEdgeFixture } from '../te-edge-fixture.mjs';
 
 test.use({ timezoneId: 'UTC' });
@@ -133,6 +134,20 @@ const STATES = {
       for (const word of words('alerts-waiting-permission', d.locale)) await expect(row).toContainText(word);
       await expect(row).not.toContainText('%');
     }),
+  ],
+  'alerts-announced-reset': [
+    check('the announcement wording', async d => {
+      const data = quiet();
+      const event = resetEvent('announced', '2027-01-01T16:00:00Z');
+      event.publishedAt = '2026-12-30T12:20:00Z';
+      event.expiresAt = '2027-01-02T16:00:00Z';
+      event.schedule.precision = 'window';
+      data.details.resetEvents = [event];
+      await openList(d, data);
+      const alert = d.page.locator(`${LIST} [data-news]`);
+      await expect(alert).toHaveCount(1);
+      await expect(alert).toContainText(words('alerts-announced-reset', d.locale)[0], { timeout: 1000 });
+    }, { 'zh-CN': '#4384' }),
   ],
 };
 

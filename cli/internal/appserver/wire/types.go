@@ -308,6 +308,10 @@ func withoutConclusions(timeline []rows.QuotaDisplay) []rows.QuotaDisplay {
 	out := slices.Clone(timeline)
 	for i := range out {
 		out[i].Conclusion = nil
+		out[i].Windows = slices.Clone(out[i].Windows)
+		for j := range out[i].Windows {
+			out[i].Windows[j].Conclusion = nil
+		}
 	}
 	return out
 }

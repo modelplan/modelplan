@@ -97,7 +97,7 @@ func (b *builder) previewed(m member, now time.Time) member {
 			m.display(w).State = rows.QuotaStateNormal
 			if w.ID == said.WindowID {
 				said.State = rows.QuotaStateNormal
-				said.Text = phrase(catalogue.HoverRestarted, w.Label)
+				said.Text = localized(catalogue.Message{Key: "hover.restarted", Params: map[string]any{"name": w.Label.ZH}}, catalogue.Message{Key: "hover.restarted", Params: map[string]any{"name": w.Label.EN}})
 			}
 		}
 		return m
@@ -203,12 +203,16 @@ func (b *builder) widgetRow(m member, card *wire.SurfaceCard, twin rows.Text) wi
 	balance := m.api() && m.account.Credits != nil && m.account.Credits.Balance != nil && *m.account.Credits.Balance >= 0
 	unreadable := failed && m.left == nil && !(balance && b.balanceKept(m))
 	showBalance := m.api() && (m.balance() || failed && balance)
-	row := b.base(m, showBalance && !unreadable)
+	var speech *wire.SurfaceSpeech
+	if !m.reading {
+		speech = b.speech(m, twin, card)
+	}
+	row := b.base(m, showBalance && !unreadable, speech)
 	row.Plan = twin
 	if !m.reading {
 		row.Card = card
 		row.Refill = m.account.WidgetRefill
-		row.Speech = b.speech(m, twin, row.Card)
+		row.Speech = speech
 		if twin != (rows.Text{}) {
 			row.Spoken = plus(m.name, text("，", ", "), twin, text(strings.TrimPrefix(row.Spoken.ZH, m.name.ZH), strings.TrimPrefix(row.Spoken.EN, m.name.EN)))
 		}
@@ -241,7 +245,7 @@ func (b *builder) widgetRow(m member, card *wire.SurfaceCard, twin rows.Text) wi
 		caption(text("读不到", "No data"))
 		return row
 	}
-	row.SpokenPlain = b.spokenPlain(m)
+	row.SpokenPlain = b.spokenPlain(m, speech)
 	if twin != (rows.Text{}) {
 		plain := *row.SpokenPlain
 		*row.SpokenPlain = plus(m.name, text("，", ", "), twin, text(strings.TrimPrefix(plain.ZH, m.name.ZH), strings.TrimPrefix(plain.EN, m.name.EN)))
@@ -322,10 +326,10 @@ func (b *builder) widgetRest(list []member) wire.SurfaceRow {
 }
 
 // spokenPlain is the spoken text without the number of the tile, for a widget that hides percentages.
-func (b *builder) spokenPlain(m member) *rows.Text {
+func (b *builder) spokenPlain(m member, speech *wire.SurfaceSpeech) *rows.Text {
 	quiet := *b
 	quiet.plain = true
-	said := quiet.spoken(m, false)
+	said := quiet.spoken(m, false, speech)
 	b.next = quiet.next
 	return &said
 }
@@ -365,7 +369,7 @@ func twinWords(list []member, aliases []wire.SurfaceAlias) map[string]rows.Text 
 	}
 	plan := func(m member) rows.Text {
 		if m.api() {
-			return message(catalogue.HoverApi())
+			return message(catalogue.Message{Key: "hover.api"})
 		}
 		if m.account.Plan.Name == nil {
 			return rows.Text{}
@@ -411,7 +415,7 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 	}
 	if m.unstable {
 		c.ReadingState = "error"
-		c.Conclusion = message(catalogue.HoverNoReading())
+		c.Conclusion = message(catalogue.Message{Key: "hover.noReading"})
 		c.MenuLine = joined(" · ", m.name, c.Conclusion)
 		c.HeldMenuLine, c.UsedMenuLine, c.HeldUsedMenuLine = c.MenuLine, c.MenuLine, c.MenuLine
 		return c
@@ -433,9 +437,12 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 	mixed := slices.ContainsFunc(shown, func(w *rows.Window) bool { return !kept(m.display(w)) })
 	for _, w := range shown {
 		own := m
-		own.window = w
 		own.State = m.display(w).State
 		own.windowState = own.State
+		// A kept window supplies its own reading time. A current one keeps the limiting window's emphasis.
+		if own.old() {
+			own.window = w
+		}
 		line := b.windowRow(own, w)
 		line.Second = b.secondLine(m, w)
 		line.WindowID = w.ID
@@ -485,7 +492,9 @@ func (b *builder) speech(m member, tag rows.Text, c *wire.SurfaceCard) *wire.Sur
 	if m.old() {
 		_, s.LastRead = b.readAt(m)
 		if c.Cause != (rows.Text{}) {
-			s.LastRead = joined(" · ", text("读不到", "can't read"), c.LastOK)
+			// The card can shorten an earlier read to its date. VoiceOver also has room for the time.
+			_, lastOK := b.lastOK(m)
+			s.LastRead = joined(" · ", cantRead, lastOK)
 		}
 	}
 	switch {

@@ -96,9 +96,9 @@ import ModelPlanWire
         let app=EngineRowsEntry.make(configuration:.init(executableURL:URL(fileURLWithPath:"/synthetic/not-launched"),applicationVersion:"synthetic",allowedEnvironment:[:],offline:true,readOnly:true),
             settingsStore:try store(),createsNativePanels:false,dockEnvironment:normalEntryTestEnvironment,
             makeClient:{_,store in SettingsJourneyClient(store:store,rows:rows)},activateSettings:{})
+        tearDownOnMain { await app.prepareForTermination() }
         try teAnswerCards(app.composition)
         await app.prepare();app.allowDockPresentation();await app.composition.start()
-        defer{app.composition.dock.close()}
         let host=app.composition.dock
         let row=try XCTUnwrap(host.journeyRows.first),index=try XCTUnwrap(row["rowIndex"] as? Int)
         let before=host.dockView.refreshSweepCountForChecks
@@ -186,6 +186,7 @@ import ModelPlanWire
             let app = SettingsApplicationCoordinator(store: try store()) { host.apply($0) }
             let desktop = Desktop(), firstRun = Surface()
             let lifecycle = LifecycleCoordinator(store: SnapshotStore(transport: desktop))
+            tearDownOnMain { await lifecycle.stop(); host.close() }
             lifecycle.start()
             let backend = CommunityConnectionBackend(port: Port(), desktop: .init(readOnly: desktop, normal: desktop))
             let base = CommunitySettingsSession(application: app, canPresent: { lifecycle.canPresent }, activate: {})
@@ -193,6 +194,7 @@ import ModelPlanWire
                 canPresent: { lifecycle.canPresent }, makeFirstRun: { editor in
                     XCTAssertTrue(editor === app.editor); return firstRun
                 })
+            tearDownOnMain { entry.flow.dispose() }
             let delegate = CommunityApplicationFactory.makeDelegate(surfaces: CommunityInstrumentSurfaceProvider(), companion: host,
                 consentBackend: backend) { _ in entry }
             _ = delegate.configureSettings(lifecycle)
@@ -209,7 +211,6 @@ import ModelPlanWire
             for _ in 0..<100 where firstRun.presentations == before { try await Task.sleep(nanoseconds: 5_000_000) }
             XCTAssertEqual(firstRun.presentations > before, failure == "none", failure)
             XCTAssertTrue((delegate.settingsIntegration as? CommunityConnectionIntegration)?.flow.application === app)
-            await lifecycle.stop(); entry.flow.dispose(); host.close()
             withExtendedLifetime(delegate) {}
         }
     }

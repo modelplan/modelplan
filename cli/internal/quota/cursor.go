@@ -53,12 +53,12 @@ func (cursorAdapter) DiagnosticRoute() string { return "saved-login" }
 func (cursorAdapter) Read() *nativeReader     { return cursorReader }
 
 // The period response needs the plan's interval and reset, which the live reader caches between reads.
-func (cursorAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+func (cursorAdapter) ParseWindows(raw json.RawMessage, now time.Time) nativeCacheEntry {
 	var replies struct {
 		Plan  json.RawMessage `json:"plan"`
 		Usage json.RawMessage `json:"usage"`
 	}
-	failed := codexbarEntry{Provider: toolid.Cursor, Status: "error", ErrorCode: "schema_changed", ObservedAt: now.UTC()}
+	failed := nativeCacheEntry{Provider: toolid.Cursor, Status: "error", ErrorCode: "schema_changed", ObservedAt: now.UTC()}
 	if json.Unmarshal(raw, &replies) != nil {
 		return failed
 	}
@@ -71,7 +71,7 @@ func (cursorAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEn
 	if !ok {
 		return failed
 	}
-	return codexbarEntry{Provider: toolid.Cursor, Status: "ok", Plan: plan, Windows: windows, ObservedAt: now.UTC()}
+	return nativeCacheEntry{Provider: toolid.Cursor, Status: "ok", Plan: plan, Windows: windows, ObservedAt: now.UTC()}
 }
 
 // Cursor keeps its sign-in in SQLite, which may hold a new token only in the write-ahead log.
@@ -283,8 +283,8 @@ func cursorJSON(ctx context.Context, c *http.Client, method, endpoint string, s 
 	return nil
 }
 
-func parseCursor(summary, plan, usage, requests []byte, now time.Time) codexbarEntry {
-	e := codexbarEntry{Status: "error", Error: "unsupported Cursor quota format", ObservedAt: now.UTC()}
+func parseCursor(summary, plan, usage, requests []byte, now time.Time) nativeCacheEntry {
+	e := nativeCacheEntry{Status: "error", Error: "unsupported Cursor quota format", ObservedAt: now.UTC()}
 	var s struct {
 		Membership string `json:"membershipType"`
 		Start      string `json:"billingCycleStart"`

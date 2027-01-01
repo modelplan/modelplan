@@ -205,7 +205,7 @@ public struct SubscriptionRowModel: Equatable, Sendable {
                 case .fresh: status = SettingsText("Reading works", "读取正常")
                 case .stale: status = SettingsText("The last reading is old", "上次读数已过期")
                 case .denied: status = SettingsText("Reading is not allowed", "未允许读取")
-                case .readerDisabled: status = SettingsText(catalogue: WireCatalogue.summaryReadersOff)
+                case .readerDisabled: status = SettingsText(catalogue: { WireCatalogue.sentence("summary.readersOff", locale: $0)! })
                 case .unavailable: status = SettingsText("Waiting for the first reading", "等待首次读取")
                 }
             }
@@ -241,7 +241,7 @@ public struct SubscriptionRowModel: Equatable, Sendable {
             var row = SubscriptionRow(id: tool, tool: tool, name: displayName, plan: "", section: .added,
                                       consent: toolFacts?.consent, state: toolFacts?.state, causeCode: failCode, visible: false,
                                       position: nil, addedCount: ordered.count,
-                                      status: historyOnly ? historyOnlyMissingKey : failure?.settingsLine(tool: tool) ?? SettingsText(catalogue: WireCatalogue.hoverReading),
+                                      status: historyOnly ? historyOnlyMissingKey : failure?.settingsLine(tool: tool) ?? SettingsText(catalogue: { WireCatalogue.sentence("hover.reading", locale: $0)! }),
                                       needsAttention: failCode != "never_read" && failFix.map { !$0.isInformational } ?? false, fix: failFix, canAdd: false)
             row.causeFix = SubscriptionCapabilities.causeButton(tool: tool, toolName: displayName, lastCause: failure?.lastCause, keyEntryAvailable: keyEntryAvailable, reason: failure?.reason)
             return row

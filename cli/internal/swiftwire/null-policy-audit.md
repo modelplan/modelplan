@@ -200,8 +200,10 @@ containers and failure ID retain their required-key checks.
 | rows.WidgetRefill.FromEmpty | forbidden | [widget_refill.go](../appserver/widget_refill.go): present only when the shown window reset and the display moved to another window. Omission means the fill starts from the bar as drawn; null is refused; a malformed value reads as absent. |
 | rows.QuotaDisplay.Conclusion | forbidden | [quota_conclusion.go](../rows/quota_conclusion.go), `conclude` (#4253): absent for a subscription that cannot be read or has no quota value, for an API account and without `quotaConclusionV1`. Null is refused. |
 | rows.Account.QuotaConclusionPreview | forbidden | `quotaPreview` (#4253): absent when nothing later differs from the present conclusion, and without `quotaConclusionV1`. Null is refused. |
+| rows.QuotaConclusion.Reason | forbidden | `statement` and `cannotTell` (#4585): present only for `cannot_tell`, as `just_reset` or `too_few_readings`. |
+| rows.QuotaConclusion.ModelCount | forbidden | `conclude` (#4585): the number of distinct exhausted models for `model_used_up` alone. |
 | rows.QuotaConclusion.PayAsYouGo | forbidden | `conclude`: true only for a used-up quota whose further use is billed. Omission means false. |
-| rows.QuotaConclusion.WindowID | forbidden | `conclude`: absent for `cannot_tell`, which names no window. |
+| rows.QuotaConclusion.WindowID | forbidden | `conclude` and `statement`: for `cannot_tell`, present only with `just_reset` to name the renewed window. |
 | rows.QuotaConclusion.ReturnsAt | forbidden | `conclude`: the named window's reset; absent when unknown and for `cannot_tell`. |
 | rows.QuotaConclusion.RunsOutAt | forbidden | `conclude`: present with `runs_out` alone. |
 | rows.QuotaConclusion.Span | forbidden | `conclude`: present with `runs_out` alone. |
@@ -223,6 +225,7 @@ containers and failure ID retain their required-key checks.
 | rows.QuotaCell.WindowID | forbidden | Same projection (D794): absent when the group has no plan-wide window. |
 | rows.QuotaCell.Scoped | forbidden | Same projection (D794): omission means the window is plan-wide. |
 | rows.QuotaCell.PlanWindowID | forbidden | `fillQuotaCells` (#3278) supplies the underlying plan column only when a narrower scope takes the cell. |
+| rows.QuotaWindowDisplay.Conclusion | forbidden | `quotaTimelineHeld` (#4585): present for a shown plan window with a subscription conclusion. Omitted without `quotaDisplayV1` and `quotaConclusionV1`. |
 | rows.QuotaWindowDisplay.RunsOutAt | forbidden | Same projection (Q2): present only for a trusted early run-out. |
 | Surfaces.NextChangeAt | forbidden | [surfaces.go](../surfaces/surfaces.go), `Build` (P2-31): the first instant at which any drawn text, mark or lamp changes by the clock; absent when nothing is scheduled. |
 | SurfaceSubject.ResetEventID | forbidden | Same producer, `conclusion` (#4487): present for the chosen announcement or conditional deadline. Absent for other conclusions and older engines. |

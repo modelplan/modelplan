@@ -31,7 +31,7 @@ var deepseekVendor = func() string { d, _ := consent.Definition(consent.ScopeDee
 
 var deepseekHosts = map[string]string{"global": "https://api.deepseek.com"}
 var deepseekReader = &nativeReader{Name: "DeepSeek", Regions: []string{"global"}, KeyEnv: "DEEPSEEK_API_KEY", Balance: fetchDeepSeek,
-	Fetch: func(ctx context.Context, c *http.Client, region, key string, now time.Time) codexbarEntry {
+	Fetch: func(ctx context.Context, c *http.Client, region, key string, now time.Time) nativeCacheEntry {
 		e, _ := fetchDeepSeek(ctx, c, region, key, now)
 		return e
 	}}
@@ -54,10 +54,10 @@ func (deepseekAdapter) Detect(context.Context) adapterTarget { return adapterTar
 func (deepseekAdapter) DiagnosticRoute() string              { return "" }
 func (deepseekAdapter) Read() *nativeReader                  { return deepseekReader }
 
-func (deepseekAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+func (deepseekAdapter) ParseWindows(raw json.RawMessage, now time.Time) nativeCacheEntry {
 	var reply deepseekReply
 	if err := json.Unmarshal(raw, &reply); err != nil {
-		return codexbarEntry{Status: "error", ErrorCode: jsonErrorCode(err), Error: "invalid balance reply", ObservedAt: now.UTC()}
+		return nativeCacheEntry{Status: "error", ErrorCode: jsonErrorCode(err), Error: "invalid balance reply", ObservedAt: now.UTC()}
 	}
 	entry, balance := parseDeepSeek(reply, now)
 	entry.Balance = balance
@@ -106,9 +106,9 @@ type deepseekReply struct {
 	} `json:"balance_infos"`
 }
 
-func fetchDeepSeek(ctx context.Context, c *http.Client, region, key string, now time.Time) (codexbarEntry, *Credits) {
+func fetchDeepSeek(ctx context.Context, c *http.Client, region, key string, now time.Time) (nativeCacheEntry, *Credits) {
 	c = accountReadClient(consent.ScopeDeepSeekAccountUsageAPIKey, c)
-	e := codexbarEntry{Status: "error", Plan: "", ObservedAt: now.UTC()}
+	e := nativeCacheEntry{Status: "error", Plan: "", ObservedAt: now.UTC()}
 	host := deepseekHosts[region]
 	if host == "" {
 		e.Error = "unknown region"
@@ -128,8 +128,8 @@ func fetchDeepSeek(ctx context.Context, c *http.Client, region, key string, now 
 	return parseDeepSeek(r, now)
 }
 
-func parseDeepSeek(r deepseekReply, now time.Time) (codexbarEntry, *Credits) {
-	e := codexbarEntry{ErrorCode: "schema_changed", Status: "error", ObservedAt: now.UTC()}
+func parseDeepSeek(r deepseekReply, now time.Time) (nativeCacheEntry, *Credits) {
+	e := nativeCacheEntry{ErrorCode: "schema_changed", Status: "error", ObservedAt: now.UTC()}
 	wallets := []Wallet{}
 	for _, info := range r.BalanceInfos {
 		cur := strings.ToUpper(strings.TrimSpace(info.Currency))
@@ -255,7 +255,7 @@ func advanceBalanceMarks(prev *balanceMarks, ref string, c *Credits, now time.Ti
 // variable and its reading is bound by the key's generation, as for GLM (glmEntryOfPastedKey). An environment key
 // is matched by its reference (looked up, never allocated): with identity off there is no binding, so its cached
 // balance is never projected (the MiniMax rule, macrevb-1356-1).
-func deepseekCacheMatches(p Paths, x Selection, e codexbarEntry) bool {
+func deepseekCacheMatches(p Paths, x Selection, e nativeCacheEntry) bool {
 	if e.Status != "ok" && len(e.Windows) == 0 && e.SubscriptionRef == "" {
 		return true // nothing of an account to show
 	}

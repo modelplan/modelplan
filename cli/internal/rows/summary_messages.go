@@ -28,7 +28,7 @@ func SummaryCatalog() map[SummaryMessageKey]Text {
 		SummaryAction:  actionSummary(nil, step, tools).Text,
 	}
 	for code, key := range summaryKeys {
-		if string(key) != catalogue.SummaryReadersOff().Key {
+		if string(key) != (catalogue.Message{Key: "summary.readersOff"}).Key {
 			catalog[key] = summaryTexts[code]
 		}
 	}

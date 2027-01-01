@@ -37,17 +37,17 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 		c.HeldNote = lastKnownReading
 	}
 	c.DimmedHeadline = c.Dimmed && c.Balance != (rows.Text{})
-	c.HeldMenuLine = joined(" · ", m.name, message(catalogue.HoverLastReading()))
+	c.HeldMenuLine = joined(" · ", m.name, message(catalogue.Message{Key: "hover.lastReading"}))
 	c.HeldUsedMenuLine = c.HeldMenuLine
 	c.Plan = planName(m)
 	if m.api() {
-		c.Plan = message(catalogue.HoverApi())
+		c.Plan = message(catalogue.Message{Key: "hover.api"})
 	}
 	if m.runningUntil != nil && !m.old() && b.in.Params.At == nil {
 		c.StateLabel = text("运行中", "running")
 	}
 	if m.row.State == rows.StatePending && !m.waiting {
-		c.ReadingState, c.Conclusion, c.HoverReserve = "loading", message(catalogue.HoverReading()), nil
+		c.ReadingState, c.Conclusion, c.HoverReserve = "loading", message(catalogue.Message{Key: "hover.reading"}), nil
 		c.HeaderAge = c.Conclusion
 		c.MenuLine = joined(" · ", m.name, c.Reason)
 		c.UsedMenuLine = c.MenuLine
@@ -85,23 +85,39 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 	var amount, remaining, used rows.Text
 	if w != nil {
 		amount = same(strconv.Itoa(int(math.Round(*w.RemainingPercent))) + "%")
-		remaining = phrase(catalogue.HoverRemaining, amount)
-		used = phrase(catalogue.HoverUsed, same(strconv.Itoa(int(math.Round(100-*w.RemainingPercent)))+"%"))
+		remaining = localized(
+			catalogue.Message{Key: "hover.remaining", Params: map[string]any{"value": amount.ZH}},
+			catalogue.Message{Key: "hover.remaining", Params: map[string]any{"value": amount.EN}},
+		)
+		value := same(strconv.Itoa(int(math.Round(100-*w.RemainingPercent))) + "%")
+		used = localized(
+			catalogue.Message{Key: "hover.used", Params: map[string]any{"value": value.ZH}},
+			catalogue.Message{Key: "hover.used", Params: map[string]any{"value": value.EN}},
+		)
 		c.HeldMenuLine = joined(" · ", c.HeldMenuLine, remaining)
 		c.HeldUsedMenuLine = joined(" · ", c.HeldUsedMenuLine, used)
 		overage := w.Full && *w.RemainingPercent <= 0 && !m.old()
 		if !keptModel && !overage {
-			c.LegendQuota = phrase(catalogue.HoverQuotaLeft, amount)
+			c.LegendQuota = localized(
+				catalogue.Message{Key: "hover.quotaLeft", Params: map[string]any{"value": amount.ZH}},
+				catalogue.Message{Key: "hover.quotaLeft", Params: map[string]any{"value": amount.EN}},
+			)
 			if !m.old() && (m.blocker == nil || m.returnsAt != nil) &&
 				w.ResetsAt != nil && w.ResetsAt.After(b.in.Now) && w.DurationSeconds != nil && *w.DurationSeconds > 0 {
 				share := min(1, float64(b.minutesLeft(*w.ResetsAt)*60)/float64(*w.DurationSeconds))
 				left := same(strconv.Itoa(int(math.Round(share*100))) + "%")
-				c.LegendTime = phrase(catalogue.HoverTimeLeft, left)
+				c.LegendTime = localized(
+					catalogue.Message{Key: "hover.timeLeft", Params: map[string]any{"value": left.ZH}},
+					catalogue.Message{Key: "hover.timeLeft", Params: map[string]any{"value": left.EN}},
+				)
 			}
 		}
 	}
 	if c.Cause != (rows.Text{}) && c.Balance != (rows.Text{}) && failure(m).Code == rows.CodeNetwork {
-		c.Conclusion = phrase(catalogue.HoverWallet, c.Balance)
+		c.Conclusion = localized(
+			catalogue.Message{Key: "hover.wallet", Params: map[string]any{"value": c.Balance.ZH}},
+			catalogue.Message{Key: "hover.wallet", Params: map[string]any{"value": c.Balance.EN}},
+		)
 		c.Basis = b.hoverAge(m, w)
 		if c.HeldNote != (rows.Text{}) {
 			c.Basis = b.walletAge(m, w)
@@ -119,16 +135,19 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 		c.Guidance = step
 		c.CooldownGuidance = cooldownGuidance(last)
 		if m.row.State == rows.StateNeedsKeychain && m.row.ID == "claude" {
-			c.ActionLabel = message(catalogue.HoverAllowReading())
+			c.ActionLabel = message(catalogue.Message{Key: "hover.allowReading"})
 		} else if last.Class != rows.ClassNotApplicable && m.row.State != rows.StateNeedsKeychain &&
 			(w != nil || last.Class != rows.ClassUserMustAct || last.Code == rows.CodeLoginExpired) {
-			c.ActionLabel = message(catalogue.HoverReadAgain())
+			c.ActionLabel = message(catalogue.Message{Key: "hover.readAgain"})
 		}
 		if last.Class == rows.ClassUserMustAct || last.Class == rows.ClassNotApplicable {
 			c.Conclusion = plus(same("? "), c.Conclusion)
 		} else if w != nil {
 			c.Basis = c.Conclusion
-			c.Conclusion = sentence(catalogue.HoverKept, hoverName(m, w), amount)
+			c.Conclusion = localized(
+				catalogue.Message{Key: "hover.kept", Params: map[string]any{"name": hoverName(m, w).ZH, "share": amount.ZH}},
+				catalogue.Message{Key: "hover.kept", Params: map[string]any{"name": hoverName(m, w).EN, "share": amount.EN}},
+			)
 			if keptModel {
 				c.Conclusion = m.headline().Text
 			}
@@ -142,33 +161,42 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 	c.UsedMenuLine = joined(" · ", m.name, used, c.Reason)
 	switch {
 	case m.waiting:
-		c.Conclusion = message(catalogue.HoverWaiting())
-		c.Basis = message(catalogue.HoverConsentHint())
+		c.Conclusion = message(catalogue.Message{Key: "hover.waiting"})
+		c.Basis = message(catalogue.Message{Key: "hover.consentHint"})
 		if m.row.NextStep != nil {
 			c.Guidance = m.row.NextStep.Text
 		}
 	case c.Balance != (rows.Text{}):
-		c.Conclusion = phrase(catalogue.HoverWallet, c.Balance)
-		c.Basis = message(catalogue.HoverWalletBasis())
+		c.Conclusion = localized(
+			catalogue.Message{Key: "hover.wallet", Params: map[string]any{"value": c.Balance.ZH}},
+			catalogue.Message{Key: "hover.wallet", Params: map[string]any{"value": c.Balance.EN}},
+		)
+		c.Basis = message(catalogue.Message{Key: "hover.walletBasis"})
 		if c.HeldNote != (rows.Text{}) {
 			c.Basis = b.walletAge(m, w)
 		}
 	case m.api():
-		c.Conclusion = message(catalogue.HoverPayAsYouGo())
+		c.Conclusion = message(catalogue.Message{Key: "hover.payAsYouGo"})
 		if today := hoverSpend(m, b.in.SpentToday, true); today != (rows.Text{}) {
-			c.Conclusion = phrase(catalogue.HoverToday, today)
+			c.Conclusion = localized(
+				catalogue.Message{Key: "hover.today", Params: map[string]any{"value": today.ZH}},
+				catalogue.Message{Key: "hover.today", Params: map[string]any{"value": today.EN}},
+			)
 		}
 		week := hoverSpend(m, b.in.SpentSevenDays, false)
 		if week != (rows.Text{}) {
-			c.Basis = phrase(catalogue.HoverWeekSpend, week)
+			c.Basis = localized(
+				catalogue.Message{Key: "hover.weekSpend", Params: map[string]any{"value": week.ZH}},
+				catalogue.Message{Key: "hover.weekSpend", Params: map[string]any{"value": week.EN}},
+			)
 		}
 		// Spend alone is no reading of the account, so the header dates nothing (#4318).
 		spent := week != (rows.Text{}) || hoverSpend(m, b.in.SpentToday, true) != (rows.Text{})
 		if spent && m.account.ValueState == rows.ValueStateNone && m.account.Credits == nil {
 			c.HeaderAge = rows.Text{}
 		}
-		if c.Conclusion != message(catalogue.HoverPayAsYouGo()) {
-			c.Basis = joined(" · ", c.Basis, message(catalogue.HoverPayAsYouGo()))
+		if c.Conclusion != message(catalogue.Message{Key: "hover.payAsYouGo"}) {
+			c.Basis = joined(" · ", c.Basis, message(catalogue.Message{Key: "hover.payAsYouGo"}))
 		}
 	case m.headline() != nil:
 		said := m.headline()
@@ -181,14 +209,14 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 			c.Basis = b.hoverReset(w.ResetsAt)
 		}
 	case w == nil && (m.old() || m.withheld):
-		c.Conclusion = message(catalogue.HoverLastReading())
+		c.Conclusion = message(catalogue.Message{Key: "hover.lastReading"})
 		c.Basis = b.hoverAge(m, w)
 	case w == nil:
-		c.Conclusion = message(catalogue.HoverNoReading())
+		c.Conclusion = message(catalogue.Message{Key: "hover.noReading"})
 		c.Basis = c.Reason
 		if last := failure(m); c.ReadingState == "error" && last.Code == rows.CodeOK {
 			// A successful read without a usable quota says when it was, not that it succeeded.
-			c.Basis = message(catalogue.HoverNotReadYet())
+			c.Basis = message(catalogue.Message{Key: "hover.notReadYet"})
 			c.HeaderAge = c.Basis
 			if at := b.hoverReadAt(m, w); at != nil {
 				c.Basis = b.hoverAge(m, w)
@@ -202,7 +230,7 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 			c.Guidance = stepBeside(last, c.Reason)
 			c.CooldownGuidance = cooldownGuidance(last)
 			if last.Class != rows.ClassUserMustAct && last.Class != rows.ClassNotApplicable {
-				c.ActionLabel = message(catalogue.HoverReadAgain())
+				c.ActionLabel = message(catalogue.Message{Key: "hover.readAgain"})
 			}
 		} else if slices.ContainsFunc(m.counts(), func(w *rows.Window) bool { return w.MCPRemaining != nil }) {
 			// A call count alone is dated: "Reading available" would deny the line above it (#3278).
@@ -212,28 +240,54 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 			}
 		}
 	case m.old():
-		c.Conclusion = sentence(catalogue.HoverKept, hoverName(m, w), amount)
+		c.Conclusion = localized(
+			catalogue.Message{Key: "hover.kept", Params: map[string]any{"name": hoverName(m, w).ZH, "share": amount.ZH}},
+			catalogue.Message{Key: "hover.kept", Params: map[string]any{"name": hoverName(m, w).EN, "share": amount.EN}},
+		)
 		c.Basis = b.hoverAge(m, w)
 	case m.blocker != nil:
-		c.Conclusion = phrase(catalogue.HoverExhausted, hoverName(m, w))
+		value := hoverName(m, w)
+		c.Conclusion = localized(
+			catalogue.Message{Key: "hover.exhausted", Params: map[string]any{"value": value.ZH}},
+			catalogue.Message{Key: "hover.exhausted", Params: map[string]any{"value": value.EN}},
+		)
 		b.hoverReturn(c, m.returnsAt)
 	case m.risk() && w.ResetsAt == nil:
-		c.Conclusion = phrase(catalogue.HoverForecast, b.hoverDuration(m.runsOutAt))
+		value := b.hoverDuration(m.runsOutAt)
+		c.Conclusion = localized(
+			catalogue.Message{Key: "hover.forecast", Params: map[string]any{"value": value.ZH}},
+			catalogue.Message{Key: "hover.forecast", Params: map[string]any{"value": value.EN}},
+		)
 	case m.risk() && w.ResetsAt != nil:
 		gap := rows.EarlyGap(w.ResetsAt.Sub(*m.runsOutAt))
-		c.Conclusion = sentence(catalogue.HoverEarly, hoverName(m, w), gap)
-		c.Basis = phrase(catalogue.HoverBack, b.hoverDuration(w.ResetsAt))
+		c.Conclusion = localized(
+			catalogue.Message{Key: "hover.early", Params: map[string]any{"name": hoverName(m, w).ZH, "time": gap.ZH}},
+			catalogue.Message{Key: "hover.early", Params: map[string]any{"name": hoverName(m, w).EN, "time": gap.EN}},
+		)
+		value := b.hoverDuration(w.ResetsAt)
+		c.Basis = localized(
+			catalogue.Message{Key: "hover.back", Params: map[string]any{"value": value.ZH}},
+			catalogue.Message{Key: "hover.back", Params: map[string]any{"value": value.EN}},
+		)
 	case w.Full && *w.RemainingPercent <= 0:
 		c.Conclusion = text("超额按量", "Overage")
 		if w.ResetsAt != nil && w.ResetsAt.After(b.in.Now) {
-			c.Conclusion = phrase(catalogue.HoverOverageReset, b.hoverDuration(w.ResetsAt))
+			value := b.hoverDuration(w.ResetsAt)
+			c.Conclusion = localized(
+				catalogue.Message{Key: "hover.overageReset", Params: map[string]any{"value": value.ZH}},
+				catalogue.Message{Key: "hover.overageReset", Params: map[string]any{"value": value.EN}},
+			)
 		}
 	case m.lasts():
-		c.Conclusion = phrase(catalogue.HoverLasts, hoverName(m, w))
+		value := hoverName(m, w)
+		c.Conclusion = localized(
+			catalogue.Message{Key: "hover.lasts", Params: map[string]any{"value": value.ZH}},
+			catalogue.Message{Key: "hover.lasts", Params: map[string]any{"value": value.EN}},
+		)
 		c.Basis = b.hoverReset(w.ResetsAt)
 	default:
 		// card-cannot-tell (#4257): no forecast claims neither way, and the headline may take two lines.
-		c.Conclusion = message(catalogue.HoverCannotTell())
+		c.Conclusion = message(catalogue.Message{Key: "hover.cannotTell"})
 		c.Basis, c.WrapBasis = b.hoverReset(w.ResetsAt), true
 	}
 }
@@ -250,29 +304,41 @@ func (b *builder) hoverWindow(m member, w *rows.Window, window *wire.SurfaceWind
 	if planWindow(*w) && !furtherWindow(m, *w) {
 		switch w.Role {
 		case rows.RoleWeekly:
-			line.Name = message(catalogue.HoverWeek())
+			line.Name = message(catalogue.Message{Key: "hover.week"})
 		case rows.RoleSession:
 			line.Name = text("5时额", "5h")
 		case rows.RoleMonthly:
-			line.Name = message(catalogue.HoverMonth())
+			line.Name = message(catalogue.Message{Key: "hover.month"})
 		case rows.RoleDaily:
-			line.Name = message(catalogue.HoverDaily())
+			line.Name = message(catalogue.Message{Key: "hover.daily"})
 		}
 	}
 	if mcpCount(*w) && w.MCPRemaining != nil {
 		line.Value = same(strconv.FormatInt(*w.MCPRemaining, 10))
 	} else if *w.RemainingPercent <= 0 && !w.Full && window.Unit == (rows.Text{}) {
-		line.Value = message(catalogue.HoverConsumed())
+		line.Value = message(catalogue.Message{Key: "hover.consumed"})
 	}
 	if w.OneTime && w.ExpiresAt != nil && w.ExpiresAt.After(b.in.Now) {
-		line.Detail = phrase(catalogue.HoverExpires, b.hoverDuration(w.ExpiresAt))
+		value := b.hoverDuration(w.ExpiresAt)
+		line.Detail = localized(
+			catalogue.Message{Key: "hover.expires", Params: map[string]any{"value": value.ZH}},
+			catalogue.Message{Key: "hover.expires", Params: map[string]any{"value": value.EN}},
+		)
 	} else if w.Full && *w.RemainingPercent <= 0 {
 		line.Detail = text("超额按量", "Overage")
 		if w.ResetsAt != nil && w.ResetsAt.After(b.in.Now) {
-			line.Detail = phrase(catalogue.HoverOverageReset, b.hoverDuration(w.ResetsAt))
+			value := b.hoverDuration(w.ResetsAt)
+			line.Detail = localized(
+				catalogue.Message{Key: "hover.overageReset", Params: map[string]any{"value": value.ZH}},
+				catalogue.Message{Key: "hover.overageReset", Params: map[string]any{"value": value.EN}},
+			)
 		}
 	} else if w.ResetsAt != nil && w.ResetsAt.After(b.in.Now) {
-		line.Detail = phrase(catalogue.HoverResetIn, b.hoverDuration(w.ResetsAt))
+		value := b.hoverDuration(w.ResetsAt)
+		line.Detail = localized(
+			catalogue.Message{Key: "hover.resetIn", Params: map[string]any{"value": value.ZH}},
+			catalogue.Message{Key: "hover.resetIn", Params: map[string]any{"value": value.EN}},
+		)
 	}
 }
 
@@ -315,22 +381,32 @@ func (b *builder) hoverReserve(m member) *wire.SurfaceReserve {
 		}
 		switch {
 		case credits != nil:
-			parts = append(parts, phrase(catalogue.HoverBanked, count))
+			parts = append(parts, localized(
+				catalogue.Message{Key: "hover.banked", Params: map[string]any{"value": count.ZH}},
+				catalogue.Message{Key: "hover.banked", Params: map[string]any{"value": count.EN}},
+			))
 		case resets.Count != nil:
-			parts = append(parts, phrase(catalogue.HoverResetCount, count))
+			parts = append(parts, localized(
+				catalogue.Message{Key: "hover.resetCount", Params: map[string]any{"value": count.ZH}},
+				catalogue.Message{Key: "hover.resetCount", Params: map[string]any{"value": count.EN}},
+			))
 		default:
 			parts = append(parts, count)
 		}
 		if expires := resets.EarliestExpiresAt; expires != nil && expires.After(b.in.Now) {
-			note(phrase(catalogue.HoverReserveExpiry, b.hoverDuration(expires)))
+			value := b.hoverDuration(expires)
+			note(localized(
+				catalogue.Message{Key: "hover.reserveExpiry", Params: map[string]any{"value": value.ZH}},
+				catalogue.Message{Key: "hover.reserveExpiry", Params: map[string]any{"value": value.EN}},
+			))
 		} else if expires != nil {
-			note(message(catalogue.HoverExpired()))
+			note(message(catalogue.Message{Key: "hover.expired"}))
 		}
 		if resets.State == rows.ResetCardPartial {
-			note(message(catalogue.HoverSubset()))
+			note(message(catalogue.Message{Key: "hover.subset"}))
 		}
 		if resets.Truncated {
-			note(message(catalogue.HoverTruncated()))
+			note(message(catalogue.Message{Key: "hover.truncated"}))
 		}
 		if last {
 			note(lastKnownReading)
@@ -342,14 +418,26 @@ func (b *builder) hoverReserve(m member) *wire.SurfaceReserve {
 		}
 		switch {
 		case credits.Unit == "money" && credits.Currency != "":
-			parts = append(parts, phrase(catalogue.HoverBalance, same(rows.MoneySign(credits.Currency)+grouped(*credits.Balance, 2))))
+			value := same(rows.MoneySign(credits.Currency) + grouped(*credits.Balance, 2))
+			parts = append(parts, localized(
+				catalogue.Message{Key: "hover.balance", Params: map[string]any{"value": value.ZH}},
+				catalogue.Message{Key: "hover.balance", Params: map[string]any{"value": value.EN}},
+			))
 		case credits.Unit == "money":
 			amount := grouped(*credits.Balance, 2)
 			amount = strings.TrimSuffix(strings.TrimRight(amount, "0"), ".")
-			parts = append(parts, phrase(catalogue.HoverBalance, same(amount)))
-			note(message(catalogue.HoverCurrencyUnknown()))
+			value := same(amount)
+			parts = append(parts, localized(
+				catalogue.Message{Key: "hover.balance", Params: map[string]any{"value": value.ZH}},
+				catalogue.Message{Key: "hover.balance", Params: map[string]any{"value": value.EN}},
+			))
+			note(message(catalogue.Message{Key: "hover.currencyUnknown"}))
 		case credits.Unit == "credits":
-			parts = append(parts, phrase(catalogue.HoverCredits, same(wholeCredits(*credits.Balance))))
+			value := same(wholeCredits(*credits.Balance))
+			parts = append(parts, localized(
+				catalogue.Message{Key: "hover.credits", Params: map[string]any{"value": value.ZH}},
+				catalogue.Message{Key: "hover.credits", Params: map[string]any{"value": value.EN}},
+			))
 		default: // an unknown unit is not called credits
 			parts = append(parts, same(wholeCredits(*credits.Balance)))
 		}
@@ -389,11 +477,11 @@ func cooldownGuidance(last rows.Failure) *rows.Text {
 	var step rows.Text
 	switch last.Code {
 	case rows.CodeNetwork:
-		step = message(catalogue.HoverCheckConnection())
+		step = message(catalogue.Message{Key: "hover.checkConnection"})
 	case rows.CodeKeychainTemporarilyUnavailable, rows.CodeTimeout, rows.CodeHTTP429, rows.CodeHTTP5xx:
-		step = message(catalogue.HoverNoAction())
+		step = message(catalogue.Message{Key: "hover.noAction"})
 	case rows.CodeRPCError, rows.CodeClosed:
-		step = message(catalogue.HoverReopenTool())
+		step = message(catalogue.Message{Key: "hover.reopenTool"})
 	default:
 		return nil
 	}
@@ -424,24 +512,24 @@ func hoverSpend(m member, amounts map[string]float64, today bool) rows.Text {
 	case !ok || usd < 0 || math.IsInf(usd, 0) || math.IsNaN(usd):
 		return rows.Text{}
 	case usd > 0 && usd < cent:
-		return message(catalogue.HoverLessThan(strconv.FormatFloat(cent, 'f', 2, 64)))
+		return message(catalogue.Message{Key: "hover.lessThan", Params: map[string]any{"amount": strconv.FormatFloat(cent, 'f', 2, 64)}})
 	case !today && usd >= 999.5:
 		// The seven-day estimate uses the Usage page's compact thousands and millions.
 		if usd >= 999500 {
-			return message(catalogue.HoverMillions(strconv.FormatFloat(usd/1e6, 'g', 2, 64)))
+			return message(catalogue.Message{Key: "hover.millions", Params: map[string]any{"amount": strconv.FormatFloat(usd/1e6, 'g', 2, 64)}})
 		}
 		digits := 2
 		if usd >= 100000 {
 			digits = 3
 		}
-		return message(catalogue.HoverThousands(strconv.FormatFloat(usd/1000, 'g', digits, 64)))
+		return message(catalogue.Message{Key: "hover.thousands", Params: map[string]any{"amount": strconv.FormatFloat(usd/1000, 'g', digits, 64)}})
 	case !today && usd == math.Trunc(usd):
-		return message(catalogue.HoverPrice(strconv.FormatFloat(usd, 'f', 0, 64)))
+		return message(catalogue.Message{Key: "hover.price", Params: map[string]any{"amount": strconv.FormatFloat(usd, 'f', 0, 64)}})
 	}
-	return message(catalogue.HoverPrice(strconv.FormatFloat(usd, 'f', 2, 64)))
+	return message(catalogue.Message{Key: "hover.price", Params: map[string]any{"amount": strconv.FormatFloat(usd, 'f', 2, 64)}})
 }
 
-var lastKnownReading = message(catalogue.HoverLastKnownReading())
+var lastKnownReading = message(catalogue.Message{Key: "hover.lastKnownReading"})
 
 // wholeCredits writes no fraction of a credit, and never calls a rest of one nothing.
 func wholeCredits(v float64) string {
@@ -469,18 +557,24 @@ func grouped(v float64, decimals int) string {
 // at the next change of unit or count even if the percentage does not move.
 func (b *builder) keptReason(at time.Time, cause rows.Text) rows.Text {
 	age := max(0, b.in.Now.Sub(at))
-	unit, label := time.Minute, message(catalogue.HoverMinute())
+	unit, label := time.Minute, message(catalogue.Message{Key: "hover.minute"})
 	if age >= 48*time.Hour {
 		unit, label = 24*time.Hour, text("天", "d")
 	} else if age >= time.Hour {
-		unit, label = time.Hour, message(catalogue.HoverHour())
+		unit, label = time.Hour, message(catalogue.Message{Key: "hover.hour"})
 	}
 	b.wake(at.Add((age/unit + 1) * unit))
-	when := message(catalogue.HoverUnderMinute())
+	when := message(catalogue.Message{Key: "hover.underMinute"})
 	if age >= time.Minute {
-		when = sentence(catalogue.HoverElapsed, same(strconv.Itoa(int(age/unit))), label)
+		when = localized(
+			catalogue.Message{Key: "hover.elapsed", Params: map[string]any{"count": same(strconv.Itoa(int(age / unit))).ZH, "unit": label.ZH}},
+			catalogue.Message{Key: "hover.elapsed", Params: map[string]any{"count": same(strconv.Itoa(int(age / unit))).EN, "unit": label.EN}},
+		)
 	}
-	return sentence(catalogue.HoverCause, when, cause)
+	return localized(
+		catalogue.Message{Key: "hover.cause", Params: map[string]any{"age": when.ZH, "reason": cause.ZH}},
+		catalogue.Message{Key: "hover.cause", Params: map[string]any{"age": when.EN, "reason": cause.EN}},
+	)
 }
 
 // The compact card keeps its D504 and D514 lines. The forecast is already
@@ -493,7 +587,7 @@ func (b *builder) secondLine(m member, w *rows.Window) *wire.SurfaceSecondLine {
 		if w.Full {
 			return nil
 		}
-		return &wire.SurfaceSecondLine{Kind: "usedUp", Text: message(catalogue.HoverUsedUp())}
+		return &wire.SurfaceSecondLine{Kind: "usedUp", Text: message(catalogue.Message{Key: "hover.usedUp"})}
 	}
 	if d := m.display(w); d.State == rows.QuotaStateRunsOut && d.RunsOutAt != nil && d.RunsOutAt.After(b.in.Now) {
 		n := b.minutesLeft(*d.RunsOutAt)
@@ -503,12 +597,16 @@ func (b *builder) secondLine(m member, w *rows.Window) *wire.SurfaceSecondLine {
 		} else if n >= 60 {
 			duration = fmt.Sprintf("%dh%02d", n/60, n%60)
 		}
-		return &wire.SurfaceSecondLine{Kind: "estimate", Text: phrase(catalogue.HoverEstimate, same(duration))}
+		value := same(duration)
+		return &wire.SurfaceSecondLine{Kind: "estimate", Text: localized(
+			catalogue.Message{Key: "hover.estimate", Params: map[string]any{"value": value.ZH}},
+			catalogue.Message{Key: "hover.estimate", Params: map[string]any{"value": value.EN}},
+		)}
 	}
 	if (w.Role == rows.RoleWeekly || w.Role == rows.RoleMonthly) && *w.RemainingPercent >= 25 && w.ResetsAt != nil && w.ResetsAt.After(b.in.Now) {
 		b.wake(w.ResetsAt.Add(-12 * time.Hour))
 		if w.ResetsAt.Sub(b.in.Now) <= 12*time.Hour {
-			return &wire.SurfaceSecondLine{Kind: "plenty", Text: message(catalogue.HoverPlenty())}
+			return &wire.SurfaceSecondLine{Kind: "plenty", Text: message(catalogue.Message{Key: "hover.plenty"})}
 		}
 	}
 	return nil
@@ -524,23 +622,31 @@ func (b *builder) hoverClock(at time.Time) rows.Text {
 // The header's age, including the next instant when its word or count changes (DOCK-3.8-50).
 func (b *builder) hoverHeaderAge(at *time.Time) rows.Text {
 	if at == nil || at.Before(time.Unix(1577836800, 0)) || at.After(b.in.Now) {
-		return message(catalogue.HoverTimeUnknown())
+		return message(catalogue.Message{Key: "hover.timeUnknown"})
 	}
 	age := b.in.Now.Sub(*at)
 	if age > 30*24*time.Hour {
-		return message(catalogue.HoverOverMonth())
+		return message(catalogue.Message{Key: "hover.overMonth"})
 	}
-	unit, format := time.Minute, catalogue.HoverUpdatedMinutes
+	unit := time.Minute
 	if age >= 48*time.Hour {
-		unit, format = 24*time.Hour, catalogue.HoverUpdatedDays
+		unit = 24 * time.Hour
 	} else if age >= time.Hour {
-		unit, format = time.Hour, catalogue.HoverUpdatedHours
+		unit = time.Hour
 	}
 	b.wake(at.Add((age/unit + 1) * unit))
 	if age < time.Minute {
-		return message(catalogue.HoverJustNow())
+		return message(catalogue.Message{Key: "hover.justNow"})
 	}
-	return message(format(strconv.Itoa(int(age / unit))))
+	count := strconv.Itoa(int(age / unit))
+	switch unit {
+	case 24 * time.Hour:
+		return message(catalogue.Message{Key: "hover.updatedDays", Params: map[string]any{"count": count}})
+	case time.Hour:
+		return message(catalogue.Message{Key: "hover.updatedHours", Params: map[string]any{"count": count}})
+	default:
+		return message(catalogue.Message{Key: "hover.updatedMinutes", Params: map[string]any{"count": count}})
+	}
 }
 
 // A legacy account without window sources has only the account's own reading time.
@@ -577,7 +683,11 @@ func (b *builder) hoverLastOK(m member, w *rows.Window) rows.Text {
 	if at == nil {
 		return rows.Text{}
 	}
-	return phrase(catalogue.HoverLastOk, b.hoverClock(*at))
+	value := b.hoverClock(*at)
+	return localized(
+		catalogue.Message{Key: "hover.lastOk", Params: map[string]any{"value": value.ZH}},
+		catalogue.Message{Key: "hover.lastOk", Params: map[string]any{"value": value.EN}},
+	)
 }
 
 // hoverAge is the age of the figure alone; a failure has its own sentence. A wallet's mark already says "last".
@@ -587,19 +697,26 @@ func (b *builder) hoverAge(m member, w *rows.Window) rows.Text {
 		if m.api() {
 			return rows.Text{}
 		}
-		return message(catalogue.HoverUnknownReadTime())
+		return message(catalogue.Message{Key: "hover.unknownReadTime"})
 	}
 	age := b.in.Now.Sub(*at)
 	if age < time.Hour {
 		minutes := int(age / time.Minute)
 		b.wake(at.Add(time.Duration(minutes+1) * time.Minute))
-		return phrase(catalogue.HoverReadMinutes, same(strconv.Itoa(max(1, minutes))))
+		value := same(strconv.Itoa(max(1, minutes)))
+		return localized(
+			catalogue.Message{Key: "hover.readMinutes", Params: map[string]any{"value": value.ZH}},
+			catalogue.Message{Key: "hover.readMinutes", Params: map[string]any{"value": value.EN}},
+		)
 	}
 	clock := b.hoverClock(*at)
 	if m.api() {
 		return clock
 	}
-	return phrase(catalogue.HoverLastAt, clock)
+	return localized(
+		catalogue.Message{Key: "hover.lastAt", Params: map[string]any{"value": clock.ZH}},
+		catalogue.Message{Key: "hover.lastAt", Params: map[string]any{"value": clock.EN}},
+	)
 }
 
 // A kept balance gives one reading time: how long ago within the hour, then when it was read.
@@ -611,7 +728,11 @@ func (b *builder) walletAge(m member, w *rows.Window) rows.Text {
 	case b.in.Now.Sub(*at) < time.Hour:
 		return b.hoverAge(m, w)
 	}
-	return phrase(catalogue.HoverWalletAge, b.hoverClock(*at))
+	value := b.hoverClock(*at)
+	return localized(
+		catalogue.Message{Key: "hover.walletAge", Params: map[string]any{"value": value.ZH}},
+		catalogue.Message{Key: "hover.walletAge", Params: map[string]any{"value": value.EN}},
+	)
 }
 
 func (b *builder) hoverDuration(at *time.Time) rows.Text {
@@ -631,10 +752,14 @@ func (b *builder) hoverDuration(at *time.Time) rows.Text {
 
 func (b *builder) hoverReturn(c *wire.SurfaceCard, at *time.Time) {
 	if at == nil || !at.After(b.in.Now) {
-		c.Basis = message(catalogue.HoverResetUnknown())
+		c.Basis = message(catalogue.Message{Key: "hover.resetUnknown"})
 		return
 	}
-	c.Conclusion = plus(c.Conclusion, phrase(catalogue.HoverReturnIn, b.hoverDuration(at)))
+	value := b.hoverDuration(at)
+	c.Conclusion = plus(c.Conclusion, localized(
+		catalogue.Message{Key: "hover.returnIn", Params: map[string]any{"value": value.ZH}},
+		catalogue.Message{Key: "hover.returnIn", Params: map[string]any{"value": value.EN}},
+	))
 }
 
 func (b *builder) hoverReset(at *time.Time) rows.Text {
@@ -649,7 +774,10 @@ func (b *builder) hoverReset(at *time.Time) rows.Text {
 		local := at.In(b.in.Zone)
 		clock = text(strings.TrimPrefix(weekdaysZH[local.Weekday()], "周")+" "+local.Format("15:04"), local.Format("Mon 15:04"))
 	}
-	return sentence(catalogue.HoverResetAt, b.hoverDuration(at), clock)
+	return localized(
+		catalogue.Message{Key: "hover.resetAt", Params: map[string]any{"duration": b.hoverDuration(at).ZH, "time": clock.ZH}},
+		catalogue.Message{Key: "hover.resetAt", Params: map[string]any{"duration": b.hoverDuration(at).EN, "time": clock.EN}},
+	)
 }
 
 // furtherWindow: one of several plan quotas over one period, which its own name tells apart ("Weekly 2", Kiro's "Agent").
@@ -663,13 +791,13 @@ func hoverName(m member, w *rows.Window) rows.Text {
 	}
 	switch w.Role {
 	case rows.RoleWeekly:
-		return message(catalogue.HoverWeekly())
+		return message(catalogue.Message{Key: "hover.weekly"})
 	case rows.RoleSession:
-		return message(catalogue.HoverSessionName())
+		return message(catalogue.Message{Key: "hover.sessionName"})
 	case rows.RoleMonthly:
-		return message(catalogue.HoverMonthly())
+		return message(catalogue.Message{Key: "hover.monthly"})
 	case rows.RoleDaily:
-		return message(catalogue.HoverDailyName())
+		return message(catalogue.Message{Key: "hover.dailyName"})
 	}
 	return m.windowName(*w)
 }

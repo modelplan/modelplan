@@ -106,13 +106,13 @@ public enum ReaderRowFix {
         }
         if isGLM(tool), ["keychain_unset", "keychain_unavailable", "keychain_denied"].contains(canon) {
             // D380: one button, the same Keychain consent as Claude Code's; macOS then asks (Always Allow).
-            return .init(action: .init(catalogue: WireCatalogue.hoverAllowReading), target: .allowKeychain, alternateKey: keyEntryAvailable)
+            return .init(action: .init(catalogue: { WireCatalogue.sentence("hover.allowReading", locale: $0)! }), target: .allowKeychain, alternateKey: keyEntryAvailable)
         }
         if isGLM(tool), canon == "consent_required" || canon == "consent_denied" {
             // b8-owner-36: ZCode's QR-code sign-in was found. The button is the permission itself (the saved-login scope with
             // its Keychain choice, `allowKeychain(tool:)`), granted on click; "Allow in Settings" only unfolded the path list
             // at the bottom of the pane, so nothing seemed to happen. The key entry stays as the second choice.
-            return .init(action: .init(catalogue: WireCatalogue.hoverAllowReading), target: .allowKeychain, alternateKey: keyEntryAvailable)
+            return .init(action: .init(catalogue: { WireCatalogue.sentence("hover.allowReading", locale: $0)! }), target: .allowKeychain, alternateKey: keyEntryAvailable)
         }
         if canon == "region_refused", keyEntryAvailable, isKeyProvider(tool) {
             // SET-9-41: a third-party relay address cannot be read, but the user can still enter a key of their own, which goes
@@ -197,7 +197,7 @@ public enum ReaderRowFix {
             }
             return .init(action: .init(name.map { "Open \($0)" } ?? "Open the tool", name.map { "打开 \($0)" } ?? "打开工具"), target: .openTool)
         case "keychain_unset", "keychain_unavailable", "keychain_not_found":
-            return .init(action: .init(catalogue: WireCatalogue.hoverAllowReading), target: .allowKeychain)
+            return .init(action: .init(catalogue: { WireCatalogue.sentence("hover.allowReading", locale: $0)! }), target: .allowKeychain)
         case "keychain_denied":
             return .init(action: .init("How to allow it", "查看允许方法"), target: .explain)
         case "key_missing":
@@ -214,7 +214,7 @@ public enum ReaderRowFix {
             return .init(action: .init("Why?", "了解原因"), target: .explain)
         case "usage_not_reported":
             // D228: a current reading with a balance and no percentage.
-            return .init(action: .init(catalogue: WireCatalogue.hoverNoAction), target: .explain, isInformational: true)
+            return .init(action: .init(catalogue: { WireCatalogue.sentence("hover.noAction", locale: $0)! }), target: .explain, isInformational: true)
         case "file_linked":
             return .init(action: .init("Open Settings", "在设置查看"), target: .explain, isInformational: true)
         case "consent_required", "consent_outdated":

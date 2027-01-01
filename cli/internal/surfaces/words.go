@@ -18,14 +18,6 @@ func message(m catalogue.Message) rows.Text {
 	return localized(m, m)
 }
 
-func phrase(makeMessage func(string) catalogue.Message, value rows.Text) rows.Text {
-	return localized(makeMessage(value.ZH), makeMessage(value.EN))
-}
-
-func sentence(makeMessage func(string, string) catalogue.Message, a, b rows.Text) rows.Text {
-	return localized(makeMessage(a.ZH, b.ZH), makeMessage(a.EN, b.EN))
-}
-
 func localized(zh, en catalogue.Message) rows.Text {
 	chinese, _ := zh.Text("zh-CN")
 	english, _ := en.Text("en")
@@ -34,6 +26,12 @@ func localized(zh, en catalogue.Message) rows.Text {
 
 func text(zh, en string) rows.Text { return rows.Text{EN: en, ZH: zh} }
 func same(s string) rows.Text      { return rows.Text{EN: s, ZH: s} }
+
+func catalogueText(message catalogue.Message) rows.Text {
+	en, _ := message.Text("en")
+	zh, _ := message.Text("zh-CN")
+	return text(zh, en)
+}
 
 // wordf fills both languages of a pattern. Every argument is a Text; %s takes its own language.
 func wordf(zh, en string, args ...rows.Text) rows.Text {
@@ -54,8 +52,13 @@ func plus(parts ...rows.Text) rows.Text {
 
 var unknownTime = text("时间未知", "time unknown")
 
+var cantRead = spokenText(catalogue.Message{Key: "reading.cantRead"}, catalogue.Message{Key: "reading.cantRead"})
+
 // unknownReturn stands under "used up", where the word "time" is already said by the column (#3050).
 var unknownReturn = text("恢复时间未知", "unknown")
+
+// With a window name, the cell only needs the last two Chinese characters.
+var briefUnknownReturn = catalogueText(catalogue.Message{Key: "common.unknown"})
 
 // usedBack is the small text of a used-up quota.
 func (b *builder) usedBack(to *time.Time) rows.Text {
@@ -143,14 +146,22 @@ func (b *builder) after(to *time.Time) rows.Text {
 	if to == nil || !to.After(b.in.Now) {
 		return unknownTime
 	}
-	return phrase(catalogue.HoverResetIn, b.span(to))
+	value := b.span(to)
+	return localized(
+		catalogue.Message{Key: "hover.resetIn", Params: map[string]any{"value": value.ZH}},
+		catalogue.Message{Key: "hover.resetIn", Params: map[string]any{"value": value.EN}},
+	)
 }
 
 func (b *builder) back(to *time.Time) rows.Text {
 	if to == nil || !to.After(b.in.Now) {
 		return unknownTime
 	}
-	return phrase(catalogue.TimeBack, b.span(to))
+	value := b.span(to)
+	return localized(
+		catalogue.Message{Key: "time.back", Params: map[string]any{"value": value.ZH}},
+		catalogue.Message{Key: "time.back", Params: map[string]any{"value": value.EN}},
+	)
 }
 
 // expires is the end of a one-time grant: "X后到期" / "expires in X". It never says that anything comes back.
@@ -158,7 +169,11 @@ func (b *builder) expires(to *time.Time) rows.Text {
 	if to == nil || !to.After(b.in.Now) {
 		return unknownTime
 	}
-	return phrase(catalogue.HoverReserveExpiry, b.span(to))
+	value := b.span(to)
+	return localized(
+		catalogue.Message{Key: "hover.reserveExpiry", Params: map[string]any{"value": value.ZH}},
+		catalogue.Message{Key: "hover.reserveExpiry", Params: map[string]any{"value": value.EN}},
+	)
 }
 
 // compact is the widget's return time: always rounded up, never earlier than true (D26 8). Minutes below an hour, whole
@@ -200,12 +215,12 @@ func windowWords(w rows.Window) (short, long rows.Text) {
 	switch {
 	case hours < 48:
 		n := strconv.Itoa(hours)
-		return message(catalogue.TimeHours(n)), message(catalogue.TimeHourPeriod(n))
+		return message(catalogue.Message{Key: "time.hours", Params: map[string]any{"value": n}}), message(catalogue.Message{Key: "time.hourPeriod", Params: map[string]any{"value": n}})
 	case days == 7:
 		return text("周", "7d"), text("周", "weekly")
 	}
 	n := strconv.Itoa(days)
-	return message(catalogue.TimeDays(n)), message(catalogue.TimeDayPeriod(n))
+	return message(catalogue.Message{Key: "time.days", Params: map[string]any{"value": n}}), message(catalogue.Message{Key: "time.dayPeriod", Params: map[string]any{"value": n}})
 }
 
 // quotaNamed matches a Chinese window name that needs no 额度 after it.
@@ -300,9 +315,12 @@ func (b *builder) clock(at time.Time) rows.Text {
 	case days <= 0:
 		return hhmm
 	case days == 1:
-		return phrase(catalogue.TimeYesterdayAt, hhmm)
+		return localized(
+			catalogue.Message{Key: "time.yesterdayAt", Params: map[string]any{"value": hhmm.ZH}},
+			catalogue.Message{Key: "time.yesterdayAt", Params: map[string]any{"value": hhmm.EN}},
+		)
 	default:
-		return plus(message(catalogue.TimeDaysAgo(strconv.Itoa(days))), hhmm)
+		return plus(message(catalogue.Message{Key: "time.daysAgo", Params: map[string]any{"value": strconv.Itoa(days)}}), hhmm)
 	}
 }
 
@@ -356,9 +374,9 @@ func (b *builder) readAt(m member) (short, long rows.Text) {
 	at := m.readTime()
 	if at == nil || at.After(b.in.Now) {
 		if m.State == rows.QuotaStateFailed {
-			return text("读不到", "failed"), text("读不到", "can't read")
+			return text("读不到", "failed"), cantRead
 		}
-		unknown := message(catalogue.HoverUnknownReadTime())
+		unknown := message(catalogue.Message{Key: "hover.unknownReadTime"})
 		return unknown, unknown
 	}
 	var when rows.Text
@@ -368,15 +386,24 @@ func (b *builder) readAt(m member) (short, long rows.Text) {
 		when = b.clock(*at)
 	}
 	if m.State == rows.QuotaStateFailed || unread {
-		return phrase(catalogue.TimeFailedAt, when), phrase(catalogue.TimeFailedRead, when)
+		return localized(
+			catalogue.Message{Key: "time.failedAt", Params: map[string]any{"value": when.ZH}},
+			catalogue.Message{Key: "time.failedAt", Params: map[string]any{"value": when.EN}},
+		), localized(catalogue.Message{Key: "time.failedRead", Params: map[string]any{"value": when.ZH}}, catalogue.Message{Key: "time.failedRead", Params: map[string]any{"value": when.EN}})
 	}
 	if age := b.in.Now.Sub(*at); !b.fixedReadTimes && age < time.Hour {
 		minutes := int(age / time.Minute)
 		b.wake(at.Add(time.Duration(minutes+1) * time.Minute))
 		n := same(strconv.Itoa(max(1, minutes)))
-		return phrase(catalogue.TimeMinutesAgo, n), phrase(catalogue.HoverReadMinutes, n)
+		return localized(
+			catalogue.Message{Key: "time.minutesAgo", Params: map[string]any{"value": n.ZH}},
+			catalogue.Message{Key: "time.minutesAgo", Params: map[string]any{"value": n.EN}},
+		), localized(catalogue.Message{Key: "hover.readMinutes", Params: map[string]any{"value": n.ZH}}, catalogue.Message{Key: "hover.readMinutes", Params: map[string]any{"value": n.EN}})
 	}
-	return phrase(catalogue.HoverLastAt, when), phrase(catalogue.TimeLastRead, when)
+	return localized(
+		catalogue.Message{Key: "hover.lastAt", Params: map[string]any{"value": when.ZH}},
+		catalogue.Message{Key: "hover.lastAt", Params: map[string]any{"value": when.EN}},
+	), localized(catalogue.Message{Key: "time.lastRead", Params: map[string]any{"value": when.ZH}}, catalogue.Message{Key: "time.lastRead", Params: map[string]any{"value": when.EN}})
 }
 
 func joinNames(members []member, zh, en string) rows.Text {

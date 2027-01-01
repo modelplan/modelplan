@@ -262,7 +262,7 @@ async function judgeRoutes({ number, base, head }, pull, main, env) {
 // They carry no issue and skip the first two questions. pr: {ref, own, bot}: the head branch, whether it is in this
 // repository, and whether the workflow bot opened the pull request (unknown is not the bot).
 export function isExempt({ ref, own, bot }) {
-  return own === true && bot === true && /^(train-revert\/pr-|data\/sync-|deps\/codexbar-v)/.test(ref);
+  return own === true && bot === true && /^(train-revert\/pr-|data\/sync-)/.test(ref);
 }
 
 // The train opens its revert with an author token. Its incident, created by the workflow bot,
@@ -502,7 +502,10 @@ export function designSource(issues, main, repo, prBody, read = blob, parent) {
   }
   const visual = declaredSurfaces(prBody, looks);
   const covered = new Set(material.map(([surface]) => surface));
-  if (material.some(([surface]) => surfaces[surface]?.page)) covered.add("deck");
+  if (material.some(([surface, path, row]) => surfaces[surface]?.page ||
+    (path === "desktop/tests/shared/states/about.json" && /\bDeck\b/.test(row.input_condition)))) {
+    covered.add("deck");
+  }
   const missing = (visual ?? []).filter(area => !covered.has(area));
   if (visual && !visual.length && !material.length) missing.push("the visible change");
   if (missing.length) {
@@ -519,7 +522,7 @@ function checkDesign(mode, problems, ...args) {
   if (mode === "off") return;
   const result = designSource(...args);
   if (mode === "on") problems.push(...result.problems);
-  else for (const problem of result.problems) console.log(`Design report: would refuse. ${problem}`);
+  else for (const problem of result.problems) console.error(`Design report: would refuse. ${problem}`);
   if (result.digest) console.log(result.digest);
   return result.digest;
 }

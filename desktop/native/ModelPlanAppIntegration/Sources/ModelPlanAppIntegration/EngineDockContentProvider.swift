@@ -838,7 +838,7 @@ public enum EngineDeadlineFacts {
     private func reserveLabel() -> String { english ? "Reserve" : "储备" }
     private func balanceLabel() -> String { english ? "Balance" : "余额" }
     private func creditAmount(_ number: String) -> String { number + (english ? " credits" : " 点数") }
-    private func currencyNote() -> String { WireCatalogue.hoverCurrencyUnknown(locale: locale) }
+    private func currencyNote() -> String { WireCatalogue.sentence("hover.currencyUnknown", locale: locale)! }
 
     private func resetPill(confirmed: Bool, pending: Bool, isNews: Bool) -> String {
         if confirmed { return english ? (isNews ? "● Confirmed" : "Confirmed") : (isNews ? "● 已确认" : "已确认") }
@@ -885,8 +885,8 @@ public enum EngineDeadlineFacts {
               facts.count != nil || facts.earliestExpiresAt != nil else { return nil }
         let title = facts.count.map { "↺\($0)" } ?? "↺"
         var details: [String] = []
-        if facts.state == .partial { details.append(WireCatalogue.hoverSubset(locale: locale)) }
-        if facts.truncated { details.append(WireCatalogue.hoverTruncated(locale: locale)) }
+        if facts.state == .partial { details.append(WireCatalogue.sentence("hover.subset", locale: locale)!) }
+        if facts.truncated { details.append(WireCatalogue.sentence("hover.truncated", locale: locale)!) }
         details.append(lastKnownNote(member, now: now))
         return (.init(id: "reset-count", kind: .reserve, label: english ? "Reserve" : "储备", value: title,
                       detail: details.filter { !$0.isEmpty }.joined(separator: " · ")),

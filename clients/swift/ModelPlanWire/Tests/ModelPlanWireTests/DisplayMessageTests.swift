@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import ModelPlanWire
+@testable import ModelPlanWire
 import XCTest
 
 final class DisplayMessageTests: XCTestCase {
@@ -15,10 +15,38 @@ final class DisplayMessageTests: XCTestCase {
         XCTAssertNil(newer.resolvedText)
     }
 
+    func testNestedCatalogueInBothSwiftPMBundleLayouts() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? manager.removeItem(at: root) }
+        let pairs = [
+            "glance.extraReset": ["en": " extra reset ", "zh-CN": " 额外重置"],
+            "summary.readersOff": ["en": "Reading is off", "zh-CN": "读取已关闭"],
+        ]
+        for folder in ["messages", "Contents/Resources/messages"] {
+            let bundle = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            let first = bundle.appendingPathComponent("Contents/Resources/messages", isDirectory: true)
+            try manager.createDirectory(at: first, withIntermediateDirectories: true)
+            XCTAssertThrowsError(try WireCatalogue.loadMessages(in: bundle))
+            let directory = bundle.appendingPathComponent(folder, isDirectory: true)
+            for (key, pair) in pairs {
+                let area = key.components(separatedBy: ".")[0]
+                let page = directory.appendingPathComponent(area, isDirectory: true)
+                try manager.createDirectory(at: page, withIntermediateDirectories: true)
+                try JSONEncoder().encode(pair).write(to: page.appendingPathComponent(key + ".json"))
+            }
+            XCTAssertEqual(try WireCatalogue.loadMessages(in: bundle), pairs, folder)
+            let invalid = directory.appendingPathComponent("summary", isDirectory: true)
+                .appendingPathComponent("summary.readersOff.json")
+            try JSONEncoder().encode(["en": "Reading is off", "zh-CN": " "]).write(to: invalid)
+            XCTAssertThrowsError(try WireCatalogue.loadMessages(in: bundle))
+        }
+    }
+
     func testReadersOffComesFromTheCatalogueWithItsFallback() throws {
         for (locale, text) in [("en", "Reading is off"), ("en-GB", "Reading is off"), ("zh-CN", "读取已关闭"),
                                ("fr-CA", "Reading is off"), ("", "Reading is off")] {
-            XCTAssertEqual(WireCatalogue.summaryReadersOff(locale: locale), text, locale)
+            XCTAssertEqual(WireCatalogue.sentence("summary.readersOff", locale: locale)!, text, locale)
         }
         XCTAssertNil(WireCatalogue.sentence("summary.new", locale: "en"), "never a bare key")
     }
