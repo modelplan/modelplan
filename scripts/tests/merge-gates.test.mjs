@@ -4780,8 +4780,8 @@ product.test("every other required workflow's script is classified or named as s
   }
 });
 
-test("post-merge audits always cover the CLI pin checks run on the PR head", () => {
-  for (const name of ["check_cli_pin_consistency.py", "test_cli_pin_consistency.py"]) {
+test("post-merge audits always cover the engine build and package checks", () => {
+  for (const name of ["source_cli.py", "check_cli_pin_consistency.py", "test_cli_pin_consistency.py"]) {
     const path = `desktop/native/tools/distribution/${name}`;
     assert.equal(R.auditGatePath(path), true, path);
   }
