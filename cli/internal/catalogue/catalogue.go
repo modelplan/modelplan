@@ -34,6 +34,7 @@ var patterns = []struct {
 		"launch.skipLabel": {"Press to skip the flight"},
 		"launch.waiting": {"Launch"},
 		"launch.waitingLabel": {"Press to launch"},
+		"rows.accountQuotaConclusionPreview": {"account quota conclusion preview"},
 		"summary.readersOff": {"Reading is off"},
 	}},
 	{"zh-CN", map[string][]string{
@@ -52,6 +53,7 @@ var patterns = []struct {
 		"launch.skipLabel": {"按下跳过飞行"},
 		"launch.waiting": {"按下 发射"},
 		"launch.waitingLabel": {"按下发射"},
+		"rows.accountQuotaConclusionPreview": {"账户额度结论预览"},
 		"summary.readersOff": {"读取已关闭"},
 	}},
 }
@@ -160,6 +162,11 @@ func LaunchWaiting() Message {
 // LaunchWaitingLabel is the message "launch.waitingLabel".
 func LaunchWaitingLabel() Message {
 	return Message{Key: "launch.waitingLabel", Params: map[string]any{}}
+}
+
+// RowsAccountQuotaConclusionPreview is the message "rows.accountQuotaConclusionPreview".
+func RowsAccountQuotaConclusionPreview() Message {
+	return Message{Key: "rows.accountQuotaConclusionPreview", Params: map[string]any{}}
 }
 
 // SummaryReadersOff is the message "summary.readersOff".

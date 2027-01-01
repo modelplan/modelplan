@@ -22,6 +22,7 @@ public enum WireCatalogue {
             "launch.skipLabel": ["Press to skip the flight"],
             "launch.waiting": ["Launch"],
             "launch.waitingLabel": ["Press to launch"],
+            "rows.accountQuotaConclusionPreview": ["account quota conclusion preview"],
             "summary.readersOff": ["Reading is off"],
         ],
         "zh-cn": [
@@ -40,6 +41,7 @@ public enum WireCatalogue {
             "launch.skipLabel": ["按下跳过飞行"],
             "launch.waiting": ["按下 发射"],
             "launch.waitingLabel": ["按下发射"],
+            "rows.accountQuotaConclusionPreview": ["账户额度结论预览"],
             "summary.readersOff": ["读取已关闭"],
         ],
     ]
@@ -117,6 +119,10 @@ public enum WireCatalogue {
 
     public static func launchWaitingLabel(locale: String) -> String {
         sentence("launch.waitingLabel", locale: locale)!
+    }
+
+    public static func rowsAccountQuotaConclusionPreview(locale: String) -> String {
+        sentence("rows.accountQuotaConclusionPreview", locale: locale)!
     }
 
     public static func summaryReadersOff(locale: String) -> String {
