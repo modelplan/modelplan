@@ -416,16 +416,17 @@ func TestGlanceIdentifiesTheSelectedAnnouncement(t *testing.T) {
 }
 
 func TestGlanceTableAnnouncedReset(t *testing.T) {
-	want := tableFacts(t, "announced-reset", "")[0]
+	// This scene ends at 20:42; the table's example ends at 16:00.
+	want := tableFacts(t, "announced-reset", "", "16:00", "20:42")[0]
 	want = text("Codex "+want.ZH, "Codex "+want.EN)
 	p := project(lasting("codex"), lasting("claude"))
 	event := announcedReset("codex", friday2042)
 	glance := at(p, now, told(event)).Glance
 	got := line(glance)
-	glanceRow(t, "announced-reset").holds(got == want, "line: %+v / %+v, want %+v", got, glance.Note, want)
-	if glance.Note.EN != "(unconfirmed)" {
-		t.Errorf("basis: %+v", glance.Note)
-	}
+	row := glanceRow(t, "announced-reset")
+	row.holds(glance.Note == (rows.Text{}), "basis: %+v", glance.Note)
+	row.holds(got == want, "line: %+v / %+v, want %+v", got, glance.Note, want)
+
 	places := func(s wire.Surface, tool string) []time.Time {
 		return s.Rows[tableRow(s, tool)].Lane.Announced
 	}

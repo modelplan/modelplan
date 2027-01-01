@@ -1,6 +1,108 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "about.cliTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "modelplan CLI"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "modelplan CLI"
+          }
+        }
+      }
+    },
+    "about.commandLine": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "COMMAND LINE"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "命令行"
+          }
+        }
+      }
+    },
+    "about.folderUpdateCommand": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@/modelplan update"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@/modelplan update"
+          }
+        }
+      }
+    },
+    "about.olderFolderCLI": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%2$@ %3$@ is older than the app's %1$@ ·"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%2$@ %3$@ 比应用自带的 %1$@ 旧 ·"
+          }
+        }
+      }
+    },
+    "about.olderTerminalCLI": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal %2$@ is older than the app's %1$@ ·"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端里的 %2$@ 比应用自带的 %1$@ 旧 ·"
+          }
+        }
+      }
+    },
+    "about.updateCommand": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "modelplan update"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "modelplan update"
+          }
+        }
+      }
+    },
     "common.unknown": {
       "extractionState": "manual",
       "localizations": {
@@ -14,6 +116,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "未知"
+          }
+        }
+      }
+    },
+    "consent.waiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for consent"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等你同意"
           }
         }
       }
@@ -116,6 +235,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "等你同意 · 在完整面板里看要读什么"
+          }
+        }
+      }
+    },
+    "reading.cantRead": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "can't read"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "读不到"
           }
         }
       }
@@ -371,6 +507,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "读取已关闭"
+          }
+        }
+      }
+    },
+    "widget.spokenFailure": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": ", %2$@. %3$@. %1$@"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "，%2$@。%3$@。%1$@"
+          }
+        }
+      }
+    },
+    "widget.spokenForecast": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": ", %1$@"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "，%1$@"
+          }
+        }
+      }
+    },
+    "widget.spokenLastRead": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": ". %1$@"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "。%1$@"
           }
         }
       }

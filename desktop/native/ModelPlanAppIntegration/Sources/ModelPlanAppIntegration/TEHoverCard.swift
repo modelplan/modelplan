@@ -91,7 +91,7 @@ extension StaticDockPreviewHost {
         let conclusion: String
         let reason: String
         if awaitingConsent {
-            conclusion = english ? "Waiting for consent" : "等你同意"
+            conclusion = WireCatalogue.consentWaiting(locale: english ? "en" : "zh-CN")
             reason = english ? "Click to see what would be read" : "点这一格，看要读什么"
         } else if loading {
             conclusion = WidgetCardText.reading.value(preferences.language)

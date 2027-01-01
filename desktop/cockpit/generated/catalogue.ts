@@ -4,8 +4,57 @@ import { format } from "../src/catalogue-format.js";
 
 const patterns = {
   "en": {
+    "about.cliTitle": [
+      "modelplan CLI"
+    ],
+    "about.commandLine": [
+      "COMMAND LINE"
+    ],
+    "about.folderUpdateCommand": [
+      {
+        "name": "folder",
+        "type": "text"
+      },
+      "/modelplan update"
+    ],
+    "about.olderFolderCLI": [
+      {
+        "name": "folder",
+        "type": "text"
+      },
+      " ",
+      {
+        "name": "installed",
+        "type": "text"
+      },
+      " is older than the app's ",
+      {
+        "name": "bundled",
+        "type": "text"
+      },
+      " ·"
+    ],
+    "about.olderTerminalCLI": [
+      "Terminal ",
+      {
+        "name": "installed",
+        "type": "text"
+      },
+      " is older than the app's ",
+      {
+        "name": "bundled",
+        "type": "text"
+      },
+      " ·"
+    ],
+    "about.updateCommand": [
+      "modelplan update"
+    ],
     "common.unknown": [
       "unknown"
+    ],
+    "consent.waiting": [
+      "Waiting for consent"
     ],
     "glance.announcedReset": [
       " announced reset "
@@ -37,6 +86,9 @@ const patterns = {
     ],
     "glance.waitingForConsent": [
       "waiting for consent · open Full panel to see what is read"
+    ],
+    "reading.cantRead": [
+      "can't read"
     ],
     "rows.accountQuotaConclusionPreview": [
       "account quota conclusion preview"
@@ -82,11 +134,91 @@ const patterns = {
     ],
     "summary.readersOff": [
       "Reading is off"
+    ],
+    "widget.spokenFailure": [
+      ", ",
+      {
+        "name": "state",
+        "type": "text"
+      },
+      ". ",
+      {
+        "name": "step",
+        "type": "text"
+      },
+      ". ",
+      {
+        "name": "cause",
+        "type": "text"
+      }
+    ],
+    "widget.spokenForecast": [
+      ", ",
+      {
+        "name": "timing",
+        "type": "text"
+      }
+    ],
+    "widget.spokenLastRead": [
+      ". ",
+      {
+        "name": "lastRead",
+        "type": "text"
+      }
     ]
   },
   "zh-CN": {
+    "about.cliTitle": [
+      "modelplan CLI"
+    ],
+    "about.commandLine": [
+      "命令行"
+    ],
+    "about.folderUpdateCommand": [
+      {
+        "name": "folder",
+        "type": "text"
+      },
+      "/modelplan update"
+    ],
+    "about.olderFolderCLI": [
+      {
+        "name": "folder",
+        "type": "text"
+      },
+      " ",
+      {
+        "name": "installed",
+        "type": "text"
+      },
+      " 比应用自带的 ",
+      {
+        "name": "bundled",
+        "type": "text"
+      },
+      " 旧 ·"
+    ],
+    "about.olderTerminalCLI": [
+      "终端里的 ",
+      {
+        "name": "installed",
+        "type": "text"
+      },
+      " 比应用自带的 ",
+      {
+        "name": "bundled",
+        "type": "text"
+      },
+      " 旧 ·"
+    ],
+    "about.updateCommand": [
+      "modelplan update"
+    ],
     "common.unknown": [
       "未知"
+    ],
+    "consent.waiting": [
+      "等你同意"
     ],
     "glance.announcedReset": [
       " 官方公告 "
@@ -119,6 +251,9 @@ const patterns = {
     ],
     "glance.waitingForConsent": [
       "等你同意 · 在完整面板里看要读什么"
+    ],
+    "reading.cantRead": [
+      "读不到"
     ],
     "rows.accountQuotaConclusionPreview": [
       "账户额度结论预览"
@@ -164,6 +299,37 @@ const patterns = {
     ],
     "summary.readersOff": [
       "读取已关闭"
+    ],
+    "widget.spokenFailure": [
+      "，",
+      {
+        "name": "state",
+        "type": "text"
+      },
+      "。",
+      {
+        "name": "step",
+        "type": "text"
+      },
+      "。",
+      {
+        "name": "cause",
+        "type": "text"
+      }
+    ],
+    "widget.spokenForecast": [
+      "，",
+      {
+        "name": "timing",
+        "type": "text"
+      }
+    ],
+    "widget.spokenLastRead": [
+      "。",
+      {
+        "name": "lastRead",
+        "type": "text"
+      }
     ]
   }
 };
@@ -174,8 +340,36 @@ export function sentence(locale: string, key: string, params: Record<string, str
   try { return format(patterns, locale, key, params); } catch { return undefined; }
 }
 
+export function aboutCliTitle(locale: string): string {
+  return format(patterns, locale, "about.cliTitle", {});
+}
+
+export function aboutCommandLine(locale: string): string {
+  return format(patterns, locale, "about.commandLine", {});
+}
+
+export function aboutFolderUpdateCommand(locale: string, params: { folder: string }): string {
+  return format(patterns, locale, "about.folderUpdateCommand", params);
+}
+
+export function aboutOlderFolderCLI(locale: string, params: { bundled: string; folder: string; installed: string }): string {
+  return format(patterns, locale, "about.olderFolderCLI", params);
+}
+
+export function aboutOlderTerminalCLI(locale: string, params: { bundled: string; installed: string }): string {
+  return format(patterns, locale, "about.olderTerminalCLI", params);
+}
+
+export function aboutUpdateCommand(locale: string): string {
+  return format(patterns, locale, "about.updateCommand", {});
+}
+
 export function commonUnknown(locale: string): string {
   return format(patterns, locale, "common.unknown", {});
+}
+
+export function consentWaiting(locale: string): string {
+  return format(patterns, locale, "consent.waiting", {});
 }
 
 export function glanceAnnouncedReset(locale: string): string {
@@ -200,6 +394,10 @@ export function glanceOneLasts(locale: string, params: { all: string; some: stri
 
 export function glanceWaitingForConsent(locale: string): string {
   return format(patterns, locale, "glance.waitingForConsent", {});
+}
+
+export function readingCantRead(locale: string): string {
+  return format(patterns, locale, "reading.cantRead", {});
 }
 
 export function rowsAccountQuotaConclusionPreview(locale: string): string {
@@ -260,4 +458,16 @@ export function subscriptionsSavedSignInPermission(locale: string): string {
 
 export function summaryReadersOff(locale: string): string {
   return format(patterns, locale, "summary.readersOff", {});
+}
+
+export function widgetSpokenFailure(locale: string, params: { cause: string; state: string; step: string }): string {
+  return format(patterns, locale, "widget.spokenFailure", params);
+}
+
+export function widgetSpokenForecast(locale: string, params: { timing: string }): string {
+  return format(patterns, locale, "widget.spokenForecast", params);
+}
+
+export function widgetSpokenLastRead(locale: string, params: { lastRead: string }): string {
+  return format(patterns, locale, "widget.spokenLastRead", params);
 }

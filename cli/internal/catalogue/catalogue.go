@@ -19,13 +19,21 @@ var patterns = []struct {
 	messages map[string][]string
 }{
 	{"en", map[string][]string{
+		"about.cliTitle": {"modelplan CLI"},
+		"about.commandLine": {"COMMAND LINE"},
+		"about.folderUpdateCommand": {"{folder}", "/modelplan update"},
+		"about.olderFolderCLI": {"{folder}", " ", "{installed}", " is older than the app's ", "{bundled}", " ·"},
+		"about.olderTerminalCLI": {"Terminal ", "{installed}", " is older than the app's ", "{bundled}", " ·"},
+		"about.updateCommand": {"modelplan update"},
 		"common.unknown": {"unknown"},
+		"consent.waiting": {"Waiting for consent"},
 		"glance.announcedReset": {" announced reset "},
 		"glance.conditionalResetSeparator": {", announced reset by "},
 		"glance.extraReset": {" extra reset "},
 		"glance.failedReadingDate": {"Can't read · last ", "{date}"},
 		"glance.oneLasts": {"{some}", " of the other ", "{all}", " lasts to its reset"},
 		"glance.waitingForConsent": {"waiting for consent · open Full panel to see what is read"},
+		"reading.cantRead": {"can't read"},
 		"rows.accountQuotaConclusionPreview": {"account quota conclusion preview"},
 		"rows.savedKeyStep": {"An older saved key may be here. Allow API key reading to show the quota."},
 		"rows.savedKeyWaits": {"Saved key needs permission"},
@@ -41,15 +49,26 @@ var patterns = []struct {
 		"settings.zaiKeyLocation": {"; otherwise the key in Z_AI_API_KEY or in the settings of ZCode or Claude Code, if one is set"},
 		"subscriptions.savedSignInPermission": {"The sign-in on this Mac, to ask for the quota. Its permission is under Reading paths and saved permissions in Settings › Subscriptions."},
 		"summary.readersOff": {"Reading is off"},
+		"widget.spokenFailure": {", ", "{state}", ". ", "{step}", ". ", "{cause}"},
+		"widget.spokenForecast": {", ", "{timing}"},
+		"widget.spokenLastRead": {". ", "{lastRead}"},
 	}},
 	{"zh-CN", map[string][]string{
+		"about.cliTitle": {"modelplan CLI"},
+		"about.commandLine": {"命令行"},
+		"about.folderUpdateCommand": {"{folder}", "/modelplan update"},
+		"about.olderFolderCLI": {"{folder}", " ", "{installed}", " 比应用自带的 ", "{bundled}", " 旧 ·"},
+		"about.olderTerminalCLI": {"终端里的 ", "{installed}", " 比应用自带的 ", "{bundled}", " 旧 ·"},
+		"about.updateCommand": {"modelplan update"},
 		"common.unknown": {"未知"},
+		"consent.waiting": {"等你同意"},
 		"glance.announcedReset": {" 官方公告 "},
 		"glance.conditionalResetSeparator": {"，官方预告 "},
 		"glance.extraReset": {" 额外重置"},
 		"glance.failedReadingDate": {"读不到 · 上次 ", "{date}"},
 		"glance.oneLasts": {"其余 ", "{all}", " 个里，", "{some}", " 个够用到下次重置"},
 		"glance.waitingForConsent": {"等你同意 · 在完整面板里看要读什么"},
+		"reading.cantRead": {"读不到"},
 		"rows.accountQuotaConclusionPreview": {"账户额度结论预览"},
 		"rows.savedKeyStep": {"可能有以前保存的密钥。授权读取 API 密钥后才会显示额度。"},
 		"rows.savedKeyWaits": {"保存的密钥需要授权"},
@@ -65,6 +84,9 @@ var patterns = []struct {
 		"settings.zaiKeyLocation": {"；没有时用 Z_AI_API_KEY，或 ZCode、Claude Code 设置里的密钥（如已设置）"},
 		"subscriptions.savedSignInPermission": {"本机的登录信息，用来查额度；权限见设置 › 订阅中的「读取路径与已保存权限」。"},
 		"summary.readersOff": {"读取已关闭"},
+		"widget.spokenFailure": {"，", "{state}", "。", "{step}", "。", "{cause}"},
+		"widget.spokenForecast": {"，", "{timing}"},
+		"widget.spokenLastRead": {"。", "{lastRead}"},
 	}},
 }
 
@@ -94,9 +116,44 @@ func (m Message) Text(locale string) (string, bool) {
 	return "", false
 }
 
+// AboutCliTitle is the message "about.cliTitle".
+func AboutCliTitle() Message {
+	return Message{Key: "about.cliTitle", Params: map[string]any{}}
+}
+
+// AboutCommandLine is the message "about.commandLine".
+func AboutCommandLine() Message {
+	return Message{Key: "about.commandLine", Params: map[string]any{}}
+}
+
+// AboutFolderUpdateCommand is the message "about.folderUpdateCommand".
+func AboutFolderUpdateCommand(pFolder string) Message {
+	return Message{Key: "about.folderUpdateCommand", Params: map[string]any{"folder": pFolder}}
+}
+
+// AboutOlderFolderCLI is the message "about.olderFolderCLI".
+func AboutOlderFolderCLI(pBundled string, pFolder string, pInstalled string) Message {
+	return Message{Key: "about.olderFolderCLI", Params: map[string]any{"bundled": pBundled, "folder": pFolder, "installed": pInstalled}}
+}
+
+// AboutOlderTerminalCLI is the message "about.olderTerminalCLI".
+func AboutOlderTerminalCLI(pBundled string, pInstalled string) Message {
+	return Message{Key: "about.olderTerminalCLI", Params: map[string]any{"bundled": pBundled, "installed": pInstalled}}
+}
+
+// AboutUpdateCommand is the message "about.updateCommand".
+func AboutUpdateCommand() Message {
+	return Message{Key: "about.updateCommand", Params: map[string]any{}}
+}
+
 // CommonUnknown is the message "common.unknown".
 func CommonUnknown() Message {
 	return Message{Key: "common.unknown", Params: map[string]any{}}
+}
+
+// ConsentWaiting is the message "consent.waiting".
+func ConsentWaiting() Message {
+	return Message{Key: "consent.waiting", Params: map[string]any{}}
 }
 
 // GlanceAnnouncedReset is the message "glance.announcedReset".
@@ -127,6 +184,11 @@ func GlanceOneLasts(pAll string, pSome string) Message {
 // GlanceWaitingForConsent is the message "glance.waitingForConsent".
 func GlanceWaitingForConsent() Message {
 	return Message{Key: "glance.waitingForConsent", Params: map[string]any{}}
+}
+
+// ReadingCantRead is the message "reading.cantRead".
+func ReadingCantRead() Message {
+	return Message{Key: "reading.cantRead", Params: map[string]any{}}
 }
 
 // RowsAccountQuotaConclusionPreview is the message "rows.accountQuotaConclusionPreview".
@@ -202,4 +264,19 @@ func SubscriptionsSavedSignInPermission() Message {
 // SummaryReadersOff is the message "summary.readersOff".
 func SummaryReadersOff() Message {
 	return Message{Key: "summary.readersOff", Params: map[string]any{}}
+}
+
+// WidgetSpokenFailure is the message "widget.spokenFailure".
+func WidgetSpokenFailure(pCause string, pState string, pStep string) Message {
+	return Message{Key: "widget.spokenFailure", Params: map[string]any{"cause": pCause, "state": pState, "step": pStep}}
+}
+
+// WidgetSpokenForecast is the message "widget.spokenForecast".
+func WidgetSpokenForecast(pTiming string) Message {
+	return Message{Key: "widget.spokenForecast", Params: map[string]any{"timing": pTiming}}
+}
+
+// WidgetSpokenLastRead is the message "widget.spokenLastRead".
+func WidgetSpokenLastRead(pLastRead string) Message {
+	return Message{Key: "widget.spokenLastRead", Params: map[string]any{"lastRead": pLastRead}}
 }

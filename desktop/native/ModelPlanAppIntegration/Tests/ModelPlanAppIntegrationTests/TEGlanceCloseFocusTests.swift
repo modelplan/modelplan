@@ -90,6 +90,7 @@ private actor WakingEngine: EngineClient {
         app.usesPackagedTEDeck = true    // with a client of the test's own, the factory does not read it from the package
         app.installStatusItem(); app.renderMenu()
         tearDownOnMain {
+            app.teGlance?.closeAtOnce()
             await app.stopLifecycle()
             app.removeStatusItem(); app.composition.dock.close()
             await app.composition.stop()
@@ -232,6 +233,7 @@ private actor WakingEngine: EngineClient {
         environment.otherAppInFront = front
         environment.holdsKeyboardIdle = idle
         let glance = TEGlanceWindow(environment: environment)
+        tearDownOnMain { glance.closeAtOnce() }
         let entry = TEEntryCoordinator(glanceAvailable: true, deckFacts: { .closed }, now: { 0 })
         entry.performers.showGlance = { offers, display in glance.show(origin: .mark, offersDeck: offers, display: display) }
         entry.performers.closeGlance = { glance.close() }
