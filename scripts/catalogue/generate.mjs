@@ -190,6 +190,7 @@ export function sync(base = root, check = false, cockpitOnly = false) {
   const dir = join(base, messages);
   const files = generate(load(dir));
   if (cockpitOnly) {
+    mkdirSync(dirname(join(base, cockpit)), { recursive: true });
     writeFileSync(join(base, cockpit), files[cockpit]);
     return;
   }

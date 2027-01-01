@@ -37,7 +37,7 @@ const COCKPIT_UNIT = "desktop/tests/cockpit/unit/";
 const LANGUAGE_AUDIT = `${COCKPIT_UNIT}host-strings.test.mjs`;
 const BROWSER = "desktop/tests/cockpit/browser/";
 // Many cockpit unit tests read files outside desktop/cockpit (#2933), so any change here runs all of them.
-const COCKPIT_SUITE_INPUTS = /^(desktop|schema|testdata)\//;
+const COCKPIT_SUITE_INPUTS = /^(desktop|schema|testdata|cli\/internal\/catalogue\/i18n|scripts\/catalogue)\//;
 export const WEBKIT_CAP = 3;
 export const NODE_TEST_CONCURRENCY = 4;
 export const ROUTE_CAP = 3;

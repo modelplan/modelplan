@@ -34,8 +34,8 @@ Go and Swift format text parameters only. The cockpit generates its ignored
 For an open PR, merge the new main into the branch. Before resolving the
 catalogue conflicts, run \`node scripts/catalogue/split.mjs\` at the repository
 root. It reads the old locale tables and keeps the existing per-key files.
-Keep the new readers from main and remove the old tables, xcstrings and
-tracked cockpit output. Stage the new files and run
+During a merge it stages the new files, keeps the migration readers and
+removes the obsolete tables and generated files. Run
 \`node --test scripts/tests/i18n-pairs.test.mjs\`. The converter is temporary
 and can be removed two weeks after the migration.
 
