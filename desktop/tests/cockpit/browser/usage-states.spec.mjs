@@ -120,6 +120,28 @@ const STATES = {
       await reason(d, 'usage-no-price');
     }, both(CHANGE)),
   ],
+  'usage-sessions-left-out': [
+    check('one unverified session left out of the account', async d => {
+      const { whereData, session } = await import('../page-states-fixture.mjs');
+      const data = whereData(() => [session('a', 9000, { ref: null })], { unbound: true });
+      await open(d, data, { subscription: 1 });
+      const [text] = words('usage-sessions-left-out', d.locale);
+      const sentence = text.replace('{n}', '1').replace('sessions', 'session');
+      await d.rowSays(d.page.locator('[data-role=te-usage-unbound]'), sentence);
+      expect((await d.glass()).split(sentence)).toHaveLength(2);
+    }, both('#4398')),
+  ],
+  'usage-sessions-left-out-key': [
+    check('one unverified session left out of the API key', async d => {
+      const { PROVIDER_SCENARIOS } = await import('../fidelity/fixtures.mjs');
+      const data = PROVIDER_SCENARIOS['provider-zcode-mixed'].mut();
+      await open(d, data, { subscription: 1 });
+      const [text] = words('usage-sessions-left-out-key', d.locale);
+      const sentence = text.replace('{n}', '1').replace('sessions', 'session');
+      await d.rowSays(d.page.locator('[data-role=te-usage-unbound]'), sentence);
+      expect((await d.glass()).split(sentence)).toHaveLength(2);
+    }, both('#4398')),
+  ],
 };
 
 test('every state of the table has its checks, and every expected failure its note', () => {
