@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import XCTest
+import ModelPlanCore
 import ModelPlanEngineStore
 @testable import ModelPlanSettings
 import ModelPlanShell
@@ -82,25 +83,92 @@ import ModelPlanWire
         XCTAssertFalse(TEAboutSection.olderOnPath("modelplan 0.5.9", bundled: "unknown"))
     }
 
-    func testAboutShowsSelectableUpgradeOnTheExistingCLIRow() async throws {
+    private func readyAboutEditor() async throws -> SettingsEditor {
         let editor = try await editor()
         try await editor.commit(SettingsB21Edit.language(.english))
         var context = editor.context
         context.about.cliState = .ready
         context.about.cliVersion = "0.5.100"
-        context.about.cliExecutablePath = "/synthetic/modelplan"
+        context.about.cliExecutablePath = "/Applications/ModelPlan.app/Contents/Helpers/modelplan"
         editor.update(context: context)
-        let section = TEAboutSection(editor: editor, finish: .silver, readPath: { "modelplan 0.5.99" })
-        func status() -> TEWindowValueText? {
-            section.page.subviews.compactMap { $0 as? TEWindowValueText }.last
+        return editor
+    }
+
+    private actor Versions {
+        var answers: [String]
+        init(_ answers: [String]) { self.answers = answers }
+        func next() -> ProcessCLITransport.InstalledCLI? {
+            guard !answers.isEmpty else { return nil }
+            return .init(output: "modelplan " + answers.removeFirst())
         }
-        try await waitUntil { status()?.text.contains("modelplan update") == true }
-        let field = try XCTUnwrap(status()?.subviews.first as? NSTextField)
+    }
+
+    func testAboutShowsSelectableUpgradeOnTheExistingCLIRow() async throws {
+        let editor = try await readyAboutEditor()
+        let versions = Versions(["0.5.99", "0.5.100", "0.5.99", "0.5.100"])
+        let section = TEAboutSection(editor: editor, finish: .silver, readPath: { await versions.next() })
+        func values() -> [TEWindowValueText] { section.page.subviews.compactMap { $0 as? TEWindowValueText } }
+        try await waitUntil { values().last?.text == "modelplan update" }
+        let status = try XCTUnwrap(values().first { $0.text == "0.5.100 · OK" })
+        XCTAssertFalse(try XCTUnwrap(status.subviews.first as? NSTextField).isSelectable)
+        let field = try XCTUnwrap(values().last?.subviews.first as? NSTextField)
         XCTAssertTrue(field.isSelectable)
         XCTAssertFalse(field.isEditable)
+        section.page.setFrameSize(NSSize(width: 520, height: 1000))
+        section.page.layoutSubtreeIfNeeded()
+        let labels = section.page.subviews.compactMap { $0 as? NSTextField }
+        let notice = try XCTUnwrap(labels.first { $0.stringValue == "Terminal 0.5.99 is older than the app's 0.5.100 ·" })
+        let path = try XCTUnwrap(labels.first { $0.stringValue.hasSuffix("/Helpers/modelplan") })
+        XCTAssertFalse(notice.isSelectable)
+        XCTAssertGreaterThanOrEqual(notice.frame.minY, path.frame.maxY)
+        var context = editor.context
         context.about.cliVersion = "0.5.99"
         editor.update(context: context)
-        XCTAssertEqual(status()?.text, "0.5.99 · OK")
+        XCTAssertEqual(values().last?.text, "0.5.99 · OK")
+        context.about.cliVersion = "0.5.100"
+        editor.update(context: context)
+        XCTAssertEqual(values().last?.text, "modelplan update")
+        section.shown()
+        try await waitUntil { values().last?.text == "0.5.100 · OK" }
+        section.shown()
+        try await waitUntil { values().last?.text == "modelplan update" }
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        try await waitUntil { values().last?.text == "0.5.100 · OK" }
+    }
+
+    func testAboutFinderSearchAndMissingCLI() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let bin = home.appendingPathComponent(".local/bin")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let editor = try await readyAboutEditor()
+        let section = TEAboutSection(editor: editor, finish: .silver, readPath: {
+            await ProcessCLITransport.installedCLI(path: "/usr/bin:/bin:/usr/sbin:/sbin", home: home, installFolders: [])
+        })
+        func status() -> String? { section.page.subviews.compactMap { $0 as? TEWindowValueText }.last?.text }
+        let executable = bin.appendingPathComponent("modelplan")
+        try "#!/bin/sh\necho modelplan 0.5.99\n".write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+        section.shown()
+        try await waitUntil { status() == "modelplan update" }
+        let other = home.appendingPathComponent("brew/bin")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: executable, to: other.appendingPathComponent("modelplan"))
+        let copies = await ProcessCLITransport.installedCLI(path: other.path, home: home, installFolders: [])
+        XCTAssertEqual(copies?.folder, other.path)
+        let multiple = TEAboutSection(editor: editor, finish: .silver, readPath: { copies })
+        try await waitUntil {
+            multiple.page.subviews.compactMap { $0 as? TEWindowValueText }.last?.text == "modelplan update"
+        }
+        multiple.page.setFrameSize(NSSize(width: 520, height: 1000))
+        multiple.page.layoutSubtreeIfNeeded()
+        XCTAssertTrue(multiple.page.subviews.compactMap { $0 as? NSTextField }.contains {
+            $0.stringValue == other.path + " 0.5.99 is older than the app's 0.5.100 ·"
+        })
+        try FileManager.default.removeItem(at: other)
+        try FileManager.default.removeItem(at: executable)
+        section.shown()
+        try await waitUntil { status() == "0.5.100 · OK" }
     }
 
     func testAboutOffersToShowTheExportedDiagnostics() async throws {
@@ -1203,7 +1271,7 @@ import ModelPlanWire
                                                          ("appearance", TEAppearanceSection(editor: editor, finish: finish)),
                                                          ("quotabar", TEQuotaBarSection(editor: editor, finish: finish)),
                                                          ("models", TEModelsSection(editor: editor, finish: finish)),
-                                                         ("about", TEAboutSection(editor: editor, finish: finish)),
+                                                         ("about", TEAboutSection(editor: editor, finish: finish, readPath: { nil })),
                                                          ("diagnostics", TEDiagnosticsSection(editor: editor, finish: finish)),
                                                          ("privacy", TEPrivacySection(editor: editor, finish: finish, measureCache: { 12_400_000 }))]
             let logins = try await loginPages(finish, language)

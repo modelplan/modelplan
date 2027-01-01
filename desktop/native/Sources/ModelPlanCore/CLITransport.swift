@@ -61,18 +61,38 @@ public actor ProcessCLITransport: CLITransport, ConsentJSONTransport, PluginInst
         return try await run(arguments: arguments, timeout: command.timeout)
     }
     /// About only. The PATH copy is never a candidate for the bundled engine.
-    public static func pathVersionOutput(path: String) async -> String? {
-        for directory in path.components(separatedBy: ":") {
+    public struct InstalledCLI: Sendable {
+        public let output: String
+        public let folder: String?
+
+        public init(output: String, folder: String? = nil) {
+            self.output = output
+            self.folder = folder
+        }
+    }
+
+    public static func installedCLI(path: String, home: URL = FileManager.default.homeDirectoryForCurrentUser,
+                                    installFolders: [String] = ["/opt/homebrew/bin", "/usr/local/bin"]) async -> InstalledCLI? {
+        let search = path.components(separatedBy: ":")
+        let local = home.appendingPathComponent(".local/bin").path
+        var candidates: [URL] = []
+        var seen = Set<String>()
+        for directory in search + [local] + installFolders {
             guard directory.hasPrefix("/") else { return nil }
             let candidate = URL(fileURLWithPath: directory).appendingPathComponent("modelplan")
             guard FileManager.default.isExecutableFile(atPath: candidate.path),
-                  (try? candidate.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
-            let probe = ProcessCLITransport(executable: candidate, environment: ["PATH": "/usr/bin:/bin"])
-            guard let result = try? await probe.run(arguments: ["version"], timeout: 2),
-                  result.exitCode == 0, result.stdout.count <= 256 else { return nil }
-            return String(data: result.stdout, encoding: .utf8)
+                  (try? candidate.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+                  seen.insert(candidate.standardizedFileURL.path).inserted else { continue }
+            candidates.append(candidate)
         }
-        return nil
+        guard let candidate = candidates.first else { return nil }
+        let probe = ProcessCLITransport(executable: candidate, environment: ["PATH": "/usr/bin:/bin"])
+        guard let result = try? await probe.run(arguments: ["version"], timeout: 2),
+              result.exitCode == 0, result.stdout.count <= 256,
+              let output = String(data: result.stdout, encoding: .utf8) else { return nil }
+        let directory = candidate.deletingLastPathComponent().path
+        let folder = directory == local ? "~/.local/bin" : directory
+        return InstalledCLI(output: output, folder: candidates.count == 1 && search.contains(directory) ? nil : folder)
     }
     public func readConsentJSON() async throws -> CommandResult {
         try await run(arguments: ["consent", "--json"], timeout: 10)

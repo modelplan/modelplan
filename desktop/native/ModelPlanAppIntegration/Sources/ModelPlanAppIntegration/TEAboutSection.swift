@@ -12,9 +12,15 @@ import ModelPlanTEShell
     private let finish: TEWindowFrame.Finish
     private var observer: UUID?
     private var structure = ""
-    private var pathVersion: String?
-    private var checkedPath = false
-    private let readPath: @Sendable () async -> String?
+    typealias Reader = @Sendable () async -> ProcessCLITransport.InstalledCLI?
+    private let readPath: Reader
+    private var installed: ProcessCLITransport.InstalledCLI?
+    private var probe: Task<Void, Never>?
+    private var activation: NSObjectProtocol?
+
+    static let liveReader: Reader = {
+        await ProcessCLITransport.installedCLI(path: ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin")
+    }
 
     private static func releaseNumbers(_ version: String) -> [Int]? {
         let pattern = #"^v?[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?(?:\+[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?$"#
@@ -50,46 +56,68 @@ import ModelPlanTEShell
         }
     }
 
-    init(editor: SettingsEditor, finish: TEWindowFrame.Finish, readPath: @escaping @Sendable () async -> String? = {
-        await ProcessCLITransport.pathVersionOutput(path: ProcessInfo.processInfo.environment["PATH"] ?? "")
-    }) {
+    init(editor: SettingsEditor, finish: TEWindowFrame.Finish, readPath: @escaping Reader = liveReader) {
         self.editor = editor
         self.finish = finish
         self.readPath = readPath
         page = TESettingsPage(finish: finish)
         super.init()
         observer = editor.observeChanges { [weak self] in self?.refresh() }
+        activation = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,
+                                                            object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.shown() }
+        }
         refresh()
     }
 
     deinit {
         MainActor.assumeIsolated {
             if let observer { editor.removeChangeObserver(observer) }
+            if let activation { NotificationCenter.default.removeObserver(activation) }
+            probe?.cancel()
+        }
+    }
+
+    func shown() {
+        probe?.cancel()
+        probe = nil
+        readIfReady()
+    }
+
+    private func readIfReady() {
+        guard probe == nil, editor.context.about.cliState == .ready,
+              editor.context.about.cliExecutablePath != nil else { return }
+        probe = Task { [weak self, readPath] in
+            let answer = await readPath()
+            guard !Task.isCancelled else { return }
+            self?.installed = answer
+            self?.refresh()
         }
     }
 
     func refresh() {
         guard let p = editor.snapshot?.preferences else { return }
         let c = editor.context
-        if !checkedPath, c.about.cliState == .ready, c.about.cliExecutablePath != nil {
-            checkedPath = true
-            Task { [weak self, readPath] in
-                let output = await readPath()
-                self?.pathVersion = output
-                self?.refresh()
-            }
+        readIfReady()
+        var notice = ""
+        if c.about.cliState == .ready, c.about.cliExecutablePath != nil, let installed,
+           Self.olderOnPath(installed.output, bundled: c.about.cliVersion) {
+            let version = installed.output.trimmingCharacters(in: .whitespacesAndNewlines).dropFirst("modelplan ".count)
+            let t = TESettingsText(english: p.language == .english)
+            let source = installed.folder.map { $0 + " " } ?? t("终端里的", "Terminal ")
+            notice = t("\(source)\(version) 比 App 自带的 \(c.about.cliVersion) 旧",
+                       "\(source)\(version) is older than the app's \(c.about.cliVersion)")
         }
-        let older = c.about.cliState == .ready && Self.olderOnPath(pathVersion, bundled: c.about.cliVersion)
         let update = UpdateRow.make(state: c.updateState, version: c.availableUpdateVersion, automatic: p.automaticUpdates,
                                     serviceAvailable: c.capabilities.updateServiceAvailable)
         let checked = c.updateCheckDateText(language: p.language, automatic: p.automaticUpdates)
         let key = [p.language.rawValue, checked, String(describing: update), p.updateChannel.rawValue, c.about.version,
-                   c.about.buildNumber ?? "", c.about.cliExecutablePath ?? "", c.about.cliStatus.value(p.language), String(older),
+                   c.about.buildNumber ?? "", c.about.cliExecutablePath ?? "", c.about.cliStatus.value(p.language), c.about.cliVersion, notice,
                    String(c.capabilities.diagnosticsExportAvailable), String(c.licenseNotices.count),
                    c.about.architecture == .intelUntested ? "intel" : "", c.diagnosticsExportFile?.path ?? ""].joined(separator: "|")
         guard key != structure else { return }
         structure = key
-        build(p, update: update, checked: checked, older: older)
+        build(p, update: update, checked: checked, notice: notice)
     }
 
     private func link(_ title: String, _ label: String, _ link: SettingsPublicLink) -> TEWindowLink {
@@ -111,7 +139,7 @@ import ModelPlanTEShell
         return key
     }
 
-    private func build(_ p: SettingsPreferences, update: UpdateRow, checked: String, older: Bool) {
+    private func build(_ p: SettingsPreferences, update: UpdateRow, checked: String, notice: String) {
         let t = TESettingsText(english: p.language == .english)
         let c = editor.context
         func release(_ version: String) -> String {
@@ -161,8 +189,11 @@ import ModelPlanTEShell
         let ready = c.about.displayCLIVersion.map { $0 + t(" · 正常", " · OK") } ?? t("正常", "OK")
         let cliPath = c.about.cliExecutablePath.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? ""
         let status = c.about.cliState == .ready ? ready : c.about.cliStatus.value(p.language)
-        let upgrade = t("终端里的版本较旧", "PATH CLI is older") + " · modelplan update"
-        let cli = TEWindowValueText(older ? upgrade : status, finish: finish, selectable: older)
+        let cli = TEWindowValueText(status, finish: finish)
+        var cliRow = TESettingsRow(id: "cli", title: "modelplan CLI", note: cliPath, controls: [cli], noteStyle: .path)
+        if !notice.isEmpty {
+            cliRow.commandLine = (notice + " ·", TEWindowValueText("modelplan update", finish: finish, selectable: true))
+        }
         let linkRows: [(String, String, String, SettingsPublicLink)] = [
             ("website", t("网站", "Website"), "modelplan.ai ↗", .website),
             ("methodology", t("方法说明", "Methodology"), t("额度和指数怎么算 ↗", "How quota and the index are worked out ↗"), .methodology),
@@ -211,7 +242,7 @@ import ModelPlanTEShell
                       noteStyle: update == .checking ? .checking : .regular),
                 .init(id: "channel", title: t("渠道", "Channel"), note: t("在 通用 › 更新渠道 里改", "Change it in General › Update channel"), controls: [channel]),
             ]),
-            .init(id: "cli", title: t("命令行", "COMMAND LINE"), rows: [.init(id: "cli", title: "modelplan CLI", note: cliPath, controls: [cli], noteStyle: .path)]),
+            .init(id: "cli", title: t("命令行", "COMMAND LINE"), rows: [cliRow]),
             .init(id: "links", title: t("链接", "LINKS"), rows: rows, compact: true),
             .init(id: "feedback", title: t("反馈", "FEEDBACK"), rows: [
                 .init(id: "feedback", title: t("发送反馈", "Send feedback"),

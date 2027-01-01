@@ -16,6 +16,8 @@ public struct TESettingsRow {
   public var alwaysEnabled: [NSView]
   public enum NoteStyle { case regular, path, checking }
   public var noteStyle: NoteStyle
+  /// A full-width note below the row, with a separately selectable command.
+  public var commandLine: (notice: String, command: TEWindowValueText)?
 
   public init(id: String, title: String, note: String = "", controls: [NSView] = [], enabled: Bool = true,
               indented: Bool = false, alwaysEnabled: [NSView] = [], noteStyle: NoteStyle = .regular) {
@@ -111,6 +113,10 @@ public struct TESettingsGroup {
         controls.append(accessory)
       }
       for row in group.rows {
+        if let command = row.commandLine?.command {
+          addSubview(command)
+          controlViews.append(command)
+        }
         for control in row.controls {
           addSubview(control)
           controlViews.append(control)
@@ -269,7 +275,19 @@ public struct TESettingsGroup {
       (control as? TEWindowRocker)?.isEnabled = enabled
       if control is TEWindowReadout { control.alphaValue = row.enabled ? 1 : P.disabledControlOpacity }
     }
-    return rowHeight
+    guard let line = row.commandLine else { return rowHeight }
+    let message = attributed(line.notice, size: P.noteSize, weight: WindowDesign.Typography.controlWeight,
+                             lineHeight: P.noteHeight, color: palette.ink2)
+    let size = line.command.intrinsicContentSize
+    let messageWidth = min(ceil(message.size().width), width - size.width - P.controlGap)
+    let messageHeight = height(of: message, width: messageWidth)
+    let lineHeight = max(messageHeight, size.height)
+    let y = top + rowHeight - P.rowPadY + P.noteTop
+    let label = makeLabel(message, frame: NSRect(x: left, y: y, width: messageWidth, height: messageHeight))
+    label.setAccessibilityElement(true)
+    place(line.command, in: NSRect(x: left + messageWidth + P.controlGap, y: y + lineHeight - size.height,
+                                   width: size.width, height: size.height))
+    return rowHeight + P.noteTop + lineHeight
   }
 
   public override func draw(_ dirtyRect: NSRect) {

@@ -271,6 +271,7 @@ private actor SettingsSceneEngine: EngineClient {
             settingsStore: store, createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment,
             deadlineNow: { now }, makeClient: { _, target in SettingsSceneEngine(store: target, facts: consent, rows: rows) },
             activateSettings: {})
+        app.settingsHost.aboutReader = { nil }
         tearDownOnMain {
             app.settingsHost.suspend()
             await app.composition.stop()
@@ -524,6 +525,10 @@ private actor SettingsSceneEngine: EngineClient {
     private func picture(_ app: EngineDockMenuApplication, pane: String, key: String, scenes: Scenes,
                          permission: String? = nil, nineSubscriptions: Bool = false,
                          prepare: (@MainActor (NSView) async throws -> Void)? = nil, file: String, into folder: URL) async throws -> [String: Any] {
+        if pane == "about" {
+            let version = file.hasPrefix("settings-about-older-cli-") ? "0.5.30" : "0.5.31"
+            app.settingsHost.aboutReader = { .init(output: "modelplan " + version) }
+        }
         await app.settingsHost.present(paneID: pane, origin: .userInitiated)
         try await invent(app, scenes, permission: permission, nineSubscriptions: nineSubscriptions)
         return try await Self.captureWindow(app, key: key, prepare: prepare, file: file, into: folder)
@@ -978,6 +983,17 @@ private actor SettingsSceneEngine: EngineClient {
                         image["contrastRatio"] = try contrast(label, file: file)
                     }
                     images.append(image)
+                    if pane == "about" {
+                        // Reopen the page with its own fixed reader, independent of the host's PATH.
+                        await app.settingsHost.present(paneID: "general", origin: .userInitiated)
+                        images.append(try await picture(app, pane: pane, key: key, scenes: scenes, prepare: { frame in
+                            try await self.wait("the older CLI command is visible") {
+                                let page = (frame as? TEWindowFrame)?.bodyView.subviews.first as? TESettingsPage
+                                return page?.subviews.compactMap { $0 as? TEWindowValueText }
+                                    .contains { $0.text == "modelplan update" } == true
+                            }
+                        }, file: "settings-about-older-cli-" + suffix, into: folder))
+                    }
                     if pane == "privacy" {
                         images += try await captureImportFailures(app, scenes: scenes, suffix: suffix, folder: folder)
                     }
