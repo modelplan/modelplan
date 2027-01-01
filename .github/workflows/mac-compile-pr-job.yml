@@ -369,8 +369,10 @@ jobs:
           import json, pathlib, sys
           folder = pathlib.Path(sys.argv[1]) / 'cli/internal/catalogue/i18n/messages'
           expected = {file.stem: json.loads(file.read_bytes()) for file in folder.rglob('*.json')}
-          if not expected or json.loads(pathlib.Path('actual.json').read_bytes()) != expected:
-              raise SystemExit('Signed app catalogue differs from the source')
+          actual = json.loads(pathlib.Path('actual.json').read_bytes())
+          if not expected or actual != expected:
+              mismatched = sorted(k for k in expected.keys() | actual.keys() if expected.get(k) != actual.get(k))
+              raise SystemExit(f'Signed app catalogue differs from the source ({len(actual)} loaded, {len(expected)} expected): {mismatched}')
           print(f'Signed app verified {len(expected)} messages outside the checkout')
           PY
       - name: Check that this is still the pull request's head

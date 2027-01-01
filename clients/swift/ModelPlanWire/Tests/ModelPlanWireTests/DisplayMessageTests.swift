@@ -19,13 +19,26 @@ final class DisplayMessageTests: XCTestCase {
         let manager = FileManager.default
         let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? manager.removeItem(at: root) }
-        let pair = ["en": "Ready", "zh-CN": "就绪"]
+        let pairs = [
+            "glance.extraReset": ["en": " extra reset ", "zh-CN": " 额外重置"],
+            "summary.readersOff": ["en": "Reading is off", "zh-CN": "读取已关闭"],
+        ]
         for folder in ["messages", "Contents/Resources/messages"] {
             let bundle = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
-            let page = bundle.appendingPathComponent(folder + "/page/nested", isDirectory: true)
-            try manager.createDirectory(at: page, withIntermediateDirectories: true)
-            try JSONEncoder().encode(pair).write(to: page.appendingPathComponent("page.ready.json"))
-            XCTAssertEqual(WireCatalogue.loadMessages(in: bundle), ["page.ready": pair], folder)
+            let first = bundle.appendingPathComponent("Contents/Resources/messages", isDirectory: true)
+            try manager.createDirectory(at: first, withIntermediateDirectories: true)
+            XCTAssertThrowsError(try WireCatalogue.loadMessages(in: bundle))
+            let directory = bundle.appendingPathComponent(folder, isDirectory: true)
+            for (key, pair) in pairs {
+                let area = key.components(separatedBy: ".")[0]
+                let page = directory.appendingPathComponent(area, isDirectory: true)
+                try manager.createDirectory(at: page, withIntermediateDirectories: true)
+                try JSONEncoder().encode(pair).write(to: page.appendingPathComponent(key + ".json"))
+            }
+            XCTAssertEqual(try WireCatalogue.loadMessages(in: bundle), pairs, folder)
+            let invalid = directory.appendingPathComponent("summary/summary.readersOff.json")
+            try JSONEncoder().encode(["en": "Reading is off", "zh-CN": " "]).write(to: invalid)
+            XCTAssertThrowsError(try WireCatalogue.loadMessages(in: bundle))
         }
     }
 

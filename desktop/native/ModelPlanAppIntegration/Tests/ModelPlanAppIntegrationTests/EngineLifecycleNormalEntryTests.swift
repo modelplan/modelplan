@@ -1695,6 +1695,8 @@ private actor LifecycleEngine: EngineClient {
     }
 
     func testD18NormalEntryExposesBilingualControlLabels() async throws {
+        XCTAssertEqual(try XCTUnwrap(WireCatalogue.sentence("summary.readersOff", locale: "en")), "Reading is off")
+        XCTAssertEqual(try XCTUnwrap(WireCatalogue.sentence("summary.readersOff", locale: "zh-CN")), "读取已关闭")
         let (rows, ids) = try aliasedRows(memberCount: 2)
         let app = try await make(profile(), topology: Topology(), rows: rows) {
             $0.autoHide = true

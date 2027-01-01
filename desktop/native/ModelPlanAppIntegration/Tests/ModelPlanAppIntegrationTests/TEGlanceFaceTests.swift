@@ -77,6 +77,8 @@ import XCTest
     }
 
     func testGlanceChecksOnlyTheAnnouncementNamedByTheEngine() throws {
+        XCTAssertEqual(try XCTUnwrap(WireCatalogue.sentence("glance.extraReset", locale: "en")), " extra reset ")
+        XCTAssertEqual(try XCTUnwrap(WireCatalogue.sentence("glance.extraReset", locale: "zh-CN")), " 额外重置")
         let (surface, now) = try Self.glance("announced")
         let subject = try XCTUnwrap(surface.subject)
         let id = try XCTUnwrap(subject.resetEventId)

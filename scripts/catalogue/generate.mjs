@@ -147,6 +147,7 @@ export function load(dir = join(root, messages), localesDir = folder) {
     }
   }
   const source = tables.get('en');
+  if (!source.size) throw Error('Empty message catalogue in ' + dir);
   for (const [locale, table] of tables) {
     for (const [key, original] of source) {
       if (json(original.params) !== json(table.get(key).params)) throw Error(locale + ': parameters differ for ' + key);

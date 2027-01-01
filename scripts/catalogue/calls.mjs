@@ -102,6 +102,7 @@ export function convertCalls(path, source, tables) {
     if (list[i].value !== prefix || list[i + 1]?.value !== '.') continue;
     const name = list[i + 2]?.value;
     if (name === (go ? 'Message' : 'sentence') || (!go && name === 'packagedMessages')) continue;
+    if (!go && name === 'loadMessages' && path.endsWith('/ModelPlanWireTests/DisplayMessageTests.swift')) continue;
     if (go && (list[i - 1]?.value === '.' || !/^[A-Z]/.test(name))) continue;
     if (go && !source.includes('/catalogue"') && !source.includes('/catalogue`') && list[i + 3]?.value !== '(') continue;
     const fail = () => {
