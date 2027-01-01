@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/profile"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 const TextVersion = 2
@@ -203,11 +204,11 @@ func (s *State) dropRetiredSelections() {
 // The removed helper's GLM selection was stored beside consent.json. Without a recorded GLM
 // decision it grants nothing: ZCode's key, otherwise read by default, waits for consent.
 func (s *State) vetoDroppedGLMSelection(dir string) {
-	if _, decided := s.Tools["zai"]; decided {
+	if _, decided := s.Tools[toolid.Zai]; decided {
 		return
 	}
 	for id := range s.Scopes {
-		if strings.HasPrefix(id, "zai.") {
+		if strings.HasPrefix(id, toolid.Zai+".") {
 			return
 		}
 	}
@@ -217,7 +218,7 @@ func (s *State) vetoDroppedGLMSelection(dir string) {
 	if s.NeedsConsent == nil {
 		s.NeedsConsent = map[string]bool{}
 	}
-	s.NeedsConsent["zai"] = true
+	s.NeedsConsent[toolid.Zai] = true
 }
 
 // A GLM entry in connections.json is the newer choice; the helper's own file counts without one.
@@ -227,13 +228,13 @@ func helperSelectedGLM(dir string) bool {
 	}
 	readSelection(filepath.Join(dir, "connections.json"), &connections)
 	for _, source := range connections.QuotaSources {
-		if source.Provider == "zai" {
+		if source.Provider == toolid.Zai {
 			return source.Backend == "codexbar" || source.Backend == "codexbar-compat"
 		}
 	}
 	var helper struct{ Providers []string }
 	readSelection(filepath.Join(dir, "codexbar.json"), &helper)
-	return slices.Contains(helper.Providers, "zai")
+	return slices.Contains(helper.Providers, toolid.Zai)
 }
 
 // readSelection leaves v empty for a missing or unusable file.
