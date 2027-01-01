@@ -292,7 +292,7 @@ struct WidgetTableRow: Decodable {
                 let (rows, finished) = try WidgetTableRow.live(name, at: wall)
                 XCTAssertEqual(rows.projection.invalidRowCount, 0, name)
                 XCTAssertFalse(finished.widget.rows.isEmpty, name)
-                XCTAssertTrue(finished.widget.rows.contains { $0.rowId == ReaderKeyProvider.zai.rawValue }, name)
+                XCTAssertTrue(finished.widget.rows.contains { $0.rowId == scene.engineCardTool }, name)
             case .table(let id):
                 pictured.insert(id)
                 let (rows, finished) = try WidgetTableRow.live(WidgetTableRow.scene(id), at: wall, cardFixture: scene.name)
@@ -511,7 +511,18 @@ struct WidgetTableRow: Decodable {
                                 let cardTime = english ? time.replacingOccurrences(of: " ", with: "\u{00A0}") : time
                                 XCTAssertEqual(row.value, words.replacingOccurrences(of: "{time}", with: cardTime))
                             }
-                            if case .engine = scene.rows {
+                            if scene.name == "counted-used-up" {
+                                let card = try XCTUnwrap(host.cardContent(for: member, at: self.wall))
+                                let english = language == .english
+                                let main = try XCTUnwrap(card.rows.first { $0.id == card.teMainRowID })
+                                XCTAssertEqual(main.label, english ? "Week" : "周额")
+                                XCTAssertEqual(main.remainingFraction, 0)
+                                let title = try XCTUnwrap(card.rows.first { $0.id == "te.conclusion" }?.value)
+                                XCTAssertEqual(title, english ? "Weekly used up, back in 1d 2h" : "周额度已用完，1天2时后恢复")
+                                let five = try XCTUnwrap(card.rows.first { $0.label == (english ? "5h" : "5时额") })
+                                XCTAssertEqual(five.value, english ? "used" : "用完")
+                                XCTAssertEqual(five.detail, english ? "in 2h" : "2时后")
+                            } else if case .engine = scene.rows {
                                 let card = try XCTUnwrap(host.cardContent(for: member, at: self.wall))
                                 let count = try XCTUnwrap(card.rows.first { $0.label == "MCP" })
                                 XCTAssertEqual(card.rows.filter { $0.label == "MCP" }.count, 1)
@@ -697,10 +708,15 @@ struct WidgetTableRow: Decodable {
         var emptyCard = false
         var paused = false
         var hidden = false
+        // The counted quota belongs to Codex. The separate MCP count captures use Zai.
+        var engineCardTool: String {
+            name == "counted-used-up" ? "codex" : ReaderKeyProvider.zai.rawValue
+        }
+
         @MainActor func cardMember() throws -> String {
             if case .engine(let scene) = rows {
                 let surface = try teWidgetScene(scene)
-                return try XCTUnwrap(surface.rows.first { $0.rowId == ReaderKeyProvider.zai.rawValue }).memberId
+                return try XCTUnwrap(surface.rows.first { $0.rowId == engineCardTool }).memberId
             }
             guard case .table(let id) = rows else { return DesignCapture3051.ref(0) }
             let surface = try teWidgetScene(WidgetTableRow.scene(id))
@@ -756,6 +772,7 @@ struct WidgetTableRow: Decodable {
             ("all-windows", .table("card-all-windows")),
             ("run-out", .table("card-run-out")),
             ("used-up", .table("card-used-up")),
+            ("counted-used-up", .engine("card_counted_used_up")),
             ("used-up-unknown", .table("card-used-up-unknown")),
             ("old", .table("card-old")),
             // These three combinations have no state row of their own.
@@ -795,6 +812,7 @@ struct WidgetTableRow: Decodable {
         _ = try await settings.update { p in
             p.showDock = true; p.dockEdge = .right; p.size = size; p.language = language
             p.te.appearance = appearance; p.showPercentages = showPercentages
+            if scene.name == "counted-used-up" { p.percentageMode = .used }
             for _ in 0..<16 { p.onboarding.next() }
         }
         // On December 21 at 02:37 local time, the 80-minute-old balance was read at 01:17
@@ -1672,6 +1690,8 @@ struct WidgetTableRow: Decodable {
             let id: String
             if case .table(let row) = scene.rows {
                 id = row
+            } else if scene.name == "counted-used-up" {
+                id = "card-used-up"
             } else if scene.name == "reset-on-account" {
                 id = "card-reset-on-account"
             } else {
