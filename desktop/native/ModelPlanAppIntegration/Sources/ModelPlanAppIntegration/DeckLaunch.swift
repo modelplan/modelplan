@@ -2,6 +2,7 @@
 import AppKit
 import ModelPlanShellInterface
 import ModelPlanTEShell
+import WebKit
 
 /// The host's side of the launch button.
 @MainActor protocol DeckLaunchDelegate: AnyObject {
@@ -12,7 +13,6 @@ import ModelPlanTEShell
 }
 
 extension DeckLaunchDelegate {
-    /// Nothing is launched yet (#4126).
     func deckLaunchPressed() {}
 }
 
@@ -28,15 +28,100 @@ extension DeckLaunchDelegate {
     /// The last value the page of this view was told; a new view starts at normal.
     private var told = HardwareLaunchDisplayState.normal
     private var isSuspended = false
+    private let clock: TEControlClock
+    private(set) var controller: ModelsLaunchController?
+    private var flight: ModelsFlight?
+    private var flightDisplay: HardwareLaunchDisplayState?
+    private var started = 0.0
+    private var capture: Task<Void, Never>?
+    var display: HardwareLaunchDisplayState { flightDisplay ?? deck.metal.launchDisplay }
 
-    init(deck: NativeDeckMount) {
+    init(deck: NativeDeckMount, clock: TEControlClock) {
         self.deck = deck
+        self.clock = clock
         deck.metal.onLaunchDisplay = { [weak self] _ in self?.tellPage() }
-        deck.metal.onLaunch = { [weak self] in self?.delegate?.deckLaunchPressed() }
+        deck.metal.onLaunch = { [weak self] in self?.pressed() }
         deck.metal.onLaunchPrint = { [weak deck] in deck?.controls.scalePrint = $0 }
     }
 
     var showsButton: Bool { canLaunch && deck.lastFrame?.knobFace == .button }
+
+    func enableFlight() {
+        let controller = ModelsLaunchController(clock: clock)
+        self.controller = controller
+        controller.onCount = { [weak self] seconds in
+            self?.show(seconds == 3 ? .three : seconds == 2 ? .two : .one)
+        }
+        controller.onIgnite = { [weak self] in
+            guard let self, let flight, flight.ready else { self?.endFlight(); return }
+            started = clock.nowMs
+            show(.skip)
+            animate()
+        }
+        controller.onFrame = { [weak self] in self?.animate() }
+        controller.onSkip = { [weak self] in self?.settle() }
+        controller.onReturn = { [weak self] in
+            guard let self else { return }
+            self.controller?.beginReturn()
+            started = clock.nowMs
+        }
+        controller.onClosed = { [weak self] _ in
+            guard let self else { return }
+            capture?.cancel()
+            capture = nil
+            flight = nil
+            show(nil)
+        }
+        canLaunch = true
+        pictureReady = true
+    }
+
+    private func pressed() {
+        guard let controller else { delegate?.deckLaunchPressed(); return }
+        guard showsButton, !isSuspended else { return }
+        if controller.state != .idle { controller.press(.click); return }
+        guard let window = deck.window, let web = deck.lcd.subviews.first as? WKWebView else { return }
+        let flight = ModelsFlight(frame: .zero)
+        guard controller.start(on: window, content: flight, target: .zero, with: .click) else { return }
+        self.flight = flight
+        capture = Task { @MainActor [weak self, weak web] in
+            let ready: Bool
+            if let web { ready = await flight.capture(web) } else { ready = false }
+            guard let self, self.flight === flight, !Task.isCancelled else { return }
+            if !ready { endFlight() }
+        }
+    }
+
+    private func animate() {
+        guard let controller, let flight else { return }
+        let returning = controller.state == .returning
+        guard returning || controller.state == .launched else { return }
+        let reduced = deck.presentation.reduceMotion
+        let duration = reduced ? 150.0 : returning ? 700.0 : 1400.0
+        let progress = min(1, max(0, (clock.nowMs - started) / duration))
+        if progress >= 1 {
+            if returning { controller.finishReturn() } else { settle() }
+            return
+        }
+        flight.present(CGFloat(returning ? 1 - progress : progress), reduced: reduced)
+        controller.overlay?.setTargets(flight.targets)
+    }
+
+    private func settle() {
+        guard let controller, let flight else { return }
+        controller.settle()
+        flight.present(1, reduced: deck.presentation.reduceMotion)
+        controller.overlay?.setTargets(flight.targets)
+        show(.back)
+    }
+
+    private func show(_ display: HardwareLaunchDisplayState?) {
+        flightDisplay = display
+        tellPage()
+    }
+
+    func escape() -> Bool { controller?.escape() == true }
+    func endFlight() { controller?.close(.page) }
 
     private func hostChanged() {
         guard let frame = deck.lastFrame else { return }
@@ -55,6 +140,7 @@ extension DeckLaunchDelegate {
 
     private func turn(sameView: Bool) {
         let button = showsButton
+        if !button || !sameView { endFlight() }
         let changes = button != deck.metal.showsLaunchButton
         if changes { deck.dismissKnobHint() }
         if changes || button && !sameView { deck.input.knobFaceChanges() }
@@ -67,17 +153,19 @@ extension DeckLaunchDelegate {
     }
 
     func clear() {
+        endFlight()
         told = .normal
         deck.metal.setLaunchButton(false, ready: pictureReady, animated: false)
     }
 
     func setSuspended(_ suspended: Bool) {
         isSuspended = suspended
+        if suspended { endFlight() }
         tellPage()
     }
 
     private func tellPage() {
-        let display = deck.metal.launchDisplay
+        let display = self.display
         guard !isSuspended, let frame = deck.lastFrame, told != display else { return }
         told = display
         deck.input.describeLaunch()

@@ -646,6 +646,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     private func nativeDeck(_ appearance: CockpitAppearance, bundle: VerifiedCockpitBundle) -> NativeDeckMount? {
         do {
             let deck = try makeDeck(appearance, bundle)
+            deck.launch.enableFlight()
             deck.input.hapticsEnabled = { [weak self] in self?.teFeel.haptics == true }
             modelsLampView = deck.metal
             deck.metal.models3DSeen = teFeel.models3DSeen == true

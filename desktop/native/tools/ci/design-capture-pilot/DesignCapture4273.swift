@@ -135,7 +135,12 @@ extension G1SettingsJourneys {
 
         try await press(models)
         try await chart("ladder")
-        clock.advance(2_000) // the lamps of the keys have settled
+        // The chart can arrive ahead of the timer that seats the lever and the needle.
+        try await g1Wait("the lever and knob at rest in \(suffix)") {
+            mount.lastFrame?.recommendedTier == .m && mount.input.lever.nextDeadlineMs == nil &&
+                mount.input.knob.nextDeadlineMs == nil
+        }
+        try await advance(2_000)
         XCTAssertFalse(mount.metal.showsLaunchButton)
         var images: [[String: Any]] = []
         if !reduced {

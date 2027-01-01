@@ -185,6 +185,69 @@ import XCTest
         try await run()
     }
 
+    func testDeckButtonCountsSkipsAndReturns() async throws {
+        _ = NSApplication.shared
+        for reduced in [false, true] {
+            let clock = TEManualClock()
+            let deck = try NativeDeckMount(appearance: .init(theme: .night, locale: .zhCN, profile: .full,
+                                                            reduceMotion: reduced, skin: .teBlack), clock: clock)
+            let window = NSWindow(contentRect: deck.surfaceBounds, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            let web = WKWebView()
+            deck.install(web, in: try XCTUnwrap(window.contentView))
+            deck.place(in: deck.surfaceBounds, scale: 1)
+            window.orderFrontRegardless()
+            let original = window.frame
+            web.loadHTMLString("""
+                <svg data-role="te-effort-map" data-view="wireframe" width="200" height="100">
+                  <rect data-role="te-rocket" x="20" y="20" width="12" height="16"/>
+                  <rect data-role="te-rocket" x="155" y="50" width="12" height="16"/>
+                </svg>
+                """, baseURL: nil)
+            try await g1Wait("the chart") {
+                (try? await web.evaluateJavaScript("document.querySelectorAll('rect').length")) as? Int == 2
+            }
+            deck.launch.enableFlight()
+            deck.apply(.init(context: "launch", viewRevision: 1, lamps: [], disabled: [], knobFace: .button, a11ySummary: "Models"))
+            let controller = try XCTUnwrap(deck.launch.controller)
+            deck.launch.press()
+            XCTAssertEqual(deck.launch.display, .three)
+            deck.launch.press()
+            XCTAssertEqual(controller.state, .idle)
+            deck.launch.press()
+            let overlay = try XCTUnwrap(controller.overlay)
+            XCTAssertFalse(overlay.hit.isVisible)
+            let flight = try XCTUnwrap(overlay.picture.contentView as? ModelsFlight)
+            try await g1Wait("the Deck chart snapshot") { flight.ready }
+            clock.advance(2_000)
+            controller.tick()
+            XCTAssertEqual(deck.launch.display, .one)
+            XCTAssertEqual(window.frame, original)
+            clock.advance(1_000)
+            controller.tick()
+            XCTAssertEqual(deck.launch.display, .skip)
+            let initial = flight.targets
+            clock.advance(75)
+            controller.onFrame?()
+            XCTAssertEqual(flight.targets == initial, reduced)
+            deck.launch.press()
+            XCTAssertEqual(deck.launch.display, .back)
+            XCTAssertEqual(flight.targets.count, 2)
+            XCTAssertTrue(overlay.hit.isVisible)
+            controller.press(.down)
+            XCTAssertEqual(controller.state, .returning)
+            clock.advance(1_000)
+            controller.onFrame?()
+            XCTAssertEqual(deck.launch.display, .waiting)
+            XCTAssertFalse(overlay.hit.isVisible || overlay.picture.isVisible)
+            XCTAssertEqual(window.frame, original)
+            deck.launch.press()
+            deck.apply(.init(context: "launch", viewRevision: 1, lamps: [], disabled: [], a11ySummary: "Other page"))
+            XCTAssertNil(controller.overlay)
+        }
+    }
+
     func testDeckOverlayOnAvailableDisplays() async throws {
         try await withActiveApplication {
             let screens = NSScreen.screens

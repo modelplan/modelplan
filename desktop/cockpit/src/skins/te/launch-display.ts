@@ -13,6 +13,8 @@ const arrow = ['    ##', '    ##', '    ##', ' ## ## ##', '  ######', '   ####',
 const patterns: Readonly<Record<Shown, readonly string[]>> = {
   preparing: [],
   waiting: arrow,
+  skip: arrow,
+  back: arrow,
   three: ['  ######', '  ######', '##      ##', '##      ##', '        ##', '        ##', '    ####', '    ####', '        ##', '        ##', '##      ##', '##      ##', '  ######', '  ######'],
   two: ['  ######', '  ######', '##      ##', '##      ##', '        ##', '        ##', '      ##', '      ##', '    ##', '    ##', '  ##', '  ##', '##########', '##########'],
   one: ['    ##', '    ##', '  ####', '  ####', ...Array<string>(8).fill('    ##'), '  ######', '  ######'],
@@ -22,8 +24,8 @@ const inks: Readonly<Record<string, string>> = { '#': 'on', r: 'star', '-': 'not
 
 export function launchDisplay(state: Shown, locale: keyof typeof teLaunchWords) {
   const words = teLaunchWords[locale];
-  const [text, label] = state === 'preparing' || state === 'waiting' ? [words[state], words.label[state]] :
-    [words.counting, words.label.counting(seconds[state])];
+  const [text, label] = state === 'three' || state === 'two' || state === 'one' ?
+    [words.counting, words.label.counting(seconds[state])] : [words[state], words.label[state]];
   let dots = '';
   for (let row = 0; row < 14; row++) for (let column = 0; column < 17; column++) {
     const ink = inks[patterns[state][row]?.[column] ?? ''];

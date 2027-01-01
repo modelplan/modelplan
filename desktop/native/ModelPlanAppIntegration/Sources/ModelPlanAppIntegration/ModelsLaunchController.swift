@@ -37,6 +37,7 @@ struct ModelsLaunchDisplay: Equatable {
     var onCount: ((Int) -> Void)?
     var onIgnite: (() -> Void)?
     var onSkip: (() -> Void)?
+    var onReturn: (() -> Void)?
     /// Once per launch, when the windows and observers are gone. A new launch may start from here.
     var onClosed: ((Ending) -> Void)?
     /// Each display refresh while the overlay is up, for the content to draw.
@@ -118,7 +119,9 @@ struct ModelsLaunchDisplay: Equatable {
             }
         case .launched:
             if event == .down || event == .click { onSkip?() }
-        case .idle, .settled, .returning:
+        case .settled:
+            if event == .down || event == .click { onReturn?() }
+        case .idle, .returning:
             break
         }
     }

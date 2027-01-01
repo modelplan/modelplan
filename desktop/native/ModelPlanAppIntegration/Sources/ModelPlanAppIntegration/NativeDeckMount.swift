@@ -31,10 +31,12 @@ import WebKit
     var onInput: ((HardwareInput) -> Void)?
     var nextPointer: () -> Int = { 0 }
     lazy var input = DeckInput(deck: self)
-    lazy var launch = DeckLaunch(deck: self)
+    lazy var launch = DeckLaunch(deck: self, clock: clock)
+    private let clock: TEControlClock
     var ownsDeckInput: Bool { input.ownsDeckInput }
     func routeKey(_ event: NSEvent) -> Bool {
         if event.type == .keyDown { dismissKnobHint() }
+        if event.type == .keyDown, event.keyCode == 53, launch.escape() { return true }
         return input.route(event)
     }
     func setInputSuspended(_ suspended: Bool) {
@@ -48,7 +50,10 @@ import WebKit
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if let window { input.attach(to: window) }
-        else if lastFrame != nil { input.cancel(.controlRemoved) }
+        else if lastFrame != nil {
+            launch.endFlight()
+            input.cancel(.controlRemoved)
+        }
     }
     private var knobTracking: NSTrackingArea?
     private var knobHintTask: Task<Void, Never>?
@@ -57,7 +62,7 @@ import WebKit
     private var knobLearned = false
     private enum KnobHintTarget: Equatable { case cap, tier(TEEffortLevel) }
     private(set) var lastFrame: HardwareFrame?
-    private var presentation: CockpitAppearance
+    private(set) var presentation: CockpitAppearance
     var surfaceBounds: CGRect { CGRect(x: 0, y: 0, width: surface.width, height: surface.height) }
     override var isFlipped: Bool { true }
 
@@ -179,6 +184,7 @@ import WebKit
         self.resources = resources
         let deck = resources.surface
         surface = deck
+        self.clock = clock
         presentation = appearance
         guard let device else { throw NativeDeckResources.Failure.device }
         guard let shell = try? TEShellView(scene: resources.scene(appearance.theme), device: device,
@@ -242,6 +248,7 @@ import WebKit
     }
 
     func update(_ appearance: CockpitAppearance) {
+        if appearance != presentation { launch.endFlight() }
         if appearance.theme != presentation.theme { metal.show(resources.scene(appearance.theme)) }
         presentation = appearance
         controls.presentation = appearance

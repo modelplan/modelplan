@@ -37,6 +37,8 @@ public enum TEControlStrings {
     "launch.label": Entry(en: "Launch", zh: "发射"),
     "launch.preparing": Entry(en: "Preparing", zh: "准备中"),
     "launch.waiting": Entry(en: "Ready", zh: "可以发射"),
+    "launch.skip": Entry(en: "Skip flight", zh: "跳过飞行"),
+    "launch.return": Entry(en: "Return to Deck", zh: "返回面板"),
     "launch.cancel": Entry(en: "Press again to cancel", zh: "再按取消"),
   ]
 
@@ -78,6 +80,8 @@ public enum TEControlStrings {
     switch display {
     case .normal, .preparing: return text("launch.preparing", lang)
     case .waiting: return text("launch.waiting", lang)
+    case .skip: return text("launch.skip", lang)
+    case .back: return text("launch.return", lang)
     case .three, .two, .one: return text("launch.cancel", lang)
     }
   }
