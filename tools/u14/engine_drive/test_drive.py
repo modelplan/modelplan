@@ -203,7 +203,8 @@ class DriveTests(unittest.TestCase):
              contextlib.redirect_stderr(log):
             status, _ = self.execute()
         self.assertEqual(status, 1)
-        failure = json.loads(log.getvalue().splitlines()[-1])
+        # Python may print a ResourceWarning after the driver's line.
+        failure = json.loads([line for line in log.getvalue().splitlines() if line.startswith('{')][-1])
         self.assertEqual(failure['checkCode'], 'pressure-input-not-delivered')
         self.assertEqual((failure['expected'], failure['received']), (24, 17))
 

@@ -19,9 +19,11 @@ var patterns = []struct {
 	messages map[string][]string
 }{
 	{"en", map[string][]string{
+		"consent.waiting": {"Waiting for consent"},
 		"summary.readersOff": {"Reading is off"},
 	}},
 	{"zh-CN", map[string][]string{
+		"consent.waiting": {"等你同意"},
 		"summary.readersOff": {"读取已关闭"},
 	}},
 }
@@ -50,6 +52,11 @@ func (m Message) Text(locale string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// ConsentWaiting is the message "consent.waiting".
+func ConsentWaiting() Message {
+	return Message{Key: "consent.waiting", Params: map[string]any{}}
 }
 
 // SummaryReadersOff is the message "summary.readersOff".

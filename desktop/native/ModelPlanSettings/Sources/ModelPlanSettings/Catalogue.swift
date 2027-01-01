@@ -126,13 +126,18 @@ public struct SettingsAbout: Sendable {
             .union(enabledConnectionTools.map(\.rawValue)).sorted()
         return "app=\(diagnosticVersion(appVersion))\ncli=\(diagnosticVersion(cliVersion))\nmacOS=\(diagnosticVersion(macOSVersion))\nreaders=\(readers.joined(separator: ","))\nerrors=\(recentErrorCodes.prefix(8).map(\.rawValue).joined(separator: ","))"
     }
-    public var displayCLIVersion: String? {
+    /// The bundled engine adds its source commit as "+app.<sha>": build information, kept in the engine's own report.
+    private var shownCLIVersion: String {
         let value = safeVersion(cliVersion)
+        return value.contains("app.") ? diagnosticVersion(value) : value
+    }
+    public var displayCLIVersion: String? {
+        let value = shownCLIVersion
         return value == "unknown" ? nil : value
     }
     public var cliStatus: SettingsText {
         switch cliState {
-        case .ready: return .init("CLI component verified (" + safeVersion(cliVersion) + "). Usage permission is separate.", "命令行工具正常（" + safeVersion(cliVersion) + "）；读取用量要另外授权")
+        case .ready: return .init("CLI component verified (" + shownCLIVersion + "). Usage permission is separate.", "命令行工具正常（" + shownCLIVersion + "）；读取用量要另外授权")
         case .unavailable: return .init("A verified CLI component is not available.", "没找到可用的命令行工具")
         case .denied: return .init("CLI reading is blocked by current permissions.", "权限不够，读不了")
         case .stale: return .init("CLI status needs to be checked again.", "需要重新检查命令行工具")

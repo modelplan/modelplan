@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { consentWaiting } from '../../../../generated/catalogue.js';
 import { announcedDate, effectiveAt } from '../../../calendar-data.js';
 import { dayOffset } from '../../../calendar-time.js';
 import type { CautionItem } from '../../../caution.js';
@@ -173,7 +174,7 @@ export function remindersHTML(c: TE, { reminders, unreadCount, unreadLabel }: Re
   // A retained reading is a reminder only for a real cause; its age alone is shown beside the reading itself.
   const listed = reminders.filter(item => item.kind !== 'stale' || item.failure);
   const pendingRows = pending.map(tool =>
-    `<li data-level="grey"><i aria-hidden="true"></i><span>${html(tool.name)} · ${c.text('waiting')}${reminderAction(c, 'reminder-settings')}</span></li>`).join('');
+    `<li data-level="grey"><i aria-hidden="true"></i><span>${html(tool.name)} · ${consentWaiting(c.appearance.locale)}${reminderAction(c, 'reminder-settings')}</span></li>`).join('');
   const update = c.appearance.teUpdateReminder ? `<li data-level="blue" data-unread="${!c.appearance.teUpdateRead}"><i aria-hidden="true"></i><span>${html(reminderWords.updateAvailable)}${c.appearance.teUpdateRead ? '' :
     ` <button class="te-reminder-action" data-act="read-update" type="button">${reminderWords.markRead}</button>`}</span></li>` : '';
   return `<section data-role="te-reminder-list">${listed.length || pending.length || update ?

@@ -30,7 +30,7 @@ identity = module('u10_identity', ROOT / 'desktop/native/tools/write-consent-bun
 release = module('u10_release', ROOT / 'desktop/native/tools/distribution/release.py')
 credential_artifact = module('u10_credential_artifact', ROOT / 'desktop/native/tools/distribution/fetch_credential_artifact.py')
 BUNDLE_ID = 'ai.modelplan.candidate'
-HELPER_VERSION = identity.VERSION
+source_cli = module('u10_source_cli', ROOT / 'desktop/native/tools/distribution/source_cli.py')
 
 
 def run(*args, env=None):
@@ -60,19 +60,18 @@ def copy_tree(source, destination):
     shutil.copytree(source, destination)
 
 
-def raw_identity(raw_inputs):
-    if set(raw_inputs) != set(identity.SOURCE):
+def raw_identity(raw_inputs, engine):
+    if set(raw_inputs) != {'arm64', 'x86_64'}:
         raise ValueError('Both reviewed Darwin inputs are required')
     raw = {arch: identity.digest_file(regular(path)) for arch, path in raw_inputs.items()}
-    # The producer distinguishes released thin-binary hashes from archive and signed universal hashes.
-    identity.metadata('a' * 40, raw, 'b' * 64)
+    identity.metadata(engine['sourceCommit'], raw, 'b' * 64, engine)
     return raw
 
 
-def verify_identity(app, source, raw):
+def verify_identity(app, source, raw, engine):
     info = plistlib.loads(regular(app / 'Contents/Info.plist').read_bytes())
     bundled = identity.digest_file(regular(app / 'Contents/Helpers/modelplan'))
-    expected = identity.metadata(source, raw, bundled)
+    expected = identity.metadata(source, raw, bundled, engine)
     if any(info.get(key) != value for key, value in expected.items()):
         raise ValueError('Candidate consent identity mismatch')
     if regular(app / 'Contents/Resources/modelplan.sha256').read_text() != bundled + '\n':
@@ -84,20 +83,22 @@ def verify_identity(app, source, raw):
     return expected
 
 
-def seal(app, source, raw_inputs, command=run):
-    raw = raw_identity(raw_inputs)  # Fail before invoking any signing command.
+def seal(app, source, raw_inputs, engine_path, command=run):
+    engine = load_json(engine_path)
+    raw = raw_identity(raw_inputs, engine)
+    identity.metadata(source, raw, 'b' * 64, engine)
     helper = app / 'Contents/Helpers/modelplan'
     command('codesign', '--force', '--sign', '-', '--options', 'runtime', '--timestamp=none', helper)
     # Invoke the canonical release producer after helper signing and before app signing.
     command(sys.executable, '-B', ROOT / 'desktop/native/tools/write-consent-bundle-identity.py',
-            '--mode', 'release', '--app', app, '--public-source', source,
+            '--mode', 'release', '--app', app, '--public-source', source, '--engine', engine_path,
             '--arm64-input', raw_inputs['arm64'], '--x86-64-input', raw_inputs['x86_64'])
-    verify_identity(app, source, raw)
+    verify_identity(app, source, raw, engine)
     command('codesign', '--force', '--sign', '-', '--options', 'runtime', '--timestamp=none', app)
     command('codesign', '--verify', '--strict', helper)
     command('codesign', '--verify', '--deep', '--strict', app)
     # No helper byte may change after the outer seal.
-    return verify_identity(app, source, raw)
+    return verify_identity(app, source, raw, engine)
 
 
 def stage_resources(app, root=ROOT):
@@ -188,7 +189,7 @@ def evidence(app, output, source_root, candidate_id, receipt):
             'intendedLevel': 'L1', 'build': {'type': 'official', 'configuration': 'release'},
             'sources': [{'repository': 'modelplan/modelplan', 'path': str(source_root)}],
             'artifacts': {'app': str(app), 'helper': str(app / 'Contents/Helpers/modelplan'),
-                          'helperVersion': HELPER_VERSION,
+                          'helperVersion': source_cli.app_version(receipt['sourceCommit']),
                           'officialVisualsManifest': str(resources / 'OfficialVisuals/runtime/manifest.json'),
                           'visualBaselines': []},
             'publicationRevision': None, 'display': {'state': 'unsupported'},
@@ -213,9 +214,6 @@ def build(output, candidate_id, build_number):
     output = Path(output).absolute()
     if output.resolve() != output or output.exists():
         raise ValueError('Use a new, unlinked output directory')
-    pin_path = ROOT / 'desktop/native/consent-cli-pin.json'
-    if load_json(pin_path)['version'] != HELPER_VERSION:
-        raise ValueError('Candidate helper pin needs a reviewed identity update')
     output.mkdir(parents=True)
     work = output / 'work'
     work.mkdir()
@@ -224,7 +222,7 @@ def build(output, candidate_id, build_number):
     credential_env.update(binding['environment'])
     credential_env['MODELPLAN_EDITION'] = 'official'  # D57: the candidate carries the official visuals
     archives = work / 'cli-archives'
-    release.fetch_cli(pin_path, archives)
+    source_cli.build_archives(ROOT, source, archives, app=True)
     # Preserve the release scaffold and its consumer; this path has no unverified identity switch.
     run('bash', ROOT / 'desktop/native/tools/package-neutral.sh', archives, work / 'native', env=credential_env)
     app = output / 'ModelPlan.app'
@@ -233,7 +231,8 @@ def build(output, candidate_id, build_number):
     resources = stage_resources(app)
     raw_inputs = {'arm64': work / 'native/cli-arm64/modelplan_darwin_arm64/modelplan',
                   'x86_64': work / 'native/cli-x86_64/modelplan_darwin_amd64/modelplan'}
-    sealed = seal(app, source, raw_inputs)
+    engine_path = work / 'native/engine.json'
+    sealed = seal(app, source, raw_inputs, engine_path)
     release.check_bundle_architectures(app, app / 'Contents/MacOS/ModelPlan')
     # The subprocess cwd is explicit; no global cwd mutation or helper execution.
     subprocess.run(['go', 'run', './internal/releaseguard/cmd', '--binary',
@@ -246,7 +245,7 @@ def build(output, candidate_id, build_number):
     if artifact(unpacked / 'ModelPlan.app', allow_tree=True) != artifact(app, allow_tree=True):
         raise ValueError('Archive does not contain the exact sealed app')
     receipt = {'schemaVersion': 1, 'stage': 'interface-only', 'sourceCommit': source,
-               'bundleIdentifier': BUNDLE_ID, 'helperVersion': HELPER_VERSION,
+               'bundleIdentifier': BUNDLE_ID, 'helperVersion': sealed['ModelPlanHelperVersion'],
                'appVersion': load_json(ROOT / 'desktop/package.json')['version'], 'buildNumber': build_number,
                'identity': sealed, 'resources': resources, 'credentialArtifact': binding['approval'], 'signing': 'ad-hoc',
                'notarized': False, 'published': False, 'intelExecution': 'unsupported',
@@ -256,7 +255,8 @@ def build(output, candidate_id, build_number):
     # Hash the final sealed app and helper, and the exact archived delivery bytes.
     if manifest['artifacts']['app'] != artifact(app, allow_tree=True):
         raise ValueError('Sealed app changed after manifest generation')
-    verify_identity(app, source, raw_identity(raw_inputs))
+    engine = load_json(engine_path)
+    verify_identity(app, source, raw_identity(raw_inputs, engine), engine)
     # U10 re-seals the App after the neutral scaffold; verify the pin after this final seal too.
     verify_credential_helper(app, environment=credential_env)
     (output / 'SHA256SUMS').write_text(''.join(

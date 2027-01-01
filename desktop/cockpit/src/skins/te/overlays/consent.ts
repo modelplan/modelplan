@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { consentWaiting } from '../../../../generated/catalogue.js';
 import { nameHTML } from '../label.js';
 import { teCommonWords } from '../../../strings/te/common.js';
 import { teConsentWords } from '../../../strings/te/consent.js';
@@ -115,7 +116,7 @@ function firstRunBanner(c: TE, tool: string) {
   const locations = consentLocationsHTML(c, tool);
   if (locations) return words.signInFound + (c.appearance.teTour ? '' : ' · ' + words.planUnread) + locations;
   // The short form fits a row; the full sentence stays in the tooltip and the consent panel.
-  return rowWaits(c, tool) ? c.text('waiting') : `<span title="${html(words.unknownSource)}">${words.unknownSourceShort}</span>`;
+  return rowWaits(c, tool) ? consentWaiting(c.appearance.locale) : `<span title="${html(words.unknownSource)}">${words.unknownSourceShort}</span>`;
 }
 
 /** First run: the detected tools that still wait for consent. */

@@ -77,6 +77,16 @@ test('Q2: the display verdict gates the running lamp',()=>{
  }
 });
 
+test('Q2: a Claude child keeps the lamp lit after the parent ages out',()=>{
+ const base=table.cases.find(c=>c.name==='normal over normal');
+ const subscriptionRef='lamp-member';
+ const activity={bindingVerified:true,subscriptionRef,phase:'model',recordAt:new Date(now-12*60_000).toISOString(),
+  subagentAt:new Date(now-9*60_000).toISOString(),expiresAt:new Date(now+60_000).toISOString()};
+ const account={...base.account,subscriptionRef,activity:[activity]};
+ const row={...base.row,id:'claude',consent:'allowed'};
+ assert.equal(rowOf({...base,row,account}).workingUntil,now+60_000);
+});
+
 test('Q2: the page wakes at the next verdict',()=>{
  const c=table.cases.find(x=>x.name==='runs_out over runs_out'),next=c.display.find(entry=>entry.from);
  assert.ok(quotaDeadline([rowOf(c)],now)<=Date.parse(next.from));
@@ -124,7 +134,8 @@ test('#4486: the consent banner uses the location or consent evidence for each t
   const c = {...surface([]),appearance:{locale},local:text=>text[locale],text:key=>common[key],detected:[tool]};
   const first = () => firstRunHTML(c,true,pendingTools(c));
   // CR-4503a: one phrase fills the row's text. Neither stands in the small secondary style.
-  const alone = `<span>${common.waiting}</span></div>`;
+  const waiting = locale === 'en' ? 'Waiting for consent' : '等你同意';
+  const alone = `<span>${waiting}</span></div>`;
   const unknown = `<span><span title="${words.unknownSource}">${words.unknownSourceShort}</span></span></div>`;
   const check = expected => {
    for (const teTour of [false,true]) {
@@ -134,7 +145,7 @@ test('#4486: the consent banner uses the location or consent evidence for each t
    c.appearance = {locale};
   };
   check(unknown);
-  assert.ok(!first().includes(common.waiting));
+  assert.ok(!first().includes(waiting));
   c.rows = rows;
   check(alone);
   assert.ok(!first().includes(words.unknownSourceShort));

@@ -7,9 +7,11 @@ public enum WireCatalogue {
     /// The text of each message by locale, cut at its parameters ("{name}").
     private static let patterns: [String: [String: [String]]] = [
         "en": [
+            "consent.waiting": ["Waiting for consent"],
             "summary.readersOff": ["Reading is off"],
         ],
         "zh-cn": [
+            "consent.waiting": ["等你同意"],
             "summary.readersOff": ["读取已关闭"],
         ],
     ]
@@ -27,6 +29,10 @@ public enum WireCatalogue {
             text += value
         }
         return text.contains { !$0.isWhitespace } ? text : nil
+    }
+
+    public static func consentWaiting(locale: String) -> String {
+        sentence("consent.waiting", locale: locale)!
     }
 
     public static func summaryReadersOff(locale: String) -> String {

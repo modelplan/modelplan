@@ -29,12 +29,6 @@ for (const [role, ids] of Object.entries(roles)) {
 }
 return lamps;`;
 
-/** SHA-256 of the native test fixtures that deck-click-list.spec.mjs runs. */
-export const deckClickFixtureHashes = {
-  'deck-click-list.json': '51385e5840cef88796bf19c11976af2acea722faacb54158157595625ea68049',
-  'deck-lcd-probe.js': '42f2072489f7e131c849d018feafe794b38e772acc7f6a6e0279f07fab266594',
-};
-
 /** SHA-256 of verification/walkthrough/seed-acceptance.json, which acceptance-fixture.mjs reads for the browser specs. */
 export const acceptanceSeedHash = 'a2811007c551fad20e97b1db7ffb57acb604aa16404a7576aab4b1bbd0b874f1';
 
