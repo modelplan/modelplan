@@ -2902,7 +2902,26 @@ struct DockHelpInteraction: Equatable {
                 dismissLabel: EngineRowsText.contextClose.value(preferences.language), redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, at: now)
             return cockpitEntryEnabled ? pluginContent : Self.withoutCockpitRow(pluginContent)
         }
-        // Only an isolated, input-only preview has no subscription presentation.
+        // The standalone legacy preview has local window locators and no surfaces query.
+        // Keep its original observation and action. A production card still requires
+        // the engine's own answer and its window proofs.
+        if let snapshot, isLegacySnapshot, model?.presentationRows[id]?.surfaceCard == nil {
+            let language = preferences.language
+            let age = CommunityDockObservation.cardHeaderText(input: input, snapshot: snapshot, model: model, now: now, language: language)
+            let entry = cardUsesSettings(id) ? EngineRowsText.contextSettings : EngineRowsText.cockpitAction
+            var diagnostic: [DockCardRow] = []
+            if input.dataState == .unavailable {
+                // A legacy error code or diagnostic is never a sentence for the card.
+                let locale = language.rawValue
+                diagnostic = [
+                    .init(id: "legacy.status", kind: .event, label: "", value: WireCatalogue.sentence("hover.legacyUnavailable", locale: locale)!),
+                    .init(id: "legacy.step", kind: .footnote, label: "", value: WireCatalogue.sentence("hover.legacySettings", locale: locale)!)
+                ]
+            }
+            return try DockCardProjection.content(input: input, revision: application?.snapshot.revision ?? 0,
+                sourceAndAge: age, additionalRows: diagnostic, enterLabel: entry.value(language), dismissLabel: EngineRowsText.contextClose.value(language),
+                redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, at: now)
+        }
         if usesTEWidget || purpose == .production || snapshot != nil || model?.presentationRows[id] != nil {
             return try teCardContent(for: model?.presentationRows[id], previewing: teTapePreview != nil,
                                      now: now, language: preferences.language, revision: application?.snapshot.revision ?? 0,
@@ -2920,6 +2939,7 @@ struct DockHelpInteraction: Equatable {
     /// G3-136 (owner 11-18): why the widget is an empty ring, from the composition ("Still reading", "<tool> · Reading
     /// permission needed", "No subscriptions yet"). Nil leaves the empty ring without a reason card.
     public var emptyStationReason: (() -> String?)?
+    var emptyStationStep: (() -> String?)?
     /// #2587: while the lifecycle holds the widget, that is why the ring is empty, not any one reader.
     private var statedEmptyReason: String? {
         lifecycleSuspended ? statedSuspension.value(preferences.language) : emptyStationReason?()
@@ -2934,6 +2954,9 @@ struct DockHelpInteraction: Equatable {
         let noReading = reason == WidgetCardText.noReadingYet.value(language)
         var rows = [DockCardRow(id: "empty-reason", kind: .event, label: "", value: reason)]
         if noReading { rows.append(DockCardRow(id: "empty-hint", kind: .footnote, label: "", value: WidgetCardText.noReadingYetHint.value(language))) }
+        if !lifecycleSuspended, let step = emptyStationStep?(), !step.isEmpty {
+            rows.append(.init(id: "empty-step", kind: .footnote, label: "", value: step))
+        }
         let content = DockCardContent(subscriptionID: Self.emptyCardID, revision: application?.snapshot.revision ?? 0, name: "ModelPlan",
             rows: rows,
             enterLabel: (noReading ? WidgetCardText.openSubscriptions : EngineRowsText.contextSettings).value(language),
@@ -3014,7 +3037,8 @@ struct DockHelpInteraction: Equatable {
         return copy
     }
     private func isPluginCard(_ id: String) -> Bool { model?.inputs.first(where: { $0.id == id })?.pluginRing != nil }
-    private func cardUsesSettings(_ id: String) -> Bool {
+    var isLegacySnapshot: Bool { snapshot != nil && !usesTEWidget && purpose != .production }
+    func cardUsesSettings(_ id: String) -> Bool {
         purpose == .production || model?.presentationRows[id] != nil
     }
     private func currentCardSourceLinks(for id: String, at now: Date) -> [DockCardLink] {
@@ -3113,10 +3137,13 @@ struct DockHelpInteraction: Equatable {
             self.dismissCard()
         }
         card.onAction = { [weak self] id in
-            guard let self else { return }
+            guard let self, self.cardIsCurrent(id, revision: content.revision, token: token, feed: feed) else { return }
             // macrevb-1096-6: a plugin card's action opens the plugin's big screen in the cockpit.
-            guard self.isPluginCard(id) else { self.cardActionRequested?(id); return }
-            guard self.cardIsCurrent(id, revision: content.revision, token: token, feed: feed) else { return }
+            guard self.isPluginCard(id) else {
+                if self.isLegacySnapshot && self.cardActionRequested == nil { self.openSettings() }
+                else { self.cardActionRequested?(id) }
+                return
+            }
             self.closeContext()
             if let open = self.pluginScreenRequested { open(id) } else { self.openConsole() }
         }
@@ -3202,14 +3229,17 @@ struct DockHelpInteraction: Equatable {
     private func showCardFrame(_ frame: CGRect) {
         guard let cardPanel else { return }
         if card.superview !== cardChrome { card.removeFromSuperview(); cardChrome.addSubview(card) }
-        if cardChrome.bounds.size != frame.size { cardChrome.layer?.mask = nil }
-        cardChrome.frame = CGRect(origin: .zero, size: frame.size)
-        card.frame = CGRect(origin: .zero, size: frame.size)
-        if usesTEWidget && cardID != Self.emptyCardID {
-            card.setTEDeckOverlap(teDeckFrame?()?.intersects(frame) == true)
-        }
+        let previousSize = cardChrome.bounds.size
         if cardPanel.contentView !== cardChrome { cardPanel.contentView = cardChrome }
-        cardPanel.setFrame(frame, display: true)
+        // AppKit rounds the moving panel to screen pixels. Size the plate to the actual
+        // content after that rounding, including on a reversal or an interrupted slide.
+        cardPanel.setFrame(frame, display: false)
+        let bounds = cardChrome.bounds
+        if previousSize != bounds.size { cardChrome.layer?.mask = nil }
+        card.frame = bounds
+        if usesTEWidget && cardID != Self.emptyCardID {
+            card.setTEDeckOverlap(teDeckFrame?()?.intersects(cardPanel.frame) == true)
+        }
         // In the same step, so the shadow is never at another place or size than the card. A card not on screen yet gets
         // its shadow once it is.
         if cardPanel.isVisible { placeCardShadow() }

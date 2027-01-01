@@ -49,7 +49,10 @@ public struct CommunityDockSnapshot: Sendable {
             let owned = accounts.filter { $0.subscription?.subscriptionRef == id }
             let sources = Array(Set(owned.map(\.source).filter { !$0.isEmpty })).sorted()
             let names = Array(Set(owned.compactMap { account -> String? in
-                let pieces = [account.source, account.plan ?? ""].filter { !$0.isEmpty }
+                let provider = CommunityUnboundDockRows.canonical(account.source)
+                let title = SettingsConnectionTool(rawValue: provider)?.title ??
+                    CommunityReaderStatusPresentation.toolName(provider, english: language != .chinese)
+                let pieces = [title, account.plan ?? ""].filter { !$0.isEmpty }
                 return pieces.isEmpty ? nil : pieces.joined(separator: " · ")
             })).sorted()
             let name = names.isEmpty ? id : names.joined(separator: " / ")

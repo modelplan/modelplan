@@ -50,6 +50,9 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 	if m.row.State == rows.StatePending && !m.waiting {
 		c.ReadingState, c.Conclusion, c.HoverReserve = "loading", message(catalogue.Message{Key: "hover.reading"}), nil
 		c.HeaderAge = c.Conclusion
+		if m.row.NextStep != nil {
+			c.Guidance = m.row.NextStep.Text
+		}
 		c.MenuLine = joined(" · ", m.name, c.Reason)
 		c.UsedMenuLine = c.MenuLine
 		return
@@ -178,13 +181,15 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 		}
 	case m.api():
 		c.Conclusion = message(catalogue.Message{Key: "hover.payAsYouGo"})
-		if today := hoverSpend(m, b.in.SpentToday, true); today != (rows.Text{}) {
+		today := hoverSpend(m, b.in.SpentToday, true)
+		week := hoverSpend(m, b.in.SpentSevenDays, false)
+		c.Today, c.SevenDays = today, week
+		if today != (rows.Text{}) {
 			c.Conclusion = localized(
 				catalogue.Message{Key: "hover.today", Params: map[string]any{"value": today.ZH}},
 				catalogue.Message{Key: "hover.today", Params: map[string]any{"value": today.EN}},
 			)
 		}
-		week := hoverSpend(m, b.in.SpentSevenDays, false)
 		if week != (rows.Text{}) {
 			c.Basis = localized(
 				catalogue.Message{Key: "hover.weekSpend", Params: map[string]any{"value": week.ZH}},
@@ -192,7 +197,7 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 			)
 		}
 		// Spend alone is no reading of the account, so the header dates nothing (#4318).
-		spent := week != (rows.Text{}) || hoverSpend(m, b.in.SpentToday, true) != (rows.Text{})
+		spent := week != (rows.Text{}) || today != (rows.Text{})
 		if spent && m.account.ValueState == rows.ValueStateNone && m.account.Credits == nil {
 			c.HeaderAge = rows.Text{}
 		}
@@ -295,24 +300,28 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 
 // The approved hover headings and countdowns have their own column widths. A heading is the short form of the plain period
 // alone: a second allowance over it keeps its own name.
+func hoverWindowName(m member, w *rows.Window, name rows.Text) rows.Text {
+	if planWindow(*w) && !furtherWindow(m, *w) {
+		switch w.Role {
+		case rows.RoleWeekly:
+			name = message(catalogue.Message{Key: "hover.week"})
+		case rows.RoleSession:
+			name = text("5时额", "5h")
+		case rows.RoleMonthly:
+			name = message(catalogue.Message{Key: "hover.month"})
+		case rows.RoleDaily:
+			name = message(catalogue.Message{Key: "hover.daily"})
+		}
+	}
+	return name
+}
+
 func (b *builder) hoverWindow(m member, w *rows.Window, window *wire.SurfaceWindow) {
-	line := &wire.SurfaceHoverLine{Name: window.Name, Value: plus(window.Value, window.Unit)}
+	line := &wire.SurfaceHoverLine{Name: hoverWindowName(m, w, window.Name), Value: plus(window.Value, window.Unit)}
 	window.Hover = line
 	if m.old() {
 		age := b.readingClock().hoverAge(m, w)
 		line.Age = &age
-	}
-	if planWindow(*w) && !furtherWindow(m, *w) {
-		switch w.Role {
-		case rows.RoleWeekly:
-			line.Name = message(catalogue.Message{Key: "hover.week"})
-		case rows.RoleSession:
-			line.Name = text("5时额", "5h")
-		case rows.RoleMonthly:
-			line.Name = message(catalogue.Message{Key: "hover.month"})
-		case rows.RoleDaily:
-			line.Name = message(catalogue.Message{Key: "hover.daily"})
-		}
 	}
 	if mcpCount(*w) && w.MCPRemaining != nil {
 		line.Value = same(strconv.FormatInt(*w.MCPRemaining, 10))

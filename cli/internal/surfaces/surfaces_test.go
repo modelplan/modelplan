@@ -294,6 +294,20 @@ func scenes() []scene {
 	)
 	out = append(out, tableScenes()...)
 	for i := range out {
+		// The wire decoder requires both the provider and the publication identity.
+		for j := range out[i].ResetEvents {
+			event := &out[i].ResetEvents[j]
+			if event.Provider == "" {
+				event.Provider = map[string]string{"codex": "openai", "claude": "anthropic"}[event.RowID]
+			}
+			if event.Provider == "" {
+				panic("missing provider on reset " + event.ID)
+			}
+			if event.Source.PublicationID == "" {
+				event.Source.Kind = "publication"
+				event.Source.PublicationID = "surface-scenes"
+			}
+		}
 		out[i].Projection = project(out[i].input...)
 		if out[i].Name == "glance_date_reset_today" {
 			out[i].Projection.Rows = rows.WithDisplayEvents(out[i].Projection.Rows, out[i].ResetEvents, now.In(time.FixedZone("Shanghai", 8*3600)))

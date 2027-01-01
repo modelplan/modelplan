@@ -258,6 +258,7 @@ struct WidgetTableRow: Decodable {
         if later { snapshot["sequence"] = try XCTUnwrap(snapshot["sequence"] as? Int) + 1 }
         let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: snapshot))
         XCTAssertEqual(rows.projection.forecasts?.count, (projection["forecasts"] as? [Any])?.count, name)
+        XCTAssertEqual(rows.projection.resetEvents?.count, (projection["resetEvents"] as? [Any])?.count, name)
         return (rows,
                 try WireDecoder.decode(WireSurfaces.self, from: JSONSerialization.data(withJSONObject: try XCTUnwrap(scene["surfaces"]))))
     }
@@ -1694,7 +1695,7 @@ struct WidgetTableRow: Decodable {
 
     /// Deliver the priced history and any confirmed peak before the next rows, as for the peak card.
     static func deliverSpend(to app: EngineDockMenuApplication, at wall: Date, peakUntil: Date?) async throws {
-        let data = try spendData(at: wall, peakUntil: peakUntil)
+        let data = try spendData(at: wall, peakUntil: peakUntil, week: 21)
         let rows = try WidgetTableRow.live("spent_today", at: wall, later: true).0
         try await deliver(data, rows: rows, to: app)
         for _ in 0..<500 {
@@ -1707,7 +1708,7 @@ struct WidgetTableRow: Decodable {
     }
 
     /// The same cost days for both the engine scene and the supplied row.
-    private static func spendData(at wall: Date, peakUntil: Date? = nil) throws -> WireCockpitData {
+    private static func spendData(at wall: Date, peakUntil: Date? = nil, week: Double = 1200) throws -> WireCockpitData {
         let ref = Self.ref(0)
         var root = try XCTUnwrap(fixture("schema/app-cli/captures/WireCockpitData.json") as? [String: Any])
         var details = try XCTUnwrap(root["details"] as? [String: Any])
@@ -1734,7 +1735,7 @@ struct WidgetTableRow: Decodable {
         }
         cost["basis"] = "api-list-price"
         cost["currency"] = "USD"
-        cost["daily"] = [bucket(wall, 3.4), bucket(wall.addingTimeInterval(-2 * 86_400), 1_196.6)]
+        cost["daily"] = [bucket(wall, 3.4), bucket(wall.addingTimeInterval(-2 * 86_400), week - 3.4)]
         history["coverage"] = "local-history"
         history["cost"] = cost
         history["subscriptions"] = subscriptions
@@ -1966,8 +1967,7 @@ extension DesignCapture3051 {
     /// saved on this Mac; `body` gets the hovered card and the engine's step. A fixed day makes the card say 12/18.
     func withLostCard(_ lost: LostCard, appearance: SettingsTheme, language: SettingsLanguage,
                       _ body: @MainActor (DockCardView, RowsText) throws -> Void) async throws {
-        let wall = try XCTUnwrap(Calendar(identifier: .gregorian).date(from: DateComponents(
-            year: 2039, month: 12, day: 21, hour: 10, minute: 40)))
+        let wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2039-12-21T10:40:00Z"))
         let (delivered, finished) = try WidgetTableRow.live(lost.scene, at: wall)
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(delivered)) as? [String: Any])
         var projection = try XCTUnwrap(root["projection"] as? [String: Any])
@@ -1983,7 +1983,17 @@ extension DesignCapture3051 {
         XCTAssertEqual(rows.projection.invalidRowCount, 0, lost.name)
         let step = try XCTUnwrap(rows.projection.rows.first { $0.id == lost.tool }?.nextStep?.text, lost.name)
         let saved = DockSeenSubscriptionsStore()
-        saved.keepLastReads([ref: wall.addingTimeInterval(-3 * 86_400)])
+        let lastRead = wall.addingTimeInterval(-3 * 86_400)
+        saved.adopt(.init(storeEpoch: "wp15", generation: 1))
+        saved.record([(key: ref, durable: true)])
+        saved.keepLastReads([ref: lastRead], tools: [ref: lost.tool])
+        let tile = try XCTUnwrap((finished.widget.rows + finished.widget.restRows).first { $0.memberId == ref })
+        let undated = try teUndated(tile)
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(undated)) as? [String: Any])
+        let card = try teHoverCard("saved:" + lost.tool)
+        fields["card"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(card))
+        let dated = try WireDecoder.decode(WireSurfaceRow.self, from: JSONSerialization.data(withJSONObject: fields))
+        let withDate = try engineWidget([dated]), withoutDate = try engineWidget([undated])
 
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("design-3820-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: profile) }
@@ -1996,19 +2006,20 @@ extension DesignCapture3051 {
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
-            makeClient: { _, store -> any EngineClient in WP15Engine(store: store, rows: rows, finished: finished) },
-            activateSettings: {})
+            makeClient: { _, store -> any EngineClient in
+                WP15Engine(store: store, rows: rows, answer: { query in
+                    let read = query.lastReads?.first { $0.memberId == ref }
+                    return EngineResetTimestampContract.date(read?.at) == lastRead ? withDate : withoutDate
+                })
+            }, activateSettings: {})
         app.composition.contentProvider.seenSubscriptions = saved
         app.composition.dock.teStatedRowsForChecks = nil
-        let dated = try XCTUnwrap((finished.widget.rows + finished.widget.restRows).first { $0.memberId == ref }, lost.name)
-        let answer = try teUndated(dated)
-        app.composition.contentProvider.surfaceRows = { [answer] }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         var failure: Error?
         do {
             let dock = app.composition.dock
             for _ in 0..<500 {
-                if try dock.cardContent(for: ref) != nil { break }
+                if try dock.cardContent(for: ref)?.teLastOK != nil { break }
                 try await Task.sleep(for: .milliseconds(10))
             }
             try presentSyntheticHostCard(dock, id: ref)

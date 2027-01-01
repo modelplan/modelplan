@@ -177,9 +177,11 @@ enum HostVerifiedWindowError: Error, Equatable {
             // lost its proof. Matching the member alone would allow a previous account's text.
             // A missing timestamp can still have an engine explanation without a figure.
             if let card = row.surfaceCard,
-               (admitted && !unproved || !card.hasFigures),
-               card.matches(input, now: now, preview: false) {
+               (admitted && !unproved || !card.hasFigures ||
+                (row.admitsSpendOnly && subscriptionIsSpendOnly(subscriptions[input.id], card))),
+               card.matches(input, now: now, preview: false, missing: row.missingWindowDeadlines) {
                 rows[input.id]?.surfaceCard = card
+                rows[input.id]?.missingWindowDeadlines = row.missingWindowDeadlines
                 rows[input.id]?.actionLabel = row.actionLabel
                 let line = input.showUsedPercent ? card.usedMenuLine : card.menuLine
                 rows[input.id]?.admittedMenuLine = language == "en" ? line.en : line.zh
@@ -191,7 +193,7 @@ enum HostVerifiedWindowError: Error, Equatable {
                 // The preview may change a number, but cannot introduce a window that this
                 // same subscription's live answer did not prove.
                 if admitted, !unproved, let preview = row.previewCard,
-                   preview.matches(input, now: now, preview: true) {
+                   preview.matches(input, now: now, preview: true, missing: row.missingWindowDeadlines) {
                     rows[input.id]?.previewCard = preview
                 }
             }
@@ -261,6 +263,14 @@ enum HostVerifiedWindowError: Error, Equatable {
 
 }
 
+private func subscriptionIsSpendOnly(_ subscription: SettingsSubscription?, _ card: WireSurfaceCard) -> Bool {
+    guard let subscription, !subscription.isUnstable, subscription.source == .unavailable, subscription.payAsYouGo,
+          card.readingState == "ok", card.windows.isEmpty, card.mainWindowId == nil, card.reserve == nil,
+          card.hoverReserve == nil, card.balance.en.isEmpty, card.balance.zh.isEmpty,
+          card.legendQuota.en.isEmpty, card.legendQuota.zh.isEmpty, card.legendTime.en.isEmpty, card.legendTime.zh.isEmpty else { return false }
+    return !card.today.en.isEmpty || !card.sevenDays.en.isEmpty
+}
+
 extension WireSurfaceCard {
     /// A local presentation locator can identify an explanation, but cannot prove a quota, balance or spend.
     var hasFigures: Bool {
@@ -269,12 +279,17 @@ extension WireSurfaceCard {
     }
 
     /// A preview can advance an admitted window, never supply a new one. The live answer must also match its value.
-    func matches(_ input: DockInstrumentInput, now: Date, preview: Bool) -> Bool {
+    func matches(_ input: DockInstrumentInput, now: Date, preview: Bool, missing: [String: Date] = [:]) -> Bool {
         let ids = Set(windows.compactMap(\.windowId))
         guard ids.count == windows.count, mainWindowId.map(ids.contains) ?? true else { return false }
         return windows.allSatisfy { window in
-            guard let hover = window.hover, let fraction = window.remainingFraction, (0...1).contains(fraction),
-                  let fact = input.windows.first(where: { $0.id == window.windowId }),
+            guard let hover = window.hover, let fact = input.windows.first(where: { $0.id == window.windowId }) else { return false }
+            if window.remainingFraction == nil {
+                return missing[fact.id].map { now < $0 } == true && fact.id != mainWindowId && fact.remainingPercent == nil &&
+                    window.bar == nil && hover.value.en == "--" && hover.value.zh == "--" &&
+                    hover.detail.en.isEmpty && hover.detail.zh.isEmpty
+            }
+            guard let fraction = window.remainingFraction, (0...1).contains(fraction),
                   let value = DockInstrumentProjection.admittedRemaining(fact, in: input, now: now) else { return false }
             if preview { return true }
             if window.detailOnly == true, let count = fact.mcpRemaining {

@@ -862,7 +862,7 @@ import CryptoKit
             let line = field(emptyReason.id, emptyReason.value, x: left, baseline: headline, width: right - left,
                              large: true, colour: style.ink, wraps: true)
             basisBaseline += line.lastLineOffset
-            if let hint = value.rows.first(where: { $0.id == "empty-hint" }) {
+            for hint in value.rows where hint.id == "empty-hint" || hint.id == "empty-step" {
                 greyLine(hint.id, hint.value, wraps: true)
             }
         } else if let sentence = value.rows.first(where: { $0.id == "te.conclusion" })?.value {
@@ -1003,6 +1003,26 @@ import CryptoKit
             }
         }
         if !otherRows.isEmpty { y += 11 }
+        // The engine's remedy is a separate target from a press on the card body.
+        // Like a source link, it retires with this exact presentation.
+        if !value.actionLabel.isEmpty {
+            let action = DockCardButton(value.actionLabel) { [weak self] in
+                guard let self, self.current(value, token: token) else { return }
+                self.onAction?(value.subscriptionID)
+            }
+            action.setAccessibilityIdentifier("dock.card.action")
+            action.focusChanged = { [weak self] in self?.onFocusChange?() }
+            action.isBordered = false
+            action.bezelStyle = .inline
+            action.attributedTitle = NSAttributedString(string: value.actionLabel, attributes: [
+                .font: font(11, .medium), .foregroundColor: style.ink
+            ])
+            let size = action.fittingSize
+            action.frame = CGRect(x: left, y: y + 2, width: min(ceil(size.width), right - left), height: ceil(size.height))
+            buttons["action"] = action
+            addSubview(action)
+            y = action.frame.maxY + 6
+        }
         var linkX = left, linkHeight: CGFloat = 0
         for (index, link) in value.links.enumerated() {
             let button = DockCardButton(link.label) { [weak self] in

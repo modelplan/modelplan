@@ -71,8 +71,7 @@
       "account": {"source": "native:deepseek", "subscription": {"subscriptionRef": "000000000000000a", "status": "verified"}, "observedAt": "2026-12-23T10:39:00Z", "windows": [],
         "credits": {"balance": 1234.5, "unit": "money", "currency": "CNY", "observedAt": "2026-12-23T10:39:00Z"}},
       "expect": {"state": "current", "money": "¥1234.50", "moneyShort": "¥1k"},
-      "differs": [{"surface": "deck-list", "issue": "#4370", "money": {"en": "CN¥1,234.50", "zh": "¥1,234.50"}},
-        {"surface": "hover-card", "issue": "#4370", "money": {"en": "CN¥1,234.50", "zh": "¥1,234.50"}}]
+      "differs": [{"surface": "deck-list", "issue": "#4370", "money": {"en": "CN¥1,234.50", "zh": "¥1,234.50"}}]
     }
   ]
 }

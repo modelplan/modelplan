@@ -45,7 +45,7 @@ import ModelPlanWire
         let answers = try zip(members, snapshot.projection.rows).compactMap { member, row -> WireSurfaceRow? in
             let key: String
             switch member {
-            case .tight: key = overage ? "overage" : "tight"
+            case .tight: key = overage ? "overageCapture" : "tight"
             case .keptRecent, .keptOld, .loading: key = member.rawValue
             case .keptReset: key = "expired"
             case .keptNoReset: key = "noReset"

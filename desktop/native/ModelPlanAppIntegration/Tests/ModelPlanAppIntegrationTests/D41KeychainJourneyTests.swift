@@ -89,21 +89,47 @@ private actor D41Engine: EngineClient {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("d41-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
-        let consent = try facts(keychain: keychain), snapshot = try rows(state: rowState, code: code)
+        let consent = try facts(keychain: keychain)
+        let snapshot: WireRowsSnapshot
+        let wall: Date
+        if rowState == "stale" {
+            _ = try await store.update { preferences in
+                preferences.showDock = true
+                for _ in 0..<16 { preferences.onboarding.next() }
+            }
+            // A timeout retains the previous week. A first timeout without a reading
+            // has no ring, and a fresh account cannot carry a failed row.
+            let cause = try XCTUnwrap(CauseWords.of("claude").first { $0.code == code })
+            let entry = CauseWords.Entry(tools: ["claude"], code: cause.code, class: cause.class,
+                                         text: cause.text, nextStep: cause.nextStep, paused: cause.paused)
+            snapshot = try CauseWordsTests.rows(entry, names: ["Claude Code"]).snapshot
+            wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-16T01:00:00Z"))
+        } else {
+            snapshot = try rows(state: rowState, code: code)
+            wall = Date()
+        }
         final class Holder: @unchecked Sendable { var engine: D41Engine? }
         let holder = Holder()
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]),
             settingsStore: store, createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment,
-            makeClient: { _, target in let value = D41Engine(store: target, facts: consent, rows: snapshot); holder.engine = value; return value }, activateSettings: {})
+            deadlineNow: { wall }, makeClient: { _, target in let value = D41Engine(store: target, facts: consent, rows: snapshot); holder.engine = value; return value }, activateSettings: {})
         tearDownOnMain { await app.prepareForTermination() }
-        await app.prepare(); await app.composition.start()
-        if rowState == "failed", let row = snapshot.projection.rows.first, let id = row.accounts.first?.subscriptionRef {
-            let cause = try XCTUnwrap(CauseWords.of(row.id).first { $0.code == code })
-            let answer = try teCardRow(teHoverCard("bare:cause:" + code + ":" + cause.text.en), id: id, tool: row.id)
+        if rowState == "stale" {
+            let row = try XCTUnwrap(snapshot.projection.rows.first)
+            let account = try XCTUnwrap(row.accounts.first)
+            let last = try XCTUnwrap(account.lastFailure)
+            let key = try causeCardKey(code, XCTUnwrap(last.text).en, XCTUnwrap(last.nextStep).en)
+            let answer = try teCardRow(teHoverCard(key), id: XCTUnwrap(account.subscriptionRef), tool: row.id)
             app.composition.contentProvider.surfaceRows = { [answer] }
         }
+        await app.prepare(); await app.composition.start()
         let controller = app.scopeConsentEntry.controller
-        for _ in 0..<500 where controller.facts == nil || controller.rowsSummary == nil || (rowState == "fresh" && app.composition.accountMembers.members.isEmpty) { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<500 {
+            let members = app.composition.accountMembers.members
+            if controller.facts != nil && controller.rowsSummary != nil &&
+                (rowState != "fresh" && rowState != "stale" || !members.isEmpty) { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
         XCTAssertNotNil(controller.facts)
         return (app, try XCTUnwrap(holder.engine))
     }
@@ -165,12 +191,21 @@ private actor D41Engine: EngineClient {
     /// says the cause and its one step, and its one button is "Read again": one foreground refresh. Only the Keychain card
     /// asks for the Keychain. The Settings row keeps the same reason from the shared table.
     func testACardCauseOffersReadAgain() async throws {
-        let (app, engine) = try await launch(keychain: "allow", rowState: "failed", code: "timeout")
-        XCTAssertEqual(try card(app).actionLabel, "Read again")
+        let (app, engine) = try await launch(keychain: "allow", rowState: "stale", code: "timeout")
+        let cause = try XCTUnwrap(CauseWords.of("claude").first { $0.code == "timeout" })
+        let content = try card(app)
+        XCTAssertEqual(content.actionLabel, "Read again")
+        XCTAssertTrue(content.rows.contains { $0.value.contains(cause.text.en) })
+        XCTAssertTrue(content.rows.contains { $0.value == cause.nextStep.en })
+        XCTAssertEqual(content.rows.first { $0.kind == .quota }?.remainingFraction, 0.34)
         XCTAssertFalse(app.scopeConsentEntry.controller.needsKeychainAccess, "this card is not the Keychain card")
         let member = try XCTUnwrap(app.composition.accountMembers.members.first?.id)
-        let requested = try XCTUnwrap(app.composition.dock.cardActionRequested, "the card action is wired")
-        requested(member)
+        let dock = app.composition.dock
+        app.allowDockPresentation()
+        try presentSyntheticHostCard(dock, id: member)
+        let button = try XCTUnwrap(view("dock.card.action", in: dock.card) as? NSButton)
+        XCTAssertEqual(button.title, "Read again")
+        XCTAssertTrue(button.accessibilityPerformPress())
         var refreshes = 0
         for _ in 0..<300 {
             refreshes = await engine.refreshCount()
@@ -191,6 +226,11 @@ private actor D41Engine: EngineClient {
         XCTAssertTrue(answered.rows.contains { $0.value == answer.text.english }, "the card shows the answer of its own button")
         XCTAssertEqual(answered.rows.first { $0.id == "te.retryAnswer" }?.value, answer.text.english)
         XCTAssertEqual(answered.actionLabel, "Read again", "and the button stays")
+        let retained = try XCTUnwrap(view("dock.card.action", in: dock.card) as? NSButton)
+        dock.setPresentationAllowed(false)
+        _ = retained.accessibilityPerformPress()
+        let readsAfterHide = await engine.refreshCount()
+        XCTAssertEqual(readsAfterHide, 1)
     }
 
     /// #3313: the menu's Refresh owes every tool that failed an answer; the menu's one problem line gives it.
