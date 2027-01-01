@@ -289,7 +289,7 @@ extension G1SettingsJourneys {
         let key = "document.querySelector('[data-role=te-alert]')"
         let list = "document.querySelector('[data-role=te-reminder-list]')"
         let root = "document.querySelector('[data-role=te-deck]')"
-        let label = variant.words("App update available", "有可用的应用更新")
+        let label = WireCatalogue.alertsUpdateAvailable(locale: variant.locale)
         let allRead = variant.words("All read", "全部已读")
         func frame(_ state: String) async throws -> [String: Any] {
             var image = try await captureSettled(capture, window, scenario: "te-deck-\(state)-\(variant.suffix)",
@@ -304,7 +304,7 @@ extension G1SettingsJourneys {
         images.append(try await frame("closed-unread"))
         images.append(try captureMenuBar(capture, app, scenario: "menubar-unread-\(variant.suffix)", variant))
         try await toggle()
-        try await waitForAlertDOM(web, "\(list)?.querySelectorAll('li[data-unread=true]').length === 1 && \(list)?.textContent.includes('\(label)')")
+        try await waitForAlertDOM(web, "\(list)?.querySelectorAll('li[data-unread=true]').length === 1 && \(list)?.querySelector('li[data-update-offer][data-unread=true]')?.textContent.includes('\(label)')")
         images.append(try await frame("alerts-unread"))
 
         try await toggle()
@@ -314,7 +314,7 @@ extension G1SettingsJourneys {
         images.append(try captureMenuBar(capture, app, scenario: "menubar-read-\(variant.suffix)", variant))
         XCTAssertEqual(app.settingsHost.application.editor.context.availableUpdateVersion, "9.8.7")
         try await toggle()
-        try await waitForAlertDOM(web, "\(list)?.querySelector('li[data-unread=false]')?.textContent.includes('\(label)') && \(list)?.querySelector('h2 .te-unread-count')?.textContent === '\(allRead)'")
+        try await waitForAlertDOM(web, "\(list)?.querySelector('li[data-update-offer][data-unread=false]')?.textContent.includes('\(label)') && \(list)?.querySelector('h2 .te-unread-count')?.textContent === '\(allRead)'")
         images.append(try await frame("alerts-read"))
         try await toggle()
         try await waitForAlertDOM(web, "!\(list)")
