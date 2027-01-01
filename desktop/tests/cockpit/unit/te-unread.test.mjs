@@ -4,11 +4,17 @@ import test from 'node:test';
 import { createCautionMemory } from '../../../cockpit/.tmp/compiled/src/caution-ack.js';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
 import { appearance, sampleWithDetails } from '../fixture.mjs';
+import { failed, quotaTimeline } from '../quota-display-fixture.mjs';
+import { teEdgeFixture, edgeClock } from '../te-edge-fixture.mjs';
 
 linkCompiledStudy();
 globalThis.document ??= { documentElement: {} };
 const { act } = await import('../../../cockpit/.tmp/compiled/src/skins/te/input.js');
 const { paintReminderKey, remindersHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/overlays/reminders.js');
+const { quotaRows } = await import('../../../cockpit/.tmp/compiled/src/display/quota.js');
+const { quotaRowsHTML } = await import('../quota-page-fixture.mjs');
+const { teCopy, teCountdown } = await import('../../../cockpit/.tmp/compiled/src/strings/te/common.js');
+const { cautionItems } = await import('../../../cockpit/.tmp/compiled/src/caution.js');
 
 test('#4632 a failed refresh and a pending retry keep the weekly reminder until the engine acknowledges it', () => {
   const data = sampleWithDetails();
@@ -34,18 +40,39 @@ test('#4632 a failed refresh and a pending retry keep the weekly reminder until 
     appearance, legends: new Map(), text: () => 'Alerts', get: () => key, rows: [], pages: { models: {} },
     screenPage: 0, model: { data }, redBelow: 25, actions: { acknowledgeUnread: ids => batches.push(ids) },
     refresh: () => paintReminderKey(c, now) };
+  Object.assign(c, { range: '7d', models: [], tapeOffset: 0, showUsed: false, page: 0,
+    local: value => value.en, shortTime: at => new Date(at).toISOString().slice(11, 16),
+    text: key => teCopy.en[key], since: minutes => teCountdown('en', minutes) });
   const check = () => {
+    account.quotaDisplay = quotaTimeline(row, account, [], now);
+    c.rows = quotaRows(data, now);
     const result = c.refresh();
     assert.equal(key.dataset.unread, '1');
+    assert.match(key.innerHTML, /class="te-reminder-lamp"/);
+    assert.equal(key.title, '1 unread');
     const item = result.reminders.find(item => item.unreadID === id);
     assert.equal(item.quota.remaining, 15);
     assert.equal(item.at, Date.parse(observedAt));
     const rows = remindersHTML(c, result, now, []).split('</li>');
-    assert.ok(rows.some(html => html.includes('data-unread="true"') && html.includes('15%')));
+    const quota = rows.find(html => html.includes('data-unread="true"'));
+    assert.match(quota, /15%/);
+    const time = new Date(observedAt);
+    const clock = time.toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    assert.ok(quota.includes(`<time datetime="${time.toISOString()}">${clock}</time>`));
+    const column = quotaRowsHTML(c, undefined, c.rows.filter(r => r.id === account.subscriptionRef), now, true);
+    assert.match(column, /class="te-home-quota-cell" role="cell"><span class="te-value(?: te-secondary)?"/);
+    assert.doesNotMatch(column, /(?:red|amber|wash|tint)\b|background(?:-color)?:|data-(?:caution|level|severity)=/);
     if (!weekly.current) {
       const stale = result.reminders.find(item => item.kind === 'stale' && item.member === account.subscriptionRef);
       assert.equal(stale.level, 'grey');
       assert.equal(stale.failure?.lastSuccessfulAt ?? stale.at, Date.parse(observedAt));
+      if (account.lastFailure) {
+        assert.match(rows[rows.indexOf(quota) + 1], /data-level="grey".*<small>Last successful read 12:00<\/small>/s);
+        assert.match(column, /class="te-reading stale te-quota-home-row"/);
+        assert.match(column, /class="te-value te-secondary"/);
+        assert.match(column, /data-remaining="15"/);
+        assert.doesNotMatch(column, /data-reading-value=/);
+      }
     }
   };
   check();
@@ -54,7 +81,7 @@ test('#4632 a failed refresh and a pending retry keep the weekly reminder until 
   weekly.current = false;
   for (const minutes of [5, 15]) {
     now = Date.parse(observedAt) + minutes * 60000;
-    account.lastFailure = { code: 'timeout', at: new Date(now).toISOString() };
+    account.lastFailure = failed(row.id, 'timeout', new Date(now).toISOString());
     check();
     now += 60000;
     account.lastFailure = null;
@@ -63,13 +90,36 @@ test('#4632 a failed refresh and a pending retry keep the weekly reminder until 
   act(c, 'alerts');
   act(c, 'alerts');
   assert.deepEqual(batches, [[id]]);
+  const beforeRead = quotaRowsHTML(c, undefined, c.rows, now, true);
   data.projection.unread.records = [];
   const result = c.refresh();
   assert.equal(key.dataset.unread, '0');
+  assert.equal(quotaRowsHTML(c, undefined, c.rows, now, true), beforeRead,
+    'acknowledging the reminder changes the lamp without changing the quota columns');
   assert.ok(!result.reminders.some(item => item.quota && item.member === account.subscriptionRef));
   data.projection.unread.records = [record];
   now = Date.parse(expiresAt);
   assert.equal(c.refresh().unreadCount, 0, 'a retained reminder expires at the engine deadline');
+});
+
+test('#4632 the capture fixtures carry the retained reminder and the running session on a red quota', () => {
+  const now = Date.parse(edgeClock);
+  for (const name of ['alerts-retained-unread', 'deck-retained-unread', 'alerts-retained-forecast-advice']) {
+    const data = teEdgeFixture(name);
+    const [kept] = quotaRows(data, now);
+    const forecast = name === 'alerts-retained-forecast-advice';
+    assert.equal(kept.stale, true);
+    assert.equal(kept.windows[0].remaining, forecast ? 65 : 15);
+    const items = cautionItems(data, now, 25, undefined, true);
+    const reminder = items.find(item => item.unreadID === data.projection.unread.records[0].id);
+    assert.equal(reminder.level, forecast ? 'amber' : 'red');
+    assert.equal(reminder.member, kept.id);
+    if (forecast) {
+      const [session] = data.details.sessions;
+      assert.ok(items.some(item => item.member === session.subscriptionRef && item.level === 'red'));
+      assert.ok(items.some(item => item.member === session.subscriptionRef && item.topic === 'advice'));
+    }
+  }
 });
 
 test('TE uses the opening engine IDs and waits for the engine to change the lamp', () => {
