@@ -532,7 +532,7 @@ public enum EngineDeadlineFacts {
                     pill: resetPill(confirmed: event.status == "confirmed", pending: pending, isNews: isNews))
                 notice.teResetArrived = arrivedAt != nil
                 if arrivedAt == nil, event.status == "confirmed" {
-                    notice.teNotice = resetNotice(event.confirmedAt ?? event.publishedAt, now: context.now, confirmed: true)
+                    notice.teNotice = wording.confirmedNotice(event, now: context.now)
                 } else if arrivedAt == nil, let date = event.scheduledFrom, date == event.scheduledThrough, !pending {
                     // Keep a deadline's qualifier with the clock in the compact card.
                     let deadline = event.schedulePrecision == "deadline" ? notice.value : nil
