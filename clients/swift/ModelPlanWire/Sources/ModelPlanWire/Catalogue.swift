@@ -7,9 +7,13 @@ public enum WireCatalogue {
     /// The text of each message by locale, cut at its parameters ("{name}").
     private static let patterns: [String: [String: [String]]] = [
         "en": [
+            "common.unknown": ["unknown"],
             "glance.announcedReset": [" announced reset "],
             "glance.conditionalResetSeparator": [", announced reset by "],
             "glance.extraReset": [" extra reset "],
+            "glance.failedReadingDate": ["Can't read · last ", "{date}"],
+            "glance.oneLasts": ["{some}", " of the other ", "{all}", " lasts to its reset"],
+            "glance.waitingForConsent": ["waiting for consent · open Full panel to see what is read"],
             "reset.confirmed": ["extra reset (confirmed)"],
             "reset.confirmedAt": ["extra reset ", "{time}", " (confirmed)"],
             "reset.spareAdded": ["+1 spare reset"],
@@ -19,9 +23,13 @@ public enum WireCatalogue {
             "summary.readersOff": ["Reading is off"],
         ],
         "zh-cn": [
+            "common.unknown": ["未知"],
             "glance.announcedReset": [" 官方公告 "],
             "glance.conditionalResetSeparator": ["，官方预告 "],
             "glance.extraReset": [" 额外重置"],
+            "glance.failedReadingDate": ["读不到 · 上次 ", "{date}"],
+            "glance.oneLasts": ["其余 ", "{all}", " 个里，", "{some}", " 个够用到下次重置"],
+            "glance.waitingForConsent": ["等你同意 · 在完整面板里看要读什么"],
             "reset.confirmed": ["额外重置（已确认）"],
             "reset.confirmedAt": ["{time}", " 额外重置（已确认）"],
             "reset.spareAdded": ["可用重置次数 +1"],
@@ -47,6 +55,10 @@ public enum WireCatalogue {
         return text.contains { !$0.isWhitespace } ? text : nil
     }
 
+    public static func commonUnknown(locale: String) -> String {
+        sentence("common.unknown", locale: locale)!
+    }
+
     public static func glanceAnnouncedReset(locale: String) -> String {
         sentence("glance.announcedReset", locale: locale)!
     }
@@ -57,6 +69,10 @@ public enum WireCatalogue {
 
     public static func glanceExtraReset(locale: String) -> String {
         sentence("glance.extraReset", locale: locale)!
+    }
+
+    public static func glanceWaitingForConsent(locale: String) -> String {
+        sentence("glance.waitingForConsent", locale: locale)!
     }
 
     public static func resetConfirmed(locale: String) -> String {

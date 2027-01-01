@@ -180,8 +180,8 @@ func routePermitted(id string, state consent.State, mode string) bool {
 
 // entryFromReading preserves the observed facts. The host owns evaluation,
 // retention, account binding and publication.
-func entryFromReading(provider string, reading contract.Reading) codexbarEntry {
-	entry := codexbarEntry{Provider: provider, Status: "ok", ObservedAt: reading.ObservedAt, SubscriptionRef: reading.Binding}
+func entryFromReading(provider string, reading contract.Reading) nativeCacheEntry {
+	entry := nativeCacheEntry{Provider: provider, Status: "ok", ObservedAt: reading.ObservedAt, SubscriptionRef: reading.Binding}
 	if reading.Code != "" {
 		entry.Status, entry.ErrorCode = "error", reading.Code
 		return entry

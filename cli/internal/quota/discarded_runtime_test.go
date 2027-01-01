@@ -82,7 +82,7 @@ func TestRuntimeReadDeadlineKeepsTimeoutReason(t *testing.T) {
 			ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 			defer cancel()
 
-			var got codexbarEntry
+			var got nativeCacheEntry
 			switch provider {
 			case "copilot":
 				ctx = WithCopilotAccess(ctx, CopilotAccess{Allowed: true})
