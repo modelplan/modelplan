@@ -1,4 +1,7 @@
 {
+  "glance.announcedReset": " 官方公告 ",
+  "glance.conditionalResetSeparator": "，官方预告 ",
+  "glance.extraReset": " 额外重置",
   "hover.allowReading": "允许读取",
   "hover.api": "API",
   "hover.back": "{value}后恢复",
@@ -76,6 +79,7 @@
   "hover.weekSpend": "7天 {value}",
   "hover.weekly": "周额度",
   "rows.accountQuotaConclusionPreview": "账户额度结论预览",
+  "subscriptions.savedSignInPermission": "本机的登录信息，用来查额度；权限见设置 › 订阅中的「读取路径与已保存权限」。",
   "summary.readersOff": "读取已关闭",
   "time.back": "{value}后恢复",
   "time.dayPeriod": "{value}天",

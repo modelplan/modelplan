@@ -1169,6 +1169,8 @@ export function macosReleaseProblems(text, path = "") {
     return problems;
   }
   if (onKeys(text).join(",") !== "workflow_dispatch") problems.push("macos-release.yml may start only from workflow_dispatch");
+  if (topLevelBlock(text, "concurrency")?.trimEnd() !== "concurrency:\n  group: ${{ inputs.daily_proof != '' && 'macos-release-daily' || 'macos-release' }}\n  queue: max\n  cancel-in-progress: false")
+    problems.push("macos-release.yml must retain pending manual releases with queue: max");
   if (/self-hosted/.test(text)) problems.push("macos-release.yml runs on GitHub-hosted runners only");
   const parsed = parseWorkflowYaml(text);
   if (parsed.error) { problems.push(`macos-release.yml must parse as YAML: ${parsed.error}`); return problems; }
@@ -1226,10 +1228,13 @@ newest=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/train.yml/runs?branc
   | max_by(.id) // empty | "\(.id)/\(.run_attempt) \(.status)"')
 [ "$newest" = "$ACCEPTED_TRAIN completed" ] || { echo "::error::the train proof of $SOURCE_COMMIT changed after it was accepted: run/attempt $ACCEPTED_TRAIN was accepted, the newest is now ${"${newest:-none}"}; nothing was signed; dispatch the release again with the newest proven commit"; exit 1; }
 `;
-const SIGN_RECHECK_RUN = RELEASE_RECHECK_RUN + String.raw`if [ "$OWNER_TEST" = true ]; then
+const SIGN_RECHECK_RUN = RELEASE_RECHECK_RUN + String.raw`if [ "$OWNER_TEST" = true ] || [ -n "$DAILY_PROOF" ]; then
   [[ "$ACCEPTED_WALKTHROUGH" =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] || { echo "::error::missing or invalid accepted walkthrough proof"; exit 1; }
   current=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${"${ACCEPTED_WALKTHROUGH%/*}"}" --jq '"\(.id)/\(.run_attempt) \(.status) \(.conclusion)"')
   [ "$current" = "$ACCEPTED_WALKTHROUGH completed success" ] || { echo "::error::walkthrough proof changed after approval was requested; nothing was signed"; exit 1; }
+  if [ -n "$DAILY_PROOF" ]; then
+    [[ "$DAILY_PROOF" = "${"${ACCEPTED_TRAIN/\\//-}"}.${"${ACCEPTED_WALKTHROUGH/\\//-}"}" ]] || exit 1
+  fi
 fi
 `;
 const checkoutSteps = (job) => stepList(job).filter((s) => typeof s.uses === "string" && /^actions\/checkout@/i.test(s.uses));
@@ -1257,7 +1262,7 @@ function releaseCommitProblems(jobs) {
       const recheck = id === "sign" ? SIGN_RECHECK_RUN : RELEASE_RECHECK_RUN;
       if (again?.env?.ACCEPTED_TRAIN !== RELEASE_TRAIN || again.env.SOURCE_COMMIT !== RELEASE_COMMIT || again.if != null || again["continue-on-error"] != null || again.run !== recheck)
         say(id, "must check the train proof again right before its first secret");
-      if (id === "sign" && (again?.env?.OWNER_TEST !== "${{ inputs.owner_test }}" || again?.env?.ACCEPTED_WALKTHROUGH !== "${{ needs.candidate.outputs.walkthrough }}"))
+      if (id === "sign" && (again?.env?.DAILY_PROOF !== "${{ inputs.daily_proof }}" || again?.env?.OWNER_TEST !== "${{ inputs.owner_test }}" || again?.env?.ACCEPTED_WALKTHROUGH !== "${{ needs.candidate.outputs.walkthrough }}"))
         say(id, "must recheck the accepted walkthrough for owner tests before its first secret");
       if (steps.some((s) => secret(s) && /\b(?:always|failure|cancelled)\s*\(/i.test(String(s.if ?? "")))) say(id, "may read no secret after a failed step");
     }
@@ -1330,6 +1335,7 @@ function ownerTestHandoffProblems(doc, jobs) {
     const env = environmentName(job?.environment);
     if (env === null || env.normalize("NFKC").toLowerCase() !== "macos-update") continue;
     if (!ownerTestOff(job?.if)) problems.push(`macos-release.yml: the feed job ${id} must not run for owner_test (D665)`);
+    if (!job?.if?.includes("&& inputs.daily_proof == '' }}")) problems.push("macos-release.yml: daily candidates must stop at the private draft");
     if (stepList(job).some((s) => /download-artifact/i.test(String(s.uses ?? "")))) problems.push(`macos-release.yml: the feed job ${id} may download no artifact; the signed file comes from the private draft (D665, #4337)`);
   }
   return problems;
@@ -1574,6 +1580,43 @@ export function runnerInventoryProblems(text, path) {
   return problems;
 }
 
+// Pin the dispatch, monitor and notification jobs, including their inputs and dependencies.
+const DAILY_WRITERS = {
+  ".github/workflows/daily-candidate.yml": { plan: "41241de2829101b2", request: "4f52278a132646c0", dispatch: "389993e76ca12ce4", verify: "5f414c8e431a8c7d", delivery: "e8c7f910a632bbb5", record: "b2cee4e5e70c0c55" },
+  ".github/workflows/candidate-alarm.yml": { monitor: "6fa2d3d776bb5d59" },
+  ".github/workflows/candidate-watchdog.yml": { watchdog: "58555e53206d7cba" },
+};
+// U10 contracts runs without PyYAML. Accept only the reviewed workflow text there,
+// including the schedule gate, permissions and job bodies. Parse errors still fail.
+const DAILY_WORKFLOW_HASHES = {
+  ".github/workflows/daily-candidate.yml": "31e7e4e52332adfd",
+  ".github/workflows/candidate-alarm.yml": "53bcead534bb1ee1",
+  ".github/workflows/candidate-watchdog.yml": "f6a4132ac5753ac7",
+};
+function dailyProblems(text, path) {
+  const { doc, unavailable } = parseWorkflowYaml(text);
+  if (unavailable) return stepRunHash(text) === DAILY_WORKFLOW_HASHES[path] ? [] :
+    [path + ": changed the reviewed workflow without PyYAML"];
+  const writers = DAILY_WRITERS[path];
+  const gate = "${{ github.repository == 'modelplan/modelplan' && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.ref_protected && vars.DAILY_CANDIDATE == 'enabled' && github.run_attempt == 1 }}";
+  if (!doc || Object.keys(doc.on ?? {}).join() !== "schedule" || !doc.permissions || Object.keys(doc.permissions).length ||
+    secretUses(doc).length || (writers.delivery && doc.jobs?.plan?.if !== gate))
+    return ["daily candidate workflows require a gated schedule, empty default permissions and no secrets"];
+  const problems = [];
+  if (writers.delivery && stepRunHash(text) !== DAILY_WORKFLOW_HASHES[path])
+    problems.push(path + ": changed the reviewed daily workflow");
+  if (!writers.delivery && doc["run-name"] !== doc.name + " ${{ vars.DAILY_CANDIDATE == 'enabled' && 'enabled' || 'disabled' }}")
+    problems.push(path + ": record whether the alarm was enabled");
+  for (const [id, job] of Object.entries(doc.jobs ?? {})) {
+    if (job.environment || job.uses || job["runs-on"] !== "ubuntu-latest" ||
+      (!Object.hasOwn(writers, id) && Object.values(job.permissions ?? {}).some(v => v !== "read")))
+      problems.push(path + ": unexpected privilege in " + id);
+  }
+  for (const [id, hash] of Object.entries(writers))
+    if (stepRunHash(JSON.stringify(doc.jobs?.[id])) !== hash) problems.push(path + ": changed the pinned writer " + id);
+  return problems;
+}
+
 export function workflowProblems(text, path = "") {
   const problems = new Set();
   const check = (raw) => {
@@ -1584,6 +1627,7 @@ export function workflowProblems(text, path = "") {
     if (path === RUNNER_SMOKE_PATH && raw.trim() === RUNNER_SMOKE_ROUTE) return;
     lineProblems(raw, problems, path);
   };
+  if (Object.hasOwn(DAILY_WRITERS, path)) for (const p of dailyProblems(text, path)) problems.add(p);
   if (path === PR_REVIEW_PATH) for (const p of prReviewProblems(text)) problems.add(p);
   if (path === MERGE_GATES_PATH) for (const p of mergeGatesProblems(text)) problems.add(p);
   if (path === PR_REVIEW_SOL_PATH) for (const p of prReviewSolProblems(text)) problems.add(p);
