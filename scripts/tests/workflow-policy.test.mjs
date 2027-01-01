@@ -159,6 +159,42 @@ test("rejects escaped spellings that a YAML parser decodes to the forbidden name
   ]) assert.ok(workflowProblems(t).length > 0, t);
 });
 
+test("#4593: every workflow path rejects the reserved inventory environment", () => {
+  for (const field of [
+    "environment: runner-inventory",
+    "environment: { name: 'Runner-Inventory' }",
+    'environment:\n      name: "runner\\u002dinventory"',
+    '"environ\\u006dent": "runner-\\\n      inventory"',
+  ]) {
+    const source = "jobs:\n  read:\n    runs-on: ubuntu-latest\n    " + field + "\n";
+    for (const path of [".github/workflows/other.yaml", ".github/workflows/runner-inventory.yml"])
+      assert.ok(workflowProblems(source, path).includes("runner-inventory environment is reserved"), field);
+  }
+});
+
+test("#4593: every workflow path rejects the inventory credential", () => {
+  for (const binding of [
+    "TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN }}",
+    "TOKEN: ${{ secrets['runner_inventory_token'] }}",
+    'TOKEN: "${{ secrets.RUNNER\\x5fINVENTORY_TOKEN }}"',
+    '"RUNNER_INVENTORY_\\\n      TOKEN": ${{ secrets.OTHER }}',
+  ]) {
+    const source = "jobs:\n  read:\n    runs-on: ubuntu-latest\n    env:\n      " + binding + "\n";
+    for (const path of [".github/workflows/train.yml", ".github/workflows/runner-inventory.yml"])
+      assert.ok(workflowProblems(source, path).includes("RUNNER_INVENTORY_TOKEN is reserved"), binding);
+  }
+});
+
+test("#4593: computed environment names and indirect secret reads cannot select inventory", () => {
+  const job = "jobs:\n  read:\n    runs-on: ubuntu-latest\n    ";
+  for (const expression of ["secrets[inputs.key]", "toJSON(secrets)"]) {
+    assert.ok(workflowProblems(job + "env: { TOKEN: '${{ " + expression + " }}' }")
+      .includes("indirect inventory credential access is refused"));
+  }
+  if (HAVE_YAML) assert.ok(workflowProblems(job + "environment: { name: '${{ inputs.target }}' }")
+    .includes("dynamic environment could select runner-inventory"));
+});
+
 test("ordinary shell and regex backslashes stay legal", () => {
   const run = 'jobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          go build -ldflags "-s -w" \\\n            ./cmd\n          python3 -c \'import re; re.findall(r"\\d+", "v1")\'\n';
   assert.deepEqual(workflowProblems(run), []);
@@ -707,6 +743,35 @@ test("D169/D246 reverted: the owner Macs admit the merge queue for the GUI tasks
   const owner = "|| (github.repository == 'modelplan/modelplan' && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/desktop.yml@refs/heads/main' && github.event.schedule == '23 9 * * *' && (inputs.task == 'native' || inputs.task == 'native-owner-gui'))) && (((github.event_name == 'pull_request'";
   const second = TRUSTED_MAC_ROUTE.lastIndexOf(owner);
   assert.ok(second > 0 && TRUSTED_MAC_ROUTE.indexOf(extra) > second);
+});
+
+test("#4593: only the group running the hosted share records the compatibility deferral", { skip: !HAVE_YAML }, () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/desktop.yml", import.meta.url), "utf8");
+  const record = parseWorkflowYaml(text).doc.jobs["gui-owner-deferral"];
+  assert.deepEqual(record.needs, ["gui-scope", "gui-defer", "native-hosted"]);
+  assert.equal(record["runs-on"], "ubuntu-latest");
+  assert.deepEqual(record.permissions, {});
+  assert.deepEqual(record.steps.map((step) => step.name), [
+    "Verify full hosted GUI selection",
+    "Owner GUI leg deferred to the nightly main GUI run",
+  ]);
+  assert.equal(record.steps[0].env.CLASSES, "${{ needs.gui-scope.outputs.classes }}");
+  assert.equal(record.steps[0].run, 'test "$CLASSES" = full');
+  const condition = record.if.slice(3, -2).replaceAll(/needs\.([\w-]+)/g, 'needs["$1"]');
+  const runs = new Function("github", "needs", "cancelled", "return " + condition);
+  const group = { event_name: "merge_group" };
+  const needs = {
+    "gui-scope": { result: "success", outputs: { run: "true" } },
+    "gui-defer": { result: "success", outputs: { own: "true" } },
+    "native-hosted": { result: "success" },
+  };
+  assert.equal(runs(group, needs, () => false), true);
+  assert.equal(runs(group, needs, () => true), false);
+  assert.equal(runs({ event_name: "schedule" }, needs, () => false), false);
+  for (const result of ["skipped", "failure", "cancelled"])
+    assert.equal(runs(group, { ...needs, "native-hosted": { result } }, () => false), false);
+  const covered = { result: "success", outputs: { own: "false" } };
+  assert.equal(runs(group, { ...needs, "gui-defer": covered }, () => false), false);
 });
 
 test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and on the nightly, and passes the selection", () => {

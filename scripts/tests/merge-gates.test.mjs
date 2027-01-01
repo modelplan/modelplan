@@ -4447,11 +4447,17 @@ test("merge-group GUI leg: skipped is ok only when desktop.yml declared the GUI 
   assert.equal(R.guiLegState([job(gui, "failure")]).state, R.FAILURE);
   const hosted = "native-hosted (macos-15) / native-hosted-gui (macos-15)";
   const proof = { name: "Hosted GUI leg: every mapped class ran and passed", conclusion: "success" };
-  assert.equal(R.guiLegState([job(hosted, "success", [proof])]).state, R.SUCCESS);
+  const record = job("gui-owner-deferral", "success", [
+    { name: "Verify full hosted GUI selection", conclusion: "success" },
+    { name: "Owner GUI leg deferred to the nightly main GUI run", conclusion: "success" },
+  ]);
+  assert.equal(R.guiLegState([job(hosted, "success", [proof]), record]).state, R.SUCCESS);
+  assert.equal(R.guiLegState([job(hosted, "success", [proof])]).state, R.FAILURE);
   assert.equal(R.guiLegState([job(hosted, "success")]).state, R.FAILURE);
-  assert.equal(R.guiLegState([job(hosted, "success", [{ ...proof, conclusion: "skipped" }])]).state, R.FAILURE);
-  assert.equal(R.guiLegState([job(hosted, "success", [proof, proof])]).state, R.FAILURE);
-  assert.equal(R.guiLegState([job(hosted, "failure", [proof])]).state, R.FAILURE);
+  assert.equal(R.guiLegState([job(hosted, "success"), record]).state, R.FAILURE);
+  assert.equal(R.guiLegState([job(hosted, "success", [{ ...proof, conclusion: "skipped" }]), record]).state, R.FAILURE);
+  assert.equal(R.guiLegState([job(hosted, "success", [proof, proof]), record]).state, R.FAILURE);
+  assert.equal(R.guiLegState([job(hosted, "failure", [proof]), record]).state, R.FAILURE);
   // macrevb-997-3: the live job list of merge-group run 43781966202 shape, GUI leg green, child jobs skipped by design.
   const live = [job("queue-scope", "success"), job("gui-scope", "success"), job("native-partition", "success"),
     job("native-headless (macos-latest) / native-headless (macos-latest)", "success"), job("native-headless (macos-latest) / probe", "skipped"),
@@ -5203,6 +5209,30 @@ const HL_JOB = "native-headless (macos-latest) / native-headless (macos-latest)"
 const coverJobs = [djob("gui-scope", "success"), djob("gui-defer", "success"), djob(GUI_JOB, "success"), djob(HL_JOB, "success"), djob("cockpit-spi-tests", "success"), djob("app-smoke", "success")];
 const deferred = [djob("queue-scope", "success"), djob("gui-scope", "success"),
   djob("gui-defer", "success", [{ name: "GUI covered by a later group", conclusion: "success" }]), djob("native (${{ matrix.os }})", "skipped")];
+
+test("#4593: direct and covering groups accept completed pairs, earlier deferrals and the hosted rollout", () => {
+  const hosted = "native-hosted (macos-15) / native-hosted-gui (macos-15)";
+  const owner = "native-owner-gui (macos-latest) / native-owner-gui (macos-latest)";
+  const deferral = { name: "Owner GUI leg deferred to the nightly main GUI run", conclusion: "success" };
+  const selection = { name: "Verify full hosted GUI selection", conclusion: "success" };
+  const proof = { name: "Hosted GUI leg: every mapped class ran and passed", conclusion: "success" };
+  const earlier = djob(hosted, "success");
+  const current = djob(hosted, "success", [proof]);
+  const base = coverJobs.filter((job) => job.name !== GUI_JOB);
+  for (const [label, legs, expected] of [
+    ["pair", [earlier, djob(owner, "success")], R.SUCCESS],
+    ["earlier deferral", [earlier, djob("gui-owner-deferral", "success", [deferral])], R.SUCCESS],
+    ["hosted rollout", [current, djob("gui-owner-deferral", "success", [selection, deferral])], R.SUCCESS],
+    ["missing record", [current], R.FAILURE],
+    ["failed record", [current, djob("gui-owner-deferral", "failure", [selection, deferral])], R.FAILURE],
+    ["missing proof", [earlier, djob("gui-owner-deferral", "success", [selection, deferral])], R.FAILURE],
+  ]) {
+    const jobs = [...base, ...legs];
+    const cover = { run: coverRun(), jobs, contains: true, record: { runId: 902, sha: SHA3 } };
+    assert.equal(R.guiLegState(jobs).state, expected, label);
+    assert.equal(R.guiLegState(deferred, { cover, groupSha: SHA1, runId: 901 }).state, expected, label);
+  }
+});
 
 test("D524: native-headless waits for gui-defer and skips only on an explicit own=false in the queue", () => {
   const desktop = readFileSync(join(root, ".github/workflows/desktop.yml"), "utf8");

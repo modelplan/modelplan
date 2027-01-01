@@ -474,6 +474,11 @@ Invariant: no merge with a failed or cancelled required leg.
 
 ### GUI leg for the group tail only (D488)
 
+During rollout, the deployed gate recognizes the D530 deferral record. After the full hosted
+GUI share passes, `gui-owner-deferral` verifies the selection on hosted Linux and emits the
+historical step name. Hardware evidence stays outside CI. Both direct and covering groups
+use this record. Earlier completed pairs and deferrals retain their original evidence.
+
 The queue builds up to four groups at once (ALLGREEN), and each group commit contains every
 group before it. Every group used to start its own GUI leg on the one GUI Mac, so the tail,
 whose run covers the whole batch, waited about 20 minutes behind each earlier

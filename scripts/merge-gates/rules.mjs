@@ -1934,7 +1934,7 @@ export function queueCheckState(queueRuns, queueCheckRuns, repo = REPO, { hosted
 // ok only when queue-scope's "GUI share not needed" step succeeded (desktop.yml's design decision), or (D488) when
 // gui-defer's "GUI covered by a later group" step succeeded AND guiCoverState verifies the covering run itself
 // (`cover`, read by evaluate.mjs; the step's claim alone never passes). Otherwise the leg must have actually run:
-// the hosted GUI job and its full-share proof must be green. A skip for any other reason, or no GUI job at all,
+// a full native run, a hosted pair or a hosted run with the D530 record. A skip for any other reason, or no GUI job at all,
 // fails closed. null jobs = not read: no check.
 export const GUI_NOT_NEEDED_STEP = "GUI share not needed";
 export function guiLegState(jobs, { cover = null, groupSha = null, runId = null, repo = REPO } = {}) {
@@ -2016,14 +2016,20 @@ export function guiCoverState(cover, { groupSha = null, runId = null, repo = REP
   return { state: SUCCESS, why: `GUI leg covered by #${queuePrOf(r.head_branch)} merge_group run ${r.id}` };
 }
 
-// The full hosted share must have run, including on the group that covers an earlier entry.
+// D530 is the common record for both gate versions. Only new records carry the
+// selection step. Completed pairs and earlier deferrals keep their original proof.
 function queueGuiProof(jobs) {
-  const leg = guiPoolState(jobs, { ownerSkipped: true });
+  const records = jobs.filter((job) => job.name === "gui-owner-deferral");
+  const deferred = records.some((job) => job.conclusion === "success" &&
+    job.steps?.some((step) => step.name === "Owner GUI leg deferred to the nightly main GUI run" && step.conclusion === "success"));
+  const leg = guiPoolState(jobs, { ownerSkipped: deferred });
   if (leg.state !== SUCCESS) return leg;
+  const selection = records.flatMap((job) => job.steps ?? []).filter((step) => step.name === "Verify full hosted GUI selection");
+  if (!selection.length) return leg;
   const hosted = jobs.filter((job) => job.name === "native-hosted (macos-15) / native-hosted-gui (macos-15)");
-  if (!hosted.length) return leg; // Historical full native runs.
-  const steps = hosted[0].steps?.filter((step) => step.name === "Hosted GUI leg: every mapped class ran and passed");
-  if (hosted.length !== 1 || steps?.length !== 1 || steps[0].conclusion !== "success")
+  const steps = hosted[0]?.steps?.filter((step) => step.name === "Hosted GUI leg: every mapped class ran and passed");
+  if (!deferred || records.length !== 1 || selection.length !== 1 || selection[0].conclusion !== "success" ||
+      hosted.length !== 1 || steps?.length !== 1 || steps[0].conclusion !== "success")
     return { state: FAILURE, why: "Hosted GUI leg has no full-share proof" };
   return leg;
 }

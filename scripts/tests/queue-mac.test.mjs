@@ -66,6 +66,12 @@ function commit({ sha = G, pr = 7, over = {}, drop = [], desktopSteps = [] } = {
       job("native-hosted (macos-15) / native-hosted-gui (macos-15)", "success", HOSTED_MAC, "completed", {
         steps: [{ name: "Hosted GUI leg: every mapped class ran and passed", conclusion: "success" }],
       }),
+      job("gui-owner-deferral", "success", LINUX, "completed", {
+        steps: [
+          { name: "Verify full hosted GUI selection", conclusion: "success" },
+          { name: "Owner GUI leg deferred to the nightly main GUI run", conclusion: "success" },
+        ],
+      }),
       job("native-headless (macos-latest) / native-headless (macos-latest)", "success", HOSTED_MAC),
       job("cockpit-spi-tests", "success", { labels: ["macos-15"], runner_group_name: "GitHub Actions" }), job("app-smoke", "success", HOSTED_MAC)], "desktop.yml"), { sha, pr }),
     qrun(REPO_CHECKS, pick([job("checks"), job("mac-tail / defer"), job("notices-macos", "success", HOSTED_MAC)], "repo-checks.yml"), { sha, pr }),
@@ -106,7 +112,7 @@ test("a red macOS-only or GUI-only leg fails the group in legacy mode and passes
     assert.equal(train.state, R.SUCCESS, `train: ${name} ${train.why}`);
   }
   // Waiters (D488 gui-defer, D547 mac-tail) that failed or timed out: legacy fails, train sets them aside too.
-  for (const name of ["gui-defer", "mac-tail / defer", "gui-scope"]) {
+  for (const name of ["gui-defer", "gui-owner-deferral", "mac-tail / defer", "gui-scope"]) {
     const [legacy, train] = both(commit({ over: { [name]: red } }));
     assert.equal(legacy.state, R.FAILURE, `legacy: ${name}`);
     assert.equal(train.state, R.SUCCESS, `train: ${name} ${train.why}`);
@@ -202,7 +208,7 @@ test("a group with a workflow-changing PR gets no set-aside (hosted.mjs rule 3)"
   assert.equal(R.evaluateGroup({ steps, ...c, groupSha: G, repo: REPO, now: T0, queueMac: "train", members: [m] }).state, R.FAILURE);
   // The full macOS legs are skipped in train mode. The required smoke and Linux jobs still have to pass.
   const offInTrain = ["claude-code-macos", "app-smoke", "cockpit-spi-tests", "notices-macos", "native-hosted (macos-15) / native-hosted-gui (macos-15)",
-    "native-headless (macos-latest) / native-headless (macos-latest)", "native / u11-native (macos-15)", "mac-tail / defer", "gui-scope", "gui-defer"];
+    "native-headless (macos-latest) / native-headless (macos-latest)", "native / u11-native (macos-15)", "mac-tail / defer", "gui-scope", "gui-defer", "gui-owner-deferral"];
   const fresh = commit({ over: Object.fromEntries(offInTrain.map((n) => [n, () => ({ status: "completed", conclusion: "skipped", labels: [] })])) });
   assert.equal(group(fresh, { prResult: { ...okPr, hostedExempt: false } }).state, R.SUCCESS);
 });

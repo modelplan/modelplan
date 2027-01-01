@@ -704,6 +704,13 @@ test("#2312 the legacy waiters find a cover in a later shared run, with a proven
   put("desktop / native-hosted (macos-15) / native-hosted-gui (macos-15)", {
     steps: [{ name: "Hosted GUI leg: every mapped class ran and passed", conclusion: "success" }],
   });
+  put("desktop / gui-owner-deferral", {
+    conclusion: "success", labels: ["ubuntu-latest"],
+    steps: [
+      { name: "Verify full hosted GUI selection", conclusion: "success" },
+      { name: "Owner GUI leg deferred to the nightly main GUI run", conclusion: "success" },
+    ],
+  });
   const run = laterRun(jobs);
   const opts = { repo: REPO, sha: G, runId: 1, sinceMs: 0 };
   const macos = { ...opts, workflow: ".github/workflows/u14-macos.yml" };

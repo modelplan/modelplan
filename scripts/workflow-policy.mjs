@@ -1250,6 +1250,30 @@ function dailyProblems(text, path) {
   return problems;
 }
 
+// The coordinator revokes the inventory credential after rollout. Until then
+// there are no authorized consumers, including on the former reader's path.
+function inventoryProblems(text) {
+  const live = [text, decodedVariant(text)].map((source) => source.normalize("NFKC")
+    .split("\n").filter((line) => !/^\s*#/.test(line)).join("\n"));
+  const problems = [];
+  if (live.some((source) => /runner-inventory/i.test(source)))
+    problems.push("runner-inventory environment is reserved");
+  if (live.some((source) => /RUNNER_INVENTORY_TOKEN/i.test(source)))
+    problems.push("RUNNER_INVENTORY_TOKEN is reserved");
+  if (live.some((source) => INHERIT_SECRETS.test(source)))
+    problems.push("secrets: inherit is refused");
+  if (live.some((source) => /\bsecrets\s*\[(?!\s*['"])|\btojson\s*\(\s*secrets\s*\)/i.test(source)))
+    problems.push("indirect inventory credential access is refused");
+  if (live.some((source) => /environment/i.test(source))) {
+    const { doc } = parseWorkflowYaml(text);
+    for (const job of Object.values(doc?.jobs ?? {})) {
+      if (environmentName(job?.environment)?.includes("${{"))
+        problems.push("dynamic environment could select runner-inventory");
+    }
+  }
+  return problems;
+}
+
 export function workflowProblems(text, path = "") {
   const problems = new Set();
   const check = (raw) => {
@@ -1258,6 +1282,7 @@ export function workflowProblems(text, path = "") {
     lineProblems(raw, problems, path);
   };
   if (Object.hasOwn(DAILY_WRITERS, path)) for (const p of dailyProblems(text, path)) problems.add(p);
+  for (const p of inventoryProblems(text)) problems.add(p);
   if (path === MERGE_GATES_PATH) for (const p of mergeGatesProblems(text)) problems.add(p);
   if (path === PR_REVIEW_SOL_PATH) for (const p of prReviewSolProblems(text)) problems.add(p);
   for (const p of reviewerCredentialProblems(text, path)) problems.add(p);

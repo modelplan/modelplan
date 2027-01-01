@@ -61,7 +61,7 @@ export const TRAIN_LEGS = Object.freeze([
   // desktop.yml: the hosted GUI and headless legs.
   { workflow: DESKTOP, key: "native-hosted", name: /^native-hosted \([^)/]*\)(?: \/ [^/]+)?$/, kind: MAC },
   { workflow: DESKTOP, key: "native-headless", name: /^native-headless \([^)/]*\)(?: \/ [^/]+)?$/, kind: MAC },
-  ...["gui-scope", "gui-defer"]
+  ...["gui-scope", "gui-defer", "gui-owner-deferral"]
     .map((key) => ({ workflow: DESKTOP, key, name: new RegExp(`^${key}$`), kind: WAITER })),
   // The D547 macOS tail waiter of every caller (the skipped caller reports as "mac-tail").
   ...MAC_TAIL_CALLERS.map((workflow) => ({ workflow, key: "mac-tail", name: /^mac-tail(?: \/ defer)?$/, kind: WAITER })),
