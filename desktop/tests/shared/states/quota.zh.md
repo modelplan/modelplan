@@ -13,6 +13,7 @@
 - 不能出现：Usage column, token figures, the caption of a tool without usage data
 - 出处：design v5; #4205
 - 代码与设计不同处：The fourth column is still usage over 7 days (#4205).
+- 修复议题：#4205
 
 ## 2. all-lasts
 
@@ -24,6 +25,7 @@
 - 不能出现："!" beside a window
 - 出处：#4205
 - 代码与设计不同处：There is no column "Will it last?" (#4205).
+- 修复议题：#4205
 
 ## 3. all-early
 
@@ -35,6 +37,7 @@
 - 不能出现：a second statement
 - 出处：#4205
 - 代码与设计不同处：There is no column "Will it last?" (#4205).
+- 修复议题：#4205
 
 ## 4. all-early-hours
 
@@ -46,6 +49,7 @@
 - 不能出现：a second statement
 - 出处：#4205
 - 代码与设计不同处：There is no column "Will it last?" (#4205).
+- 修复议题：#4205
 
 ## 5. all-used-up
 
@@ -57,6 +61,7 @@
 - 不能出现：the other statements
 - 出处：#4205
 - 代码与设计不同处：There is no column "Will it last?" (#4205).
+- 修复议题：#4205
 
 ## 6. all-model-used-up
 
@@ -68,6 +73,7 @@
 - 不能出现：the other statements
 - 出处：#4205
 - 代码与设计不同处：There is no column "Will it last?" (#4205).
+- 修复议题：#4205
 
 ## 7. all-paid-use
 
@@ -79,6 +85,7 @@
 - 不能出现：the other statements
 - 出处：#4205
 - 代码与设计不同处：There is no column "Will it last?" (#4205).
+- 修复议题：#4205
 
 ## 8. all-just-reset
 
@@ -90,6 +97,7 @@
 - 不能出现："!", lamp, any statement about whether the quota lasts
 - 出处：Maintainer 2027-01-01; #4578; #4205
 - 代码与设计不同处：The fourth column shows usage over 7 days (#4205).
+- 修复议题：#4205
 
 ## 9. all-cannot-tell
 
@@ -101,6 +109,7 @@
 - 不能出现："!", the statement that it lasts
 - 出处：#4205
 - 代码与设计不同处：There is no column "Will it last?" (#4205).
+- 修复议题：#4205
 
 ## 10. all-unreadable
 
@@ -112,6 +121,7 @@
 - 不能出现：every statement of column 4
 - 出处：#4205
 - 代码与设计不同处：The fourth column shows usage for such a row (#4205).
+- 修复议题：#4205
 
 ## 11. current-one
 
@@ -123,6 +133,7 @@
 - 不能出现：other subscriptions; the token rows (today and 7-day usage with their model and effort) and the link to Usage
 - 出处：design v5; #4205
 - 代码与设计不同处：Chinese writes "5 小时" for the window; the figure has no "剩" / "left" and the time no "重置" / "Resets"; no statement stands beside a window; the token rows are still shown (#4205).
+- 修复议题：#4205
 
 ## 12. one-early
 
@@ -134,6 +145,7 @@
 - 不能出现：the statement that it lasts
 - 出处：#4205
 - 代码与设计不同处：The page writes no statement beside a window (#4205).
+- 修复议题：#4205
 
 ## 13. one-early-hours
 
@@ -145,6 +157,7 @@
 - 不能出现：the statement that it lasts
 - 出处：#4205
 - 代码与设计不同处：The page writes no statement beside a window (#4205).
+- 修复议题：#4205
 
 ## 14. one-just-reset
 
@@ -156,6 +169,7 @@
 - 不能出现："!", lamp, any statement about whether the quota lasts
 - 出处：Maintainer 2027-01-01; #4578; #4205
 - 代码与设计不同处：The page writes no statement beside a window (#4205).
+- 修复议题：#4205
 
 ## 15. one-cannot-tell
 
@@ -167,6 +181,7 @@
 - 不能出现："!", the statement that it lasts
 - 出处：#4205
 - 代码与设计不同处：The page writes no statement beside a window (#4205).
+- 修复议题：#4205
 
 ## 16. show-used
 
@@ -178,6 +193,7 @@
 - 不能出现：what is left as a figure
 - 出处：#4205
 - 代码与设计不同处：Chinese writes "48% 已用" (#4205).
+- 修复议题：#4205
 
 ## 17. today-used
 
@@ -189,6 +205,7 @@
 - 不能出现：token counts
 - 出处：#4205
 - 代码与设计不同处：The page has no share of the quota for today (#4205).
+- 修复议题：#4205
 
 ## 18. today-late
 
@@ -200,6 +217,7 @@
 - 不能出现：a figure for the whole day
 - 出处：#4205
 - 代码与设计不同处：The page has no share of the quota for today (#4205).
+- 修复议题：#4205
 
 ## 19. today-nothing
 
@@ -211,6 +229,7 @@
 - 不能出现：an empty row
 - 出处：#4205
 - 代码与设计不同处：The page has no share of the quota for today (#4205).
+- 修复议题：#4205
 
 ## 20. today-no-reading
 
@@ -222,6 +241,7 @@
 - 不能出现：a percentage for today
 - 出处：#4205
 - 代码与设计不同处：The page has no share of the quota for today (#4205).
+- 修复议题：#4205
 
 ## 21. today-incomplete
 
@@ -233,6 +253,7 @@
 - 不能出现：a percentage for today
 - 出处：#4205
 - 代码与设计不同处：The page has no share of the quota for today (#4205).
+- 修复议题：#4205
 
 ## 22. days-used
 
@@ -244,6 +265,7 @@
 - 不能出现：weekdays, bars, older days
 - 出处：#4205
 - 代码与设计不同处：The page has no row of days (#4205).
+- 修复议题：#4205
 
 ## 23. days-incomplete
 
@@ -255,6 +277,7 @@
 - 不能出现：a percentage for that day
 - 出处：#4205
 - 代码与设计不同处：The page has no row of days (#4205).
+- 修复议题：#4205
 
 ## 24. days-first
 
@@ -276,6 +299,7 @@
 - 不能出现：Today row, row of days, token rows
 - 出处：#4205
 - 代码与设计不同处：The page shows the token rows of today and 7 days for such a tool (#4205).
+- 修复议题：#4205
 
 ## 26. weeks-some
 
@@ -287,6 +311,7 @@
 - 不能出现：a chart of weeks
 - 出处：#4205
 - 代码与设计不同处：The page says nothing about past weeks (#4205).
+- 修复议题：#4205
 
 ## 27. weeks-all-lasted
 
@@ -298,6 +323,7 @@
 - 不能出现：a chart of weeks
 - 出处：#4205
 - 代码与设计不同处：The page says nothing about past weeks (#4205).
+- 修复议题：#4205
 
 ## 28. weeks-all-out
 
@@ -309,6 +335,7 @@
 - 不能出现：an average of what was left
 - 出处：#4205
 - 代码与设计不同处：The page says nothing about past weeks (#4205).
+- 修复议题：#4205
 
 ## 29. weeks-too-few
 
@@ -330,6 +357,7 @@
 - 不能出现：subscription name
 - 出处：design v5
 - 代码与设计不同处：Code differs: the Deck says "{range}内没有已知变化" / "No known changes in the next 7d". Prototype words stand until the owner says otherwise. With a reset ahead the bottom line names that event instead ("Codex 周额 日 10:40 重置").
+- 修复议题：#3011
 
 ## 31. conclusion-run-out
 
@@ -341,6 +369,7 @@
 - 不能出现：calm sentence
 - 出处：design v5; #4205
 - 代码与设计不同处：The line reads "At this pace, {name} weekly runs out ~Fri 15:30" (#4205).
+- 修复议题：#4205
 
 ## 32. run-out-one
 
@@ -352,6 +381,7 @@
 - 不能出现：the subscription name, the calm sentence
 - 出处：#4205
 - 代码与设计不同处：The line opens with "At this pace" (#4205).
+- 修复议题：#4205
 
 ## 33. run-out-long-name
 
@@ -363,6 +393,7 @@
 - 不能出现："（按当前速度）" / "(at this pace)" on the line
 - 出处：#4205
 - 代码与设计不同处：The line reads "At this pace, Claude Code weekly runs out ~Fri 21:00" (#4205).
+- 修复议题：#4205
 
 ## 34. preview-used-up
 
@@ -374,6 +405,7 @@
 - 不能出现：the calm sentence
 - 出处：#4205
 - 代码与设计不同处：The preview line does not say this (#4205).
+- 修复议题：#4205
 
 ## 35. preview-quota-left
 
@@ -385,6 +417,7 @@
 - 不能出现：a used-up sentence
 - 出处：#4205
 - 代码与设计不同处：The preview line does not say this (#4205).
+- 修复议题：#4205
 
 ## 36. line-paid-use
 
@@ -396,6 +429,7 @@
 - 不能出现：PAYG
 - 出处：#4205
 - 代码与设计不同处：English writes "back within quota" and "(pay-as-you-go now)" (#4205).
+- 修复议题：#4205
 
 ## 37. old
 
@@ -457,6 +491,7 @@
 - 不能出现：whole row
 - 出处：decision (D943)
 - 代码与设计不同处：Code on main differs: a subscription with nothing still valid is still listed: the ZCode placeholder with "?", any other tool as a row with its failed date and no numbers.
+- 修复议题：#3011
 
 ## 43. all-failed-kept
 
@@ -488,6 +523,7 @@
 - 不能出现：quota numbers
 - 出处：decision (D940-2); design v5
 - 代码与设计不同处：Code on main differs: with the app's subscription list the page says "No subscriptions yet" and lists no tool.
+- 修复议题：#4486
 
 ## 46. no-permission-consent-later
 
@@ -569,6 +605,7 @@
 - 不能出现：rows, strip
 - 出处：design v5
 - 代码与设计不同处：Code differs: "还没有订阅 · 在订阅管理里接入一家" / "No subscriptions yet · Add one in Subscriptions".
+- 修复议题：#3011
 
 ## 54. reading
 
@@ -590,6 +627,7 @@
 - 不能出现：percentage, run-out warning
 - 出处：design v5; #4205
 - 代码与设计不同处：Code on main differs: under the bar it writes "Resets in 2h" for the time alone; the line reads "{name} back Thu 12:42" / "{名称} 四 12:42 恢复" (no window name, a one-character Chinese weekday) (#4205).
+- 修复议题：#4205
 
 ## 56. used-up-unknown-return
 
@@ -601,6 +639,7 @@
 - 不能出现：countdown, time needle
 - 出处：design v5
 - 代码与设计不同处：Code writes "Time unknown" where the prototype writes "unknown". Chinese writes "时间未知" for "恢复时间未知".
+- 修复议题：#3011
 
 ## 57. paid-use-api
 
@@ -612,6 +651,7 @@
 - 不能出现：bars, percentages, reset
 - 出处：design v5
 - 代码与设计不同处：Code differs: it shows wallet balance and no spend (see prepaid-balance).
+- 修复议题：#3011
 
 ## 58. paid-use-overage
 
@@ -633,6 +673,7 @@
 - 不能出现：bars, reset times, spend
 - 出处：owner 2026-12-24
 - 代码与设计不同处：Code on main differs: the opened page shows local spend, or "No record", in place of the balance. The last words are "No reset" / "没有重置" ("Pay as you go · No reset" / "按量付费 · 没有重置" on the opened page).
+- 修复议题：#3011
 
 ## 60. monthly-only
 
@@ -644,6 +685,7 @@
 - 不能出现：5h and week columns
 - 出处：design v5; #4205
 - 代码与设计不同处：Code on main differs: English writes "Every 30 days"; the second column is usage (#4205).
+- 修复议题：#4205
 
 ## 61. monthly-mixed
 
@@ -695,6 +737,7 @@
 - 不能出现：legend on All view and 30-day range
 - 出处：design v5
 - 代码与设计不同处：Code on main differs: the legend gives clock hours ("10:00–18:00"), never "weekdays 10–18".
+- 修复议题：#3011
 
 ## 66. peak-unavailable
 
@@ -726,6 +769,7 @@
 - 不能出现：paging
 - 出处：design v5
 - 代码与设计不同处：Code titles a single-subscription list as "额度 · {name}" rather than "额度 · 全部". With a reset ahead the bottom line names it ("Codex 周额 日 10:40 重置"), not "够用到下次重置".
+- 修复议题：#3011
 
 ## 69. rows-2-4
 
@@ -737,6 +781,7 @@
 - 不能出现：paging
 - 出处：design v5
 - 代码与设计不同处：Code on main differs: the bottom line names the next event ("{name} weekly resets Sun 10:40") or says "No known changes in the next 7 days" (see conclusion-calm).
+- 修复议题：#3011
 
 ## 70. rows-5-plus
 
@@ -748,6 +793,7 @@
 - 不能出现：subscriptions outside the page
 - 出处：design v5
 - 代码与设计不同处：Code differs: marker is page count "1/2". (The dense eight-row list in the prototype is the Glance, not this page.) The English page key reads "Page", not "Next".
+- 修复议题：#3011
 
 ## 71. long-name
 

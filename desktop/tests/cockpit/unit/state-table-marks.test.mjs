@@ -150,6 +150,19 @@ test('#3052: a table with no mark passes, and so does one whose rows all wait', 
   assert.deepEqual(falseMarks(pending, ['state first (en), differs: a', 'state second (zh-CN), differs: b']), nothing);
 });
 
+test('#3169: each mark names its repair issue, including legacy null marks', () => {
+  for (const file of readdirSync(TABLES).filter(name => name.endsWith('.json'))) {
+    for (const row of readTable(file.slice(0, -5))) {
+      const label = `${file} ${row.id}`;
+      if (Object.hasOwn(row, 'code_differs')) {
+        assert.match(row.repair, /^#[1-9]\d*$/, `${label}: name the open repair issue as #n`);
+      } else if (file !== 'movements.json') {
+        assert.ok(!Object.hasOwn(row, 'repair'), `${label}: remove repair with code_differs`);
+      }
+    }
+  }
+});
+
 test('#3052: every table with marks is judged here or named as not judged', () => {
   const tables = readdirSync(TABLES).filter(name => name.endsWith('.json')).map(name => name.slice(0, -5));
   const marked = tables.filter(name => readTable(name).some(row => Object.hasOwn(row, 'code_differs')));

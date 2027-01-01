@@ -102,7 +102,7 @@ One place per fact (#3052), each public standard once. The gate says what holds 
 | Rules shared by web and native: reserve expiry, seen subscriptions, direct reset | `desktop/tests/shared/reserve-expiry.json`, `desktop/tests/shared/seen-subscriptions.json`, `desktop/tests/shared/direct-reset-restart.json` | tied by `desktop/tests/cockpit/unit/reserve-expiry.test.mjs`, `desktop/tests/cockpit/unit/seen-subscriptions.test.mjs`, `desktop/tests/cockpit/unit/news-clock.test.mjs`; native side `desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/ReserveExpiryTests.swift`, `desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SeenSubscriptionsTests.swift`, `desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/D166ResetCreditTests.swift` |
 | Accessible names | Tape lanes in `desktop/cockpit/src/skins/te/tape.ts` and the expected names of the Deck's native keys in their test | Long tape names tied by `desktop/tests/cockpit/browser/te-tape-push.spec.mjs`. Native keys tied by `desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/NativeDeckAccessibilityTreeTests.swift`. Other names: review only |
 | Settings and menus | `desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/Catalogue.swift`, `desktop/native/ModelPlanAppIntegration/MENU_BAR.md` | Settings rows and selected words tied by `desktop/native/ModelPlanSettings/Tests/ModelPlanSettingsTests/SettingsCatalogueCopyTests.swift` and `desktop/native/ModelPlanSettings/Tests/ModelPlanSettingsTests/CatalogueTests.swift`. Status menu order and shortcuts tied by `desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/CommunityMenuBarTests.swift`. The rest: review only |
-| Consent and privacy texts | `cli/internal/consent/consent.go` (`Text`, `TextZH`, `TextVersion`), `desktop/cockpit/src/strings/te/consent.ts`, `docs/cli-consent.md` | review only |
+| Consent and privacy texts | `cli/internal/consent/consent.go` (`Text`, `TextZH`, `TextVersion`), `desktop/cockpit/src/strings/te/consent.ts`, `docs/cli-consent.md` | Both CLI texts tied to their version by `cli/internal/consent/consent_test.go`. Other wording and privacy prose are review only |
 | Reader standard and routes | `docs/readers/integration-standard.md`, reader cards in `docs/readers/`, `cli/internal/quota/routes.registry.json`, recorded responses in `cli/internal/quota/testdata/` and decisions about required proofs in `scripts/required-route-decisions.json` | Route declarations and replay shapes tied by `cli/internal/quota/d507_route_registry_test.go`. Decisions file: own pull request. Standard, cards and other response details: review only |
 | Adapter bar | level meanings `docs/adapters/README.md`, targets in `docs/adapters/levels.json` | Target ranges, coverage and evidence tied by `scripts/tests/adapter-levels.test.mjs`. Level meanings and choice of target: review only |
 | Schemas | `schema/`, `data/schemas/` | Desktop, app CLI and app server contracts tied by `cli/internal/desktopcontract/contract_test.go`, `cli/internal/appcontract/contract_test.go` and `cli/internal/appserver/wireschema/schema_test.go`. Other schema details: review only |
@@ -111,8 +111,9 @@ One place per fact (#3052), each public standard once. The gate says what holds 
 | Release rules | [`CONTRIBUTING.md`](../CONTRIBUTING.md) (release checks, releasing), `cli/internal/releaseguard/README.md`, `desktop/native/update/notes/README.md` | the binary guard's wiring into the release build tied by `cli/internal/releaseguard/binary_test.go`; release notes and steps: review only |
 
 - Whether a new rule belongs in this index is for review. The gate for a row covers only the named facts.
-- The state tables of the Deck's Where, Usage, Models and Alerts (`desktop/tests/shared/states/where.json`, `usage.json`, `models.json`,
-  `alerts.json`) hold only the changed states and the comparison states of their pages, not every element. A row says what its table leaves
+- Before building the next design change to a page without a table, land its table in its own pull request. Reviewers check this order.
+- The state tables of the Deck's Where, Usage, Models and Alerts (`desktop/tests/shared/states/where.json`, `desktop/tests/shared/states/usage.json`,
+  `desktop/tests/shared/states/models.json`, `desktop/tests/shared/states/alerts.json`) hold only the changed states and the comparison states of their pages, not every element. A row says what its table leaves
   out. Each is read by its state spec in `desktop/tests/cockpit/browser/`.
 - [The press table](../desktop/tests/shared/states/presses.json) gives each press its destination and ways back (#4250).
   The pressed name decides. A › changes page or subscription. Other answers share one place below. State actions cite
@@ -121,15 +122,15 @@ One place per fact (#3052), each public standard once. The gate says what holds 
   is in the issue, too.
 - Cockpit baseline pictures, state tables, ADRs, this file and the required route decisions file do not change together with product code: what ships or builds the app in `cli/`,
   `clients/` and `desktop/`. Tests, their lists and folder READMEs may travel with them. One exception for product code: a table row
-  loses its `code_differs` mark, or only names of the mark's closing `[differs: ...]` tag (the last name takes the tag with it),
+  loses its `code_differs` mark and `repair` together, or only names of the mark's closing `[differs: ...]` tag (the last name takes the tag with it),
   or names another engine scene in `scene` (where the engine's test finds the row, not what the row demands), and nothing else changes. `checks` enforces this on a pull request, and again on each pull request a
   merge group adds. It does not ask the pull requests that this repository's workflows open: the data mirror, the CodexBar pin and the
   automatic revert.
-- In the Deck tables a row that is right has no `code_differs` key at all: delete the key, do not set it to null.
-  `scripts/approved-target.mjs` accepts the deletion, not a null.
-- A mark and the row's expected failure in its state spec go together. A mark without one, and an expected failure on a row without
+- Every row with `code_differs` names the open issue in `repair` as `#n`, including older rows with a null mark.
+  Keep the issue when shortening the tag. A repaired row drops both keys. `scripts/approved-target.mjs` refuses a new null mark.
+- A Deck mark and the row's expected failure in its state spec go together. A mark without one, and an expected failure on a row without
   the key, fail the unit test `desktop/tests/cockpit/unit/state-table-marks.test.mjs`. So a pull request that repairs a difference
-  deletes the key and the expected failure, and neither goes alone. The test excludes `glance.json` and `widget.json` from
+  deletes both keys and the expected failure together. The test excludes `desktop/tests/shared/states/glance.json` and `desktop/tests/shared/states/widget.json` from
   this comparison. Their native checks use the table rows directly.
 - A table that goes ahead of the code marks the row. The Deck state specs expect the difference in their checks.
   Where a table test reads `[differs: engine]` or `[differs: native]` at the end of `code_differs`, it expects a difference

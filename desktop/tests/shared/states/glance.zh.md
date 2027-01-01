@@ -25,6 +25,7 @@
 - 不能出现：Skipped or withdrawn versions; macOS notification
 - 出处：#4555
 - 代码与设计不同处：[differs: native] The line names no version and a press does nothing.
+- 修复议题：#4224
 
 ## 3. glance-counted-used
 
@@ -49,6 +50,7 @@
 - 放不下时：Four 20 px rows; subscription name 70 px, message ellipsis, time right-aligned.
 - 出处：design v5
 - 引擎场景：normal
+- 修复议题：#4224
 
 ## 5. rows-1
 
@@ -74,6 +76,7 @@
 - 出处：design v5; #4257
 - 引擎场景：calm
 - 代码与设计不同处：The cells give the time alone, "in {t}" / "{t}后" (#4257). [differs: engine]
+- 修复议题：#4257
 
 ## 7. rows-5-8
 
@@ -98,6 +101,7 @@
 - 放不下时：One 10 px line x 30-330: "N more" (max 90 px) then names with ellipsis; names are cut first.
 - 出处：design v5
 - 引擎场景：nine
+- 修复议题：#4296
 
 ## 9. lanes-rest
 
@@ -111,6 +115,7 @@
 - 出处：design v5
 - 引擎场景：some_judged_six
 - 代码与设计不同处：Code also has "其余 N 个没有已知的提前用完 / No early run-out known for the other N". main writes "够用到恢复" for "够用到下次重置", and "还有 {n} 个这 7 天里有变化，看上面的行" for "另有 {n} 个在这 7 天内有变化，见上方各行".
+- 修复议题：#3011
 
 ## 10. monthly-column-only
 
@@ -124,6 +129,7 @@
 - 出处：design v5; #4257
 - 引擎场景：months
 - 代码与设计不同处：The cells give the time alone, "in {t}" / "{t}后" (#4257). [differs: engine]
+- 修复议题：#4257
 
 ## 11. second-column-mixed
 
@@ -137,6 +143,7 @@
 - 出处：design v5; CR-4412b (#4412)
 - 引擎场景：week_and_month
 - 代码与设计不同处：The native view omits the detail if neither form fits. #4412 adds the short form.
+- 修复议题：#4296
 
 ## 12. monthly-mcp
 
@@ -149,6 +156,7 @@
 - 放不下时：Nothing drawn.
 - 出处：design v5
 - 引擎场景：mcp
+- 修复议题：#3011
 
 ## 13. current
 
@@ -162,6 +170,7 @@
 - 出处：design v5; #4257
 - 引擎场景：normal
 - 代码与设计不同处：The cell gives the time alone, "in {t}" / "{t}后" (#4257). [differs: engine]
+- 修复议题：#4257
 
 ## 14. old
 
@@ -239,6 +248,7 @@
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
 - 引擎场景：causes
 - 代码与设计不同处：Code writes "? 读不到 / ? Can't read" with no cause in the cells; lane says "读不到".
+- 修复议题：#3011
 
 ## 20. failed-cause-texts
 
@@ -340,6 +350,7 @@
 - 出处：design v5; #4257
 - 引擎场景：friday_risk
 - 代码与设计不同处：The line reads "按当前速度，{名称} 每周额度约 周五 15:30 用完" / "At this pace, {name} weekly runs out ~Fri 15:30" (#4257). [differs: engine]
+- 修复议题：#4257
 
 ## 28. used-up
 
@@ -353,6 +364,7 @@
 - 出处：design v5; #4257; #4259
 - 引擎场景：thursday_return
 - 代码与设计不同处：English writes "back in {t}" and "{name} back Thu 12:42" (#4257). [differs: engine]
+- 修复议题：#4257
 
 ## 29. used-up-unknown-return
 
@@ -366,6 +378,7 @@
 - 出处：design v5; CR-4412b (#4412)
 - 引擎场景：used_up_unknown
 - 代码与设计不同处：The native view omits the detail if neither form fits. #4412 adds the short form.
+- 修复议题：#4296
 
 ## 30. everything-used-up
 
@@ -379,6 +392,7 @@
 - 出处：design v5; #4257; #4259
 - 引擎场景：thursday_return
 - 代码与设计不同处：English writes "{name} back Thu 12:42" (#4257). [differs: engine]
+- 修复议题：#4257
 
 ## 31. everything-used-up-unknown
 
@@ -467,6 +481,7 @@
 - 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
 - 出处：decision (owner 2026-12-24, quota table)
 - 引擎场景：confirmed_reset
+- 修复议题：#3011
 
 ## 38. strip
 
@@ -479,6 +494,7 @@
 - 放不下时：Lane label 68 px (ellipsis); lane x 104-330. A segment end time is left out when the segment is too short.
 - 出处：design v5
 - 引擎场景：normal
+- 修复议题：#3011
 
 ## 39. peak-known-one
 
@@ -503,6 +519,7 @@
 - 放不下时：Lane label 68 px (ellipsis); lane x 104-330. A segment end time is left out when the segment is too short.
 - 出处：design v5
 - 引擎场景：peak
+- 修复议题：#3011
 
 ## 41. peak-unavailable
 
@@ -527,6 +544,7 @@
 - 放不下时：Same legend slot.
 - 出处：decision (owner 2026-12-24, quota table)
 - 引擎场景：peak_tentative
+- 修复议题：#3011
 
 ## 43. long-name
 
@@ -540,6 +558,7 @@
 - 出处：design v5
 - 引擎场景：twins
 - 代码与设计不同处：Code gives the row arrow's room to the text first (name max 118 px, not 112).
+- 修复议题：#4296
 
 ## 44. running
 
@@ -552,6 +571,7 @@
 - 放不下时：3 px dot left of the logo.
 - 出处：decision (D905)
 - 引擎场景：normal
+- 修复议题：#3011
 
 ## 45. hidden-one
 
@@ -564,6 +584,7 @@
 - 放不下时：Nothing drawn.
 - 出处：decision (owner 2026-12-24, quota table)
 - 引擎场景：one_hidden
+- 修复议题：#3011
 
 ## 46. all-hidden
 
