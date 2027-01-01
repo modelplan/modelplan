@@ -72,7 +72,7 @@ final class TEWindowFrameTests: XCTestCase {
         XCTAssertEqual(buttons[1].frame.minX - buttons[0].frame.maxX, 6)
       }
       func press(_ index: Int, _ code: UInt16) throws {
-        buttons[index].keyDown(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+        buttons[index].keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
           timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
           isARepeat: false, keyCode: code)))
       }
