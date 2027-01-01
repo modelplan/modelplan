@@ -748,9 +748,15 @@ private actor SettingsSceneEngine: EngineClient {
                 }
                 try await self.wait("the stopped removal") {
                     let row = self.control("subscriptions.status." + subscription.id, in: frame) as? NSTextField
+                    // GLM keeps the step on its fix button. Where the field replaces that
+                    // button, the status itself carries the step.
+                    let fix = self.control("subscriptions.fix." + subscription.id, in: frame) as? NSButton
+                    let step = ReaderKeyStatus.removalStep.value(language)
+                    let showsStep = row?.stringValue.contains(step) == true
+                        || (fix?.title == step && fix?.isHiddenOrHasHiddenAncestor == false)
                     return line() == ReaderKeyStatus.removalStoppedLine.value(language)
                         && row?.stringValue.contains(ReaderKeyStatus.removalCause.reason.value(language)) == true
-                        && row?.stringValue.contains(ReaderKeyStatus.removalStep.value(language)) == true
+                        && showsStep
                 }
                 XCTAssertFalse(self.says(ReaderKeyStatus.unconfirmedReason.value(language), in: frame))
                 XCTAssertFalse(self.says(language == .english ? "Keychain access needed" : "需要钥匙串访问权限", in: frame))

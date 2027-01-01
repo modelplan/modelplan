@@ -548,15 +548,21 @@ import XCTest
         let (surface, now) = try glance(scene)
         let chinese = locale == "zh-CN"
         let drawn = try picture(surface, now: now, chinese: chinese, dark: dark, file: scene)
+        try checkRemovalWords(drawn, surface: surface, chinese: chinese, scene: scene)
+        try XCTUnwrap(drawn.bitmap.representation(using: .png, properties: [:])).write(to: file)
+    }
+
+    private static func checkRemovalWords(_ drawn: Picture, surface: WireSurface, chinese: Bool, scene: String) throws {
         let row = try XCTUnwrap(surface.rows.first { $0.mark == .question })
-        let cause = row.recovery == nil || row.plan.en.isEmpty ? row.value : row.plan
+        let cause = row.plan.en.isEmpty ? row.value : row.plan
         let step = try XCTUnwrap(row.recovery)
-        for word in [chinese ? cause.zh : cause.en, chinese ? step.zh : step.en, "?"] {
+        let date = chinese ? row.detail.zh : row.detail.en
+        let words = [chinese ? cause.zh : cause.en, chinese ? step.zh : step.en, "?", date]
+        for word in words where !word.isEmpty {
             let line = try XCTUnwrap(drawn.lines.first { $0.text == word }, scene)
             XCTAssertFalse(line.cut, word)
         }
         XCTAssertFalse(drawn.lines.contains { $0.text == "!" })
-        try XCTUnwrap(drawn.bitmap.representation(using: .png, properties: [:])).write(to: file)
     }
 
     /// #3313: the engine's sentence for a refused saved key is whole, in the plan line of a kept reading and in the cells
@@ -596,6 +602,7 @@ import XCTest
         }
         for row in surface.rows {
             all += [row.name, row.plan, row.label, row.value, row.unit, row.detail]
+            if let recovery = row.recovery { all.append(recovery) }
             let plan = chinese ? row.plan.zh : row.plan.en
             if row.emphasis == .none, row.mark == .none, let separator = plan.range(of: " · ") {
                 times.append(String(plan[separator.upperBound...]))
@@ -685,6 +692,9 @@ import XCTest
                     let own: Set<String> = ["ModelPlan", chinese ? "提醒" : "Alerts", Self.panelWord(chinese), "!", "?"]
                     let actual = sceneTexts(drawn, surface: surface, chinese: chinese, place: place)
                     XCTAssertEqual(Set(actual).subtracting(words(surface, chinese: chinese)).subtracting(own), [], place)
+                    if surface.rows.contains(where: { $0.recovery != nil }) {
+                        try Self.checkRemovalWords(drawn, surface: surface, chinese: chinese, scene: place)
+                    }
                     // The two keys and the product name stand on the hull; the rest is in the points of the screen.
                     let header = drawn.lines.prefix(3), body = Array(drawn.lines.dropFirst(3))
                     XCTAssertEqual(header.map(\.text), ["ModelPlan", chinese ? "提醒" : "Alerts", Self.panelWord(chinese)], place)
