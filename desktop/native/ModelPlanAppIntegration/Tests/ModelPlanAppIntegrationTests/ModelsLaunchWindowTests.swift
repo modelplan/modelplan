@@ -60,9 +60,9 @@ import XCTest
 
 // XCTest does not run NSApplication.run(). As in U6StatusItemFrameTests, deliver
 // AppKit's queued activation and window events while waiting for real state.
-@MainActor private func waitForAppKit(_ what: String, file: StaticString = #filePath, line: UInt = #line,
-                                      ready: () -> Bool) async throws {
-    try await g1Wait(what, file: file, line: line) {
+@MainActor private func waitForAppKit(_ what: String, seconds: Double = 5, file: StaticString = #filePath,
+                                      line: UInt = #line, ready: () -> Bool) async throws {
+    try await g1Wait(what, seconds: seconds, file: file, line: line) {
         // Give the deadline a chance to run even if new events keep arriving.
         for _ in 0..<32 {
             guard let event = NSApp.nextEvent(matching: .any, until: .distantPast, inMode: .default,
@@ -92,10 +92,69 @@ import XCTest
         XCTAssertEqual(try XCTUnwrap(pixels.colorAt(x: pixels.pixelsWide - 2, y: y)).alphaComponent, 0)
     }
 
+    private func front(at point: NSPoint) -> Int {
+        NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
+    }
+
+    private func describe(_ number: Int) -> String {
+        if let window = NSApp.window(withWindowNumber: number) {
+            return "window=\(number) owner=\(ProcessInfo.processInfo.processName) pid=\(getpid()) " +
+                "class=\(type(of: window)) level=\(window.level.rawValue) sameProcess=true"
+        }
+        let list = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]
+        let info = list?.first { $0[kCGWindowNumber as String] as? Int == number }
+        let pid = info?[kCGWindowOwnerPID as String] as? Int
+        let owner = info?[kCGWindowOwnerName as String] as? String ?? "unknown"
+        let title = info?[kCGWindowName as String] as? String ?? "unavailable"
+        let level = info?[kCGWindowLayer as String] as? Int
+        let sameProcess = pid.map { String($0 == Int(getpid())) } ?? "unknown"
+        return "window=\(number) owner=\(owner) pid=\(pid.map(String.init) ?? "unknown") title=\(title) " +
+            "level=\(level.map(String.init) ?? "unknown") sameProcess=\(sameProcess)"
+    }
+
+    private func windowFailure(_ detail: String) -> String {
+        let windows = NSApp.windows.filter(\.isVisible).map { window in
+            "window=\(window.windowNumber) class=\(type(of: window)) title=\(window.title.debugDescription) " +
+                "level=\(window.level.rawValue) frame=\(window.frame)"
+        }.joined(separator: "\n")
+        return "\(detail)\nVisible windows:\n\(windows)"
+    }
+
+    // Activation, key focus and a Space change reach AppKit and the WindowServer late: a full-screen exit still
+    // switches after windowDidExitFullScreen (#4465). Wait for all of it together, and ask again while it is missing.
+    private func waitForHost(_ host: NSWindow, _ what: String, at points: [NSPoint]? = nil,
+                             file: StaticString = #filePath, line: UInt = #line) async throws {
+        var asked: ContinuousClock.Instant?
+        // With no point given, the host has to be in front at its own centre.
+        func spots() -> [NSPoint] { points ?? [NSPoint(x: host.frame.midX, y: host.frame.midY)] }
+        func state() -> String {
+            "active=\(NSApp.isActive) hostKey=\(NSApp.keyWindow === host) visible=\(host.isVisible) " +
+                "activeSpace=\(host.isOnActiveSpace) regular=\(NSApp.activationPolicy() == .regular) " +
+                "front=\(spots().map { describe(front(at: $0)) })"
+        }
+        do {
+            try await waitForAppKit("\(what): app active, host key, host in front on the active Space",
+                                    seconds: 10, file: file, line: line) {
+                if NSApp.isActive && NSApp.keyWindow === host && host.isOnActiveSpace
+                    && spots().allSatisfy({ front(at: $0) == host.windowNumber }) { return true }
+                if asked.map({ ContinuousClock.now - $0 >= .milliseconds(500) }) ?? true {
+                    if asked == nil { print("Models probe: \(what), not ready yet: \(state())") }
+                    asked = .now
+                    NSApp.activate(ignoringOtherApps: true)
+                    host.makeKeyAndOrderFront(nil)
+                }
+                return false
+            }
+        } catch {
+            print(windowFailure("Models probe: \(what) missing: \(state())"))
+            throw error
+        }
+    }
+
     // Only post on an isolated hosted runner with existing consent and a verified destination.
     private func checkClick(_ point: NSPoint, on window: NSWindow, clicks: () -> Int) async throws {
-        let number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
-        XCTAssertEqual(number, window.windowNumber)
+        let number = front(at: point)
+        XCTAssertEqual(number, window.windowNumber, windowFailure(describe(number)))
         guard number == window.windowNumber, NSApp.isActive, window.isOnActiveSpace,
               ProcessInfo.processInfo.environment["RUNNER_ENVIRONMENT"] == "github-hosted",
               CGPreflightPostEventAccess() else {
@@ -108,26 +167,73 @@ import XCTest
             try XCTUnwrap(CGEvent(mouseEventSource: nil, mouseType: $0, mouseCursorPosition: location, mouseButton: .left))
         }
         for event in events { event.post(tap: .cghidEventTap) }
-        try await waitForAppKit("WindowServer to deliver the click") { clicks() == before + 1 }
+        do {
+            try await waitForAppKit("WindowServer to deliver the click") { clicks() == before + 1 }
+        } catch {
+            XCTFail(windowFailure("Click at \(point): \(describe(front(at: point)))"))
+            throw error
+        }
         print("Models probe: OS click received")
     }
 
-    func testDeckOverlayOnAvailableDisplays() async throws {
+    private func withActiveApplication(_ run: () async throws -> Void) async throws {
         let app = NSApplication.shared
         let savedPolicy = app.activationPolicy()
         app.setActivationPolicy(.regular)
         defer { app.setActivationPolicy(savedPolicy) }
         app.finishLaunching()
-        let screens = NSScreen.screens
-        XCTAssertFalse(screens.isEmpty)
-        print("Models probe: displays=\(screens.count) other-app-fullscreen=not-run lock=notification-only")
-        for screen in screens {
-            try await exercise(screen, fullScreen: false)
-        }
-        try await exercise(try XCTUnwrap(screens.first), fullScreen: true)
+        try await run()
     }
 
-    private func exercise(_ screen: NSScreen, fullScreen: Bool) async throws {
+    func testDeckOverlayOnAvailableDisplays() async throws {
+        try await withActiveApplication {
+            let screens = NSScreen.screens
+            XCTAssertFalse(screens.isEmpty)
+            print("Models probe: displays=\(screens.count) other-app-fullscreen=not-run lock=notification-only")
+            for screen in screens {
+                try await exercise(screen, fullScreen: false)
+            }
+            try await exercise(try XCTUnwrap(screens.first), fullScreen: true)
+        }
+    }
+
+    func testFloatingWindowOverUsualPoint() async throws {
+        try await withActiveApplication {
+            try await exercise(try XCTUnwrap(NSScreen.screens.first), fullScreen: false, plantWindow: true)
+        }
+    }
+
+    // Keep the marker and the click beside it in the Deck's 72-point margin.
+    private func clearCenter(on host: NSWindow, screen: NSScreen, usual: NSPoint, width: CGFloat,
+                             planted: NSWindow?) throws -> NSPoint {
+        func clear(_ center: NSPoint) -> Bool {
+            let outside = NSPoint(x: center.x + 40, y: center.y)
+            return screen.frame.contains(center) && screen.frame.contains(outside)
+                && front(at: center) == host.windowNumber && front(at: outside) == host.windowNumber
+        }
+        if clear(usual) { return usual }
+        let outside = NSPoint(x: usual.x + 40, y: usual.y)
+        for point in [usual, outside] {
+            let number = front(at: point)
+            guard number != host.windowNumber else { continue }
+            let detail = describe(number)
+            print("Models probe: blocked at \(point) by \(detail)")
+            let unexpected = number != planted?.windowNumber && NSApp.window(withWindowNumber: number) != nil
+            XCTAssertFalse(unexpected, windowFailure("Unexpected test window: \(detail)"))
+        }
+        for distance in stride(from: 8, through: Int(width / 2), by: 8) {
+            for offset in [-distance, distance] {
+                let center = NSPoint(x: usual.x + CGFloat(offset), y: usual.y)
+                guard center.x >= usual.x - width / 2 + 48,
+                      center.x <= usual.x + width / 2 - 48 else { continue }
+                if clear(center) { return center }
+            }
+        }
+        return try XCTUnwrap(nil as NSPoint?, windowFailure(
+            "No clear pair on this display at \(usual): \(describe(front(at: usual))), beside it: \(describe(front(at: outside)))"))
+    }
+
+    private func exercise(_ screen: NSScreen, fullScreen: Bool, plantWindow: Bool = false) async throws {
         let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
         var rect = deck.surfaceBounds
         rect.size.height += 72
@@ -145,13 +251,7 @@ import XCTest
         host.delegate = probe
         host.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        do {
-            try await waitForAppKit("Deck keyboard focus") { NSApp.keyWindow === host && NSApp.isActive }
-        } catch {
-            print("Models probe: active=\(NSApp.isActive) hostKey=\(host.isKeyWindow) visible=\(host.isVisible) " +
-                  "activeSpace=\(host.isOnActiveSpace) regular=\(NSApp.activationPolicy() == .regular)")
-            throw error
-        }
+        try await waitForHost(host, "Deck keyboard focus")
         if fullScreen {
             host.toggleFullScreen(nil)
             try await waitForAppKit("native full screen") { probe.inFullScreen && host.isOnActiveSpace }
@@ -159,15 +259,31 @@ import XCTest
         XCTAssertEqual(host.screen, screen)
         let models = try XCTUnwrap(deck.input.parts["key-page-models"])
         let quota = try XCTUnwrap(deck.input.parts["key-page-quota"])
-        let center = host.convertPoint(toScreen: NSPoint(x: rect.width / 2, y: rect.height - 36))
+        let usual = host.convertPoint(toScreen: NSPoint(x: rect.width / 2, y: rect.height - 36))
+        var planted: NSPanel?
+        defer { planted?.close() }
+        if plantWindow {
+            let panel = NSPanel(contentRect: NSRect(x: usual.x - 24, y: usual.y - 24, width: 48, height: 48),
+                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            panel.isReleasedWhenClosed = false
+            panel.level = .floating
+            panel.orderFrontRegardless()
+            planted = panel
+            try await waitForAppKit("floating panel over the usual point") { self.front(at: usual) == panel.windowNumber }
+        }
+        try await waitForHost(host, "the Deck before the points are chosen")
+        let center = try clearCenter(on: host, screen: screen, usual: usual, width: rect.width, planted: planted)
+        if plantWindow { XCTAssertNotEqual(center, usual) }
         let outside = NSPoint(x: center.x + 40, y: center.y)
         deck.onInput = { probe.receive($0.event, from: host, at: center) }
         let before = try memoryKiB()
         for reason in ["Escape", "page", "lock notification"] {
+            try await waitForHost(host, "the Deck before \(reason)", at: [center, outside])
             XCTAssertTrue(host.makeFirstResponder(models))
             XCTAssertTrue(deck.input.activate(models))
             let overlay = try XCTUnwrap(probe.controller.overlay?.picture)
             let hit = try XCTUnwrap(probe.controller.overlay?.hit)
+            let panelNumbers = [overlay.windowNumber, hit.windowNumber]
             try await waitForAppKit("both panels on the active Space and drawing") {
                 overlay.isOnActiveSpace && hit.isOnActiveSpace && overlay.occlusionState.contains(.visible)
                     && hit.occlusionState.contains(.visible) && probe.surface.times.count >= 2
@@ -200,8 +316,14 @@ import XCTest
                 probe.locks.post(name: ModelsLaunchController.screenIsLocked, object: nil)
             }
             XCTAssertFalse(overlay.isVisible || hit.isVisible)
-            try await waitForAppKit("WindowServer to drop the closed panels") {
-                NSWindow.windowNumber(at: center, belowWindowWithWindowNumber: 0) == host.windowNumber
+            do {
+                try await waitForAppKit("WindowServer to drop the closed panels") {
+                    let listed = (NSWindow.windowNumbers(options: [.allSpaces]) ?? []).map(\.intValue)
+                    return self.front(at: center) == host.windowNumber && !panelNumbers.contains(where: listed.contains)
+                }
+            } catch {
+                XCTFail(windowFailure("After \(reason) at \(center): \(describe(front(at: center)))"))
+                throw error
             }
             print("Models probe: closed via \(reason)")
         }
@@ -210,6 +332,16 @@ import XCTest
         if fullScreen {
             host.toggleFullScreen(nil)
             try await waitForAppKit("native full screen exit") { !probe.inFullScreen }
+            try await waitForHost(host, "the Deck after full screen")
+        }
+        // Leave no window behind for the next test.
+        let numbers = [host.windowNumber] + (planted.map { [$0.windowNumber] } ?? [])
+        deck.onInput = nil
+        planted?.close()
+        host.close()
+        try await waitForAppKit("WindowServer to drop the test windows") {
+            let listed = (NSWindow.windowNumbers(options: [.allSpaces]) ?? []).map(\.intValue)
+            return !numbers.contains(where: listed.contains)
         }
     }
 }

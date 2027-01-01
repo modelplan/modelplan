@@ -37,6 +37,10 @@ import ModelPlanWire
     public var look: (any SettingsHostedLook)? {
         didSet { if look !== oldValue { keySection?.look = look; render() } }
     }
+    /// The edition determines which surfaces the subscription order controls.
+    public var showsDeckColumns = true {
+        didSet { if showsDeckColumns != oldValue, rowsView != nil { render() } }
+    }
     /// The new window's column.
     private static let hostedColumn: CGFloat = 424
     /// The least width a row's text keeps beside its buttons there.
@@ -62,6 +66,12 @@ import ModelPlanWire
         public let pending: Bool
         public let request: UUID?
         public let perform: @MainActor (String, NSWindow) -> Void
+
+        var addAction: String? {
+            if actions.contains("allow") { return "allow" }
+            if actions.contains("add-history") { return "add-history" }
+            return nil
+        }
 
         public init(tool: String, details: [String], actions: [String], notice: String?,
                     needsInspection: Bool, removed: Bool, pending: Bool, request: UUID?,
@@ -965,8 +975,12 @@ import ModelPlanWire
         handlers.keyboardMoved = { [weak self] id in self?.keyboardRowID = id; self?.keyboardMoveAt = Date() }
         handlers.add = { [weak self] tool in
             guard let self else { return }
-            if let item = self.management[tool], let window = self.window, item.actions.contains("allow") {
-                item.perform("allow", window)
+            if let item = self.management[tool], let window = self.window, let action = item.addAction {
+                item.perform(action, window)
+                if action == "add-history", self.management[tool]?.pending == true {
+                    window.contentView?.layoutSubtreeIfNeeded()
+                    self.rowsView?.scrollToRow(tool)
+                }
             } else if self.management[tool] == nil {
                 _ = self.controller.requestToolChoice(tool, on: true)
             }
@@ -1013,7 +1027,7 @@ import ModelPlanWire
             canMutate: controller.canMutate, canSave: context.canSave, canResetOrder: context.canResetOrder && rowActions.resetOrder != nil,
             fixAvailable: { [weak self] row in self?.canPerformFix(row.withCapabilityFix) ?? false },
             notInstalledExpanded: notInstalledExpanded, notices: notices, handlers: handlers, highlightedID: highlightedRowID,
-            management: management,
+            showsDeckColumns: showsDeckColumns, management: management,
             manage: { [weak self] id, action, window in self?.management[id]?.perform(action, window) },
             availableExpanded: availableExpanded,
             inspect: { [weak self] in Task { await self?.controller.inspectConsent() } },

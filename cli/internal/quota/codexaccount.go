@@ -484,10 +484,21 @@ func awaitingFirstRead(s *accountSnap) bool {
 	return s == nil || s.Status != "ok" && s.FirstFailures > 0 && s.FirstFailures <= len(firstReadRetries)
 }
 
+func (s *accountSnap) retryOnAccountInterval() bool {
+	if s == nil || s.Status == "ok" {
+		return false
+	}
+	code := s.failureCode()
+	return code == "rpc_error" || code == "timeout"
+}
+
 // accountFailureWait is how long the recorded failure holds the next read back.
 func accountFailureWait(s *accountSnap) time.Duration {
 	if s != nil && s.Status != "ok" && s.FirstFailures > 0 && s.FirstFailures <= len(firstReadRetries) {
 		return firstReadRetries[s.FirstFailures-1]
+	}
+	if s.retryOnAccountInterval() {
+		return AccountEvery
 	}
 	if s != nil && s.Status != "ok" && transientFailure(s.failureCode()) {
 		n := min(max(failureStreak(s), 1), len(transientRetries))
@@ -496,9 +507,8 @@ func accountFailureWait(s *accountSnap) time.Duration {
 	return accountRetryAfter
 }
 
-// transientRetries (owner bad case 2026-11-28): a failure that clears on its own is asked again
-// soon and then less often, ending at the ordinary wait. CodexBar retries every failure on its
-// normal timer (Sources/CodexBar/Settings/SettingsStore.swift:9-34, five minutes by default).
+// RPC errors and timeouts follow the normal account interval (#4489).
+// Other transient failures retry less often until they reach the ordinary wait.
 var transientRetries = []time.Duration{5 * time.Minute, 10 * time.Minute, 20 * time.Minute, accountRetryAfter}
 
 // RetrySpread is the most the scheduler adds to a retry's wait, to spread the requests.
@@ -1390,12 +1400,16 @@ func (l codexIndividualLimit) raw() json.RawMessage {
 
 func codexMonthlyWindow(raw json.RawMessage, now time.Time) (Window, bool) {
 	var fields struct {
-		Limit          json.RawMessage `json:"limit"`
-		Used           json.RawMessage `json:"used"`
-		Remaining      json.RawMessage `json:"remainingPercent"`
-		RemainingSnake json.RawMessage `json:"remaining_percent"`
-		Reset          json.RawMessage `json:"resetsAt"`
-		ResetSnake     json.RawMessage `json:"resets_at"`
+		Enforcement      json.RawMessage `json:"enforcementMode"`
+		EnforcementSnake json.RawMessage `json:"enforcement_mode"`
+		Unit             json.RawMessage `json:"balanceUnit"`
+		UnitSnake        json.RawMessage `json:"balance_unit"`
+		Limit            json.RawMessage `json:"limit"`
+		Used             json.RawMessage `json:"used"`
+		Remaining        json.RawMessage `json:"remainingPercent"`
+		RemainingSnake   json.RawMessage `json:"remaining_percent"`
+		Reset            json.RawMessage `json:"resetsAt"`
+		ResetSnake       json.RawMessage `json:"resets_at"`
 	}
 	if len(raw) == 0 || json.Unmarshal(raw, &fields) != nil {
 		return Window{}, false
@@ -1411,8 +1425,44 @@ func codexMonthlyWindow(raw json.RawMessage, now time.Time) (Window, bool) {
 		return finite(&n, 0, math.MaxFloat64)
 	}
 	limit := number(fields.Limit)
-	if limit == nil || *limit == 0 {
-		return Window{}, false
+	mode := fields.Enforcement
+	if mode == nil {
+		mode = fields.EnforcementSnake
+	}
+	// CodexBar 34f1dabdb, CodexSpendControlsMonthlyUsage.swift:uncappedCreditsUsed.
+	// Use the amount in the existing individual limit reply and retain the same
+	// window identity so a change in enforcement replaces the previous reading.
+	inactive := false
+	switch strings.ToLower(markerWord(mode)) {
+	case "none", "off", "disabled", "no_limit":
+		inactive = true
+	}
+	if inactive || limit == nil || *limit == 0 {
+		unit := fields.Unit
+		if unit == nil {
+			unit = fields.UnitSnake
+		}
+		if unit != nil && string(unit) != "null" && !strings.EqualFold(markerWord(unit), "credit") {
+			return Window{}, false
+		}
+		amount := finite(number(fields.Used), 0, 1e9)
+		if amount == nil {
+			return Window{}, false
+		}
+		if !inactive {
+			if mode != nil && string(mode) != "null" {
+				return Window{}, false
+			}
+			if limit == nil && fields.Limit != nil && string(fields.Limit) != "null" {
+				return Window{}, false
+			}
+			// A bare 0/0 can be an empty placeholder.
+			if limit != nil && *amount == 0 {
+				return Window{}, false
+			}
+		}
+		return Window{Kind: "monthly", Limit: "credits", UsedUSD: amount, ObservedAt: now.UTC(),
+			ResetMode: "unknown", DurationUnreported: true}, true
 	}
 	left := number(fields.Remaining)
 	if left == nil {
@@ -2395,10 +2445,11 @@ func creditCards(count int, expiries []*time.Time) []Card {
 // The independent attempt file survives Forget and is checked inside the
 // existing provider lock by explicit CLI and app-server refreshes alike.
 func codexRefreshNext(cache string) (time.Time, error) {
-	next, err := loadReaderAttempt(cache, "codex")
+	budget, err := readReaderAttempt(cache, "codex")
 	if err != nil {
-		return next, err
+		return time.Time{}, err
 	}
+	next := budget.NextAttemptAt
 	state, _ := consent.Current()
 	if snapshot := loadCurrentAccount(cache, state); snapshot != nil {
 		wait := AccountEvery
@@ -2406,6 +2457,11 @@ func codexRefreshNext(cache string) (time.Time, error) {
 			wait = accountFailureWait(snapshot)
 		}
 		until := snapshot.ObservedAt.Add(wait)
+		// A previous version saved a longer local backoff for this same failed read.
+		if snapshot.retryOnAccountInterval() &&
+			budget.AttemptAt != nil && budget.AttemptAt.Equal(snapshot.ObservedAt) && budget.ServerUntil == nil {
+			next = until
+		}
 		if until.After(next) {
 			next = until
 		}
