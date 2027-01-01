@@ -437,9 +437,12 @@ test("the Deck light scenario takes both finishes at the three far places, in on
   assert.ok(harness.includes("removeObject(forKey: CockpitConsoleOwner.deckLightFollowsKey)"));
 });
 
-test("the Where notices wait accepts the account line a full list states below the projects", () => {
-  const harness = fs.readFileSync(new URL("../../desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift", import.meta.url), "utf8");
-  assert.match(harness, /te-where-sessions\] \.te-muted, \[data-role=te-where-account\]'\)"\)\s+images\.append\(try await image\("where-notices"\)\)/);
+test("Where captures wait for the account and overflow notices by their own roles", () => {
+  const [scene] = plan("Design-captures: 4239-te-where-sessions", registry).scenarios;
+  assertListed(scene, ["where", "where-unassigned"]);
+  const harness = harnessText(scene);
+  assert.match(harness, /querySelector\('\[data-role=te-where-account\]'\)"\)\s+images\.append\(try await image\("where-notices"\)\)/);
+  assert.match(harness, /querySelector\('\[data-role=te-where-more\]'\)\?\.textContent\.includes\('\\\(omittedNotice\)'\)"\)\s+images\.append\(try await image\("where-other-sessions"\)\)/);
 });
 
 test("the fallback plate scenario takes its sample points from the app's key frames", () => {

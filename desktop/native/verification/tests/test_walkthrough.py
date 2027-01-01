@@ -1704,20 +1704,25 @@ class RecordedPageTrees(unittest.TestCase):
             quota.check({"emptyBody": "label^:Quota · "}, quota.out, {})
 
     def test_zh_words_are_the_cockpit_strings(self):
-        """No zh leg has run: every zh witness word must be the string table's own text."""
+        """The zh targets must match the cockpit text for each recorded English witness."""
         strings = ROOT.parents[2] / "cockpit/src/strings/te"
         zh = profile("dogfood")["walk"]["targets"]["zh-Hans"]
         source = {name: (strings / (name + ".ts")).read_text(encoding="utf-8") for name in ("where", "common")}
         wanted = {  # witness target: (file, English entry, zh entry, the zh text the target starts, contains or equals)
             "title^:7 days": ("common", "'7d': '7 days'", "'7d': '7天'", "7天"),
             "value~: session": ("where", 'count: "{n} sessions"', 'count: "{n} 个会话"', "个会话"),
-            "value:No projects recorded": ("where", 'noProjects: "No projects recorded"', 'noProjects: "没有项目记录"', "没有项目记录"),
             "value~:Compare only, nothing changes": ("common", 'compare: "Compare only, nothing changes', 'compare: "只是比较，不改任何设置', "只是比较，不改任何设置"),
         }
         for english, (name, en_entry, zh_entry, chinese) in wanted.items():
             self.assertIn(en_entry, source[name], english)
             self.assertIn(zh_entry, source[name], english)
             self.assertEqual(zh[english].split(":", 1)[1], chinese, english)
+        # Where takes its empty-project message from the shared catalogue.
+        catalogue = ROOT.parents[3] / "scripts/catalogue"
+        en, zh_cn = (json.loads((catalogue / f"{locale}.json").read_text(encoding="utf-8"))
+                     for locale in ("en", "zh-CN"))
+        self.assertEqual(en["where.noProjects"], "No projects recorded")
+        self.assertEqual(zh["value:No projects recorded"], "value:" + zh_cn["where.noProjects"])
         # The zh legs ask for Chinese words: no English witness text is left in the retargeted page steps.
         for step_id in PAGE_STEPS.values():
             retargeted = json.dumps(d.retarget(self.STEPS[step_id]["checks"], zh), ensure_ascii=False)

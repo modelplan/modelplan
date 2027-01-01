@@ -855,16 +855,22 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await capture('comparison');
 
       await page.locator('[data-act=page2]').click();
-      const name = page.locator('.te-where-model .te-name').filter({ hasText: longName });
-      const row = name.locator('..');
-      await expect(row).toContainText(marker);
+      // P34: the unlisted name is inert. Its marker occupies the second line of the same model cell.
+      const cell = page.locator('.te-where-model').filter({ has: page.getByText(longName, { exact: true }) });
+      const name = cell.locator('.te-name');
+      const badge = cell.getByText(`· ${marker}`, { exact: true });
+      await expect(name).toHaveText(longName);
+      await expect(badge).toBeVisible();
+      await expect(cell.getByRole('link')).toHaveCount(0);
       await expect(page.locator('[data-role=te-where-sessions]')).toContainText(locale === 'en' ? 'Unknown model' : '未知模型');
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
-      expect(await name.evaluate(node => {
-        const marker = node.nextElementSibling;
-        return getComputedStyle(node).textOverflow === 'ellipsis' && node.scrollWidth > node.clientWidth &&
-          marker.getBoundingClientRect().right <= node.parentElement.getBoundingClientRect().right;
-      })).toBe(true);
+      expect(await name.evaluate(node => getComputedStyle(node).textOverflow === 'ellipsis' &&
+        node.scrollWidth > node.clientWidth)).toBe(true);
+      const [bounds, label, tag] = await Promise.all([cell.boundingBox(), name.boundingBox(), badge.boundingBox()]);
+      expect(tag.y).toBeGreaterThanOrEqual(label.y + label.height);
+      expect(tag.x).toBeGreaterThanOrEqual(bounds.x);
+      expect(tag.x + tag.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+      expect(tag.y + tag.height).toBeLessThanOrEqual(bounds.y + bounds.height);
       await capture('where');
 
       await page.locator('[data-role=te-subscription]').first().click();
