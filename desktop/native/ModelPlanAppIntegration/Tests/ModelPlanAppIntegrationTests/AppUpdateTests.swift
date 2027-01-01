@@ -27,13 +27,27 @@ final class AppUpdateTests: XCTestCase {
         }
     }
 
-    func testScheduleIsDailyWithUpToAnHourOfJitter() {
-        XCTAssertEqual(AppUpdateSchedule.interval(unit: 0), 86_400)
-        XCTAssertEqual(AppUpdateSchedule.interval(unit: 0.5), 88_200)
-        XCTAssertEqual(AppUpdateSchedule.interval(unit: 1), 90_000)
-        XCTAssertEqual(AppUpdateSchedule.interval(unit: -3), 86_400)
-        XCTAssertEqual(AppUpdateSchedule.interval(unit: .nan), 86_400)
-        XCTAssertEqual(AppUpdateSchedule.interval(unit: 9), 90_000)
+    func testScheduleIsHourlyWithUpToFiveMinutesOfJitter() {
+        XCTAssertEqual(AppUpdateSchedule.interval(unit: 0), 3_600)
+        XCTAssertEqual(AppUpdateSchedule.interval(unit: 0.5), 3_750)
+        XCTAssertEqual(AppUpdateSchedule.interval(unit: 1), 3_900)
+        XCTAssertEqual(AppUpdateSchedule.interval(unit: -3), 3_600)
+        XCTAssertEqual(AppUpdateSchedule.interval(unit: .nan), 3_600)
+        XCTAssertEqual(AppUpdateSchedule.interval(unit: 9), 3_900)
+    }
+
+    func testLaunchAndWakeUseTheLastCheckAndTheActualInterval() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func due(_ age: TimeInterval?, automatic: Bool = true, busy: Bool = false) -> Bool {
+            AppUpdateSchedule.overdue(lastCheck: age.map { now.addingTimeInterval(-$0) }, now: now,
+                                      interval: AppUpdateSchedule.interval(unit: 0.5), automatic: automatic, busy: busy)
+        }
+        XCTAssertTrue(due(nil))
+        XCTAssertFalse(due(3_749))
+        XCTAssertTrue(due(3_750))
+        XCTAssertTrue(due(86_400))
+        XCTAssertFalse(due(86_400, automatic: false))
+        XCTAssertFalse(due(86_400, busy: true))
     }
 
     func testD831PendingOfferIsKeptForTheSameInstallationAndFeedOnly() throws {
@@ -56,7 +70,7 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertEqual(AppUpdateOutcome.found(offer).settingsState?.0, .available)
         XCTAssertEqual(AppUpdateOutcome.found(offer).settingsState?.1, offer)
         XCTAssertEqual(AppUpdateOutcome.noUpdate.settingsState?.0, .current)
-        XCTAssertEqual(AppUpdateOutcome.unreachable.settingsState?.0, .failed)
+        XCTAssertNil(AppUpdateOutcome.unreachable.settingsState, "A failed check restores the state before the check")
         XCTAssertNil(AppUpdateOutcome.dismissed.settingsState)
     }
 

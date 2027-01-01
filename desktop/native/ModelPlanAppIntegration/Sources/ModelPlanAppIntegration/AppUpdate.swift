@@ -3,6 +3,7 @@ import Foundation
 import ModelPlanCockpitWeb
 import ModelPlanSettings
 #if MODELPLAN_SPARKLE && canImport(Sparkle)
+import AppKit
 import Sparkle
 #endif
 
@@ -47,12 +48,16 @@ public struct AppUpdateConfiguration: Equatable, Sendable {
     }
 }
 
-/// The schedule: once a day plus up to an hour of jitter, re-drawn at every launch, so copies installed at the
-/// same moment do not hit the feed together (the same idea as the publication client's cadence + jitter). Sparkle
-/// measures from the last check, not from launch, so a relaunch does not add a request.
+/// Sparkle measures from the last check. Spread the hourly checks over five minutes.
 public enum AppUpdateSchedule {
-    public static let baseInterval: TimeInterval = 86_400
-    public static let maximumJitter: TimeInterval = 3_600
+    public static let baseInterval: TimeInterval = 3_600
+    public static let maximumJitter: TimeInterval = 300
+
+    static func overdue(lastCheck: Date?, now: Date, interval: TimeInterval, automatic: Bool, busy: Bool) -> Bool {
+        guard automatic, !busy else { return false }
+        guard let lastCheck else { return true }
+        return now.timeIntervalSince(lastCheck) >= interval
+    }
     /// R1393-7: Sparkle asks whether its own window may show a scheduled find; never, focused or not (gentle reminder).
     public static func showsScheduledWindow(immediateFocus: Bool) -> Bool { false }
     /// `unit` is a uniform random number in 0..<1; out-of-range input is clamped.
@@ -88,7 +93,7 @@ public enum AppUpdateOutcome: Equatable, Sendable {
         switch self {
         case .found(let offer): return (.available, offer)
         case .noUpdate: return (.current, nil)
-        case .unreachable: return (.failed, nil)
+        case .unreachable: return nil
         // Closing Sparkle's window, cancelling or postponing is not a failed check: leave the row as it was.
         case .dismissed: return nil
         }
@@ -140,6 +145,14 @@ struct AppUpdateReminder {
         guard unreadID == id else { return false }
         acknowledgedBuild = offer?.buildVersion
         return true
+    }
+}
+
+extension EngineDockMenuApplication {
+    func publishUpdateReminder() {
+        let lit = teUpdateReminder != nil
+        if lit != appUpdateAvailable { setAppUpdateAvailable(lit) }
+        onTEReminderChange?()
     }
 }
 
@@ -295,6 +308,20 @@ public enum AppUpdateServiceFactory {
         updater.automaticallyChecksForUpdates = automaticChecks
         controller.startUpdater()
         report(.notChecked, offer: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(relay, selector: #selector(SparkleUpdaterRelay.didWake(_:)),
+                                                          name: NSWorkspace.didWakeNotification, object: nil)
+        checkIfOverdue()
+    }
+
+    /// Sparkle starts its scheduler on the next main queue turn. A quiet check started here owns that
+    /// cycle, and Sparkle schedules the next one on completion. On wake its timer may already be firing.
+    fileprivate func checkIfOverdue() {
+        let updater = controller.updater
+        guard AppUpdateSchedule.overdue(lastCheck: updater.lastUpdateCheckDate, now: Date(),
+                                        interval: updater.updateCheckInterval, automatic: updater.automaticallyChecksForUpdates,
+                                        busy: updater.sessionInProgress || !updater.canCheckForUpdates) else { return }
+        channels.checkIssued()
+        updater.checkForUpdateInformation()
     }
 
     func apply(automaticChecks: Bool, channel: UpdateChannel) {
@@ -308,6 +335,8 @@ public enum AppUpdateServiceFactory {
             // A07/b15: the new channel's check is owed; it runs now, when the running session ends, or once the updater
             // is ready again.
             if channels.select(channel) { runOwedCheck() }
+        } else if automaticChecks && channels.checkOwed {
+            runOwedCheck()
         }
     }
 
@@ -316,7 +345,7 @@ public enum AppUpdateServiceFactory {
     private func runOwedCheck(attempt: Int = 0) {
         owedRetry?.cancel()
         owedRetry = nil
-        guard started, channels.checkOwed else { return }
+        guard started, channels.checkOwed, controller.updater.automaticallyChecksForUpdates else { return }
         let updater = controller.updater
         if updater.canCheckForUpdates, !updater.sessionInProgress {
             channels.checkIssued()
@@ -365,6 +394,10 @@ public enum AppUpdateServiceFactory {
 /// thread, so each hops with `MainActor.assumeIsolated` (the Pulse `UpdaterRelay` pattern).
 private final class SparkleUpdaterRelay: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate {
     weak var owner: SparkleAppUpdateService?
+
+    @objc func didWake(_ notification: Notification) {
+        Task { @MainActor [weak self] in self?.owner?.checkIfOverdue() }
+    }
     /// Read by Sparkle at every check, so a channel change applies to the next one.
     var channel: UpdateChannel = .stable
     /// SUFeedURL from Info.plist (already validated by AppUpdateConfiguration).
@@ -421,11 +454,10 @@ private final class SparkleUpdaterRelay: NSObject, SPUUpdaterDelegate, SPUStanda
     }
 
     // Gentle reminders (Sparkle 2, background apps): a scheduled find never pops a window over the user's work.
-    // The About row shows the version and the gear's blue lamp (D532 option B) is the visible reminder; pressing it
-    // opens About, whose "Check for updates" shows Sparkle's own window.
+    // The app's Alerts row opens the same update window as About.
     nonisolated var supportsGentleScheduledUpdateReminders: Bool { true }
 
-    /// R1393-7: a scheduled find never shows Sparkle's window, in either focus state; the gear lamp is the reminder.
+    /// R1393-7: a scheduled find never shows Sparkle's window, in either focus state.
     /// Only "Check for updates" (a user-initiated check, which never comes through here) shows Sparkle's UI.
     nonisolated func standardUserDriverShouldHandleShowingScheduledUpdate(_ update: SUAppcastItem,
                                                                           andInImmediateFocus immediateFocus: Bool) -> Bool {

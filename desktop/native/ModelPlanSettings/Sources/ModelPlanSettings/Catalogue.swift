@@ -314,7 +314,7 @@ public enum SettingsCatalogue {
         .init(.activeDisplay,"Follow active display","跟随当前屏幕","The bar moves to the screen you are using.","额度条跟到你正在用的屏幕上。"),
         .init(.order,"Subscription order","订阅顺序","One shared order for the Quota Bar and Deck; hidden entries remain editable.","额度条与完整面板共用顺序；隐藏项仍可编辑。"),
         .init(.login,LoginSetting.title.english,LoginSetting.title.chinese,"Start ModelPlan after signing in to your Mac.","登录 Mac 后自动启动 ModelPlan。"),
-        .init(.automaticUpdates,"Check for updates automatically","自动检查更新","Mentions a new version quietly in the menu.","有新版本时，在菜单里轻轻提醒。"),
+        .init(.automaticUpdates,"Check for updates automatically","自动检查更新","New versions appear in Alerts, Glance and by the menu bar icon.","新版本会在提醒、速览和菜单栏圆点显示。"),
         .init(.menuDisplay,"Menu-bar display","菜单栏显示","Automatic: the icon, a number only when the quota runs low. Or choose icon only, the least-left percentage or two windows.","自动：平时只显示图标，额度偏低时才显示数字；也可选仅图标、剩得最少的百分比，或并排显示两个时段。"),
         .init(.openShortcut,"Open Deck shortcut","打开完整面板快捷键","It may not work from other apps; it still works inside ModelPlan.","有时无法在其他应用里触发；在 ModelPlan 里仍然可用。"),
         .init(.dockShortcut,"Find Quota Bar shortcut","找到额度条快捷键","Shows where the Quota Bar is. It does not fire while you are typing.","指出额度条在哪里；正在打字时不会触发。"),

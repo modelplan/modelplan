@@ -214,14 +214,14 @@ async function update(d, row) {
   await expect(alerts(d)).toBeVisible();
   const item = alerts(d).locator('li').filter({ hasText: known ? 'ModelPlan' : 'Codex' });
   await expect(item).toBeVisible();
-  differs(row);
+  if (row.code_differs) differs(row);
   if (!appearance.teCanUpdate) return expect(item.getByRole('button')).toHaveCount(0, { timeout: 1000 });
   const word = row.press.split(' / ')[d.locale === 'en' ? 0 : 1];
   const button = item.getByRole('button', { name: word, exact: true });
   await expect(button).toHaveCount(1, { timeout: 1000 });
   await button.click();
   await expect(alerts(d)).toBeVisible();
-  expect((await sent(d)).map(m => m.action)).toContain(known ? 'openSettingsUpdate' : 'teCheckUpdates');
+  expect((await sent(d)).map(m => m.action)).toContain('teCheckUpdates');
 }
 
 async function acknowledge(d) {

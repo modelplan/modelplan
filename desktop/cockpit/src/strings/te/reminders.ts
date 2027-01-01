@@ -2,8 +2,8 @@
 export const teReminderWords = {
   en: {
     unread: "{n} unread", allRead: "All read", none: "No unread reminders",
-    close: "Press again to mark as read", hide: "Press Alerts again to close", markRead: "Mark as read",
-    noReminders: 'No reminders', retry: 'Retry', updateAvailable: 'A ModelPlan update is available',
+    close: "Press again to mark as read", hide: "Press Alerts again to close", viewUpdate: "View update",
+    noReminders: 'No reminders', retry: 'Retry', updateAvailable: 'ModelPlan update available',
     yesterday: "Yesterday", remaining: "{window} quota down to {pct}%", restore: " · back in {time}",
     runOut: "{window} runs out ~{time}", runOutLead: "At this pace, ", runOutGap: "", usedUp: "{window} used up", usedUpBack: " · back {time}",
     cantRead: "{name} can't be read", lastOk: " · last ok {time}",
@@ -17,7 +17,7 @@ export const teReminderWords = {
   },
   "zh-CN": {
     unread: "{n} 条未读", allRead: "全部已读", none: "没有未读提醒",
-    close: "再按一次标为已读", hide: "再按「提醒」收起", markRead: "标为已读",
+    close: "再按一次标为已读", hide: "再按「提醒」收起", viewUpdate: "查看更新",
     noReminders: '没有提醒', retry: '重试', updateAvailable: 'ModelPlan 有新版本',
     yesterday: "昨天", remaining: "{window}只剩 {pct}%", restore: " · {time}后恢复",
     runOut: "{window}约 {time} 用完", runOutLead: "按当前速度，", runOutGap: " ", usedUp: "{window}已用完", usedUpBack: " · {time} 恢复",

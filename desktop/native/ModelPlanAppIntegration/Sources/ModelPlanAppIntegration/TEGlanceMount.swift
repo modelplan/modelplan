@@ -39,6 +39,11 @@ extension EngineDockMenuApplication {
                 self?.openGlanceSubscriptions()
             },
             reviewConsent: reviewConsent,
+            viewUpdate: { [weak self] id in
+                guard let self, self.teUpdateReminder == id, let updater = self.updateService else { return }
+                self.teGlance?.surfaceFollows()
+                updater.checkNow()
+            },
             deckPlace: { [weak self] in
                 guard let frame = (self?.teGlance as? TEGlanceWindow)?.placement?.frame else { return nil }
                 return deckPlace(frame)

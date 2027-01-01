@@ -85,8 +85,13 @@ import ModelPlanWire
         }
         for (index, alert) in (alerts?.rows ?? []).enumerated() {
             let spoken = [alert.name, alert.message, alert.time].filter { !$0.isEmpty }.joined(separator: " ")
-            all.append(Element(target: .alert(alert.id), frame: alertFrame(index), spoken: spoken,
-                               action: alert.memberID.isEmpty ? nil : .route(.glanceOpenMember(alert.memberID)), tooltip: spoken))
+            let action: TEGlanceAction?
+            if alert.memberID.isEmpty {
+                action = alerts?.update.map { .viewUpdate($0) }
+            } else {
+                action = .route(.glanceOpenMember(alert.memberID))
+            }
+            all.append(Element(target: .alert(alert.id), frame: alertFrame(index), spoken: spoken, action: action, tooltip: spoken))
         }
         if let alerts, let more = alerts.more {
             all.append(Element(target: .alert("more"), frame: alertFrame(alerts.rows.count), spoken: more, action: nil))

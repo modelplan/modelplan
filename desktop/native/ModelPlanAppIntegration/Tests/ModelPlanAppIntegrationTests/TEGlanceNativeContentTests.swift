@@ -38,12 +38,17 @@ import XCTest
         return try XCTUnwrap(JSONDecoder().decode(Fixture.self, from: data).scenes.first { $0.name == name }, name).surfaces.glance
     }
 
-    private func content(chinese: Bool = false, onAlerts: @escaping (Bool) -> Void = { _ in }) -> TEGlanceNativeContent {
+    private func content(chinese: Bool = false, update: UUID? = nil, viewUpdate: @escaping @MainActor (UUID) -> Void = { _ in },
+                         onAlerts: @escaping (Bool) -> Void = { _ in }) -> TEGlanceNativeContent {
         let content = TEGlanceNativeContent(environment: .init(
             display: { [unowned self] in (surface, countsUsed) },
             want: { [unowned self] in wanted.append($0 != nil) },
             alerts: { [unowned self] _, _, chinese, used in
                 onAlerts(used)
+                if let update {
+                    return TEGlanceAlerts(records: [], hidden: [], update: .init(id: update, read: false), inputs: [],
+                                          runOuts: [:], names: [:], now: Date(), chinese: chinese)
+                }
                 return TEGlanceAlerts(rows: unread.map { .init(id: $0, memberID: $0, name: $0, message: "", time: "") },
                                       ids: unread, update: nil, chinese: chinese)
             },
@@ -51,7 +56,7 @@ import XCTest
             chinese: { chinese }, dark: { false }, zaiMarkEnabled: true, now: { Date(timeIntervalSince1970: 1_797_000_000) },
             addSubscription: { [unowned self] in settings += 1 },
             manageSubscriptions: { [unowned self] in managed += 1 },
-            reviewConsent: { [unowned self] in reviewed.append($0) }))
+            reviewConsent: { [unowned self] in reviewed.append($0) }, viewUpdate: viewUpdate))
         content.enabled = true
         return content
     }
@@ -95,6 +100,22 @@ import XCTest
 
     private let secondRow = CGPoint(x: 100, y: 52 + 40 + 48 + 20)
     private let alertsKey = CGPoint(x: 230, y: 32), panelKey = CGPoint(x: 318, y: 32)
+
+    func testPressingTheUpdateAlertOpensItsOfferInBothLanguages() throws {
+        for chinese in [false, true] {
+            let id = UUID()
+            var opened: [UUID] = []
+            let content = content(chinese: chinese, update: id, viewUpdate: { opened.append($0) })
+            let (glance, panel) = try open(content)
+            try click(alertsKey, panel)
+            let view = try XCTUnwrap(content.view as? TEGlanceFaceView)
+            let row = try XCTUnwrap(view.face?.elements.first { $0.target == .alert(id.uuidString) })
+            XCTAssertEqual(row.action, .viewUpdate(id))
+            try click(CGPoint(x: row.frame.midX, y: row.frame.midY), panel)
+            XCTAssertEqual(opened, [id])
+            withExtendedLifetime(glance) {}
+        }
+    }
 
     func testFullPanelOpensOnReleaseAndSlidingOffCancels() throws {
         let content = content()

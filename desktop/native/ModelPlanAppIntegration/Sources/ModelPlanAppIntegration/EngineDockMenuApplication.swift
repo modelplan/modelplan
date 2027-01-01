@@ -451,7 +451,7 @@ struct StatusNoticePresentation {
     func acknowledgeTEUpdate(_ id: UUID) {
         guard updateReminder.acknowledge(id) else { return }
         if let build = updateReminder.acknowledgedBuild { updateReadMemory?.save(build) }
-        onTEReminderChange?()
+        publishUpdateReminder()
         if usesTEMenuBar { renderMenu() }
     }
 
@@ -1536,8 +1536,6 @@ struct StatusNoticePresentation {
     /// D531: the updater's outcome reaches Settings > About and the cockpit gear's update lamp (D532 option B).
     private func observeUpdate(_ state: SettingsUpdateState, offer: AppUpdateOffer?) {
         guard !terminating else { return }
-        let lit = AppUpdateLamp.lit(after: state, wasLit: appUpdateAvailable)
-        if lit != appUpdateAvailable { setAppUpdateAvailable(lit) }
         var context = settings.editor.context
         let previousAlert = teUpdateAlert
         let previousOffer = updateReminder.offer
@@ -1555,7 +1553,7 @@ struct StatusNoticePresentation {
             settings.update(context: context)
         }
         let reminderChanged = previousAlert != teUpdateAlert
-        if reminderChanged { onTEReminderChange?() }
+        if reminderChanged { publishUpdateReminder() }
         guard settingsChanged || reminderChanged else { return }
         if usesTEMenuBar { renderMenu() }
     }
@@ -1565,7 +1563,7 @@ struct StatusNoticePresentation {
         var context = settings.editor.context
         context.availableUpdateVersion = updateReminder.offer?.displayVersion
         settings.update(context: context)
-        onTEReminderChange?()
+        publishUpdateReminder()
         if usesTEMenuBar { renderMenu() }
     }
     /// A committed Settings change reaches the updater: the automatic-check toggle and the channel.
@@ -1578,7 +1576,7 @@ struct StatusNoticePresentation {
         }
         updateOfferChannel = preferences.updateChannel
         updateService?.apply(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
-        if previous != teUpdateAlert { onTEReminderChange?(); if usesTEMenuBar { renderMenu() } }
+        if previous != teUpdateAlert { publishUpdateReminder(); if usesTEMenuBar { renderMenu() } }
     }
     func revealFirstWidget() {
         pendingFirstWidget = false

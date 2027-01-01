@@ -22,7 +22,7 @@
   {"id":"P21","from":"Comparison","press":"Model ›","to":"Models","back":["‹","Esc"],"code_differs":"The comparison name has no link."},
   {"id":"P22","from":"Models","press":"Answer name","to":"Effort levels","back":["Esc"],"code_differs":"The answers are text."},
   {"id":"P23","from":"Models","press":"Dot","to":"Effort levels","back":["Esc"],"code_differs":"The dot selects the model but leaves the levels folded."},
-  {"id":"P24","from":"Alerts","press":"View update / 查看更新","to":"Update window, list open","back":[],"code_differs":"The button marks the alert read."},
+  {"id":"P24","from":"Alerts","press":"View update / 查看更新","to":"Update window, list open","back":[]},
   {"id":"P25","from":"Alerts","press":"Check for updates / 检查更新","to":"Check, list open","back":[],"code_differs":"The failed read offers Subscriptions."},
   {"id":"P26","from":"Alerts","press":"Alerts again","to":"Close, read shown only","back":[]},
   {"id":"P27","from":"Details","press":"Page key","to":"Page, details closed","back":[]},
@@ -33,7 +33,7 @@
   {"id":"P32","from":"Details","press":"Model key","to":"Comparison replaces details","back":["same","Esc"],"code_differs":"Neither details nor the comparison opens."},
   {"id":"P33","from":"Where","press":"Unknown account tool","to":"Inert","back":[]},
   {"id":"P34","from":"Where subscription","press":"Unlisted model","to":"Inert","back":[]},
-  {"id":"P35","from":"Alerts","press":"Update without updater","to":"Inert","back":[],"code_differs":"The mark-read button remains."},
+  {"id":"P35","from":"Alerts","press":"Update without updater","to":"Inert","back":[]},
   {"id":"P36","from":"Glance closed","press":"Glance row, +N or Full panel","to":"Inert","back":[]},
   {"id":"P37","from":"Deck closed","press":"Close","to":"Inert","back":[]}
 ]

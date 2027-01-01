@@ -85,9 +85,12 @@ private actor IdleEngineClient: EngineClient {
         XCTAssertEqual(app.settingsHost.application.editor.context.updateState, .available)
         XCTAssertEqual(app.settingsHost.application.editor.context.availableUpdateVersion, "1.2.0")
         XCTAssertNil(app.teUpdateReminder, "Automatic checks off: a manual offer never creates an unread reminder")
+        XCTAssertFalse(app.appUpdateAvailable)
         try await app.settingsHost.application.editor.commit(SettingsB21Edit.automaticUpdates(true))
         let id = try XCTUnwrap(app.teUpdateReminder)
+        XCTAssertTrue(app.appUpdateAvailable)
         app.acknowledgeTEUpdate(id)
+        XCTAssertFalse(app.appUpdateAvailable)
         XCTAssertNil(app.teUpdateReminder)
         XCTAssertEqual(app.teUpdateAlert, .init(id: id, read: true), "A read offer stays listed while it is offered")
         XCTAssertEqual(app.settingsHost.application.editor.context.availableUpdateVersion, "1.2.0")
@@ -120,6 +123,7 @@ private actor IdleEngineClient: EngineClient {
         await relaunched.prepare()
         again.onStateChange?(.available, .init(buildVersion: "121", displayVersion: "1.2.0"))
         XCTAssertEqual(relaunched.teUpdateAlert?.read, true)
+        XCTAssertFalse(relaunched.appUpdateAvailable)
         XCTAssertNil(relaunched.teUpdateReminder)
 
         // Restart before the updater answers: the pending offer is listed again.
