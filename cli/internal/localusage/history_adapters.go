@@ -38,6 +38,7 @@ type historyDatum struct {
 var errUnsupportedHistory = errors.New("unsupported history mapping")
 
 type historyDecodeState struct {
+	grokFile     string
 	GrokScope    string `json:"grokScope,omitempty"`
 	Protocol     string `json:"protocol,omitempty"`
 	KimiOverflow bool   `json:"kimiOverflow,omitempty"`
@@ -414,14 +415,20 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 			Hidden   bool            `json:"hidden"`
 		}
 		if json.Unmarshal(b, &summary) != nil {
-			return nil, fmt.Errorf("unsupported history")
+			return nil, grokHistoryRule("summary_fields")
 		}
 		if len(summary.Info) > 0 && !summary.Created.IsZero() && summary.Messages != nil {
+			if state.grokFile == "usage.json" {
+				return nil, grokHistoryRule("turns_required")
+			}
 			state.GrokScope = "root"
 			if summary.Parent != "" || summary.Hidden || strings.HasPrefix(summary.Kind, "subagent") || strings.Contains(summary.Kind, "fork") || (len(summary.Forked) > 0 && string(summary.Forked) != "null") {
 				state.GrokScope = "excluded"
 			}
 			return nil, nil
+		}
+		if state.grokFile == "summary.json" {
+			return nil, grokHistoryRule("summary_required")
 		}
 		type usage struct {
 			Input      *int64    `json:"inputTokens"`
@@ -444,8 +451,14 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 				Models     map[string]usage `json:"modelUsage"`
 			} `json:"turns"`
 		}
-		if json.Unmarshal(b, &r) != nil || len(r.Turns) > 20000 {
-			return nil, fmt.Errorf("unsupported history")
+		if json.Unmarshal(b, &r) != nil {
+			return nil, grokHistoryRule("turn_fields")
+		}
+		if r.Turns == nil {
+			return nil, grokHistoryRule("turns_required")
+		}
+		if len(r.Turns) > 20000 {
+			return nil, grokHistoryRule("turn_limit")
 		}
 		// Each turn counts once (CodexBar 7e51f6593, behaviour only): the turn's own totalTokens
 		// and endedAt are authoritative. Model subtotals are kept as the breakdown only while
@@ -454,7 +467,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 		var out []historyDatum
 		for i, turn := range r.Turns {
 			if len(turn.Models) > 256 {
-				return nil, fmt.Errorf("unsupported history")
+				return nil, grokHistoryRule("model_limit")
 			}
 			at, _ := time.Parse(time.RFC3339Nano, turn.At)
 			key := strconv.Itoa(turn.Number)

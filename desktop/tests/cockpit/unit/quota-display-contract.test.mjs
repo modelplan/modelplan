@@ -6,7 +6,7 @@ import { linkCompiledStudy } from '../compiled-study-link.mjs';
 
 linkCompiledStudy();
 const { deckModel } = await import('../../../cockpit/.tmp/compiled/src/deck-model.js');
-const { quotaCells, quotaPage } = await import('../../../cockpit/.tmp/compiled/src/display/quota.js');
+const { columnCells, quotaCells, quotaPage } = await import('../../../cockpit/.tmp/compiled/src/display/quota.js');
 const table = JSON.parse(readFileSync(new URL('../../../../cli/internal/rows/testdata/quota-display.json', import.meta.url)));
 const now = Date.parse(table.now);
 const example = name => table.cases.find(entry => entry.name === name);
@@ -29,13 +29,12 @@ test('a stale aggregate keeps the other account current until its own deadline (
   assert.equal(quotaPage(rows, rows[1], 4).page, 0);
 });
 
-test('legacy readings keep the session and week through their display deadlines without a verdict', () => {
+test('a missing verdict exposes neither session nor week', () => {
   const entry = example('the cells hold the short and the long window');
   const legacy = { ...entry.account, quotaDisplay: undefined };
   const [row] = project(entry, now, [legacy]).rows;
-  assert.deepEqual(quotaCells(row).fields.map(w => [w.wire.role, w.remaining, w.stale]), [
-    ['session', 60, true], ['weekly', 70, true],
-  ]);
+  assert.deepEqual(quotaCells(row).fields, [undefined, undefined]);
+  assert.ok(row.windows.every(w => w.remaining === null));
   assert.equal(row.display.readingUsable, false);
   assert.equal(row.display.limitingWindowId, undefined);
   const deadline = Date.parse(legacy.windows[0].displayUntil);
@@ -50,10 +49,26 @@ test('the MCP scene keeps the count on its own page and shows the weekly plan in
   const count = row.windows.find(window => window.wire.limitKey === 'mcp');
   assert.equal(count.remaining, 5);
   const raw = projection.rows.find(tool => tool.id === row.row.id).accounts[0];
-  assert.equal(raw.quotaDisplay[0].limitingWindowId, count.wire.id);
+  assert.equal(raw.quotaDisplay[0].limitingWindowId, quotaCells(row).fields[1].wire.id);
   assert.equal(quotaCells(row).fields[1].wire.role, 'weekly');
   assert.equal(quotaCells(row).fields[1].remaining, 40);
   assert.equal(row.display.limitingWindowId, quotaCells(row).fields[1].wire.id);
+});
+
+test("a named plan column draws the window the engine names, not the narrower scope's", () => {
+  const drawn = (name, change = verdict => verdict) => {
+    const entry = structuredClone(example(name));
+    entry.display.forEach(change);
+    const [row] = project(entry).rows;
+    return [quotaCells(row).fields[1].wire.id, columnCells(row)[1].wire.id];
+  };
+  assert.deepEqual(drawn('a scoped window names the week before a tighter month'), ['m', 'w']);
+  assert.deepEqual(drawn('a scoped window names the month where the week has no value'), ['m', 'month']);
+  // A plan without a value has no column to name: the scoped window stands there with its own label.
+  assert.deepEqual(drawn('a scoped window names no plan column that has no value'), ['m', 'm']);
+  // The Deck does not choose by itself: it follows another answer of the engine too.
+  assert.deepEqual(drawn('a scoped window names the week before a tighter month',
+    verdict => { if (verdict.cells[1]?.planWindowId) verdict.cells[1].planWindowId = 'month'; }), ['m', 'month']);
 });
 
 test('the engine owns scoped cells, zero, overage and disappearance at expiry', () => {

@@ -518,12 +518,12 @@
       "status": "running",
       "rate": {
         "source": "codex",
-        "window": "60s",
+        "window": "5m",
         "scope": "session",
         "value": 100,
         "status": "ok",
         "n": 5,
-        "min": 5,
+        "min": 1,
         "lastAt": "2026-10-20T21:04:59Z"
       }
     },
@@ -541,12 +541,12 @@
       "status": "running",
       "rate": {
         "source": "claude-code",
-        "window": "60s",
+        "window": "5m",
         "scope": "session",
         "value": 100,
         "status": "ok",
         "n": 5,
-        "min": 5,
+        "min": 1,
         "lastAt": "2026-10-20T21:04:59Z"
       }
     },
@@ -564,12 +564,12 @@
       "status": "running",
       "rate": {
         "source": "synthetic-source-02",
-        "window": "60s",
+        "window": "5m",
         "scope": "session",
         "value": 100,
         "status": "ok",
         "n": 5,
-        "min": 5,
+        "min": 1,
         "lastAt": "2026-10-20T21:04:59Z"
       }
     },
@@ -587,12 +587,12 @@
       "status": "running",
       "rate": {
         "source": "synthetic-source-03",
-        "window": "60s",
+        "window": "5m",
         "scope": "session",
         "value": 100,
         "status": "ok",
         "n": 5,
-        "min": 5,
+        "min": 1,
         "lastAt": "2026-10-20T21:04:59Z"
       }
     },
@@ -610,12 +610,12 @@
       "status": "running",
       "rate": {
         "source": "synthetic-source-04",
-        "window": "60s",
+        "window": "5m",
         "scope": "session",
         "value": 100,
         "status": "ok",
         "n": 5,
-        "min": 5,
+        "min": 1,
         "lastAt": "2026-10-20T21:04:59Z"
       }
     },
@@ -633,12 +633,12 @@
       "status": "running",
       "rate": {
         "source": "synthetic-source-05",
-        "window": "60s",
+        "window": "5m",
         "scope": "session",
         "value": 100,
         "status": "ok",
         "n": 5,
-        "min": 5,
+        "min": 1,
         "lastAt": "2026-10-20T21:04:59Z"
       }
     }

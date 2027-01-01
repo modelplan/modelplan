@@ -13,6 +13,45 @@ import XCTest
 @testable import ModelPlanAppIntegration
 @testable import ModelPlanCockpitWeb
 
+/// Like the widget strip capture, supply key status to the view even when the test process is in the background.
+@MainActor
+private final class TourCaptureWindow: NSWindow {
+    override var isKeyWindow: Bool { true }
+}
+
+/// Read the live nodes on failure. The tour can replace its buttons while the window is changing.
+private let tourCaptureState = """
+(() => {
+    const deck = document.querySelector('.te-deck');
+    const guide = document.querySelector('.te-tour');
+    const describe = node => {
+        if (!node) return null;
+        const style = getComputedStyle(node), box = node.getBoundingClientRect();
+        return {
+            tag: node.tagName, role: node.dataset.role, action: node.dataset.tour, connected: node.isConnected,
+            disabled: node.matches(':disabled'), hidden: !!node.closest('[hidden]'), inert: !!node.closest('[inert]'),
+            display: style.display, visibility: style.visibility, opacity: style.opacity,
+            rect: [box.x, box.y, box.width, box.height], focused: node === document.activeElement,
+            matchesFocus: node.matches(':focus'), outline: style.outlineStyle, width: style.outlineWidth
+        };
+    };
+    const next = guide?.querySelector('[data-tour=next]');
+    return JSON.stringify({
+        ready: document.readyState, visibility: document.visibilityState, pageFocused: document.hasFocus(),
+        language: document.documentElement.lang, finish: deck?.dataset.finish, active: deck?.dataset.active,
+        keyboard: deck?.hasAttribute('data-kbd-nav'), step: guide?.dataset.step, fonts: document.fonts.status,
+        animations: document.getAnimations().map(a => [a.effect?.target?.className, a.playState, a.currentTime]),
+        focus: describe(document.activeElement), heading: describe(guide?.querySelector('h2')),
+        beforeTab: describe(window.tourBeforeTab),
+        tape: describe(deck?.querySelector('[data-role=quota-tape]')),
+        back: describe(guide?.querySelector('[data-tour=back]')), next: describe(next), label: next?.textContent,
+        matchesRule: next?.matches('#cockpit.te-deck[data-kbd-nav] .te-tour-controls button:focus'),
+        focusInk: next && getComputedStyle(next).getPropertyValue('--te-focus-light'),
+        events: window.tourCaptureEvents
+    });
+})()
+"""
+
 @MainActor
 private final class EdgeCaptureUpdater: AppUpdateServing {
     var onStateChange: ((SettingsUpdateState, AppUpdateOffer?) -> Void)?
@@ -90,6 +129,31 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture4210Alerts() async throws { try await edgeCaptures("half-read") }
     func testHostedDesignCapture2487Deck() async throws { try await edgeCaptures("deck") }
     func testHostedDesignCaptureDeckKeyPress() async throws { try await edgeCaptures("key-press") }
+
+    func testHostedDesignCapture4422TourStep4() async throws {
+        let capture = try XCTUnwrap(try HostedDesignCapture())
+        let app = NSApplication.shared
+        app.setActivationPolicy(.regular)
+        let saved = app.appearance
+        defer { app.appearance = saved }
+        var firstFailure: Error?
+        for (finish, dark) in [("silver", false), ("black", true)] {
+            app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            for locale in ["en-US", "zh-CN"] {
+                let suffix = "\(finish)-\(locale)"
+                do {
+                    _ = try await edgeDeck(capture, area: "tour-step4", suffix: suffix, locale: locale, dark: dark)
+                } catch {
+                    // Keep the other finish's evidence, then propagate the first failure.
+                    if Task.isCancelled { throw error }
+                    XCTFail("Tour step 4 \(suffix): \(error)")
+                    if firstFailure == nil { firstFailure = error }
+                }
+            }
+        }
+        if let firstFailure { throw firstFailure }
+    }
+
     func testHostedDesignCapture4207Range() async throws { try await edgeCaptures("range") }
     func testHostedDesignCaptureComparisonEnd() async throws { try await edgeCaptures("comparison-end") }
     func testHostedDesignCapture3857MonthStrip() async throws { try await edgeCaptures("month-strip") }
@@ -752,7 +816,7 @@ extension G1SettingsJourneys {
         let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread", "deck-half-read": "alerts-half-read",
                      "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed",
                      "deck-light": "deck", "range": "deck", "key-press": "deck",
-                     "deck-no-tool": "deck-waiting",
+                     "tour-step4": "deck", "deck-no-tool": "deck-waiting",
                      "comparison-end": "models-current-high",
                      "unsubscribed-counts": "local-counts-unsubscribed",
                      "keys-no-history-all": "keys-no-history", "keys-no-history-one": "keys-no-history"][area] ?? area
@@ -784,6 +848,7 @@ extension G1SettingsJourneys {
                                  // A hosted Mac has Reduce Motion on, which the page follows: the refill is motion, so
                                  // its scene says what Settings says when a person chose motion (#2608).
                                  teMotionOff: area.hasPrefix("refill"),
+                                 teTour: area == "tour-step4",
                                  teCanUpdate: app.updateService != nil)
         owner.hasSubscriptions = { area != "deck-no-tool" }
         /// Where the menu-bar icon stands, and with it the opening place under it (`deck-light` alone).
@@ -849,7 +914,32 @@ extension G1SettingsJourneys {
         let web = try XCTUnwrap(deck.verificationWebView)
         window.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate(ignoringOtherApps: true)
-        try await g1Wait("official Deck render", seconds: 30) { coordinator.presentedPageRendered }
+        func reportTourFailure(_ stage: String, _ error: Error) async {
+            guard area == "tour-step4" else { return }
+            let host = web.window
+            let responder = host?.firstResponder as? NSView
+            let native = host?.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first
+            let state = (try? await web.evaluateJavaScript(tourCaptureState)) as? String
+            XCTFail("""
+                Tour \(suffix) at \(stage): \(error)
+                app active \(NSApp.isActive), original visible \(window.isVisible), original key \(window.isKeyWindow),
+                host \(String(describing: host?.windowNumber)), key \(host?.isKeyWindow == true), visible \(host?.isVisible == true),
+                on screen \(host?.occlusionState.contains(.visible) == true), alpha \(host?.alphaValue ?? 0),
+                responder \(String(describing: host?.firstResponder)), on glass \(responder?.isDescendant(of: web) == true),
+                WebKit hidden \(web.isHiddenOrHasHiddenAncestor), loading \(web.isLoading), rendered \(coordinator.presentedPageRendered),
+                engine busy \(deck.engineBusy), native step \(String(describing: native?.lastFrame?.tour?.step)),
+                DOM \(state ?? "unavailable")
+                """)
+        }
+        func waitForDeck(_ what: String, seconds: Double, _ ready: () async -> Bool) async throws {
+            do {
+                try await g1Wait(what, seconds: seconds, ready)
+            } catch {
+                await reportTourFailure(what, error)
+                throw error
+            }
+        }
+        try await waitForDeck("official Deck render", seconds: 30) { coordinator.presentedPageRendered }
         let mount = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first)
         func press(_ id: String) async throws {
             if dateReset {
@@ -866,22 +956,31 @@ extension G1SettingsJourneys {
             XCTAssertTrue(part.accessibilityPerformPress())
         }
         func waitDOM(_ expression: String) async throws {
-            try await g1Wait(expression, seconds: 20) {
+            try await waitForDeck(expression, seconds: 20) {
                 (try? await web.callAsyncJavaScript("return " + expression, arguments: [:], in: nil, contentWorld: .page)) as? Bool == true
             }
         }
         func image(_ name: String, hullCovered: Bool = false, scale: CGFloat = 1,
-                   holdingComparison: Bool = false) async throws -> [String: Any] {
+                   holdingComparison: Bool = false, in captureWindow: NSWindow? = nil) async throws -> [String: Any] {
             try await waitDOM("document.querySelector('[data-role=te-deck]')?.dataset.finish === '\(dark ? "black" : "silver")'")
             if dateReset {
                 try await waitDOM("document.documentElement.lang === '\(locale == "en-US" ? "en" : "zh-CN")'")
             }
             let held = area.hasPrefix("refill") ? "a.playState === 'paused' && a.effect?.target?.matches('.te-dot')" : "false"
-            _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => !(\(held)) && Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
-            try await edgeLampsSettled(window, mount, web, scenario: "\(name)-\(suffix)", hullCovered: hullCovered,
+            if area == "tour-step4" {
+                // A paused finite animation must fail with its state rather than leave a promise pending.
+                try await waitDOM("""
+                    document.fonts.status === 'loaded' && document.getAnimations().every(a =>
+                        !Number.isFinite(a.effect?.getComputedTiming().endTime) || a.playState === 'finished' || a.playState === 'idle')
+                    """)
+            } else {
+                _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => !(\(held)) && Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
+            }
+            let subject = captureWindow ?? window
+            try await edgeLampsSettled(subject, mount, web, scenario: "\(name)-\(suffix)", hullCovered: hullCovered,
                                        holdingComparison: holdingComparison, allowUnsettled: dateReset)
             let captureScale: CGFloat = area == "no-usage-source" || area == "unsubscribed-counts" ? 2 : scale
-            var result = try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale,
+            var result = try await capture.capture(subject, scenario: "\(name)-\(suffix)", locale: locale,
                                                    scale: captureScale)
             let renderedFinish = try await web.evaluateJavaScript("document.querySelector('[data-role=te-deck]').dataset.finish") as? String
             result["teFinish"] = try XCTUnwrap(renderedFinish)
@@ -1449,6 +1548,142 @@ extension G1SettingsJourneys {
                 try await g1Wait("Usage lit") {
                     mount.lastFrame?.lamps.first { $0.partId == key.id + "-lamp" }?.state == .orange
                 }
+            }
+        case "tour-step4":
+            func tourPicture(_ name: String, in host: NSWindow? = nil) async throws {
+                do {
+                    images.append(try await image(name, hullCovered: true, scale: 2, in: host))
+                } catch {
+                    // Includes native lamp settling, WindowServer visibility and ScreenCaptureKit.
+                    await reportTourFailure(name, error)
+                    throw error
+                }
+            }
+            // As in the Models scenes, send trusted keys to the WebKit view on the glass.
+            func glassKey(_ code: UInt16, _ characters: String) throws {
+                let host = try XCTUnwrap(web.window)
+                for type in [NSEvent.EventType.keyDown, .keyUp] {
+                    let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: host.windowNumber, context: nil,
+                        characters: characters, charactersIgnoringModifiers: characters,
+                        isARepeat: false, keyCode: code))
+                    if type == .keyDown { web.keyDown(with: event) } else { web.keyUp(with: event) }
+                }
+            }
+
+            let guide = "document.querySelector('.te-tour')"
+            XCTAssertTrue(window.makeFirstResponder(web))
+            try await waitDOM("\(guide)?.dataset.step === '1'")
+            _ = try await web.evaluateJavaScript("""
+                (() => {
+                    const events = window.tourCaptureEvents = [];
+                    const record = reason => {
+                        const el = document.activeElement;
+                        events.push([reason, document.querySelector('.te-tour')?.dataset.step,
+                            el?.dataset.tour ?? el?.dataset.role ?? el?.tagName, document.hasFocus()]);
+                        if (events.length > 24) events.shift();
+                    };
+                    for (const type of ['focus', 'blur', 'focusin', 'focusout', 'visibilitychange']) {
+                        window.addEventListener(type, () => record(type), true);
+                    }
+                    const screen = document.querySelector('.te-screen');
+                    new MutationObserver(changes => {
+                        if (changes.some(c => c.target.matches('.te-screen, .te-tour'))) record('tour replaced');
+                    }).observe(screen, { childList: true, subtree: true });
+                    record('step 1');
+                })()
+                """)
+            /// From a tour that stands at step 1.
+            func walkToStep4() async throws {
+                for step in 2...4 {
+                    try glassKey(124, "\u{F703}")
+                    try await waitDOM("\(guide)?.dataset.step === '\(step)'")
+                }
+                try await waitForDeck("native Deck tour step 4", seconds: 5) { mount.lastFrame?.tour?.step == 4 }
+            }
+            try await walkToStep4()
+            let language = locale == "en-US" ? "en" : "zh-CN"
+            try await waitDOM("document.documentElement.lang === '\(language)'")
+            // The native tour shade deliberately dims the hull, including its lamps.
+            try await tourPicture("tour-step4-2x")
+
+            if locale == "zh-CN" {
+                // The bridge's key flag alone cannot make WebKit match :focus. Keep the original Deck
+                // visible to the bridge and host its intact view hierarchy in a key window for this picture.
+                let content = try XCTUnwrap(window.contentView)
+                let keyWindow = TourCaptureWindow(contentRect: window.frame, styleMask: .borderless,
+                                                  backing: .buffered, defer: false)
+                keyWindow.isReleasedWhenClosed = false
+                keyWindow.appearance = window.appearance
+                keyWindow.isOpaque = false
+                keyWindow.backgroundColor = .clear
+                keyWindow.hasShadow = false
+                keyWindow.level = window.level
+                window.makeFirstResponder(nil)
+                window.contentView = nil
+                defer {
+                    keyWindow.makeFirstResponder(nil)
+                    keyWindow.contentView = nil
+                    window.contentView = content
+                    keyWindow.close()
+                }
+                // Outside a window the page is hidden, and a hidden Deck closes its tour. See that close
+                // before the move, so that it cannot arrive late and take a step or the focus back.
+                try await waitDOM("document.visibilityState === 'hidden' && !\(guide)")
+                keyWindow.contentView = content
+                keyWindow.orderFrontRegardless()
+                XCTAssertTrue(keyWindow.makeFirstResponder(web))
+                XCTAssertTrue(web.window === keyWindow)
+                try await waitForDeck("tour glass in the key window", seconds: 20) {
+                    keyWindow.occlusionState.contains(.visible) && !web.isHiddenOrHasHiddenAncestor &&
+                        (keyWindow.firstResponder as? NSView)?.isDescendant(of: web) == true
+                }
+                // Shown again, the tour opens at its first step. Walk it to the fourth in this window.
+                try await waitDOM("""
+                    document.visibilityState === 'visible' && document.hasFocus() &&
+                    document.querySelector('.te-deck')?.dataset.active === 'true' && \(guide)?.dataset.step === '1'
+                    """)
+                try await waitForDeck("native Deck tour reopened", seconds: 5) { mount.lastFrame?.tour?.step == 1 }
+                try await walkToStep4()
+                try await waitDOM("""
+                    document.hasFocus() && document.querySelector('.te-deck')?.dataset.active === 'true' &&
+                    \(guide)?.dataset.step === '4' && \(guide).querySelector('[data-tour=next]')?.getClientRects().length > 0
+                    """)
+                let next = "document.querySelector('.te-tour [data-tour=next]')"
+                // Follow the tour's own Tab order from the live focus. The tape can have extra stops.
+                // Wait for each move before sending another key, within one deadline for the whole walk.
+                let send = try XCTUnwrap(mount.onInput)
+                var tabs = 0
+                try await waitForDeck("tour Tab order to Chinese Next", seconds: 20) {
+                    guard let frame = mount.lastFrame, frame.tour?.step == 4 else { return false }
+                    let action = (try? await web.evaluateJavaScript("""
+                        (() => {
+                            const deck = document.querySelector('.te-deck');
+                            const active = document.activeElement;
+                            if (!document.hasFocus() || deck?.dataset.active !== 'true' || \(guide)?.dataset.step !== '4') return 'wait';
+                            if (active && active === \(next) && deck.hasAttribute('data-kbd-nav')) return 'next';
+                            if (active === window.tourBeforeTab) return 'wait';
+                            window.tourBeforeTab = active;
+                            window.tourCaptureEvents.push(['hardware Tab', active?.dataset.tour ?? active?.dataset.role ?? active?.tagName]);
+                            return 'tab';
+                        })()
+                        """)) as? String
+                    if action == "next" { return true }
+                    if action == "tab", tabs < 20 {
+                        tabs += 1
+                        send(.init(context: frame.context, viewRevision: frame.viewRevision,
+                                   event: .key(.init(key: "Tab", code: "Tab", modifiers: [], isRepeat: false))))
+                    }
+                    return false
+                }
+                try await waitDOM("""
+                    document.activeElement === \(next) &&
+                    document.querySelector('.te-deck').hasAttribute('data-kbd-nav') &&
+                    \(next).textContent.includes('下一步') &&
+                    getComputedStyle(\(next)).outlineStyle === 'solid' &&
+                    parseFloat(getComputedStyle(\(next)).outlineWidth) > 0
+                    """)
+                try await tourPicture("tour-step4-next-focus-2x", in: keyWindow)
             }
         #if MODELPLAN_TEST_ONLY_SPI
         case "comparison-end":
@@ -2229,7 +2464,7 @@ extension G1SettingsJourneys {
     /// Waits until the page, the native frame and the hull on screen show the same lamps. The hull is a paused Metal view:
     /// it can keep an older drawing after the page and the native frame moved on, and no DOM wait sees that.
     /// `hullCovered`: a page dialog lies over some lamps, so only the page and the native frame are compared.
-    private func edgeLampsSettled(_ window: NSWindow, _ mount: NativeDeckMount, _ web: WKWebView, scenario: String,
+    func edgeLampsSettled(_ window: NSWindow, _ mount: NativeDeckMount, _ web: WKWebView, scenario: String,
                                   hullCovered: Bool = false, holdingComparison: Bool = false,
                                   seconds: Double = 10, allowUnsettled: Bool = false) async throws {
         /// What differs now; nil when all lamps agree.
@@ -2370,7 +2605,7 @@ extension G1SettingsJourneys {
     }
 }
 
-private actor EdgeRouteClient: EngineClient {
+actor EdgeRouteClient: EngineClient {
     nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { false }
     var stops=0
     var holdCockpit=true

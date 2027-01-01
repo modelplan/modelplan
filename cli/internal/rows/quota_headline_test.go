@@ -70,6 +70,8 @@ func TestQuotaHeadline(t *testing.T) {
 			modelWindow("mcp", "MCP", 5, func(w *Window) { w.Role, w.LimitKey, w.ModelScope = RoleMonthly, "mcp", nil }),
 			modelWindow("pro", "Pro", 50)},
 			window: "pro", en: "Pro 50% left", zh: "Pro剩 50%"},
+		{name: "a count alone says nothing", windows: []Window{
+			modelWindow("mcp", "MCP", 0, func(w *Window) { w.Role, w.LimitKey, w.ModelScope = RoleMonthly, "mcp", nil })}},
 		{name: "no reading", windows: []Window{}, change: func(_ *Row, a *Account) { a.ValueState = ValueStateNone }},
 		{name: "a plan window speaks for itself", windows: []Window{
 			q2Window("w", RoleWeekly, 604_800, 70, 72*time.Hour), modelWindow("pro", "Pro", 20)}},

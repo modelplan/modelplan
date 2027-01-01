@@ -14,16 +14,14 @@
       "account": {"source": "native:cursor", "plan": "pro", "subscription": {"subscriptionRef": "0000000000000002", "status": "verified"}, "observedAt": "2026-12-23T10:39:00Z", "windows": [
         {"kind": "weekly", "windowMinutes": 10080, "usedPercent": 57.5, "resetsAt": "2026-12-26T10:40:00Z", "resetMode": "fixed", "observedAt": "2026-12-23T10:39:00Z"}
       ]},
-      "expect": {"state": "current", "left": "43", "used": "58"},
-      "differs": [{"surface": "cli", "issue": "#4369", "left": "42"}, {"surface": "statusline", "issue": "#4369", "left": "42"}]
+      "expect": {"state": "current", "left": "43", "used": "58"}
     },
     {
       "id": "half-used",
       "account": {"source": "native:cursor", "plan": "pro", "subscription": {"subscriptionRef": "0000000000000003", "status": "verified"}, "observedAt": "2026-12-23T10:39:00Z", "windows": [
         {"kind": "weekly", "windowMinutes": 10080, "usedPercent": 58.5, "resetsAt": "2026-12-26T10:40:00Z", "resetMode": "fixed", "observedAt": "2026-12-23T10:39:00Z"}
       ]},
-      "expect": {"state": "current", "left": "42", "used": "59"},
-      "differs": [{"surface": "cli", "issue": "#4369", "used": "58"}]
+      "expect": {"state": "current", "left": "42", "used": "59"}
     },
     {
       "id": "used-up",
