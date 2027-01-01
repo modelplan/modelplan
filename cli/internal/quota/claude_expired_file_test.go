@@ -176,7 +176,7 @@ func TestClaudeExpiredFileWithoutPermissionNeverTouchesKeychain(t *testing.T) {
 				if state == "unset" {
 					want = rows.CodeKeychainUnset
 				}
-				if out.Entry.Notice != rows.ClaudeKeychainStep.EN || readerAttemptCode(out.Entry) != string(want) {
+				if out.Entry.Notice != rows.KeychainStep.EN || readerAttemptCode(out.Entry) != string(want) {
 					t.Fatalf("expected the shared Keychain step for %s: %+v", want, out.Entry)
 				}
 			}
@@ -459,7 +459,7 @@ func TestKeychainGrantReadsAtOnceAfterExpiredFile(t *testing.T) {
 	f := newExpiredFileFixture(t, claudeTestNow.Add(-time.Minute))
 	f.grant(func(g *ReaderGrant) { g.Keychain = false })
 	before := f.refresh(t, claudeTestNow)
-	if before.Status != "expired" || before.Notice != rows.ClaudeKeychainStep.EN || before.CredentialReadState != "unset" || before.ErrorCode == "not_signed_in" || f.reads != 0 || len(f.sent) != 0 {
+	if before.Status != "expired" || before.Notice != rows.KeychainStep.EN || before.CredentialReadState != "unset" || before.ErrorCode == "not_signed_in" || f.reads != 0 || len(f.sent) != 0 {
 		t.Fatalf("expected the shared Keychain step and no read: reads=%d requests=%d %+v", f.reads, len(f.sent), before)
 	}
 	f.grant(func(g *ReaderGrant) { g.Keychain = true })

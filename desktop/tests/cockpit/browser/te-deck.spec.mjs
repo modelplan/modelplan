@@ -1913,7 +1913,7 @@ test('D703: an unavailable Keychain reading links to its existing consent settin
   expect(await receive('display', { data })).toBe(true);
   await page.getByRole('button', { name: /Claude Code/ }).press('Enter');
   await expect(page.getByRole('heading', { name: 'Keychain access needed' })).toBeVisible();
-  await expect(page.getByText('Allow Keychain access for Claude Code in Settings under Subscriptions.')).toBeVisible();
+  await expect(page.getByText(/Review this tool’s Keychain access in Subscriptions/)).toBeVisible();
   const before = await page.evaluate(() => window.sent.length);
   await page.getByRole('button', { name: 'Subscriptions', exact: true }).click();
   expect(await page.evaluate(start => window.sent.slice(start).map(message => message.action), before))

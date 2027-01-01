@@ -473,7 +473,21 @@
   },
   {
    "tools": [
-    "claude"
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
    ],
    "code": "keychain_denied",
    "class": "user_must_act",
@@ -483,8 +497,8 @@
     "zh": "需要钥匙串访问权限"
    },
    "nextStep": {
-    "en": "Allow Keychain access for Claude Code in Settings under Subscriptions.",
-    "zh": "在设置的订阅管理中允许 Claude Code 访问钥匙串。"
+    "en": "Review this tool’s Keychain access in Subscriptions.",
+    "zh": "在订阅管理中查看该工具的钥匙串访问权限"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: Keychain access needed.",
@@ -594,7 +608,21 @@
   },
   {
    "tools": [
-    "claude"
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
    ],
    "code": "keychain_unset",
    "class": "user_must_act",
@@ -604,8 +632,8 @@
     "zh": "需要钥匙串访问权限"
    },
    "nextStep": {
-    "en": "Allow Keychain access for Claude Code in Settings under Subscriptions.",
-    "zh": "在设置的订阅管理中允许 Claude Code 访问钥匙串。"
+    "en": "Review this tool’s Keychain access in Subscriptions.",
+    "zh": "在订阅管理中查看该工具的钥匙串访问权限"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: Keychain access needed.",
@@ -1251,72 +1279,6 @@
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
     "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
-   }
-  },
-  {
-   "tools": [
-    "codex",
-    "cursor",
-    "copilot",
-    "gemini",
-    "grok",
-    "kimi",
-    "qwen",
-    "opencodego",
-    "kiro",
-    "amp",
-    "droid",
-    "antigravity",
-    "minimax",
-    "deepseek"
-   ],
-   "code": "keychain_denied",
-   "class": "user_must_act",
-   "action": "open_settings_keychain",
-   "text": {
-    "en": "Keychain access needed",
-    "zh": "需要钥匙串访问权限"
-   },
-   "nextStep": {
-    "en": "Review this tool’s Keychain access in Subscriptions.",
-    "zh": "在订阅管理中查看该工具的钥匙串访问权限"
-   },
-   "paused": {
-    "en": "Never read successfully; automatic reading is paused. Last try: Keychain access needed.",
-    "zh": "从未读取成功，已暂停自动读取。上次尝试：需要钥匙串访问权限。"
-   }
-  },
-  {
-   "tools": [
-    "codex",
-    "cursor",
-    "copilot",
-    "gemini",
-    "grok",
-    "kimi",
-    "qwen",
-    "opencodego",
-    "kiro",
-    "amp",
-    "droid",
-    "antigravity",
-    "minimax",
-    "deepseek"
-   ],
-   "code": "keychain_unset",
-   "class": "user_must_act",
-   "action": "open_settings_keychain",
-   "text": {
-    "en": "Keychain access needed",
-    "zh": "需要钥匙串访问权限"
-   },
-   "nextStep": {
-    "en": "Review this tool’s Keychain access in Subscriptions.",
-    "zh": "在订阅管理中查看该工具的钥匙串访问权限"
-   },
-   "paused": {
-    "en": "Never read successfully; automatic reading is paused. Last try: Keychain access needed.",
-    "zh": "从未读取成功，已暂停自动读取。上次尝试：需要钥匙串访问权限。"
    }
   },
   {

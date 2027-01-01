@@ -268,7 +268,7 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 			if !claudeKeychainPlatform() {
 				return fail("expired", "Open Claude Code to refresh")
 			}
-			out := fail("expired", rows.ClaudeKeychainStep.EN)
+			out := fail("expired", rows.KeychainStep.EN)
 			out.Entry.CredentialReadState = "unset"
 			if r.Grant.KeychainConsent == "denied" || r.Grant.Keychain {
 				out.Entry.CredentialReadState = "denied"

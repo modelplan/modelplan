@@ -1,0 +1,22 @@
+{
+  "id": "4511-te-claude-keychain-expired",
+  "surfaces": [],
+  "filter": "DesignCapture4511/testHostedDesignCapture4511ClaudeKeychain",
+  "harnessFiles": [
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4511.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/CauseWordsTable.swift"
+  ],
+  "swiftFlags": [],
+  "npmBuild": false,
+  "outputs": [
+    "subscriptions-claude-unset-en-silver.png",
+    "subscriptions-claude-unset-zh-silver.png",
+    "subscriptions-claude-unset-en-black.png",
+    "subscriptions-claude-unset-zh-black.png",
+    "subscriptions-claude-denied-en-silver.png",
+    "subscriptions-claude-denied-zh-silver.png",
+    "subscriptions-claude-denied-en-black.png",
+    "subscriptions-claude-denied-zh-black.png"
+  ],
+  "verifier": null
+}

@@ -4,17 +4,11 @@ import { format } from "../src/catalogue-format.js";
 
 const patterns = {
   "en": {
-    "cause.claudeKeychainStep": [
-      "Allow Keychain access for Claude Code in Settings under Subscriptions."
-    ],
     "summary.readersOff": [
       "Reading is off"
     ]
   },
   "zh-CN": {
-    "cause.claudeKeychainStep": [
-      "在设置的订阅管理中允许 Claude Code 访问钥匙串。"
-    ],
     "summary.readersOff": [
       "读取已关闭"
     ]
@@ -25,10 +19,6 @@ const patterns = {
 export function sentence(locale: string, key: string, params: Record<string, string | number> = {}): string | undefined {
   if (!Object.hasOwn(patterns.en, key)) return undefined;
   try { return format(patterns, locale, key, params); } catch { return undefined; }
-}
-
-export function causeClaudeKeychainStep(locale: string): string {
-  return format(patterns, locale, "cause.claudeKeychainStep", {});
 }
 
 export function summaryReadersOff(locale: string): string {

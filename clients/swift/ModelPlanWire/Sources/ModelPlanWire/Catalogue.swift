@@ -7,11 +7,9 @@ public enum WireCatalogue {
     /// The text of each message by locale, cut at its parameters ("{name}").
     private static let patterns: [String: [String: [String]]] = [
         "en": [
-            "cause.claudeKeychainStep": ["Allow Keychain access for Claude Code in Settings under Subscriptions."],
             "summary.readersOff": ["Reading is off"],
         ],
         "zh-cn": [
-            "cause.claudeKeychainStep": ["在设置的订阅管理中允许 Claude Code 访问钥匙串。"],
             "summary.readersOff": ["读取已关闭"],
         ],
     ]
@@ -29,10 +27,6 @@ public enum WireCatalogue {
             text += value
         }
         return text.contains { !$0.isWhitespace } ? text : nil
-    }
-
-    public static func causeClaudeKeychainStep(locale: String) -> String {
-        sentence("cause.claudeKeychainStep", locale: locale)!
     }
 
     public static func summaryReadersOff(locale: String) -> String {

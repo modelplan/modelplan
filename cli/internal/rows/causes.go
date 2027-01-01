@@ -4,8 +4,6 @@ package rows
 import (
 	"slices"
 	"strings"
-
-	"github.com/modelplan/modelplan/cli/internal/catalogue"
 )
 
 // The words of a cause (#3313): one sentence and one next step per tool and code. The outcomes table holds the sentence of
@@ -15,14 +13,6 @@ import (
 // causeWords is what one tool says instead: its sentence, its step, or both. The title of the tool names its table. {tool} is
 // that title.
 type causeWords map[Code]struct{ Text, Step Text }
-
-// ClaudeKeychainStep is the step for a Claude Code login that only the Keychain can supply (#4511).
-var ClaudeKeychainStep = deliveredText(catalogue.CauseClaudeKeychainStep())
-
-var claudeCauses = causeWords{
-	CodeKeychainUnset:  {Step: ClaudeKeychainStep},
-	CodeKeychainDenied: {Step: ClaudeKeychainStep},
-}
 
 var codexCauses = causeWords{
 	// Codex could not decode the usage answer, so its CLI is older than the plan.
@@ -109,8 +99,9 @@ var glmCauses = causeWords{
 // The steps of the approved widget cards (desktop/tests/shared/states/widget.json), so that the widget, the hover card and
 // every other surface say the same.
 var (
-	signInStep   = Text{EN: "Sign in to {tool} again", ZH: "重新登录 {tool} 后再读"}
-	keychainStep = Text{EN: "Review this tool’s Keychain access in Subscriptions.", ZH: "在订阅管理中查看该工具的钥匙串访问权限"}
+	signInStep = Text{EN: "Sign in to {tool} again", ZH: "重新登录 {tool} 后再读"}
+	// KeychainStep is also the notice of an expired Claude Code file without Keychain permission (#4511).
+	KeychainStep = Text{EN: "Review this tool’s Keychain access in Subscriptions.", ZH: "在订阅管理中查看该工具的钥匙串访问权限"}
 )
 
 // causeSteps are the next steps that say more than the action of the outcomes table does.
@@ -123,12 +114,12 @@ var causeSteps = map[Code]Text{
 	CodeFileLinked:                     {EN: "The sign-in file is behind a link; not read, for safety", ZH: "登录文件的位置是链接，出于安全没有读取"},
 	CodeSavedKeyRefused:                {EN: "Replace or remove the key in Settings", ZH: "在设置中更换或移除密钥"},
 	CodeKeySaveUnconfirmed:             {EN: "Remove both keys in Settings, then paste your key again", ZH: "在设置中移除两个密钥，再重新粘贴"},
-	CodeKeychainUnset:                  keychainStep,
-	CodeKeychainUnavailable:            keychainStep,
-	CodeKeychainNotFound:               keychainStep,
-	CodeKeychainCanceled:               keychainStep,
-	CodeKeychainConfirmationNeeded:     keychainStep,
-	CodeKeychainDenied:                 keychainStep,
+	CodeKeychainUnset:                  KeychainStep,
+	CodeKeychainUnavailable:            KeychainStep,
+	CodeKeychainNotFound:               KeychainStep,
+	CodeKeychainCanceled:               KeychainStep,
+	CodeKeychainConfirmationNeeded:     KeychainStep,
+	CodeKeychainDenied:                 KeychainStep,
 	CodeKeychainTemporarilyUnavailable: {EN: "No action needed; it retries on its own", ZH: "会自动重试，不用处理"},
 	CodeTimeout:                        {EN: "No action needed; it retries on its own", ZH: "会自动重试，不用处理"},
 	CodeNetwork:                        {EN: "Check the connection; it retries on its own", ZH: "请检查网络，会自动重试"},
