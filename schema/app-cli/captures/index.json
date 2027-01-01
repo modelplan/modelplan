@@ -4745,6 +4745,14 @@
           "nullPolicy": "forbidden"
         },
         {
+          "field": "recovery",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "bar",
           "omission": true,
           "null": false,

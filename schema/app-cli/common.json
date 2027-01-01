@@ -187,6 +187,7 @@
         "http_401",
         "saved_key_refused",
         "key_save_unconfirmed",
+        "key_removal_unfinished",
         "http_403",
         "http_429",
         "http_5xx",

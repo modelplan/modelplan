@@ -154,6 +154,7 @@ import ModelPlanWire
 
     private func refreshSettings() {
         let view = entry.view
+        view.onReaderKeyStatusChanged = { [weak self] in self?.refreshSettings() }
         view.rowActions.retry = entry.controller.onRetryTool
         if editor.context.capabilities.updateServiceAvailable, let checkForUpdates {
             view.rowActions.checkUpdate = checkForUpdates
@@ -179,7 +180,8 @@ import ModelPlanWire
             let history = Self.historyPath(for: row.tool, scopes: scopes(row.tool))
             let lastRead = row.last.isEmpty || row.dismissed ? nil : text("Last read ", "上次读到 ") + row.last
             let reason = row.hidden ? nil : row.reasonLabel
-            var details = row.keptForPress ? [] : [account, location, row.localLocation, storage, savedKey, reason, lastRead, history]
+            let step = row.hidden || row.reason != "key_removal_unfinished" ? nil : row.reasonStep
+            var details = row.keptForPress ? [] : [account, location, row.localLocation, storage, savedKey, reason, step, lastRead, history]
                 .compactMap { $0 }.filter { !$0.isEmpty } + row.routeFacts
             var request: UUID?
             if case .confirmation(let value) = entry.controller.phase {
@@ -364,8 +366,9 @@ import ModelPlanWire
                 // engine, names only that it was given no key.
                 let unconfirmedKey = key && ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.leavesSaveUnconfirmed($0) == true } ?? false
                 let readCause = found?.causeCode ?? ""
+                let unfinished = key && ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.leavesRemovalUnfinished($0) == true } ?? false
                 let namesPair = unconfirmedKey && ["keychain_not_found", "saved_key_refused"].contains(readCause)
-                let cause = namesPair ? "key_save_unconfirmed" : readCause
+                let cause = unfinished && !denied ? "key_removal_unfinished" : namesPair ? "key_save_unconfirmed" : readCause
                 // #3001: a paused tool keeps the step of the cause its last read ended with.
                 let fixCause = cause == "never_read" ? found?.lastCauseCode ?? cause : cause
                 let readRoute = found?.readRoute
@@ -380,13 +383,13 @@ import ModelPlanWire
                 else if firstRun, tool?.block != .unsupportedLogin, let quotaConsent, quotaConsent != "allowed", quotaConsent != "none" { status = "waiting" }
                 // A paused row keeps its "failed" state, and with it "Try again" (#3001), whatever its last try said.
                 else if ReaderCause.notOpen(cause, tool: toolID) { status = "not-open" }
-                else if tool?.block == .unsupportedLogin || found?.source == .unavailable || found?.source == .readerDisabled ||
+                else if cause == "key_removal_unfinished" || tool?.block == .unsupportedLogin || found?.source == .unavailable || found?.source == .readerDisabled ||
                             fixCause == "http_401" || (!cause.isEmpty && found?.source == .stale) { status = "failed" }
                 else if reading { status = "reading" }
                 else if found?.source == .denied || tool?.detected == true { status = "waiting" }
                 else { status = "not-found" }
                 // #2986: the saved key was refused, also when another allowed source supplies the reading.
-                let keyRefused = key && !unconfirmedKey && cause != "key_save_unconfirmed" && (cause == "saved_key_refused" ||
+                let keyRefused = key && !unconfirmedKey && cause != "key_save_unconfirmed" && cause != "key_removal_unfinished" && (cause == "saved_key_refused" ||
                     ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.savedKeyRefused($0) == true } ?? false)
                 var actions: [String] = []
                 if found?.isUnstable == false && !declared { actions += ["move", "alias"] }
@@ -394,7 +397,7 @@ import ModelPlanWire
                     if (status == "waiting" || status == "stopped" || (!firstRun && !attached)) && !mayRead &&
                         (firstRun ? asked != nil : local) && removal != .cleanupPending { actions.append("allow") }
                     let foundKey = ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.offersFoundKey($0) == true } ?? false
-                    if key && (removed || foundKey || unconfirmedKey || cause == "key_save_unconfirmed" || !admitted.contains(where: { $0.route == .apiKeyApi }) || fixCause == "key_missing" || fixCause == "file_linked" || keyRefused) {
+                    if key && (removed || foundKey || unconfirmedKey || cause == "key_save_unconfirmed" || cause == "key_removal_unfinished" || !admitted.contains(where: { $0.route == .apiKeyApi }) || fixCause == "key_missing" || fixCause == "file_linked" || keyRefused) {
                         actions.append("key")
                     }
                     if controller.undecidedHistoryScope(forTool: toolID) != nil { actions.append("history") }
@@ -411,7 +414,7 @@ import ModelPlanWire
                     else if ["schema_changed", "parse_error", "update_required"].contains(fixCause) {
                         if editor.context.capabilities.updateServiceAvailable { actions.append("update") }
                     } else if found?.cause?.kind != .notApplicable && !cause.hasPrefix("keychain_") &&
-                                !["saved_key_refused", "key_save_unconfirmed"].contains(cause) && controller.onRetryTool != nil { actions.append("retry") }
+                                !["saved_key_refused", "key_save_unconfirmed", "key_removal_unfinished"].contains(cause) && controller.onRetryTool != nil { actions.append("retry") }
                     // #3001: "Try again" lifts the pause, whatever else the cause offers.
                     if cause == "never_read", !actions.contains("retry"), controller.onRetryTool != nil { actions.append("retry") }
                 }
@@ -426,7 +429,8 @@ import ModelPlanWire
                 let observed = found?.observedAt
                 // The engine cannot know why the app gave no key; a build without a signature says who keeps it.
                 let signedAppKey = cause == "keychain_not_found" && ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.leavesKeyToSignedApp($0) == true } ?? false
-                let label: String = namesPair ? ReaderKeyStatus.unconfirmedReason.value(language) : signedAppKey ? ReaderKeyStatus.keptBySignedAppLine.value(language)
+                let label: String = cause == "key_removal_unfinished" ? ReaderKeyStatus.removalCause.reason.value(language)
+                    : namesPair ? ReaderKeyStatus.unconfirmedReason.value(language) : signedAppKey ? ReaderKeyStatus.keptBySignedAppLine.value(language)
                     : found?.cause?.reason.value(language) ?? ""
                 let activeRoute = readRoute == .apiKeyApi ? "key" : source == nil ? nil : "local"
                 let alias = editor.snapshot?.preferences.subscriptionSettings[rowID]?.alias
@@ -442,8 +446,9 @@ import ModelPlanWire
                            age: observed.map { CommunityObservationAge.cardText(observedAt: $0, now: Date(), english: language == .english) } ?? "",
                            reason: cause.isEmpty && tool?.block == .notSignedIn ? "not_signed_in" : cause,
                            reasonLabel: label, activeRoute: activeRoute, localLocation: localLocation,
-                           reasonStep: signedAppKey || namesPair ? nil : found?.cause?.stepBesideReason?.value(language),
-                           reasonClass: found?.cause?.kind?.rawValue,
+                           reasonStep: cause == "key_removal_unfinished" ? ReaderKeyStatus.removalCause.nextStep?.value(language)
+                               : signedAppKey || namesPair ? nil : found?.cause?.stepBesideReason?.value(language),
+                           reasonClass: cause == "key_removal_unfinished" ? "user_must_act" : found?.cause?.kind?.rawValue,
                            metered: found?.payAsYouGo == true, quotaConsent: quotaConsent,
                            attached: attached, detected: tool?.detected == true, dismissed: isDismissed, hidden: isHidden, canChangeVisibility: canChangeVisibility,
                            isDeclared: declared, keyRefused: keyRefused, keyUnconfirmed: unconfirmedKey || cause == "key_save_unconfirmed", routes: routes, actions: actions, routeFacts: (controller.facts?.readerRoutes ?? []).filter { $0.scope.hasPrefix(toolID + ".") }.map { SettingsScopeConsentView.routeDiagnosticLine($0).value(language) },

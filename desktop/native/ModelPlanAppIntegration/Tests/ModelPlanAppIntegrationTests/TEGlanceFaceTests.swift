@@ -543,23 +543,19 @@ import XCTest
         }
     }
 
-    /// Use the GLM row without a reading, with the engine's actual failure words for the withheld key.
-    static func drawRemovalStopped(_ reason: (en: String, zh: String), into file: URL, dark: Bool, locale: String) throws {
-        let (surface, now) = try glance("saved_key_lost")
-        let changed = try edited(surface) { rows in
-            let index = try XCTUnwrap(rows.firstIndex { $0["rowId"] as? String == "zai" })
-            let old = try XCTUnwrap(rows[index]["value"] as? [String: String])
-            let words = ["en": reason.en, "zh": reason.zh]
-            rows[index]["value"] = words
-            for field in ["spoken", "tooltip"] {
-                var text = try XCTUnwrap(rows[index][field] as? [String: String])
-                for (language, word) in words {
-                    text[language] = try XCTUnwrap(text[language]).replacingOccurrences(of: try XCTUnwrap(old[language]), with: word)
-                }
-                rows[index][field] = text
-            }
+    /// Draw the engine's finished row, including the step beside the cause.
+    static func drawRemovalStopped(_ scene: String, into file: URL, dark: Bool, locale: String) throws {
+        let (surface, now) = try glance(scene)
+        let chinese = locale == "zh-CN"
+        let drawn = try picture(surface, now: now, chinese: chinese, dark: dark, file: scene)
+        let row = try XCTUnwrap(surface.rows.first { $0.mark == .question })
+        let cause = row.recovery == nil || row.plan.en.isEmpty ? row.value : row.plan
+        let step = try XCTUnwrap(row.recovery)
+        for word in [chinese ? cause.zh : cause.en, chinese ? step.zh : step.en, "?"] {
+            let line = try XCTUnwrap(drawn.lines.first { $0.text == word }, scene)
+            XCTAssertFalse(line.cut, word)
         }
-        let drawn = try picture(changed, now: now, chinese: locale == "zh-CN", dark: dark, file: "removal-stopped")
+        XCTAssertFalse(drawn.lines.contains { $0.text == "!" })
         try XCTUnwrap(drawn.bitmap.representation(using: .png, properties: [:])).write(to: file)
     }
 

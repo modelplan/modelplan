@@ -123,6 +123,8 @@ func tableScenes() []scene {
 		// A saved key that is refused, beside kept numbers and without any: the sentence must fit both places (#3313).
 		{Name: "saved_key_kept", input: []sub{failed(sub{tool: "zai", plan: "pro", key: true, windows: []rows.WindowInput{week(40, 4*day)}}, rows.CodeSavedKeyRefused, read0920), lasting("claude")}},
 		{Name: "saved_key_lost", input: []sub{lost("zai", rows.CodeSavedKeyRefused), lasting("claude")}},
+		{Name: "key_removal_kept", input: []sub{failed(sub{tool: "zai", plan: "pro", key: true, windows: []rows.WindowInput{week(40, 4*day)}}, rows.CodeKeyRemovalUnfinished, 26*hour)}},
+		{Name: "key_removal_lost", input: []sub{{tool: "zai", never: true, key: true, failed: string(rows.CodeKeyRemovalUnfinished)}}},
 		{Name: "never_read", input: []sub{unreadable("codex", rows.CodeNetwork), lasting("claude")}},
 		{Name: "no_information", input: []sub{gone("codex", rows.CodeTimeout), lasting("claude")}},
 		{Name: "nothing_to_show", input: []sub{gone("codex", rows.CodeTimeout)}},

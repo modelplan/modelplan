@@ -336,6 +336,12 @@ func buildCandidate(in Input, c *candidate) Row {
 	if readBefore, ok := in.Established[c.id]; ok && mayPlace && !f.Declared && !f.Retired && !keepExpired {
 		row.Accounts, kept = keepPlaces(in, readBefore, row)
 	}
+	// The saved key itself needs a decision, even before its first good reading.
+	// Give it a place without inventing an account reference or a last read.
+	if c.catalogue.SavedKey && row.Reason.Code == CodeKeyRemovalUnfinished && mayPlace && !kept && !f.Declared &&
+		!f.Retired && !keepExpired && !hasValue(row.Accounts) {
+		row.Accounts, kept = keepPlaces(in, Established{}, row)
+	}
 	explainFailures(c.id, row.Accounts, c.sources)
 	if row.Reason.Code == CodeNotSignedIn {
 		// G3-38 (owner D52): a signed-out tool has no ring. Settings and the menu still say why.

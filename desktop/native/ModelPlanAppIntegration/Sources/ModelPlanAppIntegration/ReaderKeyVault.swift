@@ -138,12 +138,13 @@ protocol ReaderKeyItems: Sendable {
     /// Whether the provider has an item under either name. No key is read.
     nonisolated func holdsItem(_ provider: String) async -> Bool { await run { $0.exists(provider) || $0.exists(Self.spare(provider)) } }
     /// A survivor is still withheld even if a fresh paste retired it and then failed.
+    private nonisolated static func removalStopped(_ provider: String, in items: any ReaderKeyItems) -> Bool {
+        let first = items.marker(provider), second = items.marker(spare(provider))
+        if first == .removing || second == .removing { return true }
+        return (first == .retired && second == .plain) || (second == .retired && first == .plain)
+    }
     nonisolated func removalStopped(_ provider: String) async -> Bool {
-        await run { items in
-            let first = items.marker(provider), second = items.marker(Self.spare(provider))
-            if first == .removing || second == .removing { return true }
-            return (first == .retired && second == .plain) || (second == .retired && first == .plain)
-        }
+        await run { Self.removalStopped(provider, in: $0) }
     }
 
     /// The second item name of a provider. A replacement is written under the free name, so the old item
@@ -169,8 +170,9 @@ protocol ReaderKeyItems: Sendable {
         return replacement == .absent ? (provider, item) : (spare(provider), replacement)
     }
 
-    /// Why `current` gives no item: a paste is not confirmed yet (#4292), or the Keychain did not tell. Markers only.
+    /// The markers distinguish an unfinished removal from a pending paste or a refused lookup.
     private nonisolated static func withheld(_ provider: String, in items: any ReaderKeyItems) -> ReaderKeyItem {
+        if removalStopped(provider, in: items) { return .unreadable(.removalUnfinished) }
         for account in [provider, spare(provider)] {
             if case .pending = items.marker(account) { return .unreadable(.saveUnconfirmed) }
         }

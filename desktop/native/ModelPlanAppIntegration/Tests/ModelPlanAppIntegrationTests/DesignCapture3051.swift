@@ -1290,6 +1290,19 @@ struct WidgetTableRow: Decodable {
         }
     }
 
+    func drawRemovalWidget(_ scene: String, name: String, into folder: URL, dark: Bool, locale: String) async throws {
+        let theme: SettingsTheme = dark ? .night : .day
+        let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
+        let suffix = "\(name)-\(dark ? "black" : "silver")-\(locale).png"
+        let widget = WidgetScene(name: name, rows: .engine(scene))
+        try await withApp(widget, appearance: theme, size: .medium, language: language) { app in
+            let host = app.composition.dock
+            try write(try draw(host.dockView), to: folder.appendingPathComponent("tile-" + suffix))
+            try presentSyntheticHostCard(host, id: widget.cardMember())
+            try write(try draw(card: host.card), to: folder.appendingPathComponent("card-" + suffix))
+        }
+    }
+
     func drawCauseCards(into folder: URL, dark: Bool, locale: String) async throws {
         let finish: SettingsTheme = dark ? .night : .day
         let language: SettingsLanguage = locale == "en-US" ? .english : .chinese

@@ -30,11 +30,11 @@ import AppKit
     /// GLM only: opens the region's official console, where a key is created (owner 11-22).
     private var getKey: ConnectionButton?
     var buttons: [ConnectionButton] { [test, save, useFound, remove] }
-    /// Called when whether a key is saved changes (after load, save or remove), so the host row can say so.
+    /// The host row also needs changes between two states that both have a saved key.
     var onPresenceChange: (() -> Void)?
     /// Called when Remove took the key away, before the host hears that none is saved.
     var onRemoved: (() -> Void)?
-    private var lastHasKey = false
+    private var lastStatus = ReaderKeyStatus(present: false, region: nil)
 
     /// Inline in a tool row: the heading names the action ("Add a key") or says that a key is saved, not the
     /// provider the row already names.
@@ -95,7 +95,10 @@ import AppKit
         entry.onChange = { [weak self] in
             guard let self else { return }
             self.refresh()
-            if self.entry.status.hasKey != self.lastHasKey { self.lastHasKey = self.entry.status.hasKey; self.onPresenceChange?() }
+            if self.entry.status != self.lastStatus {
+                self.lastStatus = self.entry.status
+                self.onPresenceChange?()
+            }
         }
         entry.onRemoved = { [weak self] in self?.onRemoved?() }
         refresh()
@@ -235,7 +238,7 @@ import AppKit
     private let note = NSTextField(wrappingLabelWithString: "")
     private var language: SettingsLanguage
     var look: (any SettingsHostedLook)? { didSet { for view in entries + Array(inlineEntries.values) { view.look = look } } }
-    /// The host re-renders its rows when an inline entry's saved-key presence changes.
+    /// The host re-renders its rows when an inline entry's status changes.
     var onPresenceChange: (() -> Void)?
     /// A row's entry removed its key (#3404: the host keeps the result where it can be seen).
     var onKeyRemoved: ((ReaderKeyProvider) -> Void)?

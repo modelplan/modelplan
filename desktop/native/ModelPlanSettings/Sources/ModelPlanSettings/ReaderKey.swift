@@ -54,6 +54,7 @@ public enum ReaderKeyOutcome: Equatable, Sendable {
     /// Remove took one of two unconfirmed keys (#4292), and the Keychain refused to delete the other.
     case oneKeyRemoved
     case removalStopped
+    case removeRefused
     /// A signed ModelPlan app keeps the key in its Keychain item; this build neither reads nor removes it (P2-54).
     case keptBySignedApp
     public init(wire: String) {
@@ -103,6 +104,7 @@ public enum ReaderKeyOutcome: Equatable, Sendable {
         case .oneKeyRemoved: return .init("Only one of the two keys was removed. Allow Keychain access, then remove again.", "只移除了两个密钥中的一个。请允许读取钥匙串，然后再次移除。")
         case .keptBySignedApp: return ReaderKeyStatus.keptBySignedAppLine
         case .removalStopped: return ReaderKeyStatus.removalStoppedLine
+        case .removeRefused: return SettingsText(catalogue: { WireCatalogue.sentence("readerKey.removeRefused", locale: $0)! })
         case .failed: return .init("The check could not be completed.", "无法完成检查。")
         }
     }
@@ -151,6 +153,10 @@ public struct ReaderKeyStatus: Equatable, Sendable {
     public static let refusedLine = SettingsText("Key no longer works", "密钥已失效")
     /// The standing line about where the key is, when the user has something to know or decide.
     public static let removalStoppedLine = SettingsText(catalogue: { WireCatalogue.sentence("readerKey.removalStopped", locale: $0)! })
+    public static let removalStep = SettingsText(catalogue: { WireCatalogue.sentence("readerKey.removalStep", locale: $0)! })
+    public static let removalCause = ReaderCause(code: "key_removal_unfinished", kind: .userMustAct,
+        reason: SettingsText(catalogue: { WireCatalogue.sentence("readerKey.removalCause", locale: $0)! }),
+        nextStep: removalStep)
     public var keychainLine: SettingsText? {
         if removalStopped { return Self.removalStoppedLine }
         if saveUnconfirmed { return Self.unconfirmedLine }
@@ -217,6 +223,7 @@ public struct ReaderKeyReply: Equatable, Sendable {
     func leavesKeyToSignedApp(_ provider: ReaderKeyProvider) -> Bool
     /// Whether the last comparison could not tell which of two keys counts (`ReaderKeyStatus.saveUnconfirmed`).
     func leavesSaveUnconfirmed(_ provider: ReaderKeyProvider) -> Bool
+    func leavesRemovalUnfinished(_ provider: ReaderKeyProvider) -> Bool
     /// Whether the engine last said that the provider refused the saved key (`ReaderKeyStatus.refused`).
     func savedKeyRefused(_ provider: ReaderKeyProvider) -> Bool
     /// Saving a key is the user's explicit choice to have this provider read: grant its consent
@@ -229,6 +236,7 @@ public extension ReaderKeyBackend {
     func savedInKeychain(_ provider: ReaderKeyProvider) -> Bool? { nil }
     func savedKeyRefused(_ provider: ReaderKeyProvider) -> Bool { false }
     func leavesSaveUnconfirmed(_ provider: ReaderKeyProvider) -> Bool { false }
+    func leavesRemovalUnfinished(_ provider: ReaderKeyProvider) -> Bool { false }
 }
 
 /// State of one key entry. The typed text lives only here, and is cleared after a successful save,

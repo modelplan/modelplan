@@ -217,6 +217,8 @@ type SurfaceRow struct {
 	Unit  rows.Text `json:"unit"`
 	// Detail on a tile in paid use and on one with an amount of money is the word under the figure.
 	Detail rows.Text   `json:"detail"`
+	// Recovery is the action beside a withheld key on the Glance.
+	Recovery *rows.Text `json:"recovery,omitempty" null:"forbidden"`
 	Mark   SurfaceMark `json:"mark"`
 	// Emphasis is the one part drawn white; the others are grey. "none" greys the whole reading (an old value).
 	Emphasis SurfaceEmphasis `json:"emphasis"`

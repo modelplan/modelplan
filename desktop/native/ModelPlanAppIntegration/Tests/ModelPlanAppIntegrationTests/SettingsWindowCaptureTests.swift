@@ -715,12 +715,18 @@ private actor SettingsSceneEngine: EngineClient {
 
     /// Capture the actual Remove and Test buttons, reopening Settings with a new vault in between.
     func drawRemovalStopped(_ rows: WireRowsSnapshot, into folder: URL, dark: Bool, locale: String,
-                            before: any ReaderKeyBackend, reopened: any ReaderKeyBackend) async throws -> [[String: Any]] {
+                            before: any ReaderKeyBackend, reopened: any ReaderKeyBackend, unsigned: any ReaderKeyBackend,
+                            lost: WireRowsSnapshot, kept: WireRowsSnapshot, signed: WireRowsSnapshot) async throws -> [[String: Any]] {
         let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
         let suffix = "\(dark ? "black" : "silver")-\(locale).png"
-        let scenes = Scenes(now: Date(), rows: rows, tools: [ReaderKeyProvider.zai.rawValue], notices: [])
         var images = [[String: Any]]()
-        for (name, backend) in [("entry-removal-stopped", before), ("entry-reopened", reopened)] {
+        let states: [(String, any ReaderKeyBackend, WireRowsSnapshot)] = [
+            ("entry-removal-stopped", before, rows), ("entry-reopened", reopened, lost),
+            ("settings-removal-stopped", reopened, lost), ("settings-removal-stopped-kept", reopened, kept),
+            ("entry-kept-by-signed-app", unsigned, signed)
+        ]
+        for (name, backend, rows) in states {
+            let scenes = Scenes(now: Date(), rows: rows, tools: [ReaderKeyProvider.zai.rawValue], notices: [])
             let app = try await launchWithGLMKeys(rows, dark: dark, english: language == .english, readerKeys: backend)
             defer { app.settingsHost.suspend() }
             let first = backend === before
@@ -736,7 +742,18 @@ private actor SettingsSceneEngine: EngineClient {
                     try await self.wait("the unconfirmed pair") { line() == ReaderKeyStatus.unconfirmedLine.value(language) }
                     try XCTUnwrap(self.control("readerkey.zai.remove", in: frame) as? NSButton).performClick(nil)
                 }
-                try await self.wait("the stopped removal") { line() == ReaderKeyStatus.removalStoppedLine.value(language) }
+                if backend === unsigned {
+                    try await self.wait("the signed app keeps the key") { line() == ReaderKeyStatus.keptBySignedAppLine.value(language) }
+                    return
+                }
+                try await self.wait("the stopped removal") {
+                    let row = self.control("subscriptions.status." + subscription.id, in: frame) as? NSTextField
+                    return line() == ReaderKeyStatus.removalStoppedLine.value(language)
+                        && row?.stringValue.contains(ReaderKeyStatus.removalCause.reason.value(language)) == true
+                        && row?.stringValue.contains(ReaderKeyStatus.removalStep.value(language)) == true
+                }
+                XCTAssertFalse(self.says(ReaderKeyStatus.unconfirmedReason.value(language), in: frame))
+                XCTAssertFalse(self.says(language == .english ? "Keychain access needed" : "需要钥匙串访问权限", in: frame))
                 if first {
                     let result = self.control("readerkey.zai.result", in: frame) as? NSTextField
                     XCTAssertEqual(result?.stringValue, ReaderKeyOutcome.oneKeyRemoved.message.value(language))
@@ -745,7 +762,7 @@ private actor SettingsSceneEngine: EngineClient {
             images.append(image)
             let frame = try XCTUnwrap(app.settingsHost.window?.contentView)
             XCTAssertEqual(entryGeometry(frame, tool: ReaderKeyProvider.zai.rawValue, label: "keychain"), [])
-            if first { continue }
+            if name != "entry-reopened" { continue }
             let tested = try await Self.captureWindow(app, key: "section-subs", prepare: { frame in
                 let button = try XCTUnwrap(self.control("readerkey.zai.test", in: frame) as? NSButton)
                 XCTAssertTrue(button.isEnabled)
@@ -755,6 +772,18 @@ private actor SettingsSceneEngine: EngineClient {
                 }
             }, file: "entry-test-removal-stopped-\(suffix)", into: folder)
             images.append(tested)
+            let refused = try await Self.captureWindow(app, key: "section-subs", prepare: { frame in
+                let button = try XCTUnwrap(self.control("readerkey.zai.remove", in: frame) as? NSButton)
+                XCTAssertTrue(button.isEnabled)
+                button.performClick(nil)
+                try await self.wait("the refused removal result") {
+                    let result = self.control("readerkey.zai.result", in: frame) as? NSTextField
+                    return result?.isHidden == false && result?.stringValue == ReaderKeyOutcome.removeRefused.message.value(language)
+                }
+                XCTAssertEqual((self.control("readerkey.zai.keychain", in: frame) as? NSTextField)?.stringValue,
+                               ReaderKeyStatus.removalStoppedLine.value(language))
+            }, file: "entry-remove-refused-\(suffix)", into: folder)
+            images.append(refused)
         }
         return images
     }

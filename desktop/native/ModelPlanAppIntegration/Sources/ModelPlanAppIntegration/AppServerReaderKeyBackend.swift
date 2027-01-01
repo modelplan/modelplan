@@ -22,6 +22,7 @@ import ModelPlanWire
     private var found: Set<ReaderKeyProvider> = []
     /// Providers with a replacement that the engine's record neither confirms nor denies, as of the last comparison.
     private var undecided: Set<ReaderKeyProvider> = []
+    private var unfinished: Set<ReaderKeyProvider> = []
     /// Providers whose key only the signed app reads, as this build (without a stable signature) last saw it.
     private var signedAppKeys: Set<ReaderKeyProvider> = []
     /// Saved keys the engine last reported as refused by their provider (#2986).
@@ -81,9 +82,11 @@ import ModelPlanWire
         let recorded = reply(result).status
         guard let vault else { return recorded }
         if vault.keepsKeys, await vault.removalStopped(wire(provider).rawValue) {
+            unfinished.insert(provider)
             found.remove(provider); undecided.remove(provider); refused.remove(provider)
             return .init(present: true, region: nil, inKeychain: true, removalStopped: true)
         }
+        unfinished.remove(provider)
         guard let result else {
             // Without an answer only the items tell. A waiting pair stays unconfirmed, whatever was last seen (#4292).
             guard await vault.holdsUnconfirmedPair(wire(provider).rawValue) else {
@@ -128,6 +131,7 @@ import ModelPlanWire
     }
     func offersFoundKey(_ provider: ReaderKeyProvider) -> Bool { found.contains(provider) }
     func leavesSaveUnconfirmed(_ provider: ReaderKeyProvider) -> Bool { undecided.contains(provider) }
+    func leavesRemovalUnfinished(_ provider: ReaderKeyProvider) -> Bool { unfinished.contains(provider) }
     func leavesKeyToSignedApp(_ provider: ReaderKeyProvider) -> Bool { signedAppKeys.contains(provider) }
     func savedKeyRefused(_ provider: ReaderKeyProvider) -> Bool { refused.contains(provider) }
     func set(_ provider: ReaderKeyProvider, key: String, region: ReaderKeyRegion?) async -> ReaderKeyReply {
@@ -289,11 +293,11 @@ import ModelPlanWire
             guard await vault.forget(wire(provider).rawValue) else {
                 if await vault.removalStopped(wire(provider).rawValue) {
                     let stopped = await compared(provider, answer)
-                    return .init(outcome: stored.saveUnconfirmed ? .oneKeyRemoved : .removalStopped, status: stopped)
+                    return .init(outcome: stored.saveUnconfirmed ? .oneKeyRemoved : .removeRefused, status: stopped)
                 }
                 return .init(outcome: .keychainUnavailable, status: stored)
             }
-            found.remove(provider); undecided.remove(provider)
+            found.remove(provider); undecided.remove(provider); unfinished.remove(provider)
         } else {
             // This build cannot delete the item, so it must not drop the record that says where the key is.
             guard answer != nil else { return .init(outcome: .failed, status: stored) }

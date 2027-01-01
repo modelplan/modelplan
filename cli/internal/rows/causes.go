@@ -4,6 +4,8 @@ package rows
 import (
 	"slices"
 	"strings"
+
+	"github.com/modelplan/modelplan/cli/internal/catalogue"
 )
 
 // The words of a cause (#3313): one sentence and one next step per tool and code. The outcomes table holds the sentence of
@@ -114,6 +116,7 @@ var causeSteps = map[Code]Text{
 	CodeFileLinked:                     {EN: "The sign-in file is behind a link; not read, for safety", ZH: "登录文件的位置是链接，出于安全没有读取"},
 	CodeSavedKeyRefused:                {EN: "Replace or remove the key in Settings", ZH: "在设置中更换或移除密钥"},
 	CodeKeySaveUnconfirmed:             {EN: "Remove both keys in Settings, then paste your key again", ZH: "在设置中移除两个密钥，再重新粘贴"},
+	CodeKeyRemovalUnfinished:           deliveredText(catalogue.Message{Key: "readerKey.removalStep"}),
 	CodeKeychainUnset:                  KeychainStep,
 	CodeKeychainUnavailable:            KeychainStep,
 	CodeKeychainNotFound:               KeychainStep,

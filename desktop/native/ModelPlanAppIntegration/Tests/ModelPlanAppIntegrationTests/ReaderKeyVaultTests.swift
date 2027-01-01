@@ -271,7 +271,7 @@ private actor VaultEngine: EngineClient {
 }
 
 /// The two launches share the items and the recorded region, but each starts with its own backend and vault.
-@MainActor func removalCaptureBackends() async -> (before: AppServerReaderKeyBackend, reopened: AppServerReaderKeyBackend) {
+@MainActor func removalCaptureBackends() async -> (before: AppServerReaderKeyBackend, reopened: AppServerReaderKeyBackend, unsigned: AppServerReaderKeyBackend) {
     let journal = Journal(), items = MemoryItems(journal, [ReaderKeyProvider.zai.rawValue: keyB])
     let store = EngineStore(), engine = VaultEngine(store, journal, inKeychain: true)
     let before = AppServerReaderKeyBackend(client: engine, store: store, vault: ReaderKeyVault(items: items, keepsKeys: true),
@@ -285,7 +285,9 @@ private actor VaultEngine: EngineClient {
     await next.setRecordedRegion(.global)
     let reopened = AppServerReaderKeyBackend(client: next, store: nextStore, vault: ReaderKeyVault(items: items, keepsKeys: true),
                                              allow: { _ in false })
-    return (before, reopened)
+    let unsigned = AppServerReaderKeyBackend(client: next, store: nextStore, vault: ReaderKeyVault(items: items, keepsKeys: false),
+                                             allow: { _ in false })
+    return (before, reopened, unsigned)
 }
 
 /// #4269: no key is saved. The next Save writes the item, then gets no answer, and the engine records nothing.
@@ -1327,8 +1329,9 @@ private actor VaultEngine: EngineClient {
             let next = await relaunch(s, settles: false)
             for app in [s, next] {
                 let held = await app.vault.read("zai")
-                XCTAssertEqual(held, .unreadable(.interactionRequired))
+                XCTAssertEqual(held, .unreadable(.removalUnfinished))
                 let result = await agent(app).handle(try operation())
+                XCTAssertEqual(result.outcome, .removalUnfinished)
                 XCTAssertNil(result.accessToken)
             }
             let status = await next.backend.status(.zai)
@@ -1412,6 +1415,8 @@ private actor VaultEngine: EngineClient {
                 _ = await s.backend.set(.zai, key: keyA, region: .global)
                 await s.engine.answerStatus(answers)
                 var view = ReaderKeyEntryView(entry: ReaderKeyEntry(provider: .zai, backend: s.backend), language: language, inline: true)
+                var changes = 0
+                view.onPresenceChange = { changes += 1 }
                 await view.entry.load()
                 checkUnconfirmed(view, language, name)
                 func remove() -> NSButton? { view.buttons.first { $0.accessibilityIdentifier() == "readerkey.zai.remove" } }
@@ -1431,6 +1436,7 @@ private actor VaultEngine: EngineClient {
                 s.items.failDeletes() // the replacement can be deleted, the earlier key cannot
                 await view.entry.remove()
                 checkSaved("after the removal")
+                XCTAssertEqual(changes, 2, "the row must redraw even though both states have a key")
                 let said = language == .english ? "Only one of the two keys was removed. Allow Keychain access, then remove again."
                     : "只移除了两个密钥中的一个。请允许读取钥匙串，然后再次移除。"
                 XCTAssertTrue(shown(view).texts.contains(said), name + ": the result line")
@@ -1452,9 +1458,13 @@ private actor VaultEngine: EngineClient {
                 XCTAssertFalse(next.journal.take().contains("readerkey/test"))
                 await view.entry.remove()
                 checkSaved("refused again")
-                XCTAssertEqual(view.entry.message?.value(language), standing, name)
+                let refusal = language == .english ? "The key could not be removed. Allow Keychain access, then remove again."
+                    : "无法移除密钥。请允许读取钥匙串，然后再次移除。"
+                XCTAssertEqual(view.entry.message?.value(language), refusal, name)
+                XCTAssertTrue(shown(view).texts.contains(refusal), name)
+                XCTAssertNotEqual(refusal, standing)
                 let stillBlocked = await next.vault.read("zai")
-                XCTAssertEqual(stillBlocked, .unreadable(.interactionRequired))
+                XCTAssertEqual(stillBlocked, .unreadable(.removalUnfinished))
                 s.items.allowDeletes()
                 await view.entry.remove()
                 XCTAssertEqual(view.entry.message, ReaderKeyOutcome.removed.message, name)

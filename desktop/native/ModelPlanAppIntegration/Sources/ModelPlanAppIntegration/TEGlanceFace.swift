@@ -478,6 +478,21 @@ import ModelPlanWire
         // It takes that cell's reset line where the line only counts down to the 5-hour reset; the number and bar stay above
         // it. A return time, paid use and the name of another window stay, and the cause ends before them with an ellipsis.
         let wideCause = longCause && Self.isBareCountdown(row.short)
+        if !dense, let recovery = row.recovery, asks {
+            let step = local(recovery), date = local(row.detail)
+            let baseline = y + 42.25
+            let dateWidth = ink.width(date, size: 11)
+            let stepWidth = ink.width(step, size: 11)
+            let end = Self.right - dateWidth
+            let stepX = end - stepWidth - 8
+            ink.badge("?", x: Self.left, baseline: baseline)
+            ink.text(plan, x: Self.left + badge, baseline: baseline, width: stepX - Self.left - badge - 6,
+                     size: 11, color: TEQuotaInk.muted)
+            ink.text(step, x: stepX, baseline: baseline, width: stepWidth + 0.5, size: 11, color: TEQuotaInk.light)
+            ink.text(date, x: end, baseline: baseline, width: dateWidth + 0.5, size: 11, color: TEQuotaInk.muted)
+            drawReading(row, at: y, alone: alone, hideShortTime: true, ink)
+            return
+        }
         if !dense {
             // The wallet's label stands on this line in the second column; every other row without numbers leaves it free.
             let planWidth: CGFloat = hasNumbers(row) || !local(row.detail).isEmpty ? 118 : Self.right - Self.left
@@ -520,7 +535,7 @@ import ModelPlanWire
         if row.short != nil || row.long != nil {
             for (cell, x) in [(row.short, Self.short), (row.long, Self.long)] {
                 guard let cell else { continue }
-                let details = hideShortTime && x == Self.short ? [] : [local(cell.detail), local(cell.detailShort)]
+                let details = (hideShortTime && x == Self.short) || (row.recovery != nil && !dense) ? [] : [local(cell.detail), local(cell.detailShort)]
                 draw(Cell(value: local(cell.value), unit: local(cell.unit), details: details,
                           warning: cell.mark == .warning, emphasis: cell.emphasis, bar: cell.bar), x: x, y: y, ink)
             }
@@ -532,7 +547,7 @@ import ModelPlanWire
             ink.badge("?", x: x, baseline: line)
             ink.text(value, x: x + 15, baseline: line, width: Self.right - x - 15, size: 11, color: TEQuotaInk.light)
             if !dense, !alone {
-                ink.text(detail, x: x, baseline: y + 42.25, width: Self.right - x, size: 11, color: TEQuotaInk.muted)
+                ink.text(row.recovery.map(local) ?? detail, x: x, baseline: y + 42.25, width: Self.right - x, size: 11, color: TEQuotaInk.muted)
             }
             return
         }
