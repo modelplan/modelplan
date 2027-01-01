@@ -4,6 +4,12 @@ import ModelPlanSettings
 
 /// Notification authorization: read again when the app becomes active, asked for when consent changes.
 extension EngineDockMenuApplication {
+    func observeNotificationAuthorization(_ authorization: NotificationAuthorization, in context: inout SettingsPageContext) {
+        notificationConsumer.observeAuthorization(authorization)
+        context.notificationAuthorization = authorization
+        context.notificationServiceObserved = true
+    }
+
     @objc public func applicationDidBecomeActive(_ notification: Notification) {
         guard !terminating, let service = notificationAuthorizationService else { return }
         notificationObservation += 1

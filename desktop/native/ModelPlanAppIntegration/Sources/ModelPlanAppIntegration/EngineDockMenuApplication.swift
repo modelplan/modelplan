@@ -1159,19 +1159,17 @@ struct StatusNoticePresentation {
         }
         let observedAuthorization = await notificationAuthorizationService?.authorization() ?? .unavailable
         guard !terminating else { return }
-        notificationConsumer.observeAuthorization(observedAuthorization)
         var context = settings.editor.context
         context.capabilities.login = loginServiceAdapter?.observedState ?? .unavailable
         settings.editor.observeLogin = { [weak self] in self?.loginServiceAdapter?.observedState ?? .unavailable }
         context.capabilities.loginNotInApplications = loginServiceAdapter?.observedNotInApplications ?? false
         context.capabilities.loginTranslocated = loginServiceAdapter?.observedTranslocated ?? false
-        context.notificationAuthorization = observedAuthorization
+        observeNotificationAuthorization(observedAuthorization, in: &context)
         context.observeWidgetConsumers(StaticDockPreviewHost.consumedSettingKeys)
         installRetryNotices()
         // D87 slice 6: a row's "Retry" asks the engine for one foreground refresh, the same request as the menu's.
         scopeConsentEntry.view.rowActions.retry = { [weak self] tool in self?.retryReading(tool) }
         context.loginServiceObserved = true
-        context.notificationServiceObserved = true
         context.capabilities.diagnosticsExportAvailable = exportDiagnostics != nil
         if context.refreshHistory == nil { context.refreshHistory = [] }
         context.capabilities.updateServiceAvailable = updateService != nil
