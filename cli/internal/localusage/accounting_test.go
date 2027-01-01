@@ -82,7 +82,10 @@ func TestQwenReportCountsCachedPromptOnce(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	checkWindow(t, "today", r.Accounting.Today, 4500, 8000, 340, 10, 12850)
-	checkWindow(t, "7d", r.Accounting.Last7d, 4500, 8000, 661, 10, 13171)
+	checkWindow(t, "7d", r.Accounting.Last7d, 4500, 8000, 340, 10, 13171)
+	if r.Accounting.Last7d.Unclassified != 321 || r.Accounting.Reference != tokenacct.QwenReference {
+		t.Fatalf("%+v", r.Accounting)
+	}
 }
 
 // Without countable usage the report keeps its earlier shape.

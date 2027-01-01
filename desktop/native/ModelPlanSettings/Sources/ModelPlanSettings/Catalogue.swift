@@ -6,6 +6,10 @@ public struct SettingsText: Equatable, Sendable {
     public static let hiddenReadingPaused = SettingsText("Hidden · quota reading paused", "已隐藏 · 已停止读取额度")
     public let english: String, chinese: String
     public init(_ english: String, _ chinese: String) { self.english = english; self.chinese = chinese }
+    /// A sentence of the text catalogue, for a view that still takes both languages at once.
+    init(catalogue sentence: (_ locale: String) -> String) {
+        self.init(sentence(SettingsLanguage.english.rawValue), sentence(SettingsLanguage.chinese.rawValue))
+    }
     public func value(_ language: SettingsLanguage) -> String { language == .english ? english : chinese }
 }
 public enum SettingKey: String, CaseIterable, Sendable {

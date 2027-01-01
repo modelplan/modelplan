@@ -15,7 +15,7 @@ func TestCockpitSummaryMessageNegotiation(t *testing.T) {
 	if old.SummaryMessage != nil || current.SummaryMessage == nil || current.SummaryMessage.Key != rows.SummaryReadersOff {
 		t.Fatalf("summary before and after negotiation: %+v, %+v", old.SummaryMessage, current.SummaryMessage)
 	}
-	if old.Projection.RowsSummary.Text != current.Projection.RowsSummary.Text || rows.SummaryCatalog()[current.SummaryMessage.Key] != old.Projection.RowsSummary.Text {
+	if old.Projection.RowsSummary.Text != current.Projection.RowsSummary.Text || old.Projection.RowsSummary.Text != (rows.Text{EN: "Reading is off", ZH: "读取已关闭"}) {
 		t.Fatal("the message must preserve the bilingual row summary")
 	}
 }
