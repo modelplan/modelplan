@@ -35,7 +35,7 @@ for (const [locale, one, two] of [
     assert.ok(page.lower.includes(one));
     assert.doesNotMatch(page.top + page.lower, /No sessions recorded|No projects recorded|0 sessions|没有会话记录|没有项目记录|0 个会话/);
     const used = usage(data, locale);
-    assert.ok(used.lower.includes(one));
+    assert.ok(used.lower.includes(locale === 'en' ? 'Needs your permission' : '还没允许读取'));
     assert.doesNotMatch(used.lower, /No recorded usage|没有用量记录/);
     assert.match(used.top, locale === 'en' ? /Waiting for consent/ : /等你同意/);
     assert.ok(models(data, locale).top.includes(one));

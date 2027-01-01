@@ -67,5 +67,11 @@
   "where.fastEffort": "{effort}Fast",
   "where.sessionTitle": "Session · {when}",
   "where.sessionFull": "Session · {date}, {time}",
-  "where.sessionSpoken": "Session, first recorded {date} at {time}."
+  "where.sessionSpoken": "Session, first recorded {date} at {time}.",
+  "usage.noDailyTool": "This tool doesn't report daily usage",
+  "usage.noDailyTools": "These tools don't report daily usage",
+  "usage.noRecords": "No records in this period",
+  "usage.permission": "Needs your permission",
+  "usage.permissionTitle": "ModelPlan needs your permission to read this tool's local history.",
+  "usage.noPrice": "No published price"
 }

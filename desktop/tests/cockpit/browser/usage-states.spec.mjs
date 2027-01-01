@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
-// #4249: the Deck's Usage page in the states of one table (tests/shared/states/usage.json), in both languages, ahead of
-// #4258. The words come from the table, not from here. Where the app does not show a row yet, the check is an expected
-// failure (test.fail) and the row carries code_differs. No pictures. Fixed clock, synthetic usage only.
+// #4258: the Deck's Usage page in both languages. The words come from the state table.
+// The two unverified-session notices still await #4398.
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { deck, LOCALES, NOW, readTable, usageData, wordsOf } from '../page-states-fixture.mjs';
 import { teEdgeFixture } from '../te-edge-fixture.mjs';
@@ -19,6 +18,7 @@ const MODELS = [['model-a', 400_000, 0.4], ['model-b', 600_000, 0.6]];
 const priced = () => usageData(MODELS);
 const unpriced = () => usageData(MODELS.map(([model, total]) => [model, total, null]));
 const earlierOnly = () => usageData(MODELS, { day: '2026-12-01' });
+const mixed = () => usageData([MODELS[0], ['model-b', 600_000, null]]);
 const noRecordAtAll = () => usageData([]);
 const notAllowed = () => usageData([], { waiting: ['codex'] });
 /** Four subscriptions whose tools give counts and no figure per day. The first one's own page lists one such tool. */
@@ -31,9 +31,7 @@ const trends = '[data-role=te-usage-trend]';
 
 /* ---------- the states ---------- */
 
-const CHANGE = '#4258';
 const both = change => ({ en: change, 'zh-CN': change });
-const en = change => ({ en: change });
 /** One thing a state must do. `differs` names the languages where the app does not do it yet, and who will change that. */
 const check = (name, run, differs = {}) => ({ name, run, differs });
 
@@ -45,10 +43,54 @@ async function reason(d, id) {
   await expect(d.page.locator(LOWER)).toContainText(sentence, { ignoreCase: true, timeout: 1000 });
 }
 
+for (const locale of LOCALES) {
+  test(`#4258 permission precedes missing daily figures and an empty range in All (${locale})`, async ({ page }) => {
+    const d = deck(page, locale, { expect });
+    const data = countsOnly();
+    // One tool awaits permission. Another has local totals without daily figures.
+    // A third has no records in this range, though it has counts in the longer one.
+    const { localCounts, providerHistory } = data.history;
+    const [waiting, , empty] = localCounts;
+    providerHistory.find(entry => entry.tool === waiting.source).availability = 'consent_required';
+    data.history.localCounts = localCounts.slice(1);
+    empty.recent7d = { ...empty.recent7d, tokens: 0, models: [] };
+    await open(d, data);
+    await reason(d, 'usage-not-allowed');
+    await d.never(words('usage-no-daily-tools', locale)[0]);
+    await d.never(words('usage-no-records', locale)[0]);
+
+    // Once the permission gap is gone, the reason for the tools with totals takes precedence.
+    providerHistory.find(entry => entry.tool === waiting.source).availability = 'ok';
+    data.history.localCounts = localCounts;
+    await d.receive('display', { data });
+    await reason(d, 'usage-no-daily-tools');
+    await d.never(words('usage-not-allowed', locale)[0]);
+    await d.never(words('usage-no-records', locale)[0]);
+  });
+
+  test(`#4258 a mixed price list keeps the priced amount and leaves the other cell empty (${locale})`, async ({ page }) => {
+    const d = deck(page, locale, { expect });
+    await open(d, mixed(), { subscription: 1 });
+    await expect(modelRow(d, '400K').locator('.te-usage-price')).toContainText('$');
+    await expect(modelRow(d, '600K').locator('.te-usage-price')).toHaveText('');
+    await expect(d.page.locator(LOWER)).toContainText('$');
+    await d.never(words('usage-no-price', locale)[0]);
+  });
+
+  test(`#4258 earlier records leave the chosen day empty in All (${locale})`, async ({ page }) => {
+    const d = deck(page, locale, { expect });
+    await open(d, earlierOnly(), { range: 'today' });
+    await reason(d, 'usage-no-records');
+    await d.never(words('usage-no-daily-tools', locale)[0]);
+  });
+}
+
 const STATES = {
   'usage-share': [
     check('two models with their bars', async d => {
       await open(d, priced(), { subscription: 1 });
+      await expect(modelRow(d, '400K').locator('.te-bar .lit')).toHaveCount(5);
+      await expect(modelRow(d, '600K').locator('.te-bar .lit')).toHaveCount(7);
       await expect(modelRow(d, '400K').locator('.te-usage-caption')).toContainText('40%');
       await expect(modelRow(d, '600K').locator('.te-usage-caption')).toContainText('60%');
     }),
@@ -56,7 +98,7 @@ const STATES = {
       await open(d, priced(), { subscription: 1 });
       await d.rowSays(modelRow(d, '400K'), words('usage-share', d.locale)[0]);
       await d.never('Share 40%');
-    }, en(CHANGE)),
+    }),
   ],
   'usage-no-daily-tools': [
     check('several tools with totals and no daily column', async d => {
@@ -67,7 +109,7 @@ const STATES = {
     check('why the daily column is empty', async d => {
       await open(d, countsOnly());
       await reason(d, 'usage-no-daily-tools');
-    }, both(CHANGE)),
+    }),
   ],
   'usage-no-daily-tool': [
     check('one tool with a total and no daily column', async d => {
@@ -78,7 +120,7 @@ const STATES = {
     check('why the daily column is empty', async d => {
       await open(d, countsOnly(), { subscription: 1 });
       await reason(d, 'usage-no-daily-tool');
-    }, both(CHANGE)),
+    }),
   ],
   'usage-no-records': [
     check('with no record at all, the empty state of today', async d => {
@@ -88,7 +130,8 @@ const STATES = {
     check('none in the chosen range', async d => {
       await open(d, earlierOnly(), { subscription: 1, range: 'today' });
       await reason(d, 'usage-no-records');
-    }, both(CHANGE)),
+      await d.never(words('usage-no-price', d.locale)[0]);
+    }),
   ],
   'usage-not-allowed': [
     check('no figure of a tool that may not be read', async d => {
@@ -100,13 +143,13 @@ const STATES = {
       await open(d, notAllowed(), { subscription: 1 });
       await reason(d, 'usage-not-allowed');
       for (const id of ['usage-no-daily-tool', 'usage-no-records']) await d.never(words(id, d.locale)[0]);
-    }, both(CHANGE)),
+    }),
     // The table has no Chinese sentence yet (#4258), so only the English one is held.
     check('the whole sentence on hover', async d => {
       if (d.locale !== 'en') return;
       await open(d, notAllowed(), { subscription: 1 });
       await d.count(`[data-role=te-screen] [title="${ROW.get('usage-not-allowed').tooltip_en}"]`, 1);
-    }, en(CHANGE)),
+    }),
   ],
   'usage-no-price': [
     check('the tokens without an amount of money', async d => {
@@ -118,7 +161,8 @@ const STATES = {
     check('that no price is published', async d => {
       await open(d, unpriced(), { subscription: 1 });
       await reason(d, 'usage-no-price');
-    }, both(CHANGE)),
+      await d.never(words('usage-no-records', d.locale)[0]);
+    }),
   ],
   'usage-sessions-left-out': [
     check('one unverified session left out of the account', async d => {

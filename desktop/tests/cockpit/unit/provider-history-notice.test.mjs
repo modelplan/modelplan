@@ -19,7 +19,7 @@ test('selected provider local history explains empty usage independently of quot
   })) {
     const data = { subscriptions: [], history: { coverage: 'unavailable', providerHistory: [{ tool: 'antigravity', availability }] } };
     const usage = usageHTML(data, [selected], [selected], selected, [], now, now, '30d', 'en', () => '', () => '', () => '');
-    assert.match(usage.lower, new RegExp(message));
+    assert.match(usage.lower, availability === 'consent_required' ? /Needs your permission/ : new RegExp(message));
     const models = createModelsPage().render({ screenPage: 3, detected: [], local: name => name.en }, {
       model: { data }, appearance: { locale: 'en' }, rows: [selected], selected, models: [], preview: null,
     });
@@ -400,7 +400,8 @@ test('TE All names a waiting tool and the local counts together, neither hiding 
   assert.match(where, /Allow history: antigravity<\/span> · Local counts cannot be linked/);
   const blank = () => '';
   const usage = usageHTML(data, [], [], undefined, [], now, now, 'today', 'en', blank, blank, blank);
-  assert.match(usage.lower, /Allow history: antigravity<\/span> · Observed locally/);
+  assert.match(usage.lower, /Needs your permission/);
+  assert.doesNotMatch(usage.lower, /report daily usage|Observed locally/);
   assert.match(usage.top, /data-reading-value="42"/);
 });
 
@@ -516,7 +517,7 @@ test('#4055 a tool count stays outside measured subscription usage, cost and sha
   data.history.subscriptions = [{ subscriptionRef: selected.id, sources: [], usage: { today: measured } }];
   const page = usage('en', selected);
   assert.match(page.top, /all use on this Mac/);
-  assert.doesNotMatch(page.top, /Counted Model|Share |\$/);
+  assert.doesNotMatch(page.top, /Counted Model|% of total|\$/);
   assert.match(page.lower, /15 output tokens/);
   assert.doesNotMatch(page.lower, /57 output tokens/);
   const { values } = quotaUsageView(data, rows, true, 'today');
@@ -564,11 +565,11 @@ test('a page that lists a local count draws no share', async () => {
   const measured = { state: 'measured', tokens: 500, unit: 'output' };
   data.history.subscriptions.push({ subscriptionRef: other, sources: [], usage: { today: measured, recent7d: measured, recent30d: measured } });
   rows.push({ ...rows[0], id: other, account: { ...rows[0].account, subscriptionRef: other } });
-  assert.doesNotMatch(usage('en', undefined).top, /te-usage-caption">Share /);
+  assert.doesNotMatch(usage('en', undefined).top, /te-usage-caption">[^<]*% of total/);
   data.history.localCounts = [];
   // Removing the local count leaves the first subscription without a reading.
-  assert.doesNotMatch(usage('en', undefined).top, /te-usage-caption">Share /);
+  assert.doesNotMatch(usage('en', undefined).top, /te-usage-caption">[^<]*% of total/);
   const zero = { ...measured, tokens: 0 };
   data.history.subscriptions.push({ subscriptionRef: rows[0].id, sources: [], usage: { today: zero, recent7d: zero, recent30d: zero } });
-  assert.match(usage('en', undefined).top, /te-usage-caption">Share /);
+  assert.match(usage('en', undefined).top, /te-usage-caption">[^<]*% of total/);
 });

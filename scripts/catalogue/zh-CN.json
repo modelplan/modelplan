@@ -67,5 +67,11 @@
   "where.fastEffort": "{effort}快速",
   "where.sessionTitle": "会话 · {when}",
   "where.sessionFull": "会话 · {date} {time}",
-  "where.sessionSpoken": "会话 · {date} {time}"
+  "where.sessionSpoken": "会话 · {date} {time}",
+  "usage.noDailyTool": "这个工具不提供每天的用量",
+  "usage.noDailyTools": "这些工具不提供每天的用量",
+  "usage.noRecords": "这段时间没有记录",
+  "usage.permission": "还没允许读取",
+  "usage.permissionTitle": "还没允许读取",
+  "usage.noPrice": "没有公布价格"
 }

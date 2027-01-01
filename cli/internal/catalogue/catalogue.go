@@ -20,6 +20,12 @@ var patterns = []struct {
 }{
 	{"en", map[string][]string{
 		"summary.readersOff": {"Reading is off"},
+		"usage.noDailyTool": {"This tool doesn't report daily usage"},
+		"usage.noDailyTools": {"These tools don't report daily usage"},
+		"usage.noPrice": {"No published price"},
+		"usage.noRecords": {"No records in this period"},
+		"usage.permission": {"Needs your permission"},
+		"usage.permissionTitle": {"ModelPlan needs your permission to read this tool's local history."},
 		"where.counterSeparator": {"/"},
 		"where.days": {"{count}", "d"},
 		"where.detailFields": {"Project · Tool · Model · Status"},
@@ -91,6 +97,12 @@ var patterns = []struct {
 	}},
 	{"zh-CN", map[string][]string{
 		"summary.readersOff": {"读取已关闭"},
+		"usage.noDailyTool": {"这个工具不提供每天的用量"},
+		"usage.noDailyTools": {"这些工具不提供每天的用量"},
+		"usage.noPrice": {"没有公布价格"},
+		"usage.noRecords": {"这段时间没有记录"},
+		"usage.permission": {"还没允许读取"},
+		"usage.permissionTitle": {"还没允许读取"},
 		"where.counterSeparator": {" / "},
 		"where.days": {"{count}", " 天"},
 		"where.detailFields": {"项目 · 工具 · 模型 · 状态"},
@@ -191,6 +203,36 @@ func (m Message) Text(locale string) (string, bool) {
 // SummaryReadersOff is the message "summary.readersOff".
 func SummaryReadersOff() Message {
 	return Message{Key: "summary.readersOff", Params: map[string]any{}}
+}
+
+// UsageNoDailyTool is the message "usage.noDailyTool".
+func UsageNoDailyTool() Message {
+	return Message{Key: "usage.noDailyTool", Params: map[string]any{}}
+}
+
+// UsageNoDailyTools is the message "usage.noDailyTools".
+func UsageNoDailyTools() Message {
+	return Message{Key: "usage.noDailyTools", Params: map[string]any{}}
+}
+
+// UsageNoPrice is the message "usage.noPrice".
+func UsageNoPrice() Message {
+	return Message{Key: "usage.noPrice", Params: map[string]any{}}
+}
+
+// UsageNoRecords is the message "usage.noRecords".
+func UsageNoRecords() Message {
+	return Message{Key: "usage.noRecords", Params: map[string]any{}}
+}
+
+// UsagePermission is the message "usage.permission".
+func UsagePermission() Message {
+	return Message{Key: "usage.permission", Params: map[string]any{}}
+}
+
+// UsagePermissionTitle is the message "usage.permissionTitle".
+func UsagePermissionTitle() Message {
+	return Message{Key: "usage.permissionTitle", Params: map[string]any{}}
 }
 
 // WhereCounterSeparator is the message "where.counterSeparator".

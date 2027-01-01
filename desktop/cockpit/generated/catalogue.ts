@@ -7,6 +7,24 @@ const patterns = {
     "summary.readersOff": [
       "Reading is off"
     ],
+    "usage.noDailyTool": [
+      "This tool doesn't report daily usage"
+    ],
+    "usage.noDailyTools": [
+      "These tools don't report daily usage"
+    ],
+    "usage.noPrice": [
+      "No published price"
+    ],
+    "usage.noRecords": [
+      "No records in this period"
+    ],
+    "usage.permission": [
+      "Needs your permission"
+    ],
+    "usage.permissionTitle": [
+      "ModelPlan needs your permission to read this tool's local history."
+    ],
     "where.counterSeparator": [
       "/"
     ],
@@ -433,6 +451,24 @@ const patterns = {
   "zh-CN": {
     "summary.readersOff": [
       "读取已关闭"
+    ],
+    "usage.noDailyTool": [
+      "这个工具不提供每天的用量"
+    ],
+    "usage.noDailyTools": [
+      "这些工具不提供每天的用量"
+    ],
+    "usage.noPrice": [
+      "没有公布价格"
+    ],
+    "usage.noRecords": [
+      "这段时间没有记录"
+    ],
+    "usage.permission": [
+      "还没允许读取"
+    ],
+    "usage.permissionTitle": [
+      "还没允许读取"
     ],
     "where.counterSeparator": [
       " / "
@@ -863,6 +899,30 @@ export function sentence(locale: string, key: string, params: Record<string, str
 
 export function summaryReadersOff(locale: string): string {
   return format(patterns, locale, "summary.readersOff", {});
+}
+
+export function usageNoDailyTool(locale: string): string {
+  return format(patterns, locale, "usage.noDailyTool", {});
+}
+
+export function usageNoDailyTools(locale: string): string {
+  return format(patterns, locale, "usage.noDailyTools", {});
+}
+
+export function usageNoPrice(locale: string): string {
+  return format(patterns, locale, "usage.noPrice", {});
+}
+
+export function usageNoRecords(locale: string): string {
+  return format(patterns, locale, "usage.noRecords", {});
+}
+
+export function usagePermission(locale: string): string {
+  return format(patterns, locale, "usage.permission", {});
+}
+
+export function usagePermissionTitle(locale: string): string {
+  return format(patterns, locale, "usage.permissionTitle", {});
 }
 
 export function whereCounterSeparator(locale: string): string {
