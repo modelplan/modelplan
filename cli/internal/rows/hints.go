@@ -23,6 +23,9 @@ var commands = map[string]toolCommands{
 // for a missing tool; any other cause, or a tool without a known command, has none.
 func toolHint(tool string, code Code) *Hint {
 	c, ok := commands[tool]
+	if tool == antigravityTool && code == CodeNotSignedIn {
+		c, ok = toolCommands{signIn: "agy login"}, true
+	}
 	if !ok {
 		return nil
 	}

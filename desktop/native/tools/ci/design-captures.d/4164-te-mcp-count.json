@@ -1,0 +1,41 @@
+{
+  "id": "4164-te-mcp-count",
+  "surfaces": [],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture4164MCPCount",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4164.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "contact-sheet.html",
+    "deck-count-only-alone-overview-silver-en-US.png",
+    "deck-count-only-alone-overview-silver-zh-CN.png",
+    "deck-count-only-alone-overview-black-en-US.png",
+    "deck-count-only-alone-overview-black-zh-CN.png",
+    "deck-count-only-alone-selected-silver-en-US.png",
+    "deck-count-only-alone-selected-silver-zh-CN.png",
+    "deck-count-only-alone-selected-black-en-US.png",
+    "deck-count-only-alone-selected-black-zh-CN.png",
+    "deck-count-only-old-beside-available-silver-en-US.png",
+    "deck-count-only-old-beside-available-silver-zh-CN.png",
+    "deck-count-only-old-beside-available-black-en-US.png",
+    "deck-count-only-old-beside-available-black-zh-CN.png",
+    "deck-count-only-beside-used-up-silver-en-US.png",
+    "deck-count-only-beside-used-up-silver-zh-CN.png",
+    "deck-count-only-beside-used-up-black-en-US.png",
+    "deck-count-only-beside-used-up-black-zh-CN.png",
+    "deck-count-only-failed-silver-en-US.png",
+    "deck-count-only-failed-silver-zh-CN.png",
+    "deck-count-only-failed-black-en-US.png",
+    "deck-count-only-failed-black-zh-CN.png"
+  ],
+  "verifier": null
+}

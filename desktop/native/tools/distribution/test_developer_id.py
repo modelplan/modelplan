@@ -1008,7 +1008,7 @@ class WorkflowShape(unittest.TestCase):
         self.assertIn('needs: [candidate, build, sign]', jobs['feed'])
         self.assertIn('inputs.updater', re.search(r'^    if: (.*)$', jobs['feed'], re.M).group(1))
         self.assertIn('--draft', jobs['feed'])
-        # CR-1796701374: nothing is uploaded to the update host by CI; the owner uploads the reviewed draft by hand.
+        # #4505: signing stops at the draft. The separate publisher needs the public prerelease.
         self.assertEqual(set(jobs), {'candidate', 'build', 'sign', 'feed'})
         self.assertNotIn('R2_', self.workflow)
         self.assertNotIn('secrets: inherit', self.workflow)
