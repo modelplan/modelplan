@@ -256,8 +256,8 @@ struct StatusNoticePresentation {
     var settingsAvailable: Bool { !terminating && dockPresentationGateOpen }
     private var accessibilityObserver: NSObjectProtocol?
     private var showSettingsObserver: UUID?
-    private var showRequestInFlight = false
-    private var helpRevealTask: Task<Void, Never>?
+    var showRequestInFlight = false
+    var helpRevealTask: Task<Void, Never>?
     /// D56 Find Quota Gauges: one spotlight for the status menu, the shortcut and the end of first run.
     let spotlight = QuotaWidgetSpotlight()
     private var showFeedback: ShowQuotaWidgetOutcome?, hideFeedback: ShowQuotaWidgetOutcome?
@@ -283,23 +283,10 @@ struct StatusNoticePresentation {
     /// The explanation card currently shown next to a widget element (checks only).
     var shownDockExplanationForChecks: String? { dockHelp?.shownExplanationForChecks?.accessibleDescription }
     var shownDockExplanationFrameForChecks: CGRect? { dockHelp?.shownExplanationFrameForChecks }
-    private(set) var helpMapUnavailable = false
+    var helpMapUnavailable = false
     /// The presentation boundary remains replaceable for synthetic, window-free tests.
     var requestHelpMap: (() -> Bool)?
-    private(set) var statusHelpRequestID: UUID?
-    var statusHelpButtonFocused: Bool {
-        guard let button = status?.button else { return false }
-        return button.window?.firstResponder === button
-    }
-    func statusHelpDidDismiss(_ requestID: UUID) {
-        guard statusHelpRequestID == requestID else { return }
-        statusHelpRequestID = nil
-        guard !terminating, !lifecyclePaused, let item = status, item.isVisible,
-              let button = item.button, let window = button.window, window.isVisible,
-              !button.isHiddenOrHasHiddenAncestor else { return }
-        _ = window.makeFirstResponder(button)
-        button.setAccessibilityFocused(true)
-    }
+    var statusHelpRequestID: UUID?
     private var dockHelpSetupInProgress = false
     #if MODELPLAN_U6_DRIVE
     private var driveGuard: U6DriveGuard?
@@ -1737,7 +1724,7 @@ struct StatusNoticePresentation {
         point.flatMap { StatusItemAnchor.display(at: $0, in: statusDisplays())?.frame }
     }
     /// The display of the status item copy AppKit reports (the menu opened from it).
-    private var teStatusDisplay: CGRect? {
+    var teStatusDisplay: CGRect? {
         teStatusDisplayOverride ?? statusMarkFrame.flatMap { menuBarDisplay(of: $0)?.frame }
     }
     /// The mark's frame as AppKit reports it now (a check may name one).
@@ -1858,7 +1845,7 @@ struct StatusNoticePresentation {
 
     /// G3-122: a render that arrived while the status menu was open.
     private(set) var statusRenderHeld = false
-    private var teStatusInputOwner: CockpitWindowController? {
+    var teStatusInputOwner: CockpitWindowController? {
         guard console?.isShowing == true, let page = currentCockpitPage?(),
               page.deckInputOwned, !page.closeCanBeUndone else { return nil }
         return page
@@ -2193,93 +2180,8 @@ struct StatusNoticePresentation {
     /// D88: open and attached. A detached cockpit is its own window, so the icon is not pressed.
     var statusItemPressed: Bool { (console?.isShowing == true && console?.isDetached != true) || (launchOpen != nil && lifecyclePaused) }
     var teHelpPageReady: (() -> Bool)?
-    private var teHelpPending = false
+    var teHelpPending = false
 
-    private func showMenuHelp(fromStatusMenu: Bool) {
-        if usesTEMenuBar {
-            showTEHelp(fromStatusMenu: fromStatusMenu)
-        } else {
-            showHelp(fromStatusMenu: fromStatusMenu)
-        }
-    }
-
-    func showTEHelp(fromStatusMenu: Bool = true) {
-        guard teStatusInputOwner == nil else { return }
-        let display = fromStatusMenu ? teStatusDisplay : teDisplay(at: widgetActedPoint())
-        teHelpPending = true
-        teEntry.handle(.menuOpenDeck, display: display)
-        presentPendingTEHelp()
-    }
-
-    func presentPendingTEHelp() {
-        guard teHelpPending, teHelpPageReady?() == true, console?.isShowing == true,
-              let page = currentCockpitPage?() else { return }
-        teHelpPending = false
-        page.showHelpMap()
-    }
-
-    private func showHelp(fromStatusMenu: Bool) {
-        guard !terminating, !lifecyclePaused else { return }
-        spotlight.finish(.cancelled)
-        helpRevealTask?.cancel(); helpRevealTask = nil
-        let requestID = fromStatusMenu ? UUID() : nil
-        statusHelpRequestID = requestID
-        if requestHelpMap?() == true { helpMapUnavailable = false; renderMenu(); return }
-        // G3-12: the map is drawn over the visible widget. When the widget is hidden or
-        // collapsed and presentation is allowed, show it as Show Quota Gauges does, then retry.
-        guard composition.dock.canPresentForHelp, settings.editor.snapshot != nil else {
-            helpMapUnavailable = true; statusHelpRequestID = nil; renderMenu(); return
-        }
-        helpMapUnavailable = false; renderMenu()
-        helpRevealTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            var presented = false
-            if await self.showDockForHelp() {
-                let deadline = ContinuousClock.now + .seconds(2)
-                repeat {
-                    if self.requestHelpMap?() == true { presented = true; break }
-                    try? await Task.sleep(for: .milliseconds(50))
-                } while ContinuousClock.now < deadline && !Task.isCancelled && !self.terminating
-            }
-            guard !Task.isCancelled, !self.terminating else { return }
-            self.helpRevealTask = nil
-            if !presented, self.statusHelpRequestID == requestID { self.statusHelpRequestID = nil }
-            self.helpMapUnavailable = !presented
-            self.renderMenu()
-        }
-    }
-    /// Makes the widget visible for a Help request: saves Show when it was hidden, then
-    /// reveals it from the strip. Returns false when Show cannot be saved.
-    private func showDockForHelp(highlight: Bool = true) async -> Bool {
-        if settings.editor.snapshot?.preferences.showDock != true {
-            guard ShowQuotaWidgetRequest.availability(paused: terminating, loaded: settings.editor.snapshot != nil,
-                    saving: settings.editor.isSaving || showRequestInFlight) == .ready else { return false }
-            showRequestInFlight = true
-            let outcome = await ShowQuotaWidgetRequest.perform(editor: settings.editor)
-            showRequestInFlight = false
-            guard !terminating, outcome == .ready, settings.editor.snapshot?.preferences.showDock == true else { return false }
-        }
-        composition.dock.revealForUser(highlight: highlight)
-        return true
-    }
-    /// D56 Find Quota Gauges, from the shortcut or the end of first run. The
-    /// widget is turned on if it is off (as Help does), slides out if collapsed, and the rest of its
-    /// display dims. Afterwards the normal auto-collapse rules apply again.
-    func findQuotaWidget() {
-        guard !terminating, !lifecyclePaused, composition.dock.canPresentForHelp, settings.editor.snapshot != nil else { return }
-        spotlight.run(reduceMotion: { [weak self] in
-            // The effective setting already folds in the system's Reduce Motion.
-            self?.composition.latestSettings?.effective.reduceMotion ?? true
-        }, prepare: { [weak self] in
-            guard let self, !self.terminating, !self.lifecyclePaused else { return false }
-            return await self.showDockForHelp(highlight: false)
-        }, target: { [weak self] in
-            guard let self, !self.terminating, !self.lifecyclePaused else { return nil }
-            return self.composition.dock.spotlightTarget
-        }, silhouette: { [weak self] target in
-            self?.composition.dock.spotlightSilhouette(for: target)
-        })
-    }
     func showFeedbackText(_ language: SettingsLanguage) -> String? {
         if autoCollapseFailed { return SettingsText("Could not change Auto-Collapse. Check Settings and try again.", "无法更改自动收起，请检查设置后重试。").value(language) }
         switch hideFeedback {
