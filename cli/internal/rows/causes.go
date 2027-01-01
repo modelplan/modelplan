@@ -52,7 +52,7 @@ var antigravityCauses = causeWords{
 }
 
 var kiroCauses = causeWords{
-	CodeSchemaChanged: {Text{EN: "The returned format changed", ZH: "返回格式变了"}, actionTexts[ActionUpdateCLI]},
+	CodeSchemaChanged: {Text{EN: "Answer format changed; needs a ModelPlan update", ZH: "返回格式变了，需更新 ModelPlan"}, actionTexts[ActionUpdateCLI]},
 	CodeRuntimeMissing: {Text{EN: "kiro-cli was not found or could not start", ZH: "没有找到 Kiro 命令行工具，或它无法启动"},
 		Text{EN: "Install kiro-cli, or check the kiro-cli path you configured, then refresh", ZH: "安装 Kiro 命令行工具，或检查你配置的 Kiro 命令行工具路径，然后刷新"}},
 	CodeOptionRejected: {Text{EN: "This kiro-cli is too old", ZH: "Kiro 命令行工具版本太旧"},

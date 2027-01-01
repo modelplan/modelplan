@@ -122,9 +122,9 @@ test('P2-44 B empty 5 puts the white monospace command below the hint and separa
 
 test('P2-44 B empty 6 renders the frozen E2 routes and primary action', async ({ page }) => {
   await quota(page, false);
-  for (const text of ['本机没找到支持的工具', '本机读取 Claude Code、Codex、Cursor、GitHub Copilot、Gemini CLI、Grok Build、Kimi Code、ZCode / GLM、OpenCode Go、Kiro、Antigravity',
+  for (const text of ['本机没找到支持的工具', '本机登录 Claude Code、Codex、Cursor、GitHub Copilot、Gemini CLI、Grok Build、Kimi Code、ZCode / GLM、OpenCode Go、Kiro、Antigravity',
     'API 密钥 Kimi Code、ZCode / GLM、OpenCode Go、MiniMax、DeepSeek API', '装了却没找到？在终端里运行']) await expect(page.getByText(text, { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: '接入… ⏎' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '订阅管理 ⏎' })).toBeVisible();
 });
 
 test('P2-44 B first run 1 localizes the Claude Code source', async ({ page }) => {
@@ -160,14 +160,16 @@ test('P2-44 B first run 4 keeps only what allowing reads in the Keeps row', asyn
   // Allowing here grants quota routes only and imports no history, so no past usage is claimed.
   await firstRun(page);
   await expect(page.locator('.te-first-detail p').nth(2))
-    .toHaveText('保存窗口、余量、重置时间，去掉身份信息；不存凭据、不存内容');
+    .toHaveText('保存去掉身份信息的额度记录；不存凭据、不存内容');
 });
 
-test('P2-44 B first run 5 uses the selected provider in the no-upload statement', async ({ page }) => {
+test('P2-44 B first run 5 names the selected provider and leaves the privacy promise to the footer', async ({ page }) => {
   await firstRun(page);
-  await expect(page.locator('.te-first-detail p').nth(3)).toHaveText('不做不上传，不改 Claude Code 的设置');
+  await expect(page.locator('.te-first-consent h2')).toContainText('Claude Code');
+  await expect(page.locator('.te-first-detail')).not.toContainText('不上传');
   await firstRun(page, 'zh-CN', 'codex');
-  await expect(page.locator('.te-first-detail p').nth(3)).toHaveText('不做不上传，不改 Codex 的设置');
+  await expect(page.locator('.te-first-consent h2')).toContainText('Codex');
+  await expect(page.locator('.te-first-detail')).not.toContainText('不上传');
 });
 
 test('P2-44 B first run 6 fits the English settings action in the button', async ({ page }) => {
@@ -190,14 +192,14 @@ test('Where explains why local counts are unassigned without a subscription', as
   await expect(page.getByText('Local counts cannot be linked to an account’s sessions (unattributed).')).toBeVisible();
 });
 
-const readersOffText = { en: 'Tool readers are disabled', zh: '工具读取器已停用' };
+const readersOffText = { en: 'Reading is off', 'zh-CN': '读取已关闭' };
 for (const [locale, hidden, connected, action, today, empty, unassigned] of [
   ['en', 'All subscriptions are hidden', 'No quota to show', 'Subscriptions',
     'Nothing recorded today yet', 'No figures to total yet', 'Local counts cannot be linked to an account’s sessions (unattributed).'],
   ['zh-CN', '订阅已全部隐藏', '没有额度可以显示', '订阅管理',
     '还没有今天的记录', '还没有能加总的数据', '本地计数无法归到账号的会话。'],
 ]) {
-  for (const [state, message] of [['hidden', hidden], ['readers off', readersOffText[locale === 'en' ? 'en' : 'zh']], ['connected', connected]]) {
+  for (const [state, message] of [['hidden', hidden], ['readers off', readersOffText[locale]], ['connected', connected]]) {
     test(`#3635 local counts preserve the ${state} message and action on both pages (${locale})`, async ({ page }) => {
       const data = teEdgeFixture('local-counts-unsubscribed');
       const [tool] = data.projection.rows;
@@ -215,7 +217,7 @@ for (const [locale, hidden, connected, action, today, empty, unassigned] of [
         const hiddenMembers = [tool.id, ...data.subscriptions.map(sub => sub.subscriptionRef)];
         expect(await receive('appearance', { ...appearance, locale, hiddenMembers })).toBe(true);
       }
-      if (state === 'readers off') expect(await receive('shell', { ...shell, readersOffText })).toBe(true);
+      if (state === 'readers off') expect(await receive('shell', { ...shell, readersOff: true })).toBe(true);
       const lower = page.locator('[data-role=te-screen] > .te-lower');
       for (const key of ['Meta+2', 'Meta+3']) {
         await page.keyboard.press(key);
@@ -336,7 +338,7 @@ for (const [locale, pages] of [['zh-CN', ['用量', '去向']], ['en', ['Usage',
   });
 }
 
-for (const [locale, pages, off] of [['zh-CN', ['用量', '去向'], '工具读取器已停用'], ['en', ['Usage', 'Where'], 'Tool readers are disabled']]) {
+for (const [locale, pages, off] of [['zh-CN', ['用量', '去向'], '读取已关闭'], ['en', ['Usage', 'Where'], 'Reading is off']]) {
   test(`P2-44 Usage and Where without subscriptions keep their title under Alerts, a busy reader and readers off (${locale})`, async ({ page }) => {
     const receive = await quota(page, false, locale);
     const title = page.locator('[data-role=te-screen] > .te-top .te-screen-title b');
@@ -351,7 +353,7 @@ for (const [locale, pages, off] of [['zh-CN', ['用量', '去向'], '工具读�
       expect(await receive('shell', { ...shell, busy: true })).toBe(true);
       await expect(page.locator('[data-role=te-engine-busy]')).toBeVisible();
       await expect(title).toHaveText(name);
-      expect(await receive('shell', { ...shell, readersOffText: { en: 'Tool readers are disabled', zh: '工具读取器已停用' } })).toBe(true);
+      expect(await receive('shell', { ...shell, readersOff: true })).toBe(true);
       await expect(lower.locator('h2')).toHaveText(off);
       await expect(title).toHaveText(name);
       expect(await receive('shell', shell)).toBe(true);

@@ -622,6 +622,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 }
 .te-deck .te-comparison em .star { color:var(--te-accent) }
 .te-deck .te-comparison > div > small { position:absolute; left:0; top:71.01px; max-width:138px; overflow:hidden; text-overflow:ellipsis; color:var(--te-muted); font:500 11px/12px var(--te-font); white-space:nowrap }
+.te-deck .te-comparison > div > small { padding-bottom:1px }
 /* #2098 entry view: one verdict in the head (#2600: baseline 253), then up to three answers, each a label, a name, its gain and its
    price (19/600, 14/700, 11/500), from x 30 to 442. */
 .te-deck .te-compare-head [data-role=te-verdict] { position:relative; top:1px; flex:none; white-space:nowrap }
@@ -996,7 +997,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-tour-step="4"] .te-tour :is(h2,p:first-of-type) { grid-column:1/-1 }
 .te-deck[data-tour-step="4"] .te-tour h2 { line-height:16px; margin-bottom:0 }
 .te-deck[data-tour-step="4"] .te-tour p { line-height:1.4; margin:0 }
-.te-deck[data-tour-step="4"] .te-tour-controls { margin-top:0; justify-self:end }
+.te-deck[data-tour-step="4"] .te-tour-controls { margin-top:1px; justify-self:end }
 .te-deck[data-tour-step] .te-reading strong > span { white-space:nowrap; overflow-wrap:normal }
 .te-deck[data-tour-step] .te-first-row { min-height:48px; border-bottom:1px solid var(--te-empty) }
 .te-deck .te-tour-add { margin:8px 0 0; padding:6px 8px; border:1px dashed var(--te-rule); color:var(--te-muted) }
@@ -1158,6 +1159,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-first-open { flex:1; display:grid; grid-template-columns:16px minmax(0,1fr); column-gap:10px; align-items:center;
   min-width:0; padding:5px 14px; border:0; background:none; color:inherit; font:inherit; text-align:start }
 button.te-first-open { cursor:pointer }
+button.te-first-open:enabled::after { content:"›"; grid-column:3; font:700 18px/20px var(--te-font); color:var(--te-muted) }
+.te-first .te-sub-mark .te-vendor { object-fit:contain }
 /* #2976: while one tool's grant is on its way, the other rows keep their words and only the filled key dims. */
 .te-panel[data-panel=first-run] button.te-first-open:disabled { opacity:1; cursor:default }
 .te-first :is(.te-sub-primary, .te-sub-outline):disabled { opacity:.4; cursor:default }

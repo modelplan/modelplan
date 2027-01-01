@@ -9,10 +9,12 @@ import { teModelWords } from '../../strings/te/models.js';
 import { brand, brandLegend } from './brand.js';
 import { dotMatrix, effortMark, fullMatrix } from './dot.js';
 import { fitName } from './label.js';
+import { launchShown, paintLaunchDisplay } from './launch-display.js';
 import { pendingTools } from './overlays/consent.js';
 import type { TELegend } from './hardware.js';
 import { brandID } from './page.js';
 import { PAGE_SIZE } from './quota.js';
+import { subscriptionKeyNumber } from './quota-events.js';
 import type { ModelKey, QuotaRow } from './quota.js';
 import type { TE } from './state.js';
 import { after } from './state.js';
@@ -235,9 +237,10 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     button.dataset.running = String(!!row?.workingUntil);
     button.dataset.exhausted = String(!!row && (row.failed || row.display.state === 'used_up'));
     button.setAttribute('aria-pressed', String((!!row && row === selected) || c.scope === "consent:" + detectedOnly?.id));
-    button.setAttribute('aria-label', name ? `${index + 1} · ${name}` : String(index + 1));
+    const number = subscriptionKeyNumber(index);
+    button.setAttribute('aria-label', name ? `${number} · ${name}` : String(number));
     const mark = row ? brandID(row) : detectedOnly?.id;
-    const { text } = print(c, button, { text: String(index + 1), ...(mark === undefined ? {} : brandLegend(mark, name)),
+    const { text } = print(c, button, { text: String(number), ...(mark === undefined ? {} : brandLegend(mark, name)),
       ...(mark === undefined || button.dataset.exhausted === 'true' ? { dimmed: true } : {}) });
     writeKey(button, `<b>${text}</b>${mark === undefined ? '' : brand(mark, name)}${button.disabled ? '' : '<i class="te-running-lamp" aria-hidden="true"></i>'}`);
   });
@@ -334,7 +337,7 @@ function paintModelKeys(c: TE) {
 }
 
 export function canPlayRefill(c: TE) {
-  return c.active && !c.tapeOffset && !c.preview && !c.holdingDial &&
+  return c.active && !c.tapeOffset && !c.preview && !c.holdingDial && !launchShown(c) &&
     c.root.dataset.reduceMotion !== 'true' && c.root.dataset.tourStep === undefined;
 }
 
@@ -371,6 +374,7 @@ export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: stri
     c.refill.timer.cancel();
     c.refill = undefined;
   }
+  if (paintLaunchDisplay(c, dot)) return showingPreview;
   const words = teModelWords[c.appearance.locale];
   const effort = showingPreview ? displayedEffort : key ? keyEffort(key.model, key.current) : null;
   const recommended = !!effort && effort === key?.model.recommended && !key?.current;

@@ -4,18 +4,18 @@
 // 58866ba681343634ab6e5add61f18f3b70aa98f7: rust/adapters/qwen/src/parser.rs
 // (read_chat_file, parse_line, entry_id, the first-wins dedupe in
 // load_entries) and rust/adapters/qwen/src/paths.rs (session fallback).
-// Modified for Go: only type, time, session, model and usageMetadata are
-// decoded; message text is skipped by the decoder and never kept. Cached prompt
-// overlap is removed per the owner decision, intentionally differing from ccusage.
+// Accounting, timestamps and replay identity follow parse_line and entry_id
+// in the same parser at ccusage@63eef166ff5f89757a9bd64f882a4384bc359c4f.
 
 package tokenacct
 
 import (
 	"bytes"
 	"encoding/json"
-	"strconv"
 	"time"
 )
+
+const QwenReference = "ccusage@63eef166ff5f89757a9bd64f882a4384bc359c4f"
 
 type qwenLine struct {
 	Type      json.RawMessage `json:"type"`
@@ -36,16 +36,46 @@ type qwenUsage struct {
 // QwenEntry is a Qwen record with ccusage's dedupe identity.
 type QwenEntry struct {
 	Entry
-	key string
+	key qwenKey
+}
+
+type qwenKey struct {
+	session, timestamp, model       string
+	input, output, cacheRead, extra int64
+}
+
+func (u *qwenUsage) buckets() Buckets {
+	prompt, total := u64(u.Prompt), u64(u.Total)
+	cached := min(prompt, u64(u.Cached))
+	b := Buckets{Input: prompt - cached, CacheRead: cached}
+	// An explicit zero (or invalid candidate field) differs from an absent one.
+	if u.Candidates != nil {
+		b.Output = u64(u.Candidates)
+		if total > prompt {
+			b.Output = min(b.Output, total-prompt)
+		}
+	} else if isCount(u.Prompt) {
+		b.Output = max(0, total-prompt)
+	}
+	// Thoughts can already be inside the candidates. Only the remainder
+	// establishes separate reasoning, except for standalone thoughts.
+	remaining := max(0, total-b.Sum())
+	thoughts := u64(u.Thoughts)
+	if u.Candidates == nil && total == 0 {
+		b.Reasoning = thoughts
+	} else {
+		b.Reasoning = min(thoughts, remaining)
+		b.Unclassified = remaining - b.Reasoning
+	}
+	return b
 }
 
 // Qwen reads one Qwen Code chats/*.jsonl file the way ccusage does. Only
 // assistant records with usageMetadata count. Input excludes cached prompt tokens;
-// cachedContentTokenCount is cache read, thoughtsTokenCount is reasoning, with
-// the total fallback applied after normalization. project is the
-// projects/<project> directory name and stem the file name without .jsonl;
-// they name the session when a record has no sessionId.
-func Qwen(b []byte, project, stem string, mtime time.Time) []QwenEntry {
+// cachedContentTokenCount is cache read. A valid source timestamp is required.
+// The project directory name and file stem name the session when a record
+// has no sessionId.
+func Qwen(b []byte, project, stem string, _ time.Time) []QwenEntry {
 	out := []QwenEntry{}
 	for _, line := range lines(b) {
 		if !bytes.Contains(line, []byte(`"usageMetadata"`)) {
@@ -56,22 +86,14 @@ func Qwen(b []byte, project, stem string, mtime time.Time) []QwenEntry {
 			continue
 		}
 		u := r.Usage
-		input, output, reasoning, cacheRead, total := u64(u.Prompt), u64(u.Candidates), u64(u.Thoughts), u64(u.Cached), u64(u.Total)
-		// Owner override: ccusage adds the full prompt and its cached subset.
-		// Keep cache read once and only the uncached prompt in input, before fallback.
-		input = max(0, input-cacheRead)
-		output, extra := fallback(input, output, 0, cacheRead, reasoning, total)
-		if input == 0 && output == 0 && cacheRead == 0 && extra == 0 {
+		usage := u.buckets()
+		if usage.Zero() {
 			continue
 		}
-		at, stamp := mtime, ""
-		if s := nonEmpty(r.Timestamp); s != "" {
-			if t, ok := parseTS(s); ok {
-				at, stamp = t, s
-			}
-		}
-		if stamp == "" {
-			stamp = at.UTC().Format("2006-01-02T15:04:05.000Z")
+		stamp := nonEmpty(r.Timestamp)
+		at, ok := parseTS(stamp)
+		if !ok {
+			continue
 		}
 		session := nonEmpty(r.Session)
 		if session == "" {
@@ -84,8 +106,13 @@ func Qwen(b []byte, project, stem string, mtime time.Time) []QwenEntry {
 		if model == "" {
 			model = "unknown"
 		}
-		key, _ := json.Marshal([]string{session, stamp, model, strconv.FormatInt(input, 10), strconv.FormatInt(output, 10), strconv.FormatInt(cacheRead, 10), strconv.FormatInt(extra, 10)})
-		out = append(out, QwenEntry{entry(at, Buckets{Input: input, CacheRead: cacheRead, Output: output, Reasoning: extra}), string(key)})
+		key := qwenKey{session, stamp, model, usage.Input, usage.Output, usage.CacheRead, usage.Reasoning + usage.Unclassified}
+		// A partial record can match a complete copy without treating its
+		// unexplained total as output in the report.
+		if u.Candidates == nil && u64(u.Total) > 0 && key.output == 0 {
+			key.output, key.extra = key.extra, 0
+		}
+		out = append(out, QwenEntry{entry(at, usage), key})
 	}
 	return out
 }
@@ -93,7 +120,7 @@ func Qwen(b []byte, project, stem string, mtime time.Time) []QwenEntry {
 // DedupeQwen keeps the first record of each identity across files, as
 // ccusage does: session, timestamp text, model and the token buckets.
 func DedupeQwen(files ...[]QwenEntry) []Entry {
-	seen := map[string]bool{}
+	seen := map[qwenKey]bool{}
 	out := []Entry{}
 	for _, file := range files {
 		for _, e := range file {

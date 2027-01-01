@@ -7,6 +7,7 @@ import { dayOffset } from '../../calendar-time.js';
 import type { CockpitRange } from '../../range.js';
 import { providerCatalogue } from '../../../generated/providers.js';
 import { lapsesAt, lastReadFailed, planWide, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
+import { sharedKeySuffix } from './quota-events.js';
 
 export { HOUR, nextUnblockedReset, projectedRemaining, tapeSpan } from '../../display/events.js';
 const DAY = 24 * HOUR;
@@ -51,7 +52,7 @@ export interface MomentFact { kind: 'used' | 'expected' | 'peak'; row: QuotaRow;
 /** A chosen moment. The strip writes down its facts as it builds the bands, so the line under the time and the strip agree. */
 export interface Moment { at: number; facts: MomentFact[] }
 /** The time the band shows, and the range whose labels are leaving while the scale changes. */
-export interface TapeView { span: number; before?: CockpitRange; strip?: boolean; plate?: string; more?: boolean; moment?: Moment }
+export interface TapeView { span: number; before?: CockpitRange; strip?: boolean; plate?: string; more?: boolean; moment?: Moment; members?: readonly QuotaRow[] }
 export { escapeHTML } from './label.js';
 
 // D24 laneSub0 and blockWin: the recovery markers follow the weekly window, unless
@@ -73,10 +74,14 @@ type BandKind = 'available' | 'metered' | 'empty-rail' | 'forecast';
 /** A band holds its start; the last one of the strip holds the strip's end too. */
 const holds = (at: number, from: number, to: number, end: number) => from <= at && (at < to || at === to && to === end);
 
+/** #4311: the one certainty of the line and the rows at a chosen moment. A window read as empty is used up; one whose reading
+ *  still has quota and is only forecast to be empty by then is likely used up. */
+export const readEmpty = (window: QuotaWindow) => window.remaining === 0;
+
 /** The window behind an unavailable band at `at`: an empty one before one that is only expected to run out, the later reset first. */
 function blockedFact(row: QuotaRow, windows: QuotaWindow[], at: number, now: number, earlyReset = Infinity): MomentFact | undefined {
   const blocked = windows.filter(window => window.remaining !== null && unavailable(window, at, now, earlyReset));
-  const spent = blocked.filter(window => window.remaining === 0);
+  const spent = blocked.filter(readEmpty);
   const window = (spent.length ? spent : blocked).sort((a, b) => recovery(b, now) - recovery(a, now))[0];
   return window && { kind: spent.length ? 'used' : 'expected', row, window };
 }
@@ -276,7 +281,8 @@ export function tapeHTML(source: TapeInputs, rows: QuotaRow[], selected: QuotaRo
       ? rows.filter(other => other !== row && other.row.id === row.row.id && other.account)
       : [];
     const plan = twins.length && row.account?.plan.name ? local(row.account.plan.name) : '';
-    const label = plan ? plain + ' ' + plan : seconds && laneNames.filter(other => other === plain).length > 1 ? plain + ' ' + teShortWindow(locale, seconds) : plain;
+    const suffix = selected ? '' : sharedKeySuffix(view.members ?? rows, row, local);
+    const label = (plan ? plain + ' ' + plan : seconds && laneNames.filter(other => other === plain).length > 1 ? plain + ' ' + teShortWindow(locale, seconds) : plain) + suffix;
     const windows = laneWindows.filter(window => !window.stale);
     const usable = !row.failed && !row.consent && windows.some(window => window.remaining !== null);
     const rules = inputs.peaks.filter(peak => peak.rowId === row.row.id);
@@ -378,7 +384,7 @@ export function tapeHTML(source: TapeInputs, rows: QuotaRow[], selected: QuotaRo
       if (fact) view.moment.facts.push(fact);
     }
     const laneName = plan
-      ? `<span class="te-name" data-tape-plan title="${escapeHTML(label)}"><span class="te-name">${escapeHTML(plain)}</span><span class="te-name"> ${escapeHTML(planTag(plan, twins.flatMap(other => other.account?.plan.name ? [local(other.account.plan.name)] : [])))}</span></span>`
+      ? `<span class="te-name" data-tape-plan title="${escapeHTML(label)}"><span class="te-name">${escapeHTML(plain)}</span><span class="te-name"> ${escapeHTML(planTag(plan, twins.flatMap(other => other.account?.plan.name ? [local(other.account.plan.name)] : [])) + suffix)}</span></span>`
       : nameHTML(label);
     return `<div class="te-tape-lane" data-role="tape-lane" role="group" aria-label="${spoken}"${missingRules ? ` title="${spoken}" data-tip="${spoken}"` : ''}>${laneName}
       <div class="te-tape-track">${track}</div></div>`;

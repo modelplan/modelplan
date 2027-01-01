@@ -48,7 +48,7 @@ import WebKit
     }
 
     private var chinese: Bool { state["locale"] as? String == "zh-CN" }
-    private var title: String { chinese ? "开始使用 ModelPlan" : "Set up ModelPlan" }
+    private var title: String { chinese ? "设置 ModelPlan" : "Set up ModelPlan" }
 
     @discardableResult
     public func show(state: [String: Any]) -> Bool {
@@ -104,8 +104,8 @@ import WebKit
     private func refreshChrome() {
         if let window, window.title != title { window.title = title }
         footer?.stringValue = chinese
-            ? "只读额度相关的接口 · 只在这台 Mac 上存窗口、余量、重置时间 · 不上传 · 不改任何工具的设置"
-            : "Reads only quota endpoints · keeps windows, amounts and reset times on this Mac · uploads nothing · changes no tool settings"
+            ? "读取额度周期、余量和重置时间，只在这台 Mac 上保存。\n不上传额度记录，不改任何工具的设置。"
+            : "Reads quota periods, remaining amounts and reset times. Keeps them on this Mac.\nNo quota history is uploaded. Tool settings stay as they are."
     }
 
     public func update(_ state: [String: Any]) {

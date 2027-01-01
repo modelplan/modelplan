@@ -38,7 +38,7 @@ import ModelPlanWire
         "widget-overflow", "widget-twins", "widget-none", "widget-reading", "card-current", "card-all-windows",
         "widget-all-hidden", "card-reserve", "card-run-out", "card-used-up", "card-used-up-unknown", "card-old",
         "card-failed-no-action-kept", "card-failed-must-act-kept", "card-failed-must-act-no-reading", "card-overage",
-        "card-monthly-only", "card-prepaid", "card-suppressed", "strip-keyboard-focus", "strip-run-out",
+        "card-monthly-only", "card-prepaid", "card-spend-no-balance", "card-suppressed", "strip-keyboard-focus", "strip-run-out",
         "strip-used-up", "strip-failed", "strip-old", "strip-unread", "strip-label", "a11y-cell", "a11y-cell-states",
         "card-reset-within-a-day", "card-cannot-tell", "card-model-used-up", "card-speed",
     ]
@@ -138,6 +138,17 @@ import ModelPlanWire
                     holds = try allLines(lines, id, language)
                 }
                 check(id, language, holds)
+            }
+            // #3744: the engine's kept wallet paints its amount, "old" and the balance word at every size.
+            let kept = try teWidgetScene("wallet_kept")
+            let wallet = try XCTUnwrap(kept.rows.first)
+            XCTAssertEqual(wallet.tile, .kept)
+            let words = language == .english ? ["old", "Balance"] : ["旧", "余额"]
+            for side in [48, 56, 64] as [CGFloat] {
+                let lines = try painted(kept, language, side: side)
+                for word in [wallet.value.en] + words {
+                    XCTAssertTrue(lines.contains(plain(word)), "\(word) \(side) \(language): \(lines)")
+                }
             }
             let spent = try painted(teWidgetScene("spent_today"), language)
             XCTAssertTrue(spent.contains("—"))
@@ -281,11 +292,12 @@ import ModelPlanWire
     }
 
     func testSpendWithoutABalanceUsesOnlyThatAccountsHistory() async throws {
-        let (rows, finished) = try WidgetTableRow.live("spent_today", at: now)
+        let name = try WidgetTableRow.scene("card-spend-no-balance")
+        let (rows, finished) = try WidgetTableRow.live(name, at: now)
         let account = try XCTUnwrap(finished.widget.rows.first { $0.tile == .nothing })
         let wallet = try XCTUnwrap(finished.widget.rows.first { $0.tile == .amount })
         for language in languages {
-            let scene = try await launch("spent_today", rows: rows, finished: finished, language: language, autoHide: false)
+            let scene = try await launch(name, rows: rows, finished: finished, language: language, autoHide: false)
             let composition = scene.app.composition
             let before = try XCTUnwrap(composition.dock.cardContent(for: account.memberId, at: now))
             XCTAssertFalse(text(before).contains("≈$"))

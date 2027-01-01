@@ -19,14 +19,14 @@ const words = {
   en: {
     title: 'Quota',
     lines: ['Add a tool', 'No supported tools found on this Mac',
-      `On this Mac ${local('en', ', ')}`, `API key ${keys('en', ', ')}`, 'Connect… ⏎', '',
+      `Local sign-in ${local('en', ', ')}`, `API key ${keys('en', ', ')}`, 'Subscriptions ⏎', '',
       'Installed but not found? Run in Terminal', 'modelplan doctor'],
     short: 'Add one in Subscriptions',
   },
   'zh-CN': {
     title: '额度',
     lines: ['接入一个工具', '本机没找到支持的工具',
-      `本机读取 ${local('zh', '、')}`, `API 密钥 ${keys('zh', '、')}`, '接入… ⏎', '',
+      `本机登录 ${local('zh', '、')}`, `API 密钥 ${keys('zh', '、')}`, '订阅管理 ⏎', '',
       '装了却没找到？在终端里运行', 'modelplan doctor'],
     short: '在订阅管理里接入一家',
   },
@@ -143,8 +143,8 @@ test('#2030 readers off and a busy engine stand before the block', async ({ page
   await receive('shell', { ...shell, busy: true });
   await expect(page.locator('[data-role=te-engine-busy]')).toBeVisible();
   await expect(block(page)).toHaveCount(0);
-  await receive('shell', { ...shell, readersOffText: { en: 'Tool readers are disabled', zh: '工具读取器已停用' } });
-  await expect(page.getByRole('heading', { name: 'Tool readers are disabled' })).toBeVisible();
+  await receive('shell', { ...shell, readersOff: true });
+  await expect(page.getByRole('heading', { name: 'Reading is off' })).toBeVisible();
   await expect(block(page)).toHaveCount(0);
   await receive('shell', shell);
   await expect(block(page)).toBeVisible();
@@ -197,7 +197,7 @@ test('P2-44 the no-tool block names every tool with a local or key route, and fi
   const { receive } = await open(page);
   await receive('detected', nothingFound);
   const routes = page.locator('.te-top [data-role=te-no-tool] p');
-  await expect(routes.nth(1)).toHaveText(`On this Mac ${local('en', ', ')}`);
+  await expect(routes.nth(1)).toHaveText(`Local sign-in ${local('en', ', ')}`);
   await expect(routes.nth(2)).toHaveText(`API key ${keys('en', ', ')}`);
   for (const name of ['Cursor', 'Grok Build', 'Kimi Code', 'GitHub Copilot']) await expect(routes.nth(1)).toContainText(name);
   const top = page.locator('.te-top');
