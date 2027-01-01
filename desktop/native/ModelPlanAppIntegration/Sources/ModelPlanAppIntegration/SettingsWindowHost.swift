@@ -145,10 +145,6 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         if let firstRunPanel, firstRunPanel.window != nil, let state = firstRunSnapshot(firstRunSubscriptions) { firstRunPanel.update(state) }
     }
 
-    private func refreshTE() {
-        refreshFirstRun()
-    }
-
     private func observeTE(_ entry: ScopeConsentEntry) {
         if teConsentObserver == nil {
             teConsentObserver = entry.controller.observe { [weak self] in

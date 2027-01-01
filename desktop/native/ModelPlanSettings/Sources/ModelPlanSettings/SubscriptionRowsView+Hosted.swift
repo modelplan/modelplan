@@ -106,6 +106,7 @@ extension SubscriptionRowsView {
            let caused = row.withCauseFix, !keyFieldStandsIn(for: caused, entry: entry) {
             causeFix = fixButton(caused, prefix: "subscriptions.", id: "causeFix.")
         }
+        var detailRepair: NSButton?
         if let lineText = reason {
             let status = SettingsHostedLabel(wrappingLabelWithString: text(lineText))
             look.dress(status, !hidden && capability?.hasProblem == true ? .name : .note)
@@ -123,10 +124,15 @@ extension SubscriptionRowsView {
                 repair = offered
             } else if let primary, primary != "retry" {
                 repair = managementButton(primary, row: row)
+                if hidden, primary == "restore", let repair { styleAsLink(repair) }
             } else if let causeFix {
                 repair = causeFix
+                detailRepair = offered
             } else if let offered {
                 repair = offered
+                if primary == "retry", row.withCapabilityFix.fix?.target != .retry {
+                    detailRepair = managementButton("retry", row: row)
+                }
             } else if primary == "retry", row.withCapabilityFix.fix?.target == .retry, entry == nil {
                 repair = managementButton("retry", row: row)
             } else {
@@ -135,6 +141,10 @@ extension SubscriptionRowsView {
             views.append(SubscriptionStatusLine(reason: status, links: repair.map { [$0] } ?? [], alignTrailing: true))
         }
         if open {
+            if let detailRepair {
+                styleAsLink(detailRepair)
+                views.append(detailRepair)
+            }
             if let capability, capability.hasProblem {
                 views.append(detailsBlock(row, capability: capability, prefix: "subscriptions."))
             }

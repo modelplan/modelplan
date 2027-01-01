@@ -33,6 +33,12 @@ const chain = (swift, first) => {
     .map(part => ({ condition: found(part, /^if (.+) \{\n/), body: part.slice(part.indexOf(' {\n') + 3) }));
 };
 
+test('#4236 a closed reader with no known cause has the short Diagnostics label', () => {
+  const diagnostics = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEDiagnosticsSection.swift');
+  const words = found(diagnostics, /case "closed": return t\(("[^"]+", "[^"]+")\)/);
+  assert.deepEqual(JSON.parse('[' + words + ']'), ['原因未知', 'Unknown cause']);
+});
+
 test('the login item says why it cannot be switched (#3387)', () => {
   const swift = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEGeneralSection.swift');
   const defined = name => found(swift, new RegExp(`let ${name} = ([\\s\\S]*?)\\n {8}(?:let|if) `));

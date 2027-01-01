@@ -826,9 +826,19 @@ private actor SettingsSceneEngine: EngineClient {
             app.scopeConsentEntry.readerKeys = SceneKeys()
             let file = press.map { "settings-subs-check-key-press-\($0)-\(suffix)" } ?? "settings-subs-key-rejected-\(suffix)"
             _ = try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes, prepare: { frame in
+                let details = "subscriptions.details.kimi"
+                try await self.wait("the paused row offers its own step") {
+                    self.control("subscriptions.causeFix.kimi", in: frame) != nil
+                }
+                XCTAssertNil(self.control("subscriptions.fix.kimi", in: frame))
+                try XCTUnwrap(self.control(details, in: frame) as? NSButton, details).performClick(nil)
                 try await self.wait("the refused rows and the paused one are drawn") {
                     self.control("subscriptions.fix.minimax", in: frame) != nil && self.control("subscriptions.causeFix.kimi", in: frame) != nil &&
                         self.control("subscriptions.fix.kimi", in: frame) != nil && self.control("subscriptions.fix." + pasted, in: frame) != nil
+                }
+                try XCTUnwrap(self.control(details, in: frame) as? NSButton, details).performClick(nil)
+                try await self.wait("the paused row shows one repair again") {
+                    self.control("subscriptions.fix.kimi", in: frame) == nil
                 }
                 guard let press else { return }
                 let id = "subscriptions.fix." + press

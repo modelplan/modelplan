@@ -542,10 +542,14 @@ final class TEManagedSubscriptionsTests: XCTestCase {
                     try page.press("fix." + id)
                 } else {
                     XCTAssertFalse(fix.title.contains(language == .english ? "Retry" : "重试"), cause)
+                    try page.press("details." + id)
+                    try page.press("retry." + id)
+                    try page.press("details." + id)
+                    XCTAssertNil(page.find("subscriptions.retry." + id), cause)
                 }
                 XCTAssertFalse(try page.words(id).isEmpty)
             }
-            XCTAssertEqual(retries, ["codex", "codex"])
+            XCTAssertEqual(retries, Array(repeating: "codex", count: 4))
             fail("saved_key_refused")
             XCTAssertNil(page.find("subscriptions.retry." + id))
         }
