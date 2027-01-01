@@ -409,6 +409,9 @@ test("#3032: the job that publishes the compile verdict runs no repository code,
     ["persisted credentials", "          ref: ${{ inputs.sha }}\n          persist-credentials: false\n", "          ref: ${{ inputs.sha }}\n"],
     ["its own trigger", "on:\n  workflow_call:\n", "on:\n  pull_request:\n  workflow_call:\n"],
     ["a self-hosted runner", "    runs-on: macos-15\n", "    runs-on: [self-hosted, macOS]\n"],
+    ["pictures without a request", "    if: ${{ inputs.captures == 'true' }}\n", "    if: ${{ always() }}\n"],
+    ["pictures after tests", "  pictures:\n", "  pictures:\n    needs: build\n"],
+    ["pictures on a self-hosted runner", "  pictures:\n    if: ${{ inputs.captures == 'true' }}\n    runs-on: macos-15", "  pictures:\n    if: ${{ inputs.captures == 'true' }}\n    runs-on: self-hosted"],
   ]) {
     assert.ok(text.includes(from), why);
     assert.ok(workflowProblems(text.replace(from, to), MAC_PR_JOB_PATH).length > 0, why);

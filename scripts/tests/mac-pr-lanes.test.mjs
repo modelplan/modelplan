@@ -16,7 +16,7 @@ import { SCENE_DIR } from "../design-captures-plan.mjs";
 
 // Lane 0-1 keeps the key of the former lane 0-3, so old and new workflow files share that place (docs/mac-ci.md).
 const LANES = ["0-3", "0-3", "2-3", "2-3", "4-6", "4-6", "4-6", "7-9", "7-9", "7-9"].map((r) => "mac-pr-lane-" + r);
-const JOBS = [["mac-compile-pr.yml", "mac"], ["desktop.yml", "native-headless"], ["macos-updater-compile.yml", "compile"]];
+const JOBS = [["mac-compile-pr-job.yml", "build"], ["mac-compile-pr-job.yml", "pictures"], ["desktop.yml", "native-headless"], ["macos-updater-compile.yml", "compile"]];
 
 function evaluate(source, context) {
   const js = source.trim().replace(/^\$\{\{/, "").replace(/\}\}$/, "")
@@ -47,7 +47,7 @@ const pr = (number, more = {}) => ({ github: { event_name: "pull_request", run_i
 const dispatch = (inputs, more = {}) => ({ github: { event_name: "workflow_dispatch", run_id: 90, run_attempt: "1", event: {} }, inputs, ...more });
 const event = (event_name, run_id = 90) => ({ github: { event_name, run_id, run_attempt: "1", event: {} }, inputs: {} });
 // The mac job's group when the plan gave these outputs.
-const planned = (outputs, run_id = 90) => ({ github: { event_name: "pull_request", run_id, event: {} }, needs: { plan: { outputs } } });
+const planned = (outputs, run_id = 90) => ({ github: { event_name: "pull_request", run_id, event: {} }, inputs: outputs });
 
 test("#3032: each last digit of a pull request number has its lane in native-headless", () => {
   const headless = laneBlock("desktop.yml", "native-headless");
@@ -94,22 +94,25 @@ test("#3032: merge groups, pushes, schedules, the train, main dispatches and the
 });
 
 test("#3032, #3163: a priority:P0 pull request takes a free Mac and waits in no lane, whatever lane is given", () => {
-  const mac = laneBlock("mac-compile-pr.yml", "mac");
+  const mac = laneBlock("mac-compile-pr-job.yml", "build");
+  const pictures = laneBlock("mac-compile-pr-job.yml", "pictures");
   for (const lane of ["", ...MAC_PR_LANES]) {
+    assert.equal(evaluate(pictures, planned({ p0: "true", picture_lane: lane })), "mac-outside-lanes-pictures-90");
+    assert.equal(evaluate(pictures, planned({ p0: "false", picture_lane: lane })), lane || "mac-pr-lane-extra-1");
     assert.equal(evaluate(mac, planned({ pr: "3030", p0: "true", lane })), "mac-outside-lanes-pr-90", lane);
     assert.equal(evaluate(mac, planned({ pr: "3030", p0: "false", lane })), lane || "mac-pr-lane-7-9", lane);
   }
 });
 
 test("#3163: the mac job waits in the lane the plan read, whatever the last digit is", () => {
-  const mac = laneBlock("mac-compile-pr.yml", "mac");
+  const mac = laneBlock("mac-compile-pr-job.yml", "build");
   assert.match(jobLines("mac-compile-pr.yml", "plan").join("\n"), /^      lane: \$\{\{ steps\.plan\.outputs\.lane \}\}$/m);
   for (let digit = 0; digit <= 9; digit++)
     for (const lane of MAC_PR_LANES) assert.equal(evaluate(mac, planned({ pr: String(3030 + digit), p0: "false", lane })), lane, `#${3030 + digit} ${lane}`);
 });
 
 test("#3163: an empty or unknown lane takes the last lane, never a group of its own making", () => {
-  const mac = laneBlock("mac-compile-pr.yml", "mac");
+  const mac = laneBlock("mac-compile-pr-job.yml", "build");
   // Empty is what a plan from main's scripts gives before this change is there.
   for (const lane of [undefined, "", "mac-pr-lane-9-9", "mac-pr-lane", "mac-outside-lanes-pr-1", "[]"])
     assert.equal(evaluate(mac, planned({ pr: "3030", p0: "false", lane })), "mac-pr-lane-7-9", String(lane));
@@ -135,7 +138,7 @@ const pick = async (given, { number = 3030, runNumber = 0, ...more } = {}) =>
 test("#3163, #4227: the twenty lanes are those of the workflow", () => {
   assert.deepEqual(MAC_PR_LANES.slice(0, 4), [...new Set(LANES)]);
   assert.equal(new Set(MAC_PR_LANES).size, 20);
-  assert.match(laneBlock("mac-compile-pr.yml", "mac"), new RegExp(JSON.stringify(MAC_PR_LANES).replace(/[[\]]/g, "\\$&")));
+  assert.match(laneBlock("mac-compile-pr-job.yml", "build"), new RegExp(JSON.stringify(MAC_PR_LANES).replace(/[[\]]/g, "\\$&")));
 });
 
 test("#3163: the empty lane is chosen", async () => {
@@ -248,7 +251,11 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
     if (req.url === "/repos/o/r/actions/runs/10/jobs?filter=all&per_page=100") return send(200, { jobs: [{
       name: "mac / build", status: "completed", conclusion: "success", run_attempt: 1,
       completed_at: "2026-12-30T01:20:00Z",
-      steps: [`Mac comparison base ${previous.base}`, "Build",
+      steps: [`Mac comparison base ${previous.base}`, "Build"].map(name => ({ name, conclusion: "success" })),
+    }, {
+      name: "mac / pictures", run_id: 10, head_sha: previous.head_sha, run_attempt: 1,
+      completed_at: "2026-12-30T01:20:00Z", status: "completed", conclusion: previous.captures ? "success" : "skipped",
+      steps: [`Mac comparison base ${previous.base}`,
         ...(previous.captures ? ["Say what the captures gave", previous.evidence].filter(Boolean) : [])
       ].map(name => ({ name, conclusion: "success" })).concat(previous.captures
         ? [{ name: "Capture the declared scenarios", conclusion: "failure" }] : []),
@@ -411,6 +418,10 @@ test("#4220: ready_for_review keeps the green build and takes no lane", async ()
     const { initial, output, summary, asked } = await runPlan({ ready: true, labels, lanes: [0, 0, 0, 0] });
     assert.match(initial, /^mac=true$/m);
     assert.ok(initial.includes(`captures=${captures}\n`));
+    const lane = /^lane=(.*)$/m.exec(initial)[1];
+    const pictureLane = /^picture_lane=(.*)$/m.exec(initial)[1];
+    assert.equal(Boolean(pictureLane), captures);
+    if (captures) assert.notEqual(lane, pictureLane);
     assert.match(output, /^mac=false$/m);
     assert.match(output, /^lane=$/m);
     assert.deepEqual(asked, []);
@@ -419,7 +430,7 @@ test("#4220: ready_for_review keeps the green build and takes no lane", async ()
 });
 
 test("#4472: ready reuses only a run that was asked for every declared scene", async () => {
-  const steps = jobLines("mac-compile-pr-job.yml", "build").join("\n");
+  const steps = jobLines("mac-compile-pr-job.yml", "pictures").join("\n");
   assert.ok(steps.includes("Requested scenes: ${{ steps.captures.outputs.plan && join(fromJSON(steps.captures.outputs.plan).scenarios.*.id, ',') }}"));
   const first = "settings-general";
   const both = first + ",2417-settings-alerts";
@@ -511,13 +522,14 @@ test("#3163: the plan reads no lane for a priority:P0 pull request or without a 
   }
 });
 
-test("#3032, #3737: only those three jobs use a lane", () => {
+test("#3032, #3737: only those four jobs use a lane", () => {
   const dir = new URL("../../.github/workflows/", import.meta.url);
   const users = readdirSync(dir).filter((f) => read(".github/workflows/" + f).includes("mac-pr-lane-")).sort();
-  assert.deepEqual(users, JOBS.map(([w]) => w).sort());
-  for (const [workflow, job] of JOBS) {
-    const inJob = jobLines(workflow, job).join("\n").split("mac-pr-lane-").length;
-    assert.equal(read(".github/workflows/" + workflow).split("mac-pr-lane-").length, inJob, `${workflow}: only ${job}`);
+  assert.deepEqual(users, [...new Set(JOBS.map(([w]) => w))].sort());
+  for (const workflow of users) {
+    const names = JOBS.filter(([w]) => w === workflow).map(([, name]) => name);
+    const inJob = names.flatMap(name => jobLines(workflow, name)).join("\n").split("mac-pr-lane-").length;
+    assert.equal(read(".github/workflows/" + workflow).split("mac-pr-lane-").length, inJob, `${workflow}: only ${names}`);
   }
 });
 

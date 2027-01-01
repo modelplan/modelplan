@@ -33,7 +33,7 @@
       "job": "compile",
       "route": "self-hosted",
       "via": "runs-on",
-      "reason": "owner compile pool (D486), started by hand; pull requests compile in the one hosted Mac job (#3032)",
+      "reason": "owner compile pool (D486), started by hand; pull requests compile in the hosted build job (#3032)",
       "snapshot": "48629dbd02171c5b"
     },
     {
@@ -49,7 +49,14 @@
       "job": "build",
       "route": "hosted",
       "via": "runs-on",
-      "reason": "one hosted Mac job per pull request head and comparison base: build, tests and captures (#3032)"
+      "reason": "compile and test the pull request head and comparison base (#3032)"
+    },
+    {
+      "workflow": "mac-compile-pr-job.yml",
+      "job": "pictures",
+      "route": "hosted",
+      "via": "runs-on",
+      "reason": "independent AppKit captures for heads with a Design-captures declaration (#4098)"
     },
     {
       "workflow": "desktop.yml",

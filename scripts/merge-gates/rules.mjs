@@ -270,6 +270,7 @@ export function appApprovedImportant(reviews, head) {
 
 // ---- The pull request Mac job's build-and-test job (#3032 review point 7) ----
 export const MAC_BUILD_JOB = /(^|\/ )build$/;
+export const MAC_PICTURES_JOB = /(^|\/ )pictures$/;
 export const MAC_HEAD_CHECK_STEP = "Check that this is still the pull request's head";
 // The job of the latest attempt that did something. One that was skipped, refused by the head check, or cancelled before
 // any step ran says nothing about the head.
@@ -278,6 +279,16 @@ export function macBuildJob(jobs) {
     && !(j.steps ?? []).some((s) => s.name === MAC_HEAD_CHECK_STEP && s.conclusion === "failure")
     && !(j.conclusion === "cancelled" && !(j.steps ?? []).some((s) => s.conclusion && s.conclusion !== "skipped"));
   return (jobs ?? []).filter((j) => MAC_BUILD_JOB.test(j.name) && did(j)).sort((a, b) => (b.run_attempt ?? 1) - (a.run_attempt ?? 1))[0] ?? null;
+}
+// Only the pictures of this run and attempt can speak for this build.
+export function macPicturesJob(jobs, run, attempt = run.run_attempt) {
+  if (!Number.isSafeInteger(attempt) || attempt < 1) return null;
+  const matches = jobs.filter(job => MAC_PICTURES_JOB.test(job.name) && job.run_attempt === attempt);
+  if (matches.length !== 1) return null;
+  const [job] = matches;
+  if (job.run_id !== run.id || job.head_sha !== run.head_sha || job.status !== "completed" ||
+      job.conclusion !== "success" || job.steps?.some(s => s.name === MAC_HEAD_CHECK_STEP && s.conclusion === "failure")) return null;
+  return job;
 }
 // A parent can land on main at the same SHA. The two comparisons can then use
 // different exclusions, so the proof also identifies which base the PR targets.
@@ -488,7 +499,7 @@ const REQUIRED_CHECK_PATHS = new Set([
   ".github/workflows/review-label.yml",
   ".github/workflows/mac-compile-pr.yml",
   ".github/workflows/mac-compile-pr-job.yml",
-  "scripts/design-captures-plan.mjs", // decides which captures the required Mac job makes.
+  "scripts/design-captures-plan.mjs", // decides which captures the pictures job makes.
   "desktop/native/tools/check-fixture-manifests.py", // a step of the required Mac job.
   "scripts/changelog.mjs", // repo-checks runs its validation mode.
   "scripts/desktop-surface-copy.mjs", // selects the copy test in repo-checks.

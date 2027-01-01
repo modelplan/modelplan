@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: MIT
-# #3032: the Mac job of one pull request head (called by mac-compile-pr.yml) and, beside it, the job that publishes its
+# #3032 and #4098: the build and optional pictures of one pull request head, and the job that publishes its
 # compile verdict as the commit status "mac-compile".
 #
 # The "build" job runs pull request code: a GitHub-hosted runner, a read-only token, no secrets. The "verdict" job holds
 # statuses: write and runs no repository code; it watches the "Build" step through the jobs API and posts as soon as that
-# step ends, whatever the tests and captures after it do. Do not rename that step without the verdict job.
+# step ends, whatever the tests after it do. Do not rename that step without the verdict job.
 name: mac pr job
 on:
   workflow_call:
@@ -26,13 +26,28 @@ on:
       captures:
         type: string
         required: true
+      main:
+        type: string
+        required: true
+      tip:
+        type: string
+        required: true
+      p0:
+        type: string
+        required: true
+      lane:
+        type: string
+        required: true
+      picture_lane:
+        type: string
+        required: true
     outputs:
       captures:
-        description: made or not-made; empty when no capture was asked for or the build did not run to the captures
-        value: ${{ jobs.build.outputs.captures }}
+        description: made or not-made; empty when no capture was asked for or the pictures job did not reach its report
+        value: ${{ jobs.pictures.outputs.captures }}
       missing_declaration:
         description: The capture planner found a missing declaration
-        value: ${{ jobs.build.outputs.missing_declaration }}
+        value: ${{ jobs.pictures.outputs.missing_declaration }}
       gui:
         description: "#3053: how many GUI classes ran and how many were left out; empty when the build did not reach them"
         value: ${{ jobs.build.outputs.gui }}
@@ -44,11 +59,12 @@ jobs:
     # The image of the captures and of the hosted compile before #3032, with its default Xcode: on macOS 26 the capture
     # windows never became visible. This is Swift 6.1; only the main train, after the merge, judges the newest Xcode.
     runs-on: macos-15
-    # Compile and tests have 90 minutes. Captures, when asked for, have their own 35 on top (the step limits below).
-    timeout-minutes: ${{ inputs.captures == 'true' && 125 || 90 }}
+    timeout-minutes: 90
+    concurrency:
+      group: ${{ inputs.p0 == 'true' && format('mac-outside-lanes-pr-{0}', github.run_id) || contains(fromJSON('["mac-pr-lane-0-3","mac-pr-lane-2-3","mac-pr-lane-4-6","mac-pr-lane-7-9","mac-pr-lane-extra-1","mac-pr-lane-extra-2","mac-pr-lane-extra-3","mac-pr-lane-extra-4","mac-pr-lane-extra-5","mac-pr-lane-extra-6","mac-pr-lane-extra-7","mac-pr-lane-extra-8","mac-pr-lane-extra-9","mac-pr-lane-extra-10","mac-pr-lane-extra-11","mac-pr-lane-extra-12","mac-pr-lane-extra-13","mac-pr-lane-extra-14","mac-pr-lane-extra-15","mac-pr-lane-extra-16"]'), inputs.lane) && inputs.lane || 'mac-pr-lane-7-9' }}
+      queue: max
+      cancel-in-progress: false
     outputs:
-      captures: ${{ steps.captured.outputs.captures }}
-      missing_declaration: ${{ steps.captures.outputs.missing_declaration }}
       gui: ${{ steps.gui.outputs.line }}
     permissions:
       contents: read
@@ -68,7 +84,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          echo "STARTED=$(date +%s)" >> "$GITHUB_ENV"
           read -r head state draft pictures ref < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" \
             --jq '"\(.head.sha) \(.state) \(.draft) \([.labels[].name] | index("pictures") != null) \(.base.ref)"')
           [ "$head" = "$SHA" ] || { echo "::error::superseded, nothing built: PR #$PR is at $head, this run is for $SHA"; exit 1; }
@@ -89,14 +104,19 @@ jobs:
           fetch-depth: 0
           ref: ${{ inputs.sha }}
           persist-credentials: false
-      # Like the planner, use the fetched branch tip. GitHub's pull request base SHA can lag behind it.
+      # The Linux plan pinned the merge inputs. Check the target still contains that tip.
       - name: Resolve the live base
         id: base
         env:
           REF: ${{ steps.live.outputs.ref }}
+          TIP: ${{ inputs.tip }}
+          MAIN: ${{ inputs.main }}
         run: |
-          base=$(git show-ref --verify --hash "refs/remotes/origin/$REF") || { echo "::error::cannot read the current base $REF"; exit 1; }
-          [[ "$base" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot read the current base"; exit 1; }
+          for sha in "$TIP" "$MAIN"; do
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$sha^{commit}" || { echo "::error::cannot read pinned commit $sha"; exit 1; }
+          done
+          git merge-base --is-ancestor "$TIP" "refs/remotes/origin/$REF" || { echo "::error::The base changed. Re-run mac pr."; exit 1; }
+          base=$TIP
           kind=parent
           if [ "$REF" = main ]; then kind=main; fi
           echo "base=$base" >> "$GITHUB_OUTPUT"
@@ -108,6 +128,7 @@ jobs:
           BASE: ${{ steps.base.outputs.base }}
           KIND: ${{ steps.base.outputs.kind }}
           COMPARISON: ${{ inputs.base }}
+          MAIN: ${{ inputs.main }}
         run: |
           [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "::error::checked out $(git rev-parse HEAD), expected $SHA"; exit 1; }
           if [ -n "$COMPARISON" ]; then
@@ -132,7 +153,7 @@ jobs:
           fi
           # Later build and test steps can move refs. Keep the inputs to selection in step outputs.
           merged=$(git rev-parse HEAD)
-          main=$(git rev-parse origin/main)
+          main=$MAIN
           echo "merged=$merged" >> "$GITHUB_OUTPUT"
           echo "main=$main" >> "$GITHUB_OUTPUT"
           echo "Head $SHA merged into $KIND $BASE as $merged" >> "$GITHUB_STEP_SUMMARY"
@@ -152,47 +173,11 @@ jobs:
           # Until main has the head check of #4330, the head's. Only steps that hold no token run it.
           check=scripts/mac-compile/head.mjs
           if [ ! -f "$trusted/$check" ] && git cat-file -e "$SHA:$check"; then git archive "$SHA" -- "$check" | tar -x -C "$trusted"; fi
-          # Until #3787 lands, only the head has a planner that reads scene files.
-          list=desktop/native/tools/ci/design-captures.d
-          if git cat-file -e "$MAIN:$list"; then
-            git archive "$MAIN" -- "$list" | tar -x -C "$trusted"
-          else
-            git archive "$SHA" -- scripts/design-captures-plan.mjs | tar -x -C "$trusted"
-          fi
           { echo "TRUSTED=$trusted"
             echo "HEADLESS_SCRATCH=$RUNNER_TEMP/mac-pr/headless"; } >> "$GITHUB_ENV"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-      # Plan before building. The parser is main's, and only the head supplies scenes and their code.
-      - name: Read the Design-captures declaration
-        id: captures
-        if: ${{ inputs.captures == 'true' }}
-        continue-on-error: true
-        timeout-minutes: 3
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # The body is read from the API at run time, never from the PR's checkout.
-          PR_BODY=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""')
-          export PR_BODY
-          # Changed names are used only to check for a missing declaration.
-          export CHANGED_FILES="$RUNNER_TEMP/design-capture-files.txt"
-          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)' > "$CHANGED_FILES"
-          SCENES="$RUNNER_TEMP/own-scenes"
-          mkdir -p "$SCENES"
-          git archive "$SHA" -- desktop/native/tools/ci desktop/native/ModelPlanAppIntegration/Tests | tar -x -C "$SCENES"
-          echo "SCENES=$SCENES" >> "$GITHUB_ENV"
-          echo "MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA=$SHA" >> "$GITHUB_ENV"
-          list=desktop/native/tools/ci/design-captures.d
-          main=()
-          if [ -d "$TRUSTED/$list" ]; then main=("$TRUSTED/$list"); fi
-          unset GH_TOKEN
-          node "$TRUSTED/scripts/design-captures-plan.mjs" "$SCENES/$list" "${main[@]}"
-      # The jobs API keeps the request even when a scene fails and there is no complete artifact.
-      - name: "Requested scenes: ${{ steps.captures.outputs.plan && join(fromJSON(steps.captures.outputs.plan).scenarios.*.id, ',') }}"
-        if: ${{ steps.captures.outcome == 'success' }}
-        run: echo "Recorded the capture request"
       - name: Record OS and selected toolchain
         run: |
           export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
@@ -248,10 +233,10 @@ jobs:
         run: |
           printf '%s\n' "$PLAN" > "$RUNNER_TEMP/mac-pr-plan.tsv"
           bash "$TRUSTED/scripts/mac-compile/run.sh" "$RUNNER_TEMP/mac-pr-plan.tsv" "$RUNNER_TEMP/mac-pr" "$SHA"
-      # #4330: the build can take an hour, so the head is asked again before the tests and before the captures. Only another
+      # #4330: the build can take an hour, so the head is asked again before the tests. Only another
       # head stops the job: red, "superseded". The same step name as at the start: the gate and doneBy count no such job
-      # as a result (macBuildJob). Every step that tests or captures waits for these two checks.
-      # Neither gets a token: the head's code has run by now and can rewrite the script, PATH and BASH_ENV. The head is read
+      # as a result (macBuildJob). Every test waits for the check.
+      # It gets no token: the head's code has run by now and can rewrite the script, PATH and BASH_ENV. The head is read
       # from the public repository without one.
       - name: Check that this is still the pull request's head
         id: tests_head
@@ -340,14 +325,175 @@ jobs:
           PACKAGE_MINUTES: "45"
         run: bash "$TRUSTED/scripts/mac-compile/run.sh" "$RUNNER_TEMP/mac-pr-plan.tsv" "$RUNNER_TEMP/mac-pr" "$SHA"
 
+  pictures:
+    if: ${{ inputs.captures == 'true' }}
+    runs-on: macos-15
+    continue-on-error: true
+    timeout-minutes: 35
+    concurrency:
+      group: ${{ inputs.p0 == 'true' && format('mac-outside-lanes-pictures-{0}', github.run_id) || contains(fromJSON('["mac-pr-lane-0-3","mac-pr-lane-2-3","mac-pr-lane-4-6","mac-pr-lane-7-9","mac-pr-lane-extra-1","mac-pr-lane-extra-2","mac-pr-lane-extra-3","mac-pr-lane-extra-4","mac-pr-lane-extra-5","mac-pr-lane-extra-6","mac-pr-lane-extra-7","mac-pr-lane-extra-8","mac-pr-lane-extra-9","mac-pr-lane-extra-10","mac-pr-lane-extra-11","mac-pr-lane-extra-12","mac-pr-lane-extra-13","mac-pr-lane-extra-14","mac-pr-lane-extra-15","mac-pr-lane-extra-16"]'), inputs.picture_lane) && inputs.picture_lane || 'mac-pr-lane-extra-1' }}
+      queue: max
+      cancel-in-progress: false
+    outputs:
+      captures: ${{ steps.captured.outputs.captures }}
+      missing_declaration: ${{ steps.captures.outputs.missing_declaration }}
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
+      PR: ${{ inputs.pr }}
+      SHA: ${{ inputs.sha }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The lane can hold this job back for a long time: a head that was replaced meanwhile builds nothing, and neither
+      # does a pull request that was closed or went back to draft (a draft builds with the label pictures or by hand).
+      - name: Check that this is still the pull request's head
+        id: live
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          read -r head state draft pictures ref < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" \
+            --jq '"\(.head.sha) \(.state) \(.draft) \([.labels[].name] | index("pictures") != null) \(.base.ref)"')
+          [ "$head" = "$SHA" ] || { echo "::error::superseded, nothing built: PR #$PR is at $head, this run is for $SHA"; exit 1; }
+          [ "$state" = open ] || { echo "::error::nothing built: PR #$PR is $state"; exit 1; }
+          [ "$draft" = false ] || [ "$pictures" = true ] || [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] ||
+            { echo "::error::nothing built: PR #$PR is back in draft"; exit 1; }
+          git check-ref-format "refs/heads/$ref" || { echo "::error::cannot read the current base"; exit 1; }
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      # A rerun keeps its run ID. Record the comparison and the actual merge inputs on this attempt.
+      - name: Mac comparison base ${{ inputs.base }}
+        # Older planners emit no base. Their builds carry no comparison proof.
+        if: inputs.base != ''
+        env:
+          BASE: ${{ inputs.base }}
+        run: '[[ "$BASE" =~ ^(main|parent):[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      # The Linux plan pinned the merge inputs. Check the target still contains that tip.
+      - name: Resolve the live base
+        id: base
+        env:
+          REF: ${{ steps.live.outputs.ref }}
+          TIP: ${{ inputs.tip }}
+          MAIN: ${{ inputs.main }}
+        run: |
+          for sha in "$TIP" "$MAIN"; do
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$sha^{commit}" || { echo "::error::cannot read pinned commit $sha"; exit 1; }
+          done
+          git merge-base --is-ancestor "$TIP" "refs/remotes/origin/$REF" || { echo "::error::The base changed. Re-run mac pr."; exit 1; }
+          base=$TIP
+          kind=parent
+          if [ "$REF" = main ]; then kind=main; fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+      - name: Merge head ${{ inputs.sha }} into base ${{ steps.base.outputs.base }}
+        id: merge
+        timeout-minutes: 1
+        env:
+          BASE: ${{ steps.base.outputs.base }}
+          KIND: ${{ steps.base.outputs.kind }}
+          COMPARISON: ${{ inputs.base }}
+          MAIN: ${{ inputs.main }}
+        run: |
+          [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "::error::checked out $(git rev-parse HEAD), expected $SHA"; exit 1; }
+          if [ -n "$COMPARISON" ]; then
+            compared=$(git merge-base "$BASE" "$SHA")
+            if [ "$KIND" = parent ] && [ "$compared" != "$BASE" ]; then
+              echo "::error::Merge the base into your branch to update the stack."
+              exit 1
+            fi
+            if [ "$COMPARISON" != "$KIND:$compared" ]; then
+              echo "::error::The comparison changed from $COMPARISON to $KIND:$compared (merge base with $KIND $BASE). Re-run mac pr."
+              exit 1
+            fi
+          fi
+          git checkout -q --detach "$BASE"
+          if ! git -c user.name="mac pr" -c user.email="mac-pr@users.noreply.github.com" merge --no-edit "$SHA" > "$RUNNER_TEMP/merge.log" 2>&1; then
+            if [ -n "$(git ls-files --unmerged)" ]; then
+              echo "::error::Merge the base into your branch to resolve the conflict."
+            else
+              cat "$RUNNER_TEMP/merge.log"
+            fi
+            exit 1
+          fi
+          # Later build and test steps can move refs. Keep the inputs to selection in step outputs.
+          merged=$(git rev-parse HEAD)
+          main=$MAIN
+          echo "merged=$merged" >> "$GITHUB_OUTPUT"
+          echo "main=$main" >> "$GITHUB_OUTPUT"
+          echo "Head $SHA merged into $KIND $BASE as $merged" >> "$GITHUB_STEP_SUMMARY"
+      - name: Take the scripts from main
+        id: trusted
+        env:
+          MAIN: ${{ steps.merge.outputs.main }}
+        run: |
+          trusted="$RUNNER_TEMP/trusted"
+          mkdir -p "$trusted"
+          git archive "$MAIN" -- scripts | tar -x -C "$trusted"
+          # Until main has the head check of #4330, the head's. Only steps that hold no token run it.
+          check=scripts/mac-compile/head.mjs
+          if [ ! -f "$trusted/$check" ] && git cat-file -e "$SHA:$check"; then git archive "$SHA" -- "$check" | tar -x -C "$trusted"; fi
+          # Until #3787 lands, only the head has a planner that reads scene files.
+          list=desktop/native/tools/ci/design-captures.d
+          if git cat-file -e "$MAIN:$list"; then
+            git archive "$MAIN" -- "$list" | tar -x -C "$trusted"
+          else
+            git archive "$SHA" -- scripts/design-captures-plan.mjs | tar -x -C "$trusted"
+          fi
+          echo "TRUSTED=$trusted" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - name: Record OS and selected toolchain
+        run: |
+          export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
+          sw_vers
+          xcodebuild -version
+          swift --version
+          launchctl managername
+          echo "Toolchain: $(xcodebuild -version | tr '\n' ' ')($DEVELOPER_DIR)" >> "$GITHUB_STEP_SUMMARY"
+      # Plan before building. The parser is main's, and only the head supplies scenes and their code.
+      - name: Read the Design-captures declaration
+        id: captures
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The body is read from the API at run time, never from the PR's checkout.
+          PR_BODY=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""')
+          export PR_BODY
+          # Changed names are used only to check for a missing declaration.
+          export CHANGED_FILES="$RUNNER_TEMP/design-capture-files.txt"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)' > "$CHANGED_FILES"
+          SCENES="$RUNNER_TEMP/own-scenes"
+          mkdir -p "$SCENES"
+          git archive "$SHA" -- desktop/native/tools/ci desktop/native/ModelPlanAppIntegration/Tests | tar -x -C "$SCENES"
+          echo "SCENES=$SCENES" >> "$GITHUB_ENV"
+          echo "MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA=$SHA" >> "$GITHUB_ENV"
+          list=desktop/native/tools/ci/design-captures.d
+          main=()
+          if [ -d "$TRUSTED/$list" ]; then main=("$TRUSTED/$list"); fi
+          unset GH_TOKEN
+          node "$TRUSTED/scripts/design-captures-plan.mjs" "$SCENES/$list" "${main[@]}"
+      # The jobs API keeps the request even when a scene fails and there is no complete artifact.
+      - name: "Requested scenes: ${{ steps.captures.outputs.plan && join(fromJSON(steps.captures.outputs.plan).scenarios.*.id, ',') }}"
+        if: ${{ steps.captures.outcome == 'success' }}
+        run: echo "Recorded the capture request"
       - name: Check that this is still the pull request's head
         id: captures_head
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.captures.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
+        if: ${{ !cancelled() && steps.captures.outcome == 'success' }}
         run: node "$TRUSTED/scripts/mac-compile/head.mjs" captures
       # Design captures are a report with their own time limits (docs/design-captures.md).
       - name: Capture the declared scenarios
         id: capture
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.captures.outcome == 'success' && steps.tests_head.outcome != 'failure' && steps.captures_head.outcome != 'failure' }}
+        if: ${{ !cancelled() && steps.captures.outcome == 'success' && steps.captures_head.outcome == 'success' }}
         continue-on-error: true
         timeout-minutes: 23
         env:
@@ -356,8 +502,6 @@ jobs:
           MODELPLAN_DESIGN_CAPTURE_SHA: ${{ inputs.sha }}
           MODELPLAN_DESIGN_CAPTURE_PR: ${{ inputs.pr }}
         run: |
-          # Start within the 90 minutes of compile and tests so captures fit the job's limit.
-          [ $(($(date +%s) - STARTED)) -le 5400 ] || { echo "::error::no time left for captures"; exit 1; }
           # Start with only this head's files, including on a rerun.
           rm -rf "${RUNNER_TEMP:?}/design-captures" "$RUNNER_TEMP/design-captures-passed"
           failed=0
@@ -384,6 +528,7 @@ jobs:
           built=
           ids=$(jq -r '.scenarios[].id' <<< "$PLAN")
           for id in $ids; do
+            node "$TRUSTED/scripts/mac-compile/head.mjs" captures || exit 1
             s=$(jq -c --arg id "$id" '.scenarios[] | select(.id == $id)' <<< "$PLAN")
             echo "::group::$id"
             log="$RUNNER_TEMP/design-capture-$id.log"
@@ -404,9 +549,9 @@ jobs:
             fi
             flags=()
             while IFS= read -r flag; do flags+=(-Xswiftc "$flag"); done < <(jq -r '.swiftFlags[]' <<< "$s")
-            # A scenario with its own flags builds apart; the others reuse the job's one build.
-            scratch="$HEADLESS_SCRATCH"
-            [ ${#flags[@]} -eq 0 ] || scratch="$RUNNER_TEMP/design-capture-build"
+            # SwiftPM builds the integration target here, including this scene's harness.
+            scratch="$RUNNER_TEMP/design-capture-build"
+            [ ${#flags[@]} -eq 0 ] || scratch="$RUNNER_TEMP/design-capture-build-$id"
             # --filter is a regular expression: the end anchor keeps ...Deck from also running ...DeckWaiting.
             swift_status=0
             swift test --package-path desktop/native/ModelPlanAppIntegration \
@@ -489,9 +634,13 @@ jobs:
             report complete
           done
           exit "$failed"
+      - name: Check that this is still the pull request's head
+        id: upload_head
+        if: ${{ !cancelled() && (steps.capture.outcome == 'success' || steps.capture.outcome == 'failure') }}
+        run: node "$TRUSTED/scripts/mac-compile/head.mjs" captures
       - uses: actions/upload-artifact@v4
         id: keep
-        if: ${{ !cancelled() && steps.capture.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.upload_head.outcome == 'success' && steps.capture.outcome == 'success' }}
         continue-on-error: true
         timeout-minutes: 4
         with:
@@ -505,7 +654,7 @@ jobs:
         run: echo "captures made and kept"
       - name: Say what the captures gave
         id: captured
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.captures == 'true' }}
+        if: ${{ !cancelled() && steps.captures.outcome != 'skipped' && steps.captures_head.outcome != 'failure' && steps.upload_head.outcome != 'failure' }}
         env:
           MADE: ${{ steps.keep.outcome == 'success' }}
         run: |
@@ -515,7 +664,7 @@ jobs:
           echo "Design captures: $result (a report; compile and tests do not depend on it)." >> "$GITHUB_STEP_SUMMARY"
       # Keep passed scenarios and finished pictures from every failed scene.
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() && steps.capture.outcome == 'failure' }}
+        if: ${{ !cancelled() && steps.upload_head.outcome == 'success' && steps.capture.outcome == 'failure' }}
         continue-on-error: true
         timeout-minutes: 4
         with:

@@ -715,9 +715,9 @@ export const MAC_COMPILE_SEED_MATRIX = "slot: [modelplan-compile-slot-1, modelpl
 export const MAC_COMPILE_SEED_STRATEGY = ["    strategy:", "      fail-fast: false", "      matrix:", "        " + MAC_COMPILE_SEED_MATRIX, "        exclude:",
   ...["modelplan-compile-slot-1", "modelplan-compile-slot-2"].map((slot) => `          - slot: \${{ !contains(fromJSON(needs.plan.outputs.seed_slots), '${slot}') && '${slot}' || 'none' }}`)].join("\n");
 export const MAC_COMPILE_SEED_IF = `if: \${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.seed_slots != '' && needs.plan.outputs.seed_slots != '[]' && needs.plan.outputs.plan != '' && ${MAC_COMPILE_MAIN} && ((github.event_name == 'workflow_dispatch' && github.actor_id == '11829005') || ${MAC_COMPILE_NIGHTLY}) }}`;
-// #3032: the one hosted Mac job of a pull request head. mac-compile-pr.yml decides (its plan job's condition is pinned line
+// #3032 and #4098: mac-compile-pr.yml decides (its plan job's condition is pinned line
 // for line: only this repository's branches, a draft only with the label "pictures"), and calls mac-compile-pr-job.yml:
-// a read-only "build" job on a hosted Mac that runs the PR's code, and a "verdict" job, the only one with statuses:
+// read-only "build" and optional "pictures" jobs on hosted Macs, and a "verdict" job, the only one with statuses:
 // write, which runs no repository code. No other workflow may call it, and neither file may name a secret.
 export const MAC_PR_PATH = ".github/workflows/mac-compile-pr.yml";
 export const MAC_PR_JOB_PATH = ".github/workflows/mac-compile-pr-job.yml";
@@ -909,8 +909,14 @@ export function macPrProblems(text, path) {
     for (const name of ["plan", "captures", "result"]) if (jobLine(job(name), /^    runs-on:/) !== "runs-on: ubuntu-latest") problems.push(`the ${name} job runs on ubuntu-latest`);
   } else {
     if (onKeys(text).join(",") !== "workflow_call") problems.push("mac-compile-pr-job.yml may start only from workflow_call");
-    if (jobs.map((j) => j.name).join(",") !== "build,verdict") problems.push("mac-compile-pr-job.yml has exactly the jobs build and verdict");
-    if (jobLine(job("build"), /^    runs-on:/) !== "runs-on: macos-15") problems.push("the build job runs on a hosted macos-15 runner");
+    if (jobs.map((j) => j.name).join(",") !== "build,pictures,verdict") problems.push("mac-compile-pr-job.yml has exactly the jobs build, pictures and verdict");
+    for (const name of ["build", "pictures"]) {
+      if (jobLine(job(name), /^    runs-on:/) !== "runs-on: macos-15") problems.push(`the ${name} job runs on a hosted macos-15 runner`);
+      if (jobLine(job(name), /^    needs:/)) problems.push(`the ${name} job starts independently`);
+    }
+    if (jobLine(job("pictures"), /^    if:/) !== "if: ${{ inputs.captures == 'true' }}" ||
+        jobLine(job("pictures"), /^    continue-on-error:/) !== "continue-on-error: true")
+      problems.push("pictures runs only for captures and reports its result independently");
     if (jobLine(job("verdict"), /^    runs-on:/) !== "runs-on: ubuntu-24.04" || job("verdict").lines.some((l) => /^\s*(?:-\s*)?(?:uses|working-directory):/.test(l))) problems.push("the verdict job, which holds statuses: write, may not check out or run repository code");
   }
   return problems;

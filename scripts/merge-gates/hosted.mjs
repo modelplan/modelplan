@@ -96,7 +96,7 @@ export const TRAIN_OWN_LEGS = Object.freeze([
 // pull_request that is in neither fails tests/merge-gates-hosted.test.mjs; add it to the table (or TRAIN_OWN_LEGS) first.
 export const PR_MAC_EXCEPTIONS = Object.freeze([
   { workflow: ".github/workflows/mac-compile-pr.yml", key: "mac",
-    why: "the one Mac job of a pull request head (#3032): it compiles, runs the app-integration tests against AppKit and captures the declared windows of the exact head; Linux has no AppKit" },
+    why: "the pull request build and tests (#3032) and the separate declared pictures (#4098) both need AppKit on the exact head" },
   { workflow: ".github/workflows/mac-compile-runner-smoke.yml", key: "smoke",
     why: "exercises the PR's own copy of scripts/mac-compile/run.sh; the compile Macs run main's trusted copy, so neither Linux nor the train sees an edit of it" },
   { workflow: ".github/workflows/macos-updater-compile.yml", key: "compile",

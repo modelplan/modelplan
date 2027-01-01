@@ -3193,14 +3193,14 @@ sys.stdout.buffer.write(buf.getvalue())
   let current = archive;
   const build = (sha, id) => ({
     run: run(R.MAC_PR_WORKFLOW, "success", id, "completed", { head_sha: sha, run_attempt: 1, display_title: `mac pr #7 @ ${sha}` }),
-    job: { name: "mac / build", run_id: id, run_attempt: 1, head_sha: sha, status: "completed", conclusion: "success",
+    job: { name: "mac / pictures", run_id: id, run_attempt: 1, head_sha: sha, status: "completed", conclusion: "success",
       steps: [{ name: "The captures are made and kept", conclusion: "success" },
         { name: `Mac comparison base main:${old}`, conclusion: "success" }] },
   });
   const previous = build(old, 42), macBuild = build(head, 43);
   const gh = {
     get: async path => { assert.equal(path, "/actions/runs/42"); return previous.run; },
-    runJobs: async () => [previous.job],
+    runJobs: async run => [run.id === 42 ? previous.job : macBuild.job],
     pages: async path => {
       const id = Number(path.split("/")[3]);
       const sha = id === 42 ? old : head;
@@ -3215,6 +3215,12 @@ sys.stdout.buffer.write(buf.getvalue())
   const report = (...comments) => designPictureReport({ gh, cwd: r.dir, pr: p, files: [], items: R.feed([pass, ...comments]), macBuild, macBase: old });
   pass.body = pass.body.replace(OLD, old);
   assert.equal((await report()).wouldSave, true);
+  macBuild.run.status = "in_progress";
+  assert.equal((await report()).wouldSave, true, "the upload is readable while tests run");
+  macBuild.run.status = "completed";
+  macBuild.job.name = "mac / build";
+  assert.equal((await report()).wouldSave, false, "the build cannot stand in for pictures");
+  macBuild.job.name = "mac / pictures";
   const fail = await report(comment(`Design-conformance review\nDESIGN: fail @ ${head}\nEVIDENCE: fault wrong state`));
   assert.equal(fail.fault, true);
   assert.equal(fail.wouldSave, false);
