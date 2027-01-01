@@ -527,6 +527,7 @@ extension G1SettingsJourneys {
     /// the engine rows of the state, and `steps` what such a file does on the Deck in place of a case below.
     func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool,
                   given: WireRowsSnapshot? = nil, motion: Bool = false, tour: Bool = false,
+                  detectedTools: [CockpitDetectedTool]? = nil, sendAppearance: Bool = true,
                   onFailure: EdgeDeckFailure? = nil, steps: EdgeDeckSteps? = nil) async throws -> [[String: Any]] {
         let dateReset = area.hasPrefix("date-reset-")
         let fixedClock = dateReset || area == "usage-kept" || area == "usage-unbound-name"
@@ -595,7 +596,8 @@ extension G1SettingsJourneys {
             return page
         }
         owner.coordinator = coordinator
-        coordinator.updateAppearance(owner.appearance)
+        if sendAppearance { coordinator.updateAppearance(owner.appearance) }
+        if let detectedTools { coordinator.detectedTools = detectedTools }
         if area == "range" {
             coordinator.rangeState = CockpitRangeState()
         } else if area == "unsubscribed-counts" || area.hasPrefix("keys-") {

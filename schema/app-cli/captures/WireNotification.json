@@ -348,6 +348,8 @@
                     "from": "2026-10-29T12:00:00.123456789Z",
                     "conclusion": {
                       "state": "used_up",
+                      "reason": "just_reset",
+                      "modelCount": 1,
                       "windowId": "synthetic",
                       "returnsAt": "2026-10-29T12:00:00.123456789Z",
                       "runsOutAt": "2026-10-29T12:00:00.123456789Z",

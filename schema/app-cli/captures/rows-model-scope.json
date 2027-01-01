@@ -142,7 +142,11 @@
               "windows": [
                 {
                   "id": "session:18000:main:main:1",
-                  "state": "normal"
+                  "state": "normal",
+                  "conclusion": {
+                    "state": "cannot_tell",
+                    "reason": "too_few_readings"
+                  }
                 },
                 {
                   "id": "session:18000:main:main:2",
@@ -154,7 +158,8 @@
                 }
               ],
               "conclusion": {
-                "state": "cannot_tell"
+                "state": "cannot_tell",
+                "reason": "too_few_readings"
               }
             },
             {

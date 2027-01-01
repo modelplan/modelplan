@@ -66,8 +66,7 @@ func TestEveryScopeCleanupErasesItsReminderReads(t *testing.T) {
 				saved = append(saved, other.ID)
 			}
 		}
-		bridge := definition.Tool + ".account_usage.codexbar"
-		saved = append(saved, bridge, "no-such-tool-kept.local_history")
+		saved = append(saved, "no-such-tool-kept.local_history")
 		for _, forget := range []bool{false, true} {
 			t.Run(definition.ID+map[bool]string{false: "/deny", true: "/forget"}[forget], func(t *testing.T) {
 				isolateHome(t)
@@ -77,8 +76,7 @@ func TestEveryScopeCleanupErasesItsReminderReads(t *testing.T) {
 					t.Fatal(err)
 				}
 				want := slices.DeleteFunc(slices.Clone(saved), func(scope string) bool {
-					return scope == definition.ID || slices.Contains(also[definition.ID], scope) ||
-						scope == bridge && (definition.Class == consent.Runtime || definition.Class == consent.ExplicitKey)
+					return scope == definition.ID || slices.Contains(also[definition.ID], scope)
 				})
 				slices.Sort(want)
 				if got := savedReminderScopes(t, cache); !slices.Equal(got, want) {
@@ -102,7 +100,6 @@ func TestWholeToolCleanupsEraseEveryReminderRead(t *testing.T) {
 		{"a stop of the history that erases quota", erase(local + consent.QuotaOnlySuffix), []string{local, login}, []string{}},
 		{"disconnect", func(cache string) error { return ForgetTool(Paths{Cache: cache}, "claude") }, []string{local, login}, []string{}},
 		{"a retired account scope", erase("claude.account_usage.retired"), []string{local, login}, []string{local}},
-		{"a helper scope", erase("claude.account_usage.codexbar"), []string{local, login, "claude.account_usage.codexbar"}, []string{login, local}},
 		{"a reset of the consent store", EraseAllReadSchedules, []string{local, login, consent.ScopeCodexRuntimeUsage}, []string{}},
 		{"a manual key change", func(cache string) error { return SetManualKey(cache, "zai", fakeZaiKey, "global") },
 			[]string{consent.ScopeZaiAccountUsageAPIKey, consent.ScopeZaiAccountUsageSavedLogin, login}, []string{login}},

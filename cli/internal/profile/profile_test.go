@@ -45,7 +45,6 @@ func TestEveryEngineStoreResolvesUnderTheProfileRoot(t *testing.T) {
 		"consent lock":   consent.Path() + ".lock",
 		"reader lock":    consent.Path() + ".readers.lock",
 		"declared quota": p.LocalFile,
-		"codexbar":       p.CodexBarFile,
 		"connections":    p.ConnectionsFile,
 		"cache (quota)":  p.Cache,
 		"local usage":    localusage.SettingsPath(home),

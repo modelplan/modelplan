@@ -4,7 +4,7 @@ CLIJIT admits the detected tool through the single saved-login consent and passe
 locally approved profiles in `quota.Paths.ReaderAccess`. Consent: “Read Grok Build's
 existing session and authenticate to xAI for included usage and separate prepaid
 balance.” Legacy connections alone do not authorize access; Passive-only/off
-suspends collection. There is no automatic CodexBar fallback.
+suspends collection.
 
 The reader selects only the production xAI issuer/client-scoped entry from
 `~/.grok/auth.json`; `GROK_HOME` and absolute `GROK_AUTH_PATH` are respected. It parses

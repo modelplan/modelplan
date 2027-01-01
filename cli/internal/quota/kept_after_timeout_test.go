@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
@@ -75,41 +74,6 @@ func katCodexHang(t *testing.T) lcDriver {
 	return d
 }
 
-// katCodexBar: the CodexBar bridge; error code 4 is its helper's timeout.
-func katCodexBar(t *testing.T) (lcDriver, func() Paths) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the fixture helper is a shell script")
-	}
-	isolateHome(t)
-	for _, name := range []string{"MODELPLAN_CODEXBAR", "MODELPLAN_READERS", "MODELPLAN_IDENTITY"} {
-		t.Setenv(name, "")
-	}
-	t.Setenv("MODELPLAN_HISTORY", "off")
-	p := cbPaths(t, "cursor")
-	if err := consent.Change(consent.Path(), func(s *consent.State) error {
-		return consent.Set(s, "cursor", true, "codexbar:cursor", BackendCodexBar, time.Now())
-	}); err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	bin, failing := filepath.Join(dir, "helper"), filepath.Join(dir, "failing")
-	script := "#!/bin/sh\n" + fakeConfigMetadata(t) + `
-if [ -f "` + failing + `" ]; then printf '[{"provider":"%s","error":{"code":4}}]\n' "$2"; exit 4; fi
-printf '[{"provider":"%s","source":"api","usage":{"primary":{"usedPercent":25,"windowMinutes":300},"identity":{"accountID":"original-account"}}}]\n' "$2"
-`
-	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	d := lcDriver{at: time.Now().UTC().Truncate(time.Second).Add(-2 * time.Hour),
-		refresh: func(p Paths, at time.Time) error { return RefreshCodexBar(context.Background(), p, bin, at) },
-		fault: func(lcFault) {
-			if err := os.WriteFile(failing, nil, 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}}
-	return d, func() Paths { return p }
-}
-
 // #2592: a verified reading the engine kept for the same subscription through a timed-out read is old, not failed, for
 // every vendor and route that can reach that state. Without a subscription reference it cannot be told whose reading it
 // is: it is old as well (D943, there is nothing for the user to do), but never counted as usable.
@@ -130,7 +94,6 @@ func TestKeptReadingAfterATimeoutByReader(t *testing.T) {
 		{"OpenCode Go key", "opencodego", katEngine(lcLegacyHTTP("opencodego")), lcTimeout, rows.RouteAPIKeyAPI, true},
 		{"DeepSeek key wallet", "deepseek", katEngine(lcLegacyHTTP("deepseek")), lcTimeout, rows.RouteAPIKeyAPI, true},
 		{"Codex account", "codex", katEngine(katCodexHang), lcTimeout, rows.RouteRuntimeRPC, true},
-		{"CodexBar bridge", "cursor", katCodexBar, lcTimeout, rows.RouteUnknown, true},
 		// These runtimes name no subscription. Their fixtures fail in their own way, not by timing out.
 		{"Antigravity", "antigravity", katEngine(lcAntigravityFlags("")), lcHTTP5xx, rows.RouteRuntimeRPC, false},
 		{"Kiro", "kiro", katEngine(lcKiro), lcRPCError, rows.RouteRuntimeRPC, false},
