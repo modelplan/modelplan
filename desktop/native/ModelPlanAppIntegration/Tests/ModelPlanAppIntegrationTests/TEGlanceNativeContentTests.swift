@@ -21,11 +21,10 @@ import XCTest
     override func setUp() async throws {
         routed = []; unread = []; acknowledged = []; wanted = []; settings = 0; managed = 0; reviewed = []
         surface = try Self.scene("normal")
-    }
-
-    override func tearDown() async throws {
-        for glance in opened { glance.handOffToDeck() }
-        opened = []
+        tearDownOnMain { [self] in
+            for glance in opened { glance.handOffToDeck() }
+            opened = []
+        }
     }
 
     private static func scene(_ name: String) throws -> WireSurface {

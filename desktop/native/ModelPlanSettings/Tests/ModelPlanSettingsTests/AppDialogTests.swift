@@ -5,6 +5,26 @@ import XCTest
 
 /// #2997: a dialog started from a window is a sheet on that window; one with no window opens on the clicked display.
 @MainActor final class AppDialogTests: XCTestCase {
+    private static var plantedPanel: NSPanel?
+
+    func testFloatingPanelCleanup() {
+        _ = NSApplication.shared
+        let panel = NSPanel(contentRect: .init(x: 80, y: 80, width: 200, height: 100),
+                            styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.level = .floating
+        panel.orderFrontRegardless()
+        XCTAssertTrue(panel.isVisible)
+
+        // Run this test alone with the flag to plant a leak. Keep the panel
+        // alive through the observer's block, even if XCTest releases locals.
+        if ProcessInfo.processInfo.environment["MODELPLAN_TEST_LEAVE_FLOATING_PANEL"] == "1" {
+            Self.plantedPanel = panel
+            return
+        }
+        addTeardownBlock { @MainActor in panel.close() }
+    }
+
     private func window() -> NSWindow {
         let window = NSWindow(contentRect: .init(x: 80, y: 80, width: 480, height: 320), styleMask: [.titled, .closable],
                               backing: .buffered, defer: false)
