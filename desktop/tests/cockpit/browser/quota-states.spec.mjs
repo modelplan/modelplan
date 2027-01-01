@@ -5,6 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { quotaCapture } from '../te-quota-capture-fixture.mjs';
+import { teEdgeFixture } from '../te-edge-fixture.mjs';
 import { after, FRI_1530, FRI_2042, HOURS_2, openDeck, quotaHistoryScene, resetEvent, scene, screenText,
   SEEN_0920, SEEN_1218, sub, THU_1242, weekdayPeaks, win, withVerdict } from '../quota-states-fixture.mjs';
 import { cutLines } from '../text-fit.mjs';
