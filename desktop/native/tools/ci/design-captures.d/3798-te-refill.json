@@ -1,0 +1,29 @@
+{
+  "id": "3798-te-refill",
+  "surfaces": [
+    "desktop/native/ModelPlanTEShell/Sources/",
+    "desktop/native/ModelPlanCockpitShell/Sources/",
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture3798",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture3798.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "deck-refill-silver-en-US.png",
+    "deck-refill-silver-zh-CN.png",
+    "deck-refill-black-en-US.png",
+    "deck-refill-black-zh-CN.png",
+    "deck-refill-long-name-silver-en-US.png",
+    "deck-refill-long-name-black-en-US.png"
+  ],
+  "verifier": null
+}

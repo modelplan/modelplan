@@ -2,7 +2,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {providerCatalogue} from '../../../cockpit/.tmp/compiled/generated/providers.js';
-import {compareSpeedTiers} from '../../../cockpit/.tmp/compiled/src/speed-tiers.js';
 import {shadeOf} from '../../../cockpit/.tmp/compiled/src/livery.js';
 import {MAKERS, TOOLS} from '../../../cockpit/.tmp/compiled/src/livery-table.js';
 import {sessionTool, toolDevelopers, vendorPalette} from '../../../cockpit/.tmp/compiled/src/session-binding.js';
@@ -20,14 +19,6 @@ test('descriptor preserves the session display inventory and accepted aliases', 
   assert.deepEqual(Object.fromEntries(Object.entries(vendorPalette).map(([k,v]) => [k,v.logo])), {openai:'openai',claude:'claude',cursor:'cursor',copilot:'copilot',kimi:'kimi',glm:'zai-white',opencode:'opencode'});
 });
 
-test('fast-mode titles retain their exact harness and pool mappings', () => {
-  for (const [harness, pool, title] of [['codex','codex','Codex'], ['claude-code','claude','Claude Code']]) {
-    assert.deepEqual(compareSpeedTiers({id:'synthetic'}, {harness,speed:2,cost:1}), {pool,speedTiers:{[title+'|synthetic']:{speed:2,cost:1}}});
-  }
-  for (const harness of ['claude','CODEX','opencode','unknown','']) {
-    assert.deepEqual(compareSpeedTiers({id:'synthetic'}, {harness,speed:2,cost:1}), {pool:null,speedTiers:{}});
-  }
-});
 
 test('vendor keys keep the maker colours of the replaced hand copy', () => {
   const makerOf = {openai:'openai',claude:'anthropic',anthropic:'anthropic',glm:'zhipuai',zhipu:'zhipuai',zhipuai:'zhipuai',kimi:'kimi',google:'google',xai:'xai',meta:'meta',deepseek:'deepseek',alibaba:'alibaba',xiaomi:'xiaomi',minimax:'minimax'};

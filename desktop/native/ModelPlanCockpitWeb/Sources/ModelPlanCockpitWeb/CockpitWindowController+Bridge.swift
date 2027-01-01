@@ -12,17 +12,6 @@ extension CockpitWindowController {
   public func stillDisclosesDeckQuota(forTool tool: String, sources: Set<String>) -> Bool {
     usesTE && web?.url == pageURL && bridge.stillDisclosesDeckQuota(forTool: tool, sources: sources)
   }
-  func receivePorthole(_ message: WKScriptMessage) {
-    guard message.webView === web, message.frameInfo.isMainFrame,
-      message.frameInfo.securityOrigin.protocol == "modelplan-cockpit",
-      message.frameInfo.securityOrigin.host == "bundle", message.frameInfo.securityOrigin.port == 0,
-      message.frameInfo.request.url == pageURL, web?.url == pageURL, let raw = message.body as? String else { return }
-    porthole?.receive(raw)
-  }
-  #if MODELPLAN_TEST_ONLY_SPI
-  /// Design 5.2 test hooks: the porthole's policy and GPU state.
-  var verificationPorthole: PortholeLiveHost? { porthole }
-  #endif
   func receive(_ message: WKScriptMessage) {
     guard message.webView === web, message.frameInfo.isMainFrame,
       message.frameInfo.securityOrigin.protocol == "modelplan-cockpit",

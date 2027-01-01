@@ -238,7 +238,7 @@ private struct ShadowPixels {
     }
 
     /// The panel's two casts, rim and outside mask, every length times `scale`, drawn by Core Animation on clear pixels.
-    private static func shadowLayers(_ shadow: TEOuterShadowPanel, scale: CGFloat) throws -> CGImage {
+    static func shadowLayers(_ shadow: TEOuterShadowPanel, scale: CGFloat) throws -> CGImage {
         let width = Int(shadow.frame.width * scale), height = Int(shadow.frame.height * scale)
         var stretch = CGAffineTransform(scaleX: scale, y: scale)
         let root = CALayer(), composite = CALayer(), mask = CAShapeLayer()

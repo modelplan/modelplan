@@ -19,7 +19,7 @@ import ModelPlanWire
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: initialRows) }, activateSettings: {})
-        addTeardownBlock { @MainActor in app.removeStatusItem(); await app.composition.stop() }
+        tearDownOnMain { app.removeStatusItem(); await app.composition.stop() }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.menuDisplay(.tightest))
 

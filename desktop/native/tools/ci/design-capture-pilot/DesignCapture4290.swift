@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// #4290: a refused key on the hover card, the Deck, the subscription list, the first run and the Settings window.
+// #4290: a refused key on the hover card, the Deck, the first run and the Settings window.
 // Staged by the 4290-te-rejected-key scenario beside DesignCapture2487.swift, whose Deck loop it uses.
 import AppKit
 import ModelPlanWire
@@ -21,9 +21,6 @@ extension G1SettingsJourneys {
             try await FirstRunWindowTests(selector: NSSelectorFromString("testTheWindowShowsTheListOneConsentNoToolAndAFailedEngine"))
                 .drawRejectedKeyFirstRun(try harness.rejectedKeyRows(["key-rejected-minimax-no-reading"]),
                                          into: capture.output, dark: dark, locale: locale)
-            let listed = try harness.rejectedKeyRows(["key-rejected-kimi-kept"])
-            try await captureManager(capture: capture, suffix: suffix, locale: locale, dark: dark,
-                                     state: (listed, "subscriptions-manager-key-rejected-"))
             var images: [[String: Any]] = []
             for state in states {
                 images += try await edgeDeck(capture, area: state.area, suffix: suffix, locale: locale, dark: dark,

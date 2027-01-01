@@ -35,7 +35,7 @@ import XCTest
     let page = CockpitWindowController(bundle: bundle, context: try .init(sessionID: UUID(), storeEpoch: "synthetic", generation: 1),
       appearance: .init(theme: .night, locale: .en, profile: .full, reduceMotion: true, skin: .teBlack), shellSession: session,
       anchor: { mark }, statusScreen: { display }, openPoint: { nil })
-    addTeardownBlock { @MainActor in page.discard() }
+    tearDownOnMain { page.discard() }
     return page
   }
 

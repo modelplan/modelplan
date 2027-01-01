@@ -333,6 +333,10 @@ def check(root: Path, manifest: dict, *, proposed_rocket: dict[str, list[str]] |
             if "ownMacSkipsToo" in rule and test_id in pkg.get("hostedOnly", []):
                 errors.append(f"{key}: hostedOnly test {test_id} must run on the hosted leg")
         errors.extend(f"{key}: {problem}" for problem in skip_problems(root, pkg, classes))
+        for file in sorted((root / pkg["testSources"]).rglob("*.swift")):
+            if re.search(r"\baddTeardownBlock\s*\{\s*(@MainActor\b|await\s+MainActor\.run\b)", strip_comments(file.read_text())):
+                errors.append(f"{key}: {file.relative_to(root)}: write tearDownOnMain {{ ... }} for a teardown block of the main actor; "
+                              "XCTest lets go of its own on any thread, and a window that dies there ends the process (#4465)")
     return errors
 
 

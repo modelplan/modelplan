@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// #3593: an outdated reading format in the Settings window, the subscription manager and the Deck. Staged by the
-// 3593-te-kiro-format scenario beside DesignCapture2487.swift, whose Deck and manager it uses.
+// #3593: an outdated reading format in the Settings window, and the Deck. Staged by the
+// 3593-te-kiro-format scenario beside DesignCapture2487.swift, whose Deck it uses.
 import AppKit
 import ModelPlanWire
 import XCTest
@@ -14,7 +14,6 @@ extension G1SettingsJourneys {
             try await SettingsWindowCaptureTests(selector: NSSelectorFromString("testCaptureSettingsWindowWhenRequested"))
                 .drawKiroSettings(states, tool: try DesignCapture3051.providerID(for: "schema_changed"),
                                   into: capture.output, dark: dark, locale: locale)
-            try await captureManager(capture: capture, suffix: suffix, locale: locale, dark: dark)
             var images: [[String: Any]] = []
             for variant in ["kiro-format-update", "kiro-format-no-updater"] {
                 images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)

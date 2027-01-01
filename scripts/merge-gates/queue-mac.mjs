@@ -199,8 +199,8 @@ export const smokeRun = (runs) => runs.find((run) => isSharedRun(run))
   ?? runs.find((run) => String(run.path).split("@")[0] === DESKTOP);
 
 // An earlier entry's run list with its cockpit evidence in view, wherever that ran. `latest`: its current queue runs. An unproven
-// shared run adds no cockpit run, and evidence in both layouts on one commit counts in neither: a required visual report then
-// stays missing. An unfinished shared run stands for an unfinished cockpit run.
+// shared run adds no cockpit run, and evidence in both layouts on one commit counts in neither. An
+// unfinished shared run stands for an unfinished cockpit run.
 export async function memberVisualRuns(runs, { latest, workflow, runJobs }) {
   const pathOf = (run) => String(run.path).split("@")[0];
   const ci = latest.find((run) => pathOf(run) === SHARED_SCOPE_WORKFLOW);

@@ -62,7 +62,10 @@ private actor G3LayoutEngine: EngineClient {
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: [locale])
         let app = EngineRowsEntry.make(configuration: .init(executableURL: profile.appendingPathComponent("not-launched"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true), settingsStore: store, createsNativePanels: false, bundleURL: profile.appendingPathComponent("Synthetic.app"), makeClient: { _, target in G3LayoutEngine(store: target, rows: rows) }, activateSettings: {})
         app.settingsHost.opensNewWindow = false // #3151: this journey reads the former window
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain {
+            app.settingsHost.suspend()
+            await app.composition.stop()
+        }
         await app.prepare(); await app.composition.start()
         return app
     }
@@ -71,7 +74,7 @@ private actor G3LayoutEngine: EngineClient {
         let before = Set(NSApplication.shared.windows.map(ObjectIdentifier.init))
         await app.settingsHost.present(paneID: pane, origin: .userInitiated)
         let window = try XCTUnwrap(NSApplication.shared.windows.first { !before.contains(ObjectIdentifier($0)) && $0.isVisible })
-        addTeardownBlock { @MainActor in window.close() }
+        tearDownOnMain { window.close() }
         return window
     }
     /// Visible controls and labels that overlap, spill outside their container or cannot show their text.
