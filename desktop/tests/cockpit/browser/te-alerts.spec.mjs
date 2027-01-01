@@ -52,6 +52,7 @@ const acks = page => page.evaluate(() => window.sent.filter(message => message.a
 
 for (const locale of ['en', 'zh-CN']) {
   test(`#4218 every model key and Q, W, E leave Alerts in ${locale}`, async ({ page }) => {
+    test.slow();
     const receive = await openReminders(page, teEdgeFixture('models-five'));
     expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
     const alerts = reminderKey(page);

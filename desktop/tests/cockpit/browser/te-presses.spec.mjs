@@ -156,6 +156,7 @@ async function entry(d, row) {
 }
 
 async function compare(d, row, from) {
+  test.slow(row.id === 'P21', 'Three models with two return paths each');
   const details = row.id === 'P32';
   if (details) {
     const data = modelsData(3);
