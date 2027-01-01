@@ -18,8 +18,11 @@ import AppKit
     private let otherKey = SettingsHostedLabel(wrappingLabelWithString: "")
     /// P2-54: a key found in the Keychain without a record, or one that only the signed app reads.
     private let keychain = SettingsHostedLabel(wrappingLabelWithString: "")
+    private lazy var keychainHeight = keychain.heightAnchor.constraint(greaterThanOrEqualToConstant: 0)
     /// #2986: the provider refused the saved key; Replace and Remove are the steps.
     private let refused = SettingsHostedLabel(wrappingLabelWithString: "")
+    /// Sentences longer than one line: the standing line about the key and the result of the last press.
+    private var wrapping: [NSTextField] { [keychain, result] }
     private var useFound: ConnectionButton!
     private var test: ConnectionButton!
     private var save: ConnectionButton!
@@ -84,9 +87,11 @@ import AppKit
         addArrangedSubview(result)
         // The stack aligns the label's alignment rect. Leave room for the frame
         // beyond its trailing edge, as the hosted row does for its own text fields.
-        result.widthAnchor.constraint(equalTo: widthAnchor, constant: -result.alignmentRectInsets.right).isActive = true
-        result.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        result.setContentCompressionResistancePriority(.required, for: .vertical)
+        for label in wrapping {
+            label.widthAnchor.constraint(equalTo: widthAnchor, constant: -label.alignmentRectInsets.right).isActive = true
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            label.setContentCompressionResistancePriority(.required, for: .vertical)
+        }
         entry.onChange = { [weak self] in
             guard let self else { return }
             self.refresh()
@@ -99,11 +104,20 @@ import AppKit
 
     override func layout() {
         super.layout()
-        let width = result.bounds.width
-        if width > 0, abs(result.preferredMaxLayoutWidth - width) > 0.5 {
-            result.preferredMaxLayoutWidth = width
-            result.invalidateIntrinsicContentSize()
+        for label in wrapping where !label.isHidden {
+            let width = label.bounds.width
+            guard width > 0, label.preferredMaxLayoutWidth != width else { continue }
+            label.preferredMaxLayoutWidth = width
+            label.invalidateIntrinsicContentSize()
         }
+        // A first Save can reveal the line in an already laid-out row. Its intrinsic height
+        // can still be one line, even though the cell wraps the last words above the picker.
+        guard !keychain.isHidden, keychain.bounds.width > 0, let cell = keychain.cell else { return }
+        let bounds = NSRect(x: 0, y: 0, width: keychain.bounds.width, height: 10_000)
+        let textSize = cell.drawingRect(forBounds: bounds).size
+        let text = keychain.attributedStringValue.boundingRect(with: textSize, options: [.usesLineFragmentOrigin, .usesFontLeading])
+        let height = ceil(max(cell.cellSize(forBounds: bounds).height, text.height))
+        if keychainHeight.constant != height { keychainHeight.constant = height }
     }
 
     private var fieldWell: SettingsFieldWell?
@@ -166,12 +180,15 @@ import AppKit
     private func refresh() {
         // #2986: the field stays empty once a key is saved, so the heading and the placeholder say there is one.
         let saved = entry.status.present
+        // An unconfirmed save (#4292) can be removed but not replaced, so nothing here offers that.
+        let unconfirmed = entry.status.saveUnconfirmed
         title.stringValue = !inline ? entry.provider.title.value(language)
+            : unconfirmed ? ReaderKeyStatus.unconfirmedReason.value(language)
             : saved ? SettingsWords.text("A key is saved", "已保存密钥", language)
             // #3404: without a key an API account has no reading, so its key is not optional.
             : entry.provider.isAPIAccount ? SettingsWords.text("Add a key", "添加密钥", language)
             : SettingsWords.text("Add a key (optional)", "添加密钥（可选）", language)
-        field.placeholderString = saved ? SettingsWords.text("Paste a new key to replace it", "粘贴新密钥可替换", language)
+        field.placeholderString = saved && !unconfirmed ? SettingsWords.text("Paste a new key to replace it", "粘贴新密钥可替换", language)
             : SettingsWords.text("Paste your API key", "粘贴你的密钥", language)
         if field.stringValue != entry.typed { field.stringValue = entry.typed }
         for (index, region) in ReaderKeyRegion.allCases.enumerated() {
@@ -179,7 +196,7 @@ import AppKit
             if region == entry.region { picker.selectItem(at: index) }
         }
         test.title = language == .english ? "Test" : "测试"
-        let isRefused = entry.status.present && entry.status.refused
+        let isRefused = saved && entry.status.refused && !unconfirmed
         refused.stringValue = isRefused ? ReaderKeyStatus.refusedLine.value(language) : ""
         refused.isHidden = !isRefused
         save.title = isRefused ? SettingsWords.text("Replace", "更换", language) : language == .english ? "Save" : "保存"
@@ -190,13 +207,15 @@ import AppKit
         useFound.isEnabled = entry.canUseFound; useFound.isHidden = !entry.status.foundInKeychain
         keychain.stringValue = entry.status.keychainLine?.value(language) ?? ""
         keychain.isHidden = keychain.stringValue.isEmpty
+        keychainHeight.isActive = !keychain.isHidden
+        needsLayout = true
         field.isEnabled = !entry.isBusy; picker.isEnabled = !entry.isBusy
         help.stringValue = entry.provider.help.value(language)
         result.stringValue = entry.isBusy ? (language == .english ? "Checking…" : "检查中…") : (entry.message?.value(language) ?? "")
         result.isHidden = result.stringValue.isEmpty
         // Save can replace the one-line progress label with a wrapped result at the same width.
-        result.invalidateIntrinsicContentSize()
-        otherKey.stringValue = entry.status.present && entry.status.otherKeyFound && !isRefused ? ReaderKeyStatus.otherKeyLine.value(language) : ""
+        for label in wrapping { label.invalidateIntrinsicContentSize() }
+        otherKey.stringValue = saved && entry.status.otherKeyFound && !isRefused && !unconfirmed ? ReaderKeyStatus.otherKeyLine.value(language) : ""
         otherKey.isHidden = otherKey.stringValue.isEmpty
         if look != nil {
             for key in actions.arrangedSubviews { key.invalidateIntrinsicContentSize() }

@@ -51,7 +51,7 @@ DECK_WINDOW = "window:ModelPlan"
 SURFACE_TITLES = {
     "settings-window": ("ModelPlan Settings", "Settings", "设置"),
     "subscriptions-window": ("ModelPlan Subscriptions", "Subscriptions", "订阅"),
-    "first-run-window": ("Set up ModelPlan", "开始使用 ModelPlan"),
+    "first-run-window": ("Set up ModelPlan", "设置 ModelPlan"),
 }
 # The plate between the first-run page's glass and its footer line: a click there presses nothing and allows nothing.
 FIRST_RUN_PLATE = [0.5, 0.902]
@@ -656,7 +656,7 @@ class Walkthrough:
             self.measures["brightDesktop"] = False
 
     def op_freshenSessions(self, action):
-        """Write completed turns that start after the app's actual recording boundary."""
+        """Write completed turns that start after the app's actual recording boundary, then renew the Codex reading."""
         ledger = self.home / "Library/Caches/modelplan/observed/perf.json"
         deadline = self.host.now() + 60
         while True:
@@ -694,6 +694,9 @@ class Walkthrough:
                         and record["lastAt"] in completed.get(record["model"], ())}
             if len(observed) == len(completed):
                 self.measures["knobSessions"] = {"effort": effort, "lastAt": observed}
+                # Last, so the reading's five minutes until the engine's own Codex read start as late as possible.
+                self.measures["codexReadingAt"] = dogfood_seed.freshen_codex_reading(
+                    self.home, datetime.datetime.fromtimestamp(self.host.now(), datetime.timezone.utc))
                 return
             if self.host.now() >= deadline:
                 raise WalkthroughError("observer did not count the fresh %s turn with live effort %s"

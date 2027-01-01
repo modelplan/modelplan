@@ -368,6 +368,11 @@ test("native-owner-gui has work only when the selection includes an ownerGui cla
   assert.equal(ownerGuiNeeded("S1GalleryTests,DockAccessibilityFrameTests", manifest), true);
   assert.equal(ownerGuiNeeded("full", null), true, "unreadable manifest: needed");
   assert.equal(ownerGuiNeeded("not a selection", manifest), true, "malformed selection: needed");
+  const empty = { packages: { a: { ownerGui: [] } } };
+  assert.equal(ownerGuiNeeded("full", empty), false, "#4336: an empty list leaves the owner leg nothing, and its plan refuses an empty share");
+  assert.equal(ownerGuiNeeded("DockAccessibilityFrameTests", empty), false);
+  for (const unknown of [{ packages: {} }, { packages: { a: {} } }, { packages: { a: { ownerGui: [] }, b: {} } }, { hostedGuiLeg: "disabled", ...empty }])
+    assert.equal(ownerGuiNeeded("full", unknown), true, "a missing list is not an empty one: " + JSON.stringify(unknown));
 });
 
 test("a pool that looks down is flagged so the summary can warn", () => {
@@ -864,6 +869,7 @@ test("selector keeps forced hosted on discovery failure and vetoes deferral for 
   const output = path.join(dir, "output");
   const env = { LABEL: L, OWNER_VALUE: "owner-mac", OWNER_GUI_ELIGIBLE: "true", OWNER_GUI_RUNNER_MODE: "self-hosted", FORCE: "hosted", OWN_RUN_ID: "99", EVENT_NAME: "merge_group", GUI_CLASSES: "full", GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_TOKEN: "synthetic-token" };
   const split = JSON.parse(fs.readFileSync(new URL("../../desktop/native/tools/ci/native-test-partition.json", import.meta.url), "utf8"));
+  split.packages["app-integration"].ownerGui = ["OwnerOnlyTests"];
   env.PARTITION_MANIFEST = path.join(dir, "split-manifest.json");
   fs.writeFileSync(env.PARTITION_MANIFEST, JSON.stringify(split));
   const timestamp = Date.now();
@@ -1179,9 +1185,11 @@ test("#3053: a hosted-only dispatch asks for no owner GUI Mac, and nightlies ind
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   t.mock.method(globalThis, "fetch", async () => ({ ok: false, status: 503 }));
   const output = path.join(dir, "output"), gone = { at: Date.now(), pools: { [L]: { online: 0, idle: 0 } } };
+  const partition = path.join(dir, "partition.json");
+  fs.writeFileSync(partition, JSON.stringify({ packages: { a: { ownerGui: ["OwnerOnlyTests"] } } }));
   const run = async (over) => {
     fs.writeFileSync(output, "");
-    await main({ LABEL: L, OWNER_VALUE: "owner-mac", OWNER_GUI_ELIGIBLE: "true", OWNER_GUI_RUNNER_MODE: "self-hosted", FORCE: "hosted", OWN_RUN_ID: "99", EVENT_NAME: "workflow_dispatch", HOSTED_ONLY: "true", GUI_CLASSES: "full", GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_TOKEN: "synthetic-token", ...over });
+    await main({ LABEL: L, OWNER_VALUE: "owner-mac", OWNER_GUI_ELIGIBLE: "true", OWNER_GUI_RUNNER_MODE: "self-hosted", FORCE: "hosted", OWN_RUN_ID: "99", EVENT_NAME: "workflow_dispatch", HOSTED_ONLY: "true", GUI_CLASSES: "full", PARTITION_MANIFEST: partition, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_TOKEN: "synthetic-token", ...over });
     const text = fs.readFileSync(output, "utf8");
     return ["pool", "owner_gui", "owner_gone", "partition_aligned"].map((key) => new RegExp(`^${key}=(.*)$`, "m").exec(text)?.[1]);
   };
@@ -1189,4 +1197,6 @@ test("#3053: a hosted-only dispatch asks for no owner GUI Mac, and nightlies ind
   assert.deepEqual(await run({ RUNNER_INVENTORY: JSON.stringify(gone) }), ["hosted", "false", "false", "true"], "an absent owner Mac is no failure of this run");
   assert.deepEqual(await run({ HOSTED_ONLY: "false" }), ["hosted", "true", "false", "true"]);
   for (const over of [{ EVENT_NAME: "merge_group" }, { FORCE: "owner-mac" }]) assert.equal((await run(over))[1], "true", JSON.stringify(over));
+  // #4336: the repository's own list is empty, so no selection starts an owner leg.
+  assert.deepEqual(await run({ HOSTED_ONLY: "false", PARTITION_MANIFEST: undefined, RUNNER_INVENTORY: JSON.stringify(gone) }), ["hosted", "false", "false", "true"]);
 });

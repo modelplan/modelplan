@@ -12,9 +12,9 @@
 
 <sub>免费开源 · macOS 15+ · Apple 芯片 · 已通过 Apple 公证</sub>
 
-[![Release](https://img.shields.io/github/v/release/modelplan/modelplan?style=flat-square&color=df604c&label=release)](https://github.com/modelplan/modelplan/releases)
+[![CLI release](https://img.shields.io/github/v/release/modelplan/modelplan?style=flat-square&color=df604c&label=CLI)](https://github.com/modelplan/modelplan/releases)
 [![Code: MIT](https://img.shields.io/badge/code-MIT-444?style=flat-square)](LICENSE)
-[![Stars](https://img.shields.io/github/stars/modelplan/modelplan?style=flat-square&color=444)](https://github.com/modelplan/modelplan/stargazers)
+[![Stars](https://img.shields.io/github/stars/modelplan/modelplan?style=flat-square&color=444)](https://github.com/modelplan/modelplan)
 
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="desktop/official-visuals/readme/hero-dark-zh.webp">

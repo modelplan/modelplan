@@ -23,7 +23,7 @@ import { appendFileSync } from "node:fs";
 import { retryTrainAcquisition, withoutPublisherJob } from "../merge-gates/hosted-retry.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { recentTrain } from "./cadence.mjs";
-import { judgeTrain, latestPerSha, ownerGuiHint, POLICY } from "./train.mjs";
+import { fullProof, gitTools, judgeTrain, latestPerSha, ownerGuiHint, POLICY } from "./train.mjs";
 import { FALLBACK_LEGS, fallbackName, NOT_ACQUIRED, unstarted } from "./fallback.mjs";
 
 import { MAX_ATTEMPTS } from "./shared-mac.mjs";
@@ -66,12 +66,12 @@ export function reservationPlan({ runs, sha, verdict, head, policy = POLICY }) {
   if (!/^[0-9a-f]{40}$/.test(sha ?? "")) return { run: null, why: "a full candidate SHA is required" };
   const candidate = candidateRun(runs, sha, policy);
   if (candidate && candidate.status !== "completed") return { run: null, why: "candidate train is already active" };
-  if (verdict?.state === "pass" && !verdict.deferred?.length) return { run: null, why: "candidate already has full proof" };
+  if (fullProof(verdict, policy)) return { run: null, why: "candidate already has full proof" };
   if (sha !== head) return outsideMain(sha);
   return { run: null, dispatch: true, sha };
 }
 
-export async function reserveCandidate({ gh, sha, dryRun = false, say = () => {}, now = Date.now() }) {
+export async function reserveCandidate({ gh, git = gitTools(), sha, dryRun = false, say = () => {}, now = Date.now() }) {
   if (!/^[0-9a-f]{40}$/.test(sha ?? "")) throw new Error("a full candidate SHA is required");
   const read = async () => {
     const queries = ["head_sha=" + sha, ...["queued", "in_progress", "waiting", "pending", "requested"].map((status) => "status=" + status)];
@@ -91,7 +91,7 @@ export async function reserveCandidate({ gh, sha, dryRun = false, say = () => {}
     if (!page.complete) throw new Error("incomplete candidate train job listing");
     const jobs = page.items.filter((job) => job.run_attempt === candidate.run_attempt);
     const carried = page.items.filter((job) => job.run_attempt < candidate.run_attempt);
-    verdict = await judgeTrain(gh, { run: candidate, jobs, sha, carried });
+    verdict = await judgeTrain(gh, { run: candidate, jobs, sha, git, carried });
   }
   const head = (await gh.get("/git/ref/heads/main"))?.object?.sha;
   const plan = reservationPlan({ runs, sha, verdict, head });

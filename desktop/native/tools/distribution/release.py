@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""macOS release plumbing: secret-backed signing and draft-only beta publication."""
+"""macOS release plumbing for archives, signing, notarization and appcasts."""
 import argparse
 import base64
 import hashlib
@@ -47,7 +47,7 @@ class ConfigurationError(ValueError):
 
 
 def require_beta_configuration(env):
-    decision = release_plan(env)['adhoc_appcast']
+    decision = stage_decision(env, 'ADHOC_BETA_REQUESTED', ADHOC_BETA)
     if not decision['requested_on_main']:
         raise ConfigurationError('Beta requires an explicit canonical-main workflow dispatch')
     if decision['missing']:
@@ -55,19 +55,20 @@ def require_beta_configuration(env):
                                  'secret/settings: ' + ', '.join(decision['missing']))
 
 
-def release_plan(env):
+def stage_decision(env, request, names):
     trusted = (env.get('GITHUB_EVENT_NAME') == 'workflow_dispatch' and
                env.get('GITHUB_REF') == 'refs/heads/main' and
                env.get('GITHUB_REPOSITORY') == 'modelplan/modelplan')
-    result = {}
-    for stage, names in [('sign', SIGNING), ('notarize', SIGNING + NOTARY),
-                         ('appcast', SIGNING + NOTARY + SPARKLE), ('adhoc_appcast', ADHOC_BETA)]:
-        requested = env.get('ADHOC_BETA_REQUESTED' if stage == 'adhoc_appcast' else 'RELEASE_REQUESTED') == 'true'
-        authorized = trusted and requested
-        missing = [name for name in names if not env.get(name, '').strip()]
-        result[stage] = {'ready': authorized and not missing, 'missing': missing,
-                         'requested_on_main': authorized}
-    return result
+    authorized = trusted and env.get(request) == 'true'
+    missing = [name for name in names if not env.get(name, '').strip()]
+    return {'ready': authorized and not missing, 'missing': missing,
+            'requested_on_main': authorized}
+
+
+def release_plan(env):
+    return {stage: stage_decision(env, 'RELEASE_REQUESTED', names)
+            for stage, names in [('sign', SIGNING), ('notarize', SIGNING + NOTARY),
+                                 ('appcast', SIGNING + NOTARY + SPARKLE)]}
 
 
 def https_url(value):
@@ -691,11 +692,9 @@ def publish_beta(output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('stage', choices=('plan', 'fetch-cli', 'fetch-sparkle', 'fetch-beta-history', 'publish-beta',
-                                        'check-archive', 'sign', 'notarize', 'appcast', 'adhoc_appcast'))
+    parser.add_argument('stage', choices=('plan', 'fetch-cli', 'fetch-sparkle', 'check-archive',
+                                        'sign', 'notarize', 'appcast'))
     parser.add_argument('--archive'); parser.add_argument('--app'); parser.add_argument('--output'); parser.add_argument('--pin'); parser.add_argument('--tool')
-    parser.add_argument('--previous-appcast')
-    parser.add_argument('--bootstrap', action='store_true')
     args = parser.parse_args()
     if args.stage == 'plan':
         plan = release_plan(os.environ); print(json.dumps(plan, indent=2))
@@ -706,18 +705,12 @@ def main():
     elif args.stage == 'fetch-cli': fetch_cli(args.pin, args.output)
     elif args.stage == 'fetch-sparkle': fetch_sparkle(args.output)
     elif args.stage == 'check-archive': check_archive(args.archive)
-    elif args.stage == 'fetch-beta-history': fetch_beta_history(args.output, bootstrap=args.bootstrap)
-    elif args.stage == 'publish-beta': publish_beta(args.output)
     else:
         if not release_plan(os.environ)[args.stage]['ready']:
             raise ValueError('Release stage is not authorized/configured')
         if args.stage == 'sign': sign(args.app)
         elif args.stage == 'notarize': notarize(args.app, args.output)
         elif args.stage == 'appcast': appcast(args.app, args.output, args.tool)
-        else:
-            if not args.previous_appcast:
-                raise ConfigurationError('Beta generation requires --previous-appcast (fetch-beta-history first)')
-            adhoc_appcast(args.app, args.output, args.tool, previous=Path(args.previous_appcast).read_bytes())
 
 
 if __name__ == '__main__':

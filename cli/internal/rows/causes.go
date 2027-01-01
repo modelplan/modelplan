@@ -45,7 +45,7 @@ var antigravityCauses = causeWords{
 }
 
 var kiroCauses = causeWords{
-	CodeSchemaChanged: {Text{EN: "The returned format changed", ZH: "返回格式变了"}, actionTexts[ActionUpdateCLI]},
+	CodeSchemaChanged: {Text{EN: "Answer format changed; needs a ModelPlan update", ZH: "返回格式变了，需更新 ModelPlan"}, actionTexts[ActionUpdateCLI]},
 	CodeRuntimeMissing: {Text{EN: "kiro-cli was not found or could not start", ZH: "没有找到 Kiro 命令行工具，或它无法启动"},
 		Text{EN: "Install kiro-cli, or check the kiro-cli path you configured, then refresh", ZH: "安装 Kiro 命令行工具，或检查你配置的 Kiro 命令行工具路径，然后刷新"}},
 	CodeOptionRejected: {Text{EN: "This kiro-cli is too old", ZH: "Kiro 命令行工具版本太旧"},
@@ -112,6 +112,7 @@ var causeSteps = map[Code]Text{
 	CodeFileUnreadable:                 {EN: "System Settings › Privacy & Security › Full Disk Access › ModelPlan", ZH: "系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan"},
 	CodeFileLinked:                     {EN: "The sign-in file is behind a link; not read, for safety", ZH: "登录文件的位置是链接，出于安全没有读取"},
 	CodeSavedKeyRefused:                {EN: "Replace or remove the key in Settings", ZH: "在设置中更换或移除密钥"},
+	CodeKeySaveUnconfirmed:             {EN: "Remove both keys in Settings, then paste your key again", ZH: "在设置中移除两个密钥，再重新粘贴"},
 	CodeKeychainUnset:                  keychainStep,
 	CodeKeychainUnavailable:            keychainStep,
 	CodeKeychainNotFound:               keychainStep,

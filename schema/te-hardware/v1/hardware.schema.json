@@ -175,7 +175,18 @@
         "partId": {"type": "string", "minLength": 1}
       }
     },
-    "HardwareInputEvent": {"oneOf": [{"$ref": "#/$defs/HardwareCommit"}, {"$ref": "#/$defs/HardwareCancel"}, {"$ref": "#/$defs/HardwareKnobStep"}, {"$ref": "#/$defs/HardwareKnobDrag"}, {"$ref": "#/$defs/HardwareKnobScroll"}, {"$ref": "#/$defs/HardwareTapeScroll"}, {"$ref": "#/$defs/HardwareKnobHold"}, {"$ref": "#/$defs/HardwareKnobPreviewExit"}, {"$ref": "#/$defs/HardwareKnobEndStop"}, {"$ref": "#/$defs/HardwareSlider"}, {"$ref": "#/$defs/HardwareKey"}, {"$ref": "#/$defs/HardwareFocusChanged"}, {"$ref": "#/$defs/HardwareLockedKeyHint"}]},
+    "HardwareKnobFace": {"type": "string", "enum": ["knob", "button"]},
+    "HardwareLaunchDisplayState": {"type": "string", "enum": ["normal", "preparing", "waiting", "three", "two", "one"]},
+    "HardwareLaunchDisplay": {
+      "type": "object",
+      "required": ["kind", "display"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"const": "launchDisplay"},
+        "display": {"$ref": "#/$defs/HardwareLaunchDisplayState", "description": "What the small display shows while the knob is the launch button; three, two and one are the countdown."}
+      }
+    },
+    "HardwareInputEvent": {"oneOf": [{"$ref": "#/$defs/HardwareCommit"}, {"$ref": "#/$defs/HardwareCancel"}, {"$ref": "#/$defs/HardwareKnobStep"}, {"$ref": "#/$defs/HardwareKnobDrag"}, {"$ref": "#/$defs/HardwareKnobScroll"}, {"$ref": "#/$defs/HardwareTapeScroll"}, {"$ref": "#/$defs/HardwareKnobHold"}, {"$ref": "#/$defs/HardwareKnobPreviewExit"}, {"$ref": "#/$defs/HardwareKnobEndStop"}, {"$ref": "#/$defs/HardwareSlider"}, {"$ref": "#/$defs/HardwareKey"}, {"$ref": "#/$defs/HardwareFocusChanged"}, {"$ref": "#/$defs/HardwareLockedKeyHint"}, {"$ref": "#/$defs/HardwareLaunchDisplay"}]},
     "HardwareFocusExit": {
       "type": "object",
       "required": ["kind", "partId", "direction"],
@@ -286,6 +297,7 @@
         "previewTier": {"$ref": "#/$defs/HardwareTier"},
         "recommendedTier": {"$ref": "#/$defs/HardwareTier", "description": "Where the star stands on the knob's scale."},
         "fallbackTier": {"$ref": "#/$defs/HardwareTier", "description": "Published resting detent when there is no current or recommended tier."},
+        "knobFace": {"$ref": "#/$defs/HardwareKnobFace", "description": "The face the knob should take: button while a 3D view that can be launched is shown. Omitted means knob. A shell that cannot launch keeps the knob."},
         "sliderPosition": {"type": "integer", "minimum": 0, "maximum": 2, "description": "Zero-based range detent: today, seven days, thirty days."},
         "sliderPreview": {"type": "integer", "minimum": 0, "maximum": 3000, "description": "Preview mark along the lever, in thousandths of one detent width from the start of the track. Omitted at Now."},
         "a11ySummary": {"type": "string"},

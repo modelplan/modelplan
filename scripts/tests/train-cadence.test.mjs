@@ -394,9 +394,10 @@ test("#4149: the sweep releases only a still queued first-attempt headless owner
   const active = run(A, "in_progress");
   const job = { id: 91, name: "train-native-headless / native-headless (macos-latest)", run_id: active.id,
     run_attempt: 1, head_sha: A, labels: ["self-hosted", "modelplan-mac-nongui"], status: "queued" };
-  const shared = { ...job, id: 92, name: "hosted-mac-checks-v2", labels: ["macos-15"], runner_name: "GitHub Actions 1" };
+  const shared = { ...job, id: 92, name: "hosted-mac-cockpit", labels: ["macos-15"], runner_name: "GitHub Actions 1" };
   const finished = [
     { ...shared, status: "completed", conclusion: "success" },
+    { ...shared, id: 98, name: "hosted-mac-dock", status: "completed", conclusion: "success" },
     { ...shared, id: 95, name: "hosted-mac-evidence-v3", status: "completed", conclusion: "success" },
     { ...shared, id: 96, name: "train-native / native-hosted-gui (macos-15)", status: "completed", conclusion: "success" },
     { ...shared, id: 93, name: "fallback", status: "completed", conclusion: "skipped" },
@@ -422,7 +423,7 @@ test("#4149: the sweep releases only a still queued first-attempt headless owner
   assert.deepEqual(await sweep(30, {}, { extra: instead({ status: "in_progress", conclusion: null, started_at: new Date(now - 30 * 60_000).toISOString() }) }), []);
   assert.deepEqual(await sweep(11, {}, { extra: instead({ status: "queued", conclusion: null }) }), []);
   assert.deepEqual(await sweep(11, {}, { extra: instead({ conclusion: "failure", steps: [{ name: "Tests", conclusion: "failure" }] }) }), []);
-  for (const name of [shared.name, "hosted-mac-evidence-v3", "train-native / native-hosted-gui (macos-15)"]) {
+  for (const name of [shared.name, "hosted-mac-dock", "hosted-mac-evidence-v3", "train-native / native-hosted-gui (macos-15)"]) {
     assert.deepEqual(await sweep(11, {}, { extra: finished.filter((j) => j.name !== name) }), [], name + " is not listed yet");
     assert.deepEqual(await sweep(11, {}, { extra: finished.map((j) => j.name === name ? { ...j, conclusion: "skipped" } : j) }), [], name + " was skipped");
   }
@@ -572,10 +573,10 @@ function starts({ event_name = "workflow_run", schedule, workflow_run = mergeEve
   return expression(workflow("train-cadence.yml").jobs.dispatch.if, { github, vars });
 }
 
-test("#2804: a ci run of a push to main, the three-hour schedule and a manual start run the one job", () => {
+test("#2955: a ci run of a push to main, the hourly schedule and a manual start run the one job", () => {
   const { on, jobs, permissions, concurrency } = workflow("train-cadence.yml");
   assert.deepEqual(Object.keys(on), ["schedule", "workflow_run", "workflow_dispatch"]);
-  assert.deepEqual(on.schedule, [{ cron: "17 */3 * * *" }]);
+  assert.deepEqual(on.schedule, [{ cron: "17 * * * *" }]);
   assert.deepEqual(on.workflow_run, { workflows: ["ci"], types: ["completed"], branches: ["main"] });
   assert.equal(workflow("ci.yml").name, "ci");
   assert.deepEqual(Object.keys(jobs), ["dispatch"]);
@@ -588,7 +589,8 @@ test("#2804: a ci run of a push to main, the three-hour schedule and a manual st
   assert.equal(starts(), true);
   // #3336: the push run repeats no job of the merge group, so it ends as skipped.
   assert.equal(starts({ workflow_run: mergeEvent({ conclusion: "skipped" }) }), true);
-  assert.equal(starts({ event_name: "schedule", schedule: "17 */3 * * *" }), true);
+  assert.equal(starts({ event_name: "schedule", schedule: "17 * * * *" }), true);
+  assert.equal(starts({ event_name: "schedule", schedule: "17 */3 * * *" }), false);
   assert.equal(starts({ event_name: "workflow_dispatch" }), true);
 });
 

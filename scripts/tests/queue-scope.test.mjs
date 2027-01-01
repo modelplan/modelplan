@@ -388,7 +388,7 @@ const groupRun = (jobs, over = {}) => ({ id: 1, workflow_id: 1, path: CI, name: 
   conclusion: jobs.every((j) => ["success", "skipped"].includes(j.conclusion)) ? "success" : "failure", head_sha: G, run_attempt: 1, check_suite_id: 9,
   head_repository: { full_name: REPO }, head_branch: `gh-readonly-queue/main/pr-7-${QUEUE_BASE}`, created_at: new Date(T0 - 120000).toISOString(), updated_at: new Date(T0).toISOString(), jobs, ...over });
 const scopeOf = (on, { train = true } = {}) => ({ ...Object.fromEntries(DECISIONS.map((key) => [key, String([...linuxRuns, ...on, ...(train ? ["desktop-train"] : [])].includes(key))])),
-  "desktop-hosted": String(on.includes("desktop-gui")), "desktop-headless": String(on.includes("desktop-gui")), "u11-cockpit-rocket_frozen_base": "a".repeat(40) });
+  "desktop-hosted": String(on.includes("desktop-gui")), "desktop-headless": String(on.includes("desktop-gui")) });
 const UNRELATED = scopeOf([]);
 const DESKTOP_CHANGE = scopeOf(["desktop-smoke_mac"]);
 const PRODUCER = scopeOf(["u11-cockpit-visual"]);

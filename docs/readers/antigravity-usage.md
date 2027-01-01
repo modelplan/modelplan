@@ -81,8 +81,15 @@ upstream source or data is vendored.
   two tiered IDs. A `claude-` ID ending in `-medium`, `-high`, `-low`, `-thinking` or `-tiered` counts
   as its base model when the publication or the table names that base and nothing names the exact ID.
   `gemini-4-helium` counts as `gemini-helium` unless the publication names it; suffixed Helium IDs do
-  not. Unreviewed text, paths and the word `unknown` fall back to a known numeric ID's
-  name or `Antigravity`. Cached labels undergo the same allow-list validation on read.
+  not. Six logged IDs count as a Gemini base unless the publication names them (ccusage `32166bac`,
+  `parser/model/estimate.rs`): `gemini-4-hydrogen-r` and `gemini-flash-worker-agy` as
+  `gemini-4-hydrogen`; `gemini-4-neon-c`, `gemini-neon`, `gemini-pro-orchestrator-neon` and
+  `model_placeholder_m533` (enum 1533) as `gemini-4-neon`. ccusage marks the price of these as an
+  estimate; this reader prices nothing (its rows are token counts), so no figure here carries that
+  mark. As upstream, `model_placeholder_m533` ranks as a placeholder: a name on another record of the
+  same call wins over it. The `gemini-3.5-flash` effort labels, "Extra Low" included, follow ccusage
+  `85c78b89`: "Low" is the medium effort, like the logged `gemini-3.5-flash-low`. Unreviewed text,
+  paths and the word `unknown` fall back to a known numeric ID's name or `Antigravity`. Cached labels undergo the same allow-list validation on read.
 
 ## Privacy
 

@@ -3,14 +3,10 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { basename } from "node:path";
+import { controllers } from "../controller-size.mjs";
 
 const root = new URL("../..", import.meta.url);
-const directory = "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration";
-
-const controllers = [
-  "StaticDockPreviewHost.swift",
-  "EngineDockMenuApplication.swift",
-];
 
 function git(...args) {
   return execFileSync("git", args, { cwd: root, encoding: "utf8" });
@@ -23,9 +19,9 @@ function lineCount(text) {
   return text.split("\n").length - Number(text.endsWith("\n"));
 }
 
-for (const file of controllers) {
+for (const path of controllers) {
+  const file = basename(path);
   test(`${file} does not grow against the base`, () => {
-    const path = `${directory}/${file}`;
     const previous = lineCount(git("show", `${base}:${path}`));
     const actual = lineCount(readFileSync(new URL(path, root), "utf8"));
     assert.ok(actual <= previous,

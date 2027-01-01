@@ -28,7 +28,7 @@ import { client } from "../merge-gates/github.mjs";
 import { NONGUI_NOTICE } from "../ci-pool/select.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, onHostedMac, unassignedGroup } from "../merge-gates/hosted.mjs";
 import { FALLBACK_LEGS, fallbackName, hostedMatch, isCapacityMiss, readCapacity, stem } from "./fallback.mjs";
-import { SHARED_MAC_LEGS, SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE, sharedMacMembers, sharedMacJobs } from "./shared-mac.mjs";
+import { SHARED_MAC_LEGS, SHARED_MAC_CHECKS, SHARED_MAC_DOCK, SHARED_MAC_EVIDENCE, sharedMacMembers, sharedMacJobs } from "./shared-mac.mjs";
 import { admissionRefused, onlyPublisherJobFailed, PUBLISHER_JOB, retryJobs, trainUnstarted, withoutPublisherJob } from "../merge-gates/hosted-retry.mjs";
 export { stem };
 export const DEFERRED_CONTEXT = "train-deferred";
@@ -121,17 +121,18 @@ export async function interruptedHeadless(gh, run, jobs) {
   return notes.some((a) => /runner.*(?:lost communication|lost contact|shut(?:ting)? down|shutdown)/i.test(a.message)) ? job : null;
 }
 
-// What the owner Mac said about a leg in this run: whether it passed it, and a failure that no later owner pass cleared. A
-// job whose runner disappeared records no failed step, and a refusal at admission is no result.
-export function ownerRecord(leg, { jobs, sha, runAttempt, refused = () => false }) {
+// What the Mac that a leg needs said about it in this run: whether it passed there, and a failure that no later such pass
+// cleared. For a test leg that is the owner Mac; a report leg counts the same on either pool, each under its own job name.
+// A job whose runner disappeared records no failed step, and a refusal at admission is no result.
+export function legRecord(leg, { jobs, sha, runAttempt, refused = () => false }) {
   const at = (x) => x.run_attempt ?? runAttempt;
-  const results = (jobs ?? []).filter((x) => x.name === leg.job && x.head_sha === sha && x.runner_name).sort((a, b) => at(b) - at(a));
+  const results = (jobs ?? []).filter((x) => (x.name === leg.job || (leg.report && isHostedFallback(leg, x))) && x.head_sha === sha && x.runner_name).sort((a, b) => at(b) - at(a));
   const newest = results.find((x) => {
     if (!["failure", "timed_out", "cancelled"].includes(x.conclusion) || refused(x)) return false;
     if (!Array.isArray(x.steps)) return x.conclusion === "failure";
     return x.steps.some((s) => s.conclusion === "failure");
   });
-  const passes = results.filter((x) => x.conclusion === "success" && runnerOk(x, leg.runner));
+  const passes = results.filter((x) => x.conclusion === "success" && runnerOk(x, legRunner(leg, x)));
   const cleared = !!newest && passes.some((x) => at(x) > at(newest));
   return { passed: passes.length > 0, failure: cleared ? null : newest ?? null };
 }
@@ -192,10 +193,18 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
   let legs = allLegs(policy, physicalGroups.size > 0);
   // The red-train policy follows the shared checks that existed in that train.
   // Full train proof always requires every logical leg, including standalone jobs.
-  if (policy.sharedMain && !policy.hostedMain && physicalGroups.size && !physicalGroups.has(SHARED_MAC_EVIDENCE)) {
-    const evidenceGroup = physicalGroups.has("hosted-mac-evidence-v2") || physicalGroups.has(SHARED_MAC_CHECKS)
+  const split = physicalGroups.has(SHARED_MAC_CHECKS) || physicalGroups.has(SHARED_MAC_DOCK);
+  if (split) {
+    // A standalone job or an older group cannot fill a missing half, even across attempts.
+    legs = legs.map((leg) => {
+      const group = SHARED_MAC_LEGS[leg.key]?.job;
+      if (group !== SHARED_MAC_CHECKS && group !== SHARED_MAC_DOCK) return leg;
+      return { ...leg, job: group + " / " + SHARED_MAC_LEGS[leg.key].step, match: (j) => j.shared === group && leg.match(j) };
+    });
+  } else if (policy.sharedMain && !policy.hostedMain && physicalGroups.size && !physicalGroups.has(SHARED_MAC_EVIDENCE)) {
+    const evidenceGroup = physicalGroups.has("hosted-mac-evidence-v2") || physicalGroups.has("hosted-mac-checks-v2")
       ? "hosted-mac-evidence-v2" : "hosted-mac-evidence";
-    const checksGroup = evidenceGroup === "hosted-mac-evidence-v2" ? SHARED_MAC_CHECKS : "hosted-mac-checks";
+    const checksGroup = evidenceGroup === "hosted-mac-evidence-v2" ? "hosted-mac-checks-v2" : "hosted-mac-checks";
     const legacyKeys = new Set([checksGroup, evidenceGroup].flatMap((group) => sharedMacMembers(group).map(([key]) => key)));
     legs = legs.filter((leg) => !SHARED_MAC_LEGS[leg.key] || legacyKeys.has(leg.key) || policy.legs.some((owner) => owner.key === leg.key));
   }
@@ -283,23 +292,22 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
     let j = mine[0];
     let runner = row.hostedMiss ? "owner-nongui" : legRunner(leg, j);
     // #3250: the result of a report leg is judged the same on every pool: it neither passes nor fails a train. Only a passing
-    // owner measurement at this commit pays what its entry lists, and a failed one is told (reports).
+    // measurement at this commit pays what its entry lists, and a failed one is told (reports).
     const report = () => {
-      const owner = ownerRecord(leg, owned);
+      const record = legRecord(leg, owned);
       Object.assign(row, { report: true, runner: where(j), conclusion: j.conclusion, id: j.id, url: j.html_url ?? null });
-      if (!owner.passed || owner.failure) { row.deferred = true; v.deferred.push(leg.key); }
-      if (owner.failure) row.ownerFailed = owner.failure.run_attempt ?? run.run_attempt;
-      const bad = owner.failure ?? (["failure", "timed_out"].includes(j.conclusion) && !refused(j) ? j : null);
+      if (!record.passed || record.failure) { row.deferred = true; v.deferred.push(leg.key); }
+      if (record.failure) row.failedAttempt = record.failure.run_attempt ?? run.run_attempt;
+      const bad = record.failure ?? (["failure", "timed_out"].includes(j.conclusion) && !refused(j) ? j : null);
       if (bad) v.reports.push({ key: leg.key, attempt: bad.run_attempt ?? run.run_attempt, runner: where(bad), conclusion: bad.conclusion, url: bad.html_url ?? null });
     };
-    if (isHostedFallback(leg, j)) {
-      if (leg.report) { report(); continue; }
+    if (isHostedFallback(leg, j) && !leg.report) {
       row.deferred = true;
       v.deferred.push(leg.key);
       // A test that failed on owner hardware stays failed: a hosted rerun does not run every check that leg ran. A job
       // whose runner disappeared records no failed step, so it can be replaced. Only the newest owner result counts: a
       // pass on owner hardware in a later attempt clears an earlier failure (#2732). A refusal at admission is no result.
-      const real = ownerRecord(leg, owned).failure;
+      const real = legRecord(leg, owned).failure;
       if (real && j.conclusion === "success") {
         Object.assign(row, { job: real.name, runner: where(real), conclusion: real.conclusion, id: real.id, url: real.html_url ?? null, attempt: real.run_attempt });
         v.failed.push({ key: leg.key, cls: "product", why: "failed on owner hardware in attempt " + real.run_attempt + "; a hosted pass does not replace it" });
@@ -308,7 +316,7 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
       if (!hostedProven(leg, j)) v.unproven.push(leg.key);
     }
     if (j.shared) row.job = j.shared + " / " + SHARED_MAC_LEGS[leg.key].step;
-    if (j.head_sha === sha && isCapacityMiss(j, capacity.notes)) {
+    if (!leg.report && j.head_sha === sha && isCapacityMiss(j, capacity.notes)) {
       const substitutes = leg.fallback && capacity.tasks.has(leg.fallback)
         ? current.filter((job) => job.run_attempt === run.run_attempt && job.name === fallbackName(leg.fallback) && job.conclusion !== "skipped")
         : [];
@@ -423,16 +431,29 @@ export function gitTools(cwd = process.cwd()) {
         return names.length ? [...new Set(names)].sort() : null;
       } catch { return null; }
     },
+    // The GUI classes that the hosted leg at sha left to the owner's Mac, each with its reason, or null when unreadable (#4336).
+    ownerGui: (sha) => {
+      try {
+        const manifest = JSON.parse(g("show", sha + ":desktop/native/tools/ci/native-test-partition.json").stdout);
+        const { ownerGui, ownerGuiReasons = {} } = manifest.packages["app-integration"];
+        if (manifest.hostedGuiLeg === "disabled" || !Array.isArray(ownerGui)) return null;
+        return ownerGui.map((name) => name + " (" + (ownerGuiReasons[name] ?? "no reason recorded") + ")");
+      } catch { return null; }
+    },
     firstParent: (ref, n) => g("rev-list", "--first-parent", "-n", String(n), ref).stdout.split("\n").filter(Boolean),
   };
 }
 
 // --- evaluation against GitHub -----------------------------------------------------------------------------------------
-// Every verdict (publisher, red path, reservation) comes through here. INVENTORY_SWITCH: vars.MAC_POOL_INVENTORY; a caller
+// Every verdict (publisher, red path, reservation) comes through here. git reads the judged commit's own partition; a caller
+// without it cannot tell what the hosted GUI leg left out, so that leg stays owed. INVENTORY_SWITCH: vars.MAC_POOL_INVENTORY; a caller
 // without it judges as with the switch off, which only ever accepts less.
-export async function judgeTrain(gh, { run, jobs, sha, policy, carried = [], switchOn = process.env.INVENTORY_SWITCH?.toLowerCase() === "on" }) {
+export async function judgeTrain(gh, { run, jobs, sha, policy, carried = [], git, switchOn = process.env.INVENTORY_SWITCH?.toLowerCase() === "on" }) {
   const capacity = run?.status === "completed" && run.head_sha === sha ? await readCapacity(gh, run, jobs, { twoMisses: !switchOn }) : undefined;
-  return trainVerdict({ run, jobs, sha, policy, capacity, carried, switchOn });
+  const train = trainVerdict({ run, jobs, sha, policy, capacity, carried, switchOn });
+  // #4336: main's policy says what is owed today; this commit's hosted leg left out what its own partition named.
+  if (train.deferred.includes("native")) train.ownerGui = git?.ownerGui?.(sha) ?? null;
+  return train;
 }
 
 // The jobs of the attempts before the one judged (empty for attempt 1 and for a run that is not completed).
@@ -456,7 +477,7 @@ export async function evaluateSha({ gh, git, sha, run, policy = POLICY, cache = 
       : await gh.all("/actions/runs/" + run.id + "/jobs?filter=latest", "jobs", 1000));
     jobs = cache.get(key);
   }
-  const train = await judgeTrain(gh, { run, jobs, sha, policy, carried: await earlierAttemptJobs(gh, run, cache) });
+  const train = await judgeTrain(gh, { run, jobs, sha, policy, git, carried: await earlierAttemptJobs(gh, run, cache) });
   return { sha, tree: git.tree(sha), policy: POLICY_HASH, state: train.state, train, hosted: [] };
 }
 
@@ -483,28 +504,39 @@ export async function confirmNewest(gh, e, policy = POLICY) {
 export function describe(e) {
   const reports = e.train.reports?.length ? "; " + e.train.reports.map((r) => r.key).join(", ") + " failed (report)" : "";
   if (e.state === "deferred") return "hosted GUI fallback passed; owner evidence deferred: " + e.train.deferred.join(", ") + "; green unchanged" + reports;
-  if (e.state === "pass") return "train run " + e.train.run + " attempt " + e.train.attempt + ": every required Mac leg green" + reports + (e.train.deferred?.length ? "; owed before a public release: " + e.train.deferred.join(", ") : "");
+  if (e.state === "pass") return "train run " + e.train.run + " attempt " + e.train.attempt + ": every required Mac leg green" + reports + (owedKeys(e.train).length ? "; owed before a public release: " + owedKeys(e.train).join(", ") : "");
   const bad = [...e.train.failed, ...e.train.reasons.map((why) => ({ key: "train", cls: "missing", why }))];
   return e.state + ": " + bad.slice(0, 3).map((f) => f.key + " " + f.cls).join(", ") + (bad.length > 3 ? " +" + (bad.length - 3) : "") + reports;
 }
 
-// What the hosted fallbacks of this train did not run, one line per item: the owner evidence a public release still needs.
-export const OWNER_FAILED = "FAILED on owner hardware";
+// What this train did not prove, one line per item: the evidence a public release still needs.
+export const MEASUREMENT_FAILED = "measurement FAILED";
+const UNREADABLE_PARTITION = "the GUI classes that this commit's hosted leg left out: its partition cannot be read";
+const owedItems = (train, key, policy) => {
+  const { deferred, unproven } = policy.legs.find((l) => l.key === key).hostedFallback;
+  // ownerGui is set by judgeTrain. Without it the commit's partition was not read, which owes evidence too.
+  const own = key === "native" ? train.ownerGui ?? [UNREADABLE_PARTITION] : [];
+  return [...new Set([...deferred, ...own, ...(unproven && train.unproven?.includes(key) ? [unproven] : [])])];
+};
+// The legs that still owe evidence. A hosted leg that proved its whole share and left nothing out owes none (#4336).
+export const owedKeys = (train, policy = POLICY) => (train?.deferred ?? []).filter((key) => owedItems(train, key, policy).length);
 export function owedEvidence(train, policy = POLICY) {
   return (train?.deferred ?? []).flatMap((key) => {
-    const { deferred, unproven } = policy.legs.find((l) => l.key === key).hostedFallback;
-    const failed = train.legs?.find((l) => l.key === key)?.ownerFailed;
-    return [...deferred, ...(unproven && train.unproven?.includes(key) ? [unproven] : [])]
-      .map((item) => key + ": " + item + (failed ? " (" + OWNER_FAILED + " in attempt " + failed + ")" : ""));
+    const failed = train.legs?.find((l) => l.key === key)?.failedAttempt;
+    return owedItems(train, key, policy)
+      .map((item) => key + ": " + item + (failed ? " (" + MEASUREMENT_FAILED + " in attempt " + failed + ")" : ""));
   });
 }
+// Full proof of a commit, for a public release and for its reservation: a passing train that owes no evidence.
+// `deferred` alone does not say it: it names every leg that ran hosted, also one that owes nothing.
+export const fullProof = (train, policy = POLICY) => train?.state === "pass" && !owedKeys(train, policy).length;
 // #3250: how a refused public release gets the evidence.
-export const ownerGuiHint = (sha) => "Owner hardware evidence comes from a main train with the input owner_gui. While " + sha
+export const ownerGuiHint = (sha) => "The release evidence comes from a main train with the input owner_gui. While " + sha
   + " is the head of main, run: gh workflow run train.yml --ref main -f owner_gui=true -f expected_sha=" + sha;
-// What `verify` prints and adds to the job summary when owner evidence is owed.
+// What `verify` prints and adds to the job summary when evidence is owed.
 export function owedText({ ok, owed }, { allowOwed = false, sha }) {
-  const head = ok ? "Owner hardware evidence owed, not passed for this private owner build or CLI release:" : allowOwed ? "Owner hardware evidence owed:" : "A public release needs this owner hardware evidence, which no owner run has passed:";
-  return head + "\n" + owed.map((item) => "- " + (item.includes(OWNER_FAILED) ? "" : "NOT RUN ") + item).join("\n") + (allowOwed ? "" : "\n" + ownerGuiHint(sha));
+  const head = ok ? "Release evidence owed, not passed for this private owner build or CLI release:" : allowOwed ? "Release evidence owed:" : "A public release needs this evidence, which the train at this commit has not passed:";
+  return head + "\n" + owed.map((item) => "- " + (item.includes(MEASUREMENT_FAILED) ? "" : "NOT RUN ") + item).join("\n") + (allowOwed ? "" : "\n" + ownerGuiHint(sha));
 }
 // What the check run adds to the verdict: failed report measurements.
 export function trainNotes(train) {
@@ -517,10 +549,7 @@ export function deferredEvidence(e, git, policy = POLICY) {
   if (!lines.length) return "";
   const classes = e.train.unproven?.includes("native") ? git.guiClasses?.(e.sha) : null;
   if (classes) lines.push("- native, GUI classes not run at this commit (" + classes.length + "): " + classes.join(", "));
-  const head = e.train.legs?.some((l) => l.ownerFailed)
-    ? "Not passed on owner hardware (NOT RUN, or FAILED there; owed before a public release of this commit):"
-    : "Not measured on owner hardware (these legs ran on GitHub-hosted Macs; NOT RUN, and owed before a public release of this commit):";
-  return "\n\n" + head + "\n" + lines.join("\n");
+  return "\n\nNot passed in this train (NOT RUN, or FAILED where it says so; owed before a public release of this commit):\n" + lines.join("\n");
 }
 
 export async function readGreen(gh, policy = POLICY) {
@@ -673,7 +702,7 @@ export async function verify({ gh, git, sha, allowOwed = false }) {
   const e = await evaluateSha({ gh, git, sha, run: latestPerSha(await runsAt(gh, sha)).get(sha) ?? null });
   const green = await readGreen(gh);
   const owed = owedEvidence(e.train);
-  const ok = e.state === "pass" && (allowOwed || !owed.length) && !!green && (green === sha || git.isAncestor(sha, green)) && await confirmNewest(gh, e);
+  const ok = (allowOwed ? e.state === "pass" : fullProof(e.train)) && !!green && (green === sha || git.isAncestor(sha, green)) && await confirmNewest(gh, e);
   return { ok, owed, train: e, green };
 }
 
