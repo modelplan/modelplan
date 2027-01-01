@@ -29,8 +29,12 @@ type PaceDay struct {
 	Drop            bool      `json:"drop,omitempty"`
 	Reset           bool      `json:"reset,omitempty"`
 	LongGap         bool      `json:"longGap,omitempty"`
-	Feeds           []string  `json:"feeds"`
-	LastFeed        string    `json:"lastFeed"`
+	// Broken: a drop, a reset or a long gap fell between two readings of this day itself, so the first and last
+	// cannot be subtracted. The three marks above are also set for what happened since the day before. Nil in a day
+	// written before this was kept: any mark then counts.
+	Broken   *bool    `json:"broken,omitempty"`
+	Feeds    []string `json:"feeds"`
+	LastFeed string   `json:"lastFeed"`
 }
 
 func (l *PaceLedger) addDay(a *quota.Account, w quota.Window, ref string) {
@@ -56,11 +60,13 @@ func (l *PaceLedger) addDay(a *quota.Account, w quota.Window, ref string) {
 	if previous != nil && !at.After(previous.LastObservedAt) {
 		return
 	}
+	// A date seen again after a later one: the clock's zone moved back, and the date no longer holds one day.
+	revisited := current != nil && current != previous
 	if current == nil {
 		l.Days = append(l.Days, PaceDay{
 			Day: day, Source: a.Source, SubscriptionRef: ref, Plan: a.Plan,
 			Limit: w.Limit, Kind: w.Kind, WindowMinutes: w.WindowMinutes,
-			FirstObservedAt: at, FirstUsed: used, Feeds: []string{w.Provenance()},
+			FirstObservedAt: at, FirstUsed: used, Broken: new(bool), Feeds: []string{w.Provenance()},
 		})
 		current = &l.Days[len(l.Days)-1]
 	}
@@ -71,6 +77,13 @@ func (l *PaceLedger) addDay(a *quota.Account, w quota.Window, ref string) {
 		current.Drop = current.Drop || drop
 		current.Reset = current.Reset || reset
 		current.LongGap = current.LongGap || gap
+		// A boundary that moved after use ends what can be subtracted, also when no percentage fell. One nobody has
+		// used moves with every reading.
+		moved := previous.LastUsed > 0 && !sameBoundary(previous.ResetsAt, *w.ResetsAt)
+		if revisited || current == previous && (drop || reset || gap || moved) {
+			broken := true
+			current.Broken = &broken
+		}
 		if current != previous && (drop || reset || gap) {
 			// A mark across midnight also depends on the previous reading,
 			// but not on the full history of feeds behind earlier marks.
@@ -114,4 +127,10 @@ func (l PaceLedger) marshal() ([]byte, error) {
 		return nil, errors.New("pace cycles exceed file limit")
 	}
 	return data, err
+}
+
+// sameBoundary is one cycle's reset, within the jitter the ledger's cycles allow (PaceLedger.find).
+func sameBoundary(a, b time.Time) bool {
+	d := a.Sub(b)
+	return d < 2*time.Minute && d > -2*time.Minute
 }

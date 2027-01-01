@@ -13,6 +13,9 @@ const patterns = {
     "glance.extraReset": [
       " extra reset "
     ],
+    "rows.accountQuotaConclusionPreview": [
+      "account quota conclusion preview"
+    ],
     "summary.readersOff": [
       "Reading is off"
     ]
@@ -26,6 +29,9 @@ const patterns = {
     ],
     "glance.extraReset": [
       " 额外重置"
+    ],
+    "rows.accountQuotaConclusionPreview": [
+      "账户额度结论预览"
     ],
     "summary.readersOff": [
       "读取已关闭"
@@ -49,6 +55,10 @@ export function glanceConditionalResetSeparator(locale: string): string {
 
 export function glanceExtraReset(locale: string): string {
   return format(patterns, locale, "glance.extraReset", {});
+}
+
+export function rowsAccountQuotaConclusionPreview(locale: string): string {
+  return format(patterns, locale, "rows.accountQuotaConclusionPreview", {});
 }
 
 export function summaryReadersOff(locale: string): string {

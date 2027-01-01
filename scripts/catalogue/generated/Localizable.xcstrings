@@ -52,6 +52,23 @@
         }
       }
     },
+    "rows.accountQuotaConclusionPreview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "account quota conclusion preview"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "账户额度结论预览"
+          }
+        }
+      }
+    },
     "summary.readersOff": {
       "extractionState": "manual",
       "localizations": {

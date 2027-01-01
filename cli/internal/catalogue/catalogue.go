@@ -22,12 +22,14 @@ var patterns = []struct {
 		"glance.announcedReset": {" announced reset "},
 		"glance.conditionalResetSeparator": {", announced reset by "},
 		"glance.extraReset": {" extra reset "},
+		"rows.accountQuotaConclusionPreview": {"account quota conclusion preview"},
 		"summary.readersOff": {"Reading is off"},
 	}},
 	{"zh-CN", map[string][]string{
 		"glance.announcedReset": {" 官方公告 "},
 		"glance.conditionalResetSeparator": {"，官方预告 "},
 		"glance.extraReset": {" 额外重置"},
+		"rows.accountQuotaConclusionPreview": {"账户额度结论预览"},
 		"summary.readersOff": {"读取已关闭"},
 	}},
 }
@@ -71,6 +73,11 @@ func GlanceConditionalResetSeparator() Message {
 // GlanceExtraReset is the message "glance.extraReset".
 func GlanceExtraReset() Message {
 	return Message{Key: "glance.extraReset", Params: map[string]any{}}
+}
+
+// RowsAccountQuotaConclusionPreview is the message "rows.accountQuotaConclusionPreview".
+func RowsAccountQuotaConclusionPreview() Message {
+	return Message{Key: "rows.accountQuotaConclusionPreview", Params: map[string]any{}}
 }
 
 // SummaryReadersOff is the message "summary.readersOff".

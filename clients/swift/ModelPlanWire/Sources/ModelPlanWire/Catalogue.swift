@@ -10,12 +10,14 @@ public enum WireCatalogue {
             "glance.announcedReset": [" announced reset "],
             "glance.conditionalResetSeparator": [", announced reset by "],
             "glance.extraReset": [" extra reset "],
+            "rows.accountQuotaConclusionPreview": ["account quota conclusion preview"],
             "summary.readersOff": ["Reading is off"],
         ],
         "zh-cn": [
             "glance.announcedReset": [" 官方公告 "],
             "glance.conditionalResetSeparator": ["，官方预告 "],
             "glance.extraReset": [" 额外重置"],
+            "rows.accountQuotaConclusionPreview": ["账户额度结论预览"],
             "summary.readersOff": ["读取已关闭"],
         ],
     ]
@@ -45,6 +47,10 @@ public enum WireCatalogue {
 
     public static func glanceExtraReset(locale: String) -> String {
         sentence("glance.extraReset", locale: locale)!
+    }
+
+    public static func rowsAccountQuotaConclusionPreview(locale: String) -> String {
+        sentence("rows.accountQuotaConclusionPreview", locale: locale)!
     }
 
     public static func summaryReadersOff(locale: String) -> String {
