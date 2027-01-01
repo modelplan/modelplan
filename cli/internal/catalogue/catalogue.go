@@ -20,6 +20,7 @@ var patterns = []struct {
 }{
 	{"en", map[string][]string{
 		"reading.cantRead": {"can't read"},
+		"rows.accountQuotaConclusionPreview": {"account quota conclusion preview"},
 		"summary.readersOff": {"Reading is off"},
 		"widget.spokenFailure": {", ", "{state}", ". ", "{step}", ". ", "{cause}"},
 		"widget.spokenForecast": {", ", "{timing}"},
@@ -27,6 +28,7 @@ var patterns = []struct {
 	}},
 	{"zh-CN", map[string][]string{
 		"reading.cantRead": {"读不到"},
+		"rows.accountQuotaConclusionPreview": {"账户额度结论预览"},
 		"summary.readersOff": {"读取已关闭"},
 		"widget.spokenFailure": {"，", "{state}", "。", "{step}", "。", "{cause}"},
 		"widget.spokenForecast": {"，", "{timing}"},
@@ -63,6 +65,11 @@ func (m Message) Text(locale string) (string, bool) {
 // ReadingCantRead is the message "reading.cantRead".
 func ReadingCantRead() Message {
 	return Message{Key: "reading.cantRead", Params: map[string]any{}}
+}
+
+// RowsAccountQuotaConclusionPreview is the message "rows.accountQuotaConclusionPreview".
+func RowsAccountQuotaConclusionPreview() Message {
+	return Message{Key: "rows.accountQuotaConclusionPreview", Params: map[string]any{}}
 }
 
 // SummaryReadersOff is the message "summary.readersOff".

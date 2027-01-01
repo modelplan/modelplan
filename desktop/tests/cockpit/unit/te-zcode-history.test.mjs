@@ -5,7 +5,7 @@ import { modelKeys } from '../../../cockpit/.tmp/compiled/src/skins/te/quota.js'
 import { modelMap } from '../../../cockpit/.tmp/compiled/src/skins/te/models.js';
 import { usageHTML } from '../../../cockpit/.tmp/compiled/src/skins/te/usage.js';
 import { whereHTML } from '../../../cockpit/.tmp/compiled/src/skins/te/where.js';
-import { renderHomeUsage } from '../../../cockpit/.tmp/compiled/src/skins/te/quota-home-usage.js';
+import { renderHomeUsage } from '../quota-page-fixture.mjs';
 
 globalThis.document ??= { createElement: () => ({ getContext: () => null }) };
 const now = new Date(2026, 11, 17, 12).getTime();

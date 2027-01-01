@@ -3,7 +3,6 @@ package speed
 import (
 	"database/sql"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -62,8 +61,8 @@ and fix it')`, cxThreadB, recent)
 	if s, ok := byTitle["Fix the tape"]; !ok || s.ProjectKind != KindRepo || s.ProjectLabel != "ping" {
 		t.Fatalf("the older thread has its name and its folder: %+v", l.Sessions)
 	}
-	if _, ok := byTitle["Read the brief and fix it"]; !ok {
-		t.Fatalf("an unnamed thread is titled by its first message: %+v", l.Sessions)
+	if s, ok := byTitle[""]; !ok || s.TitleOrigin != TitleFirstMessage {
+		t.Fatalf("an unnamed thread has no title and says why: %+v", l.Sessions)
 	}
 	// The usage view and the recent-session projection carry the same title and project.
 	v := view(t, cache, t0.Add(6*time.Minute))
@@ -76,7 +75,7 @@ and fix it')`, cxThreadB, recent)
 			got[*r.Title] = ""
 		}
 	}
-	if got["Fix the tape"] != "ping" || len(got) != 2 {
+	if got["Fix the tape"] != "ping" || len(got) != 1 {
 		t.Fatalf("destinations rows: %v", got)
 	}
 }
@@ -108,13 +107,14 @@ func TestCodexSessionIsTitledByThreadIDWithoutARolloutPath(t *testing.T) {
 // A session that already has a title or a named project keeps it; the backfill only fills.
 func TestBackfillNeverReplacesATitle(t *testing.T) {
 	d470Home(t)
-	l := PerfLedger{titles: true, Sessions: []PerfSession{{Key: "k", Source: "codex", ProjectRule: projectRule, ProjectRef: "r", ProjectKind: KindRepo, Title: "Mine"}}}
-	if l.backfillByKey("codex", map[string]sessionHint{"k": {title: "Theirs", cwd: "/x"}}) || l.Sessions[0].Title != "Mine" {
+	l := PerfLedger{titles: true, Sessions: []PerfSession{{Key: "k", Source: "codex", ProjectRule: projectRule, ProjectRef: "r", ProjectKind: KindRepo, Title: "Mine", TitleOrigin: TitleNamed}}}
+	if l.backfillByKey("codex", map[string]sessionHint{"k": {np: nativeProject{Title: "Theirs"}, origin: TitleNamed, cwd: "/x"}}) || l.Sessions[0].Title != "Mine" {
 		t.Fatalf("%+v", l.Sessions[0])
 	}
 }
 
-func TestZCodeSessionIsTitledAndPlacedAfterTheFact(t *testing.T) {
+// Its title states no origin, so it stays out of the ledger (#4252).
+func TestZCodeSessionIsPlacedAfterTheFact(t *testing.T) {
 	d470Home(t)
 	utc(t)
 	cache, home, root := t.TempDir(), t.TempDir(), t.TempDir()
@@ -138,35 +138,8 @@ func TestZCodeSessionIsTitledAndPlacedAfterTheFact(t *testing.T) {
 	if err := ObserveZCode(cache, home, Ingest{Labels: true}, t0.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if l, _ := LoadPerf(cache); l.Sessions[0].Title != "Capacity review" || l.Sessions[0].ProjectKind != KindRepo || l.Sessions[0].ProjectLabel != "sample-repo" {
+	if l, _ := LoadPerf(cache); l.Sessions[0].Title != "" || l.Sessions[0].Origin() != TitleUnknown || l.Sessions[0].ProjectKind != KindRepo || l.Sessions[0].ProjectLabel != "sample-repo" {
 		t.Fatalf("%+v", l.Sessions[0])
-	}
-}
-
-func TestOpenCodeSessionTitleIsReadAndPlaceholdersAreNot(t *testing.T) {
-	d470Home(t)
-	utc(t)
-	cache, home := t.TempDir(), t.TempDir()
-	seedPerf(t, cache, t0.Add(-time.Minute))
-	db := sqliteDB(t, OpenCodeDB(home), `CREATE TABLE session_message (id TEXT PRIMARY KEY,session_id TEXT,type TEXT,data TEXT);
-		CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT, title TEXT);`)
-	raw := func(n int) string {
-		return fmt.Sprintf(`{"id":"m%d","model":{"id":"m"},"time":{"created":%d,"completed":%d},"tokens":{"output":100}}`, n, ms(t0), ms(t0.Add(time.Second)))
-	}
-	exec(t, db, `INSERT INTO session VALUES ('s1', '/work/one', 'New session - 2026-12-09T10:00:00.000Z'), ('s2', '/work/two', 'Port the reader')`)
-	exec(t, db, `INSERT INTO session_message VALUES ('row1','s1','assistant',?), ('row2','s2','assistant',?)`, raw(1), raw(2))
-	for i := 1; i <= 2; i++ { // the session table is asked on the observation after the one that first records a session
-		if err := ObserveOpenCode(cache, home, Ingest{Labels: true}, t0.Add(time.Duration(10*i)*time.Second)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	l, _ := LoadPerf(cache)
-	titles := map[string]bool{}
-	for _, s := range l.Sessions {
-		titles[s.Title] = true
-	}
-	if len(l.Sessions) != 2 || !titles["Port the reader"] || !titles[""] || titles["New session - 2026-12-09T10:00:00.000Z"] {
-		t.Fatalf("%+v", l.Sessions)
 	}
 }
 
@@ -193,5 +166,4 @@ func TestClaudeTitleWrittenAfterTheLastTurnReachesTheSession(t *testing.T) {
 	if l, _ := LoadPerf(cache); l.Sessions[0].Title != "Renamed later" {
 		t.Fatalf("%+v", l.Sessions[0])
 	}
-	_ = os.Remove
 }

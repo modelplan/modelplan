@@ -1,6 +1,7 @@
 {
-  "summary.readersOff": "Reading is off",
   "reading.cantRead": "can't read",
+  "rows.accountQuotaConclusionPreview": "account quota conclusion preview",
+  "summary.readersOff": "Reading is off",
   "widget.spokenFailure": ", {state}. {step}. {cause}",
   "widget.spokenForecast": ", {timing}",
   "widget.spokenLastRead": ". {lastRead}"

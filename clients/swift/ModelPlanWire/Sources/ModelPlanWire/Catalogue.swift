@@ -8,6 +8,7 @@ public enum WireCatalogue {
     private static let patterns: [String: [String: [String]]] = [
         "en": [
             "reading.cantRead": ["can't read"],
+            "rows.accountQuotaConclusionPreview": ["account quota conclusion preview"],
             "summary.readersOff": ["Reading is off"],
             "widget.spokenFailure": [", ", "{state}", ". ", "{step}", ". ", "{cause}"],
             "widget.spokenForecast": [", ", "{timing}"],
@@ -15,6 +16,7 @@ public enum WireCatalogue {
         ],
         "zh-cn": [
             "reading.cantRead": ["读不到"],
+            "rows.accountQuotaConclusionPreview": ["账户额度结论预览"],
             "summary.readersOff": ["读取已关闭"],
             "widget.spokenFailure": ["，", "{state}", "。", "{step}", "。", "{cause}"],
             "widget.spokenForecast": ["，", "{timing}"],
@@ -39,6 +41,10 @@ public enum WireCatalogue {
 
     public static func readingCantRead(locale: String) -> String {
         sentence("reading.cantRead", locale: locale)!
+    }
+
+    public static func rowsAccountQuotaConclusionPreview(locale: String) -> String {
+        sentence("rows.accountQuotaConclusionPreview", locale: locale)!
     }
 
     public static func summaryReadersOff(locale: String) -> String {

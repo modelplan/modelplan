@@ -7,6 +7,16 @@
 - Scope: `grok.account_usage.saved_login`. Local history and other access classes do not grant this account route.
 - Status: card/evidence inventory, not a catalogue enablement or owner-shaped acceptance. This docs change enables no source and changes no consent/default.
 
+## Local history
+
+Under `grok.local_history`, [Token Monitor's clientSourceRoots](https://github.com/Javis603/token-monitor/blob/6c2626c1/src/shared/clientSources.js#L345-L351) adds the optional `agent-host/sessions` tree under the same Grok home as legacy `sessions`. The [bundled Tokscale scanner](https://github.com/Javis603/tokscale/blob/6e969ad0/crates/tokscale-core/src/sessions/grok.rs#L1016) reads per-session `usage.json` and uses metadata sidecars for fallback model and time. The [ccusage loader](https://github.com/ryoppippi/ccusage/blob/fa4fdc22/rust/adapters/grok/src/loader.rs#L12) reads legacy updates.
+
+ModelPlan reads one tree per pass. `agent-host/sessions` is read only when the legacy `sessions` tree is absent or holds no session file (`usage.json` or `summary.json`). While legacy holds one, agent-host is not listed and the legacy rules apply unchanged. When a legacy tree appears later, the next pass switches to it. Rows already captured from agent-host stay under the existing replacement rule: a legacy row with the same session, turn and recorded model replaces the captured one. A model used only for display (session, sidecar or `unknown`) is not part of that identity.
+
+Known limit: both trees at once are not covered. A session held only in agent-host is not read while legacy holds session files. A captured row that no legacy row replaces, such as a session rollup beside the same session's legacy turns, stays counted until it leaves the 35-day window, and the history reads partial while such rows remain.
+
+Agent-host snapshots use the existing per-turn accounting, and a session rollup supplies counts only when turns are absent. There is no unified-log reconciliation or inferred session gap. The upstream fixture in `TestGrokAgentHostHistory` covers the snapshot, a changed model sidecar and the switch to legacy.
+
 ## Data
 
 Included creditUsagePercent and explicit current-period bounds/type; legacy monthly USD-cent budget meters stay separate. Supported prepaid balance and on-demand spend/cap remain separate monetary fields. Empty versus absent Cent objects retain the evidenced proto distinction. Shared-pool eligibility does not verify a shared Cursor/Grok seat.

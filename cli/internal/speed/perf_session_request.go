@@ -14,6 +14,7 @@ import (
 type SessionRequest struct {
 	Model  string    `json:"model"`
 	Effort string    `json:"effort,omitempty"`
+	Speed  string    `json:"speed,omitempty"` // the harness's fast mode; "" for the standard one, or in an entry from before it was kept
 	At     time.Time `json:"at"`              // the request's end in UTC
 	Exact  bool      `json:"exact,omitempty"` // distinguishes a new request at :00 from a rounded legacy entry
 }
@@ -31,7 +32,7 @@ func (s *PerfSession) noteRequest(q request) {
 	if q.end.IsZero() {
 		return
 	}
-	next := SessionRequest{Model: q.cfg.model, Effort: q.cfg.effort, At: q.end.UTC(), Exact: true}
+	next := SessionRequest{Model: q.cfg.model, Effort: q.cfg.effort, Speed: q.cfg.speed, At: q.end.UTC(), Exact: true}
 	minute := next.At.Truncate(time.Minute)
 	legacy := slices.IndexFunc(s.LastRequests, func(r SessionRequest) bool {
 		return r.Model == next.Model && r.MinuteOnly()
@@ -57,6 +58,9 @@ func (s *PerfSession) noteRequest(q request) {
 	default:
 		if next.At.Equal(s.LastRequests[i].At) && next.Effort != s.LastRequests[i].Effort {
 			next.Effort = ""
+		}
+		if next.At.Equal(s.LastRequests[i].At) && next.Speed != s.LastRequests[i].Speed {
+			next.Speed = ""
 		}
 		s.LastRequests[i] = next
 	}

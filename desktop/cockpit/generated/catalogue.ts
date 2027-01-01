@@ -7,6 +7,9 @@ const patterns = {
     "reading.cantRead": [
       "can't read"
     ],
+    "rows.accountQuotaConclusionPreview": [
+      "account quota conclusion preview"
+    ],
     "summary.readersOff": [
       "Reading is off"
     ],
@@ -45,6 +48,9 @@ const patterns = {
   "zh-CN": {
     "reading.cantRead": [
       "读不到"
+    ],
+    "rows.accountQuotaConclusionPreview": [
+      "账户额度结论预览"
     ],
     "summary.readersOff": [
       "读取已关闭"
@@ -91,6 +97,10 @@ export function sentence(locale: string, key: string, params: Record<string, str
 
 export function readingCantRead(locale: string): string {
   return format(patterns, locale, "reading.cantRead", {});
+}
+
+export function rowsAccountQuotaConclusionPreview(locale: string): string {
+  return format(patterns, locale, "rows.accountQuotaConclusionPreview", {});
 }
 
 export function summaryReadersOff(locale: string): string {

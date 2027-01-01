@@ -1,6 +1,7 @@
 {
-  "summary.readersOff": "读取已关闭",
   "reading.cantRead": "读不到",
+  "rows.accountQuotaConclusionPreview": "账户额度结论预览",
+  "summary.readersOff": "读取已关闭",
   "widget.spokenFailure": "，{state}。{step}。{cause}",
   "widget.spokenForecast": "，{timing}",
   "widget.spokenLastRead": "。{lastRead}"
