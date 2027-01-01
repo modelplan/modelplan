@@ -232,6 +232,9 @@ jobs:
             .github/workflows/ci.yml .github/workflows/train.yml .github/workflows/train-cadence.yml .github/workflows/train-ok.yml \
             .github/workflows/desktop.yml .github/workflows/macos-release.yml .github/workflows/release.yml .github/workflows/repo-checks.yml \
             .github/workflows/mac-compile-pr.yml .github/workflows/mac-compile-pr-job.yml .github/workflows/mac-compile-pr-withdraw.yml
+      - name: "source-policy: design capture tests"
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        run: node --test scripts/tests/design-captures-*.test.mjs
       - name: "source-policy: once per head and base (#2740)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/repo-checks-reuse.test.mjs

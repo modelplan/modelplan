@@ -201,11 +201,14 @@ compositing, font and Retina judgments still need V1 (#2460).
 Copy a scene to `desktop/native/tools/ci/design-captures.d/<id>.json` and set its matching `id`, harness, flags, build, outputs and verifier.
 List the registered source directories it shows in `surfaces` (or `[]`), reserve `default: true` for the default scene and declare the id in the PR.
 
+A new scene brings its own `scripts/tests/design-captures-<name>.test.mjs` and changes no shared test file.
+The shared `design-captures-plan.test.mjs` checks its own source against the registry and refuses a literal scene name.
+
 Keep capture functions within 250 lines, including nested functions. The registry test checks every pilot
 source and every registered harness file.
 
 A new area adds no branch to `design-capture-pilot/DesignCapture2487.swift`: the registry test
-(`scripts/tests/design-captures-plan.test.mjs`) refuses one. An area takes one of two ways:
+(`scripts/tests/design-captures-harness.test.mjs`) refuses one. An area takes one of two ways:
 
 - **It only names Deck states** that the shared file already draws: set `filter` to
   `G1SettingsJourneys/testHostedDesignCaptureStates`, keep `DesignCapture2487.swift` in `harnessFiles` and list the states
