@@ -297,7 +297,7 @@ jobs:
           rm -rf "${RUNNER_TEMP:?}/design-captures" "$RUNNER_TEMP/design-captures-passed"
           failed=0
           report() {
-            echo "- $id: $1" >> "${GITHUB_STEP_SUMMARY:?}"
+            echo "- $id: $1 ($((SECONDS - started))s, including build)" >> "${GITHUB_STEP_SUMMARY:?}"
             echo "::endgroup::"
           }
           fail() {
@@ -320,6 +320,7 @@ jobs:
           ids=$(jq -r '.scenarios[].id' <<< "$PLAN")
           for id in $ids; do
             node "$TRUSTED/scripts/mac-compile/head.mjs" captures || exit 1
+            started=$SECONDS
             s=$(jq -c --arg id "$id" '.scenarios[] | select(.id == $id)' <<< "$PLAN")
             echo "::group::$id"
             log="$RUNNER_TEMP/design-capture-$id.log"
@@ -427,7 +428,7 @@ jobs:
           exit "$failed"
       - name: Check that this is still the pull request's head
         id: upload_head
-        if: ${{ !cancelled() && (steps.capture.outcome == 'success' || steps.capture.outcome == 'failure') }}
+        if: ${{ !cancelled() && steps.capture.outcome != 'skipped' }}
         run: node "$TRUSTED/scripts/mac-compile/head.mjs" captures
       - uses: actions/upload-artifact@v4
         id: keep
@@ -455,7 +456,7 @@ jobs:
           echo "Design captures: $result (a report; compile and tests do not depend on it)." >> "$GITHUB_STEP_SUMMARY"
       # Keep passed scenarios and finished pictures from every failed scene.
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() && steps.upload_head.outcome == 'success' && steps.capture.outcome == 'failure' }}
+        if: ${{ !cancelled() && steps.upload_head.outcome == 'success' && steps.capture.outcome != 'success' && steps.capture.outcome != 'skipped' }}
         continue-on-error: true
         timeout-minutes: 4
         with:
