@@ -6,7 +6,7 @@
 // - a touched file is a file under desktop/native that the PR adds, changes, renames or deletes and that can change a
 //   build or a test (#3032: resources and fixtures too, not only sources; documents never);
 // - its package is the nearest ancestor directory with a Package.swift;
-// - the classes are every `class X: ... XCTestCase` declared in that package (not in a sub-package), attributes
+// - the classes are every `class X: ... XCTestCase` declared in that package, including embedded test targets, attributes
 //   such as @MainActor allowed, minus NEVER_RUN and classes disabled in the test build;
 // - a class list longer than FILTER_MAX runs the whole package minus NEVER_RUN; a package without XCTest classes
 //   only builds its tests.
@@ -155,6 +155,8 @@ function runnableSource(source, flags, spi) {
 // changed: repo-relative paths the PR touches; files: every tracked path at the head; read(path) -> file text.
 // The hosted job runs this planner from its trusted main checkout. The CLI supplies its own base below.
 const trusted = () => JSON.parse(readFileSync(new URL(`../../${LEFT_OUT}`, import.meta.url), "utf8"));
+const rootPaths = (read) => [...read(`${ROOT}/Package.swift`).matchAll(/path:\s*"([^"]+)"/g)].map((m) => m[1]);
+
 export function plan(changed, files, read, rocket = {}, affected = isInput,
   skips = trusted().skips, flags = trusted().buildFlags) {
   const packages = new Set(files.filter((f) => f.startsWith(ROOT + "/") && /(^|\/)Package\.swift$/.test(f)).map((f) => path.posix.dirname(f)));
@@ -182,9 +184,13 @@ export function plan(changed, files, read, rocket = {}, affected = isInput,
     const sources = new Map();
     const changedTests = new Map();
     const evidence = [];
-    // The root package has no target for the standalone design capture pilots.
-    const swift = files.filter((f) => f.endsWith(".swift") && ownerPackage(f, packages) === dir
-      && !(dir === ROOT && f.startsWith(`${ROOT}/tools/ci/design-capture-pilot/`)));
+    // The root compiles test targets inside lane packages even though those packages own the files.
+    const embeddedTests = dir === ROOT ? rootPaths(read).filter((p) => p.includes("/Tests/")) : [];
+    const swift = files.filter((f) => {
+      if (!f.endsWith(".swift")) return false;
+      if (dir === ROOT && f.startsWith(`${ROOT}/tools/ci/design-capture-pilot/`)) return false;
+      return ownerPackage(f, packages) === dir || embeddedTests.some((p) => f.startsWith(`${ROOT}/${p}/`));
+    });
     const selected = limited ? swift.filter((f) => touchedFiles.get(dir).includes(f)) : swift;
     for (const f of selected) {
       sources.set(f, read(f));
@@ -275,12 +281,12 @@ export const NOT_STANDALONE = Object.freeze(["desktop/native/verification"]);
 // ModelPlanField; run 44422368763).
 export function seedPlan(files, read) {
   const swift = files.filter((f) => f.startsWith(ROOT + "/") && f.endsWith(".swift"));
-  const rootPaths = [...read(`${ROOT}/Package.swift`).matchAll(/path:\s*"([^"]+)"/g)].map((m) => m[1]);
+  const paths = rootPaths(read);
   const embedded = (dir) => {
     if (dir === ROOT) return false;
     const rel = dir.slice(ROOT.length + 1);
     // Both: the root declares this directory's sources as its own targets, and the package depends on the root.
-    return rootPaths.some((p) => p.startsWith(rel + "/")) && /\.package\([^)]*path:\s*"\.\."/.test(read(`${dir}/Package.swift`));
+    return paths.some((p) => p.startsWith(rel + "/")) && /\.package\([^)]*path:\s*"\.\."/.test(read(`${dir}/Package.swift`));
   };
   // A seed builds packages without selecting changed tests.
   const packages = new Set(files.filter((f) => f.startsWith(ROOT + "/") && f.endsWith("/Package.swift")).map((f) => path.posix.dirname(f)));

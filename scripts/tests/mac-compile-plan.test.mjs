@@ -8,6 +8,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { admission, busyReason, guardedBuild, lastSuccesses, manifestsChanged, renewalDue, SEED_SLOTS, SEED_STEP } from "../mac-compile/seed-renew.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
+import { repositoryFiles, testTargets } from "../check-swift-test-targets.mjs";
 import { buildPlan } from "../mac-compile/pr.mjs";
 import { HOSTED_NEVER_RUN, forHosted, SPI_FLAG, SPI_PACKAGES,withTestTargets, seedPlan, APP_INTEGRATION_MAX_CLASSES, FILTER_MAX, NEVER_RUN, ownerPackage, plan, testClasses, toTsv } from "../mac-compile/plan.mjs";
 
@@ -213,6 +214,27 @@ test("#4079: a scanned AppIntegration extension selects its declared owner and i
   assert.equal(row.filter, "CommunityCockpitEntryTests");
   assert.deepEqual(row.evidence, [{ file, classes: ["CommunityCockpitEntryTests"],
     cases: ["CommunityCockpitEntryTests/testOwnerTestBuildShowsItsCliVersionInAbout"] }]);
+});
+
+test("#4614: a root publication change runs the embedded test targets in the root manifest", () => {
+  const inventory = repositoryFiles(fileURLToPath(new URL("../..", import.meta.url)));
+  const paths = [...inventory.keys()];
+  const read = (file) => inventory.get(file);
+  const changed = [`${N}/Sources/ModelPlanCore/PublicPublication.swift`];
+  const [row] = forHosted(plan(changed, paths, read));
+  assert.equal(row.dir, N);
+  assert.equal(row.evidence, undefined);
+  assert.notEqual(row.mode, "build-tests");
+
+  const targets = testTargets(read(`${N}/Package.swift`));
+  const classes = targets.flatMap(({ path }) => paths
+    .filter((file) => file.startsWith(`${N}/${path}/`) && file.endsWith(".swift"))
+    .flatMap((file) => testClasses(read(file))));
+  assert.ok(classes.includes("FieldFleetPickerTests"));
+  const excluded = [...NEVER_RUN, ...HOSTED_NEVER_RUN];
+  const missed = classes.filter((name) => !excluded.includes(name)
+    && (row.skip.split("|").includes(name) || (row.mode === "filter" && !row.filter.split("|").includes(name))));
+  assert.deepEqual(missed, []);
 });
 
 test("#4614: only the compiled test needs evidence beside a changed pilot capture", () => {
