@@ -429,8 +429,33 @@ import ModelPlanTEShell
         }
     }
 
-    /// #4370: the menu-bar item of the current wallet in the community edition, as the TE menu bar writes no title. The
-    /// balance ring is the account's quota here, so the title and the tooltip say its percentage, not the amount.
+    func testWalletMenuAndVoiceOverWithAndWithoutStartingBalance() async throws {
+        let list = try Self.list()
+        let wallet = try XCTUnwrap(list.cases.first { $0.id == "wallet-cny" })
+        let measured = try Self.baselineWallet(Self.startingBalance).entry
+        for language in [SettingsLanguage.english, .chinese] {
+            let reason = language == .english ? wallet.reason.en : wallet.reason.zh
+            let detail = language == .english ? "Remaining 62% · Starting balance ¥2000.00" : "剩余 62% · 起始余额 ¥2000.00"
+            for (entry, title, tooltip) in [
+                (wallet, "", "DeepSeek API · ¥1234.50 · " + reason),
+                (measured, "62%", "DeepSeek API · " + detail)
+            ] {
+                let shown = try await launch(entry, now: list.now, language: language, basis: .remaining, edition: .neutral)
+                shown.app.installStatusItem()
+                shown.app.renderMenu()
+                let button = shown.app.statusButtonForTesting
+                XCTAssertEqual(button?.title, title)
+                XCTAssertEqual(button?.toolTip, tooltip)
+                XCTAssertEqual(button?.accessibilityHelp(), tooltip)
+                XCTAssertEqual(shown.app.composition.menuPresentation.detail, tooltip)
+                shown.app.removeStatusItem()
+                shown.app.composition.dock.close()
+                await shown.app.composition.stop()
+            }
+        }
+    }
+
+    /// #4370: the community menu-bar item shows the measured percentage and explains its basis on hover.
     func withBaselineWalletStatusItem(language: SettingsLanguage,
                                       _ body: @MainActor (NSStatusBarButton) async throws -> Void) async throws {
         try await withBaselineWallet(theme: .day, language: language, baseline: Self.startingBalance,
@@ -441,7 +466,8 @@ import ModelPlanTEShell
             let button = try XCTUnwrap(shown.app.statusButtonForTesting)
             XCTAssertEqual(button.title, "62%")
             let tooltip = try XCTUnwrap(button.toolTip)
-            XCTAssertTrue(tooltip.contains(language == .chinese ? "剩余 62%" : "Remaining 62%"), tooltip)
+            XCTAssertEqual(tooltip, language == .chinese ? "DeepSeek API · 剩余 62% · 起始余额 ¥2000.00"
+                                                        : "DeepSeek API · Remaining 62% · Starting balance ¥2000.00")
             try await body(button)
         }
     }

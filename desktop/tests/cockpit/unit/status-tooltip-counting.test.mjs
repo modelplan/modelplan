@@ -7,6 +7,32 @@ const source = name => readFileSync(new URL(
   '../../../native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/' + name + '.swift',
   import.meta.url), 'utf8');
 
+test('a measured wallet replaces the balance-only reason in both languages (#4370)', () => {
+  const provider = source('EngineDockContentProvider');
+  const menu = source('EngineMenuBarTitle');
+  assert.match(provider, /left\.basis == \.observedBaseline, let baseline = credits\.baseline/);
+  assert.match(provider, /input\.startingBalanceText = Self\.apiMoneyText\(credits, baseline, english: english\)/);
+  assert.match(provider, /cause\.code == RowsCode\.usageNotReported\.rawValue, input\.startingBalanceText != nil/);
+  assert.match(menu, /if let amount = input\.startingBalanceText/);
+  assert.match(menu, /percentage\(remaining: remaining, used: false\)/);
+  assert.match(menu, /WireCatalogue\.sentence\("wallet\.startingBalance", locale: input\.englishLabels \? "en" : "zh-CN"/);
+  const messages = JSON.parse(readFileSync(new URL(
+    '../../../../clients/swift/ModelPlanWire/Sources/ModelPlanWire/messages/wallet/wallet.startingBalance.json',
+    import.meta.url), 'utf8'));
+  for (const [locale, expected] of [
+    ['en', 'Remaining 62% · Starting balance ¥2000.00'],
+    ['zh-CN', '剩余 62% · 起始余额 ¥2000.00'],
+  ]) {
+    assert.equal(messages[locale].replace('{percent}', '62%').replace('{amount}', '¥2000.00'), expected);
+  }
+});
+
+test('a wallet without a starting balance keeps the amount and engine reason (#4370)', () => {
+  const provider = source('EngineDockContentProvider');
+  assert.match(provider, /input\.startingBalanceText != nil \{ return "" \}\s+return cause\.reason\.value\(language\)/);
+  assert.match(provider, /input\.balanceReadout\.map \{ " · " \+ \$0 \}/);
+});
+
 test('status tooltip uses the selected share and its bilingual label (#4375)', () => {
   const provider = source('EngineDockContentProvider');
   const menu = source('EngineMenuBarTitle');

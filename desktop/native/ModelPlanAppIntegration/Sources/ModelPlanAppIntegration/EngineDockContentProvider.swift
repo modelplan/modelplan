@@ -626,7 +626,7 @@ public enum EngineDeadlineFacts {
             let language: SettingsLanguage = english ? .english : .chinese
             let needsKeychain = row.state == .needsKeychain &&
                 GeneratedProviders.catalogue.keychainScope(for: row.id)?.defaultCheck == true
-            var reasonText = cause.reason.value(language)
+            var reasonText = displayReason(cause, input: input, language: language)
             let keptAfterFailure = !needsKeychain && (row.state == .stale || account.valueState == .retained) &&
                 account.lastFailure.map { $0.code != .ok } ?? false
             if keptAfterFailure, let observed = date(account.observedAt) {
@@ -704,13 +704,15 @@ public enum EngineDeadlineFacts {
             let reading = try? DockInstrumentProjection.evaluate(input, now: context.now)
             let number = reading?.remainingPercent.map { remaining in
                 " · " + EngineMenuBarTitle.menuPercentage(remaining: remaining, input: input)
-            } ?? ""
+            } ?? input.balanceReadout.map { " · " + $0 } ?? ""
             let language: SettingsLanguage = english ? .english : .chinese
             let cause = cause(member, now: context.now)
             let failed = row.state == .failed || row.state == .needsAction || row.state == .needsKeychain ||
                 ((row.state == .stale || member.account.valueState == .retained) && member.account.lastFailure.map { $0.code != .ok } == true)
             let step = failed ? cause.stepBesideReason?.value(language) : nil
-            return [member.name(english: english) + number, cause.reason.value(language), step].compactMap { $0 }.joined(separator: " · ")
+            let reason = displayReason(cause, input: input, language: language)
+            return [member.name(english: english) + number, reason, step]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         }
         // S9 (#1099 D322-2): a row on the Settings surface only (a free $0 Grok Build balance) has accounts but no
         // Dock member; its Settings line comes from the same account projection, from the Settings surface.
@@ -1025,6 +1027,11 @@ public enum EngineDeadlineFacts {
         case .none, .unknown: return sourceName(.knownUnknown)
         }
     }
+    private func displayReason(_ cause: ReaderCause, input: DockInstrumentInput, language: SettingsLanguage) -> String {
+        // The measured wallet already explains its percentage in the menu readout and its basis on the card.
+        if cause.code == RowsCode.usageNotReported.rawValue, input.startingBalanceText != nil { return "" }
+        return cause.reason.value(language)
+    }
     /// Why this member has no new reading: its account's own failure, else what its row says. A row that needs the Keychain
     /// waits for the user whatever the last read said. The widget and the Glance take the same one (cli/internal/surfaces, `cause`).
     private func cause(_ member: EngineAccountMember, now: Date) -> ReaderCause {
@@ -1152,6 +1159,9 @@ public enum EngineDeadlineFacts {
             apiBalance = true
             input.balanceReadout = Self.apiMoneyText(credits, balance, english: english)
             if let left = balanceRing(member, credits) {
+                if left.basis == .observedBaseline, let baseline = credits.baseline {
+                    input.startingBalanceText = Self.apiMoneyText(credits, baseline, english: english)
+                }
                 var ring = DockQuotaWindowInput(id: DockInstrumentProjection.apiBalanceWindowID, period: .other, label: APIBalanceRing.ringLabel(basis: left.basis, english: english),
                     remainingPercent: left.percent, resetsAt: nil, durationSeconds: nil)
                 ring.showsCardRow = false
