@@ -339,7 +339,7 @@ jobs:
               fail "the shared cockpit build failed"
               continue
             fi
-            flags=()
+            flags=(-Xswiftc -Xfrontend -Xswiftc -debug-time-function-bodies)
             while IFS= read -r flag; do flags+=(-Xswiftc "$flag"); done < <(jq -r '.swiftFlags[]' <<< "$s")
             # SwiftPM builds the integration target here, including this scene's harness.
             scratch="$RUNNER_TEMP/design-capture-build"
