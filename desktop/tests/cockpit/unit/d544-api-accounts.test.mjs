@@ -12,15 +12,14 @@ linkCompiledStudy();
 const {isAPIAccount,moneyText}=await import('../../../cockpit/.tmp/compiled/src/prototype-data-adapter.js');
 const {teCopy}=await import('../../../cockpit/.tmp/compiled/src/strings/te/common.js');
 const {quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
-const {quotaRowsHTML}=await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
+const {quotaRowsHTML}=await import('../quota-page-fixture.mjs');
 const {calendarFromCockpit}=await import('../../../cockpit/.tmp/compiled/src/calendar-data.js');
 
 // The Go producer's golden captures (cli/internal/swiftwire/captures.go apiAccountCapture).
 const capture=name=>JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/'+name,import.meta.url),'utf8')).result.data.projection;
 const negotiated=capture('rows-api-account.json'),legacy=capture('rows-api-account-legacy.json');
 
-function list(projection,locale){
- const now=Date.parse('2026-12-03T05:20:00Z');
+function list(projection,locale,now=Date.parse('2026-12-03T05:20:00Z')){
  const data={projection,subscriptions:[],calculatedOn:'2026-12-03',details:{forecasts:[],resetEvents:[],peaks:[],subscriptions:[]}};
  const rows=quotaRows(data,now);
  const page={model:{data,now},appearance:{locale},glance:false,rows,range:'7d',models:[],tapeOffset:0,page:0,
@@ -50,6 +49,21 @@ test('D544: an API account keeps its payment label, balance and observed baselin
   assert.ok(html.includes(teCopy[locale].payAsYouGo));
   assert.ok(html.includes('¥36.00'));
   assert.doesNotMatch(html,/¥0\.00|NaN|Infinity|%|Baseline|观测基准/);
+ }
+});
+
+test('#4370: the list follows the current wallet verdict across expiry',()=>{
+ const projection=structuredClone(negotiated),account=projection.rows[0].accounts[0];
+ const verdict={state:'normal',available:true,payAsYouGo:true,readingUsable:true,order:'',cells:[{},{}],windows:[]};
+ account.quotaDisplay=[{...verdict,balance:{amount:{en:'¥12.34',zh:'¥12.35'}}},
+  {...verdict,from:'2026-12-03T05:21:00Z',state:'none',available:false,payAsYouGo:false,readingUsable:false}];
+ for(const locale of ['en','zh-CN']){
+  const html=list(projection,locale);
+  assert.ok(html.includes(locale==='en'?'¥12.34':'¥12.35'));
+  assert.doesNotMatch(html,/36\.00/);
+  const expired=list(projection,locale,Date.parse('2026-12-03T05:21:00Z'));
+  assert.doesNotMatch(expired,/36\.00|12\.3/);
+  assert.ok(!expired.includes(teCopy[locale].walletBalance));
  }
 });
 

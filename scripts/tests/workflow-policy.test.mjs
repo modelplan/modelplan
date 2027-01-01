@@ -377,6 +377,12 @@ test("#3044: a draft starts the capture only with the label pictures and a head 
 
 test("#3044: the policy accepts the pull request Mac job's conditions only as reviewed", () => {
   const text = macPrText();
+  assert.deepEqual(macConcurrencyProblems(text, MAC_PR_PATH), []);
+  assert.ok(macConcurrencyProblems(text.replace("cancel-in-progress: false", "cancel-in-progress: true"), MAC_PR_PATH).length);
+  assert.ok(macConcurrencyProblems(text, ".github/workflows/other.yml").length);
+  assert.deepEqual(draftGuardProblems(text, MAC_PR_PATH), []);
+  assert.ok(draftGuardProblems(text.replace(MAC_PR_PLAN_IF, "if: true"), MAC_PR_PATH).length);
+  assert.ok(draftGuardProblems(text, ".github/workflows/other.yml").length);
   assert.ok(text.includes("    " + MAC_PR_PLAN_IF + "\n"));
   assert.deepEqual(workflowProblems(text, MAC_PR_PATH), []);
   for (const [why, from, to] of [
@@ -384,12 +390,17 @@ test("#3044: the policy accepts the pull request Mac job's conditions only as re
     ["a fork's head", MAC_PR_PLAN_IF, MAC_PR_PLAN_IF.replace("github.event.pull_request.head.repo.full_name == github.repository && ", "")],
     ["any label starts it", MAC_PR_PLAN_IF, MAC_PR_PLAN_IF.replace(" && (github.event.action != 'labeled' || github.event.label.name == 'pictures')", "")],
     ["the Mac job without the plan", "    if: ${{ needs.plan.outputs.mac == 'true' }}\n", "    if: ${{ always() }}\n"],
+    ["the Mac call without a lane", "    concurrency:\n", ""],
     ["another trigger", "on:\n  pull_request:\n", "on:\n  push:\n  pull_request:\n"],
     ["a secret", "          PR: ${{ github.event.pull_request.number || inputs.pr }}\n", "          PR: ${{ github.event.pull_request.number || inputs.pr }}\n          T: ${{ secrets.X }}\n"],
     ["a wider write", "      statuses: write\n", "      statuses: write\n      contents: write\n"],
     ["a writing plan job", "      actions: read\n    outputs:\n", "      actions: read\n      statuses: write\n    outputs:\n"],
     ["persisted credentials", "          filter: blob:none\n          persist-credentials: false\n", "          filter: blob:none\n"],
-    ["a captures job that can turn the run red", "    continue-on-error: true\n", ""],
+    ["pictures without a request", "    if: ${{ needs.plan.outputs.mac == 'true' && needs.plan.outputs.captures == 'true' }}\n", "    if: ${{ always() }}\n"],
+    ["pictures after tests", "  pictures:\n    name: mac / pictures\n    needs: plan", "  pictures:\n    name: mac / pictures\n    needs: mac"],
+    ["pictures on a self-hosted runner", "    runs-on: macos-15", "    runs-on: self-hosted"],
+    ["a writing pictures job", "      pull-requests: read\n    env:\n", "      pull-requests: read\n      statuses: write\n    env:\n"],
+    ["a captures job that can turn the run red", "    continue-on-error: true\n    runs-on: ubuntu-latest", "    runs-on: ubuntu-latest"],
     ["a captures job with a token", "    permissions: {}\n", "    permissions:\n      contents: read\n"],
     ["a captures job that runs an action", "      - env:\n          MADE:", "      - uses: actions/checkout@v4\n      - env:\n          MADE:"],
   ]) {

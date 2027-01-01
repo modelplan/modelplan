@@ -6,7 +6,7 @@ import { linkCompiledStudy } from '../compiled-study-link.mjs';
 
 linkCompiledStudy();
 const { HOUR, tapeHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/tape.js');
-const { value, windowRow } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
+const { value, windowRow } = await import('../quota-page-fixture.mjs');
 
 const now = Date.UTC(2026, 11, 15, 12), DAY = 24 * HOUR;
 const label = { en: 'Other limit', zh: '其他限额' };
@@ -22,7 +22,7 @@ const row = windows => ({
 const visible = html => html.replace(/<[^>]*>/g, ' ');
 const deck = (locale, more = {}) => ({
   appearance: { locale }, showUsed: false, glance: false, tapeOffset: 0,
-  text: key => key, local: name => locale === 'en' ? name.en : name.zh, since: minutes => Math.round(minutes / 1440) + 'd', ...more,
+  shortTime: at => new Date(at).toISOString().slice(11, 16), text: key => key, local: name => locale === 'en' ? name.en : name.zh, since: minutes => Math.round(minutes / 1440) + 'd', ...more,
 });
 
 test('the Deck words a grant as expiring, never as a reset or an unknown time', () => {

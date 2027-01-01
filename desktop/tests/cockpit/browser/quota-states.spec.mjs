@@ -236,6 +236,14 @@ const check = (name, run, differs = {}) => ({ name, run, differs });
 // A check that opens several Decks or measures a different viewport needs its own page.
 const separate = (name, run) => ({ ...check(name, run), separate: true });
 
+const justReset = (id, view) => ['week', 'five'].map((kind, index) =>
+  check(`the ${kind} window just reset`, async d => {
+    const reset = after((kind === 'week' ? 7 * 1440 : 300) - 5);
+    const subscription = sub('codex', { windows: [win(kind, { reset })] });
+    await d.open(view(subscription));
+    await d.says(words(id, d.locale)[0].split(' / ')[index]);
+  }, both('#4257')));
+
 const STATES = {
   'current-all': [
     check('title, weekly column and reset time', async d => {
@@ -274,6 +282,7 @@ const STATES = {
   'all-model-used-up': [column('all-model-used-up', d => d.open(scene([sub('claude', {
     windows: [win('five'), win('week'), win('week', { left: 0, reset: HOURS_2, model: 'opus' })] })])))],
   'all-paid-use': [column('all-paid-use', d => d.open(scene([overage()])))],
+  'all-just-reset': justReset('all-just-reset', subscription => scene([subscription])),
   'all-cannot-tell': [column('all-cannot-tell', d => d.open(scene([sub('codex')])))],
   'all-unreadable': [
     check('the row keeps its reason', async d => {
@@ -331,6 +340,7 @@ const STATES = {
     }),
   ],
   'one-early-hours': [beside('one-early-hours', () => early(4 * 1440 - 18 * 60))],
+  'one-just-reset': justReset('one-just-reset', opened),
   'one-cannot-tell': [beside('one-cannot-tell', () => [sub('codex')])],
   'show-used': [
     check('the figure says what is used', async d => {
@@ -1100,6 +1110,8 @@ for (const row of table) for (const locale of LOCALES) {
   const checks = STATES[row.id] ?? [];
   const passing = checks.filter(c => !c.differs[locale] && !c.separate);
   if (passing.length) test(`state ${row.id} (${locale})`, async ({ page }) => {
+    // The wallet checks reopen the Deck for several readings, sign-in failures and spend layouts.
+    if (row.id === 'prepaid-balance') test.slow();
     for (const c of passing) await test.step(c.name, () => c.run(deck(page, locale)));
   });
   for (const c of checks.filter(c => c.separate)) test(`state ${row.id} (${locale}), ${c.name}`, async ({ page }) => {
@@ -1212,14 +1224,15 @@ const HOST_ACTIONS = readFileSync(new URL('../../../cockpit/src/bridge.ts', impo
 /** Every enabled key on the glass, except the gap key of a list row, which has the check below to itself. */
 const KEYS = '[data-role=te-screen] button[data-act]:not([disabled]):not(.te-quota-home-row [data-act=quota-gap])';
 
-for (const locale of LOCALES) test(`rule: every key on the screen leads somewhere that exists (${locale})`, async ({ page }) => {
-  test.slow();
-  const d = deck(page, locale);
-  const pages = new RegExp(`^(${[words('current-all', locale)[0].split(' · ')[0], usageWord(locale)].join('|')})`);
-  const scenes = [two, one, () => scene([usedUp()]), () => opened(runningOut(), { forecasts: runOut }),
-    () => opened(failed('login_expired')), () => opened(failed('file_unreadable')), () => opened(failed('keychain_denied')),
-    () => scene([]), () => scene([], { readersOff: true }), () => nextReset('announced'), six];
-  for (const [which, make] of scenes.entries()) {
+const keyScenes = [two, one, () => scene([usedUp()]), () => opened(runningOut(), { forecasts: runOut }),
+  () => opened(failed('login_expired')), () => opened(failed('file_unreadable')), () => opened(failed('keychain_denied')),
+  () => scene([]), () => scene([], { readersOff: true }), () => nextReset('announced'), six];
+// Each scene reopens the Deck once per key. Give each its own time budget and report the failing scene.
+for (const locale of LOCALES) for (const [which, make] of keyScenes.entries()) {
+  test(`rule: every key on the screen leads somewhere that exists (${locale}, scene ${which})`, async ({ page }) => {
+    test.slow();
+    const d = deck(page, locale);
+    const pages = new RegExp(`^(${[words('current-all', locale)[0].split(' · ')[0], usageWord(locale)].join('|')})`);
     await d.open(make());
     const total = await page.locator(KEYS).count();
     for (let index = 0; index < total; index++) {
@@ -1235,8 +1248,8 @@ for (const locale of LOCALES) test(`rule: every key on the screen leads somewher
       if (await title.count()) await (await title.getAttribute('data-forms') ?
         expect(title).toHaveAttribute('title', pages) : expect(title).toHaveText(pages));
     }
-  }
-});
+  });
+}
 
 for (const locale of LOCALES) test(`rule: the gap key of a used-up window in the list leads to the gap (${locale})`, async ({ page }) => {
   // With the app's subscription list the All view drops the gap on every render, so the key does nothing there.
