@@ -235,6 +235,17 @@ func WindowDeadlinesEnabled(ctx context.Context) bool {
 // rows.Row.QuotaDisplay for a row without an account.
 const CapabilityQuotaDisplayV1 = "quotaDisplayV1"
 
+// CapabilityQuotaConclusionV1 (#4253) opts in to the one conclusion of a subscription, along with quotaDisplayV1:
+// rows.QuotaDisplay.Conclusion and rows.Account.QuotaConclusionPreview.
+const CapabilityQuotaConclusionV1 = "quotaConclusionV1"
+
+type quotaConclusionContextKey struct{}
+
+func QuotaConclusionEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(quotaConclusionContextKey{}).(bool)
+	return enabled && QuotaDisplayEnabled(ctx)
+}
+
 // CapabilityDisplayMessagesV1 opts in to domain messages alongside bilingual compatibility text.
 const CapabilityDisplayMessagesV1 = "displayMessagesV1"
 
