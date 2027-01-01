@@ -34,9 +34,9 @@ extension StaticDockPreviewHost {
         }
         guard !lines.isEmpty else { return nil }
         let input = memberSafePreferences.applying(to: row.input)
+        let buttons = cardButtons(language, opensSettings: false)
         let content = DockCardContent(subscriptionID: input.id, revision: revision, name: input.duplicateDisplayName,
-            rows: lines, links: links(), enterLabel: EngineRowsText.cockpitAction.value(language),
-            dismissLabel: EngineRowsText.contextClose.value(language))
+            rows: lines, links: links(), enterLabel: buttons.enter, dismissLabel: buttons.dismiss)
         try content.validate()
         return content
     }
@@ -82,10 +82,10 @@ extension StaticDockPreviewHost {
             ? CommunityObservationAge.cardHeaderText(observedAt: row.originalObservedAt, now: now,
                                                      english: language == .english, connectionOnly: row.input.windows.isEmpty)
             : words(card.headerAge)
+        let buttons = cardButtons(language, opensSettings: isLegacySnapshot && cardUsesSettings(id))
         var content = DockCardContent(subscriptionID: id, revision: revision, name: words(card.name),
             plan: words(card.plan), sourceAndAge: age, stateLabel: words(card.stateLabel), rows: lines, links: links,
-            enterLabel: (isLegacySnapshot && cardUsesSettings(id) ? EngineRowsText.contextSettings : EngineRowsText.cockpitAction).value(language),
-            dismissLabel: EngineRowsText.contextClose.value(language),
+            enterLabel: buttons.enter, dismissLabel: buttons.dismiss,
             actionLabel: words(card.actionLabel))
         if failureID != nil, !lastOK.isEmpty {
             content.teLastOK = lastOK
@@ -100,6 +100,11 @@ extension StaticDockPreviewHost {
         }
         try content.validate()
         return content
+    }
+
+    private func cardButtons(_ language: SettingsLanguage, opensSettings: Bool) -> (enter: String, dismiss: String) {
+        ((opensSettings ? EngineRowsText.contextSettings : EngineRowsText.cockpitAction).value(language),
+         EngineRowsText.contextClose.value(language))
     }
 
     // The same threshold and forecast rules as the ring, applied to the engine's displayed figure.
