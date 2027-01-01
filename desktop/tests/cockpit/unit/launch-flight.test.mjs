@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import { assertChartOrder } from '../chart-order.mjs';
 
 // Exercise the whole page adapter with a deterministic browser clock. The mock
 // behaves like the supplied module, including its perpetual rest frame request.
@@ -73,6 +74,67 @@ test('the App flight keeps the approved duration spacing and feathers the trail'
   assert.match(app, /float a=\(glow\+smoke\)\*k\*pow\(vR,1\.4\)\*smoothstep\(0\.,\.\d+,vR\)/);
   assert.match(app, /vR=dot\(normalize/);
   assert.match(P0('void main(){ float a=vR; }'), /clamp\(abs\(vR\),0\.,1\.\)/);
+});
+
+test('the composited flame carries bloom outside the hull and the settled trail has no cone', async () => {
+  const { deckFlight } = await import('../../../cockpit/flight-build.mjs');
+  const source = readFileSync(new URL('../../../official-visuals/runtime/launch-flight/launch-flight.js', import.meta.url), 'utf8');
+  const app = deckFlight(source);
+  assert.ok(app.includes('max(c.a, max(rgb.r, max(rgb.g, rgb.b)))'), 'bloom must survive a transparent surface');
+  assert.ok(app.includes('b.material.uniforms.k.value *= 1 - q.names'), 'fade the launch trail before rest');
+});
+
+test('the open picker lays out the real fleet against the projected ability ticks', async () => {
+  const { deckFlight } = await import('../../../cockpit/flight-build.mjs');
+  const { teEdgeFixture } = await import('../te-edge-fixture.mjs');
+  const source = readFileSync(new URL('../../../official-visuals/runtime/launch-flight/launch-flight.js', import.meta.url), 'utf8');
+  const app = deckFlight(source);
+  const { bd, _d, Ri, td, Sd, yd } = await import('data:text/javascript;base64,' +
+    Buffer.from(app + '\nexport {bd,_d,Ri,td,Sd,yd};').toString('base64'));
+  const models = teEdgeFixture('models-launch').details.publishedModels.slice(0, 9).map(item => ({
+    ...item.efforts.find(e => e.star), name: item.name, maker: item.developerId, id: item.id,
+  }));
+  const course = _d(bd(models));
+  for (const width of [1024, 1280, 1440]) {
+    const view = { yaw: 0, pitch: 0, width, height: 900, scale: width / 1440,
+      insets: { left: 342, right: 0, top: 0, bottom: 0 } };
+    const pose = course.frame(Ri, Ri, view);
+    const axis = course.rulers.ability.map(([height]) => {
+      const [x, y] = pose.project(pose.grid(0, 0).setY(height));
+      return { x: x - 38, y: y - 9, w: 30, h: 18 };
+    });
+    const context = new Proxy({ measureText: text => ({ width: String(text).length * 8 }) },
+      { get: (target, key) => target[key] ?? (() => {}) });
+    const canvas = { getContext: () => context };
+    Sd(canvas, course, yd({ w: width, h: 900 }), 1, 'zh').draw(pose);
+    const { names } = pose.layout;
+    assert.equal(pose.layout.axis.length, 3 + course.rulers.ability.length +
+      course.rulers.cost.length + course.rulers.time.length);
+    assert.equal(names.length, models.length);
+    assertChartOrder(course.models.map((model, i) => ({ id: model.id, pos: course.hulls(pose)[i].y })),
+      models.map(model => model.id).reverse(), 'ability from the highest rocket down');
+    for (const [index, plate] of names.entries()) {
+      for (const other of [...names.slice(0, index), ...axis, ...pose.layout.axis]) {
+        assert.ok(!td(plate, other, 1), plate.text + ' overlaps ' + (other.text ?? 'Ability'));
+      }
+    }
+  }
+});
+
+test('plate placement preserves the published cost ratios', async () => {
+  const { deckFlight } = await import('../../../cockpit/flight-build.mjs');
+  const source = readFileSync(new URL('../../../official-visuals/runtime/launch-flight/launch-flight.js', import.meta.url), 'utf8');
+  const { bd, _d, Ri } = await import('data:text/javascript;base64,' +
+    Buffer.from(deckFlight(source) + '\nexport {bd,_d,Ri};').toString('base64'));
+  const { effortComparison } = JSON.parse(readFileSync(new URL('../../../../testdata/cost-fixture/independent-cost.json', import.meta.url)));
+  const models = effortComparison.costs.map((cost, i) => ({
+    id: String(i), name: String(i), maker: 'openai', cost, ability: 20+i*5, time: .5,
+  }));
+  const course = _d(bd(models, effortComparison.costs[1]));
+  course.nameLayout(course.frame(Ri));
+  assert.equal('×' + course.models[0].ratio.toFixed(1), effortComparison.maxVsRecommended);
+  assertChartOrder(course.models.map(model => ({ id: model.id, pos: model.pad.cost })),
+    models.map(model => model.id), 'cost along the base');
 });
 
 test('a second press cancels the countdown', async () => {

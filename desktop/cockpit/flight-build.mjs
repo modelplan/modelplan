@@ -26,7 +26,74 @@ export function deckFlight(source) {
   source = replaceOnce(source, 'clamp(${s},0.,1.)', 'clamp(${s==="vR"?"abs(vR)":s},0.,1.)');
   source = replaceOnce(source, 'float a=(glow+smoke)*k*pow(vR,1.4);',
     'float a=(glow+smoke)*k*pow(vR,1.4)*smoothstep(0.,.35,vR);');
-  return interactiveRest(source);
+  // The bloom pass adds RGB while preserving the original alpha. A transparent
+  // window needs coverage for the light outside the flame as well.
+  source = replaceOnce(source, 'gl_FragColor = vec4(rgb, clamp(c.a, 0.0, 1.0)) * open;',
+    `float coverage = max(c.a, max(rgb.r, max(rgb.g, rgb.b)));
+          gl_FragColor = vec4(rgb, clamp(coverage, 0.0, 1.0)) * open;`);
+  // The launch trail is a separate cone. Retire it as the plates appear,
+  // leaving the nozzle flames and the fuel-specific soot in the settled view.
+  source = replaceOnce(source, 'b.visible=Z>0,Z||(T.visible=!1)',
+    'b.material.uniforms.k.value *= 1 - q.names, b.visible=Z>0&&q.names<1,Z||(T.visible=!1)');
+  return interactiveRest(plateLayout(source));
+}
+
+function plateLayout(source) {
+  // Measure the text at its actual projected position. The original plate
+  // offsets are useful during flight but cease to fit after a camera change.
+  source = replaceOnce(source, 'let z=(k,[Z,U],st="center",ot=A0)=>{r.textAlign=st,r.fillStyle=ot,r.fillText(k,Z,U+5)}',
+    `const axis = [];
+    let z=(k,[Z,U],st="center",ot=A0)=>{
+      r.textAlign=st;
+      r.fillStyle=ot;
+      r.fillText(k,Z,U+5);
+      const width = r.measureText(k).width;
+      const x = st === "right" ? Z-width : st === "left" ? Z : Z-width/2;
+      axis.push({x,y:U-9,w:width,h:18});
+    }`);
+  source = replaceOnce(source, 'of l(M).names)',
+    'of (M.layout = l(M,axis)).names)');
+  source = replaceOnce(source, 'nameLayout:u=>M0(u,h)',
+    'nameLayout:(u,axis=[])=>placePlates(u,M0(u,h),axis)');
+  return source + '\n' + placePlates.toString();
+}
+
+function placePlates(pose, layout, axis) {
+  const { names, hulls } = layout;
+  const obstacles = [...axis, ...hulls];
+  const placed = [];
+  const view = pose.view;
+  const left = view ? (view.insets.left - (view.width - Ai*view.scale)/2) / view.scale : 0;
+  const fits = plate => plate.x >= left && plate.x + plate.w <= Ai &&
+    plate.y >= 0 && plate.y + plate.h <= ri &&
+    !obstacles.some(other => td(plate, other, 4)) && !placed.some(other => td(plate, other, 4));
+  for (const [index, plate] of names.entries()) {
+    const hull = hulls[index];
+    if (!fits(plate)) {
+      const nearby = x0(plate, hull, hulls.filter(other => other !== hull),
+        [...axis, ...placed], { left, right: Ai, top: 0, bottom: ri });
+      if (nearby && fits({ ...plate, ...nearby })) {
+        Object.assign(plate, nearby);
+      } else {
+        // A dense group can exhaust the short leader candidates. Use the
+        // closest free position in the visible field, including above it.
+        let best, distance = Infinity;
+        for (let y = 0; y <= ri - plate.h; y += 8) {
+          for (let x = left; x <= Ai - plate.w; x += 8) {
+            const delta = Math.hypot(x + plate.w/2 - hull.nx, y + plate.h/2 - hull.ny);
+            if (delta >= distance || !fits({ x, y, w: plate.w, h: plate.h })) continue;
+            best = { x, y, at: 0 };
+            distance = delta;
+          }
+        }
+        if (best) Object.assign(plate, best);
+      }
+      plate.tie = plate.at === null ? null : Al(plate, hull, [...placed, ...hulls.filter(other => other !== hull)], plate.at, -1);
+    }
+    placed.push(plate);
+  }
+  // The same text painter subsequently draws the names. Keep just the axes.
+  return { ...layout, axis: axis.slice() };
 }
 
 // Expose the flight's own settled course to the picker. Only the interactive
@@ -40,6 +107,8 @@ function interactiveRest(source) {
     'for(let z of i.restOnly ? [Ri] : [uo+le.back/2,Ri,2.4,.7,-.5])');
   source = replaceOnce(source, 'function c(u,f=u){let m=u>Pl',
     'function c(u,f=u,view){let m=u>Pl');
+  source = replaceOnce(source, 'return{t:u,home:m?y:0,beats:',
+    'return{view,t:u,home:m?y:0,beats:');
   source = replaceOnce(source, 'Z.rotation.set(-V*hd,L*hd,0,"YXZ")',
     `if (view) {
       L += view.yaw;
@@ -75,11 +144,14 @@ function interactiveRest(source) {
         if (hull) camera.center = hull;
       }
       const pose = A(Ri, Ri, camera);
-      const plates = l.nameLayout(pose).names.map(({x,y,w,h}, index) => ({
+      const plates = pose.layout.names.map(({x,y,w,h}, index) => ({
         id: l.models[index].id, name: l.models[index].name,
         x: r.x + r.k*x, y: r.y + r.k*y, w: r.k*w, h: r.k*h
       }));
-      return { hulls: this.boxes(pose), plates, yaw: pose.yaw, zoom: camera.center ? 1 : 0 };
+      return { hulls: this.boxes(pose), plates, yaw: pose.yaw, zoom: camera.center ? 1 : 0,
+        axis: pose.layout.axis.map(({x,y,w,h}) => ({
+          x: r.x + r.k*x, y: r.y + r.k*y, w: r.k*w, h: r.k*h
+        })) };
     },
     clear:b,fade`);
   return source + `

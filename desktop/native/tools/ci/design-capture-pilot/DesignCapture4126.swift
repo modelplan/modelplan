@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// #4126: the real overlay, the film at rest and the website field after interaction.
+// #4126: the real overlay and the settled flight before and after interaction.
 import AppKit
 import WebKit
 import XCTest
@@ -16,6 +16,18 @@ extension G1SettingsJourneys {
             let renderer = try XCTUnwrap(mount.launch.flight?.renderer)
             @MainActor func picture(_ name: String) async throws -> [String: Any] {
                 XCTAssertFalse(overlay.isKeyWindow)
+                if name != "rest" {
+                    let clear = try await renderer.evaluateJavaScript("""
+                        (() => {
+                            const { plates, axis } = window.__mpLabelProbe.boxes();
+                            const meets = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w &&
+                                a.y < b.y + b.h && b.y < a.y + a.h;
+                            return plates.every((plate, i) =>
+                                ![...axis, ...plates.slice(0, i)].some(other => meets(plate, other)));
+                        })()
+                        """)
+                    XCTAssertEqual(clear as? Bool, true, "Overlapping labels in \(name)-\(suffix)")
+                }
                 var result = try await capture.capture(overlay, scenario: "flight-\(name)-\(suffix)",
                                                        locale: locale, scale: 2, activate: false)
                 result["teFinish"] = finish
@@ -52,6 +64,20 @@ extension G1SettingsJourneys {
             XCTAssertGreaterThan(initial, 1)
             try await waitForFleet(initial, "!\(folded)")
             images.append(try await picture("menu"))
+            if finish == "black" && locale == "zh-CN" {
+                // Inspect the first rocket from the original fleet, before any
+                // model is removed, then return to the open picker.
+                _ = try await renderer.evaluateJavaScript("""
+                    document.querySelector('.lf-plates .plate').dispatchEvent(new PointerEvent('pointerup', {button: 0}));
+                    true
+                    """)
+                try await waitForFleet(initial, "\(folded) && window.__mpLabelProbe.view().zoom === 1")
+                images.append(try await picture("engine"))
+                _ = try await renderer.evaluateJavaScript("\(back); true")
+                try await waitForFleet(initial, "\(folded) && window.__mpLabelProbe.view().zoom === 0")
+                _ = try await renderer.evaluateJavaScript("\(toggle); true")
+                try await waitForFleet(initial, "!\(folded)")
+            }
 
             _ = try await renderer.evaluateJavaScript("\(selected)[0].click(); true")
             try await waitForFleet(initial - 1, "!\(folded)")

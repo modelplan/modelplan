@@ -67,7 +67,10 @@ try {
       // onFrame runs before compositing. Wait for the new canvas to be
       // painted alongside its DOM plates, independently of the idle field.
       await page.evaluate(() => new Promise(resolve => paintFrame(() => paintFrame(() => resolve()))));
-      const { boxes, plates, left, failed, chosen, focus } = await page.evaluate(() => ({
+      const { boxes, plates, left, failed, chosen, focus, overlaps } = await page.evaluate(() => ({
+        overlaps: (({ plates, axis }) => plates.filter((p, i) =>
+          [...axis, ...plates.slice(0, i)].some(q => p.x < q.x + q.w && q.x < p.x + p.w &&
+            p.y < q.y + q.h && q.y < p.y + p.h)))(__mpLabelProbe.boxes()),
         boxes: __mpLabelProbe.boxes().hulls, focus: launch.focused(),
         plates: [...document.querySelectorAll('.lf-plates .plate')].map(p => ({
           id: p.dataset.id, text: p.querySelector('b').innerText, left: p.getBoundingClientRect().left,
@@ -81,6 +84,7 @@ try {
       console.log(theme, language, name, boxes.length, errors);
       assert.deepEqual(errors, []);
       assert.equal(failed, false);
+      assert.deepEqual(overlaps, [], name + ' has overlapping labels');
       assert.equal(boxes.length, count);
       assert.equal(plates.length, count);
       assert.equal(chosen.length, count);
