@@ -4,6 +4,7 @@ package speed
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -19,6 +20,63 @@ func forkLog(lines ...string) usageFile {
 
 func forkRecord(offset time.Duration, id, thread string, input int) string {
 	return forkLine(offset, "token_usage_record", fmt.Sprintf(`{"thread_id":%q,"response_id":%q,"usage":{"input_tokens":%d,"output_tokens":1}}`, thread, id, input))
+}
+
+func TestAccountingForkMiddleReplay(t *testing.T) {
+	count := func(at time.Duration, total, last int) string {
+		return forkLine(at, "event_msg", fmt.Sprintf(`{"type":"token_count","info":{"total_token_usage":{"input_tokens":%d,"output_tokens":%d},"last_token_usage":{"input_tokens":%d,"output_tokens":%d}}}`, total, total/10, last, last/10))
+	}
+	parent := []string{forkMeta(-time.Hour, "parent", ""), count(-6*time.Minute, 10, 10),
+		count(-5*time.Minute, 30, 20), count(-4*time.Minute, 60, 30), count(-3*time.Minute, 100, 40),
+		count(-2*time.Minute, 150, 50), count(-time.Minute, 210, 60), count(-time.Second, 280, 70)}
+	fork := forkMeta(0, "child", "parent")
+	ms := time.Millisecond
+	a, b := count(10*ms, 30, 20), count(20*ms, 60, 30)
+	own := count(time.Minute, 100, 40)
+	t.Run("stored usage", func(t *testing.T) {
+		_, _, child := forkUsage(t, parent, []string{fork, a, b, own})
+		if child != [2]int64{1, 44} {
+			t.Fatalf("fork requests and tokens %v, want [1 44]", child)
+		}
+	})
+	for _, tc := range []struct {
+		name string
+		head []string
+		want []int64
+	}{
+		{"one", []string{a}, nil},
+		{"two then own", []string{a, b, own}, []int64{40}},
+		{"four", []string{a, b, count(30*ms, 100, 40), count(40*ms, 150, 50)}, nil},
+		{"five", []string{a, b, count(30*ms, 100, 40), count(40*ms, 150, 50), count(50*ms, 210, 60)}, []int64{20, 30, 40, 50, 60}},
+		{"same deltas", []string{count(10*ms, 20, 20), count(20*ms, 50, 30)}, []int64{20, 30}},
+		{"different output totals", []string{strings.Replace(a, `"output_tokens":3`, `"output_tokens":4`, 1)}, []int64{20}},
+		{"missing totals", []string{forkCount(10*ms, 20), forkCount(20*ms, 30)}, []int64{20, 30}},
+		{"different successor", []string{a, b, count(time.Minute, 90, 40)}, []int64{20, 30, 40}},
+		{"gap", []string{a, count(20*ms, 100, 40)}, []int64{20, 40}},
+		{"ambiguous position", []string{a}, []int64{20}},
+		{"parent after fork", []string{a}, []int64{20}},
+		{"outside burst", []string{a, count(10*ms+time.Second, 60, 30)}, []int64{30}},
+		{"marker", []string{a, b, forkOwner(30*ms, "child"), own}, []int64{20, 30, 40}},
+		{"foreign marker", []string{forkOwner(5*ms, "parent"), a, b}, []int64{20, 30}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			child := forkLog(append([]string{fork}, tc.head...)...)
+			files := map[string]usageFile{"p": forkLog(parent...), "c": child}
+			switch tc.name {
+			case "ambiguous position":
+				files["p"] = forkLog(append(parent, count(-time.Millisecond, 30, 20), count(0, 80, 50))...)
+			case "parent after fork":
+				files["p"] = forkLog(parent[0], parent[1], count(time.Minute, 30, 20), parent[3])
+			}
+			var got []int64
+			for _, r := range withoutForkReplay(child, accountingLedger{Files: files}) {
+				got = append(got, r.Input)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("the fork keeps %v, want %v", got, tc.want)
+			}
+		})
+	}
 }
 
 // What a fork keeps under the replay rules of ccusage 9ac3e355 (#2741). Each case was derived from that

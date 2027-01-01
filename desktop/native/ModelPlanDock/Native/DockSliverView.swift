@@ -105,6 +105,12 @@ public struct DockSliverResolvedColorSegment: Equatable {
     public override var canBecomeKeyView:Bool{acceptsFirstResponder && !isHiddenOrHasHiddenAncestor}
     /// A click also makes a view first responder; only a key window means the keyboard is on the strip.
     public var hasKeyboardFocus:Bool{window?.isKeyWindow == true && window?.firstResponder === self}
+    /// The focused strip announces its state alone. Outside keyboard focus the label includes the marks.
+    private var focusedAccessibilityLabel: String?
+    public override func accessibilityLabel() -> String? {
+        if hasKeyboardFocus, let focusedAccessibilityLabel { return focusedAccessibilityLabel }
+        return super.accessibilityLabel()
+    }
     public override func becomeFirstResponder()->Bool{
         guard super.becomeFirstResponder() else{return false}
         needsDisplay=true;return true
@@ -128,9 +134,11 @@ public struct DockSliverResolvedColorSegment: Equatable {
     public override init(frame:NSRect){super.init(frame:frame);wantsLayer=true;layer?.masksToBounds=true;setAccessibilityElement(false);setAccessibilityRole(.button);setAccessibilityEnabled(false)}
     required init?(coder:NSCoder){fatalError("init(coder:) is unsupported")}
     public func clearPresentation() {
+        focusedAccessibilityLabel = nil
         self.image=nil;alpha=[];quotaDrawing=[];retainedBytes=0;failed=true;setAccessibilityElement(false);setAccessibilityLabel(nil);setAccessibilityEnabled(false);needsDisplay=true
     }
-    public func apply(image:CGImage?,logicalSize:CGSize,scale:Int,accessibilityLabel:String,quotaReadings:[DockSliverQuotaInput]=[])throws{
+    public func apply(image:CGImage?,logicalSize:CGSize,scale:Int,accessibilityLabel:String,
+                      quotaReadings:[DockSliverQuotaInput]=[],teChinese:Bool?=nil)throws{
         clearPresentation()
         guard (1...2).contains(scale),logicalSize.width.isFinite,logicalSize.height.isFinite,
             logicalSize.width>0,logicalSize.height>0,logicalSize.width<=4096,logicalSize.height<=4096 else{throw DockArtworkError.invalidManifest}
@@ -184,7 +192,14 @@ public struct DockSliverResolvedColorSegment: Equatable {
             let segment = DockSliverResolvedColorSegment(from:value.from,through:value.through,rgbaHex:hex,remainingPercent:value.remainingPercent,quotaRole:value.quotaRole,subscriptionID:value.subscriptionID,opacity:value.opacity,span:value.span)
             return (segment,value.ink)
         }
-        self.scale=scale;frame.size=logicalSize;failed=false;setAccessibilityElement(true);setAccessibilityEnabled(onReveal != nil);setAccessibilityLabel(accessibilityLabel);setAccessibilityIdentifier("dock.sliver")
+        self.scale=scale;frame.size=logicalSize;failed=false;setAccessibilityElement(true);setAccessibilityEnabled(onReveal != nil)
+        if let teStrip, let teChinese {
+            setAccessibilityLabel(teStrip.spokenLabel(chinese: teChinese))
+            focusedAccessibilityLabel = teStrip.focusedLabel(chinese: teChinese)
+        } else {
+            setAccessibilityLabel(accessibilityLabel)
+        }
+        setAccessibilityIdentifier("dock.sliver")
     }
     public func isPainted(atLocal point:CGPoint)->Bool{
         guard !failed,!isHiddenOrHasHiddenAncestor,bounds.contains(point),point.x.isFinite,point.y.isFinite else{return false}
@@ -376,6 +391,7 @@ public struct DockSliverResolvedColorSegment: Equatable {
         onReveal?()
     }
     public func dispose(){
+        focusedAccessibilityLabel = nil
         failed=true;quotaDrawing=[];noticeMarks=[];teStrip=nil;onNeedsFreshPresentation=nil;onReveal=nil;isTabStop=nil;onKey=nil;onFocusRequest=nil;image=nil;alpha=[];retainedBytes=0
         setAccessibilityElement(false);setAccessibilityEnabled(false);setAccessibilityLabel(nil);needsDisplay=true
     }
