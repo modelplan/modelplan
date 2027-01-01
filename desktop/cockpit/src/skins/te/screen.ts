@@ -2,13 +2,14 @@
 import { backLabel, paintNavigation } from './navigation.js';
 import { pagesFor } from '../../display/pages.js';
 import { nameHTML } from './label.js';
-import { teConsentWords } from '../../strings/te/consent.js';
+import { pageTitle, waitingTitle } from '../../display/messages.js';
 import { tePageNames } from '../../strings/te/common.js';
 import { teTourWords } from '../../strings/te/tour.js';
 import { paintDial, paintDot, paintFinish, paintKeys, paintNav, titleSign, synchronizeActivityLamps } from './controls.js';
 import { emptyState } from './overlays/empty.js';
 import { fitModelsLower, keepChartFocus } from './pages/models.js';
 import { quotaSelection } from '../../display/quota-page.js';
+import { consentStatus } from '../../display/quota-consent.js';
 import { readersOffMessage } from '../../display/quota-conclusion.js';
 import { fitMomentTitle, fitQuotaConclusion, fitQuotaLines, keepWindowScroll } from './pages/quota-lines.js';
 import { keepTape } from './pages/quota-tape.js';
@@ -123,10 +124,12 @@ function titleOf(c: TE, { selected, focusedTool, visible, maxPage }: Choice, vie
   const { firstRun, pageView, quotaView, emptyQuota, paged } = view;
   const pageName = tePageNames[c.appearance.locale][c.screenPage];
   const waitingHeading = c.screenPage !== 0 && (firstRun || focusedTool) ?
-    pageName + ' · ' + (focusedTool ? teConsentWords[c.appearance.locale].waitingTitle(focusedTool.name) : c.text('all')) : '';
+    focusedTool && !consentStatus(c, focusedTool.id, c.model?.quota(false, 'all').rows).waits ?
+      pageTitle(c.appearance.locale, c.screenPage, undefined, focusedTool.name) :
+      waitingTitle(c.appearance.locale, c.screenPage, focusedTool?.name) : '';
   // Usage and Where keep their own title over an alert, a busy reader or readers off, as over the empty state.
   const heading = view.bareTitle ? pageName : waitingHeading || (firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun :
-    pageView ? pageView.heading! : focusedTool ? pageName + ' · ' + focusedTool.name : quotaView.heading!);
+    pageView ? pageView.heading! : focusedTool ? pageTitle(c.appearance.locale, c.screenPage, undefined, focusedTool.name) : quotaView.heading!);
   const bank = maxPage && !selected ? `${c.page + 1}/${maxPage + 1}` : '';
   const pageMarker = emptyQuota || !bank ? '' : `<small data-role="page-index">${bank}</small>`;
   const origin = html(backLabel(c));

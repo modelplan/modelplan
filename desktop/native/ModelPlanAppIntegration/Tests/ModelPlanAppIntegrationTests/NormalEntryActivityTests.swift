@@ -185,6 +185,7 @@ private actor ActivityJourneyEngine: EngineClient {
         await app.prepare()
         app.updateSystemAccessibility(.init())
         let workspace = NotificationCenter(), locks = NotificationCenter()
+        tearDownOnMain { await app.stopLifecycle(); await app.composition.stop() }
         app.startLifecycle(workspace: workspace, local: NotificationCenter(), lockEvents: locks, displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
         try await wait("lit") { self.activeTiles(host) == [self.first] }
         workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
@@ -194,7 +195,6 @@ private actor ActivityJourneyEngine: EngineClient {
         try await wait("relit") { self.activeTiles(host) == [self.first] }
         locks.post(name: Notification.Name("com.apple.screenIsLocked"), object: nil)
         XCTAssertTrue(app.lifecyclePaused); XCTAssertNil(host.edgePresentation?.paintedFrame, "The suspended widget must withdraw its activity lamp")
-        await app.stopLifecycle(); await app.composition.stop()
     }
     func testEstablishedZCodeRingRendersAfterFailedAndEmptyReads() async throws {
         try await checkEstablishedRing(tool: "zai", readable: [first])
@@ -313,8 +313,12 @@ private actor ActivityJourneyEngine: EngineClient {
                 gate.contended = true
             }
         }
-        defer { editor.removeCommitObserver(commitObserver); editor.removeChangeObserver(changeObserver) }
+        defer {
+            editor.removeCommitObserver(commitObserver); editor.removeChangeObserver(changeObserver)
+            gate.release?.resume(); gate.release = nil
+        }
         let unrelated = Task { try await settings.commit(.showPercentages(false)) }
+        tearDownOnMain { _ = await unrelated.result; await app.composition.stop() }
         try await wait("unrelated save held") { gate.held && editor.isSaving }
         let host = app.composition.dock
         host.paintedSubscriptionIDsForChecks = []
@@ -353,7 +357,6 @@ private actor ActivityJourneyEngine: EngineClient {
         try await waitSaved("unhidden", app) { $0.isEmpty }
         XCTAssertEqual(try dockVisible(app), [first])
         XCTAssertEqual(editor.snapshot?.preferences.subscriptions.hiddenIDs.contains(first), false)
-        await app.composition.stop()
     }
 
     /// Invariant (macrev2-1260-2): a hide saved for known account A never transfers to a different account B;
@@ -421,6 +424,7 @@ private actor ActivityJourneyEngine: EngineClient {
             }
             defer { editor.removeCommitObserver(commitObserver); gate.release?.resume(); gate.release = nil }
             let unrelated = Task { try await settings.commit(.showPercentages(false)) }
+            tearDownOnMain { _ = await unrelated.result }
             try await wait("unrelated save held") { gate.held && editor.isSaving }
             let engine = try XCTUnwrap(app.composition.client as? ActivityJourneyEngine)
             try await engine.publish(fixture(phase: nil, sequence: 2, tool: "zai"))
@@ -490,6 +494,7 @@ private actor ActivityJourneyEngine: EngineClient {
             await withCheckedContinuation { gate.receiptRelease = $0 }
         }
         let unrelated = Task { try await settings.commit(.showPercentages(false)) }
+        tearDownOnMain { _ = await unrelated.result; await app.composition.stop() }
         try await wait("unrelated receipt held") { gate.receiptHeld && editor.isSaving }
         let written = await app.foundationStore.snapshot().preferences.showPercentages
         XCTAssertFalse(written, "the unrelated save is in the store")
@@ -526,7 +531,6 @@ private actor ActivityJourneyEngine: EngineClient {
         XCTAssertFalse(returned.preferences.subscriptions.hiddenIDs.contains(SettingsEditor.anonymousZCodeHideMarker))
         try await waitSaved("takeover saved", app) { $0 == [first, "zai#unknown"] }
         try assertHidden("takeover saved")
-        await app.composition.stop()
     }
 
     func testLegacySettingsKeepTheUnavailableZCodeRingHiddenWithoutEditing() async throws {

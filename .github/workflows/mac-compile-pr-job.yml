@@ -46,6 +46,7 @@ jobs:
       gui: ${{ steps.gui.outputs.line }}
     permissions:
       contents: read
+      actions: read
       pull-requests: read
     env:
       MACOSX_DEPLOYMENT_TARGET: '14.0'
@@ -153,6 +154,24 @@ jobs:
           if [ ! -f "$trusted/$check" ] && git cat-file -e "$SHA:$check"; then git archive "$SHA" -- "$check" | tar -x -C "$trusted"; fi
           { echo "TRUSTED=$trusted"
             echo "HEADLESS_SCRATCH=$RUNNER_TEMP/mac-pr/headless"; } >> "$GITHUB_ENV"
+      - name: Fetch the approved helper for the signed catalogue probe
+        id: catalogue
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAIN: ${{ steps.merge.outputs.main }}
+        run: |
+          # Only pinned main code runs with the read token, before any PR code.
+          changes=$(git diff --name-only "$MAIN...$SHA" -- cli/internal/catalogue clients/swift/ModelPlanWire/Sources/ModelPlanWire/Catalogue.swift)
+          if [ -z "$changes" ]; then exit 0; fi
+          echo "catalogue=true" >> "$GITHUB_OUTPUT"
+          input="$RUNNER_TEMP/catalogue-input"
+          mkdir "$input"
+          git archive "$MAIN" -- desktop/native/tools/distribution/fetch_credential_artifact.py \
+            tools/ci/github_diag.py desktop/native/credential-agent-artifact-pin.json | tar -x -C "$input"
+          cd "$input"
+          python3 -I desktop/native/tools/distribution/fetch_credential_artifact.py \
+            --output "$RUNNER_TEMP/credential-agent-input" --github-env "$GITHUB_ENV"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
@@ -327,6 +346,35 @@ jobs:
           PACKAGE_MINUTES: "45"
         run: bash "$TRUSTED/scripts/mac-compile/run.sh" "$RUNNER_TEMP/mac-pr-plan.tsv" "$RUNNER_TEMP/mac-pr" "$SHA"
 
+      - name: Read the signed app catalogue outside the checkout
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' && steps.gui_head.outcome != 'failure' && steps.package_head.outcome != 'failure' }}
+        timeout-minutes: 30
+        env:
+          CATALOGUE: ${{ steps.catalogue.outputs.catalogue }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] || [ "$CATALOGUE" != true ]; then exit 0; fi
+          source="$RUNNER_TEMP/catalogue-source"
+          build="$RUNNER_TEMP/catalogue-build"
+          git worktree add --detach "$source" "$(git rev-parse HEAD)"
+          cd "$source"
+          python3 desktop/native/tools/distribution/source_cli.py --subject . --sha "$(git rev-parse HEAD)" --out "$RUNNER_TEMP/catalogue-cli"
+          bash desktop/native/tools/package-neutral.sh "$RUNNER_TEMP/catalogue-cli" "$build" --e2e-journey
+          cd "$RUNNER_TEMP"
+          ditto "$build/ModelPlan.app" ModelPlan.app
+          codesign --verify --deep --strict ModelPlan.app
+          # Deny the original checkout, the clean packaging checkout and all build products.
+          /usr/bin/sandbox-exec -p "(version 1)(allow default)(deny file-read* (subpath \"$GITHUB_WORKSPACE\") (subpath \"$source\") (subpath \"$build\"))" \
+            "$RUNNER_TEMP/ModelPlan.app/Contents/MacOS/ModelPlan" --catalogue-probe > actual.json
+          python3 - "$source" <<'PY'
+          import json, pathlib, sys
+          folder = pathlib.Path(sys.argv[1]) / 'cli/internal/catalogue/i18n/messages'
+          expected = {file.stem: json.loads(file.read_bytes()) for file in folder.rglob('*.json')}
+          actual = json.loads(pathlib.Path('actual.json').read_bytes())
+          if not expected or actual != expected:
+              mismatched = sorted(k for k in expected.keys() | actual.keys() if expected.get(k) != actual.get(k))
+              raise SystemExit(f'Signed app catalogue differs from the source ({len(actual)} loaded, {len(expected)} expected): {mismatched}')
+          print(f'Signed app verified {len(expected)} messages outside the checkout')
+          PY
       - name: Check that this is still the pull request's head
         id: final_head
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' && steps.gui_head.outcome != 'failure' && steps.package_head.outcome != 'failure' }}

@@ -323,10 +323,14 @@ type QuotaDisplay struct {
 // QuotaConclusion (#4253) says whether a subscription lasts. WindowID is the window it speaks of and ReturnsAt that
 // window's reset, absent when unknown. PayAsYouGo: used up, and further use is billed per use.
 type QuotaConclusion struct {
-	State      QuotaConclusionState `json:"state"`
-	PayAsYouGo bool                 `json:"payAsYouGo,omitempty" null:"forbidden"`
-	WindowID   string               `json:"windowId,omitempty" null:"forbidden" schema:"maxLength=160"`
-	ReturnsAt  *time.Time           `json:"returnsAt,omitempty" null:"forbidden"`
+	State QuotaConclusionState `json:"state"`
+	// Reason is present for cannot_tell. Only just_reset names a window.
+	Reason QuotaConclusionReason `json:"reason,omitempty" null:"forbidden"`
+	// ModelCount counts distinct exhausted models for model_used_up.
+	ModelCount int        `json:"modelCount,omitempty" null:"forbidden" schema:"minimum=1"`
+	PayAsYouGo bool       `json:"payAsYouGo,omitempty" null:"forbidden"`
+	WindowID   string     `json:"windowId,omitempty" null:"forbidden" schema:"maxLength=160"`
+	ReturnsAt  *time.Time `json:"returnsAt,omitempty" null:"forbidden"`
 	// RunsOutAt and Span are present with runs_out only: when it runs out, and how long before the reset that is.
 	RunsOutAt *time.Time `json:"runsOutAt,omitempty" null:"forbidden"`
 	Span      *QuotaSpan `json:"span,omitempty" null:"forbidden"`
@@ -391,6 +395,8 @@ type QuotaCell struct {
 type QuotaWindowDisplay struct {
 	ID    string     `json:"id"`
 	State QuotaState `json:"state"`
+	// Conclusion (quotaConclusionV1) is this plan window's own statement.
+	Conclusion *QuotaConclusion `json:"conclusion,omitempty" null:"forbidden"`
 	// RunsOutAt is present only for a trusted early run-out.
 	RunsOutAt *time.Time `json:"runsOutAt,omitempty" null:"forbidden"`
 }

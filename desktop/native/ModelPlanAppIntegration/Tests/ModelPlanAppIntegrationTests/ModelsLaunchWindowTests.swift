@@ -315,7 +315,27 @@ import XCTest
         let background = ClickReceiver(frame: NSRect(origin: .zero, size: rect.size))
         host.contentView = background
         let probe = LaunchProbe()
-        defer { deck.onInput = nil; probe.controller.close(.page); host.close() }
+        var planted: NSPanel?
+        @MainActor func closeWindows() async throws {
+            let numbers = [host.windowNumber] + (planted.map { [$0.windowNumber] } ?? [])
+            deck.onInput = nil
+            probe.controller.close(.page)
+            planted?.close()
+            host.close()
+            try await waitForAppKit("WindowServer to drop the test windows") {
+                let listed = (NSWindow.windowNumbers(options: [.allSpaces]) ?? []).map(\.intValue)
+                return !numbers.contains(where: listed.contains)
+            }
+        }
+        // A throw during a click or a full-screen transition still has to leave the Space.
+        tearDownOnMain {
+            guard host.isVisible || planted?.isVisible == true else { return }
+            if probe.inFullScreen {
+                host.toggleFullScreen(nil)
+                _ = try? await waitForAppKit("full screen exit during teardown") { !probe.inFullScreen }
+            }
+            _ = try? await closeWindows()
+        }
         deck.install(WKWebView(), in: background)
         deck.place(in: deck.surfaceBounds, scale: 1)
         deck.apply(.init(context: "probe", viewRevision: 1, lamps: [], disabled: [], a11ySummary: "Models"))
@@ -332,8 +352,6 @@ import XCTest
         let models = try XCTUnwrap(deck.input.parts["key-page-models"])
         let quota = try XCTUnwrap(deck.input.parts["key-page-quota"])
         let usual = host.convertPoint(toScreen: NSPoint(x: rect.width / 2, y: rect.height - 36))
-        var planted: NSPanel?
-        defer { planted?.close() }
         if plantWindow {
             let panel = NSPanel(contentRect: NSRect(x: usual.x - 24, y: usual.y - 24, width: 48, height: 48),
                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -407,14 +425,7 @@ import XCTest
             try await waitForHost(host, "the Deck after full screen")
         }
         // Leave no window behind for the next test.
-        let numbers = [host.windowNumber] + (planted.map { [$0.windowNumber] } ?? [])
-        deck.onInput = nil
-        planted?.close()
-        host.close()
-        try await waitForAppKit("WindowServer to drop the test windows") {
-            let listed = (NSWindow.windowNumbers(options: [.allSpaces]) ?? []).map(\.intValue)
-            return !numbers.contains(where: listed.contains)
-        }
+        try await closeWindows()
     }
 }
 
@@ -520,7 +531,7 @@ private final class CountingCenter: NotificationCenter, @unchecked Sendable {
 
     func testAPressCancelsAtEachSecond() throws {
         let bench = try LaunchBench()
-        defer { bench.deck.close() }
+        defer { bench.controller?.close(.page); bench.deck.close() }
         for ms in [0.0, 1000, 2000, 2999] {
             for press in [ModelsLaunchPress.down, .click, .cancel] {
                 try bench.start()
@@ -578,7 +589,7 @@ private final class CountingCenter: NotificationCenter, @unchecked Sendable {
 
     func testEscapeCountsOnlyWithTheKeyboardOnTheDeck() throws {
         let bench = try LaunchBench()
-        defer { bench.deck.close() }
+        defer { bench.controller?.close(.page); bench.deck.close() }
         let controller = try XCTUnwrap(bench.controller)
         XCTAssertFalse(controller.escape(), "nothing is open")
         try bench.start()

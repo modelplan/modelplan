@@ -1206,7 +1206,11 @@
        "windows": [
         {
          "id": "weekly:604800:main:main",
-         "state": "stale"
+         "state": "stale",
+         "conclusion": {
+          "state": "cannot_tell",
+          "reason": "too_few_readings"
+         }
         }
        ],
        "availabilityNotice": {
