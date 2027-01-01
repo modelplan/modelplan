@@ -157,7 +157,7 @@ import ModelPlanWire
                     lit("key-page-quota") && lamps().contains(single ? "key-sub-1-lamp" : "key-sub-2-lamp")
                 }
                 if single {
-                    let web = try XCTUnwrap(page.verificationWebView)
+                    let web = try XCTUnwrap(deck.lcd.subviews.first as? WKWebView)
                     let line = try await web.evaluateJavaScript("document.querySelector('.te-quota-conclusion').innerText") as? String
                     let event = try XCTUnwrap(data.details?.resetEvents.first)
                     let formatter = DateFormatter()
