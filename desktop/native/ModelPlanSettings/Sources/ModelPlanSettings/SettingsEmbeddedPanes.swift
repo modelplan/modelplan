@@ -109,6 +109,7 @@ import AppKit
             consent.look = look
             plugins?.look = look
             for field in aliases.values { dress(field) }
+            padCard()
         }
     }
 
@@ -121,6 +122,7 @@ import AppKit
         consent.listPane = look == nil ? nil : listPane
         consent.look = look
         add(consent)
+        padCard()
         // Another presentation may have drawn the rows with alias fields of its own; draw them again with these.
         consent.setSubscriptionRows(nil)
         editorObserver = editor.observeChanges { [weak self] in self?.refresh() }
@@ -142,7 +144,12 @@ import AppKit
         view.look = look
         plugins = view
         add(view)
+        padCard()
         refreshPlugins()
+    }
+    /// The card ends where the pane does. The plugin rows bring their own room below; the consent view brings none.
+    private func padCard() {
+        stack.edgeInsets.bottom = look != nil && plugins == nil ? SettingsScopeConsentView.cardPadding : 0
     }
     /// Redraws the plugin rows only when something they show changed, so an engine update leaves focus where it is.
     public func refreshPlugins() {

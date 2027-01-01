@@ -287,6 +287,30 @@ import ModelPlanShellInterface
 /// The sidebar cells are labels and icons. Route the whole row to the table and select
 /// on the press, before a page change can move focus into the detail column.
 @MainActor private final class SettingsSidebarTable: NSTableView {
+  /// Set while the keyboard drives the sidebar. The list has no focus ring, so the selected row carries the cue.
+  private(set) var keyboardFocus = false { didSet { redrawRows() } }
+
+  func redrawRows() {
+    enumerateAvailableRowViews { row, _ in row.needsDisplay = true }
+  }
+
+  override func becomeFirstResponder() -> Bool {
+    let accepted = super.becomeFirstResponder()
+    if accepted { keyboardFocus = NSApp.currentEvent?.type == .keyDown }
+    return accepted
+  }
+
+  override func resignFirstResponder() -> Bool {
+    let accepted = super.resignFirstResponder()
+    if accepted { keyboardFocus = false }
+    return accepted
+  }
+
+  override func keyDown(with event: NSEvent) {
+    keyboardFocus = true
+    super.keyDown(with: event)
+  }
+
   override func hitTest(_ point: NSPoint) -> NSView? {
     super.hitTest(point) == nil ? nil : self
   }
@@ -295,6 +319,7 @@ import ModelPlanShellInterface
     let index = row(at: convert(event.locationInWindow, from: nil))
     guard index >= 0 else { return }
     window?.makeFirstResponder(self)
+    keyboardFocus = false
     selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
   }
 }
@@ -316,6 +341,8 @@ import ModelPlanShellInterface
     table.style = .sourceList
     // The source list's automatic selection fills the entire row, including the group gap.
     table.selectionHighlightStyle = .none
+    // A ring around the whole list would cross the last row; the selected row shows keyboard focus instead.
+    table.focusRingType = .none
     table.headerView = nil
     table.backgroundColor = .clear
     table.intercellSpacing = .zero
@@ -333,6 +360,18 @@ import ModelPlanShellInterface
 
   required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
 
+  /// The highlight's colour follows the window's key state, which does not redraw a row by itself.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    let center = NotificationCenter.default
+    let names = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification]
+    for name in names { center.removeObserver(self, name: name, object: nil) }
+    guard let window else { return }
+    for name in names { center.addObserver(self, selector: #selector(redrawRows), name: name, object: window) }
+  }
+
+  @objc private func redrawRows() { (table as? SettingsSidebarTable)?.redrawRows() }
+
   override func layout() {
     super.layout()
     table.frame = NSRect(x: 0, y: bounds.height - 12 - 249, width: bounds.width, height: 249)
@@ -349,7 +388,7 @@ import ModelPlanShellInterface
 
   func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
     let name = titles[parts[row].id] ?? parts[row].id
-    let cell = NSTableCellView()
+    let cell = SettingsSidebarCell()
     let icon = NSImageView(frame: NSRect(x: 19, y: 7, width: 16, height: 16))
     icon.image = NSImage(systemSymbolName: symbols[row], accessibilityDescription: nil)
     icon.setAccessibilityElement(false)
@@ -368,7 +407,19 @@ import ModelPlanShellInterface
   }
 }
 
+/// Measured from the top, like the highlight, so the taller row with the group gap keeps them together.
+@MainActor private final class SettingsSidebarCell: NSTableCellView {
+  override var isFlipped: Bool { true }
+}
+
 @MainActor final class SettingsSidebarRow: NSTableRowView {
+  // With the list's own highlight off, AppKit does not redraw a row whose selection changes.
+  override var isSelected: Bool { didSet { needsDisplay = true } }
+
+  var showsKeyboardFocus: Bool {
+    guard isSelected, let table = superview as? SettingsSidebarTable else { return false }
+    return table.keyboardFocus && window?.firstResponder === table
+  }
   // The extra nine points after Privacy are a gap, outside its 30-point cell.
   var selectionRect: NSRect { NSRect(x: 8, y: 1, width: 148, height: 28) }
 
@@ -378,6 +429,11 @@ import ModelPlanShellInterface
     let color = active ? NSColor.controlAccentColor : .unemphasizedSelectedContentBackgroundColor
     color.setFill()
     NSBezierPath(roundedRect: selectionRect, xRadius: 7, yRadius: 7).fill()
+    guard showsKeyboardFocus else { return }
+    (active ? NSColor.selectedMenuItemTextColor : .keyboardFocusIndicatorColor).setStroke()
+    let ring = NSBezierPath(roundedRect: selectionRect.insetBy(dx: 2, dy: 2), xRadius: 5, yRadius: 5)
+    ring.lineWidth = 1.5
+    ring.stroke()
   }
 
   override func draw(_ dirtyRect: NSRect) {

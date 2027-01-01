@@ -647,6 +647,13 @@ extension SettingsFrameWindowServerTests {
         func fields(_ view: NSView) -> [NSTextField] { ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(fields) }
         XCTAssertFalse(fields(permissions).isEmpty)
         for field in fields(permissions) { XCTAssertGreaterThanOrEqual(field.bounds.width, 200, field.stringValue) }
+        // The card starts seven points under its heading. Its first line and its end keep clear of the border.
+        let name = try XCTUnwrap(fields(permissions).first)
+        let cardTop = heading.convert(heading.bounds, to: page).maxY + 7
+        XCTAssertEqual(name.convert(name.bounds, to: page).minY - cardTop, 6, accuracy: 1)
+        let lowest = try XCTUnwrap(access.arrangedSubviews.last)
+        XCTAssertNotEqual((lowest as? NSBox)?.boxType, .separator, "no divider ends the card")
+        XCTAssertGreaterThanOrEqual(permissionPane.frame.maxY - lowest.convert(lowest.bounds, to: page).maxY, 5.5)
         let reset = try XCTUnwrap(find("subscriptions.resetOrder", in: frame.bodyView) as? NSButton)
         XCTAssertFalse(reset.isEnabled)
         let first = try XCTUnwrap(find("subscriptions.visible." + ids[0], in: frame.bodyView) as? NSSwitch)

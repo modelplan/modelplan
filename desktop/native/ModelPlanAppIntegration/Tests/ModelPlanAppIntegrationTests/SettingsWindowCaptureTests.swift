@@ -1330,11 +1330,6 @@ private actor SettingsSceneEngine: EngineClient {
                 }
                 return false
             }
-            let frame = try XCTUnwrap(view as? TEWindowFrame)
-            let table = try XCTUnwrap(frame.navigationTable)
-            let selection = try XCTUnwrap(table.rowView(atRow: table.selectedRow, makeIfNecessary: true))
-            selection.needsDisplay = true
-            view.needsDisplay = true
         }, file: "settings-widget-active-\(suffix)", into: folder))
 
         try await editor.commit(SettingsB21Edit.autoHide(true))

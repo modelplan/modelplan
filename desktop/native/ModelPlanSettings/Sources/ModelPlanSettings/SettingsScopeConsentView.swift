@@ -45,6 +45,10 @@ import ModelPlanWire
     private static let hostedColumn: CGFloat = 424
     /// The least width a row's text keeps beside its buttons there.
     private static let hostedRowText: CGFloat = 200
+    /// The room between the card's border and what stands first or last inside it.
+    static let cardPadding: CGFloat = 6
+    /// The page starts the card this far under the group's heading.
+    private static let cardTop: CGFloat = 7
     /// D87 slice 6/7: the Subscriptions rows. Nil context keeps the plain per-tool list (first run, direct drives).
     private var rowsContext: SubscriptionRowsContext?
     private var rowsSignature: String?
@@ -332,6 +336,17 @@ import ModelPlanWire
         addArrangedSubview(field)
         field.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
     }
+    /// The hosted page draws the card around what follows the heading. The first view stands inside it, whatever it is,
+    /// and a row's divider does not end the card.
+    private func padCard() {
+        guard let heading = permissionsHeading, let index = arrangedSubviews.firstIndex(of: heading),
+              arrangedSubviews.indices.contains(index + 1) else { return }
+        let own = (arrangedSubviews[index + 1] as? NSStackView)?.edgeInsets.top ?? 0
+        setCustomSpacing(Self.cardTop + Self.cardPadding - own, after: heading)
+        if let last = arrangedSubviews.last as? NSBox, last.boxType == .separator {
+            removeArrangedSubview(last); last.removeFromSuperview()
+        }
+    }
     /// One horizontal line of related buttons, in reading order.
     private func line(_ views: [NSView]) {
         let row = NSStackView(views: views); row.orientation = .horizontal; row.alignment = .centerY; row.spacing = 8
@@ -388,6 +403,13 @@ import ModelPlanWire
         }
         addArrangedSubview(row); row.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         if stacked { copy.widthAnchor.constraint(equalTo: row.widthAnchor).isActive = true }
+        else if look != nil {
+            // A centred horizontal stack does not keep its own vertical insets around the taller side.
+            NSLayoutConstraint.activate([
+                copy.topAnchor.constraint(greaterThanOrEqualTo: row.topAnchor, constant: row.edgeInsets.top),
+                copy.bottomAnchor.constraint(lessThanOrEqualTo: row.bottomAnchor, constant: -row.edgeInsets.bottom),
+            ])
+        }
         let line = SettingsGrid.divider()
         addArrangedSubview(line); line.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         if look != nil {
@@ -722,6 +744,7 @@ import ModelPlanWire
             label(.init("Reading permissions", "读取权限"), heading: true)
             label(Self.activityDisclosure, secondary: true)
         }
+        defer { if look != nil, rowsMode { padCard() } }
         if controller.needsKeychainAccess && !rowsMode {
             label(.init("Keychain access needed to read Claude Code", "需要允许读取钥匙串"))
             arrangedSubviews.last?.setAccessibilityIdentifier("scope.keychain.needed")

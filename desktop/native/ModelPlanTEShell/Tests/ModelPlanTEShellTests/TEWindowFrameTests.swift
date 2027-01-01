@@ -218,8 +218,15 @@ final class TEWindowFrameTests: XCTestCase {
     XCTAssertEqual(privacy.selectionRect, other.selectionRect)
     XCTAssertEqual(privacy.frame.height - other.frame.height, 9)
     let cell = try XCTUnwrap(table.view(atColumn: 0, row: 5, makeIfNecessary: true) as? NSTableCellView)
-    XCTAssertEqual(cell.textField?.frame.midY, privacy.selectionRect.midY)
-    XCTAssertEqual(cell.imageView?.frame.midY, privacy.selectionRect.midY)
+    // Both in the row's coordinates: the cell has its own, and measuring in those hid a 9 pt offset.
+    for index in 0..<table.numberOfRows {
+      let row = try XCTUnwrap(table.rowView(atRow: index, makeIfNecessary: true) as? SettingsSidebarRow)
+      let cell = try XCTUnwrap(table.view(atColumn: 0, row: index, makeIfNecessary: true) as? NSTableCellView)
+      row.layoutSubtreeIfNeeded()
+      for view in [try XCTUnwrap(cell.textField) as NSView, try XCTUnwrap(cell.imageView)] {
+        XCTAssertEqual(row.convert(view.bounds, from: view).midY, row.selectionRect.midY, accuracy: 0.5, "row \(index)")
+      }
+    }
 
     let primary = TEWindowFrame.makeKey("Done", style: .primary, finish: .silver)
     frame.bodyView.addSubview(primary)
@@ -232,6 +239,39 @@ final class TEWindowFrameTests: XCTestCase {
     let closed = expectation(forNotification: NSWindow.willCloseNotification, object: window)
     window.cancelOperation(nil)
     wait(for: [closed], timeout: 1)
+  }
+
+  /// A page the app opens in the open window, or another row, takes the highlight from the old row.
+  @MainActor
+  func testTheSidebarRedrawsBothRowsWhenTheSelectionMovesAndMarksKeyboardFocusOnTheRow() throws {
+    let frame = TEWindowFrame(surface: try Self.surface("settings"), finish: .silver)
+    let window = frame.makeWindow(title: "Settings")
+    defer { window.close() }
+    frame.layoutSubtreeIfNeeded()
+    let table = try XCTUnwrap(frame.navigationTable)
+    XCTAssertEqual(table.focusRingType, .none)
+    let rows = try (0..<table.numberOfRows).map {
+      try XCTUnwrap(table.rowView(atRow: $0, makeIfNecessary: true) as? SettingsSidebarRow)
+    }
+    func move(from old: Int, to new: Int, _ change: () throws -> Void) rethrows {
+      for row in rows { row.needsDisplay = false }
+      try change()
+      XCTAssertTrue(rows[old].needsDisplay, "the old row \(old) is drawn again")
+      XCTAssertTrue(rows[new].needsDisplay, "the new row \(new) is drawn again")
+      XCTAssertEqual(rows.indices.filter { rows[$0].isSelected }, [new])
+    }
+    move(from: 0, to: 6) { frame.selectSection("section-diag") }
+    move(from: 6, to: 4) { table.selectRowIndexes(IndexSet(integer: 4), byExtendingSelection: false) }
+
+    XCTAssertTrue(window.makeFirstResponder(table))
+    XCTAssertFalse(rows[4].showsKeyboardFocus, "no ring until a key is used")
+    let down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
+    try move(from: 4, to: 5) {
+      table.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
+        modifierFlags: [.numericPad, .function], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+        characters: down, charactersIgnoringModifiers: down, isARepeat: false, keyCode: 125)))
+    }
+    XCTAssertEqual(rows.indices.filter { rows[$0].showsKeyboardFocus }, [5])
   }
 
   /// #3151: the content left taller than its window (the title and the window buttons cut off at the top) is put right,
