@@ -206,7 +206,7 @@ private extension HardwareKnobStop {
     private let targets: [DeckTierTarget]
 
     private func printedTier(at point: CGPoint) -> TEEffortLevel? {
-        guard let knob = parts["knob"] else { return nil }
+        guard !deck.launch.showsButton, let knob = parts["knob"] else { return nil }
         let rect = knob.part.rect
         let center = CGPoint(x: rect.x + rect.w / 2, y: rect.y + rect.h / 2)
         return targets.first(where: { $0.contains(point, center: center) })?.level
@@ -226,10 +226,14 @@ private extension HardwareKnobStop {
         guard level != hoveredMissingTier else { return }
         hoveredMissingTier = level
         tierHintTimer?.invalidate()
+        tierHintTimer = nil
         guard let level else { return }
-        tierHintTimer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { [weak self] _ in
+        // AppKit can still be tracking the pointer after a press. Use the same run-loop modes as the controls.
+        let timer = Timer(timeInterval: 0.35, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.showLockHint(missing: level) }
         }
+        tierHintTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
     private var suspended = false
     private var hasSheet: Bool { deck.window?.hasDeckInputSheet == true }
@@ -356,9 +360,30 @@ private extension HardwareKnobStop {
         deck.onInput?(.init(context: frame.context, viewRevision: frame.viewRevision, event: event))
     }
     private func key(_ id: String) -> TEPressControl {
+        // The launch button counts on release, so a press can still slide off it.
+        if id == "knob" { return .init(id: id, kind: .knob, activation: .onRelease) }
         let kind: TEPressKind = id.hasPrefix("key-sub-") ? .dark :
             (id.hasPrefix("key-page-") ? .light : (id.hasPrefix("key-model-") ? .model : .grey))
         return .init(id: id, kind: kind, activation: id == "key-close" ? .onRelease : .onPress)
+    }
+    /// The knob part answers as a plain button while it is the launch button (#4273).
+    private func kind(_ view: DeckPartView) -> ShellLayout.Kind {
+        view.part.kind == .knob && deck.launch.showsButton ? .key : view.part.kind
+    }
+    /// A press or a turn belongs to the face it began on.
+    func knobFaceChanges() {
+        hoverTier(at: nil)
+        if held?.part.kind == .knob || knob.holdingSpace { cancel(.controlDisabled) }
+    }
+    func describeLaunch() {
+        guard deck.launch.showsButton, let view = parts["knob"] else { return }
+        let lang: TEControlStrings.Language = deck.controls.presentation?.locale == .en ? .en : .zh
+        view.setAccessibilityLabel(TEControlStrings.launchLabel(lang))
+        view.setAccessibilityValue(TEControlStrings.launchValue(deck.metal.launchDisplay, lang))
+    }
+    private func activated(_ view: DeckPartView, pointerGen: Int) {
+        if kind(view) == .key, view.part.kind == .knob { deck.launch.press() }
+        else { send(.commit(.init(partId: view.id, pointerGen: pointerGen))) }
     }
     private func turn(_ batch: [TEKnobEvent], _ cause: TEKnobInputs.Cause = .step) {
         for event in TEKnobInputs.events(for: batch, cause: cause) { send(event) }
@@ -374,6 +399,7 @@ private extension HardwareKnobStop {
     }
 
     func clear() {
+        hoverTier(at: nil)
         tapeContact = false
         cancel(.formChanged)
         timer?.invalidate()
@@ -394,7 +420,8 @@ private extension HardwareKnobStop {
         deck.lcd.setAccessibilityLabel(nil)
     }
 
-    func update(_ frame: HardwareFrame, previous: HardwareFrame?, resuming: Bool = false) {
+    func update(_ frame: HardwareFrame, previous: HardwareFrame?, resuming: Bool = false,
+                again: Bool = false) {
         guard !suspended else {
             if let directive = frame.focus { suspendedFocus = directive }
             return
@@ -423,14 +450,15 @@ private extension HardwareKnobStop {
         let sameView = previous?.context == frame.context && previous?.viewRevision == frame.viewRevision
         let sameSubject = sameView && previous?.currentLevel == current
             && previous?.recommendedTier == frame.recommendedTier && previous?.fallbackTier == frame.fallbackTier
-        let available = !tourLocked.contains("knob") && !disabled.contains("knob") && offered.contains(real)
+        let launches = deck.launch.showsButton
+        let available = !launches && !tourLocked.contains("knob") && !disabled.contains("knob") && offered.contains(real)
         let enabled = available && (lock == nil || lock?.allowedParts?.contains("knob") == true)
         if sameView, let held, let previous {
             let old = previous.legends?.first { $0.partId == held.id }
             let new = frame.legends?.first { $0.partId == held.id }
             if frame.legends != nil && old != new { cancel(.formChanged, reason: .objectChanged) }
         }
-        if held?.part.kind == .knob, !sameSubject || real != knob.real || !enabled || offered != knob.offered {
+        if !launches, held?.part.kind == .knob, !sameSubject || real != knob.real || !enabled || offered != knob.offered {
             cancel(.controlDisabled)
         }
         let preview = frame.previewLevel
@@ -446,24 +474,29 @@ private extension HardwareKnobStop {
             turn(knob.resetSubject(real: real, enabled: enabled, offered: offered), .frame)
             if endsRest { send(.knobPreviewExit(.init(partId: "knob"))) }
         }
-        if !knob.comparing, !knob.dragging, knob.shown != (preview ?? real),
+        if !launches, !knob.comparing, !knob.dragging, knob.shown != (preview ?? real),
            knob.holdingSpace || held?.part.kind == .knob {
             cancel(.formChanged, reason: .objectChanged)
         }
         knob.reconcile(preview: preview, showWhileLocked: available && frame.inputLock != nil)
         if let index = frame.sliderPosition, !lever.isDragging, lever.selected != index { lever.setSelected(index) }
-        if let held, tourLocked.contains(held.id) || disabled.contains(held.id) { cancel(.controlDisabled) }
+        if let held, tourLocked.contains(held.id) || disabled.contains(held.id) && kind(held) == held.part.kind { cancel(.controlDisabled) }
         for (id, view) in parts {
             let legend = deck.controls.legends.first { $0.partId == id }
+            let launcher = launches && view.part.kind == .knob
             let reason = (tourLocked.contains(id) ? frame.tour?.lockReason : nil)
                 ?? (lock?.allowedParts?.contains(id) == true ? nil : lock?.reason)
-                ?? frame.disabled.first { $0.partId == id }?.reason
-            view.enabled = reason == nil && (view.part.kind != .knob || enabled)
+                ?? (launcher ? nil : frame.disabled.first { $0.partId == id }?.reason)
+            view.enabled = reason == nil && (view.part.kind != .knob || launcher || enabled)
             view.setAccessibilityEnabled(canUse(view))
 
             view.setAccessibilityHelp(reason)
             switch view.part.kind {
+            case .knob where launcher:
+                view.setAccessibilityRole(.button)
+                describeLaunch()
             case .knob:
+                view.setAccessibilityRole(.incrementor)
                 view.setAccessibilityLabel(TEControlStrings.knobLabel(lang))
                 view.setAccessibilityValue(TEControlStrings.knobValue(shown: knob.shown, real: real, enabled: enabled, lang,
                                                                       currentKnown: current != nil, recommended: recommended))
@@ -492,7 +525,8 @@ private extension HardwareKnobStop {
         guard !hasSheet else { refresh(); return }
         let overlayReturn = lock == nil ? beforeOverlay : nil
         if lock == nil { beforeOverlay = nil }
-        switch resuming ? suspendedFocus : frame.focus {
+        // A frame that is only read again has had its directive.
+        switch resuming ? suspendedFocus : again ? nil : frame.focus {
         case .focusExit(let exit):
             focusMode = .keyboard
             advance(from: exit.partId, backwards: exit.direction == .prev)
@@ -602,8 +636,10 @@ private extension HardwareKnobStop {
         return CGPoint(x: rect.x + rect.w / 2 + p.x - view.bounds.midX,
                        y: rect.y + rect.h / 2 + p.y - view.bounds.midY)
     }
-    private func outside(_ p: CGPoint, in view: NSView) -> Double {
-        hypot(max(0, -p.x, p.x - view.bounds.width), max(0, -p.y, p.y - view.bounds.height))
+    private func outside(_ p: CGPoint, in view: DeckPartView) -> Double {
+        // The knob's view also holds the printed tiers; the round button ends at its socket.
+        if view.part.kind == .knob { return max(0, point(p, in: view).length - view.part.rect.w / 2) }
+        return hypot(max(0, -p.x, p.x - view.bounds.width), max(0, -p.y, p.y - view.bounds.height))
     }
     func showLockHint(_ view: DeckPartView) {
         guard !suspended, !hasSheet, inputLock == nil, view.offersLockHint, !view.enabled,
@@ -622,9 +658,11 @@ private extension HardwareKnobStop {
         guard canUse(view) else { return }
         pointerPressed()
         if view.part.kind == .knob, point(p, in: view).length > Self.params.knob.rimOuterRadiusPt {
+            guard kind(view) == .knob else { return }
             let printed = tierPoint(p, in: view)
             guard let level = tier(at: printed) else {
-                tierHintTimer?.invalidate()
+                // The press ends this hover. A later hover on the same tier needs a fresh timer.
+                hoverTier(at: nil)
                 if let missing = missingTier(at: printed) { showLockHint(missing: missing) }
                 return
             }
@@ -638,7 +676,7 @@ private extension HardwareKnobStop {
         gen = deck.nextPointer()
         forceTouchSequence = forceTouch
         held = view
-        switch view.part.kind {
+        switch kind(view) {
         case .knob:
             let frame = deck.lastFrame
             let fallback = frame?.fallbackTier?.rawValue == knob.real.code ? knob.real : nil
@@ -654,7 +692,7 @@ private extension HardwareKnobStop {
             feedback.handle(events)
             if events.contains(.activated(view.id)) {
                 refresh()
-                send(.commit(.init(partId: view.id, pointerGen: gen)))
+                activated(view, pointerGen: gen)
                 return
             }
         }
@@ -662,7 +700,7 @@ private extension HardwareKnobStop {
     }
     func move(_ view: DeckPartView, to p: CGPoint) {
         guard canUse(view), held === view, heldTier == nil else { return }
-        switch view.part.kind {
+        switch kind(view) {
         case .knob:
             let events = knob.pointerMove(to: point(p, in: view), pointerId: gen)
             if knob.dragging, let drag = knob.dragMode {
@@ -695,7 +733,7 @@ private extension HardwareKnobStop {
             refresh()
             return
         }
-        switch view.part.kind {
+        switch kind(view) {
         case .knob:
             let events = knob.pointerUp(pointerId: gen, insideTarget: point(p, in: view).length <= Self.params.knob.rimOuterRadiusPt)
             if let mode {
@@ -709,7 +747,7 @@ private extension HardwareKnobStop {
             shift(events)
         default:
             let events = keys.pointerUp(pointerId: gen, outsideDistance: outside(p, in: view), enabled: view.enabled)
-            if events.contains(.activated(view.id)) { send(.commit(.init(partId: view.id, pointerGen: gen))) }
+            if events.contains(.activated(view.id)) { activated(view, pointerGen: gen) }
             else if key(view.id).activation == .onRelease {
                 send(.cancel(.init(partId: view.id, pointerGen: gen, reason: .releasedOutside)))
             }
@@ -737,7 +775,7 @@ private extension HardwareKnobStop {
     }
     func scroll(_ event: NSEvent) {
         deck.dismissKnobHint()
-        guard let view = parts["knob"], canUse(view) else { return }
+        guard let view = parts["knob"], canUse(view), kind(view) == .knob else { return }
         // The preview moves the keyboard responder to the knob. Keep its ring visible
         // for keyboard navigation, even when the preview starts with a wheel or trackpad.
         if focusMode != .keyboard { hideFocusRing() }
@@ -752,19 +790,19 @@ private extension HardwareKnobStop {
 
     func activate(_ view: DeckPartView) -> Bool {
         guard canUse(view) else { return false }
-        if view.part.kind == .knob { return step(view, forward: true) }
+        if kind(view) == .knob { return step(view, forward: true) }
         if view.part.kind == .slider { return false }
         let events = keys.keyActivate(key(view.id), isRepeat: false)
         feedback.handle(events)
         guard events.contains(.activated(view.id)) else { return false }
-        send(.commit(.init(partId: view.id, pointerGen: deck.nextPointer())))
+        activated(view, pointerGen: deck.nextPointer())
         refresh()
         return true
     }
 
     func step(_ view: DeckPartView, forward: Bool) -> Bool {
         guard canUse(view) else { return false }
-        switch view.part.kind {
+        switch kind(view) {
         case .knob:
             let key: TEKnobKey = forward ? .up : .down
             turn(knob.keyDown(key, isRepeat: false).events)
@@ -874,7 +912,10 @@ private extension HardwareKnobStop {
         if !command, let target, canUse(target) {
             let dial: [String: TEKnobKey] = ["ArrowUp":.up,"ArrowDown":.down,"ArrowLeft":.left,"ArrowRight":.right,
                                             "Home":.home,"End":.end,"Escape":.escape," ":.space]
-            if target.part.kind == .knob, let button = dial[key] {
+            if target.part.kind == .knob, kind(target) == .key, ["Home", "End"].contains(key) || key.hasPrefix("Arrow") {
+                return true // The button has no steps, and the page must not turn the hidden dial.
+            }
+            if kind(target) == .knob, let button = dial[key] {
                 let result = down ? knob.keyDown(button, isRepeat: event.isARepeat) : knob.keyUp(button)
                 turn(result.events)
                 refresh()
@@ -884,7 +925,7 @@ private extension HardwareKnobStop {
                 let moves: [String: TELeverKey] = ["ArrowLeft":.left,"ArrowRight":.right,"Home":.home,"End":.end]
                 if let move = moves[key] { shift(lever.keyDown(move)); refresh(); return true }
             }
-            if target.part.kind == .key, key == " " || key == "Enter" {
+            if kind(target) == .key, key == " " || key == "Enter" {
                 if down, !event.isARepeat { _ = activate(target) }
                 return true
             }

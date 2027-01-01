@@ -195,6 +195,7 @@ public enum EngineDeadlineFacts {
     /// Consumers must discard session placement and scope for these members on every refresh.
     public private(set) var memberInstability:[String:Bool] = [:]
     public var language="en"
+    var percentageMode: PercentageMode = .remaining
     var teWidgetEnabled = false
     /// D466 / DOCK-3.7-05: the shared news clock (also handed to the Dock host, which records looks). Every refresh ticks
     /// it with the items drawn; an item it retired is left out of the dot, the card block and the alert row alike.
@@ -697,8 +698,11 @@ public enum EngineDeadlineFacts {
         }
         let lines = EngineAccountMemberCatalogue(rows: value.menuRows).members.map { member -> String in
             let row = member.row
-            let reading = try? DockInstrumentProjection.evaluate(makeInput(member, now: context.now), now: context.now)
-            let number = reading?.remainingPercent.map { " · \(Int($0.rounded()))%" } ?? ""
+            let input = makeInput(member, now: context.now)
+            let reading = try? DockInstrumentProjection.evaluate(input, now: context.now)
+            let number = reading?.remainingPercent.map { remaining in
+                " · " + EngineMenuBarTitle.menuPercentage(remaining: remaining, input: input)
+            } ?? ""
             let language: SettingsLanguage = english ? .english : .chinese
             let cause = cause(member, now: context.now)
             let failed = row.state == .failed || row.state == .needsAction || row.state == .needsKeychain ||
@@ -1070,6 +1074,7 @@ public enum EngineDeadlineFacts {
         input.duplicateAccountTag=member.duplicateTag
         // D661a: the window tag follows the interface language. Only the widget dial opts into the binding-window choice, through forWidgetDial() (ruling 1646b).
         input.englishLabels=english
+        input.showUsedPercent = percentageMode == .used
         // A non-fresh row remains non-fresh. The Dock model currently cannot
         // display a current weekly window while its overall input is non-fresh.
         let authorized = row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired
@@ -1107,6 +1112,9 @@ public enum EngineDeadlineFacts {
                     projected.remainingPercent = kept.remainingPercent; projected.resetsAt = kept.resetsAt
                     projected.validity = .retained(observedAt: kept.observedAt, until: kept.until)
                     keptReading = true
+                }
+                if window.limitKey == "mcp", let count = window.mcpRemaining, count >= 0 {
+                    projected.mcpRemaining = count
                 }
                 input.windows.append(projected)
             }

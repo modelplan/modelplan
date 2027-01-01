@@ -122,9 +122,9 @@ test('P2-44 B empty 5 puts the white monospace command below the hint and separa
 
 test('P2-44 B empty 6 renders the frozen E2 routes and primary action', async ({ page }) => {
   await quota(page, false);
-  for (const text of ['本机没找到支持的工具', '本机读取 Claude Code、Codex、Cursor、GitHub Copilot、Gemini CLI、Grok Build、Kimi Code、ZCode / GLM、OpenCode Go、Kiro、Antigravity',
+  for (const text of ['本机没找到支持的工具', '本机登录 Claude Code、Codex、Cursor、GitHub Copilot、Gemini CLI、Grok Build、Kimi Code、ZCode / GLM、OpenCode Go、Kiro、Antigravity',
     'API 密钥 Kimi Code、ZCode / GLM、OpenCode Go、MiniMax、DeepSeek API', '装了却没找到？在终端里运行']) await expect(page.getByText(text, { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: '接入… ⏎' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '订阅管理 ⏎' })).toBeVisible();
 });
 
 test('P2-44 B first run 1 localizes the Claude Code source', async ({ page }) => {
@@ -160,14 +160,16 @@ test('P2-44 B first run 4 keeps only what allowing reads in the Keeps row', asyn
   // Allowing here grants quota routes only and imports no history, so no past usage is claimed.
   await firstRun(page);
   await expect(page.locator('.te-first-detail p').nth(2))
-    .toHaveText('保存窗口、余量、重置时间，去掉身份信息；不存凭据、不存内容');
+    .toHaveText('保存去掉身份信息的额度记录；不存凭据、不存内容');
 });
 
-test('P2-44 B first run 5 uses the selected provider in the no-upload statement', async ({ page }) => {
+test('P2-44 B first run 5 names the selected provider and leaves the privacy promise to the footer', async ({ page }) => {
   await firstRun(page);
-  await expect(page.locator('.te-first-detail p').nth(3)).toHaveText('不做不上传，不改 Claude Code 的设置');
+  await expect(page.locator('.te-first-consent h2')).toContainText('Claude Code');
+  await expect(page.locator('.te-first-detail')).not.toContainText('不上传');
   await firstRun(page, 'zh-CN', 'codex');
-  await expect(page.locator('.te-first-detail p').nth(3)).toHaveText('不做不上传，不改 Codex 的设置');
+  await expect(page.locator('.te-first-consent h2')).toContainText('Codex');
+  await expect(page.locator('.te-first-detail')).not.toContainText('不上传');
 });
 
 test('P2-44 B first run 6 fits the English settings action in the button', async ({ page }) => {

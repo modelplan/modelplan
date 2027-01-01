@@ -1,0 +1,21 @@
+{
+  "id": "4409-te-where-no-project",
+  "surfaces": [],
+  "filter": "G1SettingsJourneys/testHostedDesignCaptureStates",
+  "states": ["where-no-project"],
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+  ],
+  "swiftFlags": ["-DMODELPLAN_TEST_ONLY_SPI"],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "where-no-project-silver-en-US.png",
+    "where-no-project-silver-zh-CN.png",
+    "where-no-project-black-en-US.png",
+    "where-no-project-black-zh-CN.png"
+  ],
+  "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+}

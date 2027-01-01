@@ -528,7 +528,7 @@ extension G1SettingsJourneys {
         let clock = ISO8601DateFormatter().string(from: area == "unsubscribed-counts" ? localNoon : now)
         let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread", "deck-half-read": "alerts-half-read",
                      "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed",
-                     "deck-light": "deck", "range": "deck",
+                     "deck-light": "deck", "range": "deck", "deck-no-tool": "deck-waiting",
                      "unsubscribed-counts": "local-counts-unsubscribed",
                      "keys-no-history-all": "keys-no-history", "keys-no-history-one": "keys-no-history"][area] ?? area
         let quota = area.hasPrefix("kiro-") || area.hasPrefix("parse-") || area == "retired-kept" || area == "option-rejected-kept"
@@ -556,10 +556,10 @@ extension G1SettingsJourneys {
                                  profile: .full, reduceMotion: !motion, showUsedPercent: area == "quota-counted-used",
                                  size: .percent100, skin: dark ? .teBlack : .teSilver,
                                  // A hosted Mac has Reduce Motion on, which the page follows. A motion scene
-                                 // its scene says what Settings says when a person chose motion (#2608).
+                                 // says what Settings says when a person chose motion (#2608).
                                  teMotionOff: motion,
                                  teCanUpdate: app.updateService != nil)
-        owner.hasSubscriptions = { true }
+        owner.hasSubscriptions = { area != "deck-no-tool" }
         /// Where the menu-bar icon stands, and with it the opening place under it (`deck-light` alone).
         var icon: CGRect?
         if area == "deck-light" {
@@ -666,7 +666,7 @@ extension G1SettingsJourneys {
         if let steps {
             return try await steps(EdgeDeckPage(rows: rows, deck: deck, window: window, web: web, mount: mount,
                                                 refreshReview: { name in
-                                                    fixture = try reviewFixture(name, clock: clock)
+                                                    fixture = try self.reviewFixture(name, clock: clock)
                                                     coordinator.refresh()
                                                 }, scaledImage: { try await image($0, scale: $1) },
                                                 press: { try await press($0) },
@@ -948,6 +948,19 @@ extension G1SettingsJourneys {
                 try await waitDOM("!!document.querySelector('[data-role=te-screen] [data-role=quota-value]')")
             }
             images.append(try await image("deck-" + name))
+        case "where-no-project":
+            try await press("key-page-where")
+            let heading = locale == "en-US" ? "2 projects" : "2 个项目"
+            let bucket = locale == "en-US" ? "No project" : "没有项目"
+            try await waitDOM("""
+                (() => {
+                  const projects = document.querySelector('[data-role=te-where-projects]');
+                  return projects?.querySelector('h2')?.textContent.includes('\(heading)') &&
+                    [...projects.querySelectorAll('li')].some(row => row.textContent.includes('\(bucket)') &&
+                      row.querySelector('strong')?.textContent === '6K');
+                })()
+                """)
+            images.append(try await image(area))
         case "where-unassigned":
             try await press("key-page-where")
             let rows = "document.querySelectorAll('[data-role=te-where-sessions] [role=rowheader]')"
@@ -1563,6 +1576,23 @@ extension G1SettingsJourneys {
             try await holdComparison("Model B", tier: "H")
             images.append(try await image("deck-models-off-dock-session-level", holdingComparison: true))
             try space(.keyUp)
+        case "deck-no-tool":
+            let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))
+            coordinator.detectedTools = tools.waiting.map {
+                .init(id: $0.id, name: $0.name, detected: false, quotaSources: [])
+            }
+            coordinator.detectedIdle = true
+            let local = locale == "en-US" ? "Local sign-in" : "本机登录"
+            let action = locale == "en-US" ? "Subscriptions ⏎" : "订阅管理 ⏎"
+            try await waitDOM("""
+                (() => {
+                  const block = document.querySelector('[data-role=te-no-tool]');
+                  return block?.textContent.includes('\(local)') &&
+                    block.querySelector('button')?.textContent === '\(action)' &&
+                    block.querySelector('code')?.textContent === 'modelplan doctor';
+                })()
+                """)
+            images.append(try await image(area))
         case "deck-waiting":
             // The Deck of the app always manages its subscriptions. Its keys open a disclosure there only since #2416.
             let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))

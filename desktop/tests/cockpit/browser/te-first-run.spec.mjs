@@ -52,6 +52,11 @@ for (const locale of ['en', 'zh-CN']) {
     const words = copy[locale];
     await expect(page.locator('[data-first-row]')).toHaveCount(2);
     await expect(page.locator('[data-first-row=codex] .te-first-name > *')).toHaveText(['Codex · Pro', words.waiting, '~/.codex/auth.json']);
+    const waiting = page.locator('[data-first-row=codex] button');
+    expect(await waiting.evaluate(node => getComputedStyle(node, '::after').content)).toBe('"›"');
+    const mark = waiting.locator('.te-vendor');
+    await expect(mark).toHaveCSS('width', '16px');
+    await expect(mark).toHaveCSS('height', '16px');
     await expect(page.locator('[data-first-row=claude] .te-first-name > *')).toHaveText(['Claude Code', words.waiting]);
     await expect(page.locator('.te-first-foot h2')).toHaveText(words.heading);
     // The privacy sentence is the window's own footer line (refreshChrome in TEAuxiliaryPanel.swift), so the glass has none.
@@ -141,8 +146,8 @@ test('P2-44 with no tool found the page shows the approved block, and claims not
   await push(page, base('en', 'night', { subscriptionTools: none }));
   expect(await page.locator('[data-role=te-no-tool]').evaluate(node => [...node.querySelectorAll('h2, p, button, code')]
     .map(line => line.textContent.replace(/\s+/g, ' ').trim()))).toEqual(['Add a tool', 'No supported tools found on this Mac',
-    'On this Mac Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, Grok Build, Kimi Code, ZCode / GLM, OpenCode Go, Kiro, Antigravity',
-    'API key Kimi Code, ZCode / GLM, OpenCode Go, MiniMax, DeepSeek API', 'Connect… ⏎',
+    'Local sign-in Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, Grok Build, Kimi Code, ZCode / GLM, OpenCode Go, Kiro, Antigravity',
+    'API key Kimi Code, ZCode / GLM, OpenCode Go, MiniMax, DeepSeek API', 'Subscriptions ⏎',
     'Installed but not found? Run in Terminal', 'modelplan doctor']);
   // The longer lines wrap, and the command stays on the 512 by 352 glass without scrolling.
   expect(await page.locator('.te-first').evaluate(node => [node.scrollWidth - node.clientWidth, node.scrollHeight - node.clientHeight])).toEqual([0, 0]);
@@ -159,14 +164,14 @@ test('P2-44 with no tool found the page shows the approved block, and claims not
 const scenes = () => [
   tool('codex', 'Codex', { plan: 'Pro', location: '~/.codex/auth.json', attached: false, status: 'waiting', actions: ['allow'] }),
   tool('claude', 'Claude Code', { location: 'Claude login in the macOS Keychain or .credentials.json in the Claude profile', attached: false, status: 'waiting', actions: ['allow'] }),
-  tool('kiro', 'Kiro', { localLocation: 'Kiro local usage endpoint (_kiro/account/getUsage)', attached: false, status: 'waiting', actions: ['allow'] }),
+  tool('kiro', 'Kiro', { localLocation: 'Quota from Kiro on this Mac', attached: false, status: 'waiting', actions: ['allow'] }),
 ];
 const consentCopy = {
-  en: { keeps: 'Windows, remaining amounts and reset times, without identity information; no tokens, no content',
+  en: { keeps: 'Quota history without identity information; no tokens or content',
     codex: 'Sign-in token in ~/.codex/auth.json; quota endpoints: windows, remaining amounts, reset times', quota: 'Quota endpoints: windows, remaining amounts, reset times',
     withdraw: 'You can withdraw this in Settings › Subscriptions', key: 'Subscriptions', later: 'Not now Esc',
     add: '+ Add a subscription · Settings › Subscriptions' },
-  'zh-CN': { keeps: '窗口、余量、重置时间，去掉身份信息；不存凭据、不存内容',
+  'zh-CN': { keeps: '去掉身份信息的额度记录；不存凭据、不存内容',
     codex: '~/.codex/auth.json 里的登录凭据；额度接口：窗口、余量、重置时间', quota: '额度接口：窗口、余量、重置时间',
     withdraw: '以后可以在 设置 › 订阅 里撤销', key: '订阅管理', later: '以后再说 Esc', add: '+ 接入订阅 · 在设置 › 订阅 里加' },
 };
@@ -251,6 +256,21 @@ const reads = {
 };
 
 for (const [locale, line] of Object.entries(reads)) {
+  test(`#3391 a first-run source label stays on the list and the consent names the file (${locale})`, async ({ page }) => {
+    const location = locale === 'en' ? 'Saved sign-in on this Mac' : '这台 Mac 上保存的登录信息';
+    const term = locale === 'en' ? 'Location' : '位置';
+    await open(page, base(locale, 'night'));
+    for (const [id, name, , file] of saved.slice(0, 3)) {
+      const row = tool(id, name, { location, activeRoute: 'local', quotaConsent: 'ask', attached: false, status: 'waiting', actions: ['allow'] });
+      await push(page, base(locale, 'night', { subscriptionTools: [row] }));
+      await expect(page.locator(`[data-first-row=${id}] small`).last()).toHaveText(location);
+      await page.locator(`[data-first-row=${id}] button`).click();
+      await expect(page.locator('.te-first-detail p').first()).toHaveText(line(file));
+      await expect(page.locator('.te-first-detail p').nth(1)).toHaveText(term + file);
+      await page.locator('[data-first-action=back]').click();
+    }
+  });
+
   test(`P2-44 a consent names the sign-in token and its file for every tool whose sign-in is read (${locale})`, async ({ page }) => {
     await open(page, base(locale, 'night'));
     for (const [id, name, location, file, chinese] of saved) {
@@ -357,7 +377,7 @@ const states = {
     ask: /\bask/i, notSaved: 'Not saved · try again', failedRow: 'Can’t read', network: 'Can’t reach the service',
     cause: 'Never read successfully; automatic reading is paused. Last try: the provider service is unavailable. No subscription any more?' },
   'zh-CN': { waiting: '找到登录 · 等你同意', reading: /读取中/, none: '这里没有额度可读', byDefault: '默认已在读 · 由你决定',
-    looking: '正在这台 Mac 上找登录', failed: '没能在这台 Mac 上找登录', nothing: '什么都没读。', again: '重试',
+    looking: '正在这台 Mac 上找登录', failed: '没能查找这台 Mac 上的登录', nothing: '什么都没读。', again: '重试',
     one: '找到 1 个订阅的登录，读之前先问你', two: '找到 2 个订阅的登录，读之前先逐个问你',
     twoReading: '找到 2 个订阅的登录，逐个问你', before: /读之前/, titleReading: 'Claude Code · 默认已在读', noCount: '没有额度可以显示',
     unread: '已允许 · 还没读到', done: '完成 ⏎', doneSpoken: '完成', allowed: '已允许', allowedOne: '已允许读取 1 个订阅', allowedFour: '已允许读取 4 个订阅',
