@@ -220,4 +220,12 @@ func TestCodexHoldPeriodAcrossClockRollback(t *testing.T) {
 	if renewed := read(back, "A", acctNow.Add(5*time.Minute)); renewed.HoldPeriod != back.HoldPeriod {
 		t.Fatal("a continuous reading changed the period")
 	}
+	// The same file after a pause: another account may have been signed in meanwhile.
+	paused := read(back, "A", acctNow.Add(2*time.Hour))
+	if paused.HoldPeriod == back.HoldPeriod {
+		t.Fatal("a long pause kept the period that settles held work")
+	}
+	if !paused.SessionBindingSince.Equal(*back.SessionBindingSince) {
+		t.Fatal("a long pause moved the start of the account")
+	}
 }

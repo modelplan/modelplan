@@ -498,12 +498,17 @@ func (s *accountSnap) updateSessionBinding(previous *accountSnap, admission cons
 	if s.Status == "ok" {
 		if s.SubscriptionRef != "" {
 			since := s.ObservedAt
-			if prior.Ref == s.SubscriptionRef && (renewed || prior.Generation == s.LoginGeneration) &&
-				attempt.current(admission, s.LoginGeneration, now).Ref != "" {
+			continues := prior.Ref == s.SubscriptionRef && (renewed || prior.Generation == s.LoginGeneration) &&
+				attempt.current(admission, s.LoginGeneration, now).Ref != ""
+			if continues {
 				since = prior.Since
+			}
+			// The period is what settles held work, so it continues only from reading to reading.
+			// After a longer pause another account may have signed in and out again, even when the
+			// same file is back. A clock correction can also reuse a timestamp across an account switch.
+			if continues && s.ObservedAt.Sub(prior.Observed) <= codexRenewalGap {
 				s.HoldPeriod = prior.HoldPeriod
 			} else {
-				// A clock correction can reuse a timestamp across an account switch.
 				s.HoldPeriod = rand.Text()
 			}
 			s.SessionBindingSince = &since

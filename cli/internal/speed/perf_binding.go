@@ -218,8 +218,8 @@ func PublishCodexBinding(cache string, verified CodexVerification, publish func(
 func (l *PerfLedger) settleCodexHold(s *PerfSession, verified CodexVerification) {
 	held := s.Held
 	s.Held = nil
-	// A reading keeps the period only when it continues the verified account, across a renewal
-	// within codexRenewalGap. The same period is therefore the proof, however late it is read.
+	// Every reading keeps the period only when it continues the verified account within
+	// codexRenewalGap. The same period is therefore the proof, however late it is settled.
 	if s.Source == toolid.Codex && verified.Ref != "" && held.Ref == verified.Ref && held.Period == verified.Period &&
 		!held.VerifiedAt.IsZero() && !verified.Observed.Before(held.VerifiedAt) &&
 		!verified.Since.IsZero() && !verified.Since.After(held.VerifiedAt) &&

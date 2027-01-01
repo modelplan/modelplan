@@ -987,10 +987,10 @@ func TestCodexDeferredHoldOnNextTurn(t *testing.T) {
 			}
 			if scenario == "later refresh" {
 				// A second good reading, later than the limit of a renewal, while nothing could settle.
-				if j.verify(20, login) != verified {
+				if j.verify(15, login) != verified {
 					t.Fatal("the later reading changed accounts")
 				}
-				next = 21
+				next = 16
 			}
 			restore()
 			j.turn("first", next)
