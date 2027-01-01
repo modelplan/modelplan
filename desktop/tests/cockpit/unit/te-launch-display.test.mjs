@@ -25,6 +25,16 @@ test('each state says its words in both languages', () => {
   for (const state of states) assert.match(launchDisplay(state, 'zh-CN').label, /[一-龥]/);
 });
 
+test('#4126: the standing button offers skip and return in both languages', () => {
+  for (const [locale, skip, back] of [['en', 'Skip', 'Return'], ['zh-CN', '跳过', '返回']]) {
+    for (const [state, text] of [['skip', skip], ['back', back]]) {
+      const display = launchDisplay(state, locale);
+      assert.ok(display.html.includes('>' + text + '</text>'));
+      assert.ok(display.label.includes(text) || display.label.includes(text.toLowerCase()));
+    }
+  }
+});
+
 test('the dots draw the arrow over the red cap and the three digits', () => {
   assert.deepEqual(rows(launchDisplay('preparing', 'en').html), Array(14).fill(''));
   assert.deepEqual(rows(launchDisplay('waiting', 'en').html), [

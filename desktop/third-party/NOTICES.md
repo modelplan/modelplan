@@ -4757,7 +4757,7 @@ Licence: `MIT`.
 
 Copyright © 2010-2026 three.js authors
 
-Used in: Official edition only: minified into the launch-field component bundle, loaded on demand by the enlarged porthole.
+Used in: Official edition only: minified into the launch-field component bundle, loaded on demand by the enlarged porthole; Official edition only: bundled into launch flight for the Deck Models view.
 
 Source: https://www.npmjs.com/package/three/v/0.186.1
 

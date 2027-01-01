@@ -1659,6 +1659,86 @@
         "height": 144
       },
       "scale": 3
+    },
+    {
+      "file": "launch-flight/README.md",
+      "kind": "notice",
+      "sha256": "fd04b27a692272a8024b56607cc8fd6acb90ad3be0a4a944172fc27d3dee7230",
+      "bytes": 1298,
+      "license": "LicenseRef-ModelPlan-Visuals-1.0",
+      "size": null
+    },
+    {
+      "file": "launch-flight/brands/alibaba.svg",
+      "kind": "flight-mark",
+      "sha256": "7dcf47ea670dcd4229e4a990c78d3804026c79b660d0642bdcd56d7c415b894a",
+      "bytes": 563,
+      "license": "LicenseRef-ModelPlan-Visuals-1.0",
+      "size": null
+    },
+    {
+      "file": "launch-flight/brands/claude.svg",
+      "kind": "flight-mark",
+      "sha256": "8f88b4b3f7c2fab756622f9846628fc8c2d592f5436f9640e8b139d36f972e32",
+      "bytes": 1951,
+      "license": "LicenseRef-ModelPlan-Visuals-1.0",
+      "size": null
+    },
+    {
+      "file": "launch-flight/brands/kimi-white.svg",
+      "kind": "flight-mark",
+      "sha256": "f841ede12291e36416865b4d40209eedae45aa4608aec00ec5a8268704f90339",
+      "bytes": 684,
+      "license": "LicenseRef-ModelPlan-Visuals-1.0",
+      "size": null
+    },
+    {
+      "file": "launch-flight/brands/meta.svg",
+      "kind": "flight-mark",
+      "sha256": "52db1bada9836f9a7937d5c124fe9ce70ae73f31b701b4ed1a6718727a2313f1",
+      "bytes": 1353,
+      "license": "LicenseRef-ModelPlan-Visuals-1.0",
+      "size": null
+    },
+    {
+      "file": "launch-flight/brands/openai-white.svg",
+      "kind": "flight-mark",
+      "sha256": "7aa153b5a665fa57ac60e016f9cb4900ca560c4df7fa14f8aec7d101e8644c47",
+      "bytes": 2406,
+      "license": "LicenseRef-ModelPlan-Visuals-1.0",
+      "size": null
+    },
+    {
+      "file": "launch-flight/brands/xiaomi-mi.svg",
+      "kind": "flight-mark",
+      "sha256": "21529497ad720be9223903a5c88c23444d09b46633f88a46c23832e97277ef22",
+      "bytes": 696,
+      "license": "LicenseRef-ModelPlan-Visuals-1.0",
+      "size": null
+    },
+    {
+      "file": "launch-flight/launch-flight.d.ts",
+      "kind": "flight-component",
+      "sha256": "f35be9c02839a73f8cfd602616b69ebff261eb2829b107236a3e6d67407bd1f9",
+      "bytes": 3190,
+      "license": "LicenseRef-ModelPlan-Visuals-1.0",
+      "size": null
+    },
+    {
+      "file": "launch-flight/launch-flight.js",
+      "kind": "flight-component",
+      "sha256": "29b04866f88378063b0521dbecca24c09db03595015c38bd606773d04bc07f63",
+      "bytes": 765081,
+      "license": "LicenseRef-ModelPlan-Visuals-1.0",
+      "size": null
+    },
+    {
+      "file": "launch-flight/manifest.json",
+      "kind": "flight-component",
+      "sha256": "2167a9950cf3260af9432fb496f55c09471f623a51ff2f5170af7700c7ccf361",
+      "bytes": 524,
+      "license": "LicenseRef-ModelPlan-Visuals-1.0",
+      "size": null
     }
   ],
   "baselines": []

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-ModelPlan-Visuals-1.0
 /** One row of the Deck. A missing value is left out or null, never zero. */
 export type FlightModel = {
   /** Picks the rocket's shape as the website does. Default: name and effort. */

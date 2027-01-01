@@ -37,6 +37,7 @@ struct ModelsLaunchDisplay: Equatable {
     var onCount: ((Int) -> Void)?
     var onIgnite: (() -> Void)?
     var onSkip: (() -> Void)?
+    var onReturn: (() -> Void)?
     /// Once per launch, when the windows and observers are gone. A new launch may start from here.
     var onClosed: ((Ending) -> Void)?
     /// Each display refresh while the overlay is up, for the content to draw.
@@ -46,7 +47,8 @@ struct ModelsLaunchDisplay: Equatable {
     private(set) var overlay: ModelsLaunchOverlay?
     private weak var deck: NSWindow?
     private var display: ModelsLaunchDisplay?
-    private var startMs = 0.0
+    /// The full-screen flight sends its own countdown beats. Only a separate target uses this clock.
+    private var startMs: Double?
     private var shown = 0
     /// The press that started the count is still down.
     private var held = false
@@ -78,26 +80,27 @@ struct ModelsLaunchDisplay: Equatable {
 
     deinit { MainActor.assumeIsolated { removeAll() } }
 
-    /// Opens over the Deck's display and starts the count. `target` is the rockets' frame on the screen.
+    /// Opens over the Deck's display. With a separate hit target the controller counts down.
+    /// Without one, the flight handles pointer input and announces ignition itself.
     /// False when a launch is already up or the Deck is not on a display.
     @discardableResult
-    func start(on deck: NSWindow, content: NSView, target: NSRect, with press: ModelsLaunchPress) -> Bool {
+    func start(on deck: NSWindow, content: NSView, target: NSRect? = nil, with press: ModelsLaunchPress) -> Bool {
         guard state == .idle, press == .down || press == .click, deck.isVisible,
               let display = displayOf(deck), displays().contains(display) else { return false }
         let overlay = ModelsLaunchOverlay(display: display.frame, content: content, target: target) { [weak self] in
             self?.press($0)
         }
-        overlay.onFrame = { [weak self] in self?.frame() }
+        if target != nil { overlay.onFrame = { [weak self] in self?.frame() } }
         self.deck = deck
         self.display = display
         self.overlay = overlay
-        startMs = clock.nowMs
+        startMs = target == nil ? nil : clock.nowMs
         shown = Self.seconds
         held = press == .down
         state = .count
         observe(deck)
         overlay.show()
-        onCount?(shown)
+        if startMs != nil { onCount?(shown) }
         return true
     }
 
@@ -107,6 +110,10 @@ struct ModelsLaunchDisplay: Equatable {
         switch state {
         case .count:
             if event == .cancel { close(.cancelled); return }
+            guard let startMs else {
+                if event == .down || event == .click { close(.cancelled) }
+                return
+            }
             let ms = clock.nowMs - startMs
             // The three seconds are over although no refresh has said so yet: too late to cancel.
             if ms >= Double(Self.seconds) * 1000 { ignite(); return }
@@ -118,13 +125,15 @@ struct ModelsLaunchDisplay: Equatable {
             }
         case .launched:
             if event == .down || event == .click { onSkip?() }
-        case .idle, .settled, .returning:
+        case .settled:
+            if event == .down || event == .click { onReturn?() }
+        case .idle, .returning:
             break
         }
     }
 
     func tick() {
-        guard state == .count else { return }
+        guard state == .count, let startMs else { return }
         let left = Self.seconds - Int((clock.nowMs - startMs) / 1000)
         if left <= 0 { ignite(); return }
         guard left < shown else { return }
@@ -138,10 +147,11 @@ struct ModelsLaunchDisplay: Equatable {
     func beginReturn() { if state == .launched || state == .settled { state = .returning } }
     func finishReturn() { if state == .returning { close(.returned) } }
 
-    /// An Escape the Deck received. False when there is nothing to close or the Deck has not the keyboard.
+    /// An Escape the Deck received. At rest, ask the flight for its return. Otherwise close at once.
     func escape() -> Bool {
         guard state != .idle, let deck, hasKeyboard(deck) else { return false }
-        close(.escape)
+        if state == .settled, let onReturn { onReturn() }
+        else { close(.escape) }
         return true
     }
 
@@ -161,7 +171,8 @@ struct ModelsLaunchDisplay: Equatable {
         display = nil
     }
 
-    private func ignite() {
+    func ignite() {
+        guard state == .count else { return }
         state = .launched
         onIgnite?()
     }

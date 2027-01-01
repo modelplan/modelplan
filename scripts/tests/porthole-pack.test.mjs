@@ -89,7 +89,7 @@ test('checks every still, both scales, runtime layers and default still in the s
   assert.equal(result.pngCount, manifest.files.length);
   assert.equal(result.pngBytes, manifest.files.reduce((n, f) => n + f.bytes, 0));
 });
-test('#2524 only the standalone field remains in the runtime pack', () => {
+test('#2524 and #4126 ship the field and launch flight without porthole stills', () => {
   const stills = verifyPortholePack(root);
   assert.equal(stills.pngCount, 0);
   assert.equal(stills.manifestSha256, null);
@@ -97,7 +97,11 @@ test('#2524 only the standalone field remains in the runtime pack', () => {
   assert.equal(field.pngCount, 0);
   assert.match(field.manifestSha256, /^[a-f0-9]{64}$/);
   const manifest = JSON.parse(readFileSync(join(root, 'desktop/official-visuals/runtime/manifest.json'), 'utf8'));
-  assert.ok(manifest.files.every(entry => entry.file.startsWith('field-scene/')));
+  const modules = new Set(manifest.files.map(({ file }) => file.split('/')[0]));
+  assert.deepEqual(modules, new Set(['field-scene', 'launch-flight']));
+  for (const entry of ['field-scene/launch-field.js', 'launch-flight/launch-flight.js']) {
+    assert.ok(manifest.files.some(({ file }) => file === entry), entry);
+  }
 });
 test('rejects drifted PNG bytes and mismatched dimensions', t => {
   const f = fixture(t), entry = f.manifest.files[0], path = join(f.directory, entry.file), original = readFileSync(path);

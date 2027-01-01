@@ -67,7 +67,7 @@ function walk(directory, relative = '') {
     const path = join(directory, item), stat = lstatSync(path);
     assert.ok(!stat.isSymbolicLink(), `symlink in runtime pack: ${name}`);
     if (stat.isDirectory()) {
-      assert.ok(['ignition-a5', 'canopy-c01', 'field-scene', 'field-scene/rockets', 'field-scene/rockets/flat', 'porthole-3d', 'porthole-stills', 'porthole-stills/assets', 'porthole-stills/assets/projected'].includes(name), 'directory outside manifest');
+      assert.ok(['ignition-a5', 'canopy-c01', 'field-scene', 'field-scene/rockets', 'field-scene/rockets/flat', 'porthole-3d', 'porthole-stills', 'porthole-stills/assets', 'porthole-stills/assets/projected', 'launch-flight', 'launch-flight/brands'].includes(name), 'directory outside manifest');
       files.push(...walk(path, name));
     }
     else {
@@ -101,9 +101,13 @@ export function verifyVisualPack(root = fileURLToPath(new URL('..', import.meta.
   const porthole = manifest.files.some(f => f.file?.startsWith('porthole-stills/')) ? verifyPortholePack(root) : null;
   const expected = expectedFiles(porthole), seen = new Map(), pngs = {};
   // After #2524 the shipped runtime contains just the standalone field.
-  const fieldOnly = manifest.files.every(entry => entry.file?.startsWith('field-scene/'));
+  const fieldOnly = manifest.files.every(entry => entry.file?.startsWith('field-scene/') || entry.file?.startsWith('launch-flight/'));
+  if (manifest.files.some(entry => entry.file?.startsWith('launch-flight/'))) {
+    for (const name of ['README.md', 'manifest.json', 'launch-flight.js', 'launch-flight.d.ts']) expected.set('launch-flight/'+name, {kind: name === 'README.md' ? 'notice' : 'flight-component'});
+    for (const name of ['alibaba.svg', 'claude.svg', 'kimi-white.svg', 'meta.svg', 'openai-white.svg', 'xiaomi-mi.svg']) expected.set('launch-flight/brands/'+name, {kind: 'flight-mark'});
+  }
   if (fieldOnly) for (const path of expected.keys()) {
-    if (!path.startsWith('field-scene/')) expected.delete(path);
+    if (!path.startsWith('field-scene/') && !path.startsWith('launch-flight/')) expected.delete(path);
   }
   for (const entry of manifest.files) {
     keys(entry, [...common, 'theme', 'state', 'scale', 'tier'], common);
@@ -126,12 +130,16 @@ export function verifyVisualPack(root = fileURLToPath(new URL('..', import.meta.
       assert.equal(bytes.readUInt32LE(8), 8, 'porthole-3d vehicle count');
       assert.ok(bytes.length <= 600 * 1024, 'porthole-3d geometry too large');
       pngs[prefix + entry.file] = entry.sha256;
+    } else if (entry.kind === 'flight-mark') {
+      assert.equal(entry.size, null, 'mark dimensions');
+      assert.match(bytes.toString(), /<svg\b/);
+      pngs[prefix + entry.file] = entry.sha256;
     } else if (entry.size === null) {
       assert.equal(entry.size, null, 'notice dimensions');
       assert.ok(bytes.toString().includes('SPDX-License-Identifier') && bytes.toString().includes(license), 'notice licence');
       if (entry.kind === 'notice') assert.match(bytes.toString(), /ModelPlan.*trademark/i);
       // The minified component embeds three.js's own MIT notice, so it is registered by hash like a binary.
-      if (entry.kind === 'field-scene') pngs[prefix + entry.file] = entry.sha256;
+      if (entry.kind === 'field-scene' || entry.file === 'launch-flight/launch-flight.js') pngs[prefix + entry.file] = entry.sha256;
     } else {
       keys(entry.size, ['width', 'height']);
       assert.deepEqual(entry.file.endsWith('.webp') ? webpSize(bytes) : pngSize(bytes), entry.size, 'image dimensions mismatch');

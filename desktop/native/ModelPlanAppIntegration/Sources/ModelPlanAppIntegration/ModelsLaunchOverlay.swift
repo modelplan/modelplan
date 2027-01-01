@@ -5,6 +5,13 @@ import QuartzCore
 
 /// A clear window that never takes the keyboard, on every Space and over a full-screen app.
 @MainActor final class ModelsLaunchPanel: NSPanel {
+    /// Before the page has a pointer handler, a second press cancels the load.
+    var cancelLoading: (() -> Void)?
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown, let cancelLoading { cancelLoading(); return }
+        super.sendEvent(event)
+    }
+
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
     // AppKit would move a display-sized window below the menu bar.
@@ -34,33 +41,39 @@ import QuartzCore
     override func mouseUp(with event: NSEvent) { onPress?(.up) }
 }
 
-/// The launch's two windows over one display: a picture that lets every click through, and a small window above it
-/// that takes the clicks on the rockets. It holds no state of the launch; `ModelsLaunchController` opens and closes it.
+/// A flight receives pointer events across the display. A surface with a separate target passes
+/// clicks outside that target through to the app below.
 @MainActor final class ModelsLaunchOverlay: NSObject {
     /// Above the cockpit and the quota widget.
     static let level = CockpitFieldPanel.level
 
     let picture: ModelsLaunchPanel
-    let hit: ModelsLaunchPanel
+    let hit: ModelsLaunchPanel?
     var onFrame: (() -> Void)?
     private var link: CADisplayLink?
 
-    init(display: NSRect, content: NSView, target: NSRect, onPress: @escaping (ModelsLaunchPress) -> Void) {
+    init(display: NSRect, content: NSView, target: NSRect?, onPress: @escaping (ModelsLaunchPress) -> Void) {
         picture = ModelsLaunchPanel(frame: display, content: content)
-        let view = ModelsLaunchHitView()
-        view.onPress = onPress
-        hit = ModelsLaunchPanel(frame: target, content: view)
+        if let target {
+            let view = ModelsLaunchHitView()
+            view.onPress = onPress
+            hit = ModelsLaunchPanel(frame: target, content: view)
+        } else {
+            hit = nil
+        }
         super.init()
-        picture.ignoresMouseEvents = true
-        // A clear window passes clicks through unless this is set; the trace of colour gives WindowServer a region.
-        hit.ignoresMouseEvents = false
-        hit.backgroundColor = NSColor.black.withAlphaComponent(0.01)
-        // A press on the rockets is not a press outside the cockpit, which would close it.
-        hit.identifier = CockpitWindowController.fieldWindowIdentifier
+        picture.ignoresMouseEvents = hit != nil
+        let interactive = hit ?? picture
+        // A trace of colour gives WindowServer a region even while the page is loading.
+        interactive.ignoresMouseEvents = false
+        interactive.backgroundColor = NSColor.black.withAlphaComponent(0.01)
+        interactive.identifier = CockpitWindowController.fieldWindowIdentifier
+        interactive.acceptsMouseMovedEvents = true
     }
 
     func show() {
         picture.orderFrontRegardless()
+        guard let hit else { return }
         hit.orderFrontRegardless()
         // The link retains its target until it is invalidated in close().
         link = picture.contentView?.displayLink(target: self, selector: #selector(frame(_:)))
@@ -73,7 +86,8 @@ import QuartzCore
         link?.invalidate()
         link = nil
         onFrame = nil
-        hit.close()
+        picture.cancelLoading = nil
+        hit?.close()
         picture.close()
         // The content view belongs to the caller, who may show it again.
         picture.contentView = nil
