@@ -620,7 +620,6 @@
 - 操作：Subscription › P10
 - 不能出现：5h and week columns
 - 出处：design v5; #4205
-- 代码与设计不同处：Code on main differs: English writes "Every 30 days"; the second column is usage (#4205).
 
 ## 62. monthly-mixed
 
