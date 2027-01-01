@@ -91,6 +91,20 @@ function parse(message, label) {
   }
   const tokens = parts();
   if (cursor !== message.length) fail();
+  // A parameter used only in a plural branch must survive every choice.
+  // Parameters outside the plural are already present in every rendering.
+  const plural = tokens.find(part => part.type === 'plural');
+  if (plural) {
+    const shared = new Set(tokens.map(part => part.name));
+    for (const [category, branch] of Object.entries(plural.forms)) {
+      const names = new Set(branch.map(part => part.name));
+      for (const name of params.keys()) {
+        if (!shared.has(name) && !names.has(name)) {
+          throw Error(label + ': missing parameter ' + name + ' in ' + category);
+        }
+      }
+    }
+  }
   return { tokens, params: [...params].sort() };
 }
 
