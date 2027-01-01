@@ -938,8 +938,7 @@ import CryptoKit
             if row.kind == .quota || row.kind == .extraQuota {
                 _ = field(rowID + ".label", row.label, x: left, baseline: y, width: 34, colour: style.muted)
                 let valueX = max(48, left + min(34, width(row.label, small)) + 4)
-                let ink = row.tone == .warning || row.tone == .critical ? style.quota[row.tone] ?? style.muted : style.muted
-                _ = field(rowID + ".value", row.value, x: valueX, baseline: y, width: 82 - valueX, colour: ink)
+                _ = field(rowID + ".value", row.value, x: valueX, baseline: y, width: 82 - valueX, colour: style.muted)
                 if row.remainingFraction != nil { drawBar(row, main: false, baseline: y) }
                 _ = field(rowID + ".detail", row.detail, x: 148, baseline: y, width: 78, colour: style.muted, align: .right)
             } else if row.kind == .notice {
@@ -1003,26 +1002,6 @@ import CryptoKit
             }
         }
         if !otherRows.isEmpty { y += 11 }
-        // The engine's remedy is a separate target from a press on the card body.
-        // Like a source link, it retires with this exact presentation.
-        if !value.actionLabel.isEmpty {
-            let action = DockCardButton(value.actionLabel) { [weak self] in
-                guard let self, self.current(value, token: token) else { return }
-                self.onAction?(value.subscriptionID)
-            }
-            action.setAccessibilityIdentifier("dock.card.action")
-            action.focusChanged = { [weak self] in self?.onFocusChange?() }
-            action.isBordered = false
-            action.bezelStyle = .inline
-            action.attributedTitle = NSAttributedString(string: value.actionLabel, attributes: [
-                .font: font(11, .medium), .foregroundColor: style.ink
-            ])
-            let size = action.fittingSize
-            action.frame = CGRect(x: left, y: y + 2, width: min(ceil(size.width), right - left), height: ceil(size.height))
-            buttons["action"] = action
-            addSubview(action)
-            y = action.frame.maxY + 6
-        }
         var linkX = left, linkHeight: CGFloat = 0
         for (index, link) in value.links.enumerated() {
             let button = DockCardButton(link.label) { [weak self] in

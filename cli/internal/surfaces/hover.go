@@ -126,7 +126,7 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 		if c.HeldNote != (rows.Text{}) {
 			c.Basis = live.walletAge(m, w)
 		}
-		c.MenuLine = joined(" · ", m.name, c.Balance, c.Cause)
+		c.MenuLine = joined(" · ", m.name, c.Balance, c.Cause, stepBeside(failure(m), c.Cause))
 		c.UsedMenuLine = c.MenuLine
 		return
 	}
@@ -157,8 +157,8 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 			}
 		}
 
-		c.MenuLine = joined(" · ", m.name, remaining, c.Cause, step)
-		c.UsedMenuLine = joined(" · ", m.name, used, c.Cause, step)
+		c.MenuLine = joined(" · ", m.name, remaining, c.Balance, c.Cause, step)
+		c.UsedMenuLine = joined(" · ", m.name, used, c.Balance, c.Cause, step)
 		return
 	}
 	c.MenuLine = joined(" · ", m.name, remaining, c.Reason)
@@ -171,6 +171,9 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 			c.Guidance = m.row.NextStep.Text
 		}
 	case c.Balance != (rows.Text{}):
+		c.MenuLine = joined(" · ", m.name, c.Balance, c.Reason)
+		c.UsedMenuLine = c.MenuLine
+		c.WalletMenu = walletMenu(m, c.Balance)
 		c.Conclusion = localized(
 			catalogue.Message{Key: "hover.wallet", Params: map[string]any{"value": c.Balance.ZH}},
 			catalogue.Message{Key: "hover.wallet", Params: map[string]any{"value": c.Balance.EN}},
@@ -295,6 +298,34 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 		// card-cannot-tell (#4257): no forecast claims neither way, and the headline may take two lines.
 		c.Conclusion = message(catalogue.Message{Key: "hover.cannotTell"})
 		c.Basis, c.WrapBasis = b.hoverReset(w.ResetsAt), true
+	}
+}
+
+// The same wallet can be shown alone or measured against its starting balance.
+// The host knows the user's choice and admits the corresponding ring.
+func walletMenu(m member, balance rows.Text) *wire.SurfaceWalletMenu {
+	credits := *m.account.Credits
+	if credits.Baseline == nil || *credits.Baseline <= 0 || m.row.State != rows.StateFresh ||
+		m.account.ValueState != rows.ValueStateCurrent {
+		return nil
+	}
+	percent := int(math.Round(min(1, *credits.Balance / *credits.Baseline) * 100))
+	credits.Balance = credits.Baseline
+	amount := rows.Money(credits, false)
+	remaining := message(catalogue.Message{Key: "wallet.startingBalance", Params: map[string]any{
+		"balance": balance.EN, "percent": strconv.Itoa(percent) + "%", "amount": amount,
+	}})
+	used := message(catalogue.Message{Key: "wallet.startingBalanceUsed", Params: map[string]any{
+		"balance": balance.EN, "percent": strconv.Itoa(100-percent) + "%", "amount": amount,
+	}})
+	reason := m.reason()
+	if m.row.Reason.Code == rows.CodeUsageNotReported {
+		reason = rows.Text{}
+	}
+	return &wire.SurfaceWalletMenu{
+		StartingBalance: amount, Percent: percent,
+		Remaining: joined(" · ", m.name, remaining, reason),
+		Used:      joined(" · ", m.name, used, reason),
 	}
 }
 

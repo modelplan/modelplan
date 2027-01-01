@@ -387,11 +387,16 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 			row.State = "unavailable:policy_pending"
 		case !admitted:
 			row.State = diagnosticBlocked(x.Blocked)
+			if x.Blocked == savedKeyRefusedCode {
+				row.State = "unavailable:reader_error:" + savedKeyRefusedCode
+			}
 			if row.Consent == "denied" {
 				row.State = "unavailable:denied"
 			}
 			if id == "opencodego" {
 				row.State = openCodeGoDiagnosticBlocked(p, x.Blocked, row.Routes)
+			} else if x.Backend == BackendNative && x.Blocked == "reader-consent-or-privacy" && p.manualKeyNeedsDecision(admissionFor(p), id) {
+				row.State = "unavailable:consent_required"
 			}
 			if selectionErr != nil {
 				row.State = "unavailable:config_unavailable"
@@ -706,6 +711,18 @@ func routeDiagnostic(admission consent.Admission, route, scope string, present b
 	return fact
 }
 
+// unverified: a route whose source cannot be told apart from an absent one is neither ready nor missing.
+// Reasons about permission, privacy or another selected source are known and stay.
+func (fact *ReaderRouteDiagnostic) unverified() {
+	if fact.Presence != "unknown" {
+		return
+	}
+	switch fact.Reason {
+	case "ready", "not_detected", "not_admitted":
+		fact.Reason = "not_verified"
+	}
+}
+
 // ZCodeRouteDiagnostics keeps the canonical Z.ai row while exposing the three
 // independently scoped routes. Cached login failures are only considered under
 // the same store and saved-login revocation watermark, and are labelled as last results.
@@ -722,6 +739,15 @@ func ZCodeRouteDiagnostics(p Paths) []ReaderRouteDiagnostic {
 	if !state.AllowsScope(keyScope, mode) && zaiManualKeyMayBePresent(p.Cache) {
 		key.Presence = "unknown"
 	}
+	if state.AllowsScope(keyScope, mode) && !keyPresent &&
+		manualKeyFileUnclassified(p.Cache) && zaiManualKeyMayBePresent(p.Cache) {
+		key.Presence = "unknown"
+	}
+	if p.manualKeyNeedsDecision(admission, zaiVendor) {
+		// The engine holds the reading back for this key, although its scope is on by default.
+		key.Admitted, key.Reason = false, "consent_required"
+	}
+	key.unverified()
 	if key.Admitted {
 		switch {
 		case nativeOff():
@@ -772,26 +798,41 @@ func OpenCodeGoRouteDiagnostics(p Paths) []ReaderRouteDiagnostic {
 	keyScope, storeScope := consent.ScopeOpenCodeGoAccountUsageAPIKey, consent.ScopeOpenCodeGoAccountUsageOpenCodeStore
 	keyEnv := openCodeGoKeyEnv(p)
 	var saved string
+	var unusable bool
 	var keyPresent, storePresent bool
 	if e := hiddenOpenCodeGoProjection(p); e != nil {
 		storePresent = e.Admission != nil && e.Admission.Scope == storeScope
 		keyPresent = !storePresent
 	} else {
 		saved = ManualKeyPresence(p.Cache, "opencodego")
+		unusable = knownUnusableKey(p.Cache, toolid.OpenCodeGo)
 		keyPresent = saved != ""
-		if openCodeGoKeyScopeAllowed(state, mode) {
+		if unusable {
+			keyPresent = false
+		} else if openCodeGoKeyScopeAllowed(state, mode) {
 			keyPresent = keyPresent || os.Getenv(keyEnv) != ""
 		} else if keyEnv == opencodegoReader.KeyEnv {
 			keyPresent = keyPresent || detect.Local().OpenCodeKeySet
 		}
 		storePresent = p.openCodeGoStorePresent()
 	}
+	selected := false
+	metadata := p
+	metadata.diagnosticsOnly = true // the selection may look into an older key file; this projection never does
+	if selections, err := Selections(metadata); err == nil {
+		for _, selection := range selections {
+			if selection.Provider == "opencodego" && selection.Backend == BackendNative {
+				selected = selected || selection.Blocked == ""
+			}
+		}
+	}
 	key := routeDiagnostic(admission, "api-key", keyScope, keyPresent)
 	// A possible saved key is enough to offer consent. After a grant, the
 	// legacy counters alone cannot establish that the key is still present.
 	if saved == ManualKeyMigrationNeeded && key.Admitted {
 		key.Presence, key.Admitted, key.Reason = "unknown", false, "not_admitted"
-	} else if !keyPresent && !openCodeGoKeyScopeAllowed(state, mode) {
+	} else if unusable || !keyPresent && (!openCodeGoKeyScopeAllowed(state, mode) ||
+		manualKeyFileUnclassified(p.Cache) && !openCodeGoKeyConfirmedAbsent(p.Cache)) {
 		key.Presence = "unknown"
 	}
 	store := routeDiagnostic(admission, "stored-key", storeScope, storePresent)
@@ -801,14 +842,9 @@ func OpenCodeGoRouteDiagnostics(p Paths) []ReaderRouteDiagnostic {
 	if mode == consent.Passive && store.Consent != "denied" {
 		store.Admitted, store.Reason = false, "privacy_passive"
 	}
-	source := openCodeGoSource(p, keyEnv)
-	selected := false
-	if selections, err := Selections(p); err == nil {
-		for _, selection := range selections {
-			if selection.Provider == "opencodego" && selection.Backend == BackendNative && selection.Blocked == "" {
-				selected = true
-			}
-		}
+	var source string
+	if !unusable {
+		source = openCodeGoSource(p, keyEnv)
 	}
 	for _, fact := range []*ReaderRouteDiagnostic{&key, &store} {
 		switch {
@@ -821,7 +857,11 @@ func OpenCodeGoRouteDiagnostics(p Paths) []ReaderRouteDiagnostic {
 			fact.Admitted, fact.Reason = true, "ready"
 		case fact.Admitted:
 			fact.Admitted, fact.Reason = false, "not_selected"
+			if source == "" && fact.Presence == "unknown" {
+				fact.Reason = "not_verified" // no other source is selected either
+			}
 		}
+		fact.unverified()
 	}
 	// OpenCode history has its own permission. A database's metadata says only
 	// whether a potential local history source exists, never whether it has usage.
@@ -849,6 +889,9 @@ func openCodeGoDiagnosticBlocked(p Paths, blocked string, routes []ReaderRouteDi
 	}
 	if admissionFor(p).Mode() == consent.Off {
 		return "unavailable:privacy_off"
+	}
+	if blocked == "no-key" && routes[0].Reason == "not_verified" {
+		return "unavailable:not_read" // the saved key was not looked at, so it cannot be called missing
 	}
 	if blocked != "reader-consent-or-privacy" && blocked != "no-key" && blocked != "" {
 		return diagnosticBlocked(blocked)

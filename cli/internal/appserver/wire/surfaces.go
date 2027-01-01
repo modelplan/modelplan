@@ -302,22 +302,32 @@ type SurfaceCard struct {
 	UsedMenuLine     rows.Text `json:"usedMenuLine"`
 	HeldUsedMenuLine rows.Text `json:"heldUsedMenuLine"`
 	// The hover card and menu use the same admitted reading as the tile.
-	Conclusion   rows.Text       `json:"conclusion"`
-	Basis        rows.Text       `json:"basis"`
-	MenuLine     rows.Text       `json:"menuLine"`
-	MainWindowID string          `json:"mainWindowId,omitempty" null:"forbidden"`
-	Name         rows.Text       `json:"name"`
-	Plan         rows.Text       `json:"plan"`
-	Windows      []SurfaceWindow `json:"windows"`
-	Reserve      *SurfaceReserve `json:"reserve,omitempty" null:"forbidden"`
-	PeakUntil    *time.Time      `json:"peakUntil,omitempty" null:"forbidden"`
-	LastOK       rows.Text       `json:"lastOk"`
-	Cause        rows.Text       `json:"cause"`
-	NextStep     rows.Text       `json:"nextStep"`
-	Today        rows.Text       `json:"today"`
-	SevenDays    rows.Text       `json:"sevenDays"`
-	Balance      rows.Text       `json:"balance"`
-	ResetEvent   rows.Text       `json:"resetEvent"`
+	Conclusion rows.Text `json:"conclusion"`
+	Basis      rows.Text `json:"basis"`
+	MenuLine   rows.Text `json:"menuLine"`
+	// The host selects this alternative only for the admitted starting-balance ring.
+	WalletMenu   *SurfaceWalletMenu `json:"walletMenu,omitempty" null:"forbidden"`
+	MainWindowID string             `json:"mainWindowId,omitempty" null:"forbidden"`
+	Name         rows.Text          `json:"name"`
+	Plan         rows.Text          `json:"plan"`
+	Windows      []SurfaceWindow    `json:"windows"`
+	Reserve      *SurfaceReserve    `json:"reserve,omitempty" null:"forbidden"`
+	PeakUntil    *time.Time         `json:"peakUntil,omitempty" null:"forbidden"`
+	LastOK       rows.Text          `json:"lastOk"`
+	Cause        rows.Text          `json:"cause"`
+	NextStep     rows.Text          `json:"nextStep"`
+	Today        rows.Text          `json:"today"`
+	SevenDays    rows.Text          `json:"sevenDays"`
+	Balance      rows.Text          `json:"balance"`
+	ResetEvent   rows.Text          `json:"resetEvent"`
+}
+
+// SurfaceWalletMenu carries the two finished descriptions and the figures they require.
+type SurfaceWalletMenu struct {
+	StartingBalance string    `json:"startingBalance"`
+	Percent         int       `json:"percent" schema:"minimum=0,maximum=100"`
+	Remaining       rows.Text `json:"remaining"`
+	Used            rows.Text `json:"used"`
 }
 
 // SurfaceSpeech gives the parts in reading order. A hidden percentage can be omitted independently of the state.

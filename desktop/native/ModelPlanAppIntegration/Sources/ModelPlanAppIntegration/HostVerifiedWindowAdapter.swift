@@ -154,11 +154,14 @@ enum HostVerifiedWindowError: Error, Equatable {
             let admitted = subscription.map {
                 !$0.isUnstable && ($0.source == .fresh || $0.source == .stale)
             } ?? false
+            // A failed read leaves the account without a reading, not without the date of its last good one (#4291).
+            let failedAfterRead = subscription.map { !$0.isUnstable && $0.source == .unavailable } == true
+                && row.failureCause.map { $0.code != "ok" } == true
             let unproved = input.dataState == .unavailable && subscription?.source == .fresh
             let reason = unproved ? "" : row.reason
             let nextStep = unproved ? "" : row.nextStep
             rows[input.id] = .init(input: input, reason: reason, nextStep: nextStep,
-                originalObservedAt: admitted ? row.originalObservedAt : nil,
+                originalObservedAt: admitted || failedAfterRead ? row.originalObservedAt : nil,
                 plan: admitted ? row.plan : "", sourceName: admitted ? row.sourceName : "",
                 resetTimes: safeResetTimes,
                 windowDescriptions: row.windowDescriptions.filter { shownIDs.contains($0.key) },
@@ -189,7 +192,7 @@ enum HostVerifiedWindowError: Error, Equatable {
                 rows[input.id]?.surfaceCard = card
                 rows[input.id]?.missingWindowDeadlines = row.missingWindowDeadlines
                 rows[input.id]?.actionLabel = row.actionLabel
-                let line = input.showUsedPercent ? card.usedMenuLine : card.menuLine
+                let line = card.menuText(for: input, now: now)
                 rows[input.id]?.admittedMenuLine = language == "en" ? line.en : line.zh
                 if let main = card.mainWindowId, shownIDs.contains(main) {
                     rows[input.id]?.heldMenuLine = language == "en" ? card.heldMenuLine.en : card.heldMenuLine.zh
@@ -206,6 +209,7 @@ enum HostVerifiedWindowError: Error, Equatable {
             if let subscription, !subscription.isUnstable,
                subscription.source == .unavailable || admitted {
                 rows[input.id]?.cardFailure = row.cardFailure
+                rows[input.id]?.failureCause = row.failureCause
             }
             rows[input.id]?.expiryTimes = row.expiryTimes.filter { shownIDs.contains($0.key) && $0.value > now }
             // b8-owner-65: an announced official reset is public, like the reset notice above: kept without quota proof.
@@ -272,12 +276,24 @@ enum HostVerifiedWindowError: Error, Equatable {
 private func subscriptionIsSpendOnly(_ subscription: SettingsSubscription?, _ card: WireSurfaceCard) -> Bool {
     guard let subscription, !subscription.isUnstable, subscription.source == .unavailable, subscription.payAsYouGo,
           card.readingState == "ok", card.windows.isEmpty, card.mainWindowId == nil, card.reserve == nil,
-          card.hoverReserve == nil, card.balance.en.isEmpty, card.balance.zh.isEmpty,
+          card.hoverReserve == nil, card.walletMenu == nil, card.balance.en.isEmpty, card.balance.zh.isEmpty,
           card.legendQuota.en.isEmpty, card.legendQuota.zh.isEmpty, card.legendTime.en.isEmpty, card.legendTime.zh.isEmpty else { return false }
     return !card.today.en.isEmpty || !card.sevenDays.en.isEmpty
 }
 
 extension WireSurfaceCard {
+    /// The engine supplies both counts for the starting balance. Only the matching ring can use them.
+    func menuText(for input: DockInstrumentInput, now: Date) -> RowsText {
+        if let wallet = walletMenu, let balance = input.balanceReadout,
+           balance == self.balance.en, balance == self.balance.zh,
+           input.startingBalanceText == wallet.startingBalance,
+           let ring = input.windows.first(where: { $0.id == DockInstrumentProjection.apiBalanceWindowID }),
+           DockInstrumentProjection.admittedRemaining(ring, in: input, now: now) == Double(wallet.percent) {
+            return input.showUsedPercent ? wallet.used : wallet.remaining
+        }
+        return input.showUsedPercent ? usedMenuLine : menuLine
+    }
+
     var hasSpend: Bool {
         !today.en.isEmpty || !today.zh.isEmpty || !sevenDays.en.isEmpty || !sevenDays.zh.isEmpty
     }
@@ -285,7 +301,7 @@ extension WireSurfaceCard {
     /// A local presentation locator can identify an explanation, but cannot prove a quota, balance or spend.
     var hasFigures: Bool {
         !windows.isEmpty || mainWindowId != nil || hoverReserve != nil || reserve != nil ||
-            hasSpend || [balance, legendQuota, legendTime].contains { !$0.en.isEmpty || !$0.zh.isEmpty }
+            hasSpend || walletMenu != nil || [balance, legendQuota, legendTime].contains { !$0.en.isEmpty || !$0.zh.isEmpty }
     }
 
     /// A preview can advance an admitted window, never supply a new one. The live answer must also match its value.

@@ -136,6 +136,18 @@
             "en": "Weekly",
             "zh": "周"
           },
+          "walletMenu": {
+            "startingBalance": "¥2000.00",
+            "percent": 62,
+            "remaining": {
+              "en": "Weekly",
+              "zh": "周"
+            },
+            "used": {
+              "en": "Weekly",
+              "zh": "周"
+            }
+          },
           "mainWindowId": "week",
           "name": {
             "en": "Weekly",
@@ -710,6 +722,18 @@
           "menuLine": {
             "en": "Weekly",
             "zh": "周"
+          },
+          "walletMenu": {
+            "startingBalance": "¥2000.00",
+            "percent": 62,
+            "remaining": {
+              "en": "Weekly",
+              "zh": "周"
+            },
+            "used": {
+              "en": "Weekly",
+              "zh": "周"
+            }
           },
           "mainWindowId": "week",
           "name": {
@@ -1289,6 +1313,18 @@
               "menuLine": {
                 "en": "Weekly",
                 "zh": "周"
+              },
+              "walletMenu": {
+                "startingBalance": "¥2000.00",
+                "percent": 62,
+                "remaining": {
+                  "en": "Weekly",
+                  "zh": "周"
+                },
+                "used": {
+                  "en": "Weekly",
+                  "zh": "周"
+                }
               },
               "mainWindowId": "week",
               "name": {

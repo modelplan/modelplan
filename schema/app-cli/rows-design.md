@@ -201,6 +201,7 @@ The closed set of codes, with the state and next-step action each one gives:
 | update_required | needs_action | update_cli |
 | key_missing, tool_not_found, not_found, catalogue_retired, http_401, unsupported_login | needs_action | open_settings_consent |
 | saved_key_refused | needs_action (the provider refused the GLM key the user saved in Settings and no other allowed source can be read; "Key no longer works", replace or remove it; a detected key keeps http_401, #2986) | open_settings_consent |
+| saved_key_waits | needs_action (an older key file does not say whose keys it holds, and the user has not decided about reading this provider's key: nothing is read and no other source stands in, #4291) | open_settings_consent |
 | key_save_unconfirmed | needs_action (the app holds two pasted keys and cannot tell which one the engine recorded, so neither is read; "Key save not confirmed", remove both and paste one again, #4292) | open_settings_consent |
 | region_refused | needs_action (the configured address is a third-party relay; nothing to retry) | none |
 | no_plan | needs_action (z.ai's quota service answered that this key has no Coding Plan: a state, not a server error; nothing to retry) | none |

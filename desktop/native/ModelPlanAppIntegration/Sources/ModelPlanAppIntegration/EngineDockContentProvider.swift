@@ -591,7 +591,8 @@ public enum EngineDeadlineFacts {
             if row.reason.code == .usageNotReported, account.kind != .api {
                 reserve.append(.init(id: "usage-not-reported", kind: .footnote, label: "", value: text(row.reason.text)))
             }
-            let cardState = card.flatMap { DockCardReadingState(rawValue: $0.readingState) } ?? .error
+            let cardState = card.flatMap { DockCardReadingState(rawValue: $0.readingState) }
+                ?? (input.dataState == .fresh && input.balanceReadout != nil ? .ok : .error)
             let observations: [String: DockWindowObservation]? = hasWindowSources
                 ? Dictionary(grouping: account.windows, by: \.id).compactMapValues { windows in
                     guard windows.count == 1, let window = windows.first else { return nil }
@@ -664,6 +665,11 @@ public enum EngineDeadlineFacts {
             let arrivedIDs = Set(memberEvents.filter { $0.arrivedAt(for: member.account) != nil }.map(\.id))
             presentation.officialResets = Self.nextOfficialResets(memberEvents, excluding: confirmedIDs.union(arrivedIDs), cardOnly: cardOnlyEventID)
             presentation.hasPeakRules = memberPeaks.hasRules
+            if readFailed || cardState == .error {
+                let stated = ReaderCause(row.reason, nextStep: row.nextStep)
+                presentation.failureCause = row.state == .needsKeychain
+                    ? stated : (ReaderCause(account.lastFailure, row: stated) ?? stated)
+            }
             reasons[member.id] = presentation
         }
         let status = serviceStatus(value)
@@ -739,7 +745,7 @@ public enum EngineDeadlineFacts {
         let content = DockContent(snapshot: .init(inputs: inputs, subscriptions: subscriptions + accountless,presentationRows: reasons),
                      menuStatusLines: value.status == .ready ? inputs.compactMap { input in
                          guard let card = reasons[input.id]?.surfaceCard else { return nil }
-                         return text(input.showUsedPercent ? card.usedMenuLine : card.menuLine)
+                         return text(card.menuText(for: input, now: context.now))
                      } : [status], emptyText: status, signals:passSignals)
         seenSubscriptions?.record(passSeen)
         // Only a ready pass knows which subscriptions are still there; any other one keeps what is saved.
@@ -963,7 +969,7 @@ public enum EngineDeadlineFacts {
                   account.valueState == .current,
                   Set(account.windows.map(\.id)).count == account.windows.count else { return [] }
             if now >= rowDeadline && row.stateAfterExpiry?.state != .stale { return [] }
-            return account.windows.compactMap { window -> EngineVerifiedWindow? in
+            let windows = account.windows.compactMap { window -> EngineVerifiedWindow? in
                 let reset = date(window.resetsAt)
                 guard window.current, let windowObserved = date(window.observedAt), windowObserved <= now,
                       let deadline = date(window.validUntil), deadline > now,
@@ -973,7 +979,22 @@ public enum EngineDeadlineFacts {
                 let until = rowDeadline > now ? min(windowUntil, rowDeadline) : windowUntil
                 return .init(memberID: memberKey, windowID: window.id, remainingPercent: percent, resetsAt: reset, issuedAt: now, until: until)
             }
+            // #4370: the balance ring of an API account is no window of the reply, so its proof is issued here. Without
+            // one the host drops the ring and calls a balance it has just read unreadable. makeInput adds the ring to a
+            // fresh row before its deadline only, and the host refuses a proof without a ring.
+            guard account.kind == .api, row.state == .fresh, now < rowDeadline,
+                  let credits = displayableCredits(account, now: now), let ring = balanceRing(member, credits) else { return windows }
+            let until = min(accountDeadline, rowDeadline, date(credits.displayUntil) ?? .distantFuture)
+            return windows + [.init(memberID: memberKey, windowID: DockInstrumentProjection.apiBalanceWindowID,
+                                    remainingPercent: ring.percent, resetsAt: nil, issuedAt: now, until: until)]
         }
+    }
+    /// D544: the one ring of an API account, what its chosen basis leaves of the balance; nil without a denominator.
+    private func balanceRing(_ member: EngineAccountMember, _ credits: RowsCredits) -> (basis: APIBalanceBasis, percent: Double)? {
+        guard let balance = credits.balance, balance >= 0 else { return nil }
+        let choice = apiBalanceBasis(member.id)
+        return APIBalanceRing.remainingFraction(balance: balance, basis: choice.basis, budget: choice.budget, baseline: credits.baseline)
+            .map { (basis: choice.basis, percent: ($0 * 100).rounded()) }
     }
     private func sourceName(_ route:RowsRoute) -> String {
         Self.sourceName(route, english: english)
@@ -1123,10 +1144,12 @@ public enum EngineDeadlineFacts {
         if account.kind == .api, accountCurrent, let credits, let balance = credits.balance, balance.isFinite, balance >= 0 {
             apiBalance = true
             input.balanceReadout = Self.apiMoneyText(credits, balance, english: english)
-            let choice = apiBalanceBasis(member.id)
-            if let fraction = APIBalanceRing.remainingFraction(balance: balance, basis: choice.basis, budget: choice.budget, baseline: credits.baseline) {
-                var ring = DockQuotaWindowInput(id: DockInstrumentProjection.apiBalanceWindowID, period: .other, label: APIBalanceRing.ringLabel(basis: choice.basis, english: english),
-                    remainingPercent: (fraction * 100).rounded(), resetsAt: nil, durationSeconds: nil)
+            if let left = balanceRing(member, credits) {
+                if left.basis == .observedBaseline, let baseline = credits.baseline {
+                    input.startingBalanceText = Self.apiMoneyText(credits, baseline, english: english)
+                }
+                var ring = DockQuotaWindowInput(id: DockInstrumentProjection.apiBalanceWindowID, period: .other, label: APIBalanceRing.ringLabel(basis: left.basis, english: english),
+                    remainingPercent: left.percent, resetsAt: nil, durationSeconds: nil)
                 ring.showsCardRow = false
                 input.windows.append(ring)
             }

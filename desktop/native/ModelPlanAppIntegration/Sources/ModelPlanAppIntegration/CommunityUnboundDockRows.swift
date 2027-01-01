@@ -49,6 +49,7 @@ public struct DockContentRow: Sendable {
     public let windowObservations: [String: DockWindowObservation]?
     public let cardReadingState: DockCardReadingState
     var cardFailure: DockCardFailure?
+    var failureCause: ReaderCause?
     /// WP-15: a window's admitted run-out forecast (WP-03), before its reset; the card row says "约40m用完" instead.
     public let runOutTimes: [String: Date]
     /// D507 step 3: windows whose limit may run over (producer pace "full"). At 100% such a window is full, never used up.

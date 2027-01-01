@@ -597,6 +597,26 @@ func TestSavedGenerationChangesExactlyWithARecordedSave(t *testing.T) {
 	}
 }
 
+// An entry that nobody can use (#4291) was still saved once. Its count is known, so the app can tell whether the save
+// that replaces it was recorded, also when the counter file was lost.
+func TestSavedGenerationOfAnUnusableEntryIsKnown(t *testing.T) {
+	isolateHome(t)
+	dir := t.TempDir()
+	entry := `{"schemaVersion":1,"providers":{"zai":{"key":"two words","generation":5}}}`
+	if err := os.WriteFile(ManualKeyPath(dir), []byte(entry), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if record := ReadManualKeyRecord(dir, "zai"); record.Generation == nil || *record.Generation != 5 {
+		t.Fatalf("record = %+v", record)
+	}
+	if err := KeepManualKeyInKeychain(dir, "zai", "global"); err != nil {
+		t.Fatal(err)
+	}
+	if record := ReadManualKeyRecord(dir, "zai"); record.Generation == nil || *record.Generation <= 5 {
+		t.Fatalf("the replacing save repeats a count: %+v", record)
+	}
+}
+
 // A move is no new save, and a save of another provider changes nothing here.
 func TestSavedGenerationStaysWithAMoveAndAnotherProvider(t *testing.T) {
 	isolateHome(t)

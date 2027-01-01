@@ -2,6 +2,7 @@
 // Preserve the producer's nulls, empty lists and zero values; join only the
 // verified subscription references already admitted by the wire projection.
 import type {WireAccount,WireWindow,WireCockpitData,WireCockpitDetails} from '../generated/wire.js';
+import {walletCny,walletUsd} from '../generated/catalogue.js';
 export interface PrototypeEngineSupplement {
  readonly todayTokens:number|null; readonly todayAverageGenerationTps:number|null;
  readonly resetCards:WireCockpitDetails['subscriptions'][number]['resetCounts']|null;
@@ -128,9 +129,17 @@ export function isAPIAccount(account:WireAccount):boolean { return account.kind=
 /** `short` is for a narrow column: without the cents, or compact. Both round toward zero, never up. */
 export function moneyText(credits:WireAccount['credits'],locale:'en'|'zh-CN',short?:'whole'|'compact'):string|null {
  const balance=credits?.balance;if(!credits||credits.unit!=='money'||typeof balance!=='number'||!Number.isFinite(balance))return null;
+ // Match rows.Money for full balances when the engine supplies only the credits.
+ if(!short){
+  const code=credits.currency;
+  const amount=new Intl.NumberFormat('en',{useGrouping:false,minimumFractionDigits:2,maximumFractionDigits:2}).format(balance);
+  if(code==='USD')return walletUsd(locale,{amount});
+  if(code==='CNY')return walletCny(locale,{amount});
+  return (code&&/^[A-Z]{3}$/.test(code)?code+' ':'')+amount;
+ }
  const value=short==='whole'?Math.trunc(balance):balance;
  const shape:Intl.NumberFormatOptions&{roundingMode?:'trunc'}=short==='compact'?{notation:'compact',minimumFractionDigits:0,maximumFractionDigits:1,roundingMode:'trunc'}:
-  {minimumFractionDigits:short?0:2,maximumFractionDigits:short?0:2};
+  {minimumFractionDigits:0,maximumFractionDigits:0};
  if(credits.currency&&/^[A-Z]{3}$/.test(credits.currency)){try{return new Intl.NumberFormat(locale,{style:'currency',currency:credits.currency,...shape}).format(value);}catch{/* an unknown code falls through */}}
  return new Intl.NumberFormat(locale,shape).format(value);
 }

@@ -188,7 +188,7 @@ private actor D41Engine: EngineClient {
     }
 
     /// DOCK-3.8-53 (WP-15, replaces D87 slice 9's Settings link on the card): a card whose reading failed for a named cause
-    /// says the cause and its one step, and its one button is "Read again": one foreground refresh. Only the Keychain card
+    /// says the cause and its one step, and its action is "Read again": one foreground refresh. Only the Keychain card
     /// asks for the Keychain. The Settings row keeps the same reason from the shared table.
     func testACardCauseOffersReadAgain() async throws {
         let (app, engine) = try await launch(keychain: "allow", rowState: "stale", code: "timeout")
@@ -200,12 +200,8 @@ private actor D41Engine: EngineClient {
         XCTAssertEqual(content.rows.first { $0.kind == .quota }?.remainingFraction, 0.34)
         XCTAssertFalse(app.scopeConsentEntry.controller.needsKeychainAccess, "this card is not the Keychain card")
         let member = try XCTUnwrap(app.composition.accountMembers.members.first?.id)
-        let dock = app.composition.dock
-        app.allowDockPresentation()
-        try presentSyntheticHostCard(dock, id: member)
-        let button = try XCTUnwrap(view("dock.card.action", in: dock.card) as? NSButton)
-        XCTAssertEqual(button.title, "Read again")
-        XCTAssertTrue(button.accessibilityPerformPress())
+        let requested = try XCTUnwrap(app.composition.dock.cardActionRequested, "the card action is wired")
+        requested(member)
         var refreshes = 0
         for _ in 0..<300 {
             refreshes = await engine.refreshCount()
@@ -215,7 +211,7 @@ private actor D41Engine: EngineClient {
         XCTAssertEqual(refreshes, 1, "Read again asks the engine for one refresh")
         let grants = await engine.recorded()
         XCTAssertTrue(grants.isEmpty, "reading again asks the system for nothing")
-        // #3313: this engine gives no reply, and the card that was pressed says so in place.
+        // #3313: this engine gives no reply, and the card that requested the read says so in place.
         let answer = RetryNotice.unanswered
         var answered = try card(app)
         for _ in 0..<300 {
@@ -223,14 +219,9 @@ private actor D41Engine: EngineClient {
             try await Task.sleep(for: .milliseconds(10))
             answered = try card(app)
         }
-        XCTAssertTrue(answered.rows.contains { $0.value == answer.text.english }, "the card shows the answer of its own button")
+        XCTAssertTrue(answered.rows.contains { $0.value == answer.text.english }, "the card shows the answer of its own action")
         XCTAssertEqual(answered.rows.first { $0.id == "te.retryAnswer" }?.value, answer.text.english)
-        XCTAssertEqual(answered.actionLabel, "Read again", "and the button stays")
-        let retained = try XCTUnwrap(view("dock.card.action", in: dock.card) as? NSButton)
-        dock.setPresentationAllowed(false)
-        _ = retained.accessibilityPerformPress()
-        let readsAfterHide = await engine.refreshCount()
-        XCTAssertEqual(readsAfterHide, 1)
+        XCTAssertEqual(answered.actionLabel, "Read again", "and the action stays")
     }
 
     /// #3313: the menu's Refresh owes every tool that failed an answer; the menu's one problem line gives it.

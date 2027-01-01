@@ -202,8 +202,8 @@
             "zh": "DeepSeek API · 上次读数"
           },
           "usedMenuLine": {
-            "en": "DeepSeek API · Showing the last reading",
-            "zh": "DeepSeek API · 显示的是上次读到的数"
+            "en": "DeepSeek API · $18.46 · Showing the last reading",
+            "zh": "DeepSeek API · $18.46 · 显示的是上次读到的数"
           },
           "heldUsedMenuLine": {
             "en": "DeepSeek API · Last reading",
@@ -218,8 +218,8 @@
             "zh": "上次读数 昨天"
           },
           "menuLine": {
-            "en": "DeepSeek API · Showing the last reading",
-            "zh": "DeepSeek API · 显示的是上次读到的数"
+            "en": "DeepSeek API · $18.46 · Showing the last reading",
+            "zh": "DeepSeek API · $18.46 · 显示的是上次读到的数"
           },
           "name": {
             "en": "DeepSeek API",

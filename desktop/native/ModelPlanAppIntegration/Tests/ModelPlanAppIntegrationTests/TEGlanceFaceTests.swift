@@ -543,6 +543,31 @@ import XCTest
         }
     }
 
+    /// The Design-captures scenario `te-saved-key-waits`: OpenCode Go was read before and its older saved key waits (#4291).
+    static func drawSavedKeyWaits(into folder: URL, dark: Bool, locale: String) throws {
+        let (surface, now) = try glance("saved_key_waits")
+        let drawn = try picture(surface, now: now, chinese: locale == "zh-CN", dark: dark, file: "saved_key_waits")
+        let file = "glance-\(dark ? "black" : "silver")-\(locale).png"
+        try XCTUnwrap(drawn.bitmap.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent(file))
+    }
+
+    /// #4291: the row of a waiting saved key says the whole cause and the date of the last read, and shows no number.
+    func testAWaitingSavedKeyIsSaidWhole() throws {
+        let (surface, now) = try Self.glance("saved_key_waits")
+        let row = try XCTUnwrap(surface.rows.first { $0.mark == .question })
+        XCTAssertNil(row.short); XCTAssertNil(row.long); XCTAssertNil(row.bar)
+        for chinese in [true, false] {
+            let cause = chinese ? row.value.zh : row.value.en, read = chinese ? row.detail.zh : row.detail.en
+            XCTAssertEqual(cause, chinese ? "保存的密钥需要授权" : "Saved key needs permission")
+            XCTAssertTrue(read.hasPrefix(chinese ? "上次成功 " : "last ok "), read)
+            let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "saved_key_waits")
+            for word in ["?", cause, read] {
+                let line = try XCTUnwrap(drawn.lines.first { $0.text == word }, "\(word): \(drawn.lines.map(\.text))")
+                XCTAssertFalse(line.cut, word)
+            }
+        }
+    }
+
     /// #3313: the engine's sentence for a refused saved key is whole, in the plan line of a kept reading and in the cells
     /// of a row without one. The rows are the engine's own.
     func testARefusedSavedKeyIsSaidWhole() throws {

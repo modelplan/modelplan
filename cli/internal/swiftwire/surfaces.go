@@ -34,7 +34,8 @@ func surfaceSeed(t reflect.Type, now time.Time) (reflect.Value, bool) {
 	reserve := wire.SurfaceReserve{Name: text, Value: text, Expiry: text}
 	window := wire.SurfaceWindow{WindowID: "week", DetailOnly: true, Name: text, Value: text, Unit: text, Detail: text, Period: text, Pace: text, PaceBasis: text,
 		Mark: wire.SurfaceMarkWarning, Emphasis: wire.SurfaceEmphasisValue, Bar: cell.Bar, Tooltip: &text}
-	card := wire.SurfaceCard{Name: text, Plan: text, Windows: []wire.SurfaceWindow{window}, Reserve: &reserve, PeakUntil: &now, LastOK: text, Cause: text, NextStep: text, Today: text, SevenDays: text, Balance: text, ResetEvent: text}
+	wallet := wire.SurfaceWalletMenu{StartingBalance: "¥2000.00", Percent: 62, Remaining: text, Used: text}
+	card := wire.SurfaceCard{WalletMenu: &wallet, Name: text, Plan: text, Windows: []wire.SurfaceWindow{window}, Reserve: &reserve, PeakUntil: &now, LastOK: text, Cause: text, NextStep: text, Today: text, SevenDays: text, Balance: text, ResetEvent: text}
 	speech := wire.SurfaceSpeech{Name: text, Tag: text, Window: text, Value: text, State: text, Timing: text, Running: text, LastRead: text, NextStep: text}
 	card.Conclusion, card.Basis, card.MenuLine, card.MainWindowID = text, text, text, window.WindowID
 	card.LegendQuota, card.LegendTime, card.StateLabel, card.HeldMenuLine = text, text, text, text

@@ -364,8 +364,8 @@
               "zh": "DeepSeek API · 上次读数"
             },
             "usedMenuLine": {
-              "en": "DeepSeek API · $18.46 · Can't reach the service",
-              "zh": "DeepSeek API · $18.46 · 连不上服务"
+              "en": "DeepSeek API · $18.46 · Can't reach the service · Check the connection; it retries on its own",
+              "zh": "DeepSeek API · $18.46 · 连不上服务 · 请检查网络，会自动重试"
             },
             "heldUsedMenuLine": {
               "en": "DeepSeek API · Last reading",
@@ -380,8 +380,8 @@
               "zh": "上次读数 09:10"
             },
             "menuLine": {
-              "en": "DeepSeek API · $18.46 · Can't reach the service",
-              "zh": "DeepSeek API · $18.46 · 连不上服务"
+              "en": "DeepSeek API · $18.46 · Can't reach the service · Check the connection; it retries on its own",
+              "zh": "DeepSeek API · $18.46 · 连不上服务 · 请检查网络，会自动重试"
             },
             "name": {
               "en": "DeepSeek API",
