@@ -122,9 +122,10 @@
 - 要看到：Second column headed both; a monthly value is prefixed
 - 操作：Subscription P13
 - 不能出现：the week of a subscription whose month is tighter
-- 放不下时：5+ rows: name 108 px (82 with a twin tag, tag ends at x 134); cells 80 px. The bar-end time goes first ("in"/"后" word, then the whole time), never the number.
-- 出处：design v5
+- 放不下时：5+ rows: name 108 px (82 with a twin tag, tag ends at x 134); cells 80 px. The bar-end time goes first ("in"/"后" word, then the whole time), never the number. For an unknown return, keep the month name. In a dense cell use "mo unknown" / "月 未知" if it fits, otherwise "mo —" / "月 —", never "?".
+- 出处：design v5; CR-4412b (#4412)
 - 引擎场景：week_and_month
+- 代码与设计不同处：The native view omits the detail if neither form fits. #4412 adds the short form.
 
 ## 11. monthly-mcp
 
@@ -350,9 +351,10 @@
 - 要看到："用完" and unknown time
 - 操作：none
 - 不能出现：countdown, time needle
-- 放不下时：80 px cell, 10 px second line. Design has no fallback for 2-4 rows; code (fitGlance) takes a shorter form: words before the time drop first.
-- 出处：design v5
+- 放不下时：80 px cell, 10 px second line. Design has no fallback for 2-4 rows; code (fitGlance) takes a shorter form: words before the time drop first. In a dense month cell, keep "unknown" / "未知" when it fits. Otherwise use "mo —" / "月 —", never "?". The tooltip, card and VoiceOver always give the full sentence.
+- 出处：design v5; CR-4412b (#4412)
 - 引擎场景：used_up_unknown
+- 代码与设计不同处：The native view omits the detail if neither form fits. #4412 adds the short form.
 
 ## 29. everything-used-up
 

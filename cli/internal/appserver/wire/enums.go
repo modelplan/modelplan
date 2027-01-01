@@ -334,6 +334,35 @@ const (
 	CostStateUnpriced CockpitCostState = "unpriced"
 )
 
+// CockpitTitleOrigin says where a session's title comes from. Only a named one, given by the person or the tool, is
+// ever sent as a title: a first message or a title of unknown origin leaves the engine in no field.
+type CockpitTitleOrigin string
+
+const (
+	TitleOriginNamed        CockpitTitleOrigin = "named"
+	TitleOriginFirstMessage CockpitTitleOrigin = "first-message"
+	TitleOriginUnknown      CockpitTitleOrigin = "unknown"
+)
+
+// CockpitShareBase is what a session's share is a part of: all tokens in the range, or those of its subscription.
+type CockpitShareBase string
+
+const (
+	ShareBaseAll          CockpitShareBase = "all"
+	ShareBaseSubscription CockpitShareBase = "subscription"
+)
+
+// CockpitShareState says whether a share can be stated. With an incomplete total or an unknown account there is none:
+// the session has its tokens only.
+type CockpitShareState string
+
+const (
+	ShareStateKnown           CockpitShareState = "known"
+	ShareStateUnderOnePercent CockpitShareState = "under-one-percent"
+	ShareStateTotalIncomplete CockpitShareState = "total-incomplete"
+	ShareStateAccountUnknown  CockpitShareState = "account-unknown"
+)
+
 // CockpitProjectState says whether a cockpit session has a project, apart from whether its name is shown:
 // named (projectLabel is the name), unnamed (a project the tool stores no name for), hidden (a project
 // whose name `project-labels off` withholds) or none (no project at all).

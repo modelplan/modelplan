@@ -143,7 +143,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
       c.engineBusy = value.busy === true;
       c.userRead = value.refreshing === true;
       updateReadingIndicator();
-      c.readersOffText = value.readersOffText;
+      c.readersOff = value.readersOff === true;
       c.refresh();
     },
     reopened() {

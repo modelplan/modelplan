@@ -107,24 +107,12 @@ public struct DockTEStrip: Equatable, Sendable {
         if focused { c.addPath(body); c.setStrokeColor(focusColor.cgColor); c.setLineWidth(2); c.strokePath() }
     }
 
-    /// Keyboard focus changes the state words, keeping the same unread count and cell marks.
-    func focusedLabel(chinese: Bool) -> String {
-        let state: String
-        switch chinese {
-        case true: state = "挂件（已收起）"
-        case false: state = "Widget (tucked away)"
-        }
-        return spokenLabel(state: state, chinese: chinese)
-    }
-
-    /// The state table's words (#3020): the widget's state, the unread count, then the marks in cell order. The widget is
-    /// named 额度条 / Quota Bar, the one user-visible name the label rules allow (LBL-2.2-21).
-    public func spokenLabel(chinese: Bool) -> String {
-        let state = chinese ? "额度条（已收起）" : "Quota Bar (tucked away)"
-        return spokenLabel(state: state, chinese: chinese)
-    }
-
-    private func spokenLabel(state: String, chinese: Bool) -> String {
+    /// The state table's words (#3020, #4470): the widget's state, the unread count, then the marks in cell order. The
+    /// engine supplies count and marks as one sentence; without it the strip speaks its own. Keyboard focus reads the same.
+    public func spokenLabel(chinese: Bool, sentence: String? = nil) -> String {
+        let state = chinese ? "挂件（已收起）" : "Widget (tucked away)"
+        let prefix = state + (chinese ? "：" : ": ")
+        if let sentence, !sentence.isEmpty { return prefix + sentence }
         var parts = unread > 0 ? [chinese ? "\(unread) 条未读" : "\(unread) unread"] : []
         parts += marks.map { mark in
             switch mark.kind {
@@ -134,6 +122,6 @@ public struct DockTEStrip: Equatable, Sendable {
             }
         }
         guard !parts.isEmpty else { return state }
-        return state + (chinese ? "：" : ": ") + parts.joined(separator: chinese ? "；" : "; ")
+        return prefix + parts.joined(separator: chinese ? "；" : "; ")
     }
 }
