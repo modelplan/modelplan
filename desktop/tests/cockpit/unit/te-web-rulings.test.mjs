@@ -503,8 +503,8 @@ test('#2708 D791: the All page puts a known return first and names the old subsc
   const used = other('cursor', 'Cursor', { remaining: 0, reset: now + 30 * HOUR });
   const routine = other('kimi', 'Kimi', { reset: now + 2 * HOUR });
   const rows = [codex, used, routine];
-  assert.match(headingOf(deck('en', rows)), /Cursor ?resets /);
-  assert.match(deck('en', rows), /title="Cursor resets [^"]* · Codex reading is out of date · Updates after the next successful read\."/);
+  assert.match(headingOf(deck('en', rows)), /Cursor weekly resets /);
+  assert.match(deck('en', rows), /title="Cursor weekly resets [^"]* · Codex reading is out of date · Updates after the next successful read\."/);
   // A return beyond the seven days of the engine's sentence does not.
   used.windows[0].reset = now + 8 * 24 * HOUR;
   assert.equal(headingOf(deck('en', rows)), 'Codex reading is out of date');
