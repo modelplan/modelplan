@@ -1,4 +1,4 @@
 {
-  "en": "Remaining {percent} · Starting balance {amount}",
-  "zh-CN": "剩余 {percent} · 起始余额 {amount}"
+  "en": "{balance} · {percent} of the starting balance {amount} left",
+  "zh-CN": "{balance} · 剩余起始余额 {amount} 的 {percent}"
 }

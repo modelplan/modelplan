@@ -11,19 +11,27 @@ test('a measured wallet replaces the balance-only reason in both languages (#437
   const provider = source('EngineDockContentProvider');
   const menu = source('EngineMenuBarTitle');
   assert.match(provider, /left\.basis == \.observedBaseline, let baseline = credits\.baseline/);
+  assert.match(provider, /input\.balanceReadout = Self\.apiMoneyText\(credits, balance, english: english\)/);
   assert.match(provider, /input\.startingBalanceText = Self\.apiMoneyText\(credits, baseline, english: english\)/);
   assert.match(provider, /cause\.code == RowsCode\.usageNotReported\.rawValue, input\.startingBalanceText != nil/);
-  assert.match(menu, /if let amount = input\.startingBalanceText/);
-  assert.match(menu, /percentage\(remaining: remaining, used: false\)/);
-  assert.match(menu, /WireCatalogue\.sentence\("wallet\.startingBalance", locale: input\.englishLabels \? "en" : "zh-CN"/);
-  const messages = JSON.parse(readFileSync(new URL(
-    '../../../../clients/swift/ModelPlanWire/Sources/ModelPlanWire/messages/wallet/wallet.startingBalance.json',
-    import.meta.url), 'utf8'));
-  for (const [locale, expected] of [
-    ['en', 'Remaining 62% · Starting balance ¥2000.00'],
-    ['zh-CN', '剩余 62% · 起始余额 ¥2000.00'],
+  assert.match(menu, /let shown = percentage\(remaining: remaining, used: input\.showUsedPercent\)\s+if let balance = input\.balanceReadout, let amount = input\.startingBalanceText/);
+  assert.match(menu, /let key = input\.showUsedPercent \? "wallet\.startingBalanceUsed" : "wallet\.startingBalance"/);
+  assert.match(menu, /WireCatalogue\.sentence\(key, locale: input\.englishLabels \? "en" : "zh-CN",\s+params: \["balance": balance, "percent": shown, "amount": amount\]\)/);
+  const wallet = JSON.parse(readFileSync(new URL(
+    '../../shared/surface-figures.generated.json', import.meta.url), 'utf8')).cases.find(entry => entry.id === 'wallet-cny');
+  const remaining = wallet.projection.rows[0].accounts[0].credits.balance / 2000 * 100;
+  for (const [used, key, en, zh] of [
+    [false, 'wallet.startingBalance', '¥1234.50 · 62% of the starting balance ¥2000.00 left', '¥1234.50 · 剩余起始余额 ¥2000.00 的 62%'],
+    [true, 'wallet.startingBalanceUsed', '¥1234.50 · 38% of the starting balance ¥2000.00 used', '¥1234.50 · 已用起始余额 ¥2000.00 的 38%'],
   ]) {
-    assert.equal(messages[locale].replace('{percent}', '62%').replace('{amount}', '¥2000.00'), expected);
+    const messages = JSON.parse(readFileSync(new URL(
+      '../../../../clients/swift/ModelPlanWire/Sources/ModelPlanWire/messages/wallet/' + key + '.json',
+      import.meta.url), 'utf8'));
+    const percent = Math.round(used ? 100 - remaining : remaining) + '%';
+    for (const [locale, expected] of [['en', en], ['zh-CN', zh]]) {
+      assert.equal(messages[locale].replace('{balance}', '¥1234.50').replace('{percent}', percent)
+        .replace('{amount}', '¥2000.00'), expected);
+    }
   }
 });
 

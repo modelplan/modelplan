@@ -429,18 +429,27 @@ import ModelPlanTEShell
         }
     }
 
+    private static func measuredWalletTooltip(language: SettingsLanguage, basis: PercentageMode) -> String {
+        if basis == .used {
+            return language == .chinese ? "DeepSeek API · ¥1234.50 · 已用起始余额 ¥2000.00 的 38%"
+                                        : "DeepSeek API · ¥1234.50 · 38% of the starting balance ¥2000.00 used"
+        }
+        return language == .chinese ? "DeepSeek API · ¥1234.50 · 剩余起始余额 ¥2000.00 的 62%"
+                                    : "DeepSeek API · ¥1234.50 · 62% of the starting balance ¥2000.00 left"
+    }
+
     func testWalletMenuAndVoiceOverWithAndWithoutStartingBalance() async throws {
         let list = try Self.list()
         let wallet = try XCTUnwrap(list.cases.first { $0.id == "wallet-cny" })
         let measured = try Self.baselineWallet(Self.startingBalance).entry
         for language in [SettingsLanguage.english, .chinese] {
             let reason = language == .english ? wallet.reason.en : wallet.reason.zh
-            let detail = language == .english ? "Remaining 62% · Starting balance ¥2000.00" : "剩余 62% · 起始余额 ¥2000.00"
-            for (entry, title, tooltip) in [
-                (wallet, "", "DeepSeek API · ¥1234.50 · " + reason),
-                (measured, "62%", "DeepSeek API · " + detail)
+            for (entry, basis, title, tooltip) in [
+                (wallet, PercentageMode.remaining, "", "DeepSeek API · ¥1234.50 · " + reason),
+                (measured, .remaining, "62%", Self.measuredWalletTooltip(language: language, basis: .remaining)),
+                (measured, .used, "38%", Self.measuredWalletTooltip(language: language, basis: .used))
             ] {
-                let shown = try await launch(entry, now: list.now, language: language, basis: .remaining, edition: .neutral)
+                let shown = try await launch(entry, now: list.now, language: language, basis: basis, edition: .neutral)
                 shown.app.installStatusItem()
                 shown.app.renderMenu()
                 let button = shown.app.statusButtonForTesting
@@ -456,18 +465,17 @@ import ModelPlanTEShell
     }
 
     /// #4370: the community menu-bar item shows the measured percentage and explains its basis on hover.
-    func withBaselineWalletStatusItem(language: SettingsLanguage,
+    func withBaselineWalletStatusItem(language: SettingsLanguage, basis: PercentageMode,
                                       _ body: @MainActor (NSStatusBarButton) async throws -> Void) async throws {
         try await withBaselineWallet(theme: .day, language: language, baseline: Self.startingBalance,
-                                     edition: .neutral) { _, shown in
+                                     edition: .neutral, basis: basis) { _, shown in
             shown.app.installStatusItem()
             defer { shown.app.removeStatusItem() }
             shown.app.renderMenu()
             let button = try XCTUnwrap(shown.app.statusButtonForTesting)
-            XCTAssertEqual(button.title, "62%")
+            XCTAssertEqual(button.title, basis == .used ? "38%" : "62%")
             let tooltip = try XCTUnwrap(button.toolTip)
-            XCTAssertEqual(tooltip, language == .chinese ? "DeepSeek API · 剩余 62% · 起始余额 ¥2000.00"
-                                                        : "DeepSeek API · Remaining 62% · Starting balance ¥2000.00")
+            XCTAssertEqual(tooltip, Self.measuredWalletTooltip(language: language, basis: basis))
             try await body(button)
         }
     }
@@ -476,9 +484,10 @@ import ModelPlanTEShell
     /// once a quarter or less is left, so each picture shows the state it is named for.
     private func withBaselineWallet(theme: SettingsTheme, language: SettingsLanguage, baseline: Double,
                                     autoHide: Bool? = nil, edition: ProductionEdition = .current,
+                                    basis: PercentageMode = .remaining,
                                     _ body: @MainActor (Case, Shown) async throws -> Void) async throws {
         let (now, entry) = try Self.baselineWallet(baseline)
-        let shown = try await launch(entry, now: now, language: language, basis: .remaining, theme: theme,
+        let shown = try await launch(entry, now: now, language: language, basis: basis, theme: theme,
                                      autoHide: autoHide, edition: edition)
         let dock = shown.app.composition.dock
         do {

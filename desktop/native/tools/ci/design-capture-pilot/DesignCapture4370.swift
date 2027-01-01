@@ -58,11 +58,15 @@ extension G1SettingsJourneys {
         // #3053, as U6StatusItemFrameTests does: finish launching, then deliver the queued events (walletDeliverEvents).
         application.finishLaunching()
         for (locale, language) in [("en-US", SettingsLanguage.english), ("zh-CN", SettingsLanguage.chinese)] {
-            try await cards.withBaselineWalletStatusItem(language: language) { button in
+            try await cards.withBaselineWalletStatusItem(language: language, basis: .remaining) { button in
                 try DesignCapture3051.writePNG(self.walletMenuBarImage(button),
                                                to: file("menubar-wallet-cny-baseline-\(locale).png"))
                 let tooltip = try await self.walletTooltipImage(button)
                 try DesignCapture3051.writePNG(tooltip, to: file("menubar-wallet-cny-baseline-tooltip-\(locale).png"))
+            }
+            try await cards.withBaselineWalletStatusItem(language: language, basis: .used) { button in
+                let tooltip = try await self.walletTooltipImage(button)
+                try DesignCapture3051.writePNG(tooltip, to: file("menubar-wallet-cny-baseline-used-tooltip-\(locale).png"))
             }
         }
     }
