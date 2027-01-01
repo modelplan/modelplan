@@ -17,6 +17,7 @@ import { quotaHeading, quotaTitleForms } from './quota-lines.js';
 import { columnCells, columnRead, displayedWindow, lapsesAt, longColumn, monthlyQuota, PAGE_SIZE, planWide } from '../quota.js';
 import { availableAt, detailWindows, gapCoverage, gapStart, meteredAt, overviewSlots } from '../../../display/quota-preview.js';
 export { gapStart } from '../../../display/quota-preview.js';
+import { sharedKeySuffix } from '../quota-events.js';
 import { renderHomeUsage } from '../quota-home-usage.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
@@ -343,7 +344,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   // The strip is built before the line: at a chosen moment it writes down what its bands hold there (#4237).
   const moment: Moment | undefined = c.tapeOffset ? { at: now + c.tapeOffset, facts: [] } : undefined;
   const strip = c.model ? tapeHTML(pagesFor(c.model).tape, visible, selected, now, c.range, c.appearance.locale, c.local, undefined,
-    { ...tapeView(c), strip: true, plate: stamp, more: canPush(c), moment }) : '';
+    { ...tapeView(c), members: c.rows, strip: true, plate: stamp, more: canPush(c), moment }) : '';
   // One fact ends the line: the event exactly there, else what holds there.
   const state = moment && !event ? momentLine(c, moment.facts, selected, now) : undefined;
   const preview = teCommonWords[locale].previewBadge.trimEnd();
@@ -440,7 +441,7 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     planWide(window) && index === 1 && monthlyQuota(window.wire) ? long === 'both' && teLongColumn[c.appearance.locale].prefix :
       !planWide(window) || window.wire.role !== (index === 0 ? 'session' : 'weekly'));
   return (selected ? [selected] : visible).map((row, index) => {
-    const name = c.local(row.row.name);
+    const name = c.local(row.row.name) + sharedKeySuffix(c.rows, row, c.local);
     const plan = row.account?.plan.name ? c.local(row.account.plan.name) : '';
     const reserve = row.reserve;
     const spare = reserve?.count ? teReserveText(c.appearance.locale, reserve.count) : '';

@@ -86,10 +86,11 @@ export function displayPages(data?: WireCockpitData) {
       const settingsNotice = providerNotice === teUsageWords[locale].historyConsent ? providerNotice : undefined;
       return projectModelsPage(v.modelKey, { ...chart, waiting, notice, providerNotice, toolUse, offerHistory, settingsNotice }, options);
     },
-    alerts(rows: readonly QuotaRow[], now: number, red: number, yellow: number | undefined, managed: boolean) {
+    alerts(rows: readonly QuotaRow[], now: number, red: number, yellow: number | undefined, managed: boolean,
+      resetName?: (member: string, language: 'en' | 'zh-CN') => string | undefined) {
       const visible = managed ? new Set(rows.map(row => row.id)) : null;
       return data ? cautionItems(data, now, red, yellow, true, (member, window) =>
-        rows.find(row => row.id === member)?.windows.find(entry => entry.wire.id === window)?.runOut ?? null)
+        rows.find(row => row.id === member)?.windows.find(entry => entry.wire.id === window)?.runOut ?? null, resetName)
         .filter(item => item.topic !== 'advice' && (!visible || visible.has(item.member))) : [];
     },
   } as const;
