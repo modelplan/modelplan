@@ -71,6 +71,19 @@ func TestDisplayEventsPublicationPlanAndExpiry(t *testing.T) {
 	if got := events(notice, confirmed); len(got) != 2 || got[1].Kind != EventConfirmed || got[1].Priority != 0 {
 		t.Fatalf("confirmation: %+v", got)
 	}
+	ref := "0123456789abcdef"
+	account.SubscriptionRef = &ref
+	arrived := notice
+	arrived.Arrivals = []ResetArrival{{SubscriptionRef: ref, State: "arrived"}}
+	if got := events(arrived); len(got) != 1 {
+		t.Fatalf("arrived: %+v", got)
+	}
+	for _, answer := range []ResetArrival{{SubscriptionRef: ref, State: "not_arrived"}, {SubscriptionRef: "fedcba9876543210", State: "arrived"}} {
+		arrived.Arrivals = []ResetArrival{answer}
+		if got := events(arrived); len(got) != 2 {
+			t.Fatalf("waiting: %+v", got)
+		}
+	}
 }
 
 func TestDisplayEventsLocalDay(t *testing.T) {

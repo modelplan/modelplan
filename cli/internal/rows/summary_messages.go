@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: MIT
 package rows
 
+import "github.com/modelplan/modelplan/cli/internal/catalogue"
+
+// deliveredText fills the wire's text pair for a client that does not know the message's key.
+func deliveredText(m catalogue.Message) Text {
+	en, _ := m.Text("en")
+	zh, _ := m.Text("zh-CN")
+	return Text{EN: en, ZH: zh}
+}
+
 var summaryKeys = map[Code]SummaryMessageKey{
 	CodeOK:             SummaryReady,
 	CodeConsentChanged: SummaryConsentChanged,
@@ -10,6 +19,7 @@ var summaryKeys = map[Code]SummaryMessageKey{
 }
 
 // SummaryCatalog emits the exact compatibility text, with named slots for the two dynamic summaries.
+// A sentence of the text catalogue is left out: each surface reads it there.
 func SummaryCatalog() map[SummaryMessageKey]Text {
 	tools := []Name{{EN: "{tools}", ZH: "{tools}"}}
 	step := &NextStep{Text: Text{EN: "{action}", ZH: "{action}"}}
@@ -18,7 +28,9 @@ func SummaryCatalog() map[SummaryMessageKey]Text {
 		SummaryAction:  actionSummary(nil, step, tools).Text,
 	}
 	for code, key := range summaryKeys {
-		catalog[key] = summaryTexts[code]
+		if string(key) != catalogue.SummaryReadersOff().Key {
+			catalog[key] = summaryTexts[code]
+		}
 	}
 	return catalog
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/tokenacct"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // accounting applies ccusage's per-tool accounting (tokenacct) to the files
@@ -44,5 +45,8 @@ func (a *accounting) windows(now time.Time) *tokenacct.Windows {
 		return nil
 	}
 	w := tokenacct.Summarize(entries, now)
+	if a.source == toolid.Qwen {
+		w.Reference = tokenacct.QwenReference
+	}
 	return &w
 }

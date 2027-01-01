@@ -12,12 +12,14 @@ import { teEventMonthDay, teQuotaNoun, teQuotaWords } from '../../../strings/te/
 import { teReminderWords } from '../../../strings/te/reminders.js';
 import { icon, print } from '../controls.js';
 import { readAt } from '../page.js';
+import { resetAlertName } from '../quota-events.js';
 import { leadRow } from '../label.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html, HOUR, tapePlateTime } from '../tape.js';
 
 export function paintReminderKey(c: TE, now: number) {
-  const reminders = pagesFor(c.model).alerts(c.rows, now, c.redBelow, c.yellowBelow, c.managedSubscriptions);
+  const reminders = pagesFor(c.model).alerts(c.rows, now, c.redBelow, c.yellowBelow, c.managedSubscriptions,
+    (member, language) => resetAlertName(c, member, language));
   const unreadIDs = reminderUnreadIDs(reminders.flatMap(item => item.unreadID ? [item.unreadID] : []), c.appearance.teUpdateRead ? undefined : c.appearance.teUpdateReminder);
   c.openedAlertIDs = c.alerts ? c.openedAlertIDs ?? unreadIDs : null;
   const unreadCount = unreadIDs.length, reminderKey = c.get<HTMLButtonElement>('te-alert');
@@ -153,10 +155,11 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
     const tip = item.tip ? ` title="${html(c.local(item.tip))}"` : '';
     const news = item.news ? ` data-news="${html(item.news)}"` : '';
     const member = c.rows.find(row => row.id === item.member && !row.consent);
-    const word = member && c.local(member.row.name);
+    const word = member && (item.announced?.name[lang] ?? item.resetName?.[lang] ?? c.local(member.row.name));
     const at = word ? sentence.indexOf(word) : -1;
     const link = at >= 0 ? leadRow(item.stable, item.member) : '';
-    const text = link ? html(sentence.slice(0, at + word!.length)) + '<span class="te-lead-mark" aria-hidden="true"></span>' +
+    const nameText = item.resetName ? '<span data-lead-action>' + html(word ?? '') + '</span>' : html(word ?? '');
+    const text = link ? html(sentence.slice(0, at)) + nameText + '<span class="te-lead-mark" aria-hidden="true"></span>' +
       html(sentence.slice(at + word!.length)) : html(sentence);
     const record = link && item.unreadID ? ` data-unread-id="${html(item.unreadID)}"` : '';
     return `<li${news}${link}${record} data-level="${item.level}" data-newest="${item === firstUnread}" data-unread="${unread}" data-forecast="${forecast}"${tip}>
