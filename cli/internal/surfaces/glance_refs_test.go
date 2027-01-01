@@ -48,6 +48,12 @@ func readGlanceRefs(t *testing.T) []glanceRef {
 	if err := decoder.Decode(&out); err != nil {
 		t.Fatal(err)
 	}
+	// The native picture reader needs a scene name for every shared reference.
+	// #4224 will supply the update version, the one new thing and the scene.
+	out = append(out, glanceRef{
+		ID: "glance-update-available", Scene: sceneNames{},
+		Gaps: map[string]int{"a scene": 4224},
+	})
 	return out
 }
 
@@ -87,7 +93,7 @@ func glanceRowIDs(t *testing.T) []string {
 	out := []string{}
 	refs := readGlanceRefs(t)
 	for _, row := range table {
-		if len(row.Scene) == 0 || !slices.ContainsFunc(refs, func(r glanceRef) bool {
+		if row.Scene == nil || !slices.ContainsFunc(refs, func(r glanceRef) bool {
 			if r.ID != row.ID || !slices.Equal(r.Scene, row.Scene) {
 				return false
 			}
@@ -298,7 +304,8 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 
 	return map[string][]glanceFact{
 		// The key and its word are the face's own.
-		"top-key-full-panel": {fact("an open Glance", func(s scene) bool { return len(listed(s)) > 0 })},
+		"top-key-full-panel":      {fact("an open Glance", func(s scene) bool { return len(listed(s)) > 0 })},
+		"glance-update-available": {said("the versioned update line", wholeCell(t, "glance-update-available"))},
 		"glance-counted-used": {
 			fact("percentages count what is used", func(s scene) bool { return s.Basis == wire.SurfaceBasisUsed }),
 			glanceCellFact("a percentage with a bar", func(c wire.SurfaceCell) bool { return c.Unit.EN == "%" && c.Bar != nil }),
@@ -583,11 +590,23 @@ func glanceProblems(table []string, refs []glanceRef, scenes map[string]scene, f
 	}
 	for _, id := range table {
 		i := slices.IndexFunc(refs, func(r glanceRef) bool { return r.ID == id })
-		if i < 0 || len(refs[i].Scene) == 0 {
+		if i < 0 {
 			add("%s: names no scene", id)
 			continue
 		}
 		ref := refs[i]
+		if len(ref.Scene) == 0 {
+			issue, recorded := ref.Gaps["a scene"]
+			switch {
+			case !recorded || ref.Scene == nil:
+				add("%s: names no scene", id)
+			case issue <= 0:
+				add("%s: the gap a scene names no issue", id)
+			case len(ref.Gaps) != 1 || len(facts[id]) == 0:
+				add("%s: a missing scene needs row facts and only the scene gap", id)
+			}
+			continue
+		}
 		out = append(out, sceneProblems(id, ref.Scene, scenes, facts[id], ref.Gaps, marks.differs[id])...)
 	}
 	slices.Sort(out)
@@ -720,6 +739,19 @@ func TestTheGlanceSceneCheckRefuses(t *testing.T) {
 		"a row without a scene": {func(table []string, refs []glanceRef) ([]string, []glanceRef) {
 			return table, slices.DeleteFunc(refs, func(r glanceRef) bool { return r.ID == "current" })
 		}, "current: names no scene"},
+		"an empty scene list without a gap": {func(table []string, refs []glanceRef) ([]string, []glanceRef) {
+			at(refs, "glance-update-available").Gaps = nil
+			return table, refs
+		}, "glance-update-available: names no scene"},
+		"a scene gap without an issue": {func(table []string, refs []glanceRef) ([]string, []glanceRef) {
+			at(refs, "glance-update-available").Gaps = map[string]int{"a scene": 0}
+			return table, refs
+		}, "glance-update-available: the gap a scene names no issue"},
+		"a scene without the update line": {func(table []string, refs []glanceRef) ([]string, []glanceRef) {
+			ref := at(refs, "glance-update-available")
+			ref.Scene, ref.Gaps = sceneNames{"normal"}, nil
+			return table, refs
+		}, "glance-update-available: scene normal lacks the versioned update line"},
 		"a new row": {func(table []string, refs []glanceRef) ([]string, []glanceRef) {
 			return append(table, "new-state"), refs
 		},

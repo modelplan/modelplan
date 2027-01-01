@@ -176,11 +176,16 @@ func HistoryRootLive(multi bool, root string) bool {
 	return detect.LocalRoot(root)
 }
 
+// Keep the legacy root and its cache identity stable when the optional store appears.
+func grokAgentRoot(root string) string {
+	return filepath.Join(filepath.Dir(root), "agent-host", "sessions")
+}
+
 // HistoryToolRootLive is HistoryRootLive after consent: for Antigravity it also checks that a
 // conversation folder or a profile parent folder exists, which lists nothing; Copilot is live with
 // either its session-state store or its OTel export (macrev2-1386-1). Call it only for an admitted tool.
 func HistoryToolRootLive(tool, root string) bool {
-	if tool == "copilot" {
+	if tool == "copilot" || tool == toolid.Grok {
 		return HistoryDetected(tool, root)
 	}
 	if tool == antigravityTool {
@@ -196,6 +201,8 @@ func HistoryDetected(tool, root string) bool {
 	switch tool {
 	case "kimi":
 		return HistoryRootLive(true, root)
+	case toolid.Grok:
+		return detect.LocalRoot(root) || detect.LocalRoot(grokAgentRoot(root))
 	case "copilot":
 		return detect.LocalRoot(root) || detect.LocalRoot(filepath.Join(root, "..", "otel"))
 	case antigravityTool:
@@ -258,8 +265,8 @@ func productionHistoryAccess(home, tool string, createKey, ephemeralKey bool, ad
 		return root, a
 	}
 	live := HistoryRootLive(tool == "kimi", root)
-	if tool == "copilot" {
-		live = true // HistoryToolRootLive above admitted session-state or the OTel export
+	if tool == "copilot" || tool == toolid.Grok {
+		live = true // HistoryToolRootLive above admitted either store.
 	}
 	if !live && tool != "kimi" {
 		return root, a
