@@ -14,7 +14,7 @@ import (
 )
 
 // surfaceSeed gives the capture of each surfaces type every optional field once. The real content is in the golden
-// scenes (schema/app-cli/surfaces/scenes.json), written by the producer's own tests.
+// scenes (schema/app-cli/surfaces/scenes/), written by the producer's own tests.
 func surfaceSeed(t reflect.Type, now time.Time) (reflect.Value, bool) {
 	text := rows.Text{EN: "Weekly", ZH: "周"}
 	opened := true

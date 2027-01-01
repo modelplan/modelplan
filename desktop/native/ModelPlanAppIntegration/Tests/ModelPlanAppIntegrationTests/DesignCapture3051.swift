@@ -20,9 +20,7 @@ import ModelPlanWire
 /// Read the Go answer even for a synthetic subscription without a live query.
 func teHoverCard(_ name: String) throws -> WireSurfaceCard {
     struct Cards: Decodable { let hoverCards: [String: WireSurfaceCard] }
-    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        .appendingPathComponent("../../../../../schema/app-cli/surfaces/scenes.json").standardizedFileURL
-    let cards = try JSONDecoder().decode(Cards.self, from: Data(contentsOf: url))
+    let cards = try JSONDecoder().decode(Cards.self, from: SurfaceScenes.data())
     return try XCTUnwrap(cards.hoverCards[name], name)
 }
 
@@ -195,9 +193,7 @@ struct WidgetTableRow: Decodable {
 
     // Each size, finish and language starts a fresh app. Parse the immutable catalog once per test process.
     private static let catalog = Result<[String: Any], Error> {
-        var root = URL(fileURLWithPath: #filePath)
-        for _ in 0..<6 { root.deleteLastPathComponent() }
-        let data = try Data(contentsOf: root.appendingPathComponent("schema/app-cli/surfaces/scenes.json"))
+        let data = try SurfaceScenes.data()
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
@@ -452,6 +448,9 @@ struct WidgetTableRow: Decodable {
             "a11y-cell", "a11y-cell-states", "a11y-key-and-add",
             // No scene shows these states yet (#4257).
             "card-reset-within-a-day", "card-model-used-up", "card-speed", "card-just-reset",
+            // The monthly amount and unfinished removal have no shared scenes yet.
+            "tile-monthly-amount-no-limit", "card-monthly-amount-no-limit",
+            "tile-key-removal-unfinished", "card-key-removal-unfinished",
         ]
         pictured.insert("card-spend-no-balance")
         pictured.insert("strip-refill")

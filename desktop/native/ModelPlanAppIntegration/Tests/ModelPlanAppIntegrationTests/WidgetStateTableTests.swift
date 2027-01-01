@@ -79,9 +79,7 @@ import ModelPlanWire
             struct Scene: Decodable { let name: String }
             let scenes: [Scene]
         }
-        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../../../../schema/app-cli/surfaces/scenes.json").standardizedFileURL
-        let names = try JSONDecoder().decode(Scenes.self, from: Data(contentsOf: url)).scenes.map(\.name)
+        let names = try JSONDecoder().decode(Scenes.self, from: SurfaceScenes.data()).scenes.map(\.name)
         let read = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
         var checked = 0
         for name in names {

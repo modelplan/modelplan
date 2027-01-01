@@ -428,9 +428,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
     func testD726_AChangedOrMissingFigureFailsItsSurface() throws {
         let name = "consent_later"
         struct Scenes: Decodable { struct Scene: Decodable { let name: String; let surfaces: WireSurfaces }; let scenes: [Scene] }
-        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../../../../schema/app-cli/surfaces/scenes.json").standardizedFileURL
-        let scene = try XCTUnwrap(JSONDecoder().decode(Scenes.self, from: Data(contentsOf: file)).scenes.first { $0.name == name })
+        let scene = try XCTUnwrap(JSONDecoder().decode(Scenes.self, from: SurfaceScenes.data()).scenes.first { $0.name == name })
         let answer = JourneyFigures(byRole: ["session": 62, "weekly": 71], reading: .current, perModel: false)
 
         func glance(_ edit: (inout [[String: Any]]) throws -> Void) throws -> String? {
