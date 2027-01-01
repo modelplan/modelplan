@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { alertsUpdateAvailable } from '../../../../generated/catalogue.js';
 import { announcedDate, effectiveAt } from '../../../calendar-data.js';
 import { dayOffset } from '../../../calendar-time.js';
 import type { CautionItem } from '../../../caution.js';
@@ -174,7 +175,7 @@ export function remindersHTML(c: TE, { reminders, unreadCount, unreadLabel }: Re
   const listed = reminders.filter(item => item.kind !== 'stale' || item.failure);
   const pendingRows = pending.map(tool =>
     `<li data-level="grey"><i aria-hidden="true"></i><span>${html(tool.name)} · ${c.text('waiting')}${reminderAction(c, 'reminder-settings')}</span></li>`).join('');
-  const update = c.appearance.teUpdateReminder ? `<li data-update-offer data-level="blue" data-unread="${!c.appearance.teUpdateRead}"><i aria-hidden="true"></i><span>${html(reminderWords.updateAvailable)}${c.appearance.teUpdateRead ? '' :
+  const update = c.appearance.teUpdateReminder ? `<li data-update-offer data-level="blue" data-unread="${!c.appearance.teUpdateRead}"><i aria-hidden="true"></i><span>${html(alertsUpdateAvailable(c.appearance.locale))}${c.appearance.teUpdateRead ? '' :
     ` <button class="te-reminder-action" data-act="read-update" type="button">${reminderWords.markRead}</button>`}</span></li>` : '';
   return `<section data-role="te-reminder-list">${listed.length || pending.length || update ?
     `<h2>${c.text('alerts')} <span class="te-unread-count">${html(unreadCount ? unreadLabel : reminderWords.allRead)}</span>

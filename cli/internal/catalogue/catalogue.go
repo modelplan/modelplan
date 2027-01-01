@@ -19,9 +19,11 @@ var patterns = []struct {
 	messages map[string][]string
 }{
 	{"en", map[string][]string{
+		"alerts.updateAvailable": {"A ModelPlan update is available"},
 		"summary.readersOff": {"Reading is off"},
 	}},
 	{"zh-CN", map[string][]string{
+		"alerts.updateAvailable": {"ModelPlan 有新版本"},
 		"summary.readersOff": {"读取已关闭"},
 	}},
 }
@@ -50,6 +52,11 @@ func (m Message) Text(locale string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// AlertsUpdateAvailable is the message "alerts.updateAvailable".
+func AlertsUpdateAvailable() Message {
+	return Message{Key: "alerts.updateAvailable", Params: map[string]any{}}
 }
 
 // SummaryReadersOff is the message "summary.readersOff".

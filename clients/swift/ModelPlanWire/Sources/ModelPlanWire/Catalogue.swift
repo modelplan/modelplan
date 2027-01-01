@@ -7,9 +7,11 @@ public enum WireCatalogue {
     /// The text of each message by locale, cut at its parameters ("{name}").
     private static let patterns: [String: [String: [String]]] = [
         "en": [
+            "alerts.updateAvailable": ["A ModelPlan update is available"],
             "summary.readersOff": ["Reading is off"],
         ],
         "zh-cn": [
+            "alerts.updateAvailable": ["ModelPlan 有新版本"],
             "summary.readersOff": ["读取已关闭"],
         ],
     ]
@@ -27,6 +29,10 @@ public enum WireCatalogue {
             text += value
         }
         return text.contains { !$0.isWhitespace } ? text : nil
+    }
+
+    public static func alertsUpdateAvailable(locale: String) -> String {
+        sentence("alerts.updateAvailable", locale: locale)!
     }
 
     public static func summaryReadersOff(locale: String) -> String {
