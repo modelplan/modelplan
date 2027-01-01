@@ -1,0 +1,17 @@
+{
+  "name": "modelplan-launch-flight",
+  "version": "0.1.0",
+  "siteVersion": "0.27.79",
+  "commit": "650607687ae0b76472bcf31a232c32b897d6e48e",
+  "dirty": false,
+  "files": {
+    "launch-flight.d.ts": {
+      "sha256": "4d0eff851ca2e2e15ab43f553ee5106efaf29653441f74d6f0609dea82c1429d",
+      "bytes": 3129
+    },
+    "launch-flight.js": {
+      "sha256": "29b04866f88378063b0521dbecca24c09db03595015c38bd606773d04bc07f63",
+      "bytes": 765081
+    }
+  }
+}
