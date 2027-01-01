@@ -117,10 +117,11 @@ func Validate(in Input, out Projection) error {
 			if err := validateAccount(in, row.ID, a, declaredPlan, refs); err != nil {
 				return err
 			}
-			if !reflect.DeepEqual(a.QuotaDisplay, quotaTimeline(row, a, in.Now)) {
+			timeline, _ := quotaTimelineHeld(row, a, in.Now, nil)
+			if !reflect.DeepEqual(a.QuotaDisplay, timeline) {
 				return fail("account quota display")
 			}
-			if !reflect.DeepEqual(a.QuotaConclusionPreview, quotaPreview(a, quotaTimeline(row, a, in.Now)[0], in.Now)) {
+			if !reflect.DeepEqual(a.QuotaConclusionPreview, quotaPreview(a, timeline[0], in.Now)) {
 				return fail(deliveredText(catalogue.Message{Key: "rows.accountQuotaConclusionPreview"}).EN)
 			}
 			if a.ValueState == ValueStateCurrent {
