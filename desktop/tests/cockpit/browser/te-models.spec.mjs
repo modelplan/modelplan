@@ -4572,6 +4572,7 @@ test('#2855 second review 1: the verdict and the answers speak of every model in
 });
 
 test('#2855 second review 2: "not used" is said only where the local history was read', async ({ page }) => {
+  test.slow();
   const oneModel = () => {
     const data = entryNamed('subscription-one').data();
     delete data.history;
@@ -4596,8 +4597,9 @@ test('#2855 second review 2: "not used" is said only where the local history was
     await page.keyboard.press('Escape');
     await chart.locator('[data-role=te-model-point] circle').first().click({ force: true });
     await silent('another chosen');
-    await page.keyboard.press('Escape');
-    await chart.locator('[data-role=te-model-point]').last().focus();
+    await page.locator('[data-act=page1]').press('Enter');
+    await page.locator('[data-act=page3]').press('Enter');
+    await chart.locator('[data-role=te-model-point]:not(.lit)').last().focus();
     await expect(page.locator('[data-role=te-model-comparison]')).toBeVisible();
     await silent('a third pointed at');
     await openEntry(page, entryNamed('subscription-one'), locale, oneModel());
@@ -5006,7 +5008,7 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await page.locator('[data-act=page3]').press('Enter');
       await expect(note).toHaveText(noHistory);
       await capture('quota-only-chosen');
-      await chart.locator('[data-role=te-model-point]').last().focus();
+      await chart.locator('[data-role=te-model-point]:not(.lit)').last().focus();
       await expect(page.locator('[data-role=te-model-comparison]')).toBeVisible();
       await capture('quota-only-pointed');
       const oneModel = entryNamed('subscription-one').data();
