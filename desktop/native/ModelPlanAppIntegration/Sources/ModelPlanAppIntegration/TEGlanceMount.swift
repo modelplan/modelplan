@@ -8,6 +8,7 @@ extension EngineDockMenuApplication {
     func viewGlanceUpdate(_ id: UUID) {
         guard teUpdateAlert?.id == id, updateService != nil else { return }
         teGlance?.surfaceFollows()
+        teGlance?.closeAtOnce()
         checkForUpdates()
     }
 

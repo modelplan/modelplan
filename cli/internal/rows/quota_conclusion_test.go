@@ -3,6 +3,7 @@ package rows
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 )
@@ -74,6 +75,15 @@ func TestQuotaConclusionStates(t *testing.T) {
 			a.Windows = append(a.Windows, scopedWindow("m", 0, 48*time.Hour), scopedWindow("n", 0, 24*time.Hour))
 			a.Windows[3].ModelScope.Models = []string{"opus", "sonnet"}
 		}, &QuotaConclusion{State: QuotaConclusionModelUsedUp, ModelCount: 2, WindowID: "m", ReturnsAt: q2In(48 * time.Hour)}},
+		{"two unnamed models", func(_ *Row, a *Account) {
+			a.Windows = append(a.Windows, scopedWindow("m", 0, 48*time.Hour), scopedWindow("n", 0, 24*time.Hour))
+			a.Windows[2].ModelScope.Models = []string{"unknown"}
+			a.Windows[3].ModelScope.Models = []string{"unknown"}
+		}, &QuotaConclusion{State: QuotaConclusionModelUsedUp, WindowID: "m", ReturnsAt: q2In(48 * time.Hour)}},
+		{"named and unnamed models", func(_ *Row, a *Account) {
+			a.Windows = append(a.Windows, scopedWindow("m", 0, 48*time.Hour), scopedWindow("n", 0, 24*time.Hour))
+			a.Windows[3].ModelScope.Models = []string{"unknown"}
+		}, &QuotaConclusion{State: QuotaConclusionModelUsedUp, WindowID: "m", ReturnsAt: q2In(48 * time.Hour)}},
 		{"a separate pool is no model", func(_ *Row, a *Account) {
 			pool := scopedWindow("review", 0, 48*time.Hour)
 			pool.ModelScope, pool.PoolKey = nil, "review"
@@ -162,6 +172,33 @@ func TestQuotaConclusionStates(t *testing.T) {
 			for _, w := range display.Windows {
 				if w.Conclusion != nil {
 					t.Errorf("%s: unreadable window %s has a statement", c.name, w.ID)
+				}
+			}
+		}
+	}
+}
+
+func TestQuotaConclusionResetWeekWithSpentPools(t *testing.T) {
+	for _, full := range []bool{false, true} {
+		for _, scoped := range []bool{false, true} {
+			row, account := lastingBase()
+			week := account.Windows[1]
+			week.ResetsAt, week.DisplayUntil = q2In(0), q2In(0)
+			pools := []Window{scopedWindow("review", 0, 24*time.Hour), scopedWindow("build", 0, 48*time.Hour)}
+			for i := range pools {
+				pools[i].Full = full
+				if !scoped {
+					pools[i].ModelScope, pools[i].PoolKey = nil, pools[i].ID
+				}
+			}
+			for i := 0; i <= len(pools); i++ {
+				for range 2 {
+					account.Windows = slices.Insert(slices.Clone(pools), i, week)
+					if got := concluded(row, account); !reflect.DeepEqual(got, cannotTell()) {
+						t.Errorf("full=%t scoped=%t order=%s,%s,%s: %+v", full, scoped,
+							account.Windows[0].ID, account.Windows[1].ID, account.Windows[2].ID, got)
+					}
+					slices.Reverse(pools)
 				}
 			}
 		}
@@ -368,6 +405,9 @@ func TestQuotaConclusionPreview(t *testing.T) {
 			[]string{"22h0m0s: used_up w back 72h0m0s", "72h0m0s: cannot_tell  too_few_readings"}},
 		{"a used-up window comes back", func(a *Account) { spent(a, 0) },
 			[]string{"2h0m0s: lasts w back 72h0m0s", "72h0m0s: cannot_tell  too_few_readings"}},
+		{"a renewed week with a spent pool", func(a *Account) {
+			a.Windows = []Window{a.Windows[1], scopedWindow("m", 0, 96*time.Hour)}
+		}, []string{"72h0m0s: cannot_tell  too_few_readings"}},
 		{"only pools: a renewed pool is not known to last", func(a *Account) {
 			a.Windows = []Window{scopedWindow("a", 50, 24*time.Hour), scopedWindow("b", 40, 48*time.Hour)}
 		}, []string{"24h0m0s: cannot_tell  too_few_readings"}},

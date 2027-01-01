@@ -16,6 +16,7 @@ import ModelPlanCockpitWeb
     var starts: [(Bool, UpdateChannel)] = []
     var applies: [(Bool, UpdateChannel)] = []
     var checks = 0
+    var onCheck: (@MainActor () -> Void)?
     private var selected: UpdateChannel?
     func start(automaticChecks: Bool, channel: UpdateChannel) {
         starts.append((automaticChecks, channel))
@@ -28,7 +29,10 @@ import ModelPlanCockpitWeb
         selected = channel
         onStateChange?(.notChecked, nil)
     }
-    func checkNow() { checks += 1 }
+    func checkNow() {
+        checks += 1
+        onCheck?()
+    }
 }
 
 private actor IdleEngineClient: EngineClient {
@@ -160,6 +164,47 @@ private actor IdleEngineClient: EngineClient {
         later.onStateChange?(.current, nil)
         XCTAssertNil(third.teUpdateAlert)
         XCTAssertEqual(third.settingsHost.application.editor.context.lastUpdateCheckDate, moment)
+    }
+
+    func testGlanceIsGoneBeforeTheUpdaterOpensForUnreadAndReadOffers() async throws {
+        _ = NSApplication.shared
+        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("update-glance-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: profile) }
+        let store = try SettingsStore(url: profile.appendingPathComponent("settings.json"))
+        try await store.update { $0.automaticUpdates = true }
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"),
+            applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
+            settingsStore: store, createsNativePanels: false,
+            makeClient: { _, target in IdleEngineClient(store: target) },
+            makeSettingsSurface: { _ in SilentSettingsSurface() }, activateSettings: {})
+        let updater = RecordingUpdater()
+        app.updateService = updater
+        await app.prepare()
+        updater.onStateChange?(.available, .init(buildVersion: "121", displayVersion: "1.2.0"))
+        let id = try XCTUnwrap(app.teUpdateReminder)
+
+        var environment = TEGlanceWindow.Environment()
+        environment.visibleFrame = { _ in CGRect(x: 0, y: 0, width: 1512, height: 958) }
+        environment.anchor = { _, _ in CGRect(x: 1200, y: 958, width: 28, height: 24) }
+        environment.otherAppInFront = { { XCTFail("The update window takes the keyboard") } }
+        environment.holdsKeyboardIdle = { true }
+        let glance = TEGlanceWindow(environment: environment)
+        app.teGlance = glance
+        defer { glance.closeAtOnce() }
+        updater.onCheck = {
+            XCTAssertEqual(glance.phase, .hidden)
+            XCTAssertEqual(glance.panel?.isVisible, false)
+        }
+        for read in [false, true] {
+            XCTAssertEqual(app.teUpdateAlert?.read, read)
+            glance.show(origin: .mark, offersDeck: false, display: nil)
+            XCTAssertTrue(try XCTUnwrap(glance.panel).isVisible)
+            app.viewGlanceUpdate(UUID())
+            XCTAssertTrue(glance.isVisible)
+            app.viewGlanceUpdate(id)
+            XCTAssertNil(app.teUpdateReminder)
+            XCTAssertEqual(updater.checks, read ? 2 : 1)
+        }
     }
 
     func testChangingChannelClearsTheManualResultInBothAboutViews() async throws {
