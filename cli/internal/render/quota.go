@@ -44,13 +44,13 @@ func (s Style) QuotaNotice(n advise.QuotaNotice) string {
 func (s Style) weeklyNotice(n advise.QuotaNotice) string {
 	runs := n.RunsOutIn != nil && *n.RunsOutIn < n.ResetsIn
 	if s.T == EN {
-		head := fmt.Sprintf("Weekly quota: %.0f%% used, day %d of %d begun (even share %.0f%%)", n.Used, n.DaysBegun, n.DaysTotal, n.EvenShare)
+		head := fmt.Sprintf("Weekly quota: %.0f%% used, day %d of %d begun (even share %.0f%%)", math.Round(n.Used), n.DaysBegun, n.DaysTotal, math.Round(n.EvenShare))
 		if runs {
 			return fmt.Sprintf("%s; %s it runs out in about %s (resets in %s).", head, s.weeklyPaceLabel(n.RecentPace), s.noticeDur(*n.RunsOutIn), s.noticeDur(n.ResetsIn))
 		}
 		return fmt.Sprintf("%s; resets in %s.", head, s.noticeDur(n.ResetsIn))
 	}
-	head := fmt.Sprintf("每周额度：已用 %.0f%%，已进入第 %d 天（共 %d 天，均匀份额 %.0f%%）", n.Used, n.DaysBegun, n.DaysTotal, n.EvenShare)
+	head := fmt.Sprintf("每周额度：已用 %.0f%%，已进入第 %d 天（共 %d 天，均匀份额 %.0f%%）", math.Round(n.Used), n.DaysBegun, n.DaysTotal, math.Round(n.EvenShare))
 	if runs {
 		return fmt.Sprintf("%s；%s，约 %s后用完（%s后重置）。", head, s.weeklyPaceLabel(n.RecentPace), s.noticeDur(*n.RunsOutIn), s.noticeDur(n.ResetsIn))
 	}
@@ -360,11 +360,11 @@ func (s Style) Quota(w io.Writer, r quota.Report) {
 			used, left, reset := "—", "", ""
 			frac := 0.0
 			if x.UsedPercent != nil {
-				used = fmt.Sprintf("%.0f%%", *x.UsedPercent)
+				used = fmt.Sprintf("%.0f%%", math.Round(*x.UsedPercent))
 				frac = *x.UsedPercent / 100
 			}
 			if remaining := x.RemainingForDisplay(); remaining != nil {
-				left = fmt.Sprintf("%s %.0f%%", q.Remaining, *remaining)
+				left = fmt.Sprintf("%s %.0f%%", q.Remaining, math.Round(*remaining))
 			}
 			if x.ResetsInMinutes != nil {
 				reset = fmt.Sprintf("↻ %s", q.Dur(*x.ResetsInMinutes))
@@ -373,14 +373,21 @@ func (s Style) Quota(w io.Writer, r quota.Report) {
 				reset = fmt.Sprintf(q.Expires, q.Dur(*x.ExpiresInMinutes))
 			}
 			kind := q.windowKind(x)
-			if member, ok := rows.PoolMember(x.Limit, x.ScopeName); ok {
+			creditAmount := x.Kind == "monthly" && x.Limit == "credits" && x.UsedUSD != nil && x.LimitUSD == nil && x.UsedPercent == nil
+			if creditAmount {
+				kind += " " + q.Credits
+			} else if member, ok := rows.PoolMember(x.Limit, x.ScopeName); ok {
 				kind += " " + member
 			} else if x.Limit != "" {
 				kind += " " + LimitName(a.SafeLimit(x.Limit))
 			}
 			var line string
-			if x.Kind == "spend" && x.UsedUSD != nil && x.LimitUSD == nil && x.UsedPercent == nil {
-				line = fmt.Sprintf("  %s %s", kind, s.c(hi, fmt.Sprintf("$%.2f", *x.UsedUSD)))
+			if creditAmount || x.Kind == "spend" && x.UsedUSD != nil && x.LimitUSD == nil && x.UsedPercent == nil {
+				amount := fmt.Sprintf("$%.2f", *x.UsedUSD)
+				if creditAmount {
+					amount = strconv.FormatFloat(*x.UsedUSD, 'f', -1, 64)
+				}
+				line = fmt.Sprintf("  %s %s", kind, s.c(hi, amount))
 			} else {
 				pace := paceKey(x)
 				line = fmt.Sprintf("  %s %s %s  %s  %s  %s", pad(kind, 8), s.c(s.paceColour(pace), bar(frac, 10)), s.c(hi, pad(used, 5)), s.c(dim, pad(left, 9)), s.c(tcyan, pad(reset, 10)), s.c(s.paceColour(pace), q.Pace[pace]))
@@ -389,7 +396,7 @@ func (s Style) Quota(w io.Writer, r quota.Report) {
 				line += " " + s.c(warn, q.Stale)
 			}
 			if x.ProjectedPercent != nil && x.Pace != "surplus" {
-				line += s.c(dim, fmt.Sprintf(" · %s %.0f%%", q.Projected, *x.ProjectedPercent))
+				line += s.c(dim, fmt.Sprintf(" · %s %.0f%%", q.Projected, math.Round(*x.ProjectedPercent)))
 			}
 			if x.RunsOutInMinutes != nil {
 				line += s.c(warn, " · "+fmt.Sprintf(q.RunsOut, q.Dur(*x.RunsOutInMinutes)))
@@ -536,7 +543,7 @@ func (s Style) QuotaSegment(a *quota.Account, hint string) string {
 		if x.Pace == "full" { // D507: may run over, so 0% left is not an alarm
 			tone = okc
 		}
-		pct := fmt.Sprintf("%.0f%%", left)
+		pct := fmt.Sprintf("%.0f%%", math.Round(left))
 		reset := ""
 		if x.ResetsInMinutes != nil && (x.Kind == "five_hour" || *x.ResetsInMinutes < 24*60) {
 			reset = "↻" + q.Dur(*x.ResetsInMinutes)

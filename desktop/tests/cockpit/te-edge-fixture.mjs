@@ -352,6 +352,18 @@ export function teEdgeFixture(scenario, clock = edgeClock, tool = null) {
     data.details.resetEvents = [];
     data.details.alerts = [];
     withoutLedger(data);
+  } else if (scenario === 'where-no-project') {
+    const sessions = [makeSession(0), makeSession(1), makeSession(2)];
+    Object.assign(sessions[1], { projectRef: 'p2', projectLabel: 'Studio' });
+    Object.assign(sessions[2], { projectRef: null, projectKind: 'none', projectState: 'none', projectLabel: null });
+    const total = sessions.reduce((sum, session) => sum + session.tokens.total, 0);
+    const projects = sessions.map(session => {
+      session.share = session.tokens.total / total;
+      return { ...today.projects[0], ref: session.projectRef ?? 'unattributed', kind: session.projectKind,
+        label: session.projectLabel, tokens: session.tokens, share: session.share, sessions: 1, running: session.running,
+        firstObservedAt: session.firstObservedAt, lastObservedAt: session.lastObservedAt };
+    });
+    Object.assign(today, { sessions, projects, tokens: tokens(total), sessionCount: sessions.length, projectCount: projects.length });
   } else if (scenario === 'where-unassigned') {
     const sources = ['codex', 'claude', 'copilot', 'local-cli'];
     today.sessions = sources.map((source, index) => ({
