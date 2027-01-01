@@ -140,7 +140,7 @@ extension G1SettingsJourneys {
         let failure = account.lastFailure.map { $0.code.rawValue }
         let card = try mixed ? teHoverCard("current") : WP15Rows.monthlyCard(old: kept && failure == nil, failure: failure)
         var answer = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(tile)) as? [String: Any])
-        answer["rowId"] = "codex"
+        answer["rowId"] = try XCTUnwrap(rows.projection.rows.first?.id)
         answer["card"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(card))
         let row = try JSONDecoder().decode(WireSurfaceRow.self, from: JSONSerialization.data(withJSONObject: answer))
         let finished = try engineWidget([row])
