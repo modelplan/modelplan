@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
 import * as G from "../merge-gates/git.mjs";
+import { generatedFiles } from "../merge-gates/generated.mjs";
 import { recordConflicts } from "../record-wire-conflicts.mjs";
 import * as C from "../merge-gates/codex.mjs";
 import { client } from "../merge-gates/github.mjs";
@@ -37,8 +38,9 @@ const qrun = (path, conclusion = "success", id = 1, status = "completed", over =
   run(path, conclusion, id, status, { head_branch: `gh-readonly-queue/main/pr-7-${OLD}`, event: "merge_group", pull_requests: [], ...over });
 const greenCi = [run(".github/workflows/ci.yml")];
 const greenQueue = R.QUEUE_WORKFLOWS.map((path) => qrun(path));
+// Opened before the size rule (R.SIZE_SINCE), which the size tests below set aside: other tests list any number of files.
 const pr = (over = {}) => ({
-  number: 7, state: "open", draft: false, user: ME,
+  number: 7, state: "open", draft: false, user: ME, created_at: "2026-11-01T00:00:00Z",
   head: { sha: H, ref: "feature/x", repo: { full_name: "modelplan/modelplan" } },
   base: { ref: "main", repo: { full_name: "modelplan/modelplan" } },
   ...over,
@@ -9454,5 +9456,115 @@ test("#4554 B1: the evaluator resolves against the parent of each queued entry",
       assert.equal(posts.get(descendant), selected ? R.FAILURE : R.SUCCESS, result.out);
       if (selected) assert.match(result.out, /queued parent changes the selected design/);
     }, { mainFiles, firstPaths: [selected ? image : "docs/adr/unrelated.md"], secondPaths: ["scripts/tool.mjs"] });
+  }
+});
+
+// ---- Size of a pull request ----
+const SIZE_WHY = "Why together: the reader and its two surfaces only work as one change.";
+const many = (n, name = (i) => `scripts/tool-${i}.mjs`) => Array.from({ length: n }, (_, i) => file(name(i)));
+const sized = (files, over = {}, more = {}) => R.evaluatePr({ pr: pr({ created_at: R.SIZE_SINCE, ...over }), items: R.feed([comment(v("merge"))]), files, runs: greenCi,
+  statuses: [compileOk], verifiedEdge: () => false, conf, ...more });
+const largeOk = [{ name: "large-ok" }];
+const refused = (r, re) => {
+  assert.equal(r.state, R.FAILURE, r.why);
+  assert.match(r.why, re);
+  assert.ok(r.why.split("; info:")[0].length <= 140, `the status cuts this off: ${r.why}`);
+};
+
+test("size: over 10 handwritten files the body says why they are together", () => {
+  assert.equal(sized(many(10)).state, R.SUCCESS, sized(many(10)).why);
+  refused(sized(many(11)), /^11 handwritten files, over 10: add the line "Why together: <reason, at least 30 characters>"/);
+  assert.equal(sized(many(11), { body: SIZE_WHY }).state, R.SUCCESS);
+  assert.equal(sized(many(11), { body: `**Why together:** ${"x".repeat(30)}` }).state, R.SUCCESS);
+  for (const body of [`Why together: ${"x".repeat(29)}`, "Why together: <reason, at least 30 characters>", `<!-- ${SIZE_WHY} -->`, `\`\`\`\n${SIZE_WHY}\n\`\`\``]) {
+    refused(sized(many(11), { body }), /over 10/);
+  }
+});
+
+test("size: over 30 needs the reason and the label large-ok", () => {
+  refused(sized(many(31)), /^31 handwritten files, over 30: add label large-ok; add the line "Why together:/);
+  refused(sized(many(31), { body: SIZE_WHY }), /^31 handwritten files, over 30: the coordinator adds the label large-ok/);
+  refused(sized(many(31), { labels: largeOk }), /^31 handwritten files, over 30: add the line "Why together:/);
+  assert.equal(sized(many(31), { body: SIZE_WHY, labels: largeOk }).state, R.SUCCESS);
+  assert.equal(sized(many(30), { body: SIZE_WHY }).state, R.SUCCESS);
+});
+
+test("size: a rename is one file, and generated only when both of its paths are", () => {
+  const isGenerated = generatedFiles("gen/** linguist-generated=true");
+  const renamed = (previous_filename, filename) => file(filename, { status: "renamed", previous_filename });
+  for (const files of [[...many(9), renamed("scripts/old.mjs", "scripts/new.mjs")], [...many(10), renamed("gen/a", "gen/b")]]) {
+    const r = sized(files, {}, { isGenerated });
+    assert.doesNotMatch(r.why, /handwritten/);
+    assert.notEqual(r.state, R.FAILURE, r.why);
+  }
+  for (const f of [renamed("scripts/old.mjs", "gen/old.mjs"), renamed("gen/old.mjs", "scripts/old.mjs")]) {
+    refused(sized([...many(10), f], {}, { isGenerated }), /^11 handwritten files/);
+  }
+});
+
+test("size: a cut-off file list counts as over 30", () => {
+  const isGenerated = generatedFiles("gen/** linguist-generated=true");
+  const capped = many(R.FILE_LIST_LIMIT, (i) => `gen/${i}`);
+  for (const [files, more] of [[capped, { isGenerated }], [many(2), { filesComplete: false }]]) {
+    refused(sized(files, {}, more), /^cut-off list of handwritten files counts as over 30: add label large-ok/);
+    const passed = sized(files, { body: SIZE_WHY, labels: largeOk }, more);
+    assert.doesNotMatch(passed.why, /large-ok|Why together/);
+  }
+});
+
+test("size: a pull request opened before the rule is only told", () => {
+  const old = sized(many(31), { created_at: "2027-01-02T11:59:59Z" });
+  assert.equal(old.state, R.SUCCESS, old.why);
+  assert.match(old.why, /info: .*31 handwritten files, over 30/);
+  assert.equal(sized(many(31), { created_at: R.SIZE_SINCE }).state, R.FAILURE);
+});
+
+test("size: an admitted data mirror is exempt", () => {
+  const files = many(40, (i) => `data/${i}.json`);
+  const r = evalSync({ files, p: syncPr({ created_at: "2027-01-03T00:00:05Z" }),
+    run: syncRun({ created_at: "2027-01-03T00:00:00Z", updated_at: "2027-01-03T00:02:00Z" }) });
+  assert.equal(r.state, R.SUCCESS, r.why);
+  assert.doesNotMatch(r.why, /handwritten/);
+  assert.equal(R.bodyVerdict({ body: "" }, many(40)).fails.length, 1);
+  assert.deepEqual(R.bodyVerdict({ body: "" }, many(40), { dataSync: true }).fails, []);
+});
+
+test("size: .gitattributes is the gate's own input, so changing it is tier 2", () => {
+  assert.equal(R.pathTier([".gitattributes"]), 2);
+});
+
+test("generated files: the last line that says wins, and only the root file's patterns are read", () => {
+  const is = generatedFiles(["# c linguist-generated=true", "go.sum linguist-generated=true", "a/**  -whitespace linguist-generated",
+    "a/keep.json -linguist-generated", "b/*.json linguist-generated=true", "b/no.json linguist-generated=false"].join("\n"));
+  for (const path of ["go.sum", "cli/go.sum", "a/x/y.json", "b/x.json"]) assert.equal(is(path), true, path);
+  for (const path of ["c", "gosum", "x/a/y.json", "a/keep.json", "b/no.json", "b/x/y.json", "x/b/x.json"]) assert.equal(is(path), false, path);
+});
+
+product.test("the generated files of .gitattributes are read as git reads them, and hold no handwritten test or migration", () => {
+  const isGenerated = generatedFiles(readFileSync(join(root, ".gitattributes"), "utf8"));
+  const paths = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 26 }).split("\0").filter(Boolean);
+  const answers = execFileSync("git", ["check-attr", "-z", "--stdin", "linguist-generated"], { cwd: root, input: paths.join("\0"), encoding: "utf8", maxBuffer: 1 << 26 }).split("\0");
+  const byGit = [];
+  for (let i = 0; i + 2 < answers.length; i += 3) if (["set", "true"].includes(answers[i + 2])) byGit.push(answers[i]);
+  const generated = paths.filter(isGenerated);
+  assert.deepEqual(generated, byGit);
+  assert.ok(generated.length > 100);
+  assert.deepEqual(generated.filter((p) => /(_test\.go|\.test\.mjs|\.spec\.mjs|Tests\.swift)$|migrat/i.test(p) && !/\/Generated[^/]*$/.test(p)), []);
+  for (const handwritten of ["schema/app-cli/captures/rows-subscribe-busy.json", "desktop/tests/shared/surface-figures.json",
+    "desktop/tests/shared/states/quota.json", ".gitattributes"]) assert.equal(isGenerated(handwritten), false, handwritten);
+});
+
+product.test("size: the gate judges with main's .gitattributes, so a pull request does not exempt its own files", async () => {
+  const captures = Array.from({ length: 12 }, (_, i) => file(`schema/app-cli/captures/Wire${i}.json`));
+  for (const [files, fails] of [[[file(".gitattributes", { patch: "@@ -1 +1,2 @@\n+* linguist-generated=true" }), ...many(11)], true], [captures, false]]) {
+    await gateReplay(async ({ replay, headRun, statuses, intercept, pulls, base, first }) => {
+      pulls[0].created_at = R.SIZE_SINCE;
+      intercept((path, query) => path === `/compare/${base}...${first}` && query.get("per_page") === "1" ? { files } : undefined);
+      const result = await replay(headRun);
+      assert.equal(result.code, 0, result.out);
+      const why = statuses.get(pulls[0].head.sha).description;
+      if (fails) assert.match(why, /^12 handwritten files, over 10/, result.out);
+      else assert.doesNotMatch(why, /handwritten files/, result.out);
+    });
   }
 });
