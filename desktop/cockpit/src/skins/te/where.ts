@@ -79,8 +79,10 @@ export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) =
     remainder.totals ? `<small>${html(remainder.sessionLabel)}</small>
       <strong>${tokenHTML(remainder.totals.tokens)}</strong>` : ''}</li>`);
   const subtotalLabel = listedSubtotal && !showsDate ? `<span aria-hidden="true">${activity ? ' · ' : ''}${html(words.listed)}</span>` : '';
-  const retainedLabel = appearance.date ? `<span data-role="te-where-retained" title="${html(appearance.date.full)}">${html(appearance.date.short)}</span>` : '';
-  const dateAbove = retainedLabel && lowerCovered && !noticeOnly;
+  // With the lower half covered, the date is the last column's header cell itself.
+  const dateAbove = !!appearance.date && lowerCovered && !noticeOnly;
+  const dateTag = dateAbove ? 'small' : 'span';
+  const retainedLabel = appearance.date ? `<${dateTag} data-role="te-where-retained" title="${html(appearance.date.full)}">${html(appearance.date.short)}</${dateTag}>` : '';
   const dateBelow = retainedLabel && !dateAbove ? retainedLabel + (activity ? ' · ' : '') : '';
   // The floating notice never covers text of any session row (#2044): it keeps to the second line of the last column, the only
   // one empty there. A cut one is read on hover.
@@ -103,6 +105,6 @@ export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) =
         `<p class="te-muted">${typeof emptyProjects === 'string' ? emptyProjects : waitingHTML}</p>` : ''}
       ${notes ? `<div class="te-where-notes">${notes}</div>` : ''}</section>`,
     labels: noticeOnly ? '' : `<div class="te-where-labels" aria-hidden="true"><span></span><small>${words.status}</small><small>${words.model}</small>${
-      dateAbove ? `<small>${retainedLabel}</small>` : lastColumnHTML(words.tokens, appearance.plan)}</div>`,
+      dateAbove ? retainedLabel : lastColumnHTML(words.tokens, appearance.plan)}</div>`,
   };
 }

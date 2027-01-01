@@ -229,7 +229,8 @@ for (const [page, screenPage] of [[createUsagePage(), 1], [createWherePage(), 2]
         assert.doesNotMatch(current.labels + current.top + current.lower, /As of |截至 |te-(usage|where)-retained/);
         const kept = render(midnight, true);
         assert.match(kept.top, /data-role="reading-number"/);
-        assert.ok(kept.labels.includes(`${role} title="${full}">${short}</span>`));
+        const tag = page.id === 'where' ? 'small' : 'span';
+        assert.ok(kept.labels.includes(`<${tag} ${role} title="${full}">${short}</${tag}>`));
         assert.equal((kept.labels + kept.top + kept.lower).split(`>${short}<`).length - 1, 1);
         const closed = render(midnight, false);
         assert.ok(closed.lower.includes(role) && !closed.labels.includes(role));
