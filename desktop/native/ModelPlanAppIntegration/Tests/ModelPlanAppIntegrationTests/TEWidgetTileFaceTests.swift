@@ -130,14 +130,21 @@ import XCTest
         }.max() ?? 0
     }
 
-    /// The approved widget: marks of 15, 18 and 21 pt, the word at 23, 27 and 31, the number's baseline at 35, 41 and 47
+    /// The approved widget: mark slots of 15, 18 and 21 pt, the word at 23, 27 and 31, the number's baseline at 35, 41 and 47
     /// (the bar's centre is held by the tick's test).
     func testTheMarkAndTheLinesStandWhereTheApprovedWidgetHasThem() throws {
         let (surface, _) = try Self.widget("tile-current-s-m"), face = face(surface)
         for (side, mark, word, number) in [(48, 15, 23, 35), (56, 18, 27, 41), (64, 21, 31, 47)] as [(CGFloat, CGFloat, CGFloat, CGFloat)] {
             for row in surface.rows {
                 let picture = try picture(face, row, side: side), ink = inked(picture, side: side), place = "\(row.name.en) at \(side)"
-                XCTAssertEqual(max(ink.width, ink.height), mark, accuracy: 1, "\(place): \(ink)")
+                let layout = TEWidgetTileLayout.of(side: side)
+                XCTAssertEqual(layout.markSide, mark, place)
+                let image = try XCTUnwrap(StaticDockPreviewHost.teOpticalMark(row.vendorKey ?? row.rowId, zaiMarkEnabled: true))
+                let target = TEProviderMark.frame(image, center: layout.markCenter, side: mark)
+                XCTAssertEqual(ink.width, target.width, accuracy: 1, "\(place): \(ink)")
+                XCTAssertEqual(ink.height, target.height, accuracy: 1, "\(place): \(ink)")
+                XCTAssertEqual(ink.midX, layout.markCenter.x, accuracy: 0.5, place)
+                XCTAssertEqual(ink.midY, layout.markCenter.y, accuracy: 0.5, place)
                 let label = try XCTUnwrap(picture.lines.first { $0.text == row.label.en }, place)
                 XCTAssertEqual(label.frame.minX, word, accuracy: 0.5, place)
                 let value = try XCTUnwrap(picture.lines.first { $0.text == row.value.en }, place)

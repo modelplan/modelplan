@@ -107,53 +107,14 @@ import ModelPlanWire
         text(sign, x: x, baseline: baseline, width: plate.width, size: size, color: .black, bold: true, align: .center)
     }
 
-    /// The subscription's white mark, else the same monogram the card shows, at the size of its visible drawing.
-    /// `byInk` sizes and centres what the image draws, not its box: some marks carry a margin of their own.
-    func vendor(_ row: WireSurfaceRow, name: String, zaiMarkEnabled: Bool, center: CGPoint, side: CGFloat = 13,
-                byInk: Bool = false, dimmed: Bool? = nil) {
+    /// Glance and tiles share the same prepared mark, including the fallback.
+    func vendor(_ row: WireSurfaceRow, name: String, zaiMarkEnabled: Bool, center: CGPoint, side: CGFloat,
+                dimmed: Bool? = nil) {
         guard !row.rowId.isEmpty else { return }
-        let image = StaticDockPreviewHost.teVendorMark(row.vendorKey ?? row.rowId, zaiMarkEnabled: zaiMarkEnabled)
-            ?? StaticDockPreviewHost.cardMonogram(name)
-        let inked = byInk ? Self.inkBounds(image, key: "\(row.vendorKey ?? row.rowId)|\(zaiMarkEnabled)|\(name)")
-                          : CGRect(x: 0, y: 0, width: 1, height: 1)
-        let longest = max(image.size.width * inked.width, image.size.height * inked.height)
-        guard longest > 0 else { return }
-        let size = CGSize(width: image.size.width * side / longest, height: image.size.height * side / longest)
-        image.draw(in: CGRect(x: center.x - size.width * inked.midX, y: center.y - size.height * inked.midY,
-                              width: size.width, height: size.height),
+        let image = StaticDockPreviewHost.teOpticalMark(row.vendorKey ?? row.rowId, zaiMarkEnabled: zaiMarkEnabled)
+            ?? TEProviderMark.monogram(name)
+        image.draw(in: TEProviderMark.frame(image, center: center, side: side),
                    from: .zero, operation: .sourceOver, fraction: dimmed ?? row.markDimmed ? 0.45 : 1, respectFlipped: true, hints: nil)
-    }
-
-    private static var inks: [String: CGRect] = [:]
-
-    /// The part of the image that has ink, as fractions of its size from the top left; the whole image if it cannot be read.
-    private static func inkBounds(_ image: NSImage, key: String) -> CGRect {
-        if let known = inks[key] { return known }
-        let whole = CGRect(x: 0, y: 0, width: 1, height: 1), side = 72
-        let longest = max(image.size.width, image.size.height)
-        guard longest > 0, let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side,
-                  bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-                  bytesPerRow: 0, bitsPerPixel: 0),
-              let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return whole }
-        let drawn = CGSize(width: image.size.width * CGFloat(side) / longest, height: image.size.height * CGFloat(side) / longest)
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = context
-        context.cgContext.clear(CGRect(x: 0, y: 0, width: side, height: side))
-        image.draw(in: CGRect(origin: .zero, size: drawn), from: .zero, operation: .sourceOver, fraction: 1)
-        NSGraphicsContext.restoreGraphicsState()
-        var left = side, right = -1, top = side, bottom = -1
-        for y in 0..<side {
-            for x in 0..<side where (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.1 {
-                left = min(left, x); right = max(right, x); top = min(top, y); bottom = max(bottom, y)
-            }
-        }
-        guard right >= left, bottom >= top else { return whole }
-        // The bitmap's rows run from its top, and the image stands at its bottom.
-        let above = CGFloat(side) - drawn.height
-        let found = CGRect(x: CGFloat(left) / drawn.width, y: (CGFloat(top) - above) / drawn.height,
-                           width: CGFloat(right - left + 1) / drawn.width, height: CGFloat(bottom - top + 1) / drawn.height)
-        inks[key] = found
-        return found
     }
 
     /// Opens the Deck.
@@ -251,5 +212,134 @@ import ModelPlanWire
         }
         context.strokePath()
         context.restoreGState()
+    }
+}
+
+/// A prepared image carries its optical size in a 12-point reference slot.
+/// Each surface scales it uniformly about its own slot centre.
+@MainActor enum TEProviderMark {
+    static let referenceSide: CGFloat = 12
+
+    static func frame(_ image: NSImage, center: CGPoint, side: CGFloat) -> CGRect {
+        var scale = side / referenceSide
+        // A fractional wordmark width can touch an extra pixel at both edges. Round
+        // the limit inward and preserve the artwork's aspect ratio.
+        if image.size.width > referenceSide {
+            let limit = (side * CGFloat(TEDesignParams.ProviderOptics.maximumWidth)).rounded(.down)
+            scale = min(scale, limit / image.size.width)
+        }
+        // Even a full reference square can lose thin tips to pixel averaging.
+        // Measure its ink, including the transparent margin, at the actual slot size.
+        if image.size.width <= referenceSide {
+            scale = fittedScale(image, side: side, nominal: scale)
+        }
+        let width = image.size.width * scale, height = image.size.height * scale
+        return CGRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height)
+    }
+
+    private static func fittedScale(_ image: NSImage, side: CGFloat, nominal: CGFloat) -> CGFloat {
+        let edge = Int(side.rounded(.up)) * 2
+        guard let raw = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let bitmap = CGContext(data: nil, width: edge, height: edge, bitsPerComponent: 8, bytesPerRow: edge * 4,
+                                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let pixels = bitmap.data?.assumingMemoryBound(to: UInt8.self) else { return nominal }
+        bitmap.interpolationQuality = .high
+        let middle = CGFloat(edge) / 2
+        func sample(_ scale: CGFloat) -> (span: CGFloat, coverage: CGFloat) {
+            let w = image.size.width * scale, h = image.size.height * scale
+            bitmap.clear(CGRect(x: 0, y: 0, width: edge, height: edge))
+            bitmap.draw(raw, in: CGRect(x: middle - w / 2, y: middle - h / 2, width: w, height: h))
+            var left = edge, right = 0, top = edge, bottom = 0
+            var ink = 0
+            for y in 0..<edge {
+                for x in 0..<edge {
+                    let alpha = pixels[(y * edge + x) * 4 + 3]
+                    ink += Int(alpha)
+                    guard alpha >= 64 else { continue }
+                    left = min(left, x); right = max(right, x + 1)
+                    top = min(top, y); bottom = max(bottom, y + 1)
+                }
+            }
+            return (CGFloat(max(right - left, bottom - top)), CGFloat(ink) / (255 * side * side))
+        }
+        let minimum = side * CGFloat(TEDesignParams.ProviderOptics.minimumSpan)
+        let visible = sample(nominal).span
+        // Preserve a nominal fit within the one-pixel raster tolerance. Growing
+        // an already legible outline can push its ink over half the slot.
+        guard visible > 0, visible + 1 < minimum else { return nominal }
+        // The raster grows in whole pixels. Find the smallest enlargement that
+        // brings the drawing back into range without overshooting the slot.
+        var low = nominal, high = nominal * side / visible, best = nominal
+        for _ in 0..<6 {
+            let candidate = (low + high) / 2
+            let drawn = sample(candidate)
+            if drawn.span < minimum {
+                low = candidate
+            } else {
+                high = candidate
+                if drawn.span <= side, drawn.coverage <= 0.5 { best = candidate }
+            }
+        }
+        return best
+    }
+
+    static func prepare(_ image: CGImage) -> NSImage? {
+        let w = image.width, h = image.height
+        guard let bitmap = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let bytes = bitmap.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        bitmap.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        var left = w, top = h, right = 0, bottom = 0
+        var area: CGFloat = 0
+        for y in 0..<h {
+            for x in 0..<w {
+                let alpha = CGFloat(bytes[(y * w + x) * 4 + 3]) / 255
+                area += alpha
+                guard alpha > 0.1 else { continue }
+                left = min(left, x); right = max(right, x + 1)
+                top = min(top, y); bottom = max(bottom, y + 1)
+            }
+        }
+        guard right > left, bottom > top else { return nil }
+        let width = CGFloat(right - left), height = CGFloat(bottom - top)
+        let bounds = CGRect(x: CGFloat(left), y: CGFloat(top), width: width, height: height)
+        guard let crop = image.cropping(to: bounds) else { return nil }
+        typealias P = TEDesignParams.ProviderOptics
+        let span = max(width, height)
+        let weight = max(CGFloat(P.minimumSpan), sqrt(CGFloat(P.inkArea) * span * span / area))
+        let widthLimit = CGFloat(width > height * CGFloat(P.wideAspect) ? P.maximumWidth : P.maximumSpan)
+        let scale = referenceSide * min(weight / span, widthLimit / width, CGFloat(P.maximumSpan) / height)
+        // At the minimum span, a tight crop puts opaque pixels right against the
+        // destination edges. Core Graphics can round both edges outwards. Put the
+        // transparent margin in the image instead, so the destination is the
+        // integral slot and the outline is filtered together with its clear edge.
+        if weight == CGFloat(P.minimumSpan) {
+            let margin = ((span / weight - span) / 2).rounded()
+            let edge = Int(span + 2 * margin)
+            guard let slot = CGContext(data: nil, width: edge, height: edge, bitsPerComponent: 8, bytesPerRow: edge * 4,
+                                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return nil }
+            let size = CGFloat(edge)
+            slot.clear(CGRect(x: 0, y: 0, width: size, height: size))
+            slot.draw(crop, in: CGRect(x: ((size - width) / 2).rounded(), y: ((size - height) / 2).rounded(),
+                                       width: width, height: height))
+            guard let padded = slot.makeImage() else { return nil }
+            return NSImage(cgImage: padded, size: CGSize(width: referenceSide, height: referenceSide))
+        }
+        return NSImage(cgImage: crop, size: CGSize(width: width * scale, height: height * scale))
+    }
+
+    static func monogram(_ name: String) -> NSImage {
+        let source = StaticDockPreviewHost.cardMonogram(name)
+        guard let bitmap = CGContext(data: nil, width: 256, height: 256, bitsPerComponent: 8, bytesPerRow: 0,
+                                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return source }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: bitmap, flipped: false)
+        source.draw(in: CGRect(x: 0, y: 0, width: 256, height: 256))
+        NSGraphicsContext.restoreGraphicsState()
+        guard let raw = bitmap.makeImage(), let image = prepare(raw) else { return source }
+        image.accessibilityDescription = source.accessibilityDescription
+        return image
     }
 }

@@ -404,7 +404,7 @@ import ModelPlanWire
         if let end = EngineResetTimestampContract.date(row.runningUntil), now < end {
             TECompactPlate.drawLamp(at: CGPoint(x: 4.5, y: base - 4.5), color: .white, dark: true)
         }
-        ink.vendor(row, name: local(row.name), zaiMarkEnabled: zaiMarkEnabled, center: CGPoint(x: 15, y: base - 5))
+        ink.vendor(row, name: local(row.name), zaiMarkEnabled: zaiMarkEnabled, center: CGPoint(x: 15, y: base - 5), side: 13)
     }
 
     private func draw(_ row: WireSurfaceRow, _ index: Int, at y: CGFloat, _ ink: TEQuotaInk) {

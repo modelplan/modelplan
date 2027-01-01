@@ -47,9 +47,10 @@ func teWidgetScene(_ name: String) throws -> WireSurface {
     let tile = try XCTUnwrap(view.interactionAnchor(id), file: file, line: line)
     let reading = try XCTUnwrap(view.presentedReadingsForChecks[id], file: file, line: line)
     let vendor = try XCTUnwrap(reading.vendorResourceKey, file: file, line: line)
-    let approved = try XCTUnwrap(StaticDockPreviewHost.cardMark(resource, zaiMarkEnabled: view.zaiMarkEnabled),
-                                 file: file, line: line)
-    XCTAssertEqual(StaticDockPreviewHost.teVendorMark(vendor, zaiMarkEnabled: view.zaiMarkEnabled)?.tiffRepresentation,
+    let store = try XCTUnwrap(StaticDockPreviewHost.cardResourceStore(zaiMarkEnabled: view.zaiMarkEnabled))
+    let white = try XCTUnwrap(DockWhiteMark.whitened(try store.fittedGlyph(resource, targetPixelSize: 256)))
+    let approved = try XCTUnwrap(TEProviderMark.prepare(white), file: file, line: line)
+    XCTAssertEqual(StaticDockPreviewHost.teOpticalMark(vendor, zaiMarkEnabled: view.zaiMarkEnabled)?.tiffRepresentation,
                    approved.tiffRepresentation, "\(vendor) is drawn with \(resource)", file: file, line: line)
     let dark = view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     let reference = DockInstrumentView(frame: .zero)

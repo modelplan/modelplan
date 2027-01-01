@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { backLabel, paintNavigation } from './navigation.js';
+import { fitBrands } from './brand.js';
 import { pagesFor } from '../../display/pages.js';
 import { nameHTML } from './label.js';
 import { teConsentWords } from '../../strings/te/consent.js';
@@ -199,6 +200,7 @@ function paintUpper(c: TE, topHTML: string) {
   const restoreWindowScroll = keepWindowScroll(c.top);
   const restoreSessions = keepSessions(c.top);
   c.top.innerHTML = topHTML;
+  fitBrands(c.top);
   restoreSessions();
   restoreWindowScroll();
   c.top.dataset.html = topHTML;
@@ -221,6 +223,7 @@ function paintLower(c: TE, lowerHTML: string) {
   const consentFocused = (document.activeElement as HTMLElement | null)?.dataset.role === 'consent-title';
   const tape = keepTape(c);
   c.lower.innerHTML = lowerHTML;
+  fitBrands(c.lower);
   tape.place();
   for (const mark of c.lower.querySelectorAll<HTMLElement>('[data-now-left]')) mark.style.setProperty('--te-baseline-position', mark.dataset.nowLeft + 'px');
   placeUsageColumns(c.lower);

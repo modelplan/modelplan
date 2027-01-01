@@ -6,7 +6,7 @@ import { expect, test } from '../../../cockpit/node_modules/@playwright/test/ind
 import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { acceptanceFixture } from '../acceptance-fixture.mjs';
 import { FIXTURES } from '../fidelity/fixtures.mjs';
-import { appearance, commands, pageId, shell } from '../fixture.mjs';
+import { appearance, capture, commands, pageId, shell } from '../fixture.mjs';
 import { withEffortComparisons } from '../te-comparison-fixture.mjs';
 
 const ROLES = { 'te-close': ['key-close'], 'te-all': ['key-all'], 'te-subscription': ['key-sub-1', 'key-sub-2', 'key-sub-3', 'key-sub-4'], 'te-next': ['key-next'], 'te-alert': ['key-alert'],
@@ -39,7 +39,7 @@ async function open(page, { name = 'normal', locale = 'en', native, change = dat
 const webPrint = page => page.evaluate(roles => {
   const print = {}, faded = element => !!element && Number(getComputedStyle(element).opacity) < 1;
   for (const [role, ids] of Object.entries(roles)) document.querySelectorAll('[data-role=' + role + ']').forEach((button, index) => {
-    const art = button.querySelector('img.te-vendor');
+    const art = button.querySelector('.te-vendor img');
     print[ids[index]] = { words: button.innerText.replace(/\s/g, ''), brand: art?.getAttribute('src').split('/').at(-1).replace(/(-white)?\.\w+$/, '') ?? null,
       icon: role !== 'te-range-key' && (!!button.querySelector(':scope > svg') || getComputedStyle(button, '::before').maskImage.startsWith('url')),
       faded: faded(button.querySelector('.te-vendor')) || faded(button.querySelector(':scope > b')) };
@@ -69,6 +69,23 @@ for (const name of Object.keys(FIXTURES)) for (const locale of ['en', 'zh-CN']) 
     for (const { partId } of last.legends) if (!partId.startsWith('key-range-')) expect(partIds.has(partId), partId).toBe(true);
   });
 }
+
+test('native cold open sends its frame and render receipt even when mark readback is denied', async ({ page }) => {
+  await page.addInitScript(() => {
+    const read = CanvasRenderingContext2D.prototype.getImageData;
+    CanvasRenderingContext2D.prototype.getImageData = function (...args) {
+      if (this.canvas.width === 256 && this.canvas.height === 256) {
+        window.markReadDenied = true;
+        throw new DOMException('Canvas readback denied', 'SecurityError');
+      }
+      return read.apply(this, args);
+    };
+  });
+  const { frame } = await open(page, { native: true, change: capture });
+  expect(await page.evaluate(() => window.posted.some(message => message.type === 'rendered'))).toBe(true);
+  expect((await frame()).legends).toContainEqual(expect.objectContaining({ partId: 'key-sub-1', icon: 'openai' }));
+  await expect.poll(() => page.evaluate(() => window.markReadDenied)).toBe(true);
+});
 
 test('each kind of key says its print in its own fields', async ({ page }) => {
   // The third plan has no artwork; the fourth is gone.

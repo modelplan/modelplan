@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { fitBrands } from './brand.js';
 import { firstRunPanel } from './first-run.js';
 import { escapeHTML as html } from './tape.js';
 import { validSubscriptions, type TESubscriptionSnapshot } from './subscriptions.js';
@@ -67,6 +68,7 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
       const held = document.activeElement instanceof HTMLButtonElement && root.contains(document.activeElement) ? document.activeElement : null;
       const scrolled = root.querySelector<HTMLElement>('.te-first-list, .te-first-consent')?.scrollTop ?? 0;
       root.innerHTML = state ? firstRun.render(state, state.locale) : '';
+      fitBrands(root);
       const view = root.querySelector<HTMLElement>('.te-first-list, .te-first-consent');
       if (view) view.scrollTop = scrolled;
       const { firstAction, firstId } = held?.dataset ?? {};

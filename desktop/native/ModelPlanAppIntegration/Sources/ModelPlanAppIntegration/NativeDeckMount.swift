@@ -578,8 +578,7 @@ private final class RangePreviewMark: NSView {
             if marks[icon] == nil { marks[icon] = DeckMark(icon, bundle: bundle) }
             marks[icon]?.draw(ctx, x: box.minX + P.markLeft, y: box.minY + P.markTop)
         } else if let detail = legend.detail {
-            DeckLine(detail, P.keySize, P.medium, ink).draw(ctx, box.minX + P.initialCenter,
-                                                          box.minY + P.initialBaseline, align: 0.5)
+            DeckMark(TEProviderMark.monogram(detail)).draw(ctx, x: box.minX + P.markLeft, y: box.minY + P.markTop)
         }
     }
 
@@ -729,10 +728,11 @@ private func deckColor(_ rgb: [Double]) -> CGColor {
     }
 }
 
-/// Cache the verified artwork's alpha bounds once, independently of its transparent canvas.
+/// Cache the verified artwork at its optical size.
 @MainActor private struct DeckMark {
-    let artwork: CGImage
-    let rect: CGRect
+    let artwork: NSImage
+
+    init(_ artwork: NSImage) { self.artwork = artwork }
 
     init?(_ id: String, bundle: VerifiedCockpitBundle) {
         guard id.range(of: "^[a-z0-9-]+$", options: .regularExpression) != nil else { return nil }
@@ -745,7 +745,7 @@ private func deckColor(_ rgb: [Double]) -> CGColor {
         let w = Int(ceil(image.size.width * scale)), h = Int(ceil(image.size.height * scale))
         guard let bitmap = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-              let bytes = bitmap.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+              bitmap.data != nil else { return nil }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: bitmap, flipped: false)
         bitmap.interpolationQuality = .high
@@ -756,37 +756,20 @@ private func deckColor(_ rgb: [Double]) -> CGColor {
         bitmap.setFillColor(deckColor(P.white))
         bitmap.fill(canvas)
         NSGraphicsContext.restoreGraphicsState()
-        var minX = w, minY = h, maxX = -1, maxY = -1
-        for y in 0..<h {
-            for x in 0..<w where bytes[(y*w+x)*4+3] > 0 {
-                minX = min(minX, x)
-                maxX = max(maxX, x)
-                minY = min(minY, y)
-                maxY = max(maxY, y)
-            }
-        }
-        guard maxX >= minX, maxY >= minY,
-              let crop = bitmap.makeImage()?.cropping(to: CGRect(x: minX, y: minY, width: maxX-minX+1, height: maxY-minY+1))
-        else { return nil }
-        artwork = crop
-        typealias M = P.Marks
-        let boxes = ["openai": M.openai, "zai": M.zai, "antigravity": M.antigravity, "claude": M.claude,
-                     "gemini": M.gemini, "kimi": M.kimi, "deepseek": M.deepseek]
-        if let box = boxes[id] { rect = deckRect(box) }
-        else {
-            let ratio = P.markFallback / CGFloat(max(crop.width, crop.height))
-            let size = CGSize(width: CGFloat(crop.width)*ratio, height: CGFloat(crop.height)*ratio)
-            rect = CGRect(x: (P.markSize-size.width)/2, y: (P.markSize-size.height)/2, width: size.width, height: size.height)
-        }
+        guard let raw = bitmap.makeImage(), let prepared = TEProviderMark.prepare(raw) else { return nil }
+        artwork = prepared
     }
 
     func draw(_ ctx: CGContext, x: CGFloat, y: CGFloat) {
+        guard let image = artwork.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+        let center = CGPoint(x: x + P.markSize / 2, y: y + P.markSize / 2)
+        let rect = TEProviderMark.frame(artwork, center: center, side: P.markSize)
         ctx.saveGState()
-        ctx.translateBy(x: x + rect.minX, y: y + rect.maxY)
+        ctx.translateBy(x: rect.minX, y: rect.maxY)
         ctx.scaleBy(x: 1, y: -1)
         let target = CGRect(origin: .zero, size: rect.size)
         ctx.interpolationQuality = .high
-        ctx.draw(artwork, in: target)
+        ctx.draw(image, in: target)
         ctx.restoreGState()
     }
 }

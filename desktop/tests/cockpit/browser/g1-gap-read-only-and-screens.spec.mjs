@@ -137,7 +137,7 @@ for(const theme of ['night','day'])test(`THM-10-02 subscription and LCD text con
 // TE carries the maker identity on the key as a monochrome mark.
 test('COL-2.1-15 Cursor, Copilot and OpenCode keys show their own marks',async({page})=>{
  await open(page,{data:fixture(['cursor','copilot','opencode','glm'])});
- const marks=page.locator('.te-sub .te-vendor');
+ const marks=page.locator('.te-sub .te-vendor > img');
  await expect(marks.nth(0)).toHaveAttribute('src',/cursor.svg$/);
  await expect(marks.nth(1)).toHaveAttribute('src',/copilot.svg$/);
  await expect(marks.nth(2)).toHaveAttribute('src',/opencode.svg$/);

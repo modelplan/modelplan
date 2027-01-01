@@ -6,9 +6,9 @@ import { COCKPIT_RANGES } from '../../range.js';
 import { teCommonWords, teFixedKeys, tePageNames, teRangeNames } from '../../strings/te/common.js';
 import { lockedKeyReason } from './input.js';
 import { teModelWords } from '../../strings/te/models.js';
-import { brand, brandLegend } from './brand.js';
+import { brand, brandLegend, fitBrands } from './brand.js';
 import { dotMatrix, effortMark, fullMatrix } from './dot.js';
-import { fitName } from './label.js';
+import { fitName, labelCanvas, labelFont } from './label.js';
 import { launchShown, paintLaunchDisplay } from './launch-display.js';
 import { pendingTools } from './overlays/consent.js';
 import type { TELegend } from './hardware.js';
@@ -244,6 +244,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     const { text } = print(c, button, { text: String(number), ...(mark === undefined ? {} : brandLegend(mark, name)),
       ...(mark === undefined || button.dataset.exhausted === 'true' ? { dimmed: true } : {}) });
     writeKey(button, `<b>${text}</b>${mark === undefined ? '' : brand(mark, name)}${button.disabled ? '' : '<i class="te-running-lamp" aria-hidden="true"></i>'}`);
+    fitBrands(button);
   });
   const pageKeys = (['key-page-quota', 'key-page-usage', 'key-page-where', 'key-page-models'] as const).map(id => teFixedKeys[c.appearance.locale][id]);
   c.buttons('te-page-key').forEach((button, index) => {
@@ -265,7 +266,7 @@ const waitingForFonts = new WeakSet<TE>();
 
 function paintModelKeys(c: TE) {
   const peers = c.models.map(key => key.model.name);
-  const measure = document.createElement('canvas').getContext('2d');
+  const measure = labelCanvas();
   // More is also lit while the selected model is one of those only its list holds, so that the row never goes dark.
   const inMore = c.models.findIndex(entry => entry.model.id === c.modelID) >= 3;
   c.modelButtons.forEach((button, index) => {
@@ -285,8 +286,8 @@ function paintModelKeys(c: TE) {
       const short = entry.unlisted ? entry.model.name : shortModelName(entry.model.name, peers);
       const { modelLeft, modelRight, modelGap, modelSize, modelInheritedTracking, medium, bold,
         modelStarGap, modelStarRadius } = teParams.deckPrint;
-      const font = measure && getComputedStyle(button).getPropertyValue('--te-font');
-      if (measure) measure.font = `${medium} ${modelSize}px ${font}`;
+      const font = measure ? getComputedStyle(button).getPropertyValue('--te-font') : '';
+      if (measure) measure.font = labelFont(medium, modelSize, font);
       // A family and version share the first line when they fit the 50 px key window. Longer names use two lines.
       const fitsKey = (text: string) => !measure || measure.measureText(text.trimEnd()).width <= 50;
       // Keep the first numbered word and its tier together, including hyphenated versions.
@@ -296,10 +297,10 @@ function paintModelKeys(c: TE) {
       const trackedWidth = (text: string) => measure ? measure.measureText(text).width + [...text].length * modelInheritedTracking : 0;
       let room = modelRight - modelLeft - modelGap;
       if (measure && effort) {
-        measure.font = `${bold} ${modelSize}px ${font}`;
+        measure.font = labelFont(bold, modelSize, font);
         room -= trackedWidth(effortMark(effort));
         if (effort === entry.model.recommended) room -= modelStarGap + modelStarRadius;
-        measure.font = `${medium} ${modelSize}px ${font}`;
+        measure.font = labelFont(medium, modelSize, font);
       }
       const parts = versioned && (!usual || (fitsKey(versioned[1]) && trackedWidth(versioned[2]) <= room)) ? versioned : usual;
       const { text, detail, recommended } = print<TELegend>(c, button, {

@@ -76,7 +76,7 @@ import ModelPlanWire
         }
         if parts.contains(.mark) {
             ink.vendor(row, name: words(row.name), zaiMarkEnabled: zaiMarkEnabled,
-                       center: CGPoint(x: x + at.markCenter.x, y: y + at.markCenter.y), side: at.markSide, byInk: true)
+                       center: CGPoint(x: x + at.markCenter.x, y: y + at.markCenter.y), side: at.markSide)
         }
         if let lamp = moment.lamp {
             TECompactPlate.drawLamp(at: CGPoint(x: x + at.lampCenter.x, y: y + at.lampCenter.y),

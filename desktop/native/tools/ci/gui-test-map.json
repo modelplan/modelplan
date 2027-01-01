@@ -484,7 +484,7 @@
     {
       "area": "entry-static-dock-preview-host",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{StaticDockPreviewHost,DockPlaceButton}.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{StaticDockPreviewHost,StaticDockPreviewHost+ProviderMarks,DockPlaceButton}.swift"
       ],
       "classes": {
         "app-integration": [
@@ -694,6 +694,7 @@
       "classes": {
         "app-integration": [
           "PressTableTests",
+          "ProviderMarkSurfacesTests",
           "SurfaceFiguresTests",
           "SurfaceRecoveryTests",
           "TEGlanceFaceTests",

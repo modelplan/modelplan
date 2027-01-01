@@ -42,6 +42,49 @@ import ModelPlanWire
         }
     }
 
+    /// Measure the painted coverage, independently of the image's declared size. Leave room around
+    /// the slot for a wide wordmark, and count the antialiased edges in the total ink.
+    func testProviderInkInGlanceAndWidgetSlots() throws {
+        let providers = GeneratedProviders.catalogue.providers.map(\.id) + ["unknown"]
+        for zai in [false, true] {
+            for id in providers {
+                let mark = id == "unknown" ? TEProviderMark.monogram("Acme") :
+                    try XCTUnwrap(StaticDockPreviewHost.teOpticalMark(id, zaiMarkEnabled: zai))
+                for slot in [12, 13, 15, 18, 21] {
+                    for scale in [1, 2] {
+                        let side = slot * scale, extent = side * 2
+                        let context = try XCTUnwrap(CGContext(data: nil, width: extent, height: extent, bitsPerComponent: 8,
+                            bytesPerRow: 4 * extent, space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                        let center = CGPoint(x: side, y: side)
+                        let target = TEProviderMark.frame(mark, center: center, side: CGFloat(side))
+                        let image = try XCTUnwrap(mark.cgImage(forProposedRect: nil, context: nil, hints: nil))
+                        context.interpolationQuality = .high
+                        context.draw(image, in: target)
+                        let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+                        var bounds = CGRect.null
+                        var coverage = 0
+                        for y in 0..<extent {
+                            for x in 0..<extent {
+                                let alpha = Int(bytes[4 * (y * extent + x) + 3])
+                                coverage += alpha
+                                if alpha >= 64 { bounds = bounds.union(CGRect(x: x, y: y, width: 1, height: 1)) }
+                            }
+                        }
+                        let label = "\(id), \(slot)pt, \(scale)x, beta \(zai): \(bounds)"
+                        XCTAssertEqual(bounds.midX, center.x, accuracy: 1, label)
+                        XCTAssertEqual(bounds.midY, center.y, accuracy: 1, label)
+                        XCTAssertGreaterThanOrEqual(max(bounds.width, bounds.height), 0.78 * CGFloat(side) - 1, label)
+                        XCTAssertLessThanOrEqual(bounds.width, 1.4 * CGFloat(side) + 1, label)
+                        XCTAssertLessThanOrEqual(bounds.height, CGFloat(side) + 1, label)
+                        let weight = Double(coverage) / Double(255 * side * side)
+                        XCTAssertTrue((0.16...0.5).contains(weight), "\(label), ink \(weight)")
+                    }
+                }
+            }
+        }
+    }
+
     func testG350CardMarkFitsTheTitleAndPreservesAspectRatio() {
         let side = StaticDockPreviewHost.cardMarkSize
         let font = NSFont.systemFont(ofSize: 13, weight: .bold)

@@ -110,10 +110,13 @@ extension G1SettingsJourneys {
             .appendingPathComponent("desktop/native/tools/ci/design-captures.d/\(scene).json")
         let list = try JSONDecoder().decode(EdgeStateList.self, from: Data(contentsOf: file))
         XCTAssertFalse(list.states.isEmpty, "\(scene) names no Deck state")
+        // Verify the inventory once for the scene. Each state still opens its own
+        // app and window, and each resource read still checks its digest.
+        let bundle = try edgeBundle()
         try await edgeCaptures(scene, locales: list.locales ?? ["en-US", "zh-CN"]) { capture, suffix, locale, dark in
             var images: [[String: Any]] = []
             for state in list.states {
-                images += try await edgeDeck(capture, area: state, suffix: suffix, locale: locale, dark: dark)
+                images += try await edgeDeck(capture, area: state, suffix: suffix, locale: locale, dark: dark, bundle: bundle)
             }
             return images
         }
@@ -523,10 +526,17 @@ extension G1SettingsJourneys {
         return result
     }
 
+    private func edgeBundle() throws -> VerifiedCockpitBundle {
+        let root = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
+        let manifest = try Data(contentsOf: root.appendingPathComponent("bundle-manifest.json"))
+        return try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
+    }
+
     /// The Deck of one state, also for a scene with a file of its own, which stages this file beside it. `given` are
     /// the engine rows of the state, and `steps` what such a file does on the Deck in place of a case below.
     func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool,
-                  given: WireRowsSnapshot? = nil, motion: Bool = false, tour: Bool = false,
+                  given: WireRowsSnapshot? = nil, bundle sharedBundle: VerifiedCockpitBundle? = nil,
+                  motion: Bool = false, tour: Bool = false,
                   detectedTools: [CockpitDetectedTool]? = nil, sendAppearance: Bool = true,
                   onFailure: EdgeDeckFailure? = nil, steps: EdgeDeckSteps? = nil) async throws -> [[String: Any]] {
         let dateReset = area.hasPrefix("date-reset-")
@@ -557,8 +567,7 @@ extension G1SettingsJourneys {
         let updater = ["kiro-format-update", "kiro-kept", "parse-kept"].contains(area) ? EdgeCaptureUpdater() : nil
         let app = try await entry(locale: locale, updateService: updater, captureSkin: dark ? .teBlack : .teSilver, captureRows: rows)
         let root = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
-        let manifest = try Data(contentsOf: root.appendingPathComponent("bundle-manifest.json"))
-        let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
+        let bundle = try sharedBundle ?? edgeBundle()
         let owner = CockpitConsoleOwner(bundle: root, settingsStore: app.settingsHost.application.editor.store)
         owner.verifiedBundle = bundle
         owner.appearance = .init(theme: dark ? .night : .day, locale: locale == "en-US" ? .en : .zhCN,
