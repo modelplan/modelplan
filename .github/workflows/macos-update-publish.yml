@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: MIT
+name: Publish macOS updates
+run-name: "macOS ${{ inputs.version }} from release run ${{ inputs.run_id }} (${{ inputs.mode }})"
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful macos-release.yml run ID
+        required: true
+        type: string
+      version:
+        description: Approved display version including any beta suffix
+        required: true
+        type: string
+      mode:
+        description: Destination and rehearsal fault
+        type: choice
+        required: true
+        options: [rehearsal, rehearsal-fault, publish]
+        default: rehearsal
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: macos-update-publish
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    environment: macos-update
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check the public release, the run artifact and the rehearsal
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN: ${{ inputs.run_id }}
+          VERSION: ${{ inputs.version }}
+          MODE: ${{ inputs.mode }}
+          UPDATE_REHEARSAL: ${{ vars.MACOS_UPDATE_REHEARSAL }}
+        run: |
+          python3 desktop/native/tools/distribution/update_publish.py check-upload \
+            --run-id "$RELEASE_RUN" --version "$VERSION" --mode "$MODE" \
+            --draft "$RUNNER_TEMP/updates" --plan "$RUNNER_TEMP/plan.json"
+      - name: Upload and verify the archive before the feeds
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_UPDATES_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_UPDATES_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_UPDATES_ACCOUNT_ID }}
+          AWS_REGION: auto
+          AWS_EC2_METADATA_DISABLED: "true"
+          MODE: ${{ inputs.mode }}
+        run: |
+          python3 desktop/native/tools/distribution/update_publish.py upload \
+            --mode "$MODE" --draft "$RUNNER_TEMP/updates" --plan "$RUNNER_TEMP/plan.json"
+      - name: Check publication
+        if: ${{ inputs.mode == 'publish' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 desktop/native/tools/distribution/update_publish.py publication

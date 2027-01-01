@@ -16,6 +16,22 @@ const APP = 'desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegrat
 const ROWS = APP + 'CommunityUnboundDockRows.swift'; // hover card
 const CARD = APP + 'EngineDockContentProvider.swift'; // hover card
 const MENU = APP + 'CommunityMenuBar.swift'; // menus
+
+// #3278: the texts these two files of the hover card still choose by themselves, 105 in all. The number may only go down:
+// a change that takes texts out lowers it here, and #4313 brings the quota words to zero. An addition is red even with a
+// `Swift-texts:` line in the pull request body.
+const LEFT = { [CARD]: 59, [ROWS]: 46 };
+
+test('#3278: the hover card files choose no more texts than recorded, and a lower count is recorded', () => {
+  for (const [file, left] of Object.entries(LEFT)) {
+    const source = readFileSync(new URL('../../../../' + file, import.meta.url), 'utf8');
+    const now = countChosen(source);
+    assert.ok(now <= left, `${file} chooses ${now} texts, ${left} are recorded: let the engine send the new one (ADR 0002)`);
+    assert.equal(now, left, `${file} chooses ${now} texts now: lower its number in this test`);
+    assert.equal(countChosen(source + '\n    func added() { _ = WidgetCardText.usedUp }\n'), left + 1);
+  }
+});
+
 const script = fileURLToPath(new URL('../../../../scripts/swift-texts.mjs', import.meta.url));
 
 const word = (zh, name = 'a') => `let ${name} = english ? "x" : "${zh}"\n`;

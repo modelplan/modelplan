@@ -148,6 +148,9 @@ With `displayMessagesV1`, `cockpit/query` can include `summaryMessage`. Its key 
 `tools` and `action` arguments represent the same summary as `projection.rowsSummary.text`.
 The Go summary functions supply both the compatibility text and the generated catalog.
 Clients preserve the delivered text if the message is absent or the catalog has drifted.
+A key held by the text catalogue in `scripts/catalogue` is left out of `display-messages.json`:
+the client shows the catalogue's sentence for that key, whatever the delivered text says, and
+the delivered text when it does not know the key.
 
 `displayEventsV1` together with `quotaDisplayV1` adds `events` to current account timeline
 entries on the `cockpit/query` projection. A candidate expires at the earliest of the next
@@ -383,6 +386,18 @@ account ownership, or `session-binding` when only an explicitly bound live
 session count is known. Unverified, stale, ambiguous, revoked or unrecorded
 data stay absent. Existing clients do not receive the field without the
 capability. These are local observed facts, not provider billing totals.
+
+`liveSpeedV1` (#4254) adds optional `liveSpeed`, the measured output speed ready to
+draw, on a cockpit session and on a rows account. `state` is `idle` (nothing runs, no
+value), `missing` (running, under 100 output tokens or no timing) or `measured`. Only a
+measured one carries `tokensPerSecond`, `measuredAt` (when the newest request behind
+it ended) and `text`, `short` and `spoken` in both languages; a session also carries
+`usualTokensPerSecond` when the same model, effort and speed mode have at least five
+requests in the last 28 days. An account's value pools all its sessions' answers of
+the last minute; it is never the sum of their speeds, and it is absent where no local
+session names the account. A client computes, cuts and classifies nothing. Without the
+capability the field is removed. The session's `rate` follows the same live rule with or
+without it, and is null for an idle session.
 
 `apiAccountsV1` (D544) permits `kind: "api"` on a rows account and
 `baseline`/`baselineSince` on its `credits`. An API account is prepaid

@@ -432,6 +432,18 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 		"card-overage": {card("overage and its reset", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
 			return len(c.Windows) == 1 && c.Windows[0].Detail == text("超额 · 2时后", "Overage · 2h")
 		})},
+		"card-spend-no-balance": {fact("priced spend and a card without a balance for the same account", func(s scene) bool {
+			return slices.ContainsFunc(s.Surfaces.Widget.Rows, func(r wire.SurfaceRow) bool {
+				if r.Card == nil || r.Card.Balance != (rows.Text{}) || len(r.Card.Windows) != 0 || r.Speech == nil ||
+					r.Speech.State != text("按量付费", "pay as you go") {
+					return false
+				}
+				// The native card receives the priced history separately. Glance shows the same account's spend.
+				return slices.ContainsFunc(glanceSubscriptions(s), func(g wire.SurfaceRow) bool {
+					return g.MemberID == r.MemberID && g.Value == same("$3.40")
+				})
+			})
+		})},
 		"card-prepaid": {card("a wallet alone", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
 			return c.Balance == same("$18.46") && c.Today == (rows.Text{}) && c.SevenDays == (rows.Text{}) && len(c.Windows) == 0
 		})},
