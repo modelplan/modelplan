@@ -70,3 +70,19 @@ type ResetEvent struct {
 	ExpiresAt        time.Time      `json:"expiresAt"`
 	Source           ResetSource    `json:"source"`
 }
+
+// ResetTime is the time a direct reset can show for this subscription.
+// The engine's first sight of a confirmation only starts its news clock.
+func (e ResetEvent) ResetTime(ref *string) *time.Time {
+	if ref != nil && *ref != "" {
+		for _, a := range e.Arrivals {
+			if a.SubscriptionRef == *ref && a.State == "arrived" && a.ArrivedAt != nil {
+				return a.ArrivedAt
+			}
+		}
+	}
+	if e.ConfirmedAtBasis == "observed" || e.ConfirmedAtBasis == "firstSeen" {
+		return nil
+	}
+	return e.ConfirmedAt
+}

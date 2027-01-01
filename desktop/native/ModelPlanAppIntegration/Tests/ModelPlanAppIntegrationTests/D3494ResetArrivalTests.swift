@@ -31,6 +31,15 @@ import ModelPlanEngineStore
         return event
     }
 
+    func confirmation(_ id: String, at offset: TimeInterval, basis: String = "published",
+                      arrivals: [[String: Any]]? = nil) -> [String: Any] {
+        var record = event(id, "confirmed", published: offset - 60, arrivals: arrivals)
+        record["kind"] = "direct_reset"
+        record["confirmedAt"] = iso(offset)
+        record["confirmedAtBasis"] = basis
+        return record
+    }
+
     func rows(_ events: [[String: Any]], week: (reset: TimeInterval, observed: TimeInterval) = (3 * 86_400, -60),
               fiveHour: Bool = false, without forgotten: String? = nil, outOfDate: Bool = false,
               weekLimitKey: String = "weekly") throws -> WireRowsSnapshot {
@@ -364,7 +373,7 @@ import ModelPlanEngineStore
     /// A weekly period that began on schedule after the confirmation, and a five-hour one that just began: the engine says
     /// the reset has not arrived, and the app has no rule of its own that says otherwise.
     func testARegularResetNearAnAnnouncementIsNotAnArrival() async throws {
-        let confirmed = event(first, "confirmed", published: -3_600, arrivals: [answer(a, "not_arrived")])
+        let confirmed = scene.confirmation(first, at: -3_600, arrivals: [answer(a, "not_arrived")])
         let app = try await launch(rows([confirmed], week: (604_800 - 1_800, -60), fiveHour: true))
         _ = try await notifications(1)
         let mine = try card(app, a, first)
@@ -468,14 +477,20 @@ import ModelPlanEngineStore
     func testStaleOrMissingReadingsSayNeitherArrivedNorNotArrived() async throws {
         let answers: [(String, [[String: Any]]?)] = [("absent", nil), ("cannot tell", [answer(a, "cannot_tell")]),
             ("unknown state", [answer(a, "later")]), ("arrived without a time", [answer(a, "arrived")])]
-        let app = try await launch(rows([event(first, "confirmed", published: -900)]))
+        let app = try await launch(rows([scene.confirmation(first, at: -900)]))
         for (name, arrivals) in answers {
-            try await read(app, rows([event(first, "confirmed", published: -900, arrivals: arrivals)]))
+            try await read(app, rows([scene.confirmation(first, at: -900, arrivals: arrivals)]))
             let mine = try card(app, a, first)
             XCTAssertEqual(mine.value, "Confirmation received " + clockText(-900), name)
             XCTAssertEqual(mine.detail, "", name)
             XCTAssertEqual(dot(app, a)?.status, .confirmed, name)
         }
+        try await read(app, rows([scene.confirmation(first, at: -900, basis: "observed")]))
+        let observed = try card(app, a, first)
+        XCTAssertEqual(observed.value, "Confirmation received")
+        XCTAssertEqual(observed.teNotice, "extra reset (confirmed)")
+        XCTAssertEqual(observed.detail, "")
+        XCTAssertEqual(dot(app, a)?.status, .confirmed)
         let seen = try await notifications(1)
         XCTAssertEqual(seen, [first + "|Codex limit reset confirmed"])
     }
