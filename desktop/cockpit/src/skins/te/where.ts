@@ -5,6 +5,7 @@ import { escapeHTML as html } from './tape.js';
 import { historyNoticeHTML, usageNumber } from './usage-data.js';
 import type { WherePageModel } from '../../display/where.js';
 import { standaloneWhere } from '../../display/standalone.js';
+import { brand as toolBrand } from './brand.js';
 
 function tokenHTML(total: number) {
   const [amount, unit] = usageNumber(total);
@@ -105,7 +106,7 @@ export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) =
     const reading = share ? `<span title="${html(share.spoken)}" aria-label="${html(share.spoken)}">${html(share.prefix)}<strong>${html(share.figure)}</strong>${html(share.suffix)}</span><small>${total}</small>` :
       `<strong>${total}</strong><small>${html(words.tokenUnit)}</small>`;
     return `<div class="te-where-session" role="row" data-session="${html(sessionRef)}" tabindex="-1" aria-label="${html(session.spokenTitle)}" aria-selected="${pressed}">
-      <span role="rowheader">${selected || !row ? '' : brand(row)}<b><button data-session-title tabindex="-1" aria-pressed="${pressed}" title="${html(title)}" aria-label="${html(session.openSession)}">${caption}</button></b>
+      <span role="rowheader">${selected ? '' : row ? brand(row) : toolBrand(session.source, tool)}<b><button data-session-title tabindex="-1" aria-pressed="${pressed}" title="${html(title)}" aria-label="${html(session.openSession)}">${caption}</button></b>
       <small class="te-where-tool"${session.unknownAccount ? ' data-where-inert' : ''}>${destination(session, 'tool', toolName)}</small></span>
       <small class="te-where-status${running ? ' te-where-running' : ''}" role="cell">${running ? words.running + dot + rate : html(session.last)}</small>
       <small class="te-where-model" role="cell"${observed.kind === 'unlisted' ? ' data-where-inert' : ''}>${destination(session, 'model', model)}${mark ? `<span>${mark}</span>` : ''}</small>

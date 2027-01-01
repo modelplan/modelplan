@@ -31,7 +31,9 @@
     "where-details-long-title-silver-en-US.png", "where-details-long-title-silver-zh-CN.png",
     "where-details-long-title-black-en-US.png", "where-details-long-title-black-zh-CN.png",
     "where-details-comparison-silver-en-US.png", "where-details-comparison-silver-zh-CN.png",
-    "where-details-comparison-black-en-US.png", "where-details-comparison-black-zh-CN.png"
+    "where-details-comparison-black-en-US.png", "where-details-comparison-black-zh-CN.png",
+    "where-subscription-unknown-records-silver-en-US.png", "where-subscription-unknown-records-silver-zh-CN.png",
+    "where-subscription-unknown-records-black-en-US.png", "where-subscription-unknown-records-black-zh-CN.png"
   ],
   "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
 }

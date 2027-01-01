@@ -75,6 +75,7 @@ for (const [locale, words] of languages) {
       const line = /data-role="te-where-account"[^>]*>([^<]+)/.exec(page.lower)?.[1];
       const expected = sessions ? (locale === 'en' ? '2 more with an unknown account' : '另有 2 个会话账号不明') : words.whereRecords;
       assert.equal(line, expected);
+      assert.equal(pageText(page).replace(/<[^>]*>/g, '').split(expected).length - 1, 1);
       assert.ok(page.lower.includes(locale === 'en' ? '4 sessions' : '4 个会话'));
     });
   }

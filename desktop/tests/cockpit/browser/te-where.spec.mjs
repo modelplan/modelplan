@@ -1074,7 +1074,7 @@ test('#4409 Where counts two projects and keeps the unassigned tokens in their o
 });
 
 test('Where capture keeps all four tool names whole and clear of the status column', async ({ page }) => {
-  const { receive, sessions } = await openWhere(page, teEdgeFixture('where-unassigned'), new Date(edgeClock));
+  const { receive, sessions, projects } = await openWhere(page, teEdgeFixture('where-unassigned'), new Date(edgeClock));
   const rows = sessions.getByRole('row');
   for (const theme of ['day', 'night']) {
     for (const locale of ['en', 'zh-CN']) {
@@ -1082,6 +1082,8 @@ test('Where capture keeps all four tool names whole and clear of the status colu
       await expect(rows.locator('.te-where-tool')).toHaveText(['Codex', 'Claude Code', 'GitHub Copilot', 'local-cli']);
       await expect(rows.locator('.te-where-model .te-lead-mark')).toHaveCount(4);
       await expect(rows.locator('.te-where-tool .te-lead-mark')).toHaveCount(1);
+      await expect(projects.locator('li strong')).toHaveText('8K');
+      await expect(projects.locator('li small')).toHaveText(locale === 'en' ? '1 session' : '1 个会话');
       await page.evaluate(() => document.fonts.ready.then(() => true));
       const measurements = await rows.evaluateAll(nodes => nodes.map(row => {
         const title = row.querySelector('b');
@@ -1098,7 +1100,8 @@ test('Where capture keeps all four tool names whole and clear of the status colu
           clear: bounds.right < row.querySelector('.te-where-status').getBoundingClientRect().left,
         };
       }));
-      expect(measurements.map(row => row.mark)).toEqual([true, false, false, false]);
+      expect(measurements.map(row => row.mark)).toEqual([true, true, true, true]);
+      await expect(rows.locator('.te-where-tool [role=link]')).toHaveCount(1);
       for (const row of measurements) {
         expect(row.titleLeft).toBe(measurements[0].titleLeft);
         expect(row.toolLeft).toBe(row.titleLeft);
@@ -1110,7 +1113,7 @@ test('Where capture keeps all four tool names whole and clear of the status colu
   }
 });
 
-test('Where aligns rows without a vendor mark', async ({ page }) => {
+test('Where aligns tool names for known and unknown accounts', async ({ page }) => {
   const data = manySessions(2);
   withUnassignedSessions(data, [data.history.usage.today.sessions[1].source]);
   const { receive, sessions } = await openWhere(page, data);
@@ -1118,7 +1121,7 @@ test('Where aligns rows without a vendor mark', async ({ page }) => {
   for (const theme of ['day', 'night']) {
     expect(await receive('appearance', { ...appearance, theme, reduceMotion: true })).toBe(true);
     await expect(headers.first().locator('.te-vendor')).toHaveCount(1);
-    await expect(headers.last().locator('.te-vendor')).toHaveCount(0);
+    await expect(headers.last().locator('.te-vendor')).toHaveCount(1);
     const edges = await headers.evaluateAll(nodes => nodes.map(header =>
       Array.from(header.querySelectorAll('.te-name'), text => text.getBoundingClientRect().left)));
     expect(edges[0]).toHaveLength(2);

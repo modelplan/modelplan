@@ -448,6 +448,19 @@ export function teEdgeFixture(scenario, clock = edgeClock, tool = null) {
         firstObservedAt: session.firstObservedAt, lastObservedAt: session.lastObservedAt };
     });
     Object.assign(today, { sessions, projects, tokens: tokens(total), sessionCount: sessions.length, projectCount: projects.length });
+  } else if (scenario === 'where-unknown-at-least') {
+    // Older history has no bindings. Only two of the three unassigned sessions fit in the list.
+    const [source] = data.history.subscriptions[0].sources;
+    unconfirmedRecords(data, 'usage-unconfirmed-zcode-key', at, makeSession(0));
+    const window = data.history.usage.today;
+    delete window.bindings;
+    window.sessions = [0, 1].map(index => ({
+      ...makeSession(index, null), source: 'zcode', running: false, tokens: tokens(100_000), share: 0.25,
+    }));
+    window.sessionCount = 3;
+    window.otherSessions = { ...window.otherSessions, count: 1, tokens: tokens(200_000), share: 0.5 };
+    data.history.subscriptions = [{ subscriptionRef: data.subscriptions[0].subscriptionRef, sources: [{ ...source, source: 'zcode' }] }];
+    return withQuotaDisplay(data);
   } else if (scenario === 'where-details') {
     const sessions = [3_600_000, 100_000, 5_300_000, 10_000_000, 1_000_000].map((total, index) => ({
       ...makeSession(index, index === 4 ? null : ref), tokens: tokens(total), share: total / 20_000_000,
@@ -458,6 +471,7 @@ export function teEdgeFixture(scenario, clock = edgeClock, tool = null) {
           { base, state: 'known', percent: Math.round(100 * total / (base === 'all' ? 20_000_000 : 19_000_000)) }),
     }));
     Object.assign(sessions[1], { title: null, projectState: 'hidden', projectLabel: null });
+    Object.assign(sessions[0], { modelApprox: true, lastModel: { model: 'model-a', effort: 'medium' } });
     sessions[2].title = 'Review the workshop notes and update the release checklist before the next deployment';
     Object.assign(sessions[3], { costState: 'partial', costUsd: 4.2 });
     const speeds = [[41, 86], [38], [123, 456]];

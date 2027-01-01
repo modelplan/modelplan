@@ -1388,6 +1388,12 @@ for (const [scene, { keys, shown, ready }] of Object.entries(unconfirmedScenes))
         list.boundingBox(), page.locator('.te-where-projects li').last().boundingBox()]);
       expect(notice.y).toBeGreaterThanOrEqual(sessions.y + sessions.height);
       if (recordsOnly) expect(notice.y).toBeGreaterThanOrEqual(projects.y + projects.height);
+      if (recordsOnly) {
+        await list.evaluate(node => { node.scrollTop = node.scrollHeight; });
+        await expect(list.locator('.te-where-unconfirmed')).toBeInViewport({ ratio: 1 });
+        const phrase = locale === 'en' ? 'Records with an unknown account' : '账号不明的记录';
+        expect((await page.locator('.te-screen').innerText()).split(phrase)).toHaveLength(2);
+      }
       else expect(notice.y + notice.height).toBeLessThanOrEqual(projects.y);
       expect(notice.y + notice.height).toBeLessThanOrEqual(glass.y + glass.height);
       expect(await line.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
