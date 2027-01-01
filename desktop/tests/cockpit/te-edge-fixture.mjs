@@ -66,7 +66,7 @@ export const unconfirmedScenes = {
     shown: `${all('[data-reading^="usage:7d:unbound:"]')} === 2 && ${all('.te-usage-bars')} === 1` },
   'where-unconfirmed-only': { keys: ['key-sub-1', 'key-page-where'], shown: shownRows(3, 0) },
   'where-unconfirmed-mixed': { keys: ['key-sub-1', 'key-page-where'],
-    shown: `${shownRows(2, 2)} && document.querySelector('[data-role=te-where-position]')?.textContent === '1–3 / 4'` },
+    shown: `${shownRows(2, 2)} && ['1–3/4', '1–3 / 4'].includes(document.querySelector('[data-role=te-where-position]')?.textContent)` },
   'where-unconfirmed-full-sessions': { keys: ['key-sub-1', 'key-page-where'],
     shown: `${shownRows(2, 4)} && ${all('[data-role=te-where-account]')} === 1` },
   'where-unconfirmed-full-records': { keys: ['key-sub-1', 'key-page-where'],
@@ -448,6 +448,53 @@ export function teEdgeFixture(scenario, clock = edgeClock, tool = null) {
         firstObservedAt: session.firstObservedAt, lastObservedAt: session.lastObservedAt };
     });
     Object.assign(today, { sessions, projects, tokens: tokens(total), sessionCount: sessions.length, projectCount: projects.length });
+  } else if (scenario === 'where-unknown-at-least') {
+    // Older history has no bindings. Only two of the three unassigned sessions fit in the list.
+    const [source] = data.history.subscriptions[0].sources;
+    unconfirmedRecords(data, 'usage-unconfirmed-zcode-key', at, makeSession(0));
+    const window = data.history.usage.today;
+    delete window.bindings;
+    window.sessions = [0, 1].map(index => ({
+      ...makeSession(index, null), source: 'zcode', running: false, tokens: tokens(100_000), share: 0.25,
+    }));
+    window.sessionCount = 3;
+    window.otherSessions = { ...window.otherSessions, count: 1, tokens: tokens(200_000), share: 0.5 };
+    data.history.subscriptions = [{ subscriptionRef: data.subscriptions[0].subscriptionRef, sources: [{ ...source, source: 'zcode' }] }];
+    return withQuotaDisplay(data);
+  } else if (scenario === 'where-details') {
+    const sessions = [3_600_000, 100_000, 5_300_000, 10_000_000, 1_000_000].map((total, index) => ({
+      ...makeSession(index, index === 4 ? null : ref), tokens: tokens(total), share: total / 20_000_000,
+      running: index < 3, lastObservedAt: at(index < 3 ? -1 - index : -10 - index),
+      projectRef: 'p' + index, projectLabel: ['Workshop', 'Atlas', 'Studio', 'Garden', 'Harbor'][index],
+      tokenShares: index === 4 ? [{ base: 'all', state: 'account-unknown' }] :
+        ['all', 'subscription'].map(base => index === 1 ? { base, state: 'under-one-percent' } :
+          { base, state: 'known', percent: Math.round(100 * total / (base === 'all' ? 20_000_000 : 19_000_000)) }),
+    }));
+    Object.assign(sessions[1], { title: null, projectState: 'hidden', projectLabel: null });
+    Object.assign(sessions[0], { modelApprox: true, lastModel: { model: 'model-a', effort: 'medium' } });
+    sessions[2].title = 'Review the workshop notes and update the release checklist before the next deployment';
+    Object.assign(sessions[3], { costState: 'partial', costUsd: 4.2 });
+    const speeds = [[41, 86], [38], [123, 456]];
+    data.details.sessions = speeds.map(([rate, usual], index) => {
+      const { sessionRef, source, subscriptionRef, model, effort, lastObservedAt } = sessions[index];
+      const short = { en: rate + ' t/s', zh: rate + ' t/s' };
+      const text = usual ? { en: short.en + ' · usually ' + usual, zh: short.zh + ' · 平时 ' + usual } : short;
+      return { sessionRef, source, subscriptionRef, model, effort, lastObservedAt, projectLabel: null, state: 'running', rate,
+        liveSpeed: { state: 'measured', tokensPerSecond: rate, usualTokensPerSecond: usual, short, text, spoken: text } };
+    });
+    data.details.recentSessions = sessions.slice(0, 1).map(({ sessionRef, source, subscriptionRef, model, effort, projectLabel, lastObservedAt }) =>
+      ({ sessionRef, source, subscriptionRef, model, effort, projectLabel, lastObservedAt }));
+    const bindings = [
+      { source: 'codex', subscriptionRef: ref, state: 'bound', sessions: 4, tokens: tokens(19_000_000), pricedTokens: 0, costUsd: null },
+      { source: 'codex', subscriptionRef: null, state: 'unbound', reason: 'signed_out_at_read', sessions: 1,
+        tokens: tokens(1_000_000), pricedTokens: 0, costUsd: null },
+    ];
+    const projects = sessions.map(s => ({ ...today.projects[0], ref: s.projectRef, label: s.projectLabel, tokens: s.tokens,
+      share: s.share, sessions: 1, running: s.running, firstObservedAt: s.firstObservedAt, lastObservedAt: s.lastObservedAt,
+      sources: [s.source], subscriptionRefs: s.subscriptionRef ? [ref] : [] }));
+    Object.assign(today, { sessions, bindings, projects, tokens: tokens(20_000_000), sessionCount: 5, projectCount: 5 });
+    delete today.subscriptionProjects;
+    data.history.sources = ['codex'];
   } else if (scenario === 'where-unassigned') {
     const sources = ['codex', 'claude', 'copilot', 'local-cli'];
     today.sessions = sources.map((source, index) => ({

@@ -74,12 +74,13 @@ async function follow(page, key, index) {
   if (index === 3) {
     // Where, narrowed to one subscription, lists its sessions with the model each ran on.
     await key(2);
-    await memberRow().locator('[role=rowheader]').click();
-    await page.locator('.te-top .te-where-session[data-model]').first().locator('[role=rowheader]').click();
+    await memberRow().click();
+    await page.locator('.te-top .te-where-session [data-model]').first().click();
   } else {
     await key(index);
     // A Quota row's name cell is its `strong`; the other pages mark theirs as the row header.
-    await memberRow().locator(index === 0 ? 'strong' : '[role=rowheader]').first().click();
+    if (index === 2) await memberRow().click();
+    else await memberRow().locator(index === 0 ? 'strong' : '[role=rowheader]').first().click();
   }
   await expect(back(page)).toBeVisible();
 }

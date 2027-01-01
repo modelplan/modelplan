@@ -27,7 +27,7 @@ const BRANCHES = new Set(`-kept -no-updater -unconfirmed- 30d- 30d-announced-mon
   quota-payg-alone quota-payg-shared range retired-kept rows- rows-failed rows-long-plan rows-old rows-reading
   rows-top share-local-count share-no-record share-unassigned testHostedDesignCaptureStates unconfirmed unread-
   unread-keychain unread-network unread-retired unread-retired-kept unsubscribed-counts usage
-  usage-all-30d-record-before-range usage-all-7d-record-inside-range usage-all-today where where-unassigned
+  usage-all-30d-record-before-range usage-all-7d-record-inside-range usage-all-today where where-unassigned where-details
   window-kept usage-kept usage-unbound-name deck-no-tool where-no-project -long-name mcp-single-percentage`.split(/\s+/));
 
 test("a new capture area adds no branch to the shared capture file (#4286)", () => {

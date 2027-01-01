@@ -60,8 +60,8 @@ async function open(page, range, names = true) {
 }
 
 /** The sessions on the glass, in the order drawn. */
-const listed = page => page.locator('[data-role=te-where-sessions] .te-where-session [data-reading]')
-  .evaluateAll(cells => cells.map(cell => cell.dataset.reading.split(':')[2]));
+const listed = page => page.locator('[data-role=te-where-sessions] .te-where-session')
+  .evaluateAll(rows => rows.map(row => row.dataset.session));
 
 test('D63 the 7-day view lists last week’s recorded sessions after the live one, once each', async ({ page }) => {
   await open(page, '7d');
@@ -81,7 +81,8 @@ test('D63 a subscription scope separates its recorded sessions from sessions wit
   await open(page, '7d');
   await page.getByRole('button', { name: '1 · Codex' }).click();
   await expect.poll(() => listed(page)).toEqual([LIVE, OLDER, UNBOUND]);
-  await expect(page.locator('.te-where-unconfirmed')).toContainText('1 session without an account');
+  await expect(page.locator('.te-where-unconfirmed')).toContainText('Unknown account');
+  await expect(page.locator('[data-role=te-where-account]')).toHaveText('1 more with an unknown account');
   const scope = page.getByRole('table', { name: 'Where · Codex' });
   await expect(scope.locator('[data-reading-owner=unbound]')).toHaveAttribute('data-reading', 'where:7d:' + UNBOUND);
   await page.locator('[data-role=te-all]').click();

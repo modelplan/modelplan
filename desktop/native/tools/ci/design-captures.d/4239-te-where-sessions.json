@@ -1,0 +1,44 @@
+{
+  "id": "4239-te-where-sessions",
+  "surfaces": [
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCaptureStates",
+  "states": [
+    "where",
+    "where-unassigned"
+  ],
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "where-eight-silver-en-US.png",
+    "where-eight-silver-zh-CN.png",
+    "where-eight-black-en-US.png",
+    "where-eight-black-zh-CN.png",
+    "where-notices-silver-en-US.png",
+    "where-notices-silver-zh-CN.png",
+    "where-notices-black-en-US.png",
+    "where-notices-black-zh-CN.png",
+    "where-other-sessions-silver-en-US.png",
+    "where-other-sessions-silver-zh-CN.png",
+    "where-other-sessions-black-en-US.png",
+    "where-other-sessions-black-zh-CN.png",
+    "where-unassigned-silver-en-US.png",
+    "where-unassigned-silver-zh-CN.png",
+    "where-unassigned-black-en-US.png",
+    "where-unassigned-black-zh-CN.png",
+    "where-unknown-at-least-silver-en-US.png",
+    "where-unknown-at-least-silver-zh-CN.png",
+    "where-unknown-at-least-black-en-US.png",
+    "where-unknown-at-least-black-zh-CN.png"
+  ],
+  "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+}

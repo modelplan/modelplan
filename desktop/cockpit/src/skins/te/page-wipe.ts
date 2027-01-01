@@ -27,8 +27,8 @@ export function wipePage(c: TE, before: HTMLElement[] = [], keepTitle = false) {
     // The old page sits under the new content (z-index -1 above the glass colour) and is removed when the wipe is done.
     old.querySelector('[data-role=te-knob-hint]')?.remove();
     // A role also selects paint (chart bars, trend, page index), so it stays under a name that no live query reads.
-    const liveAttributes = ['id', 'data-role', 'data-act', 'data-lead', 'data-back'];
-    for (const node of [old, ...old.querySelectorAll<HTMLElement>('[id], [data-role], [data-act], [data-lead], [data-back]')]) {
+    const liveAttributes = ['id', 'data-role', 'data-act', 'data-lead', 'data-back', 'data-session', 'data-session-title', 'data-where-projects'];
+    for (const node of [old, ...old.querySelectorAll<HTMLElement>('[id], [data-role], [data-act], [data-lead], [data-back], [data-session], [data-session-title], [data-where-projects]')]) {
       if (node.dataset.role) node.dataset.snapshotRole = node.dataset.role;
       liveAttributes.forEach(name => node.removeAttribute(name));
     }

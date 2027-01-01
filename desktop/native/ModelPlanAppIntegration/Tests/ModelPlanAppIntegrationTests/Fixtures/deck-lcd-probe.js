@@ -7,22 +7,31 @@
   const screens = [root.querySelector('[data-role=te-screen]'), root.querySelector('[data-role=te-dot]')].filter(Boolean);
   // What the page itself, HTML or the pointer's shape presents as clickable. An element needs no data-act to be found.
   const markup = 'button, a[href], input, select, textarea, summary, label, [role=button], [role=link], [role=tab], [role=switch], ' +
-    '[role=checkbox], [role=menuitem], [onclick], [data-act], [data-lcd-key], [data-lead], [data-back], [data-role=quota-tape]:not([data-read-only])';
-  // A spoken name activates its enclosing row, which already owns the pointer target.
-  const clickable = element => !element.hasAttribute('data-lead-action') && !element.matches('[data-lead] button[data-act=page1]') &&
+    '[role=checkbox], [role=menuitem], [onclick], [data-act], [data-lcd-key], [data-lead], [data-back], [data-session], [data-role=quota-tape]:not([data-read-only])';
+  // A spoken name or session title activates its enclosing row, which already owns the pointer target.
+  const clickable = element => !element.matches('[data-lead-action], [data-lead] button[data-act=page1], [data-session-title]') &&
     !element.disabled && element.getAttribute('aria-disabled') !== 'true' &&
     (element.matches(markup) || getComputedStyle(element).cursor === 'pointer' &&
       getComputedStyle(element.parentElement).cursor !== 'pointer');
-  const owner = element => { while (element && !clickable(element)) element = element.parentElement; return element; };
+  const owner = element => {
+    if (element?.closest('[data-where-inert]')) return null;
+    while (element && !clickable(element)) element = element.parentElement;
+    return element;
+  };
   const name = element => {
     const { act, lcdKey, member, gapRow, gapWindow, role, lead } = element.dataset;
     if (element.hasAttribute('data-back')) return 'back';
+    if (element.hasAttribute('data-where-projects')) return 'projects';
+    if (element.dataset.session) return 'session:' + element.dataset.session;
     if (role === 'quota-home-single-usage') return 'page1';
     if (act === 'quota-gap') return act + ':' + gapRow + ':' + gapWindow;
     if (act) return act + (member ? ':' + member : '');
     if (lcdKey !== undefined) return 'row-' + (Number(lcdKey) + 1);
     if (lead && element.matches('.te-usage-row')) return 'usage:' + (member ?? element.dataset.model);
-    if (lead && element.matches('.te-where-session')) return 'where:' + (member ?? element.dataset.model);
+    if (lead && element.matches('button[data-lead]')) {
+      const prefix = element.closest('.te-where-details') ? 'detail-' : '';
+      return prefix + (member ? 'where:' + member : 'model:' + element.dataset.model);
+    }
     if (lead && element.matches('.te-reminders li')) return 'alert:' + member;
     return role ?? element.tagName.toLowerCase() + (element.className ? '.' + String(element.className).split(' ')[0] : '');
   };
@@ -72,16 +81,16 @@
     ['model-comparison', '[data-role=te-model-comparison]'], ['tier-comparison', '.te-compare-head'],
     ['read-failure', '[data-act=retry]'], ['no-permission', '[data-act=permission]'], ['unknown-format', '[data-act=update]'],
     ['history-consent', '[data-act=history-consent]'],
-    ['usage', '.te-usage-chart'], ['where', '.te-where-projects'], ['tape-preview', '.te-tape-preview'], ['tape', '[data-role=quota-tape]']];
+    ['usage', '.te-usage-chart'], ['session', '.te-where-details'], ['where', '.te-where-projects'], ['tape-preview', '.te-tape-preview'], ['tape', '[data-role=quota-tape]']];
   // The quota page's empty block (P2-44) is drawn in the upper glass and leaves the lower one blank.
   const panel = panels.find(([, selector]) => lower.querySelector(selector))?.[0] ??
     text(lower.querySelector('h2, p') ?? top.querySelector('.te-empty-state h2'));
   const shown = { page, tool, view, panel, bank: text(top.querySelector('[data-role=page-index]')),
     tapeRange: lower.querySelector('[data-role=quota-tape]')?.dataset.range ?? '',
-    subject: text(lower.querySelector('[data-role=consent-title], .te-compare-head')),
+    subject: text(lower.querySelector('[data-role=consent-title], .te-compare-head, .te-where-details h2 span')),
     plate: text(lower.querySelector('.te-tape-plate')), model: text(root.querySelector('[data-role=te-dot]')) };
   const back = top.querySelector('[data-back]')?.title ?? '';
-  const focus = document.activeElement?.dataset.lead ?? '';
+  const focus = document.activeElement?.dataset.lead ?? document.activeElement?.dataset.session ?? '';
   const offsets = [top, lower, ...top.querySelectorAll('.te-home-window-scroll, .te-where-sessions')].map(node => node.scrollTop);
   return JSON.stringify({ targets, hidden, shown, leads, back, focus, offsets });
 })()

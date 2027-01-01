@@ -1304,7 +1304,8 @@ for (const locale of ['en', 'zh-CN']) for (const mixed of [false, true]) {
     await expect(page.locator('[data-role=te-usage-bar]')).toHaveCount(mixed ? 3 : 0);
     await page.screenshot({ path: info.outputPath('usage.png'), animations: 'disabled' });
     await page.locator('[data-role=te-page-key]').nth(2).click();
-    await expect(page.locator('.te-where-unconfirmed')).toContainText(locale === 'en' ? '1 session without an account' : '没对上账号 · 1 个会话');
+    await expect(page.locator('.te-where-unconfirmed')).toContainText(locale === 'en' ? 'Unknown account' : '账号不明');
+    await expect(page.locator('[data-role=te-where-account]')).toHaveText(locale === 'en' ? '1 more with an unknown account' : '另有 1 个会话账号不明');
     await expect(page.locator('[data-reading-owner=unbound]')).toHaveCount(1);
     await expect(page.locator('.te-where-session')).toHaveCount(mixed ? 2 : 1);
     await expect(page.locator('.te-where-projects h2')).toContainText(locale === 'en' ?
@@ -1378,12 +1379,22 @@ for (const [scene, { keys, shown, ready }] of Object.entries(unconfirmedScenes))
     if (scene.startsWith('where-unconfirmed-full-')) {
       const line = page.locator('[data-role=te-where-account]');
       const list = page.locator('[data-role=te-where-sessions]');
-      await expect(line).toContainText(locale === 'en' ? 'without an account' : '没对上账号');
+      const recordsOnly = scene === 'where-unconfirmed-full-records';
+      await expect(line).toContainText(recordsOnly ?
+        (locale === 'en' ? 'Records with an unknown account' : '账号不明的记录') :
+        (locale === 'en' ? 'with an unknown account' : '账号不明'));
       expect(await list.evaluate(node => node.scrollTop)).toBe(0);
       const [notice, glass, sessions, projects] = await Promise.all([line.boundingBox(), page.locator('.te-screen').boundingBox(),
         list.boundingBox(), page.locator('.te-where-projects li').last().boundingBox()]);
       expect(notice.y).toBeGreaterThanOrEqual(sessions.y + sessions.height);
-      expect(notice.y).toBeGreaterThanOrEqual(projects.y + projects.height);
+      if (recordsOnly) expect(notice.y).toBeGreaterThanOrEqual(projects.y + projects.height);
+      if (recordsOnly) {
+        await list.evaluate(node => { node.scrollTop = node.scrollHeight; });
+        await expect(list.locator('.te-where-unconfirmed')).toBeInViewport({ ratio: 1 });
+        const phrase = locale === 'en' ? 'Records with an unknown account' : '账号不明的记录';
+        expect((await page.locator('.te-screen').innerText()).split(phrase)).toHaveLength(2);
+      }
+      else expect(notice.y + notice.height).toBeLessThanOrEqual(projects.y);
       expect(notice.y + notice.height).toBeLessThanOrEqual(glass.y + glass.height);
       expect(await line.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
     }

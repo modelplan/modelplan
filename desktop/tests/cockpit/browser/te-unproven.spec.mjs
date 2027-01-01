@@ -305,7 +305,7 @@ test('#2014 Where lists the 8K, 6K, 4K and 2K sessions, one of them running, and
   await expect(rows).toHaveCount(4);
   // The order of the sessions is not asserted: it differs from the approved design (#2050).
   for (const [title, tokens] of [['codex work', '8K'], ['claude work', '6K'], ['cursor work', '4K'], ['gemini work', '2K']]) {
-    await expect(rows.filter({ hasText: title }).locator('strong')).toHaveText(tokens);
+    await expect(rows.filter({ hasText: title }).locator('.te-where-reading')).toContainText(tokens);
   }
   await expect(rows.filter({ hasText: 'claude work' }).locator('.te-where-status i')).toHaveCount(1);
   await expect(page.locator('.te-where-status i')).toHaveCount(1);

@@ -57,12 +57,26 @@ test('the click list is consistent', () => {
       assert.ok(list.scenes.some(scene => scene.id === [page, view, state].join('/')), [page, view, state].join('/'));
 });
 
-test('the large screen lists each subscription on Usage and Where and each alert separately', () => {
+test('the large screen lists each subscription, Where session and alert separately', () => {
   for (const scene of list.scenes.filter(scene => /^(usage|where)\/all\/(ready|stale|failed)/.test(scene.id))) {
     const rows = list.rows.filter(row => matches(row, scene) && row.element.startsWith(scene.page + ':'));
     const keys = list.rows.filter(row => matches(row, scene) && /^key-sub-[1-4]$/.test(row.element));
     assert.deepEqual(rows.map(row => row.expect.tool).sort(), keys.map(row => row.expect.tool).sort(), scene.id);
     assert.ok(rows.every(row => row.expect.page === (scene.page === 'usage' ? 'Usage' : 'Where')), scene.id);
+  }
+  for (const scene of list.scenes.filter(scene => /^where\/.*\/(ready|stale|failed)/.test(scene.id))) {
+    const rows = list.rows.filter(row => matches(row, scene));
+    const sessions = rows.filter(row => row.element.startsWith('session:'));
+    assert.equal(sessions.length, scene.view === 'all' ? 4 : 1, scene.id);
+    assert.ok(sessions.every(row => row.expect.page === 'Where' && row.expect.panel ===
+      (scene.open?.includes(row.element) ? 'where' : 'session')), scene.id);
+    const models = rows.filter(row => row.element.startsWith('model:'));
+    assert.ok(models.length && models.every(row => row.expect.page === 'Models' && row.expect.model), scene.id);
+    if (scene.open) {
+      assert.ok(rows.some(row => row.element === 'projects' && row.expect.panel === 'where'), scene.id);
+      assert.ok(rows.some(row => row.element.startsWith('detail-model:') && row.expect.page === 'Models'), scene.id);
+      assert.equal(rows.some(row => row.element.startsWith('detail-where:')), scene.view === 'all', scene.id);
+    }
   }
   for (const scene of list.scenes.filter(scene => scene.page === 'alerts' && scene.state === 'ready')) {
     const alerts = list.rows.filter(row => matches(row, scene) && row.element.startsWith('alert:'));

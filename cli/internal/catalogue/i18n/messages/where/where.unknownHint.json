@@ -1,0 +1,4 @@
+{
+  "en": "ModelPlan can't tell which account this session used, so it isn't counted under any subscription. Quota readings aren't affected.",
+  "zh-CN": "无法确认是哪个账号用的，没算进任何订阅；额度读数不受影响"
+}

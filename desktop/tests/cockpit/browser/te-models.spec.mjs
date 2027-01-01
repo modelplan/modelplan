@@ -855,16 +855,22 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await capture('comparison');
 
       await page.locator('[data-act=page2]').click();
-      const name = page.locator('.te-where-model .te-name').filter({ hasText: longName });
-      const row = name.locator('..');
-      await expect(row).toContainText(marker);
+      // P34: the unlisted name is inert. Its marker occupies the second line of the same model cell.
+      const cell = page.locator('.te-where-model').filter({ has: page.getByText(longName, { exact: true }) });
+      const name = cell.locator('.te-name');
+      const badge = cell.getByText(`· ${marker}`, { exact: true });
+      await expect(name).toHaveText(longName);
+      await expect(badge).toBeVisible();
+      await expect(cell.getByRole('link')).toHaveCount(0);
       await expect(page.locator('[data-role=te-where-sessions]')).toContainText(locale === 'en' ? 'Unknown model' : '未知模型');
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
-      expect(await name.evaluate(node => {
-        const marker = node.nextElementSibling;
-        return getComputedStyle(node).textOverflow === 'ellipsis' && node.scrollWidth > node.clientWidth &&
-          marker.getBoundingClientRect().right <= node.parentElement.getBoundingClientRect().right;
-      })).toBe(true);
+      expect(await name.evaluate(node => getComputedStyle(node).textOverflow === 'ellipsis' &&
+        node.scrollWidth > node.clientWidth)).toBe(true);
+      const [bounds, label, tag] = await Promise.all([cell.boundingBox(), name.boundingBox(), badge.boundingBox()]);
+      expect(tag.y).toBeGreaterThanOrEqual(label.y + label.height);
+      expect(tag.x).toBeGreaterThanOrEqual(bounds.x);
+      expect(tag.x + tag.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+      expect(tag.y + tag.height).toBeLessThanOrEqual(bounds.y + bounds.height);
       await capture('where');
 
       await page.locator('[data-role=te-subscription]').first().click();
@@ -889,7 +895,7 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
         await expect(page.locator('.te-where-session')).toHaveCount(sessions.length);
       };
       await show(listed(8));
-      await expect(page.locator('[data-role=te-where-position]')).toHaveText('1–4 / 8');
+      await expect(page.locator('[data-role=te-where-position]')).toHaveText(locale === 'en' ? '1–4/8' : '1–4 / 8');
       await capture('where-overflow');
       const reasons = ['signed_out_at_read', 'two_accounts', 'imported_without_session'];
       await show(listed(6).map((entry, index) => index < 3 ? entry : { ...entry, subscriptionRef: null }),
@@ -2089,11 +2095,11 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await expect(page.locator('[data-role=te-where-sessions]')).toContainText('Session 1');
       await capture('where-eight');
       expect(await receive('display', { data: teEdgeFixture('where-notices') })).toBe(true);
-      // #2501: with four rows listed, the account sentence stands under the projects, not over a row.
+      // #4239: the account note stands beside the project heading.
       await expect(page.locator('[data-role=te-where-account]')).toBeVisible();
       await capture('where-notices');
       expect(await receive('display', { data: teEdgeFixture('where-other-sessions') })).toBe(true);
-      await expect(page.locator('[data-role=te-where-sessions] .te-muted')).toContainText(locale === 'en' ? 'More not listed' : '还有会话未列出');
+      await expect(page.locator('[data-role=te-where-more]')).toContainText(locale === 'en' ? 'More not listed' : '还有会话未列出');
       await capture('where-other-sessions');
       expect(await receive('display', { data: teEdgeFixture('usage-unpublished') })).toBe(true);
       await page.locator('[data-role=te-subscription]').first().click();

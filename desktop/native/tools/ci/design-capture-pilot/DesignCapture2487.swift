@@ -554,7 +554,7 @@ extension G1SettingsJourneys {
                   onFailure: EdgeDeckFailure? = nil, fixedNow: Date? = nil,
                   steps: EdgeDeckSteps? = nil) async throws -> [[String: Any]] {
         let dateReset = area.hasPrefix("date-reset-")
-        let fixedClock = fixedNow != nil || dateReset || area == "usage-kept" || area == "usage-unbound-name"
+        let fixedClock = fixedNow != nil || dateReset || area == "usage-kept" || area == "usage-unbound-name" || area == "where-details"
         let now = try fixedNow ?? (fixedClock ? XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 10))) : Date())
         // The fixture uses the ISO date. Local noon keeps its counted day stable across midnight.
         let localNoon = Calendar.current.startOfDay(for: now).addingTimeInterval(43200)
@@ -625,7 +625,7 @@ extension G1SettingsJourneys {
         if let detectedTools { coordinator.detectedTools = detectedTools }
         if area == "range" {
             coordinator.rangeState = CockpitRangeState()
-        } else if area == "unsubscribed-counts" || area.hasPrefix("keys-") {
+        } else if area == "unsubscribed-counts" || area.hasPrefix("keys-") || area == "where-details" {
             coordinator.rangeState = CockpitRangeState()
             coordinator.rangeState?.select(.today)
         } else if dateReset {
@@ -1243,8 +1243,58 @@ extension G1SettingsJourneys {
         return true
     }
 
+    func captureWhereDetails() async throws {
+        try await press("key-page-where")
+        let rows = "document.querySelectorAll('.te-where-session')"
+        let details = "document.querySelector('.te-where-details')"
+        let date = "document.querySelector('[data-role=te-where-retained]')"
+        try await waitDOM("\(rows).length === 5 && \(rows)[1].textContent.includes('1%') && \(rows)[2].textContent.includes('123 t/s')")
+        images.append(try await image("where-share-list"))
+        func choose(_ index: Int, _ name: String, _ evidence: String) async throws {
+            let selector = ".te-where-session[data-session=\"000000000000006\(4 + index)\"] [data-session-title]"
+            try await waitDOM("!!document.querySelector('\(selector)')")
+            try await pressOnGlass(selector)
+            try await waitDOM("\(rows)[\(index)].getAttribute('aria-selected') === 'true' && !!\(details) && \(evidence)")
+            images.append(try await image(name))
+        }
+        try await choose(0, "where-details-running", "\(details).textContent.includes('41 t/s') && !!\(details).querySelector('dd strong')")
+        try await choose(3, "where-details-idle-partial-price", "\(details).textContent.includes('$4.20')")
+        try await choose(2, "where-details-long-title", "\(details).hasAttribute('data-wrapped')")
+        try await choose(4, "where-details-unknown-account", "!!\(details).querySelector('[data-model]') && !\(details).querySelector('[data-member]')")
+        try await press("key-sub-1")
+        try await waitDOM("!!document.querySelector('.te-where-unconfirmed') && !!document.querySelector('[data-role=te-where-account]')")
+        try await js("document.querySelector('.te-where-sessions').scrollTop = 1000")
+        try await waitDOM("document.querySelector('.te-where-sessions').scrollTop > 0")
+        images.append(try await image("where-subscription-unknown-group"))
+        try await choose(0, "where-details-subscription-today", "!!\(details).querySelector('dd strong')")
+        try await press("key-all")
+        try await waitDOM("!document.querySelector('.te-where-unconfirmed') && !document.querySelector('.te-where-details')")
+        let previous = try XCTUnwrap(ISO8601DateFormatter().date(from: clock)).addingTimeInterval(-86400)
+        fixture = try test.edgeData(first, clock: ISO8601DateFormatter().string(from: previous))
+        coordinator.rangeState?.select(.sevenDays)
+        coordinator.refresh()
+        try await waitDOM("!!\(date) && !!document.querySelector('.te-where-projects h2[data-wrapped] [data-role=te-where-account]')")
+        images.append(try await image("where-retained-unknown-note"))
+        try await choose(0, "where-details-retained", "!!\(date)")
+        try await press("key-model-1")
+        try await waitDOM("!!document.querySelector('.te-comparison') && !!\(date) && document.querySelector('.te-compare-head [role=link]')?.textContent.includes('›')")
+        images.append(try await image("where-details-comparison"))
+        try await press("key-model-1")
+        fixture = try test.edgeData("where-unconfirmed-full-records", clock: clock)
+        coordinator.refresh()
+        try await press("key-sub-1")
+        let list = "document.querySelector('.te-where-sessions')"
+        let records = try XCTUnwrap(WireCatalogue.sentence("where.unknownRecords", locale: locale))
+        try await waitDOM("\(list)?.querySelectorAll('[role=row]').length === 4 && !!\(list).querySelector('.te-where-unconfirmed') && document.querySelector('[data-role=te-where-account]')?.textContent === '\(records)'")
+        try await js("\(list).scrollTop = \(list).scrollHeight")
+        try await waitDOM("\(list).scrollTop > 0 && \(list).scrollTop + \(list).clientHeight >= \(list).scrollHeight - 1 && document.querySelector('.te-screen').innerText.split('\(records)').length === 2")
+        images.append(try await image("where-subscription-unknown-records"))
+    }
+
     func captureWhere() async throws -> Bool {
         switch area {
+        case "where-details":
+            try await captureWhereDetails()
         case "where-no-project":
             try await press("key-page-where")
             let heading = locale == "en-US" ? "2 projects" : "2 个项目"
@@ -1279,7 +1329,8 @@ extension G1SettingsJourneys {
             try await press("key-page-where")
             let rows = "document.querySelectorAll('[data-role=te-where-sessions] [role=rowheader]')"
             try await waitDOM("\(rows).length === 4 && \(rows)[0].querySelector('.te-vendor') !== null")
-            try await waitDOM("[...\(rows)].slice(1).every(row => !row.querySelector('.te-vendor'))")
+            try await waitDOM("[...\(rows)].every(row => !!row.querySelector('.te-vendor'))")
+            try await waitDOM("document.querySelectorAll('.te-where-model .te-lead-mark').length === 4 && document.querySelectorAll('.te-where-tool .te-lead-mark').length === 1")
             try await waitDOM("\(rows)[2].querySelector('b')?.textContent.length > 30")
             images.append(try await image("where-unassigned"))
         case "where":
@@ -1288,13 +1339,18 @@ extension G1SettingsJourneys {
             images.append(try await image(first))
             fixture = try test.edgeData("where-notices", clock: clock)
             coordinator.refresh()
-            try await waitDOM("!!document.querySelector('[data-role=te-where-sessions] .te-muted, [data-role=te-where-account]')")
+            try await waitDOM("!!document.querySelector('[data-role=te-where-account]')")
             images.append(try await image("where-notices"))
             fixture = try test.edgeData("where-other-sessions", clock: clock)
             coordinator.refresh()
             let omittedNotice = locale == "en-US" ? "More not listed" : "还有会话未列出"
-            try await waitDOM("document.querySelector('[data-role=te-where-sessions] .te-muted')?.textContent.includes('\(omittedNotice)')")
+            try await waitDOM("document.querySelector('[data-role=te-where-more]')?.textContent.includes('\(omittedNotice)')")
             images.append(try await image("where-other-sessions"))
+            fixture = try test.edgeData("where-unknown-at-least", clock: clock)
+            coordinator.refresh()
+            let minimum = try XCTUnwrap(WireCatalogue.sentence("where.unboundAtLeast", locale: locale, params: ["count": "2"]))
+            try await waitDOM("document.querySelector('[data-role=te-where-sessions]')?.textContent.includes('\(minimum)')")
+            images.append(try await image("where-unknown-at-least"))
         default: return false
         }
         return true

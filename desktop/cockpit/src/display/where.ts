@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: MIT
+import * as catalogue from '../../generated/catalogue.js';
+import { sharedKeySuffix } from './quota-events.js';
+import { effortMark } from './effort-mark.js';
+import { sessionShare, sessionSpeed, sessionTitle, sessionUsage, recordAge } from './where-session.js';
 import { observedModelName, shortModelName } from '../../shared/runtime/model-display.js';
 import { providerCatalogue } from '../../generated/providers.js';
 import type { WireCockpitData, WireCockpitUsageProject, WireCockpitUsageSession } from '../../generated/wire.js';
@@ -55,7 +59,8 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
     if (kind === 'independent') return words.independent;
     if (kind === 'home') return words.home;
     if (kind === 'none') return words.noProject;
-    return appearance.showProjectNames && label ? label : hidden || !appearance.showProjectNames ? words.hidden : words.unnamed;
+    if (hidden || !appearance.showProjectNames) return words.hidden;
+    return label || words.unnamed;
   };
   const groupingKey = (session: WireCockpitUsageSession) => session.projectRef ?? 'kind:' + session.projectKind;
   const recent = new Map((data?.details?.sessions ?? []).map(session => [session.sessionRef, session]));
@@ -87,9 +92,13 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
       const span = minutes >= 0 ? teDuration(appearance.locale, minutes) : '';
       return [project.ref, { kind: project.kind, name: projectName(project.kind, project.label, false), tokens: project.tokens.total, sessions: project.sessions, span }];
     }));
-  const partial = !scopedRanking && (!!selected || sessionList.some(session => !projectRows.has(groupingKey(session))));
+  const confirmed = sessionList.filter(session => session.subscriptionRef !== null);
+  // Project totals can mix accounts even when subscriptionRefs names only the confirmed ones.
+  const unconfirmedCount = unbound.reduce((sum, binding) => sum + binding.sessions, 0);
+  const mixed = unconfirmedCount > 0 || confirmed.length !== sessionList.length;
+  const partial = !scopedRanking && (!!selected || mixed || confirmed.some(session => !projectRows.has(groupingKey(session))));
   const scoped = new Map<string, { kind: WireCockpitUsageSession['projectKind']; name: string; tokens: number; sessions: number; lastObservedAt: number; span?: string }>();
-  for (const session of partial ? sessionList : []) {
+  for (const session of partial ? confirmed : []) {
     const key = groupingKey(session);
     const lastObservedAt = Date.parse(session.lastObservedAt);
     const entry = scoped.get(key) ?? {
@@ -102,50 +111,76 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
     scoped.set(key, entry);
   }
   const listedBySubscription = new Map<string, number>();
-  let active = 0;
   const count = (n: number) => (n === 1 ? words.oneSession : words.count).replace('{n}', String(n));
-  const duration = (at: string, running: boolean) => {
-    const minutes = Math.floor((now - Date.parse(at)) / 60_000);
-    if (running && appearance.locale === 'en' && minutes >= 0 && minutes < 60) return minutes + ' min';
-    if (!Number.isFinite(minutes) || minutes < 0) return '';
-    const span = teDuration(appearance.locale, minutes);
-    return running ? span : words.elapsed(minutes, span);
-  };
-  const modelNames = sessionList.map(session => session.model ? labels.get(session.model)?.name ?? '' : '');
+  const locale = appearance.locale;
+  const language = locale === 'en' ? 'en' : 'zh';
+  const lastModel = (session: WireCockpitUsageSession) => session.lastModel ?? session;
+  const modelNames = sessionList.map(session => labels.get(lastModel(session).model ?? '')?.name ?? '');
   const projectSession = (session: WireCockpitUsageSession) => {
     const row = members.get(session.subscriptionRef ?? '');
     const running = isRunning(session);
-    if (running && (!selected || row)) active++;
     if (row && !selected && !visibleRefs.has(row.id)) return undefined;
     if (row) listedBySubscription.set(row.id, (listedBySubscription.get(row.id) ?? 0) + 1);
     const toolRow = row ?? selected;
     const name = toolRow?.row.name ?? providerCatalogue.providers.find(provider => provider.id === sessionTool(session.source));
-    const tool = toolRow || rows.length ? (appearance.locale === 'en' ? name?.en : name?.zh) ?? session.source :
-      usageSourceName(data, sessionTool(session.source) ?? session.source, appearance.locale);
-    const title = appearance.showProjectNames && session.title ? session.title :
-      projectName(session.projectKind, session.projectLabel, session.projectState === 'hidden');
-    const elapsed = duration(running ? session.firstObservedAt : session.lastObservedAt, running);
-    const published = session.model && labels.get(session.model);
-    const observed = observedModelName(published ? published.name : null, session.modelDisplay);
+    const toolName = toolRow || rows.length ? name?.[language] ?? session.source :
+      usageSourceName(data, sessionTool(session.source) ?? session.source, locale);
+    const unknownAccount = !row;
+    const planName = row?.account?.plan?.name?.[language];
+    const sameTool = row ? rows.filter(other => other.row.id === row.row.id && other.account) : [];
+    const key = row && sameTool.length > 1 ? sharedKeySuffix(rows, row, name => name[language], locale) : '';
+    const tag = (planName ?? '') + key;
+    const plan = tag ? ' · ' + tag : '';
+    const tool = sameTool.length > 1 ? toolName + plan : toolName;
+    const project = projectName(session.projectKind, session.projectLabel, session.projectState === 'hidden');
+    const privateProject = session.projectKind === 'none' ||
+      (session.projectKind !== 'independent' && session.projectKind !== 'home' &&
+        (!appearance.showProjectNames || session.projectState === 'hidden'));
+    const title = sessionTitle(session, privateProject ? undefined : project, appearance, now);
+    const first = recordAge(session.firstObservedAt, locale, now);
+    const last = recordAge(session.lastObservedAt, locale, now);
+    const live = recent.get(session.sessionRef);
+    const speed = running && live?.subscriptionRef === session.subscriptionRef ? sessionSpeed(live.liveSpeed, locale) : undefined;
+    const share = sessionShare(session, locale, range, toolName, !!selected);
+    const { tokensLabel, usage, costHint } = sessionUsage(session, locale, share);
+    const used = lastModel(session);
+    const published = used.model && labels.get(used.model);
+    const observed = observedModelName(published ? published.name : null, used.modelDisplay);
+    const effort = published ? used.effort ?? null : null;
+    const modelName = observed.kind === 'unknown' ? words.unknownModel : observed.name;
+    const approximate = session.lastModel ? session.lastModel.approx : session.modelApprox;
+    const model = (approximate ? '≈' : '') + modelName +
+      (observed.kind === 'unlisted' ? words.unlistedModel : '');
+    const mark = effort ? effortMark(effort) : '';
+    const details = {
+      project, tool: unknownAccount ? catalogue.whereUnknownTool(locale, { tool: toolName }) : toolName,
+      toolSpoken: unknownAccount ? catalogue.whereUnknownSpoken(locale, { tool: toolName }) : toolName + plan,
+      plan, model, effort: session.lastModel?.fast ? catalogue.whereFastEffort(locale, { effort: mark ? mark + ' · ' : '' }) : mark,
+      status: running ? words.running : catalogue.whereIdle(locale), usage, costHint,
+      records: first && last ? catalogue.whereRecordTimes(locale, { first, last }) : '',
+    };
     return {
-      row, running, tool, title, elapsed, observed,
+      row, running, tool, source: session.source, ...title, observed, model: published ? used.model : undefined, effort,
       shortName: observed.kind === 'published' ? shortModelName(observed.name, modelNames) : '',
-      last: !running && elapsed ? words.last.replace('{at}', elapsed) : '',
-      model: published ? session.model : undefined, effort: published ? session.effort : null,
-      recommended: !!published && !!session.effort && session.effort === published.recommended,
-      sessionRef: session.sessionRef, tokens: session.tokens.total,
+      last: !running && last ? words.last.replace('{at}', last) : '',
+      recommended: !!published && !!effort && effort === published.recommended,
+      sessionRef: session.sessionRef, tokens: session.tokens.total, tokensLabel, share, speed, details, unknownAccount,
+      openSession: catalogue.whereOpenSession(locale, { title: title.spokenTitle }),
+      openTool: catalogue.whereOpenTool(locale, { tool: details.toolSpoken }),
+      openModel: effort ? catalogue.whereOpenEffort(locale, { model: modelName, effort }) : catalogue.whereOpenModel(locale, { model: modelName }),
       current: currentReading(row, retained),
-      member: !selected && row && !row.consent ? row.id : undefined,
-      modelID: selected && row && session.model && modelIDs.has(session.model) ? session.model : undefined,
+      member: !selected && row ? row.id : undefined,
+      modelID: published && used.model && modelIDs.has(used.model) ? used.model : undefined,
     };
   };
   const listedRows = sessionList.map(projectSession).filter(row => row !== undefined);
   const sessions = listedRows.length > 0;
+  const filled = listedRows.length >= 4;
   const projectReadings = partial ? [...scoped.values()].sort((a, b) => largest(a, b) || b.lastObservedAt - a.lastObservedAt) :
     (scopedRanking ? (selection?.projects ?? []).map(project => ({
       kind: project.kind, name: projectName(project.kind, project.label, false), tokens: project.tokens, sessions: project.sessions, span: '',
     })) : [...projectRows.values()]).sort(largest);
-  const sessionCount = scopedRanking ? selection?.sessionCount ?? 0 : sessionList.length;
+  const sessionCount = scopedRanking ? selection?.sessionCount ?? 0 : confirmed.length;
   const otherSessions = scopedRanking ? sessionCount > sessionList.length : !!usage?.otherSessions.count;
   let sessionNotice: string = otherSessions ? words.moreSessions : '';
   if (pagedAll && otherSessions) {
@@ -167,20 +202,24 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
   const listClause = sessionNotice;
   let accountNotice: { line: string; full: string } | undefined;
   // #2610: with an account selected, only history from its tool's sources concerns it.
-  const unconfirmedCount = unbound.reduce((sum, binding) => sum + binding.sessions, 0);
   // Imports and background reviews have no listed session: without a session count the label names records.
   const unboundLabel = (n: number, atLeast = false) => {
-    if (!n) return words.unboundHistory;
+    if (!n) return catalogue.whereUnknownRecords(locale);
     if (atLeast) return words.unboundAtLeast(n);
-    const label = n === 1 ? words.unboundOne : words.unboundCount;
-    return label.replace('{n}', String(n));
+    return n === 1 ? words.unboundOne : words.unboundCount(n);
   };
   const group = selected && unbound.length ? {
-    label: unboundLabel(unconfirmedCount), reason: unconfirmedReason(appearance.locale, unbound),
+    label: unconfirmedCount || filled ? words.unknownAccount : unboundLabel(0),
+    reason: unconfirmedReason(appearance.locale, unbound),
     sessions: unconfirmed.map(projectSession).filter(row => row !== undefined),
   } : undefined;
   if (group && unconfirmedCount > unconfirmed.length) sessionNotice = words.moreSessions;
-  if (unbound.length) {
+  const accountHeading = unconfirmedCount ? {
+    line: catalogue.whereUnknownNote(locale, { count: String(unconfirmedCount) }),
+    full: unconfirmedCount === 1 ? catalogue.whereUnknownHint(locale) : catalogue.whereUnknownHintMany(locale),
+  } : undefined;
+  if (accountHeading) accountNotice = accountHeading;
+  else if (unbound.length) {
     const line = unboundLabel(unconfirmedCount);
     const notice = [line, unconfirmedReason(appearance.locale, unbound)].join(' · ');
     accountNotice = { line, full: notice };
@@ -221,27 +260,28 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
   // #2501: with sessions missing from the list, a count of the rows says "listed"; only a selected subscription's own tally
   // is the total. A dated line says it too, so that it stays on one line without the longer words at the right edge.
   const showsDate = retained && !!usage;
-  const summaryCount = group && !sessionCount ? words.zeroConfirmed : otherSessions && !scopedRanking || showsDate && listedSubtotal ?
+  // The count is not "listed" beside unknown-account rows: the list then holds more rows than it counts.
+  const everyRowCounted = confirmed.length === sessionList.length && !group?.sessions.length;
+  const listedCount = everyRowCounted && (otherSessions && !scopedRanking || showsDate && listedSubtotal);
+  const summaryCount = group && !sessionCount ? words.zeroConfirmed : listedCount ?
     words.listedSessionCount.replace('{count}', count(sessionCount)) : count(sessionCount);
   // Without a subscription or a session there is only a notice: no columns to name and no count to state.
   const noticeOnly = !rows.length && !listedRows.length;
   // A zero is a record too: none is claimed beside a history notice or a waiting tool, or when the day of the records is unknown.
   const uncounted = noticeOnly || !!historyNotice && !listedRows.length && !projectReadings.length || !usage && range !== 'today' && !counted ||
     !!waiting && !sessionCount;
-  // The first line of the lower area states the page's answer; activity and provenance stand grey at the right edge.
-  const conclusion = teRangeNames[appearance.locale][range] + (uncounted ? '' : words.countSeparator + summaryCount +
+  // The headline counts confirmed sessions. The note at its right accounts for the unconfirmed ones.
+  const heading = locale === 'en' && range !== 'today' ? range : teRangeNames[locale][range];
+  const conclusion = heading + (uncounted ? '' : words.countSeparator + summaryCount +
     (projectTotal ? ' · ' + (projectTotal === 1 ? words.oneProject : words.projectCount).replace('{n}', String(projectTotal)) : ''));
-  // A running unconfirmed row is not counted, and no "all idle" is written over it.
-  const activity = active ? (selected ? words.activeCount : words.activeFirstCount).replace('{n}', String(active)) :
-    sessionList.length && !unconfirmed.some(isRunning) ? words.idle : '';
+  const columnLabel = listedRows.some(session => session.share) ? catalogue.whereShareHeader(locale) : words.tokens;
   const scrollScope = JSON.stringify([range, selected?.id ?? visible.map(row => row.id)]);
   const offerHistory = historyConsentPending(detected, selected?.row.id);
   // Four session rows and five project lines fit on the Deck. Reserve space for the notices first.
-  const filled = listedRows.length >= 4;
   // The no-project bucket occupies a row even when the heading counts zero projects.
   const hasProjectRows = projectReadings.length > 0 || otherProjects;
   const waitingLine = !!waiting && filled && (hasProjectRows || legacyCapped || !!historyNotice);
-  const accountLine = filled ? accountNotice : undefined;
+  const accountLine = filled && !accountHeading ? accountNotice : undefined;
   const localLine = localCounts && filled;
   const moreProjects = otherProjects && partial;
   const lines = 5 - [moreProjects, accountLine, waitingLine, localLine].filter(Boolean).length;
@@ -271,14 +311,16 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
     legacyCapped ? words.projectTotalsUnavailable : historyNotice ??
     (waiting ? permission : group ? words.noConfirmedProjects : currentDay ? words.noProjects : words.noToday);
   return {
+    words, columnLabel, counterSeparator: catalogue.whereCounterSeparator(locale), accountHeading,
     offerHistory, shownProjects: shownProjects.map(project => ({ ...project, sessionLabel: count(project.sessions) })),
     remainder: remainder && { ...remainder, sessionLabel: remainder.totals ? count(remainder.totals.sessions) : '' },
-    plan: overflow ? undefined : planLabel(appearance.locale, selected),
-    date: showsDate ? retainedDate(appearance.locale, new Date(deliveredAt)) : undefined, moreProjects, accountLine, localLine, waitingLine,
+    plan: overflow || fixedNotice ? undefined : planLabel(locale, selected),
+    date: showsDate ? retainedDate(locale, new Date(deliveredAt)) : undefined,
+    moreProjects, accountLine, localLine, waitingLine,
     overflow, fixedNotice, listText, emptyProjects,
     range, locale: appearance.locale, deliveredAt, selected, noticeOnly, modelNames, listedRows, group, sessionNotice, listClause,
     permission, projectReadings, otherProjects, partial, unlistedProjects, projectTotal, accountNotice, legacyCapped,
-    localCounts, noRecords, historyNotice, activity, showsDate, conclusion, listedSubtotal, currentDay, scrollScope,
+    localCounts, noRecords, historyNotice, showsDate, conclusion, listedSubtotal, currentDay, scrollScope,
     sessionCount, unconfirmedCount, bindingBasis: usage?.bindings ? 'session' : 'current-source',
     omittedSessions: scopedRanking ? Math.max(0, sessionCount - sessionList.length) :
       selected && otherSessions ? null : usage?.otherSessions.count ?? 0,

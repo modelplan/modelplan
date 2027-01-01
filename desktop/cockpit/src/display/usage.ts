@@ -78,7 +78,7 @@ export function countedDay(calculatedOn: string | null | undefined) {
   return day ? new Date(Number(year), Number(month) - 1, Number(day)).getTime() : NaN;
 }
 
-function dayKey(day: Date) {
+export function dayKey(day: Date) {
   return [day.getFullYear(), String(day.getMonth() + 1).padStart(2, '0'), String(day.getDate()).padStart(2, '0')].join('-');
 }
 
