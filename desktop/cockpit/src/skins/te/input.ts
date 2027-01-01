@@ -8,7 +8,7 @@ import { teHardwareWords } from '../../strings/te/hardware.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { consentSources, consentTool, pendingTools } from './overlays/consent.js';
 import { PAGE_SIZE, type ModelKey } from './quota.js';
-import { gapStart } from './pages/quota.js';
+import { gapStart } from '../../display/quota-preview.js';
 import { snapshotGlass, wipePage } from './page-wipe.js';
 import { keepsCurrentPreview, moveForm } from './screen.js';
 import { after, focusElement } from './state.js';

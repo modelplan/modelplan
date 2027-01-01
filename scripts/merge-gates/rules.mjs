@@ -11,7 +11,7 @@
 // the group commit (QUEUE_WORKFLOWS) tests "PR + latest main".
 
 import { createHash } from "node:crypto";
-import { isTarget, visible } from "../approved-target.mjs";
+import { designVerdict, isTrusted, isTarget, visible } from "../approved-target.mjs";
 import { declares } from "../design-captures-plan.mjs";
 import { distributionTest } from "../ci-ok/mac-inputs.mjs";
 import { bindGroup, bindPr, VISUAL_WORKFLOW, parseVisualChange, pictureChanged, reportOnlyVisual, skinSplit, visualAccepted, visualState } from "./visual.mjs";
@@ -24,13 +24,11 @@ import { bareNames, mappedClasses, parseAbsent, parseRecord, setHash } from "./g
 import { decisionTestProblem } from "./decision-tests.mjs";
 import { CODEX_LANE, fallbackMarked } from "./codex.mjs";
 import { stackOrder } from "./native-stacks.mjs";
+export { designReviews, designVerdict, isTrusted, TRUSTED } from "../approved-target.mjs";
 export { DECISION_TESTS_RULE } from "./decision-tests.mjs";
 export const CONTEXT = "modelplan-gates";
 // The repository whose runs count; evaluate.mjs passes GITHUB_REPOSITORY, this is the default.
 export const REPO = "modelplan/modelplan";
-// Every lane posts through this account; anybody can comment on a public repo, so nothing else counts.
-// The numeric id is checked too, so a renamed or recycled login never inherits the trust.
-export const TRUSTED = Object.freeze({ login: "guanbear", id: 11829005 });
 // Workflows that belong to the gate itself never count as CI for the head they judge.
 export const SELF_WORKFLOWS = Object.freeze([".github/workflows/merge-gates.yml", ".github/workflows/merge-gates-probe.yml"]);
 export const REPORT_ONLY_WORKFLOWS = Object.freeze([
@@ -73,10 +71,6 @@ const SHA = /^[0-9a-f]{40}$/;
 export const PENDING = "pending";
 export const SUCCESS = "success";
 export const FAILURE = "failure";
-
-export function isTrusted(user) {
-  return !!user && user.login === TRUSTED.login && user.id === TRUSTED.id;
-}
 
 // WP4 (D552, owner 2026-12-03): the separate reviewer identity. The modelplan-reviewer GitHub App (App ID 6050054, installed
 // only on this repository) submits the workflow reviewer's result as a native PR review. Its key lives only in the
@@ -270,6 +264,7 @@ export function appApprovedImportant(reviews, head) {
 
 // ---- The pull request Mac job's build-and-test job (#3032 review point 7) ----
 export const MAC_BUILD_JOB = /(^|\/ )build$/;
+export const MAC_PICTURES_JOB = /(^|\/ )pictures$/;
 export const MAC_HEAD_CHECK_STEP = "Check that this is still the pull request's head";
 // The job of the latest attempt that did something. One that was skipped, refused by the head check, or cancelled before
 // any step ran says nothing about the head.
@@ -278,6 +273,21 @@ export function macBuildJob(jobs) {
     && !(j.steps ?? []).some((s) => s.name === MAC_HEAD_CHECK_STEP && s.conclusion === "failure")
     && !(j.conclusion === "cancelled" && !(j.steps ?? []).some((s) => s.conclusion && s.conclusion !== "skipped"));
   return (jobs ?? []).filter((j) => MAC_BUILD_JOB.test(j.name) && did(j)).sort((a, b) => (b.run_attempt ?? 1) - (a.run_attempt ?? 1))[0] ?? null;
+}
+// Before #4098 the build carried the capture steps. Even a cancelled or
+// skipped pictures job rules out that fallback for its own attempt.
+export function macPicturesJob(jobs, run, attempt = run.run_attempt) {
+  if (!Number.isSafeInteger(attempt) || attempt < 1) return null;
+  const current = jobs.filter(job => job.run_attempt === attempt);
+  const pictures = current.filter(job => MAC_PICTURES_JOB.test(job.name));
+  const matches = pictures.length ? pictures : current.filter(job => MAC_BUILD_JOB.test(job.name));
+  if (matches.length !== 1) return null;
+  const [job] = matches;
+  if (job.run_id !== run.id || job.head_sha !== run.head_sha || job.status !== "completed" ||
+      job.conclusion !== "success" || job.steps?.some(s => s.name === MAC_HEAD_CHECK_STEP && s.conclusion === "failure")) return null;
+  if (!pictures.length && !job.steps?.some(s => s.name === "The captures are made and kept" ||
+      s.name === "Say what the captures gave")) return null;
+  return job;
 }
 // A parent can land on main at the same SHA. The two comparisons can then use
 // different exclusions, so the proof also identifies which base the PR targets.
@@ -488,7 +498,7 @@ const REQUIRED_CHECK_PATHS = new Set([
   ".github/workflows/review-label.yml",
   ".github/workflows/mac-compile-pr.yml",
   ".github/workflows/mac-compile-pr-job.yml",
-  "scripts/design-captures-plan.mjs", // decides which captures the required Mac job makes.
+  "scripts/design-captures-plan.mjs", // decides which captures the pictures job makes.
   "desktop/native/tools/check-fixture-manifests.py", // a step of the required Mac job.
   "scripts/changelog.mjs", // repo-checks runs its validation mode.
   "scripts/desktop-surface-copy.mjs", // selects the copy test in repo-checks.
@@ -861,31 +871,6 @@ const fallbackCounts = (fb, x) => !!fb && fb.until != null && fb.now < fb.until 
 // inside the window, and never over a fail/ISSUES from either reviewer seen earlier at that head. A (sonnet)
 // fail/ISSUES always counts and stays blocking against a later GLM pass/OK; only GLMREV-ACCEPTED (the coordinator's
 // explicit lift) clears an ISSUES. GLM-only sequences keep "latest wins".
-
-// Only the configured trusted account's issue comments can supply design evidence.
-export function* designReviews(items) {
-  for (const x of items) {
-    if (x.kind !== "comment" || !isTrusted(x.user)) continue;
-    const body = lines(x.body);
-    // The designer writes the heading as Markdown; the bare line counts too.
-    if (body[0].replace(/^## /, "") !== "Design-conformance review") continue;
-    const markers = body.filter((line) => line.trimStart().startsWith("DESIGN:"));
-    const evidence = body.filter((line) => line.trimStart().startsWith("EVIDENCE:"));
-    const verdict = markers.length === 1 && /^DESIGN: (pass|fail) @ ([0-9a-f]{40})$/.exec(markers[0]);
-    const valid = verdict && evidence.length === 1 && /^EVIDENCE: \S.*$/.test(evidence[0]);
-    yield { head: verdict?.[2], decision: valid ? verdict[1] : "ambiguous", body, at: x.at };
-  }
-}
-
-export function designVerdict(items, head) {
-  let pass = false;
-  for (const review of designReviews(items)) {
-    if (review.head && review.head !== head) continue;
-    if (review.decision !== "pass") return review.decision;
-    pass = true;
-  }
-  return pass ? "pass" : "missing";
-}
 
 // GLM cross-review (merge-when.sh): a trusted comment that starts with "GLMREV: OK|ISSUES @ <head>" or
 // "GLMREV-ACCEPTED @ <head>" for the exact head (never carried); the latest one decides.
@@ -1618,7 +1603,7 @@ export function prPolicyRuns(runs, paths, { dataSync = false, base = "main", str
     || (strictVisual && run.path === VISUAL_WORKFLOW) || !Object.hasOwn(resultNames, run.path));
 }
 
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null, designMode = "shadow", filesComplete = true, claudeWait = null, reviews = [], macBuild = null, macBase, notesMode, generated = false }) {
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null, designMode = "shadow", designSource, filesComplete = true, claudeWait = null, reviews = [], macBuild = null, macBase, notesMode, generated = false }) {
   const head = pr.head.sha;
   const labelled = codexAutoReview && highRiskLabel(pr.labels);
   // A labelled mirror needs both reviews even where the connector would decide alone.
@@ -1652,7 +1637,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   const reviewed = independentVerdict(items, head, "fenced");
   const independent = reviewed === "block" ? reviewed : needsIndependentReview(pr, files, filesComplete) ? reviewed ?? "missing" : null;
   const design = designTouch(files, conf, filesComplete);
-  const designDecision = design.touching ? designVerdict(items, head) : "not-required";
+  const designDecision = design.touching || designSource ? designVerdict(items, head, designSource) : "not-required";
   const paths = prPaths(files);
   const override = tierOverride(items);
   // D482: the tier is the trusted override or the path tier; a ledger PR (R13) at least ledgerMinTier (1) and IMPORTANT; an
@@ -1731,6 +1716,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (blocked.length) return res(FAILURE, say(`VERDICT block ${blocked.join(" ")}`), extra);
   if (independent === "block") return res(FAILURE, say("independent review says block at this head"), extra);
   if (body.pending) return res(PENDING, say(body.pending), extra);
+  if (designDecision === "stale") return res(FAILURE, `DESIGN: renew the pass at this head with ${designSource}`, extra);
   if (designMode === "enforce" && design.touching && designDecision !== "pass") return res(FAILURE, `DESIGN ${designDecision}: exact-head designer pass required`, extra);
 
   // #2695: the flag is held by a finding whose clearance does not count here. Name it and the next step: codex-request.mjs never asks the

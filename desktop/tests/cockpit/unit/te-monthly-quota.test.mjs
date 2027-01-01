@@ -6,7 +6,7 @@ import { quotaTimeline } from '../quota-display-fixture.mjs';
 
 linkCompiledStudy();
 const { displayedWindow, longColumn, monthlyOnly, monthlyQuota, quotaCells, quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
-const { quotaRowsHTML, value, windowRow } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
+const { quotaRowsHTML, value, windowRow } = await import('../quota-page-fixture.mjs');
 const { quotaEvents } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-events.js');
 const { tapeConclusion } = await import('../../../cockpit/.tmp/compiled/src/display/events.js');
 const { teLongColumn } = await import('../../../cockpit/.tmp/compiled/src/strings/te/quota.js');

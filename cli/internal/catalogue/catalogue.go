@@ -20,10 +20,12 @@ var patterns = []struct {
 }{
 	{"en", map[string][]string{
 		"alerts.updateAvailable": {"A ModelPlan update is available"},
+		"rows.accountQuotaConclusionPreview": {"account quota conclusion preview"},
 		"summary.readersOff": {"Reading is off"},
 	}},
 	{"zh-CN", map[string][]string{
 		"alerts.updateAvailable": {"ModelPlan 有新版本"},
+		"rows.accountQuotaConclusionPreview": {"账户额度结论预览"},
 		"summary.readersOff": {"读取已关闭"},
 	}},
 }
@@ -57,6 +59,11 @@ func (m Message) Text(locale string) (string, bool) {
 // AlertsUpdateAvailable is the message "alerts.updateAvailable".
 func AlertsUpdateAvailable() Message {
 	return Message{Key: "alerts.updateAvailable", Params: map[string]any{}}
+}
+
+// RowsAccountQuotaConclusionPreview is the message "rows.accountQuotaConclusionPreview".
+func RowsAccountQuotaConclusionPreview() Message {
+	return Message{Key: "rows.accountQuotaConclusionPreview", Params: map[string]any{}}
 }
 
 // SummaryReadersOff is the message "summary.readersOff".

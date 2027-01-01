@@ -7,6 +7,9 @@ const patterns = {
     "alerts.updateAvailable": [
       "A ModelPlan update is available"
     ],
+    "rows.accountQuotaConclusionPreview": [
+      "account quota conclusion preview"
+    ],
     "summary.readersOff": [
       "Reading is off"
     ]
@@ -14,6 +17,9 @@ const patterns = {
   "zh-CN": {
     "alerts.updateAvailable": [
       "ModelPlan 有新版本"
+    ],
+    "rows.accountQuotaConclusionPreview": [
+      "账户额度结论预览"
     ],
     "summary.readersOff": [
       "读取已关闭"
@@ -29,6 +35,10 @@ export function sentence(locale: string, key: string, params: Record<string, str
 
 export function alertsUpdateAvailable(locale: string): string {
   return format(patterns, locale, "alerts.updateAvailable", {});
+}
+
+export function rowsAccountQuotaConclusionPreview(locale: string): string {
+  return format(patterns, locale, "rows.accountQuotaConclusionPreview", {});
 }
 
 export function summaryReadersOff(locale: string): string {

@@ -341,7 +341,22 @@
           "model": "synthetic",
           "modelDisplay": "synthetic",
           "modelApprox": false,
-          "effort": "synthetic"
+          "effort": "synthetic",
+          "titleOrigin": "named",
+          "tokenShares": [
+            {
+              "base": "all",
+              "state": "known",
+              "percent": 1
+            }
+          ],
+          "lastModel": {
+            "model": "synthetic",
+            "modelDisplay": "synthetic",
+            "effort": "synthetic",
+            "fast": false
+          },
+          "sameMinuteNumber": 1
         }
       ],
       "otherProjects": {
@@ -516,7 +531,22 @@
           "model": "synthetic",
           "modelDisplay": "synthetic",
           "modelApprox": false,
-          "effort": "synthetic"
+          "effort": "synthetic",
+          "titleOrigin": "named",
+          "tokenShares": [
+            {
+              "base": "all",
+              "state": "known",
+              "percent": 1
+            }
+          ],
+          "lastModel": {
+            "model": "synthetic",
+            "modelDisplay": "synthetic",
+            "effort": "synthetic",
+            "fast": false
+          },
+          "sameMinuteNumber": 1
         }
       ],
       "otherProjects": {
@@ -691,7 +721,22 @@
           "model": "synthetic",
           "modelDisplay": "synthetic",
           "modelApprox": false,
-          "effort": "synthetic"
+          "effort": "synthetic",
+          "titleOrigin": "named",
+          "tokenShares": [
+            {
+              "base": "all",
+              "state": "known",
+              "percent": 1
+            }
+          ],
+          "lastModel": {
+            "model": "synthetic",
+            "modelDisplay": "synthetic",
+            "effort": "synthetic",
+            "fast": false
+          },
+          "sameMinuteNumber": 1
         }
       ],
       "otherProjects": {
@@ -818,6 +863,22 @@
           }
         ]
       }
+    }
+  ],
+  "quotaDays": [
+    {
+      "subscriptionRef": "0123456789abcdef",
+      "kind": "weekly",
+      "windowId": "synthetic",
+      "usedPercent": 42.5,
+      "days": [
+        {
+          "day": "synthetic",
+          "state": "complete",
+          "usedPercent": 42.5,
+          "since": "2026-10-29T12:00:00.123456789Z"
+        }
+      ]
     }
   ]
 }
