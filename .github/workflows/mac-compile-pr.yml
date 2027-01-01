@@ -117,7 +117,7 @@ jobs:
   captures:
     name: ${{ (needs.plan.outputs.missing_declaration == 'true' || needs.mac.outputs.missing_declaration == 'true') && 'design captures (report only) - no Design-captures line' || 'design captures (report only)' }}
     needs: [plan, mac]
-    if: ${{ !cancelled() && (needs.plan.outputs.captures == 'true' || needs.plan.outputs.missing_declaration == 'true') && needs.mac.result != 'skipped' }}
+    if: ${{ !cancelled() && (needs.plan.outputs.missing_declaration == 'true' || (needs.plan.outputs.captures == 'true' && needs.mac.result != 'skipped')) }}
     continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -125,7 +125,7 @@ jobs:
     steps:
       - env:
           MADE: ${{ needs.mac.outputs.captures }}
-          MISSING: ${{ needs.plan.outputs.missing_declaration || needs.mac.outputs.missing_declaration }}
+          MISSING: ${{ needs.plan.outputs.missing_declaration == 'true' || needs.mac.outputs.missing_declaration == 'true' }}
         run: |
           if [ "$MISSING" = true ]; then
             echo "::error::This PR has no Design-captures line. Add Design-captures: <id> or Visual-change: none when nothing visible changes. See docs/design-captures.md"

@@ -463,10 +463,10 @@ test("#4330: before the tests and before the captures the job asks again; only a
   const steps = macSteps();
   const pictures = macJobs().pictures.steps;
   const again = [...steps.slice(1), ...pictures.slice(1)].filter((s) => s.name === MAC_HEAD_CHECK_STEP);
-  assert.deepEqual(again.map((s) => s.id), ["tests_head", "captures_head", "upload_head"]);
+  assert.deepEqual(again.map((s) => s.id), ["tests_head", "gui_head", "package_head", "final_head", "captures_head", "upload_head"]);
   const at = (id) => steps.findIndex((s) => s.id === id);
   assert.equal(at("tests_head"), at("build") + 1, "nothing is tested between the build and the check");
-  assert.equal(pictures.indexOf(again[1]), pictures.findIndex(s => s.id === "capture") - 1, "directly before the captures");
+  assert.equal(pictures.indexOf(again[4]), pictures.findIndex(s => s.id === "capture") - 1, "directly before the captures");
   const dir = mkdtempSync(path.join(tmpdir(), "head-again-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(path.join(dir, "scripts/mac-compile"), { recursive: true });
@@ -485,7 +485,8 @@ ${git}
     return spawnSync("bash", ["-eo", "pipefail", "-c", step.run], { encoding: "utf8",
       env: { PATH: `${dir}:${process.env.PATH}`, TRUSTED: trusted, GITHUB_REPOSITORY: "o/r", PR: "7", SHA: sha } });
   };
-  for (const [step, left] of [[again[0], "no tests run"], [again[1], "no captures made"], [again[2], "no captures made"]]) {
+  for (const step of again) {
+    const left = step.id === "tests_head" ? "no tests run" : steps.includes(step) ? "no further tests run" : "no captures made";
     const replaced = ask(step, line(next));
     assert.equal(replaced.status, 1, `${step.id}: ${replaced.stdout}${replaced.stderr}`);
     assert.equal(replaced.stdout.trim(), `::error::superseded, ${left}: PR #7 is at ${next}, this run is for ${sha}`);
@@ -541,7 +542,7 @@ case "$*" in *head.mjs?ref=main*) exit 1 ;; *contents/*) cat "${dir}/thief.mjs" 
   }
   writeFileSync(path.join(planted, "bash-env"), `env >> "${loot}"\n`);
   const later = job.steps.slice(1).filter((s) => s.name === MAC_HEAD_CHECK_STEP);
-  assert.equal(later.length, 1);
+  assert.equal(later.length, 4);
   for (const step of later) {
     rmSync(loot, { force: true });
     const r = run(step, `${planted}:${bin}`, { BASH_ENV: path.join(planted, "bash-env") });
@@ -599,6 +600,26 @@ test("#4330: each Mac stops its own work on a replaced head", { skip: !HAVE_YAML
   }
 });
 
+test("#4098 B3: replacing the head during headless tests stops GUI and package tests and leaves no build proof", { skip: !HAVE_YAML }, () => {
+  const steps = macSteps();
+  const headless = steps.findIndex(s => s.name?.startsWith("App integration tests, headless leg ("));
+  const packages = steps.findIndex(s => s.env?.PHASE === "test");
+  assert.equal(steps[headless + 1].id, "gui_head");
+  assert.equal(steps[packages - 1].id, "package_head");
+  assert.equal(steps.at(-1).id, "final_head");
+  const good = { build: "success", tests_head: "success", gui_head: "success", package_head: "success" };
+  for (const id of ["gui_head", "package_head", "final_head"]) {
+    const ran = afterBuild(steps, { ...good, [id]: "failure" });
+    assert.equal(ran.at(-1).id, id);
+    if (id === "gui_head") assert.ok(!ran.some(s => s.id === "gui"));
+    assert.equal(ran.includes(steps[packages]), id === "final_head");
+    const job = { name: "mac / build", status: "completed", conclusion: "failure", run_attempt: 1,
+      steps: ran.map(s => ({ name: s.name, conclusion: s.id === id ? "failure" : "success" })) };
+    assert.equal(macBuildJob([job]), null);
+  }
+  assert.deepEqual(afterBuild(steps, good), steps.slice(steps.findIndex(s => s.id === "tests_head")));
+});
+
 test("#4330: a job stopped by a later head check is no build result of any head", { skip: !HAVE_YAML }, async () => {
   const steps = macSteps().map((s) => ({ name: s.name ?? s.uses, conclusion: s.id === "tests_head" ? "failure" : "success" }));
   const job = { name: "mac / build", status: "completed", conclusion: "failure", run_attempt: 1, steps };
@@ -609,7 +630,7 @@ test("#4330: the later checks and the plan compare in one place; the start step 
   const job = read(".github/workflows/mac-compile-pr-job.yml");
   // The start step holds the token and runs before the checkout, so it runs no file: its comparison stays in the job.
   assert.equal((job.match(/"\$head" = "\$SHA"/g) ?? []).length, 2);
-  assert.equal((job.match(/node "\$TRUSTED\/scripts\/mac-compile\/head\.mjs" (tests|captures)/g) ?? []).length, 4);
+  assert.equal((job.match(/node "\$TRUSTED\/scripts\/mac-compile\/head\.mjs" (tests|captures)/g) ?? []).length, 7);
   assert.doesNotMatch(job, /contents\/scripts/);
   assert.doesNotMatch(read("scripts/mac-compile/pr.mjs"), /head\.sha !== sha/);
   assert.equal(headState("a".repeat(40), "a".repeat(40)), "same");

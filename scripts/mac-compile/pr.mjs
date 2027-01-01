@@ -365,7 +365,9 @@ async function main() {
   const list = (...args) => git(...args).split("\0").filter(Boolean);
   const paths = list("diff", "--no-renames", "--name-only", "-z", base, SHA);
   const registry = readCaptures();
-  let { mac, captures, missing = false, why } = decide({ pr, paths, registry, event: EVENT });
+  const decision = decide({ pr, paths, registry, event: EVENT });
+  const { missing = false } = decision;
+  let { mac, captures, why } = decision;
   if (mac) {
     let request = captures;
     if (captures) {
@@ -379,7 +381,7 @@ async function main() {
       }
     }
     const done = await reused(gh, repo, Number(PR), SHA, RUN_ID, request, EVENT, RUN_ATTEMPT, comparison, paths);
-    if (done) { mac = false; captures = false; missing = false; why = `run ${done} already did this job for this head and base`; }
+    if (done) { mac = false; captures = false; why = `run ${done} already did this job for this head and base`; }
   }
   let tsv = "";
   let diagnostic;

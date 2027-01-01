@@ -41,7 +41,8 @@ function main(point) {
   const head = liveHead(GITHUB_REPOSITORY, PR);
   const state = headState(head, SHA);
   if (state === "replaced") {
-    console.log(`::error::${superseded(PR, head, SHA, LEFT[point])}`);
+    const left = point === "tests" && process.argv[3] === "later" ? "no further tests run" : LEFT[point];
+    console.log(`::error::${superseded(PR, head, SHA, left)}`);
     process.exitCode = 1;
   } else if (state === "unreadable") console.log(`::warning::cannot read the head of PR #${PR}; the run goes on`);
 }

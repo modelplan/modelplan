@@ -3218,9 +3218,21 @@ sys.stdout.buffer.write(buf.getvalue())
   macBuild.run.status = "in_progress";
   assert.equal((await report()).wouldSave, true, "the upload is readable while tests run");
   macBuild.run.status = "completed";
-  macBuild.job.name = "mac / build";
-  assert.equal((await report()).wouldSave, false, "the build cannot stand in for pictures");
-  macBuild.job.name = "mac / pictures";
+  const legacy = { ...macBuild.job, name: "mac / build" };
+  const jobs = gh.runJobs;
+  gh.runJobs = async run => run.id === 43 ? [legacy] : jobs(run);
+  assert.equal((await report()).wouldSave, true, "B2: a completed legacy upload is readable");
+  const pagesForLegacy = gh.pages;
+  let requests = 0;
+  gh.pages = async path => { requests++; return pagesForLegacy(path); };
+  gh.runJobs = async () => [{ ...legacy, steps: [legacy.steps[1], { name: "Say what the captures gave", conclusion: "success" },
+    { name: "Capture the declared scenarios", conclusion: "failure" }] }];
+  assert.equal((await report()).wouldSave, false, "a failed capture is no archive");
+  gh.runJobs = async () => [legacy, { ...macBuild.job, conclusion: "cancelled" }];
+  assert.equal((await report()).wouldSave, false, "a cancelled pictures job bars fallback");
+  assert.equal(requests, 0);
+  gh.pages = pagesForLegacy;
+  gh.runJobs = jobs;
   const fail = await report(comment(`Design-conformance review\nDESIGN: fail @ ${head}\nEVIDENCE: fault wrong state`));
   assert.equal(fail.fault, true);
   assert.equal(fail.wouldSave, false);

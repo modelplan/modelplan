@@ -966,8 +966,8 @@ runs the pull request's own definition, with no secret and no self-hosted runner
    and posts the commit status `mac-compile` as soon as it ends.
 5. **`design captures (report only)`** shows whether the captures were made or a declaration is missing. Red there fails nothing else.
 
-Both Macs check the head at startup and again before their own tests or captures (#4330). Pictures also checks before
-each scene and before uploading. Only a different full SHA
+Both Macs check the head at startup and again before their own tests or captures (#4330). Build checks again before
+GUI tests, before package tests and at completion. Pictures checks before each scene and before uploading. Only a different full SHA
 stops the later check as superseded. Without an answer it goes on. The later checks use `scripts/mac-compile/head.mjs`
 and public Git without a token. A superseded build counts as no result. A superseded pictures job supplies no capture evidence.
 
@@ -1086,7 +1086,8 @@ summary says which lane it took and why. A run that waits in a lane does not mov
 runs planned at the same moment can pick the same lane; then one waits.
 
 For a declared capture, `plan` also chooses the least occupied remaining lane as `picture_lane`. On a failed
-read it takes the next digit lane, wrapping around. An absent or unknown pictures lane uses `mac-pr-lane-extra-1`.
+read it takes the next digit lane, wrapping around. An absent or unknown pictures lane uses `mac-pr-lane-extra-1`,
+or `mac-pr-lane-extra-2` when the build has the first.
 Both Macs count separately against the twenty places.
 
 A hand-started `native-headless` and the updater compile keep the lane of the last digit, and so does `plan` when it

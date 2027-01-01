@@ -228,6 +228,23 @@ test("point 7: doneBy reuses a run only for the same pull request and head, and 
   assert.equal(await done([[macRun(4), [build("failure")]], green], true), null, "an older failure under a green build is not reused");
 });
 
+test("#4098 B2: reuse legacy captures only when the same attempt has no pictures job", async () => {
+  const run = macRun(10);
+  const reuse = (...jobs) => doneBy({ get: async () => ({ workflow_runs: [run] }), all: async () => jobs },
+    REPO, 7, H, "99", ["settings-general"], mainBase);
+  const requested = { name: "Requested scenes: settings-general", conclusion: "success" };
+  const legacy = (...steps) => build("success", { run_id: run.id, head_sha: H, steps: [requested, ...steps] });
+  const made = legacy({ name: CAPTURES_DONE_STEP, conclusion: "success" });
+  assert.equal(await reuse(made), run.id);
+  const failed = legacy({ name: "Capture the declared scenarios", conclusion: "failure" },
+    { name: CAPTURES_TRIED_STEP, conclusion: "success" });
+  assert.equal(await reuse(failed), run.id, "a failed scene was still tried");
+  assert.equal(await reuse(legacy()), null);
+  const cancelled = { ...pictures(run.id, []), conclusion: "cancelled" };
+  assert.equal(await reuse(made, cancelled), null);
+  assert.equal(await reuse(made, { ...cancelled, run_attempt: 2 }), run.id);
+});
+
 // A draft created with the label "pictures" gives "opened" and "labeled": two runs of one head, in either order. The one
 // that plans second (99) sees the other, whose id is higher or lower than its own.
 test("point 7: one build per head, whichever of its two events came first", async () => {

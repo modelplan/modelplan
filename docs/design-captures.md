@@ -8,7 +8,8 @@ the artifact while `mac / build` runs its tests.
 
 A failed declaration, capture or upload turns `design captures (report only)` red. The compile verdict and required
 tests come from `mac / build`. The Linux plan reports a [missing declaration](#missing-declaration) without starting
-a second Mac. The hold label does not stop a capture.
+a second Mac, including when it reuses a build after a body edit. The hold label does not stop a capture.
+For earlier runs, the readers use the successful build's capture steps only when that attempt has no pictures job.
 
 ## Pictures of a draft
 

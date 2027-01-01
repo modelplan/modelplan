@@ -279,9 +279,13 @@ jobs:
           python3 "$partition" verify ${rule[@]+"${rule[@]}"} --static --package app-integration --leg headless --list "$RUNNER_TEMP/app-integration-list.txt" --log "$RUNNER_TEMP/app-integration-headless.log"
       # #3053: directly after the headless leg, on the same products. A failed one is red like every step above. The script
       # ends by itself within 5 minutes and names what did not fit; the limit here is only for a script that does not.
+      - name: Check that this is still the pull request's head
+        id: gui_head
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
+        run: node "$TRUSTED/scripts/mac-compile/head.mjs" tests later
       - name: App integration tests, GUI classes that name a changed type
         id: gui
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' && steps.gui_head.outcome != 'failure' }}
         timeout-minutes: 7
         env:
           BASE: ${{ steps.base.outputs.base }}
@@ -295,25 +299,29 @@ jobs:
           unset GH_TOKEN
           bash desktop/native/tools/ci/pr-gui-classes.sh
       - name: Field bridge protocol checks (synthetic page adapter)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' && steps.gui_head.outcome != 'failure' }}
         run: node --test desktop/native/ModelPlanField/WebTests/field-bridge.test.mjs
       - name: Dock logic unit checks
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' && steps.gui_head.outcome != 'failure' }}
         run: swift run --package-path desktop/native --scratch-path "$HEADLESS_SCRATCH" --skip-build ModelPlanDockLogicChecks
       - name: Native contract suite
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' && steps.gui_head.outcome != 'failure' }}
         run: swift run --package-path desktop/native --scratch-path "$HEADLESS_SCRATCH" --skip-build ModelPlanContractChecks
       - name: Frozen CLI desktop contract v1 goldens
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' && steps.gui_head.outcome != 'failure' }}
         run: swift run --package-path desktop/native --scratch-path "$HEADLESS_SCRATCH" --skip-build ModelPlanContractV1Checks "$GITHUB_WORKSPACE/testdata/contract-v1"
       - name: Common-run-loop deadline check
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' && steps.gui_head.outcome != 'failure' }}
         run: swift run --package-path desktop/native --scratch-path "$HEADLESS_SCRATCH" --skip-build ModelPlanRunLoopChecks
       - name: Synthetic fixture integrity
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' && steps.gui_head.outcome != 'failure' }}
         run: python3 desktop/native/tools/check-fixture-manifests.py
+      - name: Check that this is still the pull request's head
+        id: package_head
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' && steps.gui_head.outcome != 'failure' }}
+        run: node "$TRUSTED/scripts/mac-compile/head.mjs" tests later
       - name: Tests of the touched packages (Deck light v1)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' && steps.gui_head.outcome != 'failure' && steps.package_head.outcome != 'failure' }}
         timeout-minutes: 45
         env:
           PHASE: test
@@ -325,13 +333,18 @@ jobs:
           PACKAGE_MINUTES: "45"
         run: bash "$TRUSTED/scripts/mac-compile/run.sh" "$RUNNER_TEMP/mac-pr-plan.tsv" "$RUNNER_TEMP/mac-pr" "$SHA"
 
+      - name: Check that this is still the pull request's head
+        id: final_head
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' && steps.gui_head.outcome != 'failure' && steps.package_head.outcome != 'failure' }}
+        run: node "$TRUSTED/scripts/mac-compile/head.mjs" tests later
+
   pictures:
     if: ${{ inputs.captures == 'true' }}
     runs-on: macos-15
     continue-on-error: true
     timeout-minutes: 35
     concurrency:
-      group: ${{ inputs.p0 == 'true' && format('mac-outside-lanes-pictures-{0}', github.run_id) || contains(fromJSON('["mac-pr-lane-0-3","mac-pr-lane-2-3","mac-pr-lane-4-6","mac-pr-lane-7-9","mac-pr-lane-extra-1","mac-pr-lane-extra-2","mac-pr-lane-extra-3","mac-pr-lane-extra-4","mac-pr-lane-extra-5","mac-pr-lane-extra-6","mac-pr-lane-extra-7","mac-pr-lane-extra-8","mac-pr-lane-extra-9","mac-pr-lane-extra-10","mac-pr-lane-extra-11","mac-pr-lane-extra-12","mac-pr-lane-extra-13","mac-pr-lane-extra-14","mac-pr-lane-extra-15","mac-pr-lane-extra-16"]'), inputs.picture_lane) && inputs.picture_lane || 'mac-pr-lane-extra-1' }}
+      group: ${{ inputs.p0 == 'true' && format('mac-outside-lanes-pictures-{0}', github.run_id) || contains(fromJSON('["mac-pr-lane-0-3","mac-pr-lane-2-3","mac-pr-lane-4-6","mac-pr-lane-7-9","mac-pr-lane-extra-1","mac-pr-lane-extra-2","mac-pr-lane-extra-3","mac-pr-lane-extra-4","mac-pr-lane-extra-5","mac-pr-lane-extra-6","mac-pr-lane-extra-7","mac-pr-lane-extra-8","mac-pr-lane-extra-9","mac-pr-lane-extra-10","mac-pr-lane-extra-11","mac-pr-lane-extra-12","mac-pr-lane-extra-13","mac-pr-lane-extra-14","mac-pr-lane-extra-15","mac-pr-lane-extra-16"]'), inputs.picture_lane) && inputs.picture_lane || (inputs.lane == 'mac-pr-lane-extra-1' && 'mac-pr-lane-extra-2' || 'mac-pr-lane-extra-1') }}
       queue: max
       cancel-in-progress: false
     outputs:

@@ -2,7 +2,8 @@
 // #3032: the hosted Mac jobs of pull requests share twenty lanes: the four of the last digit and sixteen that only the plan gives out. The workflows' own group expressions are evaluated
 // here as GitHub evaluates them.
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { parseWorkflowYaml } from "../workflow-policy.mjs";
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -101,6 +102,17 @@ test("#3032, #3163: a priority:P0 pull request takes a free Mac and waits in no 
     assert.equal(evaluate(pictures, planned({ p0: "false", picture_lane: lane })), lane || "mac-pr-lane-extra-1");
     assert.equal(evaluate(mac, planned({ pr: "3030", p0: "true", lane })), "mac-outside-lanes-pr-90", lane);
     assert.equal(evaluate(mac, planned({ pr: "3030", p0: "false", lane })), lane || "mac-pr-lane-7-9", lane);
+  }
+});
+
+test("#4098: the first run with main's old planner uses two distinct lanes", () => {
+  const build = laneBlock("mac-compile-pr-job.yml", "build");
+  const pictures = laneBlock("mac-compile-pr-job.yml", "pictures");
+  for (const lane of MAC_PR_LANES) {
+    const context = planned({ lane, p0: "false", picture_lane: "" });
+    const second = evaluate(pictures, context);
+    assert.ok(MAC_PR_LANES.includes(second));
+    assert.notEqual(evaluate(build, context), second);
   }
 });
 
@@ -344,7 +356,8 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
       if (duplicate || ready) {
         env.EVENT = duplicate ? "workflow_dispatch" : "pull_request";
         upper.draft = Boolean(duplicate);
-        if (nextScenes) upper.body = `Design-captures: ${nextScenes}`;
+        if (nextScenes === "") upper.body = "Visual-change: settings";
+        else if (nextScenes) upper.body = `Design-captures: ${nextScenes}`;
         asked.length = 0;
       } else if (stack.retarget) {
         parent.state = "closed";
@@ -427,6 +440,22 @@ test("#4220: ready_for_review keeps the green build and takes no lane", async ()
     assert.deepEqual(asked, []);
     assert.match(summary, /run 10 already did this job/);
   }
+});
+
+test("#4098 B4: ready after a body edit reports the missing declaration without another Mac", async () => {
+  const { initial, output, asked } = await runPlan({ ready: true, nextScenes: "", lanes: [0, 0, 0, 0] });
+  assert.match(initial, /^missing_declaration=false$/m);
+  assert.match(output, /^mac=false$/m);
+  assert.match(output, /^captures=false$/m);
+  assert.match(output, /^missing_declaration=true$/m);
+  assert.deepEqual(asked, []);
+  const report = parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc.jobs.captures;
+  const needs = { plan: { outputs: { captures: "false", missing_declaration: "true" } }, mac: { result: "skipped", outputs: {} } };
+  assert.equal(evaluate(report.if.replace("cancelled()", "false"), { needs }), true);
+  const result = spawnSync("bash", ["-c", report.steps[0].run], { encoding: "utf8", env: { MISSING: "true" } });
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /no Design-captures line/);
+  assert.equal(report["continue-on-error"], true);
 });
 
 test("#4472: ready reuses only a run that was asked for every declared scene", async () => {
