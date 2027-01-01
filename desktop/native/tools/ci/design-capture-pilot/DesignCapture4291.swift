@@ -115,7 +115,7 @@ extension G1SettingsJourneys {
             _ = NSApplication.shared.setActivationPolicy(.regular)
         }
         let web = try XCTUnwrap(flatten(try XCTUnwrap(window.contentView)).compactMap { $0 as? WKWebView }.first)
-        let waits = locale == "en-US" ? "Waiting for consent" : "等你同意"
+        let waits = WireCatalogue.sentence("consent.waiting", locale: locale)!
         // A source line of the list is one line that may end in an ellipsis, so only the state line has to be whole.
         try await g1Wait("the first-run row of \(tool) waits for consent", seconds: 20) {
             (try? await web.callAsyncJavaScript(script,
