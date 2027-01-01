@@ -148,6 +148,9 @@ With `displayMessagesV1`, `cockpit/query` can include `summaryMessage`. Its key 
 `tools` and `action` arguments represent the same summary as `projection.rowsSummary.text`.
 The Go summary functions supply both the compatibility text and the generated catalog.
 Clients preserve the delivered text if the message is absent or the catalog has drifted.
+A key held by the text catalogue in `scripts/catalogue` is left out of `display-messages.json`:
+the client shows the catalogue's sentence for that key, whatever the delivered text says, and
+the delivered text when it does not know the key.
 
 `displayEventsV1` together with `quotaDisplayV1` adds `events` to current account timeline
 entries on the `cockpit/query` projection. A candidate expires at the earliest of the next

@@ -143,8 +143,8 @@ test('#2030 readers off and a busy engine stand before the block', async ({ page
   await receive('shell', { ...shell, busy: true });
   await expect(page.locator('[data-role=te-engine-busy]')).toBeVisible();
   await expect(block(page)).toHaveCount(0);
-  await receive('shell', { ...shell, readersOffText: { en: 'Tool readers are disabled', zh: '工具读取器已停用' } });
-  await expect(page.getByRole('heading', { name: 'Tool readers are disabled' })).toBeVisible();
+  await receive('shell', { ...shell, readersOff: true });
+  await expect(page.getByRole('heading', { name: 'Reading is off' })).toBeVisible();
   await expect(block(page)).toHaveCount(0);
   await receive('shell', shell);
   await expect(block(page)).toBeVisible();

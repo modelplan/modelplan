@@ -46,6 +46,7 @@
       "speed",
       "sqlite",
       "summary",
+      "titleorigin",
       "tokens"
     ],
     "tokenacct": [
@@ -298,10 +299,9 @@
           ]
         },
         "title": {
-          "status": "met",
-          "evidence": [
-            "speed/project_d470_test.go"
-          ]
+          "status": "missing",
+          "evidence": [],
+          "reason": "the database does not say whether a title is the first message, so none is kept"
         },
         "speed": {
           "status": "met",
@@ -895,7 +895,7 @@
         "title": {
           "status": "missing",
           "evidence": [],
-          "reason": "the OpenCode database names a project, not a session title"
+          "reason": "the title column can hold the first message and does not say so, so it is not read"
         },
         "speed": {
           "status": "missing",

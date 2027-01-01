@@ -1282,6 +1282,23 @@ extension G1SettingsJourneys {
                 })()
                 """)
             images.append(try await image(area))
+            fixture = try edgeData("where-no-project-rest", clock: clock)
+            coordinator.refresh()
+            let total = locale == "en-US" ? "16 projects" : "16 个项目"
+            let remaining = locale == "en-US" ? "12 other projects" : "其余 12 个项目"
+            let sessions = locale == "en-US" ? "13 sessions" : "13 个会话"
+            try await waitDOM("""
+                (() => {
+                  const projects = document.querySelector('[data-role=te-where-projects]');
+                  const row = projects?.querySelector('li.te-where-rest:last-child');
+                  return projects?.querySelector('h2')?.textContent.includes('\(total)') &&
+                    projects.querySelectorAll('li').length === 5 &&
+                    row?.querySelector('b')?.textContent === '\(remaining) · \(bucket)' &&
+                    row.querySelector('small')?.textContent === '\(sessions)' &&
+                    row.querySelector('strong')?.textContent === '91K';
+                })()
+                """)
+            images.append(try await image("where-no-project-rest"))
         case "where-unassigned":
             try await press("key-page-where")
             let rows = "document.querySelectorAll('[data-role=te-where-sessions] [role=rowheader]')"
@@ -2210,8 +2227,7 @@ extension G1SettingsJourneys {
             let notice = "document.querySelector('.te-top .te-where-empty')"
             let action = "document.querySelector('.te-lower [data-act=subscriptions]')"
             let today = locale == "en-US" ? "Nothing recorded today yet" : "还没有今天的记录"
-            let off = ["en": "Tool readers are disabled", "zh": "工具读取器已停用"]
-            let disabled = try XCTUnwrap(off[locale == "en-US" ? "en" : "zh"])
+            let disabled = WireCatalogue.summaryReadersOff(locale: locale)
             try await press("key-page-usage")
             try await waitDOM("\(count)?.textContent === '412.6K'")
             images.append(try await image("deck-unsubscribed-usage-today"))
@@ -2252,14 +2268,14 @@ extension G1SettingsJourneys {
             coordinator.updateAppearance(originalAppearance)
             coordinator.refresh()
             try await waitDOM("!!\(notice) && !document.querySelector('[data-role=te-all-hidden]')")
-            coordinator.readersOffText = off
+            coordinator.readersOff = true
             try await press("key-page-usage")
             try await waitDOM("document.querySelector('.te-lower h2')?.textContent === '\(disabled)' && !!\(action)")
             images.append(try await image("deck-readers-off-counts-usage"))
             try await press("key-page-where")
             try await waitDOM("document.querySelector('.te-lower h2')?.textContent === '\(disabled)' && !!\(action)")
             images.append(try await image("deck-readers-off-counts-where"))
-            coordinator.readersOffText = nil
+            coordinator.readersOff = false
 
             fixture = try edgeData("unsubscribed-nothing-today", clock: clock)
             coordinator.rangeState?.select(.today)
