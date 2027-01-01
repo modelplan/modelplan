@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 
@@ -116,6 +117,69 @@ func recoverGrokTurn(entries map[string]historyStored, key []byte, domain, sessi
 			entries[id] = old
 		}
 	}
+}
+
+// Identical agent rows share the legacy payload on disk. Keep both keyed IDs
+// and the agent capture provenance so a rewrite can still retire either file.
+type grokCopies struct {
+	CapturedAt time.Time         `json:"capturedAt"`
+	Rows       map[string]string `json:"rows"`
+}
+
+func (s *historyState) compactGrokCopies() {
+	type identity struct{ turn, model string }
+	legacy := map[identity]string{}
+	for id, row := range s.Entries {
+		if !row.GrokAgent && row.GrokTurn != "" {
+			legacy[identity{row.GrokTurn, row.Model}] = id
+		}
+	}
+	for id, row := range s.Entries {
+		if !row.GrokAgent {
+			continue
+		}
+		source, ok := legacy[identity{row.GrokTurn, row.Model}]
+		if !ok {
+			continue
+		}
+		duplicate := s.Entries[source]
+		duplicate.File, duplicate.CapturedAt = row.File, row.CapturedAt
+		duplicate.GrokAgent, duplicate.ScopeRef, duplicate.CapturedScope = true, "", "root"
+		if !reflect.DeepEqual(duplicate, row) {
+			continue
+		}
+		group, exists := s.GrokCopies[row.File]
+		if !exists {
+			if s.GrokCopies == nil {
+				s.GrokCopies = map[string]grokCopies{}
+			}
+			group = grokCopies{CapturedAt: row.CapturedAt, Rows: map[string]string{}}
+			s.GrokCopies[row.File] = group
+		}
+		if group.CapturedAt.Equal(row.CapturedAt) {
+			group.Rows[id] = source
+			delete(s.Entries, id)
+		}
+	}
+}
+
+func (s *historyState) expandGrokCopies() bool {
+	for file, group := range s.GrokCopies {
+		for id, source := range group.Rows {
+			row, ok := s.Entries[source]
+			if !ok || row.GrokAgent || row.GrokTurn == "" || len(s.Entries) >= 20000 {
+				return false
+			}
+			if _, exists := s.Entries[id]; exists {
+				return false
+			}
+			row.File, row.CapturedAt = file, group.CapturedAt
+			row.GrokAgent, row.ScopeRef, row.CapturedScope = true, "", "root"
+			s.Entries[id] = row
+		}
+	}
+	s.GrokCopies = nil
+	return true
 }
 
 // historyGrokCounted reports which stored Grok rows enter the totals. One session

@@ -181,6 +181,53 @@ func TestGrokAgentHostHistory(t *testing.T) {
 
 const grokCursorLimitUsage = `{"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","totalTokens":30,"primaryModelId":"grok-a"}]}`
 
+func TestGrokDuplicateSnapshotsFitCache(t *testing.T) {
+	var turns []string
+	for i := 1; i <= 10000; i++ {
+		turns = append(turns, fmt.Sprintf(`{"turnNumber":%d,"endedAt":"2026-10-23T10:00:00.123456789Z","primaryModelId":"grok-4.7-build-fast","totalTokens":3000,"modelUsage":{"grok-4.7-build-fast":{"inputTokens":2000,"outputTokens":1000,"cachedReadTokens":500,"cacheCreationTokens":200,"reasoningTokens":300,"totalTokens":3000}}}`, i))
+	}
+	usage := `{"turns":[` + strings.Join(turns, ",") + `]}`
+	for _, mode := range []string{"fresh", "legacy cached"} {
+		t.Run(mode, func(t *testing.T) {
+			g := newGrokLayouts(t)
+			g.writeLegacy(usage)
+			want := map[string]int64{"grok-4.7-build-fast": 30000000}
+			if mode == "legacy cached" {
+				g.check("legacy", want)
+			}
+			g.writeAgent(usage)
+			g.check("both layouts", want)
+			state := historyReadProfile(g.cache, "grok", g.a)
+			if len(state.Files) != 3 || len(state.Entries) != 20000 || state.Availability != "ok" {
+				t.Fatalf("published %d cursors, %d rows, availability %s", len(state.Files), len(state.Entries), state.Availability)
+			}
+			info, err := os.Stat(historyPath(g.cache, "grok", g.a))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.Size() > 8<<20 {
+				t.Fatalf("cache size %d exceeds 8 MiB", info.Size())
+			}
+			t.Logf("cache size %d bytes", info.Size())
+			g.check("unchanged", want)
+			if state := historyReadProfile(g.cache, "grok", g.a); state.BytesRead != 0 {
+				t.Fatalf("unchanged snapshots reread %d bytes", state.BytesRead)
+			}
+			if mode == "legacy cached" {
+				// The unchanged agent rows can still supply the turns after
+				// the legacy file is rewritten with an empty snapshot.
+				g.writeLegacy(`{"turns":[]}`)
+				g.check("agent retains its own records", want)
+				g.writeLegacy(usage)
+				g.check("legacy returns", want)
+			}
+			fixtureFile(t, filepath.Join(g.agent, "updates.jsonl"), "{}\n")
+			g.check("agent excluded", want)
+			g.check("legacy retained", want)
+		})
+	}
+}
+
 func TestGrokCombinedDiscoveryPreservesLegacyAtCursorLimit(t *testing.T) {
 	g := newGrokLayouts(t)
 	for i := 0; i < 128; i++ {
@@ -206,6 +253,9 @@ func TestGrokCombinedDiscoveryPreservesLegacyAtCursorLimit(t *testing.T) {
 		}
 		if i == 1 && r.BytesRead != 0 {
 			t.Errorf("unchanged files reread %d bytes", r.BytesRead)
+		}
+		if cached := ReadHistoryCache(g.cache, "grok", g.a, testNow.Add(time.Duration(i)*time.Hour)); grokHistoryTotal(t, cached) != 128*30 {
+			t.Errorf("refresh %d: persisted total %d", i+1, grokHistoryTotal(t, cached))
 		}
 	}
 }
@@ -243,6 +293,12 @@ func TestGrokAgentExclusionPreservesLegacyTurns(t *testing.T) {
 		return r
 	}
 	refresh("both layouts", testNow)
+	before := historyReadProfile(cache, "grok", a)
+	legacyID := historyHash(a.Key, "history/entry/"+a.ProfileRef+"/grok", "session\x001/grok-a")
+	legacyRow, ok := before.Entries[legacyID]
+	if !ok || legacyRow.GrokAgent || len(before.Entries) != 2 {
+		t.Fatal("both sources must have distinct entries under the original legacy key and the agent key")
+	}
 	// Seed a second cache as version 6 left it: legacy rows only, without their turn.
 	oldCache := t.TempDir()
 	old := historyReadProfile(cache, "grok", a)
@@ -261,6 +317,10 @@ func TestGrokAgentExclusionPreservesLegacyTurns(t *testing.T) {
 	fixtureFile(t, filepath.Join(agent, "updates.jsonl"), "{}\n")
 	if r := refresh("agent excluded", testNow.Add(time.Hour)); r.BytesRead != int64(len(usage)) {
 		t.Fatalf("expected only the agent snapshot to be reread, got %d bytes", r.BytesRead)
+	}
+	after := historyReadProfile(cache, "grok", a)
+	if len(after.Entries) != 1 || !reflect.DeepEqual(after.Entries[legacyID], legacyRow) {
+		t.Fatal("excluding the agent snapshot changed the legacy record")
 	}
 	upgraded := RefreshHistory(context.Background(), "grok", root, oldCache, a, testNow.Add(time.Hour))
 	if got := grokHistoryTotal(t, upgraded); got != 30 || upgraded.Availability != "ok" {

@@ -123,6 +123,8 @@ type historyCursor struct {
 	Align         bool `json:"align,omitempty"`
 }
 type historyState struct {
+	GrokCopies map[string]grokCopies `json:"grokCopies,omitempty"`
+
 	QwenCopyFiles           []string                 `json:"qwenCopyFiles,omitempty"`
 	AmpDecoder              int                      `json:"ampDecoder,omitempty"`  // 0 before event-ledger and total support
 	QwenDecoder             int                      `json:"qwenDecoder,omitempty"` // 1 added unkeyed usage, 2 shares record IDs across files
@@ -360,6 +362,9 @@ func historyReadProfile(cache, tool string, a HistoryAccess) historyState {
 		s = historyState{SchemaVersion: 1}
 	}
 	if tool == toolid.Qwen && !s.expandQwenCopies() {
+		s = historyState{SchemaVersion: 1}
+	}
+	if tool == toolid.Grok && !s.expandGrokCopies() {
 		s = historyState{SchemaVersion: 1}
 	}
 	if s.Files == nil {
@@ -1731,6 +1736,9 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 		s.Admission = admission
 		if tool == toolid.Qwen {
 			s.compactQwenCopies()
+		}
+		if tool == toolid.Grok {
+			s.compactGrokCopies()
 		}
 		if len(s.Entries) > 20000 || !historySave(historyPath(cache, tool, a), s) {
 			return errors.New("history cache unavailable")
