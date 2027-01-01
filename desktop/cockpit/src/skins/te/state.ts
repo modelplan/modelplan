@@ -18,6 +18,7 @@ import { mountTETour } from './tour.js';
 
 export interface RowOrigin {
   whereSession?: string;
+  whereComparison?: boolean;
   previous?: RowOrigin;
   sessionEffort?: string;
   row: string;

@@ -9421,6 +9421,10 @@ test("#4554: the queue rejects a stale pass and a designer rejects the enlarged 
   assert.equal(evaluate([pass], changed).state, R.FAILURE);
   assert.equal(evaluate([pass, review("pass", "rechecked ignition", changed)], changed).state, R.SUCCESS);
   const legacy = review("pass", "old review", "");
+  const removed = evaluate([pass], null);
+  assert.equal(removed.state, R.FAILURE);
+  assert.match(removed.why, /without a Design-source line/);
+  assert.equal(evaluate([pass, legacy], null).state, R.SUCCESS);
   assert.equal(evaluate([legacy]).state, R.FAILURE);
   assert.equal(evalPr({ files, designMode: "enforce", comments: [legacy] }).state, R.SUCCESS);
 });

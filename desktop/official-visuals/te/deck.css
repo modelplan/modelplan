@@ -606,6 +606,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-lower,.te-snapshot-lower) h2.te-compare-head { align-items:baseline; gap:10px; margin:3px 0 0; height:15px; line-height:15px }
 .te-deck .te-compare-head .te-badge { flex:none; white-space:nowrap; box-sizing:border-box; align-self:flex-start; height:15px; padding:2.5px 5px 0; line-height:10.8px; font-size:11px }
 .te-deck .te-compare-head .te-compare-name { position:relative; top:1px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.te-deck .te-screen .te-compare-head button[data-lead] { display:flex; align-items:baseline; gap:3px; min-width:0; min-height:0; padding:0; font:inherit; color:inherit }
+.te-deck .te-compare-head button[data-lead]:hover { text-decoration:underline }
 .te-deck .te-compare-head small { position:relative; top:1px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:10px }
 .te-deck .te-comparison { --te-comparison-width:131px; display:grid; grid-template-columns:repeat(3,140px); margin-top:11px }
 /* Quota has 4px more top padding than Models. Align the rows so the caption clears the glass edge. */
@@ -1306,6 +1308,8 @@ button.te-first-open:enabled::after { content:"›"; grid-column:3; font:700 18p
 .te-deck .te-where-details[data-wrapped] dl { line-height:16px }
 .te-deck .te-where-details dt, .te-deck .te-where-details dt:empty + dd { color:var(--te-muted) }
 .te-deck .te-where-details dd { display:flex; align-items:baseline; gap:3px; margin:0; white-space:nowrap }
+.te-deck .te-where-details dd strong { color:var(--te-ink); font-weight:700 }
+.te-deck :is(.te-where-details,.te-compare-head) [data-role=te-where-retained] { flex:none; white-space:nowrap; color:var(--te-muted); font:500 11px/16px var(--te-font) }
 .te-deck .te-where-details dd > span { min-width:0; overflow:hidden; text-overflow:ellipsis }
 .te-deck .te-where-details dd > span + span, .te-deck .te-where-details dd > button + span { flex:none; max-width:65% }
 .te-deck .te-where-details .te-lead-name { max-width:100% }
@@ -1320,6 +1324,7 @@ button.te-first-open:enabled::after { content:"›"; grid-column:3; font:700 18p
 .te-deck .te-where-projects h2[data-wrapped] { flex-wrap:wrap; row-gap:0 }
 .te-deck .te-where-projects h2[data-wrapped] small { line-height:13px }
 .te-deck .te-where-projects h2[data-wrapped] small:has(+ small) { order:1 }
+.te-deck .te-where-projects h2[data-wrapped] small:has([data-role=te-where-retained]) { flex-basis:100% }
 .te-deck .te-where-projects h2[data-wrapped] + ul { top:37px }
 .te-deck .te-where-projects h2[data-wrapped] + ul li > * { line-height:15px }
 /* Nothing in the glass shows a system scroll bar; the reminder list keeps its own thin mark. */

@@ -46,7 +46,7 @@ export function jobRows(rows) {
 
 // pr: REST pull request; paths: its changed files (a rename lists both names).
 // -> { mac, captures, why }
-export function decide({ pr, paths, registry, event }) {
+export function decide({ pr, paths, registry, readHead, event }) {
   const native = paths.some((p) => p.startsWith(ROOT + "/") && !p.endsWith(".md"));
   const pictures = (pr.labels ?? []).some((l) => l.name === "pictures");
   if (!needsMac({ paths, body: pr.body, listed: pr.changed_files ?? paths.length, labels: pr.labels }))
@@ -54,7 +54,15 @@ export function decide({ pr, paths, registry, event }) {
   if (event === "pull_request" && pr.draft && !(pictures && (native || declares(pr.body))))
     return { mac: false, captures: false, why: "a draft starts no Mac job by itself (the label pictures with a native change or a declared capture does)" };
   const captures = declares(pr.body);
-  const missing = native && missingDeclaration(pr.body, paths, registry) !== null;
+  let missing = native && missingDeclaration(pr.body, paths, registry) !== null;
+  if (native && !missing && !captures && readHead && paths.some(p => p.startsWith(SCENE_DIR + "/"))) {
+    // A new scene can register a surface in this PR.
+    try {
+      missing = missingDeclaration(pr.body, paths, readHead()) !== null;
+    } catch {
+      // An unreadable head leaves main's result in place.
+    }
+  }
   return { mac: true, captures, missing, why: "a changed file can affect the Mac build, or a capture is declared" };
 }
 
@@ -365,7 +373,11 @@ async function main() {
   const list = (...args) => git(...args).split("\0").filter(Boolean);
   const paths = list("diff", "--no-renames", "--name-only", "-z", base, SHA);
   const registry = readCaptures();
-  const decision = decide({ pr, paths, registry, event: EVENT });
+  const readHead = () => {
+    const names = list("ls-tree", "--name-only", "-z", `${SHA}:${SCENE_DIR}`).filter(file => file.endsWith(".json"));
+    return captureRegistry(names, file => git("show", `${SHA}:${SCENE_DIR}/${file}`));
+  };
+  const decision = decide({ pr, paths, registry, readHead, event: EVENT });
   const { missing = false } = decision;
   let { mac, captures, why } = decision;
   if (mac) {
@@ -373,9 +385,7 @@ async function main() {
     if (captures) {
       // The Mac reads the head's scenes. An unreadable declaration must reach its capture report.
       try {
-        const names = list("ls-tree", "--name-only", "-z", `${SHA}:${SCENE_DIR}`).filter(file => file.endsWith(".json"));
-        const head = captureRegistry(names, file => git("show", `${SHA}:${SCENE_DIR}/${file}`));
-        request = parseDeclaration(pr.body, head).ids ?? [];
+        request = parseDeclaration(pr.body, readHead()).ids ?? [];
       } catch {
         request = [];
       }

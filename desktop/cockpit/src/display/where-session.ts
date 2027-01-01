@@ -6,6 +6,7 @@ import type { CockpitRange } from '../range.js';
 import { teDuration } from '../strings/te/common.js';
 import { teWhereWords } from '../strings/te/where.js';
 import { usageNumber } from './usage-data.js';
+import { dayKey } from './usage.js';
 
 type Locale = Appearance['locale'];
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
@@ -18,12 +19,16 @@ export function sessionTitle(session: WireCockpitUsageSession, name: string | un
   // Older engines carried a title without its origin. Never use a first message or an explicitly unknown title.
   const given = showProjectNames && (!session.titleOrigin || session.titleOrigin === 'named') ? session.title : null;
   const first = new Date(session.firstObservedAt);
-  if (given || !Number.isFinite(first.getTime())) {
+  if (!Number.isFinite(first.getTime())) {
     const title = given || name || teWhereWords[locale].noProject;
     return { title, spokenTitle: title, titleParts: undefined };
   }
   const time = clock.format(first);
   const day = date[locale].format(first);
+  const recorded = { date: dayKey(first), time };
+  if (given) {
+    return { title: given, spokenTitle: catalogue.whereTitleSpoken(locale, { name: given, ...recorded }), titleParts: undefined };
+  }
   const when = first.toDateString() === new Date(now).toDateString() ? time : day;
   const number = session.sameMinuteNumber ?? 1;
   const numbered = (title: string) => number > 1 ? catalogue.whereDuplicate(locale, { title, number: String(number) }) : title;
@@ -33,14 +38,14 @@ export function sessionTitle(session: WireCockpitUsageSession, name: string | un
     const short = catalogue.whereSessionTitle(locale, { when });
     return {
       title: numbered(catalogue.whereSessionFull(locale, parts)),
-      spokenTitle: numbered(catalogue.whereSessionSpoken(locale, parts)),
+      spokenTitle: numbered(catalogue.whereSessionSpoken(locale, recorded)),
       titleParts: { name: short.slice(0, -suffix.length), suffix: numbered(suffix) },
     };
   }
   const parts = { name, date: day, time };
   return {
     title: numbered(catalogue.whereTitleFull(locale, parts)),
-    spokenTitle: numbered(catalogue.whereTitleSpoken(locale, parts)),
+    spokenTitle: numbered(catalogue.whereTitleSpoken(locale, { name, ...recorded })),
     titleParts: { name, suffix: numbered(suffix) },
   };
 }
@@ -59,7 +64,7 @@ export function sessionShare(session: WireCockpitUsageSession, locale: Locale, r
     (today ? catalogue.whereShareHereToday(locale, args) : catalogue.whereShareHereDays(locale, args)) :
     (today ? catalogue.whereShareToday(locale, args) : catalogue.whereShareDays(locale, args));
   const spoken = selected ?
-    (today ? catalogue.whereShareHereSpokenToday(locale, args) : catalogue.whereShareHereSpokenDays(locale, args)) :
+    (today ? catalogue.whereShareHereSpokenToday(locale, { share: figure }) : catalogue.whereShareHereSpokenDays(locale, args)) :
     (today ? catalogue.whereShareSpokenToday(locale, args) : catalogue.whereShareSpokenDays(locale, args));
   return { prefix, figure: figure.slice(0, -1), suffix: figure.slice(-1) + suffix, detail, spoken };
 }

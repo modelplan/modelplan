@@ -1080,6 +1080,8 @@ test('Where capture keeps all four tool names whole and clear of the status colu
     for (const locale of ['en', 'zh-CN']) {
       expect(await receive('appearance', { ...appearance, theme, locale, reduceMotion: true })).toBe(true);
       await expect(rows.locator('.te-where-tool')).toHaveText(['Codex', 'Claude Code', 'GitHub Copilot', 'local-cli']);
+      await expect(rows.locator('.te-where-model .te-lead-mark')).toHaveCount(4);
+      await expect(rows.locator('.te-where-tool .te-lead-mark')).toHaveCount(1);
       await page.evaluate(() => document.fonts.ready.then(() => true));
       const measurements = await rows.evaluateAll(nodes => nodes.map(row => {
         const title = row.querySelector('b');

@@ -170,7 +170,7 @@ async function compare(d, row, from) {
     await button.click();
     await pressed(pageKey(d, from));
     await expect(selected(d)).toHaveAttribute('title', 'Alpha');
-    if (row.id !== 'P32') differs(row);
+    if (row.id !== 'P32' && from !== 'where') differs(row);
     await expect(comparison(d)).toContainText('Alpha', { timeout: 1000 });
     await expect(projects(d)).toHaveCount(0);
     if (way === 'same') await button.click();
@@ -377,7 +377,7 @@ for (const row of table) {
     const cases = row.id === 'P20' ? row.from.toLowerCase().split(', ') : [row.id === 'P32' ? 'where' : row.from];
     for (const from of cases) {
       const implemented = /^P(?:0[1-9]|2[7-9]|3[0-4])$/.test(row.id);
-      const difference = row.code_differs && !implemented ? ', differs: ' : ' ';
+      const difference = row.code_differs && !implemented && !(row.id === 'P20' && from === 'where') ? ', differs: ' : ' ';
       test(`state ${row.id} (${locale})${difference}${from} · ${row.press} → ${row.to}`, async ({ page }) => {
         await checks[row.id](deck(page, locale, { expect }), row, from);
       });

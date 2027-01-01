@@ -21,7 +21,9 @@ Track the quota of all your AI coding tools in one Mac panel.<br>See when you'll
 <img src="desktop/official-visuals/readme/hero-en.webp" alt="The Deck, Glance and Quota Bar, showing the remaining quota of four subscriptions" width="100%">
 </picture>
 
-<sub>App pictures use demo data and show the look of the next version.</sub>
+https://github.com/user-attachments/assets/a1172216-fa5e-420c-9890-cb82da6d4cb9
+
+<sub>The film and the app pictures use demo data and show the look of the next version.</sub>
 
 [Features](#what-it-watches-for-you) · [Website](#no-app-needed) · [Install](#install) · [Privacy](#privacy) · [FAQ](#faq) · [简体中文](README.zh-CN.md)
 

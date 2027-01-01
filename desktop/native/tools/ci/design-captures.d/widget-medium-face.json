@@ -4,7 +4,8 @@
   "filter": "DesignCapture2971/testHostedDesignCapture2971WidgetMediumFace",
   "harnessFiles": [
     "desktop/native/tools/ci/design-capture-pilot/DesignCapture2971.swift",
-    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SurfaceScenes.swift"
   ],
   "swiftFlags": [],
   "npmBuild": false,

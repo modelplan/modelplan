@@ -319,6 +319,8 @@ def touched_names(text: str, lines: set[int], repo_names: set[str]) -> set[str]:
 # The state tables (docs/design-reference.md), the scene that shows each row of the Glance, and the scenes themselves.
 STATE_TABLES = re.compile(r"^desktop/tests/shared/(states/[^/]+|glance-scenes)\.json$")
 SCENES = "schema/app-cli/surfaces/scenes.json"
+SCENE_DIRECTORY = SCENES.removesuffix(".json")
+SCENE_FILE = re.compile(re.escape(SCENE_DIRECTORY) + r"/[^/]+\.json$")
 SURFACE_FIGURES = {"desktop/tests/shared/surface-figures.json", "desktop/tests/shared/surface-figures.generated.json"}
 # Native tests name a Glance row through the list of its scenes, not through its table.
 NAMED_THROUGH = {"desktop/tests/shared/states/glance.json": "desktop/tests/shared/glance-scenes.json"}
@@ -328,6 +330,10 @@ def changed_rows(old: str, new: str) -> set[str]:
     """The rows of a state table, or the scenes of the scene file, that were added, removed or changed."""
     def rows(text: str) -> dict[str, dict]:
         data = json.loads(text) if text else []
+        if isinstance(data, dict) and "name" in data:
+            return {data["name"]: data}
+        if not isinstance(data, (list, dict)):
+            return {}
         listed = data if isinstance(data, list) else [s for group in data.values() if isinstance(group, list) for s in group]
         return {row.get("id") or row["name"]: row for row in listed}
     before, after = rows(old), rows(new)
@@ -339,10 +345,14 @@ def state_classes(suite: Suite, root: Path, tables: dict[str, tuple[str, str]]) 
     def readers(path: str) -> list[str]:
         # By the end of its path, or by the bare file name that a test appends to a folder.
         tail, name = "/".join(path.rsplit("/", 2)[-2:]), path.rsplit("/", 1)[-1]
-        return [rel for rel, info in suite.files.items() if any(l == name or literal_matches(tail, l) for l in info["literals"])]
+        return [rel for rel, info in suite.files.items() if any(
+            l == name or literal_matches(tail, l) or
+            (path == SCENES and literal_matches(SCENE_DIRECTORY, l.rstrip("/")))
+            for l in info["literals"])]
     found: dict[str, set[str]] = {}
     tests = suite.every_class()
-    changes = [(path, changed_rows(old, new)) for path, (old, new) in tables.items()]
+    changes = [(SCENES if SCENE_FILE.fullmatch(path) else path, changed_rows(old, new))
+               for path, (old, new) in tables.items()]
     scenes = {scene for path, rows in changes if path == SCENES for scene in rows}
     if scenes:  # a scene stands for the rows it shows, in each table that shows it
         for table in sorted((root / "desktop/tests/shared").rglob("*.json")):
@@ -459,6 +469,9 @@ def select_types(base: str, head: str, root: Path = ROOT, manifest: dict | None 
         names |= touched
         own |= touched & tests
         print(f"gui-selection: {path}: {', '.join(sorted(touched)) or 'no named type'}", file=sys.stderr)
+    # SurfaceScenes loads the whole directory. Its callers can iterate over scenes without naming any row.
+    if any(path == SCENES or path.startswith(SCENE_DIRECTORY + "/") for path in changed):
+        names.add("SurfaceScenes")
     # The closest first, because the step has a time cap: the changed test classes, then a class that names a type few others name.
     if SURFACE_FIGURES.intersection(changed):
         own.add("SurfaceFiguresTests")
@@ -467,7 +480,7 @@ def select_types(base: str, head: str, root: Path = ROOT, manifest: dict | None 
     groups = [suite.referencing({name}) & gui for name in names]
     tables = {}
     for path in changed:
-        if STATE_TABLES.match(path) or path == SCENES:
+        if STATE_TABLES.match(path) or path == SCENES or SCENE_FILE.fullmatch(path):
             old = git(root, "show", f"{base}:{path}") if git(root, "ls-tree", "--name-only", base, "--", path) else ""
             tables[path] = (old, (root / path).read_text() if (root / path).is_file() else "")
     try:

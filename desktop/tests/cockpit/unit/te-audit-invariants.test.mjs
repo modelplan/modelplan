@@ -354,7 +354,7 @@ for (const [scenario, fixture, variant, model] of [
     } else if (!renderedUsage.includes('usage:30d:' + selected.id + ':' + model) || !renderedUsage.includes('data-reading-value="9300"')) finding(1, 'Historic Usage model and tokens');
     const where = whereHTML(data, rows, rows, selected, '30d', appearance, now, now, blank).top;
     assert.ok(!where.includes('data-reading-owner="' + selected.id + '"'), 'history is not attributed to the verified account');
-    if (variant === 'imported' && !/unattributed|(sessions?|records) without an account/i.test(where)) finding(2, 'Imported Destination attribution notice');
+    if (variant === 'imported' && !/unattributed|Records with an unknown account/i.test(where)) finding(2, 'Imported Destination attribution notice');
     if (keys.some(key => key.model.id === model) === explicitImport) finding(3, 'Historic Model keys');
     const originalDocument = globalThis.document;
     globalThis.document = { createElement: () => ({ getContext: () => null }) };
@@ -401,7 +401,7 @@ for (const [scenario, spec] of Object.entries(SCENARIOS).filter(([, spec]) => sp
     const usage = usageHTML(data, rows, rows, selected, keys, now, now, '30d', 'en', blank, blank, blank).top;
     if (!usage.includes('data-reading-value="9300"')) finding('deck', 1, 'Local-count Usage model and tokens');
     const where = whereHTML(data, rows, rows, selected, '30d', { locale: 'en', showProjectNames: true }, now, now, blank).top;
-    if (!/unattributed|(sessions?|records) without an account/i.test(where)) finding('deck', 2, 'Local-count Destination attribution notice');
+    if (!/unattributed|Records with an unknown account/i.test(where)) finding('deck', 2, 'Local-count Destination attribution notice');
     if (!keys.some(key => key.model.id === spec.provider.model)) finding('deck', 3, 'Local-count Model keys');
     if (rows.length) {
       const originalDocument = globalThis.document;
@@ -554,6 +554,21 @@ test('mixed ZCode reader sessions retain usage without attributing the unbound s
     assert.match(destination, /1234567890abcdee" data-reading-owner="unbound"/);
     assert.equal((destination.match(/data-reading-owner=/g) ?? []).length, 2);
   }
+});
+
+test('ZCode Where requires an attribution notice and still rejects a verified owner', () => {
+  const provider = SCENARIOS['provider-zcode-unbound'].provider;
+  const state = ctx({ view: { kind: 'deck', page: 2, range: 'today', scope: 'all' },
+    who: who({ withData: { ref: 'member', quota: true, usage: 0, unbound: 9300, explicitBinding: true } }),
+    expect: { provider, variant: 'unbound' } });
+  const violations = (whereNotice, sessions = ['unbound']) =>
+    judge({ ...clean(), provider: { whereNotice, sessions, projects: true } }, state).map(v => v.detail);
+  for (const line of ['1 more with an unknown account', '另有 1 个会话账号不明']) {
+    assert.deepEqual(violations([line]), []);
+    assert.match(violations([line], ['unbound', 'member'])[0], /Destination privacy/);
+  }
+  for (const notice of [[], ['Unknown account'], ['0 more with an unknown account'], ['Alpha']])
+    assert.match(violations(notice)[0], /Destination attribution notice/);
 });
 
 // A published model nobody used may be offered to the selected account. A model the account is shown as having used may not.

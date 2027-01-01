@@ -69,21 +69,21 @@ test('#2095 session-ranked models take precedence and live-only models remain av
 
 test('#2095 Destination explains imported and unbound ZCode history without listing it under an account', () => {
   const data = fixture(), usage = data.history.usage.recent30d;
-  assert.match(where(data).top, /Records without an account/);
+  assert.match(where(data).top, /Records with an unknown account/);
   assert.doesNotMatch(where(data).top, /No sessions recorded/);
   usage.sessions.push({ source: 'zcode', subscriptionRef: null, tokens: { total: 8 } });
   usage.sessions.push({ source: 'codex', subscriptionRef: null, tokens: { total: 8 } });
-  assert.match(where(data, null).top, /1 session without an account/);
+  assert.match(where(data, null).top, /1 session with an unknown account/);
   assert.doesNotMatch(where(data).top, /role="row"/);
   usage.otherSessions.count = 1;
-  assert.match(where(data).top, /At least 1 session without an account/);
+  assert.match(where(data).top, /At least 1 session with an unknown account/);
   usage.sessions.push({ source: 'zcode', subscriptionRef: null, tokens: { total: 8 } });
-  assert.match(where(data).top, /At least 2 sessions without an account/);
+  assert.match(where(data).top, /At least 2 sessions with an unknown account/);
   usage.subscriptionProjects.push({ subscriptionRef: row.id, sessionCount: 1 });
-  assert.doesNotMatch(where(data).top, /without an account/, 'a known bound session may have been capped');
+  assert.doesNotMatch(where(data).top, /unknown account|without an account/, 'a known bound session may have been capped');
   usage.subscriptionProjects.pop();
   data.history.subscriptions[0].sources = [];
-  assert.doesNotMatch(where(data).top, /without an account/);
+  assert.doesNotMatch(where(data).top, /unknown account|without an account/);
 });
 
 test('#2095 Destination preserves the session cap notice for older snapshots', () => {
@@ -92,7 +92,7 @@ test('#2095 Destination preserves the session cap notice for older snapshots', (
   usage.otherSessions.count = 1;
   const { top } = where(data);
   assert.match(top, /More not listed/);
-  assert.doesNotMatch(top, /without an account/);
+  assert.doesNotMatch(top, /unknown account|without an account/);
 });
 
 test('#2095 Destination does not count zero unassigned sessions for imported history', () => {
@@ -101,13 +101,13 @@ test('#2095 Destination does not count zero unassigned sessions for imported his
   data.history.usage.recent30d.bindings = [binding('imported_without_session', 0)];
   for (const selected of [row, null]) {
     const { top } = where(data, selected);
-    assert.match(top, /Records without an account[\s\S]*The import lacks a session ID/);
-    assert.doesNotMatch(top, /[0-9]+ sessions? without an account/);
+    assert.match(top, /Records with an unknown account[\s\S]*The import lacks a session ID/);
+    assert.doesNotMatch(top, /[0-9]+ sessions? (?:with an unknown|without an) account/);
   }
   data.history.usage.recent30d.bindings.push(binding('signed_out_at_read', 1));
-  assert.match(where(data).top, /1 session without an account/);
+  assert.match(where(data).lower, /1 more with an unknown account/);
   data.history.usage.recent30d.bindings.push(binding('before_cutoff', 1));
-  assert.match(where(data).top, /2 sessions without an account/);
+  assert.match(where(data).lower, /2 more with an unknown account/);
 });
 
 const unboundEntry = (source, over = {}) => ({ source, subscriptionRef: null, state: 'unbound', reason: 'before_cutoff',

@@ -2,6 +2,7 @@
 // #4239 Page-only states are captured here, alongside the hosted Deck scene.
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance } from '../fixture.mjs';
+import { teEdgeFixture } from '../te-edge-fixture.mjs';
 import { deck, LOCALES, session, whereData } from '../page-states-fixture.mjs';
 
 test.use({ timezoneId: 'UTC' });
@@ -14,6 +15,63 @@ const scene = () => whereData(ref => [
 ], { running: { 0: 41 }, usual: { 0: 86 }, unbound: true });
 
 const dotSelector = '.te-where-running > i';
+for (const locale of LOCALES) for (const theme of ['day', 'night']) {
+  test(`Hosted Where details fixture in ${locale} on ${theme}`, async ({ page }) => {
+    const d = deck(page, locale, { expect });
+    const data = teEdgeFixture('where-details', '2026-12-30T12:30:00Z');
+    await d.open({ page: 'where', data, range: 'today', appearance: { theme } });
+    const rows = page.locator('.te-where-session');
+    await expect(rows).toHaveCount(5);
+    await expect(rows.nth(1)).toContainText('1%');
+    await expect(rows.nth(1)).toContainText('38 t/s');
+    await expect(rows.first()).toHaveAttribute('aria-label', locale === 'en' ? /Session 1, first recorded 2026-12-30 at/ : /Session 1，首次记录于 2026-12-30/);
+    await expect(rows.nth(1)).toHaveAttribute('aria-label', locale === 'en' ? /Session, first recorded 2026-12-30 at/ : /会话，首次记录于 2026-12-30/);
+    await expect(rows.nth(2)).toContainText('123 t/s');
+    await expect(rows.nth(4).locator('.te-where-model .te-lead-mark')).toHaveCount(1);
+    await expect(rows.nth(4).locator('.te-where-tool .te-lead-mark')).toHaveCount(0);
+    const details = page.locator('.te-where-details');
+    const today = async (scope, expected) => {
+      const line = details.locator('dd span:has(strong)');
+      await expect(line).toHaveText(expected);
+      await page.evaluate(() => document.fonts.ready);
+      expect(await line.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+      if (locale === 'zh-CN') {
+        const name = `where-details-${scope}-today-${theme}-zh-CN.png`;
+        const body = await page.locator('[data-role=te-deck]').screenshot({ animations: 'disabled' });
+        await test.info().attach(name, { body, contentType: 'image/png' });
+      }
+    };
+    await rows.first().locator('[data-session-title]').click();
+    const figure = details.locator('dd strong');
+    await expect(figure).toHaveText('18%');
+    await expect(figure).toHaveCSS('font-weight', '700');
+    await today('all', locale === 'en' ? '18% of all tokens today' : '占全部订阅今天 token 的 18%');
+    await rows.nth(3).locator('[data-session-title]').click();
+    await expect(details.locator('dd [title]').filter({ hasText: '$4.20' })).toHaveAttribute('title',
+      locale === 'en' ? /other models in this session have no published price/ : /其余模型没有公开价格/);
+    await rows.nth(2).locator('[data-session-title]').click();
+    await expect(details).toHaveAttribute('data-wrapped', '');
+    await page.locator('[data-role=te-subscription]').first().click();
+    await expect(page.locator('.te-where-unconfirmed')).toBeVisible();
+    await rows.first().locator('[data-session-title]').click();
+    await expect(figure).toHaveText('19%');
+    await today('subscription', locale === 'en' ? '19% of tokens used here today' : '占本订阅今天 token 的 19%');
+  });
+
+  test(`Retained Where capture with the date and account note in ${locale} on ${theme}`, async ({ page }) => {
+    const d = deck(page, locale, { expect });
+    await d.open({ page: 'where', data: teEdgeFixture('where-details', '2026-12-29T10:00:00Z'), appearance: { theme } });
+    const heading = page.locator('.te-where-projects h2');
+    await expect(heading.locator('[data-role=te-where-account]')).toBeVisible();
+    await expect(heading.locator('[data-role=te-where-retained]')).toBeVisible();
+    await expect(heading).toHaveAttribute('data-wrapped', '');
+    await page.locator('[data-session-title]').first().click();
+    await page.locator('[data-role=te-model-key]').first().click();
+    await expect(page.locator('.te-compare-head [data-role=te-where-retained]')).toBeVisible();
+    await expect(page.locator('.te-compare-head [role=link]')).toContainText('›');
+  });
+}
+
 for (const locale of LOCALES) for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
   test(`Where rows, dot extremes and details in ${locale} on ${finish}`, async ({ page }, info) => {
     const d = deck(page, locale, { expect });

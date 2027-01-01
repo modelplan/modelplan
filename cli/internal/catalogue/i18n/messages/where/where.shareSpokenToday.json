@@ -1,4 +1,4 @@
 {
-  "en": "{share} of all tokens used today.",
-  "zh-CN": "token 占比 · {share}"
+  "en": "{share} of all tokens today",
+  "zh-CN": "占全部订阅今天 token 的 {share}"
 }

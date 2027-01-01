@@ -112,7 +112,14 @@ async function openDeck(page, state) {
     await moveFocus();
     // #2119: the chosen model stays across page and subscription changes, so the way back also chooses the view's first
     // model again. The first entry presses nothing, so what the page opens with is still checked.
-    if (entered && (await read()).shown['lamp:key-model-1'] === 'off') { await input([commit('key-model-1')]); await moveFocus(); }
+    if (entered && (await read()).shown['lamp:key-model-1'] === 'off') {
+      await input([commit('key-model-1')]);
+      await moveFocus();
+      if (scene.page === 'where' && (await read()).shown.panel === 'tier-comparison') {
+        await input([commit('key-model-1')]);
+        await moveFocus();
+      }
+    }
     entered = true;
     if (scene.page === 'alerts') { await input([commit('key-alert')]); await moveFocus(); }
     for (const element of scene.open ?? []) {

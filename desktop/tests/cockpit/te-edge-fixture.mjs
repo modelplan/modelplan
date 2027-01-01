@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Shared synthetic design evidence for issue #2487. Keep the base rich scene intact.
+import { loadScenes } from "../../../scripts/surfaces/load.mjs";
 import { pathToFileURL } from 'node:url';
-import { readFileSync } from 'node:fs';
 import { scenes, mutators } from '../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { fallbackLadder, withEffortComparisons, withoutCurrentEfforts } from './te-comparison-fixture.mjs';
 import { failed, withQuotaDisplay } from './quota-display-fixture.mjs';
@@ -35,11 +35,33 @@ const tokens = total => ({ total, input: total, output: 0, cacheRead: 0, cacheWr
 const all = selector => `document.querySelectorAll('${selector}').length`;
 const shownColumns = (unconfirmed, own) => `${all('[data-role=te-usage-unconfirmed]')} === ${unconfirmed} && ` +
   `${all('[data-role=te-usage-bar]')} === ${own} && ${all('[data-role=te-usage-key]')} === 1`;
+// The rows grow to fit their contents. The upper glass scrolls, and a redraw can reset its offset.
+// Resolve the live elements on every poll and check the result on the next pass after scrolling.
+const usageNoticeReady = `(() => {
+  const list = document.querySelector('[data-role=te-usage-rows]');
+  const glass = list?.closest('.te-top');
+  const notice = list?.lastElementChild;
+  if (!glass?.clientHeight || !notice?.matches('[data-role=te-usage-unbound]') ||
+      !notice.querySelector('b')?.textContent.trim() || !notice.querySelector('br')?.nextSibling?.textContent.trim()) return false;
+  const end = glass.scrollHeight - glass.clientHeight;
+  if (end > 0 && (glass.scrollTop <= 0 || Math.abs(end - glass.scrollTop) >= 2)) {
+    glass.scrollTop = glass.scrollHeight;
+    return false;
+  }
+  const box = notice.getBoundingClientRect();
+  const clip = glass.getBoundingClientRect();
+  return box.width > 0 && box.height > 0 && getComputedStyle(notice).visibility === 'visible' &&
+    box.top >= clip.top && box.bottom <= clip.bottom && box.left >= clip.left && box.right <= clip.right &&
+    notice.scrollWidth <= notice.clientWidth && notice.scrollHeight <= notice.clientHeight;
+})()`;
 const shownRows = (unconfirmed, own) => `${all('[data-reading-owner=unbound]')} === ${unconfirmed} && ` +
   `${all('[data-reading-owner]:not([data-reading-owner=unbound])')} === ${own} && ${all('.te-where-unconfirmed')} === 1`;
 export const unconfirmedScenes = {
-  'usage-unconfirmed-mixed': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 6) },
-  'usage-unconfirmed-only': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 0) },
+  'usage-unconfirmed-zcode-key': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 0) +
+    " && document.querySelector('.te-screen-title')?.textContent.includes('ZCode')" +
+    " && /1 ZCode session\\.|1 个 ZCode 会话。/.test(document.querySelector('[data-role=te-usage-unbound]')?.textContent)" },
+  'usage-unconfirmed-mixed': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 6), ready: usageNoticeReady },
+  'usage-unconfirmed-only': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 0), ready: usageNoticeReady },
   'usage-unconfirmed-all': { keys: ['key-page-usage'],
     shown: `${all('[data-reading^="usage:7d:unbound:"]')} === 2 && ${all('.te-usage-bars')} === 1` },
   'where-unconfirmed-only': { keys: ['key-sub-1', 'key-page-where'], shown: shownRows(3, 0) },
@@ -53,15 +75,28 @@ export const unconfirmedScenes = {
 
 /** Codex and Claude Code over the seven days the Deck opens on. A record's `days` are thousands of tokens, today last. */
 function unconfirmedRecords(data, scenario, at, seed) {
-  data.projection.rows = data.projection.rows.slice(0, 2);
-  data.subscriptions = data.subscriptions.slice(0, 2);
-  const tools = data.projection.rows.map((row, index) => ({ source: row.id, ref: data.subscriptions[index].subscriptionRef }));
+  const key = scenario === 'usage-unconfirmed-zcode-key';
+  if (key) {
+    const plan = sub('zai', { ref: '0000000000000036', observed: at(-2), windows: [win('week', { reset: at(120) })] });
+    const quota = scene([plan], { now: at(0) }).data;
+    const row = quota.projection.rows[0];
+    row.vendorKey = 'glm';
+    row.accounts[0].route = 'api_key_api';
+    data.projection.rows = quota.projection.rows;
+    data.subscriptions = quota.subscriptions;
+    data.details.forecasts = [];
+    data.details.subscriptions = [];
+  } else {
+    data.projection.rows = data.projection.rows.slice(0, 2);
+    data.subscriptions = data.subscriptions.slice(0, 2);
+  }
+  const tools = data.projection.rows.map((row, index) => ({ source: key ? 'zcode' : row.id, ref: data.subscriptions[index].subscriptionRef }));
   const [codex, claude] = tools;
   const onToday = thousands => [0, 0, 0, 0, 0, 0, thousands];
   const bound = (tool, sessions, days) => ({ ...tool, state: 'bound', sessions, days });
   const unbound = ({ source }, sessions, days, reason) => ({ source, ref: null, state: 'unbound', sessions, days, ...reason && { reason } });
   const own = [500, 500, 5000, 0, 3300, 1200, 800];
-  const records = {
+  const records = key ? [unbound(tools[0], 1, [300, 2000, 1000, 3000, 3000, 0, 400], 'before_cutoff')] : {
     'usage-unbound-name': [bound(codex, 0, own), unbound(codex, 0, onToday(400), 'imported_without_session')],
     'usage-unconfirmed-mixed': [bound(codex, 2, own), unbound(codex, 2, [3000, 2000, 1000, 3000, 300, 0, 400], 'signed_out_at_read')],
     'usage-unconfirmed-only': [unbound(codex, 2, [300, 2000, 1000, 3000, 3000, 0, 400], 'signed_out_at_read')],
@@ -322,6 +357,46 @@ export function teEdgeFixture(scenario, clock = edgeClock, tool = null) {
     data.details.resetEvents = resetEvents;
     data.details.subscriptions = [];
     withoutLedger(data);
+  } else if (['alerts-retained-unread', 'deck-retained-unread', 'alerts-retained-forecast-advice'].includes(scenario)) {
+    const forecast = scenario === 'alerts-retained-forecast-advice';
+    const account = row.accounts[0];
+    const weekly = account.windows.find(window => window.role === 'weekly');
+    delete weekly.expiresAt;
+    delete weekly.mcpRemaining;
+    Object.assign(weekly, { remainingPercent: forecast ? 65 : 15, current: false, observedAt: at(-15),
+      validUntil: at(-5), displayUntil: at(120) });
+    Object.assign(account, { windows: [weekly], valueState: 'retained', observedAt: weekly.observedAt,
+      freshUntil: weekly.validUntil, lastFailure: failed(row.id, 'timeout', at(-1)) });
+    Object.assign(row, { state: 'stale', expiresAt: null, stateAfterExpiry: null });
+    const [, red] = data.projection.rows;
+    data.projection.rows = [row];
+    data.projection.forecasts = [];
+    data.details.forecasts = [];
+    data.details.subscriptions = [];
+    data.details.resetEvents = [];
+    data.details.alerts = [];
+    withoutLedger(data);
+    data.projection.unread.records.push({ id: 'a'.repeat(32), source: row.id, subscriptionRef: ref,
+      windowId: weekly.id, severity: forecast ? 'warning' : 'critical', expiresAt: at(forecast ? 30 : 120) });
+    if (forecast) {
+      // The run-out raised the warning before the timeout. A second subscription has a live red quota.
+      const live = red.accounts[0];
+      const window = live.windows.find(w => w.role === 'weekly');
+      delete window.expiresAt;
+      delete live.lastFailure;
+      live.windows = [window];
+      window.remainingPercent = 15;
+      data.projection.rows.push(red);
+      data.projection.unread.records.push({ id: 'b'.repeat(32), source: red.id, subscriptionRef: live.subscriptionRef,
+        windowId: window.id, severity: 'critical', expiresAt: window.validUntil });
+      const model = data.details.publication.models[0];
+      model.efforts.push({ effort: 'high', label: 'High', ability: 45, cost: 3, time: null, star: false });
+      data.details.sessions = [{ sessionRef: '0000000000000064', subscriptionRef: live.subscriptionRef,
+        source: red.id, model: model.id, effort: 'high', projectLabel: null, lastObservedAt: at(-1),
+        state: 'running', rate: null, observedTotalTokens: 8000 }];
+    }
+    data.subscriptions = data.projection.rows.map(tool => ({ subscriptionRef: tool.accounts[0].subscriptionRef,
+      accounts: [{ tool: tool.id, account: structuredClone(tool.accounts[0]) }] }));
   } else if (scenario === 'alerts-half-read') {
     const account = row.accounts[0];
     const weekly = account.windows.find(window => window.role === 'weekly');
@@ -373,6 +448,39 @@ export function teEdgeFixture(scenario, clock = edgeClock, tool = null) {
         firstObservedAt: session.firstObservedAt, lastObservedAt: session.lastObservedAt };
     });
     Object.assign(today, { sessions, projects, tokens: tokens(total), sessionCount: sessions.length, projectCount: projects.length });
+  } else if (scenario === 'where-details') {
+    const sessions = [3_600_000, 100_000, 5_300_000, 10_000_000, 1_000_000].map((total, index) => ({
+      ...makeSession(index, index === 4 ? null : ref), tokens: tokens(total), share: total / 20_000_000,
+      running: index < 3, lastObservedAt: at(index < 3 ? -1 - index : -10 - index),
+      projectRef: 'p' + index, projectLabel: ['Workshop', 'Atlas', 'Studio', 'Garden', 'Harbor'][index],
+      tokenShares: index === 4 ? [{ base: 'all', state: 'account-unknown' }] :
+        ['all', 'subscription'].map(base => index === 1 ? { base, state: 'under-one-percent' } :
+          { base, state: 'known', percent: Math.round(100 * total / (base === 'all' ? 20_000_000 : 19_000_000)) }),
+    }));
+    Object.assign(sessions[1], { title: null, projectState: 'hidden', projectLabel: null });
+    sessions[2].title = 'Review the workshop notes and update the release checklist before the next deployment';
+    Object.assign(sessions[3], { costState: 'partial', costUsd: 4.2 });
+    const speeds = [[41, 86], [38], [123, 456]];
+    data.details.sessions = speeds.map(([rate, usual], index) => {
+      const { sessionRef, source, subscriptionRef, model, effort, lastObservedAt } = sessions[index];
+      const short = { en: rate + ' t/s', zh: rate + ' t/s' };
+      const text = usual ? { en: short.en + ' · usually ' + usual, zh: short.zh + ' · 平时 ' + usual } : short;
+      return { sessionRef, source, subscriptionRef, model, effort, lastObservedAt, projectLabel: null, state: 'running', rate,
+        liveSpeed: { state: 'measured', tokensPerSecond: rate, usualTokensPerSecond: usual, short, text, spoken: text } };
+    });
+    data.details.recentSessions = sessions.slice(0, 1).map(({ sessionRef, source, subscriptionRef, model, effort, projectLabel, lastObservedAt }) =>
+      ({ sessionRef, source, subscriptionRef, model, effort, projectLabel, lastObservedAt }));
+    const bindings = [
+      { source: 'codex', subscriptionRef: ref, state: 'bound', sessions: 4, tokens: tokens(19_000_000), pricedTokens: 0, costUsd: null },
+      { source: 'codex', subscriptionRef: null, state: 'unbound', reason: 'signed_out_at_read', sessions: 1,
+        tokens: tokens(1_000_000), pricedTokens: 0, costUsd: null },
+    ];
+    const projects = sessions.map(s => ({ ...today.projects[0], ref: s.projectRef, label: s.projectLabel, tokens: s.tokens,
+      share: s.share, sessions: 1, running: s.running, firstObservedAt: s.firstObservedAt, lastObservedAt: s.lastObservedAt,
+      sources: [s.source], subscriptionRefs: s.subscriptionRef ? [ref] : [] }));
+    Object.assign(today, { sessions, bindings, projects, tokens: tokens(20_000_000), sessionCount: 5, projectCount: 5 });
+    delete today.subscriptionProjects;
+    data.history.sources = ['codex'];
   } else if (scenario === 'where-unassigned') {
     const sources = ['codex', 'claude', 'copilot', 'local-cli'];
     today.sessions = sources.map((source, index) => ({
@@ -918,7 +1026,7 @@ export function teEdgeFixture(scenario, clock = edgeClock, tool = null) {
   const display = withQuotaDisplay(data);
   if (captureDate) {
     // Reuse the engine's candidate and move its local midnight to the capture clock.
-    const scenes = JSON.parse(readFileSync(new URL('../../../schema/app-cli/surfaces/scenes.json', import.meta.url)));
+    const scenes = loadScenes();
     const source = scenes.scenes.find(item => item.name === 'glance_date_reset_today');
     const candidates = source.projection.rows[0].accounts[0].quotaDisplay[0].events;
     const midnight = new Date(now);

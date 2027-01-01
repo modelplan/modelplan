@@ -2,7 +2,7 @@
 // #4258: the Deck's Usage page in both languages. The words come from the state table.
 // The two unverified-session notices still await #4398.
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
-import { deck, LOCALES, NOW, readTable, usageData, wordsOf } from '../page-states-fixture.mjs';
+import { deck, LOCALES, modelKeyComparison, NOW, readTable, usageData, wordsOf } from '../page-states-fixture.mjs';
 import { teEdgeFixture } from '../te-edge-fixture.mjs';
 
 test.use({ timezoneId: 'UTC' });
@@ -182,7 +182,7 @@ const STATES = {
       const sentence = text.replace('{n}', '1').replace('sessions', 'session');
       await d.rowSays(d.page.locator('[data-role=te-usage-unbound]'), sentence);
       expect((await d.glass()).split(sentence)).toHaveLength(2);
-    }, both('#4398')),
+    }),
   ],
   'usage-sessions-left-out-key': [
     check('one unverified session left out of the API key', async d => {
@@ -193,7 +193,7 @@ const STATES = {
       const sentence = text.replace('{n}', '1').replace('sessions', 'session');
       await d.rowSays(d.page.locator('[data-role=te-usage-unbound]'), sentence);
       expect((await d.glass()).split(sentence)).toHaveLength(2);
-    }, both('#4398')),
+    }),
   ],
   'usage-sessions-app-not-running': [
     check('records from while the app was not running', async d => {
@@ -211,6 +211,9 @@ const STATES = {
       const text = await line.innerText();
       expect(text.indexOf(first)).toBeLessThan(text.indexOf(more));
     }, both('#4574')),
+  ],
+  'usage-model-key-comparison': [
+    check('the model comparison on Usage', d => modelKeyComparison(d, 'usage', expect), both('#4646')),
   ],
 };
 

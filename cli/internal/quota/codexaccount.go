@@ -11,6 +11,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
@@ -119,7 +120,10 @@ type accountSnap struct {
 	// SubscriptionRef: the account's reference (identity.go); the identity itself is not kept.
 	SubscriptionRef string `json:"subscriptionRef,omitempty"`
 	// SessionBindingSince is the first observation of this uninterrupted subscription.
+	// An explicit zero ends the evidence. An absent field is a legacy snapshot.
 	SessionBindingSince *time.Time `json:"sessionBindingSince,omitempty"`
+	// HoldPeriod distinguishes verifications even when their timestamps coincide.
+	HoldPeriod string `json:"holdPeriod,omitempty"`
 	// A failed attempt can outlive the windows in Good. Keep only the original
 	// verification and its grant, separately from the quota display.
 	FailedReadBinding *codexSessionEvidence `json:"failedReadBinding,omitempty"`
@@ -164,10 +168,11 @@ type codexSessionEvidence struct {
 	Ref        string `json:"subscriptionRef"`
 	Generation string `json:"loginGeneration"`
 	// FileSeen is accountSnap.LoginFileSeen of that read.
-	FileSeen  bool                  `json:"loginFileSeen,omitempty"`
-	Observed  time.Time             `json:"observedAt"`
-	Since     time.Time             `json:"since"`
-	Admission *consent.CaptureStamp `json:"admission,omitempty"`
+	FileSeen   bool                  `json:"loginFileSeen,omitempty"`
+	Observed   time.Time             `json:"observedAt"`
+	Since      time.Time             `json:"since"`
+	HoldPeriod string                `json:"holdPeriod,omitempty"`
+	Admission  *consent.CaptureStamp `json:"admission,omitempty"`
 }
 
 // codexCaptureAllowed (macrev2-1493-6): a Codex account capture is shown only while the grant
@@ -933,6 +938,12 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		return err
 	}
 	defer admission()
+	if IdentityOff() {
+		// The old period is already invalid. Quota can refresh while erasure awaits a retry.
+		if err := EraseCodexHolds(cache); err != nil && !errors.Is(err, speed.ErrCodexHoldsUnreadable) {
+			return err
+		}
+	}
 	state, mode := consent.Current()
 	first := codexFirstRoute(state, mode)
 	if first == "" {
@@ -1083,10 +1094,32 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 				bb.Discard("route_moved")
 				return errCodexAccountChanged
 			}
-			if err := save(cache, s); err != nil {
+			publish := func() error {
+				if err := save(cache, s); err != nil {
+					return err
+				}
+				published = true
+				return nil
+			}
+			// A transient failure keeps its original evidence. A definitive break
+			// ends every hold, even for sessions outside the observer's recent logs.
+			if s.Status == "ok" || s.FailedReadBinding == nil {
+				e := s.binding().current(current, loginGeneration, now)
+				if err := speed.PublishCodexBinding(cache, e.verification(), publish); err != nil {
+					// The account lock and consent fence still protect the old snapshot.
+					// A busy ledger can delay settlement, but a later return to the old
+					// account must never bridge a break we already observed.
+					prior := previous.binding().evidence
+					if !published && prior.Ref != "" && (e.Ref != prior.Ref || e.Since.After(prior.Observed)) {
+						previous.SessionBindingSince = &time.Time{}
+						previous.FailedReadBinding = nil
+						return errors.Join(err, save(cache, previous))
+					}
+					return err
+				}
+			} else if err := publish(); err != nil {
 				return err
 			}
-			published = true
 			noteFirstRead(cache, toolid.Codex, firstReadCode(s.Status, s.ErrorCode)) // #3001: under the fence
 			if bb != nil {
 				if s.Route != "" {

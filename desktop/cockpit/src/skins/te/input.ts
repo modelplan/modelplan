@@ -229,7 +229,7 @@ export function returnToRow(c: TE) {
   }
   Object.assign(c, { screenPage, page, range, alerts, openedAlertIDs: saved.openedAlertIDs, modelID, pickedModelID, preview: null, more: false });
   c.whereSession = saved.whereSession;
-  c.whereComparison = false;
+  c.whereComparison = !!saved.whereComparison;
   c.navigation = { row: saved.row, back: saved.previous };
   keepTape(c);
   c.refresh();
@@ -265,7 +265,7 @@ export function act(c: TE, action: string, button?: HTMLElement) {
     /^model[0-3]$/.test(action) ? c.modelButtons[Number(action.slice(5))] : undefined);
   if (disabledKey && disabledKey.disabled) { showLockedKeyHint(c, disabledKey); return; }
   c.clearModelComparison?.();
-  if (c.screenPage === 2 && (c.whereSession || c.whereComparison)) {
+  if (c.screenPage === 2) {
     const model = /^model[0-2]$/.test(action) ? c.models[Number(action.slice(5))] : undefined;
     c.whereComparison = !!model && !(c.whereComparison && c.modelID === model.model.id);
     if (!COCKPIT_RANGES.includes(action as CockpitRange)) c.whereSession = undefined;
@@ -485,11 +485,10 @@ export type TEKey = Pick<KeyboardEvent, 'key' | 'metaKey' | 'altKey' | 'ctrlKey'
 function escapeDeck(c: TE, event: TEKey, owner: ReturnType<typeof inputOwner>) {
   if (event.key === 'Escape' && !event.altKey && !event.ctrlKey && !owner && (c.whereSession || c.whereComparison)) {
     if (!event.repeat) {
-      if (c.whereSession) c.act('projects');
-      else {
+      if (c.whereComparison) {
         c.whereComparison = false;
         c.refresh();
-      }
+      } else c.act('projects');
     }
     return;
   }

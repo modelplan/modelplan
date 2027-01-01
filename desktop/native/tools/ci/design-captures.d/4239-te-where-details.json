@@ -1,0 +1,37 @@
+{
+  "id": "4239-te-where-details",
+  "surfaces": ["desktop/native/ModelPlanCockpitWeb/Sources/"],
+  "filter": "G1SettingsJourneys/testHostedDesignCaptureStates",
+  "states": ["where-details"],
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+  ],
+  "swiftFlags": ["-DMODELPLAN_TEST_ONLY_SPI"],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "where-share-list-silver-en-US.png", "where-share-list-silver-zh-CN.png",
+    "where-share-list-black-en-US.png", "where-share-list-black-zh-CN.png",
+    "where-details-running-silver-en-US.png", "where-details-running-silver-zh-CN.png",
+    "where-details-running-black-en-US.png", "where-details-running-black-zh-CN.png",
+    "where-details-idle-partial-price-silver-en-US.png", "where-details-idle-partial-price-silver-zh-CN.png",
+    "where-details-idle-partial-price-black-en-US.png", "where-details-idle-partial-price-black-zh-CN.png",
+    "where-details-unknown-account-silver-en-US.png", "where-details-unknown-account-silver-zh-CN.png",
+    "where-details-unknown-account-black-en-US.png", "where-details-unknown-account-black-zh-CN.png",
+    "where-details-subscription-today-silver-en-US.png", "where-details-subscription-today-silver-zh-CN.png",
+    "where-details-subscription-today-black-en-US.png", "where-details-subscription-today-black-zh-CN.png",
+    "where-subscription-unknown-group-silver-en-US.png", "where-subscription-unknown-group-silver-zh-CN.png",
+    "where-subscription-unknown-group-black-en-US.png", "where-subscription-unknown-group-black-zh-CN.png",
+    "where-details-retained-silver-en-US.png", "where-details-retained-silver-zh-CN.png",
+    "where-details-retained-black-en-US.png", "where-details-retained-black-zh-CN.png",
+    "where-retained-unknown-note-silver-en-US.png", "where-retained-unknown-note-silver-zh-CN.png",
+    "where-retained-unknown-note-black-en-US.png", "where-retained-unknown-note-black-zh-CN.png",
+    "where-details-long-title-silver-en-US.png", "where-details-long-title-silver-zh-CN.png",
+    "where-details-long-title-black-en-US.png", "where-details-long-title-black-zh-CN.png",
+    "where-details-comparison-silver-en-US.png", "where-details-comparison-silver-zh-CN.png",
+    "where-details-comparison-black-en-US.png", "where-details-comparison-black-zh-CN.png"
+  ],
+  "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+}
