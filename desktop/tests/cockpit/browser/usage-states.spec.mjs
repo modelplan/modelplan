@@ -3,7 +3,7 @@
 // #4258. The words come from the table, not from here. Where the app does not show a row yet, the check is an expected
 // failure (test.fail) and the row carries code_differs. No pictures. Fixed clock, synthetic usage only.
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
-import { deck, LOCALES, NOW, readTable, usageData, wordsOf } from '../page-states-fixture.mjs';
+import { deck, LOCALES, modelKeyComparison, NOW, readTable, usageData, wordsOf } from '../page-states-fixture.mjs';
 import { teEdgeFixture } from '../te-edge-fixture.mjs';
 
 test.use({ timezoneId: 'UTC' });
@@ -167,6 +167,9 @@ const STATES = {
       const text = await line.innerText();
       expect(text.indexOf(first)).toBeLessThan(text.indexOf(more));
     }, both('#4574')),
+  ],
+  'usage-model-key-comparison': [
+    check('the model comparison on Usage', d => modelKeyComparison(d, 'usage', expect), both('#4646')),
   ],
 };
 

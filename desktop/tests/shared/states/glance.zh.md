@@ -707,6 +707,7 @@
 - 操作：Subscription P13
 - 不能出现：Running lamp, run-out badge
 - 出处：#4633; #4640; #4645
+- 代码与设计不同处：no scene yet; the engine lacks the unfinished removal state. [differs: engine]
 
 ## 动效（movements）
 

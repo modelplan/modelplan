@@ -892,6 +892,7 @@
 - 操作：Hover card P12
 - 不能出现：Bar, forecast, second window row repeating the amount
 - 出处：#4637; #4642; #4645
+- 代码与设计不同处：no scene yet; the card lacks a monthly amount without a limit. [differs: engine, native]
 
 ## 74. tile-monthly-amount-no-limit
 
@@ -902,6 +903,7 @@
 - 操作：Tile P11
 - 不能出现：Percentage, reset
 - 出处：#4637; #4642; #4645
+- 代码与设计不同处：no scene yet; the tile lacks a monthly amount without a limit. [differs: engine, native]
 
 ## 75. tile-key-removal-unfinished
 
@@ -912,6 +914,7 @@
 - 操作：Tile P11
 - 不能出现：Running lamp, run-out badge
 - 出处：#4633; #4640; #4645
+- 代码与设计不同处：no scene yet; the tile lacks the unfinished removal state. [differs: engine, native]
 
 ## 76. card-key-removal-unfinished
 
@@ -922,6 +925,7 @@
 - 操作：Hover card P12
 - 不能出现：Running lamp, run-out badge
 - 出处：#4633; #4640; #4645
+- 代码与设计不同处：no scene yet; the card lacks the unfinished removal cause and step. [differs: engine, native]
 
 ## 动效（movements）
 

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- 由 quota.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/quota-view.mjs -->
 
-# 额度页状态表（81 个状态）
+# 额度页状态表（82 个状态）
 
 ## 1. current-all
 
@@ -869,3 +869,15 @@
 - 操作：订阅管理 / Subscriptions
 - 不能出现：Running lamp, run-out badge
 - 出处：#4633; #4640; #4645
+- 代码与设计不同处：The Deck omits the question mark on the kept reading.
+
+## 82. quota-model-key-comparison
+
+- 中文字样：（这个状态不显示字）
+- 英文字样：（这个状态不显示字）
+- 情形：A model key is pressed on Quota
+- 要看到：Quota stays open. The lower half shows the model comparison. The model name in the comparison title carries › and opens Models at that model. Press the same key or Esc to return.
+- 操作：P20, P21
+- 不能出现：Any other lower view during comparison
+- 出处：#4218; #4646; presses.json P20, P21; docs/design/4241-beta8-pages.md
+- 代码与设计不同处：The key lights the model without opening the comparison. The title lacks the link to Models.

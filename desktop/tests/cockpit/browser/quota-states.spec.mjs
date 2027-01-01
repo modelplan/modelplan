@@ -8,6 +8,7 @@ import { edgeClock, teEdgeFixture } from '../te-edge-fixture.mjs';
 import { after, FRI_1530, FRI_2042, HOURS_2, openDeck, resetEvent, scene, screenText,
   SEEN_0920, SEEN_1218, sub, THU_1242, weekdayPeaks, win } from '../quota-states-fixture.mjs';
 import { cutLines } from '../text-fit.mjs';
+import { modelKeyComparison } from '../page-states-fixture.mjs';
 
 test.use({ timezoneId: 'UTC' });
 
@@ -1186,7 +1187,10 @@ const STATES = {
       expect(await d.texts('.te-lower .te-badge')).toEqual([badge]);
       await d.says(cause, LINE);
       await d.says(step, '.te-lower');
-    }),
+    }, both('#4633')),
+  ],
+  'quota-model-key-comparison': [
+    check('the model comparison on Quota', d => modelKeyComparison(d, 'quota', expect), both('#4646')),
   ],
 };
 
