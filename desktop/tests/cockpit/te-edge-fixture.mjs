@@ -383,10 +383,16 @@ export function teEdgeFixture(scenario, clock = edgeClock, tool = null) {
     data.details.resetEvents = [];
     data.details.alerts = [];
     withoutLedger(data);
-  } else if (scenario === 'where-no-project') {
-    const sessions = [makeSession(0), makeSession(1), makeSession(2)];
-    Object.assign(sessions[1], { projectRef: 'p2', projectLabel: 'Studio' });
-    Object.assign(sessions[2], { projectRef: null, projectKind: 'none', projectState: 'none', projectLabel: null });
+  } else if (scenario === 'where-no-project' || scenario === 'where-no-project-rest') {
+    const rest = scenario === 'where-no-project-rest';
+    // Four visible projects leave twelve more and one unassigned session in the subtotal.
+    const labels = rest ? ['Workshop', 'Studio', 'Atlas', 'Orchard', 'Library', 'Garden', 'Harbor', 'Field notes',
+      'Archive', 'Compass', 'Ledger', 'Map', 'Sketches', 'Journal', 'Index', 'Calendar'] : [seed.projectLabel, 'Studio'];
+    const sessions = labels.map((projectLabel, index) => ({
+      ...makeSession(index), projectRef: 'p' + (index + 1), projectLabel, tokens: tokens(((rest ? 17 : 8) - index) * 1000),
+    }));
+    sessions.push({ ...makeSession(sessions.length), projectRef: null, projectKind: 'none', projectState: 'none',
+      projectLabel: null, tokens: tokens(rest ? 1000 : 6000) });
     const total = sessions.reduce((sum, session) => sum + session.tokens.total, 0);
     const projects = sessions.map(session => {
       session.share = session.tokens.total / total;

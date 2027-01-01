@@ -65,6 +65,7 @@ type PerfLedger struct {
 	zcodeAllows       func(time.Time, string) bool // current ZCode attribution gate
 	cleared           Cleared                      // while observing: the clear boundaries (cleared.go)
 	zsplit            bool                         // saved ZCode /1 usage was normalised on load: the next write keeps it
+	titlesDropped     bool                         // stored titles of unstated origin were dropped on load: the next write erases them (#4252)
 
 	recordedDeferredLink bool    // this scan must commit its omission proofs together with its cursor
 	removedDays          []Daily // proven removals for this write only
@@ -128,9 +129,11 @@ type PerfSession struct {
 	ProjectRule int `json:"projectRule,omitempty"`
 	// ProjectKind: repo | workspace | independent | home | none (projectid.go); "" for a session recorded before it.
 	ProjectKind string `json:"projectKind,omitempty"`
-	// Title: the tool's own generated or user-set session title, only while project labels are on (D470 3).
-	// A Codex thread with no name is titled by its first message (b8-owner-64). Local only, like the label.
-	Title string `json:"title,omitempty"`
+	// Title: the title the person or the tool gave the session, only while project labels are on (D470 3), and
+	// TitleOrigin what is known about it (titleorigin.go). A first message or a title of unknown origin is never kept
+	// (#4252). Read it through StatedTitle. Local only, like the label.
+	Title       string      `json:"title,omitempty"`
+	TitleOrigin TitleOrigin `json:"titleOrigin,omitempty"`
 	// SubscriptionRef: the account the harness was signed in to when the session's first turn
 	// with a known one was read; "" when unknown.
 	SubscriptionRef string `json:"subscriptionRef,omitempty"`
@@ -254,6 +257,7 @@ func loadPerfUpTo(cache string, limit int) (l PerfLedger, ok bool) {
 		}
 	}
 	l.zsplit = split || l.SchemaVersion != LedgerSchema // readers see it at once; the next write keeps it
+	l.titlesDropped = l.dropUnstatedTitles()
 	l.SchemaVersion = LedgerSchema
 	return l, true
 }
@@ -302,8 +306,9 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 	}
 	changed := false
 	for i := range l.Sessions {
-		if !labels && (l.Sessions[i].ProjectLabel != "" || l.Sessions[i].Title != "") {
-			l.Sessions[i].ProjectLabel, l.Sessions[i].Title, changed = "", "", true
+		if s := &l.Sessions[i]; !labels {
+			changed = s.clearTitle() || s.ProjectLabel != "" || changed
+			s.ProjectLabel = ""
 		}
 	}
 	for i := range l.Live {
@@ -311,7 +316,7 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 			l.Live[i].ProjectLabel, changed = "", true
 		}
 	}
-	if !f(&l) && !created && !changed && !oversize && !l.zsplit {
+	if !f(&l) && !created && !changed && !oversize && !l.zsplit && !l.titlesDropped {
 		return nil
 	}
 	roll := rollup(l.Rows, "") // before pruning, so days perf.json lets go are kept in daily-long.json
@@ -386,10 +391,10 @@ func (l *PerfLedger) titleSessions(key, source, custom, ai string) bool {
 		if s.Key != key || s.Source != source {
 			continue
 		}
-		if t := cleanTitle(custom); t != "" && s.Title != t {
-			s.Title, changed = t, true
-		} else if t := cleanTitle(ai); t != "" && s.Title == "" {
-			s.Title, changed = t, true
+		if cleanTitle(custom) != "" {
+			changed = s.noteTitle(custom, titleOriginOf(source)) || changed
+		} else if s.StatedTitle() == "" {
+			changed = s.noteTitle(ai, titleOriginOf(source)) || changed
 		}
 	}
 	return changed
@@ -518,19 +523,15 @@ func (l *PerfLedger) addSession(key, source string, t turn) {
 	} else {
 		l.disown(s, e)
 	}
-	// The project label guard uses the tool's actual thread name regardless of display settings.
-	// An opt-in first-message title is for display only.
-	np := t.np
-	title := np.Title
+	// The project label guard uses the tool's own title regardless of display settings and of its origin.
+	np, origin := t.np, titleOriginOf(source)
 	if np.Title == "" && source == "codex" && np.Thread != "" {
 		labels := l.codexLabels(np.Thread)
-		np.Title, title = labels.name, labels.title
+		np.Title, origin = labels.name, labels.origin()
 	}
 	l.attribute(s, key, source, t.cwd, np, epoch)
 	if l.titles {
-		if title := cleanTitle(title); title != "" {
-			s.Title = title
-		}
+		s.noteTitle(np.Title, origin)
 	}
 	d := day(t.at)
 	for _, q := range t.all {
