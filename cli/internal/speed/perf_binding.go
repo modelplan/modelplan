@@ -2,6 +2,8 @@
 package speed
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"time"
@@ -117,6 +119,22 @@ type CodexHold struct {
 	VerifiedAt time.Time `json:"verifiedAt"`
 }
 
+// A writer must not discard a hold whose evidence it cannot interpret.
+func (h *CodexHold) UnmarshalJSON(data []byte) error {
+	type savedHold CodexHold
+	var saved savedHold
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&saved); err != nil {
+		return err
+	}
+	if saved.Ref == "" || saved.VerifiedAt.IsZero() {
+		return errors.New("invalid Codex hold")
+	}
+	*h = CodexHold(saved)
+	return nil
+}
+
 func (l *PerfLedger) bindSession(s *PerfSession, at time.Time, first, unattributed bool) {
 	if s.Unbound {
 		if s.Held != nil && (l.codexHold == nil || *s.Held != *l.codexHold || at.Before(l.subscriptionSince)) {
@@ -175,7 +193,7 @@ func PublishCodexBinding(cache, ref, period string, since, observed time.Time, l
 		return errors.New("performance ledger busy")
 	}
 	defer unlock()
-	l, ok := loadPerfUpTo(cache, recoverMax)
+	l, ok := loadPerfForWrite(cache)
 	if err := publish(); err != nil {
 		return err
 	}
@@ -227,7 +245,7 @@ var ErrCodexHoldsUnreadable = errors.New("performance ledger unreadable; retry c
 
 // EraseCodexHoldsLocked is for cleanup that already holds the ledger locks.
 func EraseCodexHoldsLocked(cache string, invalidate func() error) error {
-	l, ok := loadPerfUpTo(cache, recoverMax)
+	l, ok := loadPerfForWrite(cache)
 	if !ok {
 		if err := invalidate(); err != nil {
 			return err

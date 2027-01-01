@@ -1494,7 +1494,6 @@ func TestCodexMonthlyCreditLimitPrecedence(t *testing.T) {
 
 func TestRefreshCodexAccountUnreadablePerformance(t *testing.T) {
 	for name, contents := range map[string]string{
-		"legacy":       `{"schemaVersion":1,"stores":{"zcode:a":{"rowid":42},"opencode:b":{"rowid":70}}}`,
 		"damaged":      `{"schemaVersion":4,"sessions":[`,
 		"newer":        `{"schemaVersion":99,"since":"2026-01-01T00:00:00Z","future":true}`,
 		"identity off": `{"schemaVersion":99,"since":"2026-01-01T00:00:00Z","sessions":[{"source":"codex","held":{"ref":"old"}}]}`,

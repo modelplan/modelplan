@@ -1,6 +1,7 @@
 package speed
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -233,17 +234,49 @@ func LoadPerf(cache string) (PerfLedger, bool) {
 	}
 	return l, ok
 }
-func loadPerf(cache string) (l PerfLedger, ok bool) { return loadPerfUpTo(cache, maxFile) }
+func loadPerf(cache string) (l PerfLedger, ok bool) {
+	return loadPerfUpTo(cache, maxFile, false)
+}
+
+func loadPerfForWrite(cache string) (PerfLedger, bool) {
+	return loadPerfUpTo(cache, recoverMax, true)
+}
+
+// A schema 1 watermark contains only database cursors. Decode the narrow
+// format strictly so a writer cannot discard unknown data as an empty ledger.
+func legacyWatermarks(data []byte, l PerfLedger) bool {
+	if l.SchemaVersion != 1 || l.Stores == nil {
+		return false
+	}
+	var legacy struct {
+		SchemaVersion int                  `json:"schemaVersion"`
+		Stores        map[string]*DBCursor `json:"stores"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&legacy) != nil {
+		return false
+	}
+	for _, cursor := range legacy.Stores {
+		if cursor == nil || cursor.RowID < 0 {
+			return false
+		}
+	}
+	return true
+}
 
 // loadPerfUpTo reads perf.json up to limit bytes. Readers use maxFile; the writer uses recoverMax, so a file that grew past the
 // reader limit is read whole and shrunk by the next write instead of staying unreadable for good.
-func loadPerfUpTo(cache string, limit int) (l PerfLedger, ok bool) {
-	missing, err := readLedger(PerfPath(cache), limit, &l)
+func loadPerfUpTo(cache string, limit int, allowWatermarks bool) (l PerfLedger, ok bool) {
+	data, missing, err := readLedgerBytes(PerfPath(cache), limit)
 	if missing {
 		return PerfLedger{SchemaVersion: LedgerSchema}, true
 	}
-	if err != nil || l.SchemaVersion < 1 || l.SchemaVersion > LedgerSchema || l.Since.IsZero() {
+	if err != nil || json.Unmarshal(data, &l) != nil || l.SchemaVersion < 1 || l.SchemaVersion > LedgerSchema {
 		return PerfLedger{}, false // another schema (a newer build's) is not ours to read or overwrite
+	}
+	if l.Since.IsZero() && (!allowWatermarks || !legacyWatermarks(data, l)) {
+		return PerfLedger{}, false
 	}
 	// The ZCode split of saved /1 usage runs only for a schema 1 file (a later one is never split again). The next
 	// write keeps it and stamps LedgerSchema.
@@ -274,7 +307,7 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 		return nil
 	}
 	defer unlock()
-	l, ok := loadPerfUpTo(cache, recoverMax)
+	l, ok := loadPerfForWrite(cache)
 	if !ok {
 		return nil // not ours to overwrite
 	}

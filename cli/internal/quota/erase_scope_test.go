@@ -399,3 +399,55 @@ func TestCodexDisconnectUnreadablePerformance(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexCleanupWithLegacyPerformance(t *testing.T) {
+	const legacy = `{"schemaVersion":1,"stores":{"zcode:a":{"rowid":42},"opencode:b":{"rowid":70}}}`
+	for _, action := range []string{"runtime withdrawal", "saved login forget"} {
+		for name, contents := range map[string]string{
+			"legacy":       legacy,
+			"damaged":      `{"schemaVersion":1,"stores":`,
+			"unknown hold": `{"schemaVersion":1,"stores":{},"sessions":[{"source":"codex","held":{"future":"account"}}]}`,
+		} {
+			t.Run(action+"/"+name, func(t *testing.T) {
+				isolateHome(t)
+				cache := t.TempDir()
+				state, err := consent.EnsureStore(consent.Path())
+				if err != nil {
+					t.Fatal(err)
+				}
+				grant := consent.Grant{RequestID: "withdraw", ExpectStoreEpoch: state.StoreEpoch,
+					ExpectGeneration: state.Generation, ConsentTextVersion: consent.TextVersion}
+				scope, route := consent.ScopeCodexRuntimeUsage, "app-server"
+				if action == "saved login forget" {
+					scope, route = consent.ScopeCodexAccountUsageSavedLogin, "oauth"
+					grant.Forget = []string{scope}
+				} else {
+					grant.Deny = []string{scope}
+				}
+				if err := save(cache, &accountSnap{SchemaVersion: 1, Status: "ok", Route: route, ObservedAt: acctNow}); err != nil {
+					t.Fatal(err)
+				}
+				path := speed.PerfPath(cache)
+				if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+					t.Fatal(err)
+				}
+				receipt, err := consent.ApplyGrant(consent.Path(), grant, consent.GrantHooks{
+					Cleanup: func(id string, forget bool) error { return EraseScope(Paths{Cache: cache}, id, forget) },
+				})
+				if err != nil || !receipt.Committed {
+					t.Fatalf("withdrawal failed: %+v, %v", receipt, err)
+				}
+				pending := name != "legacy"
+				if consent.Capture().CleanupPending(scope) != pending || (len(receipt.CleanupPending) != 0) != pending {
+					t.Fatalf("wrong cleanup state: %+v", receipt)
+				}
+				if _, err := os.Stat(accountPath(cache)); !pending && !os.IsNotExist(err) {
+					t.Fatalf("account reading survived cleanup: %v", err)
+				}
+				if got, err := os.ReadFile(path); err != nil || string(got) != contents {
+					t.Fatalf("cleanup changed performance history: %v", err)
+				}
+			})
+		}
+	}
+}
