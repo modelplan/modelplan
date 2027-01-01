@@ -4339,31 +4339,31 @@
          "zh": ""
         },
         "value": {
-         "en": "100",
-         "zh": "100"
+         "en": "Used",
+         "zh": "用完"
         },
         "unit": {
-         "en": "%",
-         "zh": "%"
+         "en": "",
+         "zh": ""
         },
         "detail": {
          "en": "back in 3d",
          "zh": "3天后恢复"
         },
         "mark": "none",
-        "emphasis": "value",
+        "emphasis": "detail",
         "bar": {
          "lit": 0,
          "needle": 0.4286
         },
         "long": {
          "value": {
-          "en": "100",
-          "zh": "100"
+          "en": "Used",
+          "zh": "用完"
          },
          "unit": {
-          "en": "%",
-          "zh": "%"
+          "en": "",
+          "zh": ""
          },
          "detail": {
           "en": "back in 3d",
@@ -4374,7 +4374,7 @@
           "zh": "3天"
          },
          "mark": "none",
-         "emphasis": "value",
+         "emphasis": "detail",
          "bar": {
           "lit": 0,
           "needle": 0.4286
@@ -4477,12 +4477,12 @@
           "zh": "周"
          },
          "value": {
-          "en": "100",
-          "zh": "100"
+          "en": "Used",
+          "zh": "用完"
          },
          "unit": {
-          "en": "%",
-          "zh": "%"
+          "en": "",
+          "zh": ""
          },
          "detail": {
           "en": "back in 3d",
@@ -4501,7 +4501,7 @@
           "zh": ""
          },
          "mark": "none",
-         "emphasis": "value",
+         "emphasis": "detail",
          "bar": {
           "lit": 0,
           "needle": 0.4286
@@ -4583,12 +4583,12 @@
             "zh": "周"
            },
            "value": {
-            "en": "100",
-            "zh": "100"
+            "en": "Used",
+            "zh": "用完"
            },
            "unit": {
-            "en": "%",
-            "zh": "%"
+            "en": "",
+            "zh": ""
            },
            "detail": {
             "en": "back in 3d",
@@ -4607,7 +4607,7 @@
             "zh": ""
            },
            "mark": "none",
-           "emphasis": "value",
+           "emphasis": "detail",
            "bar": {
             "lit": 0,
             "needle": 0.4286

@@ -7,15 +7,18 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/advise"
+	"github.com/modelplan/modelplan/cli/internal/catalogue"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
 func (s Style) ratePoint(p advise.RatePoint) string {
 	if p.Multiplier == nil {
+		locale := "zh-CN"
 		if s.T.Pts == "pts" {
-			return "unknown"
+			locale = "en"
 		}
-		return "未知"
+		unknown, _ := (catalogue.Message{Key: "common.unknown"}).Text(locale)
+		return unknown
 	}
 	out := fmt.Sprintf("×%g", *p.Multiplier)
 	if p.Status != "CONFIRMED" {
