@@ -165,6 +165,12 @@ function nameActions(c: TE) {
     name.dataset.leadAction = '';
     // A shortened model name keeps its full name for assistive technology.
     const full = name.querySelector('[aria-label]')?.getAttribute('aria-label') ?? name.textContent!.trim();
+    // The comparison heading reads the model in full. Only the link announces its destination.
+    const heading = name.parentElement;
+    if (heading?.classList.contains('te-compare-head')) {
+      const parts = [...heading.children].filter(part => part.getAttribute('aria-hidden') !== 'true');
+      heading.setAttribute('aria-label', parts.map(part => part === name ? full : part.textContent).join(' '));
+    }
     name.setAttribute('aria-label', full + ' · ' + pages[page]);
   }
   for (const row of c.screen.querySelectorAll<HTMLElement>(':is([role=row], .te-reminders li, .te-quota-conclusion):not([data-lead])')) {
