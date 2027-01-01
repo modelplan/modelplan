@@ -35,7 +35,7 @@ These are the current default paths on macOS. `~` means your home folder. In Fin
 | `~/Library/Application Support/ModelPlan/Native/community-v1.json` | App preferences for language, favorite models and the model picker. |
 | `~/Library/Caches/modelplan/` | Shared CLI publication cache, observed readings, local history and reader state. `observed/effort-suggestion.json` also holds the CLI's weekly suggestion preferences. If you configured `MODELPLAN_CACHE`, that directory replaces this cache path. |
 | `~/.config/modelplan/consent.json` | Shared reader permissions and consent receipts. |
-| `~/.config/modelplan/` | Other ModelPlan configuration, including `local.json` for declared plans, `connections.json` for reader selections and `codexbar.json` for bridge configuration, when present. |
+| `~/.config/modelplan/` | Other ModelPlan configuration, including `local.json` for declared plans and `connections.json` for reader selections, when present. |
 
 The cache and configuration are shared with standalone CLI and plugin copies. Removing them resets those clients too. The app preference files are separate from the shared consent file.
 

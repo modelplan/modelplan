@@ -175,11 +175,13 @@ test('fetch-cli records why it failed and leaves no CLI behind', async () => {
   await rm(home, { recursive: true });
 });
 
-test('setup lists the other plans read through CodexBar, as the CLI reports them', async () => {
+test('setup lists native connections without calling the retired helper', async () => {
   const { home, sh, pinned } = await setup();
-  await pinned(cli(pin.version, `[ "$1" = codexbar ] && printf 'CodexBar CLI: /c/CodexBarCLI (pinned 0.76.0)\\n  zai          ok\\n  cursor       unavailable no session\\n               → signed in to cursor.com\\n'`));
+  await pinned(cli(pin.version, `[ "$1" = codexbar ] && echo unexpected-helper
+[ "$1" = connections ] && printf 'zai          ok\\n  cursor       unavailable no session\\n'`));
   const out = sh('setup-status.sh', '');
-  assert.match(out, /^codexbar \(other plans, optional\):\n  CodexBar CLI: \/c\/CodexBarCLI \(pinned 0\.76\.0\)\n    zai {10}ok\n    cursor {7}unavailable no session\n/m);
+  assert.match(out, /^connections \(other plans: native\):\n  zai {10}ok\n    cursor {7}unavailable no session\n/m);
+  assert.doesNotMatch(out, /unexpected-helper/);
   await rm(home, { recursive: true });
 });
 

@@ -117,12 +117,12 @@ func hiddenOutcome(r readerContext, source string, binding *Binding, meta reader
 // hiddenNative is the check of the readers that share native.json. A key names its account by itself;
 // Kiro, Copilot and Antigravity name none, so their one member id decides. Nothing is sent, and no
 // attempt or budget is used. The Z.ai configuration and sign-in routes check in their own collector.
-func hiddenNative(ctx context.Context, p Paths, x Selection, fence consent.Fence) (e codexbarEntry, scope string, hidden bool, storeKey *string) {
+func hiddenNative(ctx context.Context, p Paths, x Selection, fence consent.Fence) (e nativeCacheEntry, scope string, hidden bool, storeKey *string) {
 	h := hiddenAccountsOf(ctx)
 	if h == nil {
 		return e, "", false, nil
 	}
-	e = codexbarEntry{Status: "ok", Withheld: true}
+	e = nativeCacheEntry{Status: "ok", Withheld: true}
 	if zcodeLoginRoute(p, x.Provider) {
 		return e, "", false, nil
 	}
@@ -171,9 +171,9 @@ func hiddenNative(ctx context.Context, p Paths, x Selection, fence consent.Fence
 
 // hiddenManualKey is the check of a pasted key that the app keeps in the Keychain. Only the key names
 // its account, so the check stands between the app's answer and the usage request.
-func hiddenManualKey(ctx context.Context, p Paths, x Selection, held ManualKey, now time.Time) (e codexbarEntry, hidden bool) {
+func hiddenManualKey(ctx context.Context, p Paths, x Selection, held ManualKey, now time.Time) (e nativeCacheEntry, hidden bool) {
 	h := hiddenAccountsOf(ctx)
-	e = codexbarEntry{Status: "ok", Withheld: true, Region: manualKeyRegions[held.Region], ObservedAt: now.UTC()}
+	e = nativeCacheEntry{Status: "ok", Withheld: true, Region: manualKeyRegions[held.Region], ObservedAt: now.UTC()}
 	if h == nil {
 		return e, false
 	}

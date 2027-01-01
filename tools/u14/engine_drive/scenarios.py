@@ -47,7 +47,7 @@ class Home(fixture.Home):
                     'TMPDIR': str(root / '.u14-tmp'), 'MODELPLAN_CACHE': str(root / 'cache'),
                     'MODELPLAN_COPILOT': str(fake), 'MODELPLAN_BASE': 'http://127.0.0.1:1', 'MODELPLAN_AIHOT_BASE': 'http://127.0.0.1:1',
                     'MODELPLAN_HISTORY': 'off', 'MODELPLAN_CODEX_ACCOUNT': 'off',
-                    'MODELPLAN_CODEXBAR': 'off', 'MODELPLAN_TASK_BRIEF': 'off',
+                    'MODELPLAN_TASK_BRIEF': 'off',
                     'NO_COLOR': '1', 'LANG': 'C', 'HTTP_PROXY': proxy, 'HTTPS_PROXY': proxy,
                     'NO_PROXY': '127.0.0.1,localhost'}
         self.store = root / '.config/modelplan/consent.json'

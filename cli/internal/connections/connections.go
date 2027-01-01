@@ -57,18 +57,18 @@ type Connection struct {
 
 // Env is where to look; tests replace Exists.
 type Env struct {
-	Paths                                          *quota.Paths
-	GOOS                                           string // tests can exercise the macOS Keychain policy without a real Keychain
-	Gemini                                         *localusage.Report
-	Qwen                                           *localusage.Report
-	Home, CodexHome, CodexBarFile, ConnectionsFile string
-	Exists                                         func(path string) bool
+	Paths                            *quota.Paths
+	GOOS                             string // tests can exercise the macOS Keychain policy without a real Keychain
+	Gemini                           *localusage.Report
+	Qwen                             *localusage.Report
+	Home, CodexHome, ConnectionsFile string
+	Exists                           func(path string) bool
 }
 
 // Local: the machine's own paths.
 func Local(p quota.Paths) Env {
 	home, _ := os.UserHomeDir()
-	return Env{Paths: &p, Home: home, CodexHome: p.CodexHome, CodexBarFile: p.CodexBarFile, ConnectionsFile: p.ConnectionsFile, Exists: func(path string) bool { _, err := os.Stat(path); return err == nil }}
+	return Env{Paths: &p, Home: home, CodexHome: p.CodexHome, ConnectionsFile: p.ConnectionsFile, Exists: func(path string) bool { _, err := os.Stat(path); return err == nil }}
 }
 
 // onPath: a command named name on PATH or in the usual install places, found by its path only.
@@ -199,10 +199,10 @@ func DiagnoseWithAdmission(e Env, r quota.Report, admission consent.Admission) [
 		Quota:         Level{Status: "not-applicable", Reason: "see-zai"}}
 	out = append(out, oc, zc)
 
-	// Other plans' quota, natively or through CodexBar, each provider only when the user enabled
+	// Other plans' quota, each provider only when the user enabled
 	// it. The entry's id names the backend that serves it.
 	sel := map[string]quota.Selection{}
-	paths := quota.Paths{CodexBarFile: e.CodexBarFile, ConnectionsFile: e.ConnectionsFile}
+	paths := quota.Paths{ConnectionsFile: e.ConnectionsFile}
 	if e.Paths != nil {
 		paths = *e.Paths
 	}
@@ -221,7 +221,7 @@ func DiagnoseWithAdmission(e Env, r quota.Report, admission consent.Admission) [
 		"deepseek":   {Status: "not-applicable"},
 	}
 	for _, p := range []string{"copilot", "cursor", "kiro", "opencodego", "zai", "kimi", "minimax", "deepseek"} {
-		c := Connection{ID: "codexbar:" + p, Kind: "quota", Support: "quota-only", Installed: installed[p], History: Level{Status: "not-applicable", Reason: "quota-only"}}
+		c := Connection{ID: "native:" + p, Kind: "quota", Support: "quota-only", Installed: installed[p], History: Level{Status: "not-applicable", Reason: "quota-only"}}
 		x, on := sel[p]
 		if p == "minimax" {
 			c.ID = "native:minimax"
@@ -282,15 +282,9 @@ func DiagnoseWithAdmission(e Env, r quota.Report, admission consent.Admission) [
 		case (p == "kimi" || p == "minimax" || p == "deepseek") && !on:
 			c.Authorization = Level{Status: "off", Reason: "not-enabled"}
 			c.Quota = Level{Status: "off", Binding: "unknown"}
-		case quota.CodexBarOff():
-			c.Authorization = Level{Status: "off", Reason: "MODELPLAN_CODEXBAR"}
-			c.Quota = Level{Status: "off", Binding: "unknown"}
 		case !on:
 			c.Authorization = Level{Status: "no", Reason: "not-enabled"}
 			c.Quota = Level{Status: "no", Reason: "not-enabled", Binding: "unknown"}
-		default:
-			c.Authorization = Level{Status: "yes", Via: "codexbar"}
-			c.Quota = quotaLevel("codexbar:" + p)
 		}
 		out = append(out, c)
 	}
@@ -368,7 +362,7 @@ func nativeClaudeConnection(c *Connection, e Env, account *quota.Account, source
 	admitted := Level{Status: "no", Reason: "not_admitted"}
 	c.Admitted = &admitted
 	c.Quota = Level{Status: "no", Reason: "not_read", Binding: "unknown"}
-	valid := record.Allowed && record.ConsentTextVersion == consent.TextVersion && record.Backend == quota.BackendNative && !record.BrowserSession && (record.ReaderID == "native:claude" || record.ReaderID == "native:claude-code")
+	valid := record.Allowed && record.ConsentTextVersion == consent.TextVersion && record.Backend == quota.BackendNative && (record.ReaderID == "native:claude" || record.ReaderID == "native:claude-code")
 	if !valid {
 		if !record.Allowed {
 			c.Authorization.Reason = "consent_denied"

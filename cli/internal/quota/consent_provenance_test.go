@@ -104,7 +104,7 @@ func TestCompletedCapturesRequireFreshReadAfterRegrantOrReset(t *testing.T) {
 				}
 				initial, _ := consent.Load(consent.Path())
 				stamp := initial.CaptureStamp(scope)
-				entry := codexbarEntry{Admission: stamp, Provider: provider, Status: "ok", ObservedAt: now, Windows: []Window{{Kind: "five_hour", ObservedAt: now, UsedPercent: &percent}}}
+				entry := nativeCacheEntry{Admission: stamp, Provider: provider, Status: "ok", ObservedAt: now, Windows: []Window{{Kind: "five_hour", ObservedAt: now, UsedPercent: &percent}}}
 				initialPaths := ProductionPaths(cache, "1.0.0")
 				seedOldCapture := func() {
 					t.Helper()
@@ -116,7 +116,7 @@ func TestCompletedCapturesRequireFreshReadAfterRegrantOrReset(t *testing.T) {
 							t.Fatal(err)
 						}
 					} else {
-						raw, _ := json.Marshal(nativeSnap{SchemaVersion: 1, Providers: []codexbarEntry{entry}})
+						raw, _ := json.Marshal(nativeSnap{SchemaVersion: 1, Providers: []nativeCacheEntry{entry}})
 						if err := os.MkdirAll(filepath.Dir(nativePath(cache)), 0700); err != nil {
 							t.Fatal(err)
 						}

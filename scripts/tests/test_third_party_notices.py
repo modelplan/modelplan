@@ -38,9 +38,9 @@ class NoticeCoverageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'licence bytes drift'):
             notices.check(ROOT, entries, self.files, self.go)
 
-    def test_font_copyright_and_helper_pin_cannot_drift(self):
+    def test_font_copyright_and_source_revision_cannot_drift(self):
         for id, field, replacement, message in [('font:manrope', 'copyright', ['missing author'], 'font attribution drift'),
-                                               ('codexbar', 'version', '0.0.0', 'CodexBar pin drift')]:
+                                               ('codexbar', 'version', '0.0.0', 'CodexBar source revision drift')]:
             with self.subTest(id=id):
                 entries = copy.deepcopy(self.entries)
                 next(e for e in entries if e['id'] == id)[field] = replacement

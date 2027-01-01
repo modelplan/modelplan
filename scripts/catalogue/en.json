@@ -1,7 +1,11 @@
 {
+  "common.unknown": "unknown",
   "glance.announcedReset": " announced reset ",
   "glance.conditionalResetSeparator": ", announced reset by ",
   "glance.extraReset": " extra reset ",
+  "glance.failedReadingDate": "Can't read · last {date}",
+  "glance.oneLasts": "{some} of the other {all} lasts to its reset",
+  "glance.waitingForConsent": "waiting for consent · open Full panel to see what is read",
   "launch.back": "Return",
   "launch.backLabel": "Press to return to the Deck",
   "launch.cancel": "Press again to cancel",
