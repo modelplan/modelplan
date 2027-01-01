@@ -1,0 +1,28 @@
+{
+  "id": "4042-te-deck-consent-sign-in",
+  "surfaces": [
+    "desktop/native/ModelPlanTEShell/Sources/",
+    "desktop/native/ModelPlanCockpitShell/Sources/",
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture4042",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4042.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI",
+    "-DCAPTURE_DECK_CONSENT_SIGN_IN"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "deck-consent-sign-in-silver-en-US.png",
+    "deck-consent-sign-in-silver-zh-CN.png",
+    "deck-consent-sign-in-black-en-US.png",
+    "deck-consent-sign-in-black-zh-CN.png"
+  ],
+  "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+}

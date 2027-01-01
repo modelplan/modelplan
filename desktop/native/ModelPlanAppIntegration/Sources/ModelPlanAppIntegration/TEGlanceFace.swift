@@ -24,6 +24,51 @@ import ModelPlanWire
     var unread = false
     /// The alerts while their key is on. They take the place of the conclusion and the strip.
     var alerts: TEGlanceAlerts?
+    var retiredReset = false
+
+    /// The engine selects the announcement. The clock supplies its current phase and retirement.
+    static func isRetiredReset(_ subject: WireSurfaceSubject, events: [EngineResetEvent], clock: DockNewsClockStore, now: Date) -> Bool {
+        func retired(_ event: EngineResetEvent) -> Bool {
+            let identity = event.newsIdentity(at: now)
+            let key = DockNewsClock.key(eventID: identity.id, status: event.status)
+            return !clock.isLive(key, anchor: identity.anchor, at: now)
+        }
+        if let id = subject.resetEventId {
+            guard let event = events.first(where: { $0.id == id && $0.status == "announced" }) else { return true }
+            return retired(event)
+        }
+        // Older engines send only the finished words. Confirmations use the latest one for the plan.
+        if subject.rest.en.hasPrefix(WireCatalogue.glanceExtraReset(locale: "en")) {
+            let confirmed = events.filter { $0.status == "confirmed" && ($0.confirmedAt ?? .distantFuture) <= now }
+            return confirmed.max { ($0.confirmedAt ?? .distantPast) < ($1.confirmedAt ?? .distantPast) }.map(retired) ?? false
+        }
+        guard subject.rest.en.contains(WireCatalogue.glanceAnnouncedReset(locale: "en")) else { return false }
+        let settled = Set(events.compactMap(\.confirms))
+        let announced = events.filter {
+            if case .arrived? = $0.arrivals[subject.memberId] { return false }
+            return $0.status == "announced" && $0.scheduledFrom != nil && !settled.contains($0.id)
+        }
+        return !announced.isEmpty && announced.allSatisfy(retired)
+    }
+
+    private var subject: WireSurfaceSubject? {
+        retiredReset && back.isEmpty ? nil : surface.subject
+    }
+    // A conditional reset can share its line with the ordinary return time.
+    private var back: String {
+        guard retiredReset, let subject = surface.subject else { return "" }
+        let words = local(subject.rest)
+        var locale = "en"
+        if chinese { locale = "zh-CN" }
+        let separator = WireCatalogue.glanceConditionalResetSeparator(locale: locale)
+        guard let suffix = words.range(of: separator) else { return "" }
+        return String(words[..<suffix.lowerBound])
+    }
+    private var sentence: String {
+        guard retiredReset else { return local(surface.sentence) }
+        return subject.map { local($0.name) + back } ?? ""
+    }
+    private var note: String { retiredReset ? "" : local(surface.note) }
     var hovered: TEGlanceTarget?
     var pressed: TEGlanceTarget?
     var focused: TEGlanceTarget?
@@ -77,7 +122,7 @@ import ModelPlanWire
                                    tooltip: row.tooltip.map(local)))
             }
         }
-        if alerts == nil, let subject = surface.subject {
+        if alerts == nil, let subject {
             let line = conclusion(TEQuotaInk())
             all.append(Element(target: .conclusion,
                                frame: line.frame.offsetBy(dx: Self.screen.minX, dy: Self.screen.minY),
@@ -99,7 +144,7 @@ import ModelPlanWire
     /// The conclusion, or the line over the alerts, for VoiceOver.
     var summary: String {
         let parts = alerts.map { [$0.heading, $0.hint] }
-            ?? [local(surface.sentence), local(surface.note), (surface.lanesRest ?? surface.peakLegend).map(local) ?? ""]
+            ?? [sentence, note, (surface.lanesRest ?? surface.peakLegend).map(local) ?? ""]
         return parts.filter { !$0.isEmpty }.joined(separator: " ")
     }
     static let summaryFrame = CGRect(x: screen.minX + left, y: screen.minY + lower, width: right - left, height: 32)
@@ -107,8 +152,7 @@ import ModelPlanWire
     /// Under the resting pointer on a conclusion that names no subscription: its sentence and the grey note beside it.
     /// What else `summary` holds stands below the strip and is for VoiceOver only. Nil without such a conclusion.
     var conclusionTip: String? {
-        guard alerts == nil, surface.subject == nil else { return nil }
-        let sentence = local(surface.sentence), note = local(surface.note)
+        guard alerts == nil, subject == nil else { return nil }
         // A Chinese note in brackets follows without a space, as the state table writes it.
         let gap = note.hasPrefix("（") ? "" : " "
         let said = [sentence, note].filter { !$0.isEmpty }.joined(separator: gap)
@@ -570,14 +614,14 @@ import ModelPlanWire
     /// the rest is never cut; only where that is not enough the type gets smaller. Of the notes only the basis of a forecast
     /// may go (`noteDrops`): any other one takes room from the name, else a line of its own.
     private func conclusion(_ ink: TEQuotaInk) -> Conclusion {
-        let width = Self.right - Self.left, note = local(surface.note), noted = ink.width(note, size: 11) + 5
+        let width = Self.right - Self.left, noted = ink.width(note, size: 11) + 5
         let strip = !(surface.lanes ?? []).isEmpty
         var out = Conclusion()
         /// The line without its name, and the least and the most the name takes.
         var fixed: CGFloat = 0, least: CGFloat = 0, most: CGFloat = 0
-        var start = Self.left + (surface.subject?.mark == .warning ? 15 : 0)
+        var start = Self.left + (subject?.mark == .warning ? 15 : 0)
         let arrow: CGFloat = 13
-        if let subject = surface.subject {
+        if let subject {
             let said = lead(subject), width14 = ink.width(said, size: 14, bold: true)
             let name = min(Self.longestName, ink.width(local(subject.name), size: 14, bold: true) + 0.1)
             if start - Self.left + width14 + name + arrow + ink.width(rest(subject), size: 14, bold: true) <= width {
@@ -587,12 +631,12 @@ import ModelPlanWire
         }
         for size: CGFloat in [14, 13, 12, 11] {
             out.size = size
-            if let subject = surface.subject {
+            if let subject {
                 most = min(Self.longestName, ink.width(local(subject.name), size: size, bold: true) + 0.1)
                 least = min(most, Self.shortestName)
                 fixed = start - Self.left + arrow + ink.width(rest(subject), size: size, bold: true)
             } else {
-                fixed = ink.width(local(surface.sentence), size: size, bold: true)
+                fixed = ink.width(sentence, size: size, bold: true)
             }
             if fixed + least <= width { break }
         }
@@ -609,7 +653,7 @@ import ModelPlanWire
             out.note = CGPoint(x: Self.left, y: out.baseline + 20)
         }
         out.name = max(0, min(most, room))
-        if let subject = surface.subject {
+        if let subject {
             // The highlight and hit area follow the ink, including the space left by an ellipsis.
             out.nameLeft = start
             let drawn = ink.fittedWidth(local(subject.name), width: out.name, size: out.size, bold: true)
@@ -620,7 +664,9 @@ import ModelPlanWire
         return out
     }
 
-    private func rest(_ subject: WireSurfaceSubject) -> String { local(subject.rest).trimmingCharacters(in: .whitespaces) }
+    private func rest(_ subject: WireSurfaceSubject) -> String {
+        (retiredReset ? back : local(subject.rest)).trimmingCharacters(in: .whitespaces)
+    }
 
     /// What the sentence says before the name: the pace that a forecast assumes (#3192).
     private func lead(_ subject: WireSurfaceSubject) -> String {
@@ -629,11 +675,11 @@ import ModelPlanWire
     }
 
     private func drawConclusion(_ ink: TEQuotaInk) {
-        guard surface.subject != nil || !local(surface.sentence).isEmpty || !local(surface.note).isEmpty
+        guard subject != nil || !sentence.isEmpty || !note.isEmpty
             || surface.lanes?.isEmpty == false else { return }
         rule(Self.lower, ink)
         let line = conclusion(ink)
-        if let subject = surface.subject {
+        if let subject {
             if subject.mark == .warning { ink.badge("!", x: Self.left, baseline: line.baseline) }
             ink.text(line.lead, x: line.leadLeft, baseline: line.baseline, width: line.leadWidth + 0.1, size: line.size,
                      color: TEQuotaInk.light, bold: true)
@@ -643,11 +689,11 @@ import ModelPlanWire
             ink.text(rest(subject), x: line.rest, baseline: line.baseline, width: Self.right - line.rest + 0.1, size: line.size,
                      color: TEQuotaInk.light, bold: true)
         } else {
-            ink.text(local(surface.sentence), x: Self.left, baseline: line.baseline, width: Self.right - Self.left, size: line.size,
+            ink.text(sentence, x: Self.left, baseline: line.baseline, width: Self.right - Self.left, size: line.size,
                      color: TEQuotaInk.light, bold: true, cut: .middle)
         }
         if let note = line.note {
-            ink.text(local(surface.note), x: note.x, baseline: note.y, width: Self.right - note.x + 0.1, size: 11, color: TEQuotaInk.muted)
+            ink.text(self.note, x: note.x, baseline: note.y, width: Self.right - note.x + 0.1, size: 11, color: TEQuotaInk.muted)
         }
         drawStrip(ink)
         // About the subscriptions without a lane, or the peak hours of the only one.
