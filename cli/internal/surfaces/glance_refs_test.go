@@ -16,7 +16,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
-// #3141: every row of the Glance state table names the scene of schema/app-cli/surfaces/scenes.json that shows it, and
+// #3141: every row of the Glance state table names the scene of schema/app-cli/surfaces/scenes that shows it, and
 // the object of that scene holds what the row needs. The scenes are named in glanceRefsFile, which the native face's
 // test and the capture run are to read too.
 const glanceRefsFile = "../../../desktop/tests/shared/glance-scenes.json"
@@ -82,21 +82,23 @@ func readGlanceRefs(t *testing.T) []glanceRef {
 	return out
 }
 
-// goldenScenes are the scenes as the face's test and the captures read them: from the file, not from the builder.
+// goldenScenes are the scenes as the face's test and the captures read them: in generator order.
 func goldenScenes(t *testing.T) map[string]scene {
 	t.Helper()
-	raw, err := os.ReadFile(golden)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var file struct {
-		Scenes []scene `json:"scenes"`
-	}
-	if err := json.Unmarshal(raw, &file); err != nil {
-		t.Fatal(err)
-	}
 	out := map[string]scene{}
-	for _, s := range file.Scenes {
+	for _, expected := range scenes() {
+		file := golden + "/" + expected.Name + ".json"
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var s scene
+		if err := json.Unmarshal(raw, &s); err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		if s.Name != expected.Name {
+			t.Fatalf("%s: contains %q", file, s.Name)
+		}
 		out[s.Name] = s
 	}
 	return out

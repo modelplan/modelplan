@@ -1180,6 +1180,7 @@ const jsonSection = (p) => `diff --git a/${p} b/${p}\nindex 1..2 100644\n--- a/$
 
 test("#3190: the diff of a surfaces file the cli job proves is replaced by the note with its command and job", () => {
   for (const [path, command, proof] of [
+    ["schema/app-cli/surfaces/scenes/normal.json", "`go test ./internal/surfaces -args -update-surfaces`", "TestScenesMatchTheGoldenFile"],
     ["schema/app-cli/surfaces/scenes.json", "`go test ./internal/surfaces -args -update-surfaces`", "TestScenesMatchTheGoldenFile"],
     ["desktop/tests/shared/provider-surfaces.json", "`MODELPLAN_UPDATE_PROVIDER_SURFACES=1 go test ./cmd/modelplan -run '^TestProviderSurfaceWire$'`", "TestProviderSurfaceWire"],
   ]) {
@@ -1192,7 +1193,7 @@ test("#3190: the diff of a surfaces file the cli job proves is replaced by the n
 });
 
 test("#3190: a file with a similar name is not left out", () => {
-  const alike = ["schema/app-cli/surfaces/scenes.jsonc", "schema/app-cli/surfaces/scenes-2.json", "schema/app-cli/surfaces/other.json",
+  const alike = ["schema/app-cli/surfaces/scenes/normal.jsonc", "schema/app-cli/surfaces/scenes/nested/normal.json", "schema/app-cli/surfaces/scenes.jsonc", "schema/app-cli/surfaces/scenes-2.json", "schema/app-cli/surfaces/other.json",
     "x/schema/app-cli/surfaces/scenes.json", "desktop/tests/cockpit/fidelity/provider-surfaces.json", "desktop/tests/shared/provider-surfaces.json.bak"];
   const d = alike.map(jsonSection).join("");
   assert.equal(S.omitGeneratedDiffs(d), d);

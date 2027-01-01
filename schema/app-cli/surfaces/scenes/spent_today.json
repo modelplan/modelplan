@@ -1,0 +1,1346 @@
+{
+  "name": "spent_today",
+  "projection": {
+    "rowsVersion": 1,
+    "consentGeneration": 0,
+    "rows": [
+      {
+        "id": "claude",
+        "kind": "tool",
+        "order": 0,
+        "name": {
+          "en": "Claude Code",
+          "zh": "Claude Code"
+        },
+        "vendorKey": "claude",
+        "surfaces": [
+          "dock",
+          "menu",
+          "settings"
+        ],
+        "consent": "allowed",
+        "state": "fresh",
+        "reason": {
+          "code": "ok",
+          "class": "reading",
+          "text": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          }
+        },
+        "nextStep": null,
+        "accounts": [
+          {
+            "resetCards": {
+              "state": "unknown",
+              "count": null,
+              "truncated": false,
+              "sources": []
+            },
+            "route": "saved_login_api",
+            "subscriptionRef": "0000000000000003",
+            "accountLocator": null,
+            "plan": {
+              "id": "max",
+              "name": {
+                "en": "Max",
+                "zh": "Max"
+              }
+            },
+            "beta": false,
+            "credits": null,
+            "valueState": "current",
+            "observedAt": "2026-12-15T02:29:00Z",
+            "freshUntil": "2026-12-15T02:59:00Z",
+            "lastFailure": null,
+            "windows": [
+              {
+                "id": "session:18000:main:main",
+                "role": "session",
+                "durationSeconds": 18000,
+                "label": {
+                  "en": "5 hours",
+                  "zh": "5 小时"
+                },
+                "limitKey": "main",
+                "poolKey": "main",
+                "resetMode": "fixed",
+                "remainingPercent": 62,
+                "resetsAt": "2026-12-15T04:40:00Z",
+                "observedAt": "2026-12-15T02:29:00Z",
+                "current": true,
+                "validUntil": "2026-12-15T02:59:00Z",
+                "displayUntil": "2026-12-15T04:40:00Z",
+                "displayEnds": "reset",
+                "nextChangeAt": "2026-12-15T02:39:00Z"
+              },
+              {
+                "id": "weekly:604800:main:main",
+                "role": "weekly",
+                "durationSeconds": 604800,
+                "label": {
+                  "en": "Weekly",
+                  "zh": "每周"
+                },
+                "limitKey": "main",
+                "poolKey": "main",
+                "resetMode": "fixed",
+                "remainingPercent": 71,
+                "resetsAt": "2026-12-19T04:30:00Z",
+                "observedAt": "2026-12-15T02:29:00Z",
+                "current": true,
+                "validUntil": "2026-12-15T02:59:00Z",
+                "displayUntil": "2026-12-19T04:30:00Z",
+                "displayEnds": "reset",
+                "nextChangeAt": "2026-12-15T02:39:00Z"
+              }
+            ],
+            "nextChangeAt": "2026-12-15T02:39:00Z",
+            "quotaDisplay": [
+              {
+                "state": "normal",
+                "available": true,
+                "payAsYouGo": false,
+                "readingUsable": true,
+                "order": "000000000000000038.00",
+                "limitingWindowId": "session:18000:main:main",
+                "tightestWindowId": "session:18000:main:main",
+                "cells": [
+                  {
+                    "windowId": "session:18000:main:main"
+                  },
+                  {
+                    "windowId": "weekly:604800:main:main"
+                  }
+                ],
+                "windows": [
+                  {
+                    "id": "session:18000:main:main",
+                    "state": "normal",
+                    "conclusion": {
+                      "state": "cannot_tell",
+                      "reason": "too_few_readings"
+                    }
+                  },
+                  {
+                    "id": "weekly:604800:main:main",
+                    "state": "normal",
+                    "conclusion": {
+                      "state": "cannot_tell",
+                      "reason": "too_few_readings"
+                    }
+                  }
+                ]
+              },
+              {
+                "from": "2026-12-15T02:39:00Z",
+                "state": "stale",
+                "available": true,
+                "payAsYouGo": false,
+                "readingUsable": true,
+                "order": "000000000000000038.00",
+                "limitingWindowId": "session:18000:main:main",
+                "tightestWindowId": "session:18000:main:main",
+                "cells": [
+                  {
+                    "windowId": "session:18000:main:main"
+                  },
+                  {
+                    "windowId": "weekly:604800:main:main"
+                  }
+                ],
+                "windows": [
+                  {
+                    "id": "session:18000:main:main",
+                    "state": "stale",
+                    "conclusion": {
+                      "state": "cannot_tell",
+                      "reason": "too_few_readings"
+                    }
+                  },
+                  {
+                    "id": "weekly:604800:main:main",
+                    "state": "stale",
+                    "conclusion": {
+                      "state": "cannot_tell",
+                      "reason": "too_few_readings"
+                    }
+                  }
+                ]
+              },
+              {
+                "from": "2026-12-15T03:29:00.001Z",
+                "state": "stale",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": false,
+                "order": "000000000000000038.00",
+                "limitingWindowId": "session:18000:main:main",
+                "tightestWindowId": "session:18000:main:main",
+                "cells": [
+                  {
+                    "windowId": "session:18000:main:main"
+                  },
+                  {
+                    "windowId": "weekly:604800:main:main"
+                  }
+                ],
+                "windows": [
+                  {
+                    "id": "session:18000:main:main",
+                    "state": "stale",
+                    "conclusion": {
+                      "state": "cannot_tell",
+                      "reason": "too_few_readings"
+                    }
+                  },
+                  {
+                    "id": "weekly:604800:main:main",
+                    "state": "stale",
+                    "conclusion": {
+                      "state": "cannot_tell",
+                      "reason": "too_few_readings"
+                    }
+                  }
+                ],
+                "availabilityNotice": {
+                  "priority": 3,
+                  "showWithAvailable": true,
+                  "heading": {
+                    "en": "Readings are out of date",
+                    "zh": "读数已过期"
+                  },
+                  "detail": {
+                    "en": "Updates after the next successful read.",
+                    "zh": "下次成功读取后更新"
+                  }
+                }
+              },
+              {
+                "from": "2026-12-15T04:40:00Z",
+                "state": "stale",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": false,
+                "order": "000000000000000029.00",
+                "limitingWindowId": "weekly:604800:main:main",
+                "tightestWindowId": "weekly:604800:main:main",
+                "cells": [
+                  {
+                    "windowId": "session:18000:main:main"
+                  },
+                  {
+                    "windowId": "weekly:604800:main:main"
+                  }
+                ],
+                "windows": [
+                  {
+                    "id": "weekly:604800:main:main",
+                    "state": "stale",
+                    "conclusion": {
+                      "state": "cannot_tell",
+                      "reason": "too_few_readings"
+                    }
+                  }
+                ],
+                "availabilityNotice": {
+                  "priority": 3,
+                  "showWithAvailable": true,
+                  "heading": {
+                    "en": "Readings are out of date",
+                    "zh": "读数已过期"
+                  },
+                  "detail": {
+                    "en": "Updates after the next successful read.",
+                    "zh": "下次成功读取后更新"
+                  }
+                }
+              },
+              {
+                "from": "2026-12-19T04:30:00Z",
+                "state": "none",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": false,
+                "order": "000000000000000000.00",
+                "cells": [
+                  {},
+                  {}
+                ],
+                "windows": [],
+                "availabilityNotice": {
+                  "priority": 3,
+                  "showWithAvailable": true,
+                  "heading": {
+                    "en": "Readings are out of date",
+                    "zh": "读数已过期"
+                  },
+                  "detail": {
+                    "en": "Updates after the next successful read.",
+                    "zh": "下次成功读取后更新"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "expiresAt": "2026-12-15T02:59:00Z",
+        "stateAfterExpiry": {
+          "state": "stale",
+          "reason": {
+            "code": "stale_reading",
+            "class": "reading",
+            "text": {
+              "en": "Showing the last reading",
+              "zh": "显示的是上次读到的数"
+            }
+          },
+          "nextStep": {
+            "action": "refresh",
+            "text": {
+              "en": "Refresh later",
+              "zh": "稍后再刷新"
+            }
+          }
+        }
+      },
+      {
+        "id": "deepseek",
+        "kind": "tool",
+        "order": 15,
+        "name": {
+          "en": "DeepSeek API",
+          "zh": "DeepSeek API"
+        },
+        "vendorKey": null,
+        "surfaces": [
+          "dock",
+          "menu",
+          "settings"
+        ],
+        "consent": "allowed",
+        "state": "fresh",
+        "reason": {
+          "code": "usage_not_reported",
+          "class": "reading",
+          "text": {
+            "en": "This plan reports no usage percentage; only the balance is shown",
+            "zh": "该订阅不提供用量百分比，只显示余额"
+          }
+        },
+        "nextStep": null,
+        "accounts": [
+          {
+            "kind": "api",
+            "route": "api_key_api",
+            "subscriptionRef": "0000000000000001",
+            "accountLocator": null,
+            "plan": {
+              "id": "unknown"
+            },
+            "beta": false,
+            "credits": null,
+            "valueState": "none",
+            "observedAt": "2026-12-15T02:29:00Z",
+            "freshUntil": null,
+            "lastFailure": null,
+            "windows": [],
+            "quotaDisplay": [
+              {
+                "state": "none",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": false,
+                "order": "010000000000000000.00",
+                "cells": [
+                  {},
+                  {}
+                ],
+                "windows": [],
+                "availabilityNotice": {
+                  "priority": 2,
+                  "heading": {
+                    "en": "Quota availability is unknown",
+                    "zh": "暂不清楚哪些订阅可用"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "kind": "api",
+            "route": "api_key_api",
+            "subscriptionRef": "0000000000000002",
+            "accountLocator": null,
+            "plan": {
+              "id": "unknown"
+            },
+            "beta": false,
+            "credits": {
+              "balance": 18.46,
+              "unit": "money",
+              "currency": "USD",
+              "observedAt": "2026-12-15T02:29:00Z"
+            },
+            "valueState": "current",
+            "observedAt": "2026-12-15T02:29:00Z",
+            "freshUntil": "2026-12-15T02:59:00Z",
+            "lastFailure": null,
+            "windows": [],
+            "nextChangeAt": "2026-12-15T02:59:00Z",
+            "quotaDisplay": [
+              {
+                "state": "normal",
+                "available": true,
+                "payAsYouGo": true,
+                "readingUsable": true,
+                "order": "110000000000000000.00",
+                "cells": [
+                  {},
+                  {}
+                ],
+                "windows": [],
+                "balance": {
+                  "label": {
+                    "en": "Wallet balance",
+                    "zh": "钱包余额"
+                  },
+                  "amount": {
+                    "en": "$18.46",
+                    "zh": "$18.46"
+                  },
+                  "read": {
+                    "en": "last read 02:29",
+                    "zh": "上次成功 02:29"
+                  }
+                }
+              },
+              {
+                "from": "2026-12-15T02:39:00Z",
+                "state": "stale",
+                "available": true,
+                "payAsYouGo": true,
+                "readingUsable": true,
+                "order": "110000000000000000.00",
+                "cells": [
+                  {},
+                  {}
+                ],
+                "windows": [],
+                "balance": {
+                  "label": {
+                    "en": "Wallet balance",
+                    "zh": "钱包余额"
+                  },
+                  "amount": {
+                    "en": "$18.46",
+                    "zh": "$18.46"
+                  },
+                  "read": {
+                    "en": "last read 02:29",
+                    "zh": "上次成功 02:29"
+                  }
+                }
+              },
+              {
+                "from": "2026-12-15T03:29:00.001Z",
+                "state": "stale",
+                "available": false,
+                "payAsYouGo": true,
+                "readingUsable": false,
+                "order": "110000000000000000.00",
+                "cells": [
+                  {},
+                  {}
+                ],
+                "windows": [],
+                "availabilityNotice": {
+                  "priority": 3,
+                  "showWithAvailable": true,
+                  "heading": {
+                    "en": "Readings are out of date",
+                    "zh": "读数已过期"
+                  },
+                  "detail": {
+                    "en": "Updates after the next successful read.",
+                    "zh": "下次成功读取后更新"
+                  }
+                },
+                "balance": {
+                  "label": {
+                    "en": "Wallet balance",
+                    "zh": "钱包余额"
+                  },
+                  "amount": {
+                    "en": "$18.46",
+                    "zh": "$18.46"
+                  },
+                  "read": {
+                    "en": "last read 02:29",
+                    "zh": "上次成功 02:29"
+                  }
+                }
+              },
+              {
+                "from": "2026-12-16T00:00:00Z",
+                "state": "stale",
+                "available": false,
+                "payAsYouGo": true,
+                "readingUsable": false,
+                "order": "110000000000000000.00",
+                "cells": [
+                  {},
+                  {}
+                ],
+                "windows": [],
+                "availabilityNotice": {
+                  "priority": 3,
+                  "showWithAvailable": true,
+                  "heading": {
+                    "en": "Readings are out of date",
+                    "zh": "读数已过期"
+                  },
+                  "detail": {
+                    "en": "Updates after the next successful read.",
+                    "zh": "下次成功读取后更新"
+                  }
+                },
+                "balance": {
+                  "label": {
+                    "en": "Wallet balance",
+                    "zh": "钱包余额"
+                  },
+                  "amount": {
+                    "en": "$18.46",
+                    "zh": "$18.46"
+                  },
+                  "read": {
+                    "en": "last read 12/15 02:29",
+                    "zh": "上次成功 12/15 02:29"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "expiresAt": "2026-12-15T02:59:00Z",
+        "stateAfterExpiry": {
+          "state": "stale",
+          "reason": {
+            "code": "stale_reading",
+            "class": "reading",
+            "text": {
+              "en": "Showing the last reading",
+              "zh": "显示的是上次读到的数"
+            }
+          },
+          "nextStep": {
+            "action": "refresh",
+            "text": {
+              "en": "Refresh later",
+              "zh": "稍后再刷新"
+            }
+          }
+        }
+      }
+    ],
+    "rowsSummary": {
+      "state": "ok",
+      "reason": {
+        "code": "ok",
+        "text": {
+          "en": "Readings and actions are available",
+          "zh": "读数或操作可用"
+        }
+      },
+      "text": {
+        "en": "Readings and actions are available",
+        "zh": "读数或操作可用"
+      },
+      "nextStep": null
+    }
+  },
+  "surfaces": {
+    "glance": {
+      "state": "ready",
+      "title": {
+        "en": "Quota · All",
+        "zh": "额度 · 全部"
+      },
+      "range": {
+        "en": "7d",
+        "zh": "7天"
+      },
+      "rangeDays": 7,
+      "columns": {
+        "short": {
+          "en": "5h",
+          "zh": "5时"
+        },
+        "long": {
+          "en": "Week",
+          "zh": "周"
+        }
+      },
+      "sentence": {
+        "en": "Too early to tell if it lasts",
+        "zh": "现在还看不出会不会提前用完"
+      },
+      "note": {
+        "en": "",
+        "zh": ""
+      },
+      "rows": [
+        {
+          "kind": "subscription",
+          "memberId": "0000000000000003",
+          "rowId": "claude",
+          "vendorKey": "claude",
+          "markDimmed": false,
+          "name": {
+            "en": "Claude Code",
+            "zh": "Claude Code"
+          },
+          "plan": {
+            "en": "Max",
+            "zh": "Max"
+          },
+          "label": {
+            "en": "5h",
+            "zh": "5时"
+          },
+          "labelLong": {
+            "en": "",
+            "zh": ""
+          },
+          "value": {
+            "en": "62",
+            "zh": "62"
+          },
+          "unit": {
+            "en": "%",
+            "zh": "%"
+          },
+          "detail": {
+            "en": "in 2h 10m",
+            "zh": "2时10分后"
+          },
+          "mark": "none",
+          "emphasis": "value",
+          "bar": {
+            "lit": 8,
+            "needle": 0.4333
+          },
+          "short": {
+            "value": {
+              "en": "62",
+              "zh": "62"
+            },
+            "unit": {
+              "en": "%",
+              "zh": "%"
+            },
+            "detail": {
+              "en": "in 2h 10m",
+              "zh": "2时10分后"
+            },
+            "detailShort": {
+              "en": "3h",
+              "zh": "3时"
+            },
+            "mark": "none",
+            "emphasis": "value",
+            "bar": {
+              "lit": 8,
+              "needle": 0.4333
+            }
+          },
+          "long": {
+            "value": {
+              "en": "71",
+              "zh": "71"
+            },
+            "unit": {
+              "en": "%",
+              "zh": "%"
+            },
+            "detail": {
+              "en": "in 4d 2h",
+              "zh": "4天2时后"
+            },
+            "detailShort": {
+              "en": "5d",
+              "zh": "5天"
+            },
+            "mark": "none",
+            "emphasis": "none",
+            "bar": {
+              "lit": 9,
+              "needle": 0.5833
+            }
+          },
+          "peak": false,
+          "spoken": {
+            "en": "Claude Code, 5-hour quota 62% left, resets in 2h 10m, Return opens the Deck on it",
+            "zh": "Claude Code，5时额度剩 62%，2时10分后重置，按回车打开完整面板并选中"
+          },
+          "lane": {
+            "bands": [
+              {
+                "usable": true
+              }
+            ],
+            "resets": [
+              "2026-12-19T04:30:00Z"
+            ]
+          },
+          "tooltip": {
+            "en": "Claude Code · last ok 10:29",
+            "zh": "Claude Code · 上次成功 10:29"
+          }
+        },
+        {
+          "kind": "subscription",
+          "memberId": "0000000000000001",
+          "rowId": "deepseek",
+          "markDimmed": false,
+          "name": {
+            "en": "DeepSeek API",
+            "zh": "DeepSeek API"
+          },
+          "plan": {
+            "en": "Pay as you go",
+            "zh": "按量付费"
+          },
+          "label": {
+            "en": "",
+            "zh": ""
+          },
+          "labelLong": {
+            "en": "",
+            "zh": ""
+          },
+          "value": {
+            "en": "$3.40",
+            "zh": "$3.40"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "today",
+            "zh": "今天"
+          },
+          "mark": "none",
+          "emphasis": "value",
+          "peak": false,
+          "spoken": {
+            "en": "DeepSeek API, pay as you go, today $3.40, Return opens the Deck on it",
+            "zh": "DeepSeek API，按量付费，今天 $3.40，按回车打开完整面板并选中"
+          },
+          "tooltip": {
+            "en": "today · pay as you go, no quota",
+            "zh": "今天 · 按量付费，没有额度"
+          }
+        },
+        {
+          "kind": "subscription",
+          "memberId": "0000000000000002",
+          "rowId": "deepseek",
+          "markDimmed": false,
+          "name": {
+            "en": "DeepSeek API · 2",
+            "zh": "DeepSeek API · 2"
+          },
+          "plan": {
+            "en": "Pay as you go",
+            "zh": "按量付费"
+          },
+          "label": {
+            "en": "",
+            "zh": ""
+          },
+          "labelLong": {
+            "en": "",
+            "zh": ""
+          },
+          "value": {
+            "en": "$18.46",
+            "zh": "$18.46"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "balance",
+            "zh": "余额"
+          },
+          "mark": "none",
+          "emphasis": "value",
+          "peak": false,
+          "spoken": {
+            "en": "DeepSeek API · 2, pay as you go, balance $18.46, Return opens the Deck on it",
+            "zh": "DeepSeek API · 2，按量付费，余额 $18.46，按回车打开完整面板并选中"
+          },
+          "tooltip": {
+            "en": "Wallet balance",
+            "zh": "钱包余额"
+          }
+        }
+      ],
+      "restRows": [],
+      "days": [
+        {
+          "label": {
+            "en": "now",
+            "zh": "今"
+          }
+        },
+        {
+          "at": "2026-12-16T04:00:00Z",
+          "label": {
+            "en": "Wed",
+            "zh": "三"
+          }
+        },
+        {
+          "at": "2026-12-17T04:00:00Z",
+          "label": {
+            "en": "Thu",
+            "zh": "四"
+          }
+        },
+        {
+          "at": "2026-12-18T04:00:00Z",
+          "label": {
+            "en": "Fri",
+            "zh": "五"
+          }
+        },
+        {
+          "at": "2026-12-19T04:00:00Z",
+          "label": {
+            "en": "Sat",
+            "zh": "六"
+          }
+        },
+        {
+          "at": "2026-12-20T04:00:00Z",
+          "label": {
+            "en": "Sun",
+            "zh": "日"
+          }
+        },
+        {
+          "at": "2026-12-21T04:00:00Z",
+          "label": {
+            "en": "Mon",
+            "zh": "一"
+          }
+        }
+      ],
+      "lanes": [
+        {
+          "memberId": "0000000000000003",
+          "rowId": "claude",
+          "vendorKey": "claude",
+          "name": {
+            "en": "Claude Code",
+            "zh": "Claude Code"
+          },
+          "lane": {
+            "bands": [
+              {
+                "usable": true
+              }
+            ],
+            "resets": [
+              "2026-12-19T04:30:00Z"
+            ]
+          }
+        }
+      ]
+    },
+    "widget": {
+      "state": "ready",
+      "title": {
+        "en": "Quota Bar",
+        "zh": "额度条"
+      },
+      "range": {
+        "en": "",
+        "zh": ""
+      },
+      "sentence": {
+        "en": "",
+        "zh": ""
+      },
+      "note": {
+        "en": "",
+        "zh": ""
+      },
+      "rows": [
+        {
+          "card": {
+            "name": {
+              "en": "Claude Code",
+              "zh": "Claude Code"
+            },
+            "plan": {
+              "en": "Max",
+              "zh": "Max"
+            },
+            "windows": [
+              {
+                "name": {
+                  "en": "Week",
+                  "zh": "周"
+                },
+                "value": {
+                  "en": "71",
+                  "zh": "71"
+                },
+                "unit": {
+                  "en": "%",
+                  "zh": "%"
+                },
+                "detail": {
+                  "en": "in 4d 2h",
+                  "zh": "4天2时后"
+                },
+                "period": {
+                  "en": "every 7d",
+                  "zh": "每 7 天"
+                },
+                "pace": {
+                  "en": "under pace",
+                  "zh": "用得比时间慢"
+                },
+                "paceBasis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "mark": "none",
+                "emphasis": "none",
+                "bar": {
+                  "lit": 9,
+                  "needle": 0.5833
+                },
+                "tooltip": {
+                  "en": "last ok 10:29",
+                  "zh": "上次成功 10:29"
+                }
+              },
+              {
+                "name": {
+                  "en": "5h",
+                  "zh": "5时"
+                },
+                "value": {
+                  "en": "62",
+                  "zh": "62"
+                },
+                "unit": {
+                  "en": "%",
+                  "zh": "%"
+                },
+                "detail": {
+                  "en": "in 2h 10m",
+                  "zh": "2时10分后"
+                },
+                "period": {
+                  "en": "every 5h",
+                  "zh": "每 5 小时"
+                },
+                "pace": {
+                  "en": "under pace",
+                  "zh": "用得比时间慢"
+                },
+                "paceBasis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "mark": "none",
+                "emphasis": "value",
+                "bar": {
+                  "lit": 8,
+                  "needle": 0.4333
+                },
+                "tooltip": {
+                  "en": "last ok 10:29",
+                  "zh": "上次成功 10:29"
+                }
+              }
+            ],
+            "lastOk": {
+              "en": "last ok 10:29",
+              "zh": "上次成功 10:29"
+            },
+            "cause": {
+              "en": "",
+              "zh": ""
+            },
+            "nextStep": {
+              "en": "",
+              "zh": ""
+            },
+            "today": {
+              "en": "",
+              "zh": ""
+            },
+            "sevenDays": {
+              "en": "",
+              "zh": ""
+            },
+            "balance": {
+              "en": "",
+              "zh": ""
+            },
+            "resetEvent": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "speech": {
+            "name": {
+              "en": "Claude Code",
+              "zh": "Claude Code"
+            },
+            "tag": {
+              "en": "",
+              "zh": ""
+            },
+            "window": {
+              "en": "5-hour",
+              "zh": "5时"
+            },
+            "value": {
+              "en": "62%",
+              "zh": "62%"
+            },
+            "state": {
+              "en": "left",
+              "zh": "剩"
+            },
+            "timing": {
+              "en": "resets in 2h 10m",
+              "zh": "2时10分后重置"
+            },
+            "running": {
+              "en": "",
+              "zh": ""
+            },
+            "lastRead": {
+              "en": "",
+              "zh": ""
+            },
+            "nextStep": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "kind": "subscription",
+          "memberId": "0000000000000003",
+          "rowId": "claude",
+          "vendorKey": "claude",
+          "markDimmed": false,
+          "name": {
+            "en": "Claude Code",
+            "zh": "Claude Code"
+          },
+          "plan": {
+            "en": "",
+            "zh": ""
+          },
+          "label": {
+            "en": "5h",
+            "zh": "5时"
+          },
+          "labelLong": {
+            "en": "5h 3h",
+            "zh": "5时 3时"
+          },
+          "value": {
+            "en": "62",
+            "zh": "62"
+          },
+          "unit": {
+            "en": "%",
+            "zh": "%"
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "value",
+          "bar": {
+            "lit": 8,
+            "needle": 0.4333
+          },
+          "tile": "normal",
+          "reset": {
+            "en": "in 3h",
+            "zh": "3时后"
+          },
+          "spokenPlain": {
+            "en": "Claude Code, 5-hour quota, resets in 2h 10m",
+            "zh": "Claude Code，5时额度，2时10分后重置"
+          },
+          "peak": false,
+          "spoken": {
+            "en": "Claude Code, 5-hour quota 62% left, resets in 2h 10m",
+            "zh": "Claude Code，5时额度剩 62%，2时10分后重置"
+          }
+        },
+        {
+          "card": {
+            "name": {
+              "en": "DeepSeek API",
+              "zh": "DeepSeek API"
+            },
+            "plan": {
+              "en": "Pay as you go",
+              "zh": "按量付费"
+            },
+            "windows": [],
+            "lastOk": {
+              "en": "last ok 10:29",
+              "zh": "上次成功 10:29"
+            },
+            "cause": {
+              "en": "",
+              "zh": ""
+            },
+            "nextStep": {
+              "en": "",
+              "zh": ""
+            },
+            "today": {
+              "en": "",
+              "zh": ""
+            },
+            "sevenDays": {
+              "en": "",
+              "zh": ""
+            },
+            "balance": {
+              "en": "",
+              "zh": ""
+            },
+            "resetEvent": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "speech": {
+            "name": {
+              "en": "DeepSeek API",
+              "zh": "DeepSeek API"
+            },
+            "tag": {
+              "en": "1",
+              "zh": "1"
+            },
+            "window": {
+              "en": "",
+              "zh": ""
+            },
+            "value": {
+              "en": "",
+              "zh": ""
+            },
+            "state": {
+              "en": "pay as you go",
+              "zh": "按量付费"
+            },
+            "timing": {
+              "en": "",
+              "zh": ""
+            },
+            "running": {
+              "en": "",
+              "zh": ""
+            },
+            "lastRead": {
+              "en": "",
+              "zh": ""
+            },
+            "nextStep": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "kind": "subscription",
+          "memberId": "0000000000000001",
+          "rowId": "deepseek",
+          "markDimmed": false,
+          "name": {
+            "en": "DeepSeek API",
+            "zh": "DeepSeek API"
+          },
+          "plan": {
+            "en": "1",
+            "zh": "1"
+          },
+          "label": {
+            "en": "",
+            "zh": ""
+          },
+          "labelLong": {
+            "en": "",
+            "zh": ""
+          },
+          "value": {
+            "en": "—",
+            "zh": "—"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "none",
+          "tile": "nothing",
+          "peak": false,
+          "spoken": {
+            "en": "DeepSeek API, 1, pay as you go",
+            "zh": "DeepSeek API，1，按量付费"
+          }
+        },
+        {
+          "card": {
+            "name": {
+              "en": "DeepSeek API · 2",
+              "zh": "DeepSeek API · 2"
+            },
+            "plan": {
+              "en": "Pay as you go",
+              "zh": "按量付费"
+            },
+            "windows": [],
+            "lastOk": {
+              "en": "last ok 10:29",
+              "zh": "上次成功 10:29"
+            },
+            "cause": {
+              "en": "",
+              "zh": ""
+            },
+            "nextStep": {
+              "en": "",
+              "zh": ""
+            },
+            "today": {
+              "en": "",
+              "zh": ""
+            },
+            "sevenDays": {
+              "en": "",
+              "zh": ""
+            },
+            "balance": {
+              "en": "$18.46",
+              "zh": "$18.46"
+            },
+            "resetEvent": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "speech": {
+            "name": {
+              "en": "DeepSeek API · 2",
+              "zh": "DeepSeek API · 2"
+            },
+            "tag": {
+              "en": "2",
+              "zh": "2"
+            },
+            "window": {
+              "en": "",
+              "zh": ""
+            },
+            "value": {
+              "en": "balance $18.46",
+              "zh": "余额 $18.46"
+            },
+            "state": {
+              "en": "pay as you go",
+              "zh": "按量付费"
+            },
+            "timing": {
+              "en": "",
+              "zh": ""
+            },
+            "running": {
+              "en": "",
+              "zh": ""
+            },
+            "lastRead": {
+              "en": "",
+              "zh": ""
+            },
+            "nextStep": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "kind": "subscription",
+          "memberId": "0000000000000002",
+          "rowId": "deepseek",
+          "markDimmed": false,
+          "name": {
+            "en": "DeepSeek API · 2",
+            "zh": "DeepSeek API · 2"
+          },
+          "plan": {
+            "en": "2",
+            "zh": "2"
+          },
+          "label": {
+            "en": "Balance",
+            "zh": "余额"
+          },
+          "labelLong": {
+            "en": "Balance",
+            "zh": "余额"
+          },
+          "value": {
+            "en": "$18.46",
+            "zh": "$18.46"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "Balance",
+            "zh": "余额"
+          },
+          "mark": "none",
+          "emphasis": "value",
+          "tile": "amount",
+          "spokenPlain": {
+            "en": "DeepSeek API · 2, 2, pay as you go",
+            "zh": "DeepSeek API · 2，2，按量付费"
+          },
+          "peak": false,
+          "spoken": {
+            "en": "DeepSeek API · 2, 2, pay as you go, balance $18.46",
+            "zh": "DeepSeek API · 2，2，按量付费，余额 $18.46"
+          }
+        }
+      ],
+      "restRows": [],
+      "days": []
+    },
+    "nextChangeAt": "2026-12-15T02:31:00Z"
+  }
+}

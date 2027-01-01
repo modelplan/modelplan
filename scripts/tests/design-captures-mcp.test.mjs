@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { loadScenes } from "../surfaces/load.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
@@ -13,7 +14,7 @@ test("the Deck MCP pictures use the engine scenes on both finishes and in both l
   const [scenario] = result.scenarios;
   const harness = fs.readFileSync(new URL("../../" + scenario.harnessFiles.find(file => file.endsWith("DesignCapture4164.swift")), import.meta.url), "utf8");
   assert.ok(harness.includes("func " + scenario.filter.split("/")[1] + "()"));
-  const { scenes } = JSON.parse(fs.readFileSync(new URL("../../schema/app-cli/surfaces/scenes.json", import.meta.url)));
+  const { scenes } = loadScenes();
   const pictures = ["alone-selected"];
   for (const [, name, picture] of harness.matchAll(/\("(count-only[a-z-]*)", "([a-z-]+)"\)/g)) {
     const scene = scenes.find(scene => scene.name === name);
