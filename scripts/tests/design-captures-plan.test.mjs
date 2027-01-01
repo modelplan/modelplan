@@ -519,7 +519,7 @@ import { parseWorkflowYaml } from "../workflow-policy.mjs";
 
 const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
 const HAVE_JQ = spawnSync("jq", ["--version"]).status === 0;
-const jobSteps = () => parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/mac-compile-pr-job.yml", import.meta.url), "utf8")).doc.jobs.pictures.steps;
+const jobSteps = () => parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/mac-compile-pr.yml", import.meta.url), "utf8")).doc.jobs.pictures.steps;
 const stepEnv = (dir) => ({ TRUSTED: path.join(dir, "trusted"), SCENES: path.join(dir, "own-scenes"), GITHUB_ENV: path.join(dir, "env"),
   GITHUB_STEP_SUMMARY: path.join(dir, "summary"),
 });

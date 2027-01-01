@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
 // #4330: compares a "mac pr" run's commit with the pull request's head, for the plan (pr.mjs) and for the Mac job
-// (mac-compile-pr-job.yml) before its tests and for the pictures job before captures. Each start step holds a token and runs no
+// (mac-compile-pr-job.yml) before its tests and for the pictures job (mac-compile-pr.yml) before captures. Each start step holds a token and runs no
 // file, so it has a comparison of its own.
 //
 //   node head.mjs tests | captures   reads the head. Only another full SHA refuses; without an answer the run goes on.

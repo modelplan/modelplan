@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import path, { posix } from "node:path";
 import { test } from "node:test";
 import { distributionTest } from "../ci-ok/mac-inputs.mjs";
+import { finalVerdict } from "../ci-ok/final.mjs";
 import { touchesSmokeScope } from "../merge-gates/queue-mac.mjs";
 import { buildPlan, CAPTURE_STEP, CAPTURES_DONE_STEP, decide, doneBy, jobRows, SHARED_SCRATCH, takesNoLane } from "../mac-compile/pr.mjs";
 import { headState } from "../mac-compile/head.mjs";
@@ -394,11 +395,11 @@ test("#3393: the caller carries the planner's base to the build attempt's succes
 });
 
 test("#3032 review 3: captures are a report with their own result and time; compile and tests keep their 90 minutes", { skip: !HAVE_YAML }, () => {
-  const { jobs } = parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc;
+  const jobs = macJobs();
   const steps = jobs.pictures.steps;
-  assert.equal(jobs.pictures.needs, undefined);
+  assert.equal(jobs.pictures.needs, "plan");
   assert.equal(jobs.pictures["continue-on-error"], true);
-  assert.equal(jobs.pictures.if, "${{ inputs.captures == 'true' }}");
+  assert.equal(jobs.pictures.if, "${{ needs.plan.outputs.mac == 'true' && needs.plan.outputs.captures == 'true' }}");
   assert.equal(jobs.build["timeout-minutes"], 90);
   assert.equal(jobs.pictures["timeout-minutes"], 35);
   assert.ok(!jobs.build.steps.some(s => ["captures", "capture", "keep"].includes(s.id)));
@@ -415,7 +416,7 @@ test("#3032 review 3: captures are a report with their own result and time; comp
   assert.equal(caller.captures["continue-on-error"], true, "its red fails neither the run nor a required check");
   assert.ok(!caller.result.needs.includes("captures"));
   const report = caller.captures;
-  assert.match(report.name, /needs\.mac\.outputs\.missing_declaration == 'true'\) && 'design captures \(report only\) - no Design-captures line'/);
+  assert.match(report.name, /needs\.pictures\.outputs\.missing_declaration == 'true'\) && 'design captures \(report only\) - no Design-captures line'/);
   const missing = spawnSync("bash", ["-c", report.steps[0].run], { encoding: "utf8", env: { MADE: "not-made", MISSING: "true" } });
   assert.equal(missing.status, 1);
   assert.match(missing.stdout, /^::error::.*no Design-captures line.*Visual-change: none/);
@@ -456,7 +457,10 @@ const afterBuild = (steps, outcomes, start = "build") => {
     return Function(`return (${expression})`)();
   });
 };
-const macJobs = () => parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc.jobs;
+const macJobs = () => ({
+  ...parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc.jobs,
+  pictures: parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc.jobs.pictures,
+});
 const macSteps = () => macJobs().build.steps;
 
 test("#4330: before the tests and before the captures the job asks again; only another head stops it", { skip: !HAVE_YAML }, (t) => {
@@ -627,7 +631,7 @@ test("#4330: a job stopped by a later head check is no build result of any head"
 });
 
 test("#4330: the later checks and the plan compare in one place; the start step keeps its own line", () => {
-  const job = read(".github/workflows/mac-compile-pr-job.yml");
+  const job = read(".github/workflows/mac-compile-pr-job.yml") + read(".github/workflows/mac-compile-pr.yml");
   // The start step holds the token and runs before the checkout, so it runs no file: its comparison stays in the job.
   assert.equal((job.match(/"\$head" = "\$SHA"/g) ?? []).length, 2);
   assert.equal((job.match(/node "\$TRUSTED\/scripts\/mac-compile\/head\.mjs" (tests|captures)/g) ?? []).length, 7);
@@ -694,7 +698,8 @@ test("#4004: the Mac job merges the live base before building", { skip: !HAVE_YA
   assert.equal(git("rev-parse", "HEAD^1", "HEAD^2"), `${landed}\n${head}`);
   const pictures = macJobs().pictures.steps;
   for (const id of ["live", "base", "merge"])
-    assert.deepEqual(pictures.find(s => s.id === id), steps.find(s => s.id === id));
+    assert.deepEqual(pictures.find(s => s.id === id),
+      JSON.parse(JSON.stringify(steps.find(s => s.id === id)).replaceAll("inputs.", "needs.plan.outputs.")));
   // A second runner arrives after main has advanced. It still merges the planned tip.
   assert.equal(run("main", landed, `main:${planned}`, repaired).status, 0);
   assert.equal(git("rev-parse", "HEAD^1", "HEAD^2"), `${repaired}\n${head}`);
@@ -728,7 +733,7 @@ test("#3032 review 5: the run summary names the chosen Xcode", () => {
 });
 
 test("#3032: the verdict comes right after the one build, whatever follows it", { skip: !HAVE_YAML }, () => {
-  const { jobs } = parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc;
+  const jobs = macJobs();
   const steps = jobs.build.steps;
   assert.equal(steps.filter((s) => s.uses?.startsWith("actions/checkout@")).length, 1, "one checkout");
   const at = steps.findIndex((s) => s.name === "Build");
@@ -743,6 +748,59 @@ test("#3032: the verdict comes right after the one build, whatever follows it", 
   const [publish] = jobs.verdict.steps;
   assert.match(publish.run, /select\(\.name == "Build" and \.status == "completed"\)/);
   assert.match(publish.run, /context=mac-compile/);
+});
+
+test("#4565: the build lane admits both jobs after a long wait, or neither on cancellation", { skip: !HAVE_YAML }, () => {
+  const { mac, pictures, result } = parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc.jobs;
+  const { build, verdict } = macJobs();
+  assert.equal(mac.uses, "./.github/workflows/mac-compile-pr-job.yml");
+  assert.equal(mac.concurrency.queue, "max");
+  assert.equal(build.concurrency, undefined);
+  assert.equal(verdict.concurrency, undefined);
+  assert.equal(pictures.needs, "plan");
+  assert.deepEqual(result.needs, ["plan", "mac"]);
+  const budget = verdict["timeout-minutes"];
+  const admission = budget + 1;
+  const finish = admission + build["timeout-minutes"];
+  assert.ok(finish < admission + budget, "the verdict clock starts at admission");
+  const final = outcome => finalVerdict({ plan: { result: "success" }, mac: { result: outcome } },
+    { plan: "success", mac: "success" });
+  assert.equal(final("success").ok, true);
+  assert.equal(final("cancelled").ok, false);
+});
+
+test("#4565: the verdict reads the current attempt, including old builds, and stops on cancellation or replacement", { skip: !HAVE_YAML }, t => {
+  const dir = mkdtempSync(path.join(tmpdir(), "mac-verdict-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const [publish] = macJobs().verdict.steps;
+  const run = (job) => {
+    writeFileSync(path.join(dir, "response"), JSON.stringify({ jobs: [job] }));
+    return spawnSync("bash", ["-c", `
+      curl() {
+        [[ "$*" == *"/runs/7/attempts/2/jobs?per_page=100" ]] || exit 2
+        cp response jobs.new
+        echo 'etag: example' > headers
+        echo 200
+      }
+      gh() { echo "$*" >&2; }
+      sleep() { exit 3; }
+      ${publish.run}`], { cwd: dir, encoding: "utf8", timeout: 3000, env: {
+      PATH: process.env.PATH, SHA: "a".repeat(40), GH_TOKEN: "test", GITHUB_REPOSITORY: "o/r",
+      GITHUB_API_URL: "https://api.github.com", GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "7", GITHUB_RUN_ATTEMPT: "2",
+    } });
+  };
+  const built = { name: "Build", status: "completed", conclusion: "success" };
+  for (const steps of [[built], [built, { name: CAPTURE_STEP, conclusion: "failure" }]]) {
+    const result = run({ name: "mac / build", status: "in_progress", steps });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /state=success -f context=mac-compile/);
+  }
+  for (const conclusion of ["cancelled", "failure"]) {
+    const result = run({ name: "mac / build", status: "completed", conclusion, steps: [] });
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /no compile verdict/);
+    assert.doesNotMatch(result.stderr, /context=mac-compile/);
+  }
 });
 
 test("#3032: back in draft or closed cancels only this pull request's older runs that have not started", { skip: !HAVE_YAML }, () => {

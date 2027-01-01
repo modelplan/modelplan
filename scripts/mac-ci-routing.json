@@ -52,7 +52,7 @@
       "reason": "compile and test the pull request head and comparison base (#3032)"
     },
     {
-      "workflow": "mac-compile-pr-job.yml",
+      "workflow": "mac-compile-pr.yml",
       "job": "pictures",
       "route": "hosted",
       "via": "runs-on",

@@ -95,7 +95,7 @@ the full GUI leg hit its limit on hosted after large merges, so the GUI classes 
 | `mac-compile.yml` | `compile` | self-hosted | owner compile pool (D486), started by hand; pull requests compile in the hosted build job (#3032) |
 | `mac-compile.yml` | `seed` | self-hosted | the build seed lives on the runner that wrote it; one leg per runner slot label |
 | `mac-compile-pr-job.yml` | `build` | hosted | compile and test the pull request head and comparison base (#3032) |
-| `mac-compile-pr-job.yml` | `pictures` | hosted | independent AppKit captures for heads with a Design-captures declaration (#4098) |
+| `mac-compile-pr.yml` | `pictures` | hosted | independent AppKit captures for heads with a Design-captures declaration (#4098) |
 | `desktop.yml` | `native-headless` | pooled | An admitted main dispatch prefers an idle non-GUI owner Mac in fresh inventory (#4211). Otherwise use hosted macos-latest. |
 | `desktop.yml` | `native-hosted` | hosted | D62 hosted GUI pool (macos-15 has a window server) |
 | `u11-native.yml` | `native` | hosted | 13 of 14 recent hosted runs passed in 18 min median (the one failure was a compile error) |
@@ -959,7 +959,7 @@ runs the pull request's own definition, with no secret and no self-hosted runner
    It builds the pinned merge, runs the headless leg, the GUI classes that name a changed type (below), the
    `desktop/native` checks and the tests of the touched packages. Compile, contract checks and tests block.
    The job has 90 minutes.
-3. **`mac / pictures`** (hosted `macos-15`, 35 minutes) starts beside the build for a `Design-captures:` declaration.
+3. **`mac / pictures`** (hosted `macos-15`, 35 minutes) takes its own lane for a `Design-captures:` declaration.
    It builds the integration target with the harnesses, renders the [design captures](design-captures.md) and uploads
    them as soon as they are ready. The tests may still be running.
 4. **`mac / verdict`** (Linux, the only job with `statuses: write`, runs no repository code) watches the `Build` step
@@ -1113,7 +1113,10 @@ Then remove them from the `mac` group:
 - one merge-group Mac job waits over 30 minutes;
 - a Mac job of the main train waits over 30 minutes.
 
-The jobs are `build` and `pictures` (`mac-compile-pr-job.yml`), `compile` (`macos-updater-compile.yml`, only for pull requests
+The `mac` call in `mac-compile-pr.yml` takes the build lane before starting either `mac / build` or `mac / verdict`.
+The verdict's timeout starts after admission. A cancelled wait starts neither job. Pictures takes its own lane
+directly in `mac-compile-pr.yml`, so the build lane is free for the next head when the build and verdict finish.
+The other jobs are `compile` (`macos-updater-compile.yml`, only for pull requests
 that touch the updater's files) and a hand-started run of `native-headless` (`desktop.yml`, a dispatch with `pr=`). Each uses `queue: max` without `cancel-in-progress`: GitHub keeps up to 100
 waiting jobs in a group and cancels further ones, and it does not guarantee their order. Every other run of these jobs
 gets its own group. A lane cancels nothing.

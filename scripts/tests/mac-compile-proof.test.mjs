@@ -267,7 +267,7 @@ test("point 7: one build per head, whichever of its two events came first", asyn
   assert.equal(await start("pull_request", "1"), 5);
   assert.equal(await start("pull_request", "2"), null, "a re-run of a run that built builds again");
   assert.equal(await start("workflow_dispatch", "1"), null, "a start by hand builds again");
-  const workflow = readFileSync(new URL("../../.github/workflows/mac-compile-pr-job.yml", import.meta.url), "utf8");
+  const workflow = readFileSync(new URL("../../.github/workflows/mac-compile-pr.yml", import.meta.url), "utf8");
   assert.ok(workflow.includes(`- name: ${CAPTURES_TRIED_STEP}\n`), "the planner knows the step by this name");
 });
 
