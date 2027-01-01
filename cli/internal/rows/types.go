@@ -112,8 +112,10 @@ type ResetCardSource struct {
 
 type Account struct {
 	// Kind is "api" for a pay-as-you-go API account (D544); absent for a subscription.
-	Kind             AccountKind       `json:"kind,omitempty" null:"forbidden"`
-	Today            *AccountToday     `json:"today,omitempty" null:"forbidden"`
+	Kind  AccountKind   `json:"kind,omitempty" null:"forbidden"`
+	Today *AccountToday `json:"today,omitempty" null:"forbidden"`
+	// LiveSpeed (liveSpeedV1, #4254): the measured output speed over all answers of the last minute.
+	LiveSpeed        *LiveSpeed        `json:"liveSpeed,omitempty" null:"forbidden"`
 	Activity         []AccountActivity `json:"activity,omitempty" null:"coalesced"`
 	ResetCards       *ResetCards       `json:"resetCards,omitempty" null:"forbidden"`
 	RefreshNotBefore **time.Time       `json:"refreshNotBefore,omitempty" null:"coalesced"`

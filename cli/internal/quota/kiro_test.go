@@ -100,6 +100,26 @@ func TestKiroUsageOverACP(t *testing.T) {
 	}
 }
 
+func TestKiroMissingUsage(t *testing.T) {
+	if e := parseKiro(json.RawMessage(`{"success":false}`), time.Now()); e.ErrorCode != "other" {
+		t.Errorf("unspecified failure: %s", e.ErrorCode)
+	}
+	for _, raw := range []string{
+		`{}`,
+		`{"success":true}`,
+		`{"success":true,"data":null}`,
+		`{"success":true,"data":{}}`,
+		`{"data":{"usageBreakdowns":[]}}`,
+		`{"usageBreakdownList":[]}`,
+		`{"usageBreakdowns":[{"hasLimit":false,"used":1}]}`,
+	} {
+		e := parseKiro(json.RawMessage(raw), time.Now())
+		if e.Status != "error" || e.ErrorCode != "no_limits" || len(e.Windows) != 0 {
+			t.Errorf("%s: %+v", raw, e)
+		}
+	}
+}
+
 func TestParseKiroFailures(t *testing.T) {
 	isolateHome(t)
 	now := time.Now()
