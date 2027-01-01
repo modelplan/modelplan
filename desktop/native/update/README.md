@@ -153,8 +153,9 @@ and rehearses from the last public beta on a hosted Mac. Delivery requires the
 successful job and matching result in that run. To withdraw,
 comment `RELEASE-APPROVAL withdrawn` on that issue. A stop even briefly applied
 after the request voids the review. Dispatch again for a new review after a veto.
-For an interrupted upload, matching bytes can be reused. Rehearsals require
-an already public prerelease and only use their test prefixes.
+For an interrupted upload, matching bytes can be reused. For `rehearsal` and
+`rehearsal-fault`, set `rehearsal_run` to the completed successful publisher run
+that upgraded to this exact prerelease. Both use only their test prefixes.
 
 ### Existing path with the switch off
 
@@ -167,11 +168,12 @@ notarization, stapling, version, build and channel.
 1. Rehearse the update from the last public version with the files of the draft, before anything is public (#4346,
    [how](../verification/update-rehearsal/README.md)).
    Only after a pass, publish the draft as a GitHub prerelease, never as the latest release.
+   Record `pass:<release run ID>:<archive SHA-256>` in the `macos-update` environment variable
+   `MACOS_UPDATE_REHEARSAL`. Use the digest of the tested file. Clear the record on failure.
    The run's draft carries neither the prerelease mark nor the one against "latest", and `install.sh` takes the CLI from
    the latest release, so publish a beta with both:
    `gh release edit macos-v<version>-b<build> -R modelplan/modelplan --draft=false --prerelease --latest=false`.
-2. Dispatch `macos-update-publish.yml` on `main` with the finished release run ID, display version, mode and
-   the successful `macos-publication-check.yml` rehearsal run ID in `rehearsal_run`.
+2. Dispatch `macos-update-publish.yml` on `main` with the finished release run ID, display version and mode.
    Check the run and version before approving the `macos-update` deployment. Restrict this environment to
    `main` with a required owner review. Its secrets `R2_UPDATES_ACCOUNT_ID`,
    `R2_UPDATES_ACCESS_KEY_ID` and `R2_UPDATES_SECRET_ACCESS_KEY` give access to the bucket `modelplan-updates`.

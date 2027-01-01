@@ -19,7 +19,7 @@ on:
         description: Successful walkthrough run for the release commit
         type: string
       rehearsal_run:
-        description: Successful macos-publication-check.yml update rehearsal run for the existing path
+        description: Publisher run with the successful hosted upgrade (isolated uploads with RELEASE_STOP on only)
         type: string
       mode:
         description: Destination and rehearsal fault
@@ -34,24 +34,38 @@ concurrency:
 jobs:
   configuration:
     if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
-    permissions:
-      issues: write
+    permissions: {}
+    outputs:
+      invalid: ${{ steps.switch.outputs.invalid }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Check publication switch
+        id: switch
         env:
-          GH_TOKEN: ${{ github.token }}
           RELEASE_STOP: ${{ vars.RELEASE_STOP }}
         run: |
           case "$RELEASE_STOP" in
             on) echo "One-approval publication is on." >> "$GITHUB_STEP_SUMMARY" ;;
             off|"") echo "One-approval publication is off. Using the existing approval path." >> "$GITHUB_STEP_SUMMARY" ;;
             *) echo "::error::Release owner @guanbear, RELEASE_STOP must be on, off or unset. Publication stopped." | tee -a "$GITHUB_STEP_SUMMARY"
-               gh issue create -R "$GITHUB_REPOSITORY" --assignee guanbear --title "Invalid RELEASE_STOP in publisher run $GITHUB_RUN_ID" \
-                 --body "Publication stopped. Set RELEASE_STOP to on, off or unset. $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+               echo "invalid=true" >> "$GITHUB_OUTPUT"
                exit 1 ;;
           esac
+  notify:
+    needs: configuration
+    if: ${{ failure() && needs.configuration.outputs.invalid == 'true' && github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+    permissions:
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Tell the release owner about the invalid switch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create -R "$GITHUB_REPOSITORY" --assignee guanbear --title "Invalid RELEASE_STOP in publisher run $GITHUB_RUN_ID" \
+            --body "Publication stopped. Set RELEASE_STOP to on, off or unset. $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
   publish:
     needs: configuration
     permissions:
@@ -72,7 +86,7 @@ jobs:
           RELEASE_RUN: ${{ inputs.run_id }}
           VERSION: ${{ inputs.version }}
           MODE: ${{ inputs.mode }}
-          REHEARSAL_RUN: ${{ inputs.rehearsal_run }}
+          UPDATE_REHEARSAL: ${{ vars.MACOS_UPDATE_REHEARSAL }}
         run: |
           python3 desktop/native/tools/distribution/update_publish.py check-upload \
             --run-id "$RELEASE_RUN" --version "$VERSION" --mode "$MODE" \
@@ -128,7 +142,6 @@ jobs:
           WALKTHROUGH: ${{ inputs.walkthrough_run }}
           RELEASE_STOP: ${{ vars.RELEASE_STOP }}
           MODE: ${{ inputs.mode }}
-          REHEARSAL_RUN: ${{ inputs.rehearsal_run }}
         run: |
           python3 desktop/native/tools/distribution/update_publish.py one-yes request \
             --run-id "$RELEASE_RUN" --version "$VERSION" --draft "$RUNNER_TEMP/updates"
@@ -210,7 +223,13 @@ jobs:
       - *node
       - name: Prepare the isolated upload rehearsal
         if: ${{ inputs.mode == 'rehearsal' || inputs.mode == 'rehearsal-fault' }}
-        env: *proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN: ${{ inputs.run_id }}
+          VERSION: ${{ inputs.version }}
+          MODE: ${{ inputs.mode }}
+          RELEASE_STOP: ${{ vars.RELEASE_STOP }}
+          REHEARSAL_RUN: ${{ inputs.rehearsal_run }}
         run: |
           python3 desktop/native/tools/distribution/update_publish.py check-upload \
             --run-id "$RELEASE_RUN" --version "$VERSION" --mode "$MODE" \

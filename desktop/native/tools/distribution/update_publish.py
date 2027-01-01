@@ -307,13 +307,14 @@ def approved_from_run(run_id, *, gh=_gh, metadata=False):
 
 
 def prepare_publication(run_id, version, directory, rehearsal, *, gh=_gh, fetch_live=None):
-    """Bind the completed rehearsal job and public assets to one successful release run."""
+    """Bind the protected rehearsal record and public assets to one successful release run."""
     approved = approved_from_run(run_id, gh=gh)
     archive = next(name for name in approved if ARCHIVE_NAME.fullmatch(name))
     display, build = re.fullmatch(r'ModelPlan-(.+)-([0-9]+)-arm64\.zip', archive).groups()
     if display != version:
         raise PublishError('the approved release run made another version')
-    rehearsal_result(rehearsal, run_id, approved, gh=gh)
+    if rehearsal != f'pass:{run_id}:{approved[archive]}':
+        raise PublishError('missing or failed update rehearsal for this run and archive')
     tag = f'macos-v{display}-b{build}'
     release = json.loads(gh(['api', f'repos/{REPOSITORY}/releases/tags/{tag}']))
     if (release.get('draft') is not False or release.get('prerelease') is not True
@@ -647,7 +648,7 @@ def one_yes_candidate(run_id, version, *, gh=_gh):
     return candidate, {name: digests[name] for name in (archive, 'appcast-beta.xml')}, digests['build-receipt.json']
 
 
-def rehearsal_result(run_id, release_run, approved, *, gh=_gh, automatic=False):
+def rehearsal_result(run_id, release_run, approved, *, gh=_gh, automatic=False, require_finished=False):
     """Use the latest execution of the actual Mac job, including a successful earlier attempt on a downstream retry."""
     if not re.fullmatch(r'[1-9]\d*', str(run_id)):
         raise PublishError('missing update rehearsal run')
@@ -657,7 +658,7 @@ def rehearsal_result(run_id, release_run, approved, *, gh=_gh, automatic=False):
     if (run.get('id') != int(run_id) or run.get('path') != '.github/workflows/' + workflow
             or run.get('event') != 'workflow_dispatch' or run.get('head_branch') != 'main'
             or run.get('repository', {}).get('full_name') != REPOSITORY
-            or (not automatic and (run.get('status'), run.get('conclusion')) != ('completed', 'success'))):
+            or ((require_finished or not automatic) and (run.get('status'), run.get('conclusion')) != ('completed', 'success'))):
         raise PublishError('wrong or unsuccessful update rehearsal run')
     archive = next(name for name in approved if ARCHIVE_NAME.fullmatch(name))
     name = f'Update rehearsal {release_run} {approved[archive]}' if automatic else 'update-rehearsal'
@@ -807,6 +808,19 @@ def one_yes(stage, run_id, version, directory, plan, *, gh=_gh, authorize=None,
             json.dump({'mode': 'publish', 'files': files}, handle)
 
 
+def prepare_upload(run_id, version, directory, mode, *, gh=_gh, fetch_live=fetch_public):
+    switch = os.getenv('RELEASE_STOP', '')
+    if switch in ('', 'off'):
+        return prepare_publication(run_id, version, directory, os.getenv('UPDATE_REHEARSAL'), gh=gh, fetch_live=fetch_live)
+    if switch != 'on' or mode not in ('rehearsal', 'rehearsal-fault'):
+        raise PublishError('one-approval delivery requires the approved publisher job')
+    # A separate upload rehearsal needs a finished publisher and its successful Mac job.
+    candidate, approved, receipt_digest = one_yes_candidate(run_id, version, gh=gh)
+    rehearsal_result(os.getenv('REHEARSAL_RUN'), run_id, approved, gh=gh, automatic=True, require_finished=True)
+    _, _, files = check_github(candidate, approved, receipt_digest, directory, gh=gh, fetch_live=fetch_live)
+    return files
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     sub = parser.add_subparsers(dest='stage', required=True)
@@ -868,7 +882,7 @@ def main(argv=None):
         if args.version or args.plan or args.mode:
             if not (args.version and args.plan and args.mode) or args.first_publication:
                 parser.error('publication requires --version, --plan and --mode together')
-            files = prepare_publication(args.run_id, args.version, args.draft, os.getenv('REHEARSAL_RUN'))
+            files = prepare_upload(args.run_id, args.version, args.draft, args.mode)
             with args.plan.open('x') as handle:
                 json.dump({'mode': args.mode, 'files': files}, handle)
             return

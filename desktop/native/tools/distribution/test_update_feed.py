@@ -276,7 +276,16 @@ class UpdateWorkflowShapeTests(unittest.TestCase):
         self.assertIn("inputs.mode == 'publish'", jobs['close'])
         self.assertIn("vars.RELEASE_STOP == 'on'", jobs['request'])
         self.assertIn("vars.RELEASE_STOP == 'off'", jobs['publish'])
-        self.assertNotIn('MACOS_UPDATE_REHEARSAL', workflow)
+        self.assertIn('UPDATE_REHEARSAL: ${{ vars.MACOS_UPDATE_REHEARSAL }}', jobs['publish'])
+        self.assertNotIn('inputs.rehearsal_run', jobs['publish'])
+        self.assertIn('REHEARSAL_RUN: ${{ inputs.rehearsal_run }}', jobs['delivery'])
+        self.assertNotIn('MACOS_UPDATE_REHEARSAL', jobs['delivery'])
+        self.assertIn('permissions: {}', jobs['configuration'])
+        self.assertNotIn('github.token', jobs['configuration'])
+        self.assertIn('needs.configuration.outputs.invalid == \'true\'', jobs['notify'])
+        self.assertIn('failure()', jobs['notify'])
+        self.assertIn('issues: write', jobs['notify'])
+        self.assertEqual({name for name, job in jobs.items() if ': write' in job}, {'notify', 'prerelease', 'close'})
         for name, job in jobs.items():
             if 'secrets.R2_UPDATES_' in job:
                 self.assertIn(name, ['publish', 'delivery'])
@@ -304,21 +313,28 @@ class UpdateWorkflowShapeTests(unittest.TestCase):
     def test_4460_switch_fails_visibly_and_tells_the_owner(self):
         root = Path(__file__).resolve().parents[4]
         workflow = (root / '.github/workflows/macos-update-publish.yml').read_text()
-        config = workflow.split('  configuration:\n')[1].split('  publish:\n')[0]
+        config, notify = workflow.split('  configuration:\n')[1].split('  publish:\n')[0].split('  notify:\n')
         script = textwrap.dedent(config.split('run: |\n')[1])
+        alert = textwrap.dedent(notify.split('run: |\n')[1])
         with tempfile.TemporaryDirectory() as directory:
             summary = Path(directory) / 'summary'
-            for value in ('', 'off', 'on', 'true', 'typo'):
+            output = Path(directory) / 'output'
+            for value in ('', 'off', 'on', 'true', 'typo', 'OFF'):
                 summary.write_text('')
-                run = subprocess.run(['bash', '-e', '-c', 'gh() { echo "$@"; }\n' + script], capture_output=True,
-                                     text=True, env=dict(os.environ, RELEASE_STOP=value, GITHUB_STEP_SUMMARY=str(summary)))
-                if value in ('true', 'typo'):
+                output.write_text('')
+                env = dict(os.environ, RELEASE_STOP=value, GITHUB_STEP_SUMMARY=str(summary), GITHUB_OUTPUT=str(output))
+                run = subprocess.run(['bash', '-e', '-c', script], capture_output=True, text=True, env=env)
+                if value in ('true', 'typo', 'OFF'):
                     self.assertNotEqual(run.returncode, 0)
                     self.assertIn('must be on, off or unset', summary.read_text())
-                    self.assertIn('issue create', run.stdout)
-                    self.assertIn('--assignee guanbear', run.stdout)
+                    self.assertEqual(output.read_text(), 'invalid=true\n')
+                    sent = subprocess.run(['bash', '-e', '-c', 'gh() { echo "$@"; }\n' + alert],
+                                          capture_output=True, text=True, env=env, check=True)
+                    self.assertIn('issue create', sent.stdout)
+                    self.assertIn('--assignee guanbear', sent.stdout)
                 else:
                     self.assertEqual(run.returncode, 0)
+                    self.assertEqual(output.read_text(), '')
                     self.assertIn('is ' + (value or 'off'), summary.read_text())
 
     def test_4460_only_public_metadata_before_review(self):
