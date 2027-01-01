@@ -455,6 +455,49 @@ func TestDoctorReadersExplicitConsentWithoutKey(t *testing.T) {
 	}
 }
 
+func TestInstalledToolQuotaLocationOrPendingConsent(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("MODELPLAN_READERS", "")
+	t.Setenv("MODELPLAN_NATIVE", "")
+	t.Setenv("ZCODE_DATA_BASE_DIR", "")
+	home, _ := os.UserHomeDir()
+	writeZCodeDesktopLayout(t, home)
+	cache := t.TempDir()
+	store := d529StoreDir(t)
+	probe := detect.OpenCodeStoreProbeHook
+	t.Cleanup(func() { detect.OpenCodeStoreProbeHook = probe })
+	detect.OpenCodeStoreProbeHook = func() { t.Fatal("doctor probed the OpenCode store") }
+	check := func(login ReaderRouteDiagnostic, presence, permission, reason string) {
+		t.Helper()
+		if login.Presence != presence || login.Reason != reason || login.Consent != permission || login.Admitted {
+			t.Errorf("want %s / %s, got %+v", presence, reason, login)
+		}
+	}
+	p := DiagnosticPaths(cache, "1.0.0")
+	check(ZCodeRouteDiagnostics(p)[1], "absent", "unset", "consent_required")
+	check(OpenCodeGoRouteDiagnostics(p)[1], "absent", "unset", "consent_required")
+	if err := os.WriteFile(filepath.Join(detect.ZCodeLoginDir(home), "credentials.json"), []byte("must not be read"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(ZCodeRouteDiagnostics(p)[1], "present", "unset", "consent_required")
+	if err := os.WriteFile(filepath.Join(store, "auth.json"), []byte(`{"opencode-go":{"type":"api","key":"fixture"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(OpenCodeGoRouteDiagnostics(p)[1], "unknown", "unset", "consent_required")
+
+	grantZCodeLogin(t)
+	d529Grant(t, true)
+	if err := os.Remove(filepath.Join(detect.ZCodeLoginDir(home), "credentials.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(store, "auth.json")); err != nil {
+		t.Fatal(err)
+	}
+	p = DiagnosticPaths(cache, "1.0.0")
+	check(ZCodeRouteDiagnostics(p)[1], "absent", "granted", "not_detected")
+	check(OpenCodeGoRouteDiagnostics(p)[1], "absent", "granted", "not_detected")
+}
+
 // #2145: a selected pasted key must not hide the absent saved login or history ledger.
 func TestZCodeIndependentRouteDiagnostics(t *testing.T) {
 	isolateHome(t)

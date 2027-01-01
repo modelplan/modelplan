@@ -50,11 +50,12 @@ export function renderConsent(panel: ConsentPanel) {
 /** First run: the detected tools that still wait for consent. */
 export function firstRunHTML(c: TE, firstRun: boolean, visiblePending: ReturnType<typeof pendingTools>) {
   if (!firstRun) return '';
-  const view = firstRunRows(c, visiblePending);
+  const view = firstRunRows(c, visiblePending, c.model?.quota(false, 'all').rows);
   const rows = view.rows.map((tool, index) => {
+    const status = tool.title ? `<span title="${html(tool.title)}">${html(tool.status)}</span>` : tool.status;
     return `<div class="te-first-row" role="row" data-lcd-key="${index}"><i class="te-home-tick" data-role="quota-home-tick" aria-hidden="true"></i>${brand(tool.id, tool.name)}
       <button type="button" data-act="consent-review:${html(tool.id)}">${nameHTML(tool.name)}</button>
-      <span>${tool.status}${locationsHTML(tool.locations)}</span></div>`;
+      <span>${status}${locationsHTML(tool.locations)}</span></div>`;
   }).join('');
   return rows + (view.hint ? `<p class="te-tour-add">${view.hint}</p>` : '');
 }

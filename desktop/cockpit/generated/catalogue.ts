@@ -50,6 +50,12 @@ const patterns = {
     "about.updateCommand": [
       "modelplan update"
     ],
+    "common.unknown": [
+      "unknown"
+    ],
+    "consent.waiting": [
+      "Waiting for consent"
+    ],
     "glance.announcedReset": [
       " announced reset "
     ],
@@ -59,6 +65,31 @@ const patterns = {
     "glance.extraReset": [
       " extra reset "
     ],
+    "glance.failedReadingDate": [
+      "Can't read · last ",
+      {
+        "name": "date",
+        "type": "text"
+      }
+    ],
+    "glance.oneLasts": [
+      {
+        "name": "some",
+        "type": "text"
+      },
+      " of the other ",
+      {
+        "name": "all",
+        "type": "text"
+      },
+      " lasts to its reset"
+    ],
+    "glance.waitingForConsent": [
+      "waiting for consent · open Full panel to see what is read"
+    ],
+    "reading.cantRead": [
+      "can't read"
+    ],
     "rows.accountQuotaConclusionPreview": [
       "account quota conclusion preview"
     ],
@@ -67,6 +98,37 @@ const patterns = {
     ],
     "summary.readersOff": [
       "Reading is off"
+    ],
+    "widget.spokenFailure": [
+      ", ",
+      {
+        "name": "state",
+        "type": "text"
+      },
+      ". ",
+      {
+        "name": "step",
+        "type": "text"
+      },
+      ". ",
+      {
+        "name": "cause",
+        "type": "text"
+      }
+    ],
+    "widget.spokenForecast": [
+      ", ",
+      {
+        "name": "timing",
+        "type": "text"
+      }
+    ],
+    "widget.spokenLastRead": [
+      ". ",
+      {
+        "name": "lastRead",
+        "type": "text"
+      }
     ]
   },
   "zh-CN": {
@@ -116,6 +178,12 @@ const patterns = {
     "about.updateCommand": [
       "modelplan update"
     ],
+    "common.unknown": [
+      "未知"
+    ],
+    "consent.waiting": [
+      "等你同意"
+    ],
     "glance.announcedReset": [
       " 官方公告 "
     ],
@@ -125,6 +193,32 @@ const patterns = {
     "glance.extraReset": [
       " 额外重置"
     ],
+    "glance.failedReadingDate": [
+      "读不到 · 上次 ",
+      {
+        "name": "date",
+        "type": "text"
+      }
+    ],
+    "glance.oneLasts": [
+      "其余 ",
+      {
+        "name": "all",
+        "type": "text"
+      },
+      " 个里，",
+      {
+        "name": "some",
+        "type": "text"
+      },
+      " 个够用到下次重置"
+    ],
+    "glance.waitingForConsent": [
+      "等你同意 · 在完整面板里看要读什么"
+    ],
+    "reading.cantRead": [
+      "读不到"
+    ],
     "rows.accountQuotaConclusionPreview": [
       "账户额度结论预览"
     ],
@@ -133,6 +227,37 @@ const patterns = {
     ],
     "summary.readersOff": [
       "读取已关闭"
+    ],
+    "widget.spokenFailure": [
+      "，",
+      {
+        "name": "state",
+        "type": "text"
+      },
+      "。",
+      {
+        "name": "step",
+        "type": "text"
+      },
+      "。",
+      {
+        "name": "cause",
+        "type": "text"
+      }
+    ],
+    "widget.spokenForecast": [
+      "，",
+      {
+        "name": "timing",
+        "type": "text"
+      }
+    ],
+    "widget.spokenLastRead": [
+      "。",
+      {
+        "name": "lastRead",
+        "type": "text"
+      }
     ]
   }
 };
@@ -167,6 +292,14 @@ export function aboutUpdateCommand(locale: string): string {
   return format(patterns, locale, "about.updateCommand", {});
 }
 
+export function commonUnknown(locale: string): string {
+  return format(patterns, locale, "common.unknown", {});
+}
+
+export function consentWaiting(locale: string): string {
+  return format(patterns, locale, "consent.waiting", {});
+}
+
 export function glanceAnnouncedReset(locale: string): string {
   return format(patterns, locale, "glance.announcedReset", {});
 }
@@ -179,6 +312,22 @@ export function glanceExtraReset(locale: string): string {
   return format(patterns, locale, "glance.extraReset", {});
 }
 
+export function glanceFailedReadingDate(locale: string, params: { date: string }): string {
+  return format(patterns, locale, "glance.failedReadingDate", params);
+}
+
+export function glanceOneLasts(locale: string, params: { all: string; some: string }): string {
+  return format(patterns, locale, "glance.oneLasts", params);
+}
+
+export function glanceWaitingForConsent(locale: string): string {
+  return format(patterns, locale, "glance.waitingForConsent", {});
+}
+
+export function readingCantRead(locale: string): string {
+  return format(patterns, locale, "reading.cantRead", {});
+}
+
 export function rowsAccountQuotaConclusionPreview(locale: string): string {
   return format(patterns, locale, "rows.accountQuotaConclusionPreview", {});
 }
@@ -189,4 +338,16 @@ export function subscriptionsSavedSignInPermission(locale: string): string {
 
 export function summaryReadersOff(locale: string): string {
   return format(patterns, locale, "summary.readersOff", {});
+}
+
+export function widgetSpokenFailure(locale: string, params: { cause: string; state: string; step: string }): string {
+  return format(patterns, locale, "widget.spokenFailure", params);
+}
+
+export function widgetSpokenForecast(locale: string, params: { timing: string }): string {
+  return format(patterns, locale, "widget.spokenForecast", params);
+}
+
+export function widgetSpokenLastRead(locale: string, params: { lastRead: string }): string {
+  return format(patterns, locale, "widget.spokenLastRead", params);
 }

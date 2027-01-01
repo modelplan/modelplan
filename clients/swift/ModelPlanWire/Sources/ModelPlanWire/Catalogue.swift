@@ -13,12 +13,21 @@ public enum WireCatalogue {
             "about.olderFolderCLI": ["{folder}", " ", "{installed}", " is older than the app's ", "{bundled}", " ·"],
             "about.olderTerminalCLI": ["Terminal ", "{installed}", " is older than the app's ", "{bundled}", " ·"],
             "about.updateCommand": ["modelplan update"],
+            "common.unknown": ["unknown"],
+            "consent.waiting": ["Waiting for consent"],
             "glance.announcedReset": [" announced reset "],
             "glance.conditionalResetSeparator": [", announced reset by "],
             "glance.extraReset": [" extra reset "],
+            "glance.failedReadingDate": ["Can't read · last ", "{date}"],
+            "glance.oneLasts": ["{some}", " of the other ", "{all}", " lasts to its reset"],
+            "glance.waitingForConsent": ["waiting for consent · open Full panel to see what is read"],
+            "reading.cantRead": ["can't read"],
             "rows.accountQuotaConclusionPreview": ["account quota conclusion preview"],
             "subscriptions.savedSignInPermission": ["The sign-in on this Mac, to ask for the quota. Its permission is under Reading paths and saved permissions in Settings › Subscriptions."],
             "summary.readersOff": ["Reading is off"],
+            "widget.spokenFailure": [", ", "{state}", ". ", "{step}", ". ", "{cause}"],
+            "widget.spokenForecast": [", ", "{timing}"],
+            "widget.spokenLastRead": [". ", "{lastRead}"],
         ],
         "zh-cn": [
             "about.cliTitle": ["modelplan CLI"],
@@ -27,12 +36,21 @@ public enum WireCatalogue {
             "about.olderFolderCLI": ["{folder}", " ", "{installed}", " 比应用自带的 ", "{bundled}", " 旧 ·"],
             "about.olderTerminalCLI": ["终端里的 ", "{installed}", " 比应用自带的 ", "{bundled}", " 旧 ·"],
             "about.updateCommand": ["modelplan update"],
+            "common.unknown": ["未知"],
+            "consent.waiting": ["等你同意"],
             "glance.announcedReset": [" 官方公告 "],
             "glance.conditionalResetSeparator": ["，官方预告 "],
             "glance.extraReset": [" 额外重置"],
+            "glance.failedReadingDate": ["读不到 · 上次 ", "{date}"],
+            "glance.oneLasts": ["其余 ", "{all}", " 个里，", "{some}", " 个够用到下次重置"],
+            "glance.waitingForConsent": ["等你同意 · 在完整面板里看要读什么"],
+            "reading.cantRead": ["读不到"],
             "rows.accountQuotaConclusionPreview": ["账户额度结论预览"],
             "subscriptions.savedSignInPermission": ["本机的登录信息，用来查额度；权限见设置 › 订阅中的「读取路径与已保存权限」。"],
             "summary.readersOff": ["读取已关闭"],
+            "widget.spokenFailure": ["，", "{state}", "。", "{step}", "。", "{cause}"],
+            "widget.spokenForecast": ["，", "{timing}"],
+            "widget.spokenLastRead": ["。", "{lastRead}"],
         ],
     ]
 
@@ -63,6 +81,14 @@ public enum WireCatalogue {
         sentence("about.updateCommand", locale: locale)!
     }
 
+    public static func commonUnknown(locale: String) -> String {
+        sentence("common.unknown", locale: locale)!
+    }
+
+    public static func consentWaiting(locale: String) -> String {
+        sentence("consent.waiting", locale: locale)!
+    }
+
     public static func glanceAnnouncedReset(locale: String) -> String {
         sentence("glance.announcedReset", locale: locale)!
     }
@@ -73,6 +99,14 @@ public enum WireCatalogue {
 
     public static func glanceExtraReset(locale: String) -> String {
         sentence("glance.extraReset", locale: locale)!
+    }
+
+    public static func glanceWaitingForConsent(locale: String) -> String {
+        sentence("glance.waitingForConsent", locale: locale)!
+    }
+
+    public static func readingCantRead(locale: String) -> String {
+        sentence("reading.cantRead", locale: locale)!
     }
 
     public static func rowsAccountQuotaConclusionPreview(locale: String) -> String {

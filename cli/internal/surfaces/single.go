@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/catalogue"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
@@ -315,6 +316,8 @@ func (b *builder) threeLanes(list []member) ([]wire.SurfaceStripLane, *rows.Text
 		line = wordf("另有 %s 个在这 %s 天内有变化，见上方各行", "%s more change in these %s days, see the rows", n, days)
 	case good == len(rest):
 		line = wordf("其余 %s 个都够用到下次重置", "The other %s last to their reset", all)
+	case good == 1:
+		line = catalogueText(catalogue.GlanceOneLasts(all.EN, some.EN))
 	case good > 0:
 		line = wordf("其余 %s 个里，%s 个够用到下次重置", "%[2]s of the other %[1]s last to their reset", all, some)
 	default:
