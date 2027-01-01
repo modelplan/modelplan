@@ -10,7 +10,8 @@ linkCompiledStudy();
 const {conforms}=await import('../../../cockpit/.tmp/compiled/src/schema.js');
 const {definitions}=await import('../../../cockpit/.tmp/compiled/generated/wire.js');
 const {displayedWindow,quotaCells,quotaDeadline,quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
-const {availableRows,quotaPace,value}=await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
+const {availableAt} = await import('../../../cockpit/.tmp/compiled/src/display/quota-preview.js');
+const {quotaPace,value}=await import('../quota-page-fixture.mjs');
 const {quotaEvents}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-events.js');
 
 const read=path=>JSON.parse(readFileSync(new URL('../../../../'+path,import.meta.url),'utf8'));
@@ -162,7 +163,7 @@ test('Q2: mixed window verdicts keep stale quota out of the current reading and 
 test('Q2: the available list follows the engine order, billed per use last',()=>{
  const names=['an empty wallet is used up','a wallet is available and billed per use','an overage window at 0 % is billed per use','runs_out over runs_out','normal over normal'];
  const rows=names.map(name=>rowOf(table.cases.find(x=>x.name===name)));
- const list=availableRows({rows,tapeOffset:0},now).map((row,pos)=>({id:row.row.name.en,pos}));
+ const list=availableAt(rows,now,null).map((row,pos)=>({id:row.row.name.en,pos}));
  assertChartOrder(list,names.slice(1).reverse(),'available subscriptions');
 });
 

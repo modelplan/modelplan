@@ -15,6 +15,7 @@ import { observation, type ObservationFormat } from './observation.js';
 import { historyConsentPending, historyWaiting, localCountUnit, localCountWindows, providerHistoryNotice, usageNumber } from './usage-data.js';
 import { teUsageWords } from '../strings/te/usage.js';
 import { projectWhere } from './where.js';
+import { projectQuotaPage, type QuotaPage, type QuotaPageInputs } from './quota-page.js';
 import { projectHomeUsage } from './home-usage.js';
 import { summaryText } from './messages.js';
 
@@ -34,7 +35,7 @@ export interface DisplayContext {
 type Detection = readonly DetectedTool[];
 
 /** Project only the page being drawn. Scope and preferences can change between host deliveries. */
-export function displayPages(data?: WireCockpitData) {
+function displayFacts(data?: WireCockpitData) {
   const deliveredAt = countedDay(data?.calculatedOn);
   return {
     deliveredAt,
@@ -92,6 +93,13 @@ export function displayPages(data?: WireCockpitData) {
         .filter(item => item.topic !== 'advice' && (!visible || visible.has(item.member))) : [];
     },
   } as const;
+}
+
+export type DisplayFacts = ReturnType<typeof displayFacts>;
+
+export function displayPages(data?: WireCockpitData) {
+  const facts = displayFacts(data);
+  return { ...facts, quotaPage: (...args: QuotaPageInputs): QuotaPage => projectQuotaPage(facts, !!data, ...args) };
 }
 
 export type DisplayPages = ReturnType<typeof displayPages>;

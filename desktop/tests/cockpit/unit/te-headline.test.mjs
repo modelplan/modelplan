@@ -7,7 +7,7 @@ import {quotaTimeline} from '../quota-display-fixture.mjs';
 
 linkCompiledStudy();
 const {quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
-const {conclusions}=await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
+const {conclusions}=await import('../quota-page-fixture.mjs');
 
 const table=JSON.parse(readFileSync(new URL('../../../../cli/internal/rows/testdata/quota-display.json',import.meta.url),'utf8'));
 const now=Date.parse(table.now),base=table.cases.find(c=>c.name==='normal over normal');

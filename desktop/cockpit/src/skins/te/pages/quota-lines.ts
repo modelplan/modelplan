@@ -1,37 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { PAGE_SIZE } from '../../../display/quota.js';
-import { tePageNames } from '../../../strings/te/common.js';
-import type { PageContext } from '../page.js';
 import { bindRowRange } from '../row-range.js';
 import type { TE } from '../state.js';
-import { escapeHTML as html } from '../tape.js';
-import { previewStamp } from '../tape-input.js';
-
-/** The Quota page's title over its rows; every other page and the first run have their own. */
-export function quotaHeading(c: TE, v: PageContext) {
-  const title = v.selected ? c.text('quotaPrefix') + c.local(v.selected.row.name) :
-    !c.rows.length ? tePageNames[c.appearance.locale][0] : !v.detectionList && c.rows.length > PAGE_SIZE ?
-      c.text('quotaAllCount').replace('{n}', String(c.rows.length)) : c.text('quotaAll');
-  const stamp = titleStamp(c, v);
-  return stamp ? title + ' · ' + stamp : title;
-}
-
-// #4237: the rows above belong to the chosen moment, and their title says which one.
-const titleStamp = (c: TE, v: PageContext) =>
-  c.screenPage === 0 && !v.firstRun && !v.focusedTool && c.rows.length ? previewStamp(c, v.now) : '';
-
-/** The title's attributes for fitMomentTitle; none while no moment is chosen. */
-export function quotaTitleForms(c: TE, v: PageContext, heading: string, paged: boolean) {
-  const stamp = titleStamp(c, v);
-  if (!stamp) return '';
-  // #4237: a title too long for its room never loses the chosen time. All gives up its count, then "All", then the page's
-  // name; one subscription's page gives up "Quota", then the end of the name (fitMomentTitle).
-  const named = v.selected ? c.local(v.selected.row.name) : '';
-  const forms = JSON.stringify([heading, ...(named ? [named + ' · ' + stamp] :
-    [...(paged ? [c.text('quotaAll') + ' · ' + stamp] : []), tePageNames[c.appearance.locale][0] + ' · ' + stamp, stamp])]);
-  return `data-forms="${html(forms)}"${named ? ` data-name="${html(named)}"` : ''}`;
-}
-
 /** A repaint replaces the window list: keep its place and focus while it still shows the same subscription. */
 export function keepWindowScroll(top: HTMLElement) {
   const windowScroll = top.querySelector<HTMLElement>('[data-role=quota-home-window-scroll]');
