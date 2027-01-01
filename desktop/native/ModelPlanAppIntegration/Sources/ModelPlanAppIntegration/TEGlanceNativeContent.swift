@@ -22,6 +22,7 @@ import ModelPlanWire
         var retiredReset: @MainActor (WireSurfaceSubject, Date) -> Bool = { _, _ in false }
         var addSubscription: @MainActor () -> Void
         var manageSubscriptions: @MainActor () -> Void
+        var viewUpdate: @MainActor () -> Void = {}
         var reviewConsent: @MainActor (String) -> Void
         var deckPlace: @MainActor () -> CGPoint? = { nil }
     }
@@ -103,11 +104,7 @@ import ModelPlanWire
         let chinese = environment.chinese(), now = environment.now()
         var names: [String: String] = [:]
         for row in surface.rows where !row.memberId.isEmpty { names[row.memberId] = chinese ? row.name.zh : row.name.en }
-        var alerts = environment.alerts(names, now, chinese, display.countsUsed)
-        if let opened {
-            alerts.hasNewerAlerts = !Set(alerts.ids).isSubset(of: opened.ids)
-                || (alerts.update != nil && alerts.update != opened.update)
-        }
+        let alerts = environment.alerts(names, now, chinese, display.countsUsed)
         var next = TEGlanceFace(surface: surface, now: now, chinese: chinese, dark: environment.dark(),
                                 zaiMarkEnabled: environment.zaiMarkEnabled, panelWord: Self.panelWord(chinese: chinese),
                                 countsUsed: display.countsUsed, unread: alerts.count > 0, alerts: opened == nil ? nil : alerts)
@@ -183,10 +180,18 @@ import ModelPlanWire
                 opened = nil
                 environment.acknowledge(read.ids, read.update)
             } else {
-                let unread = environment.alerts([:], environment.now(), environment.chinese(), environment.display().countsUsed)
-                opened = (unread.ids, unread.update)
+                opened = ([], nil)
+                redraw()
+                if let shown = face.face?.alerts { opened = (shown.shownIDs, shown.update) }
+                return
             }
             redraw()
+        case .viewUpdate:
+            guard let alerts = face.face?.alerts, alerts.canUpdate, let update = alerts.update else { return }
+            opened = nil
+            route?(.glanceDismiss)
+            environment.acknowledge([], update)
+            environment.viewUpdate()
         case .addSubscription, .manageSubscriptions:
             // Settings takes the keyboard: the Glance leaves first, so that it hands it to nobody else.
             route?(.glanceDismiss)

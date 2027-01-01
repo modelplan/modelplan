@@ -64,7 +64,8 @@ final class TEGlanceAlertsTests: XCTestCase {
         let chinese = list(records, inputs: inputs, runOuts: runOuts, chinese: true)
         XCTAssertEqual(chinese.rows.map(\.time), ["3时18分后重置", "2天16时用完"])
         XCTAssertEqual(chinese.heading, "2 条未读提醒")
-        XCTAssertEqual(chinese.hint, "再按「提醒」= 全部已读")
+        XCTAssertEqual(chinese.hint, "再按收起，本次提醒标为已读")
+        XCTAssertEqual(chinese.note, "之后新到的仍算未读")
     }
 
     func testAWindowWithoutACurrentReadingSaysSoAndNoNumber() throws {
@@ -77,12 +78,13 @@ final class TEGlanceAlertsTests: XCTestCase {
             XCTAssertEqual(list(records, inputs: inputs, chinese: true).rows.first?.message, "现在读不到")
         }
         XCTAssertEqual(list(records, names: [a: "First"]).rows.first?.message, "can't read now", "a subscription without a reading")
-        // Nobody can name it: it is counted, also below, and marked as read, but it has no line.
+        // Nobody can name it: it is counted, but has no line and stays unread.
         let nameless = list(records)
         XCTAssertEqual(nameless.rows, [])
         XCTAssertEqual(nameless.more, "+1 more")
         XCTAssertEqual(nameless.count, 1)
         XCTAssertEqual(nameless.heading, "1 unread alert")
+        XCTAssertEqual(nameless.shownIDs, [])
     }
 
     func testAHiddenSubscriptionHasNoAlert() throws {
@@ -93,7 +95,8 @@ final class TEGlanceAlertsTests: XCTestCase {
         let none = list(records, hidden: [a, b], names: [a: "First", b: "Second"])
         XCTAssertEqual(none.count, 0)
         XCTAssertEqual(none.heading, "No unread alerts")
-        XCTAssertEqual(none.hint, "press Alerts again to close")
+        XCTAssertEqual(none.hint, "Press Alerts again to close")
+        XCTAssertEqual(none.note, "")
     }
 
     /// The lines and the number in the last one are the number in the heading.
@@ -115,6 +118,24 @@ final class TEGlanceAlertsTests: XCTestCase {
         XCTAssertNil(list(Array(seven.prefix(4)), names: [a: "First"]).more, "four have a line each")
     }
 
+    func testUpdateUsesAboutVersionOnlyAndDoesNotOfferAnUnavailableUpdater() throws {
+        var reminder = AppUpdateReminder()
+        reminder.automaticChecks = true
+        reminder.observe(.available, offer: .init(buildVersion: "9", displayVersion: "1.0.0-beta.9",
+                                                  summary: "New charts", chineseSummary: "新增图表"))
+        let offer = try XCTUnwrap(reminder.alert)
+        XCTAssertEqual(offer.version, "1.0 Beta 9")
+        XCTAssertEqual(offer.chineseVersion, "1.0 测试版 9")
+        XCTAssertEqual(offer.summary, "New charts")
+        XCTAssertEqual(offer.chineseSummary, "新增图表")
+        for chinese in [false, true] {
+            let shown = list([], update: offer, chinese: chinese)
+            XCTAssertFalse(shown.canUpdate)
+            XCTAssertEqual(shown.rows.first?.message, chinese ? "ModelPlan 有新版本 1.0 测试版 9" :
+                "ModelPlan update available 1.0 Beta 9")
+        }
+    }
+
     func testFourLinesAtMostAndTheUpdateFirst() throws {
         let records = try "123456".map { try record($0, a, "weekly", .warning) }
         let offer = UUID()
@@ -123,7 +144,8 @@ final class TEGlanceAlertsTests: XCTestCase {
         XCTAssertEqual(full.more, "+4 more")
         XCTAssertEqual(full.rows.first?.memberID, "")
         XCTAssertEqual(full.count, 7)
-        XCTAssertEqual(full.ids, records.map(\.id), "all of them are marked as read")
+        XCTAssertEqual(full.ids, records.map(\.id))
+        XCTAssertEqual(full.shownIDs, records.prefix(2).map(\.id))
         XCTAssertEqual(full.update, offer)
         XCTAssertNil(list([], update: TEUpdateAlert(id: offer, read: true)).update, "an offer that was read is no alert")
     }

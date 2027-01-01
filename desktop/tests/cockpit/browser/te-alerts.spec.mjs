@@ -235,7 +235,8 @@ test('D712 Alerts uses Chinese durations, occurrence time, unread dots and singl
   await expect(list).toContainText('2天23时后恢复', { timeout: 2000 });
   await expect(list).toContainText('1时30分后进入高峰，持续 4 小时');
   await expect(list).toContainText('1 条未读');
-  await expect(list).toContainText('再按「提醒」收起');
+  await expect(list).toContainText('再按收起，本次提醒标为已读');
+  await expect(list).toContainText('之后新到的仍算未读');
   await expect(list.locator('time').first()).toHaveText('10:42');
   await expect(list.locator('li[data-unread=true]')).toHaveCount(1);
   await expect(list.locator('li[data-forecast=true]')).toHaveCount(0);
@@ -469,7 +470,52 @@ test('P2-28: a reminder predicts a run-out only from a trusted forecast', async 
 });
 
 const offer = '00000000-0000-4000-8000-000000000123';
-for (const [locale, title, label] of [['en', 'All read', 'A ModelPlan update is available'], ['zh-CN', '全部已读', 'ModelPlan 有新版本']]) {
+
+for (const locale of ['en', 'zh-CN']) for (const theme of ['day', 'night']) {
+  const finish = theme === 'day' ? 'silver' : 'black';
+  test(`#4224 empty, update and closing hint · ${locale} ${finish}`, async ({ page }, info) => {
+    const data = reminderFixture();
+    data.projection.unread.records = [];
+    data.projection.rows[0].accounts[0].windows[0].remainingPercent = 80;
+    const receive = await openReminders(page, data);
+    const key = reminderKey(page), list = page.locator('[data-role=te-reminder-list]');
+    const look = extra => receive('appearance', { ...appearance, theme, locale, reduceMotion: true, ...extra });
+    const capture = name => page.locator('[data-role=te-deck]').screenshot({ animations: 'disabled',
+      path: info.outputPath(`alerts-${name}-${finish}-${locale === 'en' ? 'en-US' : locale}.png`) });
+    const version = locale === 'en' ? '1.0 Beta 9' : '1.0 测试版 9';
+    const summary = locale === 'en' ? 'New charts' : '新增图表';
+    const title = locale === 'en' ? 'ModelPlan update available' : 'ModelPlan 有新版本';
+    const button = locale === 'en' ? 'View update' : '查看更新';
+    const hint = locale === 'en' ? 'Press again to close and mark these as read' : '再按收起，本次提醒标为已读';
+    const offerFields = { teCanUpdate: true, teUpdateReminder: offer, teUpdateVersion: version };
+
+    await look({});
+    await key.press('Enter');
+    await expect(list).toContainText(locale === 'en' ? 'No alerts' : '没有提醒');
+    await capture('empty');
+    await key.press('Enter');
+    await look({ ...offerFields, teUpdateSummary: summary });
+    await key.press('Enter');
+    const row = list.locator('li').first();
+    await expect(row.locator('small')).toHaveText(version + ' · ' + summary);
+    await expect(row.getByRole('group')).toHaveAccessibleName(
+      locale === 'en' ? `${title}, ${version}, ${summary}, unread` : `${title}，${version}，${summary}，未读`);
+    await expect(row.getByRole('button')).toHaveAccessibleName(button);
+    await expect(list.locator('h2 small')).toHaveText(hint);
+    await expect(list.locator('.te-alert-note')).toHaveText(locale === 'en' ? 'New alerts stay unread' : '之后新到的仍算未读');
+    await capture('update-available');
+    await row.getByRole('button').click();
+    await expect(list).toBeVisible();
+    await look({ ...offerFields, teUpdateRead: true });
+    await expect(row.locator('small')).toHaveText(version);
+    await expect(row.getByRole('group')).toHaveAccessibleName(title + (locale === 'en' ? ', ' : '，') + version);
+    await expect(row.getByRole('button')).toHaveAccessibleName(button);
+    await key.press('Enter');
+    expect(await updateAcks(page)).toEqual([offer]);
+    expect(await page.evaluate(() => window.sent.filter(m => m.action === 'openSettingsUpdate'))).toHaveLength(1);
+  });
+}
+for (const [locale, title, label] of [['en', 'All read', 'ModelPlan update available'], ['zh-CN', '全部已读', 'ModelPlan 有新版本']]) {
   test(`D831 (${locale}): an acknowledged update stays listed as read until it is no longer offered`, async ({ page }) => {
     const data = reminderFixture();
     data.projection.unread = { records: [] };

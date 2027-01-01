@@ -289,7 +289,7 @@ extension G1SettingsJourneys {
         let key = "document.querySelector('[data-role=te-alert]')"
         let list = "document.querySelector('[data-role=te-reminder-list]')"
         let root = "document.querySelector('[data-role=te-deck]')"
-        let label = variant.words("App update available", "有可用的应用更新")
+        let label = try XCTUnwrap(WireCatalogue.sentence("alerts.updateAvailable", locale: variant.locale))
         let allRead = variant.words("All read", "全部已读")
         func frame(_ state: String) async throws -> [String: Any] {
             var image = try await captureSettled(capture, window, scenario: "te-deck-\(state)-\(variant.suffix)",

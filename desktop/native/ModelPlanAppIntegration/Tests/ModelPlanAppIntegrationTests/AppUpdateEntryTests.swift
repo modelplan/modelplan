@@ -89,7 +89,7 @@ private actor IdleEngineClient: EngineClient {
         let id = try XCTUnwrap(app.teUpdateReminder)
         app.acknowledgeTEUpdate(id)
         XCTAssertNil(app.teUpdateReminder)
-        XCTAssertEqual(app.teUpdateAlert, .init(id: id, read: true), "A read offer stays listed while it is offered")
+        XCTAssertEqual(app.teUpdateAlert, .init(id: id, read: true, version: "1.2.0"), "A read offer stays listed while it is offered")
         XCTAssertEqual(app.settingsHost.application.editor.context.availableUpdateVersion, "1.2.0")
         var reminderChanges = 0
         app.onTEReminderChange = { reminderChanges += 1 }
@@ -106,7 +106,7 @@ private actor IdleEngineClient: EngineClient {
         app.acknowledgeTEUpdate(next)
         XCTAssertNil(app.teUpdateReminder)
         updater.onStateChange?(.failed, nil)
-        XCTAssertEqual(app.teUpdateAlert, .init(id: next, read: true), "A failed check keeps the read row")
+        XCTAssertEqual(app.teUpdateAlert, .init(id: next, read: true, version: "1.2.0"), "A failed check keeps the read row")
         updater.onStateChange?(.current, nil)
         XCTAssertNil(app.teUpdateAlert, "Installed or withdrawn: the row leaves the list")
 

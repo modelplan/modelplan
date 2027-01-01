@@ -17,6 +17,7 @@ enum TEGlanceAction: Equatable {
     case route(TEEntry)
     /// Opens the alerts, or closes them and marks as read what was unread when they opened.
     case toggleAlerts
+    case viewUpdate
     /// Settings, on the subscriptions, even when another tool awaits consent.
     case manageSubscriptions
     /// First run or Settings, depending on which tools await consent.

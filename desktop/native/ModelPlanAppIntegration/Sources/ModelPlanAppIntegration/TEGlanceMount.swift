@@ -48,6 +48,11 @@ extension EngineDockMenuApplication {
                 self?.teGlance?.surfaceFollows()
                 self?.openGlanceSubscriptions()
             },
+            viewUpdate: { [weak self] in
+                guard let self, self.updateService != nil else { return }
+                self.teGlance?.surfaceFollows()
+                Task { await self.presentSettings(paneID: "about") }
+            },
             reviewConsent: reviewConsent,
             deckPlace: { [weak self] in
                 guard let frame = (self?.teGlance as? TEGlanceWindow)?.placement?.frame else { return nil }
@@ -70,7 +75,8 @@ extension EngineDockMenuApplication {
                               hidden: composition.latestSettings?.snapshot.preferences.subscriptions.hiddenIDs ?? [],
                               update: teUpdateAlert, inputs: content?.inputs ?? [],
                               runOuts: content?.presentationRows.mapValues(\.runOutTimes) ?? [:],
-                              names: names, now: now, chinese: chinese, countsUsed: countsUsed)
+                              names: names, now: now, chinese: chinese, countsUsed: countsUsed,
+                              canUpdate: updateService != nil)
     }
 
     private func acknowledgeTEAlerts(_ ids: [String], update: UUID?) {

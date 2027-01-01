@@ -129,7 +129,7 @@ export function allowsAction(c: TE, action: string | undefined, button?: HTMLEle
     return !!target && c.tour.allows(target);
   }
   return !owner || owner === 'alerts' &&
-    (action === 'member' || action === 'read-update' ||
+    (action === 'member' || action === 'read-update' || action === 'update' ||
       action === 'alerts' || action === 'close' || action === 'reminder-retry' || action === 'reminder-settings' ||
       action !== undefined &&
         (/^(?:[0-3]|all|next|page[0-3]|model3|quota-gap|chart-more|chart-model:\d+)$/.test(action) ||
@@ -166,6 +166,7 @@ export function applyShellSelection(c: TE, value: ShellState, resetDial: () => v
     if (chosen) pickRange(c, nextRange);
     c.scope = nextScope;
   }
+  c.updateAvailable = value.updateAvailable;
   c.hostScope = value.scope;
   c.hostScopeRevision = revision;
 }
@@ -304,9 +305,13 @@ export function act(c: TE, action: string, button?: HTMLElement) {
     if (!c.hardware || c.screenPage !== 0) c.preview = null;
     c.more = false;
   }
-  else if (action === 'read-update' && c.alerts && c.appearance.teUpdateReminder && !c.appearance.teUpdateRead) {
-    c.actions.action('teAcknowledgeUpdate', c.appearance.teUpdateReminder);
-    c.openedAlertIDs = c.openedAlertIDs?.filter(id => id !== c.appearance.teUpdateReminder) ?? null;
+  else if (action === 'read-update' && c.alerts && c.appearance.teCanUpdate && c.appearance.teUpdateReminder) {
+    const offer = c.appearance.teUpdateReminder;
+    if (!c.appearance.teUpdateRead) {
+      c.actions.action('teAcknowledgeUpdate', offer);
+      c.openedAlertIDs = c.openedAlertIDs?.filter(id => id !== offer) ?? null;
+    }
+    c.actions.action('openSettingsUpdate');
     return;
   }
   else if (action === 'dial') c.preview = null;
@@ -375,7 +380,9 @@ export function act(c: TE, action: string, button?: HTMLElement) {
     c.gap = c.gap?.row === row.id && c.gap.window === window.wire.id ? null : { row: row.id, window: window.wire.id };
     closeAlerts(c); c.preview = null; c.more = false;
   }
-  else if (action === 'update' && c.appearance.teCanUpdate) c.actions.action('teCheckUpdates');
+  else if (action === 'update' && c.appearance.teCanUpdate) {
+    if (!c.alerts || (!c.appearance.teUpdateReminder && !c.updateAvailable)) c.actions.action('teCheckUpdates');
+  }
   else if (action === 'retry' && selected) c.actions.action('refreshMember', selected.id);
   else if (action === 'chart-more' && c.screenPage === 3) {
     c.more = c.more === 'chart' ? false : 'chart';
@@ -497,8 +504,10 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
     else if (!event.metaKey && !event.altKey && !event.repeat && key === 'l') c.act('alerts');
     else if (event.metaKey || key !== 'enter' && key !== ' ') return;
     else if (!(target instanceof HTMLButtonElement) && !event.repeat && key === 'enter') {
-      const primary = c.lower.querySelector<HTMLButtonElement>('.te-reminder-action');
-      if (primary?.dataset.act) c.act(primary.dataset.act);
+      const primary = c.lower.querySelector<HTMLButtonElement>('.te-reminder-action:not([data-act="read-update"])');
+      const update = c.lower.querySelector<HTMLButtonElement>('[data-act="read-update"]');
+      if (update && !c.appearance.teUpdateRead) c.act('read-update');
+      else if (primary?.dataset.act) c.act(primary.dataset.act);
     } else return; // The focused reminder button handles its own activation.
     event.preventDefault();
     return;

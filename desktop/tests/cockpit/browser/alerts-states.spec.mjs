@@ -63,7 +63,8 @@ async function checkKeptQuotaLine(d, lastRead) {
 
 const weeklyRow = d => d.page.locator(`${ITEMS}[data-unread-id="${weeklyID}"]`);
 /** The host's word that a newer version is known, and whether this build can update itself. */
-const update = canUpdate => ({ appearance: { teUpdateReminder: '00000000-0000-4000-8000-0000000000aa', teCanUpdate: canUpdate } });
+const update = canUpdate => ({ appearance: { teUpdateReminder: '00000000-0000-4000-8000-0000000000aa',
+  teCanUpdate: canUpdate } });
 /** Codex's last read failed because the format changed; the last good reading is still kept. */
 const formatFailed = () => {
   const data = base();
@@ -80,9 +81,6 @@ const item = (d, name) => d.page.locator(ITEMS).filter({ hasText: name });
 
 /* ---------- the states ---------- */
 
-const CHANGE = '#4224';
-const both = change => ({ en: change, 'zh-CN': change });
-const en = change => ({ en: change });
 /** One thing a state must do. `differs` names the languages where the app does not do it yet, and who will change that. */
 const check = (name, run, differs = {}) => ({ name, run, differs });
 
@@ -95,19 +93,19 @@ const STATES = {
     check('the hint on closing', async d => {
       await openList(d, unread());
       await d.says(words('alerts-open', d.locale)[0]);
-    }, both(CHANGE)),
+    }),
     check('the note on later alerts', async d => {
       await openList(d, unread());
       await d.says(words('alerts-open', d.locale)[1]);
-    }, both(CHANGE)),
+    }),
     check('not the old hint', async d => {
       await openList(d, unread());
       await d.never(d.locale === 'en' ? 'Press Alerts again to close' : '再按「提醒」收起');
-    }, both(CHANGE)),
+    }),
     check('no "back" before a reset time', async d => {
       await openList(d, unread());
       await d.never('back in');
-    }, en(CHANGE)),
+    }),
   ],
   'alerts-kept-reading-unread': [
     check('the fresh weekly reminder lights the lamp and has the critical colour', async d => {
@@ -177,16 +175,16 @@ const STATES = {
     check('what the row says', async d => {
       await openList(d, quiet(), update(true));
       await expect(item(d, 'ModelPlan')).toContainText(words('alerts-update-available', d.locale)[0], { timeout: 1000 });
-    }, en(CHANGE)),
+    }),
     check('its one button', async d => {
       await openList(d, quiet(), update(true));
       await expect(d.page.locator(ACTIONS)).toHaveCount(1);
       await expect(d.page.locator(ACTIONS)).toContainText(words('alerts-update-available', d.locale)[1], { timeout: 1000 });
-    }, both(CHANGE)),
+    }),
     check('no button without an updater', async d => {
       await openList(d, quiet(), update(false));
       await expect(d.page.locator(ACTIONS)).toHaveCount(0, { timeout: 1000 });
-    }, both(CHANGE)),
+    }),
   ],
   'alerts-format-failed': [
     check('the failed read has its row, without a view of an update', async d => {
@@ -194,17 +192,23 @@ const STATES = {
       await expect(item(d, 'Codex')).toHaveCount(1);
       await d.never(words('alerts-update-available', d.locale)[1]);
     }),
+    check('no check beside a known update or without an updater', async d => {
+      for (const options of [update(true), { appearance: { teCanUpdate: false } }]) {
+        await openList(d, formatFailed(), options);
+        await expect(item(d, 'Codex').locator('[data-act=update]')).toHaveCount(0);
+      }
+    }),
     check('the check for updates', async d => {
       await openList(d, formatFailed(), { appearance: { teCanUpdate: true } });
       await expect(item(d, 'Codex').locator('button').filter({ hasText: words('alerts-format-failed', d.locale)[0] }))
         .toHaveCount(1, { timeout: 1000 });
-    }, both(CHANGE)),
+    }),
   ],
   'alerts-none-unread': [
     check('the key says so on hover', async d => {
       await open(d, quiet());
       await expect(d.page.locator(KEY)).toHaveAttribute('title', words('alerts-none-unread', d.locale)[0], { timeout: 1000 });
-    }, en(CHANGE)),
+    }),
     check('the key is not lit', async d => {
       await open(d, quiet());
       await expect(d.page.locator(KEY)).toHaveAttribute('data-unread', '0');
@@ -215,10 +219,15 @@ const STATES = {
       await openList(d, quiet());
       await d.count(ITEMS, 0);
     }),
+    check('the empty list says how to close', async d => {
+      await openList(d, quiet());
+      await expect(d.page.locator(LIST).locator('small')).toHaveText(
+        d.locale === 'en' ? 'Press Alerts again to close' : '再按「提醒」收起');
+    }),
     check('the empty words', async d => {
       await openList(d, quiet());
       await d.says(words('alerts-empty', d.locale)[0]);
-    }, en(CHANGE)),
+    }),
   ],
   'alerts-waiting-permission': [
     check('the waiting tool keeps its row, without a figure', async d => {

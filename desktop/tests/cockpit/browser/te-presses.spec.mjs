@@ -214,14 +214,19 @@ async function update(d, row) {
   await expect(alerts(d)).toBeVisible();
   const item = alerts(d).locator('li').filter({ hasText: known ? 'ModelPlan' : 'Codex' });
   await expect(item).toBeVisible();
-  differs(row);
   if (!appearance.teCanUpdate) return expect(item.getByRole('button')).toHaveCount(0, { timeout: 1000 });
   const word = row.press.split(' / ')[d.locale === 'en' ? 0 : 1];
   const button = item.getByRole('button', { name: word, exact: true });
   await expect(button).toHaveCount(1, { timeout: 1000 });
   await button.click();
   await expect(alerts(d)).toBeVisible();
-  expect((await sent(d)).map(m => m.action)).toContain(known ? 'openSettingsUpdate' : 'teCheckUpdates');
+  const actions = await sent(d);
+  expect(actions.map(m => m.action)).toContain(known ? 'openSettingsUpdate' : 'teCheckUpdates');
+  if (known) {
+    await key(d, 'alerts').click();
+    expect((await sent(d)).filter(m => m.action === 'teAcknowledgeUpdate').map(m => m.key))
+      .toEqual([appearance.teUpdateReminder]);
+  }
 }
 
 async function quotaAlert(d, row) {

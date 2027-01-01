@@ -677,6 +677,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-lower:has([data-role=te-reminder-list])::-webkit-scrollbar { width:3px }
 .te-deck .te-lower:has([data-role=te-reminder-list])::-webkit-scrollbar-track { background:transparent }
 .te-deck .te-lower:has([data-role=te-reminder-list])::-webkit-scrollbar-thumb { background:#959592; border-radius:2px }
+.te-deck .te-alert-note { text-align:right; color:var(--te-muted); font:500 11px/1.2 var(--te-font) }
+.te-deck [data-role=te-reminder-list] h2 small { text-align:right }
 .te-deck .te-reminders { list-style:none; padding:0; margin:9px 0 }
 .te-deck .te-reminders li { display:grid; grid-template-columns:14px minmax(0,1fr) auto; align-items:baseline; gap:5px;
   min-height:22px; color:var(--te-muted); font:500 12px/1.35 var(--te-font) }
@@ -684,12 +686,13 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-reminders li[data-newest=true] span { font-weight:700 }
 .te-deck .te-reminders li i { position:relative; display:block; height:11px; font-style:normal; text-align:center }
 .te-deck .te-reminders li[data-unread=true]:not([data-forecast=true]) i::before {
-  content:''; position:absolute; top:5px; left:4px; width:5px; height:5px; border-radius:50%; background:var(--te-ink) }
+  content:''; position:absolute; top:5px; left:4px; width:5px; height:5px; border-radius:50%; background:var(--te-accent) }
 .te-deck .te-reminders li[data-forecast=true] i { color:var(--te-glass); background:var(--te-ink); font:700 11px/1 var(--te-font) }
 .te-deck .te-reminders li[data-forecast=true][data-unread=false] i { background:var(--te-muted) }
 .te-deck .te-reminders time, .te-deck .te-unread-count { color:var(--te-muted); font:500 11px/1.2 var(--te-font) }
 .te-deck .te-reminders li > span { overflow-wrap:anywhere }
 .te-deck .te-reminders li span > small { display:block; font:500 11px/1.35 var(--te-font) }
+.te-deck .te-reminders li[data-update] small { color:var(--te-muted) }
 .te-deck .te-reminders button.te-reminder-action { display:block; width:max-content; padding:0; margin:3px 0; border:0;
   background:none; color:var(--te-ink); font:700 11px/1.35 var(--te-font) }
 .te-deck .te-reminder-action span { visibility:hidden }

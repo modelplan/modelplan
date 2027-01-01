@@ -75,9 +75,21 @@ public struct AppUpdateOffer: Equatable, Sendable {
     public let buildVersion: String
     public let displayVersion: String
 
-    public init(buildVersion: String, displayVersion: String) {
+    public let summary: String?
+    public let chineseSummary: String?
+
+    public init(buildVersion: String, displayVersion: String, summary: String? = nil, chineseSummary: String? = nil) {
         self.buildVersion = buildVersion
         self.displayVersion = displayVersion
+        self.summary = Self.oneLine(summary)
+        self.chineseSummary = Self.oneLine(chineseSummary)
+    }
+
+    private static func oneLine(_ value: String?) -> String? {
+        guard let text = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty, text.utf16.count <= 240,
+              text.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+        return text
     }
 }
 
@@ -118,7 +130,11 @@ struct AppUpdateReminder {
 
     var alert: TEUpdateAlert? {
         guard automaticChecks, let offer, let offerID else { return nil }
-        return .init(id: offerID, read: offer.buildVersion == acknowledgedBuild)
+        let version = SettingsAbout(appVersion: offer.displayVersion).version
+        return .init(id: offerID, read: offer.buildVersion == acknowledgedBuild,
+                     version: TEAboutSection.release(version, chinese: false),
+                     chineseVersion: TEAboutSection.release(version, chinese: true),
+                     summary: offer.summary, chineseSummary: offer.chineseSummary)
     }
     var unreadID: UUID? { alert.flatMap { $0.read ? nil : $0.id } }
 
@@ -383,7 +399,10 @@ private final class SparkleUpdaterRelay: NSObject, SPUUpdaterDelegate, SPUStanda
     nonisolated func feedParameters(for updater: SPUUpdater, sendingSystemProfile sendingProfile: Bool) -> [[String: String]] { [] }
 
     nonisolated func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
-        let offer = AppUpdateOffer(buildVersion: item.versionString, displayVersion: item.displayVersionString)
+        // The feed's optional short texts are independent of the full release notes.
+        let offer = AppUpdateOffer(buildVersion: item.versionString, displayVersion: item.displayVersionString,
+                                   summary: item.propertiesDictionary["summaryEn"] as? String,
+                                   chineseSummary: item.propertiesDictionary["summaryZh"] as? String)
         MainActor.assumeIsolated { owner?.observe(.found(offer)) }
     }
 

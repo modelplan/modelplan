@@ -1,0 +1,1 @@
+Alerts now offers a direct way to view a ModelPlan update or check for one after a format change. Closing the list marks the alerts shown when it opened as read. Later arrivals and alerts hidden behind the Glance count stay unread.

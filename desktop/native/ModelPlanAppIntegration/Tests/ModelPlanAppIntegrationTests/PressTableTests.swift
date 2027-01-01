@@ -53,23 +53,30 @@ final class PressTableTests: XCTestCase {
         }
     }
 
-    // P38 differs from the destination in the table. The native face draws the update
-    // but a press on it leaves the alerts open and the update unread.
     @MainActor private func checkGlanceUpdate(_ row: Row) throws {
-        let offer = TEUpdateAlert(id: UUID(), read: false)
+        let offer = TEUpdateAlert(id: UUID(), read: false, version: "1.0 Beta 9", chineseVersion: "1.0 测试版 9")
         for chinese in [false, true] {
+            var events: [String] = []
             let content = TEGlanceNativeContent(environment: .init(
                 display: { (WireOfflineSurfaces.loading.glance, false) },
                 want: { _ in },
                 alerts: { _, now, chinese, _ in
                     TEGlanceAlerts(records: [], hidden: [], update: offer, inputs: [], runOuts: [:],
-                                   names: [:], now: now, chinese: chinese)
+                                   names: [:], now: now, chinese: chinese, canUpdate: true)
                 },
-                acknowledge: { _, _ in XCTFail(row.id) },
+                acknowledge: { ids, update in
+                    XCTAssertTrue(ids.isEmpty)
+                    XCTAssertEqual(update, offer.id)
+                    events.append("read")
+                },
                 chinese: { chinese }, dark: { false }, zaiMarkEnabled: true, now: { Date() },
                 addSubscription: { XCTFail(row.id) }, manageSubscriptions: { XCTFail(row.id) },
+                viewUpdate: { events.append("update") },
                 reviewConsent: { _ in XCTFail(row.id) }))
-            content.route = { _ in XCTFail(row.id) }
+            content.route = { entry in
+                XCTAssertEqual(entry, .glanceDismiss)
+                events.append("close")
+            }
             content.willShow(offersDeck: false) {}
             defer { content.didHide() }
             content.inputDidChange(enabled: true)
@@ -79,8 +86,8 @@ final class PressTableTests: XCTestCase {
             let point = CGPoint(x: line.frame.midX, y: line.frame.midY)
             content.down(at: point, primary: true)
             content.up(at: point)
-            XCTAssertEqual(view.face?.alerts?.update, offer.id, row.id)
-            XCTAssertEqual(view.face?.elements.first { $0.target == line.target }, line, row.id)
+            XCTAssertEqual(line.spoken, chinese ? "ModelPlan｜有新版本 1.0 测试版 9 ›" : "ModelPlan｜update available 1.0 Beta 9 ›")
+            XCTAssertEqual(events, ["close", "read", "update"], row.id)
         }
     }
 

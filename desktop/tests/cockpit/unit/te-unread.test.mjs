@@ -41,7 +41,11 @@ test('#4632 a failed refresh and a pending retry keep the weekly reminder until 
   const c = { root: { dataset: {}, hasAttribute: () => false }, active: true, top: glass, lower: glass, alerts: false,
     appearance, legends: new Map(), text: () => 'Alerts', get: () => key, rows: [], pages: { models: {} },
     screenPage: 0, model: { data }, redBelow: 25, actions: { acknowledgeUnread: ids => batches.push(ids) },
-    refresh: () => paintReminderKey(c, now) };
+    refresh: () => {
+      const view = paintReminderKey(c, now);
+      if (c.alerts) remindersHTML(c, view, now, []);
+      return view;
+    } };
   Object.assign(c, { range: '7d', models: [], tapeOffset: 0, showUsed: false, page: 0,
     local: value => value.en, shortTime: at => new Date(at).toISOString().slice(11, 16),
     text: key => teCopy.en[key], since: minutes => teCountdown('en', minutes) });
@@ -157,6 +161,27 @@ test('#4632 the capture fixtures carry the retained reminder and the running ses
   }
 });
 
+test('#4224 the opening list and the update button use the table in both languages', () => {
+  const table = readTable('alerts');
+  const id = '00000000-0000-4000-8000-000000000123';
+  for (const locale of LOCALES) {
+    const words = name => wordsOf(table, name, locale);
+    const [title, button] = words('alerts-update-available');
+    const c = { alerts: true, appearance: { ...appearance, locale, teUpdateReminder: id, teUpdateVersion: '1.0',
+      teUpdateSummary: 'A & B', teCanUpdate: true }, text: key => teCopy[locale][key] };
+    const view = { reminders: [], unreadCount: 1, unreadLabel: '1' };
+    const html = remindersHTML(c, view, 0, []);
+    for (const word of [...words('alerts-open'), title, button]) assert.ok(html.includes(word), word);
+    assert.match(html, /1\.0 · A &amp; B/);
+    assert.equal(html.match(/<button/g).length, 1);
+    assert.deepEqual(c.openedAlertIDs, [id]);
+    c.appearance.teCanUpdate = false;
+    assert.doesNotMatch(remindersHTML(c, view, 0, []), /<button/);
+    c.appearance.teUpdateReminder = undefined;
+    assert.ok(remindersHTML(c, { ...view, unreadCount: 0 }, 0, []).includes(words('alerts-empty')[0]));
+  }
+});
+
 test('TE uses the opening engine IDs and waits for the engine to change the lamp', () => {
   const now = Date.parse('2026-11-04T12:30:00Z');
   const data = sampleWithDetails();
@@ -172,6 +197,7 @@ test('TE uses the opening engine IDs and waits for the engine to change the lamp
   const first = { id: 'a'.repeat(32), source: row.id, subscriptionRef: account.subscriptionRef,
     windowId: weekly.id, severity: 'warning', expiresAt };
   const next = { ...first, id: 'b'.repeat(32), windowId: daily.id };
+  const undrawn = { ...first, id: 'c'.repeat(32), windowId: 'not-on-the-list' };
 
   const batches = [];
   const key = { dataset: {}, setAttribute() {}, querySelector: () => null, focus() {} };
@@ -181,7 +207,11 @@ test('TE uses the opening engine IDs and waits for the engine to change the lamp
     screenPage: 0, model: { data }, redBelow: 15,
     reminderMemory: createCautionMemory(() => assert.fail('TE sent local caution identities')),
     actions: { acknowledgeUnread: ids => batches.push(ids) },
-    refresh: () => paintReminderKey(c, now) };
+    refresh: () => {
+      const view = paintReminderKey(c, now);
+      if (c.alerts) remindersHTML(c, view, now, []);
+      return view;
+    } };
 
   assert.equal(c.refresh().unreadCount, 0, 'a display without the negotiated feed has no unread state');
   data.projection.unread = { records: [first] };
@@ -189,12 +219,15 @@ test('TE uses the opening engine IDs and waits for the engine to change the lamp
   act(c, 'alerts');
   assert.deepEqual(batches, []);
   account.windows.push(daily);
-  data.projection.unread.records.push(next);
-  assert.equal(c.refresh().unreadCount, 2);
+  data.projection.unread.records.push(next, undrawn);
+  const updated = c.refresh();
+  assert.equal(updated.unreadCount, 2);
+  assert.ok(!remindersHTML(c, updated, now, []).includes(undrawn.id));
+  assert.deepEqual(c.openedAlertIDs, [first.id]);
   act(c, 'alerts');
   assert.deepEqual(batches, [[first.id]]);
   assert.equal(c.refresh().unreadCount, 2, 'sending a request leaves the lamp lit');
-  data.projection.unread.records = [next];
+  data.projection.unread.records = [next, undrawn];
   assert.equal(c.refresh().unreadCount, 1);
   act(c, 'alerts');
   act(c, 'alerts');
@@ -226,7 +259,7 @@ test('#4347 a quota between 25 and 50 % is listed as read beside an unread one',
   assert.equal(unreadCount, 1);
   assert.deepEqual(reminders.filter(item => item.member === account.subscriptionRef)
     .map(item => [item.sentence, item.unreadID]), [
-    ['Codex 5-hour quota down to 20% · back in 30m', id],
-    ['Codex 5-hour quota down to 41% · back in 30m', undefined],
+    ['Codex 5-hour quota down to 20% · resets in 30m', id],
+    ['Codex 5-hour quota down to 41% · resets in 30m', undefined],
   ]);
 });

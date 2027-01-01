@@ -91,6 +91,7 @@ export interface TE extends TapeState {
   glanceOffset?: number;
   /** The host's shell `busy` flag (native decides it: a slow read, or an engine restarting after a crash). Display only. */
   engineBusy: boolean;
+  updateAvailable?: boolean;
   /** The host's rows say that reading is off; the page may have no display that says so itself. */
   readersOff?: boolean;
   modelID: string;

@@ -163,9 +163,10 @@ import XCTest
             unread = ["new"]
             content.refresh()
             let face = try XCTUnwrap(view.face)
-            let hint = chinese ? "再按一次收起" : "Press again to close"
+            let hint = chinese ? "再按收起，本次提醒标为已读" : "Press again to close and mark these as read"
             XCTAssertEqual(face.alerts?.hint, hint)
-            XCTAssertEqual(face.summary, (chinese ? "1 条未读提醒 " : "1 unread alert ") + hint)
+            let note = chinese ? "之后新到的仍算未读" : "New alerts stay unread"
+            XCTAssertEqual(face.summary, (chinese ? "1 条未读提醒 " : "1 unread alert ") + hint + " " + note)
             try click(alertsKey, panel)
             XCTAssertEqual(acknowledged, [[]])
             XCTAssertEqual(view.face?.unread, true)
@@ -349,7 +350,7 @@ import XCTest
         unread = ["a", "b", "c"]
         content.refresh()
         let view = try XCTUnwrap(content.view as? TEGlanceFaceView)
-        XCTAssertEqual(view.face?.alerts?.hint, "Press again to close")
+        XCTAssertEqual(view.face?.alerts?.hint, "Press again to close and mark these as read")
         try click(alertsKey, panel)
         XCTAssertEqual(acknowledged, [["a", "b"]])
         XCTAssertFalse(content.takesEscape)

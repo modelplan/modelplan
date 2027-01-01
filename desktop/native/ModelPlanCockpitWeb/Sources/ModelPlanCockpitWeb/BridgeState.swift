@@ -172,8 +172,29 @@ public struct CockpitVisibility: Equatable, Sendable {
 public struct TEUpdateAlert: Equatable, Sendable {
   public let id: UUID
   public let read: Bool
-  public init(id: UUID, read: Bool) { self.id = id; self.read = read }
-  var fields: [String: Any] { ["teUpdateReminder": id.uuidString.lowercased(), "teUpdateRead": read] }
+  public let version: String
+  public let chineseVersion: String
+  public let summary: String?
+  public let chineseSummary: String?
+  public init(id: UUID, read: Bool, version: String = "", chineseVersion: String? = nil,
+              summary: String? = nil, chineseSummary: String? = nil) {
+    self.id = id
+    self.read = read
+    self.version = version
+    self.chineseVersion = chineseVersion ?? version
+    self.summary = summary
+    self.chineseSummary = chineseSummary
+  }
+
+  func fields(chinese: Bool) -> [String: Any] {
+    var result: [String: Any] = ["teUpdateReminder": id.uuidString.lowercased(), "teUpdateRead": read]
+    let label = chinese ? chineseVersion : version
+    if !label.isEmpty {
+      result["teUpdateVersion"] = label
+      result["teUpdateSummary"] = chinese ? chineseSummary : summary
+    }
+    return result
+  }
 }
 
 public enum CockpitIntent: Equatable, Sendable {
@@ -553,7 +574,9 @@ public final class CockpitBridgeState {
         "showProjectNames": appearance.showProjectNames,
     ]
     for (key, value) in appearance.teFields { presentation[key] = value }
-    if appearance.skin.usesTE, let teUpdateAlert { presentation.merge(teUpdateAlert.fields) { _, new in new } }
+    if appearance.skin.usesTE, let teUpdateAlert {
+      presentation.merge(teUpdateAlert.fields(chinese: appearance.locale != .en)) { _, new in new }
+    }
     var extra: [String: Any] = [
       "appearance": presentation, "shell": shell.fields, "redBelow": appearance.redBelow, "yellowBelow": appearance.yellowBelow, "showUsedPercent": appearance.showUsedPercent, "showAllModels": appearance.showAllModels,
     ]
@@ -576,7 +599,9 @@ public final class CockpitBridgeState {
       "showProjectNames": appearance.showProjectNames, "redBelow": appearance.redBelow, "yellowBelow": appearance.yellowBelow, "showUsedPercent": appearance.showUsedPercent, "showAllModels": appearance.showAllModels,
     ]
     for (key, value) in appearance.teFields { extra[key] = value }
-    if appearance.skin.usesTE, let teUpdateAlert { extra.merge(teUpdateAlert.fields) { _, new in new } }
+    if appearance.skin.usesTE, let teUpdateAlert {
+      extra.merge(teUpdateAlert.fields(chinese: appearance.locale != .en)) { _, new in new }
+    }
     // D244: absent means the default order, so a reset in Settings reaches an open page too.
     if !appearance.memberOrder.isEmpty { extra["memberOrder"] = appearance.memberOrder }
     if !appearance.hiddenMembers.isEmpty { extra["hiddenMembers"] = appearance.hiddenMembers }

@@ -409,9 +409,13 @@ import XCTest
             }),
             ("alerts-newer", panel, {
                 $0.unread = true
-                var list = alerts(key, count: count, chinese: $0.chinese)
-                list.hasNewerAlerts = true
-                $0.alerts = list
+                $0.alerts = alerts(dense, count: count + 1, chinese: $0.chinese)
+            }),
+            ("alerts-update", panel, {
+                $0.unread = true
+                let offer = TEUpdateAlert(id: UUID(), read: false, version: "1.0 Beta 9", chineseVersion: "1.0 测试版 9")
+                $0.alerts = TEGlanceAlerts(records: [], hidden: [], update: offer, inputs: [], runOuts: [:],
+                                          names: [:], now: now, chinese: $0.chinese, canUpdate: true)
             }),
             ("alerts-seven", panel, { $0.unread = true; $0.alerts = alerts(dense, count: 7, chinese: $0.chinese) }),
             ("alerts-unreadable", unread, { $0.unread = true; $0.alerts = unreadableAlert(unread.rows[0], chinese: $0.chinese) }),
@@ -1608,7 +1612,7 @@ import XCTest
             XCTAssertEqual(alerts.count, count)
             let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "alerts") { $0.alerts = alerts }
             let shown = texts(drawn)
-            for text in [alerts.heading, alerts.hint] + alerts.rows.flatMap({ [$0.name, $0.message, $0.time] }) where !text.isEmpty {
+            for text in [alerts.heading, alerts.hint, alerts.note] + alerts.rows.flatMap({ [$0.name, $0.message, $0.time] }) where !text.isEmpty {
                 XCTAssertTrue(shown.contains(text), text)
             }
             XCTAssertFalse(shown.contains(Self.said(try XCTUnwrap(surface.subject), chinese)))

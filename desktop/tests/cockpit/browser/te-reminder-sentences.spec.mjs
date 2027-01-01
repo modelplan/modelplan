@@ -182,12 +182,12 @@ const expected = {
     // 17:42 is rounded down as a forecast; the announced 20:42 is quoted as announced.
     lines: ['At this pace, Codex weekly runs out ~Fri 17:30', 'Codex: 1 spare reset · expires in 23h',
       'Claude signed out, quota unreadable', 'Antigravity announced reset Fri 20:42'],
-    low: 'Codex 5-hour quota down to 8% · back in 2h', hide: 'Press Alerts again to close', banked: 'banked reset',
+    low: 'Codex 5-hour quota down to 8% · resets in 2h', hide: 'Press again to close and mark these as read', banked: 'banked reset',
   },
   'zh-CN': {
     lines: ['按当前速度，Codex 每周额度约 周五 17:30 用完', 'Codex 可重置 1 次 · 23时后到期',
       'Claude 登录过期，读不到额度', 'Antigravity 官方公告 周五 20:42 重置'],
-    low: 'Codex 5时额只剩 8% · 2时后恢复', hide: '再按「提醒」收起', banked: '额外重置',
+    low: 'Codex 5时额只剩 8% · 2时后恢复', hide: '再按收起，本次提醒标为已读', banked: '额外重置',
   },
 };
 
@@ -523,8 +523,8 @@ for (const [locale, cases] of Object.entries({
 
 // Nothing left is "used up" with the time it returns; a little left never reads as 0%.
 for (const [locale, want] of Object.entries({
-  en: { today: 'Codex 5-hour used up · back 14:30', dated: 'Codex weekly used up · back Thu 12:42',
-    unknown: 'Codex weekly used up', little: 'Codex 5-hour quota down to <1% · back in 2h' },
+  en: { today: 'Codex 5-hour used up · resets 14:30', dated: 'Codex weekly used up · resets Thu 12:42',
+    unknown: 'Codex weekly used up', little: 'Codex 5-hour quota down to <1% · resets in 2h' },
   'zh-CN': { today: 'Codex 5时额已用完 · 14:30 恢复', dated: 'Codex 周额已用完 · 周四 12:42 恢复',
     unknown: 'Codex 周额已用完', little: 'Codex 5时额只剩 <1% · 2时后恢复' },
 })) {
@@ -554,7 +554,7 @@ test('#2068: a list of nothing but old readings is empty', async ({ page }) => {
   data.subscriptions = [];
   Object.assign(data.details, { forecasts: [], subscriptions: [], resetEvents: [] });
   const { list } = await openList(page, data, 'en');
-  await expect(list.getByRole('heading')).toContainText('No reminders');
+  await expect(list.getByRole('heading')).toContainText('No alerts');
   await expect(list.locator('li')).toHaveCount(0);
 });
 

@@ -676,6 +676,10 @@ test('D831: the read flag of an offered update is a boolean on the appearance me
   assert.equal(f.bridge.receive(f.send('display', {data:capture()}), source), true);
   assert.equal(f.bridge.receive(f.send('appearance', {...appearance, teUpdateReminder: offer, teUpdateRead: true}), source), true);
   assert.equal(f.bridge.receive(f.send('appearance', {...appearance, teUpdateReminder: offer, teUpdateRead: 'yes'}), source), false);
+  const version = { ...appearance, teUpdateReminder: offer, teUpdateVersion: '1.0 Beta 9' };
+  assert.equal(f.bridge.receive(f.send('appearance', { ...version, teUpdateSummary: 'New charts' }), source), true);
+  assert.equal(f.bridge.receive(f.send('appearance', { ...version, teUpdateSummary: 'two\nlines' }), source), false);
+  assert.equal(f.bridge.receive(f.send('appearance', { ...appearance, teUpdateVersion: '1.0' }), source), false);
 });
 
 // #2589: use the generated engine replay of a pasted-key subscription, including its actual row ID,
