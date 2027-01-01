@@ -1,7 +1,7 @@
 name: macOS publication check
 # #2755: a signed update can wait as a draft, or the live feed can still serve the previous build, while every check is
 # green. Daily, read-only: prints one publication record per signed build and fails when a step is past its deadline
-# (desktop/native/update/README.md). It uploads and publishes nothing; publication stays a manual step of the owner.
+# (desktop/native/update/README.md). The separate macos-update-publish.yml workflow handles uploads.
 on:
   schedule:
     - cron: "37 7 * * *"

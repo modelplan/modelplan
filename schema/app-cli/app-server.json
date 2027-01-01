@@ -61,6 +61,9 @@
             }
           ]
         },
+        "liveSpeed": {
+          "$ref": "#/$defs/LiveSpeed"
+        },
         "nextChangeAt": {
           "format": "date-time",
           "type": "string"
@@ -653,6 +656,9 @@
         },
         "kind": {
           "type": "string"
+        },
+        "pastQuotaWeeks": {
+          "$ref": "#/$defs/CockpitPastQuotaWeeks"
         },
         "subscriptionRef": {
           "maxLength": 16,
@@ -1698,6 +1704,42 @@
       ],
       "type": "object"
     },
+    "CockpitPastQuotaWeeks": {
+      "additionalProperties": false,
+      "properties": {
+        "averageLeft": {
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "counted": {
+          "maximum": 10,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "lasted": {
+          "maximum": 10,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ranOut": {
+          "maximum": 10,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "pattern": "^(some_ran_out|none_ran_out|all_ran_out|insufficient|unavailable)$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "counted",
+        "ranOut",
+        "lasted"
+      ],
+      "type": "object"
+    },
     "CockpitPeak": {
       "additionalProperties": false,
       "properties": {
@@ -2259,6 +2301,9 @@
         "lastObservedAt": {
           "format": "date-time",
           "type": "string"
+        },
+        "liveSpeed": {
+          "$ref": "#/$defs/LiveSpeed"
         },
         "model": {
           "type": "string"
@@ -4908,6 +4953,44 @@
       ],
       "type": "object"
     },
+    "LiveSpeed": {
+      "additionalProperties": false,
+      "properties": {
+        "measuredAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "short": {
+          "$ref": "#/$defs/Text"
+        },
+        "spoken": {
+          "$ref": "#/$defs/Text"
+        },
+        "state": {
+          "enum": [
+            "idle",
+            "missing",
+            "measured"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "$ref": "#/$defs/Text"
+        },
+        "tokensPerSecond": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "usualTokensPerSecond": {
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
     "MemberRefreshResult": {
       "additionalProperties": false,
       "allOf": [
@@ -5731,6 +5814,9 @@
     "QuotaCell": {
       "additionalProperties": false,
       "properties": {
+        "planWindowId": {
+          "type": "string"
+        },
         "scoped": {
           "type": "boolean"
         },

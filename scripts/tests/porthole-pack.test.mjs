@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
@@ -11,15 +11,64 @@ import { verifyVisualPack } from '../check-visual-pack.mjs';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const pack = 'desktop/official-visuals/runtime/porthole-stills';
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+// #2524 removed the shipped images. Use synthetic PNG headers for the format and tampering tests.
+const license = 'LicenseRef-ModelPlan-Visuals-1.0';
+const point = { x: 0, y: 0 };
+function sample(directory, policy) {
+  const files = [], sprites = [], backgrounds = [], projections = [];
+  mkdirSync(join(directory, 'assets/projected'), { recursive: true });
+  function image(file, kind, theme, scale, width, height) {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64');
+    png.writeUInt32BE(width, 16); png.writeUInt32BE(height, 20);
+    writeFileSync(join(directory, file), png);
+    files.push({ file, kind: 'porthole-' + kind, theme, scale, size: { width, height }, license, sha256: hash(png), bytes: png.length });
+    policy.reservedVisuals.binaries[pack + '/' + file] = hash(png);
+    return file;
+  }
+  for (const theme of ['day', 'night']) {
+    for (let n = 0; n < 17; n++) for (const variant of ['standard', 'heavy']) for (const scale of [1, 2]) {
+      const modelId = 'm' + n, name = `assets/${modelId}-${theme}-${variant}`, width = 112 * scale, height = 192 * scale;
+      sprites.push({ modelId, name: modelId, variant, theme, scale, anchor: point, flameAnchor: point,
+        logicalSize: { width: 112, height: 192 }, size: { width, height },
+        body: image(`${name}-${scale}x.png`, 'body', theme, scale, width, height),
+        flame: image(`${name}-flame-${scale}x.png`, 'flame', theme, scale, width, height) });
+    }
+    for (const layout of [640, 890]) for (const profile of ['short', 'tall']) {
+      backgrounds.push({ theme, layout, profile, scale: 2, size: { width: 2, height: 2 },
+        file: image(`assets/background-${theme}-${layout}-${profile}-2x.png`, 'background', theme, 2, 2, 2) });
+    }
+  }
+  const defaultProjectionId = '4ff2bad27654';
+  for (let i = 0; i < 28; i++) {
+    const id = i ? String(i).padStart(12, '0') : defaultProjectionId;
+    const base = 'assets/projected/' + id, models = [];
+    for (let n = 0; n < (i ? 1 : 7); n++) {
+      const model = { id: 'm' + n, root: point, nose: point, nozzle: point, variant: 'standard' };
+      for (const kind of ['body', 'flame', 'halo']) {
+        const pixelScale = kind === 'halo' ? .5 : 2, px = 4 * pixelScale, name = `${base}-${model.id}-${kind}`;
+        model[kind] = { width: 4, height: 4, left: 0, top: 0, pixelScale, pixelScale1x: pixelScale / 2,
+          file: image(name + '-2x.png', kind, 'night', 2, px, px), file1x: image(name + '-1x.png', kind, 'night', 1, px / 2, px / 2) };
+        if (kind !== 'body') Object.assign(model[kind], { blend: 'plus-lighter', encoding: 'premultiplied display-sRGB contribution; straight RGB/alpha PNG' });
+      }
+      models.push(model);
+    }
+    projections.push({ id, models, theme: 'night', layout: 890, width: 1, height: 1, backgroundScale: 2,
+      background: image(base + '-background.png', 'background', 'night', 2, 2, 2) });
+  }
+  const notice = 'SPDX-License-Identifier: ' + license + '\n';
+  writeFileSync(join(directory, 'README.md'), notice);
+  writeFileSync(join(directory, 'BADGE-NOTICE.txt'), notice + 'Vendor marks are third-party trademarks of their owners, used only to identify each maker; they are not covered by the reserved visuals licence.');
+  return { schemaVersion: 1, 'SPDX-License-Identifier': license, copyright: 'Copyright 2026 ModelPlan', trademarkNotice: 'ModelPlan trademark',
+    files, fileCount: files.length, pngBytes: files.reduce((sum, f) => sum + f.bytes, 0), sprites, backgrounds, projections, defaultProjectionId,
+    animation: { opacity: [1, 1], scaleX: [1, 1], scaleY: [1, 1], reduceMotion: 'static' } };
+}
 function fixture(t) {
   mkdirSync(join(root, '.tmp'), { recursive: true });
   const dir = mkdtempSync(join(root, '.tmp/porthole-check-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  cpSync(join(root, pack), join(dir, pack), { recursive: true });
-  cpSync(join(root, 'source-policy.json'), join(dir, 'source-policy.json'));
   const directory = join(dir, pack), path = join(directory, 'manifest.json');
-  const manifest = JSON.parse(readFileSync(path, 'utf8'));
-  const policy = JSON.parse(readFileSync(join(dir, 'source-policy.json'), 'utf8'));
+  const policy = { reservedVisuals: { binaries: {} } };
+  const manifest = sample(directory, policy);
   function save() { writeFileSync(path, JSON.stringify(manifest)); writeFileSync(join(dir, 'source-policy.json'), JSON.stringify(policy)); }
   function replacePng(entry, bytes) {
     writeFileSync(join(directory, entry.file), bytes); entry.sha256 = hash(bytes); entry.bytes = bytes.length;
@@ -28,18 +77,27 @@ function fixture(t) {
     const checksums = '# SPDX-License-Identifier: LicenseRef-ModelPlan-Visuals-1.0\n' + [...manifest.files].sort((a,b) => a.file < b.file ? -1 : 1).map(f => `${f.sha256}  ${f.file}\n`).join('');
     writeFileSync(join(directory, 'SHA256SUMS'), checksums); save();
   }
+  replacePng(manifest.files[0], readFileSync(join(directory, manifest.files[0].file)));
   return { dir, directory, path, manifest, policy, save, replacePng };
 }
-test('checks every still, both scales, runtime layers and default still through the official root checker', () => {
+test('checks every still, both scales, runtime layers and default still in the synthetic pack', t => {
   // D508: counts and bytes are derived from the generated manifests at test time, never typed in, so a regenerated pack
   // changes its manifest and nothing here.
-  const manifest = JSON.parse(readFileSync(join(root, pack, 'manifest.json'), 'utf8'));
-  const result = verifyPortholePack(root);
+  const { dir, manifest } = fixture(t);
+  const result = verifyPortholePack(dir);
   assert.ok(manifest.files.length > 0);
   assert.equal(result.pngCount, manifest.files.length);
   assert.equal(result.pngBytes, manifest.files.reduce((n, f) => n + f.bytes, 0));
-  const visual = JSON.parse(readFileSync(join(root, 'desktop/official-visuals/runtime/manifest.json'), 'utf8'));
-  assert.equal(verifyVisualPack(root).pngCount, visual.files.filter(e => e.size !== null && e.file.endsWith('.png')).length);
+});
+test('#2524 only the standalone field remains in the runtime pack', () => {
+  const stills = verifyPortholePack(root);
+  assert.equal(stills.pngCount, 0);
+  assert.equal(stills.manifestSha256, null);
+  const field = verifyVisualPack(root);
+  assert.equal(field.pngCount, 0);
+  assert.match(field.manifestSha256, /^[a-f0-9]{64}$/);
+  const manifest = JSON.parse(readFileSync(join(root, 'desktop/official-visuals/runtime/manifest.json'), 'utf8'));
+  assert.ok(manifest.files.every(entry => entry.file.startsWith('field-scene/')));
 });
 test('rejects drifted PNG bytes and mismatched dimensions', t => {
   const f = fixture(t), entry = f.manifest.files[0], path = join(f.directory, entry.file), original = readFileSync(path);
@@ -82,7 +140,7 @@ test('rejects missing runtime references, changed crop geometry and an absent de
 });
 test('rejects symlinked images and directories', t => {
   const f = fixture(t), file = f.manifest.files[0].file; rmSync(join(f.directory, file));
-  symlinkSync(join(root, pack, file), join(f.directory, file));
+  symlinkSync(join(f.directory, f.manifest.files[1].file), join(f.directory, file));
   assert.throws(() => verifyPortholePack(f.dir), /linked|symlink/);
 });
 test('rejects compressed PNG metadata even after all hash records are updated', t => {

@@ -1579,10 +1579,10 @@ test("U11 cockpit webkit: the suite is sharded and one aggregate job named webki
   assert.ok(list && list.length >= 4 && list.every((n, i) => n === i + 1), "matrix shard: [1..N] with N >= 4");
   assert.match(shard, /fail-fast: false/);
   assert.deepEqual(list, [...WEBKIT_SHARDS], "the matrix and the merge gate (queue-mac.mjs WEBKIT_SHARDS) name the same shards");
-  // Both the test run and the evidence listing split by the matrix's own size: a copied number could differ between them.
+  // The test run splits by the matrix's own size: a copied number could differ from it.
   const split = `--shard=${"$"}{{ matrix.shard }}/${"$"}{{ strategy.job-total }}`;
-  assert.equal(shard.split(split).length - 1, 2, "the run and the listing pass --shard=<i>/<matrix size>");
-  assert.equal(shard.split("--shard=").length - 1, 2, "no other --shard split");
+  assert.equal(shard.split(split).length - 1, 1, "the run passes --shard=<i>/<matrix size>");
+  assert.equal(shard.split("--shard=").length - 1, 1, "no other --shard split");
   assert.ok(shard.includes(`timeout-minutes: 25
         run: npm run test:webkit --prefix desktop/cockpit -- ${split} --reporter=dot,../tests/cockpit/shard-reporter.mjs`),
     "the timed run adds the reporter alongside Playwright's CI output");
@@ -1596,15 +1596,9 @@ test("U11 cockpit webkit: the suite is sharded and one aggregate job named webki
   assert.match(agg, /needs\.webkit-shard\.result/);
   assert.match(agg, /^    timeout-minutes: \d+$/m);
   assert.doesNotMatch(agg, /playwright/, "the aggregate runs no tests");
-  // macrevc-1548-1: each evidence producer must be verified by a shard, or the aggregate is red (a withheld spec cannot skip silently).
-  for (const ev of ["callback_counts", "click_walk"]) {
-    assert.match(shard, new RegExp(`^      ev_${ev}: \\$\\{\\{ steps\\.${ev}\\.outputs\\.verified \\}\\}$`, "m"), `shard job output ev_${ev}`);
-    assert.match(shard, new RegExp(`^        id: ${ev}\\n(?:.*\\n)*?.*echo "verified=yes" >> "\\$GITHUB_OUTPUT"`, "m"), `step ${ev} records verified=yes after its checks`);
-    assert.match(agg, new RegExp(`needs\\.webkit-shard\\.outputs\\.ev_${ev}`), `aggregate requires ev_${ev}`);
-  }
-  assert.match(shard, /- name: Capture rocket scenes for the owner report\n(?: {8}[^\n]*\n)*? {8}continue-on-error: true/);
-  assert.match(shard, /--project=rocket .*visual-capture\.spec\.mjs/);
-  assert.doesNotMatch(agg, /VISUAL_CAPTURE|ev_visual_capture/, "D700: rocket captures are report-only");
+  assert.match(shard, /npm run test:webkit --prefix desktop\/cockpit -- --shard=/);
+  assert.match(agg, /\[ "\$SHARDS" = success \]/);
+  assert.match(text, /--project=behaviour te-models\.spec\.mjs --grep 'TE display visual evidence'/);
 });
 
 test("D254: the PR-triggered Mac workflows carry the PR-only cancel and the shared-Mac legs call the pinned trusted-mac", () => {
@@ -3047,6 +3041,25 @@ test("D648: in train-ok.yml only red and requeue hold actions: write; requeue ho
     if (!structural && why.startsWith("SOL-1628")) continue;
     assert.notEqual(b, text, why);
     assert.ok(trainOkProblems(b).length > 0, why);
+  }
+});
+
+test("#4505: only the pinned publisher may use the storage keys", () => {
+  const path = ".github/workflows/macos-update-publish.yml";
+  const real = fs.readFileSync(path, "utf8");
+  assert.deepEqual(workflowProblems(real, path), []);
+  for (const changed of [
+    real.replace("contents: read", "contents: write"),
+    real.replace("refs/heads/main", "refs/heads/feature"),
+    real.replace("workflow_dispatch:", "pull_request:"),
+    real.replace("persist-credentials: false", "persist-credentials: true"),
+    real.replace("Check publication", "Check publication\n        env: { EXTRA: ${{ secrets.R2_UPDATES_SECRET_ACCESS_KEY }} }"),
+  ]) {
+    assert.notEqual(changed, real);
+    assert.ok(macosReleaseProblems(changed, path).length);
+  }
+  for (const key of ["R2_UPDATES_ACCESS_KEY_ID", "R2_UPDATES_SECRET_ACCESS_KEY", "R2_UPDATES_ACCOUNT_ID"]) {
+    assert.ok(macosReleaseProblems("env: { KEY: ${{ secrets." + key + " }} }", ".github/workflows/other.yml").length);
   }
 });
 

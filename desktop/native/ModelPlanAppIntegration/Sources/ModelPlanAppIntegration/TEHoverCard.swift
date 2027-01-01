@@ -99,14 +99,16 @@ extension StaticDockPreviewHost {
         } else if let wallet, showWallet {
             conclusion = wallet.value + (english ? " Wallet balance" : " 钱包余额")
             if stale {
-                let warning = WidgetCardText.lastKnownReading.value(preferences.language)
-                let read = observed.flatMap { date -> String? in
-                    let age = now.timeIntervalSince(date)
-                    guard age >= 0 else { return nil }
-                    if age < 3600 { return Self.teReadingAge(observedAt: date, now: now, english: english) }
-                    return TEWidgetTime.lastRead(date, now: now, chinese: !english)
+                if let date = observed, WidgetCardText.age(observedAt: date, now: now) != .unknown {
+                    if now.timeIntervalSince(date) < 3600 {
+                        reason = Self.teReadingAge(observedAt: date, now: now, english: english) ?? ""
+                    } else {
+                        let time = TEWidgetTime.lastRead(date, now: now, chinese: !english)
+                        reason = (english ? "Last read " : "上次读数 ") + time
+                    }
+                } else {
+                    reason = WidgetCardText.lastKnownReading.value(preferences.language)
                 }
-                reason = [warning, read].compactMap { $0 }.joined(separator: " · ")
             } else {
                 reason = english ? "Pay as you go · No reset" : "按量付费 · 没有重置"
             }
@@ -200,7 +202,8 @@ extension StaticDockPreviewHost {
             if lasts {
                 conclusion = english ? "\(openingName(window)) lasts to its reset" : "\(quotaName(window))够用到下次重置"
             } else {
-                conclusion = english ? "Quota available" : "现在有额度可用"
+                conclusion = english ? "Can't tell yet if it will last" : "暂时无法估算"
+                wrapBasis = true
             }
             reason = TEWidgetCardWords.reset(reset, now: at, chinese: !english)
         } else if let headline {
@@ -223,7 +226,11 @@ extension StaticDockPreviewHost {
             }
         } else {
             conclusion = english ? "No quota reading" : "还没有额度读数"
-            reason = row.reason
+            // A call count alone is dated: "Reading available" would deny the line above it (#3278).
+            reason = shown.windows.contains { $0.mcpRemaining != nil }
+                ? observed.flatMap { Self.teReadingAge(observedAt: $0, now: now, english: english) }
+                    ?? WidgetCardText.updated(.unknown).value(preferences.language)
+                : row.reason
         }
         var details = [String: String]()
         if !loading {

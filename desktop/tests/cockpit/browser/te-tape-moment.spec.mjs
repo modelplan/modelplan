@@ -3,6 +3,7 @@
 // pointer still explains a band, the title names the moment and every remaining time has its verb. Fixed clock (a
 // Wednesday, 10:40), synthetic subscriptions only.
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
+import { decodePng } from '../png-pixel.mjs';
 import { after, FRI_1530, openDeck, scene, sub, weekdayPeaks, win } from '../quota-states-fixture.mjs';
 
 test.use({ timezoneId: 'UTC', viewport: { width: 580, height: 528 } });
@@ -21,6 +22,7 @@ const chain = { codex: { five: after(60), week: after(120) } };
 const billed = (reset = after(13 * 1440)) => [sub('codex', { windows: [win('five', { left: 0, full: true, reset }), win('week')] }),
   sub('claude')];
 const LONG = 'Codex Research and Development Team Account for the Northern Region';
+const LONG_ZH = '北方区域研发与发展团队共享账户以及备用订阅的很长名称';
 const longName = () => [sub('codex', { name: LONG })];
 /** A scene whose first subscription has a limit of one model beside its plan's windows, as the engine sends it: used up
  *  until Friday 15:30, or with `left` of it until `reset`. */
@@ -39,6 +41,8 @@ const six = () => ['codex', 'claude', 'cursor', 'gemini', 'kimi', 'antigravity']
 const openPeak = startsAt => scene(usual(), { scope: 'claude', peaks: [{ rowId: 'claude', status: 'published', startsAt, endsAt: null }] });
 const LOCALES = [
   { locale: 'en', preview: 'Preview', quota: 'Quota', all: 'All', thu: 'Thu 12:40', fri: 'Fri 10:40', sat: 'Sat 10:40',
+    row: { used: 'Used', likely: 'Likely out', wait: 'Wait for the reset' },
+    back: { one: 'Week resets', all: 'Codex week resets', billed: '5-hour resets within quota (pay-as-you-go now)' },
     used: { one: 'Used up, resets Fri 15:30', oneFull: 'Weekly used up, resets Fri 15:30', all: 'Codex used up until Fri 15:30',
       allFull: 'Codex weekly used up, resets Fri 15:30' },
     expected: { one: 'Likely used up until Sun 10:40', oneFull: 'Weekly likely used up until Sun 10:40',
@@ -50,15 +54,17 @@ const LOCALES = [
     ranked: { drawn: 'Likely used up until Sun 10:40', full: 'Weekly likely used up until Sun 10:40' },
     peakAll: 'Claude Code peak hours 10:00–18:00', peakPlate: null,
     // The hours fit by a point or two here, and English tentative hours may go: either is right.
-    tentativeName: /^Cla[a-z ]*…$|^Claude Code$/, tentativeDrawn: /^Claude Code peak hours (10:00–18:00 )?\(tentative\)$/,
+    tentativeName: /^Claude[A-Za-z ]*…$|^Claude Code$/, tentativeDrawn: /^Claude Code peak 10:00–18:00 \(tentative\)$/,
     tentativeFull: 'Claude Code peak hours 10:00–18:00 (tentative)',
-    openTentative: { drawn: 'Claude Code peak hours (tentative)', full: 'Claude Code peak hours from Tue 10:00 (tentative)' }, longDate: 'Dec 31 22:40', paged: 'Jan 9 10:40',
+    openTentative: { drawn: 'Claude Code peak from Tue 10:00 (tentative)', full: 'Claude Code peak hours from Tue 10:00 (tentative)' }, longDate: 'Dec 31 22:40', paged: 'Jan 9 10:40',
     chain: { stamp: 'Fri 10:40', drawn: 'Codex likely out until Mon 10:40',
       full: 'Codex weekly likely used up until Mon 10:40' }, billed: /^PAYG · in \d+d \d+h$/,
     from: { earlier: 'Peak hours from Tue 10:00', sameDay: 'Peak hours from 10:00' },
     peak: { one: 'Peak hours 10:00–18:00', tentative: 'Peak hours 10:00–18:00 (tentative)', all: 'Claude Code peak hours 10:00–18:00' },
     reset: /^Resets in /, returns: /Resets in /, restore: 'resets', hover: 'Week · Available', atRest: /^In / },
   { locale: 'zh-CN', preview: '预演', quota: '额度', all: '全部', thu: '周四 12:40', fri: '周五 10:40', sat: '周六 10:40',
+    row: { used: '用完', likely: '预计已用完', wait: '等它恢复' },
+    back: { one: '周额度恢复', all: 'Codex 周额度恢复', billed: '5 小时额度恢复（现在按量付费）' },
     used: { one: '已用完，周五 15:30 恢复', oneFull: '每周额度已用完，周五 15:30 恢复', all: 'Codex 已用完，周五 15:30 恢复',
       allFull: 'Codex 每周额度已用完，周五 15:30 恢复' },
     expected: { one: '预计已用完，周日 10:40 恢复', oneFull: '预计每周额度已用完，周日 10:40 恢复',
@@ -119,6 +125,15 @@ const drawnName = page => line(page).locator('.te-tape-event-name').evaluate(nod
   probe.remove();
   return letters.join('').trimEnd() + '…';
 });
+
+/** #4311: the points between the last painted column of the cut name and the end of its box, after which "›" stands.
+ *  Read from the pixels: the text is light on the dark glass. */
+const nameGap = async page => {
+  const { width, height, channels, data } = decodePng(await line(page).locator('.te-tape-event-name').screenshot({ scale: 'css' }));
+  let last = -1;
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) if (data[(y * width + x) * channels] > 90) last = Math.max(last, x);
+  return width - 1 - last;
+};
 
 async function expectName(page, name) {
   if (typeof name === 'string') await expect.poll(() => drawnName(page)).toBe(name);
@@ -208,6 +223,82 @@ for (const words of LOCALES) {
     await expectWhole(page);
     await expectName(page, 'Codex');
     await expectOrder(page);
+  });
+
+  test(`a row is as certain as the line: used up, or only likely (${locale})`, async ({ page }) => {
+    const readings = page.locator('.te-top [data-role=reading-number]');
+    const saying = word => readings.evaluateAll((nodes, text) => nodes.filter(node => node.textContent === text).length, word);
+    // One subscription's page has two row layouts, without and with the usage rows.
+    for (const options of [{}, { scope: 'codex' }, { scope: 'codex', history: true }, { showUsed: true }]) {
+      await open(page, scene(usual(), { forecasts, ...options }), locale);
+      await choose(page, 48);
+      await expect.poll(() => saying(words.row.likely)).toBe(1);
+      expect(await saying(words.row.used)).toBe(0);
+      if (options.history) await expect(page.locator('.te-home-single')).toHaveCount(1);
+      // The subscription's own page has a note beside the reading: nothing is waited for on a forecast alone.
+      const waiting = page.locator('.te-top').getByText(words.row.wait, { exact: true });
+      if (options.scope) await expect(waiting).toHaveCount(0);
+      const cell = readings.filter({ hasText: words.row.likely });
+      expect(await cell.evaluate(node => { const box = node.closest('.te-reading-clip');
+        return box.scrollWidth <= box.clientWidth; })).toBe(true);
+      // An empty reading stays certain.
+      await open(page, scene(usedUp(), options), locale);
+      await choose(page, 26);
+      await expect.poll(() => saying(options.showUsed ? '100%' : words.row.used)).toBeGreaterThan(0);
+      expect(await saying(words.row.likely)).toBe(0);
+      if (options.scope) await expect(waiting).toHaveCount(1);
+    }
+    // A limit of one model has a row beside the plan's, and its own certainty.
+    await open(page, withModel(single({ forecasts: modelForecast }), 'Fable', modelLeft()), locale);
+    await choose(page, 48);
+    await expect.poll(() => saying(words.row.likely)).toBe(1);
+  });
+
+  test(`a return of quota names its window (${locale})`, async ({ page }) => {
+    const state = line(page).locator('[data-role=tape-state]');
+    // The fixture's week is called "Week"; the engine calls it "Weekly" and 每周. Either reads the same.
+    for (const label of [{ en: 'Week', zh: '周' }, { en: 'Weekly', zh: '每周' }]) {
+      for (const [scope, back] of [[{ scope: 'codex' }, words.back.one], [{}, words.back.all]]) {
+        const what = scene(usedUp(), { peaks: weekdayPeaks('codex'), ...scope });
+        for (const row of what.data.projection.rows) for (const account of row.accounts)
+          for (const window of account.windows) if (window.role === 'weekly') window.label = label;
+        await open(page, what, locale);
+        await choose(page, 52.8);
+        await expect(state).toHaveCount(0);
+        await expect.poll(() => flat(line(page))).toContain(back);
+        await expect(voice(page)).toContainText(back);
+        await expectWhole(page);
+      }
+    }
+    // Back within a quota that is billed beyond its limit. The line as drawn keeps the verb, however short it gets, for one
+    // subscription and for All, and ends before "Back to now". All's line keeps the subscription's name whole: "Preview"
+    // gives way before it.
+    for (const scope of [{ scope: 'codex' }, {}]) {
+      await open(page, scene(billed(after(52 * 60)), scope), locale);
+      await choose(page, 52);
+      await expect(line(page)).toHaveAttribute('title', new RegExp(words.back.billed.replace(/[()]/g, '\\$&')));
+      await expect.poll(() => flat(line(page))).toContain(words.restore);
+      // The text of a cut name is still whole in the element: its box says whether it is drawn whole.
+      if (!scope.scope) expect(await line(page).locator('.te-tape-event-name').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+      await expectWhole(page);
+      const end = await line(page).evaluate(node => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return range.getBoundingClientRect().right;
+      });
+      expect(end).toBeLessThanOrEqual((await page.locator('.te-tape-back').boundingBox()).x);
+    }
+  });
+
+  test(`a cut name leaves no gap before its "›" (${locale})`, async ({ page }) => {
+    // A name of many words, one without a space and a Chinese one: the "…" falls inside a word of each at some width.
+    for (const name of [LONG, 'CodexResearchAndDevelopmentTeamAccountForTheNorthernRegion', LONG_ZH]) {
+      await open(page, scene([sub('codex', { name }), sub('claude')], { forecasts }), locale);
+      await choose(page, 48);
+      await expect.poll(() => drawnName(page)).toMatch(name === LONG_ZH ? /^北方.*…$/ : /^Codex.*…$/);
+      // The "…" itself keeps a point of side bearing, and a box of a part of a pixel adds one.
+      await expect.poll(() => nameGap(page)).toBeLessThanOrEqual(3);
+    }
   });
 
   test(`inside peak hours (${locale})`, async ({ page }) => {
@@ -496,9 +587,9 @@ for (const range of ['7d', '30d']) {
       const note = status === 'tentative' ? [' (tentative)', '（暂定）'] : ['', ''];
       NEIGHBOURS.push({ id: `${status} peak, plan, ${view}, ${range}`, at: inRange(range, 26),
         what: () => scene(usual(), { range, peaks: weekdayPeaks('claude', status), ...(all ? {} : { scope: 'claude' }) }),
-        ...(chainedRun ? {} : { en: [all ? /^Cla[a-z ]*…$|^Claude Code$/ : undefined,
+        ...(chainedRun ? {} : { en: [all ? /^Cla[A-Za-z ]*…$|^Claude Code$/ : undefined,
           // Tentative hours in All: see LOCALES.
-          all && status === 'tentative' ? /^peak hours (10:00–18:00 )?\(tentative\)$/ :
+          all && status === 'tentative' ? 'peak 10:00–18:00 (tentative)' :
             `${all ? 'peak' : 'Peak'} hours 10:00–18:00${note[0]}`], zh: [all ? 'Claude Code' : undefined, `高峰时段 10:00–18:00${note[1]}`] }) });
     }
   }
@@ -539,7 +630,7 @@ const PICTURES = {
   'open-peak': { what: () => openPeak('2026-12-22T10:00:00Z'), line: words => words.from.earlier },
   '30d-chain': { what: () => scene(chained(), { range: '30d', forecasts: chain }), at: 48 * 168 / 720,
     line: words => words.chain.drawn, name: () => 'Codex' },
-  event: { what: () => scene(usedUp(), { scope: 'codex', peaks: weekdayPeaks('codex') }), at: 52.8, said: words => words.restore },
+  event: { what: () => scene(usedUp(), { scope: 'codex', peaks: weekdayPeaks('codex') }), at: 52.8, said: words => words.back.one },
   plain: { what: () => scene(usual()), at: 72, said: words => `${words.preview} ${words.sat}` },
   hint: { what: () => scene(usedUp(), { scope: 'codex' }), hint: true },
   one: { what: () => scene(usedUp(), { scope: 'codex' }), line: words => words.used.one,
@@ -559,6 +650,12 @@ const PICTURES = {
   monthly: { what: () => scene([sub('codex'), sub('cursor', { windows: [win('month')] })]), at: 72,
     cells: locale => locale === 'en' ? /[Rr]esets in / : /后重置$/ },
   overage: { what: () => scene(billed()), at: 3, billed: words => words.billed },
+  'expected-one': { what: () => scene(usual(), { scope: 'codex', forecasts }), at: 48, line: words => words.expected.one },
+  'expected-used-basis': { what: () => scene(usual(), { forecasts, showUsed: true }), at: 48,
+    line: words => words.expected.all, name: () => 'Codex' },
+  'expected-long-name': { what: () => scene([sub('codex', { name: LONG }), sub('claude')], { forecasts }), at: 48,
+    name: () => /^Codex R[\w ]*…$/ },
+  'event-all': { what: () => scene(usedUp(), { peaks: weekdayPeaks('codex') }), at: 52.8, said: words => words.back.all },
   'peak-tentative': { what: () => scene(usual(), { peaks: weekdayPeaks('claude', 'tentative') }), keys: true,
     line: words => words.tentativeDrawn, name: words => words.tentativeName },
 };

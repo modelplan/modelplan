@@ -218,6 +218,77 @@ func TestAgyStubOpenerOpensNothing(t *testing.T) {
 	}
 }
 
+func TestAgyFailureClassification(t *testing.T) {
+	for _, tc := range []struct{ name, body, code string }{
+		{"logout", "echo 'YOU are not logged into Antigravity'; exit 1", "not_signed_in"},
+		{"keyring", "printf 'KeyringAuth : timed\\nout' >&2; exit 1", "not_signed_in"},
+		{"grant", "echo invalid_grant >&2; exit 1", "not_signed_in"},
+		{"revoked", "echo 'Token has been expired or revoked' >&2; exit 1", "not_signed_in"},
+		{"sign in", "echo 'Please sign in' >&2; exit 1", "not_signed_in"},
+		{"refresh", "echo 'You are currently not signed in' >&2; exit 1", "rpc_error"},
+		{"network", "echo 'connection refused' >&2; exit 1", "rpc_error"},
+		{"success", "echo 'Select login method:' >&2; " + catUsage(agyUsageOK), ""},
+		{"beyond limit", "head -c 300000 /dev/zero >&2; echo invalid_grant >&2; exit 1", "rpc_error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fakeAgy(t, "1.5.22", tc.body)
+			got := fetchAntigravityAgy(context.Background(), now)
+			if got.ErrorCode != tc.code || (got.Status == "ok") != (tc.code == "") {
+				t.Fatalf("got %s/%s, want code %q", got.Status, got.ErrorCode, tc.code)
+			}
+		})
+	}
+}
+
+func TestAgySignedOutReachesRow(t *testing.T) {
+	isolateHome(t)
+	oldCmd := antigravityCommand
+	t.Cleanup(func() { antigravityCommand = oldCmd })
+	antigravityCommand = func(context.Context, string, ...string) ([]byte, error) { return nil, nil }
+	_, log := fakeAgy(t, "1.5.22", "echo 'private-detail: Select login method:' >&2; exit 1")
+	ctx := WithAntigravityAccess(context.Background(), AntigravityAccess{Allowed: true})
+	cache := t.TempDir()
+	got := collectAntigravity(ctx, nil, cache, now)
+	if got.Status != "error" || got.ErrorCode != "not_signed_in" || strings.Contains(got.Error, "private-detail") {
+		t.Fatalf("unexpected result: %s/%s", got.Status, got.ErrorCode)
+	}
+	if calls := agyCalls(t, log); len(calls) != 2 || !strings.HasPrefix(calls[0], "ARGS --version |") || !strings.HasPrefix(calls[1], "ARGS usage --json |") {
+		t.Fatal("expected only version and usage calls")
+	}
+	b, err := os.ReadFile(antigravityStatePath(cache))
+	if err != nil || strings.Contains(string(b), "private-detail") {
+		t.Fatal("missing cache or leaked diagnostic")
+	}
+	cached := ReadAntigravityCache(ctx, cache, now)
+	if cached.ErrorCode != got.ErrorCode || cached.Reading != nil || !strings.Contains(cached.NextStep, "agy login") {
+		t.Fatal("missing cached sign-in step")
+	}
+	in := rows.Input{
+		Now: now, ConsentGeneration: 1,
+		Catalogue: []rows.CatalogueEntry{{ToolID: "antigravity", Detected: true, ReaderExists: true}},
+		Consents:  []rows.ConsentRecord{{ToolID: "antigravity", Generation: 1, State: rows.ConsentAllowed}},
+	}
+	AppendReportRows(&in, Report{Sources: []SourceStatus{{Source: "native:antigravity", Status: got.Status, ErrorCode: got.ErrorCode}}}, false)
+	out := rows.Build(in)
+	if err := rows.Validate(in, out); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range out.Rows {
+		if row.ID != "antigravity" {
+			continue
+		}
+		if row.Reason.Code != rows.CodeNotSignedIn || row.NextStep == nil || row.NextStep.Hint == nil {
+			t.Fatal("missing signed-out hint")
+		}
+		hint := row.NextStep.Hint
+		if hint.SignInCommand != "agy login" || hint.Text.EN != "To sign in, run this in Terminal" || hint.Text.ZH != "在终端运行这条命令登录" {
+			t.Fatalf("unexpected hint: %+v", hint)
+		}
+		return
+	}
+	t.Fatal("missing Antigravity row")
+}
+
 func TestAgyRejectsATurnOrAConversationAndBlocksTheBinary(t *testing.T) {
 	for name, body := range map[string]string{
 		"turn":          strings.Replace(agyUsageOK, `"num_turns":0`, `"num_turns":1`, 1),
